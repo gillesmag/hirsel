@@ -18,7 +18,24 @@ pub opaque type Declare {
     projectors: List[DeclaredProjector],
     // The names `former` and `renamed` stated as gone (§1.2 "Former and
     // renamed collections"). None of them can be declared.
-    gone: List[String]
+    gone: List[String],
+    // The hops `evolve` stated, each until its table's declaration takes it.
+    hops: List[DeclaredHop],
+    // The tables `compact` named, each until its declaration takes it.
+    compacts: List[String]
+}
+
+// One `evolve` hop (§1.2 "Evolving rows"), type-erased: `input` and `output`
+// are the schemas of its value types. `step` runs it on a value encoded at
+// `input`. `entry` returns the hop's reader of a stored table when its input
+// type resolves every stored number of that table, and None otherwise.
+type DeclaredHop {
+    table: String,
+    input: Bytes,
+    output: Bytes,
+    step: own[send] fn(Bytes) -> Result[Bytes, types.Failure],
+    entry: own[send] fn(indexes.Catalog) -> Option[own[send] fn(Bytes) -> Result[Bytes,
+        types.Failure]]
 }
 
 pub opaque type TableDecl[K, V] {
@@ -47,7 +64,8 @@ fn new_declaration(mode: Mode, base: catalog.DeclarationBase, take plan: SchemaP
     versioned: bool) -> Declare {
     Declare(mode: mode, inner: catalog.declaration_state(base), plan: take plan, tables: map.new(),
         indexes: map.new(), failed: false, conflict: None, versioned: versioned, verifying: None,
-        projector_names: map.new(), projectors: list.new(), gone: list.new())
+        projector_names: map.new(), projectors: list.new(), gone: list.new(), hops: list.new(),
+        compacts: list.new())
 }
 
 fn declare_projector_name(mut d: Declare, name: String) -> Result[(), Error] {
@@ -330,6 +348,15 @@ fn declare_named_table[K, V](mut d: Declare, name: String, take key: std.codec.K
             true
         },
         None => false,
+    }
+    let (take line, compacted) = take_evolution(mut d, name)
+    let mut declared_schema: Bytes = list.new()
+    std.codec.schema(value, mut declared_schema) ?=> |_| Schema(0)
+    check_line(mut d, name, line, declared_schema)?
+    if let Migrate = d.mode {
+        if exists && tag == NamedPrefix {
+            evolve_stored(mut d, name, lookup_key, value, declared_schema, take line, compacted)?
+        }
     }
     let handle = match d.mode {
         Migrate => {
@@ -713,6 +740,12 @@ fn complete_declaration(d: Declare) -> Result[(), Error] {
     if list.len(found) != 0 {
         return Error(Undeclared(clone(found[0].0)))
     }
+    for hop in d.hops {
+        return Error(Undeclared(clone(hop.table)))
+    }
+    for name in d.compacts {
+        return Error(Undeclared(clone(name)))
+    }
     Ok(())
 }
 
@@ -734,6 +767,19 @@ pub fn refuse_undeclared(mut d: Declare) -> Result[(), Error] {
     }
     if list.len(found) != 0 {
         return Error(Undeclared(clone(found[0].0)))
+    }
+    let mut stated: List[String] = list.new()
+    for hop in d.hops {
+        list.push(mut stated, clone(hop.table))
+    }
+    for name in d.compacts {
+        list.push(mut stated, clone(name))
+    }
+    for name in stated {
+        refuse_statement(mut d.plan, HopUndeclared, name, None)
+    }
+    if list.len(stated) != 0 {
+        return Error(Undeclared(clone(stated[0])))
     }
     Ok(())
 }
@@ -940,4 +986,276 @@ fn stage_rename(mut plan: SchemaPlan, old_key: Bytes, to: String) -> Result[(), 
         mut plan.schema.next_node))?
     let next_table = plan.schema.next_table
     keep_schema(mut plan, take roots, live_bytes + txn.entry(new_key, value), next_table)
+}
+
+/// States a hop for the table `name` (§1.2 "Evolving rows"). It comes before
+/// the declaration of `name`. In `Migrate`, a store whose table `name` has a
+/// newest stored schema that `O` reads (with every older number, by SEM-10)
+/// and that is not the declared type has every row carried through this hop,
+/// and through the hops whose input is its output, to the declared type, and
+/// written once as a new incarnation of the table with one schema number. A
+/// store at any other shape is left to the declaration. Two hops of one table
+/// with one input type are refused (SE207), as is a hop stated below the
+/// declaration of its table (SE206) and a line that does not reach the
+/// declared type (SE208). A hop that returns an error fails the declaration.
+pub fn evolve[O: codec, N: codec, A](mut d: Declare, name: String, hop: StaticFn[fn(take O) ->
+    Result[N, A]]) -> Result[(), Error] {
+    failure_result_from_rep(catalog.declaration_name(name))?
+    if d.failed {
+        return Error(MigrationFault)
+    }
+    stated_early(mut d, name)?
+    let input_codec: std.codec.Codec[O] = std.codec.of()
+    let output_codec: std.codec.Codec[N] = std.codec.of()
+    let mut input: Bytes = list.new()
+    std.codec.schema(input_codec, mut input) ?=> |_| Schema(0)
+    let mut output: Bytes = list.new()
+    std.codec.schema(output_codec, mut output) ?=> |_| Schema(0)
+    for held in d.hops {
+        if held.table == name && held.input == input {
+            d.failed = true
+            refuse_statement(mut d.plan, HopFork, name, None)
+            return Error(Exists(failure_result_from_rep(catalog.named(name))?))
+        }
+    }
+    let step: own[send] fn(Bytes) -> Result[Bytes, types.Failure] = fn(raw: Bytes) -> Result[Bytes,
+        types.Failure] {
+        let old = std.codec.decode(input_codec, raw) ?=> |_| MigrationFault
+        hop_value(hop, output_codec, take old)
+    }
+    let schema: Bytes = clone(input)
+    let owner: String = clone(name)
+    let entry: own[send] fn(indexes.Catalog) -> Option[own[send] fn(Bytes) -> Result[Bytes,
+        types.Failure]] = fn(c: indexes.Catalog) -> Option[own[send] fn(Bytes) -> Result[Bytes,
+        types.Failure]] {
+        let mut quiet = no_evolution()
+        let Ok(take resolved) = readers(input_codec, c, c.next, schema, mut quiet, owner, 0) else {
+            return None
+        }
+        let id = c.id
+        Some(fn(stored: Bytes) -> Result[Bytes, types.Failure] {
+            let old = read_row_value(resolved, id, stored)?
+            hop_value(hop, output_codec, take old)
+        })
+    }
+    list.push(mut d.hops, DeclaredHop(table: clone(name), input: take input, output: take output,
+        step: take step, entry: take entry))
+    Ok(())
+}
+
+/// States that the table `name` is brought to one schema number (§1.2
+/// "Evolving rows"). It comes before the declaration of `name`. In `Migrate`,
+/// a store whose table `name` holds more than one stored schema number has
+/// every row read at the declared type and written once as a new incarnation
+/// with one number. A store with one number, or none, is left alone.
+pub fn compact(mut d: Declare, name: String) -> Result[(), Error] {
+    failure_result_from_rep(catalog.declaration_name(name))?
+    if d.failed {
+        return Error(MigrationFault)
+    }
+    stated_early(mut d, name)?
+    for held in d.compacts {
+        if held == name {
+            return Ok(())
+        }
+    }
+    list.push(mut d.compacts, clone(name))
+    Ok(())
+}
+
+// An `evolve` or `compact` line below the declaration of its table (SE206).
+fn stated_early(mut d: Declare, name: String) -> Result[(), Error] {
+    let Some((_, id)) = stored_collection(d, name)? else {
+        return Ok(())
+    }
+    if !map.contains(d.tables, id) {
+        return Ok(())
+    }
+    d.failed = true
+    refuse_statement(mut d.plan, HopLate, name, Some(id))
+    Error(Exists(failure_result_from_rep(catalog.named(name))?))
+}
+
+fn hop_value[O, N, A](hop: StaticFn[fn(take O) -> Result[N, A]], output: std.codec.Codec[N],
+    take old: O) -> Result[Bytes, types.Failure] {
+    let new = match (code.callable(hop))(take old) {
+        Ok(take value) => take value,
+        Error(_) => return Error(MigrationFault),
+    }
+    let mut out: Bytes = list.new()
+    std.codec.encode(output, mut out, new) ?=> |_| Limit(Value)
+    Ok(take out)
+}
+
+// The hops and the `compact` statement of the table `name`, taken out of the
+// declaration as the table is declared.
+fn take_evolution(mut d: Declare, name: String) -> (List[DeclaredHop], bool) {
+    let mut line: List[DeclaredHop] = list.new()
+    let mut others: List[DeclaredHop] = list.new()
+    for take hop in replace(mut d.hops, list.new()) {
+        if hop.table == name {
+            list.push(mut line, take hop)
+        } else {
+            list.push(mut others, take hop)
+        }
+    }
+    d.hops = take others
+    let mut compacted = false
+    let mut rest: List[String] = list.new()
+    for take held in replace(mut d.compacts, list.new()) {
+        if held == name {
+            compacted = true
+        } else {
+            list.push(mut rest, take held)
+        }
+    }
+    d.compacts = take rest
+    (take line, compacted)
+}
+
+// Every hop's output is the declared type or another hop's input, so each
+// line ends at the declared type (SE208). Inputs are distinct (`evolve`), so
+// a line never forks; a hop whose output is its own line's input loops, and
+// is refused as not reaching the declared type.
+fn check_line(mut d: Declare, name: String, line: List[DeclaredHop], declared: Bytes) -> Result[(),
+    Error] {
+    for hop in line {
+        let mut at: Bytes = clone(hop.output)
+        let mut steps = 0u64
+        while at != declared limit list.len(line) + 1 {
+            let mut onward: Option[u64] = None
+            for slot in 0u64 .. list.len(line) {
+                if line[slot].input == at {
+                    onward = Some(slot)
+                }
+            }
+            steps += 1
+            let Some(found) = onward else {
+                d.failed = true
+                refuse_statement(mut d.plan, HopLine, name, None)
+                return Error(Exists(failure_result_from_rep(catalog.named(name))?))
+            }
+            if steps > list.len(line) {
+                d.failed = true
+                refuse_statement(mut d.plan, HopLine, name, None)
+                return Error(Exists(failure_result_from_rep(catalog.named(name))?))
+            }
+            at = clone(line[found].output)
+        }
+    }
+    Ok(())
+}
+
+// Select and stage the rewrite of the stored table `name` (§1.2 "Evolving
+// rows"). The entry is the one hop whose input type reads every stored
+// number; the rest of the line follows by schema to the declared type. With
+// no entry, a `compact` of a table with more than one number reads each row
+// at the declared type. Either way the table becomes a new incarnation whose
+// rows are all at one new number.
+fn evolve_stored[V](mut d: Declare, name: String, lookup_key: Bytes, value: std.codec.Codec[V],
+    declared: Bytes, take line: List[DeclaredHop], compacted: bool) -> Result[(), Error] {
+    let c = {
+        let Some(record) = pages.get_page_row(d.plan.schema.roots.catalog, lookup_key) else {
+            return Ok(())
+        }
+        failure_result_from_rep(indexes.decode_catalog_row(lookup_key, record))?
+    }
+    let mut newest = 0u64
+    for slot in 1u64 .. list.len(c.schemas) {
+        if c.schemas[slot].number > c.schemas[newest].number {
+            newest = slot
+        }
+    }
+    let at_declared = list.len(c.schemas) != 0 && c.schemas[newest].schema == declared
+    let number = c.next
+    let value_limit = d.plan.schema.value_limit
+    let mut convert: Option[own[send] fn(Bytes, Bytes) -> Result[Option[(Bytes, Bytes)],
+        types.Failure]] = None
+    let mut hopped = false
+    let mut cause = "evolve"
+    if !at_declared {
+        let mut readable: List[(own[send] fn(Bytes) -> Result[Bytes, types.Failure], u64)] =
+            list.new()
+        for slot in 0u64 .. list.len(line) {
+            if let Some(take reads) = (line[slot].entry)(c) {
+                list.push(mut readable, (take reads, slot))
+            }
+        }
+        if list.len(readable) > 1 {
+            refuse_collection(mut d.plan, HopFork, name, c.id)
+            return Error(Exists(failure_result_from_rep(catalog.named(name))?))
+        }
+        if let Some((take first, slot)) = list.pop(mut readable) {
+            hopped = true
+            let mut order: List[u64] = list.new()
+            let mut at: Bytes = clone(line[slot].output)
+            // check_line proved that the line reaches the declared type.
+            while at != declared limit list.len(line) {
+                for onward in 0u64 .. list.len(line) {
+                    if line[onward].input == at {
+                        list.push(mut order, onward)
+                        at = clone(line[onward].output)
+                        break
+                    }
+                }
+            }
+            let mut steps: List[own[send] fn(Bytes) -> Result[Bytes, types.Failure]] = list.new()
+            let mut held: List[Option[DeclaredHop]] = list.new()
+            for take hop in take line {
+                list.push(mut held, Some(take hop))
+            }
+            for onward in order {
+                let Some(DeclaredHop(step: take step, ..)) = replace(mut held[onward], None) else {
+                    return Error(MigrationFault)
+                }
+                list.push(mut steps, take step)
+            }
+            convert = Some(fn(key: Bytes, stored: Bytes) -> Result[Option[(Bytes, Bytes)],
+                types.Failure] {
+                let mut carried = first(stored)?
+                for step in steps {
+                    carried = step(carried)?
+                }
+                Ok(Some((types.copied(key)?, tag_value(number, carried, value_limit)?)))
+            })
+        }
+    }
+    if !hopped && compacted && list.len(c.schemas) > 1 {
+        let mut current = number
+        for old in c.schemas {
+            if old.schema == declared {
+                current = old.number
+            }
+        }
+        let mut quiet = no_evolution()
+        let resolved = readers(value, c, current, declared, mut quiet, name, 0)?
+        let id = c.id
+        cause = "compact"
+        convert = Some(fn(key: Bytes, stored: Bytes) -> Result[Option[(Bytes, Bytes)],
+            types.Failure] {
+            let row = read_row_value(resolved, id, stored)?
+            let mut encoded: Bytes = list.new()
+            std.codec.encode(value, mut encoded, row) ?=> |_| Limit(Value)
+            Ok(Some((types.copied(key)?, tag_value(number, encoded, value_limit)?)))
+        })
+    }
+    let Some(take rewrite) = take convert else {
+        return Ok(())
+    }
+    stage_incarnation(mut d.plan, Rewrite(from: c.id, from_key: failure_result_from_rep(
+        catalog.catalog_key_handle(failure_result_from_rep(types.copied(lookup_key))?))?,
+        number: number, to_name: clone(name), target: failure_result_from_rep(types.copied(
+        lookup_key))?, key_schema: failure_result_from_rep(types.copied(c.key))?, schema: clone(
+        declared), cause: Some(cause)), take rewrite)
+}
+
+// A value encoded at the declared type, tagged with its schema number.
+fn tag_value(number: u16, value: Bytes, limit: u64) -> Result[Bytes, types.Failure] {
+    let mut out: Bytes = list.with_capacity(2 + list.len(value))
+    types.capacity(format.le(mut out, int.widen(number), 2))?
+    list.append(mut out, value)
+    if list.len(out) > limit {
+        return Error(Limit(Value))
+    }
+    Ok(take out)
 }

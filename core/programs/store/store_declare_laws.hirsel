@@ -974,8 +974,8 @@ fn ev4_row(db: Db, t: Table[u64, u64], key: u64) -> Result[Option[u64], Error] w
 }
 
 // One refusal with this code and collection, and nothing committed.
-fn ev4_refused(mut db: Db, tasks: Tasks, schema: StaticFn[fn(mut Declare) -> Result[Table[u64, u64],
-    Error]], code_wanted: String, collection: String, rows: u64) -> Result[bool, Error] waits {
+fn ev4_refused[H](mut db: Db, tasks: Tasks, schema: StaticFn[fn(mut Declare) -> Result[H, Error]],
+    code_wanted: String, collection: String, rows: u64) -> Result[bool, Error] waits {
     let head = version(snapshot(db))
     let plan = plan_evolution(db, tasks, None, schema)?
     if list.len(plan.refusals) != 1 || refusal_code(plan.refusals[0].reason) != code_wanted ||
@@ -1095,4 +1095,266 @@ fn ev4_both(mut d: Declare) -> Result[Table[u64, u64], Error] {
     let _ = ev4_named(mut d, "items")?
     renamed(mut d, "old", "new")?
     ev4_new(mut d)
+}
+
+// EV-4 and EV-5 for `evolve` and `compact`. `rows` was written at EvOne and
+// then at EvTwo, and is declared at EvRow. The kept types read each written
+// shape under its path, and the hops carry 1 to 2 and 2 to 3.
+type EvOne: codec {
+    a: u64
+}
+
+type EvTwo: codec {
+    a: u64,
+    b: u64
+}
+
+type EvRow: codec {
+    a: u64,
+    b: u64,
+    c: u64
+}
+
+type EvKeptOne: codec was store.EvOne {
+    a: u64
+}
+
+type EvKeptTwo: codec was store.EvTwo {
+    a: u64,
+    b: u64
+}
+
+// A structural successor of EvTwo, so a table written at both holds two numbers.
+type EvWide: codec was store.EvTwo {
+    a: u64,
+    b: u64,
+    c: u64 = 9
+}
+
+fn ev_one_to_two(take o: EvKeptOne) -> Result[EvKeptTwo, ()] {
+    Ok(EvKeptTwo(a: o.a, b: o.a * 2))
+}
+
+fn ev_two_to_row(take o: EvKeptTwo) -> Result[EvRow, ()] {
+    Ok(EvRow(a: o.a, b: o.b, c: o.a + o.b))
+}
+
+fn ev_declared[V: codec](mut d: Declare, name: String) -> Result[Table[u64, V], Error] {
+    let value: std.codec.Codec[V] = std.codec.of()
+    let declared = declare_table(mut d, name, std.codec.key_u64(), value)?
+    finish(mut d, take declared)
+}
+
+fn ev_write_one(mut d: Declare) -> Result[Table[u64, EvOne], Error] {
+    ev_declared(mut d, "rows")
+}
+
+fn ev_write_two(mut d: Declare) -> Result[Table[u64, EvTwo], Error] {
+    ev_declared(mut d, "rows")
+}
+
+fn ev_write_wide(mut d: Declare) -> Result[Table[u64, EvWide], Error] {
+    ev_declared(mut d, "rows")
+}
+
+// The release under test: the line 1 to 2 to 3 above the declaration.
+fn ev_release(mut d: Declare) -> Result[Table[u64, EvRow], Error] {
+    evolve(mut d, "rows", code.describe(ev_one_to_two))?
+    evolve(mut d, "rows", code.describe(ev_two_to_row))?
+    ev_declared(mut d, "rows")
+}
+
+// A line whose last hop returns EvKeptTwo, not the declared EvRow.
+fn ev_short(mut d: Declare) -> Result[Table[u64, EvRow], Error] {
+    evolve(mut d, "rows", code.describe(ev_one_to_two))?
+    ev_declared(mut d, "rows")
+}
+
+fn ev_compacted(mut d: Declare) -> Result[Table[u64, EvWide], Error] {
+    compact(mut d, "rows")?
+    ev_declared(mut d, "rows")
+}
+
+fn ev_put[V: inert](mut db: Db, t: Table[u64, V], k: u64, v: V) -> Result[(), Error] waits {
+    let out = run(mut db, None, (copy_env(t), copy_env(k), copy_env(v)), fn(mut tx, call_env) ->
+        Result[(), Error] {
+        put(mut tx, call_env.0, call_env.1, call_env.2)
+    })?
+    let Committed(_) = out else {
+        fail("EV-4: the rows before were not written")
+    }
+    Ok(())
+}
+
+fn ev_get[V](db: Db, t: Table[u64, V], k: u64) -> Result[Option[V], Error] waits {
+    get(result.unwrap(reader(db, 0u64)), snapshot(db), t, k)
+}
+
+fn ev_row(db: Db, t: Table[u64, EvRow], k: u64, a: u64, b: u64, c: u64) -> Result[bool,
+    Error] waits {
+    let Some(row) = ev_get(db, t, k)? else {
+        return Ok(false)
+    }
+    Ok(row.a == a && row.b == b && row.c == c)
+}
+
+fn ev_numbers[V](db: Db, t: Table[u64, V]) -> Result[u64, Error] {
+    Ok(list.len(catalog_entry(db, t.catalog_key)?.schemas))
+}
+
+// The one build a plan holds, with its cause and rows written, and no refusal.
+fn ev_one_build(plan: EvolutionPlan, cause: String, written: u64) -> bool {
+    let mut builds = 0u64
+    for each in plan.steps {
+        match each {
+            Builds(b) => if b.cause == Some(clone(cause)) && b.index == None && b.written ==
+                written {
+                builds += 1
+            },
+            Resolves(_, _, _) => (),
+            _ => return false,
+        }
+    }
+    builds == 1 && list.len(plan.refusals) == 0
+}
+
+fn ev_plans_nothing(plan: EvolutionPlan) -> bool {
+    list.len(plan.steps) == 0 && list.len(plan.refusals) == 0
+}
+
+// EV-4, `evolve` and `compact`: a hop applies to the store whose newest
+// stored shape is its input and to no other. A store at shape 1 and a store
+// at shape 2 both end at the literal rows at shape 3, written once, under one
+// schema number; a store at shape 3 and a blank store are untouched; the
+// second run plans nothing. `compact` rewrites a table of two numbers once.
+// Mutants, each red here: only the entry hop of a line runs (the store at
+// shape 1 ends at EvKeptTwo's bytes); `compact` applies at one number (the
+// second run plans a build).
+@test
+fn test_evolve_stored_shape(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    let mut blank = test_db(c, 1073741824)
+    let blank_plan = plan_evolution(blank, tasks, None, code.describe(ev_release))?
+    if list.len(blank_plan.steps) != 1 || list.len(blank_plan.refusals) != 0 {
+        fail("EV-4: a blank store plans more than creating `rows`")
+    }
+    let Creates(_) = blank_plan.steps[0] else {
+        fail("EV-4: a blank store plans a hop")
+    }
+    let at_three = bind_declaration(mut blank, Migrate, ev_release)?
+    ev_put(mut blank, at_three, 1, EvRow(a: 1, b: 2, c: 4))?
+    let three_head = version(snapshot(blank))
+    if !ev_plans_nothing(plan_evolution(blank, tasks, None, code.describe(ev_release))?) {
+        fail("EV-4: a store at the declared shape plans a step")
+    }
+    let kept = bind_declaration(mut blank, Migrate, ev_release)?
+    if version(snapshot(blank)) != three_head || !ev_row(blank, kept, 1, 1, 2, 4)? {
+        fail("EV-4: a store at the declared shape was changed")
+    }
+    // Shape 1: both hops, in order.
+    let mut one = test_db(c, 1073741824)
+    let written_one = bind_declaration(mut one, Migrate, ev_write_one)?
+    ev_put(mut one, written_one, 1, EvOne(a: 5))?
+    ev_put(mut one, written_one, 2, EvOne(a: 7))?
+    let one_head = version(snapshot(one))
+    if !ev_one_build(plan_evolution(one, tasks, None, code.describe(ev_release))?, "evolve", 2) ||
+        version(snapshot(one)) != one_head {
+        fail("EV-4: the store at shape 1 does not plan one evolve build of 2 rows")
+    }
+    let from_one = bind_declaration(mut one, Migrate, ev_release)?
+    if version(snapshot(one)) != one_head + 1 || !ev_row(one, from_one, 1, 5, 10, 15)? || !ev_row(
+        one, from_one, 2, 7, 14, 21)? || ev_numbers(one, from_one)? != 1 {
+        fail("EV-4: the store at shape 1 does not hold the literal rows at shape 3")
+    }
+    if !ev_plans_nothing(plan_evolution(one, tasks, None, code.describe(ev_release))?) {
+        fail("EV-4: the second run plans a step")
+    }
+    let again = bind_declaration(mut one, Migrate, ev_release)?
+    if version(snapshot(one)) != one_head + 1 || !ev_row(one, again, 2, 7, 14, 21)? {
+        fail("EV-4: the second run changed the store")
+    }
+    // Shape 2: the second hop alone; the first would make b = 2a.
+    let mut two = test_db(c, 1073741824)
+    let written_two = bind_declaration(mut two, Migrate, ev_write_two)?
+    ev_put(mut two, written_two, 1, EvTwo(a: 5, b: 3))?
+    let from_two = bind_declaration(mut two, Migrate, ev_release)?
+    if !ev_row(two, from_two, 1, 5, 3, 8)? || ev_numbers(two, from_two)? != 1 {
+        fail("EV-4: the store at shape 2 does not hold the literal row at shape 3")
+    }
+    // A line that does not reach the declared type is refused on every store.
+    if !ev4_refused(mut blank, tasks, code.describe(ev_short), "SE208", "rows", 0)? {
+        fail("EV-4: a line that stops short of the declared type is not refused")
+    }
+    // `compact`: two numbers become one, once.
+    let mut wide = test_db(c, 1073741824)
+    let narrow = bind_declaration(mut wide, Migrate, ev_write_two)?
+    ev_put(mut wide, narrow, 1, EvTwo(a: 5, b: 3))?
+    let widened = bind_declaration(mut wide, Migrate, ev_write_wide)?
+    ev_put(mut wide, widened, 2, EvWide(a: 1, b: 1, c: 1))?
+    if ev_numbers(wide, widened)? != 2 || !ev_plans_nothing(plan_evolution(wide, tasks, None,
+        code.describe(ev_write_wide))?) {
+        fail("EV-4: the structural change was not two numbers with nothing to plan")
+    }
+    if !ev_one_build(plan_evolution(wide, tasks, None, code.describe(ev_compacted))?, "compact",
+        2) {
+        fail("EV-4: compact over two numbers does not plan one build of 2 rows")
+    }
+    let compacted = bind_declaration(mut wide, Migrate, ev_compacted)?
+    if ev_numbers(wide, compacted)? != 1 {
+        fail("EV-4: compact did not leave one number")
+    }
+    let (Some(r1), Some(r2)) = (ev_get(wide, compacted, 1)?, ev_get(wide, compacted, 2)?) else {
+        fail("EV-4: compact lost a row")
+    }
+    if r1.a != 5 || r1.b != 3 || r1.c != 9 || r2.a != 1 || r2.c != 1 {
+        fail("EV-4: compact changed a row")
+    }
+    if !ev_plans_nothing(plan_evolution(wide, tasks, None, code.describe(ev_compacted))?) {
+        fail("EV-4: compact at one number plans a build")
+    }
+    Ok(())
+}
+
+// EV-5 on the standalone install: for n rows at L75's boundaries the rows
+// after the install equal the literal hop of each row, the plan commits
+// nothing, and the table holds one number. Mutant, red at 4,097 rows: the
+// rewrite's cursor stops after 4,096 rows.
+@test
+fn test_evolve_build_boundaries(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    let sizes: Inline[u64, 6] =[0, 1, 4095, 4096, 4097, 3 * 4096 + 1]
+    for n in sizes {
+        let mut db = test_db(c, 1073741824)
+        let written = bind_declaration(mut db, Migrate, ev_write_one)?
+        let mut start = 0u64
+        while start < n limit n + 1 {
+            let end = order.min(n, start + 4096)
+            for k in start .. end {
+                ev_put(mut db, written, k, EvOne(a: k * 3 + 1))?
+            }
+            start = end
+        }
+        let head = version(snapshot(db))
+        let _ = plan_evolution(db, tasks, None, code.describe(ev_release))?
+        if version(snapshot(db)) != head {
+            fail("EV-5: planning the evolve committed")
+        }
+        let evolved = bind_declaration(mut db, Migrate, ev_release)?
+        if ev_numbers(db, evolved)? != 1 {
+            fail("EV-5: the evolved table holds more than one number")
+        }
+        let r = result.unwrap(reader(db, 0u64))
+        let s = snapshot(db)
+        for k in 0u64 .. n {
+            let a = k * 3 + 1
+            let Some(row) = get(r, s, evolved, k)? else {
+                fail("EV-5: a row was lost")
+            }
+            if row.a != a || row.b != a * 2 || row.c != a * 3 {
+                fail("EV-5: a row is not the literal hop")
+            }
+        }
+        if let Some(_) = get(r, s, evolved, n)? {
+            fail("EV-5: a row was added")
+        }
+    }
+    Ok(())
 }

@@ -324,37 +324,89 @@ fn stage_migrate[K, V, K2, V2](mut plan: SchemaPlan, take from: Table[K, V], to_
             return Error(Exists(failure_result_from_rep(catalog.named(to_name))?))
         }
     }
-    if meta.next == 65535 {
+    let mut key_schema: Bytes = list.new()
+    std.codec.key_schema(to_key, mut key_schema) ?=> |_| Schema(0)
+    let mut schema: Bytes = list.new()
+    std.codec.schema(to_value, mut schema) ?=> |_| Schema(0)
+    let from_id = from.id
+    let from_key = arc.share(from.catalog_key)
+    let number = meta.next
+    let value_limit = plan.schema.value_limit
+    let convert_row: own[send] fn(Bytes, Bytes) -> Result[Option[(Bytes, Bytes)], types.Failure] =
+        fn(key_bytes: Bytes, raw_val: Bytes) -> Result[Option[(Bytes, Bytes)], types.Failure] {
+        let decoded_key = catalog.decoded(std.codec.decode_key(from.key, key_bytes))?
+        let decoded_val = failure_result_to_rep(row_value(from.readers, from_id, raw_val))?
+        match types.capacity(f(decoded_key, decoded_val))? {
+            Some((k2, v2)) => {
+                let encoded = catalog.encode_key(to_key, k2)?
+                if list.len(encoded) > 4092 {
+                    return Error(Limit(Key))
+                }
+                let mut out_val: Bytes = list.with_capacity(2 + std.codec.least(to_value))
+                types.capacity(format.le(mut out_val, int.widen(number), 2))?
+                std.codec.encode(to_value, mut out_val, v2) ?=> |_| Limit(Value)
+                if list.len(out_val) > value_limit {
+                    return Error(Limit(Value))
+                }
+                Ok(Some((take encoded, take out_val)))
+            },
+            None => Ok(None),
+        }
+    }
+    stage_incarnation(mut plan, Rewrite(from: from_id, from_key: take from_key, number: number,
+        to_name: clone(to_name), target: take target, key_schema: take key_schema,
+        schema: take schema, cause: None), take convert_row)
+}
+
+// The new incarnation one rewrite stages: `from`'s rows each pass once through
+// a converter that returns the new key and the value tagged with `number`.
+type Rewrite {
+    from: u32,
+    from_key: Arc[Bytes],
+    number: u16,
+    to_name: String,
+    target: Bytes,
+    key_schema: Bytes,
+    schema: Bytes,
+    cause: Option[String]
+}
+
+// Stage one rewrite as a new table id with a single stored number (§6.6).
+// A Tiered source defers it to the hot build. A Memory or Directory source
+// builds it here, bottom up (AP13).
+fn stage_incarnation(mut plan: SchemaPlan, take rewrite: Rewrite, take convert: own[send] fn(Bytes,
+    Bytes) -> Result[Option[(Bytes, Bytes)], types.Failure]) -> Result[(), Error] {
+    let Rewrite(from: from_id, from_key: take from_key, number, to_name: take to_name,
+        target: take target, key_schema: take key_schema, schema: take schema, cause: take cause) =
+        take rewrite
+    if number == 65535 {
         return Error(Limit(Value))
     }
     let tiered = failure_result_from_rep(transfer.table_is_tiered(plan.schema.roots.collections,
-        from.id))?
-    let source_rows = maintenance.collection_rows(plan.schema.roots.collections, from.id)
-    let olds = index_catalog_in(plan.schema.roots.catalog, from.id)?
+        from_id))?
+    let source_rows = maintenance.collection_rows(plan.schema.roots.collections, from_id)
+    let olds = index_catalog_in(plan.schema.roots.catalog, from_id)?
     let id = plan.schema.next_table
     plan.step_drift = true
     // 3150 F2: the source and its retired indexes supersede their ids. A
     // Tiered source's overlay is discarded once its rows are read.
     failure_result_from_rep(types.capacity(list.try_reserve(mut plan.schema.superseded, 1 +
         list.len(olds))))?
-    list.push(mut plan.schema.superseded, from.id)
+    list.push(mut plan.schema.superseded, from_id)
     for old in olds {
         list.push(mut plan.schema.superseded, old.id)
     }
+    let fp = std.codec.fingerprint_of(schema)
+    let mut schemas: List[catalog.ValueSchema] = list.new()
+    list.push(mut schemas, catalog.ValueSchema(number: number, fingerprint: fp,
+        schema: take schema))
+    let table_raw = encode_catalog(indexes.Catalog(record: CatalogTable, id: id, owner: 0, epoch: 1,
+        key: take key_schema, schemas: take schemas, next: number + 1, by: list.new(),
+        revision: list.new()))?
+    let shown = failure_result_from_rep(catalog.named(to_name))?
     if tiered {
         let mut roots = pages.share_roots(plan.schema.roots)
         let mut ids = plan.schema.next_node
-        let mut schema: Bytes = list.new()
-        std.codec.schema(to_value, mut schema) ?=> |_| Schema(0)
-        let fp = std.codec.fingerprint_of(schema)
-        let mut schemas: List[catalog.ValueSchema] = list.new()
-        list.push(mut schemas, catalog.ValueSchema(number: meta.next, fingerprint: fp,
-            schema: take schema))
-        let mut key_schema: Bytes = list.new()
-        std.codec.key_schema(to_key, mut key_schema) ?=> |_| Schema(0)
-        let table_raw = encode_catalog(indexes.Catalog(record: CatalogTable, id: id, owner: 0,
-            epoch: 1, key: take key_schema, schemas: take schemas, next: meta.next + 1,
-            by: list.new(), revision: list.new()))?
         let mut live_bytes = int.saturating_add(plan.schema.live, 126 + txn.entry(target,
             table_raw))
         failure_result_from_rep(transfer.define_empty_tiered_collection(mut roots.collections, id,
@@ -363,24 +415,8 @@ fn stage_migrate[K, V, K2, V2](mut plan: SchemaPlan, take from: Table[K, V], to_
         for old in olds {
             list.push(mut old_ids, old.id)
         }
-        let low = failure_result_from_rep(catalog.index_prefix(from.id))?
-        let high = failure_result_from_rep(catalog.index_prefix(from.id + 1))?
-        let mut catalog_rows = byte_cursor(roots.catalog, Included(take low), high)?
-        // Unbounded: walks a cursor until its rows run out.
-        while let Some((k, v)) = failure_result_from_rep(catalog.next_bytes(
-            mut catalog_rows))? forever {
-            if !plan.schema.retained {
-                live_bytes = int.saturating_sub(live_bytes, txn.entry(k, v))
-            }
-            failure_result_from_rep(catalog.remove_store_row(mut roots.catalog, k, mut ids))?
-        }
-        if let Some(raw) = pages.get_page_row(roots.catalog, from.catalog_key) {
-            if !plan.schema.retained {
-                live_bytes = int.saturating_sub(live_bytes, txn.entry(from.catalog_key, raw))
-            }
-        }
-        failure_result_from_rep(catalog.remove_store_row(mut roots.catalog, from.catalog_key,
-            mut ids))?
+        live_bytes = drop_source_catalog(mut roots, mut ids, from_id, from_key, live_bytes,
+            plan.schema.retained)?
         roots = failure_result_from_rep(catalog.catalog_insert(mut ids, roots, target, table_raw))?
         plan.schema.next_node = ids
         // A hot build draws the target's two scratch ids with it (§13.10a).
@@ -393,59 +429,33 @@ fn stage_migrate[K, V, K2, V2](mut plan: SchemaPlan, take from: Table[K, V], to_
             return Error(Limit(Ids))
         }
         keep_schema(mut plan, take roots, live_bytes, next_table)?
-        record_migrate_source(mut plan, from.id, id)?
+        record_migrate_source(mut plan, from_id, id)?
         let preview_slot: Option[u64] = if plan.evolution.planning {
             let slot = list.len(plan.evolution.builds)
-            list.push(mut plan.evolution.builds, Build(table: failure_result_from_rep(catalog.named(
-                to_name))?, index: None, cause: None, read: 0, written: 0, deferred: Some(
-                source_rows)))
+            list.push(mut plan.evolution.builds, Build(table: clone(shown), index: None,
+                cause: take cause, read: 0, written: 0, deferred: Some(source_rows)))
             Some(slot)
         } else {
             None
         }
-        let from_id = from.id
-        let number = meta.next
-        let value_limit = plan.schema.value_limit
-        let convert_row: own[send] fn(Bytes, Bytes) -> Result[Option[(Bytes, Bytes)],
-            types.Failure] = fn(key_bytes: Bytes, raw_val: Bytes) -> Result[Option[(Bytes, Bytes)],
-            types.Failure] {
-            let decoded_key = catalog.decoded(std.codec.decode_key(from.key, key_bytes))?
-            let decoded_val = failure_result_to_rep(row_value(from.readers, from_id, raw_val))?
-            match types.capacity(f(decoded_key, decoded_val))? {
-                Some((k2, v2)) => {
-                    let encoded = catalog.encode_key(to_key, k2)?
-                    if list.len(encoded) > 4092 {
-                        return Error(Limit(Key))
-                    }
-                    let mut out_val: Bytes = list.new()
-                    types.capacity(format.le(mut out_val, int.widen(number), 2))?
-                    std.codec.encode(to_value, mut out_val, v2) ?=> |_| Limit(Value)
-                    if list.len(out_val) > value_limit {
-                        return Error(Limit(Value))
-                    }
-                    Ok(Some((take encoded, take out_val)))
-                },
-                None => Ok(None),
-            }
-        }
         failure_result_from_rep(types.capacity(list.try_reserve(mut plan.pending_migrates, 1)))?
         list.push(mut plan.pending_migrates, transfer.DeferredMigrate(from_id: from_id, to_id: id,
-            to_name: failure_result_from_rep(catalog.named(to_name))?, olds: take old_ids,
-            convert: take convert_row, preview_slot: preview_slot))
+            to_name: take shown, olds: take old_ids, convert: take convert,
+            preview_slot: preview_slot))
         return Ok(())
     }
     let base = pages.share_roots(plan.schema.roots)
     let mut ids = plan.schema.next_node
-    let built = migrate_build(plan.schema.roots.collections, take base, mut ids, plan.schema.live,
-        plan.schema.ceiling, plan.schema.retained, from, olds, to_name, to_key, to_value, f, id,
-        meta.next, target, plan.schema.value_limit)
+    let built = rewrite_build(plan.schema.roots.collections, take base, mut ids, plan.schema.live,
+        plan.schema.ceiling, plan.schema.retained, from_id, from_key, olds, clone(shown), convert,
+        id, target, table_raw)
     plan.schema.next_node = ids
     let catalog.Built(roots: take roots, live: live_bytes, read, written) = built?
     keep_schema(mut plan, take roots, live_bytes, id + 1)?
-    record_migrate_source(mut plan, from.id, id)?
+    record_migrate_source(mut plan, from_id, id)?
     if plan.evolution.planning {
-        list.push(mut plan.evolution.builds, Build(table: failure_result_from_rep(catalog.named(
-            to_name))?, index: None, cause: None, read: read, written: written, deferred: None))
+        list.push(mut plan.evolution.builds, Build(table: shown, index: None, cause: take cause,
+            read: read, written: written, deferred: None))
     }
     Ok(())
 }

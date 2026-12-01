@@ -1280,61 +1280,34 @@ fn catalog_index_handle[J, K, V, P](catalog_tree: pages.PageTree, t: Table[K, V]
         payload: take payload, payload_codec: payload_codec, public: public, lendable: lendable))
 }
 
-// AP13. Collect and admit the encoded workspace, sort the destination
-// records, then build the table and each index bottom up.
-fn migrate_build[K, V, K2, V2](source: pages.PageTree, take base: pages.Roots, mut ids: u64,
-    start: u64, ceiling: u64, retained: bool, from: Table[K, V], olds: List[indexes.Catalog],
-    to_name: String, to_key: std.codec.Key[K2], to_value: std.codec.Codec[V2], f: fn(K, V) ->
-    Result[Option[(K2, V2)], Capacity], id: u32, number: u16, target: Bytes, value_limit: u64) ->
-    Result[catalog.Built, Error] {
+// AP13. Collect and admit the converted workspace, sort the destination
+// records, then build the table bottom up. `convert` returns each row's
+// encoded key and tagged value, or None to drop it.
+fn rewrite_build(source: pages.PageTree, take base: pages.Roots, mut ids: u64, start: u64,
+    ceiling: u64, retained: bool, from_id: u32, from_key: Arc[Bytes], olds: List[indexes.Catalog],
+    take to_name: String, convert: own[send] fn(Bytes, Bytes) -> Result[Option[(Bytes, Bytes)],
+    types.Failure], id: u32, target: Bytes, table_raw: Bytes) -> Result[catalog.Built, Error] {
     let mut roots = take base
-    let mut schema: Bytes = list.new()
-    std.codec.schema(to_value, mut schema) ?=> |_| Schema(0)
-    let fp = std.codec.fingerprint_of(schema)
-    let mut schemas: List[catalog.ValueSchema] = list.new()
-    list.push(mut schemas, catalog.ValueSchema(number: number, fingerprint: fp,
-        schema: take schema))
-    let mut key_schema: Bytes = list.new()
-    std.codec.key_schema(to_key, mut key_schema) ?=> |_| Schema(0)
-    let table_raw = encode_catalog(indexes.Catalog(record: CatalogTable, id: id, owner: 0, epoch: 1,
-        key: take key_schema, schemas: take schemas, next: number + 1, by: list.new(),
-        revision: list.new()))?
     let mut live_bytes = int.saturating_add(start, 126 + txn.entry(target, table_raw))
     let mut workspace = live_bytes
     failure_result_from_rep(catalog.over_ceiling(workspace, ceiling))?
     let Some(source_root) = page_layout.collection_child(source.root, failure_result_from_rep(
-        catalog.prefix(from.id))?) else {
-        return Error(Stale(from.id))
+        catalog.prefix(from_id))?) else {
+        return Error(Stale(from_id))
     }
     let (source_rows, _) = page_layout.totals(source_root)
     let mut original = page_layout.cursor_open(source_root, None, true, false)
     let mut new_rows: List[page_layout.Row] = list.new()
     loop forever {
-        // Unbounded: decodes each source row in place, with no owned copy, until rows run out.
+        // Unbounded: converts each source row in place until rows run out.
         let read = page_layout.cursor_read(mut original, scoped fn(key: Bytes, raw: Bytes) ->
-            Result[(K, V, u64), Error] {
-            let decoded_key = failure_result_from_rep(catalog.decoded(std.codec.decode_key(from.key,
-                key)))?
-            Ok((take decoded_key, row_value(from.readers, from.id, raw)?, list.len(raw)))
+            Result[Option[(Bytes, Bytes)], types.Failure] {
+            convert(key, raw)
         })
         let Some(take found) = take read else {
             break
         }
-        let (take k, take v, source_width) = found?
-        if let Some((k2, v2)) = failure_result_from_rep(types.capacity(f(k, v)))? {
-            let encoded = failure_result_from_rep(catalog.encode_key(to_key, k2))?
-            if list.len(encoded) > 4092 {
-                return Error(Limit(Key))
-            }
-            // The source row's width sizes the buffer, so an upgrade that keeps
-            // the row's size encodes it with no regrowth.
-            let width = order.max(source_width, 2 + std.codec.least(to_value))
-            let mut raw: Bytes = list.with_capacity(order.min(width, value_limit))
-            failure_result_from_rep(types.capacity(format.le(mut raw, int.widen(number), 2)))?
-            std.codec.encode(to_value, mut raw, v2) ?=> |_| Limit(Value)
-            if list.len(raw) > value_limit {
-                return Error(Limit(Value))
-            }
+        if let Some((take encoded, take raw)) = failure_result_from_rep(take found)? {
             let charge = 62 + format.round8(4 + list.len(encoded)) + format.round8(list.len(raw))
             workspace = int.saturating_add(workspace, charge + 8)
             failure_result_from_rep(catalog.over_ceiling(workspace, ceiling))?
@@ -1346,14 +1319,14 @@ fn migrate_build[K, V, K2, V2](source: pages.PageTree, take base: pages.Roots, m
     failure_result_from_rep(maintenance.sort_bulk_rows(mut new_rows))?
     for slot in 1u64 .. list.len(new_rows) {
         if new_rows[slot - 1].key == new_rows[slot].key {
-            return Error(Exists(failure_result_from_rep(catalog.named(to_name))?))
+            return Error(Exists(take to_name))
         }
     }
     let written = list.len(new_rows)
     failure_result_from_rep(catalog.bulk_store_collection(mut roots.collections, id, 1, new_rows,
         mut ids))?
     let earlier = failure_result_from_rep(catalog.remove_store_collection(mut roots.collections,
-        from.id, mut ids))?
+        from_id, mut ids))?
     if !retained {
         live_bytes = int.saturating_sub(live_bytes, earlier)
     }
@@ -1364,8 +1337,22 @@ fn migrate_build[K, V, K2, V2](source: pages.PageTree, take base: pages.Roots, m
             live_bytes = int.saturating_sub(live_bytes, charge)
         }
     }
-    let low = failure_result_from_rep(catalog.index_prefix(from.id))?
-    let high = failure_result_from_rep(catalog.index_prefix(from.id + 1))?
+    live_bytes = drop_source_catalog(mut roots, mut ids, from_id, from_key, live_bytes, retained)?
+    roots = failure_result_from_rep(catalog.catalog_insert(mut ids, roots, target, table_raw))?
+    if !retained {
+        live_bytes = pages.one_page_account(roots)
+    }
+    failure_result_from_rep(catalog.over_ceiling(live_bytes, ceiling))?
+    Ok(catalog.Built(roots: take roots, live: live_bytes, read: source_rows, written: written))
+}
+
+// Remove a rewritten source's catalog row and its index catalog rows, and
+// return the live bytes less what they charged.
+fn drop_source_catalog(mut roots: pages.Roots, mut ids: u64, from_id: u32, from_key: Arc[Bytes],
+    start: u64, retained: bool) -> Result[u64, Error] {
+    let mut live_bytes = start
+    let low = failure_result_from_rep(catalog.index_prefix(from_id))?
+    let high = failure_result_from_rep(catalog.index_prefix(from_id + 1))?
     let mut catalog_rows = byte_cursor(roots.catalog, Included(take low), high)?
     while let Some((k, v)) = failure_result_from_rep(catalog.next_bytes(
         mut catalog_rows))? forever {
@@ -1375,18 +1362,13 @@ fn migrate_build[K, V, K2, V2](source: pages.PageTree, take base: pages.Roots, m
         }
         failure_result_from_rep(catalog.remove_store_row(mut roots.catalog, k, mut ids))?
     }
-    if let Some(raw) = pages.get_page_row(roots.catalog, from.catalog_key) {
+    if let Some(raw) = pages.get_page_row(roots.catalog, from_key) {
         if !retained {
-            live_bytes = int.saturating_sub(live_bytes, txn.entry(from.catalog_key, raw))
+            live_bytes = int.saturating_sub(live_bytes, txn.entry(from_key, raw))
         }
     }
-    failure_result_from_rep(catalog.remove_store_row(mut roots.catalog, from.catalog_key, mut ids))?
-    roots = failure_result_from_rep(catalog.catalog_insert(mut ids, roots, target, table_raw))?
-    if !retained {
-        live_bytes = pages.one_page_account(roots)
-    }
-    failure_result_from_rep(catalog.over_ceiling(live_bytes, ceiling))?
-    Ok(catalog.Built(roots: take roots, live: live_bytes, read: source_rows, written: written))
+    failure_result_from_rep(catalog.remove_store_row(mut roots.catalog, from_key, mut ids))?
+    Ok(live_bytes)
 }
 
 fn bucket(_k: u64, v: u64) -> Result[List[u64], Capacity] {

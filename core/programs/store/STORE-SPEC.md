@@ -239,6 +239,9 @@ pub fn seal_follower(f: Follower, take d: Declare) -> Result[(), Error]  // chec
 
 pub fn former(mut d: Declare, name: String) -> Result[(), Error]                 // "Former and renamed collections"
 pub fn renamed(mut d: Declare, from: String, to: String) -> Result[(), Error]
+pub fn evolve[O: codec, N: codec, A](mut d: Declare, name: String,               // "Evolving rows"
+        hop: StaticFn[fn(take O) -> Result[N, A]]) -> Result[(), Error]
+pub fn compact(mut d: Declare, name: String) -> Result[(), Error]
 
 pub opaque type Migration                        // not send: made by `declare_migration` only, in Migrate mode (AL4); no Place reaches it
 pub type CollectionKind: send = Table() | Cell() | Log() | SeqTable()
@@ -271,7 +274,7 @@ Renaming a sequence table preserves both IDs. Dropping it removes its rows, inde
 - On a disk store, a declaration whose `code.revision` or fingerprint is unavailable is `Missing("revision")`. A memory store stores the composite as absent and compares identities alone. PROG-9's revision covers the function's whole reachable checked IR, so it sees a body edit that the identity keeps.
 - **`Migrate`** stages, in order:
   1. each `former` and `renamed` statement, where the callback writes it ("Former and renamed collections", below);
-  2. each declared table: created if absent, and a new value schema appended if it resolves (D1);
+  2. each declared table: created if absent; else rewritten as a new incarnation if an `evolve` line reads its stored shape or a `compact` line names it ("Evolving rows", below); else a new value schema appended if it resolves (D1);
   3. each declared index: created if absent, rebuilt if its kind, key schema, payload schema, composite identity or projection revision differs, kept otherwise;
   4. each catalog index of a declared table that is not declared: dropped;
   5. each catalog table outside the reserved `hirsel.` namespace that is not declared: `Undeclared(name)`, and nothing commits.
@@ -394,7 +397,7 @@ PostgreSQL GIN keeps a short posting list with its term and moves larger lists t
   - The Readers are shared by one `Arc`, so a copy of a Table or Index never resolves again.
 - **Reading a row:** tag = current number, then `codec.decode`. Tag = an older number, then `codec.read` with that number's Reader. A tag the Readers do not hold is `Stale(table id)`.
 - The key schema must be byte-equal to the stored one. A change of key order is always `Schema`, and only `migrate_table` fixes it.
-- `migrate_table` writes every row as one new number and retires all older ones. It is the only way to drop an old schema. It gives the table, and each of its indexes, a new id (I3).
+- `evolve`, `compact` and `migrate_table` write every row as one new number and retire all older ones. They are the only ways to drop an old schema. Each gives the table, and each of its indexes, a new id (I3).
 
 **Former and renamed collections (SE-R3).** A declaration states what became of a collection it no longer declares under its stored name. Both statements are keyed by the stored shape: each compares its names with the staged catalog and changes it only when the catalog holds what the statement names, so the same release text installs on a fresh store, on a store that holds the old shape, and again on a store it already changed.
 - `former(mut d, name)` states that the declaration has no collection `name`. In `Migrate`, a stored `name` is deleted with its rows and indexes in the declaration's schema commit (H11, §3.5); a store without `name` is unchanged. In `Open` and `Follower` it changes nothing.
@@ -406,6 +409,18 @@ PostgreSQL GIN keeps a short posting list with its term and moves larger lists t
 - A name is checked as a declaration's is: an application name under `hirsel.` is `Missing(name)`. `renamed` with `from` equal to `to` is `Exists`.
 - Each statement applies to any application collection kind. A sequence table keeps both ids across `renamed`, and `former` removes its rows, indexes and companion in the same cut.
 - A statement that finds nothing plans nothing: a plan whose statements all find nothing has no `Drops` and no `Renames` step, and its install publishes only what the declarations below it stage (law EV-4).
+
+**Evolving rows (SE-R4).** A table whose value type changed in a way SEM-10 cannot resolve keeps its name and its rows through a line of hops. Like `renamed`, each statement is written above the declaration of its table and is keyed by the stored shape, so one release text installs on a fresh store, on a store at any earlier shape the line reads, and again on a store it already rewrote.
+- `evolve(mut d, name, hop)` states one hop, a static function from the stored type `O` to the next type `N`. Earlier types stay in the source as kept types, `type Old: codec was PATH { ... }`, each naming the paths its rows were stored under.
+- **Which hop runs.** In `Migrate`, when the newest stored schema of `name` is not the declared one, the entry hop is the one whose `O` resolves every stored number of the table (SEM-10, as a reader of each). Each row is decoded at its own number through `O`'s readers and carried through the entry hop, then through the hop whose input schema is the previous hop's output schema, until the declared type. It is written once as `name`'s new incarnation: a new table id, one value schema number, the stored key, and every declared index built over the new rows (I3). Schema bytes hold no `was` paths (SEM-10), so a kept type's bytes are its own and the hop is chosen by resolution, not by byte equality with the stored schema. A store whose newest schema is the declared one, a fresh store and a store no hop reads are left to the declaration (D1).
+- `compact(mut d, name)` states that a table holding more than one stored schema number is rewritten the same way with no hop: every row is read at the declared type and written as one number. With one number or none, it plans nothing.
+- The rewrite is a `Builds` step with cause `evolve` or `compact` and the counts read and written; it shows no `Drops` or `Creates`. A Memory or Directory store builds the new incarnation in the declaration's schema commit (AP13); a hot Tiered store builds it under the build pin (§13.10a). Either is one commit, so a declaration stopped before it commits leaves the table at its stored shape and the next run starts over.
+- A row whose new value would pass the value limit is `Limit(Value)`, and a hop that returns its own error ends the declaration with `MigrationFault`; neither commits anything.
+- **Refusals**, recorded as `EvolutionRefusal`s on the table:
+  - SE206 `HopLate`: the table is declared above an `evolve` or `compact` line that names it. Returned as `Exists(name)`.
+  - SE207 `HopFork`: two hops of the table have one input type, or two hops' input types both read the stored shape. Returned as `Exists(name)`.
+  - SE208 `HopLine`: following the hops from some hop's output does not reach the declared type. This is checked against the declaration, not the store, so it is refused on a fresh store too. Returned as `Exists(name)`.
+  - SE209 `HopUndeclared`: a line names a table that the declaration never declares. Reported by `seal` as `Undeclared(name)`.
 
 **The evolution plan (SE-R1).** `plan_evolution(db, tasks, configure, schema)` classifies a candidate declaration against the stored catalog and row counts (or a catalog snapshot's, below) and returns an `EvolutionPlan`. It takes a non-`mut` `Db`, stages what a `Migrate` declaration would stage, and publishes nothing. The plan is the verdict: a plan with no refusal and no `failure` is a declaration that activates, and a plan with a refusal is one that a `Migrate` declaration refuses with that refusal first.
 - **Steps**, in catalog order of the result: `Resolves(collection, n, rows)` (the declared value schema is appended as number n, and the collection's `rows` rows keep the numbers they were written in, read through SEM-10), `Creates(collection)`, `Builds(build)` (an index build with its `cause`, `read` and `written` counts and, for a hot Tiered build the plan does not run, `deferred: Some(rows)`; §13.10a), `Drops(collection, rows)` and `Renames(collection, to)`. A collection with a schema refusal has no `Resolves` step.
@@ -425,14 +440,18 @@ PostgreSQL GIN keeps a short posting list with its term and moves larger lists t
   | SE203 | `FormerDeclared` | a collection stated as former or renamed away is also declared | remove the `store.former` or `store.renamed` line, or declare the collection under another name |
   | SE204 | `RenamedBoth` | the old and the new name of a renamed collection are both stored | write `store.former(mut d, OLD)` to delete the old collection and its rows, or declare both collections |
   | SE205 | `RenamedLate` | the collection is declared above the `store.renamed` line that names it | move the `store.renamed` line above the declaration |
+  | SE206 | `HopLate` | the table is declared above the `store.evolve` or `store.compact` line that names it | move the line above the declaration of the table |
+  | SE207 | `HopFork` | two hops of the table read its stored shape | keep one hop for each stored shape: give the kept types the stored schemas exactly, or remove one hop |
+  | SE208 | `HopLine` | a hop's output is neither the declared type nor the input of another hop of the table | make the last hop of the line return the declared type, or add the hop from its output |
+  | SE209 | `HopUndeclared` | a `store.evolve` or `store.compact` line names a table that is not declared | declare the table, or remove the line |
   | SE301 | `UniqueConflict(keys)` | two rows give one Unique key | change one of the two rows, or declare the index `Many` |
 
   A code is never reused for another reason. Each remedy is a change that makes the same store accept the declaration (law EV-3).
 - **The line.** `refusal_line` renders one refusal: `CODE COLLECTION[.INDEX] [PATH]: CAUSE ([stored schema N, ]R rows[, stored T][, declared U][, keys HEX and HEX]); remedy: REMEDY`. For example `SE102 accounts Account.bonus: a declared field is not stored and has no default (stored schema 0, 2 rows, declared u64); remedy: give the field a literal default, `NAME: TYPE = LITERAL``. `refusal_headline` is the part before the colon. An SE301 line gives the first two encoded primary keys of the first duplicate index key.
-- **All of them.** A plan lists every refusal it can reach: every part of every stored schema that does not resolve, every undeclared collection and every Unique conflict. `KeyChanged`, `KindChanged` and the three statement refusals SE203 to SE205 end the declaration where they occur, because the callback has no handle to continue with; the plan is then `partial`, and collections declared after that point are not classified.
+- **All of them.** A plan lists every refusal it can reach: every part of every stored schema that does not resolve, every undeclared collection and every Unique conflict. `KeyChanged`, `KindChanged` and the statement refusals SE203 to SE208 end the declaration where they occur, because the callback has no handle to continue with; the plan is then `partial`, and collections declared after that point are not classified.
 - **A real declaration.** A `Migrate` declaration records the same refusals as it meets them and stops at the first. `declaration_refusals(d)` returns them, and `refuse_undeclared(mut d)` makes step 5's check and records each undeclared collection. A refused declaration commits nothing, so the release that was serving still opens the store and reads every row (law EV-7).
 - **`failure`.** An error that is not a refusal (a callback's own error, `Full`, an I/O fault) is the plan's `failure`. It is `None` when the plan has a refusal.
-- **No conversion.** A value schema that resolves is appended and old rows are read through their stored numbers for as long as they live. Nothing converts a row on read or in the background, and no Place rewrites rows: `migrate_table` stays only behind Store's own `declare_migration` until `evolve` replaces it (SE-R4).
+- **No conversion.** A value schema that resolves is appended and old rows are read through their stored numbers for as long as they live. Nothing converts a row on read or in the background. A row is rewritten only by an `evolve` or `compact` line, in the declaration's commit ("Evolving rows", above); `migrate_table` stays only behind Store's own `declare_migration` until SE-R4 deletes it.
 
 **The rollback verdict (SE-R8).** Every plan states whether the release that last activated the store still opens it after this plan activates. It is the reverse classification: each value schema the plan appends is resolved, as a writer, against the previous declaration's schema of that table, as the reader.
 - `Opens`: the previous release reads every row the new release can write, and every collection it declares is still there under its name.

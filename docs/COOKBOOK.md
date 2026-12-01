@@ -352,6 +352,22 @@ rename table accounts to customers
 
 A schema that states a table as former and also declares it is refused as SE203, and a store that holds both names of a rename is refused as SE204 with nothing merged or deleted.
 
+A change old rows cannot be read through, such as a field that is now computed from others, is a hop. Keep the old type under a new name with `was` naming where its rows were stored, write a function from it to the new type, and state it above the declaration:
+
+```hirsel
+type AccountV1: codec was app.Account { owner: String, cents: u64 }
+type Account: codec { owner: String, cents: u64, dollars: u64 }
+
+fn account_v1(take old: AccountV1) -> Result[Account, Capacity] {
+    Ok(Account(owner: old.owner, cents: old.cents, dollars: old.cents / 100))
+}
+
+// in the schema callback, above declare_table of "accounts":
+store.evolve(mut d, "accounts", account_v1)?
+```
+
+A store whose `accounts` rows are `AccountV1` has every row carried through the hop and written once, in the release's schema commit, as one schema number. A store already at `Account`, or a fresh one, is left alone, so the line stays for as long as any store may still hold the old shape. Hops chain: a third release adds `store.evolve(mut d, "accounts", account_v2)?` from `AccountV2 was app.Account`, and a store at either earlier shape reaches the newest. `store.compact(mut d, "accounts")?` rewrites a table that holds several schema numbers into one with no hop. The rehearsal prints `backfill accounts (evolve): read 41, wrote 41`. Two hops that read the stored shape are SE207, and a line that never reaches the declared type is SE208.
+
 A Runner call's reply is bounded by its entry's `reply_max`, 8,192 B by default. A call whose reply can be larger is registered inside `runner.with_reply_max(mut r, 40960u64, register)` (at most `runner.REPLY_CEILING`); a reply over the bound answers `Failed(OutOfBytes(Room{requested: reply size, available: reply_max − 32}))`. Keep views outside that scope, because each view's bound is reserved in every session that subscribes to it (RUNNER-SPEC §1.1).
 
 ## 5. Task fan-out over channels and isolated units

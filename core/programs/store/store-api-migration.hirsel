@@ -198,7 +198,7 @@ pub type EvolutionStep: send = Resolves(String, u16, u64) | Creates(DeclaredColl
 pub type RefusalReason: codec + shareable + cross = FieldNotDeclared | FieldNotStored
     | VariantNotDeclared | VariantMoved | TypeChanged | KeyChanged | KindChanged
     | CollectionNotDeclared | UniqueConflict(ConflictKeys) | FormerDeclared | RenamedBoth
-    | RenamedLate | AmbiguousRename
+    | RenamedLate | AmbiguousRename | HopLate | HopFork | HopLine | HopUndeclared
 
 // Why the declaration cannot activate on the stored data. `path` is the
 // field path of `std.codec.Mismatch`, empty for a refusal of the whole
@@ -231,6 +231,10 @@ pub fn refusal_code(reason: RefusalReason) -> String {
         RenamedLate => "SE205",
         UniqueConflict(_) => "SE301",
         AmbiguousRename => "SE107",
+        HopLate => "SE206",
+        HopFork => "SE207",
+        HopLine => "SE208",
+        HopUndeclared => "SE209",
     }
 }
 
@@ -250,6 +254,13 @@ pub fn refusal_cause(reason: RefusalReason) -> String {
         RenamedLate => "the collection is declared above the `store.renamed` line that names it",
         UniqueConflict(_) => "two rows give one Unique key",
         AmbiguousRename => "a stored field is an earlier name of a field that is also stored",
+        HopLate =>
+            "the table is declared above the `store.evolve` or `store.compact` line that names it",
+        HopFork => "two hops of the table read its stored shape",
+        HopLine =>
+            "a hop's output is neither the declared type nor the input of another hop of the table",
+        HopUndeclared =>
+            "a `store.evolve` or `store.compact` line names a table that is not declared",
     }
 }
 
@@ -278,6 +289,12 @@ pub fn refusal_remedy(reason: RefusalReason) -> String {
         UniqueConflict(_) => "change one of the two rows, or declare the index `Many`",
         AmbiguousRename =>
             "drop the `was NAME` that names the stored field and write `removed NAME: TYPE` for it",
+        HopLate => "move the line above the declaration of the table",
+        HopFork =>
+            "keep one hop for each stored shape: give the kept types the stored schemas exactly, or remove one hop",
+        HopLine =>
+            "make the last hop of the line return the declared type, or add the hop from its output",
+        HopUndeclared => "declare the table, or remove the line",
     }
 }
 
@@ -501,8 +518,21 @@ fn planned_evolution[H](db: Db, counts: Option[Map[u32, u64]], disk: bool, tasks
     let new = catalog_descriptions(declared.plan.schema.roots.catalog)?
     let old_numbers = catalog_numbers(before.catalog)?
     let new_numbers = catalog_numbers(declared.plan.schema.roots.catalog)?
+    // A rewritten table's new incarnation (§6.6) stands at its source's place,
+    // so the plan shows its build and neither a drop nor a create.
+    let mut incarnations: Map[u32, u32] = map.new()
+    for moved in declared.plan.migrate_sources {
+        map.insert(mut incarnations, moved.target, moved.source)
+    }
     let old_positions = catalog_positions(old)
-    let new_positions = catalog_positions(new)
+    let mut new_positions: Map[u32, u64] = map.new()
+    for i in 0u64 .. list.len(new) {
+        let origin: u32 = match option.copied(map.get(incarnations, new[i].id)) {
+            Some(source) => source,
+            None => new[i].id,
+        }
+        map.insert(mut new_positions, origin, i)
+    }
     let rollback = rollback_verdict(before.catalog, declared.plan.schema.roots.catalog)?
     let Declare(plan: SchemaPlan(evolution: take kept, ..), ..) = take declared
     let Evolution(builds: take builds, refusals: take refusals, stopped, ..) = take kept
@@ -526,7 +556,7 @@ fn planned_evolution[H](db: Db, counts: Option[Map[u32, u64]], disk: bool, tasks
         }
     }
     for current in new {
-        if !map.contains(old_positions, current.id) {
+        if !map.contains(old_positions, current.id) && !map.contains(incarnations, current.id) {
             list.push(mut steps, Creates(clone(current)))
         }
     }
