@@ -142,12 +142,15 @@ impl Editor {
         }
         Ok(())
     }
+    /// Writes the row. `add` passes `Some` ceiling, exactly what its `--allow` named, and carries
+    /// no earlier list over; `update` passes `None` and never edits an existing row's list.
     fn binding(
         &mut self,
         shared: bool,
         alias: &str,
         id: &Id,
         form: &Form<'_>,
+        authority: Option<u32>,
     ) -> Result<(), Failure> {
         let parent = if shared { vec![] } else { self.member()? };
         let map = self.map(parent, "dependencies", shared)?;
@@ -155,6 +158,12 @@ impl Editor {
         let mut row = map.clone();
         row.push(key.clone());
         let doc = self.document()?;
+        let ceiling = authority.map(|mask| {
+            format!(
+                "[{}]",
+                hirsel_core_driver::reachability::authority::card::names(mask).join(", ")
+            )
+        });
         let case = match form {
             Form::Published(..) => "Published",
             Form::Toolchain => "Toolchain",
@@ -171,10 +180,12 @@ impl Editor {
                 Form::Member(path) => self.field(&row, "path", &quote(path))?,
                 Form::Toolchain => {}
             }
+            if let Some(ceiling) = &ceiling
+                && !matches!(form, Form::Toolchain)
+            {
+                self.field(&row, "authority", ceiling)?;
+            }
         } else {
-            let mut authority = row.clone();
-            authority.push(Field("authority".into()));
-            let authority = doc.literal(&authority).unwrap_or("[]");
             let fields = match form {
                 Form::Published(root, source) => format!(
                     ", root: {}, locator: {}",
@@ -188,9 +199,10 @@ impl Editor {
                 &map,
                 key,
                 &format!(
-                    "{case}(package: {}, major: {}{fields}, authority: {authority})",
+                    "{case}(package: {}, major: {}{fields}, authority: {})",
                     quote(&id.name),
-                    id.major
+                    id.major,
+                    ceiling.as_deref().unwrap_or("[]")
                 ),
             )?;
         }
@@ -306,9 +318,10 @@ pub(crate) fn binding(
     alias: &str,
     id: &Id,
     form: &Form<'_>,
+    authority: Option<u32>,
 ) -> Result<String, Failure> {
     let mut editor = Editor::new(input)?;
-    editor.binding(false, alias, id, form)?;
+    editor.binding(false, alias, id, form, authority)?;
     editor.finish()
 }
 pub(crate) fn shared(
@@ -316,10 +329,11 @@ pub(crate) fn shared(
     alias: &str,
     id: &Id,
     form: &Form<'_>,
+    authority: Option<u32>,
     inherit: bool,
 ) -> Result<String, Failure> {
     let mut editor = Editor::new(input)?;
-    editor.binding(true, alias, id, form)?;
+    editor.binding(true, alias, id, form, authority)?;
     if inherit {
         editor.inherit(alias)?;
     }

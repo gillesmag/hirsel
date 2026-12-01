@@ -522,6 +522,40 @@ impl Registry {
         }
     }
 
+    /// The logged facts a consumer consents to before binding a release it selected:
+    /// its log index, verified age, the route's witness state, the scope's current
+    /// subject set and the release's status.
+    pub fn release_facts(
+        &self,
+        name: &str,
+        origin: &Origin,
+        root: Root,
+    ) -> Result<ReleaseFacts, Failure> {
+        let candidate = self
+            .names
+            .get(name)
+            .and_then(|versions| versions.values().find(|c| c.leaf.root() == root))
+            .ok_or_else(|| format!("{name} {root} lacks verified release inclusion"))?;
+        let client = self.store.registry(name, Some(origin))?;
+        let published = client
+            .publication_time(&candidate.leaf, Some(candidate.covering), self.now)
+            .map_err(boxed)?;
+        let head = &self.logs[origin].release;
+        let scope = name.rsplit_once('/').map_or(name, |(scope, _)| scope);
+        Ok(ReleaseFacts {
+            release: candidate.leaf.index(),
+            age: self
+                .now
+                .checked_sub(published)
+                .ok_or("registry publication is in the future")?,
+            wait: self.store.routes()?.policy.age,
+            witnesses: client.route().witnesses().to_vec(),
+            scope: scope.to_owned(),
+            binding: client.scope_binding(head, scope).map_err(boxed)?,
+            finding: self.finding(origin, root)?,
+        })
+    }
+
     pub fn finding(&self, origin: &Origin, root: Root) -> Result<Finding, Failure> {
         let log = &self.logs[origin];
         Finding::new(log.release.is_preview(), log.statuses.state(root))
@@ -763,6 +797,18 @@ impl Registry {
 
 fn boxed(e: Box<dyn std::error::Error + Send + Sync>) -> Failure {
     e
+}
+
+pub struct ReleaseFacts {
+    pub release: u64,
+    pub age: u64,
+    /// The configured minimum age an inexact query waits for.
+    pub wait: u64,
+    /// The pinned witness operators; none on a preview route.
+    pub witnesses: Vec<String>,
+    pub scope: String,
+    pub binding: Option<crate::registry_verify::ScopeBinding>,
+    pub finding: Finding,
 }
 
 #[derive(Default, Serialize)]

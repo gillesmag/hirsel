@@ -793,6 +793,35 @@ fn published(
     Ok((root, source))
 }
 
+/// The ceiling mask of comma-separated kind names (`--allow K1,K2`). A name must be a
+/// case of `pkg_v1.Capability`, the enum a manifest's `authority` list takes, so the two
+/// spellings accept the same kinds.
+pub fn capability_mask(names: &str) -> Result<u32, String> {
+    let types = <cfg::Package as Config>::schema().types();
+    let Some(hirsel_data::Body::Sum(cases)) = types
+        .iter()
+        .find(|nominal| nominal.name == "Capability")
+        .map(|nominal| &nominal.body)
+    else {
+        unreachable!("pkg_v1 declares Capability as a sum")
+    };
+    let mut mask = 0;
+    for name in names.split(',') {
+        let bit = cases
+            .iter()
+            .any(|case| case.name == name)
+            .then(|| crate::grant::kind(name))
+            .flatten()
+            .map(|kind| 1u32 << kind)
+            .ok_or_else(|| format!("{name:?} is not a capability kind"))?;
+        if mask & bit != 0 {
+            return Err(format!("names {name} twice"));
+        }
+        mask |= bit;
+    }
+    Ok(mask)
+}
+
 fn ceiling(kinds: &[cfg::Capability], field: &str) -> Result<u32, String> {
     use cfg::Capability as C;
     use hirsel_core_ir::release_recipe::GrantKind as G;

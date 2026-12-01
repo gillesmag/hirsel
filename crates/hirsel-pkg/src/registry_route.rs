@@ -17,7 +17,8 @@ pub struct Route {
     status: Trust,
     legal: Hash,
     digest: Hash,
-    preview: bool,
+    /// The pinned witness operators' names; none for a preview route (quorum 0).
+    witnesses: Vec<String>,
 }
 
 impl Route {
@@ -41,7 +42,11 @@ impl Route {
     }
 
     pub fn preview(&self) -> bool {
-        self.preview
+        self.witnesses.is_empty()
+    }
+
+    pub fn witnesses(&self) -> &[String] {
+        &self.witnesses
     }
 }
 
@@ -136,7 +141,11 @@ impl Pin {
             status: status.in_namespace(digest),
             legal,
             digest,
-            preview: self.quorum == 0,
+            witnesses: operators
+                .iter()
+                .flatten()
+                .map(|(name, _)| name.clone())
+                .collect(),
         })
     }
 }

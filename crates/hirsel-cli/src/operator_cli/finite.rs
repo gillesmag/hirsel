@@ -11,6 +11,8 @@ use std::fmt::Display;
 pub(crate) enum Exit {
     Negative = 1,
     Invalid = 2,
+    /// The request is well-formed but needs an explicit consent flag (`needs-allow`).
+    NeedsFlag = 4,
     Blocked = 75,
 }
 
@@ -90,6 +92,18 @@ impl Failure {
             code,
             detail: detail.into(),
             exit: Exit::Negative,
+            field: None,
+            retry: "none",
+        }
+    }
+
+    /// A refusal that the same request with an explicit consent flag would pass; the
+    /// detail names the flag and its exact value.
+    pub(crate) fn needs_flag(code: &'static str, detail: &str) -> Self {
+        Self {
+            code,
+            detail: detail.into(),
+            exit: Exit::NeedsFlag,
             field: None,
             retry: "none",
         }
@@ -194,7 +208,8 @@ impl<'a> Envelope<'a> {
     pub(crate) fn fail(&mut self, failure: Failure) {
         self.exit = failure.exit as i32;
         self.outcome = json!({"kind":match failure.exit {
-            Exit::Blocked=>"Blocked",Exit::Negative=>"Refused",Exit::Invalid=>"Invalid"
+            Exit::Blocked=>"Blocked",Exit::Negative=>"Refused",Exit::Invalid=>"Invalid",
+            Exit::NeedsFlag=>"NeedsFlag"
         }, "effect":self.outcome["effect"]});
         self.error = Some(failure);
     }

@@ -258,9 +258,13 @@ impl<'a> Client<'a> {
             .map_err(Into::into)
     }
 
-    pub fn scope_generation(&self, head: &Checkpoint, scope: &str) -> Result<Option<u64>> {
+    pub fn scope_binding(
+        &self,
+        head: &Checkpoint,
+        scope: &str,
+    ) -> Result<Option<crate::registry_verify::ScopeBinding>> {
         self.release_log(head)?
-            .prove(|objects| head.scope_generation(scope, |path| objects.read(path)))
+            .prove(|objects| head.scope_binding(scope, |path| objects.read(path)))
             .map_err(Into::into)
     }
 

@@ -36,6 +36,7 @@ flags! {
     AdoptSpec ["--as"] "GROUP.hcfg" => "Read the fresh group registration.";
     AdoptAssembly ["--assembly"] "HEX" => "Select a retained assembly for the restored release.";
     AddAs ["--as"] "ALIAS" => "Bind the dependency under this alias.";
+    AddAllow ["--allow"] "KIND,..." => "Consent to these authority kinds and write them as the binding's ceiling; required when the package reaches any kind.";
     AddWorkspace ["--workspace"] => "Declare the binding in the workspace root's dependencies.";
     PackagePlan ["--plan"] => "Resolve the change without writing the manifest or lock.";
     AuditSince ["--since"] "REV" => "Report the authority the workspace's own packages gained or lost since this Git revision.";

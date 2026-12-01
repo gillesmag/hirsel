@@ -15,6 +15,7 @@ pub(crate) struct EditReceipt<'a> {
     decision: Option<h::Decision>,
     action: Option<&'static str>,
     summary: Option<String>,
+    consent: Option<(Value, String)>,
 }
 
 impl<'a> EditReceipt<'a> {
@@ -28,6 +29,7 @@ impl<'a> EditReceipt<'a> {
             decision: None,
             action: None,
             summary: None,
+            consent: None,
         }
     }
 
@@ -106,6 +108,7 @@ impl<'a> EditReceipt<'a> {
         self.intent = Some(Intent::new(cwd, req, |option, args| match option {
             AddOption::PackagePlan | AddOption::Json => {}
             AddOption::AddAs(value) => pair(args, "--as", value),
+            AddOption::AddAllow(value) => pair(args, "--allow", value),
             AddOption::AddRoot(value) => pair(args, "--root", value),
             AddOption::Setting(value) => pair(args, "--set", value),
             AddOption::PackageStore(value) => pair(args, "--package-store", value),
@@ -140,6 +143,22 @@ impl<'a> EditReceipt<'a> {
             || self.envelope.outcome["effect"] == "committed"
     }
 
+    /// The consent card of the release being added. It rides in `result.consent` on every
+    /// exit, so a refused `--json` add still carries what it refused in its one object.
+    pub(crate) fn consent(&mut self, consent: Value, text: String) {
+        self.consent = Some((consent, text));
+    }
+
+    pub(crate) fn take_consent(&mut self) -> Option<(Value, String)> {
+        self.consent.take()
+    }
+
+    pub(crate) fn restore_consent(&mut self, consent: Option<(Value, String)>) {
+        if consent.is_some() {
+            self.consent = consent;
+        }
+    }
+
     pub(crate) fn summary(&mut self, summary: String) {
         self.summary = Some(summary);
     }
@@ -163,6 +182,16 @@ impl<'a> EditReceipt<'a> {
             {
                 self.envelope.outcome["kind"] = json!("AwaitDecision");
             }
+        }
+        match self.consent.take() {
+            Some((consent, _)) if self.json => {
+                if self.envelope.result.is_null() {
+                    self.envelope.result = json!({});
+                }
+                self.envelope.result["consent"] = consent;
+            }
+            Some((_, text)) => print!("{text}"),
+            None => {}
         }
         if !self.json
             && self.envelope.exit == 2
@@ -287,12 +316,9 @@ fn resume(
     }
     let action =
         hirsel_cli_args::parse(intent.arguments).map_err(|e| Failure::input("operation", e))?;
-    if !matches!(
-        &action,
-        Action::Invoke(Invocation::Add(_) | Invocation::Update(_))
-    ) {
-        return Err(Failure::input("operation", "expected add or update in the receipt").into());
-    }
+    let Action::Invoke(Invocation::Update(req)) = action else {
+        return Err(Failure::input("operation", "expected update in the receipt").into());
+    };
     let decision = match file.as_deref() {
         Some("-") => super::config::decode(io::stdin().lock())?,
         Some(path) => super::config::decode(File::open(path)?)?,
@@ -324,14 +350,6 @@ fn resume(
     }
     receipt.decision = Some(decision);
     // Keep the public command as op decide, but digest the original edit.
-    receipt.action = Some(if command == "add" { "add" } else { "update" });
-    match action {
-        Action::Invoke(Invocation::Add(req)) => {
-            crate::package_add::execute(req, &intent.directory, &mut |_| {}, receipt)
-        }
-        Action::Invoke(Invocation::Update(req)) => {
-            crate::package_update::execute(req, &intent.directory, receipt)
-        }
-        _ => unreachable!("validated package edit"),
-    }
+    receipt.action = Some("update");
+    crate::package_update::execute(req, &intent.directory, receipt)
 }

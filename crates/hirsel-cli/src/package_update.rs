@@ -226,9 +226,9 @@ impl Refresh<'_> {
             };
             let form = edit::Form::Published(root, Some(&declared));
             let text = if shared {
-                edit::shared(&file.after.bytes, alias, id, &form, false)?
+                edit::shared(&file.after.bytes, alias, id, &form, None, false)?
             } else {
-                edit::binding(&file.after.bytes, alias, id, &form)?
+                edit::binding(&file.after.bytes, alias, id, &form, None)?
             };
             file.replace(text);
             self.rebound.push(Rebound {
@@ -509,7 +509,7 @@ pub(crate) fn execute(
                     )
                 })
             {
-                let (unused, authority) = crate::package_audit::registry::unbound(
+                let (unused, unbound) = crate::package_audit::registry::unbound(
                     &mut refresh.registry,
                     id,
                     *root,
@@ -518,7 +518,7 @@ pub(crate) fn execute(
                     young.library(*root)?,
                 )?;
                 findings.extend(unused);
-                checked.authority.extend(authority);
+                checked.authority.extend(unbound.authority);
             }
         }
     }

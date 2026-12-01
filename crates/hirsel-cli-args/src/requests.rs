@@ -72,6 +72,7 @@ pub enum AddOption {
     PackagePlan,
     AddRoot(String),
     AddAs(String),
+    AddAllow(String),
     AddWorkspace,
     Frozen,
     Json,

@@ -190,8 +190,8 @@ commands! {
         Vendor(VendorOption), One: HELP, Json as Once;
     "vendor import", "vendor import [DIR] --archive FILE --package-store STORE", "Verify a closure archive against the lock and admit it into a new store.";
         Vendor(VendorOption), One: HELP, VendorArchive as Once, PackageStore as Once;
-    "add", "add SOURCE [--as ALIAS] [--root sha256:HEX] [--workspace] [--plan] [--package-store DIR] [--json]", "Bind a verified library in the current package.";
-        [PackageEdit] Add(AddOption), One: Setting as Repeatable, AddAs, AddRoot, AddWorkspace, PackagePlan, PackageStore, Locked, Frozen, HELP, Json;
+    "add", "add SOURCE [--as ALIAS] [--allow KIND,...] [--root sha256:HEX] [--workspace] [--plan] [--package-store DIR] [--json]", "Bind a verified library in the current package.";
+        [PackageEdit] Add(AddOption), One: Setting as Repeatable, AddAs, AddAllow, AddRoot, AddWorkspace, PackagePlan, PackageStore, Locked, Frozen, HELP, Json;
     "update", "update [ALIAS|ID[@VERSION]] [--plan] [--package-store DIR] [--json]", "Refresh dependency bindings and select compatible roots.";
         [PackageEdit] Update(UpdateOption), One: Setting as Repeatable, PackagePlan, PackageStore, Locked, Frozen, HELP, Json;
     "audit", "audit [DIR] [--since REV] [--frozen] [--package-store DIR] [--json]", "Report the authority reached by dependencies, or what the workspace's own packages gained since a revision.";

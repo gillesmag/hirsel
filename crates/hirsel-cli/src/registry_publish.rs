@@ -137,8 +137,9 @@ pub(crate) fn run(
                 .and_then(|time| client.release_checkpoint(time))
                 .map_err(|error| -> Failure { error })?;
             let current = client
-                .scope_generation(&head, scope)
+                .scope_binding(&head, scope)
                 .map_err(|error| -> Failure { error })?
+                .map(|binding| binding.generation)
                 .ok_or_else(|| -> Failure {
                     format!("{origin}: {scope} is not enrolled in the verified release log").into()
                 })?;

@@ -71,6 +71,19 @@ pub(super) struct Options {
     pub(super) alias: Option<String>,
     pub(super) workspace: bool,
     pub(super) plan: bool,
+    /// The ceiling `--allow` names: the only authority `add` ever writes into a binding.
+    pub(super) allow: u32,
+}
+
+/// `--allow Net,Clock` as a grant mask. Each name is a launch grant kind, named once.
+fn allow_mask(value: &str) -> Result<u32, Failure> {
+    hirsel_pkg::package_manifest::capability_mask(value)
+        .map_err(|error| format!("--allow: {error}").into())
+}
+
+/// The `--allow` spelling of a ceiling, in grant order.
+pub(crate) fn allow_text(mask: u32) -> String {
+    hirsel_core_driver::reachability::authority::card::names(mask).join(",")
 }
 
 impl Options {
@@ -81,6 +94,7 @@ impl Options {
         let mut alias = None;
         let mut workspace = false;
         let mut plan = false;
+        let mut allow = 0;
         for option in invocation.options {
             match option {
                 Opt::Locked | Opt::Frozen => {
@@ -106,6 +120,7 @@ impl Options {
                     }
                     alias = Some(value);
                 }
+                Opt::AddAllow(value) => allow = allow_mask(&value)?,
                 Opt::AddWorkspace => workspace = true,
                 Opt::PackagePlan => plan = true,
                 Opt::Json => {}
@@ -123,6 +138,9 @@ impl Options {
             }
             Source::Url(_) | Source::Archive(_) | Source::Git(_) => None,
         };
+        if allow != 0 && matches!(source, Source::Toolchain(_)) {
+            return Err("--allow: a toolchain binding takes no authority".into());
+        }
         if let (Some(_), Some(instead)) = (expected, instead) {
             return Err(format!(
                 "--root applies to a fetched source: an https:// URL, a .hpkg archive, or a git+https:// or github: source; {instead}"
@@ -140,6 +158,7 @@ impl Options {
             alias,
             workspace,
             plan,
+            allow,
         })
     }
 

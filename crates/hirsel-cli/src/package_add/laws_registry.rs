@@ -387,8 +387,8 @@ fn g6_cli_named_add_update_audit() {
         BTreeMap::new(),
     );
     let before = snapshot(dir);
-    let denied = run(&["add", "fixture.test/tools@2.0.1", "--json"], 1);
-    assert!(denied.contains(r#""code":"AuthorityDenied""#), "{denied}");
+    let denied = run(&["add", "fixture.test/tools@2.0.1", "--json"], 4);
+    assert!(denied.contains(r#""code":"needs-allow""#), "{denied}");
     assert_eq!(snapshot(dir), before);
     let add = run(&["add", "fixture.test/tools@2", "--json"], 0);
     assert!(add.contains(&safe.to_string()), "{add}");
@@ -710,4 +710,111 @@ fn add_leaves_unrelated_member_rows_unverified() {
     );
     let manifest = fs::read_to_string(dir.join("app/hirsel.hcfg")).unwrap();
     assert!(manifest.contains(&added.to_string()), "{manifest}");
+}
+
+/// The `--allow` law: a non-empty reach is never written without `--allow` covering it,
+/// whoever the caller is. Bug caught: `add` binding a package that reaches Net and Env
+/// with a ceiling the caller never named (the old carry-over or a silent `[]` that a
+/// later edit widens), or prompting/holding instead of refusing with the exact list.
+/// Oracle: the fixture's reach is hand-derived from its source, where `ping` spends
+/// its `Net` through `host.connect` and its `Env` through `env.len`, so the card's reach
+/// is exactly {Net, Env} (GRANT_NAMES order) and the pure package's is empty.
+#[test]
+fn add_writes_a_reach_only_under_a_covering_allow() {
+    use hirsel_pkg::package_manifest::{Dependency, Manifest};
+    const REACHING: &str = "pub fn ping(n: Net, e: Env, addr: Addr) -> Result[Socket, NetError] waits {\n    let _ = env.len(e)\n    host.connect(n, addr, Never)\n}\n";
+    let server = Server::start();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
+    config(dir, false);
+    fs::write(dir.join("hirsel.hcfg"),"pkg_v1.Package(name: \"local/app\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [])\n").unwrap();
+    fs::write(dir.join("main.hirsel"), APP).unwrap();
+    let mut catalog = Catalog {
+        server: &server,
+        rows: vec![],
+        hints: BTreeMap::new(),
+    };
+    let net = catalog.publish(
+        "fixture.test/net",
+        "1.0.0",
+        REACHING,
+        NOW - WAIT,
+        BTreeMap::new(),
+    );
+    catalog.publish(
+        "fixture.test/pure",
+        "1.0.0",
+        LIB,
+        NOW - WAIT,
+        BTreeMap::new(),
+    );
+    serve_log(&server, Log::Status, &[], true);
+    let reach = ["Net", "Env"];
+    let mask = |kinds: &[&str]| {
+        kinds
+            .iter()
+            .map(|kind| 1u32 << hirsel_pkg::grant::kind(kind).unwrap())
+            .fold(0, |all, bit| all | bit)
+    };
+    // The agent contract: stdin closed, no terminal prompt, one JSON object on stdout.
+    let add = |args: &[&str], expected: i32| -> Value {
+        let mut command: Vec<String> = args.iter().map(ToString::to_string).collect();
+        command.extend([
+            "--json".into(),
+            "--package-store".into(),
+            dir.join("packages").display().to_string(),
+        ]);
+        let mut child = request_command_at(&std::env::current_exe().unwrap(), &command, dir);
+        server.route(&mut child, dir);
+        child
+            .stdin(std::process::Stdio::null())
+            .env("XDG_CONFIG_HOME", dir.join("config"))
+            .env("XDG_CACHE_HOME", dir.join("cache"))
+            .env("HIRSEL_TEST_REGISTRY_SECONDS", NOW.to_string());
+        let (status, out, err) = tape_request_output(child);
+        assert_eq!(status, Some(expected), "{args:?}\n{out}\n{err}");
+        let receipt: Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}\n{out}"));
+        assert_eq!(receipt["exit"], expected, "{receipt}");
+        receipt
+    };
+    let ceiling = |alias: &str| {
+        let manifest = Manifest::parse(
+            &fs::read(dir.join("hirsel.hcfg")).unwrap(),
+            &dir.join("hirsel.hcfg"),
+        )
+        .unwrap();
+        match manifest.package.unwrap().dependencies.get(alias) {
+            Some(Dependency::Published(_, _, _, ceiling)) => Some(*ceiling),
+            _ => None,
+        }
+    };
+    let pristine = snapshot(dir);
+    for allow in [None, Some("Env")] {
+        let mut args = vec!["add", "fixture.test/net@1.0.0"];
+        args.extend(allow.iter().flat_map(|allow| ["--allow", *allow]));
+        let refused = add(&args, 4);
+        assert_eq!(refused["error"]["code"], "needs-allow", "{refused}");
+        let detail = refused["error"]["detail"].as_str().unwrap();
+        assert!(
+            detail.ends_with(&format!("--allow {}", reach.join(","))),
+            "{detail}"
+        );
+        assert_eq!(refused["result"]["consent"]["card"]["reach"], json!(reach));
+        assert_eq!(refused["result"]["consent"]["root"], net.to_string());
+        assert_eq!(
+            snapshot(dir),
+            pristine,
+            "{allow:?} wrote a manifest or lock"
+        );
+    }
+    add(&["add", "fixture.test/net@1.0.0", "--allow", "Env,Net"], 0);
+    assert_eq!(ceiling("net"), Some(mask(&reach)));
+    // Re-adding the bound row names no list, so it may not keep the ceiling it has.
+    let bound = snapshot(dir);
+    add(&["add", "fixture.test/net@1.0.0"], 4);
+    assert_eq!(snapshot(dir), bound);
+    // An empty reach binds with an empty ceiling and needs no flag.
+    let pure = add(&["add", "fixture.test/pure@1.0.0"], 0);
+    assert_eq!(pure["result"]["consent"]["card"]["reach"], json!([]));
+    assert_eq!(ceiling("pure"), Some(0));
 }

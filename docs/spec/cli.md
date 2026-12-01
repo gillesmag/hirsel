@@ -1517,7 +1517,7 @@ missing file, 65 for an archive it refuses and 2 for other errors, and a refusal
 
 ## Adding a dependency
 
-`hirsel add SOURCE [--as ALIAS] [--root sha256:HEX] [--workspace] [--plan] [--package-store DIR] [--json]`<!-- doc-ref: planned -->
+`hirsel add SOURCE [--as ALIAS] [--allow KIND,...] [--root sha256:HEX] [--workspace] [--plan] [--package-store DIR] [--json]`<!-- doc-ref: planned -->
 binds one dependency in the nearest package manifest and updates `hirsel.lock`. The row's key
 is the alias, the last component of the package name unless `--as`<!-- doc-ref: planned --> gives another; the row
 holds the package's scoped name, major, root and source. `SOURCE` is an
@@ -1531,10 +1531,14 @@ edited manifest is written in `hirsel fmt --data` layout with its comments kept
 bound to the same source; that is `hirsel update`<!-- doc-ref: planned -->. `--workspace` declares it in the root's
 workspace's dependency table and binds the member with `Inherit`. It verifies any archive and
 resolves the workspace before publishing the manifest. `--plan` reports the proposed bindings,
-file hashes, root and version changes, and export differences. Add and update return a v1
-operator receipt under `--json`. Exit 0 means the requested plan or edit succeeded, 1 means a
-definitive refusal or failed publication, 2 means invalid or stale input, and 75 means the
-edit is blocked. [Packages](packages.md#adding-a-dependency)
+file hashes, root and version changes, and export differences. The row's authority ceiling
+is exactly the `--allow` list (empty without it); a package whose authority card reaches a
+kind outside it is refused with exit 4 and `code: needs-allow`, naming the `--allow` list to
+rerun with. A registry add prints its consent card (release, mode, scope proof, card, age,
+status, advisories, confusable names). `add` never reads a terminal. Add and update return a v1
+operator receipt under `--json`, one object on every exit. Exit 0 means the requested plan or edit succeeded, 1 means a
+definitive refusal or failed publication, 2 means invalid or stale input, 4 means `add`
+needs `--allow`, and 75 means the edit is blocked. [Packages](packages.md#adding-a-dependency)
 
 ## Updating dependencies
 
@@ -1553,7 +1557,7 @@ exact upgrade command. An edit that expands reachable authority within the decla
 requires a decision. Save its JSON receipt to pass it to
 `hirsel op decide @RECEIPT.json --decision FILE`<!-- doc-ref: planned -->.
 Update refuses `--locked` and `--frozen`, and its exit statuses are
-`add`'s. [Packages](packages.md#updating-dependencies)
+`add`'s except 4. [Packages](packages.md#updating-dependencies)
 
 ## Auditing dependencies
 

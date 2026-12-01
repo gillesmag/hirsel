@@ -168,11 +168,12 @@ impl Checkpoint {
     }
 
     /// Finds the current generation carried by the newest scope authority row.
-    pub(crate) fn scope_generation(
+    /// The scope's current binding: the latest scope-bind or scope-rebind row in the log.
+    pub(crate) fn scope_binding(
         &self,
         scope: &str,
         mut read: impl FnMut(&str) -> Result<Vec<u8>, Error>,
-    ) -> Result<Option<u64>, Error> {
+    ) -> Result<Option<ScopeBinding>, Error> {
         if self.log() != Log::Release {
             return Err(Error::Origin);
         }
@@ -183,8 +184,8 @@ impl Checkpoint {
                 .rev()
             {
                 let row = entry_json(entry)?;
-                if let Some(generation) = scope_generation_row(&row, scope)? {
-                    return Ok(Some(generation));
+                if let Some(binding) = scope_binding_row(&row, scope)? {
+                    return Ok(Some(binding));
                 }
             }
         }
@@ -346,7 +347,14 @@ fn entry_json(bytes: &[u8]) -> Result<Value, Error> {
     Ok(entry)
 }
 
-fn scope_generation_row(row: &Value, scope: &str) -> Result<Option<u64>, Error> {
+/// A scope's committed generation and its sorted subject set, as the log row states them.
+#[derive(Clone, Debug)]
+pub struct ScopeBinding {
+    pub generation: u64,
+    pub subjects: Vec<Value>,
+}
+
+fn scope_binding_row(row: &Value, scope: &str) -> Result<Option<ScopeBinding>, Error> {
     let fields = row.as_array().map(Vec::as_slice).ok_or(Error::Entry)?;
     let valid_row = |subjects: &Value, time: &Value, auth: &Value| {
         valid_scope_subjects(subjects)
@@ -361,7 +369,10 @@ fn scope_generation_row(row: &Value, scope: &str) -> Result<Option<u64>, Error> 
                 && valid_row(subjects, time, auth)
                 && json_digest(enrollment_digest).is_some()
             {
-                Ok(Some(1))
+                Ok(Some(ScopeBinding {
+                    generation: 1,
+                    subjects: subjects.as_array().cloned().unwrap_or_default(),
+                }))
             } else {
                 Err(Error::Entry)
             }
@@ -375,7 +386,11 @@ fn scope_generation_row(row: &Value, scope: &str) -> Result<Option<u64>, Error> 
                 .filter(|generation| *generation > 0)
                 .ok_or(Error::Entry)?;
             if row_scope.as_str().is_some_and(registry_scope) && valid_row(subjects, time, auth) {
-                old.checked_add(1).map(Some).ok_or(Error::Entry)
+                let generation = old.checked_add(1).ok_or(Error::Entry)?;
+                Ok(Some(ScopeBinding {
+                    generation,
+                    subjects: subjects.as_array().cloned().unwrap_or_default(),
+                }))
             } else {
                 Err(Error::Entry)
             }

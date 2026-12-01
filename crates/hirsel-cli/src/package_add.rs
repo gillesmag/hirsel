@@ -12,81 +12,27 @@ use hirsel_pkg::package_manifest::{Dependency, Manifest, SourceLocation};
 use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::package_store::{Entry, PackageStore, fetch_https};
 use hirsel_pkg::package_workspace::{Edge, Workspace, archive_path, identity, read_manifest};
-use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+mod consent;
 pub(crate) mod edit;
 pub(crate) mod git;
 #[cfg(test)]
 mod laws_registry;
 pub(crate) mod options;
 pub(crate) mod paths;
+mod report;
 use hirsel_pkg::registry_select;
 
 use options::{Options, Source};
 use paths::{find_member, lock_scope, relative_to, root_relative};
+use report::{ClosureRow, Report};
 
 type Failure = Box<dyn std::error::Error>;
-
-#[derive(Serialize)]
-struct ClosureRow {
-    id: String,
-    root: String,
-    new: bool,
-}
-
-#[derive(Serialize)]
-struct Report {
-    #[serde(skip)]
-    result: &'static str,
-    alias: String,
-    id: String,
-    root: Option<String>,
-    source: String,
-    committed: Vec<PathBuf>,
-    pending: Vec<PathBuf>,
-    previous_root: Option<String>,
-    cache: &'static str,
-    fetched: BTreeSet<String>,
-    closure: Vec<ClosureRow>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    registry: BTreeMap<String, registry_select::Finding>,
-    chose: Option<String>,
-}
-
-impl Report {
-    fn summary(&self, options: &Options, manifest: &Path) -> String {
-        let verb = match (options.plan, self.result) {
-            (true, "added") => "would add",
-            (true, "updated") => "would update",
-            (_, result) => result,
-        };
-        let root = self.root.as_deref().unwrap_or(&self.source);
-        let root = match &self.previous_root {
-            Some(before) if self.result == "updated" => format!("{before} -> {root}"),
-            _ => root.to_owned(),
-        };
-        let id = if options.alias.is_some() {
-            format!("{} = {}", self.alias, self.id)
-        } else {
-            self.id.clone()
-        };
-        format!("hirsel: {verb} {id} {root} in {}", manifest.display())
-    }
-
-    fn with_fetches(&self, error: Failure) -> Failure {
-        if self.fetched.is_empty() {
-            error
-        } else {
-            let sources = self.fetched.iter().cloned().collect::<Vec<_>>().join(", ");
-            format!("{error}\n  fetched: {sources}").into()
-        }
-    }
-}
 
 /// A captured bundle: the archive, its source, its size, the sources a git commit's snapshot
 /// made the tool contact, and the branch taken for a git source with no reference.
@@ -480,17 +426,22 @@ pub(crate) fn execute(
         ) {
             Ok(Attempt::Complete) => return Ok(()),
             Ok(Attempt::Denied(root, error)) if registry.deny(root) => {
-                authority_refusal = Some(error);
+                // The newest denied release names the refusal and keeps its card.
+                if authority_refusal.is_none() {
+                    authority_refusal = Some((error, receipt.take_consent()));
+                }
             }
             Ok(Attempt::Denied(_, error)) => return Err(error),
             Err(e) => {
-                return Err(
-                    if e.downcast_ref::<registry_select::NoEligible>().is_some() {
-                        authority_refusal.unwrap_or(e)
-                    } else {
-                        e
-                    },
-                );
+                return Err(match authority_refusal {
+                    Some((refusal, consent))
+                        if e.downcast_ref::<registry_select::NoEligible>().is_some() =>
+                    {
+                        receipt.restore_consent(consent);
+                        refusal
+                    }
+                    _ => e,
+                });
             }
         }
     }
@@ -647,21 +598,27 @@ fn add(
         (None, Some(root)) => Edge::Published(root, locator.clone()),
         (None, None) => Edge::Toolchain,
     };
+    // Every add writes the binding's ceiling as exactly the `--allow` set; a toolchain
+    // binding has none.
+    let ceiling = (!matches!(edge, Edge::Toolchain)).then_some(options.allow);
     let mut writes = Vec::new();
     let (updated, previous_root, needs_package);
     if let Some(shared) = &shared {
         let entry = shared.dependencies.get(alias);
         let same = match (entry, &edge) {
             (
-                Some(Dependency::Published(declared, old_root, old_source, _)),
+                Some(Dependency::Published(declared, old_root, old_source, mask)),
                 Edge::Published(..),
             ) => {
                 *declared == id
                     && Some(*old_root) == root
                     && old_source.as_ref().and_then(root_relative) == locator
+                    && *mask == options.allow
             }
-            (Some(Dependency::Toolchain(declared)), Edge::Toolchain)
-            | (Some(Dependency::Member(declared, ..)), Edge::Member) => *declared == id,
+            (Some(Dependency::Member(declared, _, mask)), Edge::Member) => {
+                *declared == id && *mask == options.allow
+            }
+            (Some(Dependency::Toolchain(declared)), Edge::Toolchain) => *declared == id,
             _ => false,
         };
         if let Some(entry) = entry {
@@ -712,6 +669,7 @@ fn add(
                     alias,
                     &id,
                     &edit::form(path.as_deref(), root, locator.as_ref()),
+                    ceiling,
                     root_package,
                 )?
                 .into_bytes()
@@ -767,13 +725,13 @@ fn add(
         };
         let path = directory.map(|directory| relative_to(relative, directory));
         let inherited = matches!(prior, Some(Dependency::Inherited));
-        let unchanged = matches!(
-            (prior, &edge),
+        let unchanged = match (prior, &edge) {
             (Some(Dependency::Inherited), _)
-                | (Some(Dependency::Published(..)), Edge::Published(..))
-                | (Some(Dependency::Toolchain(_)), Edge::Toolchain)
-                | (Some(Dependency::Member(..)), Edge::Member)
-        ) && bound.is_some_and(|(_, existing)| *existing == edge);
+            | (Some(Dependency::Toolchain(_)), Edge::Toolchain) => true,
+            (Some(Dependency::Published(_, _, _, mask)), Edge::Published(..))
+            | (Some(Dependency::Member(_, _, mask)), Edge::Member) => *mask == options.allow,
+            _ => false,
+        } && bound.is_some_and(|(_, existing)| *existing == edge);
         if inherited && !unchanged {
             return Err(format!(
                 "{}: dependencies.{} inherits the workspace binding; pass --workspace to change its declaration or run hirsel update {alias}",
@@ -795,6 +753,7 @@ fn add(
                     alias,
                     &id,
                     &edit::form(path.as_deref(), root, declared.as_ref()),
+                    ceiling,
                 )?
                 .into_bytes()
                 .into(),
@@ -885,13 +844,18 @@ fn add(
             &id,
             root,
             origin,
-            shared.as_ref(),
+            shared.as_ref().map(|_| options.allow),
             alias,
         )?;
         report.registry = findings;
+        let card = audit.cards.get(&id.compiler_id());
+        let facts = registry.release_facts(&id.name, origin, root)?;
+        let version = trial.libraries[&root].content.version.to_string();
+        let names = consent::bound_names(workspace, shared.as_ref());
+        let card_view = consent::Consent::new(&id, version, root, facts, card, &names);
+        receipt.consent(serde_json::to_value(&card_view)?, card_view.text());
         if !audit.authority.is_empty() {
-            let error =
-                EditFailure::negative("AuthorityDenied", &audit.authority.join("\n")).into();
+            let error = consent::refusal(&id, card, options.allow, &audit.authority);
             if matches!(&options.source, Source::Registry(query) if query.exact.is_none()) {
                 return Ok(Attempt::Denied(root, error));
             }
@@ -922,33 +886,33 @@ fn add(
         &lock,
         baseline.as_ref(),
     )?;
-    if checked.is_none() && plan.checks_authority {
+    // A changed non-toolchain binding changes its ceiling, so the check always runs.
+    if checked.is_none() && (plan.checks_authority || (!unchanged && ceiling.is_some())) {
         checked =
             Some(crate::package_audit::check(&trial, None).map_err(|error| {
                 EditFailure::negative("PackageCheckFailed", &error.to_string())
             })?);
     }
     plan.registry = crate::package_update::plan::registry_heads(&registry);
-    let mut denial = Vec::new();
-    let expansion = if let Some(checked) = checked {
-        denial = checked.authority;
+    let mut denial = None;
+    if let Some(checked) = checked {
         let prior = baseline
             .as_ref()
             .and_then(|old| crate::package_audit::check(old, None).ok());
-        plan.authority(prior.as_ref().map(|old| &old.cards), &checked.cards)
-    } else {
-        false
-    };
+        plan.authority(prior.as_ref().map(|old| &old.cards), &checked.cards);
+        if !checked.authority.is_empty() {
+            let card = checked.cards.get(&id.compiler_id());
+            let allow = ceiling.unwrap_or(0);
+            denial = Some(consent::refusal(&id, card, allow, &checked.authority));
+        }
+    }
     receipt.describe(report.result, &plan, serde_json::to_value(&report)?)?;
     receipt.summary(report.summary(options, &writes[0].path()));
-    if !denial.is_empty() {
-        return Err(EditFailure::negative("AuthorityDenied", &denial.join("\n")).into());
+    if let Some(denial) = denial {
+        return Err(denial);
     }
+    // `--allow` is the consent: the written ceiling covers the reach, so nothing is held.
     if options.plan {
-        receipt.review(expansion);
-        return Ok(Attempt::Complete);
-    }
-    if !receipt.authorize(expansion)? {
         return Ok(Attempt::Complete);
     }
     let mut pending: Vec<_> = plan.paths().map(Path::to_path_buf).collect();

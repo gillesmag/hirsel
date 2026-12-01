@@ -13,15 +13,16 @@ pub(crate) fn check_add(
     id: &Id,
     root: Root,
     origin: &Origin,
-    shared: Option<&hirsel_pkg::package_manifest::Workspace>,
+    shared: Option<u32>,
     alias: &str,
 ) -> Result<(BTreeMap<String, Finding>, crate::package_audit::Checked), Failure> {
     use hirsel_pkg::package_manifest::Dependency;
-    // Rows the add does not change keep the evidence they were bound with.
+    // Rows the add does not change keep the evidence they were bound with. `shared` is
+    // the ceiling the add writes on a workspace row.
     let mut findings = registry.graph_of(trial, id, origin)?;
     require_active(&findings)?;
     let mut checked = crate::package_audit::check(trial, None)?;
-    if shared.is_some()
+    if let Some(ceiling) = shared
         && !trial.workspace.members.values().any(|m| {
             matches!(
                 m.package.dependencies.get(alias),
@@ -29,13 +30,15 @@ pub(crate) fn check_add(
             )
         })
     {
-        let ceiling = match shared.as_ref().and_then(|w| w.dependencies.get(alias)) {
-            Some(Dependency::Published(_, _, _, mask)) => *mask,
-            _ => 0,
-        };
-        let (unused, authority) = unbound(registry, id, root, origin, ceiling, None)?;
+        // No member inherits the row, so the lock omits it; its card comes from the
+        // declaration check.
+        let (unused, unbound) = unbound(registry, id, root, origin, ceiling, None)?;
         findings.extend(unused);
-        checked.authority.extend(authority);
+        checked.authority.extend(unbound.authority);
+        let subject = id.compiler_id();
+        if let Some(card) = unbound.cards.get(&subject) {
+            checked.cards.entry(subject).or_insert_with(|| card.clone());
+        }
     }
     let report = findings
         .into_iter()
@@ -51,7 +54,7 @@ pub(crate) fn unbound(
     origin: &Origin,
     ceiling: u32,
     trial: Option<Library>,
-) -> Result<(BTreeMap<Id, Finding>, Vec<String>), Failure> {
+) -> Result<(BTreeMap<Id, Finding>, crate::package_audit::Checked), Failure> {
     // The workspace lock omits unused shared rows. Resolve this declaration with
     // the same carrier walk and compiler checks as a member inheriting the row.
     let dir = tempfile::tempdir()?;
@@ -80,7 +83,7 @@ pub(crate) fn unbound(
     let findings = registry.graph(&res, None)?;
     require_active(&findings)?;
     let checked = crate::package_audit::check(&res, None)?;
-    Ok((findings, checked.authority))
+    Ok((findings, checked))
 }
 
 pub(crate) fn report(finding: &Finding, id: impl std::fmt::Display) {

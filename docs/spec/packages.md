@@ -1485,8 +1485,43 @@ rename and its lock commit leaves a stale lock. The next unlocked command or add
 repairs it; a locked command reports it.
 
 Follow the [HCFG editing rule](hcfg.md#editing). Record the URL as
-typed (or the constructed GitHub URL), never a redirect target. A new published
-row has an empty authority ceiling. On a violation, report the required list (§11).
+typed (or the constructed GitHub URL), never a redirect target.
+
+**Consent (`--allow`).** `add` writes every non-toolchain row's ceiling as exactly
+`authority = [K...]` from `--allow K1,K2`; without the flag it writes `authority = []`.
+Re-adding an existing row rewrites its ceiling the same way. When the added package's
+compiler-computed authority card reaches a kind `--allow` does not cover, `add` writes
+nothing and exits 4 with `code: needs-allow`; the message names the ceiling the row
+would need and the exact `--allow` list to rerun with. A package that reaches nothing
+binds with no flag. An inexact registry query treats `--allow` as the ceiling and takes
+the newest eligible release within it; when none is within it, the newest release's
+`needs-allow` stands. Any other ceiling violation is `AuthorityDenied` with the
+required list (§11). `add` never prompts and never reads a terminal; under `--json`
+every exit writes exactly one receipt object.
+
+For a registry release, `add` shows a consent card before the outcome line, and under
+`--json` carries it as `result.consent` on every exit:
+
+```text
+example.com/tools 2.0.1   sha256:...   release #7 (preview · unwitnessed)
+  scope      example.com · https · generation 1 · subjects: 1 ed25519
+  card       3 exports · reaches Env
+  age        96 h (≥ 72 h)   status active   advisories none
+warning    confusable: examp1e.com/tools looks like example.com/tools
+```
+
+The header names the version, root, release number and mode (`preview` for quorum 0,
+otherwise the witnessing operators). The scope line names the channel that proved the
+scope, spelled as the [registry evidence](registry.md) `channel` (`forge-org` for a forge
+scope `HOST/TENANT`, `https` for a domain's `.well-known` document), its binding generation
+in the release log, and its subjects by kind. Owner and publisher grants replace the subject
+counts when the registry binds them. The JSON card uses the registry receipt names: `name`,
+`version`, `root`, `release` and `scope.generation` as decimal strings, `scope.proof.channel`,
+and `card` with `reach` and `exports`. The card line gives the export count and reach; the age line the age against
+`host.registry.min_age_s`, the status and the advisory IDs. A name whose ASCII skeleton
+(lowercase, `-` and `_` dropped, `0`→`o`, `1`→`l`, `rn`→`m`, `vv`→`w`, `cl`→`d`) matches
+another bound package's, or whose scope's matches a Hirsel scope, gets a `confusable`
+warning.
 
 **SOURCE forms.** `hirsel add --help` lists every form with one example, and each refused
 `SOURCE` prints the same list after its first line:
@@ -1563,8 +1598,10 @@ introducing edges. Each non-null `before` or `after` row in `result.plan.locks`
 also includes `edges`, the array of bound identity strings from the lock row.
 
 Exit 0 means the requested plan or edit succeeded. Exit 1 means a definitive refusal or
-publication failure. Exit 2 means invalid or stale input. Exit 75 means a blocked edit.
-A proposed authority expansion within the declared ceiling holds an ordinary edit before
+publication failure. Exit 2 means invalid or stale input. Exit 4 means `add` needs
+`--allow` (`needs-allow`). Exit 75 means a blocked edit.
+An `add`'s `--allow` is its consent, so it is never held. In `update`, a proposed
+authority expansion within the declared ceiling holds the edit before
 publication. Save its JSON receipt and pass it to
 `hirsel op decide @RECEIPT.json --decision FILE`. The
 `host_v1.Decision` supplies the exact `plan_digest` and an `Approve` or `Refuse` verdict
