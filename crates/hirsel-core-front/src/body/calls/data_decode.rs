@@ -159,10 +159,13 @@ impl Cx<'_, '_, '_> {
         let row = self.runtime_type(string, n)?;
         self.out.computed.insert(constant.clone());
         let data = hirsel_core_ir::StaticId(self.e.module.statics.len() as u32);
-        self.e.module.statics.push(hirsel_core_ir::Static::Computed {
-            ty: hirsel_core_layout::FieldTy::Inline(hirsel_core_layout::TypeRef(row.0)),
-            constant,
-        });
+        self.e
+            .module
+            .statics
+            .push(hirsel_core_ir::Static::Computed {
+                ty: hirsel_core_layout::FieldTy::Inline(hirsel_core_layout::TypeRef(row.0)),
+                constant,
+            });
         let pointer = self.value(Ty::Ptr);
         self.inst(
             Inst::ReadStatic {

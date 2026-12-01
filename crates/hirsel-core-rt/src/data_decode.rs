@@ -71,7 +71,8 @@ pub unsafe extern "C" fn hirsel_core_data_decode(
     ]);
     // SAFETY: both headers and their buffers remain borrowed across any slice
     // boundary. The witness's rule image is the string after its plan.
-    let (rules, witness, bytes) = unsafe { (borrowed(witness.add(1)), borrowed(witness), borrowed(bytes)) };
+    let (rules, witness, bytes) =
+        unsafe { (borrowed(witness.add(1)), borrowed(witness), borrowed(bytes)) };
     let work = hirsel_data::guest::steps(witness.len(), bytes.len(), limits);
     // SAFETY: debit on the task fiber, before any host-stack frame or live scratch.
     if !unsafe { steps::take_many(cx, work, site) } {

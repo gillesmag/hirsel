@@ -213,7 +213,10 @@ impl<'s> Walk<'s, '_> {
             source: format!(
                 "{}.{}",
                 self.schema.types[nominal].module,
-                self.schema.types[nominal].validate.as_deref().unwrap_or_default()
+                self.schema.types[nominal]
+                    .validate
+                    .as_deref()
+                    .unwrap_or_default()
             ),
             span: Span::default(),
         };
@@ -283,7 +286,10 @@ impl<'s> Walk<'s, '_> {
         let mut index = index;
         // A sum's case step leaves its payload fields for the next step.
         let mut payload: Option<&Fields> = None;
-        let steps = mark.selector.split('.').filter(|_| !mark.selector.is_empty());
+        let steps = mark
+            .selector
+            .split('.')
+            .filter(|_| !mark.selector.is_empty());
         for step in steps {
             let (fields, m) = match payload.take() {
                 Some(fields) => match value {
@@ -422,7 +428,11 @@ fn sink(plan: &Plan, hook: &Hook, key: map_hash::PreparedKey, room: u64) -> Resu
         unreachable!("a sink is a record")
     };
     let room_at = field(fields, "room");
-    out.word((0, room_at.offset as usize), plan.nodes[room_at.node].size, room);
+    out.word(
+        (0, room_at.offset as usize),
+        plan.nodes[room_at.node].size,
+        room,
+    );
     Ok(out.image)
 }
 

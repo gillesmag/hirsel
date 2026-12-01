@@ -275,9 +275,7 @@ pub(super) fn frame_prices(prepared: &PureModule<'_>) -> Vec<Option<u64>> {
         .map(|f| {
             let b = f.body.as_ref()?;
             let slots = b.slots.iter().map(|&p| mach.place_size(p)).sum::<u64>();
-            Some(
-                64 + 8 * b.values.len() as u64 + 16 * b.addresses.len() as u64 + slots,
-            )
+            Some(64 + 8 * b.values.len() as u64 + 16 * b.addresses.len() as u64 + slots)
         })
         .collect()
 }

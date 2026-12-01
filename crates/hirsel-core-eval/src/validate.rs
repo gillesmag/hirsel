@@ -42,7 +42,9 @@ fn open_rules(bytes: &[u8]) -> Vec<Prepared> {
     let count: usize = line(&mut rest).parse().expect("compiler rule image");
     let mut out = Vec::with_capacity(count);
     for _ in 0..count {
-        let (entry, len) = line(&mut rest).split_once(' ').expect("compiler rule image");
+        let (entry, len) = line(&mut rest)
+            .split_once(' ')
+            .expect("compiler rule image");
         let entry = FuncId(entry.parse().expect("compiler rule image"));
         let len: usize = len.parse().expect("compiler rule image");
         let (code, tail) = rest.split_at(len);
@@ -152,7 +154,13 @@ impl Rules for Executor {
             read,
             fault: None,
         };
-        let run = run_embedded(&prepared.module, prepared.entry, input, &account, &mut embed);
+        let run = run_embedded(
+            &prepared.module,
+            prepared.entry,
+            input,
+            &account,
+            &mut embed,
+        );
         if let Some(fault) = embed.fault {
             return Err(fault);
         }

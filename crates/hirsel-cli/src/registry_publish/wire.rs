@@ -211,7 +211,9 @@ fn size_refusal(origin: &dyn std::fmt::Display, size: u64, reply: &[u8]) -> Stri
         && !key.is_empty()
         && let Some(limit) = decimal(&limit)
     {
-        return format!("{origin}: submission is {size} bytes; {key} limit {limit} exceeded (HTTP 413)");
+        return format!(
+            "{origin}: submission is {size} bytes; {key} limit {limit} exceeded (HTTP 413)"
+        );
     }
     let head = &reply[..reply.len().min(200)];
     format!(

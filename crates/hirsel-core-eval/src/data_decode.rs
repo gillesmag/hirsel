@@ -53,22 +53,30 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             None => &mut no_rules,
         };
         let mut run_stop = None;
-        let image = Image::prepare(&schema, &plan, source, limits, key, &mut |requested| {
-            let admission = self
-                .guest_admission(&payer, requested, false)
-                .unwrap_or_else(|stop| {
-                    run_stop = Some(stop);
-                    Err(0)
-                });
-            admission.map_err(|available| {
-                ReadFault::resource(ErrorKind::Capacity {
-                    requested,
-                    available,
-                })
-            })?;
-            scratch += requested;
-            Ok(())
-        }, executor);
+        let image = Image::prepare(
+            &schema,
+            &plan,
+            source,
+            limits,
+            key,
+            &mut |requested| {
+                let admission = self
+                    .guest_admission(&payer, requested, false)
+                    .unwrap_or_else(|stop| {
+                        run_stop = Some(stop);
+                        Err(0)
+                    });
+                admission.map_err(|available| {
+                    ReadFault::resource(ErrorKind::Capacity {
+                        requested,
+                        available,
+                    })
+                })?;
+                scratch += requested;
+                Ok(())
+            },
+            executor,
+        );
         if input_len != 0 {
             self.mem[id].bytes = backing;
         }

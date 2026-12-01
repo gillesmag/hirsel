@@ -64,7 +64,7 @@ fn run_one(case: &Case, seed: u64, out: &str) -> ! {
     check::run_one(case, seed, out, crate::coverage::exiting)
 }
 
-#[path = "units_check_tests.rs"]
-mod tests;
 #[path = "units_conn_tests.rs"]
 mod conn_laws;
+#[path = "units_check_tests.rs"]
+mod tests;

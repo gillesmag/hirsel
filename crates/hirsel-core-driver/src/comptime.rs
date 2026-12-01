@@ -111,7 +111,13 @@ impl CheckProduct {
                 address: rules.address,
                 value: rules
                     .value
-                    .map(|(value, hash)| Arc::new(Value { value, hash, steps: 0 }))
+                    .map(|(value, hash)| {
+                        Arc::new(Value {
+                            value,
+                            hash,
+                            steps: 0,
+                        })
+                    })
                     .map_err(Into::into),
                 refused_elsewhere: rules.refused_elsewhere,
                 target_independent: false,

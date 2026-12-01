@@ -39,7 +39,8 @@ impl Image {
         let root = &plan.nodes[plan.result];
         let mut out = Builder::new(plan, key, pay);
         out.block(None, root.size, root.align, Some(0), false)?;
-        let read = crate::read::guest_with_budget(bytes, descriptor, limits, out.pay, |v, i| (v, i));
+        let read =
+            crate::read::guest_with_budget(bytes, descriptor, limits, out.pay, |v, i| (v, i));
         let read = match read {
             Ok((value, index)) if !plan.hooks.is_empty() => {
                 (out.pay)(limits.validation_bytes)?;

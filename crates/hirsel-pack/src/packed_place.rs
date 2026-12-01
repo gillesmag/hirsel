@@ -7,6 +7,7 @@ use crate::{
 };
 use hirsel_code::{BindingSlot, Bindings, Checkout, Loader, Refusal, Worker};
 use hirsel_core_ids::module_build::ExportSelection;
+use hirsel_core_rt::entry::ServingExecution as _;
 use hirsel_core_rt::runner_bindings::{RegistrationLease, StagedRegistration};
 use hirsel_mod::{BindingCandidate, RegistrationKind, ServingRecipe};
 use hirsel_rt_kernel::run_stop::{ContainedWorker, DormantExecution, Execution};

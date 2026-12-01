@@ -6,8 +6,8 @@ mod edit;
 pub mod guest;
 pub mod image;
 mod read;
-pub mod validate;
 mod report;
+pub mod validate;
 pub use report::{Issue, Origin, Outcome, Report, Role, RuleSite};
 mod scalar;
 
