@@ -266,6 +266,7 @@ pkg_v1.Package(
             ("runner@1/runner_calls/test_bind_mint_refused", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/test_mint_scope", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/test_queue_lost_claimant", TestRun(root_limit: Some(1342177280))),
+            ("runner@1/runner_calls/test_queue_without_attempt_mint", TestRun(root_limit: Some(268435456))),
             ("runner@1/runner_calls/test_queue_reconnect_keeps_claim", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/test_queue_no_double_hand_out", TestRun(root_limit: Some(2684354560))),
             ("runner@1/runner_calls/test_queue_place_claims", TestRun(root_limit: Some(2684354560))),

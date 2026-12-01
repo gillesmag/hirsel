@@ -21,6 +21,8 @@ pub type Seen {
 // its channels and the alarms.
 const OWN_BYTES: u64 = 65536u64
 
+const WORKING_BYTES: u64 = 67108864u64
+
 type PlaceEvent: send = Phase(runner.Phase) | Finished(Result[runner.Ended, runner.StartError])
     | Expired
 
@@ -257,14 +259,12 @@ fn started[G: send, H: shareable + inert + send, S: send](take p: runner.PlaceCo
         Ok(take k) => take k,
         Error(e) => return Error(Start(e))
     }
+    // The place's own grant plus a fixed working room for any backing; a larger store
+    // declares `sizes.resident_limit`, which raises the minimum (RUNNER-SPEC §12.3).
     let minimum = runner.operate_task_bytes(p) ?=> |take problem| Start(take problem)
-    let working = match runner.backing_kind(p.backing) {
-        Memory => 1073741824u64,
-        _ => 67108864u64
-    }
-    let Some(need) = int.checked_add(minimum, working) else {
-        return Error(Full(Capacity(requested: working, available: 18446744073709551615u64 -
-            minimum)))
+    let Some(need) = int.checked_add(minimum, WORKING_BYTES) else {
+        return Error(Start(runner.hosting_shortage(Capacity(requested: 18446744073709551615u64,
+            available: 0u64))))
     }
     let root = match runner.status_root() {
         Ok(take made) => take made,
@@ -281,7 +281,7 @@ fn started[G: send, H: shareable + inert + send, S: send](take p: runner.PlaceCo
     let place = match task.try_spawn(tasks, bytes int.saturating_add(need, OWN_BYTES), take job,
         run) {
         Ok(take spawned) => take spawned,
-        Error((cap, _)) => return Error(Full(cap)),
+        Error((cap, _)) => return Error(Start(runner.hosting_shortage(cap))),
     }
     let alarm = std.clock.alarm(tasks, clock, deadline, me, Expired)
     loop {

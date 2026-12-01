@@ -515,7 +515,8 @@ Caller for triggered transactions. A granted entry's `G` for each attempt comes 
 `PlaceConfig.grants.attempt`, a `Mint` whose function
 `fn(S, H, TriggerContext) -> Result[G, Capacity]` runs in its own task under
 the mint's `mint_bytes` and `mint_steps`. Listing a granted entry without an `attempt` mint
-refuses the open with `TriggerNoGrant`.
+refuses the open with `TriggerNoGrant`; a list of transact entries alone needs no mint and
+its triggers run.
 With `None` or an empty entry list a place starts no new trigger, but its head still
 settles the rows already in its store: cancels and holds run, and a row whose entry is
 gone is consumed `Gone`.
