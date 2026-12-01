@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
-"""Runner for the Runner output-gate model (opt-in, not pre-push).
+"""Runner for the Runner models (opt-in, not pre-push).
 
 Checks, in order:
-  1. Baseline: RunnerGate.tla under RUNNER-SPEC H1-H4 and V2-V4 with the
-     completion-clocked seal, every invariant, no error.
-  2. Mutants: every line of mutants.txt must be caught by its named invariant.
+  1. Baselines: RunnerGate.tla under RUNNER-SPEC H1-H4 and V2-V4 with the
+     completion-clocked seal, and RunnerCredit.tla under §3.1 "Call credit",
+     every invariant, and OldestServed under fairness on the one-item bound;
+     no error.
+  2. Mutants: every line of mutants.txt must be caught by its named invariant
+     or temporal property.
   3. Reachability witnesses: each behaviour the group loop adds (a join
      released with its worker, a commitless answer held behind `seen`, a group
      whose commits span two writes, a group closed while a write is in flight,
-     a duplicate answered from a recovered record) must occur.
+     a duplicate answered from a recovered record) and each credit rule (a
+     reclaim reduction, a one-item grant above share, a WindowRefused, a running
+     forfeit timer) must occur.
 
 A check passes only on the expected outcome: "pass" needs TLC's "No error has
-been found", a mutant or witness needs "Invariant <name> is violated". State
-counts are printed, never asserted. TLC lives under ~/.local/opt/fleet-formal
+been found", a mutant or witness needs "Invariant <name> is violated", or for a
+temporal property "Temporal property <name> was violated". State counts are
+printed, never asserted. TLC lives under ~/.local/opt/fleet-formal
 (never in the repo), as for proofs/store and proofs/fleet.
 """
 
@@ -32,22 +38,40 @@ WORKERS = str(min(8, os.cpu_count() or 1))
 
 # Two streams of two positions, six client sends and one crash: both streams
 # can commit, join, resend a duplicate and cross a reopen in one behaviour.
-BOUNDS = {"gate": {"NStreams": "2", "MaxPos": "2", "MaxSend": "6", "MaxCrash": "1"}}
+# Credit: three connections under two Callers (README.md "Call credit"); credit-live
+# gives each one item, small enough for the temporal property; credit-adverse has
+# a socket that stops draining and a client that never forfeits. A value starting
+# with "<-" substitutes a definition of the module.
+CREDIT = {"Caller": "<- TwoCallers", "Queue": "<- Items", "Stalled": "{}", "Rogue": "{}",
+          "WCalls": "3", "WBytes": "4", "SP": "3", "Su": "2", "Sig": "1", "Pool": "9", "Ceil": "7",
+          "FrameItem": "8"}
+BOUNDS = {"gate": {"NStreams": "2", "MaxPos": "2", "MaxSend": "6", "MaxCrash": "1"},
+          "credit": CREDIT, "credit-live": {**CREDIT, "Queue": "<- OneItem"},
+          "credit-adverse": {**CREDIT, "Stalled": "{1}", "Rogue": "{2}"}}
 INVARIANTS = {"RunnerGate": ["NoByteBeforeDurable", "CommitlessAfterSeen", "ReleaseInCommitOrder",
-                             "AtMostOnceEffect", "DuplicateEqualsStored"]}
-BASELINES = [("gate", "RunnerGate", "gate")]
+                             "AtMostOnceEffect", "DuplicateEqualsStored"],
+              "RunnerCredit": ["Accounting", "Bounds", "NoBypass", "ShareRestored", "Settled"]}
+PROPERTIES = {"RunnerGate": [], "RunnerCredit": ["OldestServed"]}
+# (name, module, bounds, temporal properties checked with every invariant)
+BASELINES = [("gate", "RunnerGate", "gate", []), ("credit", "RunnerCredit", "credit", []),
+             ("credit-live", "RunnerCredit", "credit-live", ["OldestServed"]),
+             ("credit-adverse", "RunnerCredit", "credit-adverse", [])]
 COVERS = [("NoJoinReleased", "RunnerGate", "gate"), ("NoCommitlessHeld", "RunnerGate", "gate"),
           ("NoSplitGroup", "RunnerGate", "gate"), ("NoRunAhead", "RunnerGate", "gate"),
-          ("NoRecoveredDuplicate", "RunnerGate", "gate")]
+          ("NoRecoveredDuplicate", "RunnerGate", "gate"), ("NoReclaim", "RunnerCredit", "credit"),
+          ("NoGrantAboveShare", "RunnerCredit", "credit"), ("NoRefusal", "RunnerCredit", "credit"),
+          ("NoTimer", "RunnerCredit", "credit")]
 
 
-def tlc(module, mutant, bounds, invariants, tmp):
-    tag = f"{module}-{mutant}-{bounds}-{'-'.join(invariants) if len(invariants) == 1 else 'all'}"
+def tlc(module, mutant, bounds, checks, tmp):
+    tag = f"{module}-{mutant}-{bounds}-{'-'.join(checks) if len(checks) == 1 else 'all'}"
     cfg = Path(tmp) / f"{tag}.cfg"
     lines = ["SPECIFICATION Spec", "CONSTANTS"]
-    lines += [f"    {k} = {v}" for k, v in BOUNDS[bounds].items()]
+    lines += [f"    {k} {v}" if v.startswith("<-") else f"    {k} = {v}" for k, v in BOUNDS[bounds].items()]
     lines += [f'    Mutant = "{mutant}"', "INVARIANTS"]
-    lines += [f"    {i}" for i in invariants]
+    lines += [f"    {i}" for i in checks if i not in PROPERTIES[module]]
+    properties = [f"    {i}" for i in checks if i in PROPERTIES[module]]
+    lines += ["PROPERTIES"] + properties if properties else []
     cfg.write_text("\n".join(lines) + "\n")
     cmd = ["java", "-Xmx2g", "-XX:+UseParallelGC", "-cp", tlc_classpath(), "tlc2.TLC", "-noGenerateSpecTE",
            "-deadlock", "-workers", WORKERS, "-metadir", str(Path(tmp) / f"meta-{tag}"),
@@ -58,7 +82,10 @@ def tlc(module, mutant, bounds, invariants, tmp):
     m = re.search(r"([\d,]+) states generated, ([\d,]+) distinct states found", out)
     stats = (f"{m.group(1)} generated, {m.group(2)} distinct" if m else "no state count") + \
         f", {time.monotonic() - t0:.1f}s"
-    return "No error has been found" in out, re.findall(r"Invariant (\w+) is violated", out), stats, out
+    violated = re.findall(r"(?:Invariant|Temporal property) (\w+) (?:is|was) violated", out)
+    if "Temporal properties were violated" in out:
+        violated += [i for i in checks if i in PROPERTIES[module]]
+    return "No error has been found" in out, violated, stats, out
 
 
 def main():
@@ -66,8 +93,8 @@ def main():
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="tlc-runner-") as tmp:
         print("== baselines (every invariant holds)", flush=True)
-        for name, module, bounds in BASELINES:
-            ok, _, stats, out = tlc(module, "none", bounds, INVARIANTS[module], tmp)
+        for name, module, bounds, props in BASELINES:
+            ok, _, stats, out = tlc(module, "none", bounds, INVARIANTS[module] + props, tmp)
             print(f"  {'PASS' if ok else 'FAIL'}  {name}: {stats}", flush=True)
             if not ok:
                 failures.append(name)
