@@ -47,24 +47,28 @@ across reconnects needs a binding that names the Caller.
 
 ## Running a place
 
-`runner.main(args, process, errors, tasks, clock, place, schema, configure, serve)`
-takes two callbacks. `configure` builds the `PlaceSetup` that an install and
-serving share, the trigger list included. `serve` gets that setup and a stop
-receiver, reads the arguments only serving needs (a listen address, allowed origins,
-ingress proxies), sets them on the setup, adds the binding and the mints with
-`runner.place_config(setup, wire, grants)` and serves the resulting `PlaceConfig`. A
+A Place starts one of three ways (launch.md "Three Place starts"). A host runs a Place
+package's row in a pool or in its own process; a Program starts a Place itself.
+
+A **Place package** names its factory. Its `main` answers describe through
+`runner.launch_factory(clock, place, schema, code.describe(serve))` and then calls
+`runner.store_place(process, errors, tasks, configure)`. `configure` builds the
+`PlaceSetup` that an install and serving share, the trigger list included. A
 `PlaceSetup` has no `wire` or `grants`, so a binding or mint set in `configure` is
-refused at check. When a launcher started the place to serve, the setup `serve` gets
-already carries that launch's serving startup: the place serves through its Front
-stream and opens no listener of its own. A launch that only works on the store runs
-`configure` and never `serve`: an install, a store dry run, verify or repair, or a
-prepare. So
-`./place --hirsel-install` needs no serving arguments, and a missing one is still
-refused when the place starts to serve. A place that names its factory answers
-describe through `runner.launch_factory` and then calls `runner.store_place(process,
-errors, tasks, configure)`, which runs only those store launches. Its host serves it
-through the factory, so any other launch of its `main` is refused
-`Missing("serving startup")`.
+refused at check. `store_place` runs only the launches that work on the store: an
+install, a store dry run, verify or repair, or a prepare. So `./place --hirsel-install`
+needs no serving arguments. Any other launch of `main` is refused
+`Missing("serving startup")`. Its host serves it through the factory: `serve` is the
+only start the package writes. It reads the arguments only serving needs, then calls
+`runner.serve_main(process, errors, tasks, start)`, where `start` builds the setup, adds
+the binding and the mints with `runner.place_config(setup, wire, grants)` and calls
+`runner.serve_installed(args, config, stop, runner.status_root(), errors)`.
+
+A **Program** that starts a Place, such as a law, a crash fixture or an embedded app,
+calls `runner.serve_main` with a `start` that calls `runner.operate_report`. To answer
+describe as well, it wraps that call in `runner.launch_server(args, clock, place, schema,
+start_server)`. `operate_report` also finishes the store launches. The Program parses
+its own serving arguments, so it gets no host check.
 The first [process stop](process.md) closes the channel and starts a graceful drain.
 Describe mode runs `place` before either callback or the stop task starts.
 
@@ -80,7 +84,7 @@ place upgrades with `hirsel deploy`. `--hirsel-activation=v` expects version `v`
 exactly; the host passes it and an application does not need it.
 
 **Why a place did not start.** `runner.start_text(problem)` is one line naming a
-`StartError` and what to change; `runner.main` prints it on stderr. `Exceeds(bound)`
+`StartError` and what to change; `runner.serve_main` prints it on stderr. `Exceeds(bound)`
 names a setting, its value and the most this place accepts, and `Missing(name)` a
 setting that is zero or too small.
 
@@ -246,10 +250,7 @@ install and prepare, and in `Open` mode otherwise.
 index and returns H, which is `shareable + send`, so the head and the publisher share
 it.
 The publisher runs `place` itself under its task allowance, `bytes n_publisher`.
-Open waits for it and returns `Place` if registration fails, and
-`Place(Unfunded(UnservableBound{entry, requested, available}))` when the largest view
-allowance exceeds the staging bound `n_publisher / 2` its queries run in (RUNNER-SPEC §1.1
-"Unfunded views"). The session
+Open waits for it and returns `Place` if registration fails. The session
 computes each request's digest at ingress
 (`store.request_digest` over the key and the exact argument bytes). The head admits
 each request with `store.admit` (one position per stream), answers another

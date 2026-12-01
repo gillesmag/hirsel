@@ -2,7 +2,8 @@
 
 The runner has ordinary, describe and preview launch modes (preview: below, v2.15). The launcher selects the mode
 before program code runs. Both modes enter through the program's `main`, which
-calls `runner.main`; describe is the first branch of `runner.main`, before store,
+calls `runner.launch_factory` (a Place package) or `runner.launch_server` (a Program
+that starts a Place); describe is the first branch of either, before store,
 listener or other capability use. Selecting describe grants no capabilities.
 Arguments and the describe response use private launcher transport, not grants
 to the program. A program must reach this branch without using a capability.
@@ -18,7 +19,7 @@ value; it never opens an executable file or hashes it for a session. There is
 no public `code` function for launch metadata.
 
 `n_place` is a launcher-supplied run option, carried in launch configuration
-alongside digest and target. `runner.main` has no `n_place` argument and reads
+alongside digest and target. Runner's launch entries take no `n_place` argument and read
 its allowance only from metadata. One executable can launch with different
 allowances, so the full identity includes `n_place` independently of the digest.
 Both native and evaluator launchers supply it, and describe reports it. Bindings
@@ -154,7 +155,7 @@ and its cleanup, which are their own design.
 
 ## Describe launch
 
-`runner.main` runs the supplied `place(mut Registry[G, H])` under
+The describe branch runs the supplied `place(mut Registry[G, H])` under
 `bound bytes n_place`, using the launch's fixed allowance, without opening a
 store or listener. It encodes this record with the ordinary value codec:
 
@@ -266,16 +267,17 @@ after `--` with `hirsel run`. The install runs `place` and `migrate`, validates
 both handle sets, commits the activation under the store lock, closes the store
 and exits. Start the executable again to serve.
 
-An install reads no serving argument. `runner.main` takes the place's
-`configure` callback, which builds the `runner.PlaceSetup` an install and serving
-share, and its `serve` callback, which reads the arguments only serving needs, adds
-the binding and the mints with `runner.place_config(setup, wire, grants)` and serves. The
-trigger list is in the setup, since a prepare scans pending rows against it; the
-`wire` and `grants` are not, so setting them in `configure` is refused at check.
-A launch that only works on the store, that is a standalone, hosted or predecessor
-install, a store operation (launch word 20) or a prepare, runs `configure` and
-never `serve`. A place whose `serve` requires `--listen ADDR` therefore installs
-with `./place --hirsel-install` and still refuses a plain start without it.
+An install reads no serving argument. A Place package's `main` passes
+`runner.store_place` its `configure` callback, which builds the `runner.PlaceSetup` an
+install and serving share. The trigger list is in the setup, since a prepare scans pending
+rows against it; the `wire` and `grants` are not, so setting them in `configure` is
+refused at check. Its named factory reads the arguments only serving needs, adds the
+binding and the mints with `runner.place_config(setup, wire, grants)` and serves. A launch
+that only works on the store runs `configure` and never the factory: a standalone, hosted
+or predecessor install, a store operation (launch word 20) or a prepare. Any other launch
+of that `main` is refused `Missing("serving startup")`. A place whose factory requires
+`--listen ADDR` therefore installs with `./place --hirsel-install`, and its host serves it
+through the factory.
 
 An install exits 0 whatever host the store belongs to: it skips the current-identity guard
 and writes its own release identity. That is right for a standalone place, and for a store a
@@ -520,6 +522,24 @@ body, annex and group objects in the recipe inventory. Exact-closure admission r
 under Serve, verifies the identities derived from the Serve code and walks their dependencies.
 Admission refuses a Program root recorded with a placement, a Place root recorded as Program,
 and a Place binding whose identities or addresses differ from the checked members.
+### Three Place starts
+
+| | Place row in a pool | Place row in its own process | Place started by a Program |
+|---|---|---|---|
+| Who runs the activation | the pack host worker | the native entry, before it enters the named factory | Runner, in the calling task |
+| Who holds the table | the pack host | the process's runtime | the task that started the Place |
+| How Runner gets the activation | `installed_bindings` | `installed_bindings` | made in place, then adopted |
+| Recipe binding check | at installation | at assembly (the row is `Place(binding)`) | none: there is no recipe row and the registration is linked code |
+| Dormant, frozen captures, G8c slot | yes | no | no |
+| Staged or draining generation | yes | no, a restart replaces it | no |
+
+The first two columns are executor-blind: a Place package writes one start, its
+factory, and its `main` keeps only describe and the store launches (`runner.store_place`).
+The third column is for laws, crash fixtures, the platform shard host, `webrtc_sfu`
+rooms and embedded apps, which start Places with no launcher. A Program-started Place
+gets no host check: the check guards admitted bytes, and the registration here is the
+Program's own linked code.
+
 A Program may start Places internally with Runner's operate or
 place_head_selected. Each start runs the Place's registration once, in the calling task, and
 adopts the resulting table (PACK-17). The Place's head, publisher and serving

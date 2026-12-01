@@ -159,7 +159,7 @@ fn settings(a: Args) -> Result[Settings, Exit] {
 const STOP_GRACE_MS: u64 = 5000u64
 
 // runner.operate owns the place from store open to store close; a SIGINT or SIGTERM sends
-// on `stop` (runner.main), which drains and closes the store.
+// on `stop` (runner.serve_main), which drains and closes the store.
 // This domain and issuer keep existing Checkbox caller-scoped replies reachable.
 fn checkbox_caller(_seed: (), supplied: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
     runner.BindRefusal] {
@@ -212,23 +212,31 @@ fn serving(take setup: runner.PlaceSetup[(), Handles], a: Args) -> Result[runner
 
 pub fn main(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tasks, a: Args,
     process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
-    runner.main(a, process, errors, tasks, c, code.describe(place), code.describe(schema),
-        scoped fn() -> Result[runner.PlaceSetup[(), Handles], runner.MainError] {
-        Ok(config(n, directory, web, c, random, tasks, runner.launch_selection(a) ?=> Usage,
-            trace_sink))
-    }, scoped fn(take configured: runner.PlaceSetup[(), Handles], take stop: Receiver[()]) ->
-        Result[runner.Ended, runner.MainError] waits {
-        let mut p = take configured
-        if let Some(take candidate) = runner.launch_prepare_args(a) ?=> Usage {
-            let runner.PrepareArgs(attempt: take attempt, digest: take digest, fates: take fates) =
-                take candidate
-            return Ok(runner.prepare_place(take p, take attempt, take digest, take fates,
-                errors) ?=> Start)
+    runner.launch_server(a, c, code.describe(place), code.describe(schema), scoped fn() -> Result[
+        (), Exit] waits {
+        let configure = scoped fn() -> Result[runner.PlaceSetup[(), Handles], runner.MainError] {
+            Ok(config(n, directory, web, c, random, tasks, runner.launch_selection(a) ?=> Usage,
+                trace_sink))
         }
-        let served = serving(take p, a) ?=> Usage
-        let ended = runner.operate_report(take served, take stop, result.unwrap(
-            runner.status_root()), None, errors) ?=> Start
-        Ok(ended)
+        let serve = scoped fn(take configured: runner.PlaceSetup[(), Handles], take stop: Receiver[
+            ()]) -> Result[runner.Ended, runner.MainError] waits {
+            let mut p = take configured
+            if let Some(take candidate) = runner.launch_prepare_args(a) ?=> Usage {
+                let runner.PrepareArgs(attempt: take attempt, digest: take digest,
+                    fates: take fates) = take candidate
+                return Ok(runner.prepare_place(take p, take attempt, take digest, take fates,
+                    errors) ?=> Start)
+            }
+            let served = serving(take p, a) ?=> Usage
+            let ended = runner.operate_report(take served, take stop, result.unwrap(
+                runner.status_root()), None, errors) ?=> Start
+            Ok(ended)
+        }
+        runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
+            runner.Ended, runner.MainError] waits {
+            let configured = configure()?
+            serve(take configured, take stop)
+        })
     })
 }
 

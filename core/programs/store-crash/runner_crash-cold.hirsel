@@ -94,6 +94,12 @@ pub fn cold_wake_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: 
             take stopping, result.unwrap(runner.status_root()), None, errors) ?=> Start
         Ok(ended)
     }
-    runner.main(argv, process, errors, tasks, c, code.describe(cold_place), code.describe(
-        cold_schema), configure, serve)
+    runner.launch_server(argv, c, code.describe(cold_place), code.describe(cold_schema),
+        scoped fn() -> Result[(), Exit] waits {
+        runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
+            runner.Ended, runner.MainError] waits {
+            let configured = configure()?
+            serve(take configured, take stop)
+        })
+    })
 }

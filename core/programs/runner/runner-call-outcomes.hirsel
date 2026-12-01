@@ -60,8 +60,14 @@ pub fn wake_report_main(a: Args, process: Process, err: Stderr, d: Dir, c: Clock
             _ => Error(Usage(Exit(status: 2u8))),
         }
     }
-    runner.main(a, process, err, tasks, c, code.describe(place), code.describe(schema), configure,
-        run)
+    runner.launch_server(a, c, code.describe(place), code.describe(schema), scoped fn() -> Result[
+        (), Exit] waits {
+        runner.serve_main(process, err, tasks, scoped fn(take stop: Receiver[()]) -> Result[
+            runner.Ended, runner.MainError] waits {
+            let configured = configure()?
+            run(take configured, take stop)
+        })
+    })
 }
 
 // L3 (§8): a Failed position re-sent k times runs its handler exactly once. A Failed

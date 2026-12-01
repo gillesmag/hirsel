@@ -45,7 +45,7 @@ fn error(e: impl std::fmt::Display) -> String {
 }
 
 // runner@1/runner hosts Describe/Preview and the Store-backed serving lifecycle.
-// main, launch_server, and launch_factory share describe_launch. A Place's factory
+// launch_server and launch_factory share describe_launch. A Place's factory
 // serves through serve_registration. The operate variants and the embedded host,
 // which start a Place from a Program, share operate_with_report_body.
 const PLACE_HOST_ROOTS: &[&str] = &[

@@ -145,8 +145,14 @@ pub fn host_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, 
             take stopping, result.unwrap(runner.status_root()), None, errors) ?=> Start
         Ok(ended)
     }
-    runner.main(argv, process, errors, tasks, c, code.describe(place), code.describe(schema),
-        configure, serve)
+    runner.launch_server(argv, c, code.describe(place), code.describe(schema), scoped fn() ->
+        Result[(), Exit] waits {
+        runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
+            runner.Ended, runner.MainError] waits {
+            let configured = configure()?
+            serve(take configured, take stop)
+        })
+    })
 }
 
 // T1's executable uses a smaller configured allowance than its hosted recipe.
@@ -175,8 +181,14 @@ pub fn identity_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: N
             take stopping, result.unwrap(runner.status_root()), None, errors) ?=> Start
         Ok(ended)
     }
-    runner.main(argv, process, errors, tasks, c, code.describe(place), code.describe(schema),
-        configure, serve)
+    runner.launch_server(argv, c, code.describe(place), code.describe(schema), scoped fn() ->
+        Result[(), Exit] waits {
+        runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
+            runner.Ended, runner.MainError] waits {
+            let configured = configure()?
+            serve(take configured, take stop)
+        })
+    })
 }
 
 // A client verdict: empty when every call was answered as expected.

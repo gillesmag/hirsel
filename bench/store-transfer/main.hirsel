@@ -176,7 +176,7 @@ fn config(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks,
         sizes: store.default_settings(), selection: take selection, place: code.describe(place),
         n_place: N_PLACE, schema: code.describe(schema), session: runner.wire_defaults(65536u64,
         std.http_origin.native_origin()), max_sessions: runner.WIRE_OWNER_LIMIT,
-        proxies: list.new(), publisher_bytes: Some(67108864u64), listen: Network(std.net.localhost(
+        proxies: list.new(), publisher_bytes: Some(67108864u64), listen: Tcp(std.net.localhost(
         0u16)), net: n, tasks: tasks, clock: c, random: random, telemetry: trace_sink,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: STOP_GRACE_MS), triggers: None, idle: None,
         http: None, members: None)
@@ -192,22 +192,31 @@ fn serving(take setup: runner.PlaceSetup[(), Handles]) -> runner.PlaceConfig[(),
 
 pub fn main(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args,
     process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
-    runner.main(a, process, errors, tasks, c, code.describe(place), code.describe(schema),
-        scoped fn() -> Result[runner.PlaceSetup[(), Handles], runner.MainError] {
-        Ok(config(n, directory, c, random, tasks, runner.launch_selection(a) ?=> Usage, trace_sink))
-    }, scoped fn(take configured: runner.PlaceSetup[(), Handles], take stop: Receiver[()]) ->
-        Result[runner.Ended, runner.MainError] waits {
-        let mut p = take configured
-        if let Some(take candidate) = runner.launch_prepare_args(a) ?=> Usage {
-            let runner.PrepareArgs(attempt: take attempt, digest: take digest, fates: take fates) =
-                take candidate
-            return Ok(runner.prepare_place(take p, take attempt, take digest, take fates,
-                errors) ?=> Start)
+    runner.launch_server(a, c, code.describe(place), code.describe(schema), scoped fn() -> Result[
+        (), Exit] waits {
+        let configure = scoped fn() -> Result[runner.PlaceSetup[(), Handles], runner.MainError] {
+            Ok(config(n, directory, c, random, tasks, runner.launch_selection(a) ?=> Usage,
+                trace_sink))
         }
-        let Settings(listen: listen) = settings(a) ?=> Usage
-        p.listen = Network(listen)
-        let ended = runner.operate_report(serving(take p), take stop, result.unwrap(
-            runner.status_root()), None, errors) ?=> Start
-        Ok(ended)
+        let serve = scoped fn(take configured: runner.PlaceSetup[(), Handles], take stop: Receiver[
+            ()]) -> Result[runner.Ended, runner.MainError] waits {
+            let mut p = take configured
+            if let Some(take candidate) = runner.launch_prepare_args(a) ?=> Usage {
+                let runner.PrepareArgs(attempt: take attempt, digest: take digest,
+                    fates: take fates) = take candidate
+                return Ok(runner.prepare_place(take p, take attempt, take digest, take fates,
+                    errors) ?=> Start)
+            }
+            let Settings(listen: listen) = settings(a) ?=> Usage
+            p.listen = Tcp(listen)
+            let ended = runner.operate_report(serving(take p), take stop, result.unwrap(
+                runner.status_root()), None, errors) ?=> Start
+            Ok(ended)
+        }
+        runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
+            runner.Ended, runner.MainError] waits {
+            let configured = configure()?
+            serve(take configured, take stop)
+        })
     })
 }

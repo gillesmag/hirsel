@@ -1,18 +1,3 @@
-// `configure` builds the `PlaceSetup` an install and serving share; `serve` reads the
-// serving-only arguments, adds the binding and mints with `place_config`, and serves. A launch
-// that only works on the store runs `configure` and never `serve` (launch.md "Place
-// activation").
-pub fn main[G: send, H: shareable + inert + send](a: Args, process: Process, errors: Stderr,
-    tasks: Tasks, clock: Clock, place: StaticFn[fn(mut Registry[G, H]) -> Result[(),
-    RegisterError]], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
-    configure: scoped fn() -> Result[PlaceSetup[G, H], MainError] waits, serve: scoped fn(
-    take PlaceSetup[G, H], take Receiver[()]) -> Result[Ended, MainError] waits) -> Result[(),
-    Exit] waits {
-    launch_with(launch_env(), place, clock, schema, scoped fn() -> Result[(), Exit] waits {
-        serve_place(a, process, errors, tasks, configure, serve)
-    })
-}
-
 // `main` after `launch_factory` in a Place that names its factory: the launches that work
 // on the store and serve nothing (an install child, a dev predecessor's install, a prepare,
 // a store operation or dry run, a selected install). A host serves such a Place through
@@ -40,37 +25,4 @@ pub fn store_place[G: send, H: shareable + inert + send](process: Process, error
         }
         Ok((take funded) ?=> Start)
     })
-}
-
-// `main` after its describe branch. A launcher's serving child gets no listener: it serves
-// through the Front stream of its serving startup, which `serve` receives on the setup.
-fn serve_place[G: send, H: shareable + inert + send](a: Args, process: Process, errors: Stderr,
-    tasks: Tasks, configure: scoped fn() -> Result[PlaceSetup[G, H], MainError] waits,
-    serve: scoped fn(take PlaceSetup[G, H], take Receiver[()]) -> Result[Ended, MainError] waits) ->
-    Result[(), Exit] waits {
-    let launch = launch_env()
-    serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[Ended,
-        MainError] waits {
-        let mut configured = configure()?
-        if !store_only(launch, configured.selection) {
-            if let Some(take startup) = serving_startup(a) ?=> Start {
-                configured.startup = Some(take startup)
-            }
-            return serve(take configured, take stop)
-        }
-        let status = status_root() ?=> |cap| Start(hosting_shortage(cap))
-        Ok(operate_report(store_config(take configured), take stop, status, None, errors) ?=> Start)
-    })
-}
-
-// The store-only launches, and a predecessor install the package selected: `operate`
-// finishes these without the package's serving arguments.
-fn store_only(launch: LaunchEnv, selection: Selection) -> bool {
-    if stores_only(launch, selection) {
-        return true
-    }
-    match selection {
-        InstallFrom(_) => true,
-        _ => false,
-    }
 }

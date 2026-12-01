@@ -1,5 +1,5 @@
 // What the task that runs `operate` keeps beside operate's own state (OPERATE_OWN_BYTES):
-// the caller's locals around the call (runner.main's launch words, a host place task's
+// the caller's locals around the call (serve_main's launch words, a host place task's
 // lease plumbing). The task that makes a Place's activation also holds its one
 // registration, built under `bytes n_place`, so that task's keep adds n_place.
 pub const PLACE_KEEP: u64 = 65536

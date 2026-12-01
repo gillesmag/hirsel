@@ -324,8 +324,14 @@ pub fn bucket_main(c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, proces
             take stopping, result.unwrap(runner.status_root()), None, errors) ?=> Start
         Ok(ended)
     }
-    runner.main(argv, process, errors, tasks, c, code.describe(bucket_place), code.describe(schema),
-        configure, serve)
+    runner.launch_server(argv, c, code.describe(bucket_place), code.describe(schema), scoped fn() ->
+        Result[(), Exit] waits {
+        runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
+            runner.Ended, runner.MainError] waits {
+            let configured = configure()?
+            serve(take configured, take stop)
+        })
+    })
 }
 
 // §12.4 uses the live Process grant, including under the crash adapter's
@@ -363,8 +369,14 @@ pub fn stop_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Std
                 take stopping, result.unwrap(runner.status_root()), None, errors) ?=> Start
             Ok(ended)
         }
-        return runner.main(argv, process, errors, tasks, c, code.describe(place), code.describe(
-            schema), configure, start)
+        return runner.launch_server(argv, c, code.describe(place), code.describe(schema),
+            scoped fn() -> Result[(), Exit] waits {
+            runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
+                runner.Ended, runner.MainError] waits {
+                let configured = configure()?
+                start(take configured, take stop)
+            })
+        })
     }
     if phase == "init" {
         let mut db = result.unwrap(store.open(tasks, d, c, r, options()))

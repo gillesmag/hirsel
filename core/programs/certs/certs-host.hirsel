@@ -44,6 +44,11 @@ fn relay(take r: Relay) waits {
     }
 }
 
+type Ends {
+    ca: Receiver[certs.Exchange],
+    dns: Receiver[certs.DnsExchange]
+}
+
 fn kek_of(rights: List[runner.SecretRight]) -> List[certs.Kek] {
     let mut keks: List[certs.Kek] = list.new()
     for right in rights {
@@ -117,42 +122,45 @@ fn dns_of(a: Args, rights: List[runner.SecretRight], carrier: Sender[certs.DnsEx
     Ok(take grants)
 }
 
+// Describe answers here, then the launches that only work on the store. The host serves
+// through `serve`.
 pub fn main(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args,
     process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
-    runner.main(a, process, errors, tasks, c, code.describe(certs.place), code.describe(
-        certs.schema), scoped fn() -> Result[runner.PlaceSetup[certs.Grants, certs.Tables],
-        runner.MainError] {
-        let mut setup = certs.place_setup(runner.disk_backing(directory), store.default_settings(),
-            c, random, tasks, n, trace_sink)
-        setup.selection = runner.launch_selection(a) ?=> Usage
-        Ok(take setup)
-    }, scoped fn(take configured: runner.PlaceSetup[certs.Grants, certs.Tables],
-        take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
-        let (to_ca, from_ca): (Sender[certs.Exchange], Receiver[certs.Exchange]) = channel.new(
-            EXCHANGES)
-        let (to_dns, from_dns): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) =
-            channel.new(EXCHANGES)
-        let rights = runner.secret_rights()
-        let dns = dns_of(a, rights, to_dns, c) ?=> Usage
-        let seed = certs.Seed(carrier: channel.sender(to_ca), dns: take dns, keks: kek_of(rights),
-            random: random, clock: c, config: certs.defaults())
-        let served = match certs.serve_config(take configured, take seed) {
-            Ok(take made) => take made,
-            Error(KekMissing()) => {
-                let _ = stderr.write(errors, "certs: KekMissing\n")
-                return Error(Usage(Exit(status: 78u8)))
-            },
+    let Some(_) = runner.launch_factory(c, code.describe(certs.place), code.describe(certs.schema),
+        code.describe(serve))? else {
+        return Ok(())
+    }
+    runner.store_place(process, errors, tasks, scoped fn() -> Result[runner.PlaceSetup[certs.Grants,
+        certs.Tables], runner.MainError] waits {
+        setup(n, directory, c, random, tasks, a, errors, trace_sink)
+    })
+}
+
+fn serve(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args, process: Process,
+    errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
+    let (to_ca, from_ca): (Sender[certs.Exchange], Receiver[certs.Exchange]) = channel.new(
+        EXCHANGES)
+    let (to_dns, from_dns): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(
+        EXCHANGES)
+    let mut ends: Option[Ends] = Some(Ends(ca: take from_ca, dns: take from_dns))
+    runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
+        runner.Ended, runner.MainError] waits {
+        let made = setup(n, directory, c, random, tasks, a, errors, trace_sink)?
+        let configured = serving_config(take made, c, random, a, to_ca, to_dns)?
+        let Some(take held) = replace(mut ends, None) else {
+            return Error(Usage(Exit(status: 70u8)))
         }
         let (halt, halting): (Sender[()], Receiver[()]) = channel.new(2u64)
         let (lost, losing): (Sender[()], Receiver[()]) = channel.new(1u64)
+        let Ends(ca: take ca, dns: take dns) = take held
         let line = certs.Line(net: n, clock: c, trust: System, wait_ms: WAIT_MS)
         let mut carrying = task.spawn(tasks, bytes CARRIER_BYTES, Carry(line: take line,
-            tasks: tasks, ca: take from_ca, dns: take from_dns, halt: channel.sender(halt),
-            ended: take lost), carry)
+            tasks: tasks, ca: take ca, dns: take dns, halt: channel.sender(halt), ended: take lost),
+            carry)
         let mut relaying = task.spawn(tasks, bytes 4096u64, Relay(from: take stop, to: take halt),
             relay)
-        let ended = runner.operate_report(take served, take halting, result.unwrap(
-            runner.status_root()), None, errors)
+        let ended = runner.serve_installed(a, take configured, take halting, result.unwrap(
+            runner.status_root()), errors)
         task.cancel(mut relaying)
         let _ = task.join(take relaying)
         task.cancel(mut carrying)
@@ -164,4 +172,30 @@ pub fn main(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: A
         }
         Ok((take ended) ?=> Start)
     })
+}
+
+// What an install and serving share. A host without a generation of the edge KEK runs
+// neither: it exits 78 before the Store is opened.
+fn setup(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args, errors: Stderr,
+    trace_sink: Telemetry) -> Result[runner.PlaceSetup[certs.Grants, certs.Tables],
+    runner.MainError] waits {
+    if list.len(kek_of(runner.secret_rights())) == 0u64 {
+        let _ = stderr.write(errors, "certs: KekMissing\n")
+        return Error(Usage(Exit(status: 78u8)))
+    }
+    let mut made = certs.place_setup(runner.disk_backing(directory), store.default_settings(), c,
+        random, tasks, n, trace_sink)
+    made.selection = runner.launch_selection(a) ?=> Usage
+    Ok(take made)
+}
+
+// The serving mints, over the carrier's exchanges and the launch's DNS credentials.
+fn serving_config(take made: runner.PlaceSetup[certs.Grants, certs.Tables], c: Clock,
+    random: Random, a: Args, to_ca: Sender[certs.Exchange], to_dns: Sender[certs.DnsExchange]) ->
+    Result[runner.PlaceConfig[certs.Grants, certs.Tables, certs.Seed], runner.MainError] {
+    let rights = runner.secret_rights()
+    let dns = dns_of(a, rights, to_dns, c) ?=> Usage
+    let seed = certs.Seed(carrier: channel.sender(to_ca), dns: take dns, keks: kek_of(rights),
+        random: random, clock: c, config: certs.defaults())
+    Ok(certs.serve_config(take made, take seed) ?=> |_| Usage(Exit(status: 78u8)))
 }

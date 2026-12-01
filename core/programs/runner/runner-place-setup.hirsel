@@ -1,5 +1,5 @@
-// What an install and serving share (launch.md "Place activation"): `runner.main`'s
-// `configure` returns it, and a launch that only works on the store runs on it alone.
+// What an install and serving share (launch.md "Place activation"): a Place package's
+// configure returns it, and a launch that only works on the store runs on it alone.
 // `credentials.secret` is a sealed grant. The head starts the client and opens it
 // through `open_authority`.
 pub type PlaceSetup[G: send, H: shareable + inert + send]: send {
@@ -31,7 +31,7 @@ pub type PlaceSetup[G: send, H: shareable + inert + send]: send {
     members: Option[LocalMembers[G, H]],
 }
 
-// The serving config of `setup` with its binding and mints (`runner.main`'s `serve`).
+// The serving config of `setup` with its binding and mints, as a factory's `serve` builds it.
 pub fn place_config[G: send, H: shareable + inert + send, S: send](take setup: PlaceSetup[G, H],
     take served_wire: Option[Wire[G]], take served_grants: Option[Grants[G, H, S]]) -> PlaceConfig[
     G, H, S] {

@@ -161,40 +161,48 @@ pub fn main(
 ) -> Result[(), Exit] waits {
     let reg = code.describe(place_registration)
     let schema = code.describe(place_schema)
-    runner.main(a, process, errors, tasks, c, reg, schema, scoped fn() -> Result[runner.PlaceSetup[
-        PlaceGrant, PlaceTables], runner.MainError] {
-        let listen_port = match args.get(a, 0u64) {
-            Some(p) => parse_port(string.from(p)),
-            None => 0u16,
+    runner.launch_server(a, c, reg, schema, scoped fn() -> Result[(), Exit] waits {
+        let configure = scoped fn() -> Result[runner.PlaceSetup[PlaceGrant, PlaceTables],
+            runner.MainError] {
+            let listen_port = match args.get(a, 0u64) {
+                Some(p) => parse_port(string.from(p)),
+                None => 0u16,
+            }
+            let mut sess = runner.wire_defaults(131072u64, std.http_origin.native_origin())
+            sess.n_relay = 262144u64
+            let cfg: runner.PlaceSetup[PlaceGrant, PlaceTables] = runner.PlaceSetup(startup: None,
+                backing: runner.disk_backing(store_dir), sizes: store.default_settings(),
+                selection: runner.launch_selection(a) ?=> Usage, place: reg, n_place: 16777216u64,
+                schema: schema, session: sess, max_sessions: 4u64, proxies: list.new(),
+                publisher_bytes: Some(8388608u64), listen: Tcp(Addr(ip: V4(127, 0, 0, 1),
+                port: listen_port)), net: n, tasks: tasks, clock: c, random: random,
+                telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+                triggers: None, idle: None, http: None, members: None)
+            Ok(take cfg)
         }
-        let mut sess = runner.wire_defaults(131072u64, std.http_origin.native_origin())
-        sess.n_relay = 262144u64
-        let cfg: runner.PlaceSetup[PlaceGrant, PlaceTables] = runner.PlaceSetup(startup: None,
-            backing: runner.disk_backing(store_dir), sizes: store.default_settings(),
-            selection: runner.launch_selection(a) ?=> Usage, place: reg, n_place: 16777216u64,
-            schema: schema, session: sess, max_sessions: 4u64, proxies: list.new(),
-            publisher_bytes: Some(8388608u64), listen: Tcp(Addr(ip: V4(127, 0, 0, 1),
-            port: listen_port)), net: n, tasks: tasks, clock: c, random: random,
-            telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-            triggers: None, idle: None, http: None, members: None)
-        Ok(take cfg)
-    }, scoped fn(take cfg: runner.PlaceSetup[PlaceGrant, PlaceTables], take stop: Receiver[()]) ->
-        Result[runner.Ended, runner.MainError] waits {
-        let call_mint = runner.CallMint(
-            mint: runner.Mint(seed: PlaceSeed(data: data_dir, cache: cache_dir), mint: mint_call,
-                mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS),
-            entries: call_entries(),
-        )
-        let grants: runner.Grants[PlaceGrant, PlaceTables, PlaceSeed] = runner.Grants(
-            attempt: None,
-            call: Some(take call_mint),
-            claim: None,
-            bind: Some(runner.Mint(seed: PlaceSeed(data: data_dir, cache: cache_dir),
-                mint: mint_bind, mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)),
-        )
-        let served = runner.place_config(take cfg, Some(runner.wire(code.describe(bind_caller),
-            4096u64, 65536u64)), Some(take grants))
-        Ok(runner.operate_report(take served, take stop, result.unwrap(runner.status_root()), None,
-            errors) ?=> Start)
+        let serve = scoped fn(take cfg: runner.PlaceSetup[PlaceGrant, PlaceTables],
+            take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+            let call_mint = runner.CallMint(
+                mint: runner.Mint(seed: PlaceSeed(data: data_dir, cache: cache_dir),
+                    mint: mint_call, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS),
+                entries: call_entries(),
+            )
+            let grants: runner.Grants[PlaceGrant, PlaceTables, PlaceSeed] = runner.Grants(
+                attempt: None,
+                call: Some(take call_mint),
+                claim: None,
+                bind: Some(runner.Mint(seed: PlaceSeed(data: data_dir, cache: cache_dir),
+                    mint: mint_bind, mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)),
+            )
+            let served = runner.place_config(take cfg, Some(runner.wire(code.describe(bind_caller),
+                4096u64, 65536u64)), Some(take grants))
+            Ok(runner.operate_report(take served, take stop, result.unwrap(runner.status_root()),
+                None, errors) ?=> Start)
+        }
+        runner.serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[
+            runner.Ended, runner.MainError] waits {
+            let configured = configure()?
+            serve(take configured, take stop)
+        })
     })
 }
