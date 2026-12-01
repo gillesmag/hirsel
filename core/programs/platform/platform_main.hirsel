@@ -307,7 +307,7 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
         number(argv, 12)?), healthy_reset: Some(number(argv, 13)?))), gc: Some(platform.GcSettings(
         interval: Some(number(argv, 14)?), publication_grace: Some(number(argv, 15)?))),
         places: Some(platform.PlacesSettings(key_bytes: Some(number(argv, 19)?), seed_bytes: Some(
-        number(argv, 20)?))))
+        number(argv, 20)?))), edge_keks: Some(number(argv, 21)?))
     let policy = platform.resolve(config) ?=> |_| Exit(status: 64u8)
     let db = match store.open(tasks, d, c, r, store.writer_opening(Directory, 2147483648u64,
         store.default_settings())) {

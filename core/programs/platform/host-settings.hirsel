@@ -5,6 +5,9 @@ pub type Settings: cross {
     restart: Option[RestartSettings],
     gc: Option[GcSettings],
     places: Option[PlacesSettings],
+    /// How many edge KEK generations the launcher holds for `certs@1` (certs.md CERT-9).
+    /// With one or more the host holds that group and starts it; `None` is none.
+    edge_keks: Option[u64],
 }
 
 pub type OperatorSettings: cross {

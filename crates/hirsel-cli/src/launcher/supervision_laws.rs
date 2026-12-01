@@ -31,6 +31,7 @@ impl Images for TestImages {
             packed: None,
             prefix: Vec::new(),
             recording,
+            edge: None,
         })
     }
 

@@ -54,6 +54,9 @@ pub fn add_group(mut h: Host, spec: NewGroup) -> Result[List[launcher.Request], 
 pub fn add_group_with[E: inert](mut h: Host, spec: NewGroup, opened: Option[store.Claim], env: E,
     also: fn(mut store.Tx, E) -> Result[(), store.Error]) -> Result[List[launcher.Request],
     Refused] waits {
+    if spec.name == CERTS_GROUP {
+        return Error(Denied("certs@1 is the host's own group"))
+    }
     let r = add_group_turn(mut h, spec, None, opened, env, also)
     turned_result(mut h, take r)
 }
@@ -94,6 +97,9 @@ pub fn remove(mut h: Host, name: String, disposition: Disposition) -> Result[Lis
 // Removes a group and commits `also`'s writes in the transaction that removes or retires it.
 pub fn remove_with[E: inert](mut h: Host, name: String, disposition: Disposition, env: E, also: fn(
     mut store.Tx, E) -> Result[(), store.Error]) -> Result[List[launcher.Request], Refused] waits {
+    if name == CERTS_GROUP {
+        return Error(Denied("certs@1 is the host's own group"))
+    }
     let r = remove_turn(mut h, name, disposition, env, also)
     turned_result(mut h, take r)
 }
@@ -376,4 +382,36 @@ fn bind_failed(mut h: Host, g: launcher.Group, why: String) waits {
         list.push(mut h.later, Release(adm.attempt))
         fail_request(mut h, adm.request, InvalidClass, "the listener could not be bound: \(why)")
     }
+}
+
+/// The group of the host's certificate Place (certs.md CERT-9). No operator request
+/// creates or removes it.
+pub const CERTS_GROUP: String = "certs@1"
+
+/// The assembly `certs@1` runs: no admitted record, but the `certs_host` helper of the
+/// launcher's own installation, which the launcher resolves under this name.
+pub fn certs_assembly() -> Bytes {
+    let mut b: Bytes = clone(b"hirsel certs_host")
+    while list.len(b) < 32u64 {
+        list.push(mut b, 0u8)
+    }
+    b
+}
+
+// A host whose launcher holds an edge KEK holds `certs@1` from its first open, on the
+// host's own Store. `binds` then binds it with every other group.
+fn hold_certs(mut h: Host) waits {
+    if !h.policy.certs {
+        return
+    }
+    if let Ok(Some(_)) = group_row(h, CERTS_GROUP) {
+        return
+    }
+    let spec = NewGroup(name: string.from(CERTS_GROUP), tenant: "host", workdir: ".",
+        author: Trusted, listen: "127.0.0.1:0", front: None, store: string.new(), memory: None,
+        assembly: certs_assembly(), activation: 0u64, args: list.new(), record: None)
+    let _ = add_group_turn(mut h, spec, None, None, (), fn(mut tx: store.Tx, unused: ()) ->
+        Result[(), store.Error] {
+        Ok(())
+    })
 }

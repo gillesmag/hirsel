@@ -96,12 +96,36 @@ pub(crate) fn run(
     };
     settings.finish()?;
     let state = private_dir(state_arg)?;
+    // A host with an edge KEK runs `certs@1` from this installation's helper, on a Store
+    // in STATE/certs (certs.md CERT-9).
+    let mut certs = match file.as_mut().and_then(|host| host.edge.take()) {
+        Some(settings) if policy.edge_keks != 0 && bootstrap_spec.is_some() => {
+            let program = crate::operator_cli::installed("certs_host")?;
+            if !program.is_file() {
+                return Err(format!(
+                    "host.edge.kek: the installation has no certs_host at {}",
+                    program.display()
+                )
+                .into());
+            }
+            std::fs::create_dir_all(state.join("certs"))?;
+            Some(super::EdgeHost {
+                program,
+                state: state.clone(),
+                settings,
+            })
+        }
+        _ => None,
+    };
     let mut admission = None;
     let mut launcher = Launcher::new(&state, lifecycle, || {
-        let stores = Stores::open(
+        let mut stores = Stores::open(
             &state,
             std::time::Duration::from_secs(policy.publication_grace),
         )?;
+        if let Some(edge) = certs.take() {
+            stores.host_edge(edge);
+        }
         if production {
             write_envelope(&state, &envelope, policy)?;
         }

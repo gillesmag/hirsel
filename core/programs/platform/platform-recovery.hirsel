@@ -777,6 +777,7 @@ fn placed(mut h: Host, c: launcher.Child, reply: runner.HostReply, now: Now, mut
 fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[launcher.Group],
     held: List[launcher.CutoverKey], now: Now, mut out: List[launcher.Request]) waits {
     if !h.binds_sent {
+        hold_certs(mut h)
         binds(h, mut out)
         h.binds_sent = true
     }
@@ -918,4 +919,8 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
         let _ = wake_cause(mut h, g.name, Arrival, now, mut out)
     }
     due_wakes(mut h, now, mut out)
+    // The host starts `certs@1` at every open; an adopted or failing one is left as it is.
+    if h.policy.certs {
+        let _ = wake_cause(mut h, CERTS_GROUP, Arrival, now, mut out)
+    }
 }

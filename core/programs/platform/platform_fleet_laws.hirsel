@@ -53,6 +53,40 @@ fn join_seed_under(key: Bytes, prefix: String) -> operator.Seed {
         name: "places", prefix: clone(prefix))))
 }
 
+// CERT-9 `certs_host_start`: a host whose launcher holds an edge KEK holds the group
+// `certs@1` from its first open and asks the launcher to start it under the built-in
+// assembly, once per open and never as a second group; a host with no KEK holds no such
+// group and starts nothing. Catches a host that serves TLS names with nothing started to
+// order their certificates, and one that starts a Place that can only end `KekMissing`.
+@test
+fn certs_host_start(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let keyed = Settings(max_places: Some(2u64), idle_ms: Some(1000u64), operator: None,
+        restart: None, gc: None, places: None, edge_keks: Some(1u64))
+    let bare = rig(c, rnd, 2u64)
+    expect(launches(bare, "certs@1") == 0u64 && is_none(wake_row(bare.h, "certs@1")),
+        "certs: a host with no edge KEK holds or starts certs@1")
+    let r = rig_on(result.unwrap(store.memory(c, rnd, store.writer_opening(Memory, 1074790400u64,
+        store.default_settings()))), rnd, launcher.fake(), keyed, Now(wall_ms: T0,
+        mono_ns: SECOND_NS))
+    expect(launches(r, "certs@1") == 1u64, "certs: the first open did not start certs@1 once")
+    let mut built_in = false
+    for l in r.sent {
+        if l.group.name == "certs@1" {
+            built_in = l.assembly == certs_assembly()
+        }
+    }
+    expect(built_in, "certs: certs@1 was not started under the certs_host assembly")
+    let incarnation = last(r, "certs@1").group.incarnation
+    let again = restart_with(take r, keyed)
+    let kept = match group_row(again.h, "certs@1") {
+        Ok(Some(g)) => g.incarnation == incarnation,
+        _ => false,
+    }
+    expect(kept && launches(again, "certs@1") == 0u64,
+        "certs: a restart made certs@1 a second group or started its running child again")
+    Ok(())
+}
+
 // The fleet's pinned key: RFC 8032 §7.1 TEST 1. The signatures below were made offline with
 // RFC 8032 §6's reference code over `assignment_message`'s bytes as §14.12.2 states them.
 fn fleet_key() -> Bytes {

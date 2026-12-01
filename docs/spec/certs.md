@@ -262,12 +262,12 @@ issuance beside the key of another.
   as a `wrap` blob under the edge KEK. The blob binds both uses. Each reader narrows at
   `unwrap`: the ingress serves with `tls_serve` alone (CERT-5). A renewal draws a new key.
 - **The edge KEK** is one `Secret` with use `wrap`, held by `certs@1` and by every
-  ingress. It is an entry grant on each host
+  ingress. It is a secret right on each host
   ([FLT-9](fleet.md#flt-9-the-edge-place-certs1-and-the-edge-kek)), which makes it
   opaque, as wrapping an opaque key requires. Every blob's row carries `kek_gen`.
-  `certs@1`'s serving child takes it as any Execution takes an entry grant. The ingress
-  takes it from the launcher, which reads the sources of `host.edge.kek` at every
-  ingress start ([Launch H1](launch.md#the-edge-feed)).
+  The launcher reads the sources of `host.edge.kek` at every start of the `certs@1`
+  host and of the ingress, and passes each generation as a secret right
+  ([Launch H1](launch.md#the-edge-feed)).
 - **The wrapping generation is a row.** `kek.gen` names the generation that wraps every
   new key. The first issuance writes the holder's newest generation there. After that
   only a rewrap changes it, so a holder that has taken a newer generation at its start
@@ -362,23 +362,38 @@ A DNS request's `Unsent` is `DnsError.Unreached`, and its `Doubt` is
 ### CERT-9: The host starts `certs@1`
 
 `certs@1` is linked code of the platform, not a deployed release. Its serving child is a
-dedicated Execution of the certs entry of the platform host image, and the catalog host
-starts, stops and restarts it through the launcher as it does any group's serving child.
+dedicated Execution of the installed helper `certs_host`, whose entry is
+`certs_host/main` of the certs package. The catalog host starts, stops and restarts it
+through the launcher as it does any group's serving child.
 
-- **The group.** A host that serves alone holds the group `certs@1` in its catalog from
-  its first start, on the host's own Store. In a Fleet the group is placed by a deploy
-  request and Bucket-backed (FLT-9). No operator request creates it on one host, and none
-  removes it.
-- **The entry's grants.** Everything the Place uses from outside arrives as a grant of
-  that entry, read by the launcher from sources on the host before the run starts:
+- **The group.** A host whose `host.edge.kek` lists a generation holds the group
+  `certs@1` in its catalog from its first start, on the host's own Store under
+  `certs` in the host's state directory. A host with no generation holds no such group
+  and starts nothing. In a Fleet the group is placed by a deploy request and
+  Bucket-backed (FLT-9). No operator request creates it on one host, and none removes
+  it: both are refused `Denied`.
+- **The image.** The group names no deployed assembly. The launcher resolves it to the
+  installed helper, so no code store holds it and no release replaces it.
+- **What the entry receives.** `main` takes no parameter for a key or a credential. An
+  entry grant binds one source to one parameter, and the lists below have the length the
+  operator's settings give them. The launcher reads the sources on the host at every
+  start of the child and passes them as secret rights
+  ([Launch H1](launch.md#the-edge-feed)):
 
-  | grant | source | becomes |
-  |---|---|---|
-  | each generation of the edge KEK, a `Secret` with use `wrap` | `host.edge.kek` | `Seed.keks` |
-  | each DNS provider entry, with its `Secret` or `Cred` | `host.edge.dns` | `Seed.dns`, under the entry name a `dns` row names |
-  | a `Net` that covers the CA directory and each provider's API, and the trust roots | the entry's Net grant | the carrier's `Line` |
+  | what | source | arrives as | becomes |
+  |---|---|---|---|
+  | each generation of the edge KEK, a `Secret` with use `wrap` | `host.edge.kek` | a secret right of set 1, numbered by generation | `Seed.keks` |
+  | each DNS provider credential | `host.edge.dns` | a secret right of set 2, numbered by the entry's position | `Seed.dns`, under the entry name a `dns` row names |
+  | each DNS provider entry's name, zone and key id | `host.edge.dns` | arguments of the child, in the same order | the same `Seed.dns` entry |
+  | a `Net` that covers the CA directory and each provider's API, and the trust roots | the helper's Net grant | the helper's Net grant | the carrier's `Line` |
+  | the Store's directory | the helper's Dir grant | the helper's Dir grant | the Place's backing |
 
-  The catalog host's own entry and the ingress's entry take none of these.
+  A Cloudflare credential is the API token and may only be sent to
+  `api.cloudflare.com`. A Route 53 credential is the secret access key of the entry's
+  `key_id` and may only derive a signing key. A KEK source that cannot be read refuses
+  the child's start. A DNS credential that cannot be read leaves that entry ungranted.
+  The catalog host's own entry takes none of these. The ingress takes the KEK
+  generations alone.
 - **The supervisor.** The entry spawns two tasks: `certs.carrier` over the `Line`
   (CERT-8), and `runner.operate` over `certs.place_config`. The channel ends between them
   are the only link. When either task ends the entry ends, and the catalog host starts
@@ -404,8 +419,8 @@ starts, stops and restarts it through the launcher as it does any group's servin
 | `place.certs.budget.name_set` | Place | 2 in 604,800 s |
 | `place.certs.budget.failures` | Place | 3 in 3,600 s |
 | `place.certs.dns_wait_s` | Place | 600 |
-| `host.edge.kek` | Host | none; one source per generation |
-| `host.edge.dns` | Host | none; one provider entry per name, each with its credential source |
+| `host.edge.kek` | Host | none; a list of `{ generation, source }`, generations distinct. With none, the host holds no `certs@1` |
+| `host.edge.dns` | Host | none; a list of `{ name, api, zone, key_id, credential }`, names distinct. `api` is `Cloudflare` or `Route53`, and `key_id` is set for Route 53 alone |
 
 `certs.read_config` decodes the `place.certs` object into `certs.Config`. An absent
 field takes the default above, and a budget is `{ count, window_s }`.
@@ -421,7 +436,7 @@ field takes the default above, and a budget is `{ count, window_s }`.
 | **A5** `std.rotate` | — | [TLS-10](tls.md#tls-10-rotation), with the object client, the WebTransport endpoint and the JWKS watch moved onto it |
 | **A6** DNS-01 | A3 | the `present` and `clear` seam, Route 53, then Cloudflare |
 | **A7** Fleet | A3 | [FLT-9](fleet.md#flt-9-the-edge-place-certs1-and-the-edge-kek): `certs@1` on `objects@1`, the KEK grant and its generations, status |
-| **A9** host start | A3 | CERT-9: the certs entry of the platform host image, its grants from `host.edge.kek` and `host.edge.dns`, the supervisor of `certs.carrier` and `runner.operate`, and the group `certs@1` in a serving host's catalog |
+| **A9** host start | A3 | CERT-9: the `certs_host` helper, its secret rights from `host.edge.kek` and `host.edge.dns`, the supervisor of `certs.carrier` and `runner.operate`, and the group `certs@1` in a serving host's catalog |
 | **A8** edge feed | A4, A9 | [Launch H1](launch.md#the-edge-feed): the `edge` query and its `Local` grant, the ingress's session, and the KEK generations at ingress start |
 
 A host serves its rows from a bucket follower (CERT-7) once the Runner's reader

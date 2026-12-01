@@ -226,7 +226,10 @@ pub(super) fn spawn_child(
     image: &Image,
     #[cfg(test)] stderr: Option<&File>,
 ) -> io::Result<(StartOutcome, PreparedChild)> {
-    let workdir = Path::new(&launch.workdir);
+    let workdir = match &image.edge {
+        Some(edge) => edge.state.as_path(),
+        None => Path::new(&launch.workdir),
+    };
     let n_place = format!("--hirsel-n-place={}", image.n_place);
     let mut command = Command::new(&image.path);
     let mut slots: Vec<(OwnedFd, RawFd)> = Vec::new();
@@ -240,6 +243,7 @@ pub(super) fn spawn_child(
     let host_pid = std::process::id();
     command.env_remove(hirsel_core_net::resolver::INSTANCE_ENV);
     command.env_remove(hirsel_core_ids::launch::PLACES_ENV);
+    command.env_remove(hirsel_core_net::secret_rights::SECRET_RIGHTS_ENV);
     image.services.designate(&mut command)?;
     move_envelope(&mut command, launch.mode.move_envelope());
     match &launch.mode {
@@ -287,6 +291,21 @@ pub(super) fn spawn_child(
                 slots.push((above_launch_slots(theirs.as_raw_fd())?, slot));
                 command.env(hirsel_core_ids::launch::PLACES_ENV, slot.to_string());
                 places = Some((Conn::new(poll, ours)?, params.clone()));
+            }
+            // The `certs@1` host takes the edge KEK generations and the DNS credentials
+            // as secret rights, read from their sources at this start, and each
+            // provider's public words as arguments (launch.md "Secret rights").
+            if let Some(edge) = &image.edge {
+                use hirsel_core_net::secret_rights;
+                let (rights, words) = crate::launch_settings::edge_start(&edge.settings)?;
+                // The helper's one Dir grant takes the first inherited slot's number.
+                let slot = hirsel_core_ids::launch::FIRST_INHERITED_FD + 1;
+                let rights = secret_rights::pipe(&rights)?;
+                slots.push((above_launch_slots(rights.as_raw_fd())?, slot));
+                command.args(words).env(
+                    secret_rights::SECRET_RIGHTS_ENV,
+                    secret_rights::designation(host_pid as i32, slot),
+                );
             }
         }
         Mode::Describe(_) | Mode::Preview(_, _) => {

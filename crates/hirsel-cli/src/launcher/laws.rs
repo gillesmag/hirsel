@@ -41,6 +41,7 @@ impl Images for Scripts {
             packed: None,
             prefix: Vec::new(),
             recording: false,
+            edge: None,
         })
     }
 

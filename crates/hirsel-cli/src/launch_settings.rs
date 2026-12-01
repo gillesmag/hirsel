@@ -54,6 +54,98 @@ pub(crate) struct HostPolicy {
     pub publication_grace: u64,
     pub place_key_bytes: u64,
     pub place_seed_bytes: u64,
+    /// How many edge KEK generations `host.edge.kek` lists.
+    pub edge_keks: u64,
+}
+
+/// `host.edge` as the launcher holds it: the sources it reads at every start of the
+/// `certs@1` host (launch.md "Secret rights").
+pub(crate) type Edge = hirsel_config_schema::host_v1::EdgeSettings;
+
+/// The secret rights and the provider words of one `certs@1` start. An unreadable KEK
+/// source refuses the start; an unreadable DNS credential leaves that entry ungranted.
+pub(crate) fn edge_start(
+    edge: &Edge,
+) -> std::io::Result<(
+    Vec<hirsel_core_net::secret_rights::SecretRight>,
+    Vec<String>,
+)> {
+    use hirsel_config_schema::host_v1::{Binding, DnsApi};
+    use hirsel_core_net::secret_rights::{EDGE_DNS, EDGE_KEK, SecretRight, label};
+    let read = |source: &Binding| -> std::io::Result<Vec<u8>> {
+        match source {
+            Binding::Environment(name) => std::env::var_os(name)
+                .map(std::ffi::OsString::into_encoded_bytes)
+                .ok_or_else(|| std::io::ErrorKind::NotFound.into()),
+            Binding::File(path) => std::fs::read(path),
+        }
+    };
+    let mut rights = Vec::new();
+    for kek in &edge.kek {
+        rights.push(SecretRight {
+            label: label(EDGE_KEK, kek.generation),
+            policy: "wrap".into(),
+            material: read(&kek.source)?.into(),
+        });
+    }
+    let mut words = Vec::new();
+    for (position, entry) in edge.dns.iter().enumerate() {
+        match entry.api {
+            DnsApi::Cloudflare => words.extend([
+                "--dns-cloudflare".to_owned(),
+                entry.name.clone(),
+                entry.zone.clone(),
+            ]),
+            DnsApi::Route53 => words.extend([
+                "--dns-route53".to_owned(),
+                entry.name.clone(),
+                entry.zone.clone(),
+                entry.key_id.clone().unwrap_or_default(),
+            ]),
+        }
+        if let Ok(material) = read(&entry.credential) {
+            rights.push(SecretRight {
+                label: label(EDGE_DNS, position as u32),
+                policy: match entry.api {
+                    DnsApi::Cloudflare => "tls_send(api.cloudflare.com)".into(),
+                    DnsApi::Route53 => "kdf".into(),
+                },
+                material: material.into(),
+            });
+        }
+    }
+    Ok((rights, words))
+}
+
+fn check_edge(edge: &Edge) -> Result<(), String> {
+    use hirsel_config_schema::host_v1::DnsApi;
+    let mut generations = std::collections::BTreeSet::new();
+    if !edge
+        .kek
+        .iter()
+        .all(|kek| generations.insert(kek.generation))
+    {
+        return Err("host.edge.kek: a generation is listed twice".into());
+    }
+    let mut names = std::collections::BTreeSet::new();
+    for entry in &edge.dns {
+        let name = &entry.name;
+        if name.is_empty() || name.starts_with("--") || !names.insert(name) {
+            return Err(format!(
+                "host.edge.dns: entry name {name:?} is empty or repeated"
+            ));
+        }
+        if entry.zone.is_empty() {
+            return Err(format!("host.edge.dns: {name} names no zone"));
+        }
+        let keyed = entry.key_id.as_ref().is_some_and(|id| !id.is_empty());
+        if keyed != matches!(entry.api, DnsApi::Route53) {
+            return Err(format!(
+                "host.edge.dns: {name}: key_id goes with Route53 only"
+            ));
+        }
+    }
+    Ok(())
 }
 impl HostPolicy {
     pub fn resolve(
@@ -70,6 +162,10 @@ impl HostPolicy {
         let restart = file.and_then(|f| f.restart.as_ref());
         let gc = file.and_then(|f| f.gc.as_ref());
         let places = file.and_then(|f| f.places.as_ref());
+        let edge = file.and_then(|f| f.edge.as_ref());
+        if let Some(edge) = edge {
+            check_edge(edge)?;
+        }
         let policy = Self {
             admission_ms: number(ADMISSION_MS, operator.and_then(|s| s.admission_ms))?,
             cutover_pause_ms: number(CUTOVER_PAUSE_MS, operator.and_then(|s| s.cutover_pause_ms))?,
@@ -90,6 +186,7 @@ impl HostPolicy {
             publication_grace: number(PUBLICATION_GRACE, gc.and_then(|s| s.publication_grace))?,
             place_key_bytes: number(PLACE_KEY_BYTES, places.and_then(|s| s.key_bytes))?,
             place_seed_bytes: number(PLACE_SEED_BYTES, places.and_then(|s| s.seed_bytes))?,
+            edge_keks: edge.map_or(0, |edge| edge.kek.len() as u64),
         };
         if policy.backoff_first > policy.max {
             return Err("host.restart.backoff_first exceeds host.restart.max".into());
@@ -102,7 +199,7 @@ impl HostPolicy {
         Ok(policy)
     }
 
-    pub fn bootstrap_arguments(self) -> [u64; 16] {
+    pub fn bootstrap_arguments(self) -> [u64; 17] {
         [
             self.admission_ms,
             self.cutover_pause_ms,
@@ -120,6 +217,7 @@ impl HostPolicy {
             self.event_page,
             self.place_key_bytes,
             self.place_seed_bytes,
+            self.edge_keks,
         ]
     }
 }

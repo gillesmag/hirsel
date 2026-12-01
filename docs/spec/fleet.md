@@ -898,7 +898,7 @@ public key and the bucket coordinates (FLT-10), which `hirsel host enroll` recor
 host's catalog (RUNNER-SPEC §14.12.1). No secret crosses a Fleet link, the operator socket or a roster row at
 enrollment, and the platform host's own entry takes no `Secret` and no `Cred`.
 
-A secret reaches a host in one way: as an entry grant
+A secret reaches a deployed Execution in one way: as an entry grant
 ([TLS-5](tls.md#tls-5-secrets), [TLS-7](tls.md#tls-7-credential-grants)) of the
 Execution that uses it. The grant names a source on that host (an environment variable,
 a file, a `dotenv` field, or for a `Cred` an instance-metadata or STS source). The
@@ -910,12 +910,13 @@ service, puts the value on each host. Fleet never carries it.
 
 **The edge KEK.** The edge KEK is one `Secret` with use `wrap`
 ([TLS-5](tls.md#tls-5-secrets)), the same bytes on every host of the Fleet. It arrives
-as bucket credentials do: an entry grant, read on each host from the source that
-`host.edge.kek` names. That setting has no default. Two Executions on a host are granted
-it and no other: the ingress, and the serving child of `certs@1` when this host holds
-it. The launcher starts the ingress itself, so it reads the sources at every ingress
-start and passes the generations with the ingress rights
-([Launch H1](launch.md#the-edge-feed)). As an entry grant it is opaque, which wrapping an opaque serving key requires.
+on each host from the sources that `host.edge.kek` lists. That setting has no default.
+Two Executions on a host receive it and no other: the ingress, and the serving child of
+`certs@1` when this host holds it. Neither takes it as an entry grant, because the
+number of generations is the operator's and an entry grant binds one source to one
+parameter. The launcher reads the sources at every start of either and passes the
+generations as secret rights ([Launch H1](launch.md#the-edge-feed)). A secret right is
+opaque as an entry grant is, which wrapping an opaque serving key requires.
 
 - The operator puts the KEK source on a host before inviting it, in the step that puts
   the host's link identity key there. An invitation, a join and a deploy order never
@@ -928,8 +929,8 @@ start and passes the generations with the ingress rights
   open refuses `KekMissing` before it claims, and the deploy or move ends as any refused
   open does.
 - **Generations.** `host.edge.kek` lists one source per generation, and every
-  `certs@1` row names the generation that wrapped it (`kek_gen`). A new generation is an
-  entry grant, so an Execution takes it at its next start
+  `certs@1` row names the generation that wrapped it (`kek_gen`). A new generation is a
+  secret right, so an Execution takes it at its next start
   ([TLS-10](tls.md#tls-10-rotation), the one exception): each host's ingress restarts
   once, one host at a time, and that restart closes the host's Place streams as any
   ingress restart does. Until the operator asks `certs@1` to rewrap, every row stays

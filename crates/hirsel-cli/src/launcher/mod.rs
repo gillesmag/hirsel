@@ -108,7 +108,31 @@ pub(crate) struct Image {
     pub(crate) prefix: Vec<String>,
     /// Set for an assembly a pack host can serve.
     packed: Option<PackedRelease>,
+    /// Set for the `certs@1` host: where it runs and the `host.edge` sources its secret
+    /// rights are read from at each serving start.
+    edge: Option<Arc<EdgeHost>>,
 }
+
+/// The installation's `certs_host` helper as the launcher runs it (certs.md CERT-9).
+pub(crate) struct EdgeHost {
+    pub(crate) program: PathBuf,
+    /// The host state directory: the helper's working directory, with its Store in `certs`.
+    pub(crate) state: PathBuf,
+    pub(crate) settings: crate::launch_settings::Edge,
+}
+
+/// The assembly name the catalog host starts `certs@1` under. It names no admitted
+/// record: the launcher resolves it to its own installation's helper.
+pub(crate) const CERTS_ASSEMBLY: [u8; 32] = {
+    let mut name = [0; 32];
+    let text = b"hirsel certs_host";
+    let mut i = 0;
+    while i < text.len() {
+        name[i] = text[i];
+        i += 1;
+    }
+    name
+};
 
 /// Where a pack host finds a packed assembly's admitted release and Place module.
 struct PackedRelease {

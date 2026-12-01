@@ -51,6 +51,9 @@
     "libexec/hirsel/fleet_ask": {
       "contents": "the Hirsel Fleet operator client, linked with the shipped runtime archive"
     },
+    "libexec/hirsel/certs_host": {
+      "contents": "the host of the Hirsel certificate Place certs@1, linked with the shipped runtime archive"
+    },
     "libexec/hirsel/fleet_join": {
       "contents": "the Hirsel Fleet host join client, linked with the shipped runtime archive"
     },

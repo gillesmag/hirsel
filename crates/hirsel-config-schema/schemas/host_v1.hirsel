@@ -18,7 +18,32 @@ pub type Host {
     restart: Option[RestartSettings],
     gc: Option[GcSettings],
     places: Option[PlacesSettings],
+    edge: Option[EdgeSettings],
 }
+
+/// What the launcher hands the host's certificate Place `certs@1` at each of its starts (certs.md CERT-9). A host without `edge` holds no such group.
+pub type EdgeSettings {
+    /// The edge KEK, one source per generation. The source's bytes are the key. A host with no generation does not start `certs@1`. Generations must be distinct; an unreadable source refuses the start.
+    kek: List[KekSource],
+    /// The DNS provider entries a `dns` row of `certs@1` may name. Names must be distinct. An entry whose credential source cannot be read is not granted, and an order that names it fails Ungranted.
+    dns: List[DnsEntry],
+}
+
+pub type KekSource {
+    generation: u32,
+    source: Binding,
+}
+
+/// `credential` is a Cloudflare API token, or the secret access key of the Route 53 access key `key_id`. `zone` is the Cloudflare zone ID or the Route 53 hosted zone ID.
+pub type DnsEntry {
+    name: String,
+    api: DnsApi,
+    zone: String,
+    key_id: Option[String],
+    credential: Binding,
+}
+
+pub type DnsApi = Cloudflare | Route53
 
 pub type Network {
     net: Option[NetSettings],

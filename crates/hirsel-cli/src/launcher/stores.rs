@@ -16,6 +16,7 @@ pub(crate) struct Stores {
     records: Arc<Records>,
     code_root: std::path::PathBuf,
     code: CodeStore,
+    edge: Option<Arc<super::EdgeHost>>,
 }
 
 impl Stores {
@@ -29,6 +30,35 @@ impl Stores {
             records: Arc::new(Records::open(&objects)?),
             code_root: state.join("code"),
             code: CodeStore::new(state.join("code")),
+            edge: None,
+        })
+    }
+
+    /// Serve `certs@1` from this installation's helper.
+    pub(crate) fn host_edge(&mut self, edge: super::EdgeHost) {
+        self.edge = Some(Arc::new(edge));
+    }
+
+    /// The `certs_host` helper as an image. Its digest is of the file as it is now, so a
+    /// reinstalled toolchain is run as what it is.
+    fn certs_host(&self, edge: &Arc<super::EdgeHost>) -> Result<Image, String> {
+        let failed = |e: io::Error| format!("certs_host {}: {e}", edge.program.display());
+        let mut file = std::fs::File::open(&edge.program).map_err(failed)?;
+        let mut hash = hirsel_pkg::package_content::Sha256Writer::default();
+        io::copy(&mut file, &mut hash).map_err(failed)?;
+        let n_place = hirsel_launch::allowance(&edge.program)
+            .ok_or_else(|| failed(io::Error::other("the helper states no Place allowance")))?;
+        Ok(Image {
+            packed: None,
+            path: edge.program.clone(),
+            services: hirsel_launch::read_services(&file).map_err(failed)?,
+            executable: ImageFile::Verified(file),
+            digest: hash.finish(),
+            assembly: super::CERTS_ASSEMBLY,
+            n_place,
+            recording: false,
+            prefix: Vec::new(),
+            edge: Some(edge.clone()),
         })
     }
 }
@@ -79,12 +109,20 @@ impl Stores {
             n_place: recipe.launch.n_place,
             recording: record.recording,
             prefix: hirsel_core_driver::exec_launch::arguments(&recipe).collect(),
+            edge: None,
         })
     }
 }
 
 impl Images for Stores {
     fn resolve(&self, assembly: [u8; 32]) -> Result<Image, String> {
+        if let Some(edge) = self
+            .edge
+            .as_ref()
+            .filter(|_| assembly == super::CERTS_ASSEMBLY)
+        {
+            return self.certs_host(edge);
+        }
         let record = self
             .records
             .assembly(ContentHash(assembly))
