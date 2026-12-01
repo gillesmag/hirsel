@@ -971,7 +971,7 @@ fn reader_law_holder(s: FateBucketSim, rnd: Random, tasks: Tasks, create: bool,
     }
     let (take outlet, take publishing) = match start_publisher(db, true, LocalRegistration(
         placing_at(code.describe(reader_law_place), 1048576u64)), 1048576u64, arc.new(clone(h)),
-        result.unwrap(mailbox(8u64, RowsOnly)), tasks, 4194304u64, None) {
+        result.unwrap(mailbox(8u64, RowsOnly)), tasks, 4194304u64, None, None) {
         Ok(take started) => take started,
         Error(_) => fail("B-L1: the holder's publisher did not start"),
     }
