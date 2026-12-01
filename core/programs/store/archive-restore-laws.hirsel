@@ -53,9 +53,13 @@ fn restore_law_archived(d: Dir, sim: BucketSim, tasks: Tasks, r: Random) -> Resu
             running_charge => take returned,
         _ => fail("archive worker ran without its last byte"),
     }
+    // STORE-SPEC "Minimum host grant": a writer share short of the settings is
+    // OpeningShare with the minimum writer share (place_need) and the supplied share.
+    let minimum = result.unwrap(place_need(Directory, settings))
     let auth = match open_authority(tasks, take funded_grant, sim.time, r, input) {
-        Error(Refusal(error: Full(Allocation(room)), authority: take returned)) if room.requested ==
-            need && room.available == need - 1 => take returned,
+        Error(Refusal(error: Full(OpeningShare(room)),
+            authority: take returned)) if room.requested == minimum && room.available ==
+            input.share => take returned,
         _ => fail("one byte short of the archive writer reservation"),
     }
     if archive_hold_exists(dir1, "MANIFEST")? {

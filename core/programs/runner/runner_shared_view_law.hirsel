@@ -28,7 +28,9 @@ fn shared_view_once(clock: Clock, random: Random) -> Result[(), String] waits {
     let mut b = Board(r: take registered, h: arc.new(clone(h)), read_handle: result.unwrap(
         store.reader(db, 0u64)), reads: publisher_reads(), base: RowsAt(store.snapshot(db)),
         newest: None, subs: subscriptions())
-    let first = at_base_generation(mut b, 1u64, 10u32, 1u64, shared_input(key, 136u64, 1u8, refund))
+    // The tight ledger holds exactly the first image (72 B). RUNNER-SPEC §3 "The HTTP ledger":
+    // the ledger charges the view bytes alone; the lease's 64 B input charge is the room's.
+    let first = at_base_generation(mut b, 1u64, 10u32, 1u64, shared_input(key, 72u64, 1u8, refund))
     let joined = at_base_generation(mut b, 2u64, 20u32, 1u64, shared_input(key, 65536u64, 2u8,
         refund))
     if list.len(owe_completes(owe_content_view(first))) != 1u64 || list.len(owe_completes(
