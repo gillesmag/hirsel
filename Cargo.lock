@@ -1309,6 +1309,7 @@ dependencies = [
  "cranelift-module",
  "cranelift-object",
  "gimli",
+ "hirsel-cli-args",
  "hirsel-compiler-id",
  "hirsel-config-schema",
  "hirsel-core-driver",

@@ -5,7 +5,7 @@ Each tracked Markdown file with a `hirsel` or untagged fence must be listed, as 
 exempt with a reason; docs/spec/*.md and core/std/api/*.md are gated as directories. A
 listed file must exist, and an exempt one must still have such a fence. Each gated file
 must be a Buck input of the fence harness, which reads the same registry for its
-`fences` gates. A `max-bytes=N` gate caps the file at N bytes.
+`fences` and `commands` gates. A `max-bytes=N` gate caps the file at N bytes.
 """
 
 from pathlib import Path
@@ -16,7 +16,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = 'docs/gated-documents.txt'
 DIRECTORIES = ('docs/spec/', 'core/std/api/')
-GATES = ('fences', 'fences-std')
+GATES = ('fences', 'fences-std', 'commands')
 CAP = re.compile(r'max-bytes=([1-9][0-9]*)')
 HARNESS_TARGET = 'hirsel-core-program-tests-unittest'
 FENCE = re.compile(r'^\s*```(hirsel\b.*)?\s*$')

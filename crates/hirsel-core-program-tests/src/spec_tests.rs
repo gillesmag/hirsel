@@ -793,3 +793,128 @@ fn every_live_spec_fence_checks_its_claim() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// The `hirsel ...` commands a document teaches: inline code spans outside fences, and
+/// lines of shell or untagged fences, each cut at comments and shell separators.
+fn taught_commands(markdown: &str) -> Vec<(usize, String)> {
+    let mut commands = Vec::new();
+    let mut fence = None;
+    for (at, line) in markdown.lines().enumerate() {
+        let trimmed = line.trim();
+        if let Some(info) = trimmed.strip_prefix("```") {
+            fence = if fence.is_some() {
+                None
+            } else {
+                Some(info.to_owned())
+            };
+            continue;
+        }
+        let segments = match fence.as_deref() {
+            None => line.split('`').skip(1).step_by(2).collect(),
+            Some("" | "sh" | "console") => vec![trimmed.strip_prefix("$ ").unwrap_or(trimmed)],
+            Some(_) => Vec::new(),
+        };
+        for segment in segments {
+            let segment = segment.split(" #").next().unwrap();
+            for part in segment.split(['|', ';', '&']) {
+                let part = part.trim();
+                if part.starts_with("hirsel ") {
+                    commands.push((at + 1, part.to_owned()));
+                }
+            }
+        }
+    }
+    commands
+}
+
+/// Shell-style words: whitespace splits them, and single or double quotes group them.
+fn shell_words(command: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = None::<String>;
+    let mut quote = None;
+    for c in command.chars() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), c) => word.get_or_insert_default().push(c),
+            (None, '\'' | '"') => {
+                quote = Some(c);
+                word.get_or_insert_default();
+            }
+            (None, c) if c.is_whitespace() => words.extend(word.take()),
+            (None, c) => word.get_or_insert_default().push(c),
+        }
+    }
+    words.extend(word);
+    words
+}
+
+/// Why a taught `hirsel` command does not name a live command and its flags, if it does
+/// not. The command table and its flags come from `hirsel-cli-args`, which the CLI parses
+/// with; placeholders such as `DIR` or `<RULE>` stand where positionals go.
+fn command_error(command: &str) -> Option<String> {
+    let words = shell_words(command);
+    let mut args = &words[1..];
+    if args.first().is_some_and(|word| word == "help") {
+        args = &args[1..];
+        if args.is_empty() || args[0].starts_with('<') {
+            return None;
+        }
+    }
+    let first = args.first()?;
+    if first == "--version" || first == "--help" {
+        return None;
+    }
+    if let Err(error) = hirsel_cli_args::named(first) {
+        return Some(error);
+    }
+    let path = hirsel_cli_args::command_path(args);
+    let spec = hirsel_cli_args::describe(hirsel_cli_args::named(path).unwrap());
+    let rest = &args[path.split(' ').count()..];
+    let subcommands = spec["subcommands"].as_array().unwrap();
+    if let Some(word) = rest.first().filter(|word| {
+        !subcommands.is_empty()
+            && word.bytes().all(|c| c.is_ascii_lowercase() || c == b'-')
+            && !word.starts_with('-')
+    }) {
+        return Some(format!("`{path}` has no subcommand `{word}`"));
+    }
+    let names = spec["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|option| option["names"].as_array().unwrap())
+        .map(|name| name.as_str().unwrap())
+        .collect::<BTreeSet<_>>();
+    for word in rest {
+        let word = word
+            .trim_start_matches(['[', '('])
+            .trim_end_matches([']', ')']);
+        if word == "--" || word.ends_with("...") {
+            break;
+        }
+        let flag = word.split('=').next().unwrap();
+        if flag.starts_with('-') && flag.len() > 1 && !names.contains(flag) {
+            return Some(format!("`{path}` has no flag `{flag}`"));
+        }
+    }
+    None
+}
+
+/// The `commands` gate: a document that teaches a retired command or flag sends agents to
+/// a CLI that refuses it. (`docs/building.md` once taught `hirsel primer`.)
+#[test]
+fn every_taught_command_names_a_live_command() {
+    let mut failures = Vec::new();
+    for (path, gates) in registry() {
+        if !gates.iter().any(|gate| gate == "commands") {
+            continue;
+        }
+        let markdown = fs::read_to_string(&path).unwrap();
+        for (line, command) in taught_commands(&markdown) {
+            if let Some(error) = command_error(&command) {
+                failures.push(format!("{}:{line}: {command}: {error}", path.display()));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
