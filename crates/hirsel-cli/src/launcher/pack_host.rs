@@ -59,7 +59,9 @@ pub(super) struct Stage {
 }
 
 pub(super) enum Order {
-    /// Comes with the Place's lifecycle stream and its Front stream, in that order.
+    /// Comes with the Place's lifecycle stream and its Front stream, in that order,
+    /// then its `places` stream when its release has a `Places` or `places.Seed`
+    /// parameter (launch.md "Serving executor").
     Start(Box<Start>),
     /// The ordinary drain: the Place's Process grant is asked to stop.
     Stop(Child),
@@ -316,6 +318,7 @@ impl Host<'_> {
         start: Start,
         control: OwnedFd,
         front: OwnedFd,
+        places: Option<OwnedFd>,
     ) -> Result<(), Error> {
         let child = start.launch.child();
         let Mode::Serving(generation, serve) = &start.launch.mode else {
@@ -347,6 +350,7 @@ impl Host<'_> {
                 serving: Some(ServingScope {
                     front: UnixStream::from(front),
                     control: UnixStream::from(control),
+                    places: places.map(UnixStream::from),
                     scratch: start.scratch,
                 }),
             },
@@ -460,7 +464,7 @@ impl Host<'_> {
 
     fn orders(&mut self, runtime: &mut ContainedWorker, mut orders: UnixStream) -> io::Result<()> {
         loop {
-            let (bytes, mut rights) = match read_message(&mut orders) {
+            let (bytes, rights) = match read_message(&mut orders) {
                 Ok(message) => message,
                 Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
                 Err(error) => return Err(error),
@@ -473,12 +477,13 @@ impl Host<'_> {
             match Order::decode(&bytes)? {
                 Order::Start(start) => {
                     let child = start.launch.child();
-                    let (Some(front), Some(control), None) =
-                        (rights.pop(), rights.pop(), rights.pop())
+                    let mut rights = rights.into_iter();
+                    let (Some(control), Some(front), places, None) =
+                        (rights.next(), rights.next(), rights.next(), rights.next())
                     else {
                         return Err(malformed("pack host start rights"));
                     };
-                    if let Err(error) = self.start(runtime, *start, control, front) {
+                    if let Err(error) = self.start(runtime, *start, control, front, places) {
                         let mut board = self.board.lock().unwrap();
                         board.tell(Notice::Refused(child, error.to_string()));
                     }

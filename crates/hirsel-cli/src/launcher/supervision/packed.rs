@@ -124,6 +124,18 @@ impl PackHost {
         std::fs::create_dir_all(&scratch)?;
         let (ours, theirs) = UnixStream::pair()?;
         let (front, place) = UnixStream::pair()?;
+        // A Hub's `places` stream follows its lifecycle and Front streams.
+        let (mut places, mut hub) = (None, None);
+        if let Some(params) = &image.services.places {
+            let (ours, theirs) = UnixStream::pair()?;
+            places = Some((Conn::new(poll, ours)?, params.clone()));
+            hub = Some(theirs);
+        }
+        let rights: Vec<RawFd> = [&theirs, &place]
+            .into_iter()
+            .chain(&hub)
+            .map(AsRawFd::as_raw_fd)
+            .collect();
         let prepared = PreparedChild {
             opening: Some(ServingOpen {
                 version: (serve.activation != 0).then_some(serve.activation),
@@ -137,7 +149,7 @@ impl PackHost {
             install_target: None,
             triggers: None,
             cgroup: None,
-            places: None,
+            places,
         };
         let child = launch.child();
         let order = Order::Start(Box::new(Start {
@@ -149,7 +161,7 @@ impl PackHost {
             n_place: image.n_place,
             scratch,
         }));
-        self.order(poll, &order, &[theirs.as_raw_fd(), place.as_raw_fd()])?;
+        self.order(poll, &order, &rights)?;
         self.starting.insert(child, prepared);
         Ok(())
     }

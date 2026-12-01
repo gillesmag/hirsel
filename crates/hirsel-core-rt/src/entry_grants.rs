@@ -3,7 +3,7 @@
 //! working directory, inherited descriptor or signal.
 use super::{
     COMPILER, CRED, ENV, EXEC, FOREIGN, LOADER, Metadata, NET, OsConfig, OsProcess, OsProvider,
-    SECRET, STDIN, Scope, ServingStartup, StopRequest, report_startup,
+    PLACES, SECRET, SEED, STDIN, Scope, ServingStartup, StopRequest, report_startup,
 };
 use hirsel_core_ids::launch::READ_ONLY_DIR_PREFIX;
 use hirsel_core_net::{LaunchPlan, RuleView};
@@ -37,6 +37,8 @@ pub struct ExecutionScope {
 pub struct ServingScope {
     pub front: UnixStream,
     pub control: UnixStream,
+    /// The `places` stream of a Place with a `Places` or `places.Seed` parameter.
+    pub places: Option<UnixStream>,
     /// An absolute path.
     pub scratch: PathBuf,
 }
@@ -87,6 +89,14 @@ impl ExecutionGrants {
         if let Some(kind) = DEDICATED.into_iter().find(|kind| granted(*kind)) {
             return Err(ExecutionRefusal::Kind(kind));
         }
+        // As for a dedicated child, a `places` stream comes only with a grant that uses it.
+        let places = scope.serving.as_ref().is_some_and(|s| s.places.is_some());
+        if places && !granted(PLACES) && !granted(SEED) {
+            return Err(ExecutionRefusal::Startup(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a places stream, but no grant that uses it",
+            )));
+        }
         for slot in &plan.directories {
             let path = slot.strip_prefix(READ_ONLY_DIR_PREFIX).unwrap_or(slot);
             if path.starts_with('\0') {
@@ -130,6 +140,11 @@ impl ExecutionGrants {
             } else {
                 std::ptr::null()
             },
+            places_ops: if places {
+                &super::startup::hirsel_core_os_places_ops
+            } else {
+                std::ptr::null()
+            },
             ..OsConfig::default()
         };
         let startup = |error: io::Error| ExecutionRefusal::Startup(error);
@@ -139,18 +154,22 @@ impl ExecutionGrants {
             .map(OwnedFd::try_clone)
             .transpose()
             .map_err(startup)?;
-        let (control, scratch) = match scope.serving {
+        let (control, places, scratch) = match scope.serving {
             Some(serving) => {
                 for stream in [&serving.front, &serving.control] {
                     stream.peer_addr().map_err(startup)?;
                     stream.set_nonblocking(true).map_err(startup)?;
                 }
+                if let Some(stream) = &serving.places {
+                    stream.peer_addr().map_err(startup)?;
+                }
                 (
                     Some((serving.control.into(), serving.front.into())),
+                    serving.places.map(OwnedFd::from),
                     Some(serving.scratch),
                 )
             }
-            None => (None, None),
+            None => (None, None, None),
         };
         let scope = Scope {
             args: scope.args,
@@ -173,7 +192,7 @@ impl ExecutionGrants {
             stderr: scope.stderr,
             describe_out: None,
             compiler: None,
-            places: None,
+            places,
             workdir: Some(scope.workdir),
         };
         // SAFETY: `record` and the plan pin every table the launch record names.
@@ -267,5 +286,54 @@ mod tests {
         std::fs::create_dir(second.path().join("seen")).unwrap();
         assert_eq!(open(second.path(), &plan), Ok(()));
         assert!(second.path().join("made").is_dir());
+    }
+
+    fn serve(plan: &LaunchPlan, places: bool) -> Result<(), ExecutionRefusal> {
+        let dir = tempfile::tempdir().unwrap();
+        let ((front, _f), (control, _c)) =
+            (UnixStream::pair().unwrap(), UnixStream::pair().unwrap());
+        let (stream, _p) = UnixStream::pair().unwrap();
+        let scope = ExecutionScope {
+            workdir: std::fs::File::open(dir.path()).unwrap().into(),
+            args: Vec::new(),
+            launch: Metadata::source("test", 1, false),
+            stdout: None,
+            stderr: None,
+            serving: Some(ServingScope {
+                front,
+                control,
+                places: places.then_some(stream),
+                scratch: dir.path().into(),
+            }),
+        };
+        ExecutionGrants::open(plan, scope).map(drop)
+    }
+
+    /// A packed Hub's `Places` grant is served from the `places` stream its start
+    /// carries, as a dedicated child's is from `HIRSEL_PLACES`: without the stream the
+    /// grant has no service, and a stream with no grant that uses it is refused.
+    #[test]
+    fn a_packed_places_grant_takes_the_stream_of_its_start() {
+        let plan = |kind| LaunchPlan {
+            parameters: vec![LaunchParameter {
+                kind,
+                index: 0,
+                name: "rooms".into(),
+            }],
+            directories: Vec::new(),
+            grant_mask: 0,
+            net_rules: Vec::new(),
+            unix_roots: Default::default(),
+            env_patterns: None,
+            secret_grants: Vec::new(),
+            cred_grants: Vec::new(),
+            loader_pools: Vec::new(),
+            root_limit: 1 << 20,
+            place_allowance: None,
+            target: "test".into(),
+        };
+        assert!(serve(&plan(PLACES), true).is_ok());
+        assert!(serve(&plan(PLACES), false).is_err());
+        assert!(serve(&plan(super::super::RANDOM), true).is_err());
     }
 }

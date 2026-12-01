@@ -213,6 +213,7 @@ pub(super) fn exercise(pool: &hirsel_rt_kernel::units::HostPool, starter: &Path)
                 serving: Some(ServingScope {
                     front,
                     control,
+                    places: None,
                     scratch: scratch.path().to_owned(),
                 }),
             },
