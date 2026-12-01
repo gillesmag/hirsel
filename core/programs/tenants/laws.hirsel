@@ -1,0 +1,429 @@
+fn require(p: bool, message: String) -> Result[(), String] {
+    if p {
+        Ok(())
+    } else {
+        Error(clone(message))
+    }
+}
+
+// Components over a two-letter alphabet, so one component is often a byte prefix of
+// another: the case a join without lengths gets wrong.
+fn component(mut src: std.prop.Source) -> Bytes {
+    let n = std.prop.below(mut src, 4)
+    let mut out: Bytes = list.with_capacity(n)
+    for _ in 0u64 .. n {
+        list.push(mut out, (int.narrow(97 + std.prop.below(mut src, 2)) : u8))
+    }
+    take out
+}
+
+fn components(mut src: std.prop.Source) -> List[Bytes] {
+    let n = std.prop.below(mut src, 4)
+    let mut out: List[Bytes] = list.with_capacity(n)
+    for _ in 0u64 .. n {
+        list.push(mut out, component(mut src))
+    }
+    take out
+}
+
+type Narrowing {
+    held: List[Bytes],
+    asked: List[Bytes]
+}
+
+fn show(part: Bytes, mut out: String) {
+    for b in part {
+        string.push_u64(mut out, int.widen(b))
+        string.push(mut out, ".")
+    }
+}
+
+fn narrowing_gen() -> std.prop.Gen[Narrowing] {
+    std.prop.make(fn(mut src: std.prop.Source) -> Narrowing {
+        let held = components(mut src)
+        // Half the cases ask for a key under the held components, so both answers occur.
+        let mut asked: List[Bytes] = if std.prop.below(mut src, 2) == 0 {
+            clone(held)
+        } else {
+            list.new()
+        }
+        for part in components(mut src) {
+            list.push(mut asked, clone(part))
+        }
+        Narrowing(held: take held, asked: take asked)
+    }, fn(n: Narrowing, mut out: String) {
+        for part in n.held {
+            show(part, mut out)
+            string.push(mut out, "/")
+        }
+        string.push(mut out, " vs ")
+        for part in n.asked {
+            show(part, mut out)
+            string.push(mut out, "/")
+        }
+    })
+}
+
+// The oracle: `held` leads `asked` component by component.
+fn leads(held: List[Bytes], asked: List[Bytes]) -> bool {
+    if list.len(held) > list.len(asked) {
+        return false
+    }
+    for i in 0u64 .. list.len(held) {
+        if held[i] != asked[i] {
+            return false
+        }
+    }
+    true
+}
+
+fn narrowing_law(n: Narrowing) -> Result[(), String] {
+    let inside = std.list.starts_with(keys.join(n.asked), keys.prefix(n.held))
+    require(inside == leads(n.held, n.asked), "byte prefix disagrees with component prefix")?
+    require(keys.split(keys.join(n.asked)) == Some(clone(n.asked)), "split is not join's inverse")
+}
+
+/// bug: A grant narrowed to tenant `ab` by `places.within(p, keys.prefix(["ab"]))` also covers the keys of tenant `abc`, because the joined key does not delimit its components.
+/// oracle: TEN-1: a key is under a prefix exactly when the prefix's components are the key's leading components, compared whole.
+@test
+fn a_prefix_covers_exactly_the_keys_under_its_components() -> Result[(), ()] {
+    let mut held: List[Bytes] = list.new()
+    list.push(mut held, b"ab")
+    let mut other: List[Bytes] = list.new()
+    list.push(mut other, b"abc")
+    list.push(mut other, b"s1")
+    if std.list.starts_with(keys.join(other), keys.prefix(held)) {
+        fail("tenant ab's prefix covers a session of tenant abc")
+    }
+    let mut config = std.prop.config()
+    config.cases = 2000
+    std.prop.check(config, narrowing_gen(), narrowing_law)
+}
+
+/// bug: The answer to an `ensure` of an earlier epoch, arriving after the entry was removed and added again, removes or activates the new entry.
+/// oracle: TEN-3: an answer naming an epoch other than the entry's changes nothing.
+@test
+fn a_late_answer_for_an_old_epoch_changes_nothing() -> Result[(), ()] {
+    let first = result.unwrap(lifecycle.step(None, Add))
+    let gone = result.unwrap(lifecycle.step(Some(clone(first.entry)), Remove))
+    let again = result.unwrap(lifecycle.step(Some(clone(gone.entry)), Add))
+    if again.entry.epoch == first.entry.epoch {
+        fail("an entry added again keeps its epoch, so it would name a tombstoned key")
+    }
+    let late = result.unwrap(lifecycle.step(Some(clone(again.entry)), (Refused(first.entry.epoch,
+        Gone) : lifecycle.Event)))
+    if late.entry.state != (Creating : lifecycle.State) || late.entry.epoch != again.entry.epoch ||
+        late.effect != (Nothing : lifecycle.Effect) {
+        fail("a refusal for the removed epoch changed the entry added after it")
+    }
+    Ok(())
+}
+
+// The reconciliation model: the directory's rows, and the class as the set of registered
+// keys and the set of tombstones (launch.md "Place classes": a removed key is Gone forever).
+type Held {
+    id: Bytes,
+    entry: lifecycle.Entry
+}
+
+type World {
+    rows: List[Held],
+    live: List[Bytes],
+    tombs: List[Bytes]
+}
+
+type Op {
+    kind: u64,
+    which: u64,
+    delivered: bool
+}
+
+fn has(xs: List[Bytes], x: Bytes) -> bool {
+    for y in xs {
+        if y == x {
+            return true
+        }
+    }
+    false
+}
+
+fn without(xs: List[Bytes], x: Bytes) -> List[Bytes] {
+    let mut out: List[Bytes] = list.new()
+    for y in xs {
+        if y != x {
+            list.push(mut out, clone(y))
+        }
+    }
+    take out
+}
+
+fn tenant(which: u64) -> Bytes {
+    let mut parts: List[Bytes] = list.new()
+    list.push(mut parts, if which % 2 == 0 {
+        b"ab"
+    } else {
+        b"abc"
+    })
+    list.push(mut parts, if which / 2 == 0 {
+        b"s"
+    } else {
+        b"t"
+    })
+    keys.join(parts)
+}
+
+fn found(w: World, id: Bytes) -> Option[lifecycle.Entry] {
+    for row in w.rows {
+        if row.id == id {
+            return Some(clone(row.entry))
+        }
+    }
+    None
+}
+
+fn saved(mut w: World, id: Bytes, entry: lifecycle.Entry) {
+    let mut rows: List[Held] = list.new()
+    for row in w.rows {
+        if row.id != id {
+            list.push(mut rows, Held(id: clone(row.id), entry: clone(row.entry)))
+        }
+    }
+    list.push(mut rows, Held(id: clone(id), entry: clone(entry)))
+    w.rows = take rows
+}
+
+// `places.ensure` on the model: a tombstoned key is refused `Gone`.
+fn ensured(mut w: World, key: Bytes) -> bool {
+    if has(w.tombs, key) {
+        return false
+    }
+    if !has(w.live, key) {
+        list.push(mut w.live, clone(key))
+    }
+    true
+}
+
+// `places.remove` on the model.
+fn removed(mut w: World, key: Bytes) {
+    w.live = without(w.live, key)
+    if !has(w.tombs, key) {
+        list.push(mut w.tombs, clone(key))
+    }
+}
+
+fn applied(mut w: World, id: Bytes, event: lifecycle.Event, delivered: bool) {
+    let Ok(next) = lifecycle.step(found(w, id), event) else {
+        return
+    }
+    saved(mut w, id, next.entry)
+    if !delivered {
+        return
+    }
+    match next.effect {
+        Nothing => {},
+        Ensure(epoch) => {
+            let _ = ensured(mut w, directory.key(id, epoch))
+        },
+        Remove(epoch) => removed(mut w, directory.key(id, epoch)),
+    }
+}
+
+fn history(mut w: World, ops: List[Op]) {
+    for op in ops {
+        let id = tenant(op.which)
+        if op.kind == 0 {
+            applied(mut w, id, Add, op.delivered)
+        } else if op.kind == 1 {
+            applied(mut w, id, Remove, op.delivered)
+        } else if op.kind == 2 {
+            // A child no row names: another epoch of a known id.
+            let _ = ensured(mut w, directory.key(id, int.narrow(7 + op.which)))
+        } else if list.len(w.live) > 0 {
+            // A child removed behind the directory's back.
+            let key: Bytes = clone(w.live[op.which % list.len(w.live)])
+            removed(mut w, key)
+        }
+    }
+}
+
+fn rows_of(w: World) -> List[(Bytes, lifecycle.Entry)] {
+    let mut out: List[(Bytes, lifecycle.Entry)] = list.new()
+    for row in w.rows {
+        list.push(mut out, (clone(row.id), clone(row.entry)))
+    }
+    take out
+}
+
+// One reconciliation round: each drift's repair, made on the model as its step makes it.
+fn round(mut w: World) {
+    for d in reconcile.plan(rows_of(w), w.live) {
+        match d {
+            Missing(id, epoch) => {
+                if !ensured(mut w, directory.key(id, epoch)) {
+                    applied(mut w, id, (Refused(epoch, Gone) : lifecycle.Event), false)
+                }
+            },
+            Unwanted(key) => removed(mut w, key),
+        }
+    }
+}
+
+fn sorted(xs: List[Bytes]) -> List[Bytes] {
+    let mut out: List[Bytes] = clone(xs)
+    std.list.sort(mut out, fn(a: Bytes, b: Bytes) -> Order {
+        list.compare_bytes(a, b)
+    })
+    take out
+}
+
+fn reconciliation_law(ops: List[Op]) -> Result[(), String] {
+    let mut w = World(rows: list.new(), live: list.new(), tombs: list.new())
+    history(mut w, ops)
+    let before: List[Bytes] = clone(w.live)
+    round(mut w)
+    // The directory's intent, read off the rows by hand: one child per entry that is
+    // not Removed, at the entry's epoch.
+    let mut intent: List[Bytes] = list.new()
+    for row in w.rows {
+        if row.entry.state != (Removed : lifecycle.State) {
+            list.push(mut intent, directory.key(row.id, row.entry.epoch))
+        }
+    }
+    require(sorted(w.live) == sorted(intent),
+        "the class does not hold exactly the intended children")?
+    for key in before {
+        if has(intent, key) && !has(w.live, key) {
+            return Error("an intended child was removed")
+        }
+    }
+    require(list.len(reconcile.plan(rows_of(w), w.live)) == 0, "a second round still finds drift")
+}
+
+fn ops_gen() -> std.prop.Gen[List[Op]] {
+    std.prop.make(fn(mut src: std.prop.Source) -> List[Op] {
+        let n = std.prop.below(mut src, 14)
+        let mut out: List[Op] = list.with_capacity(n)
+        for _ in 0u64 .. n {
+            list.push(mut out, Op(kind: std.prop.below(mut src, 4), which: std.prop.below(mut src,
+                4), delivered: std.prop.below(mut src, 3) != 0))
+        }
+        take out
+    }, fn(ops: List[Op], mut out: String) {
+        for op in ops {
+            string.push_u64(mut out, op.kind)
+            string.push(mut out, ":")
+            string.push_u64(mut out, op.which)
+            string.push(mut out, if op.delivered {
+                "+ "
+            } else {
+                "- "
+            })
+        }
+    })
+}
+
+/// bug: A lost `ensure` leaves an entry with no child forever, a lost `remove` or a child no row names stays registered, or the repair removes a child the directory still intends.
+/// oracle: A hand-built class model (registered keys and tombstones, per launch.md "Place classes") against the rows: after one round the registered keys are exactly one per entry that is not Removed.
+@test
+fn one_round_converges_the_class_to_the_directory() -> Result[(), ()] {
+    let mut config = std.prop.config()
+    config.cases = 2000
+    std.prop.check(config, ops_gen(), reconciliation_law)
+}
+
+fn hub() -> Secret {
+    result.unwrap(secret.seal(b"tenants-law-hub-secret-0123456789", "mac"))
+}
+
+/// bug: A child of one directory or key signs a credential the Hub binds to another directory or key, or a credential outlives its expiry.
+/// oracle: TEN-6: the Hub binds a caller to exactly the `(directory, key)` whose derived key signed the credential, until the expiry it names.
+@test
+fn a_credential_binds_only_its_own_directory_and_key() -> Result[(), ()] {
+    let h = hub()
+    let mine = tenant(0)
+    let theirs = tenant(1)
+    let me = option.unwrap(child.open(result.unwrap(child.seed(h, "sessions", mine, b"body"))))
+    if me.body != b"body" {
+        fail("the seed does not carry the application's bytes")
+    }
+    if child.verify(h, child.credential(me, mine, 100), 50) != Ok(child.Bound(directory: "sessions",
+        key: clone(mine), expires_ms: 100)) {
+        fail("the child's own credential was not bound to its directory and key")
+    }
+    if child.verify(h, child.credential(me, theirs, 100), 50) != Error(Mac) {
+        fail("a child signed for another child's key")
+    }
+    let room = option.unwrap(child.open(result.unwrap(child.seed(h, "rooms", mine, b"body"))))
+    let forged = child.Seed(directory: "sessions", mac: clone(room.mac), body: clone(room.body))
+    if child.verify(h, child.credential(forged, mine, 100), 50) != Error(Mac) {
+        fail("a child of another directory with the same key was bound")
+    }
+    if child.verify(h, child.credential(me, mine, 100), 100) != Error(Expired) {
+        fail("a credential was accepted at its expiry")
+    }
+    Ok(())
+}
+
+fn sessions(mut d: store.Declare) -> Result[directory.Directory, store.Error] {
+    match directory.declare(mut d, "sessions") {
+        Ok(take dir) => Ok(take dir),
+        Error(Store(take error)) => Error(take error),
+        Error(_) => fail("the directory name was refused"),
+    }
+}
+
+fn refused_gone(key: Bytes) -> effects.Ack {
+    effects.Ack(job: effects.Job(directory: "sessions", key: clone(key), call: Ensure(b"seed")),
+        answer: Refused(Gone))
+}
+
+fn state_of(tx: store.Tx, dir: directory.Directory, id: Bytes) -> Result[(u32, lifecycle.State),
+    directory.Error] {
+    let held = option.unwrap(directory.row(tx, dir, id)?)
+    Ok((held.entry.epoch, clone(held.entry.state)))
+}
+
+/// bug: The answer to a step settles another entry or another epoch than the one its class key names, a removed entry is added again under its tombstoned key, or a slug is repointed at another id.
+/// oracle: TEN-2 and TEN-4, by hand: A and B added at epoch 1; `Gone` for A's key removes A only; A added again is epoch 2 under a new key; a late `Gone` for A's first key changes nothing.
+@test
+fn an_answer_settles_the_entry_and_epoch_its_key_names(r: Random) -> Result[(), store.Error] waits {
+    let (time, _) = provide.clock(0u64, 0u64)
+    let mut db = result.unwrap(store.memory(time, r, store.writer_opening(Memory, 268435456,
+        store.default_settings())))
+    let dir = store.bind_declaration(mut db, Migrate, sessions)?
+    let done = store.run(mut db, None, dir, fn(mut tx, d) -> Result[(), directory.Error] {
+        let a = tenant(0)
+        let b = tenant(1)
+        if directory.add(mut tx, d, a, b"seed")? != (Ensure(1) : lifecycle.Effect) || directory.add(
+            mut tx, d, b, b"seed")? != (Ensure(1) : lifecycle.Effect) {
+            fail("a new entry does not ask for its first child")
+        }
+        let first = directory.key(a, 1)
+        effects.settle(mut tx, d, refused_gone(first))?
+        if state_of(tx, d, a)? != (1u32, (Removed : lifecycle.State)) || state_of(tx, d, b)? != (
+            1u32, (Creating : lifecycle.State)) {
+            fail("Gone for A's key did not remove A alone")
+        }
+        if directory.add(mut tx, d, a, b"seed")? != (Ensure(2) : lifecycle.Effect) || directory.key(
+            a, 2) == first {
+            fail("A added again does not take a new epoch and key")
+        }
+        effects.settle(mut tx, d, refused_gone(first))?
+        if state_of(tx, d, a)? != (2u32, (Creating : lifecycle.State)) {
+            fail("a late Gone for A's first key changed the entry added after it")
+        }
+        directory.alias(mut tx, d, "x", a)?
+        match directory.alias(mut tx, d, "x", b) {
+            Error(SlugTaken) => {},
+            _ => fail("a slug was repointed at another id"),
+        }
+        if directory.resolve(tx, d, "x")? != Some(clone(a)) {
+            fail("the slug does not resolve to its id")
+        }
+        Ok(())
+    })?
+    let Committed(_) = done else {
+        fail("the directory transaction did not commit")
+    }
+    Ok(())
+}

@@ -1,0 +1,76 @@
+// TEN-1. The only builder of a composite application key. Each component is written as
+// its length, an unsigned LEB128 number in its shortest form, followed by its bytes, so
+// one key is a byte prefix of another only when its components lead the other's.
+fn put(mut out: Bytes, part: Bytes) {
+    let mut n = list.len(part)
+    loop {
+        let low: u8 = int.truncate(n & 127)
+        n = n >> 7
+        if n == 0 {
+            list.push(mut out, low)
+            break
+        }
+        list.push(mut out, low | 128u8)
+    }
+    list.append(mut out, part)
+}
+
+fn encode(parts: List[Bytes]) -> Bytes {
+    let mut out: Bytes = list.new()
+    for part in parts {
+        put(mut out, part)
+    }
+    take out
+}
+
+pub fn join(parts: List[Bytes]) -> Bytes {
+    encode(parts)
+}
+
+/// The encoded leading components, to narrow a `Places` by with `places.within`.
+pub fn prefix(parts: List[Bytes]) -> Bytes {
+    encode(parts)
+}
+
+/// `key` followed by one more component.
+pkg fn extend(key: Bytes, part: Bytes) -> Bytes {
+    let mut out: Bytes = list.with_capacity(list.len(key) + list.len(part) + 2)
+    list.append(mut out, key)
+    put(mut out, part)
+    take out
+}
+
+/// The components of `key`, or `None` for bytes `join` does not write.
+pub fn split(key: Bytes) -> Option[List[Bytes]] {
+    let mut parts: List[Bytes] = list.new()
+    let end = list.len(key)
+    let mut at: u64 = 0
+    while at < end {
+        let mut n: u64 = 0
+        let mut shift: u64 = 0
+        loop {
+            if at == end || shift > 56 {
+                return None
+            }
+            let b = key[at]
+            at = at + 1
+            let low: u64 = int.widen(b & 127u8)
+            n = n | (low << shift)
+            if b < 128u8 {
+                if low == 0 && shift != 0 {
+                    return None
+                }
+                break
+            }
+            shift = shift + 7
+        }
+        if n > end - at {
+            return None
+        }
+        let mut part: Bytes = list.with_capacity(n)
+        list.append(mut part, list.slice(key, at, at + n))
+        list.push(mut parts, take part)
+        at = at + n
+    }
+    Some(take parts)
+}

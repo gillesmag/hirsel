@@ -1,0 +1,131 @@
+// TEN-4. `places.ensure` and `places.remove` as durable Runner steps. A job commits with
+// the entry change that caused it, a granted worker makes the call, and one fenced
+// transaction records the answer.
+pub type Grant: send {
+    classes: Map[String, places.Places],
+    hub: Secret
+}
+
+pub type Call: codec + key + send = Ensure(Bytes) | Remove
+
+/// `key` is the class key the call names. `Ensure` carries the application's seed bytes.
+pub type Job: codec + key + send {
+    directory: String,
+    key: Bytes,
+    call: Call
+}
+
+pub type Answer: codec + send = Reached(places.Reach) | Refused(places.Refused) | Removed
+
+pub type Ack: codec + send {
+    job: Job,
+    answer: Answer
+}
+
+pub opaque type Worker {
+    steps: runner.steps.Tables,
+    entries: runner.triggers.Entries,
+    target: runner.triggers.Entry[Job]
+}
+
+/// `worker` is the Hub's granted entry that calls `run`.
+pub fn worker[G, R](steps: runner.steps.Tables, entry: StaticFn[fn(G, runner.Caller, take Job) ->
+    Result[R, Capacity] waits]) -> Result[Worker, directory.Error] {
+    let target = runner.triggers.granted(entry) ?=> |_| Name
+    let mut entries = runner.triggers.empty_entries()
+    runner.triggers.allow(mut entries, target) ?=> Trigger
+    Ok(Worker(steps: clone(steps), entries: take entries, target: take target))
+}
+
+fn schedule(mut tx: store.Tx, w: Worker, take job: Job) -> Result[(), directory.Error] {
+    let _ = runner.steps.schedule(mut tx, w.steps, w.entries, w.target, job, 2,
+        AfterCommit) ?=> Trigger
+    Ok(())
+}
+
+/// Stages the job a lifecycle effect names, in the transaction that applied the event.
+pub fn stage(mut tx: store.Tx, w: Worker, dir: directory.Directory, id: Bytes,
+    effect: lifecycle.Effect) -> Result[(), directory.Error] {
+    match effect {
+        Nothing => Ok(()),
+        Ensure(epoch) => {
+            let Some(saved) = directory.row(tx, dir, id)? else {
+                return Error(Lifecycle(Unknown))
+            }
+            schedule(mut tx, w, Job(directory: directory.name(dir), key: directory.key(id, epoch),
+                call: Ensure(clone(saved.seed))))
+        },
+        Remove(epoch) => stage_removal(mut tx, w, dir, directory.key(id, epoch)),
+    }
+}
+
+pkg fn stage_removal(mut tx: store.Tx, w: Worker, dir: directory.Directory, key: Bytes) -> Result[
+    (), directory.Error] {
+    schedule(mut tx, w, Job(directory: directory.name(dir), key: clone(key), call: Remove))
+}
+
+fn send(grant: Grant, _step: Bytes, take job: Job) -> Result[Answer, ()] waits {
+    let Some(class) = map.get(grant.classes, job.directory) else {
+        return Ok(Refused(Denied))
+    }
+    match job.call {
+        Ensure(body) => {
+            let Ok(seed) = child.seed(grant.hub, job.directory, job.key, body) else {
+                return Ok(Refused(Denied))
+            }
+            match places.ensure(class, job.key, seed) {
+                Ok(Created(reach)) => Ok(Reached(clone(reach))),
+                Ok(Exists(reach)) => Ok(Reached(clone(reach))),
+                Error(why) => Ok(Refused(clone(why))),
+            }
+        },
+        Remove => match places.remove(class, job.key) {
+            Ok(()) => Ok(Removed),
+            Error(why) => Ok(Refused(clone(why))),
+        },
+    }
+}
+
+/// The body of the Hub's granted worker: the call as one keyed step, then `fold` as one
+/// fenced transaction. A step left in doubt makes the same call again, which is safe.
+pub fn drive[H: inert + send](mut ctx: runner.steps.Ctx[Grant], take job: Job, fold: StaticFn[fn(
+    mut store.Tx, H, Ack) -> Result[(), ()]]) -> Result[(), runner.steps.StepError[()]] waits {
+    let answer = match runner.steps.keyed(mut ctx, (clone(job) : Job), code.describe(send)) {
+        Ok(take known) => take known,
+        Error(InDoubt(doubt)) => runner.steps.resolve_keyed(mut ctx, doubt, (clone(job) : Job),
+            code.describe(send), code.describe(send))?,
+        Error(take error) => return Error(take error),
+    }
+    runner.steps.transaction(mut ctx, Ack(job: take job, answer: take answer), fold)
+}
+
+pub fn run(context: runner.TriggerContext, take grant: Grant, take job: Job, body: fn(
+    mut runner.steps.Ctx[Grant], take Job) -> Result[(), runner.steps.StepError[()]] waits) ->
+    Result[(), runner.steps.StepError[()]] waits {
+    let mut grants: Map[u64, Grant] = map.new()
+    map.insert(mut grants, 0u64, take grant)
+    runner.steps.run(context, take grants, take job, body)
+}
+
+/// The fold's body: records the answer through the lifecycle (TEN-3).
+pub fn settle(mut tx: store.Tx, dir: directory.Directory, ack: Ack) -> Result[(), directory.Error] {
+    let Some((id, epoch)) = directory.entry_of(ack.job.key) else {
+        return Ok(())
+    }
+    let event: lifecycle.Event = match ack.answer {
+        Reached(reach) => match ack.job.call {
+            Ensure(_) => Ensured(epoch, clone(reach)),
+            Remove => return Ok(()),
+        },
+        Refused(why) => match ack.job.call {
+            Ensure(_) => Refused(epoch, clone(why)),
+            Remove => return Ok(()),
+        },
+        Removed => return Ok(()),
+    }
+    match directory.apply(mut tx, dir, id, event) {
+        Ok(_) => Ok(()),
+        Error(Lifecycle(Unknown)) => Ok(()),
+        Error(take other) => Error(take other),
+    }
+}

@@ -27,7 +27,7 @@ child are the application's.
 its bytes. The length is an unsigned LEB128 number in its shortest form. `prefix` writes
 leading components the same way, and `split` reads a key back.
 
-```hirsel unbuilt
+```hirsel signatures tenants/keys
 // package tenants, module keys
 pub fn join(parts: List[Bytes]) -> Bytes
 pub fn prefix(parts: List[Bytes]) -> Bytes
@@ -54,7 +54,7 @@ one directory per class, each under its own **directory name**. Everything the p
 stores, schedules and reconciles is keyed by that name, so two directories in one Store
 share no row.
 
-```hirsel unbuilt
+```hirsel signatures tenants/directory
 // package tenants, module directory
 pub opaque type Directory: shareable + send
 pub type Row: codec + send {
@@ -108,7 +108,7 @@ pub fn resolve(tx: store.Tx, dir: Directory, slug: String) -> Result[Option[Byte
 
 The lifecycle is one pure function over an entry. It reads no clock and no Store.
 
-```hirsel unbuilt
+```hirsel signatures tenants/lifecycle
 // package tenants, module lifecycle
 pub type State: codec + key + send = Creating | Active | Suspended | Removed
 pub type Entry: codec + send {
@@ -167,7 +167,7 @@ The two outside calls run as durable Runner steps
 applies a lifecycle event stages the job its effect names, so an entry and its job commit
 together. A granted worker entry of the Hub drives the job.
 
-```hirsel unbuilt
+```hirsel signatures tenants/effects
 // package tenants, module effects
 pub type Grant: send {
     classes: Map[String, places.Places],
@@ -186,8 +186,8 @@ pub type Ack: codec + send {
 }
 pub opaque type Worker
 
-pub fn worker[G, R](steps: runner.steps.Tables, entry: StaticFn[fn(G, runner.Caller,
-    take Job) -> Result[R, Capacity] waits]) -> Result[Worker, directory.Error]
+pub fn worker[G, R](steps: runner.steps.Tables, entry: StaticFn[fn(G, runner.Caller, take Job) ->
+    Result[R, Capacity] waits]) -> Result[Worker, directory.Error]
 pub fn stage(mut tx: store.Tx, w: Worker, dir: directory.Directory, id: Bytes,
     effect: lifecycle.Effect) -> Result[(), directory.Error]
 pub fn drive[H: inert + send](mut ctx: runner.steps.Ctx[Grant], take job: Job, fold: StaticFn[fn(
@@ -224,15 +224,15 @@ pub fn settle(mut tx: store.Tx, dir: directory.Directory, ack: Ack) -> Result[()
 Reconciliation compares one directory with the listing of its class and converges the
 class to the directory's intent. It runs only when the application schedules it.
 
-```hirsel unbuilt
+```hirsel signatures tenants/reconcile
 // package tenants, module reconcile
 pub type Drift: codec + key + send = Missing(Bytes, u32) | Unwanted(Bytes)
 
 pub fn plan(rows: List[(Bytes, lifecycle.Entry)], children: List[Bytes]) -> List[Drift]
 pub fn census(grant: effects.Grant, take directory: String) -> Result[List[Bytes],
     places.Refused] waits
-pub fn repair(mut tx: store.Tx, w: effects.Worker, dir: directory.Directory,
-    children: List[Bytes]) -> Result[List[Drift], directory.Error]
+pub fn repair(mut tx: store.Tx, w: effects.Worker, dir: directory.Directory, children: List[
+    Bytes]) -> Result[List[Drift], directory.Error]
 ```
 
 - **Intent.** An entry that is `Creating`, `Active` or `Suspended` at epoch `e` intends
@@ -269,7 +269,7 @@ The platform attests nothing about a caller
 authenticates the child itself. The Hub holds one `Secret`, the **hub secret**, and stores
 no secret per child.
 
-```hirsel unbuilt
+```hirsel signatures tenants/child
 // package tenants, module child
 pub type Seed: codec + send {
     directory: String,

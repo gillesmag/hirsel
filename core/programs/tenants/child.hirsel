@@ -1,0 +1,109 @@
+// TEN-6. A child proves itself to its Hub with a MAC key the Hub derives from one hub
+// secret and the child's directory and class key. The Hub stores no secret per child.
+pub type Seed: codec + send {
+    directory: String,
+    mac: Bytes,
+    body: Bytes
+}
+
+pub type Bound: codec + key + send {
+    directory: String,
+    key: Bytes,
+    expires_ms: u64
+}
+
+pub type Rejected: codec + key + send = Malformed | Mac | Expired
+
+fn named(directory: String, key: Bytes) -> List[Bytes] {
+    let mut parts: List[Bytes] = list.new()
+    list.push(mut parts, clone(string.as_bytes(directory)))
+    list.push(mut parts, clone(key))
+    take parts
+}
+
+fn tagged(label: Bytes, parts: List[Bytes]) -> Bytes {
+    let body = keys.join(parts)
+    let mut out: Bytes = list.with_capacity(list.len(label) + list.len(body))
+    list.append(mut out, label)
+    list.append(mut out, body)
+    take out
+}
+
+fn copied(tag: Inline[u8, 32]) -> Bytes {
+    let mut out: Bytes = list.with_capacity(32)
+    for i in 0u64 .. 32 {
+        list.push(mut out, tag[i])
+    }
+    take out
+}
+
+/// `k = HMAC-SHA256(hub secret, "tenants.v1.child" ‖ keys.join([directory, key]))`.
+pub fn mac_key(hub: Secret, directory: String, key: Bytes) -> Result[Bytes, MacError] {
+    Ok(copied(secret.hmac_sha256(hub, tagged(b"tenants.v1.child", named(directory, key)))?))
+}
+
+/// The seed a child of `directory` under class key `key` is created with.
+pub fn seed(hub: Secret, directory: String, key: Bytes, body: Bytes) -> Result[Bytes, MacError] {
+    let mut parts: List[Bytes] = list.new()
+    list.push(mut parts, clone(string.as_bytes(directory)))
+    list.push(mut parts, mac_key(hub, directory, key)?)
+    list.push(mut parts, clone(body))
+    Ok(keys.join(parts))
+}
+
+/// The child reads its seed: `open(places.seed_bytes(s))`.
+pub fn open(raw: Bytes) -> Option[Seed] {
+    let mut parts = keys.split(raw)?
+    if list.len(parts) != 3 {
+        return None
+    }
+    let body = option.unwrap(list.pop(mut parts))
+    let mac = option.unwrap(list.pop(mut parts))
+    let Ok(directory) = string.from_utf8(option.unwrap(list.pop(mut parts))) else {
+        return None
+    }
+    Some(Seed(directory: take directory, mac: take mac, body: take body))
+}
+
+fn signed(directory: String, key: Bytes, expires_ms: u64) -> List[Bytes] {
+    let mut parts = named(directory, key)
+    let mut expires: Bytes = list.with_capacity(8)
+    list.put_word_be(mut expires, expires_ms)
+    list.push(mut parts, take expires)
+    take parts
+}
+
+/// The credential the child presents to the Hub for its wire session, good until
+/// `expires_ms` in wall milliseconds. `key` is the child's own class key.
+pub fn credential(s: Seed, key: Bytes, expires_ms: u64) -> Bytes {
+    let mut parts = signed(s.directory, key, expires_ms)
+    let tag = std.hmac.sha256(s.mac, tagged(b"tenants.v1.call", parts))
+    list.push(mut parts, copied(tag))
+    keys.join(parts)
+}
+
+/// The Hub, in its `Wire.bind`: recompute the child's key and check the tag.
+pub fn verify(hub: Secret, presented: Bytes, now_ms: u64) -> Result[Bound, Rejected] {
+    let Some(parts) = keys.split(presented) else {
+        return Error(Malformed)
+    }
+    if list.len(parts) != 4 || list.len(parts[2]) != 8 || list.len(parts[3]) != 32 {
+        return Error(Malformed)
+    }
+    let Ok(directory) = string.from_utf8(clone(parts[0])) else {
+        return Error(Malformed)
+    }
+    let expires_ms: u64 = list.word_be(parts[2], 0)
+    let Ok(k) = mac_key(hub, directory, parts[1]) else {
+        return Error(Mac)
+    }
+    let expected = copied(std.hmac.sha256(k, tagged(b"tenants.v1.call", signed(directory, parts[1],
+        expires_ms))))
+    if !std.hmac.equal(expected, parts[3]) {
+        return Error(Mac)
+    }
+    if expires_ms <= now_ms {
+        return Error(Expired)
+    }
+    Ok(Bound(directory: take directory, key: clone(parts[1]), expires_ms: expires_ms))
+}

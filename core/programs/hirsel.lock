@@ -337,6 +337,12 @@ source = "member:stun_ice"
 edges = ["std@1"]
 
 [[package]]
+id = "tenants@1"
+version = "1.0.0"
+source = "member:tenants"
+edges = ["runner@1", "std@1", "store@1"]
+
+[[package]]
 id = "turn@1"
 version = "1.0.0"
 source = "member:turn"

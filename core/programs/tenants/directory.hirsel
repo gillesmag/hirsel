@@ -1,0 +1,144 @@
+// TEN-2. One named directory per Place class. Its rows live in the Hub's own Store, in
+// tables named by the directory, so two directories share no row.
+pub opaque type Directory: shareable + send {
+    name: String,
+    rows: store.Table[Bytes, Row],
+    slugs: store.Table[String, Bytes]
+}
+
+pub type Row: codec + send {
+    entry: lifecycle.Entry,
+    seed: Bytes
+}
+
+pub type Error: send = Name | SlugTaken | Lifecycle(lifecycle.Invalid) | Store(store.Error)
+    | Trigger(runner.triggers.Error)
+
+const NAME_MAX: u64 = 64
+
+fn valid(label: String) -> bool {
+    let raw = string.as_bytes(label)
+    let n = list.len(raw)
+    if n == 0 || n > NAME_MAX {
+        return false
+    }
+    for b in raw {
+        if !((b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 95u8) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn declare(mut d: store.Declare, label: String) -> Result[Directory, Error] {
+    if !valid(label) {
+        return Error(Name)
+    }
+    let mut table = string.from("tenants.")
+    string.push(mut table, label)
+    let staged = store.declare_table(mut d, table, std.codec.key_bytes(),
+        (std.codec.of() : std.codec.Codec[Row])) ?=> Store
+    let rows = store.finish(mut d, take staged) ?=> Store
+    string.push(mut table, ".slugs")
+    let aliases = store.declare_table(mut d, table, std.codec.key_string(),
+        std.codec.of_bytes()) ?=> Store
+    Ok(Directory(name: clone(label), rows: take rows, slugs: store.finish(mut d,
+        take aliases) ?=> Store))
+}
+
+pub fn name(dir: Directory) -> String {
+    clone(dir.name)
+}
+
+/// The class key of entry `id` at `epoch`: the id and one more component, the epoch as
+/// four bytes, most significant first.
+pub fn key(id: Bytes, epoch: u32) -> Bytes {
+    let mut part: Bytes = list.with_capacity(4)
+    list.put_word_be(mut part, epoch)
+    keys.extend(id, part)
+}
+
+/// The id and epoch a class key names, or `None` for a key `key` does not write.
+pub fn entry_of(class_key: Bytes) -> Option[(Bytes, u32)] {
+    let mut parts = keys.split(class_key)?
+    let last = list.pop(mut parts)?
+    if list.len(last) != 4 || list.len(parts) == 0 {
+        return None
+    }
+    let epoch: u32 = list.word_be(last, 0)
+    Some((keys.join(parts), epoch))
+}
+
+pub fn row(tx: store.Tx, dir: Directory, id: Bytes) -> Result[Option[Row], Error] {
+    Ok(store.fetch(tx, dir.rows, id) ?=> Store)
+}
+
+fn write(mut tx: store.Tx, dir: Directory, id: Bytes, take prior: Option[lifecycle.Entry],
+    event: lifecycle.Event, seed: Bytes) -> Result[lifecycle.Effect, Error] {
+    let next = lifecycle.step(take prior, event) ?=> Lifecycle
+    store.put(mut tx, dir.rows, id, Row(entry: clone(next.entry), seed: clone(seed))) ?=> Store
+    Ok(clone(next.effect))
+}
+
+/// Adds entry `id`, or adds it again after its removal at the next epoch. `seed` is the
+/// application's part of the child's seed (TEN-6).
+pub fn add(mut tx: store.Tx, dir: Directory, id: Bytes, seed: Bytes) -> Result[lifecycle.Effect,
+    Error] {
+    let prior: Option[lifecycle.Entry] = match row(tx, dir, id)? {
+        Some(saved) => Some(clone(saved.entry)),
+        None => None,
+    }
+    write(mut tx, dir, id, take prior, Add, seed)
+}
+
+/// Applies any other event to entry `id`. The caller schedules the effect (TEN-4).
+pub fn apply(mut tx: store.Tx, dir: Directory, id: Bytes, event: lifecycle.Event) -> Result[
+    lifecycle.Effect, Error] {
+    if let Add = event {
+        return Error(Lifecycle(Exists))
+    }
+    let Some(saved) = row(tx, dir, id)? else {
+        return Error(Lifecycle(Unknown))
+    }
+    write(mut tx, dir, id, Some(clone(saved.entry)), event, saved.seed)
+}
+
+/// The entry's `Reach`, only while it is `Active`.
+pub fn reach(tx: store.Tx, dir: Directory, id: Bytes) -> Result[Option[places.Reach], Error] {
+    let Some(saved) = row(tx, dir, id)? else {
+        return Ok(None)
+    }
+    if saved.entry.state != (Active : lifecycle.State) {
+        return Ok(None)
+    }
+    Ok(clone(saved.entry.reach))
+}
+
+/// Every entry of the directory by id, in ascending id order.
+pub fn entries(tx: store.Tx, dir: Directory) -> Result[List[(Bytes, lifecycle.Entry)], Error] {
+    let mut out: List[(Bytes, lifecycle.Entry)] = list.new()
+    let mut rows = store.range(tx, dir.rows, Unbounded, Unbounded) ?=> Store
+    while let Some((id, saved)) = store.next_in(tx, mut rows) ?=> Store {
+        list.push(mut out, (clone(id), clone(saved.entry)))
+    }
+    Ok(take out)
+}
+
+pub fn alias(mut tx: store.Tx, dir: Directory, slug: String, id: Bytes) -> Result[(), Error] {
+    if let Some(held) = store.fetch(tx, dir.slugs, slug) ?=> Store {
+        if held != id {
+            return Error(SlugTaken)
+        }
+        return Ok(())
+    }
+    Ok(store.put(mut tx, dir.slugs, slug, id) ?=> Store)
+}
+
+pub fn unalias(mut tx: store.Tx, dir: Directory, slug: String) -> Result[(), Error] {
+    let _ = store.delete(mut tx, dir.slugs, slug) ?=> Store
+    Ok(())
+}
+
+pub fn resolve(tx: store.Tx, dir: Directory, slug: String) -> Result[Option[Bytes], Error] {
+    Ok(store.fetch(tx, dir.slugs, slug) ?=> Store)
+}

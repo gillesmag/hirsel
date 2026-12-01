@@ -1,0 +1,82 @@
+// TEN-5. Drift between one directory and the listing of its class.
+pub type Drift: codec + key + send = Missing(Bytes, u32) | Unwanted(Bytes)
+
+/// `rows` is every entry by id, `children` every registered key of the class. The
+/// answer names each intended child that is not listed and each listed key that is not
+/// intended, ids first and then keys, each ascending.
+pub fn plan(rows: List[(Bytes, lifecycle.Entry)], children: List[Bytes]) -> List[Drift] {
+    let mut intended: Map[Bytes, (Bytes, u32)] = map.new()
+    for row in rows {
+        if lifecycle.wanted(row.1) {
+            map.insert(mut intended, directory.key(row.0, row.1 .epoch), (clone(row.0),
+                row.1 .epoch))
+        }
+    }
+    let mut unwanted: List[Bytes] = list.new()
+    for child in children {
+        match map.remove(mut intended, child) {
+            Some(_) => {},
+            None => list.push(mut unwanted, clone(child)),
+        }
+    }
+    let mut missing: List[(Bytes, u32)] = list.new()
+    for row in rows {
+        if lifecycle.wanted(row.1) {
+            if let Some(_) = map.get(intended, directory.key(row.0, row.1 .epoch)) {
+                list.push(mut missing, (clone(row.0), row.1 .epoch))
+            }
+        }
+    }
+    std.list.sort(mut missing, fn(a: (Bytes, u32), b: (Bytes, u32)) -> Order {
+        list.compare_bytes(a.0, b.0)
+    })
+    std.list.sort(mut unwanted, fn(a: Bytes, b: Bytes) -> Order {
+        list.compare_bytes(a, b)
+    })
+    std.list.dedup(mut unwanted)
+    let mut out: List[Drift] = list.with_capacity(list.len(missing) + list.len(unwanted))
+    for m in missing {
+        list.push(mut out, Missing(clone(m.0), m.1))
+    }
+    for key in unwanted {
+        list.push(mut out, Unwanted(clone(key)))
+    }
+    take out
+}
+
+const PAGE: u32 = 256
+
+/// Every registered key of the directory's class, or the refusal that stopped the
+/// listing. Never part of a class.
+pub fn census(grant: effects.Grant, take directory: String) -> Result[List[Bytes],
+    places.Refused] waits {
+    let Some(class) = map.get(grant.classes, directory) else {
+        return Error(Denied)
+    }
+    let mut out: List[Bytes] = list.new()
+    let mut after: Option[places.PlaceKey] = None
+    loop {
+        let page = places.list(class, after, PAGE)?
+        let n = list.len(page)
+        for child in page {
+            list.push(mut out, clone(child.key))
+        }
+        if n < int.widen(PAGE) {
+            return Ok(take out)
+        }
+        after = Some(clone(page[n - 1].reach.place))
+    }
+}
+
+/// Reads every row, plans against `children` and stages the repair of each drift.
+pub fn repair(mut tx: store.Tx, w: effects.Worker, dir: directory.Directory, children: List[
+    Bytes]) -> Result[List[Drift], directory.Error] {
+    let drift = plan(directory.entries(tx, dir)?, children)
+    for d in drift {
+        match d {
+            Missing(id, epoch) => effects.stage(mut tx, w, dir, id, Ensure(epoch))?,
+            Unwanted(key) => effects.stage_removal(mut tx, w, dir, key)?,
+        }
+    }
+    Ok(take drift)
+}

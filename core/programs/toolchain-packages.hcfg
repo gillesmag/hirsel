@@ -33,5 +33,6 @@ toolchain_v1.Packages(
         "cli",
         "acme",
         "certs",
+        "tenants",
     ],
 )

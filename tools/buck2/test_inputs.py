@@ -132,8 +132,8 @@ TEST_DATA = {
         "core/programs/toml/README.md", "core/programs/yaml/README.md",
         *[f"core/programs/{package}/{pattern}"
           for package in ("acme", "auth", "dtls", "effect", "lease_directory", "media_bits", "moq", "platform", "quic", "replay",
-                          "rtp", "rtp_jitter", "runner", "search", "sframe", "sqlite", "srtp", "store", "stun_ice", "toml", "turn",
-                          "webrtc_sfu", "webtransport", "yaml")
+                          "rtp", "rtp_jitter", "runner", "search", "sframe", "sqlite", "srtp", "store", "stun_ice", "tenants", "toml",
+                          "turn", "webrtc_sfu", "webtransport", "yaml")
           for pattern in ("*.hirsel", "hirsel.hcfg")],
         "core/programs/webrtc_sfu/cascade/*.hirsel",
     ],
