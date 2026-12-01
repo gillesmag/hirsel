@@ -206,7 +206,7 @@ pub fn staged_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, 
             host.sleep_until(c, now + 1000000u64)
         }
         host.sleep_until(c, host.mono_ns(c) + 5000000u64)
-        if let Ok(false) = store.durable_now(mut hd.db, ticket) {} else {
+        if let Ok(false) = acknowledged_now(mut hd.db, ticket) {} else {
             fail("L61: staged cut did not hold durability")
         }
         if let Error(Empty) = channel.try_receive(peer.inbox) {} else {

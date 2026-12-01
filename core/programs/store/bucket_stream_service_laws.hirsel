@@ -718,7 +718,8 @@ fn stream_reissue_settle(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> R
     if list.len(lane.reg.rows) != 0 {
         fail("the Held row survived the overwritten rule-(a) settle")
     }
-    if !durable_now(mut place, stalled)? {
+    acknowledge(mut place)?
+    if !ticket_acknowledged(place, stalled)? {
         fail("the queued commit did not become durable after the settle")
     }
     close(take place)?

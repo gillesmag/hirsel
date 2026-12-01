@@ -2769,7 +2769,7 @@ finish_stage	store.hirsel	txn	txn	L12
 wait_for_frame_room	store.hirsel	store	store	-
 durable	store.hirsel	store	store	-
 sync_notices	store.hirsel	store	store	-
-durable_now	store.hirsel	store	store	-
+acknowledge	store.hirsel	store	store	-
 durable_groups	store.hirsel	store	store	-
 covered	store.hirsel	store	store	-
 capacity	store.hirsel	types	types	L1

@@ -742,7 +742,7 @@ fn test_schema_steps_journal_replay(d: Dir, c: Clock, r: Random, tasks: Tasks, s
 
 // L91 (E5): a skipped zero-mutation commit's ticket works with sim@1 weak vs
 // strongest levels (durable_at volatile succeeds while strongest is held,
-// durable_now stays false until strongest applies) and position(skipped.ticket)
+// stays unacknowledged until strongest applies) and position(skipped.ticket)
 // is reachable by follower at_least.
 @test
 fn test_empty_commit_follower_and_weak_level(real: Clock, r: Random, tasks: Tasks) -> Result[(),
@@ -792,8 +792,9 @@ fn test_empty_commit_follower_and_weak_level(real: Clock, r: Random, tasks: Task
         fail("L91 E5/F2: R1 returned Some(CallInfo)")
     }
     durable_at(mut writer, r1.ticket, weak)?
-    if durable_now(mut writer, r1.ticket)? {
-        fail("L91 E5: durable_now returned true while W1 strongest barrier was held")
+    acknowledge(mut writer)?
+    if ticket_acknowledged(writer, r1.ticket)? {
+        fail("L91 E5: r1 was acknowledged while W1 strongest barrier was held")
     }
     // Release PUT head #5 via marker GET.
     let mut marker = bucket_law_client_with(sim, tasks, "s3.test", 692, true)?

@@ -233,9 +233,9 @@ fn stream_zombie_election_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random)
         Error(Undecided) => (),
         _ => fail("L90-Z: outstanding ticket t2 did not end Undecided"),
     }
-    match durable_now(mut a, t2) {
+    match acknowledge(mut a) {
         Error(Undecided) => (),
-        _ => fail("L90-Z: durable_now on outstanding ticket t2 did not return Undecided"),
+        _ => fail("L90-Z: acknowledge with outstanding ticket t2 did not return Undecided"),
     }
     match health(a) {
         Latched(Superseded) => (),

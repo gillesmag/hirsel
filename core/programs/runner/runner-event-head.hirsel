@@ -273,43 +273,41 @@ fn handoff_first[G: send, H: shareable + inert + send](mut hd: Head[G, H]) waits
     }
 }
 
-fn release_held[G: send, H: shareable + inert + send](mut hd: Head[G, H], wait: bool) -> Result[(),
-    store.Error] waits {
-    if hd.r.event_width != 0u64 && held_events(hd.held) != 0u64 {
-        let mut i = list.len(hd.held)
-        while i != 0u64 {
-            i -= 1u64
-            if let Some(t) = held_ticket(hd.held[i]) {
-                let synced = if wait {
-                    store.durable(mut hd.db, t)
-                } else {
-                    match store.durable_now(mut hd.db, t) {
-                        Ok(_) => Ok(()),
-                        Error(take why) => Error(take why),
-                    }
-                }
-                let advanced = handoff_confirmed(mut hd)?
-                (take synced)?
-                if advanced && !hd.cut {
-                    after_release(mut hd)?
-                }
-                return Ok(())
-            }
+fn newest_held_ticket(held: List[Held]) -> Option[store.Ticket] {
+    let mut i = list.len(held)
+    while i != 0u64 {
+        i -= 1u64
+        if let Some(t) = held_ticket(held[i]) {
+            return Some(t)
         }
     }
-    while !hd.cut && list.len(hd.held) != 0u64 {
-        let ticket = held_ticket(hd.held[0u64])
-        if let Some(t) = ticket {
-            if wait {
-                store.durable(mut hd.db, t)?
-            } else if !store.durable_now(mut hd.db, t)? {
-                break
-            }
-        }
-        handoff_first(mut hd)
-        if !none(ticket) && !hd.cut {
+    None
+}
+
+// H3 "One pass at the completion": one acknowledgement take (or, at a gate, one wait on
+// the newest held ticket) releases every held group it covers, oldest first. A failed
+// completion, or any failure inside an event window, first releases the acknowledged
+// prefix; a failed gate wait outside one releases nothing.
+fn release_held[G: send, H: shareable + inert + send](mut hd: Head[G, H], wait: bool) -> Result[(),
+    store.Error] waits {
+    let taken = if !wait {
+        store.acknowledge(mut hd.db)
+    } else if let Some(t) = newest_held_ticket(hd.held) {
+        store.durable(mut hd.db, t)
+    } else {
+        Ok(())
+    }
+    if wait && (hd.r.event_width == 0u64 || held_events(hd.held) == 0u64) {
+        (take taken)?
+        if handoff_confirmed(mut hd)? && !hd.cut {
             after_release(mut hd)?
         }
+        return Ok(())
+    }
+    let advanced = handoff_confirmed(mut hd)?
+    (take taken)?
+    if advanced && !hd.cut {
+        after_release(mut hd)?
     }
     Ok(())
 }

@@ -305,7 +305,8 @@ fn stream_unhold_pinning_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random, 
     // Wait for C's first H (#6) to arrive (held); A's retry CAS (#6 on reg) has applied
     // keeping C's row, so t1 must still be stalled!
     result.unwrap(std.sim.s3.requested(s.endpoint, "PUT", string.from("p1/head"), 6))
-    if durable_now(mut a, t1)? {
+    acknowledge(mut a)?
+    if ticket_acknowledged(a, t1)? {
         fail("L90-H(ii): A acked a stalled batch while C's row stood in reg")
     }
     // Wait for A's second settle (after hold_ms) to apply, remove C's first row,

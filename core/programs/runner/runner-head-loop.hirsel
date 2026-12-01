@@ -382,6 +382,7 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                 }
                 continue
             },
+            // The write's completion: the one release point (H3).
             Some(SyncWake) => {
                 state.flight = false
                 release_held(mut head, false)?;
@@ -472,8 +473,9 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
             let _ = store.submit_journal_group(mut head.db, false)?
             if list.len(head.group) > 0u64 {
                 close_group(mut head)?
-                let blocking = !head.wakes
-                release_held(mut head, blocking)?
+                if !head.wakes {
+                    release_held(mut head, true)?
+                }
                 state.closed_group = true
             }
         }
@@ -485,10 +487,11 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
             continue
         }
         if list.len(head.held) != 0u64 {
-            release_held(mut head, false)?
-            if list.len(head.held) != 0u64 {
+            // A woken head's held groups leave at their completion's SyncWake.
+            if head.wakes {
                 return Ok(AwaitHeld)
             }
+            release_held(mut head, true)?
             continue
         }
         if !none(head.last) {
@@ -508,17 +511,15 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
     }
 }
 
-// H3: seal when the writer's buffer is back. The writer takes every unhanded record, the open
-// group (if any) closes behind the held ones, and every held group the acknowledgement covers is
-// released. False while a write is in flight: it is the only delay, and the calls run
-// meanwhile seal at its completion.
+// H3: seal when the writer's buffer is back. The writer takes every unhanded record and the
+// open group (if any) closes behind the held ones; they leave at a completion. False while a
+// write is in flight: it is the only delay, and the calls run meanwhile seal at its completion.
 fn seal_open[G: send, H: shareable + inert + send](mut head: Head[G, H]) -> Result[bool,
     store.Error] waits {
     if !store.submit_journal_group(mut head.db, false)? {
         return Ok(false)
     }
     close_group(mut head)?
-    release_held(mut head, false)?
     Ok(true)
 }
 

@@ -3,16 +3,18 @@ type SyncRelay: send {
     to: Sender[HeadInput]
 }
 
-// One SyncWake per sync notice, and a last one when the journal worker ends, so a head
-// waiting on its inbox looks at its held groups again. A full inbox drops the wake: the
-// head then has input to take, and it polls the journal before it waits again.
+// One SyncWake per sync notice, and a last one when the journal worker ends. The completion
+// is the head's only release point (H3), so a full inbox delays a wake and never drops it;
+// the writer's notices coalesce meanwhile. A closed inbox ends the relay.
 fn relay_syncs(take relay: SyncRelay) -> () waits {
     loop {
         let more = match channel.receive(relay.notices) {
             Ok(()) => true,
             Error(_) => false
         }
-        let _ = channel.try_send(relay.to, SyncWake)
+        if let Error(_) = channel.send(relay.to, SyncWake) {
+            return
+        }
         if !more {
             return
         }

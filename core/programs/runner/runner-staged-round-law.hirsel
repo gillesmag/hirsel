@@ -10,6 +10,12 @@ fn staged_law_write(mut tx: store.Tx, data: store.Table[u64, u64]) -> Result[(),
     store.put(mut tx, data, 1u64, 7u64)
 }
 
+// What a woken head sees at a completion: every acknowledgement taken, then the watermark.
+fn acknowledged_now(mut db: store.Db, t: store.Ticket) -> Result[bool, store.Error] {
+    store.acknowledge(mut db)?
+    store.ticket_acknowledged(db, t)
+}
+
 fn staged_round_checks(d: Dir, clock: Clock, random: Random, tasks: Tasks, trace_sink: Telemetry) ->
     Result[(), String] waits {
     let mut name = string.with_capacity(64u64)
@@ -382,7 +388,7 @@ fn staged_socket_trial(take opened: store.Db, random: Random, tasks: Tasks, tria
         // Bootstrap writes two heads, then the schema and each of three base
         // writes take one each. The latch holds the effect's seventh PUT.
         result.unwrap(std.sim.s3.requested(selected.endpoint, "PUT", "head", 7u64))
-        if let Ok(false) = store.durable_now(mut hd.db, ticket) {} else {
+        if let Ok(false) = acknowledged_now(mut hd.db, ticket) {} else {
             return Error("L61 the latch did not hold durable")
         }
     }
@@ -545,7 +551,7 @@ fn test_release_after_durable(d: Dir, clock: Clock, random: Random, tasks: Tasks
 
 // L91 (E1, F5): (1) behind the S3 PUT head latch, a zero-mutation run reading
 // the un-durable commit emits no extra PUT head, returns Done.info == None,
-// keeps durable_now == Ok(false) and 0 socket bytes while latched, resolves
+// keeps the ticket unacknowledged and 0 socket bytes while latched, resolves
 // position == (store, 0, v) after release, and releasing a zero-write attempt
 // at unchanged version v emits reply-only socket bytes with no second
 // subscription frame; (2) on the Poison arm, durable on the skipped ticket
@@ -640,7 +646,7 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     let v = store.version(store.snapshot(hd.db))
     result.unwrap(close_group(mut hd))
     result.unwrap(std.sim.s3.requested(endpoint, "PUT", "head", 7u64))
-    if let Ok(false) = store.durable_now(mut hd.db, ticket_a) {} else {
+    if let Ok(false) = acknowledged_now(mut hd.db, ticket_a) {} else {
         return Error("L91 E1: latch did not hold Commit A")
     }
     // Zero-mutation run B reads Commit A's row 0 behind the latch.
@@ -657,8 +663,8 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     if let Some(_) = done_b.info {
         return Error("L91 E1/F2: zero-mutation run B returned Some(CallInfo)")
     }
-    if let Ok(false) = store.durable_now(mut hd.db, done_b.ticket) {} else {
-        return Error("L91 E1: durable_now on skipped ticket returned true while latched")
+    if let Ok(false) = acknowledged_now(mut hd.db, done_b.ticket) {} else {
+        return Error("L91 E1: skipped ticket was acknowledged while latched")
     }
     if let Ok(_) = channel.try_receive(writes) {
         return Error("L91 E1: socket received bytes while latched")

@@ -614,8 +614,9 @@ fn test_empty_commit_memory_ticket(c: Clock) -> Result[(), Error] waits {
         fail("L91 E7/F4: memory skipped ticket did not match newest written seq")
     }
     durable(mut db, skipped.ticket)?
-    if !durable_now(mut db, skipped.ticket)? {
-        fail("L91 E7: memory durable_now was false")
+    acknowledge(mut db)?
+    if !ticket_acknowledged(db, skipped.ticket)? {
+        fail("L91 E7: memory ticket was not acknowledged")
     }
     let pos = position(mut db, skipped.ticket)?
     if pos.branch != 0u32 || pos.version != v1 {
