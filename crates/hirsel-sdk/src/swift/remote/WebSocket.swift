@@ -32,6 +32,10 @@ private final class SocketEvents: NSObject, URLSessionWebSocketDelegate, Sendabl
     }
 }
 
+/// Offered after `subprotocolName`. A server on another wire revision selects it and then sends
+/// Close 4405 `WireRevision` (RUNNER-SPEC §3).
+let neutralSubprotocolName = "hirsel"
+
 private func closeCode(_ socket: URLSessionWebSocketTask) -> UInt32 {
     let code = socket.closeCode.rawValue
     return code == 0 ? 1006 : UInt32(code)
@@ -67,7 +71,7 @@ private final class WebSocketTransport: FrameTransport {
     init(url: URL, opened: @escaping @Sendable (String?) -> Void, failed: @escaping @Sendable (UInt32) -> Void) {
         events = SocketEvents(opened: opened, completed: failed)
         session = URLSession(configuration: .ephemeral, delegate: events, delegateQueue: nil)
-        socket = session.webSocketTask(with: url, protocols: [subprotocolName])
+        socket = session.webSocketTask(with: url, protocols: [subprotocolName, neutralSubprotocolName])
     }
 
     func start() {
@@ -253,6 +257,9 @@ public actor RemoteSession {
 
     private func opened(_ id: UInt64, _ name: String?) {
         guard attempt == id else { return }
+        // A server on another wire revision selects the neutral entry and closes 4405 at once;
+        // that close completes the task and ends the session.
+        if name == neutralSubprotocolName { return }
         guard name == subprotocolName else { lost(id, 1007, fromPeer: false); return }
         connected = true
         _ = apply(.completed(id, .done))

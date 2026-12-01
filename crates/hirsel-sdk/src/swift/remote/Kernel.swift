@@ -738,7 +738,7 @@ public struct ClientState: Sendable {
         attempt = nil
         inFlight.removeAll()
         (sendCredit, sends) = (0, 0)
-        if [1002, 1003, 1007, 1009, 4404].contains(code) {
+        if [1002, 1003, 1007, 1009, 4404, 4405].contains(code) {
             end(.malformed, &effects)
             return
         }

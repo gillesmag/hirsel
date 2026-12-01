@@ -608,8 +608,10 @@ is generated from the Runner and std sources by `core/tools/frame_schema.py`
 and checked in as `core/programs/runner/frame-schema.bin`. The
 `core-runner-frame-schema` CI target regenerates it and compares the bytes. The generator reads that file, and
 Describe contains only per-program data. A Frame change requires a subprotocol
-change. The client checks the negotiated subprotocol. The server answers HTTP
-400 if the offer omits `hirsel.8`. The SDK reports Close 1009 as `ReplyTooLarge`.
+change. The client offers `hirsel.8` and then the revision-neutral `hirsel`, and
+checks the negotiated subprotocol. The server answers HTTP 400 if the offer names
+neither, and a 101 selecting `hirsel` followed by Close 4405 if it names `hirsel`
+without `hirsel.8` ([wire revision](#wire-revision)). The SDK reports Close 1009 as `ReplyTooLarge`.
 Outcome has Returned, Failed, Refused, Abandoned and InDoubt at tags 0 through
 4. Fault appends Conflict at tag 4 (RUNNER-SPEC §1.1). Refusal appends RequestMismatch at tag 6, HistoryUnavailable at tag 7 and StreamFuture at tag 8. StreamFuture carries the store's keyed time as a u64 in milliseconds (RUNNER-SPEC §1.1).
 Superseded is absent. The generated codecs follow the bundled declarations.
@@ -791,8 +793,19 @@ for an explicit reconnect.
 
 Close 4404 says the place's binding returned the reserved anonymous issuer
 (RUNNER-SPEC §3 "Caller"). It is not a credential failure, so the client asks
-its source for nothing: TypeScript ends as `Incompatible` with code 4404, and
-Swift ends as for a malformed close.
+its source for nothing: TypeScript ends as `Incompatible` with code 4404, Swift
+and the Rust kernel end as for a malformed close, and the native client returns
+`Incompatible(4404)`.
+
+<a id="wire-revision"></a>
+Close 4405 `WireRevision` says the Place serves another wire revision than the
+client's (RUNNER-SPEC §3 "Frames"). A tab left open across a deploy that changes
+the subprotocol gets it on its next upgrade, and only a client generated for the
+new revision can connect, so the page must reload. TypeScript ends as
+`Incompatible` with code 4405: it arms no backoff, rejects readiness with
+`Incompatible`, and opens no socket until an explicit reconnect. Swift and the
+Rust kernel end as for a malformed close with last close code 4405, and the native
+client returns `Incompatible(4405)`. None asks the credential source.
 
 A client sends Call items within the calls and bytes granted for its connection
 epoch. It sends a Window with its demand when the head does not fit. A
@@ -1051,8 +1064,9 @@ VAR. If omitted, Hello carries no credential.
 It mints a fresh stream ID from the keyed time in Welcome and a random nonce,
 sends one Call at position zero (with `--each`, one at each line's position), and
 reads Batch and Reset frames until the matching Done arrives. The Place applies its normal credential binding.
-The upgrade offers `hirsel.8`
-and checks `Sec-WebSocket-Accept` and the selected subprotocol. The CLI sends
+The upgrade offers `hirsel.8` and `hirsel`
+and checks `Sec-WebSocket-Accept` and the selected subprotocol; a selected `hirsel`
+is followed by Close 4405, which ends the command as a malformed close does. The CLI sends
 one call within the window advertised by Welcome. [`cli.call_timeout_ms`](../launch-settings.md#cli-call-timeout-ms) bounds the
 connection and supplies the Call's `deadline_ms`. A session that
 ends after the Call was sent reports `LocallyUnknown`. The command sends once

@@ -143,7 +143,8 @@ function socketLoss(phase: Connection, code?: number): Loss {
     return {tag: 'CredentialLost', closeCode: code};
   // 4404: the place's binding returned the reserved anonymous issuer. Retrying the credential
   // cannot help, so it ends as Incompatible with its code, not CredentialLost.
-  if (code === 1007 || code === 1008 || code === 1009 || code === 4404)
+  // 4405: the Place serves another wire revision. Only a reload with a newer client can connect.
+  if (code === 1007 || code === 1008 || code === 1009 || code === 4404 || code === 4405)
     return {tag: 'Incompatible', code, closeCode: code};
   const closeCode = code === 0 || code === 1005 || code === 1006 || code === 1015 ? undefined : code;
   return {tag: 'Transient', closeCode};

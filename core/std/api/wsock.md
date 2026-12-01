@@ -22,15 +22,19 @@ its socket halves inside wsock. `client` takes a connected stream's read and
 write halves. A plain TCP client passes `net.split` of its socket. A `wss://`
 client ([RFC 6455 §3](https://www.rfc-editor.org/rfc/rfc6455#section-3)) passes
 the halves that `tls.connect` returns. `client` runs
-[`websocket.open`](websocket.md#client) for `GET /hirsel` offering only
-hirsel.8, with sixteen bytes from host.random for its challenge, and requires the
-server to select hirsel.8. A 4xx or 5xx answer is `Http(status)`, a head over
+[`websocket.open`](websocket.md#client) for `GET /hirsel` offering hirsel.8 and
+the revision-neutral hirsel, with sixteen bytes from host.random for its challenge,
+and requires the server to select one of them. A server on another wire revision
+selects hirsel and closes 4405, which the session's first read reports. A 4xx or 5xx answer is `Http(status)`, a head over
 `http1.HEAD_MAX` is `Http(431)`, and any other refused opening is `Http(400)`.
 It keeps response read-ahead the same way. It returns `Connected` and a client encoder.
 
 `Config.origin` applies to socket upgrades, including `server_with_site`.
 An origin refusal sends 403 before 101 and returns `Http(403)` without an
 `Upgraded` socket. Native-only listeners can pass `http_origin.native_origin()`.
+A `Revision` upgrade passes the same origin and source checks, then writes the 101
+and Close 4405 `WireRevision`, releases the stream as a refusal does and returns
+`Protocol(4405)` without an `Upgraded` socket.
 
 `server_with_site` serves GET and HEAD on the listener before upgrading.
 It passes the path without query or fragment to the site selector and uses the

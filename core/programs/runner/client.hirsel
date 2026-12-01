@@ -57,9 +57,9 @@ pub fn admit_workers(needed: WorkerBudget, available: WorkerBudget) -> Result[()
 
 pub type CallError: send = Deadline(u64) | Closed | Protocol(String) | WindowRefused(u32, u32)
     | LocallyUnknown | Unsettled(Pending) | Decode(std.codec.DecodeError) | Full(Capacity)
-    | ConnectDenied | ConnectUnavailable(Option[u16]) | PeerClosed(u16) | Unbound(Option[u16])
-    | CallerChanged | SubjectTooLong(u64, u64) | Underfunded(WorkerShortage) | BindingRevoked
-    | Backlog(u64) | SubscriptionEnded(runner.Outcome) | Tls(TlsFailure)
+    | ConnectDenied | ConnectUnavailable(Option[u16]) | PeerClosed(u16) | Incompatible(u16)
+    | Unbound(Option[u16]) | CallerChanged | SubjectTooLong(u64, u64) | Underfunded(WorkerShortage)
+    | BindingRevoked | Backlog(u64) | SubscriptionEnded(runner.Outcome) | Tls(TlsFailure)
 
 // A sent recovered transact call whose reply a bound Caller still owes (RUNNER-SPEC §3 "Native
 // call liveness"). `settle` re-sends exactly these bytes at this position.
@@ -379,6 +379,10 @@ fn open_error(take e: wire_client.OpenError, close_code: Option[u16]) -> CallErr
         SubjectTooLong(limit, actual) => SubjectTooLong(limit, actual),
         Transport(Protocol(4403u16)) if close_code == Some(4403u16) => ConnectDenied,
         Transport(_) if close_code == Some(4402u16) => BindingRevoked,
+        // 4404: the place's binding names the reserved issuer. 4405: the place serves another
+        // wire revision. No reconnect can succeed, so neither is retried.
+        Transport(Protocol(code)) if close_code == Some(code) && (code == 4404u16 || code ==
+            4405u16) => Incompatible(code),
         Transport(Protocol(1013u16)) => ConnectUnavailable(close_code),
         Transport(Http(503u16)) => ConnectUnavailable(None),
         Transport(Network(Tls(failure))) => Tls(failure),

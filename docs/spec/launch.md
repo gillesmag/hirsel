@@ -1362,6 +1362,7 @@ ends when that child stops.
 | SDK client, anonymous | a new Caller on reconnect, so a pending call settles `LocallyUnknown` and its effect may exist | as above |
 | Page reload | promises and room handles are gone; a new client with the durable stream reports recovery through its callback | as left |
 | Raw WebSocket, HTTP | the socket closes during the swap; a raw client needs its own reconnect, Hello, placement and subscriptions, and an HTTP request can lose its reply | as left |
+| SDK client, any Caller, after a wire revision change | — | its reconnect offers its old `hirsel.N` and the neutral `hirsel`, gets a 101 on `hirsel` and Close 4405, and ends as `Incompatible(4405)` with no backoff; a page reload seats a client of the new revision (RUNNER-SPEC §3 "Frames") |
 
 Dev prints no warning about anonymous Callers; the client explains `LocallyUnknown` when it
 happens. There is no `Upgrade` frame: a changed surface reaches the page as `Placed(Gone)` and

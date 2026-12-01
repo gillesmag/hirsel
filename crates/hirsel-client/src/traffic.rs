@@ -693,7 +693,7 @@ impl ClientState {
         if let Some((_, sent)) = &mut self.latest {
             *sent = false;
         }
-        if [1002, 1003, 1007, 1009].contains(&code) {
+        if [1002, 1003, 1007, 1009, 4404, 4405].contains(&code) {
             self.end(EndReason::Malformed, effects, Vec::new());
             return Ok(());
         }

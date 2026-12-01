@@ -62,7 +62,7 @@ export interface Options {
     stubs?: readonly Stub[];
     credential?: () => Promise<Uint8Array | undefined>;
     http?: HttpOptions;
-    socket?: (url: string, protocol: string) => Socket;
+    socket?: (url: string, protocols: string[]) => Socket;
     clock?: Clock;
     onPublication?: (unit: Publication) => void;
     returnedError?: (want: Want, bytes: Uint8Array) => boolean;

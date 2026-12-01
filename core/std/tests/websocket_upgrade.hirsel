@@ -18,6 +18,7 @@ fn status(b: Bytes) -> u16 {
     match websocket.server(b) {
         Waiting => 0,
         Upgraded(_, _) => 101,
+        Revision(_, _) => 101,
         Refused(s) => s
     }
 }
@@ -815,6 +816,7 @@ pub fn websocket_over_tls(n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit] wa
                 true
             },
             Waiting => false,
+            Revision(_, _) => return Error(Exit(status: 2)),
             Refused(_) => return Error(Exit(status: 2)),
         }
         if upgraded {

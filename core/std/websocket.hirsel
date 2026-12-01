@@ -4,7 +4,10 @@
 // and a session over a stream that sends masked frames and receives events.
 pub type Role: key + send = Server | Client
 
-pub type Upgrade = Waiting | Upgraded(u64, Bytes) | Refused(u16)
+/// `Revision(end, response)` answers an offer that names the revision-neutral `hirsel` but not
+/// the current `hirsel.8`: the 101 selects `hirsel`, and its owner must follow it with
+/// Close 4405 `WireRevision` and no other frame (RUNNER-SPEC §3 "Frames").
+pub type Upgrade = Waiting | Upgraded(u64, Bytes) | Revision(u64, Bytes) | Refused(u16)
 
 fn part(b: Bytes, s: http1.Span) -> View[Bytes] in b {
     list.slice(b, s.start, s.end)
@@ -171,8 +174,12 @@ pub fn server_head(b: Bytes, h: http1.Head) -> Upgrade {
     if part(b, h.target) != b"/hirsel" {
         return Refused(404)
     }
-    if let Error(code) = require_protocol(b, h, "hirsel.8") {
-        return Refused(code)
+    let current = match require_protocol(b, h, "hirsel.8") {
+        Ok(()) => true,
+        Error(code) => match require_protocol(b, h, "hirsel") {
+            Ok(()) => false,
+            Error(_) => return Refused(code),
+        },
     }
     if let Error(code) = route_checks(b, h) {
         return Refused(code)
@@ -181,8 +188,13 @@ pub fn server_head(b: Bytes, h: http1.Head) -> Upgrade {
     list.append(mut out, string.as_bytes(
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "))
     accept(mut out, part(b, key))
-    list.append(mut out, b"\r\nSec-WebSocket-Protocol: hirsel.8\r\n\r\n")
-    Upgraded(h.end, take out)
+    if current {
+        list.append(mut out, b"\r\nSec-WebSocket-Protocol: hirsel.8\r\n\r\n")
+        Upgraded(h.end, take out)
+    } else {
+        list.append(mut out, b"\r\nSec-WebSocket-Protocol: hirsel\r\n\r\n")
+        Revision(h.end, take out)
+    }
 }
 
 pub type Control: send {

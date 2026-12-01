@@ -912,6 +912,7 @@ fn tls_peer(take job: TlsPeer) waits {
                         Error(_) => break,
                     }
                 },
+                Revision(_, _) => break,
                 Refused(_) => break,
             }
         }

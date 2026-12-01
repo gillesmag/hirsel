@@ -768,38 +768,44 @@ fn upgrade_request(take request: Request, take slot: Pending, peer: Ip, ingress:
     let mut writer = take output
     let mut head = take parsed
     head.target.end = path_end
-    let upgraded = websocket.server_head(input, head)
-    match take upgraded {
-        Upgraded(end, take response) => {
-            if !http_origin.upgrade_origin_allowed(config.origin, input, view head) {
-                let _ = refuse(mut writer, 403, deadline)
-                return Error(Http(403))
-            }
-            let ip = match ingress_policy.source_for_head(input, head, peer, ingress) {
-                Ok(ip) => ip,
-                Error(code) => {
-                    let _ = refuse(mut writer, code, deadline)
-                    return Error(Http(code))
-                },
-            }
-            if !admit(ip) {
-                let _ = refuse(mut writer, 503, deadline)
-                return Error(Http(503))
-            }
-            wsock_site.send_response(mut writer, response, string.as_bytes(""), deadline)?
-            let kept = unread(input, end)?
-            Ok(Upgraded(read_ahead: list.len(kept), reader: Reader(half: Stream(take reader),
-                input: take kept, cursor: 0, decoder: websocket.decoder(Server, config.max_frame),
-                clock, message_end: None), writer: Writer(half: Stream(take writer),
-                buffer: write_buffer()), source: ip, timers: timers(config, host.mono_ns(clock)),
-                pending: take slot))
-        },
+    let (current, end, response) = match websocket.server_head(input, head) {
+        Upgraded(end, take response) => (true, end, take response),
+        Revision(end, take response) => (false, end, take response),
         Refused(code) => {
             let _ = refuse(mut writer, code, deadline)
-            Error(Http(code))
+            return Error(Http(code))
         },
-        Waiting => Error(Configuration),
+        Waiting => return Error(Configuration),
     }
+    if !http_origin.upgrade_origin_allowed(config.origin, input, view head) {
+        let _ = refuse(mut writer, 403, deadline)
+        return Error(Http(403))
+    }
+    let ip = match ingress_policy.source_for_head(input, head, peer, ingress) {
+        Ok(ip) => ip,
+        Error(code) => {
+            let _ = refuse(mut writer, code, deadline)
+            return Error(Http(code))
+        },
+    }
+    if !admit(ip) {
+        let _ = refuse(mut writer, 503, deadline)
+        return Error(Http(503))
+    }
+    if !current {
+        // An older client offered the revision-neutral entry: it learns the revision
+        // changed from Close 4405 `WireRevision`, which follows the 101 with no Welcome.
+        // The stream then ends as a refusal's does.
+        let _ = wsock_site.send_response(mut writer, response, b"\x88\x0e\x11\x35WireRevision",
+            deadline)
+        return Error(Protocol(4405))
+    }
+    wsock_site.send_response(mut writer, response, string.as_bytes(""), deadline)?
+    let kept = unread(input, end)?
+    Ok(Upgraded(read_ahead: list.len(kept), reader: Reader(half: Stream(take reader),
+        input: take kept, cursor: 0, decoder: websocket.decoder(Server, config.max_frame), clock,
+        message_end: None), writer: Writer(half: Stream(take writer), buffer: write_buffer()),
+        source: ip, timers: timers(config, host.mono_ns(clock)), pending: take slot))
 }
 
 pub type Connected: send {
@@ -810,8 +816,9 @@ pub type Connected: send {
 }
 
 /// Client handshake on a connected stream's halves through `websocket.open`:
-/// GET /hirsel offering exactly hirsel.8, with a host.random challenge. The server must
-/// select hirsel.8. Plain TCP passes `net.split` of its socket; `wss://` passes the
+/// GET /hirsel offering hirsel.8 and the revision-neutral hirsel, with a host.random
+/// challenge. The server must select one of them; a server on another revision selects
+/// hirsel and closes 4405, which the first read reports. Plain TCP passes `net.split` of its socket; `wss://` passes the
 /// halves `tls.connect` returns. A bounded response's tail becomes the first frame input.
 /// A 4xx or 5xx answer is `Http` with its status, other failed openings `Http(400)`,
 /// or `Http(431)` for a response head over http1.HEAD_MAX.
@@ -826,8 +833,9 @@ pub fn client(take incoming: ReadHalf, take outgoing: WriteHalf, host_name: Byte
     let Ok(authority) = string.from_utf8(clone(host_name)) else {
         return Error(Http(400))
     }
-    let mut protocols: List[String] = list.with_capacity(1)
+    let mut protocols: List[String] = list.with_capacity(2)
     list.push(mut protocols, "hirsel.8")
+    list.push(mut protocols, "hirsel")
     let opening = websocket.offer(authority, "/hirsel", take protocols, list.new(),
         nonce) ?=> opening_error
     let opened = websocket.open(take incoming, take outgoing, take opening, clock,

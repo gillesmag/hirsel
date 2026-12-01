@@ -82,7 +82,7 @@ export interface Options {
   // serialized work and storage lock. Undefined bytes mean none can be had.
   credential?: () => Promise<Uint8Array | undefined>;
   http?: HttpOptions;
-  socket?: (url: string, protocol: string) => Socket; clock?: Clock;
+  socket?: (url: string, protocols: string[]) => Socket; clock?: Clock;
   // Receives every unit, including one published while `Client.open` is still running.
   onPublication?: (unit: Publication) => void;
   // Whether the returned bytes of a stored intent are the entry's declared error. A restored

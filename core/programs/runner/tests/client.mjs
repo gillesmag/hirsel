@@ -809,6 +809,20 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.equal(h.client.state,'ConnectDenied');assert.equal(h.server.sockets.length,1);
     assert.equal(c.asks.length,1);
   };
+  // bug: a Place on a newer wire revision answers Close 4405 after the neutral 101, and the client
+  // treats it as a network drop, backing off and reconnecting forever instead of asking for a reload.
+  // oracle: RUNNER-SPEC §3 "Frames" and sdk.md "Wire revision": 4405 ends as terminal
+  // `Incompatible` with code 4405, with no backoff and no reconnect until an explicit one.
+  tests.wire_revision_close_is_terminal=async()=>{
+    const states=[];
+    const h=await setup(new Memory(),{prepare:server=>{server.welcome=false;}});
+    h.client.observeState((state,code)=>states.push([state,code]));
+    const refused=assert.rejects(h.client.whenReady(),{code:'Incompatible'});
+    h.server.close(h.server.sockets[0],4405);
+    await refused;await h.time.advance(120000);
+    assert.equal(h.client.state,'Incompatible');assert.deepEqual(states.at(-1),['Incompatible',4405]);
+    assert.equal(h.server.sockets.length,1,'a wire revision close never reconnects by itself');
+  };
   if (http) {
     for (const name of ['http.js', 'codec.js', 'entries.js']) {
       await writeFile(join(runtime.dir, name), await readFile(new URL(name, http)));

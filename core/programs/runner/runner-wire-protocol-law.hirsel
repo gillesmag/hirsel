@@ -109,8 +109,12 @@ fn protocol_serve(take job: ProtocolServing) -> Result[(), std.wsock.Error] wait
         take allocate)
 }
 
+// What an offer earns: hirsel.8 selected, the neutral hirsel selected and Close 4405, or 400.
+type ProtocolAnswer: key = Current | Revision | BadRequest
+
 fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net, routed: bool,
-    offered: Bytes, current: bool, bad_call: bool) -> bool waits {
+    offered: Bytes, answer: ProtocolAnswer, bad_call: bool) -> bool waits {
+    let current = answer == Current
     let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
     if routed {
         config.site = Some(std.wsock.Site(dir: d, find: protocol_asset, sdk: false))
@@ -164,6 +168,9 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     let mut owner = task.spawn(tasks, bytes allowance, take job, protocol_serve)
     let expected = if current {
         b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.8\r\n\r\n"
+    } else if answer == Revision {
+        // RFC 6455 §5.5.1: an unmasked Close, payload 4405 then the reason; the stream then ends.
+        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel\r\n\r\n\x88\x0e\x11\x35WireRevision"
     } else {
         b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
     }
@@ -243,19 +250,22 @@ fn protocol_policy_close(response: Bytes, at: u64) -> bool {
 @test
 fn test_upgrade_protocol(d: Dir, tasks: Tasks, clock: Clock, random: Random, network: Net) ->
     Result[(), (bool, u64)] waits {
-    let cases =[(b"hirsel.1, hirsel.8, hirsel.2", true), (b"hirsel.8, hirsel.2", true), (
-        b"hirsel.2, hirsel.8", true), (b"", false), (b"unrelated", false), (b"hirsel.3", false), (
-        b"hirsel.1", false), (b"hirsel.5", false), (b"hirsel.6", false), (b"hirsel.7", false)]
+    let cases =[(b"hirsel.1, hirsel.8, hirsel.2", Current), (b"hirsel.8, hirsel.2", Current), (
+        b"hirsel.2, hirsel.8", Current), (b"hirsel.8, hirsel", Current), (b"hirsel, hirsel.8",
+        Current), (b"hirsel.7, hirsel", Revision), (b"hirsel", Revision), (b"", BadRequest), (
+        b"unrelated", BadRequest), (b"hirsel.3", BadRequest), (b"hirsel.1", BadRequest), (
+        b"hirsel.5", BadRequest), (b"hirsel.6", BadRequest), (b"hirsel.7", BadRequest), (
+        b"Hirsel, hirsel.9", BadRequest)]
     for routed in[false, true] {
-        for i in 0u64 .. 9 {
+        for i in 0u64 .. 15 {
             if !protocol_exchange(d, tasks, clock, random, network, routed, cases[i].0, cases[i].1,
                 false) {
                 return Error((routed, i))
             }
         }
     }
-    if !protocol_exchange(d, tasks, clock, random, network, false, b"hirsel.8", true, true) {
-        return Error((false, 8u64))
+    if !protocol_exchange(d, tasks, clock, random, network, false, b"hirsel.8", Current, true) {
+        return Error((false, 15u64))
     }
     Ok(())
 }

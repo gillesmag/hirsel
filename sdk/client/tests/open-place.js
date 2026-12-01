@@ -33,7 +33,7 @@ const place = await openPlace('/hirsel', {
 });
 try {
   await setImmediate();
-  assert.deepEqual(opened, [['wss://client.test/hirsel', 'hirsel.8']]);
+  assert.deepEqual(opened, [['wss://client.test/hirsel', ['hirsel.8', 'hirsel']]]);
   // Close 4402 ends the binding (sdk.md "BindingRevoked"): the page hears the state with its code.
   const states = [];
   place.observeState((state, code) => states.push([state, code]));

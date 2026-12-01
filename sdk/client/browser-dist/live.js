@@ -47,6 +47,8 @@ import { Frame as protocolFrame, initialState, pendingIntents, step } from './ke
 import { callHeader, encodeCall, SendWindow } from './credit.js';
 import { LinkProbe } from './round-trip.js';
 import { subprotocol } from './protocol/frame.js';
+// Offered after `subprotocol`. A Place on another wire revision selects it, then sends Close 4405.
+const neutralSubprotocol = 'hirsel';
 /**
  * @import {CallItem, Done, Frame, LocalItem, Refusal, Want} from './protocol/frame.js'
  */
@@ -355,14 +357,15 @@ export class Client extends Session {
          * @type {Socket}
          */
         let socket;
+        // The neutral entry lets a Place on another wire revision answer Close 4405 instead of HTTP 400.
         try {
-            socket = (this.options.socket ?? ((url, protocol) => (/**
+            socket = (this.options.socket ?? ((url, protocols) => (/**
              * @type {Socket}
              */
             ((/**
              * @type {unknown}
              */
-            (new WebSocket(url, protocol)))))))(this.options.url, subprotocol);
+            (new WebSocket(url, protocols)))))))(this.options.url, [subprotocol, neutralSubprotocol]);
         }
         catch {
             void this.apply({ tag: 'Lost', values: [attempt, 1006] });

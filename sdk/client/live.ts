@@ -28,6 +28,8 @@ import {callHeader, encodeCall, SendWindow} from './credit.js';
 import {LinkProbe} from './round-trip.js';
 export type {RoundTrip} from './round-trip.js';
 import {subprotocol} from './protocol/frame.js';
+// Offered after `subprotocol`. A Place on another wire revision selects it, then sends Close 4405.
+const neutralSubprotocol = 'hirsel';
 import type {CallItem, Done, Frame, LocalItem, Refusal, Want} from './protocol/frame.js';
 import type {Outcome} from './outcome.js';
 export type {Done, Entry, Fault, Frame, Group, Part, Refusal, Room, Row as SlotRow, Want} from './protocol/frame.js';
@@ -216,7 +218,8 @@ export class Client extends Session implements EventTransport {
   }
   private openSocket(attempt: bigint, epoch: number): void {
     let socket: Socket;
-    try { socket = (this.options.socket ?? ((url, protocol) => new WebSocket(url, protocol) as unknown as Socket))(this.options.url, subprotocol); }
+    // The neutral entry lets a Place on another wire revision answer Close 4405 instead of HTTP 400.
+    try { socket = (this.options.socket ?? ((url, protocols) => new WebSocket(url, protocols) as unknown as Socket))(this.options.url, [subprotocol, neutralSubprotocol]); }
     catch { void this.apply({tag: 'Lost', values: [attempt, 1006]}); return; }
     this.socket = socket; socket.binaryType = 'arraybuffer';
     socket.onopen = () => { void this.enqueue(() => {

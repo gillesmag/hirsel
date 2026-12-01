@@ -5,6 +5,9 @@ use std::net::{Shutdown, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 pub const UPGRADE_HEAD_LIMIT: usize = 8192;
+/// Offered after `SUBPROTOCOL`. A server on another wire revision selects it and then sends
+/// Close 4405 `WireRevision`, so this client learns the revision changed (RUNNER-SPEC §3).
+pub const NEUTRAL_SUBPROTOCOL: &str = "hirsel";
 const CHUNK: usize = 65536;
 /// The longest frame header: two bytes, an eight-byte length and a mask.
 const HEADER: usize = 14;
@@ -139,7 +142,7 @@ impl WebSocket {
         let nonce = random::<24>()?;
         let key = base64(&nonce[..16]);
         let request = format!(
-            "GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Protocol: {SUBPROTOCOL}\r\n\r\n"
+            "GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Protocol: {SUBPROTOCOL}, {NEUTRAL_SUBPROTOCOL}\r\n\r\n"
         );
         stream.write_all(request.as_bytes())?;
         let mut input = Vec::with_capacity(capacity.max(CHUNK) + CHUNK + HEADER);
@@ -191,7 +194,11 @@ impl WebSocket {
                 "server's Sec-WebSocket-Accept does not answer our key",
             ));
         }
-        if header("Sec-WebSocket-Protocol") != Some(SUBPROTOCOL) {
+        // The neutral entry is followed by Close 4405, which the first read reports.
+        if !matches!(
+            header("Sec-WebSocket-Protocol"),
+            Some(SUBPROTOCOL | NEUTRAL_SUBPROTOCOL)
+        ) {
             return Err(DialError {
                 code: 1007,
                 reason: format!("server did not select the {SUBPROTOCOL} subprotocol"),

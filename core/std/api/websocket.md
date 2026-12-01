@@ -12,8 +12,10 @@ It is the one WebSocket client in `std`.
 
 `accept_head` checks a parsed opening head and returns the key span. A route
 can pass a required subprotocol. `server` parses a bounded upgrade and returns
-the response and consumed byte offset. It selects `hirsel.8` wherever it appears in the offer. A missing
-header or an offer without `hirsel.8` gives HTTP 400. Preserve `input[end..]` as the
+the response and consumed byte offset. It selects `hirsel.8` wherever it appears in the offer.
+An offer that names the revision-neutral `hirsel` without `hirsel.8` is `Revision(end,
+response)`: the response selects `hirsel`, and its owner follows it with Close 4405
+`WireRevision` and no other frame. A missing header or an offer with neither gives HTTP 400. Preserve `input[end..]` as the
 initial frame input. `accept(mut out, key)` appends the 28-byte
 `Sec-WebSocket-Accept` value. Refused 426 requires a
 `Sec-WebSocket-Version: 13` response header. Allocation refusal raises Capacity.
