@@ -476,11 +476,18 @@ A native member that publishes for a simulation declares the simulation's tick
 and waits on it:
 
 ```hirsel
-fn publish(mut room: room_client.Membership[Pose, Note], origin_ns: u64, period_ns: u64) -> Result[(), room_client.RoomError] waits {
-    room_client.tick_at(mut room, origin_ns, period_ns)
+type Pose: codec { tick: u64 }
+type Note: codec { text: String }
+
+fn pose_at(n: u64) -> Pose {
+    Pose(tick: n)
+}
+
+fn publish(mut room: runner.room_client.Membership[Pose, Note], origin_ns: u64, period_ns: u64) -> Result[(), runner.room_client.RoomError] waits {
+    runner.room_client.tick_at(mut room, origin_ns, period_ns)
     loop {
-        let n = room_client.wait_tick(mut room)
-        room_client.set(mut room, Some(pose_at(n)))?
+        let n = runner.room_client.wait_tick(mut room)
+        runner.room_client.set(mut room, Some(pose_at(n)))?
     }
 }
 ```
