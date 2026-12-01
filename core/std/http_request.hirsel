@@ -108,10 +108,12 @@ pub fn secret_list(mut out: List[Secret], headers: List[http_client.Header], bod
 }
 
 /// Writes the head into `out`, and a body that holds a secret after it.
-/// Every secret's place goes into `marks`.
+/// Every secret's place goes into `marks`. `expect` adds `Expect: 100-continue`
+/// to a streamed body's head.
 pub fn encode_head(mut out: Bytes, mut marks: List[u64], authority: String, method: String,
     target: String, headers: List[http_client.Header], upload: Upload, body: Option[View[List[
-    http_client.Segment]]], unframed: bool) -> Result[EncodedHead, http_client.Error] {
+    http_client.Segment]]], unframed: bool, expect: bool) -> Result[EncodedHead,
+    http_client.Error] {
     list.clear(mut out)
     if method == "" || method == "CONNECT" {
         return Error(InvalidRequest)
@@ -160,6 +162,13 @@ pub fn encode_head(mut out: Bytes, mut marks: List[u64], authority: String, meth
             },
         }
         text(mut out, "\r\n")?
+    }
+    if expect {
+        // RFC 9110 §10.1.1: only a request with content to hold back may carry it.
+        if upload == Whole || upload == Remaining(0) {
+            return Error(InvalidRequest)
+        }
+        text(mut out, "Expect: 100-continue\r\n")?
     }
     match upload {
         Remaining(n) => {

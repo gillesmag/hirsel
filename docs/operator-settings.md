@@ -1582,6 +1582,12 @@ The HTTP client binds this `u64` when opening the pool. Defaults to 90,000,000,0
 
 The HTTP client binds this `bool` when opening the pool. Defaults to true. False turns off automatic coding negotiation and decoding. Invalid booleans refuse decoding.
 
+<a id="host-http-client-continue-ns"></a>
+
+## `host.http_client.continue_ns`
+
+The HTTP client binds this `u64` when opening the pool. Defaults to 1,000,000,000 nanoseconds. How long `upload_continue` waits for 100 (Continue) before sending the body anyway. Zero sends it without waiting. Negative or unrepresentable durations refuse decoding.
+
 <a id="place-quic-retry-life"></a>
 
 ## `place.quic.retry_life`

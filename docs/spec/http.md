@@ -673,6 +673,19 @@ streamed body is sent once: the response is returned whatever its status, a redi
 included, and the retry rule below applies only until the first request byte leaves. An
 `Upload` owns its lease, so dropping it before `upload_finish` closes the connection.
 
+**Expect: 100-continue.** `upload_continue` is `upload` whose head carries
+`Expect: 100-continue` (RFC 9110 §10.1.1) for a body of at least one byte; `Some(0)` sends
+no expectation. After the head it waits, within the upload's deadline, for up to
+[`host.http_client.continue_ns`](../operator-settings.md#host-http-client-continue-ns),
+skipping interim responses other than 100. A 100, or the end of that wait, returns
+`Proceed(upload)`, and the body follows as for `upload`. A final response first returns
+`Answered(response)` with no body byte sent. That head declared a body the server never
+received, so the connection closes at the response's end instead of parking. A redirect is
+returned like any other final response, so the caller can send the body to its `Location`.
+A 417 is not returned: the head goes once more without the expectation, on a fresh
+connection, and the result is `Proceed`. The client speaks only HTTP/1.1, so this is the
+HTTP/1.1 exchange of RFC 9112.
+
 `endpoint(cl, base_url)` accepts an origin URL with path empty or slash and no query or
 fragment. Its sendable `Endpoint` is confined to that origin. `call` requires a target
 beginning with slash (`Url(Invalid(0))` otherwise). Follow redirects within the origin. A
@@ -1564,7 +1577,7 @@ after jittered backoff, as after a Reset.
 | L3–L6, L11a | HTTP-1, HTTP-5–9 and HTTP-15 |
 | L-route, L-asset | HTTP-11 and HTTP-14 |
 | L7, L7r, L7o, L8, L9 | HTTP-10, HTTP-13 and §2 |
-| FE1–FE12 | HTTP-18 |
+| FE1–FE16 | HTTP-18 |
 | L10, L10j, L11–L14, L-op | B-2–7, B-12 and B-13 |
 | L15, L16, L9p | B-8, B-9, B-11, B-13 and §2 |
 | L17–L20, L19r, L20t, L21k, L21r, L-retire, L-claim | K-1–9 |

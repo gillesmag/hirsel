@@ -891,31 +891,89 @@ fn upload_error(take e: http_client.Error, conn: http_client.Connection) -> http
     }
 }
 
+fn upload_request(method: String, first: HopUrl, headers: List[http_client.Header], length: Option[
+    u64], offer: bool) -> http_client.Request {
+    let body: http_client.RequestBody = match length {
+        Some(n) => Fixed(n),
+        None => Chunked,
+    }
+    http_client.Request(method: string.from(method), target: string.from(first.target),
+        headers: hop_headers(headers, false, false, offer), body: take body)
+}
+
+fn write_head(mut conn: http_client.Connection, req: http_client.Request, expect: bool,
+    deadline: u64) -> Result[(), http_client.Error] waits {
+    if expect {
+        http_client.start_continue(mut conn, req, deadline)
+    } else {
+        http_client.start(mut conn, req, deadline)
+    }
+}
+
+// Sends an upload's head on a lease, under the retry rule, before any body byte.
+fn upload_head(cl: Client, site: Arc[Site], req: http_client.Request, expect: bool, fresh: bool,
+    deadline: u64) -> Result[Lease, http_client.FetchError] waits {
+    let mut lease = checkout(cl, site, fresh, deadline)?
+    if let Error(take e) = write_head(mut lease.conn, req, expect, deadline) {
+        let f = outcome_of(take e, lease.conn)
+        if !lease.reused || !retryable(f, lease.conn, req.method) {
+            return Error(take f)
+        }
+        lease = checkout(cl, site, true, deadline)?
+        if let Error(take again) = write_head(mut lease.conn, req, expect, deadline) {
+            return Error(outcome_of(take again, lease.conn))
+        }
+    }
+    Ok(take lease)
+}
+
+fn streaming(cl: Client, take url: HopUrl, take lease: Lease, offer: bool, deadline: u64) ->
+    Upload {
+    Upload(client: Client(ask: channel.sender(cl.ask), clock: cl.clock, limits: cl.limits),
+        url: take url, lease: take lease, offer, deadline)
+}
+
 /// Leases a connection for the URL's origin and sends the request head. `length` is the
 /// body's exact size, or None for a chunked body.
 pub fn upload(cl: Client, method: String, url: String, headers: List[http_client.Header],
     length: Option[u64], deadline_ns: u64) -> Result[Upload, http_client.FetchError] waits {
     let first = parse_url(string.from(url))?
     let offer = automatic(cl, method, headers, false)
-    let body: http_client.RequestBody = match length {
-        Some(n) => Fixed(n),
-        None => Chunked,
-    }
-    let req = http_client.Request(method: string.from(method), target: string.from(first.target),
-        headers: hop_headers(headers, false, false, offer), body: take body)
-    let mut lease = checkout(cl, first.site, false, deadline_ns)?
-    if let Error(take e) = http_client.start(mut lease.conn, req, deadline_ns) {
-        let f = outcome_of(take e, lease.conn)
-        if !lease.reused || !retryable(f, lease.conn, method) {
-            return Error(take f)
+    let req = upload_request(method, first, headers, length, offer)
+    let lease = upload_head(cl, first.site, req, false, false, deadline_ns)?
+    Ok(streaming(cl, take first, take lease, offer, deadline_ns))
+}
+
+/// What the server said to an upload's `Expect: 100-continue` before its body.
+pub type Expected: send = Proceed(Upload) | Answered(Response)
+
+/// `upload` with `Expect: 100-continue` (RFC 9110 §10.1.1). A final response before
+/// the body is returned with the body unsent, its connection closed at its end. A 417
+/// sends the head again without the expectation on a fresh connection.
+pub fn upload_continue(cl: Client, method: String, url: String, headers: List[http_client.Header],
+    length: Option[u64], deadline_ns: u64) -> Result[Expected, http_client.FetchError] waits {
+    let first = parse_url(string.from(url))?
+    let offer = automatic(cl, method, headers, false)
+    let req = upload_request(method, first, headers, length, offer)
+    let expect = length != Some(0)
+    let mut lease = upload_head(cl, first.site, req, expect, false, deadline_ns)?
+    if expect {
+        match http_client.await_continue(mut lease.conn, cl.limits.continue_ns) {
+            Ok(Continued) => {},
+            Ok(Unanswered) => {},
+            Ok(FinalHead) => {
+                if http_client.status(http_client.head(lease.conn)) != 417 {
+                    return Ok(Answered(response(cl, take lease, take first, offer, deadline_ns)?))
+                }
+                {
+                    let refused = take lease
+                }
+                lease = upload_head(cl, first.site, req, false, true, deadline_ns)?
+            },
+            Error(take e) => return Error(outcome_of(take e, lease.conn)),
         }
-        lease = checkout(cl, first.site, true, deadline_ns)?
-        if let Error(take again) = http_client.start(mut lease.conn, req, deadline_ns) {
-            return Error(outcome_of(take again, lease.conn))
-        }
     }
-    Ok(Upload(client: Client(ask: channel.sender(cl.ask), clock: cl.clock, limits: cl.limits),
-        url: take first, lease: take lease, offer, deadline: deadline_ns))
+    Ok(Proceed(streaming(cl, take first, take lease, offer, deadline_ns)))
 }
 
 /// Sends the next body bytes from the caller's storage, as `http_client.write` does.

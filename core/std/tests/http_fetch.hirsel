@@ -982,6 +982,279 @@ fn fetch_upload_redirect_returned(n: Net, c: Clock, tasks: Tasks) -> bool waits 
     sent && returned && after == b"after" && accepted == 1
 }
 
+type ContinuePeer: send {
+    listener: Listener,
+    clock: Clock,
+    deadline: u64,
+    hold_ns: u64
+}
+
+// Reads one request head into `wire`, which keeps the bytes after it. None on a
+// malformed head or an end before it.
+fn request_head(mut input: ReadHalf, mut wire: Bytes, until: Until) -> Option[http1.Head] waits {
+    list.clear(mut wire)
+    let mut h = http1.head()
+    loop {
+        match http1.request(wire, mut h) {
+            Complete => return Some(h),
+            Partial => (),
+            _ => return None,
+        }
+        match host.recv_bounded(mut input, mut wire, 2048 - list.len(wire), until) {
+            Ok(0) => return None,
+            Ok(_) => (),
+            Error(_) => return None,
+        }
+    }
+}
+
+fn expects_continue(wire: Bytes, h: http1.Head) -> bool {
+    for i in 0u64 .. h.count {
+        let f = h.fields[i]
+        if http1.equal_ascii(list.slice(wire, f.name.start, f.name.end), b"expect") {
+            return http1.equal_ascii(list.slice(wire, f.value.start, f.value.end), b"100-continue")
+        }
+    }
+    false
+}
+
+// The bytes that arrive until the client closes, counting `already`. A failed
+// receive, the peer's deadline included, gives the largest count.
+fn bytes_until_end(mut input: ReadHalf, already: u64, until: Until) -> u64 waits {
+    let mut total = already
+    let mut scratch: Bytes = list.with_capacity(2048)
+    loop {
+        list.clear(mut scratch)
+        match host.recv_bounded(mut input, mut scratch, 2048, until) {
+            Ok(0) => return total,
+            Ok(n) => {
+                total += n
+            },
+            Error(_) => return 0xffffffffffffffff,
+        }
+    }
+}
+
+// Reads a body of `length` bytes, `wire` holding those already received. True when
+// byte k is k % 251 and no byte follows it in `wire`.
+fn pattern_body(mut input: ReadHalf, mut wire: Bytes, length: u64, until: Until) -> bool waits {
+    let mut got: u64 = 0
+    loop {
+        for byte in wire {
+            if got == length || byte != int.narrow(got % 251) {
+                return false
+            }
+            got += 1
+        }
+        list.clear(mut wire)
+        if got == length {
+            return true
+        }
+        match host.recv_bounded(mut input, mut wire, order.min(2048, length - got), until) {
+            Ok(0) => return false,
+            Ok(_) => (),
+            Error(_) => return false,
+        }
+    }
+}
+
+const CONTINUE_LINE: String = "HTTP/1.1 100 Continue\r\n\r\n"
+
+// Answers the head at once with `status`, sent with an empty body. Returns whether the head
+// asked for 100-continue and the request body bytes that arrived up to the client's close.
+fn refusing_connection(mut accepting: Listener, status: u16, until: Until) -> (bool, u64) waits {
+    let (sock, _) = result.unwrap(host.accept(mut accepting, until))
+    let (rx, tx) = net.split(take sock)
+    let mut input = take rx
+    let mut output = take tx
+    let mut wire: Bytes = list.with_capacity(2048)
+    let Some(h) = request_head(mut input, mut wire, until) else {
+        return (false, 0xffffffffffffffff)
+    }
+    let asked = expects_continue(wire, h)
+    let early = list.len(wire) - h.end
+    let location = if status == 307 {
+        "Location: /moved\r\n"
+    } else {
+        ""
+    }
+    result.unwrap(send_all(mut output, reply(status, location, b""), until))
+    (asked, bytes_until_end(mut input, early, until))
+}
+
+// Takes one upload of UPLOAD_PIECE bytes. With `hold` it sends 100 after hold_ns,
+// counting the bytes that arrive before it; without, it never sends 100. Then it reads
+// the body, answers 201 and counts the bytes after the body up to the client's close.
+// Returns (100-continue asked, bytes before the 100, body intact, bytes after the body).
+fn accepting_connection(mut accepting: Listener, hold: bool, hold_ns: u64, clock: Clock,
+    until: Until) -> (bool, u64, bool, u64) waits {
+    let (sock, _) = result.unwrap(host.accept(mut accepting, until))
+    let (rx, tx) = net.split(take sock)
+    let mut input = take rx
+    let mut output = take tx
+    let mut wire: Bytes = list.with_capacity(2048)
+    let Some(h) = request_head(mut input, mut wire, until) else {
+        return (false, 0, false, 0)
+    }
+    let asked = expects_continue(wire, h)
+    list.drop_prefix(mut wire, h.end)
+    let mut early = list.len(wire)
+    if hold {
+        let held = At(clock, host.mono_ns(clock) + hold_ns)
+        let mut scratch: Bytes = list.with_capacity(2048)
+        loop {
+            list.clear(mut scratch)
+            match host.recv_bounded(mut input, mut scratch, 2048, held) {
+                Ok(0) => break,
+                Ok(n) => {
+                    early += n
+                },
+                Error(_) => break,
+            }
+        }
+        result.unwrap(send_all(mut output, string.as_bytes(CONTINUE_LINE), until))
+    }
+    let intact = pattern_body(mut input, mut wire, UPLOAD_PIECE, until)
+    result.unwrap(send_all(mut output, reply(201, "", b"stored"), until))
+    (asked, early, intact, bytes_until_end(mut input, 0, until))
+}
+
+fn redirect_peer(take job: ContinuePeer) -> (bool, u64) waits {
+    let ContinuePeer(listener: take site, clock, deadline, hold_ns: _) = take job
+    let mut accepting = take site
+    refusing_connection(mut accepting, 307, At(clock, deadline))
+}
+
+fn continue_peer(take job: ContinuePeer) -> (bool, u64, bool, u64) waits {
+    let ContinuePeer(listener: take site, clock, deadline, hold_ns) = take job
+    let mut accepting = take site
+    accepting_connection(mut accepting, hold_ns != 0, hold_ns, clock, At(clock, deadline))
+}
+
+// A 417 connection, then the repeated request's connection.
+fn expectation_peer(take job: ContinuePeer) -> ((bool, u64), (bool, u64, bool, u64)) waits {
+    let ContinuePeer(listener: take site, clock, deadline, hold_ns: _) = take job
+    let mut accepting = take site
+    let refused = refusing_connection(mut accepting, 417, At(clock, deadline))
+    (refused, accepting_connection(mut accepting, false, 0, clock, At(clock, deadline)))
+}
+
+fn continue_pool(n: Net, c: Clock, tasks: Tasks, wait_ns: u64) -> http_client.Pool {
+    let mut cfg = http_client.limits(1024)
+    cfg.continue_ns = wait_ns
+    result.unwrap(http_client.pool(n, c, tasks, System, cfg))
+}
+
+// Streams UPLOAD_PIECE bytes after the go-ahead; true on a 201 "stored".
+fn stored_after(take started: http_client.Expected) -> bool waits {
+    match take started {
+        Proceed(take u) => {
+            let mut streaming = take u
+            let whole = upload_pattern(mut streaming, UPLOAD_PIECE)
+            let r = result.unwrap(http_client.upload_finish(take streaming))
+            let created = http_client.status(http_client.fetch_head(r)) == 201
+            whole && created && body_of(take r) == b"stored"
+        },
+        Answered(take r) => {
+            let _ = take r
+            false
+        },
+    }
+}
+
+// FE13. RFC 9110 §10.1.1: a final status before the body ends the request, and an
+// upload with `Expect: 100-continue` sends none of the body. The peer answers the head
+// at once with 307 and counts 0 body bytes up to the client's close. The 307 comes
+// back to the caller for its own URL, not followed.
+// expect: run fetch_continue_redirect_unsent(network) = true
+fn fetch_continue_redirect_unsent(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let (site, address) = bind_fixture(n)
+    let end = host.mono_ns(c) + 600000000000
+    let peer = task.spawn(tasks, bytes 131072, ContinuePeer(listener: take site, clock: c,
+        deadline: end, hold_ns: 0), redirect_peer)
+    let p = continue_pool(n, c, tasks, 600000000000)
+    let cl = http_client.handle(p)
+    let url = fixture_url(address.port, "/big")
+    let answered = match result.unwrap(http_client.upload_continue(cl, "PUT", url, list.new(), Some(
+        UPLOAD_PIECE), end)) {
+        Answered(take r) => {
+            let moved = http_client.status(http_client.fetch_head(r)) == 307 &&
+                http_client.fetch_url(r) == url
+            let _ = take r
+            moved
+        },
+        Proceed(take u) => {
+            let _ = take u
+            false
+        },
+    }
+    let (asked, body_bytes) = result.unwrap(task.join(take peer))
+    answered && asked && body_bytes == 0
+}
+
+// FE14. RFC 9110 §10.1.1: the client waits for 100 before the body. The peer holds the
+// 100 for 200 ms and sees no body byte in that time, then gets the body exactly once:
+// its bytes, then none past them up to the client's close.
+// expect: run fetch_continue_body_once(network) = true
+fn fetch_continue_body_once(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let (site, address) = bind_fixture(n)
+    let end = host.mono_ns(c) + 600000000000
+    let peer = task.spawn(tasks, bytes 131072, ContinuePeer(listener: take site, clock: c,
+        deadline: end, hold_ns: 200000000), continue_peer)
+    let p = continue_pool(n, c, tasks, 600000000000)
+    let cl = http_client.handle(p)
+    let stored = stored_after(result.unwrap(http_client.upload_continue(cl, "PUT", fixture_url(
+        address.port, "/big"), list.new(), Some(UPLOAD_PIECE), end)))
+    {
+        let closing = take p
+    }
+    let (asked, early, intact, after) = result.unwrap(task.join(take peer))
+    stored && asked && early == 0 && intact && after == 0
+}
+
+// FE15. RFC 9110 §10.1.1: a client need not wait for 100 indefinitely. Against a peer
+// that never sends one, the body goes once `continue_ns` (300 ms) has passed since the
+// call, and arrives once.
+// expect: run fetch_continue_silent_bound(network) = true
+fn fetch_continue_silent_bound(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let (site, address) = bind_fixture(n)
+    let end = host.mono_ns(c) + 600000000000
+    let peer = task.spawn(tasks, bytes 131072, ContinuePeer(listener: take site, clock: c,
+        deadline: end, hold_ns: 0), continue_peer)
+    let p = continue_pool(n, c, tasks, 300000000)
+    let cl = http_client.handle(p)
+    let before = host.mono_ns(c)
+    let started = result.unwrap(http_client.upload_continue(cl, "PUT", fixture_url(address.port,
+        "/big"), list.new(), Some(UPLOAD_PIECE), end))
+    let waited = host.mono_ns(c) - before >= 300000000
+    let stored = stored_after(take started)
+    {
+        let closing = take p
+    }
+    let (asked, _, intact, after) = result.unwrap(task.join(take peer))
+    waited && stored && asked && intact && after == 0
+}
+
+// FE16. RFC 9110 §10.1.1: a client that gets 417 for a 100-continue expectation repeats
+// the request without it. The first connection gets the head and no body byte; the second
+// gets a head without Expect and the body once.
+// expect: run fetch_continue_expectation_failed(network) = true
+fn fetch_continue_expectation_failed(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let (site, address) = bind_fixture(n)
+    let end = host.mono_ns(c) + 600000000000
+    let peer = task.spawn(tasks, bytes 131072, ContinuePeer(listener: take site, clock: c,
+        deadline: end, hold_ns: 0), expectation_peer)
+    let p = continue_pool(n, c, tasks, 600000000000)
+    let cl = http_client.handle(p)
+    let stored = stored_after(result.unwrap(http_client.upload_continue(cl, "PUT", fixture_url(
+        address.port, "/big"), list.new(), Some(UPLOAD_PIECE), end)))
+    {
+        let closing = take p
+    }
+    let ((asked, refused_bytes), (again, _, intact, after)) = result.unwrap(task.join(take peer))
+    stored && asked && refused_bytes == 0 && !again && intact && after == 0
+}
+
 type RebindLink: send {
     port: Served[NetOp],
     clock: Clock,

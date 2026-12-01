@@ -34,7 +34,14 @@ name are explicit. Both transports return the same `Connection`.
 `open_tls(net, address, authority, name, trust, clock, deadline_ns)`
 return an idle connection before sending a request.
 `start(mut connection, request, deadline_ns)` writes another request on a
-reusable connection. `write(mut connection, bytes)` sends a body fragment.
+reusable connection. `start_continue` writes the same head with
+`Expect: 100-continue` for a `Fixed(n)` body with n > 0 or a `Chunked` one, and
+refuses any other body with `InvalidRequest`. `await_continue(mut connection,
+wait_ns)` then waits up to `wait_ns`, inside the connection's deadline, and
+returns `Continued` after a 100, `FinalHead` when a final head comes first, its
+body readable as after `finish_request` and the connection closed at its end,
+or `Unanswered` when the wait runs out. After `Continued` or `Unanswered` the
+body goes as usual. `write(mut connection, bytes)` sends a body fragment.
 `write_segments(mut connection, segments)` sends one chunk of a `Chunked`
 upload made of segments; a chunk with no plain byte is `InvalidRequest`,
 and so is `write_segments` on a `Fixed` upload. A `Segments` body is sent by
@@ -139,7 +146,8 @@ pub type Limits: send {
     conns_max: u16,           // connections dialing, leased or idle, over all origins
     waiters_max: u16,         // fetches that may wait for a connection
     idle_ns: u64,             // how long an idle connection may be reused
-    decode: bool              // offer and remove gzip, deflate and zstd
+    decode: bool,             // offer and remove gzip, deflate and zstd
+    continue_ns: u64          // how long upload_continue waits for 100 (Continue)
 }
 pub fn limits(body_max: u64) -> Limits
 pub opaque type Pool
@@ -164,6 +172,8 @@ pub fn fetch_coding(r: Response) -> Option[ContentCoding]
 pub fn fetch_read(mut r: Response, mut into: Bytes) -> Result[u64, FetchError] waits
 pub opaque type Upload: send
 pub fn upload(cl: Client, method: String, url: String, headers: List[Header], length: Option[u64], deadline_ns: u64) -> Result[Upload, FetchError] waits
+pub type Expected: send = Proceed(Upload) | Answered(Response)
+pub fn upload_continue(cl: Client, method: String, url: String, headers: List[Header], length: Option[u64], deadline_ns: u64) -> Result[Expected, FetchError] waits
 pub fn upload_write(mut u: Upload, data: Bytes) -> Result[(), FetchError] waits
 pub fn upload_finish(take u: Upload) -> Result[Response, FetchError] waits
 ```
@@ -208,6 +218,7 @@ which has no universal value:
 | `waiters_max` | 256 | Bounds the waiter table that the reservation pays for. A fetch that finds it full gets `Busy` at once instead of a wait with no bound. |
 | `idle_ns` | 90 s | Go's `IdleConnTimeout` and reqwest's `pool_idle_timeout`. |
 | `decode` | `true` | |
+| `continue_ns` | 1 s | Go's `Transport.ExpectContinueTimeout` in `DefaultTransport` and curl's `CURLOPT_EXPECT_100_TIMEOUT_MS`. RFC 9110 §10.1.1 sets no wait, and a server that ignores the expectation costs the upload this long. |
 
 **Requests.** `url` is an absolute RFC 3986 URI ([uri](uri.md)) with scheme `http` or
 `https` (`Scheme` otherwise) and no userinfo (`UserInfo`). Its host is at most 255 bytes.
@@ -254,6 +265,32 @@ field for the caller to act on. A `Some(n)` body takes exactly n bytes: a write 
 `Http(InvalidRequest)` and closes the connection. Dropping an `Upload` closes its connection
 and frees its slot at once. The `Upload` holds one pool slot from `upload` until its
 response ends or is dropped. A failed write or finish is `Uncertain(e)`.
+
+`upload_continue` asks the server first, with `Expect: 100-continue`
+([HTTP-18](../../../docs/spec/http.md#http-18-client-fetch-redirects-decoding-and-reuse)). It
+returns `Proceed(u)`, to stream as above, once the server sends 100 or `continue_ns` passes
+with no answer. When the server answers first, for example with a 307 to another location
+or a 413, it returns `Answered(r)` and no body byte has left, so the caller can send the
+body elsewhere or not at all. A 417 is handled inside: the head goes again without the
+expectation and the result is `Proceed`.
+
+```hirsel
+fn put_asking(cl: std.http_client.Client, url: String, mut source: HostFile, size: u64, deadline_ns: u64) -> Result[std.http_client.Response, std.http_client.FetchError] waits {
+    match std.http_client.upload_continue(cl, "PUT", url, list.new(), Some(size), deadline_ns)? {
+        Proceed(take u) => {
+            let mut streaming = take u
+            let mut piece: Bytes = list.with_capacity(65536)
+            while result.unwrap(host.read(mut source, mut piece)) != 0 {
+                std.http_client.upload_write(mut streaming, piece)?
+                list.clear(mut piece)
+            }
+            std.http_client.upload_finish(take streaming)
+        },
+        // The server answered first, a 3xx included: `source` is still unread.
+        Answered(take r) => Ok(take r),
+    }
+}
+```
 
 - **Authority.** The pool's `n` needs a `Resolve` rule covering every host name a request
   and its redirects reach, and a `Connect` rule covering every address and port
