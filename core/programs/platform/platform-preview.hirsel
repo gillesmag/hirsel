@@ -120,8 +120,10 @@ fn needs_decision(h: Host, name: String, report: runner.TriggerReport) -> bool w
     plan_bytes(observed) != plan_bytes(prior.triggers)
 }
 
-// OLD attested the migration in the actual import. A later execution must also
-// preserve the entry revisions shown in any earlier Prepared decision.
+// OLD attested the migration in the actual import. A migration that is not empty holds
+// every request until a Prepared decision shows that digest: a Begin never decides it
+// (launch.md "The settler"). A later execution must also preserve the entry revisions
+// shown in any earlier Prepared decision.
 fn prepared_needs_decision(request: RequestRow, preview: operator.Preview) -> bool {
     if let Some(entries) = request.approved_entries {
         if plan_bytes(entries) != plan_bytes(preview.entries) {

@@ -1943,8 +1943,11 @@ it needs no person. Each fact is read from bytes that the cutover names or is bo
 | runs | prepare | TRIGGERS has no `held` group and no `unmatched` path; or the request's fates give every held group a fate and leave no `unmatched` path. In both cases OLD's own settlement check passed | TRIGGERS, read only for the display and for a hold; the facts that clear it come from OLD's `PlaceImported` report of the bound PREPARED and from OLD's settlement check ("From check to cutover" item 4) |
 
 - **Operator requests.** The operator's Begin is the operator's decision on its approvals
-  (through Confirm), its migration and the fates it names. A grant diff holds the request
-  ("Holds and decisions"). A held group that its fates leave unsettled, or an `unmatched`
+  (through Confirm) and on the fates it names. It is not a decision on the migration: the
+  migration is known only at prepare, from the PREPARED that OLD bound, so a Begin cannot
+  name it. A migration that is not clear holds the request at the `Prepared` stage, and
+  only a Decide that shows its digest clears it ("Holds and decisions"). A grant diff
+  holds the request. A held group that its fates leave unsettled, or an `unmatched`
   path, also holds the request. A gated operator request with a red gate fails `Red`.
 - **Hub requests.** Authority was settled when the template was published, and the Hub's
   `upgrade` is the decision on the template's migration and on the fates it names. A fact
@@ -2165,9 +2168,9 @@ What the host does where the rules above leave a choice, and why:
   grants a test `Net`, `Exec` or an absolute `Dir` fails `Denied`, and no test child starts.
   Bug: agent-written
   test code runs with the launcher user's ambient reach.
-- `settler_holds_each_fact`. Three operator trees each leave one fact unclear: a grant, a
-  held run with no fate, and a fate that names an unmatched path. Each ends in
-  AwaitDecision showing exactly that fact. A fourth tree, which edits one function body and
+- `settler_holds_each_fact`. Four operator trees each leave one fact unclear: a grant, a
+  migration, a held run with no fate, and a fate that names an unmatched path. Each ends in
+  AwaitDecision showing exactly that fact. A fifth tree, which edits one function body and
   changes no fact, installs without a Decide. Bug: the settler misses a fact, or holds a
   clean edit.
 - `decide_rederives`. After an approved migration, the repeated admission derives another
@@ -2596,10 +2599,11 @@ The settler evaluates the same five facts ("The settler") under this rule:
   for its cutover checks that the class still holds the template and that the class
   line still states every grant the template binds, and otherwise fails the request
   `Denied`.
-- **The Hub's call is the decision on the data facts.** For `migration` and `runs`, a
-  Hub's `upgrade` stands where an operator's Begin stands: the migration is the
-  template's own, and `fates` are the fates the Hub names, where `all` is the Hub's
-  stated policy.
+- **The Hub's call is the decision on the data facts.** A Hub's `upgrade` decides both
+  `migration` and `runs`. The migration is the template's own and never holds, unlike an
+  operator request's, which holds for a Decide ("The Hub decides the data facts" gives
+  the reason). For `runs` the call stands where an operator's Begin stands: `fates` are
+  the fates the Hub names, where `all` is the Hub's stated policy.
 - **A fact that is not clear refuses. It never holds.** A held group with no fate, or
   an unmatched path, answers `Error(Unsettled(report))` with the pending trigger
   report's codec bytes. A prepare or install that fails answers `Error(Failed(detail))`.
