@@ -244,7 +244,7 @@ fn vp8_hand(seq: u16, ts: u32, marker: bool, body: Bytes) -> Bytes {
     let w = rtp.ext.writer()
     let f = rtp.header.Fields(marker: marker, pt: 96, seq: seq, ts: ts, ssrc: 3525936532)
     let mut b: Bytes = list.with_capacity(1500)
-    let _ = result.unwrap(rtp.header.write(f, view w, mut b))
+    let _ = result.unwrap(rtp.header.write(mut b, f, view w))
     list.append(mut b, body)
     b
 }

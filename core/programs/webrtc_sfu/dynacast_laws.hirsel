@@ -340,7 +340,7 @@ fn allocated_media(mut cs: srtp.Session, ssrc: u32, seq: u16, ts: u32, rid: Byte
     }
     let f = rtp.header.Fields(marker: true, pt: 96, seq: seq, ts: ts, ssrc: ssrc)
     let mut b: Bytes = list.with_capacity(1500)
-    let _ = result.unwrap(rtp.header.write(f, view w, mut b))
+    let _ = result.unwrap(rtp.header.write(mut b, f, view w))
     list.append(mut b, body)
     let _ = result.unwrap(srtp.protect_rtp(mut cs, mut b))
     b

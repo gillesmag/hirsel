@@ -162,9 +162,11 @@ fn arrive(mut w: Probed, now: u64) {
 fn feed_back(mut w: Probed, now: u64) {
     let mut b: Bytes = list.with_capacity(1500)
     let empty: List[rtp.rtcp.Block] = list.new()
-    let _ = result.unwrap(rtp.rtcp.write_rr(CLIENT_SSRC, view empty, mut b))
-    let _ = result.unwrap(rtp.rtcp.write_cname(CLIENT_SSRC, b"browser", mut b))
-    if result.unwrap(rtp.twcc.write(mut w.log, CLIENT_SSRC, w.media, 1200, mut b)) == 0 {
+    let _ = result.unwrap(rtp.rtcp.write_rr(mut b, CLIENT_SSRC, view empty))
+    let _ = result.unwrap(rtp.rtcp.write_cname(mut b, CLIENT_SSRC, b"browser"))
+    let before = list.len(b)
+    result.unwrap(rtp.twcc.write(mut w.log, mut b, CLIENT_SSRC, w.media, 1200))
+    if list.len(b) == before {
         return
     }
     feed(mut w.r, now, w.s.who, w.s.at, sealed_rtcp(mut w.s.cs, take b), mut w.out)

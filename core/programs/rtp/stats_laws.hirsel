@@ -24,12 +24,12 @@ fn nack_packing() {
     }
     arrive(mut l, 196525)
     let mut pairs: List[(u16, u16)] = list.with_capacity(16)
-    if loss.due(mut l, 0, None, 16, mut pairs) != Done(Some(100 * MS)) || list.len(pairs) != 1 ||
+    if loss.due(mut l, mut pairs, 0, None, 16) != Done(Some(100 * MS)) || list.len(pairs) != 1 ||
         pairs[0] != (65436u16, 0x8009u16) {
         fail("NACK packing")
     }
     list.clear(mut pairs)
-    if loss.due(mut l, 99 * MS, None, 16, mut pairs) != Done(Some(100 * MS)) || list.len(pairs) !=
+    if loss.due(mut l, mut pairs, 99 * MS, None, 16) != Done(Some(100 * MS)) || list.len(pairs) !=
         0 {
         fail("NACK asked again inside retry_ns")
     }
@@ -39,7 +39,7 @@ fn nack_packing() {
     arrive(mut ring, 2)
     arrive(mut ring, 5)
     arrive(mut ring, 6)
-    if loss.due(mut ring, 0, None, 16, mut pairs) != Done(Some(100 * MS)) || list.len(pairs) != 1 ||
+    if loss.due(mut ring, mut pairs, 0, None, 16) != Done(Some(100 * MS)) || list.len(pairs) != 1 ||
         pairs[0] != (3u16, 1u16) {
         fail("NACK window ring")
     }
@@ -48,11 +48,11 @@ fn nack_packing() {
         fail("an arrival below the window")
     }
     list.clear(mut pairs)
-    if loss.due(mut ring, 50 * MS, None, 16, mut pairs) != Done(Some(100 * MS)) || list.len(
+    if loss.due(mut ring, mut pairs, 50 * MS, None, 16) != Done(Some(100 * MS)) || list.len(
         pairs) != 0 {
         fail("an arrival below the window changed the window")
     }
-    if loss.due(mut ring, 100 * MS, None, 16, mut pairs) != Done(Some(200 * MS)) || list.len(
+    if loss.due(mut ring, mut pairs, 100 * MS, None, 16) != Done(Some(200 * MS)) || list.len(
         pairs) != 1 || pairs[0] != (3u16, 1u16) {
         fail("an arrival below the window changed the missing indices")
     }
@@ -61,7 +61,7 @@ fn nack_packing() {
         fail("gap wider than the window")
     }
     list.clear(mut pairs)
-    if loss.due(mut ring, 200 * MS, None, 16, mut pairs) != Done(None) || list.len(pairs) != 0 {
+    if loss.due(mut ring, mut pairs, 200 * MS, None, 16) != Done(None) || list.len(pairs) != 0 {
         fail("NACK after a reset")
     }
     // Window 64 from 36 wraps at slot 0. Losses 40, 64 and 66 set bits in both
@@ -76,7 +76,7 @@ fn nack_packing() {
         i += 1
     }
     list.clear(mut pairs)
-    if loss.due(mut wrapped, 0, None, 2, mut pairs) != Done(Some(100 * MS)) || list.len(pairs) !=
+    if loss.due(mut wrapped, mut pairs, 0, None, 2) != Done(Some(100 * MS)) || list.len(pairs) !=
         2 || pairs[0] != (40u16, 0u16) || pairs[1] != (64u16, 2u16) {
         fail("wrapped NACK join after full output")
     }
@@ -91,11 +91,11 @@ fn nack_packing() {
     }
     let mut short: List[(u16, u16)] = list.with_capacity(4)
     let over: u32 = int.narrow(list.capacity(short) + 1)
-    if loss.due(mut wide, 0, None, over, mut short) != More || list.len(short) != 0 {
+    if loss.due(mut wide, mut short, 0, None, over) != More || list.len(short) != 0 {
         fail("NACK into a short output")
     }
     list.clear(mut pairs)
-    if loss.due(mut wide, 0, None, 16, mut pairs) != More || list.len(pairs) != 16 {
+    if loss.due(mut wide, mut pairs, 0, None, 16) != More || list.len(pairs) != 16 {
         fail("NACK pairs past max")
     }
     let mut k = 0u64
@@ -107,7 +107,7 @@ fn nack_packing() {
         k += 1
     }
     list.clear(mut pairs)
-    if loss.due(mut wide, 0, None, 16, mut pairs) != Done(Some(100 * MS)) || list.len(pairs) != 2 ||
+    if loss.due(mut wide, mut pairs, 0, None, 16) != Done(Some(100 * MS)) || list.len(pairs) != 2 ||
         pairs[0] != (273u16, 0u16) || pairs[1] != (290u16, 0u16) {
         fail("NACK pairs left over")
     }

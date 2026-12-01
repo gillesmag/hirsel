@@ -1,5 +1,7 @@
 // RTP-13: RFC 2198 redundant audio data, pure and sans-IO.
-pub type Error: key = Short | Overrun | Capacity
+pub type Error: key = Short | Overrun | Max | Full
+
+pub type WriteError: key = Full()
 
 /// One block of a RED payload: its payload type, its timestamp offset behind the
 /// packet's timestamp (0 for the primary) and where its bytes lie in the buffer the
@@ -48,21 +50,18 @@ fn layout(pkt: Bytes, from: u64, len: u64) -> Result[(u64, Block), Error] {
     Ok((at, last))
 }
 
-/// Replace `out` with the RED block views, oldest first and the primary last.
-/// Wire errors empty the output. Capacity refusal leaves it intact.
-pub fn parse(pkt: Bytes, from: u64, len: u64, max: u32, mut out: List[Block]) -> Result[(), Error] {
-    let (at, last) = match layout(pkt, from, len) {
-        Ok(value) => value,
-        Error(e) => {
-            list.clear(mut out)
-            return Error(e)
-        },
-    }
+/// Append to `out` the RED block views, oldest first and the primary last. More
+/// than `max` blocks is `Max`, more than `out`'s spare capacity `Full`. Every
+/// error appends nothing.
+pub fn parse(mut out: List[Block], pkt: Bytes, from: u64, len: u64, max: u32) -> Result[(), Error] {
+    let (at, last) = layout(pkt, from, len)?
     let count = (at - from) / 4 + 1
-    if count > int.widen(max) || count > list.capacity(out) {
-        return Error(Capacity)
+    if count > int.widen(max) {
+        return Error(Max)
     }
-    list.clear(mut out)
+    if count > list.capacity(out) - list.len(out) {
+        return Error(Full)
+    }
     let mut h = from
     let mut d = at + 1
     while h < at {
@@ -144,7 +143,7 @@ pub fn keep(mut r: Ring, index: u64, ts: u32, pkt: Bytes, from: u64, len: u64) {
 
 // The kept primary `back` indices behind `index`, when it is in the ring, at or
 // after `since`, and fits a redundant block behind `ts`.
-fn past(r: Ring, index: u64, ts: u32, back: u64, since: u64) -> Option[u64] {
+fn past(r: Ring, index: u64, ts: u32, back: u64, since: u64) -> Option[u64] noalloc {
     if back > index || index - back < since || list.len(r.slots) == 0 {
         return None
     }
@@ -163,11 +162,11 @@ fn past(r: Ring, index: u64, ts: u32, back: u64, since: u64) -> Option[u64] {
 /// Append to `out` the RED payload of the primary `pkt[from .. from + len]` at
 /// `index` and timestamp `ts`, with every kept primary up to `most` indices
 /// behind it (at most `MAX_DISTANCE`, none before `since`) as redundant blocks,
-/// oldest first. Every block is tagged `pt`. Nothing is appended when `out` lacks
-/// room; the result is the payload's length.
+/// oldest first. Every block is tagged `pt`. `Full` when `out`'s spare capacity
+/// is short, and nothing is appended.
 pub fn write(mut out: Bytes, pt: u8, r: Ring, index: u64, ts: u32, pkt: Bytes, from: u64, len: u64,
-    most: u8, since: u64) -> Result[u64, Capacity] {
-    let d: u64 = int.widen(order.min(most, MAX_DISTANCE))
+    most: u8, since: u64) -> Result[(), WriteError] noalloc {
+    let d: u64 = int.widen(if most < MAX_DISTANCE { most } else { MAX_DISTANCE })
     let mut size = 1 + len
     let mut back = d
     while back > 0 {
@@ -176,34 +175,36 @@ pub fn write(mut out: Bytes, pt: u8, r: Ring, index: u64, ts: u32, pkt: Bytes, f
         }
         back -= 1
     }
-    let start = list.len(out)
-    let available = list.capacity(out) - start
-    if size > available {
-        return Error(Capacity(requested: size, available: available))
+    let mut at = list.len(out)
+    if !list.fill_within(mut out, size, 0u8) {
+        return Error(Full())
     }
     back = d
     while back > 0 {
         if let Some(k) = past(r, index, ts, back, since) {
             let offset = int.wrapping_sub(ts, r.ts[k])
             let n = list.len(r.slots[k])
-            list.push(mut out, 128u8 | pt)
-            list.push(mut out, int.truncate(offset >> 6))
+            out[at] = 128u8 | pt
+            out[at + 1] = int.truncate(offset >> 6)
             let hi: u32 = int.truncate(n >> 8)
-            list.push(mut out, int.truncate(((offset & 63) << 2) | hi))
-            list.push(mut out, int.truncate(n))
+            out[at + 2] = int.truncate(((offset & 63) << 2) | hi)
+            out[at + 3] = int.truncate(n)
+            at += 4
         }
         back -= 1
     }
-    list.push(mut out, pt & 127)
+    out[at] = pt & 127
+    at += 1
     back = d
     while back > 0 {
         if let Some(k) = past(r, index, ts, back, since) {
-            list.append(mut out, r.slots[k])
+            list.copy_from_slice(mut out, at, r.slots[k])
+            at += list.len(r.slots[k])
         }
         back -= 1
     }
-    list.append(mut out, list.slice(pkt, from, from + len))
-    Ok(size)
+    list.copy_from_slice(mut out, at, list.slice(pkt, from, from + len))
+    Ok(())
 }
 
 /// How many past primaries a down-track carries (RTP-13).

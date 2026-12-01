@@ -490,8 +490,8 @@ fn rsize_nack(mut cs: srtp.Session, media_ssrc: u32, highest: u16, pairs: List[(
     let mut blocks: List[rtp.rtcp.Block] = list.new()
     list.push(mut blocks, rtp.rtcp.Block(ssrc: media_ssrc, fraction: 96, lost: 3,
         highest: int.widen(highest), jitter: 0, lsr: 0, dlsr: 0))
-    let _ = result.unwrap(rtp.rtcp.write_rr(CLIENT_SSRC, view blocks, mut b))
-    let _ = result.unwrap(rtp.rtcp.write_nack(CLIENT_SSRC, media_ssrc, view pairs, mut b))
+    let _ = result.unwrap(rtp.rtcp.write_rr(mut b, CLIENT_SSRC, view blocks))
+    let _ = result.unwrap(rtp.rtcp.write_nack(mut b, CLIENT_SSRC, media_ssrc, view pairs))
     sealed_rtcp(mut cs, take b)
 }
 

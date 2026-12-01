@@ -36,7 +36,7 @@ fn voiced(mut cs: srtp.Session, n: u64, level: u8, v: bool) -> Bytes {
     let f = rtp.header.Fields(marker: false, pt: 111, seq: int.truncate(n), ts: int.truncate(960 *
         n), ssrc: MEDIA_SSRC)
     let mut b: Bytes = list.with_capacity(1500)
-    let _ = result.unwrap(rtp.header.write(f, view w, mut b))
+    let _ = result.unwrap(rtp.header.write(mut b, f, view w))
     list.append(mut b, b"\xfc\xff\xfe")
     let _ = result.unwrap(srtp.protect_rtp(mut cs, mut b))
     b

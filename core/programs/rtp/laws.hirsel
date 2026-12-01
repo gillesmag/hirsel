@@ -166,7 +166,8 @@ fn short_values(m: ext.ExtMap) -> ext.ExtWriter {
 
 fn check_egress(w: View[ext.ExtWriter], expected: Bytes) {
     let mut out: Bytes = list.with_capacity(64)
-    if result.unwrap(header.write(fields(), w, mut out)) != list.len(expected) || out != expected {
+    result.unwrap(header.write(mut out, fields(), w))
+    if out != expected {
         fail("egress wire bytes")
     }
     let h = result.unwrap(header.parse(out))
@@ -203,14 +204,14 @@ fn egress_form() -> Result[(), ()] {
         b"\x90\xe0\x12\x34\x00\x00\x0b\xb8\x00\x00\xbe\xef\xbe\xde\x00\x02\x10\x2a\x21\x12\x34\x00\x00\x00")
     let mut out: Bytes = list.with_capacity(16)
     list.push(mut out, 0xff)
-    let Error(Capacity(c)) = header.write(fields(), view short, mut out) else {
+    let Error(Full) = header.write(mut out, fields(), view short) else {
         fail("header written without spare")
     }
-    if c.requested != 24 || c.available != list.capacity(out) - 1 || out != b"\xff" {
+    if out != b"\xff" {
         fail("capacity refusal was not atomic")
     }
     result.unwrap(ext.put(mut short, one, Rid, rid, 0, 17))
-    let Error(Form) = header.write(fields(), view short, mut out) else {
+    let Error(Form) = header.write(mut out, fields(), view short) else {
         fail("OneOnly writer accepted a 17-byte value")
     }
     if out != b"\xff" {
@@ -480,8 +481,8 @@ fn send(mut l: Leg, index: u64, take s: Sent, src: Bytes) -> Bytes {
     let w = leg_exts(mut l)
     let mut out: Bytes = list.with_capacity(64)
     let seq: u16 = int.truncate(index)
-    result.unwrap(header.write(header.Fields(marker: s.marker, pt: l.pt, seq: seq, ts: s.ts,
-        ssrc: l.ssrc), view w, mut out))
+    result.unwrap(header.write(mut out, header.Fields(marker: s.marker, pt: l.pt, seq: seq, ts: s.ts,
+        ssrc: l.ssrc), view w))
     for b in s.pre {
         list.push(mut out, b)
     }
@@ -507,8 +508,9 @@ fn repair(mut l: Leg, wire: u16, src: Bytes) -> Result[(Bytes, u64), history.Loo
     }
     let mut out: Bytes = list.with_capacity(64)
     let osn: u16 = int.truncate(i)
-    let head = result.unwrap(rtx.write(header.Fields(marker: s.marker, pt: l.rtx_pt, seq: l.rtx_seq,
-        ts: s.ts, ssrc: l.rtx_ssrc), view w, osn, s.pre, src, s.from, s.len, mut out))
+    result.unwrap(rtx.write(mut out, header.Fields(marker: s.marker, pt: l.rtx_pt, seq: l.rtx_seq,
+        ts: s.ts, ssrc: l.rtx_ssrc), view w, osn, s.pre, src, s.from, s.len))
+    let head = result.unwrap(header.parse(out)).end
     l.rtx_seq += 1
     Ok((out, head))
 }
@@ -520,8 +522,8 @@ fn rtx_layout() -> Result[(), ()] {
     let mut out: Bytes = list.with_capacity(32)
     let empty = ext.writer()
     let f = header.Fields(marker: true, pt: 97, seq: 5, ts: 3000, ssrc: 0xbeef)
-    if result.unwrap(rtx.write(f, view empty, 0x1234, b"", b"\x00\xaa\xbb\xcc\x00", 1, 3,
-        mut out)) != 12 || out !=
+    result.unwrap(rtx.write(mut out, f, view empty, 0x1234, b"", b"\x00\xaa\xbb\xcc\x00", 1, 3))
+    if out !=
         b"\x80\xe1\x00\x05\x00\x00\x0b\xb8\x00\x00\xbe\xef\x12\x34\xaa\xbb\xcc" {
         fail("RTX plaintext layout")
     }
@@ -529,8 +531,9 @@ fn rtx_layout() -> Result[(), ()] {
         fail("RTX repair read back")
     }
     let mut probe: Bytes = list.with_capacity(32)
-    if result.unwrap(rtx.write_probe(header.Fields(marker: false, pt: 97, seq: 6, ts: 3000,
-        ssrc: 0xbeef), view empty, 4, mut probe)) != 12 || probe !=
+    result.unwrap(rtx.write_probe(mut probe, header.Fields(marker: false, pt: 97, seq: 6, ts: 3000,
+        ssrc: 0xbeef), view empty, 4))
+    if probe !=
         b"\xa0\x61\x00\x06\x00\x00\x0b\xb8\x00\x00\xbe\xef\x00\x00\x00\x04" {
         fail("padding-only probe layout")
     }
@@ -721,7 +724,8 @@ fn rtcp_compound_rules() -> Result[(), ()] {
         i += 1
     }
     let mut out: Bytes = list.with_capacity(1024)
-    if result.unwrap(rtcp.write_rr(0x11223344, view blocks, mut out)) != 784 || list.len(out) !=
+    result.unwrap(rtcp.write_rr(mut out, 0x11223344, view blocks))
+    if list.len(out) !=
         784 || list.slice(out, 0, 8) != b"\x9f\xc9\x00\xbb\x11\x22\x33\x44" || list.slice(out, 752,
         760) != b"\x81\xc9\x00\x07\x11\x22\x33\x44" {
         fail("RR split at 31 blocks")
@@ -752,34 +756,37 @@ fn rtcp_compound_rules() -> Result[(), ()] {
     list.push(mut cname_out, 0xff)
     let mut long: Bytes = list.new()
     list.fill(mut long, 256, b'a')
-    let Error(Unrepresentable) = rtcp.write_cname(1, long, mut cname_out) else {
+    let Error(Unrepresentable) = rtcp.write_cname(mut cname_out, 1, long) else {
         fail("256-byte CNAME written")
     }
     let mut tight: Bytes = list.with_capacity(15)
-    let Error(Capacity(c)) = rtcp.write_cname(0x11223344, b"abc", mut tight) else {
+    let Error(Full) = rtcp.write_cname(mut tight, 0x11223344, b"abc") else {
         fail("CNAME written without spare")
     }
-    if c.requested != 16 || c.available != list.capacity(tight) || list.len(tight) != 0 ||
-        cname_out != b"\xff" {
+    if list.len(tight) != 0 || cname_out != b"\xff" {
         fail("CNAME refusal appended")
     }
     let mut named: Bytes = list.with_capacity(16)
-    if result.unwrap(rtcp.write_cname(0x11223344, b"abc", mut named)) != 16 || named !=
+    result.unwrap(rtcp.write_cname(mut named, 0x11223344, b"abc"))
+    if named !=
         b"\x81\xca\x00\x03\x11\x22\x33\x44\x01\x03abc\x00\x00\x00" {
         fail("CNAME bytes")
     }
     let mut fb: Bytes = list.with_capacity(64)
-    if result.unwrap(rtcp.write_pli(1, 2, mut fb)) != 12 || fb != pli() {
+    result.unwrap(rtcp.write_pli(mut fb, 1, 2))
+    if fb != pli() {
         fail("PLI bytes")
     }
     list.clear(mut fb)
     let mut pairs: List[(u16, u16)] = list.new()
     list.push(mut pairs, (65436u16, 0x8009u16))
-    if result.unwrap(rtcp.write_nack(1, 2, view pairs, mut fb)) != 16 || fb != nack() {
+    result.unwrap(rtcp.write_nack(mut fb, 1, 2, view pairs))
+    if fb != nack() {
         fail("NACK bytes")
     }
     list.clear(mut fb)
-    if result.unwrap(rtcp.write_fir(1, 2, 7, mut fb)) != 20 || fb != fir() {
+    result.unwrap(rtcp.write_fir(mut fb, 1, 2, 7))
+    if fb != fir() {
         fail("FIR bytes")
     }
     // TWCC with four statuses (0xBC00) and deltas 00 30 2C 50: 14 FCI bytes.
@@ -825,7 +832,9 @@ fn sent(n: u64) -> twcc.SendLog {
 }
 
 fn feed(mut s: twcc.SendLog, pkt: Bytes, mut out: List[twcc.Acked]) -> u64 {
-    result.unwrap(twcc.on_feedback(mut s, pkt, only(pkt), 64, mut out))
+    let before = list.len(out)
+    result.unwrap(twcc.on_feedback(mut s, mut out, pkt, only(pkt), 64))
+    list.len(out) - before
 }
 
 fn arrival(index: u64, us: Option[i64]) -> twcc.Acked {
@@ -834,10 +843,7 @@ fn arrival(index: u64, us: Option[i64]) -> twcc.Acked {
 
 fn written(mut r: twcc.RecvLog) -> Bytes {
     let mut out: Bytes = list.with_capacity(512)
-    let size = result.unwrap(twcc.write(mut r, 1, 2, 1500, mut out))
-    if size != list.len(out) {
-        fail("write answered another length")
-    }
+    result.unwrap(twcc.write(mut r, mut out, 1, 2, 1500))
     out
 }
 
@@ -866,7 +872,7 @@ fn twcc_report_bytes() -> Result[(), ()] {
         fail("loss report")
     }
     list.clear(mut acked)
-    let Error(Capacity(_)) = twcc.on_feedback(mut s, out, only(out), 3, mut acked) else {
+    let Error(Max) = twcc.on_feedback(mut s, mut acked, out, only(out), 3) else {
         fail("four statuses accepted under a bound of 3")
     }
     if list.len(acked) != 0 {
@@ -896,7 +902,7 @@ fn expect_refused(pkt: Bytes, expected: Bytes) {
         Error(Tail) => b"Tail",
         _ => b"other",
     }
-    let Error(_) = twcc.on_feedback(mut s, pkt, p, 64, mut acked) else {
+    let Error(_) = twcc.on_feedback(mut s, mut acked, pkt, p, 64) else {
         fail("invalid FCI fed")
     }
     if got != expected || list.len(acked) != 0 {

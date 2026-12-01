@@ -73,8 +73,9 @@ fn forward(mut r: rtp.rewrite.Rewrite, mut s: State, mut w: rtp.ext.ExtWriter, f
     s.transport = int.wrapping_add(s.transport, 1u16)
     result.unwrap(rtp.ext.put(mut w, to, TransportSeq, tseq, 0, 2))
     list.clear(mut out)
-    result.unwrap(rtp.header.write(rtp.header.Fields(marker: h.marker, pt: h.pt, seq: int.truncate(
-        out_index), ts: out_ts, ssrc: SUBSCRIBER), view w, mut out))
+    result.unwrap(rtp.header.write(mut out, rtp.header.Fields(marker: h.marker, pt: h.pt,
+        seq: int.truncate(out_index), ts: out_ts, ssrc: SUBSCRIBER), view w))
+    list.len(out)
 }
 
 fn fold(sum: u64, out: Bytes) -> u64 {

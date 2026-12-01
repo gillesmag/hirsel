@@ -98,8 +98,8 @@ fn red_report(mut cs: srtp.Session, source: u32, fraction: u8) -> Bytes {
     let mut blocks: List[rtp.rtcp.Block] = list.new()
     list.push(mut blocks, rtp.rtcp.Block(ssrc: source, fraction: fraction, lost: 0, highest: 0,
         jitter: 0, lsr: 0, dlsr: 0))
-    let _ = result.unwrap(rtp.rtcp.write_rr(CLIENT_SSRC, view blocks, mut b))
-    let _ = result.unwrap(rtp.rtcp.write_cname(CLIENT_SSRC, b"browser", mut b))
+    let _ = result.unwrap(rtp.rtcp.write_rr(mut b, CLIENT_SSRC, view blocks))
+    let _ = result.unwrap(rtp.rtcp.write_cname(mut b, CLIENT_SSRC, b"browser"))
     sealed_rtcp(mut cs, take b)
 }
 
@@ -299,8 +299,8 @@ fn red_listen(take end: RedListener) -> RedHeard waits {
                 let mut blocks: List[rtp.rtcp.Block] = list.new()
                 list.push(mut blocks, rtp.rtcp.Block(ssrc: ssrc, fraction: fraction, lost: 0,
                     highest: int.truncate(top), jitter: 0, lsr: 0, dlsr: 0))
-                let _ = result.unwrap(rtp.rtcp.write_rr(CLIENT_SSRC, view blocks, mut b))
-                let _ = result.unwrap(rtp.rtcp.write_cname(CLIENT_SSRC, b"browser", mut b))
+                let _ = result.unwrap(rtp.rtcp.write_rr(mut b, CLIENT_SSRC, view blocks))
+                let _ = result.unwrap(rtp.rtcp.write_cname(mut b, CLIENT_SSRC, b"browser"))
                 red_send_datagram(mut socket, SFU_TX, b)
             }
         }

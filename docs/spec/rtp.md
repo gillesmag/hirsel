@@ -101,12 +101,12 @@ pub type Error = Short | Version | Csrc | Extension | Padding | Buffer | Index
 pub type Block = NoBlock | OneByte(at: u64, len: u64) | TwoByte(at: u64, len: u64) | Opaque(profile: u16, at: u64, len: u64)
 pub type Header { marker: bool, pt: u8, seq: u16, ts: u32, ssrc: u32, csrcs: u8, padded: bool, block: Block, end: u64, len: u64 }
 pub type Fields { marker: bool, pt: u8, seq: u16, ts: u32, ssrc: u32 }
-pub type WriteError = Capacity(Capacity) | Form
+pub type WriteError = Full | Form
 
 pub fn parse(pkt: Bytes) -> Result[Header, Error]
 pub fn payload(h: Header, pkt: Bytes) -> Result[(u64, u64), Error]
 pub fn csrc(h: Header, pkt: Bytes, i: u8) -> Result[u32, Error]
-pub fn write(f: Fields, w: View[ext.ExtWriter], mut out: Bytes) -> Result[u64, WriteError]
+pub fn write(mut out: Bytes, f: Fields, w: View[ext.ExtWriter]) -> Result[(), WriteError] noalloc
 ```
 
 `parse` returns a zero-copy header and its clear-text end. It checks the
@@ -132,9 +132,10 @@ several buffers have that length. A CSRC index outside the list is `Index`.
 Every failed access stays in bounds and changes nothing.
 
 `write` appends the fields and the RTP-3 extension block with padding and
-CSRC count clear. A form error or insufficient spare capacity appends nothing.
-`Capacity.requested` is the complete header length. Success returns that
-length and the fields and extension values round-trip.
+CSRC count clear. It claims the whole header from `out`'s spare capacity
+with `list.fill_within` and never grows `out`: less spare than the header is
+`Full`. A form error or `Full` appends nothing. The fields and extension
+values round-trip.
 
 ## RTP-2: Extended sequence numbers
 
@@ -275,7 +276,7 @@ pub type Item: key = Sr(SenderInfo, u8) | Rr(u32, u8) | Sdes(u8) | Bye(u8, Optio
 pub type Packet { item: Item, at: u64, body: u64, end: u64, len: u64 }
 pub type SenderInfo: key { ssrc: u32, ntp: u64, rtp: u32, packets: u32, octets: u32 }
 pub type Block: key { ssrc: u32, fraction: u8, lost: i32, highest: u32, jitter: u32, lsr: u32, dlsr: u32 }
-pub type WriteError = Capacity(Capacity) | Unrepresentable
+pub type WriteError = Full | Unrepresentable
 
 pub fn is_rtcp(pkt: Bytes) -> bool
 pub fn check(pkt: Bytes, mode: Mode) -> Result[u64, Error]
@@ -285,13 +286,13 @@ pub fn cname(pkt: Bytes, p: Packet, ssrc: u32) -> Result[Option[(u64, u64)], Err
 pub fn nack_next(pkt: Bytes, p: Packet, mut at: u64) -> Result[Option[(u16, u16)], Error]
 pub fn fir_next(pkt: Bytes, p: Packet, mut at: u64) -> Result[Option[(u32, u8)], Error]
 
-pub fn write_sr(info: SenderInfo, blocks: View[List[Block]], mut out: Bytes) -> Result[u64, WriteError]
-pub fn write_rr(ssrc: u32, blocks: View[List[Block]], mut out: Bytes) -> Result[u64, WriteError]
-pub fn write_cname(ssrc: u32, name: Bytes, mut out: Bytes) -> Result[u64, WriteError]
-pub fn write_bye(ssrc: u32, mut out: Bytes) -> Result[u64, WriteError]
-pub fn write_nack(sender: u32, media: u32, pairs: View[List[(u16, u16)]], mut out: Bytes) -> Result[u64, WriteError]
-pub fn write_pli(sender: u32, media: u32, mut out: Bytes) -> Result[u64, WriteError]
-pub fn write_fir(sender: u32, target: u32, seq: u8, mut out: Bytes) -> Result[u64, WriteError]
+pub fn write_sr(mut out: Bytes, info: SenderInfo, blocks: View[List[Block]]) -> Result[(), WriteError] noalloc
+pub fn write_rr(mut out: Bytes, ssrc: u32, blocks: View[List[Block]]) -> Result[(), WriteError] noalloc
+pub fn write_cname(mut out: Bytes, ssrc: u32, name: Bytes) -> Result[(), WriteError] noalloc
+pub fn write_bye(mut out: Bytes, ssrc: u32) -> Result[(), WriteError] noalloc
+pub fn write_nack(mut out: Bytes, sender: u32, media: u32, pairs: View[List[(u16, u16)]]) -> Result[(), WriteError] noalloc
+pub fn write_pli(mut out: Bytes, sender: u32, media: u32) -> Result[(), WriteError] noalloc
+pub fn write_fir(mut out: Bytes, sender: u32, target: u32, seq: u8) -> Result[(), WriteError] noalloc
 ```
 
 `is_rtcp` requires a complete common header and a second octet in 192–223.
@@ -329,11 +330,11 @@ returns the first matching SSRC's CNAME as a range, including a zero-length
 name. NACK and FIR iterators return each pair or command in order and end at
 `None`. RTP-7 resolves each requested wire number.
 
-Writers append complete packets with padding clear and return the number of
-bytes appended. They check representability before capacity. An empty or
-oversized outgoing CNAME, or a packet exceeding the RTCP length field, is
-`Unrepresentable`. With insufficient spare space `Capacity.requested` is
-the whole write size. Refusal appends nothing. SR and RR accept any number
+Writers append complete packets with padding clear. They check
+representability before room. An empty or oversized outgoing CNAME, or a
+packet exceeding the RTCP length field, is `Unrepresentable`. Each claims the
+whole write from `out`'s spare capacity with `list.fill_within` and never
+grows `out`: less spare than the write is `Full`. Refusal appends nothing. SR and RR accept any number
 of blocks, filling the first report and then as many RRs under the same SSRC
 as the count field requires. FIR writes one command with media SSRC and
 reserved bits zero. NACK writes one entry per pair.
@@ -409,7 +410,7 @@ pub type Request: key = Pli | Fir(u8)
 
 pub fn losses(c: NackConfig, first: u64, at_ns: u64) -> Result[Losses, Capacity]
 pub fn on_packet(mut l: Losses, index: u64, at_ns: u64) -> Gap
-pub fn due(mut l: Losses, now_ns: u64, rtt_ns: Option[u64], max: u32, mut pairs: List[(u16, u16)]) -> Due
+pub fn due(mut l: Losses, mut out: List[(u16, u16)], now_ns: u64, rtt_ns: Option[u64], max: u32) -> Due
 
 pub fn keyframes(fir: bool, interval_ns: u64) -> Keyframes
 pub fn want(mut k: Keyframes, why: Why, now_ns: u64) -> Option[Request]
@@ -465,8 +466,8 @@ pub fn clear[P](mut h: History[P]) -> u64
 ```hirsel signatures rtp/rtx
 pub type Rtx = Repair(u16, u64) | Probe
 pub fn unwrap(h: header.Header, pkt: Bytes) -> Result[Rtx, header.Error]
-pub fn write(f: header.Fields, w: View[ext.ExtWriter], osn: u16, pre: Bytes, payload: Bytes, from: u64, len: u64, mut out: Bytes) -> Result[u64, header.WriteError]
-pub fn write_probe(f: header.Fields, w: View[ext.ExtWriter], pad: u8, mut out: Bytes) -> Result[u64, header.WriteError]
+pub fn write(mut out: Bytes, f: header.Fields, w: View[ext.ExtWriter], osn: u16, pre: Bytes, payload: Bytes, from: u64, len: u64) -> Result[(), header.WriteError] noalloc
+pub fn write_probe(mut out: Bytes, f: header.Fields, w: View[ext.ExtWriter], pad: u8) -> Result[(), header.WriteError] noalloc
 ```
 
 `history(slots, max_age_ns)` accepts positive capacities up to half the
@@ -499,16 +500,16 @@ highest index. Discard an out-of-domain result and deduplicate original and
 repair on that stream.
 
 `write` appends the RFC 4588 §4 packet using `pre` for the rewritten
-descriptor and the supplied range for the rest of the media payload. A short
-spare gives `Capacity` for the whole packet and appends nothing. Success
-returns the **header** length. SRTP protects in place from that offset, so
-the OSN, descriptor and remaining payload are encrypted. Repair requires one
+descriptor and the supplied range for the rest of the media payload. Less
+spare than the whole packet gives `Full` and appends nothing; `out` never
+grows. SRTP protects in place from the end of the RTP header, so the OSN,
+descriptor and remaining payload are encrypted. Repair requires one
 payload copy. [SRTP-3](dtls.md#srtp-3-streams-roc-and-sending)
 
 `unwrap` applies RTP-1 to plaintext. An empty payload yields `Probe`, one
 octet yields `Padding`, otherwise `Repair(osn, at)` points to the original
-payload. `write_probe` appends a padding-only packet and returns the header
-length. Zero padding is `Form` and appends nothing. The octet count limits
+payload. `write_probe` appends a padding-only packet. Zero padding is `Form`
+and appends nothing. The octet count limits
 padding to 255 bytes. Probe budgets count RTP bytes before protection,
 including header and padding. Split a larger budget across separately numbered
 packets.
@@ -518,18 +519,19 @@ packets.
 ```hirsel signatures rtp/twcc
 // module twcc
 pub type Acked: key { index: u64, sent_ns: u64, size: u32, arrived_us: Option[i64] }
-pub type Error = Prefix | Chunk | Symbol | Deltas | Tail | Capacity(Capacity) | Buffer
+pub type Error = Prefix | Chunk | Symbol | Deltas | Tail | Max | Full | Buffer
+pub type WriteError: key = Max | Full
 pub opaque type SendLog
 pub opaque type RecvLog
 
 pub fn send_log(slots: u32) -> Result[SendLog, Capacity]
 pub fn assign(mut s: SendLog, sent_ns: u64, size: u32) -> u16
 pub fn parse(pkt: Bytes, p: rtcp.Packet) -> Result[u32, Error]
-pub fn on_feedback(mut s: SendLog, pkt: Bytes, p: rtcp.Packet, max: u32, mut out: List[Acked]) -> Result[u64, Error]
+pub fn on_feedback(mut s: SendLog, mut out: List[Acked], pkt: Bytes, p: rtcp.Packet, max: u32) -> Result[(), Error]
 
 pub fn recv_log(slots: u32) -> Result[RecvLog, Capacity]
 pub fn on_packet(mut r: RecvLog, number: u16, at_ns: u64)
-pub fn write(mut r: RecvLog, sender: u32, media: u32, max: u64, mut out: Bytes) -> Result[u64, Capacity]
+pub fn write(mut r: RecvLog, mut out: Bytes, sender: u32, media: u32, max: u64) -> Result[(), WriteError] noalloc
 ```
 
 The transport numbers actual sends across all streams, including media,
@@ -544,8 +546,9 @@ vectors at the declared count and ignore unused vector bits. After the deltas
 allow up to three zero alignment bytes, otherwise `Tail`. Parsing stays
 within the view and work is bounded by the FCI length.
 
-`on_feedback` validates before mutation. If the count exceeds `max` or
-available output slots, return `Capacity` with state and output intact.
+`on_feedback` validates before mutation. If the count exceeds `max` return
+`Max`, and if it exceeds `out`'s spare slots `Full`, with state and output
+intact.
 Extend the base against the highest assigned index and the reference time
 against the last report's reference (initially zero). Skip an unrepresentable
 base as a whole, and skip individual send records that have expired.
@@ -559,7 +562,7 @@ emits another record.
 `RecvLog` ignores repeats, already reported indices and indices at least
 `slots` below the highest. Feedback starts at the first unreported number
 still retained (initially the lowest seen) and advances only past the
-statuses actually written. With nothing pending, `write` returns zero.
+statuses actually written. With nothing pending, `write` appends nothing.
 
 - Quantize once relative to the first arrival, `q = floor((at_ns − origin) /
   250000)`. The full reference is `R = floor(q_first / 256)`. Use
@@ -575,8 +578,10 @@ statuses actually written. With nothing pending, `write` returns zero.
   are zero.
 - End at the 16-bit status-count limit or the last status that fits `max`
   bytes, choosing the final chunk over that prefix by the same rule. If the
-  first status and delta cannot fit or the output lacks spare space for the
-  resulting packet, return `Capacity` without advancing.
+  first status and delta cannot fit in `max` return `Max`, and if `out`'s
+  spare capacity is short of the resulting packet `Full`, both without
+  advancing. `write` claims the packet with `list.fill_within` and never
+  grows `out`.
 - Align the FCI with zeros and leave RTCP P clear so feedback can precede
   another compound member. The parser also accepts final-packet RTCP padding
   under RTP-4. Increment the feedback count modulo 256 per packet written.
@@ -826,6 +831,7 @@ on `probe` and at the end of `on_acked`. Per-cluster reservation belongs to
 // module pacer
 pub type Class: key = Audio | Retransmit | Video | Padding
 pub type Next[Q] = Send(Q) | Probe(u32, u8) | Pad(u8) | Wait(u64) | Idle
+pub type RemoveError: key = Max | Full
 pub opaque type Pacer[Q]
 
 pub fn pacer[Q](slots: u32, factor: f64, queue_limit_ns: u64, header: u32, settings: profile.Profile) -> Result[Pacer[Q], Capacity]
@@ -835,7 +841,7 @@ pub fn cluster[Q](p: Pacer[Q]) -> Option[u32]
 pub fn push[Q](mut p: Pacer[Q], stream: u32, class: Class, size: u32, now_ns: u64, take q: Q) -> Result[(), Q]
 pub fn reclaim_for_audio[Q](mut p: Pacer[Q]) -> Option[Q]
 pub fn poll[Q](mut p: Pacer[Q], now_ns: u64) -> Next[Q]
-pub fn remove[Q](mut p: Pacer[Q], stream: u32, max: u32, mut out: List[Q]) -> Result[u64, Capacity]
+pub fn remove[Q: plain](mut p: Pacer[Q], mut out: List[Q], stream: u32, max: u32) -> Result[(), RemoveError] noalloc
 ```
 
 The pacer takes RTP byte counts before protection, including headers. Admit
@@ -882,8 +888,9 @@ a probe or wait.
 
 Non-audio sends respect the debt, with at most one packet beyond the pacing
 rate times the interval. `remove` appends every queued value for the stream
-to `out` and returns the count. If the count exceeds `max` or the spare
-slots in `out`, it returns `Capacity` with queue and output intact.
+to `out` and never grows it. If the count exceeds `max` it returns `Max`,
+and if it exceeds the spare slots in `out` `Full`, with queue and output
+intact.
 
 ## RTP-11: Stream rewriting and layer switching
 
@@ -1082,18 +1089,19 @@ that stream can leave. Other streams are unaffected.
 
 ```hirsel signatures rtp/red
 // module red
-pub type Error: key = Short | Overrun | Capacity
+pub type Error: key = Short | Overrun | Max | Full
+pub type WriteError: key = Full()
 pub type Block { pt: u8, offset: u16, at: u64, len: u64 }
 pub const MAX_OFFSET: u32 = 16383
 pub const MAX_BLOCK: u64 = 1023
 
-pub fn parse(pkt: Bytes, from: u64, len: u64, max: u32, mut out: List[Block]) -> Result[(), Error]
+pub fn parse(mut out: List[Block], pkt: Bytes, from: u64, len: u64, max: u32) -> Result[(), Error]
 pub fn primary(pkt: Bytes, from: u64, len: u64) -> Result[Block, Error]
 
 pub opaque type Ring
 pub fn ring(depth: u8) -> Result[Ring, Capacity]
 pub fn keep(mut r: Ring, index: u64, ts: u32, pkt: Bytes, from: u64, len: u64)
-pub fn write(mut out: Bytes, pt: u8, r: Ring, index: u64, ts: u32, pkt: Bytes, from: u64, len: u64, most: u8, since: u64) -> Result[u64, Capacity]
+pub fn write(mut out: Bytes, pt: u8, r: Ring, index: u64, ts: u32, pkt: Bytes, from: u64, len: u64, most: u8, since: u64) -> Result[(), WriteError] noalloc
 
 pub type Redundancy: key = Off | Distance(u8)
 pub opaque type Policy: key
@@ -1105,14 +1113,13 @@ pub fn on_loss(mut p: Policy, loss: u8, now: u64)
 This profile carries Opus primaries and redundant copies of the same encoding.
 RTC-5 owns session mapping, choice of loss samples and per-leg negotiation.
 
-`parse` returns RFC 2198 §3 block views into the supplied range in wire order,
+`parse` appends RFC 2198 §3 block views into the supplied range in wire order,
 with payload type, timestamp offset (zero for the primary), byte offset and
 length. Empty input, an incomplete header or no final header is `Short`.
-Redundant lengths extending beyond the payload give `Overrun`. On either
-wire error the output is empty. A zero-length primary is valid. For a valid
-payload, count all blocks including the primary. If the count exceeds `max`
-or the reserved slots in `out`, return `Capacity` with the output intact.
-On success replace the output with the block views. `primary` checks the
+Redundant lengths extending beyond the payload give `Overrun`. A zero-length
+primary is valid. For a valid payload, count all blocks including the
+primary. If the count exceeds `max` return `Max`, and if it exceeds the spare
+slots in `out` `Full`. Every error leaves the output as it was. `primary` checks the
 same range and returns only the primary. Both readers are stateless.
 
 A stream's ring retains primaries by extended index. A depth above the
@@ -1126,8 +1133,9 @@ through the lesser of `most` and maximum redundancy distance. Include
 only an exact retained index at or after `since` whose timestamp offset
 lies within the nonzero 14-bit range. The caller sets `since` at a switch or
 resumption. Emit eligible copies oldest first and then the current primary.
-Distance zero emits just the primary header and payload. Return the whole
-payload length or append nothing on a capacity refusal.
+Distance zero emits just the primary header and payload. `write` claims the
+whole payload with `list.fill_within` and never grows `out`: less spare gives
+`Full` and appends nothing.
 
 A down-track starts Off. A loss sample in RTP-5 fraction units at or above
 a rise threshold immediately raises protection to the corresponding
@@ -1144,15 +1152,16 @@ legs. Recovery from a redundant block belongs to the receiver.
 pub const HEADER: u64 = 20
 pub const SPAN: u16 = 15
 pub type Refusal: key = Packet | Stream | Span | Long
+pub type WriteError: key = Full()
 
 pub opaque type Group
 pub fn group() -> Result[Group, Capacity]
 pub fn count(g: Group) -> u8
-pub fn clear(mut g: Group)
+pub fn clear(mut g: Group) noalloc
 pub fn protect(mut g: Group, m: ext.ExtMap, pkt: Bytes, limit: u8) -> Result[bool, Refusal]
-pub fn payload_len(g: Group) -> u64
+pub fn payload_len(g: Group) -> u64 noalloc
 pub fn timestamp(g: Group) -> u32
-pub fn write(mut g: Group, mut out: Bytes) -> Result[u64, Capacity]
+pub fn write(mut g: Group, mut out: Bytes) -> Result[(), WriteError] noalloc
 
 pub type Class: key = Key | Base | Upper
 pub opaque type Policy: key
@@ -1190,8 +1199,9 @@ starts one with that packet. The preceding packets receive no repair.
 
 A group is full at its chosen size, a frame marker or the last mask bit.
 Its timestamp is the last protected packet's. `write` appends the whole
-repair and clears the group. Insufficient spare gives `Capacity` and
-appends nothing. Group construction reserves space for the longest protected
+repair, `payload_len` bytes, and clears the group. It claims them with
+`list.fill_within` and never grows `out`: less spare gives `Full`, appends
+nothing and keeps the group. Group construction reserves space for the longest protected
 packet so protection and writing allocate nothing.
 
 **F4. Priority and policy.** Each leg's report block sets its protection

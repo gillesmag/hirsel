@@ -155,10 +155,10 @@ fn consider(mut l: Losses, index: u64, slot: u64, now_ns: u64, retry: u64, room:
     }
 }
 
-pub fn due(mut l: Losses, now_ns: u64, rtt_ns: Option[u64], max: u32, mut pairs: List[(u16,
-    u16)]) -> Due {
+pub fn due(mut l: Losses, mut out: List[(u16, u16)], now_ns: u64, rtt_ns: Option[u64], max: u32) ->
+    Due {
     let room: u64 = int.widen(max)
-    if room > list.capacity(pairs) - list.len(pairs) {
+    if room > list.capacity(out) - list.len(out) {
         return More
     }
     let mut retry = l.config.retry_ns
@@ -185,7 +185,7 @@ pub fn due(mut l: Losses, now_ns: u64, rtt_ns: Option[u64], max: u32, mut pairs:
         if s >= first_slot + first {
             break
         }
-        consider(mut l, start + (s - first_slot), s, now_ns, retry, room, mut pairs, mut scan)
+        consider(mut l, start + (s - first_slot), s, now_ns, retry, room, mut out, mut scan)
         bit = s + 1
     }
     let rest = width - first
@@ -194,7 +194,7 @@ pub fn due(mut l: Losses, now_ns: u64, rtt_ns: Option[u64], max: u32, mut pairs:
         if s >= rest {
             break
         }
-        consider(mut l, start + first + s, s, now_ns, retry, room, mut pairs, mut scan)
+        consider(mut l, start + first + s, s, now_ns, retry, room, mut out, mut scan)
         bit = s + 1
     }
     if scan.more {

@@ -35,12 +35,8 @@ fn rtp_round_law(d: RtpRoundDraw) -> Result[(), String] {
         return Error(string.from("extension writer refused generated MID"))
     }
     let mut out: Bytes = list.with_capacity(300)
-    let n = match header.write(d.fields, view w, mut out) {
-        Ok(n) => n,
-        Error(_) => return Error(string.from("header writer refused generated fields")),
-    }
-    if n != list.len(out) {
-        return Error(string.from("header write length mismatch"))
+    if let Error(_) = header.write(mut out, d.fields, view w) {
+        return Error(string.from("header writer refused generated fields"))
     }
     let h = match header.parse(out) {
         Ok(h) => h,
@@ -184,7 +180,7 @@ fn rtcp_total_law(pkt: Bytes) -> Result[(), String] {
                         let _ = rtcp.block(pkt, p, 255)
                         let rc64: u64 = int.widen(rc)
                         if unpadded && p.end - p.body == 24 + 24 * rc64 {
-                            let Ok(_) = rtcp.write_sr(info, view blocks, mut re) else {
+                            let Ok(_) = rtcp.write_sr(mut re, info, view blocks) else {
                                 return Error(string.from("write_sr failed on decoded SR"))
                             }
                             if re != consumed {
@@ -205,7 +201,7 @@ fn rtcp_total_law(pkt: Bytes) -> Result[(), String] {
                         let _ = rtcp.block(pkt, p, rc)
                         let rc64: u64 = int.widen(rc)
                         if unpadded && p.end - p.body == 4 + 24 * rc64 {
-                            let Ok(_) = rtcp.write_rr(ssrc, view blocks, mut re) else {
+                            let Ok(_) = rtcp.write_rr(mut re, ssrc, view blocks) else {
                                 return Error(string.from("write_rr failed on decoded RR"))
                             }
                             if re != consumed {
@@ -220,7 +216,7 @@ fn rtcp_total_law(pkt: Bytes) -> Result[(), String] {
                     Bye(cnt, reason) => {
                         if unpadded && cnt == 1 && reason == None && p.end - p.body == 4 {
                             let ssrc: u32 = list.word_be(pkt, p.body)
-                            let Ok(_) = rtcp.write_bye(ssrc, mut re) else {
+                            let Ok(_) = rtcp.write_bye(mut re, ssrc) else {
                                 return Error(string.from("write_bye failed on decoded BYE"))
                             }
                             if re != consumed {
@@ -242,7 +238,7 @@ fn rtcp_total_law(pkt: Bytes) -> Result[(), String] {
                         }
                         if unpadded && list.len(pairs) > 0 && p.end - p.body == 8 + 4 * list.len(
                             pairs) {
-                            let Ok(_) = rtcp.write_nack(fb_sender, media, view pairs, mut re) else {
+                            let Ok(_) = rtcp.write_nack(mut re, fb_sender, media, view pairs) else {
                                 return Error(string.from("write_nack failed on decoded NACK"))
                             }
                             if re != consumed {
@@ -253,7 +249,7 @@ fn rtcp_total_law(pkt: Bytes) -> Result[(), String] {
                     },
                     Pli(fb_sender, media) => {
                         if unpadded {
-                            let Ok(_) = rtcp.write_pli(fb_sender, media, mut re) else {
+                            let Ok(_) = rtcp.write_pli(mut re, fb_sender, media) else {
                                 return Error(string.from("write_pli failed on decoded PLI"))
                             }
                             if re != consumed {
@@ -278,7 +274,7 @@ fn rtcp_total_law(pkt: Bytes) -> Result[(), String] {
                             let (target, seq_n) = entries[0]
                             if media == 0 && pkt[p.body + 13] == 0 && pkt[p.body + 14] == 0 &&
                                 pkt[p.body + 15] == 0 {
-                                let Ok(_) = rtcp.write_fir(fb_sender, target, seq_n, mut re) else {
+                                let Ok(_) = rtcp.write_fir(mut re, fb_sender, target, seq_n) else {
                                     return Error(string.from("write_fir failed on decoded FIR"))
                                 }
                                 if re != consumed {
@@ -367,14 +363,14 @@ fn twcc_total_law(d: TwccDraw) -> Result[(), String] {
     let mut acked: List[twcc.Acked] = list.with_capacity(64)
     if let Ok(Some(p)) = rtcp.next(pkt, mut at) {
         let _ = twcc.parse(pkt, p)
-        let _ = twcc.on_feedback(mut s, pkt, p, 64, mut acked)
+        let _ = twcc.on_feedback(mut s, mut acked, pkt, p, 64)
     }
     // Also feed completely arbitrary RTCP bytes.
     at = 0
     if let Ok(Some(p2)) = rtcp.next(d.raw, mut at) {
         let _ = twcc.parse(d.raw, p2)
         list.clear(mut acked)
-        let _ = twcc.on_feedback(mut s, d.raw, p2, 64, mut acked)
+        let _ = twcc.on_feedback(mut s, mut acked, d.raw, p2, 64)
     }
     // 2. TWCC receiver side -> write -> parse -> sender on_feedback round-trip.
     let mut r = result.unwrap(twcc.recv_log(32))
@@ -382,10 +378,8 @@ fn twcc_total_law(d: TwccDraw) -> Result[(), String] {
         twcc.on_packet(mut r, num, at_ns)
     }
     let mut out: Bytes = list.with_capacity(512)
-    if let Ok(n) = twcc.write(mut r, 1, 2, 512, mut out) {
-        if n != list.len(out) {
-            return Error(string.from("twcc.write returned mismatched length"))
-        }
+    if let Ok(()) = twcc.write(mut r, mut out, 1, 2, 512) {
+        let n = list.len(out)
         if n > 0 {
             if let Error(_) = rtcp.check(out, Reduced) {
                 return Error(string.from("rtcp.check refused twcc.write output"))
@@ -401,7 +395,7 @@ fn twcc_total_law(d: TwccDraw) -> Result[(), String] {
                 return Error(string.from("twcc.parse refused twcc.write output"))
             }
             list.clear(mut acked)
-            let _ = twcc.on_feedback(mut s, out, wp, 64, mut acked)
+            let _ = twcc.on_feedback(mut s, mut acked, out, wp, 64)
         }
     }
     Ok(())
@@ -489,12 +483,13 @@ fn loss_total_law(d: LossDraw) -> Result[(), String] {
     for st in d.steps {
         let _ = loss.on_packet(mut l, st.index, st.at_ns)
         list.clear(mut pairs)
-        let _ = loss.due(mut l, st.now_ns, st.rtt_ns, st.max_pairs, mut pairs)
+        let _ = loss.due(mut l, mut pairs, st.now_ns, st.rtt_ns, st.max_pairs)
         if list.len(pairs) > 0 {
             let mut nack_wire: Bytes = list.with_capacity(12 + 4 * list.len(pairs))
-            let Ok(n) = rtcp.write_nack(1, 2, view pairs, mut nack_wire) else {
+            let Ok(()) = rtcp.write_nack(mut nack_wire, 1, 2, view pairs) else {
                 return Error(string.from("write_nack failed on loss.due pairs"))
             }
+            let n = list.len(nack_wire)
             let mut at = 0u64
             let Ok(Some(p)) = rtcp.next(nack_wire, mut at) else {
                 return Error(string.from("rtcp.next failed on written NACK"))

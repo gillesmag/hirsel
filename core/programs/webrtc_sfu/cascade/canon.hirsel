@@ -157,8 +157,8 @@ pub fn rewrite_to_canon(pkt: Bytes, codec: sdp.Codec, src_map: rtp.ext.ExtMap, m
     }
     let fields = rtp.header.Fields(marker: h.marker, pt: canon_pt(codec), seq: h.seq, ts: h.ts,
         ssrc: h.ssrc)
-    list.try_reserve(mut out, list.len(pkt) + 64) ?=> |c| Capacity(c)
-    let _ = rtp.header.write(fields, view w, mut out)?
+    list.try_reserve(mut out, list.len(pkt) + 64) ?=> |_| Full
+    let _ = rtp.header.write(mut out, fields, view w)?
     list.append(mut out, list.slice(pkt, pay_at, pay_at + pay_len))
     Ok(())
 }
@@ -192,7 +192,7 @@ pub fn rewrite_from_media(pkt: Bytes, m: peer.MediaIn, codec: sdp.Codec) -> Resu
     let fields = rtp.header.Fields(marker: m.marker, pt: canon_pt(codec), seq: seq, ts: m.ts,
         ssrc: m.ssrc)
     let mut out: Bytes = list.with_capacity(12 + 32 + m.payload_len)
-    let _ = rtp.header.write(fields, view w, mut out)?
+    let _ = rtp.header.write(mut out, fields, view w)?
     list.append(mut out, list.slice(pkt, m.payload_at, end))
     Ok(quic.payload_whole(shared.new(take out)))
 }

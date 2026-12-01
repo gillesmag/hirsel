@@ -64,7 +64,7 @@ fn send_oriented(mut r: router.Router, now: u64, mut p: Client, k: u64, e: u32, 
     let ts: u32 = int.narrow(90000 + 3000 * k)
     let f = rtp.header.Fields(marker: true, pt: 96, seq: seq, ts: ts, ssrc: E0 + e)
     let mut b: Bytes = list.with_capacity(1500)
-    let _ = result.unwrap(rtp.header.write(f, view w, mut b))
+    let _ = result.unwrap(rtp.header.write(mut b, f, view w))
     list.append(mut b, body)
     // A trailing byte naming the encoding, so the subscriber can tell which it forwards.
     list.push(mut b, int.narrow(e))

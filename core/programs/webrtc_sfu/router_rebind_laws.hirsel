@@ -44,7 +44,7 @@ fn piece(mut cs: srtp.Session, ssrc: u32, seq: u16, ts: u32, mid: Bytes, marker:
     result.unwrap(rtp.ext.put(mut w, m, Mid, mid, 0, list.len(mid)))
     let f = rtp.header.Fields(marker: marker, pt: 96, seq: seq, ts: ts, ssrc: ssrc)
     let mut b: Bytes = list.with_capacity(1500)
-    let _ = result.unwrap(rtp.header.write(f, view w, mut b))
+    let _ = result.unwrap(rtp.header.write(mut b, f, view w))
     list.append(mut b, body)
     let _ = result.unwrap(srtp.protect_rtp(mut cs, mut b))
     b
@@ -61,9 +61,9 @@ fn sender_report(mut r: router.Router, now: u64, mut p: Client, ssrc: u32, ntp: 
     mut out: peer.Outbox) {
     let mut b: Bytes = list.with_capacity(1500)
     let empty: List[rtp.rtcp.Block] = list.new()
-    let _ = result.unwrap(rtp.rtcp.write_sr(rtp.rtcp.SenderInfo(ssrc: ssrc, ntp: ntp, rtp: at,
-        packets: 1, octets: 1), view empty, mut b))
-    let _ = result.unwrap(rtp.rtcp.write_cname(ssrc, b"browser", mut b))
+    let _ = result.unwrap(rtp.rtcp.write_sr(mut b, rtp.rtcp.SenderInfo(ssrc: ssrc, ntp: ntp, rtp: at,
+        packets: 1, octets: 1), view empty))
+    let _ = result.unwrap(rtp.rtcp.write_cname(mut b, ssrc, b"browser"))
     feed(mut r, now, p.who, p.at, sealed_rtcp(mut p.cs, take b), mut out)
 }
 

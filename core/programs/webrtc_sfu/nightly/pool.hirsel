@@ -146,7 +146,7 @@ fn n3_packet(mut src: N3Peer, clock: Clock, to: Addr, fields: rtp.header.Fields,
     result.unwrap(rtp.ext.bind(mut map, 1, Mid))
     result.unwrap(rtp.ext.put(mut ext, map, Mid, mid, 0, 1))
     let mut packet: Bytes = list.with_capacity(1536)
-    let _ = result.unwrap(rtp.header.write(fields, view ext, mut packet))
+    let _ = result.unwrap(rtp.header.write(mut packet, fields, view ext))
     if let Some(b) = prefix {
         list.push(mut packet, b)
     }

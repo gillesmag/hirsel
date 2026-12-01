@@ -14,7 +14,7 @@ fn media_numbered(mut cs: srtp.Session, ssrc: u32, seq: u16, mid: Bytes, pt: u8,
     let wide: u32 = int.widen(seq)
     let f = rtp.header.Fields(marker: true, pt: pt, seq: seq, ts: 3000 * wide, ssrc: ssrc)
     let mut b: Bytes = list.with_capacity(1500)
-    let _ = result.unwrap(rtp.header.write(f, view w, mut b))
+    let _ = result.unwrap(rtp.header.write(mut b, f, view w))
     list.append(mut b, b"\x10\x00\x9d\x01\x2a\x00\x00\x00")
     let _ = result.unwrap(srtp.protect_rtp(mut cs, mut b))
     b

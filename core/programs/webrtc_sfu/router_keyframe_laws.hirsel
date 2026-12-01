@@ -55,7 +55,7 @@ fn rid_media(mut cs: srtp.Session, ssrc: u32, seq: u16, ts: u32, rid: Bytes, bod
     result.unwrap(rtp.ext.put(mut w, m, Rid, rid, 0, list.len(rid)))
     let f = rtp.header.Fields(marker: true, pt: 96, seq: seq, ts: ts, ssrc: ssrc)
     let mut b: Bytes = list.with_capacity(1500)
-    let _ = result.unwrap(rtp.header.write(f, view w, mut b))
+    let _ = result.unwrap(rtp.header.write(mut b, f, view w))
     list.append(mut b, body)
     let _ = result.unwrap(srtp.protect_rtp(mut cs, mut b))
     b
@@ -250,8 +250,8 @@ fn keyframe_request_coalesces_across_subscribers() -> Result[(), router.RouterEr
     list.push(mut blocks, rtp.rtcp.Block(ssrc: down, fraction: 0, lost: 0, highest: 0, jitter: 0,
         lsr: 65536 - 13108, dlsr: 0))
     let mut rr: Bytes = list.with_capacity(1500)
-    let _ = result.unwrap(rtp.rtcp.write_rr(CLIENT_SSRC, view blocks, mut rr))
-    let _ = result.unwrap(rtp.rtcp.write_cname(CLIENT_SSRC, b"browser", mut rr))
+    let _ = result.unwrap(rtp.rtcp.write_rr(mut rr, CLIENT_SSRC, view blocks))
+    let _ = result.unwrap(rtp.rtcp.write_cname(mut rr, CLIENT_SSRC, b"browser"))
     let report = sealed_rtcp(mut p2.cs, take rr)
     feed(mut r, now, p2.who, p2.at, report, mut out)
     let _ = router.poll(mut r, now, mut out)
@@ -402,7 +402,7 @@ fn svc_send(mut r: router.Router, now: u64, mut p: Client, seq: u16, ts: u32, fr
     result.unwrap(rtp.ext.put(mut w, m, Mid, b"x", 0, 1))
     let f = rtp.header.Fields(marker: marker, pt: 98, seq: seq, ts: ts, ssrc: SVC_SSRC)
     let mut b: Bytes = list.with_capacity(1500)
-    let _ = result.unwrap(rtp.header.write(f, view w, mut b))
+    let _ = result.unwrap(rtp.header.write(mut b, f, view w))
     list.append(mut b, frame)
     let _ = result.unwrap(srtp.protect_rtp(mut p.cs, mut b))
     feed(mut r, now, p.who, p.at, b, mut out)
@@ -630,7 +630,7 @@ fn av1_send(mut r: router.Router, now: u64, mut p: Client, seq: u16, k: u64, mut
     let marker = k == 3 || k == 7 || k == 10 || k == 13
     let f = rtp.header.Fields(marker: marker, pt: 45, seq: seq, ts: av1_ts(k), ssrc: AV1_SSRC)
     let mut b: Bytes = list.with_capacity(1500)
-    let _ = result.unwrap(rtp.header.write(f, view w, mut b))
+    let _ = result.unwrap(rtp.header.write(mut b, f, view w))
     list.append(mut b, av1_payload(k))
     let _ = result.unwrap(srtp.protect_rtp(mut p.cs, mut b))
     feed(mut r, now, p.who, p.at, b, mut out)

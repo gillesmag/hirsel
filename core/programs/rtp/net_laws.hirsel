@@ -78,9 +78,8 @@ fn sender(take end: Sender) -> u64 waits {
             match pacer.poll(mut p, now) {
                 Send(Media(index)) => {
                     let mut out: Bytes = list.with_capacity(112)
-                    let _ = result.unwrap(header.write(header.Fields(marker: false, pt: 96,
-                        seq: int.truncate(index), ts: stamp(index), ssrc: MEDIA_SSRC), view empty,
-                        mut out))
+                    let _ = result.unwrap(header.write(mut out, header.Fields(marker: false, pt: 96,
+                        seq: int.truncate(index), ts: stamp(index), ssrc: MEDIA_SSRC), view empty))
                     let payload = original(index)
                     for b in payload {
                         list.push(mut out, b)
@@ -94,9 +93,9 @@ fn sender(take end: Sender) -> u64 waits {
                         fail("a found index without an entry")
                     }
                     let mut out: Bytes = list.with_capacity(128)
-                    let _ = result.unwrap(rtx.write(header.Fields(marker: false, pt: 97,
+                    let _ = result.unwrap(rtx.write(mut out, header.Fields(marker: false, pt: 97,
                         seq: rtx_seq, ts: stamp(index), ssrc: RTX_SSRC), view empty, int.truncate(
-                        index), b"", saved, 0, list.len(saved), mut out))
+                        index), b"", saved, 0, list.len(saved)))
                     rtx_seq += 1
                     repairs += 1
                     send_one(mut socket, RECEIVER, out)
@@ -247,7 +246,7 @@ fn receiver(take end: Receiver) -> Log waits {
             break
         }
         wake = END_NS
-        match loss.due(mut tracked, now, None, 64, mut pairs) {
+        match loss.due(mut tracked, mut pairs, now, None, 64) {
             Done(Some(t)) => {
                 wake = order.min(t, END_NS)
             },
@@ -275,7 +274,7 @@ fn receiver(take end: Receiver) -> Log waits {
                 }
             }
             let mut out: Bytes = list.with_capacity(12 + 4 * list.len(pairs))
-            let _ = result.unwrap(rtcp.write_nack(0x33333333, MEDIA_SSRC, view pairs, mut out))
+            let _ = result.unwrap(rtcp.write_nack(mut out, 0x33333333, MEDIA_SSRC, view pairs))
             send_one(mut socket, SENDER, out)
             list.clear(mut pairs)
         }
@@ -471,10 +470,9 @@ fn cc_sender(take end: CcSender) -> Targets waits {
                     sent += 1
                     let w = numbered(m, number)
                     let mut out: Bytes = list.with_capacity(PACKET)
-                    let head = result.unwrap(header.write(header.Fields(marker: false, pt: 96,
-                        seq: int.truncate(index), ts: int.truncate(index * 3000), ssrc: MEDIA_SSRC),
-                        view w, mut out))
-                    list.fill(mut out, PACKET - head, 0u8)
+                    result.unwrap(header.write(mut out, header.Fields(marker: false, pt: 96,
+                        seq: int.truncate(index), ts: int.truncate(index * 3000), ssrc: MEDIA_SSRC), view w))
+                    list.fill(mut out, PACKET - list.len(out), 0u8)
                     send_one(mut socket, to, out)
                 },
                 Probe(id, pad) => {
@@ -484,8 +482,8 @@ fn cc_sender(take end: CcSender) -> Targets waits {
                     sent += 1
                     let w = numbered(m, number)
                     let mut out: Bytes = list.with_capacity(size)
-                    let _ = result.unwrap(rtx.write_probe(header.Fields(marker: false, pt: 97,
-                        seq: rtx_seq, ts: 0, ssrc: RTX_SSRC), view w, pad, mut out))
+                    let _ = result.unwrap(rtx.write_probe(mut out, header.Fields(marker: false, pt: 97,
+                        seq: rtx_seq, ts: 0, ssrc: RTX_SSRC), view w, pad))
                     rtx_seq += 1
                     send_one(mut socket, to, out)
                 },
@@ -506,8 +504,7 @@ fn cc_sender(take end: CcSender) -> Targets waits {
                     let mut cursor = 0u64
                     while let Some(fb) = result.unwrap(rtcp.next(pkt, mut cursor)) {
                         if let Twcc(_, _) = fb.item {
-                            let _ = result.unwrap(twcc.on_feedback(mut log, pkt, fb, slots,
-                                mut acked))
+                            let _ = result.unwrap(twcc.on_feedback(mut log, mut acked, pkt, fb, slots))
                             result.unwrap(bwe.on_acked(mut b, view acked, at, None))
                             list.clear(mut acked)
                             pacer.set_rate(mut p, bwe.target(b), 0)
@@ -643,8 +640,8 @@ fn cc_receiver(take end: CcReceiver) -> u64 waits {
         if now >= feedback {
             loop {
                 let mut out: Bytes = list.with_capacity(1500)
-                let n = result.unwrap(twcc.write(mut log, 0x33333333, MEDIA_SSRC, 1200, mut out))
-                if n == 0 {
+                result.unwrap(twcc.write(mut log, mut out, 0x33333333, MEDIA_SSRC, 1200))
+                if list.len(out) == 0 {
                     break
                 }
                 send_one(mut socket, SENDER, out)
@@ -874,8 +871,8 @@ fn empty_emit(mut r: EmptyRig, sent_ns: u64, arrival_ns: Option[u64], shadow: bo
 
 fn empty_feedback(mut r: EmptyRig) -> Bytes {
     let mut out: Bytes = list.with_capacity(1500)
-    let n = result.unwrap(twcc.write(mut r.recv_log, 0x33333333, MEDIA_SSRC, 1200, mut out))
-    if n == 0 || n != list.len(out) {
+    result.unwrap(twcc.write(mut r.recv_log, mut out, 0x33333333, MEDIA_SSRC, 1200))
+    if list.len(out) == 0 {
         fail("the scripted receiver wrote no complete feedback batch")
     }
     out
@@ -883,8 +880,8 @@ fn empty_feedback(mut r: EmptyRig) -> Bytes {
 
 fn empty_shadow_feedback(mut r: EmptyRig) -> Bytes {
     let mut out: Bytes = list.with_capacity(1500)
-    let n = result.unwrap(twcc.write(mut r.shadow_log, 0x33333333, MEDIA_SSRC, 1200, mut out))
-    if n == 0 || n != list.len(out) {
+    result.unwrap(twcc.write(mut r.shadow_log, mut out, 0x33333333, MEDIA_SSRC, 1200))
+    if list.len(out) == 0 {
         fail("the scripted shadow receiver wrote no complete feedback batch")
     }
     out
@@ -896,9 +893,9 @@ fn empty_apply(mut r: EmptyRig, batch: Bytes, now_ns: u64, rtt_ns: Option[u64]) 
     let Some(pkt) = result.unwrap(rtcp.next(batch, mut at)) else {
         fail("a scripted feedback batch did not parse")
     }
-    let transitions = result.unwrap(twcc.on_feedback(mut r.sent_log, batch, pkt, 64, mut r.acked))
+    result.unwrap(twcc.on_feedback(mut r.sent_log, mut r.acked, batch, pkt, 64))
     result.unwrap(bwe.on_acked(mut r.estimator, view r.acked, now_ns, rtt_ns))
-    transitions
+    list.len(r.acked)
 }
 
 fn empty_note(mut out: List[EmptyDecision], r: EmptyRig, at: u64) {

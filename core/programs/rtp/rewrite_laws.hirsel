@@ -299,7 +299,8 @@ fn close_leaves_nothing() -> Result[(), ()] {
     rewrite.close(mut r1)
     drop(history.clear(mut h1))
     let mut out: List[u64] = list.with_capacity(8)
-    if result.unwrap(pacer.remove(mut p, 1, 8, mut out)) != 1 || list.len(out) != 1 || out[0] !=
+    result.unwrap(pacer.remove(mut p, mut out, 1, 8))
+    if list.len(out) != 1 || out[0] !=
         102 {
         fail("remove hands back stream 1's queued entries")
     }

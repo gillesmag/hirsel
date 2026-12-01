@@ -500,7 +500,7 @@ fn media_carrying(mut cs: srtp.Session, ssrc: u32, seq: u16, ts: u32, mid: Bytes
     }
     let f = rtp.header.Fields(marker: true, pt: pt, seq: seq, ts: ts, ssrc: ssrc)
     let mut b: Bytes = list.with_capacity(1500)
-    let _ = result.unwrap(rtp.header.write(f, view w, mut b))
+    let _ = result.unwrap(rtp.header.write(mut b, f, view w))
     list.append(mut b, body)
     let _ = result.unwrap(srtp.protect_rtp(mut cs, mut b))
     b
@@ -515,11 +515,11 @@ fn sealed_rtcp(mut cs: srtp.Session, take plain: Bytes) -> Bytes {
 fn nack(mut cs: srtp.Session, media_ssrc: u32, seq: u16) -> Bytes {
     let mut b: Bytes = list.with_capacity(1500)
     let empty: List[rtp.rtcp.Block] = list.new()
-    let _ = result.unwrap(rtp.rtcp.write_rr(CLIENT_SSRC, view empty, mut b))
-    let _ = result.unwrap(rtp.rtcp.write_cname(CLIENT_SSRC, b"browser", mut b))
+    let _ = result.unwrap(rtp.rtcp.write_rr(mut b, CLIENT_SSRC, view empty))
+    let _ = result.unwrap(rtp.rtcp.write_cname(mut b, CLIENT_SSRC, b"browser"))
     let mut pairs: List[(u16, u16)] = list.new()
     list.push(mut pairs, (seq, 0))
-    let _ = result.unwrap(rtp.rtcp.write_nack(CLIENT_SSRC, media_ssrc, view pairs, mut b))
+    let _ = result.unwrap(rtp.rtcp.write_nack(mut b, CLIENT_SSRC, media_ssrc, view pairs))
     sealed_rtcp(mut cs, take b)
 }
 
@@ -531,9 +531,9 @@ fn twcc(mut cs: srtp.Session, media_ssrc: u32, count: u16, now: u64) -> Bytes {
     }
     let mut b: Bytes = list.with_capacity(1500)
     let empty: List[rtp.rtcp.Block] = list.new()
-    let _ = result.unwrap(rtp.rtcp.write_rr(CLIENT_SSRC, view empty, mut b))
-    let _ = result.unwrap(rtp.rtcp.write_cname(CLIENT_SSRC, b"browser", mut b))
-    let _ = result.unwrap(rtp.twcc.write(mut log, CLIENT_SSRC, media_ssrc, 1000, mut b))
+    let _ = result.unwrap(rtp.rtcp.write_rr(mut b, CLIENT_SSRC, view empty))
+    let _ = result.unwrap(rtp.rtcp.write_cname(mut b, CLIENT_SSRC, b"browser"))
+    let _ = result.unwrap(rtp.twcc.write(mut log, mut b, CLIENT_SSRC, media_ssrc, 1000))
     sealed_rtcp(mut cs, take b)
 }
 

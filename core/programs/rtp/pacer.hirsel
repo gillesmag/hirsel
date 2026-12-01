@@ -2,6 +2,8 @@ pub type Class: key = Audio | Retransmit | Video | Padding
 
 pub type Next[Q] = Send(Q) | Probe(u32, u8) | Pad(u8) | Wait(u64) | Idle
 
+pub type RemoveError: key = Max | Full
+
 // The cluster the pacer is running: its id and rate, how many probes it has
 // sent, when the first left, and the probe size in bytes.
 type Active {
@@ -169,7 +171,7 @@ pub fn push[Q](mut p: Pacer[Q], stream: u32, class: Class, size: u32, now_ns: u6
 }
 
 // Unlink bookkeeping for slot at, leaving its value for the caller.
-fn release[Q](mut p: Pacer[Q], at: u64) {
+fn release[Q](mut p: Pacer[Q], at: u64) noalloc {
     let size: u64 = int.widen(p.entries.size[at])
     let t = p.entries.pushed[at]
     p.queued -= size
@@ -375,18 +377,19 @@ pub fn poll[Q](mut p: Pacer[Q], now_ns: u64) -> Next[Q] {
     Pad(int.narrow(size - p.header))
 }
 
-pub fn remove[Q](mut p: Pacer[Q], stream: u32, max: u32, mut out: List[Q]) -> Result[u64,
-    Capacity] {
+pub fn remove[Q: plain](mut p: Pacer[Q], mut out: List[Q], stream: u32, max: u32) -> Result[(),
+    RemoveError] noalloc {
     let spare = list.capacity(out) - list.len(out)
     let limit: u64 = int.widen(max)
-    let available = order.min(spare, limit)
-    if p.count > available {
+    if p.count > limit || p.count > spare {
         let requested = stream_count(p, stream)
-        if requested > available {
-            return Error(Capacity(requested: requested, available: available))
+        if requested > limit {
+            return Error(Max)
+        }
+        if requested > spare {
+            return Error(Full)
         }
     }
-    let mut moved = 0u64
     let mut k = 0u64
     while k < CLASSES {
         let mut prev = NIL
@@ -408,8 +411,9 @@ pub fn remove[Q](mut p: Pacer[Q], stream: u32, max: u32, mut out: List[Q]) -> Re
                 let Some(q) = replace(mut p.entries.value[at], None) else {
                     fail("a linked pacer slot was empty")
                 }
-                list.push(mut out, take q)
-                moved += 1
+                if !list.push_within(mut out, take q) {
+                    fail("a counted removal found no spare slot")
+                }
             } else {
                 prev = i
             }
@@ -417,10 +421,10 @@ pub fn remove[Q](mut p: Pacer[Q], stream: u32, max: u32, mut out: List[Q]) -> Re
         }
         k += 1
     }
-    Ok(moved)
+    Ok(())
 }
 
-fn stream_count[Q](p: Pacer[Q], stream: u32) -> u64 {
+fn stream_count[Q](p: Pacer[Q], stream: u32) -> u64 noalloc {
     let mut count = 0u64
     for k in 0u64 .. CLASSES {
         let mut i = p.ends.head[k]

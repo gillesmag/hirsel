@@ -27,13 +27,13 @@ fn expect_block(got: red.Block, pt: u8, offset: u16, at: u64, len: u64, take wha
 }
 
 /// bug: Clear or grow the output before refusing a valid RED packet with too many blocks.
-/// oracle: RTP-13. The three-block Opus chain exceeds a one-block output, which must retain its sentinel.
+/// oracle: RTP-13. The three-block Opus chain exceeds a one-block output (`Full`) and a bound of 2 (`Max`); each output retains its sentinel.
 @test
 fn red_parse_refusal_preserves_output() -> Result[(), ()] {
     let mut blocks: List[red.Block] = list.with_capacity(1)
     list.push(mut blocks, red.Block(pt: 7, offset: 320, at: 8, len: 14))
     let chain = opus_chain()
-    let Error(Capacity) = red.parse(chain, 0, list.len(chain), 3, mut blocks) else {
+    let Error(Full) = red.parse(mut blocks, chain, 0, list.len(chain), 3) else {
         fail("RED parse accepted an undersized output")
     }
     if list.len(blocks) != 1 {
@@ -42,7 +42,7 @@ fn red_parse_refusal_preserves_output() -> Result[(), ()] {
     expect_block(blocks[0], 7, 320, 8, 14, "a short RED parse replaced the sentinel")
     let mut bounded: List[red.Block] = list.with_capacity(3)
     list.push(mut bounded, blocks[0])
-    let Error(Capacity) = red.parse(chain, 0, list.len(chain), 2, mut bounded) else {
+    let Error(Max) = red.parse(mut bounded, chain, 0, list.len(chain), 2) else {
         fail("RED parse accepted an undersized bound")
     }
     if list.len(bounded) != 1 {
@@ -55,11 +55,11 @@ fn red_parse_refusal_preserves_output() -> Result[(), ()] {
 fn red_refused(pkt: Bytes, want: red.Error, take what: String) {
     let mut blocks: List[red.Block] = list.with_capacity(4)
     list.push(mut blocks, red.Block(pt: 0, offset: 0, at: 0, len: 0))
-    let matched = match red.parse(pkt, 0, list.len(pkt), 4, mut blocks) {
+    let matched = match red.parse(mut blocks, pkt, 0, list.len(pkt), 4) {
         Error(reason) => want == reason,
         Ok(_) => false,
     }
-    if !matched || list.len(blocks) != 0 {
+    if !matched || list.len(blocks) != 1 {
         fail(take what)
     }
     match red.primary(pkt, 0, list.len(pkt)) {
@@ -74,7 +74,7 @@ fn red_refused(pkt: Bytes, want: red.Error, take what: String) {
 fn red_parse() -> Result[(), ()] {
     let mut blocks: List[red.Block] = list.with_capacity(4)
     let rfc = rfc_example()
-    result.unwrap(red.parse(rfc, 3, list.len(rfc) - 3, 4, mut blocks))
+    result.unwrap(red.parse(mut blocks, rfc, 3, list.len(rfc) - 3, 4))
     if list.len(blocks) != 2 {
         fail("the RFC example has two blocks")
     }
@@ -83,7 +83,8 @@ fn red_parse() -> Result[(), ()] {
     expect_block(result.unwrap(red.primary(rfc, 3, list.len(rfc) - 3)), 5, 0, 22, 6,
         "primary alone")
     let chain = opus_chain()
-    result.unwrap(red.parse(chain, 0, list.len(chain), 4, mut blocks))
+    list.clear(mut blocks)
+    result.unwrap(red.parse(mut blocks, chain, 0, list.len(chain), 4))
     if list.len(blocks) != 3 {
         fail("the chain has three blocks")
     }
@@ -94,11 +95,13 @@ fn red_parse() -> Result[(), ()] {
     let mut wide: Bytes = list.with_capacity(1030)
     list.append(mut wide, b"\xef\xff\xff\xff\x6f")
     list.fill(mut wide, 1024, 7u8)
-    result.unwrap(red.parse(wide, 0, list.len(wide), 4, mut blocks))
+    list.clear(mut blocks)
+    result.unwrap(red.parse(mut blocks, wide, 0, list.len(wide), 4))
     expect_block(blocks[0], 111, 16383, 5, 1023, "every offset and length bit")
     expect_block(blocks[1], 111, 0, 1028, 1, "a 1-byte primary")
     // A primary of zero bytes is legal (RFC 2198 leaves its length to the packet).
-    result.unwrap(red.parse(b"\x6f", 0, 1, 4, mut blocks))
+    list.clear(mut blocks)
+    result.unwrap(red.parse(mut blocks, b"\x6f", 0, 1, 4))
     expect_block(blocks[0], 111, 0, 1, 0, "an empty primary")
     red_refused(b"", Short, "no payload")
     red_refused(b"\xef\x1e\x00", Short, "a cut redundant header")
@@ -117,11 +120,8 @@ fn red_keep(mut r: red.Ring, index: u64, ts: u32, take data: Bytes) {
 fn red_written(r: red.Ring, index: u64, ts: u32, take primary: Bytes, distance: u8, since: u64) ->
     Bytes {
     let mut out: Bytes = list.with_capacity(1500)
-    let n = result.unwrap(red.write(mut out, 111, r, index, ts, primary, 0, list.len(primary),
-        distance, since))
-    if n != list.len(out) {
-        fail("write's length is the payload's")
-    }
+    result.unwrap(red.write(mut out, 111, r, index, ts, primary, 0, list.len(primary), distance,
+        since))
     out
 }
 
@@ -141,7 +141,7 @@ fn red_write_round_trip() -> Result[(), ()] {
     let two = red_written(r, 9, 2920, b"PRIME", 2, 0)
     red_same(two, b"\xef\x1e\x00\x03\xef\x0f\x00\x02\x6fabcdePRIME", "distance 2")
     let mut blocks: List[red.Block] = list.with_capacity(4)
-    result.unwrap(red.parse(two, 0, list.len(two), 4, mut blocks))
+    result.unwrap(red.parse(mut blocks, two, 0, list.len(two), 4))
     if list.len(blocks) != 3 || list.slice(two, blocks[0].at, blocks[0].at + blocks[0].len) !=
         b"abc" || list.slice(two, blocks[1].at, blocks[1].at + blocks[1].len) != b"de" ||
         list.slice(two, blocks[2].at, blocks[2].at + blocks[2].len) != b"PRIME" {
@@ -182,13 +182,11 @@ fn red_write_round_trip() -> Result[(), ()] {
     // No room: nothing appended.
     let mut tight: Bytes = list.with_capacity(6)
     list.push(mut tight, 9u8)
-    match red.write(mut tight, 111, r, 22, 117343, b"Z", 0, 1, 2, 0) {
-        Error(c) => {
-            if c.requested != 7 || c.available != 5 || list.len(tight) != 1 {
-                fail("a refused write names its size and appends nothing")
-            }
-        },
-        Ok(_) => fail("7 bytes in 5"),
+    let Error(Full()) = red.write(mut tight, 111, r, 22, 117343, b"Z", 0, 1, 2, 0) else {
+        fail("7 bytes in 5")
+    }
+    if tight != b"\x09" {
+        fail("a refused write appended")
     }
     Ok(())
 }
@@ -295,7 +293,7 @@ fn red_reencode(pkt: Bytes, blocks: List[red.Block]) -> Bytes {
 fn red_decode_total_law(pkt: Bytes) -> Result[(), String] {
     let max: u32 = int.narrow(list.len(pkt) / 4 + 1)
     let mut blocks: List[red.Block] = list.with_capacity(int.widen(max))
-    let p_res = red.parse(pkt, 0, list.len(pkt), max, mut blocks)
+    let p_res = red.parse(mut blocks, pkt, 0, list.len(pkt), max)
     let pri_res = red.primary(pkt, 0, list.len(pkt))
     match (p_res, pri_res) {
         (Ok(()), Ok(pri)) => {
@@ -365,16 +363,13 @@ fn red_write_total_law(d: RedWriteDraw) -> Result[(), String] {
         red.keep(mut r, d.index - 1, d.ts1, d.prev1, 0, list.len(d.prev1))
     }
     let mut out: Bytes = list.with_capacity(2048)
-    let n = match red.write(mut out, 111, r, d.index, d.ts, d.primary, 0, list.len(d.primary),
+    if let Error(_) = red.write(mut out, 111, r, d.index, d.ts, d.primary, 0, list.len(d.primary),
         d.distance, d.since) {
-        Ok(n) => n,
-        Error(_) => return Error(string.from("red.write refused valid capacity")),
+        return Error(string.from("red.write refused valid capacity"))
     }
-    if n != list.len(out) {
-        return Error(string.from("red.write length mismatch"))
-    }
+    let n = list.len(out)
     let mut blocks: List[red.Block] = list.with_capacity(3)
-    if let Error(_) = red.parse(out, 0, n, 3, mut blocks) {
+    if let Error(_) = red.parse(mut blocks, out, 0, n, 3) {
         return Error(string.from("red.parse refused red.write output"))
     }
     if red_reencode(out, blocks) != out {
@@ -395,4 +390,61 @@ fn red_totality_and_reencode_property() -> Result[(), ()] {
     c.cases = 160
     std.prop.check(c, red_wire_gen(), red_decode_total_law)?
     std.prop.check(c, red_write_gen(), red_write_total_law)
+}
+
+// A sink holding `prefix` with exactly `room` spare bytes.
+fn sink_after(prefix: Bytes, room: u64) -> Bytes {
+    let mut out: Bytes = list.with_capacity(list.len(prefix) + room)
+    list.append(mut out, prefix)
+    out
+}
+
+fn fec_one() -> fec.Group {
+    let mut g = result.unwrap(fec.group())
+    let pkt = b"\x80\x60\x00\x01\x00\x00\x0b\xb8\x00\x00\xbe\xefabcd"
+    let _ = result.unwrap(fec.protect(mut g, ext.map(Mixed), pkt, 1))
+    g
+}
+
+/// bug: Place a writer's bytes or back-patched words from offset 0 instead of the sink's entry length, or append part of a repair or RED payload that does not fit.
+/// oracle: the sink law of std's output-buffer convention (core/std/API.md "Output buffers"): written after a prefix, the bytes past the prefix equal the write to an empty sink and the prefix is untouched; one byte short of spare is `Full` with the sink and the group unchanged.
+@test
+fn fec_and_red_write_after_prefix() -> Result[(), ()] {
+    let prefix = b"\xff\xee\xdd"
+    let g = fec_one()
+    let n = fec.payload_len(g)
+    let mut alone: Bytes = list.with_capacity(n)
+    let mut a = fec_one()
+    result.unwrap(fec.write(mut a, mut alone))
+    let mut out = sink_after(prefix, n)
+    let mut b = fec_one()
+    result.unwrap(fec.write(mut b, mut out))
+    if list.slice(out, 0, 3) != prefix || list.slice(out, 3, list.len(out)) != alone {
+        fail("a repair after a prefix differs from one alone")
+    }
+    let mut short = sink_after(prefix, n - 1)
+    let mut c = fec_one()
+    let Error(Full()) = fec.write(mut c, mut short) else {
+        fail("a repair one byte over the spare was written")
+    }
+    if short != prefix || fec.count(c) != 1 {
+        fail("a refused repair changed the sink or the group")
+    }
+    let mut r = result.unwrap(red.ring(2))
+    red_keep(mut r, 7, 1000, b"abc")
+    red_keep(mut r, 8, 1960, b"de")
+    let want = b"\xef\x1e\x00\x03\xef\x0f\x00\x02\x6fabcdePRIME"
+    let mut payload = sink_after(prefix, list.len(want))
+    result.unwrap(red.write(mut payload, 111, r, 9, 2920, b"PRIME", 0, 5, 2, 0))
+    if list.slice(payload, 0, 3) != prefix || list.slice(payload, 3, list.len(payload)) != want {
+        fail("a RED payload after a prefix differs from one alone")
+    }
+    let mut tight = sink_after(prefix, list.len(want) - 1)
+    let Error(Full()) = red.write(mut tight, 111, r, 9, 2920, b"PRIME", 0, 5, 2, 0) else {
+        fail("a RED payload one byte over the spare was written")
+    }
+    if tight != prefix {
+        fail("a refused RED payload changed the sink")
+    }
+    Ok(())
 }

@@ -19,7 +19,7 @@ fn allocation_bytes(a: ext.Allocation) -> Bytes {
     let mut w = ext.writer()
     result.unwrap(ext.put_allocation(mut w, video_map(), a))
     let mut out: Bytes = list.with_capacity(300)
-    result.unwrap(header.write(fields(), view w, mut out))
+    result.unwrap(header.write(mut out, fields(), view w))
     let h = result.unwrap(header.parse(out))
     let e = found(video_map(), out, h, VideoLayersAllocation)
     clone(list.slice(out, e.at, e.at + e.len))
@@ -109,8 +109,7 @@ fn video_extension_values() -> Result[(), ()] {
     result.unwrap(ext.put_playout_delay(mut w, m, 10, 100))
     result.unwrap(ext.put_abs_capture_time(mut w, m, 0x0123456789abcdef, Some(-6442450944)))
     let mut out: Bytes = list.with_capacity(64)
-    result.unwrap(header.write(header.Fields(marker: false, pt: 0, seq: 0, ts: 0, ssrc: 0), view w,
-        mut out))
+    result.unwrap(header.write(mut out, header.Fields(marker: false, pt: 0, seq: 0, ts: 0, ssrc: 0), view w))
     if out != pkt {
         fail("CVO, playout delay and abs-capture-time egress bytes")
     }

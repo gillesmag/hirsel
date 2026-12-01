@@ -24,7 +24,7 @@ pub type Fields {
     ssrc: u32
 }
 
-pub type WriteError = Capacity(Capacity) | Form
+pub type WriteError = Full | Form
 
 pub fn parse(pkt: Bytes) -> Result[Header, Error] {
     let len = list.len(pkt)
@@ -101,6 +101,6 @@ pub fn csrc(h: Header, pkt: Bytes, i: u8) -> Result[u32, Error] {
     Ok(list.word_be(pkt, at))
 }
 
-pub fn write(f: Fields, w: View[ext.ExtWriter], mut out: Bytes) -> Result[u64, WriteError] {
-    ext.write_header(f, w, mut out)
+pub fn write(mut out: Bytes, f: Fields, w: View[ext.ExtWriter]) -> Result[(), WriteError] noalloc {
+    ext.write_header(mut out, f, w)
 }

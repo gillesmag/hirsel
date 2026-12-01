@@ -92,8 +92,8 @@ fn fec_send(mut p: PeerSession, now: u64, t: u64, src: Gen, mut out: Outbox) -> 
         let seq = fec.seq
         let ts = rtp.fec.timestamp(fec.group)
         match rtp.fec.write(mut fec.group, mut buf) {
-            Ok(n) if n > 0 => {
-                repair = Some((ssrc, seq, ts, n))
+            Ok(()) if list.len(buf) > 0 => {
+                repair = Some((ssrc, seq, ts, list.len(buf)))
             },
             _ => rtp.fec.clear(mut fec.group),
         }

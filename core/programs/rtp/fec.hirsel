@@ -14,6 +14,8 @@ pub const LONGEST: u64 = 1400
 
 pub type Refusal: key = Packet | Stream | Span | Long
 
+pub type WriteError: key = Full()
+
 /// The XOR of the packets protected so far, from `base` on one media SSRC.
 pub opaque type Group {
     ssrc: u32,
@@ -46,13 +48,13 @@ pub fn count(g: Group) -> u8 {
 }
 
 /// Forget the packets the group holds.
-pub fn clear(mut g: Group) {
+pub fn clear(mut g: Group) noalloc {
     g.count = 0
     g.mask = 0
     g.head = 0
     g.length = 0
     g.ts = 0
-    list.clear(mut g.body)
+    while let Some(_) = list.pop(mut g.body) {}
 }
 
 // The value bytes of the mutable extension `k` in `pkt`, or (0, 0).
@@ -124,7 +126,7 @@ pub fn protect(mut g: Group, m: ext.ExtMap, pkt: Bytes, limit: u8) -> Result[boo
 
 /// The repair packet's payload length: the FEC header and the longest protected
 /// packet's bytes 12 on.
-pub fn payload_len(g: Group) -> u64 {
+pub fn payload_len(g: Group) -> u64 noalloc {
     HEADER + list.len(g.body)
 }
 
@@ -133,31 +135,29 @@ pub fn timestamp(g: Group) -> u32 {
     g.last
 }
 
-/// Append to `out` the FEC header and body of the group's repair packet, then clear
-/// the group. An empty group writes nothing; nothing is appended when `out` lacks
-/// room.
-pub fn write(mut g: Group, mut out: Bytes) -> Result[u64, Capacity] {
+/// Append to `out` the FEC header and body of the group's repair packet,
+/// `payload_len(g)` bytes, then clear the group. An empty group writes nothing.
+/// `Full` when `out`'s spare capacity is short: nothing is appended and the group
+/// is kept.
+pub fn write(mut g: Group, mut out: Bytes) -> Result[(), WriteError] noalloc {
     if g.count == 0 {
-        return Ok(0)
+        return Ok(())
     }
-    let n = payload_len(g)
-    let available = list.capacity(out) - list.len(out)
-    if n > available {
-        return Error(Capacity(requested: n, available: available))
+    let at = list.len(out)
+    if !list.fill_within(mut out, payload_len(g), 0u8) {
+        return Error(Full())
     }
     // R and F are 0: a mask, not a fixed-offset list (draft-03 section 4.2).
-    list.put_word_be(mut out, g.head & 0x3fffu16)
-    list.put_word_be(mut out, g.length)
-    list.put_word_be(mut out, g.ts)
-    list.push(mut out, 1u8)
-    list.push(mut out, 0u8)
-    list.put_word_be(mut out, 0u16)
-    list.put_word_be(mut out, g.ssrc)
-    list.put_word_be(mut out, g.base)
-    list.put_word_be(mut out, 0x8000u16 | g.mask)
-    list.append(mut out, g.body)
+    list.set_word_be(mut out, at, g.head & 0x3fffu16)
+    list.set_word_be(mut out, at + 2, g.length)
+    list.set_word_be(mut out, at + 4, g.ts)
+    out[at + 8] = 1u8
+    list.set_word_be(mut out, at + 12, g.ssrc)
+    list.set_word_be(mut out, at + 16, g.base)
+    list.set_word_be(mut out, at + 18, 0x8000u16 | g.mask)
+    list.copy_from_slice(mut out, at + HEADER, g.body)
     clear(mut g)
-    Ok(n)
+    Ok(())
 }
 
 /// What a packet's frame is to protection (RTP-14 F4).

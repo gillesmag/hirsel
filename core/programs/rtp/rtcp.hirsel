@@ -33,7 +33,7 @@ pub type Packet {
     len: u64
 }
 
-pub type WriteError = Capacity(Capacity) | Unrepresentable
+pub type WriteError = Full | Unrepresentable
 
 const SR: u8 = 200
 
@@ -385,41 +385,42 @@ pub fn fir_next(pkt: Bytes, p: Packet, mut at: u64) -> Result[Option[(u32, u8)],
     Ok(Some((list.word_be(pkt, pos), pkt[pos + 4])))
 }
 
-fn spare(out: Bytes, size: u64) -> Result[(), WriteError] {
-    let available = list.capacity(out) - list.len(out)
-    if size > available {
-        return Error(Capacity(Capacity(requested: size, available: available)))
+// Claim `size` zeroed bytes at the end of `out` and give their offset, or
+// append nothing.
+fn claim(mut out: Bytes, size: u64) -> Result[u64, WriteError] noalloc {
+    let at = list.len(out)
+    if !list.fill_within(mut out, size, 0u8) {
+        return Error(Full)
     }
-    Ok(())
+    Ok(at)
 }
 
-// The common header of a packet of size bytes, which the caller has checked
-// is at most 2^16 words.
-fn put_head(mut out: Bytes, count: u8, pt: u8, size: u64) {
-    list.push(mut out, 0x80u8 | count)
-    list.push(mut out, pt)
+// The common header at `at` of a packet of size bytes, which the caller has
+// checked is at most 2^16 words.
+fn put_head(mut out: Bytes, at: u64, count: u8, pt: u8, size: u64) noalloc {
+    out[at] = 0x80u8 | count
+    out[at + 1] = pt
     let words: u16 = int.narrow(size / 4 - 1)
-    list.put_word_be(mut out, words)
+    list.set_word_be(mut out, at + 2, words)
 }
 
-fn put_block(mut out: Bytes, b: Block) {
-    list.put_word_be(mut out, b.ssrc)
-    list.push(mut out, b.fraction)
+fn put_block(mut out: Bytes, at: u64, b: Block) noalloc {
+    list.set_word_be(mut out, at, b.ssrc)
+    out[at + 4] = b.fraction
     let bits: u32 = int.truncate(b.lost)
-    let low: u8 = int.truncate(bits >> 16)
-    list.push(mut out, low)
+    out[at + 5] = int.truncate(bits >> 16)
     let rest: u16 = int.truncate(bits)
-    list.put_word_be(mut out, rest)
-    list.put_word_be(mut out, b.highest)
-    list.put_word_be(mut out, b.jitter)
-    list.put_word_be(mut out, b.lsr)
-    list.put_word_be(mut out, b.dlsr)
+    list.set_word_be(mut out, at + 6, rest)
+    list.set_word_be(mut out, at + 8, b.highest)
+    list.set_word_be(mut out, at + 12, b.jitter)
+    list.set_word_be(mut out, at + 16, b.lsr)
+    list.set_word_be(mut out, at + 20, b.dlsr)
 }
 
 // One SR or RR with up to 31 blocks, then an RR under the same SSRC for each
 // further 31.
-fn write_reports(info: Option[SenderInfo], ssrc: u32, blocks: View[List[Block]], mut out: Bytes) ->
-    Result[u64, WriteError] {
+fn write_reports(mut out: Bytes, info: Option[SenderInfo], ssrc: u32, blocks: View[List[Block]]) ->
+    Result[(), WriteError] noalloc {
     let n = list.len(blocks)
     for b in blocks {
         if b.lost < LOST_MIN || b.lost > LOST_MAX {
@@ -438,7 +439,7 @@ fn write_reports(info: Option[SenderInfo], ssrc: u32, blocks: View[List[Block]],
     let rest = n - first
     let more = (rest + MAX_RC - 1) / MAX_RC
     let size = head + BLOCK * first + 8 * more + BLOCK * rest
-    spare(out, size)?
+    let mut at = claim(mut out, size)?
     let mut i = 0u64
     let mut packet = 0u64
     while packet == 0 || i < n {
@@ -450,42 +451,47 @@ fn write_reports(info: Option[SenderInfo], ssrc: u32, blocks: View[List[Block]],
         let count: u8 = int.narrow(k)
         if packet == 0 {
             if let Some(s) = info {
-                put_head(mut out, count, SR, 28 + BLOCK * k)
-                list.put_word_be(mut out, s.ssrc)
-                list.put_word_be(mut out, s.ntp)
-                list.put_word_be(mut out, s.rtp)
-                list.put_word_be(mut out, s.packets)
-                list.put_word_be(mut out, s.octets)
+                put_head(mut out, at, count, SR, 28 + BLOCK * k)
+                list.set_word_be(mut out, at + 4, s.ssrc)
+                list.set_word_be(mut out, at + 8, s.ntp)
+                list.set_word_be(mut out, at + 16, s.rtp)
+                list.set_word_be(mut out, at + 20, s.packets)
+                list.set_word_be(mut out, at + 24, s.octets)
+                at += 28
             } else {
-                put_head(mut out, count, RR, 8 + BLOCK * k)
-                list.put_word_be(mut out, ssrc)
+                put_head(mut out, at, count, RR, 8 + BLOCK * k)
+                list.set_word_be(mut out, at + 4, ssrc)
+                at += 8
             }
         } else {
-            put_head(mut out, count, RR, 8 + BLOCK * k)
-            list.put_word_be(mut out, ssrc)
+            put_head(mut out, at, count, RR, 8 + BLOCK * k)
+            list.set_word_be(mut out, at + 4, ssrc)
+            at += 8
         }
         let stop = i + k
         while i < stop {
-            put_block(mut out, blocks[i])
+            put_block(mut out, at, blocks[i])
+            at += BLOCK
             i += 1
         }
         packet += 1
     }
-    Ok(size)
+    Ok(())
 }
 
-pub fn write_sr(info: SenderInfo, blocks: View[List[Block]], mut out: Bytes) -> Result[u64,
-    WriteError] {
-    write_reports(Some(info), info.ssrc, blocks, mut out)
+pub fn write_sr(mut out: Bytes, info: SenderInfo, blocks: View[List[Block]]) -> Result[(),
+    WriteError] noalloc {
+    write_reports(mut out, Some(info), info.ssrc, blocks)
 }
 
-pub fn write_rr(ssrc: u32, blocks: View[List[Block]], mut out: Bytes) -> Result[u64, WriteError] {
-    write_reports(None, ssrc, blocks, mut out)
+pub fn write_rr(mut out: Bytes, ssrc: u32, blocks: View[List[Block]]) -> Result[(), WriteError]
+    noalloc {
+    write_reports(mut out, None, ssrc, blocks)
 }
 
 // One chunk: the SSRC, the CNAME item, its END byte and null octets to the
 // next 32-bit boundary.
-pub fn write_cname(ssrc: u32, name: Bytes, mut out: Bytes) -> Result[u64, WriteError] {
+pub fn write_cname(mut out: Bytes, ssrc: u32, name: Bytes) -> Result[(), WriteError] noalloc {
     let n = list.len(name)
     if n == 0 || n > 255 {
         return Error(Unrepresentable)
@@ -493,58 +499,57 @@ pub fn write_cname(ssrc: u32, name: Bytes, mut out: Bytes) -> Result[u64, WriteE
     let items = 6 + n
     let chunk = items / 4 * 4 + 4
     let size = 4 + chunk
-    spare(out, size)?
-    put_head(mut out, 1, SDES, size)
-    list.put_word_be(mut out, ssrc)
-    list.push(mut out, CNAME)
-    let len: u8 = int.narrow(n)
-    list.push(mut out, len)
-    list.append(mut out, name)
-    list.fill(mut out, chunk - items, 0u8)
-    Ok(size)
+    let at = claim(mut out, size)?
+    put_head(mut out, at, 1, SDES, size)
+    list.set_word_be(mut out, at + 4, ssrc)
+    out[at + 8] = CNAME
+    out[at + 9] = int.narrow(n)
+    list.copy_from_slice(mut out, at + 10, name)
+    Ok(())
 }
 
-pub fn write_bye(ssrc: u32, mut out: Bytes) -> Result[u64, WriteError] {
-    spare(out, 8)?
-    put_head(mut out, 1, BYE, 8)
-    list.put_word_be(mut out, ssrc)
-    Ok(8)
+pub fn write_bye(mut out: Bytes, ssrc: u32) -> Result[(), WriteError] noalloc {
+    let at = claim(mut out, 8)?
+    put_head(mut out, at, 1, BYE, 8)
+    list.set_word_be(mut out, at + 4, ssrc)
+    Ok(())
 }
 
-pub fn write_nack(sender: u32, media: u32, pairs: View[List[(u16, u16)]], mut out: Bytes) -> Result[
-    u64, WriteError] {
+pub fn write_nack(mut out: Bytes, sender: u32, media: u32, pairs: View[List[(u16, u16)]]) -> Result[
+    (), WriteError] noalloc {
     let n = list.len(pairs)
     // A NACK holds at least one entry, and its length word counts 2^16 words.
     if n == 0 || n > 65533 {
         return Error(Unrepresentable)
     }
     let size = 12 + 4 * n
-    spare(out, size)?
-    put_head(mut out, 1, RTPFB, size)
-    list.put_word_be(mut out, sender)
-    list.put_word_be(mut out, media)
+    let at = claim(mut out, size)?
+    put_head(mut out, at, 1, RTPFB, size)
+    list.set_word_be(mut out, at + 4, sender)
+    list.set_word_be(mut out, at + 8, media)
+    let mut to = at + 12
     for (pid, blp) in pairs {
-        list.put_word_be(mut out, pid)
-        list.put_word_be(mut out, blp)
+        list.set_word_be(mut out, to, pid)
+        list.set_word_be(mut out, to + 2, blp)
+        to += 4
     }
-    Ok(size)
+    Ok(())
 }
 
-pub fn write_pli(sender: u32, media: u32, mut out: Bytes) -> Result[u64, WriteError] {
-    spare(out, 12)?
-    put_head(mut out, 1, PSFB, 12)
-    list.put_word_be(mut out, sender)
-    list.put_word_be(mut out, media)
-    Ok(12)
+pub fn write_pli(mut out: Bytes, sender: u32, media: u32) -> Result[(), WriteError] noalloc {
+    let at = claim(mut out, 12)?
+    put_head(mut out, at, 1, PSFB, 12)
+    list.set_word_be(mut out, at + 4, sender)
+    list.set_word_be(mut out, at + 8, media)
+    Ok(())
 }
 
-pub fn write_fir(sender: u32, target: u32, seq: u8, mut out: Bytes) -> Result[u64, WriteError] {
-    spare(out, 20)?
-    put_head(mut out, 4, PSFB, 20)
-    list.put_word_be(mut out, sender)
-    list.put_word_be(mut out, 0u32)
-    list.put_word_be(mut out, target)
-    list.push(mut out, seq)
-    list.fill(mut out, 3, 0u8)
-    Ok(20)
+pub fn write_fir(mut out: Bytes, sender: u32, target: u32, seq: u8) -> Result[(), WriteError]
+    noalloc {
+    let at = claim(mut out, 20)?
+    put_head(mut out, at, 4, PSFB, 20)
+    list.set_word_be(mut out, at + 4, sender)
+    list.set_word_be(mut out, at + 12, target)
+    out[at + 16] = seq
+    Ok(())
 }

@@ -24,8 +24,8 @@ const K_ROOM: peer.RoomId = RoomId(1)
 fn make_canon_rtp(codec: sdp.Codec, seq: u16, ts: u32, ssrc: u32, payload_len: u64) -> Bytes {
     let mut out: Bytes = list.with_capacity(12 + payload_len)
     let w = rtp.ext.writer()
-    let _ = result.unwrap(rtp.header.write(rtp.header.Fields(marker: true, pt: cascade.canon_pt(
-        codec), seq: seq, ts: ts, ssrc: ssrc), view w, mut out))
+    let _ = result.unwrap(rtp.header.write(mut out, rtp.header.Fields(marker: true, pt: cascade.canon_pt(
+        codec), seq: seq, ts: ts, ssrc: ssrc), view w))
     list.fill(mut out, payload_len, 0x90u8)
     take out
 }

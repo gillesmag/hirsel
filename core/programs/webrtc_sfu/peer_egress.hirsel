@@ -6,8 +6,8 @@ fn retire(mut p: PeerSession, ssrc: u32, mut out: Outbox) -> Result[(), PeerErro
     }
     let mut b: Bytes = list.with_capacity(64)
     let empty: List[rtp.rtcp.Block] = list.new()
-    let _ = rtp.rtcp.write_rr(ssrc, view empty, mut b)
-    let _ = rtp.rtcp.write_bye(ssrc, mut b)
+    let _ = rtp.rtcp.write_rr(mut b, ssrc, view empty)
+    let _ = rtp.rtcp.write_bye(mut b, ssrc)
     let tag = own_tag(p)
     if let Ok(_) = seal(mut p, true, mut b) {
         queue(mut out, to, b, tag)?
@@ -396,7 +396,9 @@ fn stage(mut p: PeerSession, now: u64, mut out: Outbox, t: u64, q: Paced, class:
             // A descriptor the section cannot carry costs the leg only its descriptor.
             let _ = rtp.ext.put(mut p.ext, map, DependencyDescriptor, p.dd, 0, d.len)
         }
-        let head = rtp.ext.write_header(q.fields, view p.ext, mut p.pkt) ?=> |take x| Rtp(x)
+        let start = list.len(p.pkt)
+        rtp.ext.write_header(mut p.pkt, q.fields, view p.ext) ?=> |take x| Rtp(x)
+        let head = list.len(p.pkt) - start
         if let Some(n) = osn {
             list.push(mut p.pkt, int.truncate(n >> 8))
             list.push(mut p.pkt, int.truncate(n))
@@ -580,7 +582,7 @@ fn pad_out(mut p: PeerSession, now: u64, pad: u8, mut out: Outbox) -> Result[(),
         let q = Paced(slot: 0, track: p.tracks[t].id, stream: Padding, fields: f, level: None,
             voice: false, src: p.who.gen, dd: 0, cvo: None, capture: None)
         leg_ext(mut p, now, t, si, RTP_HEADER + wide, q)?
-        let _ = rtp.rtx.write_probe(f, view p.ext, pad, mut p.pkt) ?=> |take x| Rtp(x)
+        let _ = rtp.rtx.write_probe(mut p.pkt, f, view p.ext, pad) ?=> |take x| Rtp(x)
         let tag = own_tag(p)
         let mut b = replace(mut p.pkt, list.new())
         let sealed = seal(mut p, false, mut b)
@@ -657,7 +659,7 @@ fn emit(mut p: PeerSession, now: u64, q: Paced, mut out: Outbox) -> Result[(), P
         let map = p.sections[si].map
         let _ = rtp.ext.put(mut p.ext, map, DependencyDescriptor, p.slab[at], len, q.dd)
     }
-    let _ = rtp.ext.write_header(q.fields, view p.ext, mut p.pkt) ?=> |take x| Rtp(x)
+    let _ = rtp.ext.write_header(mut p.pkt, q.fields, view p.ext) ?=> |take x| Rtp(x)
     if list.capacity(p.pkt) - list.len(p.pkt) < len + 16 {
         list.clear(mut p.pkt)
         return Error(Capacity(Capacity(requested: len + 16, available: list.capacity(p.pkt) -
@@ -755,8 +757,7 @@ pub fn live_tracks(p: PeerSession) -> u64 {
 pub fn unpace(mut p: PeerSession, track: u16) {
     list.clear(mut p.unpaced)
     // Both the queue and the reserved output have pacer_packets slots.
-    drop(result.unwrap(rtp.pacer.remove(mut p.pacer, int.widen(track), p.limits.pacer_packets,
-        mut p.unpaced)))
+    drop(result.unwrap(rtp.pacer.remove(mut p.pacer, mut p.unpaced, int.widen(track), p.limits.pacer_packets)))
     for i in 0u64 .. list.len(p.unpaced) {
         let slot = p.unpaced[i].slot
         list.push(mut p.free, slot)
@@ -845,7 +846,8 @@ pub fn forward(mut p: PeerSession, now: u64, track: u16, leg: Leg, payload: Byte
             let built = rtp.red.write(mut buf, pt, past, leg.index, int.truncate(leg.ts), payload,
                 leg.from, leg.len, distance, p.tracks[t].red_from)
             let r = match built {
-                Ok(n) => {
+                Ok(()) => {
+                    let n = list.len(buf)
                     let mut g = q
                     g.fields.pt = rpt
                     stage(mut p, now, mut out, t, g, class, None, buf, 0, n, None, None, None)
@@ -902,14 +904,14 @@ pub fn request_keyframe(mut p: PeerSession, ssrc: u32, req: rtp.loss.Request, mu
     // RR 8, CNAME chunk up to 264, FIR 20 and the SRTCP trailer 14 (RFC 3711 section 3.4).
     let mut b: Bytes = list.with_capacity(320)
     let empty: List[rtp.rtcp.Block] = list.new()
-    let _ = rtp.rtcp.write_rr(p.control, view empty, mut b)
-    let _ = rtp.rtcp.write_cname(p.control, p.cname, mut b)
+    let _ = rtp.rtcp.write_rr(mut b, p.control, view empty)
+    let _ = rtp.rtcp.write_cname(mut b, p.control, p.cname)
     match req {
         Pli => {
-            let _ = rtp.rtcp.write_pli(p.control, ssrc, mut b)
+            let _ = rtp.rtcp.write_pli(mut b, p.control, ssrc)
         },
         Fir(n) => {
-            let _ = rtp.rtcp.write_fir(p.control, ssrc, n, mut b)
+            let _ = rtp.rtcp.write_fir(mut b, p.control, ssrc, n)
         },
     }
     seal_rtcp_out(mut p, mut b, mut out)
@@ -953,8 +955,8 @@ fn reports(mut p: PeerSession, now: u64, mut out: Outbox) -> Result[(), PeerErro
         let info = rtp.stats.sender_info(p.tracks[t].sent, ssrc, ntp(now), ts)
         let mut b: Bytes = list.with_capacity(128)
         let empty: List[rtp.rtcp.Block] = list.new()
-        let _ = rtp.rtcp.write_sr(info, view empty, mut b)
-        let _ = rtp.rtcp.write_cname(ssrc, p.cname, mut b)
+        let _ = rtp.rtcp.write_sr(mut b, info, view empty)
+        let _ = rtp.rtcp.write_cname(mut b, ssrc, p.cname)
         seal_rtcp_out(mut p, mut b, mut out)?
     }
     let mut blocks: List[rtp.rtcp.Block] = list.new()
@@ -966,8 +968,8 @@ fn reports(mut p: PeerSession, now: u64, mut out: Outbox) -> Result[(), PeerErro
     }
     if list.len(blocks) != 0 {
         let mut b: Bytes = list.with_capacity(1024)
-        let _ = rtp.rtcp.write_rr(p.control, view blocks, mut b)
-        let _ = rtp.rtcp.write_cname(p.control, p.cname, mut b)
+        let _ = rtp.rtcp.write_rr(mut b, p.control, view blocks)
+        let _ = rtp.rtcp.write_cname(mut b, p.control, p.cname)
         seal_rtcp_out(mut p, mut b, mut out)?
     }
     Ok(())
@@ -976,8 +978,8 @@ fn reports(mut p: PeerSession, now: u64, mut out: Outbox) -> Result[(), PeerErro
 fn feedback(mut p: PeerSession, now: u64, mut out: Outbox) -> Result[(), PeerError] {
     let mut b: Bytes = list.with_capacity(1200)
     let empty: List[rtp.rtcp.Block] = list.new()
-    let _ = rtp.rtcp.write_rr(p.control, view empty, mut b)
-    let _ = rtp.rtcp.write_cname(p.control, p.cname, mut b)
+    let _ = rtp.rtcp.write_rr(mut b, p.control, view empty)
+    let _ = rtp.rtcp.write_cname(mut b, p.control, p.cname)
     let prefix = list.len(b)
     let rtt = p.rtt
     for i in 0u64 .. list.len(p.inbound) {
@@ -985,17 +987,17 @@ fn feedback(mut p: PeerSession, now: u64, mut out: Outbox) -> Result[(), PeerErr
         let most = p.limits.session_profile.nack_pairs
         let mut pairs: List[(u16, u16)] = list.with_capacity(int.widen(most))
         if p.inbound[i].nack {
-            let _ = rtp.loss.due(mut p.inbound[i].losses, now, rtt, most, mut pairs)
+            let _ = rtp.loss.due(mut p.inbound[i].losses, mut pairs, now, rtt, most)
         }
         if list.len(pairs) != 0 {
-            let _ = rtp.rtcp.write_nack(p.control, ssrc, view pairs, mut b)
+            let _ = rtp.rtcp.write_nack(mut b, p.control, ssrc, view pairs)
         }
     }
     let media = match list.get(p.inbound, 0) {
         Some(i) => i.ssrc,
         None => 0,
     }
-    let _ = rtp.twcc.write(mut p.recv_log, p.control, media, 1000, mut b)
+    let _ = rtp.twcc.write(mut p.recv_log, mut b, p.control, media, 1000)
     if list.len(b) > prefix {
         seal_rtcp_out(mut p, mut b, mut out)?
     }

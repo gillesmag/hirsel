@@ -35,7 +35,7 @@ fn frame_packet(mut cs: srtp.Session, seq: u16, ts: u32, marker: bool, body: Byt
     result.unwrap(rtp.ext.put(mut w, m, Mid, b"a", 0, 1))
     let f = rtp.header.Fields(marker: marker, pt: 96, seq: seq, ts: ts, ssrc: MEDIA_SSRC)
     let mut b: Bytes = list.with_capacity(1500)
-    let _ = result.unwrap(rtp.header.write(f, view w, mut b))
+    let _ = result.unwrap(rtp.header.write(mut b, f, view w))
     list.append(mut b, body)
     let _ = result.unwrap(srtp.protect_rtp(mut cs, mut b))
     b
@@ -144,7 +144,7 @@ fn fec_report(mut cs: srtp.Session, ssrc_m: u32, fraction: u8) -> Bytes {
     let mut blocks: List[rtp.rtcp.Block] = list.new()
     list.push(mut blocks, rtp.rtcp.Block(ssrc: ssrc_m, fraction: fraction, lost: 0, highest: 0,
         jitter: 0, lsr: 0, dlsr: 0))
-    let _ = result.unwrap(rtp.rtcp.write_rr(CLIENT_SSRC, view blocks, mut b))
+    let _ = result.unwrap(rtp.rtcp.write_rr(mut b, CLIENT_SSRC, view blocks))
     sealed_rtcp(mut cs, take b)
 }
 

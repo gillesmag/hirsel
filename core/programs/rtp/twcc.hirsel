@@ -5,7 +5,9 @@ pub type Acked: key {
     arrived_us: Option[i64]
 }
 
-pub type Error = Prefix | Chunk | Symbol | Deltas | Tail | Capacity(Capacity) | Buffer
+pub type Error = Prefix | Chunk | Symbol | Deltas | Tail | Max | Full | Buffer
+
+pub type WriteError: key = Max | Full
 
 type State: key = Unreported | Lost | Received
 
@@ -227,35 +229,31 @@ pub fn parse(pkt: Bytes, p: rtcp.Packet) -> Result[u32, Error] {
 }
 
 // Record a status for number i and append an Acked when its state changes.
-fn mark(mut s: SendLog, i: u64, arrived: Option[i64], mut out: List[Acked]) -> u64 {
+fn mark(mut s: SendLog, i: u64, arrived: Option[i64], mut out: List[Acked]) {
     let at = i % list.len(s.ring)
     let r = s.ring[at]
     if r.tag != i + 1 {
-        return 0
+        return
     }
     let state = match arrived {
         None => Lost,
         Some(_) => Received,
     }
     if r.state == Received || (r.state == Lost && state == Lost) {
-        return 0
+        return
     }
     s.ring[at] = Sent(tag: r.tag, sent_ns: r.sent_ns, size: r.size, state: state)
     list.push(mut out, Acked(index: i, sent_ns: r.sent_ns, size: r.size, arrived_us: arrived))
-    1
 }
 
-pub fn on_feedback(mut s: SendLog, pkt: Bytes, p: rtcp.Packet, max: u32, mut out: List[Acked]) ->
-    Result[u64, Error] {
+pub fn on_feedback(mut s: SendLog, mut out: List[Acked], pkt: Bytes, p: rtcp.Packet, max: u32) ->
+    Result[(), Error] {
     let (from, count, deltas) = layout(pkt, p)?
-    let cap: u64 = int.widen(max)
-    let room = list.capacity(out) - list.len(out)
-    if count > cap || count > room {
-        return Error(Capacity(Capacity(requested: count, available: if cap < room {
-            cap
-        } else {
-            room
-        })))
+    if count > int.widen(max) {
+        return Error(Max)
+    }
+    if count > list.capacity(out) - list.len(out) {
+        return Error(Full)
     }
     let base: u16 = list.word_be(pkt, from)
     let high: u32 = int.widen(pkt[from + 4])
@@ -263,10 +261,10 @@ pub fn on_feedback(mut s: SendLog, pkt: Bytes, p: rtcp.Packet, max: u32, mut out
     let low: u32 = int.widen(pkt[from + 6])
     s.reference = seq.estimate24(s.reference, (high << 16) | (mid << 8) | low)
     if s.next == 0 {
-        return Ok(0)
+        return Ok(())
     }
     let Index(first) = seq.estimate(s.next - 1, base) else {
-        return Ok(0)
+        return Ok(())
     }
     // Arrival time in 250 us units on the remote clock.
     let mut time = s.reference * 256
@@ -274,7 +272,6 @@ pub fn on_feedback(mut s: SendLog, pkt: Bytes, p: rtcp.Packet, max: u32, mut out
     let mut at = from + 8
     let mut left = count
     let mut i = first
-    let mut appended = 0u64
     while left > 0 {
         let c = chunk(pkt, mut at, p.end, left)?
         let n = chunk_len(c)
@@ -299,13 +296,13 @@ pub fn on_feedback(mut s: SendLog, pkt: Bytes, p: rtcp.Packet, max: u32, mut out
                 d += 2
                 Some(time * 250)
             }
-            appended += mark(mut s, i, arrived, mut out)
+            mark(mut s, i, arrived, mut out)
             i += 1
             j += 1
         }
         left -= n
     }
-    Ok(appended)
+    Ok(())
 }
 
 pub fn recv_log(slots: u32) -> Result[RecvLog, Capacity] {
@@ -367,7 +364,7 @@ pub fn on_packet(mut r: RecvLog, number: u16, at_ns: u64) {
 
 // The symbol of number i after a received number with q prev, and the q
 // after it. None when i was received with a delta no chunk can carry.
-fn status(r: RecvLog, i: u64, prev: i64) -> Option[(u8, i64)] {
+fn status(r: RecvLog, i: u64, prev: i64) -> Option[(u8, i64)] noalloc {
     let a = r.ring[i % list.len(r.ring)]
     if a.tag != i + 1 {
         return Some((0u8, prev))
@@ -384,7 +381,7 @@ fn status(r: RecvLog, i: u64, prev: i64) -> Option[(u8, i64)] {
 
 // Up to most statuses from at, below limit and before a delta that no
 // chunk can carry: (statuses, delta bytes, any large, q after them).
-fn scan(r: RecvLog, at: u64, limit: u64, most: u64, prev: i64) -> (u64, u64, bool, i64) {
+fn scan(r: RecvLog, at: u64, limit: u64, most: u64, prev: i64) -> (u64, u64, bool, i64) noalloc {
     let mut n = 0u64
     let mut cost = 0u64
     let mut large = false
@@ -403,7 +400,7 @@ fn scan(r: RecvLog, at: u64, limit: u64, most: u64, prev: i64) -> (u64, u64, boo
 }
 
 // The greedy chunk at at, or None when at's delta ends the packet.
-fn choose(r: RecvLog, at: u64, limit: u64, prev: i64) -> Option[Plan] {
+fn choose(r: RecvLog, at: u64, limit: u64, prev: i64) -> Option[Plan] noalloc {
     let Some((first, _)) = status(r, at, prev) else {
         return None
     }
@@ -459,11 +456,11 @@ fn choose(r: RecvLog, at: u64, limit: u64, prev: i64) -> Option[Plan] {
 }
 
 // Header, both SSRCs, then the FCI zero-padded to a 32-bit boundary.
-fn packet_size(chunks: u64) -> u64 {
+fn packet_size(chunks: u64) -> u64 noalloc {
     12 + (8 + chunks + 3) / 4 * 4
 }
 
-fn floor256(q: i64) -> i64 {
+fn floor256(q: i64) -> i64 noalloc {
     if q >= 0 {
         q / 256
     } else {
@@ -471,10 +468,10 @@ fn floor256(q: i64) -> i64 {
     }
 }
 
-pub fn write(mut r: RecvLog, sender: u32, media: u32, max: u64, mut out: Bytes) -> Result[u64,
-    Capacity] {
+pub fn write(mut r: RecvLog, mut out: Bytes, sender: u32, media: u32, max: u64) -> Result[(),
+    WriteError] noalloc {
     if !r.seen || r.next > r.highest {
-        return Ok(0)
+        return Ok(())
     }
     let slots = list.len(r.ring)
     let start = if r.highest - r.next >= slots {
@@ -535,39 +532,38 @@ pub fn write(mut r: RecvLog, sender: u32, media: u32, max: u64, mut out: Bytes) 
     }
     let end = at
     if end == start {
-        let Some((s, _)) = status(r, start, base) else {
-            fail("the first status has no symbol")
-        }
-        let size: u64 = int.widen(s)
-        return Error(Capacity(requested: packet_size(2 + size), available: max))
+        return Error(Max)
     }
     let size = packet_size(cost)
-    let spare = list.capacity(out) - list.len(out)
-    if size > spare {
-        return Error(Capacity(requested: size, available: spare))
+    let mut to = list.len(out)
+    // The zero fill is the padding to the word boundary.
+    if !list.fill_within(mut out, size, 0u8) {
+        return Error(Full)
     }
-    list.push(mut out, 0x8fu8)
-    list.push(mut out, RTPFB)
+    out[to] = 0x8fu8
+    out[to + 1] = RTPFB
     let words: u16 = int.narrow(size / 4 - 1)
-    list.put_word_be(mut out, words)
-    list.put_word_be(mut out, sender)
-    list.put_word_be(mut out, media)
+    list.set_word_be(mut out, to + 2, words)
+    list.set_word_be(mut out, to + 4, sender)
+    list.set_word_be(mut out, to + 8, media)
     let first: u16 = int.truncate(start)
     let count: u16 = int.narrow(end - start)
-    list.put_word_be(mut out, first)
-    list.put_word_be(mut out, count)
+    list.set_word_be(mut out, to + 12, first)
+    list.set_word_be(mut out, to + 14, count)
     let wire: u32 = int.narrow(reference & 0xffffff)
-    list.push(mut out, int.truncate(wire >> 16))
-    list.push(mut out, int.truncate(wire >> 8))
-    list.push(mut out, int.truncate(wire))
-    list.push(mut out, r.count)
+    out[to + 16] = int.truncate(wire >> 16)
+    out[to + 17] = int.truncate(wire >> 8)
+    out[to + 18] = int.truncate(wire)
+    out[to + 19] = r.count
+    to += 20
     at = start
     prev = base
     while at < end {
         let Some(c) = choose(r, at, end, prev) else {
             fail("a planned chunk has no symbol")
         }
-        list.put_word_be(mut out, c.word)
+        list.set_word_be(mut out, to, c.word)
+        to += 2
         at += c.n
         prev = c.prev
     }
@@ -578,7 +574,8 @@ pub fn write(mut r: RecvLog, sender: u32, media: u32, max: u64, mut out: Bytes) 
         if a.tag == i + 1 {
             let d = a.q - prev
             if d >= 0 && d <= 255 {
-                list.push(mut out, int.narrow(d))
+                out[to] = int.narrow(d)
+                to += 1
             } else {
                 // A large delta as a two's-complement 16-bit value.
                 let bits: u16 = int.narrow(if d < 0 {
@@ -586,15 +583,15 @@ pub fn write(mut r: RecvLog, sender: u32, media: u32, max: u64, mut out: Bytes) 
                 } else {
                     d
                 })
-                list.put_word_be(mut out, bits)
+                list.set_word_be(mut out, to, bits)
+                to += 2
             }
             prev = a.q
         }
         i += 1
     }
-    list.fill(mut out, size - 12 - 8 - cost, 0u8)
     r.next = end
     r.reported = true
     r.count = int.wrapping_add(r.count, 1u8)
-    Ok(size)
+    Ok(())
 }

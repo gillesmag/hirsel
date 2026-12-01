@@ -887,8 +887,8 @@ pub fn put_allocation(mut w: ExtWriter, m: ExtMap, a: Allocation) -> Result[(), 
 }
 
 // Keep the writer's representation private across the header.write boundary.
-pub fn write_header(f: header.Fields, w: View[ExtWriter], mut out: Bytes) -> Result[u64,
-    header.WriteError] {
+pub fn write_header(mut out: Bytes, f: header.Fields, w: View[ExtWriter]) -> Result[(),
+    header.WriteError] noalloc {
     if f.pt > 127 || w.conflicting_forms || (w.form == OneOnly && !w.one_byte) {
         return Error(Form)
     }
@@ -906,13 +906,11 @@ pub fn write_header(f: header.Fields, w: View[ExtWriter], mut out: Bytes) -> Res
     } else {
         12
     }
-    let available = list.capacity(out) - list.len(out)
-    if size > available {
-        return Error(Capacity(Capacity(requested: size, available: available)))
-    }
-    // Room is checked, so size the header once and store into it.
+    // Claim the whole header once, zeroed, and store into it.
     let base = list.len(out)
-    list.fill(mut out, size, 0u8)
+    if !list.fill_within(mut out, size, 0u8) {
+        return Error(Full)
+    }
     out[base] = if has_block {
         0x90u8
     } else {
@@ -958,5 +956,5 @@ pub fn write_header(f: header.Fields, w: View[ExtWriter], mut out: Bytes) -> Res
             i += 1
         }
     }
-    Ok(size)
+    Ok(())
 }
