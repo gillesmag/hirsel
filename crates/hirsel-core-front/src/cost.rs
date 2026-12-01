@@ -66,6 +66,11 @@ pub fn start(read: impl Fn() -> Result<u64, String> + 'static) -> Result<(), Str
     });
     Ok(())
 }
+/// Whether an instruction profile runs on this thread. It counts this thread
+/// alone, so work it attributes stays on this thread.
+pub fn profiling() -> bool {
+    STATE.with_borrow(Option::is_some)
+}
 pub fn finish() -> Profile {
     STATE.with_borrow_mut(|s| {
         let Some(s) = s.take() else {

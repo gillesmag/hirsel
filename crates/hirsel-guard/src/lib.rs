@@ -378,10 +378,24 @@ pub fn in_order<T: Send, R: Send, E: Send + From<std::io::Error>>(
     tasks: Vec<T>,
     run: impl Fn(T) -> Result<R, E> + Sync,
 ) -> Result<Vec<R>, E> {
+    in_order_on(jobs(), tasks, run)
+}
+
+/// The stack of each [`in_order_on`] thread: the main thread's, so a task that
+/// runs on the caller at one worker runs on any worker.
+const JOB_STACK: usize = 8 << 20;
+
+/// [`in_order`] on up to `workers` threads, for a caller that sets its own
+/// width (one while a profile counts the calling thread alone).
+pub fn in_order_on<T: Send, R: Send, E: Send + From<std::io::Error>>(
+    workers: usize,
+    tasks: Vec<T>,
+    run: impl Fn(T) -> Result<R, E> + Sync,
+) -> Result<Vec<R>, E> {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
     let count = tasks.len();
-    let threads = jobs().min(count);
+    let threads = workers.min(count);
     if threads <= 1 {
         return tasks.into_iter().map(run).collect();
     }
@@ -412,6 +426,7 @@ pub fn in_order<T: Send, R: Send, E: Send + From<std::io::Error>>(
             .map(|_| {
                 std::thread::Builder::new()
                     .name("hirsel-job".into())
+                    .stack_size(JOB_STACK)
                     .spawn_scoped(scope, work)
             })
             .collect::<std::io::Result<Vec<_>>>()?;

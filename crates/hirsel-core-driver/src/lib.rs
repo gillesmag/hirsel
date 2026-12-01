@@ -119,6 +119,7 @@ pub struct FileProduct {
 }
 pub use body::DefinitionProduct;
 mod body;
+mod body_pool;
 pub mod compute;
 mod placement;
 mod program_exports;
@@ -670,6 +671,10 @@ impl Driver {
             };
             let retained_bodies = body_hits;
             let mut body_checks = 0;
+            // Each body in schedule order, with its product when the store or
+            // this request holds it; every other body is checked below.
+            let mut order: Vec<(usize, Option<(Arc<DefinitionProduct>, ContentHash)>)> = vec![];
+            let mut misses = vec![];
             for f in scheduled {
                 let fd = &p.fns[f];
                 if fd.body.is_none() {
@@ -746,65 +751,62 @@ impl Driver {
                     }
                     None => true,
                 });
-                let mut checked = None;
-                let product = if let Some(product) = cached {
-                    body_hits += 1;
-                    publication.rows.insert(
-                        fd.path.clone(),
-                        check_index::Row {
-                            key: key_hash,
-                            body: product.record,
-                        },
-                    );
-                    product
-                } else {
-                    body_checks += usize::from(resolution.resource_refusal.is_none());
-                    let mut emitter = Emitter::new();
-                    let check = match (&mut editor, resolution.resource_refusal.is_some()) {
-                        (_, true) => CoreCheck::default(),
-                        (Some((cache, editor)), false) => {
-                            let (check, types) = p.check_lower_editor(f, &mut emitter);
+                match cached {
+                    Some(product) => {
+                        body_hits += 1;
+                        order.push((f, Some((product, key_hash))));
+                    }
+                    None => {
+                        let refused = resolution.resource_refusal.is_some();
+                        body_checks += usize::from(!refused);
+                        order.push((f, None));
+                        misses.push(body_pool::BodyCheck {
+                            f,
+                            key,
+                            key_hash,
+                            pointer,
+                            refused,
+                            duplicated: duplicated.contains(&fd.path),
+                        });
+                    }
+                }
+            }
+            let checked = body_pool::check(&p, &store, editor.is_some(), keys.anchors(), misses)?;
+            let mut checked = checked.into_iter();
+            for (f, held) in order {
+                let fd = &p.fns[f];
+                let mut checked_copy = None;
+                let product = match held {
+                    Some((product, key_hash)) => {
+                        publication.rows.insert(
+                            fd.path.clone(),
+                            check_index::Row {
+                                key: key_hash,
+                                body: product.record,
+                            },
+                        );
+                        product
+                    }
+                    None => {
+                        let body = checked.next().expect("each body not held is checked once");
+                        if let (Some((cache, editor)), Some(types)) = (&mut editor, body.types) {
                             editor.checked(
                                 cache,
                                 &fd.path,
-                                key_hash,
-                                module,
+                                body.key_hash,
+                                &modules[fd.at.module as usize],
                                 fd.at.item,
                                 types,
-                                !duplicated.contains(&fd.path),
+                                body.pointer.is_some(),
                             );
-                            check
                         }
-                        (None, false) => p.check_lower(f, &mut emitter),
-                    };
-                    emitter.seal();
-                    let incomplete: Vec<Incomplete> = check
-                        .gaps
-                        .iter()
-                        .map(|g| Incomplete {
-                            primary: g.site,
-                            causal: vec![],
-                            message: g.what.into(),
-                        })
-                        .collect();
-                    let anchors = keys.capture_anchors(&check, &incomplete);
-                    result.rechecked.push(fd.path.clone());
-                    let mut product = DefinitionProduct::fresh(
-                        fd.path.clone(),
-                        check,
-                        emitter.module,
-                        key,
-                        anchors,
-                        incomplete,
-                    );
-                    if duplicated.contains(&fd.path) {
-                        checked = Some(key_hash);
-                    } else {
-                        let pointer = pointer
-                            .map_or_else(|| check_index::key_pointer(&fd.path, key_hash), Ok)?;
-                        publication.body(&store, &mut product, key_hash, Some(pointer))?;
+                        result.rechecked.push(fd.path.clone());
+                        match body.pointer {
+                            Some(at) => publication.enter(&body.product, body.key_hash, Some(at)),
+                            None => checked_copy = Some(body.key_hash),
+                        }
+                        Arc::new(body.product)
                     }
-                    Arc::new(product)
                 };
                 if let Some(bodies) = &mut body_set {
                     bodies.checked(f, &product);
@@ -841,7 +843,7 @@ impl Driver {
                 }
                 // The copies of a duplicate definition are published below,
                 // once the last copy is known.
-                if let Some(key_hash) = checked {
+                if let Some(key_hash) = checked_copy {
                     fresh.push((fd.path.clone(), key_hash));
                 }
             }

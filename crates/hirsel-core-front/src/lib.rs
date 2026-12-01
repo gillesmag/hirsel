@@ -884,6 +884,16 @@ mod tests;
 
 #[cfg(feature = "cost-profile")]
 pub mod cost;
+/// Whether an instruction profile ([`cost`]) counts the calling thread: it
+/// counts that thread alone. Never, in a production compiler unit.
+#[cfg(feature = "cost-profile")]
+pub fn cost_profiling() -> bool {
+    cost::profiling()
+}
+#[cfg(not(feature = "cost-profile"))]
+pub fn cost_profiling() -> bool {
+    false
+}
 
 /// A diagnostic scope compiled out of production compiler units.
 #[cfg(feature = "cost-profile")]

@@ -564,23 +564,10 @@ impl Keys {
             .or_insert_with(|| index.constructor_candidates(module, name).collect())
             .clone()
     }
-    pub fn capture_anchors(
-        &self,
-        check: &CoreCheck,
-        incomplete: &[Incomplete],
-    ) -> BTreeMap<crate::ItemAt, DefPath> {
-        hirsel_core_front::cost_scope!("phase", "driver keys/anchors");
-        let mut anchors = BTreeMap::new();
-        let mut capture = |site: &Site| {
-            let Some(at) = crate::item_at(site) else {
-                return;
-            };
-            if let Some(path) = self.anchors.get(&at) {
-                anchors.insert(at, path.clone());
-            }
-        };
-        crate::body::visit_head_sites(check, incomplete, &mut capture);
-        anchors
+    /// The anchor of each item a body's head may name, for
+    /// [`crate::body_pool::capture_anchors`].
+    pub(crate) fn anchors(&self) -> &hirsel_core_ids::published::Map<crate::ItemAt, DefPath> {
+        &self.anchors
     }
     pub fn bind_site(&self, anchors: &BTreeMap<crate::ItemAt, DefPath>, site: &mut Site) {
         if let Some(path) = crate::item_at(site).and_then(|at| anchors.get(&at))

@@ -190,6 +190,17 @@ impl Publication {
         pointer: Option<ContentHash>,
     ) -> io::Result<()> {
         product.publish_into(store)?;
+        self.enter(product, key, pointer);
+        Ok(())
+    }
+    /// Enter a body whose record is written (`DefinitionProduct::publish_into`):
+    /// its row, and its key pointer when it is found by its key.
+    pub fn enter(
+        &mut self,
+        product: &crate::body::DefinitionProduct,
+        key: ContentHash,
+        pointer: Option<ContentHash>,
+    ) {
         if let Some(pointer) = pointer {
             self.keyed.push((pointer, product.record));
         }
@@ -198,7 +209,6 @@ impl Publication {
             body: product.record,
         };
         self.rows.insert(product.definition.clone(), row);
-        Ok(())
     }
     /// Write what the prior publication does not hold, then rename the selection.
     /// Returns the root node's address, a deterministic function of this
