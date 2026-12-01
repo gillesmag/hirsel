@@ -158,7 +158,7 @@ def place_fixture(work, corpus, entry, exports=None):
             source_rows.append(f'({json.dumps(filename)}, {json.dumps(".".join(row["modules"]))})')
         # Raw compiler inputs had no dependency authority policy. This test
         # workspace gives the same capabilities under explicit Path bindings.
-        authority = '[Args, Compiler, Clock, Random, Tasks, Stdin, Stdout, Stderr, Dir, Net, Exec, Foreign, Secret, Cred, Env, Process]'
+        authority = '[Args, Compiler, Clock, Random, Tasks, Stdin, Stdout, Stderr, Dir, Net, Exec, Foreign, Secret, Cred, Env, Process, Telemetry]'
         dependencies = []
         for dependency in package['dependencies']:
             dep = dependency['name']
