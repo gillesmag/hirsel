@@ -9,8 +9,12 @@ pub type WireRequest {
     fields: Map[String, String]
 }
 
-pub fn piece(data: Bytes, lo: u64, hi: u64) -> String {
-    result.unwrap(string.from_utf8(clone(list.slice(data, lo, hi))))
+/// Appends the UTF-8 text of `data[lo..hi]`; fails on invalid UTF-8.
+pub fn piece(mut out: String, data: Bytes, lo: u64, hi: u64) {
+    let Some(text) = string.view_utf8(list.slice(data, lo, hi)) else {
+        fail("sim.s3_wire: piece is not UTF-8")
+    }
+    string.push(mut out, text)
 }
 
 fn nibble(c: u8) -> Option[u8] {
@@ -24,20 +28,22 @@ fn nibble(c: u8) -> Option[u8] {
     None
 }
 
-pub fn decode(text: String) -> Option[String] {
+/// Appends the percent-decoded `text`. Returns false, with `out` unchanged,
+/// for a malformed escape or decoded bytes that are not UTF-8.
+pub fn decode(mut out: String, text: String) -> bool {
     let raw = string.as_bytes(text)
     let mut octets: Bytes = list.with_capacity(list.len(raw))
     let mut i = 0u64
     while i < list.len(raw) {
         if raw[i] == b'%' {
             if i + 2 >= list.len(raw) {
-                return None
+                return false
             }
             let Some(hi) = nibble(raw[i + 1]) else {
-                return None
+                return false
             }
             let Some(lo) = nibble(raw[i + 2]) else {
-                return None
+                return false
             }
             list.push(mut octets, (hi << 4) | lo)
             i += 3
@@ -46,10 +52,11 @@ pub fn decode(text: String) -> Option[String] {
             i += 1
         }
     }
-    match string.from_utf8(take octets) {
-        Ok(take value) => Some(take value),
-        Error(_) => None
+    let Some(value) = string.view_utf8(octets) else {
+        return false
     }
+    string.push(mut out, value)
+    true
 }
 
 pub fn or_else(value: Option[u64], fallback: u64) -> u64 {
@@ -66,7 +73,10 @@ pub fn parse_target(raw: String) -> Option[Target] {
         return None
     }
     let cut = or_else(list.find_byte(octets, 0, end, b'?'), end)
-    let Some(take key) = decode(piece(octets, 1, cut)) else {
+    let mut raw_key = string.new()
+    piece(mut raw_key, octets, 1, cut)
+    let mut key = string.new()
+    if !decode(mut key, raw_key) {
         return None
     }
     let mut query: Map[String, String] = map.new()
@@ -74,8 +84,10 @@ pub fn parse_target(raw: String) -> Option[Target] {
     while at < end {
         let stop = or_else(list.find_byte(octets, at, end, b'&'), end)
         let eq = or_else(list.find_byte(octets, at, stop, b'='), stop)
-        let name = piece(octets, at, eq)
-        let value = piece(octets, order.min(eq + 1, stop), stop)
+        let mut name = string.new()
+        piece(mut name, octets, at, eq)
+        let mut value = string.new()
+        piece(mut value, octets, order.min(eq + 1, stop), stop)
         if name == "" || map.get(query, name) != None {
             return None
         }
@@ -89,7 +101,8 @@ pub fn parse_headers(raw: Bytes, head: http1.Head) -> Option[Map[String, String]
     let mut out: Map[String, String] = map.new()
     for i in 0u64 .. head.count {
         let h = head.fields[i]
-        let mut name = piece(raw, h.name.start, h.name.end)
+        let mut name = string.new()
+        piece(mut name, raw, h.name.start, h.name.end)
         string.make_ascii_lower(mut name)
         let span = list.slice(raw, h.value.start, h.value.end)
         let Ok(take value) = string.from_utf8(clone(span)) else {
@@ -121,12 +134,21 @@ pub fn body_length(fields: Map[String, String]) -> Option[u64] {
     }
 }
 
-pub fn hex(digest: Inline[u8, 32]) -> String {
-    let mut out: Bytes = list.with_capacity(64)
-    hex.append_from(mut out, 32, scoped fn(i: u64) -> u8 {
-        digest[i]
-    })
-    result.unwrap(string.from_utf8(take out))
+/// Appends the 64 lower-case hex digits of `digest`, reserved before the first write.
+pub fn hex(mut out: String, digest: Inline[u8, 32]) {
+    string.reserve(mut out, 64)
+    push_words(mut out, digest, 4)
+}
+
+// The first `words` big-endian 8-byte words of digest, sixteen digits each.
+fn push_words(mut out: String, digest: Inline[u8, 32], words: u64) {
+    for w in 0u64 .. words {
+        let mut n = 0u64
+        for j in 0u64 .. 8 {
+            n = (n << 8) | int.widen(digest[8 * w + j])
+        }
+        hex.push_u64(mut out, n)
+    }
 }
 
 fn canonical_value(mut out: String, value: String) {
@@ -153,17 +175,23 @@ fn canonical_value(mut out: String, value: String) {
     }
 }
 
-pub fn sorted_keys[V](m: Map[String, V]) -> List[String] {
-    let mut keys: List[String] = list.with_capacity(map.len(m))
+/// Appends the keys of `m` in ascending order after what `out` already holds,
+/// which it leaves in place.
+pub fn sorted_keys[V](mut out: List[String], m: Map[String, V]) {
+    let entry = list.len(out)
+    list.reserve(mut out, map.len(m))
     for (key, _) in m {
-        list.push(mut keys, clone(key))
+        let mut at = list.len(out)
+        while at > entry && order.compare(out[at - 1], key) == Greater {
+            at -= 1
+        }
+        list.insert(mut out, at, clone(key))
     }
-    list.sort_ordered(mut keys)
-    take keys
 }
 
 fn append_query(mut out: String, query: Map[String, String]) {
-    let keys = sorted_keys(query)
+    let mut keys: List[String] = list.new()
+    sorted_keys(mut keys, query)
     for i in 0u64 .. list.len(keys) {
         if i != 0 {
             string.push(mut out, "&")
@@ -185,7 +213,8 @@ fn canonical_headers(mut out: String, fields: Map[String, String], signed: Strin
     let mut at = 0u64
     while at < list.len(octets) {
         let stop = or_else(list.find_byte(octets, at, list.len(octets), b';'), list.len(octets))
-        let name = piece(octets, at, stop)
+        let mut name = string.new()
+        piece(mut name, octets, at, stop)
         if order.compare(last, name) != Less || (stop + 1 == list.len(octets) && octets[stop] ==
             b';') {
             return false
@@ -248,7 +277,9 @@ pub fn authenticated(credential_scope: String, signing_key: Secret, req: WireReq
         string.slice(scope, 0, 8) {
         return false
     }
-    if payload_digest != "UNSIGNED-PAYLOAD" && payload_digest != hex(sha256.hash(body)) {
+    let mut body_digest = string.new()
+    hex(mut body_digest, sha256.hash(body))
+    if payload_digest != "UNSIGNED-PAYLOAD" && payload_digest != body_digest {
         return false
     }
     let mut canonical: String = clone(req.method)
@@ -272,7 +303,7 @@ pub fn authenticated(credential_scope: String, signing_key: Secret, req: WireReq
     string.push(mut message, "\n")
     string.push(mut message, scope)
     string.push(mut message, "\n")
-    string.push(mut message, hex(sha256.hash(string.as_bytes(canonical))))
+    hex(mut message, sha256.hash(string.as_bytes(canonical)))
     let raw = string.as_bytes(signature)
     let mut tag: Bytes = list.with_capacity(32)
     for i in 0u64 .. 32 {
@@ -331,10 +362,10 @@ pub fn metadata(fields: Map[String, String]) -> Map[String, String] {
     take out
 }
 
-pub fn etag(data: Bytes) -> String {
-    let mut out = string.from("\"")
-    let digest = hex(sha256.hash(data))
-    string.push(mut out, string.slice(digest, 0, 32))
+/// Appends the quoted entity tag of `data`: the first 32 hex digits of its SHA-256.
+pub fn etag(mut out: String, data: Bytes) {
+    string.reserve(mut out, 34)
     string.push(mut out, "\"")
-    take out
+    push_words(mut out, sha256.hash(data), 2)
+    string.push(mut out, "\"")
 }

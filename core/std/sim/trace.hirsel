@@ -40,9 +40,18 @@ pub fn record[E: codec, A: codec, S: codec](mut capture: Option[Tape[E, A, S]], 
     Ok(())
 }
 
-/// Renders one line per transition, with seed, index, event, actions and state.
-pub fn ndjson[E, A, S](tape: Tape[E, A, S]) -> Result[String, Error] {
-    let mut out = string.new()
+/// Appends one line per transition, with seed, index, event, actions and state.
+/// An `Error` leaves `out` at its entry length.
+pub fn ndjson[E, A, S](tape: Tape[E, A, S], mut out: String) -> Result[(), Error] {
+    let entry = string.byte_len(out)
+    if let Error(e) = ndjson_rows(tape, mut out) {
+        string.truncate(mut out, entry)
+        return Error(e)
+    }
+    Ok(())
+}
+
+fn ndjson_rows[E, A, S](tape: Tape[E, A, S], mut out: String) -> Result[(), Error] {
     for i in 0u64 .. list.len(tape.rows) {
         string.push(mut out, "{\"seed\":")
         string.push_u64(mut out, tape.seed)
@@ -51,12 +60,24 @@ pub fn ndjson[E, A, S](tape: Tape[E, A, S]) -> Result[String, Error] {
         row(tape, i, Ndjson, mut out)?
         string.push(mut out, "}\n")
     }
-    Ok(take out)
+    Ok(())
 }
 
-/// Renders an ADR-015 trace. Supply types for Apalache input.
-pub fn itf[E, A, S](tape: Tape[E, A, S], types: Option[Types]) -> Result[String, Error] {
-    let mut out: String = "{\"#meta\":{\"seed\":"
+/// Appends an ADR-015 trace. Supply types for Apalache input. An `Error`
+/// leaves `out` at its entry length.
+pub fn itf[E, A, S](tape: Tape[E, A, S], mut out: String, types: Option[Types]) -> Result[(),
+    Error] {
+    let entry = string.byte_len(out)
+    if let Error(e) = itf_document(tape, mut out, types) {
+        string.truncate(mut out, entry)
+        return Error(e)
+    }
+    Ok(())
+}
+
+fn itf_document[E, A, S](tape: Tape[E, A, S], mut out: String, types: Option[Types]) -> Result[(),
+    Error] {
+    string.push(mut out, "{\"#meta\":{\"seed\":")
     unsigned(mut out, Itf, tape.seed)
     if let Some(t) = types {
         string.push(mut out, ",\"varTypes\":{\"event\":")
@@ -77,7 +98,7 @@ pub fn itf[E, A, S](tape: Tape[E, A, S], types: Option[Types]) -> Result[String,
         string.push(mut out, "}")
     }
     string.push(mut out, "]}")
-    Ok(take out)
+    Ok(())
 }
 
 fn row[E, A, S](tape: Tape[E, A, S], i: u64, format: Format, mut out: String) -> Result[(), Error] {

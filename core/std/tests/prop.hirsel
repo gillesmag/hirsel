@@ -803,7 +803,8 @@ fn sim_script_campaign_fixed_replay(tasks: Tasks) -> bool waits {
     if hit.index != 48 || hit.world_seed != 610569113502039870 {
         return false
     }
-    let input = sim.world.script_tape(hit.script, 2, 2)
+    let mut input: List[u64] = list.new()
+    sim.world.script_tape(mut input, hit.script, 2, 2)
     let g = sim.world.script_gen(2, 2)
     let mut settings = config()
     settings.sim_seed = Some(0)

@@ -29,3 +29,7 @@ is not an IPv4 or IPv6 socket address returns `Error(Denied)`.
 
 `nodes`, `joined`, `severed`, `admit` and `command` are the hooks
 `sim.s3.serve` uses to keep this table; tests call the three functions above.
+`command(mut nodes, mut out, call, root, path)` returns `None` for a control
+call on another path, `Some(false)` with `out` unchanged for an invalid
+change, and `Some(true)` after applying a valid one and appending the
+connections it severs to `out`.

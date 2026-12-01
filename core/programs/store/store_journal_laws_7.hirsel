@@ -694,7 +694,8 @@ fn cadence_failed_write(tasks: Tasks, c: Clock, fault: CadenceFailure) -> Result
         let mut image = sim_disk_unmount(take d, take mount)
         let mut cut = st_cut(ST_SUBSET, 2)
         std.sim.fs.crash(mut image, mut cut)
-        let torn = std.sim.fs.torn_writes(image)
+        let mut torn: List[std.sim.world.Receipt] = list.new()
+        std.sim.fs.torn_writes(image, mut torn)
         if list.len(torn) != 1 || torn[0].site != fail_site || torn[0].path != "/j-7" {
             fail("L94: power cut missed the refused group write")
         }

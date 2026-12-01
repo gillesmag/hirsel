@@ -29,7 +29,8 @@ fn message_hold_and_clock_pause(tasks: Tasks) -> bool waits {
     let immediate = option.unwrap(sim.message.receive(mut free, b))
     let mut queue: sim.message.Queue[u64] = sim.message.new()
     sim.message.hold_until(mut queue, a, b, "move", "takeover")
-    let repro = sim.message.repro(queue, clocks)
+    let mut repro = string.new()
+    sim.message.repro(queue, mut repro, clocks)
     sim.message.send(mut queue, move_command())
     let blocked = match sim.message.receive(mut queue, b) {
         None => true,

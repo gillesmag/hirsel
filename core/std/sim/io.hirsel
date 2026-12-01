@@ -15,21 +15,21 @@ pub fn capture_stderr(bytes n: u64, terminal: Option[TermSize]) -> (Stderr, Capt
     (err, Captured(port: take port))
 }
 
-/// Serves the stream until quiescence and returns its committed bytes.
-pub fn collect(take captured: Captured) -> Bytes waits {
+/// Serves the stream until quiescence and appends its committed bytes to `out`.
+pub fn collect(take captured: Captured, mut out: Bytes) waits {
     let Captured(port: take port) = take captured
     let mut s = take port
-    let mut log: Bytes = list.new()
+    let mut data: Bytes = list.new()
     while let Some(take call) = provide.next(mut s) {
         let Write(len: n) = provide.stream_op(call)
-        let mut data: Bytes = list.with_capacity(n)
+        list.clear(mut data)
+        list.reserve(mut data, n)
         provide.payload(call, 0, mut data)
-        list.reserve(mut log, n)
+        list.reserve(mut out, n)
         if let Ok(()) = provide.reply(mut s, take call, provide.stream_reply(Done)) {
-            list.append(mut log, data)
+            list.append(mut out, data)
         }
     }
-    take log
 }
 
 type Stop: send {

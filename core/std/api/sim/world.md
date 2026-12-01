@@ -18,7 +18,7 @@ pub fn clocks(mut w: World) -> Clocks
 pub fn drifting(mut c: Clocks, start_mono_ns: u64, start_wall_ms: u64, rate_ppm: i64) -> (u64, Clock)
 pub fn step_at(mut c: Clocks, index: u64, at_ns: u64, by_ns: u64)
 pub fn pause_at(mut c: Clocks, index: u64, start_ns: u64, end_ns: u64)
-pub fn repro(c: Clocks) -> String
+pub fn repro(c: Clocks, mut out: String)
 pub fn driven(w: World) -> bool
 pub fn drive(take c: Clocks, tasks: Tasks) waits
 ```
@@ -37,8 +37,8 @@ on the driver's timeline. Monotonic time and its drift resume where they left
 off. The boot reading keeps counting the elapsed time and drift during the
 pause. A step due during a pause takes effect on both readings at resume.
 Pauses on the same clock must be disjoint and nonempty. The driver's
-timeline keeps advancing even when clock 0 pauses. `repro` returns the seed
-and pauses on one line before `drive` takes the clocks.
+timeline keeps advancing even when clock 0 pauses. `repro` appends the seed
+and pauses on one line to `out` before `drive` takes the clocks.
 
 Start `drive` in its own task. It is then the only thing that advances any
 of these clocks. Each round waits until every task waits. It finds the first
@@ -114,8 +114,9 @@ target index `i` at arity `n`, it finds the least word `w` satisfying
 therefore change a word's outcome.
 
 The first failure returns the concrete `Script`, original case index, and
-world seed. `script_tape` encodes a script's words and continuations for
-`script_gen` with the same provider count and prefix limit. Use that tape
+world seed. `script_tape(mut out, s, providers, max_draws)` appends a
+script's words and continuations for `script_gen` with the same provider
+count and prefix limit, reserving their whole length before the first write. Use that tape
 with [fixed-input task shrinking](../prop.md#scripted-simulation) and retain
 the campaign's simulation seed and failure index. The campaign explores only
 draws the law observes. Fixed faults and scheduler choices remain part of

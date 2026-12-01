@@ -65,19 +65,19 @@ fn parse(text: String) -> Option[(u64, Addr)] {
 }
 
 /// None for a control call on another path. Otherwise applies a valid node
-/// change and returns Some(Some(ids)) with the connections it severs, or
-/// Some(None) for an invalid one.
-pub fn command(mut n: Nodes, c: Call[NetOp], root: u64, path: u64) -> Option[Option[List[u64]]] {
+/// change, appends the connections it severs to `out` and returns Some(true),
+/// or returns Some(false) with `out` unchanged for an invalid one.
+pub fn command(mut n: Nodes, mut out: List[u64], c: Call[NetOp], root: u64, path: u64) -> Option[
+    bool] {
     if read_text(c, 1, path) != Some(string.from(NODE_PATH)) {
         return None
     }
     let Some(text) = read_text(c, 0, root) else {
-        return Some(None)
+        return Some(false)
     }
     let Some((verb, address)) = parse(text) else {
-        return Some(None)
+        return Some(false)
     }
-    let mut severs: List[u64] = list.new()
     match verb {
         0 => {
             if !list.contains(n.joined, address) {
@@ -91,7 +91,7 @@ pub fn command(mut n: Nodes, c: Call[NetOp], root: u64, path: u64) -> Option[Opt
             let mut others: List[(u64, Addr)] = list.new()
             for (id, owner) in n.owners {
                 if owner == address {
-                    list.push(mut severs, id)
+                    list.push(mut out, id)
                 } else {
                     list.push(mut others, (id, owner))
                 }
@@ -107,9 +107,9 @@ pub fn command(mut n: Nodes, c: Call[NetOp], root: u64, path: u64) -> Option[Opt
             }
             n.cut = take kept
         },
-        _ => return Some(None),
+        _ => return Some(false),
     }
-    Some(Some(take severs))
+    Some(true)
 }
 
 fn send(n: Net, verb: String, address: Addr) -> Result[(), NetError] waits {

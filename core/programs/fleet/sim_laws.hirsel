@@ -371,7 +371,8 @@ fn sim_three_stale_open_races_with_message_hold(tasks: Tasks) -> Result[(), ()] 
     let mut q: std.sim.message.Queue[WirePayload] = std.sim.message.new()
     std.sim.message.hold_until(mut q, 0, 2, "move_claim", "c_won_epoch_9")
     std.sim.message.hold_until(mut q, 1, 1, "janitor_claim", "c_won_epoch_9")
-    let repro_line = std.sim.message.repro(q, clocks)
+    let mut repro_line = string.new()
+    std.sim.message.repro(q, mut repro_line, clocks)
     // Controller authorizes A -> B expecting (8, h8), then recovery contender C expecting (8, h8).
     let (st1, acts1) = fleet_kernel.move_kernel.step(take st, RequestMove(2, 1, 1, 1))
     st = take st1
@@ -792,8 +793,10 @@ fn sim_sm1_trace_export_ndjson_and_itf(out: Stdout) -> Result[(), ()] waits {
     let Some(tape) = capture else {
         fail("SM1: tape missing")
     }
-    let ndjson = result.unwrap(std.sim.trace.ndjson(tape))
-    let itf = result.unwrap(std.sim.trace.itf(tape, None))
+    let mut ndjson = string.new()
+    result.unwrap(std.sim.trace.ndjson(tape, mut ndjson))
+    let mut itf = string.new()
+    result.unwrap(std.sim.trace.itf(tape, mut itf, None))
     // Verify 12 NDJSON lines and valid JSON structure in both NDJSON and ITF exports.
     let mut lines: u64 = 0
     string.each_line(ndjson, scoped fn(line: String) {
@@ -860,8 +863,10 @@ fn sim_sm1_trace_export_ndjson_and_itf(out: Stdout) -> Result[(), ()] waits {
     let Some(hi_tape) = hi_cap else {
         fail("SM1 hi_tape missing")
     }
-    let hi_nd = result.unwrap(std.sim.trace.ndjson(hi_tape))
-    let hi_itf = result.unwrap(std.sim.trace.itf(hi_tape, None))
+    let mut hi_nd = string.new()
+    result.unwrap(std.sim.trace.ndjson(hi_tape, mut hi_nd))
+    let mut hi_itf = string.new()
+    result.unwrap(std.sim.trace.itf(hi_tape, mut hi_itf, None))
     region r_hi {
         let nd_doc = result.unwrap(std.json.parse(r_hi, hi_nd))
         let Some(ep_v) = std.json.pointer(nd_doc, "/state/epoch") else {

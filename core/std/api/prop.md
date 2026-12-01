@@ -317,7 +317,8 @@ explicit tape and case index. It checks that generation consumes exactly
 the supplied tape and that the generated case fails. Then it uses the same
 task shrinker as `check_tasks`. Keep the original `cfg.sim_seed` so that the
 case and every shrink trial have the original world seed. For a simulator
-`Script`, obtain `values` with `sim.world.script_tape` and use the matching
+`Script`, append `values` with `sim.world.script_tape(mut values, script, providers,
+max_draws)` and use the matching
 `sim.world.script_gen`.
 
 

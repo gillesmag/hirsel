@@ -65,8 +65,8 @@ An image holds at most `sim.fs_disk.LIMIT` pending writes and fails on one
 more. With no pending write a crash draws exactly what it drew before
 pending writes existed.
 
-`torn_writes` returns one `Torn` receipt for each write the last `crash`
-tore. Each carries the serve and site of the write, its range, and a
+`torn_writes(fs, mut out)` appends one `Torn` receipt to `out` for each
+write the last `crash` tore. Each carries the serve and site of the write, its range, and a
 `sim.world.Tear` naming the candidate extents and the extents kept. Its
 `path` is the file's name after the cut, empty if the cut kept none.
 
@@ -87,9 +87,9 @@ refused write left readable. Receipts are for test
 oracles; the server never reads them back. `receipts_dropped` counts
 receipts the server could not send because the tap was full or closed.
 
-Use `serve_observed` to collect successful file changes, file syncs,
-renames and directory syncs in serving order. Renames and directory
+Use `serve_observed(mut fs, mut out, mut plan, c, take port)` to append
+successful file changes, file syncs, renames and directory syncs to `out`
+in serving order. Renames and directory
 syncs include the directory's current names and their inode identities.
 A failed sync does not enter this trace, even if its persistence outcome
-is unknown to the caller. The server returns the trace when the mount
-closes.
+is unknown to the caller. The server returns when the mount closes.

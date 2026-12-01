@@ -367,16 +367,15 @@ pub fn pause_at(mut c: Clocks, index: u64, start_ns: u64, end_ns: u64) {
     list.insert(mut c.hands[index].pauses, i, Pause(start: start_ns, end: end_ns))
 }
 
-/// Describes the run seed and the clock pauses in timeline order per clock.
-pub fn repro(c: Clocks) -> String {
-    let mut out: String = "sim seed "
+/// Appends the run seed and the clock pauses in timeline order per clock.
+pub fn repro(c: Clocks, mut out: String) {
+    string.push(mut out, "sim seed ")
     string.push_u64(mut out, c.seed)
     for index in 0u64 .. list.len(c.hands) {
         for p in c.hands[index].pauses {
             string.push(mut out, "; pause clock \(index) [\(p.start), \(p.end))")
         }
     }
-    take out
 }
 
 // A jump due while paused happens at the first instant outside the pause.
@@ -742,20 +741,28 @@ pub fn campaign(tasks: Tasks, cfg: CampaignConfig, make: scoped fn(u64) -> Scrip
     CampaignResult(cases: cfg.cases, features: set.len(coverage), failure: None)
 }
 
-/// Encodes the words and list continuations consumed by script_gen.
-pub fn script_tape(s: Script, providers: u64, max_draws: u64) -> List[u64] {
+/// Appends the words and list continuations consumed by script_gen, reserved
+/// before the first write.
+pub fn script_tape(mut out: List[u64], s: Script, providers: u64, max_draws: u64) {
     assert(list.len(s.streams) == providers)
-    let mut tape: List[u64] = list.new()
-    list.push(mut tape, s.tail_seed)
+    let mut len = 1u64
     for stream in s.streams {
         assert(list.len(stream) <= max_draws)
-        for word in stream {
-            list.push(mut tape, 1)
-            list.push(mut tape, word)
-        }
-        if list.len(stream) < max_draws {
-            list.push(mut tape, 0)
+        len += 2 * list.len(stream) + if list.len(stream) < max_draws {
+            1
+        } else {
+            0
         }
     }
-    take tape
+    list.reserve(mut out, len)
+    list.push(mut out, s.tail_seed)
+    for stream in s.streams {
+        for word in stream {
+            list.push(mut out, 1)
+            list.push(mut out, word)
+        }
+        if list.len(stream) < max_draws {
+            list.push(mut out, 0)
+        }
+    }
 }

@@ -85,9 +85,12 @@ pub fn receipts_dropped(fs: Fs) -> u64 {
     fs.dropped
 }
 
-/// One `Torn` receipt per pending durable write the last `crash` reached.
-pub fn torn_writes(fs: Fs) -> List[sim.world.Receipt] {
-    clone(fs.torn)
+/// Appends one `Torn` receipt per pending durable write the last `crash` reached.
+pub fn torn_writes(fs: Fs, mut out: List[sim.world.Receipt]) {
+    list.reserve(mut out, list.len(fs.torn))
+    for r in fs.torn {
+        list.push(mut out, clone(r))
+    }
 }
 
 /// The pending name changes at or before the last `crash`'s cut, in
@@ -1239,10 +1242,12 @@ pub fn serve_tapped(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: S
     let _ = serve_with(mut fs, mut plan, c, take port, Some(take tap), None, None)
 }
 
-/// Returns successful file changes and barriers when the mount closes.
-pub fn serve_observed(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[DirOp]) ->
-    List[IoEvent] waits {
-    option.unwrap(serve_with(mut fs, mut plan, c, take port, None, Some(list.new()), None))
+/// Appends successful file changes and barriers to `out` as they happen and
+/// returns when the mount closes.
+pub fn serve_observed(mut fs: Fs, mut out: List[IoEvent], mut plan: sim.world.Plan, c: Clock,
+    take port: Served[DirOp]) waits {
+    let trace = replace(mut out, list.new())
+    out = option.unwrap(serve_with(mut fs, mut plan, c, take port, None, Some(take trace), None))
 }
 
 /// Pauses the next direct write after a permit is supplied. The request is

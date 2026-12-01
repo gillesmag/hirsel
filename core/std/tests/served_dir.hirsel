@@ -303,7 +303,8 @@ fn torn_write(tasks: Tasks, c: Clock, mode: u64, keep: (u64, u64), sync: bool, w
     list.push(mut streams, take words)
     let mut cut = sim.world.plan_from(sim.world.Script(tail_seed: 0, streams: take streams), 0)
     sim.fs.crash(mut image, mut cut)
-    let torn = sim.fs.torn_writes(image)
+    let mut torn: List[sim.world.Receipt] = list.new()
+    sim.fs.torn_writes(image, mut torn)
     if sync {
         if list.len(torn) != 0 {
             return 8

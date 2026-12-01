@@ -881,8 +881,10 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     let Some(tape) = capture else {
         fail("scale_sim: SM1 tape missing")
     }
-    let ndjson = result.unwrap(std.sim.trace.ndjson(tape))
-    let itf = result.unwrap(std.sim.trace.itf(tape, None))
+    let mut ndjson = string.new()
+    result.unwrap(std.sim.trace.ndjson(tape, mut ndjson))
+    let mut itf = string.new()
+    result.unwrap(std.sim.trace.itf(tape, mut itf, None))
     let mut lines: u64 = 0u64
     string.each_line(ndjson, scoped fn(line: String) {
         region r_nd {

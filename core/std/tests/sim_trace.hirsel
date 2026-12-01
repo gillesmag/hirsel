@@ -60,7 +60,8 @@ fn trace_formats_preserve_integer_states() -> bool {
     let Some(tape) = capture else {
         return false
     }
-    let lines = result.unwrap(sim.trace.ndjson(tape))
+    let mut lines = string.new()
+    result.unwrap(sim.trace.ndjson(tape, mut lines))
     let mut expected_ndjson: String =
         "{\"seed\":71,\"index\":0,\"event\":{\"tag\":\"Propose\",\"value\":9007199254740993},\"actions\":[\"reply\\n\"],\"state\":{\"epoch\":9007199254740993,\"delta\":-9007199254740993}}\n"
     string.push(mut expected_ndjson,
@@ -80,7 +81,8 @@ fn trace_formats_preserve_integer_states() -> bool {
     }
     let types = sim.trace.Types(event: "Propose(Int) | Finish(Bool)", actions: "Seq(Str)",
         state: "{ epoch: Int, delta: Int }")
-    let itf = result.unwrap(sim.trace.itf(tape, Some(take types)))
+    let mut itf = string.new()
+    result.unwrap(sim.trace.itf(tape, mut itf, Some(take types)))
     let mut expected_itf: String =
         "{\"#meta\":{\"seed\":{\"#bigint\":\"71\"},\"varTypes\":{\"event\":\"Propose(Int) | Finish(Bool)\",\"actions\":\"Seq(Str)\",\"state\":\"{ epoch: Int, delta: Int }\"}},\"vars\":[\"event\",\"actions\",\"state\"],\"states\":["
     string.push(mut expected_itf,

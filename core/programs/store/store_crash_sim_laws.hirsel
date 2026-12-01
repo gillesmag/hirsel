@@ -852,7 +852,8 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTr
         let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) =
             channel.new(CSIM_TAP)
         st.tap = Some(take rx)
-        st.ev.seen = std.sim.fs.torn_writes(image)
+        list.clear(mut st.ev.seen)
+        std.sim.fs.torn_writes(image, mut st.ev.seen)
         let (root, server) = sim_disk_mount_tapped(tasks, c, take image, csim_mount_plan(plan,
             world_seed, epoch), CSIM_ROOM, Some(take tx))
         let mut power = false

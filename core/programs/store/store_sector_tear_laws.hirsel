@@ -343,7 +343,8 @@ fn st_cut_case(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, image: std.
     let mut crashed = take stopped
     let mut cut = st_cut(mode, hit.receipt.len / std.sim.fs_disk.SECTOR)
     std.sim.fs.crash(mut crashed, mut cut)
-    let torn = std.sim.fs.torn_writes(crashed)
+    let mut torn: List[std.sim.world.Receipt] = list.new()
+    std.sim.fs.torn_writes(crashed, mut torn)
     let whole = st_check_torn(torn, hit, mode, wide)?
     // The oracle's evidence as the crash sim gathers it: the refusal drained
     // with two worlds recorded, a dropped Db, then the next mount's Torn
@@ -559,7 +560,9 @@ fn test_store_name_subset_checkpoint(tasks: Tasks, c: Clock) -> Result[(), Strin
         let mut whole: std.sim.fs.Fs = clone(stopped)
         let mut keep_all = nc_cut(None, 0)
         std.sim.fs.crash(mut whole, mut keep_all)
-        if list.len(std.sim.fs.torn_writes(whole)) != 0 {
+        let mut torn: List[std.sim.world.Receipt] = list.new()
+        std.sim.fs.torn_writes(whole, mut torn)
+        if list.len(torn) != 0 {
             continue
         }
         let pending = std.sim.fs.name_changes(whole)

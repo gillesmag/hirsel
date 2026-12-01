@@ -18,7 +18,8 @@ fn sim_disk_serve(take mount: SimDiskMount) -> std.sim.fs.Fs waits {
         Some(Faults(take sender)) => std.sim.fs.serve_tapped(mut image, mut plan, clock, take port,
             take sender),
         Some(IoOrder(take sender)) => {
-            let trace = std.sim.fs.serve_observed(mut image, mut plan, clock, take port)
+            let mut trace: List[std.sim.fs.IoEvent] = list.new()
+            std.sim.fs.serve_observed(mut image, mut trace, mut plan, clock, take port)
             let _ = channel.send(sender, take trace)
         },
         None => std.sim.fs.serve(mut image, mut plan, clock, take port),

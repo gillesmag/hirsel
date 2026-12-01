@@ -167,7 +167,9 @@ fn rooted(service: Loopback, req: sim.s3_wire.WireRequest, raw_target: String, b
     let Ok(tag) = secret.hmac_sha256(prover, proof_message(string.as_bytes(auth))) else {
         return None
     }
-    Some(sim.s3_wire.hex(tag))
+    let mut text = string.new()
+    sim.s3_wire.hex(mut text, tag)
+    Some(take text)
 }
 
 type Service: send {
@@ -294,10 +296,9 @@ fn text_number(n: u64) -> String {
 fn list_objects(objects: Map[String, Object], query: Map[String, String]) -> Response {
     let mut prefix = string.from("")
     if let Some(raw) = map.get(query, "prefix") {
-        let Some(take value) = sim.s3_wire.decode(raw) else {
+        if !sim.s3_wire.decode(mut prefix, raw) {
             return error(400, "InvalidArgument")
         }
-        prefix = take value
     }
     let mut after = string.from("")
     let start = if map.get(query, "continuation-token") != None {
@@ -306,10 +307,9 @@ fn list_objects(objects: Map[String, Object], query: Map[String, String]) -> Res
         map.get(query, "start-after")
     }
     if let Some(raw) = start {
-        let Some(take value) = sim.s3_wire.decode(raw) else {
+        if !sim.s3_wire.decode(mut after, raw) {
             return error(400, "InvalidArgument")
         }
-        after = take value
     }
     let limit = if let Some(raw) = map.get(query, "max-keys") {
         let Some(n) = sim.s3_wire.u64_field(raw) else {
@@ -326,7 +326,9 @@ fn list_objects(objects: Map[String, Object], query: Map[String, String]) -> Res
     let mut count = 0u64
     let mut truncated = false
     let mut last = string.from("")
-    for key in sim.s3_wire.sorted_keys(objects) {
+    let mut keys: List[String] = list.new()
+    sim.s3_wire.sorted_keys(mut keys, objects)
+    for key in keys {
         if string.starts_with(key, prefix) && order.compare(key, after) == Greater {
             if count == limit {
                 truncated = limit != 0
@@ -358,10 +360,9 @@ fn list_objects(objects: Map[String, Object], query: Map[String, String]) -> Res
 fn list_uploads(uploads: Map[String, Upload], query: Map[String, String]) -> Response {
     let mut prefix = string.from("")
     if let Some(raw) = map.get(query, "prefix") {
-        let Some(take value) = sim.s3_wire.decode(raw) else {
+        if !sim.s3_wire.decode(mut prefix, raw) {
             return error(400, "InvalidArgument")
         }
-        prefix = take value
     }
     let limit = if let Some(raw) = map.get(query, "max-uploads") {
         let Some(n) = sim.s3_wire.u64_field(raw) else {
@@ -371,25 +372,20 @@ fn list_uploads(uploads: Map[String, Upload], query: Map[String, String]) -> Res
     } else {
         1000
     }
-    let marker = match map.get(query, "key-marker") {
-        Some(raw) => {
-            let Some(take decoded) = sim.s3_wire.decode(raw) else {
-                return error(400, "InvalidArgument")
-            }
-            take decoded
-        },
-        None => string.new(),
+    let mut marker = string.new()
+    if let Some(raw) = map.get(query, "key-marker") {
+        if !sim.s3_wire.decode(mut marker, raw) {
+            return error(400, "InvalidArgument")
+        }
     }
-    let upload_marker = match map.get(query, "upload-id-marker") {
-        Some(raw) => {
-            let Some(take decoded) = sim.s3_wire.decode(raw) else {
-                return error(400, "InvalidArgument")
-            }
-            take decoded
-        },
-        None => string.new(),
+    let mut upload_marker = string.new()
+    if let Some(raw) = map.get(query, "upload-id-marker") {
+        if !sim.s3_wire.decode(mut upload_marker, raw) {
+            return error(400, "InvalidArgument")
+        }
     }
-    let mut all = sim.s3_wire.sorted_keys(uploads)
+    let mut all: List[String] = list.new()
+    sim.s3_wire.sorted_keys(mut all, uploads)
     list.sort(mut all, scoped fn(a: String, b: String) -> Order {
         let first = option.unwrap(map.get(uploads, a))
         let second = option.unwrap(map.get(uploads, b))
@@ -443,7 +439,8 @@ fn list_uploads(uploads: Map[String, Upload], query: Map[String, String]) -> Res
 
 fn put(mut bucket: Bucket, req: sim.s3_wire.WireRequest, request: u64, take data: Bytes,
     take meta: Map[String, String]) -> String {
-    let tag = sim.s3_wire.etag(data)
+    let mut tag = string.new()
+    sim.s3_wire.etag(mut tag, data)
     let key = view req.target.key
     sim.s3_history.record(mut bucket.head_writes, request, key, req.fields, tag, data)
     map.insert(mut bucket.objects, string.from(key), Object(data: take data, etag: clone(tag),
@@ -465,7 +462,8 @@ fn begin(mut bucket: Bucket, req: sim.s3_wire.WireRequest) -> Response {
 }
 
 fn put_part(mut upload: Upload, n: u64, take body: Bytes) -> Response {
-    let tag = sim.s3_wire.etag(body)
+    let mut tag = string.new()
+    sim.s3_wire.etag(mut tag, body)
     map.insert(mut upload.parts, n, Object(data: take body, etag: clone(tag), metadata: map.new()))
     let mut response = reply(200, "")
     map.insert(mut response.fields, string.from("ETag"), take tag)
@@ -793,7 +791,9 @@ fn respond(mut peer: Peer, response: Response, head: bool) {
         list.len(response.body)
     })
     string.push(mut line, "\r\n")
-    for name in sim.s3_wire.sorted_keys(response.fields) {
+    let mut names: List[String] = list.new()
+    sim.s3_wire.sorted_keys(mut names, response.fields)
+    for name in names {
         string.push(mut line, name)
         string.push(mut line, ": ")
         if let Some(value) = map.get(response.fields, name) {
@@ -864,10 +864,12 @@ fn received(gate: Gate, mut bucket: Bucket, mut peer: Peer, clock: Clock) -> Opt
             }
         }
         if let ResetBeforeBody = peer.fault {
-            let raw = sim.s3_wire.piece(peer.incoming, peer.head.target.start, peer.head.target.end)
+            let mut raw = string.new()
+            sim.s3_wire.piece(mut raw, peer.incoming, peer.head.target.start, peer.head.target.end)
             if let Some(path) = routed_target(gate, raw) {
                 if let Some(uri) = sim.s3_wire.parse_target(path) {
-                    let method = sim.s3_wire.piece(peer.incoming, peer.head.method.start,
+                    let mut method = string.new()
+                    sim.s3_wire.piece(mut method, peer.incoming, peer.head.method.start,
                         peer.head.method.end)
                     let target = request_key(method, uri)
                     record(mut bucket, peer.request, target, 0, false, clock)
@@ -896,13 +898,15 @@ fn received(gate: Gate, mut bucket: Bucket, mut peer: Peer, clock: Clock) -> Opt
     if list.len(peer.incoming) - peer.head.end < size {
         return None
     }
-    let method = sim.s3_wire.piece(peer.incoming, peer.head.method.start, peer.head.method.end)
+    let mut method = string.new()
+    sim.s3_wire.piece(mut method, peer.incoming, peer.head.method.start, peer.head.method.end)
     let head = method == "HEAD"
     if list.len(peer.incoming) - peer.head.end != size {
         respond(mut peer, error(400, "InvalidRequest"), head)
         return None
     }
-    let raw_target = sim.s3_wire.piece(peer.incoming, peer.head.target.start, peer.head.target.end)
+    let mut raw_target = string.new()
+    sim.s3_wire.piece(mut raw_target, peer.incoming, peer.head.target.start, peer.head.target.end)
     let Some(take path) = routed_target(gate, raw_target) else {
         respond(mut peer, error(404, "NoSuchBucket"), head)
         return None
@@ -1256,9 +1260,9 @@ fn control(mut schedule: Schedule, mut port: Served[NetOp], take call: Call[NetO
 
 /// Resets a cut node's connections and drops its held requests unapplied.
 fn sever(config: Config, mut schedule: Schedule, mut bucket: Bucket, mut peers: Map[u64, Peer],
-    mut port: Served[NetOp], take call: Call[NetOp], take change: Option[List[u64]], clock: Clock,
+    mut port: Served[NetOp], take call: Call[NetOp], applied: bool, ids: List[u64], clock: Clock,
     mut withdrawn: u64) waits {
-    let Some(take ids) = take change else {
+    if !applied {
         let _ = answer(mut port, take call, Failed(Denied))
         return
     }
@@ -1387,10 +1391,13 @@ pub fn serve(tasks: Tasks, network: Net, n: Config, mut plan: sim.world.Plan, cl
     while let Some(take call) = provide.next(mut port) {
         let op = provide.net_op(call)
         match op {
-            ConnectUnix(root, path) => match sim.s3_node.command(mut nodes, call, root, path) {
-                Some(take change) => sever(n, mut schedule, mut bucket, mut peers, mut port,
-                    take call, take change, clock, mut withdrawn),
-                None => control(mut schedule, mut port, take call, root, path),
+            ConnectUnix(root, path) => {
+                let mut severs: List[u64] = list.new()
+                match sim.s3_node.command(mut nodes, mut severs, call, root, path) {
+                    Some(applied) => sever(n, mut schedule, mut bucket, mut peers, mut port,
+                        take call, applied, severs, clock, mut withdrawn),
+                    None => control(mut schedule, mut port, take call, root, path),
+                }
             },
             Connect(addr: addr, ..) => {
                 list.push(mut connects, (addr, host.mono_ns(clock)))
@@ -1479,7 +1486,9 @@ fn report(take bucket: Bucket, attempts: u64, withdrawn: u64, take connects: Lis
     let Bucket(head_writes: take head_writes, requests: take requests, objects: take objects,
         uploads: take uploads, next_upload, writes, fragment_trace, ..) = take bucket
     let mut pending: List[String] = list.with_capacity(map.len(uploads))
-    for id in sim.s3_wire.sorted_keys(uploads) {
+    let mut ids: List[String] = list.new()
+    sim.s3_wire.sorted_keys(mut ids, uploads)
+    for id in ids {
         list.push(mut pending, clone(option.unwrap(map.get(uploads, id)).key))
     }
     Report(head_writes: take head_writes, requests: take requests, connects: take connects,

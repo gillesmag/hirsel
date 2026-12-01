@@ -727,7 +727,10 @@ pub fn recovery_diagnostic(failure: RecoveryFailure) -> String {
     let mut capture: Option[std.sim.trace.Tape[RecoveryFailure, (), ()]] = Some(result.unwrap(
         std.sim.trace.start(failure.seed)))
     result.unwrap(std.sim.trace.record(mut capture, failure, list.new(), ()))
-    result.unwrap(std.sim.trace.ndjson(option.unwrap(take capture)))
+    let tape = option.unwrap(take capture)
+    let mut text = string.new()
+    result.unwrap(std.sim.trace.ndjson(tape, mut text))
+    take text
 }
 
 fn safety_failure(audit: RecoveryAudit, take reason: String, input: RecoveryInput) {

@@ -62,9 +62,9 @@ pub fn receive[T](mut q: Queue[T], to: u64) -> Option[Message[T]] {
     None
 }
 
-/// The seed, clock pauses and named message holds on one line.
-pub fn repro[T](q: Queue[T], clocks: sim.world.Clocks) -> String {
-    let mut out = sim.world.repro(clocks)
+/// Appends the seed, clock pauses and named message holds on one line.
+pub fn repro[T](q: Queue[T], mut out: String, clocks: sim.world.Clocks) {
+    sim.world.repro(clocks, mut out)
     for h in q.holds {
         string.push(mut out, "; hold ")
         json.push_quoted(mut out, h.name)
@@ -75,5 +75,4 @@ pub fn repro[T](q: Queue[T], clocks: sim.world.Clocks) -> String {
         string.push(mut out, " until ")
         json.push_quoted(mut out, h.until)
     }
-    take out
 }
