@@ -85,8 +85,8 @@ pub fn transact_via_participating[G: send, H: shareable + inert + send, S: codec
     let ce: std.codec.Codec[E] = std.codec.of()
     let cs: std.codec.Codec[S] = std.codec.of()
     let carried: std.codec.Codec[Result[R, E]] = std.codec.of()
-    let (take key, take d) = entry_described(r, code.identity(definition), scoped fn() -> Result[(
-        Bytes, Exported), RegisterError] {
+    let (take key, take d) = entry_described(scoped fn() -> Result[(Bytes, Exported),
+        RegisterError] {
         Ok(describe_transact(code.identity(definition), code.revision(definition), Participating,
             ca, carried) ?=> |_| Bounds)
     })?

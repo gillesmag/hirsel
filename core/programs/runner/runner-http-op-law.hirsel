@@ -384,9 +384,9 @@ fn http_op_cycle(directory: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, plac
     let drive = HttpOpDrive(actions: take to, publisher: post(mail), net: n, clock: c, random: r,
         tasks: tasks, place: place, previous: take previous, stage: stage, birth: birth)
     let work = task.spawn(tasks, bytes 16777216u64, take drive, http_op_drive)
-    result.unwrap(run_head(take db, take registry_copy, take handles, placing_at(place,
-        HTTP_LAW_PLACE_BYTES), HTTP_LAW_PLACE_BYTES, take inbox, take mail, tasks, 1048576u64, None,
-        None))
+    result.unwrap(run_head(take db, take registry_copy, take handles, result.unwrap(placed(place,
+        HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take inbox, take mail,
+        tasks, 1048576u64, None, None))
     match task.join(take work) {
         Ok(()) => (),
         Error(Failed(causes)) => fail(http_law_cause(causes)),

@@ -24,7 +24,6 @@ pub enum RegisterRefusal {
     Bounds,
     RoomBounds,
     InvalidBinding,
-    Diverged,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -117,7 +116,6 @@ impl Storage {
             3 => RegisterRefusal::Bounds,
             4 => RegisterRefusal::RoomBounds,
             5 => RegisterRefusal::InvalidBinding,
-            6 => RegisterRefusal::Diverged,
             _ => return Err(ActivationError::Contract),
         };
         Err(ActivationError::Refused(refused))

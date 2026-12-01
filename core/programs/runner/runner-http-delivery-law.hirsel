@@ -942,9 +942,9 @@ fn delivery_carry_cycle(dir: Dir, time: Clock, random: Random, tasks: Tasks, net
     let seed = DeliveryCarryDrive(head: take head, publisher: post(mail), clock: time, random,
         tasks, net, stage, birth)
     let work = task.spawn(tasks, bytes 16777216u64, take seed, delivery_carry_drive)
-    let started = run_head(take db, take reg, take handles, placing_at(definition,
-        HTTP_LAW_PLACE_BYTES), HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64,
-        None, None)
+    let started = run_head(take db, take reg, take handles, result.unwrap(placed(definition,
+        HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take requests, take mail,
+        tasks, 1048576u64, None, None)
     if let Error(take problem) = started {
         fail(start_text(Open(take problem)))
     }
@@ -1118,9 +1118,9 @@ fn http_invisible_retry_keeps_one_effect(d: Dir, random: Random, tasks: Tasks, n
     let seed = KeyedHorizonDrive(head: take head, publisher: post(mail), clock: time,
         hand: take wall, random, tasks, net)
     let work = task.spawn(tasks, bytes 16777216u64, take seed, invisible_retry_drive)
-    let started = run_head(take db, take reg, take handles, placing_at(definition,
-        HTTP_LAW_PLACE_BYTES), HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64,
-        None, None)
+    let started = run_head(take db, take reg, take handles, result.unwrap(placed(definition,
+        HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take requests, take mail,
+        tasks, 1048576u64, None, None)
     if let Error(take problem) = started {
         fail(start_text(Open(take problem)))
     }

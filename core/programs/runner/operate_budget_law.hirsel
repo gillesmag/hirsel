@@ -105,9 +105,19 @@ fn capture_budget_config(c: Clock, r: Random, tasks: Tasks, n: Net, endpoint: St
     take config
 }
 
+// The Store a launch of `p` would size when its own task registers the place.
+fn place_store[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S]) -> Result[(
+    store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan)), StartError] waits {
+    let n_place = launch_n_place(p)
+    reserve_place_store(shape_of(placed(p.place, n_place)), operator.defaults(), p, n_place,
+        n_place, false, scoped fn(short: store.Shortage, cap: Capacity) -> () waits {
+        report_store_shortage(None, short, cap)
+    })
+}
+
 fn bucket_budget_at_limit(take config: PlaceConfig[(), (), ()]) -> Result[(u64, u64),
     StartError] waits {
-    let (_, share, total, _, _) = place_store(placing_of(config), config, None, true)?
+    let (_, share, total, _, _) = place_store(config)?
     Ok((share, total))
 }
 
@@ -117,13 +127,13 @@ fn budget_task(n: u64) -> u64 {
 
 // The fixture's charge, term by term (RUNNER-SPEC §12.1 "Store sizes"), from its declared
 // limits and the tasks and channels each part makes.
-// Head: 256 KiB Registry + the publisher's own 256 KiB Registry beside its 1 MiB staging,
-// then its own bytes: three 64 KiB relays, the 4 KiB claim timer, the 65-slot inbox, the
+// Head: the publisher's 1 MiB staging, then its own bytes: three 64 KiB relays, the 4 KiB claim timer, the 65-slot inbox, the
 // pause and wall alarms, 256 KiB of state and the call reserve's cause cell (no entries).
 // Serving: the supervisor (64 KiB state + one owner at 6,711, 1,024 pending tokens,
 // a 29-slot inbox, the 8 KiB acceptor, 16 refusal tasks of 16 KiB, the
-// pool record, 64 KiB n_service) + the 64 KiB owner floor + 256 KiB for the Registry +
-// the 4 MiB pool. Operate holds 256 KiB and keeps 64 KiB plus the Template's 256 KiB.
+// pool record, 64 KiB n_service) + the 64 KiB owner floor + the 4 MiB pool. No task
+// registers again, so none holds a Registry term. Operate holds 256 KiB and keeps 64 KiB
+// plus the 256 KiB registration of the activation its own task made.
 // Front: one owner and its refusal slot make two connections, each with an 8 KiB row,
 // a 128 KiB reader and a 64 KiB writer. A link frame is the 256 KiB WebSocket frame
 // plus its 128-byte header. The link's reader and writer each hold two frames. The
@@ -150,11 +160,11 @@ fn budget_runner_bytes() -> u64 {
     let head_own = 3u64 * budget_task(65536u64) + budget_task(4096u64) + option.unwrap(
         charge.channel(bytes[HeadInput], 65u64)) + 2u64 * budget_task(4096u64) + 262144u64 +
         option.unwrap(charge.block(bytes[()], 0u64))
-    let head = 262144u64 + (262144u64 + 1048576u64) + head_own
+    let head = 1048576u64 + head_own
     let supervisor = 65536u64 + 6711u64 + option.unwrap(charge.channel(bytes[()], 1024u64)) +
         option.unwrap(charge.channel(bytes[ServeInput], 29u64)) + budget_task(8192u64) + 16u64 *
         budget_task(16384u64) + budget_task(0u64) + 65536u64
-    let serving = supervisor + 65536u64 + 262144u64 + 4194304u64
+    let serving = supervisor + 65536u64 + 4194304u64
     head + serving + budget_front_bytes() + 262144u64 + (65536u64 + 262144u64)
 }
 
@@ -202,8 +212,7 @@ fn budget_bucket_server(take input: (Listener, std.sim.s3.Loopback, Clock)) wait
 }
 
 fn seed_budget_bucket(take config: PlaceConfig[(), (), ()]) -> Result[store.StoreId, String] waits {
-    let (take options, _, _, _, _) = place_store(placing_of(config), config, None,
-        true) ?=> |problem| start_text(problem)
+    let (take options, _, _, _, _) = place_store(config) ?=> |problem| start_text(problem)
     let PlaceConfig(backing: take backing, clock: clock, random: random, tasks: tasks, ..) =
         take config
     let (take opened, _) = open_selected(take backing, options, tasks, clock,
@@ -284,15 +293,14 @@ fn exercise_local_budgets(take grants: (Dir, Clock, Random, Tasks, Net)) -> Resu
     }
     let expected_share = runtime.root_limit() - keyed_budget_runner_bytes()
     let memory = budget_config(memory_backing(), c, r, tasks, n)
-    let (_, share, memory_total, _, _) = place_store(placing_of(memory), memory, None,
-        true) ?=> |problem| start_text(problem)
+    let (_, share, memory_total, _, _) = place_store(memory) ?=> |problem| start_text(problem)
     if share != expected_share || memory_total != expected_share {
         return Error("L60: Memory share")
     }
     open_sized_place(take memory, 0u64)?
     let disk = budget_config(temp_backing(d), c, r, tasks, n)
-    let (disk_sizes, disk_share, disk_total, _, _) = place_store(placing_of(disk), disk, None,
-        true) ?=> |problem| start_text(problem)
+    let (disk_sizes, disk_share, disk_total, _, _) = place_store(disk) ?=> |problem| start_text(
+        problem)
     let disk_plan = result.unwrap(store.planned(Directory, expected_share, disk.sizes))
     let planned = result.unwrap(store.writer_sizes(store.planned_opening(disk_plan)))
     let resolved = result.unwrap(store.writer_sizes(disk_sizes))
@@ -305,11 +313,11 @@ fn exercise_local_budgets(take grants: (Dir, Clock, Random, Tasks, Net)) -> Resu
 }
 
 fn default_disk_share_with_room(config: PlaceConfig[(), (), ()], available: u64) -> u64 waits {
-    let made = placing_of(config)
+    let made = shape_of(placed(config.place, launch_n_place(config)))
     result.unwrap(bound bytes available {
-        let (take opening, _, _, _, _) = result.unwrap(reserve_place_store(made, config,
-            launch_n_place(config), true, true, scoped fn(short: store.Shortage, cap: Capacity) ->
-            () waits {
+        let (take opening, _, _, _, _) = result.unwrap(reserve_place_store(made,
+            operator.defaults(), config, launch_n_place(config), launch_n_place(config), true,
+            scoped fn(short: store.Shortage, cap: Capacity) -> () waits {
             report_store_shortage(None, short, cap)
         }))
         opening.share
@@ -362,8 +370,7 @@ fn operate_derived_budgets(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) ->
 
 fn reopen_cached_bucket(take config: PlaceConfig[(), (), ()], id: store.StoreId) -> Result[(),
     String] waits {
-    let (take options, _, _, _, _) = place_store(placing_of(config), config, None,
-        true) ?=> |problem| start_text(problem)
+    let (take options, _, _, _, _) = place_store(config) ?=> |problem| start_text(problem)
     let PlaceConfig(backing: take backing, clock: clock, random: random, tasks: tasks, ..) =
         take config
     let mut opening = take options
@@ -461,10 +468,10 @@ fn restored_publisher_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, en
         let rows = result.unwrap(store.table(mut owned, "data", std.codec.key_u64(),
             std.codec.of_u64()))
         let at = store.main_commit_version(owned)
-        let (take to, take publisher_task) = start_publisher(owned, true, LocalRegistration(
-            placing_at(code.describe(subs_place), 1048576u64)), 1048576u64, arc.new(Qh(
-            t: take rows)), result.unwrap(mailbox(8, RowsOnly)), tasks, 4194304u64, None,
-            None) ?=> |problem| start_text(Open(take problem))
+        let (take to, take publisher_task) = start_publisher(owned, true, result.unwrap(placed(
+            code.describe(subs_place), 1048576u64)), arc.new(Qh(t: take rows)), result.unwrap(
+            mailbox(8, RowsOnly)), tasks, 4194304u64, None, None) ?=> |problem| start_text(Open(
+            take problem))
         let who = fixture_owner(to, law_caller(1))
         fixture_subscribe(who, 1, query_key(code.describe(q1)), no_arg())
         let reply = result.unwrap(fixture_receive(who))
@@ -541,9 +548,9 @@ fn managed_directory_binds_recorded_frame(d: Dir, c: Clock, r: Random, tasks: Ta
             fail(take text)
         },
     }
-    let (take opening, _, _, _, _) = result.unwrap(reserve_place_store(placing_of(cfg), cfg,
-        launch_n_place(cfg), true, true, scoped fn(short: store.Shortage, cap: Capacity) ->
-        () waits {
+    let (take opening, _, _, _, _) = result.unwrap(reserve_place_store(shape_of(placed(cfg.place,
+        launch_n_place(cfg))), operator.defaults(), cfg, launch_n_place(cfg), launch_n_place(cfg),
+        true, scoped fn(short: store.Shortage, cap: Capacity) -> () waits {
         report_store_shortage(None, short, cap)
     }))
     let opened = result.unwrap(store.open(tasks, directory, c, r, opening))
@@ -602,7 +609,7 @@ fn fleet_http_refusal(take input: ()) -> StartError {
     let held: Bytes = list.with_capacity(65536)
     let records = option.unwrap(charge.task(bytes[()], 0)) + option.unwrap(charge.task(bytes[Result[
         (), HttpPlaceError]], 0))
-    let Error(cap) = check_http_place_grant(19276368 - records, 0, 0, 0, 0, 0, 0) else {
+    let Error(cap) = check_http_place_grant(19276368 - records, 0, 0, 0, 0, 0) else {
         fail("Fleet's 16 MiB child accepted a larger reservation")
     }
     if list.capacity(held) != 65536 {

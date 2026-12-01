@@ -85,8 +85,8 @@ type ManagedHead[G: send, H: shareable + inert + send, S: send]: send {
     tasks: Tasks,
     clock: Clock,
     random: Random,
-    head_registry: TaskRegistry[G, H],
-    publisher_registry: TaskRegistry[G, H],
+    head_registry: Registry[G, H],
+    publisher_registry: Registry[G, H],
     settings: operator.BoundPlace,
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
     n_place: u64,
@@ -284,10 +284,6 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
     let expected_store = fields.store_id
     let persistent = persistent_backing(backing)
     let mut opening = take options
-    let app_place = match head_registry {
-        LocalRegistration(local_placing) => Some(local_placing.place),
-        InstalledRegistration(_) => None,
-    }
     let mut head_source = Some(take head_registry)
     let mut registration: Option[(Registry[G, H], Bytes, ReleaseRecord)] = None
     if fields.wake {
@@ -309,8 +305,7 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
         if list.len(fields.revision) == 0u64 {
             return Error(Open(IdentityUnknown))
         }
-        let reg = task_registry(option.unwrap(replace(mut head_source, None))) ?=> |problem| Open(
-            Place(take problem))
+        let reg = option.unwrap(replace(mut head_source, None))
         let (take description, take record) = activation_of(reg, n_place, list.new(), release_image(
             fields)) ?=> |problem| Open(Place(take problem))
         opening.binding = Some(clone(record.binding))
@@ -354,8 +349,8 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
         Some((take reg, take description, take record)) => head_prepare_for(mut db, selection,
             persistent, Ok(take reg), schema, n_place, tasks, Some((take description, take record)),
             fields, None),
-        None => head_prepare_for(mut db, selection, persistent, task_registry(option.unwrap(
-            take head_source)), schema, n_place, tasks, None, fields, None),
+        None => head_prepare_for(mut db, selection, persistent, Ok(option.unwrap(take head_source)),
+            schema, n_place, tasks, None, fields, None),
     }
     let (take prepared_reg, local, release) = match take prepared {
         Ok(take values) => take values,
@@ -407,17 +402,12 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
         None => None
     }
     if let Some(take routes) = take app_http {
-        let Some(place) = app_place else {
-            stop_grants(take running_grants)
-            let _ = close_store(take db)
-            return Error(Missing("HTTP routes for an installed registration"))
-        }
         let claim_grants = match running_grants {
             Some(running) => grant_claims_of(running),
             None => None
         }
-        if let Error(take problem) = prepare_place_http(db, mut reg, take routes, place, n_place,
-            settings, take claim_grants) {
+        if let Error(take problem) = prepare_place_http(db, mut reg, take routes, settings,
+            take claim_grants) {
             stop_grants(take running_grants)
             let _ = close_store(take db)
             return Error(take problem)
@@ -464,12 +454,12 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
 }
 
 fn run_head[G: send, H: shareable + inert + send](take db: store.Db, take r: Registry[G, H],
-    take h: H, placing: Placing[G, H], n_place: u64, take inbox: Receiver[HeadInput],
-    take mail: Mailbox, tasks: Tasks, n_publisher: u64, take drain: Option[HeadDrain],
-    take trigger_drive: Option[Box[TriggerDrive[G]]]) -> Result[Option[u64], OpenError] waits {
-    match publish_head(take db, take r, take h, LocalRegistration(share_placing(placing)),
-        placing.settings, n_place, inbox, take mail, tasks, n_publisher, drain, take trigger_drive,
-        None)? {
+    take h: H, take publisher_registry: Registry[G, H], settings: operator.BoundPlace, n_place: u64,
+    take inbox: Receiver[HeadInput], take mail: Mailbox, tasks: Tasks, n_publisher: u64,
+    take drain: Option[HeadDrain], take trigger_drive: Option[Box[TriggerDrive[G]]]) -> Result[
+    Option[u64], OpenError] waits {
+    match publish_head(take db, take r, take h, take publisher_registry, settings, n_place, inbox,
+        take mail, tasks, n_publisher, drain, take trigger_drive, None)? {
         Some((take hd, take publisher_task)) => serve_started_head(take hd, take publisher_task,
             take inbox, tasks, take drain),
         None => Ok(None),
@@ -477,11 +467,10 @@ fn run_head[G: send, H: shareable + inert + send](take db: store.Db, take r: Reg
 }
 
 fn publish_head[G: send, H: shareable + inert + send](take db: store.Db, take r: Registry[G, H],
-    take h: H, take publisher_registry: TaskRegistry[G, H], settings: operator.BoundPlace,
-    n_place: u64, inbox: Receiver[HeadInput], take mail: Mailbox, tasks: Tasks, n_publisher: u64,
-    drain: Option[HeadDrain], take trigger_drive: Option[Box[TriggerDrive[G]]],
-    take generations: Option[PublisherGenerations[G, H]]) -> Result[Option[(Head[G, H], Task[()])],
-    OpenError] waits {
+    take h: H, take publisher_registry: Registry[G, H], settings: operator.BoundPlace, n_place: u64,
+    inbox: Receiver[HeadInput], take mail: Mailbox, tasks: Tasks, n_publisher: u64, drain: Option[
+    HeadDrain], take trigger_drive: Option[Box[TriggerDrive[G]]], take generations: Option[
+    PublisherGenerations[G, H]]) -> Result[Option[(Head[G, H], Task[()])], OpenError] waits {
     let wake_to = match drain {
         Some(control) => Some(channel.sender(control.head_to)),
         None => None,
@@ -501,10 +490,10 @@ fn publish_head[G: send, H: shareable + inert + send](take db: store.Db, take r:
 }
 
 fn start_head[G: send, H: shareable + inert + send](take db: store.Db, take r: Registry[G, H],
-    take h: H, take publisher_registry: TaskRegistry[G, H], settings: operator.BoundPlace,
-    n_place: u64, take mail: Mailbox, tasks: Tasks, n_publisher: u64, take trigger_drive: Option[
-    Box[TriggerDrive[G]]], take generations: Option[PublisherGenerations[G, H]],
-    take wake_to: Option[Sender[HeadInput]]) -> Result[(Head[G, H], Task[()]), OpenError] waits {
+    take h: H, take publisher_registry: Registry[G, H], settings: operator.BoundPlace, n_place: u64,
+    take mail: Mailbox, tasks: Tasks, n_publisher: u64, take trigger_drive: Option[Box[TriggerDrive[
+    G]]], take generations: Option[PublisherGenerations[G, H]], take wake_to: Option[Sender[
+    HeadInput]]) -> Result[(Head[G, H], Task[()]), OpenError] waits {
     let mut owned = take db
     let recovery = match startup_claims(mut owned, r, settings) {
         Ok(take prepared) => take prepared,
@@ -533,8 +522,8 @@ fn start_head[G: send, H: shareable + inert + send](take db: store.Db, take r: R
             break
         }
     }
-    let publishing = start_publisher(owned, images, take publisher_registry, n_place, arc.share(
-        shared), take mail, tasks, n_publisher, take generations, take wake_to)
+    let publishing = start_publisher(owned, images, take publisher_registry, arc.share(shared),
+        take mail, tasks, n_publisher, take generations, take wake_to)
     let (out, publisher_task) = match take publishing {
         Ok(take started) => take started,
         Error(take problem) => {
@@ -648,4 +637,66 @@ fn finish_head[G: send, H: shareable + inert + send](take head: Head[G, H], take
     }
     close_store(take kept)?
     Ok(due)
+}
+
+pub fn place_head_selected[G: send, H: shareable + inert + send](take db: store.Db,
+    selection: Selection, place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    n_place: u64, schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    take inbox: Receiver[HeadInput], take mail: Mailbox, tasks: Tasks, n_publisher: u64) -> Result[
+    (), OpenError] waits {
+    let mut owned = take db
+    let persistent = store.is_disk(owned)
+    let mut made = activate_place(place, n_place)
+    let ended = place_head_on(take owned, selection, persistent, activation_owners(mut made),
+        schema, n_place, take inbox, take mail, tasks, n_publisher)
+    release_activation(take made)
+    take ended
+}
+
+// The head on the owners of the activation its caller made and releases after it.
+fn place_head_on[G: send, H: shareable + inert + send](take db: store.Db, selection: Selection,
+    persistent: bool, take owners: Result[ServingActivation[G, H], RegisterError], schema: StaticFn[
+    fn(mut store.Declare) -> Result[H, store.Error]], n_place: u64, take inbox: Receiver[HeadInput],
+    take mail: Mailbox, tasks: Tasks, n_publisher: u64) -> Result[(), OpenError] waits {
+    let mut owned = take db
+    let (take registered, take reads): (Result[Registry[G, H], RegisterError], Option[Registry[G,
+        H]]) = match take owners {
+        Ok(ServingActivation(registries: ServingRegistries(head: take head, publisher: take reading,
+            ..), ..)) => (Ok(take head), Some(take reading)),
+        Error(take problem) => (Error(take problem), None),
+    }
+    if let Ok(reg) = view registered {
+        let expects_events = match mail.from {
+            EventInbox(_) => true,
+            PlainInbox(_) => false,
+        }
+        if expects_events != has_event_entries(reg) {
+            let _ = close_store(take owned)
+            return Error(MailboxModeMismatch)
+        }
+    }
+    let prepared = head_prepare_registered(mut owned, selection, persistent, take registered,
+        schema, n_place, tasks, None)
+    let (r, h, _) = match take prepared {
+        Ok(take ready) => take ready,
+        Error(take problem) => {
+            let _ = close_store(take owned);
+            return Error(take problem)
+        },
+    }
+    let _ = run_head(take owned, take r, take h, option.unwrap(take reads), operator.defaults(),
+        n_place, take inbox, take mail, tasks, n_publisher, None, None)?
+    Ok(())
+}
+
+fn next_trigger_due(db: store.Db, tables: triggers.Tables) -> Result[Option[u64],
+    store.Error] waits {
+    let next = triggers.next_pending(store.reader(db, store.READER_PIN_MIN)?, store.snapshot(db),
+        tables, fn(id: triggers.Id) -> bool {
+        false
+    })?
+    Ok(match next {
+        Some(pending) => Some(triggers.due_time(pending)),
+        None => None
+    })
 }

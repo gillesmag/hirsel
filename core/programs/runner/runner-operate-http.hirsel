@@ -12,11 +12,11 @@ pub type HttpTriggers[G: send, H: shareable + inert + send, S: send]: send {
 }
 
 pub type HttpAllowances: shareable + send {
-    /// Required positive staging bytes, in addition to registration. The publisher must fund all admitted frames.
+    /// Required positive staging bytes. The publisher must fund all admitted frames.
     publisher_bytes: Option[u64],
     /// Required positive server grant in bytes. It must cover the relay, supervisors, connections and handovers and fit the host reservation.
     server_bytes: Option[u64],
-    /// Required positive factory grant per connection, in bytes. It must cover replay of the Place registration.
+    /// Required positive factory grant per connection, in bytes. It must cover the connection's adapters over the Place registration.
     state_bytes: Option[u64],
     /// Required positive request grant in bytes, up to the HTTP handler's allowance.
     request_bytes: Option[u64],
@@ -99,7 +99,9 @@ type HttpPlaceFront[G: send, H: shareable + inert + send]: send {
     routes: std.router.Router[HttpConnection[G, H]],
     plans: Arc[HttpRoutes],
     reads: HttpReadAccess,
-    placing: Placing[G, H],
+    handle: u64,
+    sessions: Registry[G, H],
+    session_hooks: bool,
     relay: Relay,
     outcome: Arc[std.json.JsonPlan],
     head: Sender[HeadInput],
@@ -125,12 +127,18 @@ pub fn operate_http[G: send, H: shareable + inert + send, S: send](take config: 
 pub fn operate_http_with_settings[G: send, H: shareable + inert + send, S: send](
     take config: HttpPlaceConfig[G, H, S], take stop: Receiver[()],
     settings: operator.BoundPlace) -> Result[(), HttpPlaceError] waits {
-    let activation = placed(config.place, config.n_place) ?=> |take problem| PlaceStart(Open(Place(
-        take problem)))
-    if !none(activation.lifecycle) {
-        return supervise_http_sessions(take config, take stop, settings, take activation)
+    let mut made = activate_place(config.place, config.n_place)
+    let served = match activation_owners(mut made) {
+        Ok(take owners) => if owners.rooms.session_hooks {
+            supervise_http_sessions(take config, take stop, settings, take owners)
+        } else {
+            operate_http_registered(take config, StopRequest(take stop), settings, take owners)
+        },
+        Error(take problem) => Error(PlaceStart(Open(Place(take problem)))),
     }
-    operate_http_registered(take config, StopRequest(take stop), settings, take activation)
+    // Both paths join the writer, the publisher and every connection before they return.
+    release_activation(take made)
+    take served
 }
 
 type HttpDrainNotice: send = Until(u64) | Finished
@@ -145,7 +153,7 @@ type HttpWriterJob[G: send, H: shareable + inert + send, S: send]: send {
     config: HttpPlaceConfig[G, H, S],
     stop: Receiver[u64],
     settings: operator.BoundPlace,
-    activation: Registry[G, H],
+    activation: ServingActivation[G, H],
     completion: HttpWriterCompletion
 }
 
@@ -162,7 +170,7 @@ fn run_http_writer[G: send, H: shareable + inert + send, S: send](take job: Http
 // that task so a held cleanup ticket cannot prevent a forced stop.
 fn supervise_http_sessions[G: send, H: shareable + inert + send, S: send](
     take config: HttpPlaceConfig[G, H, S], take stop: Receiver[()], settings: operator.BoundPlace,
-    take activation: Registry[G, H]) -> Result[(), HttpPlaceError] waits {
+    take activation: ServingActivation[G, H]) -> Result[(), HttpPlaceError] waits {
     let clock = config.clock
     let tasks = config.tasks
     let (notices, inbox): (Sender[HttpDrainNotice], Receiver[HttpDrainNotice]) = channel.new(2u64)
@@ -204,17 +212,16 @@ fn supervise_http_sessions[G: send, H: shareable + inert + send, S: send](
 
 // The server, publisher and Store coexist. The server pays its own connection and
 // handover reservations. Probe this task's available bytes after allocating its mailbox.
-fn check_http_place_grant(store_bytes: u64, n_place: u64, n_publisher: u64, n_server: u64,
-    claims: u64, head: u64, grants: u64) -> Result[(), Capacity] {
-    let publishing = add_place_bytes(n_publisher, n_place)?
-    let Some(pub_task) = charge.task(bytes[()], publishing) else {
-        return Error(Capacity(requested: publishing, available: 0u64))
+fn check_http_place_grant(store_bytes: u64, n_publisher: u64, n_server: u64, claims: u64, head: u64,
+    grants: u64) -> Result[(), Capacity] {
+    let Some(pub_task) = charge.task(bytes[()], n_publisher) else {
+        return Error(Capacity(requested: n_publisher, available: 0u64))
     }
     let Some(serve_task) = charge.task(bytes[Result[(), HttpPlaceError]], n_server) else {
         return Error(Capacity(requested: n_server, available: 0u64))
     }
     let mut total = store_bytes
-    for part in[n_place, claims, head, grants, pub_task, serve_task] {
+    for part in[claims, head, grants, pub_task, serve_task] {
         total = add_place_bytes(total, part)?
     }
     bound bytes total {
@@ -256,11 +263,14 @@ fn publisher_frame_slots(reads: u64, streams: u64, queue: u64) -> Option[u64] {
 
 fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
     take config: HttpPlaceConfig[G, H, S], take stop: HttpStopInput, settings: operator.BoundPlace,
-    take activation: Registry[G, H]) -> Result[(), HttpPlaceError] waits {
+    take owners: ServingActivation[G, H]) -> Result[(), HttpPlaceError] waits {
+    let ServingActivation(handle, rooms: folded, registries: ServingRegistries(
+        head: take activation, publisher: take publisher_registry, sessions: take session_seed, ..),
+        ..) = take owners
     let HttpPlaceConfig(backing: take backing, options: take options, selection: take selection,
-        place, schema, front: take front, raw: take raw, managed: take managed, http: take http,
-        err, relay, grants: take grants, triggers: take triggering, clock, tasks, random, n_place,
-        allowances) = take config
+        schema, front: take front, raw: take raw, managed: take managed, http: take http, err,
+        relay, grants: take grants, triggers: take triggering, clock, tasks, random, n_place,
+        allowances, ..) = take config
     let selected_funds = operator.http_allowances(settings, allowances) ?=> PlaceStart
     let funds = http_funding(selected_funds) ?=> PlaceStart
     let HttpFunding(publisher_bytes: n_publisher, server_bytes: n_server, state_bytes,
@@ -280,10 +290,6 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
             limit: 4u64))))
     }
     check_http_config(http, has_subscriptions, stream_queue) ?=> Server
-    if state_bytes < n_place {
-        return Error(PlaceStart(Exceeds(Bound(name: "place.state_bytes", value: n_place,
-            limit: state_bytes))))
-    }
     if request_bytes > http.handler_bytes {
         return Error(PlaceStart(Exceeds(Bound(name: "place.request_bytes", value: request_bytes,
             limit: http.handler_bytes))))
@@ -327,8 +333,7 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
             requested: 0xffffffffffffffffu64, available: n_place)))))
     }
     let attempting = !none(policy.attempt)
-    let own = head_own_bytes(fold_rooms(activation), attempting) ?=> |c| PlaceStart(
-        hosting_shortage(c))
+    let own = head_own_bytes(folded, attempting) ?=> |c| PlaceStart(hosting_shortage(c))
     let minting = registered_grant_bytes(policy) ?=> |c| PlaceStart(hosting_shortage(c))
     let watching = bind_reader_bytes(verifier) ?=> |c| PlaceStart(hosting_shortage(c))
     let grant = add_place_bytes(minting, watching) ?=> |c| PlaceStart(hosting_shortage(c))
@@ -388,7 +393,7 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
             limit: n_server))))
     }
     let outcome = http_outcome_plan()
-    check_http_place_grant(options.share, n_place, n_publisher, n_server, claims, own,
+    check_http_place_grant(options.share, n_publisher, n_server, claims, own,
         grant) ?=> |c| PlaceStart(hosting_shortage(c))
     let (take db, take temporary) = open_selected(take backing, options, tasks, clock,
         random) ?=> |take problem| PlaceStart(backing_start_error(take problem))
@@ -421,7 +426,8 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
             return Error(take problem)
         },
     }
-    let placing = with_place_settings(registered_placing(place, n_place, registered), settings)
+    let mut session_registry = take session_seed
+    session_registry.t = arc.share(registered.t)
     let starting = watch_start(grant_start(take policy), verifier)
     let attempt_to = match starting.attempt {
         Some(m) => Some(channel.sender(m.to)),
@@ -452,8 +458,8 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
         },
     }
     let (take head, take publishing) = match start_head(take owned, take registered, take handles,
-        LocalRegistration(share_placing(placing)), placing.settings, n_place, take mail, tasks,
-        n_publisher, take drive, None, Some(channel.sender(head_to))) {
+        take publisher_registry, settings, n_place, take mail, tasks, n_publisher, take drive, None,
+        Some(channel.sender(head_to))) {
         Ok(take started) => take started,
         Error(take problem) => {
             let _ = task.cancel_join(take relaying)
@@ -466,9 +472,10 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
         None => None,
     }
     let job = HttpPlaceFront(front: take front, http: take http, err, routes: take routes,
-        plans: take plans, reads: take reads, placing: take placing, relay: take endpoint,
-        outcome: take outcome, head: take head_to, binding: take binding, claims: grant_claims_of(
-        mints), clock, tasks, random, state_bytes, request_bytes, stream_queue, stop: take stop)
+        plans: take plans, reads: take reads, handle, sessions: take session_registry,
+        session_hooks: folded.session_hooks, relay: take endpoint, outcome: take outcome,
+        head: take head_to, binding: take binding, claims: grant_claims_of(mints), clock, tasks,
+        random, state_bytes, request_bytes, stream_queue, stop: take stop)
     let result = serve_http_head(take head, take publishing, take inbox, tasks, n_server -
         relay_charge, take job)
     let _ = task.cancel_join(take relaying)
@@ -629,21 +636,21 @@ fn run_http_place_front[G: send, H: shareable + inert + send](take job: HttpPlac
 fn serve_http_place_front[G: send, H: shareable + inert + send](take job: HttpPlaceFront[G, H]) ->
     Result[(), HttpPlaceError] waits {
     let HttpPlaceFront(front: take front, http: take http, err, routes: take routes,
-        plans: take plans, reads: take reads, placing: take placing, relay: take endpoint,
-        outcome: take outcome, head: take head, binding: take supplied, claims: take claims, clock,
-        tasks, random, state_bytes, request_bytes, stream_queue, stop: take stop) = take job
+        plans: take plans, reads: take reads, handle, sessions: take seed, session_hooks,
+        relay: take endpoint, outcome: take outcome, head: take head, binding: take supplied,
+        claims: take claims, clock, tasks, random, state_bytes, request_bytes, stream_queue,
+        stop: take stop) = take job
     let slot_limit = order.min(WIRE_OWNER_LIMIT, int.saturating_add(http.conns_max,
         http.streams_max))
-    let sessions = match placing.made {
-        Ok(made) if made.1 .session_hooks => {
-            let (limits, take limiter) = start_admission_owner(tasks, clock, slot_limit)
-            let (to, take owner) = start_http_sessions(tasks, head, limits, slot_limit)
-            Some((take to, take owner, take limiter))
-        },
-        _ => None,
+    let sessions = if session_hooks {
+        let (limits, take limiter) = start_admission_owner(tasks, clock, slot_limit)
+        let (to, take owner) = start_http_sessions(tasks, head, limits, slot_limit)
+        Some((take to, take owner, take limiter))
+    } else {
+        None
     }
     let make: scoped[view] fn() -> HttpConnection[G, H] = fn() -> HttpConnection[G, H] {
-        let registered = result.unwrap(instantiate(placing))
+        let registered = session_owner(handle, seed)
         let compiled = arc.share(plans)
         let binding: Option[BindGrant[G]] = copy_bind_grant(supplied)
         let relay_copy = relay_endpoint(endpoint)
@@ -671,8 +678,8 @@ fn serve_http_place_front[G: send, H: shareable + inert + send](take job: HttpPl
     }
     let served = serve_http_planned(take front, clock, tasks, err, take http, take routes, plans,
         reads, state_bytes, make, stream_queue, Some(take from), outcome)
-    if let Some(take handle) = take watcher {
-        let _ = task.cancel_join(take handle)
+    if let Some(take watching) = take watcher {
+        let _ = task.cancel_join(take watching)
     }
     if let Some((take to_sessions, take owner, take limiter)) = take sessions {
         let _ = channel.send(to_sessions, ServeRetire)

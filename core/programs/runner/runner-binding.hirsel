@@ -453,17 +453,20 @@ fn embed_on_result(launch: LaunchEnv, take result: Result[Ended, StartError]) ->
     take result
 }
 
-fn operate_with_report[G: send, H: shareable + inert + send, S: send](take made: Placing[G, H],
+// Starts one Place on the activation its caller made in place. `held` is what this task
+// holds of that activation: n_place when it registered here, nothing when its host did.
+// The caller releases the activation after this returns, when every task has ended.
+fn operate_with_report[G: send, H: shareable + inert + send, S: send](mut made: Activation[G, H],
     take p: PlaceConfig[G, H, S], take stop: StopInput, status: Latest[Status],
     take watching: Option[Sender[Receiver[Phase]]], take observer: Option[StatusObserver],
-    report: Option[Stderr], registered: bool) -> Result[Ended, StartError] waits {
+    report: Option[Stderr], held: u64) -> Result[Ended, StartError] waits {
     let launch = launch_env()
     let mut cfg = take p
     if launch.embedded {
         cfg.listen = embed_dials()?
     }
-    let result = operate_with_report_body(launch, take made, take cfg, take stop, status,
-        take watching, take observer, report, registered)
+    let result = operate_with_report_body(launch, mut made, take cfg, take stop, status,
+        take watching, take observer, report, held)
     let funded: Result[Ended, StartError] = match take result {
         Error(Open(Store(Full(OpeningShare(cap))))) => Error(hosting_shortage(cap)),
         take other => take other,
@@ -472,9 +475,9 @@ fn operate_with_report[G: send, H: shareable + inert + send, S: send](take made:
 }
 
 fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launch: LaunchEnv,
-    take made: Placing[G, H], take p: PlaceConfig[G, H, S], take stop: StopInput, status: Latest[
+    mut made: Activation[G, H], take p: PlaceConfig[G, H, S], take stop: StopInput, status: Latest[
     Status], take watching: Option[Sender[Receiver[Phase]]], take observer: Option[StatusObserver],
-    report: Option[Stderr], registered: bool) -> Result[Ended, StartError] waits {
+    report: Option[Stderr], kept: u64) -> Result[Ended, StartError] waits {
     let n_place = if launch.n_place_explicit {
         launch.n_place
     } else {
@@ -488,14 +491,16 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
             None => None
         },
     }
-    if let Some(take problem) = serving_grant_refusal(made, p) {
+    let settings = operator.defaults()
+    let shape = activation_shape(made)
+    if let Some(take problem) = serving_grant_refusal(shape, p) {
         if let Some(_) = install {
             return finish_install(Error(Open(take problem)))
         }
         return Error(Open(take problem))
     }
     store_op_header(launch.store_op)?
-    let sized_store = reserve_place_store(made, p, n_place, registered, true, scoped fn(
+    let sized_store = reserve_place_store(shape, settings, p, n_place, kept, true, scoped fn(
         short: store.Shortage, cap: Capacity) -> () waits {
         if let DryRun = launch.store_op {
             let _ = launch_emit(string.as_bytes(shortage_text(short, cap)))
@@ -522,7 +527,8 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
     if let Some(selection) = install {
         // A hosted `InstallAt` has no fates, so a held run refuses it `Unsettled`
         // (RUNNER-SPEC CHANGES-v2.72); dev's `InstallFrom` releases.
-        return finish_install(operate_install(made, take p, take options, selection, n_place))
+        return finish_install(operate_install(head_owner(activation_owners(mut made)), take p,
+            take options, selection, n_place))
     }
     let installing = match p.selection {
         Install(_) => true,
@@ -531,16 +537,16 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
     }
     if installing {
         let selection: Selection = clone(p.selection)
-        let _ = operate_install(made, take p, take options, selection, n_place)?
+        let _ = operate_install(head_owner(activation_owners(mut made)), take p, take options,
+            selection, n_place)?
         return Ok(Unstarted)
     }
     let supplied: ServingFields = match p.startup {
         Some(startup) => clone(startup.fields),
         None => standalone_fields(launch),
     }
-    let settings: operator.BoundPlace = clone(made.settings)
-    let registries = ServingRegistries(head: LocalRegistration(share_placing(made)),
-        publisher: LocalRegistration(share_placing(made)), sessions: LocalRegistration(take made))
+    let ServingActivation(registries: take registries, ..) = activation_owners(
+        mut made) ?=> |problem| Open(Place(take problem))
     serve_managed_place(take registries, settings, take p, take stop, status, take watching,
         take observer, report, n_place, take supplied, take options, store_bytes,
         take follower_plan, claims, rooms, scoped fn(frame_limit: u64) {
@@ -673,9 +679,6 @@ pub fn retain_gone[G: send, H: shareable + inert + send](mut r: Registry[G, H], 
 
 fn retain_gone_bound[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key: Bytes,
     maximum: u64) -> Result[(), RegisterError] {
-    if r.replay {
-        return Ok(())
-    }
     let mut carried: Option[Bytes] = Some(take key)
     edit_template(mut r, scoped fn(mut t: Template[G]) {
         if let Some(take k) = replace(mut carried, None) {

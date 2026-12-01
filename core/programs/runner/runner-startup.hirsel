@@ -101,7 +101,7 @@ fn predecessor_bytes(launch: LaunchEnv) -> Option[Bytes] {
     }
 }
 
-fn serving_grant_refusal[G: send, H: shareable + inert + send, S: send](made: Placing[G, H],
+fn serving_grant_refusal[G: send, H: shareable + inert + send, S: send](made: Shape[G],
     cfg: PlaceConfig[G, H, S]) -> Option[OpenError] {
     if let Some(take problem) = check_keyed_grants(made, cfg.grants) {
         return Some(take problem)
@@ -109,11 +109,20 @@ fn serving_grant_refusal[G: send, H: shareable + inert + send, S: send](made: Pl
     check_grant_lists(made, cfg.grants, cfg.triggers, !none(cfg.wire))
 }
 
-// The installer supplies the placing and the three task owners from its one registration.
-// Store admission uses the same reservation and grant checks as local operation.
+// One registration handed to its tasks: the Template and room sizes every sizing and grant
+// check reads, and the three task owners. Store admission uses the same reservation and
+// grant checks whoever ran the activation.
 type ServingActivation[G: send, H: shareable + inert + send]: send {
-    placing: Placing[G, H],
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    n_place: u64,
+    handle: u64,
+    template: Arc[Template[G]],
+    rooms: RoomPlan,
     registries: ServingRegistries[G, H],
+}
+
+fn serving_shape[G: send, H: shareable + inert + send](a: ServingActivation[G, H]) -> Shape[G] {
+    Shaped(arc.share(a.template), a.rooms)
 }
 
 fn installed_bindings[G: send, H: shareable + inert + send](_transfer: StaticFn[fn(mut BoundTable[G,
@@ -139,6 +148,76 @@ pub fn serve_installed[G: send, H: shareable + inert + send, S: send](a: Args,
     serve_registration(take activation, take startup, take cfg, take stop, status, errors)
 }
 
+// A Place this Program starts itself (PACK-17 "adopted tables"): its one registration, made
+// in the calling task, the table that owns every capture, and the handle the task owners
+// name its rows by. Whoever holds it joins every task that took an owner before releasing.
+pub opaque type Activation[G: send, H: shareable + inert + send]: send {
+    table: BoundTable[G, H],
+    handle: Option[u64],
+    serving: Option[ServingActivation[G, H]],
+}
+
+/// Register `p`'s place once, in this task, for one start of it.
+pub fn activate[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S]) ->
+    Activation[G, H] {
+    activate_place(p.place, launch_n_place(p))
+}
+
+fn activate_place[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G, H]) ->
+    Result[(), RegisterError]], n_place: u64) -> Activation[G, H] {
+    let mut table = bound_place(place, n_place)
+    if let RefusedRegistration(_) = table.registered {
+        return Activation(table: take table, handle: None, serving: None)
+    }
+    let handle = adopt_table(table)
+    let serving = bound_handoff(mut table, handle)
+    Activation(table: take table, handle: Some(handle), serving: Some(take serving))
+}
+
+fn activation_shape[G: send, H: shareable + inert + send](made: Activation[G, H]) -> Shape[G] {
+    if let Some(serving) = view made.serving {
+        return serving_shape(serving)
+    }
+    match view made.table.registered {
+        RefusedRegistration(problem) => Unshaped(clone(problem)),
+        _ => fail("runner: activation already started"),
+    }
+}
+
+// The task owners of an activation, once; a refused registration gives its refusal.
+fn activation_owners[G: send, H: shareable + inert + send](mut made: Activation[G, H]) -> Result[
+    ServingActivation[G, H], RegisterError] {
+    if let Some(take serving) = replace(mut made.serving, None) {
+        return Ok(take serving)
+    }
+    match view made.table.registered {
+        RefusedRegistration(problem) => Error(clone(problem)),
+        _ => fail("runner: activation already started"),
+    }
+}
+
+// The head's owner for a launch that installs and starts no other task.
+fn head_owner[G: send, H: shareable + inert + send](take owners: Result[ServingActivation[G, H],
+    RegisterError]) -> Result[Registry[G, H], RegisterError] {
+    let ServingActivation(registries: take registries, ..) = (take owners)?
+    let ServingRegistries(head: take head, ..) = take registries
+    Ok(take head)
+}
+
+/// The registration bytes the task that made `made` holds for it.
+pub fn activation_place_bytes[G: send, H: shareable + inert + send](made: Activation[G, H]) -> u64 {
+    made.table.n_place
+}
+
+/// Give up an activation. Every task started on it has ended.
+pub fn release_activation[G: send, H: shareable + inert + send](take made: Activation[G, H]) {
+    let Activation(table: take table, handle, ..) = take made
+    if let Some(named) = handle {
+        release_bindings(named)
+    }
+    bound_release(take table)
+}
+
 // Private compiler operations (PACK-17) for the Places a Program starts itself. The bodies
 // are declaration placeholders. `adopt_bindings` reads the table's rows through its `fact`
 // adapter and returns the handle that names them in the `installed_*` calls;
@@ -151,8 +230,7 @@ fn adopt_bindings(table: u64, fact: u64) -> Adopted {
     fail("NoEntry")
 }
 
-fn release_bindings(handle: u64) {
-}
+fn release_bindings(handle: u64) {}
 
 // The caller holds `table` until it releases the handle and has joined every task that
 // can still name it.
@@ -214,7 +292,10 @@ fn serve_registration[G: send, H: shareable + inert + send, S: send](
     take activation: ServingActivation[G, H], take startup: ServingStartup, take cfg: PlaceConfig[G,
     H, S], take stop: Receiver[()], status: Latest[Status], errors: Stderr) -> Result[Ended,
     StartError] waits {
-    let ServingActivation(placing: take made, registries: take registries) = take activation
+    let made = serving_shape(activation)
+    let settings = operator.defaults()
+    let ServingActivation(place: place, n_place: registered_under, registries: take registries,
+        ..) = take activation
     if let Some(take problem) = serving_grant_refusal(made, cfg) {
         return Error(Open(take problem))
     }
@@ -223,18 +304,18 @@ fn serve_registration[G: send, H: shareable + inert + send, S: send](
     } else {
         cfg.n_place
     }
-    if made.place != cfg.place || made.n_place != n_place {
+    if place != cfg.place || registered_under != n_place {
         return Error(Missing("installed registration"))
     }
     let supplied: ServingFields = clone(startup.fields)
     let mut config = take cfg
     config.startup = Some(take startup)
     let (take options, _, store_bytes, take follower_plan, (claims, rooms)) = reserve_place_store(
-        made, config, n_place, false, true, scoped fn(short: store.Shortage, cap: Capacity) ->
-        () waits {
+        made, settings, config, n_place, 0u64, true, scoped fn(short: store.Shortage,
+        cap: Capacity) -> () waits {
         report_store_shortage(Some(errors), short, cap)
     })?
-    let result = serve_managed_place(take registries, made.settings, take config, InUnit(take stop),
+    let result = serve_managed_place(take registries, settings, take config, InUnit(take stop),
         status, None, None, Some(errors), n_place, take supplied, take options, store_bytes,
         take follower_plan, claims, rooms, scoped fn(_frame_limit: u64) {})
     match take result {
@@ -245,7 +326,8 @@ fn serve_registration[G: send, H: shareable + inert + send, S: send](
 
 fn task_projection[G: send, H: shareable + inert + send](reg: Registry[G, H], plan: RoomPlan) ->
     Registry[G, H] {
-    let mut projected: Registry[G, H] = replaying(arc.share(reg.t))
+    let mut projected: Registry[G, H] = registry()
+    projected.t = arc.share(reg.t)
     projected.slots = TaskRows(plan, list.new())
     projected.arguments = clone(reg.arguments)
     projected.reply_max = reg.reply_max
@@ -253,6 +335,29 @@ fn task_projection[G: send, H: shareable + inert + send](reg: Registry[G, H], pl
     projected.event_width = reg.event_width
     projected.event_bytes = reg.event_bytes
     take projected
+}
+
+// One more session owner of an activation, for a connection of a Place whose calls other
+// than Compute run on its head: the shared Template and this task's own Compute adapters.
+fn session_owner[G: send, H: shareable + inert + send](handle: u64, seed: Registry[G, H]) ->
+    Registry[G, H] {
+    let TaskRows(plan, rows) = view seed.slots else {
+        fail("runner: task registration")
+    }
+    let mut owner = task_projection(seed, plan)
+    let mut next = 0u64
+    for row in rows {
+        let ordinal = next
+        let member: Option[Slot[G, H]] = match row {
+            Some(Compute(_)) => Some(Compute(fn(raw: Bytes) -> Outcome {
+                installed_compute(handle, ordinal, raw)
+            })),
+            _ => None,
+        }
+        push_task_slot(mut owner, take member)
+        next = next + 1u64
+    }
+    take owner
 }
 
 fn push_task_slot[G: send, H: shareable + inert + send](mut reg: Registry[G, H],
@@ -270,7 +375,7 @@ fn bound_handoff[G: send, H: shareable + inert + send](mut table: BoundTable[G, 
         fail("NoEntry")
     }
     let mut head = take reg
-    let placing = registered_placing(table.place, table.n_place, head)
+    let template = arc.share(head.t)
     let plan = fold_rooms(head)
     let mut publisher_owner = task_projection(head, plan)
     let mut sessions = task_projection(head, plan)
@@ -336,9 +441,9 @@ fn bound_handoff[G: send, H: shareable + inert + send](mut table: BoundTable[G, 
         list.push(mut owners, take held)
     }
     table.registered = Transferred(take owners)
-    ServingActivation(placing: take placing, registries: ServingRegistries(
-        head: InstalledRegistration(take head), publisher: InstalledRegistration(
-        take publisher_owner), sessions: InstalledRegistration(take sessions)))
+    ServingActivation(place: table.place, n_place: table.n_place, handle, template: take template,
+        rooms: plan, registries: ServingRegistries(head: take head, publisher: take publisher_owner,
+        sessions: take sessions, handle))
 }
 
 fn run_installed_job[G: send](take work: (u64, u64, PackedGrant[G])) -> Outcome waits {

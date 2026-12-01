@@ -119,9 +119,6 @@ fn keyed_route_conflicts[G: send, H: shareable + inert + send](reg: Registry[G, 
 
 pub fn bind_keyed[G: send, H: shareable + inert + send](mut reg: Registry[G, H],
     take binding: HttpBinding, take rule: KeyedRule[G]) -> Result[(), RegisterError] {
-    if reg.replay {
-        return Ok(())
-    }
     if binding.mode != Keyed {
         return Error(keyed_registration_error(binding.op, Mode))
     }
@@ -167,9 +164,6 @@ pub fn bind_keyed[G: send, H: shareable + inert + send](mut reg: Registry[G, H],
 
 pub fn bind_retired[G: send, H: shareable + inert + send](mut reg: Registry[G, H], name: String,
     method: Method, route: String, take retired: Retirement[G]) -> Result[(), RegisterError] {
-    if reg.replay {
-        return Ok(())
-    }
     let Retirement(claim: take claim, keys_max: keys_max) = take retired
     if keys_max == 0 {
         return Error(keyed_registration_error(name, MetadataBytes))
@@ -252,15 +246,15 @@ fn keyed_template_count[G: send](t: Template[G]) -> Option[u64] {
 }
 
 // A keyed claim runs with a G from the place's claim mint (http.md K-2).
-fn check_keyed_grants[G: send, H: shareable + inert + send, S: send](placing: Placing[G, H],
+fn check_keyed_grants[G: send, H: shareable + inert + send, S: send](made: Shape[G],
     supplied: Option[Grants[G, H, S]]) -> Option[OpenError] {
     if let Some(given) = supplied {
         if !none(given.claim) {
             return None
         }
     }
-    if let Ok(made) = placing.made {
-        for (name, _) in made.0 .keyed {
+    if let Shaped(template, _) = made {
+        for (name, _) in template.keyed {
             return Some(KeyedNoGrant(clone(name)))
         }
     }

@@ -238,23 +238,15 @@ fn install_refusal(problem: OpenError) -> InstallRefusal {
 fn stage_candidate[G: send, H: shareable + inert + send](take activation: ServingActivation[G, H],
     take image: ReleaseImage, expected: (u64, u64), version: u64, take predecessor: Bytes,
     pause_ms: u64, take published: Receiver[()], take ports: StagePorts[G, H]) -> HostReply waits {
-    let ServingActivation(placing: made, registries: take registries) = take activation
+    let ServingActivation(n_place: registered_under, registries: take registries, ..) =
+        take activation
     let StagePorts(staged: take staged, head: take head, pool: take serving_pool, schema: schema,
         clock: clock, n_place: n_place) = take ports
-    if made.n_place != n_place {
+    if registered_under != n_place {
         return PlaceInstallRefused(InstallPlace)
     }
-    let ServingRegistries(head: take head_source, publisher: take publisher_source,
-        sessions: take session_source) = take registries
-    let Ok(take next) = task_registry(take head_source) else {
-        return PlaceInstallRefused(InstallPlace)
-    }
-    let Ok(take reads) = task_registry(take publisher_source) else {
-        return PlaceInstallRefused(InstallPlace)
-    }
-    let Ok(take serving) = task_registry(take session_source) else {
-        return PlaceInstallRefused(InstallPlace)
-    }
+    let ServingRegistries(head: take next, publisher: take reads, sessions: take serving, ..) =
+        take registries
     let Ok(take tables) = store.describe_declarations(clock, schema) else {
         return PlaceInstallRefused(InstallMigration)
     }

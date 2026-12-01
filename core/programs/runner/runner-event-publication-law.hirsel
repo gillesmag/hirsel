@@ -167,11 +167,11 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
         mailbox(8u64, WithEvents))
     let (ready, started): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
-    let publishing = task.spawn(tasks, bytes 8388608u64, Publish(registration: LocalRegistration(
-        placing_at(code.describe(board_place), 1048576u64)), staging: 1048576u64, h: arc.new(
-        store.copy_env(handles)), read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(
-        store.snapshot(db)), from: take inbox, rounds: take rounds, ready: take ready,
-        generations: None, waker: None), publish)
+    let publishing = task.spawn(tasks, bytes 8388608u64, Publish(registration: result.unwrap(placed(
+        code.describe(board_place), 1048576u64)), staging: 1048576u64, h: arc.new(store.copy_env(
+        handles)), read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(store.snapshot(
+        db)), from: take inbox, rounds: take rounds, ready: take ready, generations: None,
+        waker: None), publish)
     if let Ok(None) = channel.receive(started) {} else {
         return Error("publisher startup")
     }
@@ -462,8 +462,8 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
         16u64, WithEvents))
     let (ready, started): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
-    let publishing = task.spawn(tasks, bytes 8388608u64, Publish(registration: LocalRegistration(
-        placing_at(place, HTTP_LAW_PLACE_BYTES)), staging: 1048576u64, h: arc.share(handles),
+    let publishing = task.spawn(tasks, bytes 8388608u64, Publish(registration: result.unwrap(placed(
+        place, HTTP_LAW_PLACE_BYTES)), staging: 1048576u64, h: arc.share(handles),
         read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(store.snapshot(db)),
         from: take waiting, rounds: take rounds, ready: take ready, generations: None, waker: None),
         publish)

@@ -253,42 +253,35 @@ fn start_drain(stop: Stop, started: u64, clock: Clock, tasks: Tasks, events: Sen
 pub fn operate[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S],
     take stop: Receiver[()], status: Latest[Status], take watching: Option[Sender[Receiver[
     Phase]]]) -> Result[Ended, StartError] waits {
-    let made = placing_of(p)
-    operate_with_report(take made, take p, InUnit(take stop), status, take watching, None, None,
-        true)
+    let mut made = activate(p)
+    let held = launch_n_place(p)
+    let ended = operate_with_report(mut made, take p, InUnit(take stop), status, take watching,
+        None, None, held)
+    release_activation(take made)
+    take ended
 }
 
 pub fn operate_report[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S],
     take stop: Receiver[()], status: Latest[Status], take watching: Option[Sender[Receiver[Phase]]],
     errors: Stderr) -> Result[Ended, StartError] waits {
-    let made = placing_of(p)
-    operate_with_report(take made, take p, InUnit(take stop), status, take watching, None, Some(
-        errors), true)
-}
-
-// operate with the place's registration already made: a host that launches one Place many
-// times passes the one shared Placing (`placing_for`) and registers nothing per launch.
-pub fn operate_placed[G: send, H: shareable + inert + send, S: send](take made: Placing[G, H],
-    take p: PlaceConfig[G, H, S], take stop: Receiver[()], status: Latest[Status],
-    take watching: Option[Sender[Receiver[Phase]]]) -> Result[Ended, StartError] waits {
-    operate_with_report(take made, take p, InUnit(take stop), status, take watching, None, None,
-        false)
-}
-
-pub fn operate_placed_report[G: send, H: shareable + inert + send, S: send](take made: Placing[G,
-    H], take p: PlaceConfig[G, H, S], take stop: Receiver[()], status: Latest[Status],
-    take watching: Option[Sender[Receiver[Phase]]], errors: Stderr) -> Result[Ended,
-    StartError] waits {
-    operate_with_report(take made, take p, InUnit(take stop), status, take watching, None, Some(
-        errors), false)
+    let mut made = activate(p)
+    let held = launch_n_place(p)
+    let ended = operate_with_report(mut made, take p, InUnit(take stop), status, take watching,
+        None, Some(errors), held)
+    release_activation(take made)
+    take ended
 }
 
 // A local shard gets its stop from the owning unit and reports every status publication.
-pub fn operate_sharded[G: send, H: shareable + inert + send, S: send](take made: Placing[G, H],
+// Its host made the activation (`activate`) and holds the registration's bytes.
+pub fn operate_sharded[G: send, H: shareable + inert + send, S: send](take made: Activation[G, H],
     take p: PlaceConfig[G, H, S], take stop: Inbox[()], status: Latest[Status],
     take observer: StatusObserver) -> Result[Ended, StartError] waits {
-    operate_with_report(take made, take p, FromUnit(take stop), status, None, Some(take observer),
-        None, false)
+    let mut owned = take made
+    let ended = operate_with_report(mut owned, take p, FromUnit(take stop), status, None, Some(
+        take observer), None, 0u64)
+    release_activation(take owned)
+    take ended
 }
 
 fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
@@ -299,7 +292,7 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
     take follower_plan: Option[store.FollowerPlan], claims: u64, rooms: RoomPlan,
     on_ready: scoped fn(u64)) -> Result[Ended, StartError] waits {
     let ServingRegistries(head: take head_registry, publisher: take publisher_registry,
-        sessions: take session_registry) = take registries
+        sessions: take session_registry, handle: session_handle) = take registries
     let report_wake = fields.wake
     let front_generation = fields.generation
     if p.idle == Some(0u64) {
@@ -355,7 +348,7 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
         WireSession[G]]]) = channel.new(1u64)
     let hosting = start_host_control(take lifecycle, tasks, clock, n_place, head_to, to)?
     let (finish_to, finish_from): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let wire_total = room_serving_bytes(wire_config, limit, n_place, rooms, wire_owner_bind_bytes(
+    let wire_total = room_serving_bytes(wire_config, limit, rooms, wire_owner_bind_bytes(
         supplied_wire), listen_sockets(listen)) ?=> hosting_shortage
     let serving_total = add_place_bytes(wire_total, app_bytes) ?=> hosting_shortage
     let serve_slots = session_inbox_capacity(limit, rooms.session_hooks)
@@ -384,7 +377,7 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
         let incoming = IncomingStop(from: take stop, to: channel.sender(to))
         Some(task.spawn(tasks, bytes 4096u64, take incoming, watch_stop))
     }
-    let head = hosted_head_bytes(n_place, n_publisher, place_grants, rooms, supplied_wire)?
+    let head = hosted_head_bytes(n_publisher, place_grants, rooms, supplied_wire)?
     let granting = place_grant_start(take place_grants, supplied_wire)
     let (session_grants, session_binds) = match granting {
         Some(starting) => (grant_calls(starting), grant_binds(starting, supplied_wire)),
@@ -532,11 +525,11 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
                         wire_config), window: credit_window, tasks, clock, random,
                         wire: take session_wire, grants: take serve_grants, max_sessions: limit,
                         proxies: take addresses, target: take target, publisher: take pub_to,
-                        registration: take for_sessions, digest: arc.new(clone(current.digest)),
-                        n_place, rooms, head: channel.sender(head_to), inbox: take from_serve,
-                        to: channel.sender(serve_to), events: channel.sender(to),
-                        drain: latest.handle(drain), status: latest.handle(status), idle: if none(
-                        serve_http) {
+                        registration: take for_sessions, handle: session_handle, digest: arc.new(
+                        clone(current.digest)), n_place, rooms, head: channel.sender(head_to),
+                        inbox: take from_serve, to: channel.sender(serve_to),
+                        events: channel.sender(to), drain: latest.handle(drain),
+                        status: latest.handle(status), idle: if none(serve_http) {
                         idle
                     } else {
                         None
@@ -1003,8 +996,8 @@ pub fn compute[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: 
     f: StaticFn[fn(take A) -> Result[R, Capacity]], n: u64, s: u64) -> Result[(), RegisterError] {
     let ca: std.codec.Codec[A] = std.codec.of()
     let cr: std.codec.Codec[R] = std.codec.of()
-    let (take key, take d) = entry_described(r, code.identity(f), scoped fn() -> Result[(Bytes,
-        Exported), RegisterError] {
+    let (take key, take d) = entry_described(scoped fn() -> Result[(Bytes, Exported),
+        RegisterError] {
         Ok(described(code.identity(f), code.revision(f), Compute, ca, cr) ?=> |_| Bounds)
     })?
     let reply_max = r.reply_max
@@ -1435,51 +1428,6 @@ pub fn place_head[G: send, H: shareable + inert + send](take db: store.Db, place
     take mail: Mailbox, tasks: Tasks, n_publisher: u64) -> Result[(), OpenError] waits {
     place_head_selected(take db, Current(0u64), place, n_place, schema, take inbox, take mail,
         tasks, n_publisher)
-}
-
-pub fn place_head_selected[G: send, H: shareable + inert + send](take db: store.Db,
-    selection: Selection, place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
-    n_place: u64, schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
-    take inbox: Receiver[HeadInput], take mail: Mailbox, tasks: Tasks, n_publisher: u64) -> Result[
-    (), OpenError] waits {
-    let mut owned = take db
-    let persistent = store.is_disk(owned)
-    let registered = placed(place, n_place)
-    if let Ok(reg) = view registered {
-        let expects_events = match mail.from {
-            EventInbox(_) => true,
-            PlainInbox(_) => false,
-        }
-        if expects_events != has_event_entries(reg) {
-            let _ = close_store(take owned)
-            return Error(MailboxModeMismatch)
-        }
-    }
-    let prepared = head_prepare_registered(mut owned, selection, persistent, take registered,
-        schema, n_place, tasks, None)
-    let (r, h, _) = match take prepared {
-        Ok(take ready) => take ready,
-        Error(take problem) => {
-            let _ = close_store(take owned);
-            return Error(take problem)
-        },
-    }
-    let made = registered_placing(place, n_place, r)
-    let _ = run_head(take owned, take r, take h, made, n_place, take inbox, take mail, tasks,
-        n_publisher, None, None)?
-    Ok(())
-}
-
-fn next_trigger_due(db: store.Db, tables: triggers.Tables) -> Result[Option[u64],
-    store.Error] waits {
-    let next = triggers.next_pending(store.reader(db, store.READER_PIN_MIN)?, store.snapshot(db),
-        tables, fn(id: triggers.Id) -> bool {
-        false
-    })?
-    Ok(match next {
-        Some(pending) => Some(triggers.due_time(pending)),
-        None => None
-    })
 }
 
 type DrainWindow: shareable + send {

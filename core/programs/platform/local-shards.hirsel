@@ -83,7 +83,7 @@ type PlaceNotice: send {
 }
 
 type PlaceTask[G: send, H: shareable + inert + send, S: send]: send {
-    placing: runner.Placing[G, H],
+    made: runner.Activation[G, H],
     config: runner.PlaceConfig[G, H, S],
     dialer: std.wsock.Dialer,
     stop: Inbox[()],
@@ -92,7 +92,7 @@ type PlaceTask[G: send, H: shareable + inert + send, S: send]: send {
 }
 
 type Operated[G: send, H: shareable + inert + send, S: send]: send {
-    placing: runner.Placing[G, H],
+    made: runner.Activation[G, H],
     config: runner.PlaceConfig[G, H, S],
     stop: Inbox[()],
     observer: runner.StatusObserver,
@@ -208,7 +208,6 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send](take seed:
         return
     }
     let _ = take ready
-    let mut held: Option[runner.Placing[G, H]] = None
     let mut running: List[(u64, Task[()])] = list.with_capacity(max_places)
     while let Ok(take cmd) = conn.receive(commands) {
         match take cmd {
@@ -223,21 +222,10 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send](take seed:
                 let (start_to, start_from): (Sender[()], Receiver[()]) = channel.new(1u64)
                 let admission: runner.PlaceEvent = match take config {
                     Ok(take settings) => {
-                        let use_held = match held {
-                            Some(h) => runner.placing_fits(h, settings),
-                            None => false,
-                        }
-                        if !use_held {
-                            held = Some(runner.placing_of(settings))
-                        }
-                        let Some(registered) = view held else {
-                            fail("shard: missing registration")
-                        }
-                        let placing = runner.share_placing(registered)
                         let notice = PlaceNotice(events: conn.client(events), finished: conn.client(
                             to), admitted: take start_from, job: job)
-                        match start_made(take launch, take placing, take settings, take notice,
-                            tasks, net, random, shard) {
+                        match start_made(take launch, take settings, take notice, tasks, net,
+                            random, shard) {
                             Ok((take stop_to, charge, take place)) => {
                                 list.push(mut running, (job, take place))
                                 StartDecided(job, Some((take stop_to, charge)))
@@ -271,10 +259,12 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send](take seed:
     }
 }
 
+// Registers the Place once for this start, in the shard's own task, and moves that
+// activation to the place task. The registration's bytes stay with the shard, so the
+// start's charge counts them and the place task's grant does not.
 fn start_made[G: send, H: shareable + inert + send, S: send](take launch: Launch,
-    take placing: runner.Placing[G, H], take made: runner.PlaceConfig[G, H, S],
-    take notice: PlaceNotice, tasks: Tasks, net: Net, random: Random, shard: ShardPolicy) -> Result[
-    (Client[()], u64, Task[()]), Refused] {
+    take made: runner.PlaceConfig[G, H, S], take notice: PlaceNotice, tasks: Tasks, net: Net,
+    random: Random, shard: ShardPolicy) -> Result[(Client[()], u64, Task[()]), Refused] {
     let Launch(backing: take launch_backing, sizing: sizing, version: version, idle: idle,
         sessions: sessions, available: available, ..) = take launch
     let mut config = take made
@@ -290,33 +280,53 @@ fn start_made[G: send, H: shareable + inert + send, S: send](take launch: Launch
     config.max_sessions = sessions
     let (dialing, dials) = std.wsock.dials(shard.dials) ?=> |_| Full
     config.listen = InProcess(take dials)
-    let overhead = runner.placed_bytes(placing, config) ?=> |take problem| start_refused(
-        take problem)
+    let activation = runner.activate(config)
+    let overhead = match runner.activation_bytes(activation, config) {
+        Ok(n) => n,
+        Error(take problem) => {
+            runner.release_activation(take activation)
+            return Error(start_refused(take problem))
+        },
+    }
     let need = int.saturating_add(overhead, int.saturating_add(sizing.need, runner.PLACE_KEEP))
-    let Some(charge) = int.checked_add(need, shard.place_task_bytes) else {
-        return Error(Full)
-    }
+    let task_bytes = int.saturating_add(need, shard.place_task_bytes)
+    let charge = int.saturating_add(task_bytes, runner.activation_place_bytes(activation))
     if charge > available {
+        runner.release_activation(take activation)
         return Error(Full)
     }
-    let (stopping, halt): (Client[()], Inbox[()]) = conn.new(1u64, bytes 0u64) ?=> |_| Full
-    let job = PlaceTask(placing: take placing, config: take config, dialer: take dialing,
+    let pairing: Result[(Client[()], Inbox[()]), Capacity] = conn.new(1u64, bytes 0u64)
+    let (stopping, halt): (Client[()], Inbox[()]) = match take pairing {
+        Ok(take pair) => take pair,
+        Error(_) => {
+            runner.release_activation(take activation)
+            return Error(Full)
+        },
+    }
+    let job = PlaceTask(made: take activation, config: take config, dialer: take dialing,
         stop: take halt, notice: take notice, need: need)
-    let running = task.try_spawn(tasks, bytes charge, take job, run_place) ?=> |_| Full
-    Ok((take stopping, charge, take running))
+    match task.try_spawn(tasks, bytes task_bytes, take job, run_place) {
+        Ok(take running) => Ok((take stopping, charge, take running)),
+        Error((_, take unstarted)) => {
+            let PlaceTask(made: take unused, ..) = take unstarted
+            runner.release_activation(take unused)
+            Error(Full)
+        },
+    }
 }
 
 fn run_place[G: send, H: shareable + inert + send, S: send](take job: PlaceTask[G, H, S]) ->
     () waits {
-    let PlaceTask(placing: take placing, config: take config, dialer: take dialing, stop: take halt,
+    let PlaceTask(made: take made, config: take config, dialer: take dialing, stop: take halt,
         notice: take notice, need: need) = take job
     let PlaceNotice(events: take events, finished: take finished, admitted: take admitted,
         job: id) = take notice
     if let Error(_) = channel.receive(admitted) {
+        runner.release_activation(take made)
         return
     }
     let observe = runner.StatusObserver(job: id, to: conn.client(events), dialer: take dialing)
-    let req = Operated(placing: take placing, config: take config, stop: take halt,
+    let req = Operated(made: take made, config: take config, stop: take halt,
         observer: take observe)
     let running = task.spawn(req.config.tasks, bytes need, take req, run_operate)
     let ended = match task.join(take running) {
@@ -328,12 +338,15 @@ fn run_place[G: send, H: shareable + inert + send, S: send](take job: PlaceTask[
 
 fn run_operate[G: send, H: shareable + inert + send, S: send](take request: Operated[G, H, S]) ->
     Shared[runner.EndImage] waits {
-    let Operated(placing: take placing, config: take config, stop: take halt,
-        observer: take observer) = take request
+    let Operated(made: take made, config: take config, stop: take halt, observer: take observer) =
+        take request
     let ended = match runner.status_root() {
-        Ok(take root) => runner.operate_sharded(take placing, take config, take halt, root,
+        Ok(take root) => runner.operate_sharded(take made, take config, take halt, root,
             take observer),
-        Error(capacity) => Error(runner.hosting_shortage(capacity)),
+        Error(capacity) => {
+            runner.release_activation(take made)
+            Error(runner.hosting_shortage(capacity))
+        },
     }
     runner.end_image(take ended)
 }

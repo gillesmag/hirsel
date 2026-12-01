@@ -510,9 +510,8 @@ fn registered_grant_bytes[G: send, H: shareable + inert + send, S: send](c: Gran
 // RUNNER-SPEC v2.69 and v2.70: a wire needs a bind mint, a nonempty trigger
 // config needs an attempt mint, and every call-list element names
 // a registered granted entry.
-fn check_grant_lists[G: send, H: shareable + inert + send, S: send](placing: Placing[G, H],
-    given: Option[Grants[G, H, S]], configured: Option[TriggerConfig], wired: bool) -> Option[
-    OpenError] {
+fn check_grant_lists[G: send, H: shareable + inert + send, S: send](made: Shape[G], given: Option[
+    Grants[G, H, S]], configured: Option[TriggerConfig], wired: bool) -> Option[OpenError] {
     let has_bind = match given {
         Some(Grants(bind: Some(_), ..)) => true,
         _ => false
@@ -540,9 +539,9 @@ fn check_grant_lists[G: send, H: shareable + inert + send, S: send](placing: Pla
     let Some(cm) = view g.call else {
         return None
     }
-    let t = match placing.made {
-        Ok(made) => arc.share(made.0),
-        Error(problem) => return Some(Place(clone(problem))),
+    let t = match made {
+        Shaped(template, _) => arc.share(template),
+        Unshaped(problem) => return Some(Place(clone(problem))),
     }
     if let Some(take path) = triggers.first_unlisted(cm.entries, scoped fn(path: Bytes,
         schema: Bytes, is_granted: bool) -> bool {

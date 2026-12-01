@@ -332,8 +332,8 @@ fn sse_law_start_place(to: PublisherPost, n: Net, c: Clock, r: Random, tasks: Ta
 
 fn sse_law_start_funded(to: PublisherPost, n: Net, c: Clock, r: Random, tasks: Tasks,
     frame_limit: u64, lease_ms: u64, place: StaticFn[fn(mut Registry[(), SseLawTables]) -> Result[
-    (), RegisterError]], request_bytes: u64, read_bytes: u64) -> (Addr, Sender[u64], Task[Result[
-    (), HttpServeError]], LocalHttpFront) waits {
+    (), RegisterError]], request_bytes: u64, read_bytes: u64) -> (Addr, Sender[u64], Task[Result[(),
+    HttpServeError]], LocalHttpFront) waits {
     let addr = std.net.localhost(0u16)
     let (take listener, address) = result.unwrap(host.listen(n, addr, 8u16))
     let (stop, stopping): (Sender[u64], Receiver[u64]) = channel.new(1u64)
@@ -377,7 +377,8 @@ fn sse_law_dial_from(n: Net, c: Clock, addr: Addr, path: String, last_event: Opt
     list.push(mut headers, std.http_client.Header(name: "Accept", value: Public(
         b"text/event-stream")))
     if let Some(id) = last_event {
-        list.push(mut headers, std.http_client.Header(name: "Last-Event-ID", value: Public(std.http.copy_bytes(id))))
+        list.push(mut headers, std.http_client.Header(name: "Last-Event-ID", value: Public(
+            std.http.copy_bytes(id))))
     }
     let req = std.http_client.Request(method: "GET", target: clone(path), headers: take headers,
         body: Fixed(0u64))
@@ -396,8 +397,8 @@ fn sse_law_event_id(mut client: std.http_client.Connection) -> (Bytes, Option[By
     let line = sse_law_raw_event(mut client)
     let n = list.len(line)
     for mark in 0u64 .. n {
-        if (mark == 0u64 || line[mark - 1u64] == b'\n') && n >= mark + 4u64 && list.slice(
-            line, mark, mark + 4u64) == b"id: " {
+        if (mark == 0u64 || line[mark - 1u64] == b'\n') && n >= mark + 4u64 && list.slice(line,
+            mark, mark + 4u64) == b"id: " {
             let mut end = mark + 4u64
             while line[end] != b'\n' {
                 end += 1u64
@@ -556,7 +557,7 @@ fn test_l16(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
         16u64, RowsOnly))
     let (ready_to, ready_from): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
-    let job = Publish(registration: LocalRegistration(placing_at(code.describe(sse_law_place),
+    let job = Publish(registration: result.unwrap(placed(code.describe(sse_law_place),
         HTTP_LAW_PLACE_BYTES)), staging: 1048576u64, h: arc.new(clone(tables)),
         read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(store.snapshot(db)),
         from: take waiting, rounds: take rounds, ready: take ready_to, generations: None,
@@ -1190,7 +1191,7 @@ fn event_managed_sse(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()
     let (ready_to, ready_from): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
     let place = code.describe(sse_event_place)
-    let job = Publish(registration: LocalRegistration(placing_at(place, HTTP_LAW_PLACE_BYTES)),
+    let job = Publish(registration: result.unwrap(placed(place, HTTP_LAW_PLACE_BYTES)),
         staging: 1048576u64, h: arc.new(clone(tables)), read_handle: result.unwrap(store.reader(db,
         0u64)), base: RowsAt(store.snapshot(db)), from: take waiting, rounds: take rounds,
         ready: take ready_to, generations: None, waker: None)
@@ -1296,7 +1297,7 @@ fn sse_subscription_read_bytes(c: Clock, r: Random, tasks: Tasks, n: Net) -> Res
         16u64, RowsOnly))
     let (ready_to, ready_from): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
-    let job = Publish(registration: LocalRegistration(placing_at(code.describe(sse_wide_place),
+    let job = Publish(registration: result.unwrap(placed(code.describe(sse_wide_place),
         HTTP_LAW_PLACE_BYTES)), staging: 1048576u64, h: arc.new(clone(tables)),
         read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(store.snapshot(db)),
         from: take waiting, rounds: take rounds, ready: take ready_to, generations: None,

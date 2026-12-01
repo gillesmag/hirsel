@@ -14,19 +14,19 @@ fn pool_durable_add(mut tx: store.Tx, table: store.Table[u64, u32], author: Call
 
 pub fn law_serving_budget() -> bool {
     let config = wire_defaults(65536u64, std.http_origin.native_origin())
-    let total = match serving_bytes(config, 10000u64, 1048576u64) {
+    let total = match serving_bytes(config, 10000u64) {
         Ok(n) => n,
         Error(_) => return false
     }
-    if total != 1126170624u64 {
+    if total != 1125122048u64 {
         return false
     }
-    if let Ok(_) = serving_bytes(config, 10001u64, 1048576u64) {
+    if let Ok(_) = serving_bytes(config, 10001u64) {
         return false
     }
     let mut excessive = config
     excessive.n_pool = 0xffffffffffffffffu64
-    if let Error(_) = serving_bytes(excessive, 10000u64, 1048576u64) {
+    if let Error(_) = serving_bytes(excessive, 10000u64) {
         true
     } else {
         false
@@ -836,8 +836,7 @@ type ReaderLawReader {
     running: Task[bool]
 }
 
-fn reader_law_start(s: FateBucketSim, rnd: Random, tasks: Tasks, poll_ms: u64) ->
-    ReaderLawReader {
+fn reader_law_start(s: FateBucketSim, rnd: Random, tasks: Tasks, poll_ms: u64) -> ReaderLawReader {
     let (to, inbox): (Sender[TailInput], Receiver[TailInput]) = channel.new(16u64)
     let mail = result.unwrap(mailbox(8u64, RowsOnly))
     let outlet = post(mail)
@@ -969,9 +968,9 @@ fn reader_law_holder(s: FateBucketSim, rnd: Random, tasks: Tasks, create: bool,
     } else {
         result.unwrap(store.bind_declaration(mut db, Open, subs_data))
     }
-    let (take outlet, take publishing) = match start_publisher(db, true, LocalRegistration(
-        placing_at(code.describe(reader_law_place), 1048576u64)), 1048576u64, arc.new(clone(h)),
-        result.unwrap(mailbox(8u64, RowsOnly)), tasks, 4194304u64, None, None) {
+    let (take outlet, take publishing) = match start_publisher(db, true, result.unwrap(placed(
+        code.describe(reader_law_place), 1048576u64)), arc.new(clone(h)), result.unwrap(mailbox(
+        8u64, RowsOnly)), tasks, 4194304u64, None, None) {
         Ok(take started) => take started,
         Error(_) => fail("B-L1: the holder's publisher did not start"),
     }
@@ -1000,8 +999,8 @@ fn reader_law_commit(mut hd: ReaderLawHolder, key: u64, value: Option[u64]) -> u
             store.copy_env(v)), fn(mut tx, env) -> Result[(), store.Error] {
             store.put(mut tx, env.1, env.0, env.2)
         }),
-        None => store.run(mut hd.db, None, (store.copy_env(key), store.copy_env(hd.h.t), 0u64),
-            fn(mut tx, env) -> Result[(), store.Error] {
+        None => store.run(mut hd.db, None, (store.copy_env(key), store.copy_env(hd.h.t), 0u64), fn(
+            mut tx, env) -> Result[(), store.Error] {
             let _ = store.delete(mut tx, env.1, env.0)?
             Ok(())
         }),
@@ -1135,8 +1134,8 @@ fn reader_law_draw(mut state: u64, n: u64) -> u64 {
 
 @test
 fn test_reader_prefix(real: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] waits {
-    let s = fate_bucket_sim(tasks, real, std.sim.s3.Cut(after: 0xffffffffffffffffu64,
-        apply: false, spare: Addr(ip: V4(127, 0, 0, 2), port: 8080u16)))
+    let s = fate_bucket_sim(tasks, real, std.sim.s3.Cut(after: 0xffffffffffffffffu64, apply: false,
+        spare: Addr(ip: V4(127, 0, 0, 2), port: 8080u16)))
     let mut model = ReaderLawModel(values: list.new(), head: 0u64)
     let mut hd = reader_law_holder(s, rnd, tasks, true, mut model)
     let mut rd = reader_law_start(s, rnd, tasks, 3600000u64)
@@ -1248,8 +1247,8 @@ fn test_bounded_stale_holds(real: Clock, rnd: Random, tasks: Tasks) -> Result[()
     let (to, from): (Sender[ReadAnswer], Receiver[ReadAnswer]) = channel.new(1u64)
     let began = host.mono_ns(s.time)
     result.unwrap(channel.send(rd.to, Ask(ReadAsk(reads: Follower(loose), freshness: Some(
-        BoundedStale(1u64)), bookmark: None, deadline_ns: clock.deadline_after_ms(began,
-        120000u64), to: take to))))
+        BoundedStale(1u64)), bookmark: None, deadline_ns: clock.deadline_after_ms(began, 120000u64),
+        to: take to))))
     host.sleep_until(s.time, began + link_ns / 2u64)
     let late = reader_law_commit(mut hd, 1u64, Some(99u64))
     let late_ns = host.mono_ns(s.time)

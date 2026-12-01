@@ -140,9 +140,6 @@ fn operation_path(op: String) -> String {
 
 pub fn bind[G: send, H: shareable + inert + send](mut reg: Registry[G, H],
     take binding: HttpBinding) -> Result[(), RegisterError] {
-    if reg.replay {
-        return Ok(())
-    }
     if binding.mode == Keyed {
         return Error(keyed_registration_error(binding.op, Mode))
     }

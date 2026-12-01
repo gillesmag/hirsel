@@ -75,8 +75,7 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
         supplied_store.group_commits = Some(1)
         take supplied_store
     }
-    let (take sized, _, _, capture, _) = result.unwrap(place_store(placing_of(config), config, None,
-        true))
+    let (take sized, _, _, capture, _) = result.unwrap(place_store(config))
     if let None = capture {
         fail("L56: the sim backing was sized as a directory")
     }

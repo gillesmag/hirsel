@@ -1,5 +1,5 @@
 type Publish[G: send, H: shareable + inert + send]: send {
-    registration: TaskRegistry[G, H],
+    registration: Registry[G, H],
     staging: u64,
     h: Arc[H],
     read_handle: store.Reader,
@@ -16,13 +16,7 @@ fn publish[G: send, H: shareable + inert + send](take p: Publish[G, H]) -> () wa
     let Publish(registration: take source, staging: staging, h: take h,
         read_handle: take read_handle, base: take base, from: take from, rounds: take rounds,
         ready: take ready, generations: take generations, waker: take waker) = take p
-    let mut r = match task_registry(take source) {
-        Ok(take x) => take x,
-        Error(take e) => {
-            let _ = channel.send(ready, Some(take e))
-            return
-        },
-    }
+    let mut r = take source
     if let Error(take e) = bind_query_slots(mut r, h) {
         let _ = channel.send(ready, Some(take e))
         return
@@ -437,9 +431,9 @@ fn clock_waker(tasks: Tasks, owned: store.Db, take wake_to: Option[Sender[HeadIn
 }
 
 fn start_publisher[G: send, H: shareable + inert + send](owned: store.Db, images: bool,
-    take source: TaskRegistry[G, H], n_place: u64, take shared: Arc[H], take mail: Mailbox,
-    tasks: Tasks, n_publisher: u64, take generations: Option[PublisherGenerations[G, H]],
-    take wake_to: Option[Sender[HeadInput]]) -> Result[(PublisherPost, Task[()]), OpenError] waits {
+    take source: Registry[G, H], take shared: Arc[H], take mail: Mailbox, tasks: Tasks,
+    n_publisher: u64, take generations: Option[PublisherGenerations[G, H]], take wake_to: Option[
+    Sender[HeadInput]]) -> Result[(PublisherPost, Task[()]), OpenError] waits {
     let Mailbox(to: take out, from: take from, rounds: take rounds) = take mail
     let (ready, readied): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
@@ -448,7 +442,7 @@ fn start_publisher[G: send, H: shareable + inert + send](owned: store.Db, images
         base: publisher_base(owned, images), from: take from, rounds: take rounds,
         ready: take ready, generations: take generations, waker: clock_waker(tasks, owned,
         take wake_to))
-    let funded = publisher_bytes(n_place, n_publisher) ?=> |e| Place(Full(e))
+    let funded = n_publisher
     let publishing = task.spawn(tasks, bytes funded, take p, publish)
     match channel.receive(readied) {
         Ok(None) => (),

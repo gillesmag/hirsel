@@ -25,8 +25,8 @@ type SeatedSocket: send {
 // an arrival that is refused or lost ends with the completion alone.
 fn accept_session(take x: WireAccept) -> () waits {
     let WireAccept(completion: take completion, arrival: take arrival, accepted: accepted,
-        wire_slot: take wire_slot, proxies: take proxies, c: c, clock: clock,
-        control: take control, report: report) = take x
+        wire_slot: take wire_slot, proxies: take proxies, c: c, clock: clock, control: take control,
+        report: report) = take x
     let admission = scoped fn(ip: Ip) -> bool {
         match control {
             Some(life) => !closing_at(life.drain, clock),
@@ -85,11 +85,11 @@ fn accept_session(take x: WireAccept) -> () waits {
 // What the Place's session task takes. RowDue never crosses a channel: the task makes it
 // from its deadline heap.
 type ServeInput: send = Arrived(Arrival, u64) | AcceptEnded(NetError) | Seated(u64, Box[
-    SeatedSocket]) | RowEvent(u64, WireEvent) | RowDue(u64, u64) | RowEnded(u64, u64)
-    | CreditsBack(List[CreditRelease]) | OwnerEnded(u64, u64) | ServeStart | ServeWake | Regenerated
-    | ServeRetire | CheckServeIdle | FrontParked(u64, u64, u64) | SessionOpening(Box[
-    SessionOpening]) | SessionDecided(Box[SessionOpen]) | SessionClosed(u64) | SessionEnding(
-    u64, CloseCause) | HttpReserve(Box[HttpReservation]) | FrontTraffic(FrontIn)
+    SeatedSocket]) | RowEvent(u64, WireEvent) | RowDue(u64, u64) | RowEnded(u64, u64) | CreditsBack(
+    List[CreditRelease]) | OwnerEnded(u64, u64) | ServeStart | ServeWake | Regenerated | ServeRetire
+    | CheckServeIdle | FrontParked(u64, u64, u64) | SessionOpening(Box[SessionOpening])
+    | SessionDecided(Box[SessionOpen]) | SessionClosed(u64) | SessionEnding(u64, CloseCause)
+    | HttpReserve(Box[HttpReservation]) | FrontTraffic(FrontIn)
 
 type OwnerControl: send {
     id: u64,
@@ -175,8 +175,8 @@ type RowSlot[C: send] {
     row: Option[Box[WireRow[C]]]
 }
 
-fn row_take[C: send](mut rows: std.pool.Pool[RowSlot[C]], h: std.pool.Id[RowSlot[C]]) -> Option[
-    Box[WireRow[C]]] {
+fn row_take[C: send](mut rows: std.pool.Pool[RowSlot[C]], h: std.pool.Id[RowSlot[C]]) -> Option[Box[
+    WireRow[C]]] {
     match std.pool.update(mut rows, h, fn(mut cell: RowSlot[C]) -> Option[Box[WireRow[C]]] {
         replace(mut cell.row, None)
     }) {
@@ -185,8 +185,8 @@ fn row_take[C: send](mut rows: std.pool.Pool[RowSlot[C]], h: std.pool.Id[RowSlot
     }
 }
 
-fn row_put[C: send](mut rows: std.pool.Pool[RowSlot[C]], h: std.pool.Id[RowSlot[C]],
-    take row: Box[WireRow[C]]) {
+fn row_put[C: send](mut rows: std.pool.Pool[RowSlot[C]], h: std.pool.Id[RowSlot[C]], take row: Box[
+    WireRow[C]]) {
     let mut holder = Some(take row)
     let _ = std.pool.update(mut rows, h, fn(mut cell: RowSlot[C]) {
         cell.row = replace(mut holder, None)
@@ -353,7 +353,8 @@ type ServePlace[G: send, H: shareable + inert + send]: send {
     proxies: List[std.net.Prefix],
     target: String,
     publisher: PublisherPost,
-    registration: TaskRegistry[G, H],
+    registration: Registry[G, H],
+    handle: u64,
     digest: Arc[Bytes],
     n_place: u64,
     rooms: RoomPlan,
@@ -382,17 +383,14 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
     let ServePlace(listener: take listener, config: config, window, tasks: tasks, clock: clock,
         random: random, wire: take session_wire, grants: take session_grants, max_sessions: limit,
         proxies: take proxies, target: take target, publisher: take pub_to,
-        registration: take source, digest: take digest, n_place: n_place, rooms, head: take head_to,
-        inbox: take inbox, to: take to, events: take events, drain: take drain, status: take status,
-        idle: idle, first_write: take first_write, report: report, pool: take announce,
-        http: take app_http) = take seed
-    let registered = match task_registry(take source) {
-        Ok(take r) => take r,
-        Error(take problem) => return Error(Open(Place(take problem)))
-    }
+        registration: take source, handle, digest: take digest, n_place: n_place, rooms,
+        head: take head_to, inbox: take inbox, to: take to, events: take events, drain: take drain,
+        status: take status, idle: idle, first_write: take first_write, report: report,
+        pool: take announce, http: take app_http) = take seed
+    let registered = take source
     let app_tasks = match take app_http {
-        Some(take routes) => Some(start_place_http(take routes, head_to, pub_to, clock, tasks,
-            random)?),
+        Some(take routes) => Some(start_place_http(take routes, registered, handle,
+            rooms.session_hooks, head_to, pub_to, clock, tasks, random)?),
         None => None,
     }
     let relay = start_room_relay(rooms, config, limit, pub_to, tasks, random)?
@@ -449,8 +447,7 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
 fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[ServeDrain],
     make: scoped[view] fn() -> Service[C], take allocate: own[send] fn(mut C,
     take ServiceAllocation) -> Result[ServicePlan, u16], take sessions: Option[SessionOwners],
-    take announce: Option[Sender[SessionPool[C]]]) -> Result[u64,
-    std.wsock.Error] waits {
+    take announce: Option[Sender[SessionPool[C]]]) -> Result[u64, std.wsock.Error] waits {
     let hooked = !none(sessions)
     let mut session_owners = take sessions
     let ServeTransport(listener: take listener, config: config, window, tasks: tasks, clock: time,
@@ -464,11 +461,11 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
     // The §3.1 ledger, the encoder and the Registry's allocator, shared by every row.
     let mut shared = wire_shared(tasks, config, time, config.n_pool, limit, window, to,
         take allocate)?
-    let (regenerate_to, regenerated): (Sender[SessionAllocator[C]], Receiver[SessionAllocator[
-        C]]) = channel.new(1u64)
+    let (regenerate_to, regenerated): (Sender[SessionAllocator[C]], Receiver[SessionAllocator[C]]) =
+        channel.new(1u64)
     if let Some(take leave) = take announce {
-        let _ = channel.try_send(leave, SessionPool(to: take regenerate_to,
-            wake: channel.sender(to)))
+        let _ = channel.try_send(leave, SessionPool(to: take regenerate_to, wake: channel.sender(
+            to)))
     }
     if let Some(control) = lifecycle {
         if let Error(_) = channel.send(control.events, ServePrepared) {
@@ -958,9 +955,8 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                 }
                 let brief = passing_exchange(arrival)
                 let job = WireAccept(arrival: take arrival, accepted: at, wire_slot: take wire_slot,
-                    proxies: take prefixes, c: clone(config), clock: time,
-                    control: owner_control(lifecycle, id, to), completion: take completion,
-                    report: match lifecycle {
+                    proxies: take prefixes, c: clone(config), clock: time, control: owner_control(
+                    lifecycle, id, to), completion: take completion, report: match lifecycle {
                     Some(life) => life.report,
                     None => None
                 })
@@ -972,9 +968,8 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                     take job, accept_session)
                 map.insert(mut seats, front, id)
                 map.insert(mut owners, id, SessionTask(front, handle: Some(take handle),
-                    retirement: take retirement, service: Some(take boxed),
-                    control: owner_control(lifecycle, id, to), row: None, gone: false,
-                    passing: brief))
+                    retirement: take retirement, service: Some(take boxed), control: owner_control(
+                    lifecycle, id, to), row: None, gone: false, passing: brief))
             },
         }
     }
@@ -983,9 +978,9 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
 fn owner_control(lifecycle: Option[ServeDrain], id: u64, to: Sender[ServeInput]) -> Option[
     OwnerControl] {
     match lifecycle {
-        Some(life) => Some(OwnerControl(id: id, to: channel.sender(to),
-            drain: latest.handle(life.window), status: latest.handle(life.status),
-            first_write: copy_write_notice(life.first_write))),
+        Some(life) => Some(OwnerControl(id: id, to: channel.sender(to), drain: latest.handle(
+            life.window), status: latest.handle(life.status), first_write: copy_write_notice(
+            life.first_write))),
         _ => None,
     }
 }
@@ -1025,14 +1020,13 @@ pub type WireSockets: send = HostSockets | ProvidedSockets
 
 /// What a task that calls `serve_wire` for `sessions` sessions must be able to fund.
 pub fn serve_wire_bytes(c: WireConfig, sessions: u64, bind_term: u64) -> Result[u64, Capacity] {
-    let serving = room_serving_bytes(c, sessions, 0u64, no_rooms(), bind_term, true)?
+    let serving = room_serving_bytes(c, sessions, no_rooms(), bind_term, true)?
     add_place_bytes(serving, wire_front_bytes(sessions, c.socket.max_frame)?)
 }
 
 /// Serves `sessions` sessions to their end and returns.
 pub fn serve_wire_sessions[C: send](take listener: Listener, sockets: WireSockets, tasks: Tasks,
-    clock: Clock,
-    to_publisher: PublisherPost, c: WireConfig, sessions: u64, bind_term: u64,
+    clock: Clock, to_publisher: PublisherPost, c: WireConfig, sessions: u64, bind_term: u64,
     make: scoped[view] fn() -> Service[C], take allocate: own[send] fn(mut C,
     take ServiceAllocation) -> Result[ServicePlan, u16]) -> Result[(), std.wsock.Error] waits {
     serve_wire_until(take listener, sockets, tasks, clock, to_publisher, c, sessions, list.new(),
@@ -1040,8 +1034,7 @@ pub fn serve_wire_sessions[C: send](take listener: Listener, sockets: WireSocket
 }
 
 fn serve_wire_until[C: send](take listener: Listener, sockets: WireSockets, tasks: Tasks,
-    clock: Clock,
-    to_publisher: PublisherPost, c: WireConfig, max_sessions: u64, take proxies: List[
+    clock: Clock, to_publisher: PublisherPost, c: WireConfig, max_sessions: u64, take proxies: List[
     std.net.Prefix], bind_term: u64, make: scoped[view] fn() -> Service[C],
     take allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16],
     only: Option[u64]) -> Result[(), std.wsock.Error] waits {
@@ -1053,7 +1046,7 @@ fn serve_wire_until[C: send](take listener: Listener, sockets: WireSockets, task
         return Error(Allocation(window_budget_capacity(shortage)))
     }
     // The caller supplies an allocator that already owns its Registry.
-    let required = match room_serving_bytes(c, max_sessions, 0u64, no_rooms(), bind_term, true) {
+    let required = match room_serving_bytes(c, max_sessions, no_rooms(), bind_term, true) {
         Ok(total) => total,
         Error(cap) => return Error(Allocation(cap))
     }

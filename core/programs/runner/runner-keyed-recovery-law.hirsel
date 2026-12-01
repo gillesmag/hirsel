@@ -253,9 +253,9 @@ fn quiet_reopen_recovers_bound_claims_once(d: Dir, random: Random, tasks: Tasks)
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
     let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take head, 2000000000u64),
         recovery_law_ticks)
-    if let Error(take problem) = run_head(take db, take reg, take handles, placing_at(definition,
-        HTTP_LAW_PLACE_BYTES), HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64,
-        None, None) {
+    if let Error(take problem) = run_head(take db, take reg, take handles, result.unwrap(placed(
+        definition, HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES,
+        take requests, take mail, tasks, 1048576u64, None, None) {
         fail(start_text(Open(take problem)))
     }
     let _ = task.join(take driving)
@@ -439,9 +439,9 @@ fn refused_front_fails_after_recover_max(d: Dir, random: Random, tasks: Tasks, n
     let seed = KeyedHorizonDrive(head: take head, publisher: post(mail), clock: time,
         hand: take clock_handle, random, tasks, net)
     let work = task.spawn(tasks, bytes 16777216u64, take seed, front_drive)
-    if let Error(take problem) = run_head(take db, take reg, take handles, placing_at(definition,
-        HTTP_LAW_PLACE_BYTES), HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64,
-        None, None) {
+    if let Error(take problem) = run_head(take db, take reg, take handles, result.unwrap(placed(
+        definition, HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES,
+        take requests, take mail, tasks, 1048576u64, None, None) {
         fail(start_text(Open(take problem)))
     }
     match task.join(take work) {
@@ -502,10 +502,9 @@ fn first_keyed_refusal_uses_reserved_reply(d: Dir, random: Random, tasks: Tasks)
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
     let work = task.spawn(tasks, bytes 65536u64, (take clock_handle, take head, 10000000u64),
         recovery_law_ticks)
-    let placing = with_place_settings(registered_placing(definition, HTTP_LAW_PLACE_BYTES, reg),
-        settings)
-    if let Error(take problem) = run_head(take db, take reg, take handles, take placing,
-        HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64, None, None) {
+    if let Error(take problem) = run_head(take db, take reg, take handles, result.unwrap(placed(
+        definition, HTTP_LAW_PLACE_BYTES)), settings, HTTP_LAW_PLACE_BYTES, take requests,
+        take mail, tasks, 1048576u64, None, None) {
         fail(start_text(Open(take problem)))
     }
     result.unwrap(task.join(take work))

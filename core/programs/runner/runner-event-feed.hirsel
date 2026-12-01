@@ -51,8 +51,8 @@ pub fn event[G: send, H: shareable + inert + send, K: codec, R: codec, P](mut r:
     }
     let mark = code.identity(definition.admit)
     let ca: std.codec.Codec[K] = std.codec.of()
-    let (take key, take description) = entry_described(r, mark, scoped fn() -> Result[(Bytes,
-        Exported), RegisterError] {
+    let (take key, take description) = entry_described(scoped fn() -> Result[(Bytes, Exported),
+        RegisterError] {
         for existing in r.t.exported {
             if existing.described.kind == Event && existing.described.identity == mark {
                 return Error(AlreadyRegistered(clone(mark)))

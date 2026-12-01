@@ -194,7 +194,7 @@ fn register_query[G: send, Outer: shareable + inert + send, H: shareable + inert
         Plain(f) => clone(code.identity(f)),
         As(f) => clone(code.identity(f)),
     }
-    let (take key, take d) = entry_described(r, mark, scoped fn() -> Result[(Bytes, Exported),
+    let (take key, take d) = entry_described(scoped fn() -> Result[(Bytes, Exported),
         RegisterError] {
         let mut value: Bytes = list.new()
         std.codec.schema(cr, mut value) ?=> |_| Bounds

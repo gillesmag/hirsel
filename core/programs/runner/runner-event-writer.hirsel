@@ -135,8 +135,8 @@ fn register_event_writer[G: send, H: shareable + inert + send, F, A: codec, R: c
     check_call_reserve(n, s, r.reply_max)?
     let args: std.codec.Codec[A] = std.codec.of()
     let replies: std.codec.Codec[Result[R, E]] = std.codec.of()
-    let (take key, take description) = entry_described(r, code.identity(definition), scoped fn() ->
-        Result[(Bytes, Exported), RegisterError] {
+    let (take key, take description) = entry_described(scoped fn() -> Result[(Bytes, Exported),
+        RegisterError] {
         Ok(describe_transact(code.identity(definition), code.revision(definition), recovery, args,
             replies) ?=> |_| Bounds)
     })?

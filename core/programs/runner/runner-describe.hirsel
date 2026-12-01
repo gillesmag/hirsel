@@ -273,7 +273,6 @@ fn describe_launch[G: send, H: shareable + inert + send](launch: LaunchEnv, plac
                 Bounds => Bounds,
                 EventLimit(_) => Bounds,
                 RoomBounds => Bounds,
-                Diverged(_) => Bounds,
             }
             let codec: std.codec.Codec[DescribeError] = std.codec.of()
             let mut out: Bytes = list.new()

@@ -311,9 +311,9 @@ fn keyed_http_law_cycle(dir: Dir, clock: Clock, random: Random, tasks: Tasks, ne
     let seed = KeyedHttpLawDrive(head: take head, publisher: post(mail), clock, random, tasks, net,
         place: definition, retired: take retired, stage)
     let work = task.spawn(tasks, bytes 16777216u64, take seed, keyed_http_law_drive)
-    let started = run_head(take db, take reg, take handles, placing_at(definition,
-        HTTP_LAW_PLACE_BYTES), HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64,
-        None, None)
+    let started = run_head(take db, take reg, take handles, result.unwrap(placed(definition,
+        HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take requests, take mail,
+        tasks, 1048576u64, None, None)
     if let Error(take problem) = started {
         fail(start_text(Open(take problem)))
     }
@@ -335,8 +335,9 @@ fn keyed_http_dropped_open(dir: Dir, clock: Clock, random: Random, tasks: Tasks)
         false, definition, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
-    match run_head(take db, take reg, take handles, placing_at(definition, HTTP_LAW_PLACE_BYTES),
-        HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64, None, None) {
+    match run_head(take db, take reg, take handles, result.unwrap(placed(definition,
+        HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take requests, take mail,
+        tasks, 1048576u64, None, None) {
         Error(KeyedOpDropped(store.DroppedClaimOp(op: dropped, last_expiry: Finite(
             10100u64)))) if dropped == b"increment" => (),
         _ => fail(
@@ -492,9 +493,9 @@ fn keyed_http_horizon_at_deciding_admission(d: Dir, random: Random, tasks: Tasks
     let seed = KeyedHorizonDrive(head: take head, publisher: post(mail), clock, hand: take wall,
         random, tasks, net)
     let work = task.spawn(tasks, bytes 16777216u64, take seed, keyed_horizon_drive)
-    let started = run_head(take db, take reg, take handles, placing_at(definition,
-        HTTP_LAW_PLACE_BYTES), HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64,
-        None, None)
+    let started = run_head(take db, take reg, take handles, result.unwrap(placed(definition,
+        HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take requests, take mail,
+        tasks, 1048576u64, None, None)
     if let Error(take problem) = started {
         fail(start_text(Open(take problem)))
     }
@@ -590,9 +591,9 @@ fn keyed_http_held_reply_across_expiry(d: Dir, random: Random, tasks: Tasks, net
     let seed = KeyedHorizonDrive(head: take head, publisher: post(mail), clock, hand: take wall,
         random, tasks, net)
     let work = task.spawn(tasks, bytes 16777216u64, take seed, keyed_held_drive)
-    let started = run_head(take db, take reg, take handles, placing_at(definition,
-        HTTP_LAW_PLACE_BYTES), HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64,
-        None, None)
+    let started = run_head(take db, take reg, take handles, result.unwrap(placed(definition,
+        HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take requests, take mail,
+        tasks, 1048576u64, None, None)
     if let Error(take problem) = started {
         fail(start_text(Open(take problem)))
     }
@@ -755,9 +756,9 @@ fn keyed_http_join_on_cold_read(d: Dir, random: Random, tasks: Tasks, net: Net) 
     let seed = KeyedHorizonDrive(head: take head, publisher: post(mail), clock, hand: take wall,
         random, tasks, net)
     let work = task.spawn(tasks, bytes 16777216u64, take seed, keyed_cold_join_drive)
-    let started = run_head(take db, take reg, take handles, placing_at(definition,
-        HTTP_LAW_PLACE_BYTES), HTTP_LAW_PLACE_BYTES, take requests, take mail, tasks, 1048576u64,
-        None, None)
+    let started = run_head(take db, take reg, take handles, result.unwrap(placed(definition,
+        HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take requests, take mail,
+        tasks, 1048576u64, None, None)
     if let Error(take problem) = started {
         fail(start_text(Open(take problem)))
     }
@@ -770,15 +771,6 @@ fn keyed_http_join_on_cold_read(d: Dir, random: Random, tasks: Tasks, net: Net) 
     Ok(())
 }
 
-// The keyed half of placing_law (runner_owner_laws): a keyed op, its claim recovery and a
-// query binding, launched from one Placing.
-fn placing_keyed_place(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
-    keyed_http_place(mut r)?
-    http_op_read(mut r)?
-    bind_retired(mut r, "increment-text", Post, "/new", Retirement(claim: keyed_http_law_claim(),
-        keys_max: 4))
-}
-
 fn keyed_http_settings(c: Clock, random: Random, tasks: Tasks, net: Net) -> PlaceConfig[(),
     HttpLawHandles, ()] {
     PlaceConfig(startup: None, backing: memory_backing(), sizes: store.default_settings(),
@@ -788,14 +780,6 @@ fn keyed_http_settings(c: Clock, random: Random, tasks: Tasks, net: Net) -> Plac
         proxies: list.new(), publisher_bytes: Some(4194304u64), listen: Tcp(std.net.localhost(
         0u16)), net, tasks, clock: c, random, stop: Stop(lag_ms: 1u64, grace_ms: 1000u64),
         wire: None, grants: None, triggers: None, idle: None, http: None)
-}
-
-@test
-fn placing_keyed_registers_once_across_launches(c: Clock, random: Random, tasks: Tasks, net: Net) ->
-    Result[(), u64] {
-    let mut settings = keyed_http_settings(c, random, tasks, net)
-    settings.place = code.describe(placing_keyed_place)
-    placing_law(settings, 3u64)
 }
 
 @test
@@ -861,14 +845,14 @@ fn keyed_http_refuse_changed_claim(dir: Dir, clock: Clock, random: Random, tasks
     let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     options.settings.create = Some(false)
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
-    let placing = placing_at(definition, HTTP_LAW_PLACE_BYTES)
     let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
-        false, placing.place, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+        false, definition, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let _ = take head
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
-    let opened = run_head(take db, take reg, take handles, take placing, HTTP_LAW_PLACE_BYTES,
-        take requests, take mail, tasks, 1048576u64, None, None)
+    let opened = run_head(take db, take reg, take handles, result.unwrap(placed(definition,
+        HTTP_LAW_PLACE_BYTES)), operator.defaults(), HTTP_LAW_PLACE_BYTES, take requests, take mail,
+        tasks, 1048576u64, None, None)
     match take opened {
         Error(KeyedOpChanged(op, _)) if op == b"increment" => (),
         Error(take problem) => fail(start_text(Open(take problem))),

@@ -1,9 +1,10 @@
 pub type RegisterError: shareable + cross = Full(Capacity) | GrantFull(StartCapacity)
     | AlreadyRegistered(Bytes) | Bounds | EventLimit(EventLimitRange) | RoomBounds | InvalidBinding(
-    BindError) | Diverged(u64)
+    BindError)
 
-// A place's registration (RUNNER-SPEC §3 "One Registry"): the shared Template it derives
-// once, the per-task Registry that replays against it, and the Placing that carries both.
+// A place's registration (RUNNER-SPEC §3 "One Registry"): `place` runs once and derives the
+// Template and every adapter; the head, the publisher and the serving task each take the
+// members they call from that one registration (`bound_handoff`).
 // One erased adapter per kind, holding the entry's byte bound n from registration
 // (RUNNER-SPEC v2.4 §1.1). A compute slot runs in the caller's task; a granted slot
 // starts a task under `bytes n` that holds the grant. A transact slot has two: the
@@ -25,8 +26,8 @@ type GrantedLaunch[G: send]: send {
 }
 
 // What registration derives from a place's `place` fn under `bytes n_place`: plain data,
-// built once and shared by every Registry made from it. `rows` are the slots in the order
-// `place` registers them, so a replay pairs each adapter with its key.
+// built once and shared by every task's Registry. `rows` are the slots in the order `place`
+// registers them, which is the ordinal a task names a row by.
 type Template[G: send]: shareable + send {
     exported: List[Exported],
     rows: List[SlotRow],
@@ -55,7 +56,7 @@ fn captured_rows[G: send, H: shareable + inert + send](r: Registry[G, H]) -> Vie
 type EntryIndex: key + shareable + send = CheckedSlot(u64) | Writer(u64)
 
 // One registered slot: its entry key and the code.identity of the StaticFn it was
-// registered from, which a replay must present at the same ordinal to take the key.
+// registered from.
 type SlotRow: shareable + send {
     key: Bytes,
     mark: Bytes,
@@ -66,14 +67,10 @@ type SlotRow: shareable + send {
 
 // A Registry is a shared Template and the adapters one task calls. Adapters are owning
 // closures over an entry's typed body StaticFn and codecs; no owning closure is shareable
-// (OWN-4), so each task that dispatches makes its own by replaying `place` against the
-// Template (`replay`). A replay derives no key or schema: the n-th slot it makes takes the
-// Template's n-th key (`at`), and `seen` counts the exported entries it has passed.
+// (OWN-4), so registration makes each once and a task that dispatches holds the members it
+// calls, which name their row by handle and ordinal.
 pub opaque type Registry[G: send, H: shareable + inert + send]: send {
     t: Arc[Template[G]],
-    replay: bool,
-    at: u64,
-    seen: u64,
     reply_max: u64,
     slots: RegistrySlots[G, H],
     writers: List[WriterHook[H]],
@@ -123,7 +120,7 @@ pub opaque type BoundTable[G: send, H: shareable + inert + send]: send {
 }
 
 type RegistrationState[G: send, H: shareable + inert + send]: send = Registered(Registry[G, H])
-    | RefusedRegistration(u64) | Transferred(List[BoundRow])
+    | RefusedRegistration(RegisterError) | Transferred(List[BoundRow])
 
 // Private compiler operations (PACK-17). The bodies are declaration placeholders.
 // `bound_adapter` closes the named function into its private native adapter;
@@ -160,7 +157,6 @@ fn refusal_code(e: RegisterError) -> u64 {
         EventLimit(_) => 3u64,
         RoomBounds => 4u64,
         InvalidBinding(_) => 5u64,
-        Diverged(_) => 6u64,
     }
 }
 
@@ -168,40 +164,12 @@ fn refusal_code(e: RegisterError) -> u64 {
 // registration kept as a row. The table outlives the call and owns every capture.
 fn bound_place[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G, H]) ->
     Result[(), RegisterError]], n_place: u64) -> BoundTable[G, H] {
-    let go = code.callable(place)
-    let ran = isolate(scoped fn() -> Result[Result[Registry[G, H], RegisterError], Capacity] {
-        bound bytes n_place {
-            let mut r: Registry[G, H] = registry()
-            match go(mut r) {
-                Ok(()) => Ok(take r),
-                Error(take e) => Error(take e),
-            }
-        }
-    })
-    let made: Result[Registry[G, H], RegisterError] = match take ran {
-        Ok(Ok(Ok(take x))) => take x,
-        Ok(Ok(Error(c))) => Error(Full(c)),
-        Ok(Error(causes)) => {
-            let mut full: Option[Capacity] = None
-            for cause in causes {
-                if let Capacity(c) = cause.kind {
-                    full = Some(c)
-                }
-                break
-            }
-            match full {
-                Some(c) => Error(Full(c)),
-                None => fail("runner: place registration failed"),
-            }
-        },
-        Error(c) => Error(Full(c)),
-    }
     let fact: StaticFn[fn(BoundTable[G, H], u64, u64) -> u64] = bound_adapter(bound_fact)
     let key: StaticFn[fn(BoundTable[G, H], u64, u64) -> u64] = bound_adapter(bound_key)
     let release: StaticFn[fn(take BoundTable[G, H])] = bound_adapter(bound_release)
-    let registered: RegistrationState[G, H] = match take made {
+    let registered: RegistrationState[G, H] = match placed(place, n_place) {
         Ok(take r) => Registered(take r),
-        Error(e) => RefusedRegistration(refusal_code(e)),
+        Error(take e) => RefusedRegistration(take e),
     }
     BoundTable(registered: take registered, place, n_place, fact: descriptor_word(fact),
         key: descriptor_word(key), release: descriptor_word(release))
@@ -214,9 +182,9 @@ fn bound_place[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Regi
 fn bound_fact[G: send, H: shareable + inert + send](t: BoundTable[G, H], row: u64, field: u64) ->
     u64 {
     let Registered(registered) = view t.registered else {
-        if let RefusedRegistration(code) = t.registered {
+        if let RefusedRegistration(problem) = view t.registered {
             if field == 0u64 {
-                return code
+                return refusal_code(problem)
             }
         }
         if field == 1u64 {
@@ -321,20 +289,10 @@ fn bound_release[G: send, H: shareable + inert + send](take t: BoundTable[G, H])
 pub fn registry[G: send, H: shareable + inert + send]() -> Registry[G, H] {
     let empty: Template[G] = Template(exported: list.new(), rows: list.new(), by_key: map.new(),
         bindings: list.new(), keyed: map.new(), gone: map.new())
-    Registry(t: arc.new(take empty), replay: false, at: 0u64, seen: 0u64,
-        reply_max: DEFAULT_REPLY_MAX, slots: CapturedRows(list.new()), writers: list.new(),
-        arguments: list.new(), emission_limits: EventLimits(count: 0u32, byte_count: 0u64),
-        event_width: 0u64, event_bytes: 0u64, trigger_tables: None, settle_alarm: None,
-        trigger_retry_ms: 1000, takeover: None, lifecycle: None)
-}
-
-// A fresh Registry that makes adapters against `t`.
-fn replaying[G: send, H: shareable + inert + send](t: Arc[Template[G]]) -> Registry[G, H] {
-    Registry(t: arc.share(t), replay: true, at: 0u64, seen: 0u64, reply_max: DEFAULT_REPLY_MAX,
-        slots: CapturedRows(list.new()), writers: list.new(), arguments: list.new(),
-        emission_limits: EventLimits(count: 0u32, byte_count: 0u64), event_width: 0u64,
-        event_bytes: 0u64, trigger_tables: None, settle_alarm: None, trigger_retry_ms: 1000,
-        takeover: None, lifecycle: None)
+    Registry(t: arc.new(take empty), reply_max: DEFAULT_REPLY_MAX, slots: CapturedRows(list.new()),
+        writers: list.new(), arguments: list.new(), emission_limits: EventLimits(count: 0u32,
+        byte_count: 0u64), event_width: 0u64, event_bytes: 0u64, trigger_tables: None,
+        settle_alarm: None, trigger_retry_ms: 1000, takeover: None, lifecycle: None)
 }
 
 // Changes the Template; a shared one is copied first (arc.update), so no other Registry
@@ -384,42 +342,16 @@ fn entry_reply_max[G: send, H: shareable + inert + send](r: Registry[G, H], key:
     }
 }
 
-// The entries exported before the next one: the Template's count while building, the
-// replay's own while replaying.
+// The entries exported before the next one.
 fn exported_count[G: send, H: shareable + inert + send](r: Registry[G, H]) -> u64 {
-    if r.replay {
-        r.seen
-    } else {
-        list.len(r.t.exported)
-    }
+    list.len(r.t.exported)
 }
 
-// The next slot's key and, while building, its description; `derive` runs only then.
-fn entry_described[G: send, H: shareable + inert + send](r: Registry[G, H], mark: Bytes,
-    derive: scoped fn() -> Result[(Bytes, Exported), RegisterError]) -> Result[(Bytes, Option[
-    Exported]), RegisterError] {
-    if r.replay {
-        let key = replayed_key(r, mark)?
-        return Ok((take key, None))
-    }
+// The next slot's key and its description.
+fn entry_described(derive: scoped fn() -> Result[(Bytes, Exported), RegisterError]) -> Result[(
+    Bytes, Option[Exported]), RegisterError] {
     let (take key, take d) = derive()?
     Ok((take key, Some(take d)))
-}
-
-// The key the build gave the slot at the replay's ordinal. A replay that registers another
-// StaticFn there, or more slots than the build, is refused rather than bound to a key
-// derived for a different entry.
-fn replayed_key[G: send, H: shareable + inert + send](r: Registry[G, H], mark: Bytes) -> Result[
-    Bytes, RegisterError] {
-    if r.at >= list.len(r.t.rows) {
-        return Error(Diverged(r.at))
-    }
-    let row = r.t.rows[r.at]
-    if row.mark != mark || row.reply_max != r.reply_max {
-        return Error(Diverged(r.at))
-    }
-    let key: Bytes = clone(row.key)
-    Ok(take key)
 }
 
 // Registration order indexes both the installation's route table and its adapters.
@@ -490,40 +422,30 @@ fn entry_recovery[G: send, H: shareable + inert + send](r: Registry[G, H], key: 
 fn register_index[G: send, H: shareable + inert + send](mut r: Registry[G, H], take key: Bytes,
     mark: Bytes, take d: Option[Exported], index: EntryIndex, argument: Option[CheckedArgument]) ->
     Result[(), RegisterError] {
-    if !r.replay {
-        if map.contains(r.t.by_key, key) {
-            return Error(AlreadyRegistered(take key))
-        }
-        let mut carried = take d
-        let maximum = r.reply_max
-        if let Some(mut exported) = carried {
-            exported.described.reply_max = maximum
-        }
-        let exported: Option[u64] = if none(carried) {
-            None
-        } else {
-            Some(list.len(r.t.exported))
-        }
-        let mut row = Some(SlotRow(key: take key, mark: clone(mark), reply_max: maximum, index,
-            exported))
-        edit_template(mut r, scoped fn(mut t: Template[G]) {
-            if let Some(take e) = replace(mut carried, None) {
-                list.push(mut t.exported, take e)
-            }
-            if let Some(take entry) = replace(mut row, None) {
-                map.insert(mut t.by_key, clone(entry.key), list.len(t.rows))
-                list.push(mut t.rows, take entry)
-            }
-        })
-    } else {
-        if r.t.rows[r.at].index != index {
-            return Error(Diverged(r.at))
-        }
-        if let Some(_) = argument {
-            r.seen += 1u64
-        }
-        r.at += 1u64
+    if map.contains(r.t.by_key, key) {
+        return Error(AlreadyRegistered(take key))
     }
+    let mut carried = take d
+    let maximum = r.reply_max
+    if let Some(mut exported) = carried {
+        exported.described.reply_max = maximum
+    }
+    let exported: Option[u64] = if none(carried) {
+        None
+    } else {
+        Some(list.len(r.t.exported))
+    }
+    let mut row = Some(SlotRow(key: take key, mark: clone(mark), reply_max: maximum, index,
+        exported))
+    edit_template(mut r, scoped fn(mut t: Template[G]) {
+        if let Some(take e) = replace(mut carried, None) {
+            list.push(mut t.exported, take e)
+        }
+        if let Some(take entry) = replace(mut row, None) {
+            map.insert(mut t.by_key, clone(entry.key), list.len(t.rows))
+            list.push(mut t.rows, take entry)
+        }
+    })
     list.push(mut r.arguments, argument)
     Ok(())
 }
@@ -550,11 +472,9 @@ fn insert_writer[G: send, H: shareable + inert + send](mut r: Registry[G, H], ta
     Ok(())
 }
 
-// Rule 10: `placed` registers the place once (`placing_at`): it derives every entry key,
-// schema and binding into the shared Template. The head, the publisher and the serving task
-// each replay the place's one `place` function against that Template under `bytes n_place`
-// (`instantiate`), so their lists are the same list; the serving task's Registry is built
-// once and every session plans against it.
+// Rule 10: `placed` is the one execution of a place's `place` function. It derives every
+// entry key, schema, binding and adapter under `bytes n_place`; an activation keeps the
+// result in its table (`bound_place`) and no task registers again.
 fn placed[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G, H]) -> Result[(),
     RegisterError]], n_place: u64) -> Result[Registry[G, H], RegisterError] {
     let go = code.callable(place)
@@ -585,16 +505,6 @@ fn placed[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[
     }
 }
 
-// A place's registration, made once per (place, n_place) by `placing` and shared: the
-// Template, the room sizes its entries fold to before any WireConfig, or the refusal
-// registration met, which every task that registers reports as `placed` would have.
-pub opaque type Placing[G: send, H: shareable + inert + send]: send {
-    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
-    n_place: u64,
-    made: Result[(Arc[Template[G]], RoomPlan), RegisterError],
-    settings: operator.BoundPlace,
-}
-
 // The n_place a launch runs `p` under: the launch's explicit one (launch words 16 and 0, as
 // launch_env reads them), else p's. It reads only those words, not the whole launch_env.
 fn launch_n_place[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S]) -> u64 {
@@ -605,92 +515,25 @@ fn launch_n_place[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[
     }
 }
 
-pub fn placing_of[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S]) ->
-    Placing[G, H] {
-    placing_at(p.place, launch_n_place(p))
-}
+// What sizing and the grant checks read of a registration: its Template and the room sizes
+// its entries fold to before any WireConfig, or the refusal registration met.
+type Shape[G: send]: send = Shaped(Arc[Template[G]], RoomPlan) | Unshaped(RegisterError)
 
-fn registered_placing[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G,
-    H]) -> Result[(), RegisterError]], n_place: u64, r: Registry[G, H]) -> Placing[G, H] {
-    Placing(place: place, n_place: n_place, made: Ok((arc.share(r.t), fold_rooms(r))),
-        settings: operator.defaults())
-}
-
-fn placing_at[G: send, H: shareable + inert + send](place: StaticFn[fn(mut Registry[G, H]) ->
-    Result[(), RegisterError]], n_place: u64) -> Placing[G, H] {
-    match placed(place, n_place) {
-        Ok(r) => registered_placing(place, n_place, r),
-        Error(take e) => Placing(place: place, n_place: n_place, made: Error(take e),
-            settings: operator.defaults()),
+fn shape_of[G: send, H: shareable + inert + send](made: Result[Registry[G, H], RegisterError]) ->
+    Shape[G] {
+    match made {
+        Ok(r) => Shaped(arc.share(r.t), fold_rooms(r)),
+        Error(problem) => Unshaped(clone(problem)),
     }
 }
 
-// Whether `held` was made for p's place under the n_place p launches with, so p may run on it.
-pub fn placing_fits[G: send, H: shareable + inert + send, S: send](held: Placing[G, H],
-    p: PlaceConfig[G, H, S]) -> bool {
-    held.place == p.place && held.n_place == launch_n_place(p)
-}
-
-pub fn share_placing[G: send, H: shareable + inert + send](p: Placing[G, H]) -> Placing[G, H] {
-    let made: Result[(Arc[Template[G]], RoomPlan), RegisterError] = match p.made {
-        Ok(kept) => Ok((arc.share(kept.0), kept.1)),
-        Error(e) => Error(clone(e)),
-    }
-    Placing(place: p.place, n_place: p.n_place, made: take made, settings: clone(p.settings))
-}
-
-/// Bind resolved settings for an instance before passing its Placing to operate_placed.
-pub fn with_place_settings[G: send, H: shareable + inert + send](take p: Placing[G, H],
-    settings: operator.BoundPlace) -> Placing[G, H] {
-    let mut configured = take p
-    configured.settings = clone(settings)
-    take configured
-}
-
-// Each serving task owns its Registry. Local operation still constructs that Registry
-// in the receiving task's byte grant. An installed task takes its registered owners once.
-type TaskRegistry[G: send, H: shareable + inert + send]: send = LocalRegistration(Placing[G, H])
-    | InstalledRegistration(Registry[G, H])
-
-fn task_registry[G: send, H: shareable + inert + send](take source: TaskRegistry[G, H]) -> Result[
-    Registry[G, H], RegisterError] {
-    match take source {
-        LocalRegistration(take p) => instantiate(p),
-        InstalledRegistration(take r) => Ok(take r),
-    }
-}
-
+// Each serving task owns the members of the one registration that it calls.
 type ServingRegistries[G: send, H: shareable + inert + send]: send {
-    head: TaskRegistry[G, H],
-    publisher: TaskRegistry[G, H],
-    sessions: TaskRegistry[G, H],
-}
-
-// A Registry whose adapters this task calls: `place` replayed against the shared Template
-// under `bytes n_place`, deriving no key or schema.
-fn instantiate[G: send, H: shareable + inert + send](p: Placing[G, H]) -> Result[Registry[G, H],
-    RegisterError] {
-    let t = match p.made {
-        Ok(kept) => arc.share(kept.0),
-        Error(e) => return Error(clone(e)),
-    }
-    let go = code.callable(p.place)
-    let built: Result[Result[Registry[G, H], RegisterError], Capacity] = bound bytes p.n_place {
-        let mut r: Registry[G, H] = replaying(t)
-        match go(mut r) {
-            Ok(()) => if r.at == list.len(r.t.rows) {
-                Ok(take r)
-            } else {
-                Error(Diverged(r.at))
-            },
-            Error(take e) => Error(take e),
-        }
-    }
-    match take built {
-        Ok(Error(Full(c))) => Error(GrantFull(grant_shortage(PlaceRegistration, p.n_place, c))),
-        Ok(take x) => take x,
-        Error(c) => Error(GrantFull(hosting_grant(c))),
-    }
+    head: Registry[G, H],
+    publisher: Registry[G, H],
+    sessions: Registry[G, H],
+    // The adopted table's handle, by which a further session owner calls it.
+    handle: u64,
 }
 
 // The typed capture of a packed compute registration and its closed adapter (PACK-17).
@@ -739,8 +582,8 @@ pub fn granted[G: send, H: shareable + inert + send, A: codec, R: codec](mut r: 
     RegisterError] {
     let ca: std.codec.Codec[A] = std.codec.of()
     let cr: std.codec.Codec[R] = std.codec.of()
-    let (take key, take d) = entry_described(r, code.identity(f), scoped fn() -> Result[(Bytes,
-        Exported), RegisterError] {
+    let (take key, take d) = entry_described(scoped fn() -> Result[(Bytes, Exported),
+        RegisterError] {
         Ok(described(code.identity(f), code.revision(f), Granted, ca, cr) ?=> |_| Bounds)
     })?
     let reply_max = r.reply_max

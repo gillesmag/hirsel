@@ -252,11 +252,12 @@ fn reader_publisher[G: send, H: shareable + inert + send](f: store.Follower,
     let Mailbox(to: take out, from: take from, rounds: take rounds) = take mail
     let (ready, readied): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
         channel.new(1u64)
-    let p = Publish(registration: LocalRegistration(placing_at(place, n_place)),
-        staging: n_publisher / 2u64, h: take shared, read_handle: (store.follower_reader(f,
-        store.VALUE_LIMIT + 1048576u64) ?=> Follow), base: RowsAt(take at), from: take from,
-        rounds: take rounds, ready: take ready, generations: None, waker: None)
-    let funded = publisher_bytes(n_place, n_publisher) ?=> |e| Registered(Full(e))
+    let source = placed(place, n_place) ?=> |take problem| Registered(take problem)
+    let p = Publish(registration: take source, staging: n_publisher / 2u64, h: take shared,
+        read_handle: (store.follower_reader(f, store.VALUE_LIMIT + 1048576u64) ?=> Follow),
+        base: RowsAt(take at), from: take from, rounds: take rounds, ready: take ready,
+        generations: None, waker: None)
+    let funded = n_publisher
     let publishing = task.spawn(tasks, bytes funded, take p, publish)
     match channel.receive(readied) {
         Ok(None) => Ok((take out, take publishing)),
