@@ -202,7 +202,9 @@ the State and Message types the room registered. The room's live part adds:
 - `peers()`: the roster, a map from peer id to `{caller, state}`, where `state`
   is the peer's newest State or undefined. It holds one incarnation's peers
   only, so a peer id names one admission, `(incarnation, peer)`. Under `Watch`
-  or `Spoke` it holds the `Join` members only.
+  or `Spoke` it holds the `Join` members only. The state is decoded at the
+  first read, not on arrival (see "Reading the newest state").
+- `roundTrip`: the session's round-trip estimate (see "Round trip").
 - `incarnation`: the roster's life, the 32 lowercase hex digits of the relay's
   16 incarnation bytes in order, or undefined before the first Part. The relay
   draws a new one when it creates the roster and when the roster empties, and
@@ -376,6 +378,123 @@ In Swift,
 attaches to the existing subscription. Call `try await playout.sample(peer, nowUs: now)`
 with `DispatchTime.now().uptimeNanoseconds / 1000`. The embedded Swift
 `Room` exposes `playout(rate:minDelayUs:tick:)` and `sample(_:nowUs:)` directly.
+
+#### Reading the newest state
+
+A peer's state is latest-wins, so the TypeScript client keeps each peer's newest
+state encoded and decodes it once, at the first read of `peers().get(peer).state`
+or the first `room.sample` that needs it. A state replaced before anyone read it
+is never decoded: when a stalled connection releases 20 states in one task, a
+reader that looks once per frame pays for one decode. `onPeers` still runs for
+every Part, and `change.set` names the peers whose state changed. A handler that
+reads `state` there decodes that state.
+
+A state that does not decode throws from the read (`state` or `sample`). The
+session stays open, because the next state replaces it. A message that does not
+decode still closes the session with 1007.
+
+With playout enabled, `room.sample` takes the newest state of the peer first.
+The timeline therefore holds the states the application read and the newest one
+at each sample. An application that reads every state in `onPeers` keeps every
+tick. One that only samples keeps one state per frame, which is all a timeline
+sampled at the frame rate can use.
+
+#### Link in a Worker
+
+The client runs in a Worker unchanged: it needs `WebSocket`, timers and, for
+durable storage, IndexedDB. A page whose main thread stalls on layout or script
+then keeps its link serviced, and the render thread only samples.
+
+`RoomHandlers.onState(peer, encoded, arrivalUs)` hands the worker each peer
+state still encoded, with its arrival time on the worker's clock (`encoded` is
+undefined when the peer cleared its state). `RoomPlayouts`, exported from
+`@hirsel/client/live`, is the Room's playout buffer as a class of its own, and
+`room.sample` is the same class inside the Room. The worker posts each state to
+the render thread, which owns a `RoomPlayouts`, decodes there and samples each
+frame:
+
+```ts
+// worker.ts: owns the link and never decodes a state.
+const api = bind(await Client.open({url}));
+api.room.game.arena(undefined, {
+  onState(peer, encoded, arrivalUs) {
+    const raw = encoded?.slice();
+    // performance.now() counts from each thread's own timeOrigin.
+    const at = arrivalUs + Math.round(performance.timeOrigin * 1000);
+    postMessage({peer, raw, at}, raw ? [raw.buffer] : []);
+  },
+  onPeers(_peers, change) { if (change.left.length) postMessage({left: change.left}); },
+});
+
+// main.ts: owns playout and reads it from requestAnimationFrame.
+import {RoomPlayouts} from '@hirsel/client/live';
+import {State0} from './hirsel/codec.js';
+const origin = Math.round(performance.timeOrigin * 1000);
+const playouts = new RoomPlayouts(raw => State0.decode(raw), {tick: s => s.tick, rate: 30, minDelayUs: 0});
+worker.onmessage = ({data}) => {
+  if (data.left) for (const peer of data.left) playouts.delete(peer);
+  else playouts.observe(data.peer, data.raw, data.at - origin);
+};
+function frame(now: number) {
+  for (const peer of visible) draw(playouts.sample(peer, Math.floor(now * 1000)));
+  requestAnimationFrame(frame);
+}
+```
+
+`observe` takes the arrival time, so a state that waited in the render thread's
+message queue is not counted as late. `RoomPlayouts` decodes under the same rule
+as the Room: the newest state per peer, once, at `sample`. Call `clear()` when the
+worker reports a new membership.
+
+#### Round trip
+
+`client.roundTrip` and `room.roundTrip` read the session's round-trip estimate,
+`{srttUs, rttvarUs, minUs, samples}` in microseconds, or undefined before the
+first sample and between sessions. The client sends a `Ping` frame with a nonce
+and the session answers `Pong` with the same nonce from its wire step, with no
+Store or Room work, so a sample is the link's round trip plus one session wake.
+It is not a transaction time. One probe is outstanding at a time. A new session
+probes at once, then 100 ms after each answer for its first 8 samples and every
+second after that.
+
+The estimator is RFC 6298 section 2 in integer microseconds, the same in every
+client. The first sample `r` gives `srtt = r` and `rttvar = floor(r / 2)`. Each
+later one gives `rttvar = floor((3 × rttvar + |srtt − r|) / 4)` and then
+`srtt = floor((7 × srtt + r) / 8)`. `minUs` is the least sample of the session.
+`rttvarUs` is the jitter figure: under steady jitter it settles near the mean
+deviation of the round trip. A new session starts a new estimate.
+
+In Hirsel, `runner.wire_client.round_trip(conn)` and
+`runner.room_client.round_trip(room)` return `Option[RoundTrip]` with `srtt_us`,
+`rttvar_us`, `min_us` and `samples`. A connection through `establish` or
+`room_client.join` probes. An in-process route has no link to measure and
+returns `None`.
+
+#### Publishing on a tick
+
+A native member that publishes for a simulation declares the simulation's tick
+and waits on it:
+
+```hirsel
+fn publish(mut room: room_client.Membership[Pose, Note], origin_ns: u64, period_ns: u64) -> Result[(), room_client.RoomError] waits {
+    room_client.tick_at(mut room, origin_ns, period_ns)
+    loop {
+        let n = room_client.wait_tick(mut room)
+        room_client.set(mut room, Some(pose_at(n)))?
+    }
+}
+```
+
+Tick `n` is at `origin_ns + n × period_ns` on the member's monotonic clock.
+`wait_tick` makes one timer wait to the next boundary and returns its number.
+There is no poll, and each deadline comes from the origin, so the wakes do not
+drift with the work between them. It never returns a tick twice. A task that
+overran a boundary gets the next one still ahead, and the jump in the number
+says how many it missed. `set` after the wake goes to the writer at once. The
+simulation and its publishers share one origin and period, so a state leaves on
+the edge that produced it and not up to one poll interval later. The tick
+belongs to the member: the relay forwards a state when it arrives, and a browser
+publishes from its own frame clock.
 
 ### L3 reconciliation
 

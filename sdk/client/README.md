@@ -49,7 +49,11 @@ A Room subscription samples each peer's state at a playout delay with
 `{before, after, fraction, pastUs, stale}`. `pastUs` is how far playout runs
 past the newest state, for extrapolation, and `stale` marks more than
 250,000 µs. [Sampling peer state](../../docs/spec/sdk.md#sampling-peer-state)
-gives the rule.
+gives the rule. A peer's state is decoded at its first read, so a state replaced
+before anyone read it costs no decode. `client.roundTrip` and `room.roundTrip`
+give the session's smoothed round trip, its variation and its least sample in
+microseconds, and `RoomPlayouts` with `onState` lets a Worker own the link while
+the render thread samples ([Link in a Worker](../../docs/spec/sdk.md#link-in-a-worker)).
 
 Build the package with `npm install` and `npm run build`. The output is
 `dist/`. When changing the browser client sources, run `npm run build:browser`

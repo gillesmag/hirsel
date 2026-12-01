@@ -2,6 +2,7 @@ import type { Clock } from './browser.js';
 import type { Caller } from './persistence.js';
 import type { Subscription } from './image.js';
 import type { Frame, Part, RoomFullReason, Row as SlotRow } from './protocol/frame.js';
+import type { RoundTrip } from './round-trip.js';
 export type { RoomFullReason } from './protocol/frame.js';
 export type PeerId = number;
 export interface ValueCodec<T> {
@@ -32,6 +33,25 @@ export interface RoomSample<S> {
     readonly pastUs: number;
     readonly stale: boolean;
 }
+export declare class Encoded<S> {
+    private raw;
+    private readonly decode;
+    private value?;
+    constructor(raw: Uint8Array | undefined, decode: (bytes: Uint8Array) => S);
+    get decoded(): boolean;
+    get(): S;
+}
+export declare class RoomPlayouts<S> {
+    private readonly decode;
+    private readonly tracks;
+    private readonly options;
+    constructor(decode: (bytes: Uint8Array) => S, options: RoomPlayout<S>);
+    observe(peer: PeerId, encoded: Uint8Array | undefined, arrivalUs: number): void;
+    share(peer: PeerId, encoded: Encoded<S>, arrivalUs: number): void;
+    sample(peer: PeerId, nowUs: number): RoomSample<S> | undefined;
+    delete(peer: PeerId): void;
+    clear(): void;
+}
 export interface RoomPeersChange {
     readonly incarnation: string;
     readonly revision: bigint | undefined;
@@ -44,6 +64,7 @@ export interface RoomPeersChange {
 export interface RoomHandlers<S, M> {
     onPeers?: (peers: ReadonlyMap<PeerId, RoomPeer<S>>, change: RoomPeersChange) => void;
     onSeat?: (self: PeerId | undefined, previous: PeerId | undefined) => void;
+    onState?: (peer: PeerId, encoded: Uint8Array | undefined, arrivalUs: number) => void;
     onMessage?: (from: PeerId, message: M, direct: boolean) => void;
     /** Runs before any onMessage callback for the same Part. */
     onGap?: (dropped: number) => void;
@@ -55,6 +76,7 @@ export interface LiveRoom<S, M, V = Uint8Array, Slots extends object = Record<nu
     readonly full: boolean;
     readonly incarnation: string | undefined;
     readonly revision: bigint | undefined;
+    readonly roundTrip: RoundTrip | undefined;
     playout(options: RoomPlayout<S>): void;
     sample(peer: PeerId, nowUs: number): RoomSample<S> | undefined;
     peers(): ReadonlyMap<PeerId, RoomPeer<S>>;
@@ -75,8 +97,9 @@ export interface LiveLink {
     pacing: RoomPacing;
     write(frame: Frame): void;
     clock: Pick<Clock, 'set' | 'clear' | 'monotonicUs'>;
+    roundTrip(): RoundTrip | undefined;
 }
-export type Decoded = [states: [number, unknown, number | undefined][], msgs: [number, unknown, boolean][]];
+export type Messages = [from: number, message: unknown, direct: boolean][];
 export declare function incarnationHex([low, high]: [bigint, bigint]): string;
 export interface RoomPacing {
     readonly checkMs: number;
@@ -93,8 +116,8 @@ export declare class RoomMember {
     incarnation?: string;
     revision?: bigint;
     readonly peers: Map<number, RoomPeer<unknown>>;
-    private options?;
-    private readonly tracks;
+    private tracks?;
+    private readonly decodeState;
     private unconfirmed?;
     private stored?;
     private owed;
@@ -105,8 +128,8 @@ export declare class RoomMember {
         readonly handle: number;
         readonly active: boolean;
     }, credit: SendCredit);
-    decode(part: Part): Decoded;
-    apply(part: Part, [states, msgs]: Decoded): void;
+    messages(part: Part): Messages;
+    apply(part: Part, msgs: Messages): void;
     end(): void;
     regrant(join: boolean): void;
     clearMembership(): (() => void) | undefined;

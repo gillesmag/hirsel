@@ -10,6 +10,7 @@ const {Client} = await import(new URL('../client/live.js', sdk));
 const {openPlace} = await import(new URL('place.js', sdk));
 const {MemoryStorage} = await import(new URL('../client/memory.js', sdk));
 const {Frame} = await import(new URL('../client/protocol/frame.js', sdk));
+const {observeRoundTrip} = await import(new URL('../client/round-trip.js', sdk));
 const {bind, want, kind, identity} = await import(new URL('entries.js', sdk));
 const child = spawn(executable, {stdio: ['pipe', 'pipe', 'inherit']});
 const exited = new Promise((resolve, reject) => {
@@ -33,12 +34,64 @@ async function exchange() {
     onFull: () => notices.push(['full']), onSeat: id => notices.push(['seat', id]),
   }, {}, {active: true});
   for (const part of Frame.decode(Buffer.from((await output.next()).value, 'base64')).value) {
-    status.apply(part, status.decode(part));
+    status.apply(part, status.messages(part));
   }
   assert.deepEqual(notices, [
     ['seat', 1], ['gap', 2], ['message', 11], ['message', 22], ['dropped', 3], ['seat', undefined], ['full'],
   ], 'deliver the Part gap before its messages');
   assert.equal(status.revision, 2n);
+  // State is latest-wins: 22 states between two reads cost one decode, of the newest.
+  let decodes = 0;
+  const counted = {decode: raw => { decodes++; return raw[0]; }};
+  const burst = new RoomMember({state: counted, message}, {}, {clock: {monotonicUs: () => 1_000_000}}, {active: true});
+  burst.playout({tick: n => n, rate: 30, minDelayUs: 0});
+  const delta = {sub: 0, kind: {tag: 'Delta'}, incarnation: [1n, 2n], revision: 1n, snapshot: false,
+    joined: [], states: [], msgs: [], left: [], gap: 0, lost: 0};
+  const first = {...delta, kind: {tag: 'Complete', value: {tag: 'None'}}, snapshot: true,
+    joined: [[7, {issuer: 0, subject: new Uint8Array()}]]};
+  burst.apply(first, burst.messages(first));
+  for (let tick = 1; tick <= 22; tick++) {
+    const part = {...delta, states: [[7, {tag: 'Some', value: Uint8Array.of(tick)}]]};
+    burst.apply(part, burst.messages(part));
+  }
+  const newest = burst.handle({unsubscribe() {}}).sample(7, 1_000_000);
+  assert.deepEqual([newest.before, newest.after, newest.stale], [22, 22, false]);
+  assert.equal(burst.peers.get(7).state, 22);
+  assert.equal(decodes, 1, 'a burst of states decodes once, at the read');
+  // RFC 6298 by hand for samples 100 and 200: 100, 50, then (3*50 + 100)/4 = 62 and
+  // (7*100 + 200)/8 = 112. The native client's law holds the same numbers.
+  assert.deepEqual(observeRoundTrip(observeRoundTrip(undefined, 100), 200),
+    {srttUs: 112, rttvarUs: 62, minUs: 100, samples: 2});
+  // A link 40 ms each way, with 10 ms more on every other arrival: the round trip is 80 ms
+  // or 90 ms. Arrival order holds because each 10 ms step is under the frame spacing.
+  function delayed(url, protocol) {
+    const socket = new WebSocket(url, protocol);
+    const send = socket.send.bind(socket);
+    let arrivals = 0;
+    socket.send = bytes => { const copy = bytes.slice(); setTimeout(() => { if (socket.readyState === 1) send(copy); }, 40); };
+    socket.addEventListener('message', event => {
+      if (event.late) return;
+      event.stopImmediatePropagation();
+      const late = new MessageEvent('message', {data: event.data});
+      late.late = true;
+      setTimeout(() => socket.onmessage?.(late), 40 + 10 * (arrivals++ % 2));
+    });
+    return socket;
+  }
+  const far = await Client.open({url: `ws://127.0.0.1:${port}/hirsel`, frame: Frame,
+    wants: want, kinds: kind, identity, storage: new MemoryStorage(), socket: delayed});
+  clients.push(far);
+  await far.whenReady();
+  assert.equal(far.roundTrip, undefined, 'no estimate before the first Pong');
+  while ((far.roundTrip?.samples ?? 0) < 8) await new Promise(resolve => setTimeout(resolve, 20));
+  // Bounds: no sample is under the injected 80 ms, less 2 ms of timer rounding; timers and loopback add at most 25 ms to
+  // the least one; the smoothed value sits between the two injected round trips, with the
+  // same allowance; and the variation is the 10 ms jitter, not the round trip.
+  const trip = far.roundTrip;
+  assert(trip.minUs >= 78_000 && trip.minUs <= 105_000, `least round trip ${trip.minUs}`);
+  assert(trip.srttUs >= 78_000 && trip.srttUs <= 115_000, `smoothed round trip ${trip.srttUs}`);
+  assert(trip.rttvarUs <= 25_000, `round trip variation ${trip.rttvarUs}`);
+  await far.close();
   async function join(handlers) {
     const client = await Client.open({url: `ws://127.0.0.1:${port}/hirsel`, frame: Frame,
       wants: want, kinds: kind, identity, storage: new MemoryStorage(),
@@ -121,7 +174,9 @@ async function exchange() {
   let deviceAsks = 0;
   const device = async () => { deviceAsks++; return text.encode('device'); };
   globalThis.location = new URL('https://device.test');
-  Client.open = opts => open.call(Client, {...opts, crashDurable: false, storage: new MemoryStorage(),
+  // openPlace returns the bound entries, so the session's state is read from the client it opens.
+  let session;
+  Client.open = async opts => session = await open.call(Client, {...opts, crashDurable: false, storage: new MemoryStorage(),
     socket(_url, protocol) { return transport = new WebSocket(options().url, protocol); }});
   let stable;
   try {
@@ -130,8 +185,8 @@ async function exchange() {
       if (state === 'Ready') readyAgain.resolve();
       if (state === 'Unbound') readyAgain.reject(new Error('stable credential became Unbound'));
     };
-    watch(stable.state);
-    stable.observeState(watch);
+    watch(session.state);
+    session.observeState(watch);
     clients.push(stable);
   } finally {
     Client.open = open;

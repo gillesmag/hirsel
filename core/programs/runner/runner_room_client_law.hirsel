@@ -288,6 +288,49 @@ fn room_client_over_socket(c: Clock, random: Random, tasks: Tasks, net: Net) -> 
         true, b"CCC")) || !saw(into, Left(2u32)) {
         return Error(9u64)
     }
+    // RFC 6298 by hand for samples 100 and 200: 100, 50, then (3*50 + 100)/4 = 62 and
+    // (7*100 + 200)/8 = 112. The TypeScript client's law holds the same numbers.
+    let unmeasured = wire_client.RoundTrip(srtt_us: 0u64, rttvar_us: 0u64, min_us: 0u64, samples: 0u64)
+    let smoothed = wire_client.observe_round_trip(wire_client.observe_round_trip(unmeasured, 100u64), 200u64)
+    if smoothed.srtt_us != 112u64 || smoothed.rttvar_us != 62u64 || smoothed.min_us != 100u64 || smoothed.samples !=
+        2u64 {
+        return Error(13u64)
+    }
+    // Loopback has no delay to speak of, and the probe leaves 100 ms between samples: an
+    // estimate that counted the probe's own wait, or the consumer's, would read 100 ms or more.
+    std.clock.sleep_ns(c, 400000000u64)
+    match room_client.round_trip(joined_room) {
+        Some(seen) if seen.samples >= 2u64 && seen.min_us <= seen.srtt_us && seen.srtt_us <
+            50000u64 => (),
+        _ => return Error(14u64),
+    }
+    // Ticks by hand, origin 1000 and period 100: on or before the origin is tick 0, 1001 rounds
+    // up to 1, an overrun to 1250 skips 2, and a second wait inside tick 1 moves on to 2.
+    if room_client.tick_after(1000u64, 100u64, 900u64, None) != 0u64 || room_client.tick_after(
+        1000u64, 100u64, 1000u64, None) != 0u64 || room_client.tick_after(1000u64, 100u64, 1001u64,
+        None) != 1u64 || room_client.tick_after(1000u64, 100u64, 1250u64, Some(1u64)) != 3u64 ||
+        room_client.tick_after(1000u64, 100u64, 1050u64, Some(1u64)) != 2u64 {
+        return Error(15u64)
+    }
+    // A publisher with 15 ms of work in a 40 ms tick wakes on every boundary, within 10 ms.
+    // Sleeping one period after the work instead lands 15 ms later each round.
+    let period = 40000000u64
+    let origin = host.mono_ns(c) + period
+    room_client.tick_at(mut joined_room, origin, period)
+    let mut turn = 0u64
+    while turn < 5u64 {
+        let n = room_client.wait_tick(mut joined_room)
+        let woke = host.mono_ns(c)
+        let edge = origin + turn * period
+        if n != turn || woke < edge || woke - edge > 10000000u64 {
+            return Error(16u64 + turn)
+        }
+        let mut state: List[Bytes] = list.new()
+        list.push(mut state, room_law_bytes(1u64, 0x44u8))
+        room_client.set(mut joined_room, Some(take state)) ?=> |_| 21u64
+        std.clock.sleep_ns(c, 15000000u64)
+        turn += 1u64
+    }
     // A new session: whichever of the old seat's removal and the new admission the relay
     // takes first, the settled roster holds only the client's new peer.
     room_client.rejoin(mut joined_room) ?=> |_| 10u64

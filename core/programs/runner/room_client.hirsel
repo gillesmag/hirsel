@@ -88,6 +88,15 @@ pub opaque type Membership[S, M] {
     // The caller's note-out (notify), and where the current session's reader takes it.
     note: Option[wire_client.Note],
     noting: Option[Sender[wire_client.Note]],
+    tick: Option[Tick],
+}
+
+// A declared tick: tick n is at `origin_ns + n * period_ns` on the member's monotonic
+// clock. `waited` is the last tick `wait_tick` returned.
+type Tick {
+    origin_ns: u64,
+    period_ns: u64,
+    waited: Option[u64]
 }
 
 // The client's one room subscription on its session.
@@ -313,7 +322,7 @@ pub fn membership[S: codec, M: codec](take dial: Dial) -> Result[Membership[S, M
         Anonymous)) ?=> Underfunded
     Ok(Membership(conn: None, dial: take d, auth: take auth, last_close_code: None, caller: None,
         message: std.codec.of(), state: std.codec.of(), grant: None, member: new_member(),
-        playback: None, stored: None, pending: None, note: None, noting: None))
+        playback: None, stored: None, pending: None, note: None, noting: None, tick: None))
 }
 
 pub fn last_close_code[S, M](room: Membership[S, M]) -> Option[u16] {
@@ -440,6 +449,52 @@ fn flush_state[S, M](mut room: Membership[S, M]) -> Result[(), RoomError] waits 
     }
     room.pending = Some(take pending)
     Ok(())
+}
+
+// The session's round trip from its own Ping and Pong frames, None before the first sample
+// and between sessions. A new session starts a new estimate.
+pub fn round_trip[S, M](room: Membership[S, M]) -> Option[wire_client.RoundTrip] {
+    match room.conn {
+        Some(conn) => wire_client.round_trip(conn),
+        None => None,
+    }
+}
+
+// The first tick at or after `now_ns` that is past `waited`: a tick is never given twice,
+// and ticks whose instant has passed are skipped.
+pub fn tick_after(origin_ns: u64, period_ns: u64, now_ns: u64, waited: Option[u64]) -> u64 {
+    let due = if now_ns <= origin_ns {
+        0u64
+    } else {
+        (now_ns - origin_ns + period_ns - 1u64) / period_ns
+    }
+    match waited {
+        Some(last) if due <= last => last + 1u64,
+        _ => due,
+    }
+}
+
+// Declares the member's tick. The simulation and its publishers share one origin and period,
+// so each publisher wakes on the simulation's edge. Declaring again starts a new count.
+pub fn tick_at[S, M](mut room: Membership[S, M], origin_ns: u64, period_ns: u64) {
+    assert(period_ns != 0)
+    room.tick = Some(Tick(origin_ns, period_ns, waited: None))
+}
+
+// Sleeps to the next tick boundary and returns that tick's number: one timer wait, no poll.
+// Every deadline is computed from the origin, so the wakes do not drift. A caller that
+// overran sees the jump in the number. `set` after it goes to the writer at once.
+pub fn wait_tick[S, M](mut room: Membership[S, M]) -> u64 waits {
+    let c = room.dial.clock
+    let Some(declared) = room.tick else {
+        assert(false)
+        return 0u64
+    }
+    let n = tick_after(declared.origin_ns, declared.period_ns, host.mono_ns(c), declared.waited)
+    room.tick = Some(Tick(origin_ns: declared.origin_ns, period_ns: declared.period_ns,
+        waited: Some(n)))
+    host.sleep_until(c, declared.origin_ns + n * declared.period_ns)
+    n
 }
 
 pub fn peers[S, M](room: Membership[S, M]) -> View[List[Peer[S]]] in room {

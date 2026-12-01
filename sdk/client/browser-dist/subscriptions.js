@@ -14,7 +14,7 @@ import { copyWant } from './bindings.js';
  * @import {Content} from './publication.js'
  */
 /**
- * @import {Decoded, LiveLink, LiveRoom, RoomCodec, RoomHandlers} from './room.js'
+ * @import {Messages, LiveLink, LiveRoom, RoomCodec, RoomHandlers} from './room.js'
  */
 import { RoomMember, SendCredit } from './room.js';
 /**
@@ -175,7 +175,7 @@ export class Subscriptions {
      */
     receiveLive(parts) {
         /**
-         * @type {{part: Part; decoded: Decoded; room: RoomMember; handle: number}[]}
+         * @type {{part: Part; messages: Messages; room: RoomMember; handle: number}[]}
          */
         const staged = [];
         for (const part of parts) {
@@ -188,14 +188,14 @@ export class Subscriptions {
             if (!room)
                 return { code: 1008 };
             try {
-                staged.push({ part, room, decoded: room.decode(part), handle: sub.handle });
+                staged.push({ part, room, messages: room.messages(part), handle: sub.handle });
             }
             catch {
                 return { code: 1007 };
             }
         }
-        for (const { part, room, decoded } of staged)
-            room.apply(part, decoded);
+        for (const { part, room, messages } of staged)
+            room.apply(part, messages);
         return { parts: staged.map(({ part, handle }) => ({ ...part, sub: handle })) };
     }
     /**

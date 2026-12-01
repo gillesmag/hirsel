@@ -14,9 +14,12 @@ import { subscribeHttp } from './http-subscribe.js';
 import { type DecodePayload } from './event.js';
 export type { DecodePayload, EventGap, Occurrence } from './event.js';
 export type { LiveRoom, PeerId, RoomCodec, RoomFullReason, RoomHandlers, RoomPeer, RoomPeersChange, RoomPlayout, RoomSample, ValueCodec } from './room.js';
+export { RoomPlayouts } from './room.js';
 export type { Access, CallOptions, Change, Frozen, RowChange, Subscription, SubscriptionCodec, SubscriptionControl } from './image.js';
 import { type KernelEvent, type KernelState, type Transition } from './kernel.js';
 import type { PendingIntent } from './protocol/step.js';
+import { type RoundTrip } from './round-trip.js';
+export type { RoundTrip } from './round-trip.js';
 import type { Want } from './protocol/frame.js';
 import type { Outcome } from './outcome.js';
 export type { Done, Entry, Fault, Frame, Group, Part, Refusal, Room, Row as SlotRow, Want } from './protocol/frame.js';
@@ -45,6 +48,7 @@ export declare class Client implements EventTransport {
     private kernel;
     private get phase();
     private socket?;
+    private probe?;
     private window?;
     private helloWant;
     private absent;
@@ -53,9 +57,7 @@ export declare class Client implements EventTransport {
     private readonly inbox;
     private work;
     private pumpQueued;
-    private keyedAt;
-    private keyedAtClock;
-    private retention;
+    private readonly keyed;
     private timer?;
     private stableTimer?;
     private clock;
@@ -75,6 +77,7 @@ export declare class Client implements EventTransport {
     private watchLease;
     static open(options: Options): Promise<Client>;
     whenReady(): Promise<void>;
+    get roundTrip(): RoundTrip | undefined;
     private enqueue;
     private setState;
     /** Reports each later change of `state`, with the close code that caused it when there is one. */
@@ -125,9 +128,6 @@ export declare class Client implements EventTransport {
     private prepareLanes;
     private sendCallFrame;
     private startHttp;
-    private sampleTime;
-    private keyedTime;
-    private mint;
     private edit;
     private moveStream;
     private swapLease;

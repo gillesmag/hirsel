@@ -279,6 +279,22 @@ pub fn law_frame_vectors() -> bool {
     if !wire(out, SubjectTooLong(64u64, 71u64), b("82140f00000040000000000000004700000000000000")) {
         return false
     }
+    // ping: Ping tag and nonce
+    let c_ping: std.codec.Codec[runner.Frame] = std.codec.of()
+    if !vector(c_ping, Ping(0x0102030405060708u64), b("110000000807060504030201")) {
+        return false
+    }
+    if !wire(out, Ping(0x0102030405060708u64), b("820c110000000807060504030201")) {
+        return false
+    }
+    // pong: Pong tag and nonce
+    let c_pong: std.codec.Codec[runner.Frame] = std.codec.of()
+    if !vector(c_pong, Pong(0x0102030405060708u64), b("120000000807060504030201")) {
+        return false
+    }
+    if !wire(out, Pong(0x0102030405060708u64), b("820c120000000807060504030201")) {
+        return false
+    }
     // placed_ready: Placed tag and Entry bytes
     let c_placed_ready: std.codec.Codec[runner.Frame] = std.codec.of()
     if !vector(c_placed_ready, Placed(Ready(0x01020304u32)), b("050000000000000004030201")) {

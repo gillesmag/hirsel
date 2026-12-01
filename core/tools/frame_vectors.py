@@ -127,6 +127,8 @@ def vectors():
           'WindowRefused tag, epoch, head bytes and maximum bytes')
     frame('subject_too_long', 'SubjectTooLong(64u64, 71u64)', pack('<IQQ', 15, 64, 71),
           'SubjectTooLong tag, limit and actual byte count', True)
+    frame('ping', f'Ping({HV})', pack('<IQ', 17, V), 'Ping tag and nonce', True)
+    frame('pong', f'Pong({HV})', pack('<IQ', 18, V), 'Pong tag and nonce', True)
     for name, value, payload in entries:
         frame('placed_' + name, f'Placed({value})', u32(5) + payload, 'Placed tag and Entry bytes')
 

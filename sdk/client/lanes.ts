@@ -2,7 +2,7 @@ import type {HttpReply} from './delivery.js';
 import type {Clock} from './browser.js';
 import {ClientError, type EntryKind, type Options} from './client-api.js';
 import type {FindWant} from './bindings.js';
-import {CorruptState, fresh, intact, leaseStreams, maxU64, recover, sameCaller, streamHex, type Caller, type HttpRequest, type Installation, type Lease, type Pending, type StreamRecord} from './persistence.js';
+import {CorruptState, fresh, intact, leaseStreams, maxU64, recover, sameCaller, streamHex, type Caller, type HttpRequest, type Installation, type Lease, type Pending, type StreamId, type StreamRecord} from './persistence.js';
 import {callBytes, callHeader, callItemBytes, callsMax, localItemBytes, type SendWindow} from './credit.js';
 import type {CallItem, Done, Frame, LocalDone, LocalItem, Want, WindowWant} from './protocol/frame.js';
 import type {Outcome} from './outcome.js';
@@ -280,3 +280,23 @@ export function storedAnswers(lanes: ReadonlyMap<string, Lane>, rows: readonly D
     }
     return complete;
   }
+
+// The Place's keyed time: its last sample, advanced by the local clock since.
+export class KeyedTime {
+  at = 0n;
+  retention = 0n;
+  private atClock = 0;
+  constructor(private readonly clock: Clock) {}
+  sample(at: bigint, retention = this.retention): void {
+    this.at = at;
+    this.atClock = this.clock.now();
+    this.retention = retention;
+  }
+  now(): bigint {
+    const at = this.at + BigInt(Math.max(0, Math.floor(this.clock.now() - this.atClock)));
+    return at > maxU64 ? maxU64 : at;
+  }
+}
+export function mintStream(t: bigint): StreamId {
+  return {t, n: crypto.getRandomValues(new BigUint64Array(1))[0]};
+}

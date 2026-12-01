@@ -4,7 +4,7 @@ import {commitImage, foldGroups, rawSubscription, stageImageValue, subscriptionH
   type BatchFrame, type Sub, type Subscription, type SubscriptionCodec} from './image.js';
 import {copyWant, type FindWant} from './bindings.js';
 import type {Content} from './publication.js';
-import {RoomMember, SendCredit, type Decoded, type LiveLink, type LiveRoom, type RoomCodec, type RoomHandlers} from './room.js';
+import {RoomMember, SendCredit, type Messages, type LiveLink, type LiveRoom, type RoomCodec, type RoomHandlers} from './room.js';
 import type {Frame, Group, Part, Want} from './protocol/frame.js';
 import type {StepEffect} from './protocol/step.js';
 
@@ -85,17 +85,17 @@ export class Subscriptions {
   }
 
   receiveLive(parts: readonly Part[]): {parts: Part[]} | {code: number} {
-    const staged: {part: Part; decoded: Decoded; room: RoomMember; handle: number}[] = [];
+    const staged: {part: Part; messages: Messages; room: RoomMember; handle: number}[] = [];
     for (const part of parts) {
       if (part.sub >= this.nextWire) return {code: 1008};
       const sub = this.instances.get(part.sub);
       if (!sub) continue;
       const room = this.rooms.get(sub);
       if (!room) return {code: 1008};
-      try { staged.push({part, room, decoded: room.decode(part), handle: sub.handle}); }
+      try { staged.push({part, room, messages: room.messages(part), handle: sub.handle}); }
       catch { return {code: 1007}; }
     }
-    for (const {part, room, decoded} of staged) room.apply(part, decoded);
+    for (const {part, room, messages} of staged) room.apply(part, messages);
     return {parts: staged.map(({part, handle}) => ({...part, sub: handle}))};
   }
 

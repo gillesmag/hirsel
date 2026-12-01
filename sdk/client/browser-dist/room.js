@@ -14,6 +14,9 @@
  * @import {Option} from './protocol/codec.js'
  */
 /**
+ * @import {RoundTrip} from './round-trip.js'
+ */
+/**
  * @typedef {number} PeerId
  */
 /**
@@ -61,6 +64,67 @@ function delayUs(transits, states, minDelayUs) {
     const interval = gaps.length ? gaps[Math.ceil(gaps.length / 2) - 1] : 0;
     return Math.min(maxDelayUs, Math.max(minDelayUs, (Math.floor(spread / 1000) + 1) * 1000 + interval));
 }
+// One encoded value and its single decode, shared by peers() and the playout.
+/**
+ * @template S
+ */
+export class Encoded {
+    raw;
+    decode;
+    /**
+     * @type {(S) | undefined}
+     */
+    value;
+    /**
+     * @param {Uint8Array | undefined} raw
+     * @param {(bytes: Uint8Array) => S} decode
+     */
+    constructor(raw, decode) {
+        this.raw = raw;
+        this.decode = decode;
+    }
+    /**
+     * @returns {boolean}
+     */
+    get decoded() { return this.raw === undefined; }
+    /**
+     * @returns {S}
+     */
+    get() {
+        if (this.raw) {
+            this.value = this.decode(this.raw);
+            this.raw = undefined;
+        }
+        return (/**
+         * @type {S}
+         */
+        (this.value));
+    }
+}
+/**
+ * @template S
+ * @implements {RoomPeer<S>}
+ */
+class Peer {
+    caller;
+    encoded;
+    /**
+     * @param {Caller} caller
+     * @param {Encoded<S>} [encoded]
+     */
+    constructor(caller, encoded) {
+        this.caller = caller;
+        this.encoded = encoded;
+    }
+    /**
+     * @returns {boolean}
+     */
+    get stated() { return this.encoded !== undefined; }
+    /**
+     * @returns {S | undefined}
+     */
+    get state() { return this.encoded?.get(); }
+}
 /**
  * @template S
  */
@@ -78,6 +142,25 @@ class PeerPlayout {
      * @type {({now: number; media: number}) | undefined}
      */
     cursor;
+    // The newest state not yet sampled. State is latest-wins, so one it replaced is never decoded.
+    /**
+     * @type {({encoded: Encoded<S>; arrivalUs: number}) | undefined}
+     */
+    pending;
+    // Throws when the pending state does not decode or its tick is not a u32; it stays pending.
+    /**
+     * @param {RoomPlayout<S>} arg0
+     * @returns {void}
+     */
+    take({ tick, rate, minDelayUs }) {
+        if (!this.pending)
+            return;
+        const state = this.pending.encoded.get(), at = Number(tick(state));
+        if (!Number.isInteger(at) || at < 0 || at > 0xffff_ffff)
+            throw new RangeError('room playout tick must be a u32');
+        this.observe(at, state, this.pending.arrivalUs, rate, minDelayUs);
+        this.pending = undefined;
+    }
     /**
      * @param {number} tick
      * @param {S} state
@@ -144,13 +227,98 @@ class PeerPlayout {
         return { before: previous.state, after: previous.state, fraction: 0, pastUs: 0, stale: false };
     }
 }
+// The playout of a set of peers from their encoded states. A Room keeps one behind
+// `room.sample`. A thread that does not own the link keeps its own and feeds it the
+// `onState` values posted to it.
+/**
+ * @template S
+ */
+export class RoomPlayouts {
+    decode;
+    tracks = (/**
+     * @type {Map<number, PeerPlayout<S>>}
+     */
+    (new Map()));
+    /**
+     * @type {RoomPlayout<S>}
+     */
+    options;
+    /**
+     * @param {(bytes: Uint8Array) => S} decode
+     * @param {RoomPlayout<S>} options
+     */
+    constructor(decode, options) {
+        this.decode = decode;
+        const { rate, minDelayUs } = options;
+        if (!Number.isInteger(rate) || rate < 1 || rate > 1_000_000 ||
+            !Number.isInteger(minDelayUs) || minDelayUs < 0 || minDelayUs > maxDelayUs) {
+            throw new RangeError('room playout requires 1..1000000 ticks/s and 0..250000 us minimum delay');
+        }
+        this.options = { ...options };
+    }
+    // Keeps `encoded` as the peer's newest state and decodes nothing; `sample` decodes it once.
+    // A state replaced before any sample is never decoded and never observed. The bytes are
+    // retained, not copied. undefined is a cleared state and ends the peer's playout.
+    /**
+     * @param {PeerId} peer
+     * @param {Uint8Array | undefined} encoded
+     * @param {number} arrivalUs
+     * @returns {void}
+     */
+    observe(peer, encoded, arrivalUs) {
+        if (encoded)
+            this.share(peer, new Encoded(encoded, this.decode), arrivalUs);
+        else
+            this.tracks.delete(peer);
+    }
+    /**
+     * @param {PeerId} peer
+     * @param {Encoded<S>} encoded
+     * @param {number} arrivalUs
+     * @returns {void}
+     */
+    share(peer, encoded, arrivalUs) {
+        let track = this.tracks.get(peer);
+        if (!track)
+            this.tracks.set(peer, track = new PeerPlayout());
+        // A replaced state the application already read costs no decode, so it is still observed.
+        // One with a tick outside u32 is skipped here; it throws only from a sample.
+        if (track.pending?.encoded.decoded)
+            try {
+                track.take(this.options);
+            }
+            catch { /* skipped */ }
+        track.pending = { encoded, arrivalUs };
+    }
+    /**
+     * @param {PeerId} peer
+     * @param {number} nowUs
+     * @returns {RoomSample<S> | undefined}
+     */
+    sample(peer, nowUs) {
+        const track = this.tracks.get(peer);
+        if (!track)
+            return;
+        track.take(this.options);
+        return track.sample(nowUs);
+    }
+    /**
+     * @param {PeerId} peer
+     * @returns {void}
+     */
+    delete(peer) { this.tracks.delete(peer); }
+    /**
+     * @returns {void}
+     */
+    clear() { this.tracks.clear(); }
+}
 /**
  * @typedef {{ readonly incarnation: string; readonly revision: bigint | undefined; readonly renewed: boolean; readonly selfChanged: boolean; readonly joined: readonly PeerId[]; readonly left: readonly PeerId[]; readonly set: readonly PeerId[] }} RoomPeersChange
  */
 /**
  * @template S
  * @template M
- * @typedef {{ onPeers?: (peers: ReadonlyMap<PeerId, RoomPeer<S>>, change: RoomPeersChange) => void; onSeat?: (self: PeerId | undefined, previous: PeerId | undefined) => void; onMessage?: (from: PeerId, message: M, direct: boolean) => void; onGap?: (dropped: number) => void; onLost?: (dropped: number) => void; onFull?: (reason: RoomFullReason) => void }} RoomHandlers
+ * @typedef {{ onPeers?: (peers: ReadonlyMap<PeerId, RoomPeer<S>>, change: RoomPeersChange) => void; onSeat?: (self: PeerId | undefined, previous: PeerId | undefined) => void; onState?: (peer: PeerId, encoded: Uint8Array | undefined, arrivalUs: number) => void; onMessage?: (from: PeerId, message: M, direct: boolean) => void; onGap?: (dropped: number) => void; onLost?: (dropped: number) => void; onFull?: (reason: RoomFullReason) => void }} RoomHandlers
  */
 /**
  * @template S
@@ -158,7 +326,7 @@ class PeerPlayout {
  * @template [V=Uint8Array]
  * @template {object} [Slots=Record<number, SlotRow>]
  * @template {Record<keyof Slots, unknown>} [Keys=Record<keyof Slots, Uint8Array>]
- * @typedef {Subscription<V, Slots, Keys> & { readonly self: PeerId | undefined; readonly full: boolean; readonly incarnation: string | undefined; readonly revision: bigint | undefined; playout(options: RoomPlayout<S>): void; sample(peer: PeerId, nowUs: number): RoomSample<S> | undefined; peers(): ReadonlyMap<PeerId, RoomPeer<S>>; set(state: S | undefined): void; send(message: M, to?: PeerId): void; leave(): void }} LiveRoom
+ * @typedef {Subscription<V, Slots, Keys> & { readonly self: PeerId | undefined; readonly full: boolean; readonly incarnation: string | undefined; readonly revision: bigint | undefined; readonly roundTrip: RoundTrip | undefined; playout(options: RoomPlayout<S>): void; sample(peer: PeerId, nowUs: number): RoomSample<S> | undefined; peers(): ReadonlyMap<PeerId, RoomPeer<S>>; set(state: S | undefined): void; send(message: M, to?: PeerId): void; leave(): void }} LiveRoom
  */
 // A session's room send credit (RUNNER-SPEC §4 "Send credit"): the `Send` frames it may
 // write, and those it has written. Both begin again with each session.
@@ -186,10 +354,10 @@ export class SendCredit {
     reset() { this.total = this.sent = 0n; }
 }
 /**
- * @typedef {{ ready(): boolean; backlog(): number; pacing: RoomPacing; write(frame: Frame): void; clock: Pick<Clock, 'set' | 'clear' | 'monotonicUs'> }} LiveLink
+ * @typedef {{ ready(): boolean; backlog(): number; pacing: RoomPacing; write(frame: Frame): void; clock: Pick<Clock, 'set' | 'clear' | 'monotonicUs'>; roundTrip(): RoundTrip | undefined }} LiveLink
  */
 /**
- * @typedef {[states: [number, unknown, number | undefined][], msgs: [number, unknown, boolean][]]} Decoded
+ * @typedef {[from: number, message: unknown, direct: boolean][]} Messages
  */
 // The 16 incarnation bytes, in order, from the two little-endian words that carry them.
 /**
@@ -230,13 +398,14 @@ export class RoomMember {
      */
     (new Map()));
     /**
-     * @type {(RoomPlayout<unknown>) | undefined}
+     * @type {(RoomPlayouts<unknown>) | undefined}
      */
-    options;
-    tracks = (/**
-     * @type {Map<number, PeerPlayout<unknown>>}
+    tracks;
+    decodeState = (/**
+     * @param {Uint8Array} bytes
+     * @returns {unknown}
      */
-    (new Map()));
+    (bytes) => this.codec.state.decode(bytes));
     // Peers a new membership's image has not yet shown; absent at its snapshot means left.
     /**
      * @type {(Set<number>) | undefined}
@@ -268,26 +437,13 @@ export class RoomMember {
         this.sub = sub;
         this.credit = credit;
     }
-    // Throws when a state or message does not decode; nothing is applied then.
+    // Throws when a message does not decode; nothing is applied then. States stay encoded.
     /**
      * @param {Part} part
-     * @returns {Decoded}
+     * @returns {Messages}
      */
-    decode(part) {
-        /**
-         * @type {Decoded[0]}
-         */
-        const states = part.states.map(([peer, raw]) => {
-            const state = raw.tag === 'Some' ? this.codec.state.decode(raw.value) : undefined;
-            if (!this.options || state === undefined)
-                return [peer, state, undefined];
-            const tick = Number(this.options.tick(state));
-            if (!Number.isInteger(tick) || tick < 0 || tick > 0xffff_ffff) {
-                throw new RangeError('room playout tick must be a u32');
-            }
-            return [peer, state, tick];
-        });
-        return [states, part.msgs.map(([from, direct, raw]) => [from, this.codec.message.decode(raw), direct])];
+    messages(part) {
+        return part.msgs.map(([from, direct, raw]) => [from, this.codec.message.decode(raw), direct]);
     }
     // Joined, then states, then messages, then left (one Part, in order). A Part from
     // another incarnation replaces the roster. A `Complete` Part on the same incarnation
@@ -295,10 +451,10 @@ export class RoomMember {
     // by the Part with `snapshot` set has left.
     /**
      * @param {Part} part
-     * @param {Decoded} arg1
+     * @param {Messages} msgs
      * @returns {void}
      */
-    apply(part, [states, msgs]) {
+    apply(part, msgs) {
         /**
          * @type {number[]}
          */
@@ -337,33 +493,36 @@ export class RoomMember {
             }
         }
         if (renewed || fullReason)
-            this.tracks.clear();
-        const arrivalUs = this.options && states.length
+            this.tracks?.clear();
+        const arrivalUs = (this.tracks || this.handlers.onState) && part.states.length
             ? (this.link.clock.monotonicUs?.() ?? Math.floor(performance.now() * 1000)) : 0;
         for (const [peer, caller] of part.joined) {
             // A continued peer is shown again with its current state, so the old one is dropped.
-            this.tracks.delete(peer);
+            this.tracks?.delete(peer);
             const known = this.peers.get(peer);
             this.unconfirmed?.delete(peer);
-            this.peers.set(peer, { caller, state: undefined });
+            this.peers.set(peer, new Peer(caller));
             if (!known)
                 joined.push(peer);
-            else if (known.state !== undefined)
+            else if (((/**
+             * @type {Peer<unknown>}
+             */
+            (known))).stated)
                 set.add(peer);
         }
-        for (const [peer, state, tick] of states) {
+        for (const [peer, raw] of part.states) {
             const known = this.peers.get(peer);
             if (!known)
                 continue;
-            this.peers.set(peer, { caller: known.caller, state });
+            const encoded = raw.tag === 'Some' ? new Encoded(raw.value, this.decodeState) : undefined;
+            this.peers.set(peer, new Peer(known.caller, encoded));
             set.add(peer);
-            if (!this.options || tick === undefined) {
-                this.tracks.delete(peer);
-                continue;
-            }
-            const track = this.tracks.get(peer) ?? new PeerPlayout();
-            track.observe(tick, state, arrivalUs, this.options.rate, this.options.minDelayUs);
-            this.tracks.set(peer, track);
+            if (encoded)
+                this.tracks?.share(peer, encoded, arrivalUs);
+            else
+                this.tracks?.delete(peer);
+            if (this.sub.active)
+                this.handlers.onState?.(peer, raw.tag === 'Some' ? raw.value : undefined, arrivalUs);
         }
         if (part.gap > 0 && this.sub.active)
             this.handlers.onGap?.(part.gap);
@@ -388,7 +547,7 @@ export class RoomMember {
         }
         for (const peer of left)
             if (!this.peers.has(peer))
-                this.tracks.delete(peer);
+                this.tracks?.delete(peer);
         if (fullReason) {
             this.full = true;
             this.self = undefined;
@@ -447,19 +606,13 @@ export class RoomMember {
      * @returns {void}
      */
     playout(options) {
-        const { rate, minDelayUs } = options;
-        if (!Number.isInteger(rate) || rate < 1 || rate > 1_000_000 ||
-            !Number.isInteger(minDelayUs) || minDelayUs < 0 || minDelayUs > maxDelayUs) {
-            throw new RangeError('room playout requires 1..1000000 ticks/s and 0..250000 us minimum delay');
-        }
-        this.options = { ...options };
-        this.tracks.clear();
+        this.tracks = new RoomPlayouts(this.decodeState, options);
     }
     /**
      * @returns {void}
      */
     drop() {
-        this.tracks.clear();
+        this.tracks?.clear();
         if (this.timer !== undefined) {
             this.link.clock.clear(this.timer);
             this.timer = undefined;
@@ -527,6 +680,7 @@ export class RoomMember {
             full: { get: () => member.full },
             incarnation: { get: () => member.incarnation },
             revision: { get: () => member.revision },
+            roundTrip: { get: () => member.link.roundTrip() },
             playout: { value: (/**
                  * @param {RoomPlayout<unknown>} options
                  */
@@ -535,7 +689,7 @@ export class RoomMember {
                  * @param {PeerId} peer
                  * @param {number} nowUs
                  */
-                (peer, nowUs) => member.tracks.get(peer)?.sample(nowUs)) },
+                (peer, nowUs) => member.tracks?.sample(peer, nowUs)) },
             peers: { value: () => member.peers },
             set: { value: (/**
                  * @param {unknown} state

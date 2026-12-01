@@ -32,7 +32,7 @@ pub type Frame: codec + send = Hello(Option[Bytes], List[Want], WindowWant) | Ca
     List[Group], List[Done], List[LocalDone]) | Ended(u32, Outcome) | Reset(u64, List[Done], List[
     LocalDone]) | Set(u32, Option[Bytes]) | Send(u32, Option[u32], Bytes) | Live(List[Part])
     | Window(u64, WindowWant, u64, u64) | Credit(u64, CallCredit) | WindowRefused(u64, u32, u32)
-    | SubjectTooLong(u64, u64) | SendCredit(u64)
+    | SubjectTooLong(u64, u64) | SendCredit(u64) | Ping(u64) | Pong(u64)
 
 pub const CALL_FRAME_HEADER_BYTES: u64 = 12u64
 
@@ -201,6 +201,8 @@ fn wire_output_size(f: Frame) -> u64 {
         WindowRefused(..) => 20u64,
         SubjectTooLong(..) => 20u64,
         SendCredit(_) => 12u64,
+        Ping(_) => 12u64,
+        Pong(_) => 12u64,
     }
 }
 
@@ -530,7 +532,7 @@ fn wire_decode(b: Bytes, remaining: CreditAmount) -> Result[(Frame, Option[Credi
         return Error(1007u16)
     }
     let tag: u32 = list.word_le(b, 0u64)
-    if tag > 3u32 && tag != 9u32 && tag != 10u32 && tag != 12u32 {
+    if tag > 3u32 && tag != 9u32 && tag != 10u32 && tag != 12u32 && tag != 17u32 {
         return Error(1007u16)
     }
     let cost = if tag == 1u32 {

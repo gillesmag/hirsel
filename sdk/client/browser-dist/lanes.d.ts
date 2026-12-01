@@ -2,7 +2,7 @@ import type { HttpReply } from './delivery.js';
 import type { Clock } from './browser.js';
 import { type EntryKind, type Options } from './client-api.js';
 import type { FindWant } from './bindings.js';
-import { type HttpRequest, type Installation, type Lease, type Pending, type StreamRecord } from './persistence.js';
+import { type HttpRequest, type Installation, type Lease, type Pending, type StreamId, type StreamRecord } from './persistence.js';
 import { type SendWindow } from './credit.js';
 import type { CallItem, Done, Frame, LocalDone, LocalItem, Want, WindowWant } from './protocol/frame.js';
 import type { Outcome } from './outcome.js';
@@ -91,3 +91,13 @@ export declare const pendingFor: (record: StreamRecord, call: QueuedCall, instal
 export declare function settledRecord({ lane, advance, retire }: Completion): StreamRecord;
 export declare function inspectOutcomes(lanes: ReadonlyMap<string, Lane>, local: ReadonlyMap<bigint, QueuedCall>, done: readonly Done[], replies: readonly LocalDone[]): ReadonlyMap<bigint, number> | undefined;
 export declare function storedAnswers(lanes: ReadonlyMap<string, Lane>, rows: readonly Done[], deliveryVersion: bigint, seen?: Set<Lane>): Completion[];
+export declare class KeyedTime {
+    private readonly clock;
+    at: bigint;
+    retention: bigint;
+    private atClock;
+    constructor(clock: Clock);
+    sample(at: bigint, retention?: bigint): void;
+    now(): bigint;
+}
+export declare function mintStream(t: bigint): StreamId;

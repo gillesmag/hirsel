@@ -20,6 +20,7 @@ import {eventCallback, type DecodePayload} from './event.js';
 import {PublicationDriver, intentBytes} from './publication-driver.js';
 export type {DecodePayload, EventGap, Occurrence} from './event.js';
 export type {LiveRoom, PeerId, RoomCodec, RoomFullReason, RoomHandlers, RoomPeer, RoomPeersChange, RoomPlayout, RoomSample, ValueCodec} from './room.js';
+export {RoomPlayouts} from './room.js';
 export type {Access, CallOptions, Change, Frozen, RowChange, Subscription, SubscriptionCodec, SubscriptionControl} from './image.js';
 import {canReconnect, credential, current, laneOwed, ownsHttp, stableMs, type Event, type Phase} from './state.js';
 import {Frame as protocolFrame, initialState, pendingIntents, step, type KernelEvent, type KernelState, type SessionAction, type Transition} from './kernel.js';
@@ -27,6 +28,8 @@ import type {Completion as DriverCompletion, DriverRequest, IntentPhase, Open, P
 import {callHeader, encodeCall, SendWindow} from './credit.js';
 import {RecoveryDriver} from './recovery-driver.js';
 import {Inbox} from './inbox.js';
+import {LinkProbe, type RoundTrip} from './round-trip.js';
+export type {RoundTrip} from './round-trip.js';
 import {subprotocol} from './protocol/frame.js';
 import type {CallItem, Done, Frame, LocalItem, Refusal, Row as SlotRow, Want, WindowWant} from './protocol/frame.js';
 import type {Outcome, SubscriptionEnd} from './outcome.js';
@@ -34,7 +37,7 @@ export type {Done, Entry, Fault, Frame, Group, Part, Refusal, Room, Row as SlotR
 export type {Option, Codec} from './protocol/codec.js';
 export type {Outcome, SubscriptionEnd} from './outcome.js';
 import {buildCallFrame, callDemand, deadlineRefused, expired, HttpWaiters, indexBindings, owner, owedRecoveries, pendingFor,
-  loadLanes, needsRemint, queueWaiter, rejectLaneCall, settledRecord, storedAnswers, takeCalls, takeRecovery, inspectOutcomes,
+  KeyedTime, loadLanes, mintStream, needsRemint, queueWaiter, rejectLaneCall, settledRecord, storedAnswers, takeCalls, takeRecovery, inspectOutcomes,
   type Binding, type Completion, type FindBinding, type Lane, type Leased, type QueuedCall, type Waiter} from './lanes.js';
 import {credentialUsable, HttpAuthority, httpVerdict, recordHttpRefusal, sendHttp, type HttpAttempt, type HttpReply} from './delivery.js';
 export type {HttpReply} from './delivery.js';
@@ -57,6 +60,7 @@ export class Client implements EventTransport {
   private kernel: KernelState;
   private get phase(): Phase { return this.kernel.phase; }
   private socket?: Socket;
+  private probe?: LinkProbe;
   private window?: SendWindow;
   private helloWant: WindowWant = {calls: 0, byte_count: 0n, head_bytes: 0};
   private absent = new Set<number>();
@@ -65,9 +69,7 @@ export class Client implements EventTransport {
   private readonly inbox = new Inbox();
   private work: Promise<void> = Promise.resolve();
   private pumpQueued = false;
-  private keyedAt = 0n;
-  private keyedAtClock = 0;
-  private retention = 0n;
+  private readonly keyed: KeyedTime;
   private timer?: unknown;
   private stableTimer?: unknown;
   private clock: Clock;
@@ -84,6 +86,7 @@ export class Client implements EventTransport {
       backlog: () => this.socket?.bufferedAmount ?? 0,
       write: frame => this.roomFrame(frame),
       clock: this.clock,
+      roundTrip: () => this.roundTrip,
     }, () => { void this.enqueue(() => this.subscribeAll()); }, handle => {
       const {effects} = this.reduce({tag: 'Host', value: {tag: 'Unsubscribe', value: handle}});
       for (const {operation, request} of effects) if (request.tag === 'Send') {
@@ -102,6 +105,7 @@ export class Client implements EventTransport {
     this.caller = state.streams[leased[0][0]].caller;
     for (const [stream, lease, binding] of leased) this.addLeased(stream, state.streams[stream], lease, binding);
     this.clock = options.clock ?? defaultClock;
+    this.keyed = new KeyedTime(this.clock);
     this.httpAuthority = new HttpAuthority(() => this.state, () => credential(this.phase), options.credential !== undefined,
       (cause, retried) => this.run({tag: retried ? 'Unbound' : 'CredentialLost', cause}),
       work => this.enqueue(work));
@@ -182,6 +186,8 @@ export class Client implements EventTransport {
     }
   }
   whenReady(): Promise<void> { return this.ready; }
+  // The session's round trip; undefined until its first Pong. A new session starts a new estimate.
+  get roundTrip(): RoundTrip | undefined { return this.probe?.estimate; }
   private enqueue(fn: () => Promise<void>): Promise<void> {
     this.inbox.seal();
     const next = this.work.then(fn);
@@ -284,6 +290,7 @@ export class Client implements EventTransport {
         case 'CloseSocket': {
           const socket = this.socket;
           this.socket = undefined;
+          this.probe?.stop();
           this.window = undefined;
           this.absent.clear();
           this.nextLocal = 0n;
@@ -344,6 +351,7 @@ export class Client implements EventTransport {
         case 'BecomeReady':
           this.stableTimer = this.arm(Math.max(0, stableMs - (this.clock.now() - action.welcomedAt)),
             () => this.post({tag: 'StableElapsed', epoch, at: this.clock.now()}));
+          this.probe?.start();
           await this.startSession(epoch);
           break;
         case 'Update': await this.publications.receive(action.frame, epoch); break;
@@ -379,8 +387,10 @@ export class Client implements EventTransport {
       invalid: () => this.incompatible(1007, epoch),
       settle: frames => this.publications.receiveAdjacent(frames, epoch),
     });
-    socket.onmessage = event => { if (current(this.phase, {epoch})) receive(event); };
+    const probe = this.probe = new LinkProbe(this.clock, this.options.frame ?? protocolFrame, bytes => socket.send(bytes));
+    socket.onmessage = event => { if (current(this.phase, {epoch}) && !probe.receive(event.data)) receive(event); };
     socket.onclose = ({code}) => {
+      probe.stop();
       void this.enqueue(() => this.apply({tag: 'Lost', values: [attempt, code]}));
     };
     // The Close event distinguishes a peer Close from browser status 1006.
@@ -424,7 +434,7 @@ export class Client implements EventTransport {
       });
     }
     if (!current(this.phase, {epoch})) return;
-    this.sampleTime(now, retention);
+    this.keyed.sample(now, retention);
     this.window = new SendWindow(wireEpoch, grant, frameMax, this.helloWant);
     await this.complete(acquire, {tag: 'Acquired', values: [acquire, {
       generation: acquire, streams: this.recovery.streams(this.lanes.values(), Object.fromEntries(
@@ -450,7 +460,7 @@ export class Client implements EventTransport {
         await this.completeCalls([{lane, outcome: gone, advance: false, retire: true}]);
       else if (lane.remintOnWelcome) {
         lane.remintOnWelcome = false;
-        await this.remint(lane, this.keyedAt);
+        await this.remint(lane, this.keyed.at);
       }
     }
     await this.pump();
@@ -583,7 +593,7 @@ export class Client implements EventTransport {
     const {stored: take, local} = takeCalls(this.calls, window, count, bytes);
     if (take.length || ready.length) {
       const free = [...this.lanes.values()].filter(lane => !lane.record.pending && !lane.call).slice(0, take.length);
-      const now = this.keyedTime(), age = this.retention / 2n - futureSlackMs - BigInt(this.settings.deadlineMs) - 1n;
+      const now = this.keyed.now(), age = this.keyed.retention / 2n - futureSlackMs - BigInt(this.settings.deadlineMs) - 1n;
       const refresh = (lane: Lane) => needsRemint(lane.record, this.installationId, now, age);
       const needsDirectory = free.length < take.length || free.some(lane => !lane.record.id || refresh(lane)) || ready.some(refresh);
       const send = async (state?: Installation) => {
@@ -622,7 +632,7 @@ export class Client implements EventTransport {
         const lane = free[index] ?? await this.addLane(state!);
         const before = state?.streams[lane.stream] ?? lane.record;
         if (before.id === undefined) {
-          const id = this.mint(this.keyedTime()), stream = streamHex(id);
+          const id = mintStream(this.keyed.now()), stream = streamHex(id);
           const record = {...before, id, minter: this.installationId};
           record.pending = pendingFor(record, call, this.installationId);
           claimed.push({lane, stream, lease: await claimStream(this.options.storage, state!, lane.stream, stream, record, false)});
@@ -671,7 +681,7 @@ export class Client implements EventTransport {
       await this.run({tag: 'PrepareCall', epoch, lane: lane.id});
       let record = lane.record;
       if (state && refresh(lane)) {
-        const id = this.mint(now);
+        const id = mintStream(now);
         record = {...record, id, next: 0n, pending: {...record.pending!, p: 0n}};
         await this.moveStream(lane, state, streamHex(id), record);
       }
@@ -735,18 +745,6 @@ export class Client implements EventTransport {
     }); };
     void sendHttp(this.options.http!, credential(this.phase), request, id, p, caller, abort.signal).then(complete, () => complete());
   }
-  private sampleTime(at: bigint, retention: bigint): void {
-    this.keyedAt = at;
-    this.keyedAtClock = this.clock.now();
-    this.retention = retention;
-  }
-  private keyedTime(): bigint {
-    const at = this.keyedAt + BigInt(Math.max(0, Math.floor(this.clock.now() - this.keyedAtClock)));
-    return at > maxU64 ? maxU64 : at;
-  }
-  private mint(t: bigint): StreamId {
-    return {t, n: crypto.getRandomValues(new BigUint64Array(1))[0]};
-  }
   private edit(lane: Lane, fn: (record: StreamRecord) => void, locked = false): Promise<boolean> {
     const write = async () => {
       const record = {...lane.record};
@@ -794,7 +792,7 @@ export class Client implements EventTransport {
     await this.installation(async state => {
       const old = state.streams[lane.stream], pending = old.pending;
       if (!pending?.untouched || pending.remintsLeft !== 1 || old.minter !== state.installation) return;
-      const id = this.mint(at);
+      const id = mintStream(at);
       const record: StreamRecord = {
         ...emptyStream(old.caller), id, minter: state.installation,
         pending: {...pending, p: 0n, inflight: false, remintsLeft: 0},
@@ -808,7 +806,7 @@ export class Client implements EventTransport {
     const pending = lane.record.pending;
     if (pending?.p !== p || !pending.http || !pending.inflight) return;
     const {refusal, at, retention, ...reply} = attempt;
-    if (at !== undefined) this.sampleTime(at, retention ?? this.retention);
+    if (at !== undefined) this.keyed.sample(at, retention);
     const verdict = httpVerdict(reply, refusal);
     switch (verdict.tag) {
       case 'CredentialLost':
@@ -884,7 +882,7 @@ export class Client implements EventTransport {
             else await this.retire(lane, 'LocallyUnknown');
           } else if (pending.remintsLeft === 1 && lane.record.minter === this.installationId) {
             if (future) {
-              this.sampleTime(refusal.value, this.retention);
+              this.keyed.sample(refusal.value);
               await this.remint(lane, refusal.value);
             } else {
               lane.remintOnWelcome = true;

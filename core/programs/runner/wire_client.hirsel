@@ -7,6 +7,40 @@ pub type RoomState: shareable + send {
     value: Option[Bytes]
 }
 
+// The link's round trip in microseconds, from the session's own Ping and Pong frames:
+// RFC 6298's smoothed round trip and its variation (section 2, alpha 1/8 and beta 1/4), the
+// least sample of the session and how many it has seen. `samples` is 0 before the first.
+pub type RoundTrip: shareable + send {
+    srtt_us: u64,
+    rttvar_us: u64,
+    min_us: u64,
+    samples: u64
+}
+
+// Integer arithmetic, the same in the TypeScript client: the variation moves first, against
+// the smoothed value before this sample (RFC 6298 section 2.3).
+pub fn observe_round_trip(previous: RoundTrip, sample_us: u64) -> RoundTrip {
+    if previous.samples == 0u64 {
+        return RoundTrip(srtt_us: sample_us, rttvar_us: sample_us / 2u64, min_us: sample_us,
+            samples: 1u64)
+    }
+    let apart = if previous.srtt_us > sample_us {
+        previous.srtt_us - sample_us
+    } else {
+        sample_us - previous.srtt_us
+    }
+    RoundTrip(srtt_us: (7u64 * previous.srtt_us + sample_us) / 8u64,
+        rttvar_us: (3u64 * previous.rttvar_us + apart) / 4u64,
+        min_us: order.min(previous.min_us, sample_us), samples: previous.samples + 1u64)
+}
+
+// The first probes come quickly so a new session has an estimate within a second.
+const SETTLE_SAMPLES: u64 = 8u64
+
+const SETTLE_NS: u64 = 100000000u64
+
+const STEADY_NS: u64 = 1000000000u64
+
 pub type Command: send = Send(runner.Frame) | RoomSet(u32, Latest[RoomState], Sender[()]) | Control(
     u8, std.websocket.Control) | Close
 
@@ -40,7 +74,8 @@ pub type Conn {
     // Room send credit (RUNNER-SPEC §4 "Send credit"): the newest SendCredit total, and
     // the Send frames written under it.
     room_credit: Cell[u64],
-    room_sent: Cell[u64]
+    room_sent: Cell[u64],
+    round_trip: Latest[RoundTrip]
 }
 
 type Read: send {
@@ -52,7 +87,8 @@ type Read: send {
     idle_ms: u64,
     eager: bool,
     shut: Sender[u16],
-    notes: Option[Receiver[Note]]
+    notes: Option[Receiver[Note]],
+    round_trip: Latest[RoundTrip]
 }
 
 // The reader's registration and where a replacement comes from.
@@ -151,7 +187,8 @@ fn read(take seed: Read) -> () waits {
 
 fn read_frames(take seed: Read, mut noted: Noted) -> () waits {
     let Read(reader: take input, to: take to, control: take control, credits: take credits,
-        clock: c, idle_ms: idle_ms, eager, shut: take shut, ..) = take seed
+        clock: c, idle_ms: idle_ms, eager, shut: take shut, round_trip: take measured, ..) = take
+        seed
     let mut r = take input
     // The SDK leaves half its idle window for the peer's Pong. A fixture
     // supplies the interval between its two probes directly.
@@ -161,6 +198,17 @@ fn read_frames(take seed: Read, mut noted: Noted) -> () waits {
         1000000u64
     })
     let mut probing = false
+    // The round-trip probe: one Ping outstanding at a time, sent and answered in this task. An
+    // eager reader is always in a read, so the Pong's arrival is the link's. A credit-gated
+    // reader parks between frames and an in-process route has no timed read: neither probes.
+    let measures = eager && idle_ms != NO_IDLE_MS
+    let mut estimate = RoundTrip(srtt_us: 0u64, rttvar_us: 0u64, min_us: 0u64, samples: 0u64)
+    let mut nonce = 0u64
+    let mut pinged = false
+    let mut sent_ns = 0u64
+    let mut ping_at = host.mono_ns(c)
+    // False once this task waited on its consumer with the Ping out: that Pong is not a sample.
+    let mut clean = true
     loop {
         if !eager {
             if let Error(_) = channel.receive(credits) {
@@ -169,24 +217,65 @@ fn read_frames(take seed: Read, mut noted: Noted) -> () waits {
         }
         let mut pending = true
         while pending {
-            match std.wsock.read(mut r, if idle_ms == NO_IDLE_MS {
+            let now = host.mono_ns(c)
+            if measures && !pinged && now >= ping_at {
+                nonce += 1u64
+                if let Error(_) = channel.send(control, Send(Ping(nonce))) {
+                    return
+                }
+                pinged = true;
+                clean = true;
+                sent_ns = now
+            }
+            let idle_at = int.saturating_add(now, interval_ns)
+            let until = if measures && !pinged {
+                At(c, order.min(idle_at, ping_at))
+            } else if idle_ms == NO_IDLE_MS {
                 Never
             } else {
-                At(c, int.saturating_add(host.mono_ns(c), interval_ns))
-            }) {
+                At(c, idle_at)
+            }
+            match std.wsock.read(mut r, until) {
                 Ok(Message(take b)) => {
                     let codec: std.codec.Codec[runner.Frame] = std.codec.of()
                     let f = match std.codec.decode(codec, b) {
                         Ok(take f) => take f,
                         _ => return
                     }
-                    if let Error(_) = channel.send(to, Got(take f)) {
-                        return
+                    probing = false
+                    if let Pong(answered) = f {
+                        if pinged && answered == nonce {
+                            let at = host.mono_ns(c)
+                            if clean {
+                                estimate = observe_round_trip(estimate, (at - sent_ns) / 1000u64)
+                                latest.publish(measured, arc.new(RoundTrip(
+                                    srtt_us: estimate.srtt_us, rttvar_us: estimate.rttvar_us,
+                                    min_us: estimate.min_us, samples: estimate.samples)))
+                            }
+                            pinged = false;
+                            ping_at = at + (if estimate.samples < SETTLE_SAMPLES {
+                                SETTLE_NS
+                            } else {
+                                STEADY_NS
+                            })
+                        }
+                    } else {
+                        match channel.try_send(to, Got(take f)) {
+                            Ok(()) => (),
+                            Error(Full(take held)) => {
+                                clean = false
+                                if let Error(_) = channel.send(to, take held) {
+                                    return
+                                }
+                            },
+                            Error(Closed(_)) => return,
+                        }
+                        note_out(mut noted)
+                        pending = false
                     }
-                    note_out(mut noted)
-                    probing = false;
-                    pending = false
                 },
+                // The probe's own deadline: the loop sends it.
+                Error(Network(TimedOut)) if measures && !pinged && host.mono_ns(c) >= ping_at => (),
                 Ok(Ping(p)) => {
                     probing = false;
                     if let Error(_) = channel.send(control, Control(10u8, p)) {
@@ -490,9 +579,11 @@ fn conn_over(tasks: Tasks, take made: (std.wsock.Reader, std.wsock.Writer, std.w
     }
     let (credit, credits): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (shut_to, shut): (Sender[u16], Receiver[u16]) = channel.new(1u64)
+    let measured = latest.new(arc.new(RoundTrip(srtt_us: 0u64, rttvar_us: 0u64, min_us: 0u64,
+        samples: 0u64)))
     let read_seed = Read(reader: take r, to: take frames, control: channel.sender(to),
         credits: take credits, clock: c, idle_ms: idle_ms, eager, shut: take shut_to,
-        notes: take notes)
+        notes: take notes, round_trip: latest.handle(measured))
     let reading = task.try_spawn(tasks, bytes client.READER_BYTES, take read_seed, read) ?=> |(cap,
         _)| Allocation(cap)
     let write_seed = Write(writer: take w, outgoing: take out, from: take commands, clock: c)
@@ -502,7 +593,19 @@ fn conn_over(tasks: Tasks, take made: (std.wsock.Reader, std.wsock.Writer, std.w
     Ok(Conn(to: take to, from: take from, wake: take wake, credit: take credit, caller: take who,
         stream: minted, reading: take reading, writing: take writing, shut: take shut,
         window: cell.new(window), eager, read_pending: cell.new(false), deferred: cell.new(
-        deque.new()), room_credit: cell.new(0u64), room_sent: cell.new(0u64)))
+        deque.new()), room_credit: cell.new(0u64), room_sent: cell.new(0u64),
+        round_trip: take measured))
+}
+
+// The session's round trip, None before its first Pong and on a connection that does not
+// probe: a credit-gated fixture socket or an in-process route.
+pub fn round_trip(c: Conn) -> Option[RoundTrip] {
+    let seen = latest.read(c.round_trip)
+    if seen.samples == 0u64 {
+        return None
+    }
+    Some(RoundTrip(srtt_us: seen.srtt_us, rttvar_us: seen.rttvar_us, min_us: seen.min_us,
+        samples: seen.samples))
 }
 
 // The code of the peer's Close, once the reader has seen it.

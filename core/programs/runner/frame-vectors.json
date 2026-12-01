@@ -117,6 +117,22 @@
       "wire_bytes": 22
     },
     {
+      "name": "ping",
+      "type": "Frame",
+      "value": "Ping(0x0102030405060708u64)",
+      "hex": "110000000807060504030201",
+      "derivation": "Ping tag and nonce",
+      "wire_bytes": 14
+    },
+    {
+      "name": "pong",
+      "type": "Frame",
+      "value": "Pong(0x0102030405060708u64)",
+      "hex": "120000000807060504030201",
+      "derivation": "Pong tag and nonce",
+      "wire_bytes": 14
+    },
+    {
       "name": "placed_ready",
       "type": "Frame",
       "value": "Placed(Ready(0x01020304u32))",

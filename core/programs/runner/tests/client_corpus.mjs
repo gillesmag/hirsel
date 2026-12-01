@@ -116,6 +116,8 @@ async function roomPlayout({setup,ready,want,caller,bytes,settle}) {
         const [tick,us]=test.arrivals[pos++];
         arrivalUs=us;
         await emit({states:[[1,{tag:'Some',value:state.encode({tick,value:255-tick})}]]});
+        // Playout observes a replaced state only if it was read; an unread one is never decoded.
+        assert.equal(room.peers().get(1).state.tick,tick);
       }
       const sample=room.sample(1,now);
       observed.push([test.name,sample]);

@@ -386,6 +386,10 @@ Under RFC 6455 §4.2.2, standalone and routed WebSocket upgrades select `hirsel.
 | 14 | WindowRefused | Epoch u64, head bytes u32, maximum item bytes u32. |
 | 15 | SubjectTooLong | Subject limit u64, actual subject length u64, both in bytes. A terminal response to Hello. |
 | 16 | SendCredit | Total u64: the room `Send` frames the session may have sent since it opened (§4 "Send credit"). |
+| 17 | Ping | Nonce u64, from the client after Welcome. Before Welcome it closes the session with 1008. |
+| 18 | Pong | The nonce of the newest unanswered Ping. |
+
+A session answers a Ping at its next writable poll, ahead of credit and content and with no head, Store or Room work. It owes only the newest nonce, so any number of Pings between two polls cost one Pong. The client times the pair for its round-trip estimate (`docs/spec/sdk.md`, "Round trip"). The pair is separate from the WebSocket ping, which a browser can neither send nor observe.
 
 `WindowWant` is 16 B: calls u32, total bytes u64, head bytes u32. `CallCredit` carries granted calls u64, granted bytes u64, share calls u32 and share bytes u64.
 

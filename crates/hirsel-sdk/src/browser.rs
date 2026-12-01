@@ -58,6 +58,8 @@ browser_sources!(
     "recovery-driver.js",
     "recovery-driver.d.ts",
     "room.js",
+    "round-trip.js",
+    "round-trip.d.ts",
     "room.d.ts",
     "signals.js",
     "signals.d.ts",

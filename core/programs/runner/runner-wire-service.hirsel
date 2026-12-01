@@ -50,7 +50,9 @@ type WireState: send {
     rooms: Option[RoomOwner],
     splice: bool,
     encoded: List[EncodedDone],
-    packing: List[OwedGroup]
+    packing: List[OwedGroup],
+    // The nonce of the newest unanswered Ping.
+    pong: Option[u64]
 }
 
 fn wire_work() -> WireWork {
@@ -63,7 +65,7 @@ fn wire_state() -> WireState {
         output: list.new(), sending: list.new(), deadline: None, drain: None, abandoned: 0u64,
         fence: None, round: None, check: None, sending_done: list.new(), sending_local: list.new(),
         join: None, sending_complete: false, posts: list.new(), batching: false, stream_time: None,
-        rooms: None, splice: false, encoded: list.new(), packing: list.new())
+        rooms: None, splice: false, encoded: list.new(), packing: list.new(), pong: None)
 }
 
 fn wire_cut(work: WireWork, clock: Clock) -> bool {
@@ -1036,6 +1038,11 @@ fn wire_step_input[G: send](mut s: WireSession[G], mut work: WireWork, mut input
                 frame = wire_place_frame(mut s, mut work)?
                 return Ok(())
             }
+            // A Pong goes ahead of credit and content, so its delay is the link's.
+            if let Some(nonce) = replace(mut work.state.pong, None) {
+                frame = Some(Pong(nonce))
+                return Ok(())
+            }
             if let Some(take credit) = wire_credit_frame(mut work) {
                 frame = Some(take credit)
                 return Ok(())
@@ -1068,6 +1075,16 @@ fn wire_owned_input[G: send](mut s: WireSession[G], mut work: WireWork, take inp
             s.publisher = Some(take pub_to)
         },
         WClient(take frame, at) => match take frame {
+            // Answered from this step with no head or Store work. Only the newest is owed. A
+            // client that has read its Welcome may ping before this side has seen the flush.
+            Ping(nonce) => {
+                match s.handshake {
+                    Flushing(..) => (),
+                    Open(..) => (),
+                    _ => return Error(1008u16),
+                }
+                work.state.pong = Some(nonce)
+            },
             Hello(take token, take wanted, want) => {
                 if !valid_window_want(want) {
                     return Error(1008u16)

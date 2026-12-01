@@ -12,7 +12,7 @@ import { ClientError } from './client-api.js';
  * @import {FindWant} from './bindings.js'
  */
 /**
- * @import {Caller, HttpRequest, Installation, Lease, Pending, StreamRecord} from './persistence.js'
+ * @import {Caller, HttpRequest, Installation, Lease, Pending, StreamId, StreamRecord} from './persistence.js'
  */
 import { CorruptState, fresh, intact, leaseStreams, maxU64, recover, streamHex } from './persistence.js';
 /**
@@ -528,4 +528,40 @@ export function storedAnswers(lanes, rows, deliveryVersion, seen = (/**
         }
     }
     return complete;
+}
+// The Place's keyed time: its last sample, advanced by the local clock since.
+export class KeyedTime {
+    clock;
+    at = 0n;
+    retention = 0n;
+    atClock = 0;
+    /**
+     * @param {Clock} clock
+     */
+    constructor(clock) {
+        this.clock = clock;
+    }
+    /**
+     * @param {bigint} at
+     * @returns {void}
+     */
+    sample(at, retention = this.retention) {
+        this.at = at;
+        this.atClock = this.clock.now();
+        this.retention = retention;
+    }
+    /**
+     * @returns {bigint}
+     */
+    now() {
+        const at = this.at + BigInt(Math.max(0, Math.floor(this.clock.now() - this.atClock)));
+        return at > maxU64 ? maxU64 : at;
+    }
+}
+/**
+ * @param {bigint} t
+ * @returns {StreamId}
+ */
+export function mintStream(t) {
+    return { t, n: crypto.getRandomValues(new BigUint64Array(1))[0] };
 }

@@ -33,6 +33,7 @@ import { subscribeHttp } from './http-subscribe.js';
  */
 import { eventCallback } from './event.js';
 import { PublicationDriver, intentBytes } from './publication-driver.js';
+export { RoomPlayouts } from './room.js';
 /**
  * @import {Event, Phase} from './state.js'
  */
@@ -47,6 +48,10 @@ import { Frame as protocolFrame, initialState, pendingIntents, step } from './ke
 import { callHeader, encodeCall, SendWindow } from './credit.js';
 import { RecoveryDriver } from './recovery-driver.js';
 import { Inbox } from './inbox.js';
+/**
+ * @import {RoundTrip} from './round-trip.js'
+ */
+import { LinkProbe } from './round-trip.js';
 import { subprotocol } from './protocol/frame.js';
 /**
  * @import {CallItem, Done, Frame, LocalItem, Refusal, Row as SlotRow, Want, WindowWant} from './protocol/frame.js'
@@ -57,7 +62,7 @@ import { subprotocol } from './protocol/frame.js';
 /**
  * @import {Binding, Completion, FindBinding, Lane, Leased, QueuedCall, Waiter} from './lanes.js'
  */
-import { buildCallFrame, callDemand, deadlineRefused, expired, HttpWaiters, indexBindings, owner, owedRecoveries, pendingFor, loadLanes, needsRemint, queueWaiter, rejectLaneCall, settledRecord, storedAnswers, takeCalls, takeRecovery, inspectOutcomes } from './lanes.js';
+import { buildCallFrame, callDemand, deadlineRefused, expired, HttpWaiters, indexBindings, owner, owedRecoveries, pendingFor, KeyedTime, loadLanes, mintStream, needsRemint, queueWaiter, rejectLaneCall, settledRecord, storedAnswers, takeCalls, takeRecovery, inspectOutcomes } from './lanes.js';
 /**
  * @import {HttpAttempt, HttpReply} from './delivery.js'
  */
@@ -130,6 +135,10 @@ export class Client {
      */
     socket;
     /**
+     * @type {(LinkProbe) | undefined}
+     */
+    probe;
+    /**
      * @type {(SendWindow) | undefined}
      */
     window;
@@ -152,9 +161,10 @@ export class Client {
      */
     work = Promise.resolve();
     pumpQueued = false;
-    keyedAt = 0n;
-    keyedAtClock = 0;
-    retention = 0n;
+    /**
+     * @type {KeyedTime}
+     */
+    keyed;
     /**
      * @type {(unknown) | undefined}
      */
@@ -195,6 +205,7 @@ export class Client {
             backlog: () => this.socket?.bufferedAmount ?? 0,
             write: frame => this.roomFrame(frame),
             clock: this.clock,
+            roundTrip: () => this.roundTrip,
         }, () => { void this.enqueue(() => this.subscribeAll()); }, handle => {
             const { effects } = this.reduce({ tag: 'Host', value: { tag: 'Unsubscribe', value: handle } });
             for (const { operation, request } of effects)
@@ -252,6 +263,7 @@ export class Client {
         for (const [stream, lease, binding] of leased)
             this.addLeased(stream, state.streams[stream], lease, binding);
         this.clock = options.clock ?? defaultClock;
+        this.keyed = new KeyedTime(this.clock);
         this.httpAuthority = new HttpAuthority(() => this.state, () => credential(this.phase), options.credential !== undefined, (cause, retried) => this.run({ tag: retried ? 'Unbound' : 'CredentialLost', cause }), work => this.enqueue(work));
         this.kernel = { ...opened, identity: { place: new TextEncoder().encode(options.url), history: intentBytes(state.installation) } };
         this.subscriptions = this.makeSubscriptions();
@@ -370,6 +382,11 @@ export class Client {
      * @returns {Promise<void>}
      */
     whenReady() { return this.ready; }
+    // The session's round trip; undefined until its first Pong. A new session starts a new estimate.
+    /**
+     * @returns {RoundTrip | undefined}
+     */
+    get roundTrip() { return this.probe?.estimate; }
     /**
      * @param {() => Promise<void>} fn
      * @returns {Promise<void>}
@@ -562,6 +579,7 @@ export class Client {
                 case 'CloseSocket': {
                     const socket = this.socket;
                     this.socket = undefined;
+                    this.probe?.stop();
                     this.window = undefined;
                     this.absent.clear();
                     this.nextLocal = 0n;
@@ -660,6 +678,7 @@ export class Client {
                     break;
                 case 'BecomeReady':
                     this.stableTimer = this.arm(Math.max(0, stableMs - (this.clock.now() - action.welcomedAt)), () => this.post({ tag: 'StableElapsed', epoch, at: this.clock.now() }));
+                    this.probe?.start();
                     await this.startSession(epoch);
                     break;
                 case 'Update':
@@ -732,9 +751,11 @@ export class Client {
             invalid: () => this.incompatible(1007, epoch),
             settle: frames => this.publications.receiveAdjacent(frames, epoch),
         });
-        socket.onmessage = event => { if (current(this.phase, { epoch }))
+        const probe = this.probe = new LinkProbe(this.clock, this.options.frame ?? protocolFrame, bytes => socket.send(bytes));
+        socket.onmessage = event => { if (current(this.phase, { epoch }) && !probe.receive(event.data))
             receive(event); };
         socket.onclose = ({ code }) => {
+            probe.stop();
             void this.enqueue(() => this.apply({ tag: 'Lost', values: [attempt, code] }));
         };
         // The Close event distinguishes a peer Close from browser status 1006.
@@ -805,7 +826,7 @@ export class Client {
         }
         if (!current(this.phase, { epoch }))
             return;
-        this.sampleTime(now, retention);
+        this.keyed.sample(now, retention);
         this.window = new SendWindow(wireEpoch, grant, frameMax, this.helloWant);
         await this.complete(acquire, { tag: 'Acquired', values: [acquire, {
                     generation: acquire, streams: this.recovery.streams(this.lanes.values(), Object.fromEntries([...this.lanes.values()].map(lane => [lane.stream, lane.record])), this.caller),
@@ -840,7 +861,7 @@ export class Client {
                 await this.completeCalls([{ lane, outcome: gone, advance: false, retire: true }]);
             else if (lane.remintOnWelcome) {
                 lane.remintOnWelcome = false;
-                await this.remint(lane, this.keyedAt);
+                await this.remint(lane, this.keyed.at);
             }
         }
         await this.pump();
@@ -1051,7 +1072,7 @@ export class Client {
         const { stored: take, local } = takeCalls(this.calls, window, count, bytes);
         if (take.length || ready.length) {
             const free = [...this.lanes.values()].filter(lane => !lane.record.pending && !lane.call).slice(0, take.length);
-            const now = this.keyedTime(), age = this.retention / 2n - futureSlackMs - BigInt(this.settings.deadlineMs) - 1n;
+            const now = this.keyed.now(), age = this.keyed.retention / 2n - futureSlackMs - BigInt(this.settings.deadlineMs) - 1n;
             const refresh = (/**
              * @param {Lane} lane
              */
@@ -1128,7 +1149,7 @@ export class Client {
                 (state)));
                 const before = state?.streams[lane.stream] ?? lane.record;
                 if (before.id === undefined) {
-                    const id = this.mint(this.keyedTime()), stream = streamHex(id);
+                    const id = mintStream(this.keyed.now()), stream = streamHex(id);
                     const record = { ...before, id, minter: this.installationId };
                     record.pending = pendingFor(record, call, this.installationId);
                     claimed.push({ lane, stream, lease: await claimStream(this.options.storage, (/**
@@ -1215,7 +1236,7 @@ export class Client {
             await this.run({ tag: 'PrepareCall', epoch, lane: lane.id });
             let record = lane.record;
             if (state && refresh(lane)) {
-                const id = this.mint(now);
+                const id = mintStream(now);
                 record = { ...record, id, next: 0n, pending: { ...(/**
                          * @type {import("./persistence.js").Pending}
                          */
@@ -1350,30 +1371,6 @@ export class Client {
         (this.options.http)), credential(this.phase), request, id, p, caller, abort.signal).then(complete, () => complete());
     }
     /**
-     * @param {bigint} at
-     * @param {bigint} retention
-     * @returns {void}
-     */
-    sampleTime(at, retention) {
-        this.keyedAt = at;
-        this.keyedAtClock = this.clock.now();
-        this.retention = retention;
-    }
-    /**
-     * @returns {bigint}
-     */
-    keyedTime() {
-        const at = this.keyedAt + BigInt(Math.max(0, Math.floor(this.clock.now() - this.keyedAtClock)));
-        return at > maxU64 ? maxU64 : at;
-    }
-    /**
-     * @param {bigint} t
-     * @returns {StreamId}
-     */
-    mint(t) {
-        return { t, n: crypto.getRandomValues(new BigUint64Array(1))[0] };
-    }
-    /**
      * @param {Lane} lane
      * @param {(record: StreamRecord) => void} fn
      * @returns {Promise<boolean>}
@@ -1465,7 +1462,7 @@ export class Client {
             const old = state.streams[lane.stream], pending = old.pending;
             if (!pending?.untouched || pending.remintsLeft !== 1 || old.minter !== state.installation)
                 return;
-            const id = this.mint(at);
+            const id = mintStream(at);
             /**
              * @type {StreamRecord}
              */
@@ -1491,7 +1488,7 @@ export class Client {
             return;
         const { refusal, at, retention, ...reply } = attempt;
         if (at !== undefined)
-            this.sampleTime(at, retention ?? this.retention);
+            this.keyed.sample(at, retention);
         const verdict = httpVerdict(reply, refusal);
         switch (verdict.tag) {
             case 'CredentialLost':
@@ -1634,7 +1631,7 @@ export class Client {
                     }
                     else if (pending.remintsLeft === 1 && lane.record.minter === this.installationId) {
                         if (future) {
-                            this.sampleTime(refusal.value, this.retention);
+                            this.keyed.sample(refusal.value);
                             await this.remint(lane, refusal.value);
                         }
                         else {
