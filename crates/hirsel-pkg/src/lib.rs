@@ -1,4 +1,17 @@
 //! Package capture, resolution, registry verification and transport.
+
+// A request's prints go where `hirsel_guard::output` sends them: to the
+// process's streams, or into a workspace member's capture. These shadow
+// `std`'s macros in every module below.
+macro_rules! eprintln {
+    () => {
+        ::hirsel_guard::output::write(true, format_args!("\n"))
+    };
+    ($($arg:tt)*) => {
+        ::hirsel_guard::output::write(true, format_args!("{}\n", format_args!($($arg)*)))
+    };
+}
+
 pub mod exec_binding;
 pub mod fs;
 pub mod grant;

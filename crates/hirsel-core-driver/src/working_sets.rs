@@ -10,12 +10,17 @@
 //! spared, and during a request it evicts them whenever its resident memory
 //! passes the pressure share, so a request never builds its working set on
 //! top of another's.
+//!
+//! A workspace session ([`share_workspace`]) runs its members' requests at
+//! once and shares the exact derivations between them, each made once while
+//! the session lasts; no member reads another's previous results.
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     OneShot,
     Resident,
     Dev,
+    Workspace,
 }
 
 static MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(Mode::OneShot as u8);
@@ -25,11 +30,24 @@ pub fn serving() -> bool {
 }
 
 pub(crate) fn retaining() -> bool {
-    MODE.load(Ordering::Relaxed) != Mode::OneShot as u8
+    let mode = MODE.load(Ordering::Relaxed);
+    mode == Mode::Resident as u8 || mode == Mode::Dev as u8
 }
 
 pub fn serve<T>(run: impl FnOnce() -> T) -> T {
     with_mode(Mode::Resident, run)
+}
+
+/// Run `run`, the requests of a workspace's members, sharing exact
+/// derivations between them: a [`Memo`] remembers each until `run` returns,
+/// and threads that ask for one being made wait for it. A [`WorkingMemo`]
+/// remembers nothing, as outside a server.
+pub fn share_workspace<T>(run: impl FnOnce() -> T) -> T {
+    with_mode(Mode::Workspace, run)
+}
+
+fn workspace() -> bool {
+    MODE.load(Ordering::Relaxed) == Mode::Workspace as u8
 }
 
 pub fn retain_for_dev<T>(run: impl FnOnce() -> T) -> T {
@@ -314,18 +332,22 @@ impl<V> Value<V> {
     }
 }
 
-/// A pure derivation, keyed by every input it reads. Outside a server it
-/// remembers nothing.
+/// A pure derivation, keyed by every input it reads. Outside a server or a
+/// workspace session it remembers nothing.
 pub(crate) struct Memo<K, V> {
     keep_in_dev: bool,
     entries: LazyLock<Mutex<HashMap<K, Value<V>>>>,
+    /// The keys whose values a thread is making, which [`Memo::get_or`]
+    /// waits for rather than making them again.
+    making: LazyLock<(Mutex<std::collections::HashSet<K>>, std::sync::Condvar)>,
 }
 
-impl<K: std::hash::Hash + Eq, V: Clone> Memo<K, V> {
+impl<K: std::hash::Hash + Eq + Clone, V: Clone> Memo<K, V> {
     pub(crate) const fn new() -> Self {
         Self {
             keep_in_dev: false,
             entries: LazyLock::new(Default::default),
+            making: LazyLock::new(Default::default),
         }
     }
 
@@ -333,15 +355,25 @@ impl<K: std::hash::Hash + Eq, V: Clone> Memo<K, V> {
         Self {
             keep_in_dev: true,
             entries: LazyLock::new(Default::default),
+            making: LazyLock::new(Default::default),
         }
     }
 
     fn retaining(&self) -> bool {
-        serving() || self.keep_in_dev && retaining()
+        serving() || workspace() || self.keep_in_dev && retaining()
+    }
+
+    fn remembered(&self, key: &K, owner: (SetId, u64)) -> Option<V> {
+        let mut entries = self.entries.lock().unwrap();
+        let entry = entries.get_mut(key)?;
+        entry.touch(owner);
+        Some(entry.value.clone())
     }
 
     /// The value under `key`, made by `make` unless remembered. A None key
-    /// is a derivation this memo does not key.
+    /// is a derivation this memo does not key. While another thread makes
+    /// the value under `key`, this one waits for it, and makes it itself
+    /// only if that thread failed.
     pub(crate) fn get_or<E>(
         &self,
         key: Option<K>,
@@ -351,12 +383,42 @@ impl<K: std::hash::Hash + Eq, V: Clone> Memo<K, V> {
             return make();
         };
         let owner = current();
-        if let Some(entry) = self.entries.lock().unwrap().get_mut(&key) {
-            entry.touch(owner);
-            return Ok(entry.value.clone());
+        if let Some(value) = self.remembered(&key, owner) {
+            return Ok(value);
         }
+        let (making, made) = &*self.making;
+        let mut keys = making.lock().unwrap();
+        loop {
+            // A maker remembers its value before it gives up its key.
+            if let Some(value) = self.remembered(&key, owner) {
+                return Ok(value);
+            }
+            if keys.insert(key.clone()) {
+                break;
+            }
+            keys = made.wait(keys).unwrap();
+        }
+        drop(keys);
+        struct Making<'a, K: std::hash::Hash + Eq> {
+            key: &'a K,
+            making: &'a (Mutex<std::collections::HashSet<K>>, std::sync::Condvar),
+        }
+        impl<K: std::hash::Hash + Eq> Drop for Making<'_, K> {
+            fn drop(&mut self) {
+                let (making, made) = self.making;
+                making
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(self.key);
+                made.notify_all();
+            }
+        }
+        let _making = Making {
+            key: &key,
+            making: &self.making,
+        };
         let value = make()?;
-        self.remember(key, value.clone(), owner);
+        self.remember(key.clone(), value.clone(), owner);
         relieve();
         Ok(value)
     }
@@ -406,9 +468,10 @@ impl<K: std::hash::Hash + Eq, V: Clone> Memo<K, V> {
 }
 
 /// A separate previous result for each set, with the supplied keys intact.
+/// A workspace session's members are one set, so it remembers nothing there.
 pub(crate) struct WorkingMemo<K, V>(Memo<(SetId, K), V>);
 
-impl<K: std::hash::Hash + Eq, V: Clone> WorkingMemo<K, V> {
+impl<K: std::hash::Hash + Eq + Clone, V: Clone> WorkingMemo<K, V> {
     pub(crate) const fn new() -> Self {
         Self(Memo::new())
     }
@@ -422,12 +485,16 @@ impl<K: std::hash::Hash + Eq, V: Clone> WorkingMemo<K, V> {
         key: Option<K>,
         make: impl FnOnce() -> Result<V, E>,
     ) -> Result<V, E> {
+        let key = key.filter(|_| !workspace());
         self.0.get_or(key.map(|key| (current().0, key)), make)
     }
 }
 
 impl<T: Default> WorkingMemo<(), Arc<Mutex<T>>> {
     pub(crate) fn previous(&self) -> Option<Arc<Mutex<T>>> {
+        if workspace() {
+            return None;
+        }
         self.0.get(&(current().0, ()))
     }
 

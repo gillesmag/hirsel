@@ -7,6 +7,7 @@ use hirsel_driver_fixtures::{
 mod archives;
 mod codec_source;
 mod visibility;
+mod workspace;
 
 #[test]
 fn package_store_requires_persistent_cache_root() {

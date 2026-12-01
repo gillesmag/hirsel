@@ -29,7 +29,9 @@
 //! room reserved before them and run no destructor (design §5 Op sections).
 pub mod admission;
 mod host;
+pub mod output;
 mod thread;
+mod worker;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -349,11 +351,12 @@ pub fn sanitized(command: &mut std::process::Command) -> &mut std::process::Comm
     command
 }
 
-/// The worker count allowed by the process's available CPUs and `HIRSEL_JOBS`.
-/// An unset variable leaves the CPU count as the limit. A malformed or zero
-/// value exits with status 2.
+/// The worker count allowed by the process's available CPUs and `HIRSEL_JOBS`,
+/// or on an [`in_order_on`] worker its share of them. An unset variable leaves
+/// the CPU count as the limit. A malformed or zero value exits with status 2.
 pub fn jobs() -> usize {
     let available = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let available = worker::share().map_or(available, |share| share.min(available));
     match std::env::var("HIRSEL_JOBS") {
         Err(std::env::VarError::NotPresent) => available,
         Ok(text) => match text.parse::<usize>() {
@@ -402,7 +405,8 @@ pub struct Pool {
 
 /// [`in_order`] on `pool`'s threads, for a caller that sets its own width
 /// (one while a profile counts the calling thread alone, or a memory bound)
-/// or recurses deeper than [`JOB_STACK`].
+/// or recurses deeper than [`JOB_STACK`]. Each thread inherits an equal part
+/// of the caller's [`jobs`] and its [`output`] sink.
 pub fn in_order_on<T: Send, R: Send, E: Send + From<std::io::Error>>(
     pool: Pool,
     tasks: Vec<T>,
@@ -419,23 +423,26 @@ pub fn in_order_on<T: Send, R: Send, E: Send + From<std::io::Error>>(
     let results: Vec<Mutex<Option<Result<R, E>>>> = (0..count).map(|_| Mutex::new(None)).collect();
     let next = AtomicUsize::new(0);
     let failed = AtomicUsize::new(usize::MAX);
+    let inherited = worker::Inherited::here(threads);
     let work = || {
-        loop {
-            let i = next.fetch_add(1, Ordering::Relaxed);
-            if i >= count || i > failed.load(Ordering::Acquire) {
-                return;
+        inherited.enter(|| {
+            loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                if i >= count || i > failed.load(Ordering::Acquire) {
+                    return;
+                }
+                let task = tasks[i]
+                    .lock()
+                    .unwrap()
+                    .take()
+                    .expect("each task runs once");
+                let result = run(task);
+                if result.is_err() {
+                    failed.fetch_min(i, Ordering::AcqRel);
+                }
+                *results[i].lock().unwrap() = Some(result);
             }
-            let task = tasks[i]
-                .lock()
-                .unwrap()
-                .take()
-                .expect("each task runs once");
-            let result = run(task);
-            if result.is_err() {
-                failed.fetch_min(i, Ordering::AcqRel);
-            }
-            *results[i].lock().unwrap() = Some(result);
-        }
+        })
     };
     std::thread::scope(|scope| {
         let workers = (0..threads)

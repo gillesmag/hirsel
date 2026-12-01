@@ -1,6 +1,6 @@
 use super::{Meter, Output, PathBuf};
 use std::fs::File;
-use std::io::{self, Write};
+use std::io;
 use std::os::{
     fd::{AsFd, FromRawFd},
     unix::{fs::MetadataExt, process::ExitStatusExt},
@@ -92,11 +92,11 @@ pub(crate) fn report_request_error(error: &(dyn std::error::Error + 'static)) ->
         .and_then(std::io::Error::get_ref)
         .and_then(|inner| inner.downcast_ref::<crate::tape_cli::ReplayDamage>())
     {
-        let _ = writeln!(io::stderr().lock(), "{damage}");
+        eprintln!("{damage}");
         1
     } else {
         let diagnostic = crate::toolchain::diagnostic(error);
-        let _ = writeln!(io::stderr().lock(), "hirsel: {diagnostic}");
+        eprintln!("hirsel: {diagnostic}");
         2
     }
 }
@@ -170,7 +170,9 @@ pub(super) fn conclude_with_remote(
         }
         return Ok(outcome);
     }
-    if dev::compiler::in_worker() {
+    // A workspace member's request returns its outcome to the workspace,
+    // which prints the member's output and runs its tests in member order.
+    if dev::compiler::in_worker() || hirsel_guard::output::capturing() {
         finish_uploads();
         return Ok(outcome);
     }

@@ -1,4 +1,6 @@
 //! Compile explicit source and signature snapshots into published products.
+#[macro_use]
+mod prints;
 pub mod checked;
 pub use checked::Driver;
 pub use hirsel_core_ids::module_build::ExportSelection;
@@ -995,7 +997,6 @@ pub fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Option<T> {
 }
 #[cfg(test)]
 use hirsel_test_platform::openat2_required;
-
 pub mod dev_build;
 pub mod editor_cache;
 pub mod working_sets;

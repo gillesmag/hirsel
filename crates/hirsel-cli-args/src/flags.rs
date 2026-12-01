@@ -100,6 +100,7 @@ flags! {
     ListRules ["--list"] => "List every rule in the current specification.";
     Install ["--install"] "ROOT" => "Register new products and an optional runtime in an installation root.";
     LinkKit ["--link-kit"] "DIRECTORY" => "Install the pinned link kit alongside the host runtime.";
+    Workspace ["--workspace"] => "Treat package-dir as a workspace root and run the request for every member in one compiler session.";
     Resident ["--resident"] => "Serve the request from this toolchain's resident compiler, starting one if none runs.";
     Stop ["--stop"] => "Stop this toolchain's resident compiler.";
     ProfTasks ["--tasks"] => "Capture runtime task, wake, host-stack and I/O observations.";

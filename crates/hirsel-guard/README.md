@@ -31,12 +31,22 @@ workspace crate.
   nor `PROT_NONE` ranges. An address-space limit would also count the shared
   libraries and the arenas glibc reserves without touching.
 - `jobs()` returns the number of CPUs available to the process, capped at
-  `HIRSEL_JOBS` when set. A malformed or zero value exits 2.
+  `HIRSEL_JOBS` when set. A malformed or zero value exits 2. On a pool's thread it
+  returns that thread's share: the starting thread's `jobs()` split evenly
+  between the pool's threads, at least one each, so a pool started inside a
+  pool's task does not take every CPU again.
 - `in_order(tasks, run)` runs `run` over `tasks` on up to `jobs()` threads, each
   on the main thread's 8 MiB stack, and returns the results in task order, or the
   first failure in task order, as one thread would. `in_order_on(Pool { threads,
   stack }, ..)` sets the width and each thread's stack itself (`JOB_STACK` is
   the 8 MiB one).
+- `output::capture(run)` runs `run` with the thread's prints held and returns
+  them, its standard output and standard error apart, with `run`'s result or its
+  panic. The pool threads it starts print into the same capture. A crate whose
+  prints belong to a request shadows `print!`, `println!`, `eprint!` and
+  `eprintln!` at its root with macros over `output::write`, which prints into the
+  thread's capture, or to the process's streams when there is none.
+  `hirsel build --workspace` captures each member's request this way.
 
 Under Buck2 the test rule (`tools/buck2/defs.bzl`) sets `HIRSEL_MEMORY_LIMIT` to
 the run's grant, twice the binary's measured `memory_kb` (the pool kills a run past

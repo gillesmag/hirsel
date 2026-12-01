@@ -654,6 +654,37 @@ checking source. Its `result` is `{ accepted, native }`.
 Its outcome kind is `Published` with effect `committed`, and its `result` is
 `{ recipe }`, the recipe's hash.
 
+### Building a workspace
+
+`hirsel build --workspace [DIR]` and `hirsel test --workspace [DIR]` run the
+request for every member of the workspace whose root manifest is in DIR, the
+current directory by default, in one compiler session. A DIR without a
+workspace record is refused. The members are the root's `members` in the
+order listed, after the root itself when its manifest also has a package
+record ([packages](packages.md#4-workspaces)).
+
+Each member is built or tested as `hirsel build DIR/MEMBER` or
+`hirsel test DIR/MEMBER` with the same options builds or tests it, and a
+build delivers its executable to `program` in the member's directory. A
+member's outputs are the same bytes as that member's request alone, on any
+number of jobs. The members share the session's exact derivations, so the
+parse, resolution and materialized instances of a package that several
+members supply are made once, and their check, instance walk, code generation
+and link run on the `HIRSEL_JOBS` threads at once.
+
+The command prints each member's standard output after a line `== MEMBER`,
+and its standard error, in member order. `test` runs each member's tests
+after printing its output, one member at a time. A member that fails, or
+whose request panics (status 101), leaves the others to finish. A last line
+on standard error, `hirsel: members that failed: MEMBER (exit CODE), ...`,
+names each member that exited nonzero, and the command exits with the first
+such member's code, or 0.
+
+`--workspace` refuses `-o`, `--entry`, `--recipe`, `--inputs`, `--emit`,
+`--json`, `--resident`, `--metrics`, `--manifest`,
+`--logical-charge-report`, `--coverage-out` and `--test-outputs`, which
+name one package or one output.
+
 ## Native build options
 
 `hirsel run` uses a temporary executable in the request's store by default.

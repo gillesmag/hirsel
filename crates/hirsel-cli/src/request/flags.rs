@@ -292,7 +292,8 @@ impl CompilerFlags {
                 | Opt::ProfPmu(_)
                 | Opt::ProfTasks
                 | Opt::Transitive
-                | Opt::Unused => unreachable!("CLI early command option"),
+                | Opt::Unused
+                | Opt::Workspace => unreachable!("CLI early command option"),
             }
         }
         if command == "test" {

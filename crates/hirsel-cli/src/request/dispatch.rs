@@ -2,6 +2,8 @@ use super::*;
 use hirsel_cli_args::{ExplainOption, FmtOption, Invocation, NewOption};
 #[path = "compute.rs"]
 mod compute;
+#[path = "workspace.rs"]
+mod workspace;
 use launch::dev::compiler;
 
 #[path = "../check_library.rs"]
@@ -459,6 +461,9 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
             conclude(Outcome::Exit(0))
         }
         Invocation::Lsp(_) => conclude(Outcome::Exit(crate::lsp::run()?)),
+        Invocation::Compiler(request) if request.options.contains(&Opt::Workspace) => {
+            workspace::run(request)
+        }
         Invocation::Compiler(request) => run_compiler(request, None),
     }
 }

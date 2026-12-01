@@ -481,6 +481,7 @@ pub enum CompilerOption {
     FailFast,
     ListTests,
     Resident,
+    Workspace,
     Runtime(String),
     SeedBase(String),
     Sim,
