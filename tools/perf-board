@@ -45,7 +45,9 @@ def main():
             from perf_board.live import publish_live
 
             try:
-                publish_live(state, int(time.time()))
+                publish_live(state, int(time.time()), wait=False, only_if_dirty=True)
+            except BlockingIOError:
+                pass
             except (ValueError, OSError, sqlite3.Error) as error:
                 print(f"perf-board: publication deferred to tick: {error}", file=sys.stderr)
     except (ValueError, OSError, sqlite3.Error) as error:

@@ -94,6 +94,7 @@ class Store:
         self.inbox.mkdir(exist_ok=True, mode=0o700)
         self.path = self.base / "results.sqlite"
         self.clock = clock
+        self._catalogs = {}
         with self._connection() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
@@ -104,9 +105,10 @@ class Store:
 
     @contextmanager
     def _connection(self):
-        db = sqlite3.connect(self.path, isolation_level=None)
+        db = sqlite3.connect(self.path, timeout=30.0, isolation_level=None)
         db.row_factory = sqlite3.Row
         try:
+            db.execute("PRAGMA busy_timeout=30000")
             db.execute("PRAGMA foreign_keys=ON")
             db.execute("PRAGMA synchronous=FULL")
             yield db
@@ -123,14 +125,27 @@ class Store:
     def board_snapshot(self, catalog=None, *, db=None):
         """Read renderer inputs and pending alert transitions from one SQLite snapshot."""
         if db is not None:
-            return reader.snapshot(db, catalog, self._terminal)
+            return reader.snapshot(db, catalog, self._terminal, catalogs=self._catalogs)
         with self.snapshot() as connection:
-            return reader.snapshot(connection, catalog, self._terminal)
+            return reader.snapshot(connection, catalog, self._terminal, catalogs=self._catalogs)
 
     @staticmethod
     def enqueue_page(db):
         """Request a render in the transaction that changed correctness or performance."""
         projection.bump(db)
+
+    def publication_pending(self, destination):
+        """True when committed state or alerts have not yet been rendered to destination."""
+        if not Path(destination).is_file():
+            return True
+        with self.snapshot() as db:
+            generation = db.execute("SELECT version FROM page_generation WHERE id=1").fetchone()[0]
+            rendered = db.execute("SELECT acknowledged_generation FROM page_render WHERE id=1").fetchone()[0]
+            if generation > rendered:
+                return True
+            latest_alert = db.execute("SELECT COALESCE(MAX(id), 0) FROM alert").fetchone()[0]
+            acknowledged = db.execute("SELECT acknowledged_through FROM alert_export WHERE id=1").fetchone()[0]
+            return latest_alert > acknowledged
 
     def acknowledge_page(self, generation):
         """Acknowledge a page generation after its file has been replaced."""
@@ -424,15 +439,18 @@ class Store:
             return self._terminal(db, self._attempt(db, attempt_id))
 
     @staticmethod
-    def _terminal(db, attempt):
+    def _terminal(db, attempt, *, catalog=None):
         attempt_id = attempt["attempt_id"]
         finish = db.execute("SELECT * FROM finish WHERE attempt_id=?", (attempt_id,)).fetchone()
         samples = db.execute("SELECT event_id,row,engine FROM delivered_sample WHERE attempt_id=? ORDER BY event_id",
                              (attempt_id,)).fetchall()
         received = {row["event_id"] for row in samples}
         have = {(row["row"], row["engine"]) for row in samples}
-        document = db.execute("SELECT document FROM catalog WHERE revision=?", (attempt["catalog_revision"],)).fetchone()[0]
-        shard = Catalog(wire.decode(document)).shard(attempt["suite"], attempt["shard"])
+        if catalog is None:
+            document = db.execute("SELECT document FROM catalog WHERE revision=?",
+                                  (attempt["catalog_revision"],)).fetchone()[0]
+            catalog = Catalog(wire.decode(document))
+        shard = catalog.shard(attempt["suite"], attempt["shard"])
         expected = {(name, engine) for name, row in shard.get("rows", {}).items()
                     if attempt["host_class"] in row.get("hosts", shard["hosts"]) for engine in row["engines"]}
         delivery = {row[0] for row in db.execute("SELECT event_id FROM expected_delivery WHERE attempt_id=?", (attempt_id,))}

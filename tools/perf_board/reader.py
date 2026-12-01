@@ -22,9 +22,16 @@ def _decisions(db, attempt_id, row, engine):
     if engine != "hirsel":
         return {}
     decisions = db.execute("""SELECT c.metric,c.verdict,c.anchor,c.trend,c.trend_count,c.baseline_attempt_id,
-           v.value,v.unit,v.event_id,v.commit_sha,v.measured_at,v.evidence
-        FROM comparison c LEFT JOIN accepted_value v
-            ON v.attempt_id=c.baseline_attempt_id AND v.row=c.row AND v.metric=c.metric AND v.engine='hirsel'
+           o.value,o.unit,s.event_id,a.commit_sha,s.measured_at,s.evidence
+        FROM comparison c
+        LEFT JOIN publication p
+            ON p.attempt_id=c.baseline_attempt_id AND p.row=c.row AND p.engine='hirsel'
+        LEFT JOIN observation o
+            ON o.attempt_id=p.attempt_id AND o.row=p.row AND o.engine=p.engine AND o.metric=c.metric
+        LEFT JOIN sample s
+            ON s.attempt_id=o.attempt_id AND s.row=o.row AND s.engine=o.engine
+        LEFT JOIN attempt a
+            ON a.attempt_id=s.attempt_id
         WHERE c.attempt_id=? AND c.row=?""", (attempt_id, row))
     output = {}
     for decision in decisions:
@@ -42,14 +49,15 @@ def _decisions(db, attempt_id, row, engine):
 def _arms(db, ticket):
     attempt_id = ticket["attempt_id"]
     scope = (ticket["suite"], ticket["shard"], ticket["host_class"])
+    order = (ticket["generation"], ticket["selection_order"])
     current = {}
     for record in db.execute("""SELECT s.row,s.engine,e.raw,e.arrived_at,p.epoch FROM sample s
         JOIN event e USING(event_id) LEFT JOIN publication p USING(attempt_id,row,engine) WHERE s.attempt_id=?""",
                              (attempt_id,)):
-        current[record["row"], record["engine"]] = _arm(db, record, attempt_id)
+        current[record["row"], record["engine"]] = _arm(db, record, attempt_id, order)
     previous, previous_metric, arms = {}, {}, {}
     for record in db.execute("""SELECT * FROM (
-        SELECT p.*,o.metric,e.arrived_at,e.raw,ROW_NUMBER() OVER (
+        SELECT p.*,a.generation,a.rowid AS selection_order,o.metric,e.arrived_at,e.raw,ROW_NUMBER() OVER (
             PARTITION BY p.row,p.engine,o.metric ORDER BY a.generation DESC,a.rowid DESC) AS preference
         FROM publication p JOIN attempt a USING(attempt_id) JOIN sample s USING(attempt_id,row,engine)
         JOIN observation o USING(attempt_id,row,engine)
@@ -61,16 +69,16 @@ def _arms(db, ticket):
         key = (record["row"], record["engine"])
         sample_key = (*key, record["attempt_id"])
         if sample_key not in arms:
-            arms[sample_key] = _arm(db, record, record["attempt_id"])
+            arms[sample_key] = _arm(db, record, record["attempt_id"],
+                                    (record["generation"], record["selection_order"]))
         previous_metric[(*key, record["metric"])] = arms[sample_key]
         previous[key] = max((previous.get(key) or arms[sample_key], arms[sample_key]), key=lambda arm: arm["selection"])
     return current, previous, previous_metric
 
 
-def _arm(db, record, attempt_id):
-    order = db.execute("SELECT generation,rowid FROM attempt WHERE attempt_id=?", (attempt_id,)).fetchone()
+def _arm(db, record, attempt_id, order):
     return dict(sample=wire.decode(record["raw"]), arrived_at=record["arrived_at"],
-                eligible=record["epoch"] is not None, selection=tuple(order),
+                eligible=record["epoch"] is not None, selection=order,
                 comparisons=_decisions(db, attempt_id, record["row"], record["engine"]))
 
 
@@ -82,7 +90,7 @@ def _catalog_scope(catalog):
                     yield (suite, shard, host), policy["kind"]
 
 
-def snapshot(db, catalog, terminal):
+def snapshot(db, catalog, terminal, *, catalogs=None):
     generation = db.execute("SELECT version FROM page_generation WHERE id=1").fetchone()[0]
     rendered = db.execute("SELECT acknowledged_generation FROM page_render WHERE id=1").fetchone()[0]
     cursor = db.execute("SELECT acknowledged_through FROM alert_export WHERE id=1").fetchone()[0]
@@ -92,6 +100,21 @@ def snapshot(db, catalog, terminal):
         SELECT a.*,i.rule FROM alert a JOIN incident i ON i.id=a.incident_id
         WHERE a.transition='opened' AND i.closed_at IS NULL ORDER BY a.id""")]
     booked = {(row["suite"], row["shard"], row["host_class"]): row for row in db.execute("SELECT * FROM board_scope")}
+    freshness_rows = {
+        row["series"]: {"initial_due": row["initial_due"], "state": row["state"]}
+        for row in db.execute("SELECT series,initial_due,state FROM freshness")
+    }
+    catalogs = {} if catalogs is None else catalogs
+    if catalog is not None:
+        catalogs.setdefault(catalog.revision, catalog)
+
+    def load_catalog(revision):
+        loaded = catalogs.get(revision)
+        if loaded is None:
+            document = db.execute("SELECT document FROM catalog WHERE revision=?", (revision,)).fetchone()[0]
+            loaded = catalogs[revision] = Catalog(wire.decode(document))
+        return loaded
+
     installed = dict(_catalog_scope(catalog))
     scopes = []
     for key in sorted(installed.keys() | booked.keys()):
@@ -104,12 +127,14 @@ def snapshot(db, catalog, terminal):
         epoch = scope["epoch"] if scope is not None else 0
         active_catalog = catalog if key in installed else None
         if scope is not None and scope["attempt_id"] is not None:
-            attempt = db.execute("SELECT * FROM attempt WHERE attempt_id=?", (scope["attempt_id"],)).fetchone()
-            document = db.execute("SELECT document FROM catalog WHERE revision=?", (attempt["catalog_revision"],)).fetchone()[0]
-            active_catalog = Catalog(wire.decode(document))
+            attempt = db.execute("""SELECT rowid AS selection_order,attempt_id,suite,shard,commit_sha,
+                catalog_revision,owner,purpose,host_class,host_id,generation,slot,retry,cohort,
+                selected_at,claimed_at,lease_until,released_at,fenced_at,fence_reason
+                FROM attempt WHERE attempt_id=?""", (scope["attempt_id"],)).fetchone()
+            active_catalog = load_catalog(attempt["catalog_revision"])
             if active_catalog.shard(suite, shard)["kind"] != "perf":
                 continue
-            outcome = terminal(db, attempt)
+            outcome = terminal(db, attempt, catalog=active_catalog)
             ticket = {**dict(attempt), "epoch": epoch}
             current, previous, previous_metric = _arms(db, ticket)
         rows = {}
@@ -125,7 +150,7 @@ def snapshot(db, catalog, terminal):
                     states = {}
                     for metric in recipe["metrics"]:
                         key = freshness.series(head, row, engine, metric, recipe["contract"])
-                        age = db.execute("SELECT initial_due,state FROM freshness WHERE series=?", (key,)).fetchone()
+                        age = freshness_rows.get(key)
                         states[metric] = dict(
                             current=arm if arm and metric in arm["sample"]["metrics"] else None,
                             last_eligible=previous_metric.get((row, engine, metric)),

@@ -93,13 +93,15 @@ def timings(state, catalog, deployment, now):
                     yield slot, Timing.for_cadence(cadence, initial_due=utc(initial_due), next_due=utc(next_slot))
 
 
-def publish_live(state, now):
+def publish_live(state, now, *, wait=True, only_if_dirty=False):
     state = Path(state)
     file = state / "publication.json"
     if not file.is_file():
         return
     settings = json.loads(file.read_text())
-    catalog = Catalog.load(state / "catalog.json")
     store = Store(state)
+    if only_if_dirty and not store.publication_pending(settings["page"]):
+        return
+    catalog = Catalog.load(state / "catalog.json")
     publish(store, catalog, settings["page"], timing=dict(timings(state, catalog, settings, now)),
-            evidence_root=state)
+            evidence_root=state, wait=wait)

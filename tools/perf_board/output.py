@@ -13,10 +13,11 @@ from perf_board.wire import utc
 
 
 @contextmanager
-def renderer_lock(state):
+def renderer_lock(state, *, wait=True):
     """Serialize snapshot-to-publication across renderers for this store."""
+    flags = fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB
     with (Path(state) / "renderer.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        fcntl.flock(lock, flags)
         yield
 
 

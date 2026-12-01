@@ -523,6 +523,8 @@ class PerfProducerLaw(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             out = Path(temp)
             for version, want in (("GNU strip (GNU Binutils) 2.46", [514080, 400204, 80116]),
+                                  ("GNU strip (GNU Binutils) 2.46.0", [514080, 400204, 80116]),
+                                  ("GNU strip (GNU Binutils) 2.46.0.20260210", []),
                                   ("GNU strip (GNU Binutils) 2.45", [])):
                 with self.subTest(version=version):
                     producer = Mock()
@@ -539,6 +541,8 @@ class PerfProducerLaw(unittest.TestCase):
                         size_suite(producer, out, out, lambda *args: {}, out, strip)
                     self.assertEqual([call.args[-1]["stripped_bytes"] for call in producer.sample.call_args_list],
                                      want)
+                    if not want:
+                        self.assertIn(version, producer.failed[0])
 
     def test_compile_ticket_runs_only_its_registered_actions(self):
         from unittest.mock import patch

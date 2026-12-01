@@ -337,6 +337,109 @@ class PerfBoardPageTest(unittest.TestCase):
             self.assertEqual({value.split("]")[0]: label.split("<br>")[0] for value, label in labelled.items()},
                              {"[505": "boat-zen5", "[905": "i9-p-core"})
 
+    def test_submit_publishes_only_dirty_updates_and_never_blocks_on_renderer_lock(self):
+        """12-01 Boat relay timeouts (#1593/#1594): perf-board submit ran a 10 s publish_live
+        under an exclusive renderer.lock on every submit (including 73–145 idempotent replay
+        submits in reproduce_events), and board_snapshot re-parsed the full catalog per scope
+        and materialized the accepted_value view on every _decisions lookup.
+
+        A snapshot must parse each catalog revision at most once and look up baseline decisions
+        by index; submit must publish dirty changes when uncontended, skip publication on clean
+        idempotent replays, and defer cleanly without blocking when renderer.lock is held."""
+        import fcntl
+        sys.path.insert(0, str(TOOLS))
+        from perf_board.catalog import Catalog
+        from perf_board.store import Store
+        from perf_board_fixture import Feed, INSTRUCTIONS, suite
+
+        row = {"contract": "1" * 64, "rounds": 1, "engines": {"hirsel": {"toolchain": None}},
+               "metrics": {"instructions": dict(INSTRUCTIONS, gate={"percent": 2})}}
+        booked = suite({"mandelbrot": row})
+        booked["shards"]["main"]["hosts"] = ["boat", "kiln"]
+        commits = [letter * 40 for letter in "abc"]
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            state = base / "state"
+            page = base / "CURRENT-BOARD.md"
+            feed = Feed(state, {"awfy": booked, "langarena": booked})
+            (state / "catalog.json").write_bytes(feed.catalog.raw)
+            (state / "registrations.json").write_text("[]\n")
+            (state / "publication.json").write_text(json.dumps({"page": str(page), "activated_at": 1_796_000_000}))
+
+            for name in ("awfy", "langarena"):
+                for host in ("boat", "kiln"):
+                    first = feed.ticket(name, commits[0], 1, [], host=host)
+                    feed.finish(first, [feed.sample(first, "mandelbrot", "hirsel", feed.now, instructions=500)])
+                    second = feed.ticket(name, commits[1], 2, [commits[0]], host=host)
+                    feed.finish(second, [feed.sample(second, "mandelbrot", "hirsel", feed.now, instructions=505)])
+
+            # Snapshot parses each stored catalog revision at most once (0 when passed in)
+            # and _decisions uses indexed lookups rather than materializing accepted_value.
+            store = Store(state, clock=lambda: feed.now)
+            with patch("perf_board.reader.Catalog", wraps=Catalog) as parsed:
+                snap = store.board_snapshot(feed.catalog)
+                self.assertEqual(parsed.call_count, 0)
+                self.assertEqual(len(snap["scopes"]), 4)
+            with store.snapshot() as db:
+                plan = [r["detail"] for r in db.execute("""EXPLAIN QUERY PLAN
+                    SELECT c.metric,c.verdict,c.anchor,c.trend,c.trend_count,c.baseline_attempt_id,
+                           o.value,o.unit,s.event_id,a.commit_sha,s.measured_at,s.evidence
+                    FROM comparison c
+                    LEFT JOIN publication p
+                        ON p.attempt_id=c.baseline_attempt_id AND p.row=c.row AND p.engine='hirsel'
+                    LEFT JOIN observation o
+                        ON o.attempt_id=p.attempt_id AND o.row=p.row AND o.engine=p.engine AND o.metric=c.metric
+                    LEFT JOIN sample s
+                        ON s.attempt_id=o.attempt_id AND s.row=o.row AND s.engine=o.engine
+                    LEFT JOIN attempt a
+                        ON a.attempt_id=s.attempt_id
+                    WHERE c.attempt_id=? AND c.row=?""", (second["attempt_id"], "mandelbrot"))]
+                self.assertFalse(any("MATERIALIZE" in step or "SCAN " in step for step in plan), plan)
+
+            third = feed.ticket("awfy", commits[2], 3, commits[:2], host="boat")
+            cli = [sys.executable or "python3", str(TOOLS / "perf-board"), "--state", str(state),
+                   "--owner", third["owner"]]
+            event = {
+                "schema": "hirsel.perf/1", "kind": "sample", "event_id": "00000000-0000-4000-8000-000000000001",
+                "attempt_id": third["attempt_id"], "catalog_revision": third["catalog_revision"],
+                "suite": "awfy", "shard": "main", "commit": commits[2], "row": "mandelbrot",
+                "engine": "hirsel", "contract": row["contract"], "cohort": third["cohort"],
+                "host": {"class": "boat", "id": "vm-a", "cpu_model": "EPYC", "core_kind": "physical",
+                         "cpus": {"measure": [2]}, "kernel": "6.18", "environment": "2" * 64},
+                "pins": {"toolchain": commits[2]}, "started_at": feed.now, "measured_at": feed.now,
+                "rounds": 1, "failures": 0, "status": "ok", "evidence": "e/s.json",
+                "metrics": {"instructions": {"value": 510, "unit": "instructions:u"}},
+            }
+            wire = json.dumps(event).encode()
+
+            # 1. Dirty submit with lock free publishes immediately.
+            subprocess.run(cli + ["submit"], input=wire, check=True, stdout=subprocess.DEVNULL, timeout=10)
+            self.assertTrue(page.is_file())
+            self.assertIn("[510]", page.read_text())
+            self.assertFalse(store.publication_pending(page))
+            first_mtime = page.stat().st_mtime_ns
+
+            # 2. Idempotent replay sees clean state and does not touch renderer.lock or rewrite page.
+            with (state / "renderer.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                subprocess.run(cli + ["submit"], input=wire, check=True, stdout=subprocess.DEVNULL, timeout=5)
+            self.assertEqual(page.stat().st_mtime_ns, first_mtime)
+
+            # 3. Dirty submit while another renderer holds renderer.lock commits and exits 0 without blocking.
+            finish = {
+                "schema": "hirsel.perf/1", "kind": "finish", "event_id": "00000000-0000-4000-8000-000000000002",
+                "attempt_id": third["attempt_id"], "catalog_revision": third["catalog_revision"],
+                "suite": "awfy", "shard": "main", "commit": commits[2],
+                "finished_at": feed.now, "disposition": "ok", "sample_event_ids": [event["event_id"]],
+            }
+            with (state / "renderer.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                result = subprocess.run(cli + ["submit"], input=json.dumps(finish).encode(),
+                                        capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+            self.assertEqual(store.terminal(third["attempt_id"])["state"], "finished")
+            self.assertTrue(store.publication_pending(page))
+
 
 if __name__ == "__main__":
     unittest.main()

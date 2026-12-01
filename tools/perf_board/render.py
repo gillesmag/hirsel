@@ -105,7 +105,7 @@ def _view(snapshot, timing):
     return rows, attempts
 
 
-def publish(store, catalog, destination, *, timing, evidence_root):
+def publish(store, catalog, destination, *, timing, evidence_root, wait=True):
     """Publish one coherent Markdown snapshot and export its pending alert IDs.
 
     Supply a Timing for each performance (suite, shard, host class), with the first
@@ -113,7 +113,7 @@ def publish(store, catalog, destination, *, timing, evidence_root):
     evidence_root. Call on accepted updates and on idle minute ticks.
     """
     destination = Path(destination)
-    with output.renderer_lock(store.base):
+    with output.renderer_lock(store.base, wait=wait):
         now = wire.utc(store.clock())
         policies = {slot: {"initial_due": window.initial_due, "stale_after": window.stale_after}
                     for slot, window in timing.items() if not window.standby}

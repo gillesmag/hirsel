@@ -133,11 +133,19 @@ def perf_board_kits():
             work="$PWD/.perf-peer-build"
             mkdir "$work"
             trap 'rm -rf "$work"' EXIT
-            source="$PWD/$(location :board-binutils)"
+            source="$work/src"
+            cp -a --reflink=auto "$PWD/$(location :board-binutils)" "$source"
+            # GNU Binutils 2.46.0 ships development=true in bfd/development.sh,
+            # which appends its release date (.20260210) to strip --version.
+            chmod u+w "$source/bfd" "$source/bfd/development.sh"
+            sed 's/^development=true$/development=false/' "$source/bfd/development.sh" > "$source/bfd/development.sh.new"
+            mv "$source/bfd/development.sh.new" "$source/bfd/development.sh"
+            grep -qx 'development=false' "$source/bfd/development.sh"
             tools="$PWD/$(location :board-peer-tools)"
             llvm="$tools/llvm/bin"
             export PATH="$tools/sysroot/usr/bin:$PATH"
-            cd "$work"
+            mkdir "$work/build"
+            cd "$work/build"
             CC="$tools/bin/cc" CXX="$tools/bin/c++" AR="$llvm/llvm-ar" LD="$llvm/ld.lld" \
                 NM="$llvm/llvm-nm" RANLIB="$llvm/llvm-ranlib" LDFLAGS="-static" \
                 "$source/configure" --disable-nls --disable-werror --disable-gdb --disable-sim \
@@ -146,7 +154,7 @@ def perf_board_kits():
             make -j2 all-libiberty all-bfd configure-binutils MAKEINFO=true
             make -j2 -C binutils strip-new MAKEINFO=true
             cp binutils/strip-new "$out"
-            "$out" --version
+            "$out" --version | sed -n '1p' | grep -Fx "GNU strip (GNU Binutils) 2.46.0"
         """,
         exec_compatible_with = [_BUILD],
         remote = True,

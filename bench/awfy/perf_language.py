@@ -211,7 +211,7 @@ def size_suite(producer, directory, upstream, provenance, raw, strip):
         # The canonical command uses the same size_board operation. Its receipt
         # identity, including the full pin IDs, travels with the evidence.
         if not re.fullmatch(r"GNU strip .*\b2\.46(?:\.0)?", result["strip_version"]):
-            raise ValueError("canonical GNU strip 2.46 required")
+            raise ValueError(f"canonical GNU strip 2.46 required, got {result['strip_version']!r}")
         if (tuple(result["strip_flags"]) != awfy_measure.STRIP_FLAGS
                 or sorted(result["verified_workloads"]) != sorted(awfy_measure.EXPECTED["AWFY original"])):
             raise ValueError("canonical strip flags and verified original-14 workload set required")
