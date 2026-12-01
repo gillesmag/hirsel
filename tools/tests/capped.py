@@ -175,6 +175,38 @@ class Capped(unittest.TestCase):
         self.assertIn('a user scope would move the command off its CPUs; using process limits', stderr.getvalue())
         self.assertFalse(self.calls.exists())
 
+    def test_a_pinned_caller_in_a_delegated_unit_gets_a_cgroup_cap_on_its_cpus(self):
+        # 5162: the perf guest's goose harness died under the fallback's RLIMIT_DATA,
+        # which counts the writable data-stack space Goose only reserves. A delegated
+        # unit lets capped cap the command in a child cgroup, which the kernel keeps on
+        # the unit's cpuset.
+        cpu = min(os.sched_getaffinity(0))
+        root = Path(self.directory.name) / 'cgroup'
+        user = root / 'user.slice'
+        unit = root / 'system.slice/hirsel-perf.service'
+        user.mkdir(parents=True)
+        (unit / 'guest').mkdir(parents=True)
+        (unit / 'cgroup.subtree_control').write_text('')
+        os.setxattr(unit, 'user.delegate', b'1')
+        (user / 'cpuset.cpus.effective').write_text(f'{cpu + 1}-{cpu + 3}\n')
+        ran = self.root / 'ran'
+        command = ['touch', str(ran)]
+        with patch.dict(os.environ, self.env | {'HIRSEL_JOBS': '1', 'HIRSEL_MEMORY_LIMIT': '512M'}, clear=True), \
+                patch.object(capped, 'CGROUP_ROOT', root), \
+                patch.object(capped, 'own_cgroup', return_value=unit / 'guest'), \
+                patch.object(capped.os, 'sched_getaffinity', return_value={cpu}), \
+                patch.object(capped.sys, 'argv', [str(CAPPED), *command]), \
+                contextlib.redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(capped.main(), 0)
+        self.assertTrue(ran.exists())
+        self.assertNotIn('process limits', stderr.getvalue())
+        self.assertEqual((unit / 'cgroup.subtree_control').read_text(), '+memory +cpu')
+        [group] = unit.glob('capped-*')
+        self.assertEqual({name: (group / name).read_text() for name in ('memory.max', 'memory.swap.max', 'cpu.max')},
+                         {'memory.max': str(512 << 20), 'memory.swap.max': '0', 'cpu.max': '100000 100000'})
+        self.assertTrue((group / 'cgroup.procs').read_text().strip().isdigit())
+        self.assertFalse(self.calls.exists())
+
     def test_a_malformed_limit_or_job_count_refuses_before_running(self):
         for env in ({'HIRSEL_MEMORY_LIMIT': '4GB'}, {'HIRSEL_MEMORY_LIMIT': '0'}, {'HIRSEL_JOBS': '0'},
                     *({'HIRSEL_CAPPED_SLOTS': count} for count in ('0', '-1', '1.5', '', 'two'))):

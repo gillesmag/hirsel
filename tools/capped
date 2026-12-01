@@ -8,9 +8,15 @@ The sanctioned way to run anything outside Buck2 on a shared host (a built
 scope with `MemoryMax=$HIRSEL_MEMORY_LIMIT` (default 4G), `MemorySwapMax=0`
 and `CPUQuota` of `$HIRSEL_JOBS` CPUs (default 2). Where no user manager is
 reachable (a sandbox without its bus), or when the caller's CPUs lie outside
-the user manager's cpuset (a scope would move it off them), it falls back to process limits: RLIMIT_DATA at the cap, RLIMIT_NPROC near the
-user's current process count, and CPU affinity to $HIRSEL_JOBS CPUs; the
-report names the mechanism that applied. The command sees the same
+the user manager's cpuset (a scope would move it off them), the command runs
+in a child cgroup of the caller's delegated unit (Delegate=yes with
+DelegateSubgroup=, as tools/perf_schedule_worker.py launches the perf guest):
+the same memory.max, memory.swap.max=0 and cpu.max, on the caller's own CPUs.
+Without such a delegation it falls back to process limits: RLIMIT_DATA at the
+cap, RLIMIT_NPROC near the user's current process count, and CPU affinity to
+$HIRSEL_JOBS CPUs. RLIMIT_DATA counts writable address space a runtime only
+reserves (Goose's data stacks reserve far more than 2G), so such a program
+cannot start under the fallback. The report names the mechanism that applied. The command sees the same
 HIRSEL_MEMORY_LIMIT and HIRSEL_JOBS, so a hirsel binary's own guard (crates/hirsel-guard) caps itself identically.
 Runs share numbered slots: available memory divided by the command's cap at
 startup, clamped to 1..8, or HIRSEL_CAPPED_SLOTS. Available memory is the
@@ -355,6 +361,46 @@ def user_scope_refusal(env) -> str | None:
     return None
 
 
+@contextmanager
+def delegated_cgroup(limit: int, jobs: int):
+    """A fresh child cgroup beside the caller's, capped like a user scope, or
+    None when the caller's unit is not delegated to it. systemd marks a
+    delegated unit's cgroup with the user.delegate xattr; the unit keeps its
+    own processes in a subgroup (DelegateSubgroup=), which leaves its cgroup
+    free to enable controllers for children. The child inherits the unit's
+    cpuset, so the command keeps the caller's CPUs. A writable cgroup that
+    systemd did not delegate (a slice of the user manager) is never touched."""
+    own = own_cgroup()
+    unit = own.parent if own is not None else None
+    group = None
+    try:
+        if unit is None or not unit.is_relative_to(CGROUP_ROOT) or os.getxattr(unit, 'user.delegate') != b'1':
+            raise OSError('no delegated parent cgroup')
+        (unit / 'cgroup.subtree_control').write_text('+memory +cpu')
+        group = unit / f'capped-{os.getpid()}'
+        group.mkdir()
+        (group / 'memory.max').write_text(str(limit))
+        (group / 'memory.swap.max').write_text('0')
+        (group / 'cpu.max').write_text(f'{jobs * 100000} 100000')
+    except OSError:
+        if group is not None:
+            remove_cgroup(group)
+        group = None
+    try:
+        yield group
+    finally:
+        if group is not None:
+            remove_cgroup(group)
+
+
+def remove_cgroup(group: Path):
+    """Best effort: a leftover child is removed with its unit."""
+    try:
+        group.rmdir()
+    except OSError:
+        pass
+
+
 def cgroup_ancestors():
     root = CGROUP_ROOT
     group = own_cgroup()
@@ -415,7 +461,8 @@ def inside(limit: str, command: list[str], limits=None, stats=None) -> int:
     if oom:
         notes.append(f'memory limit {limit} reached (HIRSEL_MEMORY_LIMIT): the kernel killed the command')
     note = ''.join(f'; {n}' for n in notes)
-    mechanism = 'process limits' if limits else 'systemd scope'
+    mechanism = ('process limits' if limits else 'delegated cgroup'
+                 if cgroup is not None and cgroup.name.startswith('capped-') else 'systemd scope')
     print(f'capped: peak {peak} of {limit} ({mechanism}), {wall:.1f} s, exit {status}{note}', file=sys.stderr)
     return status
 
@@ -512,13 +559,20 @@ def main() -> int:
         from timing_shield import in_timing_slice, local_host, scoped_command
 
         timing = local_host() and in_timing_slice()
-        if not timing and (refusal := user_scope_refusal(env)):
-            print(f'capped: {refusal}; using process limits', file=sys.stderr)
-            os.environ.update(HIRSEL_MEMORY_LIMIT=limit, HIRSEL_JOBS=jobs, **{MARKER: str(held)})
-            return inside(limit, command, process_limits(limit_bytes(limit), int(jobs)), args.stats)
         inside_command = [sys.executable or 'python3', os.path.abspath(__file__), '--inside',
                           *(['--long'] if args.long else []),
                           *(['--stats', str(args.stats.resolve())] if args.stats else []), '--', *command]
+        if not timing and (refusal := user_scope_refusal(env)):
+            with delegated_cgroup(limit_bytes(limit), int(jobs)) as group:
+                if group is not None:
+                    try:
+                        return subprocess.run(inside_command, env=env, preexec_fn=lambda: (
+                            group / 'cgroup.procs').write_text(f'{os.getpid()}\n')).returncode
+                    except KeyboardInterrupt:
+                        return 130
+            print(f'capped: {refusal}; using process limits', file=sys.stderr)
+            os.environ.update(HIRSEL_MEMORY_LIMIT=limit, HIRSEL_JOBS=jobs, **{MARKER: str(held)})
+            return inside(limit, command, process_limits(limit_bytes(limit), int(jobs)), args.stats)
         if timing:
             scope = scoped_command(inside_command, memory_bytes=limit_bytes(limit), jobs=int(jobs))
         else:

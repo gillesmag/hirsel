@@ -318,6 +318,8 @@ def measure_kiln(request, repository, work, deadline, receiver):
     options = ["sudo", "-n", "systemd-run", "--quiet", "--wait", "--pipe", "--collect",
                f"--unit={unit}", "--slice=hirsel_perf.slice", f"--property=AllowedCPUs={mask}",
                f"--property=CPUAffinity={mask}", "--property=MemoryMax=8G", "--property=MemorySwapMax=0",
+               # tools/capped caps each measured command in a child cgroup on these CPUs.
+               "--property=Delegate=yes", "--property=DelegateSubgroup=guest",
                "--property=AmbientCapabilities=CAP_PERFMON", "--property=NoNewPrivileges=yes",
                f"--property=RuntimeMaxSec={request['seconds'] + RETURN_GRACE}s",
                "--setenv=HIRSEL_PERF_EMIT=./perf-board-emit"]

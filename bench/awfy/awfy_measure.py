@@ -225,7 +225,10 @@ def size_board(build, upstream, *, strip="strip"):
     for name, commands in originals:
         for side, (command, marker) in commands.items():
             run = subprocess.run([ROOT / "tools/capped", *command], cwd=build,
-                                 env=env, stdout=subprocess.PIPE, check=True)
+                                 env=env, capture_output=True)
+            if run.returncode:
+                stderr = run.stderr.decode(errors="replace").strip()
+                raise ValueError(f"{side} {name} exited {run.returncode}: {stderr[-2000:]}")
             if not any(re.fullmatch(marker, line) for line in run.stdout.splitlines(keepends=True)):
                 raise ValueError(f"{side} did not verify {name}")
     return verified_sizes(build, [name for name, _ in originals], strip=strip)
