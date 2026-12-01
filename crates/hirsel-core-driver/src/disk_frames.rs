@@ -6,9 +6,10 @@ use super::*;
 /// (each check the xxh3-64 of what precedes it). Every flipped byte, the
 /// checksum field's included, every power-loss shape (short, zero-filled,
 /// missing) and another blob's whole bytes at its name read as nothing; the
-/// whole frame reads back. An executable is a blob: its image damaged, or
-/// swapped for its own debug file's bytes, is a miss, so the build links
-/// again rather than run it. Bug: a read that skips the blob check.
+/// whole frame reads back. An executable's link slot (`slots`) is checked
+/// the same way: its image damaged, or swapped for its own debug file's
+/// bytes, is a miss, so the build links again rather than run it. Bug: a read
+/// that skips the blob or slot check.
 #[test]
 fn damaged_disk_bytes_are_a_miss() {
     use sha2::Digest;
@@ -44,9 +45,9 @@ fn damaged_disk_bytes_are_a_miss() {
     let image = b"\x7fELF linked image".as_slice();
     let debug = b"\x7fELF detached debug".as_slice();
     let link_key = ContentHash::of_bytes(b"link key");
-    crate::native_debug::detached::NativeImage::new(image.to_vec().into(), debug.to_vec(), 0)
-        .publish(&store, link_key)
-        .unwrap();
+    use crate::native_debug::detached::{NativeImage, slots};
+    let mut linked = NativeImage::new(image.to_vec().into(), debug.to_vec(), 0);
+    slots::keep(Some(dir.path()), link_key, &mut linked).unwrap();
     let swaps = |kind: &str| match kind {
         "blob" => Some(other),
         "executable" => Some(debug),
@@ -64,14 +65,14 @@ fn damaged_disk_bytes_are_a_miss() {
         }),
         (
             "executable",
-            store.blob_path(crate::store::Bare::of(image).address),
+            slots::root(dir.path())
+                .join(link_key.to_string())
+                .join("image"),
             image,
             &|| {
                 // Any image at all is a hit: a damaged one that loads would
                 // be run. The whole read's bytes are checked below.
-                crate::native_debug::detached::NativeImage::load(&store, link_key)
-                    .unwrap()
-                    .is_some()
+                slots::load(dir.path(), link_key).unwrap().is_some()
             },
         ),
     ];
@@ -100,10 +101,52 @@ fn damaged_disk_bytes_are_a_miss() {
     }
     assert_eq!(store.get(key).unwrap().unwrap(), payload);
     assert_eq!(store.get_blob(bare).unwrap().unwrap(), object);
-    let loaded = crate::native_debug::detached::NativeImage::load(&store, link_key)
-        .unwrap()
-        .unwrap();
+    let loaded = slots::load(dir.path(), link_key).unwrap().unwrap();
     assert!(*loaded.bytes == image && loaded.debug == debug);
+}
+
+/// G4: a store keeps at most `slots::CAPACITY` linked images, the most
+/// recently used. Twelve distinct links, with the first linked image hit
+/// again after the eighth, leave exactly the hit one and the last seven by
+/// hand: images 0, 5..=11. Bugs: a slot set that grows without bound (each
+/// image 11-58 MiB), or eviction by write time that drops a hot image.
+#[test]
+fn link_slots_keep_the_most_recently_used() {
+    use crate::native_debug::detached::{NativeImage, slots};
+    let dir = tempfile::tempdir().unwrap();
+    let key = |n: u8| ContentHash::of_bytes(&[b'k', n]);
+    let mtime = |n: u8| {
+        std::fs::metadata(slots::root(dir.path()).join(key(n).to_string()))
+            .unwrap()
+            .modified()
+            .unwrap()
+    };
+    // Each use is repeated until its slot is strictly the newest: the
+    // filesystem clock is coarse.
+    let mut newest = None;
+    for n in 0..12u8 {
+        let mut image = NativeImage::new(vec![0x7f, n].into(), vec![n], 0);
+        slots::keep(Some(dir.path()), key(n), &mut image).unwrap();
+        while newest.is_some_and(|m| mtime(n) <= mtime(m)) {
+            slots::keep(Some(dir.path()), key(n), &mut image).unwrap();
+        }
+        newest = Some(n);
+        if n == 7 {
+            assert!(slots::load(dir.path(), key(0)).unwrap().is_some());
+            while mtime(0) <= mtime(7) {
+                assert!(slots::load(dir.path(), key(0)).unwrap().is_some());
+            }
+            newest = Some(0);
+        }
+    }
+    let kept: Vec<u8> = (0..12)
+        .filter(|&n| {
+            slots::load(dir.path(), key(n))
+                .unwrap()
+                .is_some_and(|image| *image.bytes == [0x7f, n] && image.debug == [n])
+        })
+        .collect();
+    assert_eq!(kept, [0, 5, 6, 7, 8, 9, 10, 11]);
 }
 
 /// A loopback HTTP cache: `GET`, `HEAD` and `PUT` of the paths in `files`,

@@ -27,9 +27,8 @@ use hirsel_core_syntax::Span;
 /// What one request adds to its snapshot to make the record's key.
 pub struct Request {
     tuple: Vec<u8>,
-    /// The content store the record and a build's executable live in; a
-    /// build's value is a hit only while its executable there passes its
-    /// check.
+    /// The content store the record lives in; a build's value is a hit only
+    /// while its executable's link slot beside it passes its check.
     cas: PathBuf,
     native: bool,
 }
@@ -95,6 +94,8 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
         store_teardown,
         capture,
         law_timing,
+        // Whether the image is kept in a link slot does not change it.
+        keep_image: _,
         coverage,
         replay,
         backend,
@@ -292,7 +293,7 @@ pub(crate) enum Miss {
     Absent,
     /// Recorded under a higher memory limit than this request's.
     Limits,
-    /// Its executable is no longer stored intact.
+    /// Its executable's link slot is evicted or damaged.
     Executable,
 }
 impl Miss {
@@ -319,7 +320,7 @@ pub(crate) fn lookup(
     let executable = match &value.native {
         None => None,
         Some(native) if request.native => {
-            match crate::native_debug::detached::NativeImage::load(&store, native.identity)? {
+            match crate::native_debug::detached::slots::load(&request.cas, native.identity)? {
                 Some(binary) => Some(binary),
                 None => return Ok(Err(Miss::Executable)),
             }

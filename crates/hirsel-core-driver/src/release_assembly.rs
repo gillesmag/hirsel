@@ -620,9 +620,12 @@ impl Publication {
             },
             early_miss: None,
         };
-        if options.output_kind == OutputKind::Executable && options.coverage.is_none() {
+        if options.output_kind == OutputKind::Executable
+            && options.coverage.is_none()
+            && let Some(cas) = options.link_slots()
+        {
             let key = assembly.key(&options)?;
-            if let Some(binary) = crate::native_debug::detached::NativeImage::load(&store, key)? {
+            if let Some(binary) = crate::native_debug::detached::slots::load(cas, key)? {
                 return link::deliver(
                     &binary,
                     &options,

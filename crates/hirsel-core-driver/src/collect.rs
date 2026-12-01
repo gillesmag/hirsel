@@ -2,7 +2,9 @@
 //!
 //! A content store (`Store::cas`) keeps records in `keys/`, blobs in `o/`,
 //! the fallback std sides in `sides/` and signed records in `signed/`, each
-//! under a two-hex shard. A std side is
+//! under a two-hex shard. Linked executables are never stored: `links/`
+//! beside them holds a bounded set of link slots that this collector leaves
+//! alone (`native_debug::detached::slots`). A std side is
 //! a content store of its own, holding a lowering's deferred bitcode and
 //! lent bodies together; it is pinned by a shared lock on its shard's
 //! `.std-lock` while a build uses it, and is collected whole.
@@ -57,6 +59,9 @@ pub(super) const REMOTE: &str = "signed";
 /// The records, sides and signed records of toolchains of the layout before
 /// this one, which the collector sweeps (module documentation).
 const EARLIER: [&str; 3] = ["k", "s", "r"];
+/// Link slots (`native_debug::detached::slots`): linked images, which are
+/// not entries of the store and which the collector never walks.
+pub(crate) const LINKS: &str = "links";
 /// The layout stamp: the directory layout a store's files are kept in.
 /// Files carry their own format, so it does not name `VERSION`.
 pub(crate) const LAYOUT: &str = "format";

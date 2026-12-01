@@ -42,6 +42,10 @@ pub struct NativeOptions {
     pub capture: bool,
     /// A test worker: its entry installs the law board's worker timing.
     pub law_timing: bool,
+    /// Keep the linked image in a link slot for the next request of the same
+    /// link key (`build`, `run`). A test's image is never kept: it is linked
+    /// into its session's scratch directory, which the session removes.
+    pub keep_image: bool,
     /// Coverage build (`docs/coverage.md`) scope, or none.
     pub coverage: Option<hirsel_core_ir::coverage::Scope>,
     pub replay: Option<ReplayPlan>,
@@ -128,6 +132,12 @@ impl NativeOptions {
         self.env_patterns.clone_from(&grants.env);
     }
 
+    /// The content store whose link slots keep this build's image; none for
+    /// a test's, which is never kept.
+    pub(crate) fn link_slots(&self) -> Option<&Path> {
+        self.keep_image.then_some(&*self.cas)
+    }
+
     pub fn launch_root(&self, place: bool) -> u64 {
         if place {
             self.default_place_root.unwrap_or(self.root_limit)
@@ -179,6 +189,7 @@ impl NativeOptions {
             store_teardown: false,
             capture: false,
             law_timing: false,
+            keep_image: true,
             coverage: None,
             replay: None,
             directories: vec![],

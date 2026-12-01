@@ -1204,11 +1204,11 @@ fn link_objects(
         })
         .transpose()?
         .map(Arc::new);
-    use crate::{native_debug::detached::NativeImage, native_entry::live_site_words};
-    let cached = if already_missed {
-        None
-    } else {
-        NativeImage::load(&store, link_key)?
+    use crate::native_debug::detached::{NativeImage, slots};
+    use crate::native_entry::live_site_words;
+    let cached = match options.link_slots() {
+        Some(cas) if !already_missed => slots::load(cas, link_key)?,
+        _ => None,
     };
     let (binary, linked) = if let Some(binary) = cached {
         (binary, false)
@@ -1509,11 +1509,10 @@ fn link_objects(
         };
         let private_variants = objects.iter().map(|o| o.private_variants).sum();
         let mut binary = NativeImage::new(bytes, debug, private_variants);
-        binary.publish(&store, link_key)?;
+        slots::keep(options.link_slots(), link_key, &mut binary)?;
         (binary, true)
     };
-    // The reach record names the stored executable; an output failure
-    // below leaves both reusable.
+    // The reach record names the link key; an output failure leaves both reusable.
     match record(link_key)? {
         0 => {}
         written => counters.record_bytes = written,

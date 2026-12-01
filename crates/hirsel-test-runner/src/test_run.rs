@@ -600,10 +600,12 @@ impl<'product> TestProduct<'product> {
         self.publish_reached(test, reached, &options)
     }
 
-    /// `options` reduced to what `test`'s parameters take.
+    /// `options` reduced to what `test`'s parameters take. A test's image is
+    /// linked into its session's scratch directory and never kept.
     fn granted(&self, test: &DefPath, options: &NativeOptions) -> NativeOptions {
         let mut options = options.clone();
         options.law_timing = true;
+        options.keep_image = false;
         if let Some(Ok(decl)) = self.0.test_entry(test) {
             grant_parameters(decl, &mut options);
         }

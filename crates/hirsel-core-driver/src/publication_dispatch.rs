@@ -182,6 +182,7 @@ fn module_options(
         store_teardown: false,
         capture: false,
         law_timing: false,
+        keep_image: false,
         coverage: None,
         replay: None,
         debug_lines: true,

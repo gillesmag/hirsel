@@ -688,10 +688,13 @@ name one package or one output.
 ## Native build options
 
 `hirsel run` uses a temporary executable in the request's store by default.
-Pass `-o PATH` to keep the executable at a specific path. A build stores its
-executable and detached debug file in the user's content store and delivers a
-reflink of it, or a copy where the filesystem has none. A stored executable that
-fails its check is linked again. The content store is `hirsel/cas` under an
+Pass `-o PATH` to keep the executable at a specific path. Linked executables
+never enter the content store. `hirsel build` and `hirsel run` keep the
+executable and detached debug file in a link slot, `links/<link key>` inside the
+content store directory, and deliver a reflink of it, or a copy where the
+filesystem has none. A build keeps its 8 most recently used link slots and
+removes the rest. A slot that fails its check is linked again. `hirsel test` links
+each test into the request's temporary directory and keeps no image. The content store is `hirsel/cas` under an
 absolute `$XDG_CACHE_HOME`, or `$HOME/.cache/hirsel/cas` if only `$HOME` supplies
 an absolute path. A build that needs the user cache refuses if neither path is
 available.

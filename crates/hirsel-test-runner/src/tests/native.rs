@@ -241,6 +241,28 @@ fn prog4_pass_cache(backend: Backend) {
         }
     }
 
+    // G4: a test's linked image is a derived product with one consumer, so no
+    // run above kept one. By the ELF header (e_type 2 EXEC, 3 DYN; objects
+    // and prelinked units are 1 REL): no file under the content store is a
+    // linked executable, and no link slot exists. Bug: a test link that
+    // publishes its image and detached DWARF (11-58 MiB each) to the store.
+    let mut pending = vec![base.cas.clone()];
+    while let Some(directory) = pending.pop() {
+        assert_ne!(directory.file_name().unwrap(), "links", "{directory:?}");
+        for entry in std::fs::read_dir(&directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let bytes = std::fs::read(&path).unwrap();
+            let linked = bytes.starts_with(b"\x7fELF")
+                && bytes.len() > 17
+                && matches!(u16::from_le_bytes([bytes[16], bytes[17]]), 2 | 3);
+            assert!(!linked, "a linked test executable in the store: {path:?}");
+        }
+    }
+
     let limited = {
         let mut configured = base.clone();
         configured.root_limit = 288;

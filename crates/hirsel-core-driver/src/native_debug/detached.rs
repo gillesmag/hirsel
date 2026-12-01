@@ -1,4 +1,3 @@
-use hirsel_core_ids::ContentHash;
 use hirsel_native_link::native_debug::{Identity, dsym};
 use std::{fs::File, io, path::Path, sync::Arc};
 
@@ -57,16 +56,188 @@ fn deliver(path: &Path, image: &[u8], debug: &[u8], source: Option<&File>) -> io
     Ok(())
 }
 
-/// A linked executable and its detached debug file: in a content store, two
-/// blobs named, in that order, by the record under the link key.
+/// A linked executable and its detached debug file.
+///
+/// Neither ever enters the content store. A build or run keeps its image in a
+/// link slot ([`slots`]) for the next request of the same link key; a test
+/// links into its session's scratch directory and keeps nothing.
 pub(crate) struct NativeImage {
     pub(crate) private_variants: usize,
     pub(crate) bytes: Arc<Vec<u8>>,
     pub(crate) debug: Vec<u8>,
-    /// The blobs the checked bytes were read from or written to, which
-    /// delivery reflinks: whatever later replaces or evicts their names,
-    /// these files hold those bytes. None before the image is stored.
+    /// The slot files the checked bytes were read from or written to, which
+    /// delivery reflinks: whatever later evicts the slot, these descriptors
+    /// hold those bytes. None for an image no slot holds.
     blobs: Option<[File; 2]>,
+}
+
+/// The link slots: at most [`slots::CAPACITY`] linked images, outside the
+/// content store, the most recently used kept.
+///
+/// A slot is the directory `links/<link key>` beside the store's `keys/` and
+/// `o/`, holding `record` (the private variant count and each file's
+/// xxh3-64), `image` and `debug`. Its name is the key its bytes are a function
+/// of, so a slot is written once, whole, by renaming a filled temporary
+/// directory into place, and never changes. A read checks both files against
+/// the record: a damaged, short or missing file is a miss, and the build links
+/// again. A hit or a write sets the slot's modification time; after a write,
+/// every slot past the newest [`slots::CAPACITY`] is removed. The collector
+/// never walks `links/`. Nothing is synced (`crate::store`).
+pub(crate) mod slots {
+    use super::NativeImage;
+    use hirsel_core_ids::ContentHash;
+    use std::fs::{self, File};
+    use std::io::{self, Read as _};
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::time::SystemTime;
+
+    /// How many linked images a store keeps.
+    pub(crate) const CAPACITY: usize = 8;
+    const RECORD: &str = "record";
+    const IMAGE: &str = "image";
+    const DEBUG: &str = "debug";
+    /// The prefix of a slot being written or removed, which no read names.
+    const TEMPORARY: &str = ".";
+
+    /// The link slots of the content store at `cas`.
+    pub(crate) fn root(cas: &Path) -> PathBuf {
+        cas.join(crate::store::collect::LINKS)
+    }
+
+    fn slot(cas: &Path, key: ContentHash) -> PathBuf {
+        root(cas).join(key.to_string())
+    }
+
+    fn present<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn touch(path: &Path) {
+        if let Ok(directory) = File::open(path) {
+            let _ = directory.set_modified(SystemTime::now());
+        }
+    }
+
+    /// The file at `path` when its bytes check against `check`.
+    fn checked(path: &Path, check: u64) -> io::Result<Option<(Vec<u8>, File)>> {
+        let Some(mut file) = present(File::open(path))? else {
+            return Ok(None);
+        };
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        Ok((crate::store::checksum(&bytes) == check).then_some((bytes, file)))
+    }
+
+    /// The image kept under `key` beside the store at `cas`, when its slot
+    /// checks whole.
+    pub(crate) fn load(cas: &Path, key: ContentHash) -> io::Result<Option<NativeImage>> {
+        let _phase = crate::meter::trace::span("link slot probe");
+        let path = slot(cas, key);
+        let Some((private_variants, image, debug)) = present(fs::read(path.join(RECORD)))?
+            .and_then(|bytes| crate::decode::<(usize, u64, u64)>(&bytes))
+        else {
+            return Ok(None);
+        };
+        let Some((bytes, image)) = checked(&path.join(IMAGE), image)? else {
+            return Ok(None);
+        };
+        let Some((debug, detached)) = checked(&path.join(DEBUG), debug)? else {
+            return Ok(None);
+        };
+        touch(&path);
+        Ok(Some(NativeImage {
+            bytes: Arc::new(bytes),
+            debug,
+            private_variants,
+            blobs: Some([image, detached]),
+        }))
+    }
+
+    /// Keep `image` under `key` beside the store at `cas`, then remove every
+    /// slot past the newest [`CAPACITY`]. Without a store (a test's image),
+    /// keep nothing.
+    pub(crate) fn keep(
+        cas: Option<&Path>,
+        key: ContentHash,
+        image: &mut NativeImage,
+    ) -> io::Result<()> {
+        let Some(cas) = cas else {
+            return Ok(());
+        };
+        let _phase = crate::meter::trace::span("link slot write");
+        let links = root(cas);
+        fs::create_dir_all(&links)?;
+        let staged = tempfile::Builder::new()
+            .prefix(TEMPORARY)
+            .tempdir_in(&links)?;
+        let record = (
+            image.private_variants,
+            crate::store::checksum(&image.bytes),
+            crate::store::checksum(&image.debug),
+        );
+        for (name, bytes) in [
+            (RECORD, &crate::encode(&record)?[..]),
+            (IMAGE, &image.bytes[..]),
+            (DEBUG, &image.debug[..]),
+        ] {
+            let mut file = File::create(staged.path().join(name))?;
+            crate::store::write_bounded(&mut file, &[bytes])?;
+        }
+        let blobs = [
+            File::open(staged.path().join(IMAGE))?,
+            File::open(staged.path().join(DEBUG))?,
+        ];
+        let target = links.join(key.to_string());
+        // Another request that linked the same key kept the same bytes.
+        match fs::rename(staged.path(), &target) {
+            Ok(()) => {
+                let _ = staged.keep();
+            }
+            Err(_) if target.is_dir() => {}
+            Err(e) => return Err(e),
+        }
+        touch(&target);
+        image.blobs = Some(blobs);
+        evict(&links)
+    }
+
+    /// Remove every slot past the newest [`CAPACITY`]. A slot is renamed
+    /// aside before its removal, so no read finds part of one; a reader
+    /// that opened its files keeps reading them.
+    fn evict(links: &Path) -> io::Result<()> {
+        let mut kept = Vec::new();
+        for entry in fs::read_dir(links)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with(TEMPORARY) {
+                continue;
+            }
+            // A slot another request removed meanwhile is gone already.
+            let Some(metadata) = present(entry.metadata())? else {
+                continue;
+            };
+            kept.push((metadata.modified()?, entry.path()));
+        }
+        if kept.len() <= CAPACITY {
+            return Ok(());
+        }
+        kept.sort_by(|a, b| b.0.cmp(&a.0));
+        for (_, path) in kept.drain(CAPACITY..) {
+            let aside = tempfile::Builder::new()
+                .prefix(TEMPORARY)
+                .tempdir_in(links)?;
+            let removed = aside.path().join("slot");
+            if present(fs::rename(&path, &removed))?.is_some() {
+                fs::remove_dir_all(&removed)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl NativeImage {
@@ -77,49 +248,6 @@ impl NativeImage {
             private_variants,
             blobs: None,
         }
-    }
-
-    /// The image under `key` when its record and both blobs check: a blob
-    /// damaged, or swapped for another's, is a miss, and the build links
-    /// again.
-    pub(crate) fn load(store: &crate::Store, key: ContentHash) -> io::Result<Option<Self>> {
-        let _phase = crate::meter::trace::span("executable cache probe");
-        let Some((private_variants, image, detached)) =
-            store.get(key)?.and_then(|bytes| crate::decode(&bytes))
-        else {
-            return Ok(None);
-        };
-        let Some((bytes, image)) = store.open_blob(image)? else {
-            return Ok(None);
-        };
-        let Some((debug, detached)) = store.open_blob(detached)? else {
-            return Ok(None);
-        };
-        Ok(Some(Self {
-            bytes: Arc::new(bytes),
-            debug,
-            private_variants,
-            blobs: Some([image, detached]),
-        }))
-    }
-
-    pub(crate) fn publish(&mut self, store: &crate::Store, key: ContentHash) -> io::Result<()> {
-        let _phase = crate::meter::trace::span("executable cache publication");
-        let bares = {
-            let _digest = crate::meter::trace::span("executable digest");
-            [
-                crate::store::Bare::of(&self.bytes),
-                crate::store::Bare::of(&self.debug),
-            ]
-        };
-        let image = store.write_blob(bares[0], &self.bytes)?;
-        let detached = store.write_blob(bares[1], &self.debug)?;
-        store.put_keyed(
-            key,
-            &crate::encode(&(self.private_variants, bares[0], bares[1]))?,
-        )?;
-        self.blobs = Some([image, detached]);
-        Ok(())
     }
 
     pub fn deliver(&self, path: &Path) -> io::Result<()> {
