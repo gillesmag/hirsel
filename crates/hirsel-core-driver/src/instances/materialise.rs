@@ -66,7 +66,7 @@ pub(super) fn materialise(
     product: Option<&DefinitionProduct>,
     placement: Option<&crate::PackExportDecl>,
     arguments: &[&hirsel_core_ir::Closure],
-    observe: &mut impl FnMut(&Identity, &'static str),
+    observe: &(dyn Fn(&Identity, &'static str) + Sync),
     compact_recipe: bool,
     target: hirsel_core_layout::BuildTarget,
     values: &[(DefPath, Arc<crate::comptime::Value>)],

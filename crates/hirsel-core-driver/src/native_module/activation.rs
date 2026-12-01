@@ -221,7 +221,6 @@ pub(super) fn dependencies(
                 &mut materialized,
                 records,
                 &mut resolver,
-                &mut |_, _| {},
             )
         },
     )

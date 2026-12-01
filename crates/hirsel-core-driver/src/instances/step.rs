@@ -1,0 +1,446 @@
+//! One instance's walk step: prepared on a worker against a frozen set and
+//! resolver, then merged into the set in identity order.
+use super::*;
+
+/// The instance walk's state: the closures its instances' arguments name and
+/// the set it fills. Instances read it while a level is prepared and the
+/// level's merges, serial in identity order, write it.
+pub(crate) struct Walk<'s> {
+    pub resolver: Resolver,
+    pub instances: &'s mut InstanceSet,
+}
+/// What one instance's walk found, merged into the set by [`InstanceSet::merge`].
+pub(crate) enum Stepped {
+    /// A foreign instance the set summarises.
+    Foreign,
+    /// An unchanged instance: its table entry, by M2 rule 1.
+    Table {
+        entry: u32,
+        closures: Vec<Arc<hirsel_core_ir::Closure>>,
+        children: Vec<Identity>,
+    },
+    /// An instance walked over instance records: its key and store, its
+    /// record on a hit, and its body unless the hit is all the set keeps.
+    Record {
+        key: (ContentHash, Location),
+        hit: Option<crate::native_object::Instance>,
+        made: Option<Box<Made>>,
+    },
+    Made(Box<Made>),
+}
+/// A materialised instance, to be added to the set.
+pub(crate) struct Made {
+    own: Option<ContentHash>,
+    imports: hirsel_core_ir::extent::ViewImports,
+    target_inputs: bool,
+    /// Whether the set keeps the instance's record fields.
+    fields: bool,
+    /// Every closure a child's arguments name.
+    closures: Vec<Arc<hirsel_core_ir::Closure>>,
+    /// The instances it reaches, sorted and deduplicated.
+    children: Vec<Identity>,
+    body: InstanceBody,
+}
+impl InstanceSet {
+    /// Add what `key`'s walk found; the instances it reaches.
+    pub(crate) fn merge(
+        &mut self,
+        resolver: &mut Resolver,
+        key: &Identity,
+        stepped: Stepped,
+    ) -> Vec<Identity> {
+        match stepped {
+            Stepped::Foreign => {
+                self.foreign.insert(key.clone());
+                Vec::new()
+            }
+            Stepped::Table {
+                entry,
+                closures,
+                children,
+            } => {
+                resolver.add_closures(&closures);
+                self.table.insert(key.clone(), entry);
+                children
+            }
+            Stepped::Record { key: at, hit, made } => {
+                self.keys.insert(key.clone(), at);
+                let mut pending = Vec::new();
+                if let Some(mut record) = hit {
+                    for closure in &mut record.closures {
+                        *closure = Arc::clone(resolver.intern(closure));
+                    }
+                    pending = record.children.clone();
+                    self.hits.insert(key.clone(), record);
+                }
+                match made {
+                    Some(made) => self.add_made(resolver, key, *made),
+                    None => pending,
+                }
+            }
+            Stepped::Made(made) => self.add_made(resolver, key, *made),
+        }
+    }
+    fn add_made(&mut self, resolver: &mut Resolver, key: &Identity, made: Made) -> Vec<Identity> {
+        let Made {
+            own,
+            imports,
+            target_inputs,
+            fields,
+            closures,
+            children,
+            body,
+        } = made;
+        if !imports.is_empty() {
+            self.view_imports.insert(key.clone(), imports);
+        }
+        self.target_inputs |= target_inputs;
+        if fields {
+            let mut shared = std::collections::BTreeMap::new();
+            for closure in &closures {
+                shared
+                    .entry(closure.hash)
+                    .or_insert_with(|| Arc::clone(resolver.intern(closure)));
+            }
+            self.fields.insert(
+                key.clone(),
+                Fields {
+                    own,
+                    children: children.clone(),
+                    closures: shared.into_values().collect(),
+                },
+            );
+        } else {
+            resolver.add_closures(&closures);
+        }
+        let row = self.bodies.len();
+        self.rows.insert(key.clone(), row);
+        self.bodies.push(body);
+        children
+    }
+}
+impl CheckProduct {
+    /// Walk one instance into `instances` on the calling thread; the instances
+    /// it reaches.
+    pub(crate) fn instance_step(
+        &self,
+        key: &Identity,
+        limit: usize,
+        instances: &mut InstanceSet,
+        records: Option<(&Records, Expand<'_>)>,
+        resolver: &mut Resolver,
+    ) -> Result<Vec<Identity>, InstanceStop> {
+        let stepped =
+            self.instance_prepare(key, limit, instances, records, resolver, &|_, _| {})?;
+        Ok(instances.merge(resolver, key, stepped))
+    }
+    /// Walk one instance: its record on a hit, else its materialised body
+    /// (both when the set materialises hits). It reads `instances`' settings
+    /// and `resolver`, and changes neither; [`InstanceSet::merge`] adds it.
+    pub(crate) fn instance_prepare(
+        &self,
+        key: &Identity,
+        limit: usize,
+        instances: &InstanceSet,
+        records: Option<(&Records, Expand<'_>)>,
+        resolver: &Resolver,
+        observe: &(dyn Fn(&Identity, &'static str) + Sync),
+    ) -> Result<Stepped, InstanceStop> {
+        {
+            observe(key, "start");
+            self.check_columns_instance(&key.definition)?;
+            if self.is_foreign(&key.definition) {
+                if instances.summarize_foreign {
+                    return Ok(Stepped::Foreign);
+                }
+                return Err(InstanceStop::Incomplete {
+                    definition: key.definition.clone(),
+                    message: "foreign code requires a native build".into(),
+                });
+            }
+            if let Some((_, expand)) = records
+                && let Some(i) = expand.entry(key)
+            {
+                // An unchanged instance: its table entry, by M2 rule 1.
+                let prior = expand.prior.unwrap();
+                let entry = prior.entry(i);
+                observe(key, "table");
+                return Ok(Stepped::Table {
+                    entry: i as u32,
+                    closures: prior.closures_of(entry).cloned().collect(),
+                    children: entry
+                        .children
+                        .iter()
+                        .map(|&c| &prior.entry(c as usize).identity)
+                        .chain(
+                            entry
+                                .slots
+                                .iter()
+                                .filter(|slot| self.is_foreign(&slot.definition)),
+                        )
+                        .cloned()
+                        .collect(),
+                });
+            }
+            let input = |message: String| InstanceStop::Input {
+                definition: key.definition.clone(),
+                message,
+            };
+            let placement = self.placement_adapter(key)?;
+            let glue = hirsel_core_front::is_glue(&key.definition);
+            // Glue and placement adapters have no separate source definition.
+            let product = if glue || placement.is_some() {
+                None
+            } else {
+                let installed = self
+                    .image
+                    .as_ref()
+                    .map(|i| i.has_body(&key.definition))
+                    .transpose()
+                    .map_err(|e| input(e.to_string()))?
+                    .unwrap_or(false);
+                if !self.definitions.contains_key(&key.definition) && !installed {
+                    if let Some(message) = self
+                        .body_source_stop(&key.definition)
+                        .map_err(|e| input(e.to_string()))?
+                    {
+                        return Err(input(message));
+                    }
+                    if let Some(header) = self.headers.get(&key.definition) {
+                        let site = self
+                            .render_site(&header.site)
+                            .map_err(|e| input(e.to_string()))?;
+                        let reason = self.missing_body_reason(&key.definition);
+                        return Err(input(format!("{site}: body is unavailable. {reason}")));
+                    }
+                    let path = &key.definition.0;
+                    if let Some(module) = self.index.module_at(&path.package, &path.modules) {
+                        if let Some(refusal) = self
+                            .diagnostics
+                            .iter()
+                            .find(|r| r.primary.module == module && r.primary.item == u32::MAX)
+                        {
+                            let message = self
+                                .render_refusal(refusal)
+                                .map_err(|e| input(e.to_string()))?;
+                            return Err(input(message));
+                        }
+                        if let Some(file) = self.files.iter().find(|file| file.module == module) {
+                            let site = self
+                                .render_site(&Site {
+                                    module,
+                                    source: Some(file.file),
+                                    item: u32::MAX,
+                                    span: Default::default(),
+                                })
+                                .map_err(|e| input(e.to_string()))?;
+                            return Err(input(format!(
+                                "{site}: body is unavailable. This module has no declaration named `{}`. Check the entry path",
+                                path.name
+                            )));
+                        }
+                    }
+                    return Err(InstanceStop::OutsideReached(key.definition.clone()));
+                }
+                let product = self
+                    .demand_body(&key.definition)
+                    .map_err(|e| input(e.to_string()))?;
+                let message = if let Some(refusal) = product.check.refusals.first() {
+                    Some(format!("{}: {}", refusal.rule, refusal.message))
+                } else if let Some(gap) = product.incomplete.first() {
+                    Some(gap.message.clone())
+                } else if product.check.function.is_none() {
+                    Some(
+                        self.body_source_stop(&key.definition)
+                            .map_err(|e| input(e.to_string()))?
+                            .unwrap_or_else(|| "body has no complete native product".to_owned()),
+                    )
+                } else {
+                    None
+                };
+                if let Some(message) = message {
+                    return Err(InstanceStop::Incomplete {
+                        definition: key.definition.clone(),
+                        message,
+                    });
+                }
+                Some(product)
+            };
+            let target = instances
+                .target
+                .unwrap_or_else(|| crate::reachability::default_target().into());
+            // The values of the constants the body reads, on this target: a
+            // changed value changes the instance's record, its memo and its group.
+            let values = self.instance_constants(key, product.as_deref(), target)?;
+            let own = product
+                .as_ref()
+                .map(|p| crate::comptime::own_with_values(p.record, &values))
+                .or_else(|| placement.map(crate::PackExportDecl::adapter_hash));
+            let make = || -> Result<Materialised, InstanceStop> {
+                let arguments = resolver.arguments(key).map_err(|hash| {
+                    input(format!(
+                        "no closure {} reached this instance",
+                        hirsel_core_ir::symbol(hash)
+                    ))
+                })?;
+                // A resident compiler retains both code and its representation.
+                let memo_key = (own != Some(ContentHash::default()))
+                    .then(|| (key.clone(), own, target, instances.compact_recipe));
+                crate::working_sets::MATERIALISED.get_or(memo_key, || {
+                    materialise(
+                        key,
+                        product.as_deref(),
+                        placement,
+                        &arguments,
+                        observe,
+                        instances.compact_recipe,
+                        target,
+                        &values,
+                    )
+                })
+            };
+            // Unrelated record hits need no specialization. Only an imported
+            // scoped result can make this object's ABI depend on another body.
+            let has_imports = if records.is_some() {
+                if let Some(decl) = placement {
+                    view_results::has_imports(&decl.module)
+                } else if let Some(p) = &product {
+                    view_results::has_imports(
+                        p.transient_ir().map_err(|e| input(e.to_string()))?.as_ref(),
+                    )
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            let mut prepared = None;
+            let mut views = Views::default();
+            if has_imports {
+                let made = make()?;
+                let ir = made
+                    .module
+                    .as_ref()
+                    .expect("materialized module")
+                    .ir(&made.code, &made.values);
+                views = self.view_imports(ir, target, limit)?;
+                prepared = Some(made);
+            }
+            let own = if views.reads.is_empty() {
+                own
+            } else {
+                Some(ContentHash::of_parts(
+                    "hirsel.view-instance.v1",
+                    [encode(&(own, &views.reads, &views.imports))
+                        .map_err(|e| input(e.to_string()))?
+                        .as_slice()],
+                ))
+            };
+            let finish =
+                |prepared: Option<Materialised>, views: Views| -> Result<Made, InstanceStop> {
+                    let Materialised {
+                        module,
+                        function,
+                        children,
+                        body,
+                        code,
+                        slots,
+                        signatures,
+                        adapters,
+                        described,
+                        pass,
+                        selected_target,
+                        unsupported,
+                        values,
+                    } = match prepared {
+                        Some(made) => made,
+                        None => make()?,
+                    };
+                    let pass = if views.reads.is_empty() {
+                        pass
+                    } else {
+                        let mut pass = pass;
+                        Arc::make_mut(&mut pass).view_reads = views.reads;
+                        pass
+                    };
+                    if let Some(why) = unsupported {
+                        let stop = crate::unsupported_reach::Unsupported {
+                            why,
+                            target,
+                            chain: Vec::new(),
+                        };
+                        return Err(InstanceStop::Unsupported(Box::new(stop)));
+                    }
+                    let target_inputs = selected_target || values.is_some();
+                    let closures = children.iter().flat_map(|c| &c.closures).cloned().collect();
+                    let mut externals: Vec<_> = children
+                        .into_iter()
+                        .map(
+                            |Child {
+                                 function, identity, ..
+                             }| (function, identity),
+                        )
+                        .collect();
+                    externals.sort_by_key(|(function, _)| *function);
+                    let pending = externals
+                        .iter()
+                        .map(|(_, identity)| identity.clone())
+                        .collect::<BTreeSet<_>>();
+                    let body = InstanceBody {
+                        product: product.clone(),
+                        pass,
+                        module,
+                        function,
+                        body,
+                        code,
+                        slots,
+                        signatures,
+                        adapters,
+                        described,
+                        externals,
+                        values,
+                    };
+                    observe(key, "dependencies");
+                    Ok(Made {
+                        own,
+                        imports: views.imports,
+                        target_inputs,
+                        fields: records.is_some(),
+                        closures,
+                        children: pending.into_iter().collect(),
+                        body,
+                    })
+                };
+            if let Some((records, expand)) = records {
+                let location = if glue
+                    || placement.is_some()
+                    || self.definitions.contains_key(&key.definition)
+                {
+                    Location::Request
+                } else {
+                    Location::Library
+                };
+                let instance_key = records.key(key, own).map_err(|e| input(e.to_string()))?;
+                let hit = match expand.damaged.contains(key) {
+                    true => None,
+                    false => (records.load(location, instance_key))
+                        .map_err(|e| input(e.to_string()))?
+                        .filter(|r| r.identity == *key && r.own == own && r.env == records.digest),
+                };
+                if hit.is_some() {
+                    observe(key, "hit");
+                }
+                let made = match hit.is_some() && !instances.materialize_hits {
+                    true => None,
+                    false => Some(Box::new(finish(prepared, views)?)),
+                };
+                return Ok(Stepped::Record {
+                    key: (instance_key, location),
+                    hit,
+                    made,
+                });
+            }
+            Ok(Stepped::Made(Box::new(finish(prepared, views)?)))
+        }
+    }
+}

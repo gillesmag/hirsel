@@ -1,89 +1,252 @@
 //! The instance walk's order and its stops (resource limit, PROG-6 `target.unsupported`).
+//!
+//! The walk is level-synchronous. Every instance of the current frontier is
+//! prepared on the job pool, then merged serially in identity order, and the
+//! instances the merges read and the walk has not seen form the next frontier.
+//! The reached set is the closure of the roots, as any order would find it.
+//! The stops that depend on order are taken at admission, in identity order,
+//! before the level is prepared: the least identity of the level that would
+//! pass the limit, or that a recursive argument chain trips, is the one
+//! reported. A parent is the least identity of the earliest level that read
+//! the instance, so chains are the same at any job count.
 use crate::instances::InstanceStop;
+use hirsel_core_ids::DefPath;
 use hirsel_core_ir::Identity;
-use std::collections::{BTreeMap, BTreeSet};
+use rustc_hash::FxHashMap;
+use std::sync::Arc;
 
 /// One retained dependency path may specialize the same definition with twelve
 /// successive changes of argument types. Reordering or repeating its existing
 /// arguments spends nothing. Other call paths have independent budgets.
 pub(crate) const RECURSIVE_INSTANTIATIONS: usize = 12;
 
-fn check_recursive_chain(
-    key: &Identity,
-    parents: &BTreeMap<Identity, Identity>,
-) -> Result<(), InstanceStop> {
-    let mut child = key;
-    let mut changes = 0;
-    let mut at = key;
-    while let Some(parent) = parents.get(at) {
-        if parent.definition == key.definition {
-            if child
-                .closures
-                .iter()
-                .any(|arg| !parent.closures.contains(arg))
-            {
-                changes += 1;
-                if changes > RECURSIVE_INSTANTIATIONS {
-                    return Err(InstanceStop::RecursiveInstantiation { next: key.clone() });
-                }
-            }
-            child = parent;
+/// No instance: a root's parent, or an uncounted definition.
+const NONE: u32 = u32::MAX;
+
+/// The walk's dense pool: a `u32` per instance identity and per counted
+/// definition, each interned once, and the walk's state indexed by them.
+#[derive(Default)]
+struct Pool {
+    ids: FxHashMap<Arc<Identity>, u32>,
+    identities: Vec<Arc<Identity>>,
+    /// The first instance that read each one, or [`NONE`] for a root.
+    parents: Vec<u32>,
+    /// The counted definition of each instance, or [`NONE`]: only a generic,
+    /// non-glue instance counts towards recursive instantiation.
+    definition: Vec<u32>,
+    definitions: FxHashMap<DefPath, u32>,
+    /// The instances reached in earlier levels, by counted definition.
+    by_definition: Vec<u32>,
+}
+
+impl Pool {
+    /// `identity`'s id, and whether it is new to the walk.
+    fn intern(&mut self, identity: &Identity) -> (u32, bool) {
+        if let Some(&id) = self.ids.get(identity) {
+            return (id, false);
         }
-        at = parent;
+        let id = u32::try_from(self.identities.len()).expect("fewer than 2^32 instances");
+        let identity = Arc::new(identity.clone());
+        let counted =
+            !identity.closures.is_empty() && !hirsel_core_front::is_glue(&identity.definition);
+        let definition = if counted {
+            let next = self.by_definition.len() as u32;
+            let definition = *self
+                .definitions
+                .entry(identity.definition.clone())
+                .or_insert(next);
+            if definition == next {
+                self.by_definition.push(0);
+            }
+            definition
+        } else {
+            NONE
+        };
+        self.ids.insert(Arc::clone(&identity), id);
+        self.identities.push(identity);
+        self.parents.push(NONE);
+        self.definition.push(definition);
+        (id, true)
     }
-    Ok(())
+
+    fn identity(&self, id: u32) -> &Identity {
+        &self.identities[id as usize]
+    }
+
+    /// `id`'s chain of definitions from its root.
+    fn chain(&self, mut id: u32) -> Vec<DefPath> {
+        let mut chain = vec![self.identity(id).definition.clone()];
+        while let Some(&parent) = self.parents.get(id as usize).filter(|&&p| p != NONE) {
+            chain.push(self.identity(parent).definition.clone());
+            id = parent;
+        }
+        chain.reverse();
+        chain
+    }
+
+    /// Whether `id`'s chain of first parents changes the argument types of its
+    /// definition more than [`RECURSIVE_INSTANTIATIONS`] times.
+    fn recursive(&self, id: u32) -> bool {
+        let key = self.identity(id);
+        let mut child = key;
+        let mut changes = 0;
+        let mut at = id;
+        while let Some(&parent) = self.parents.get(at as usize).filter(|&&p| p != NONE) {
+            let parent_identity = self.identity(parent);
+            if parent_identity.definition == key.definition {
+                if child
+                    .closures
+                    .iter()
+                    .any(|arg| !parent_identity.closures.contains(arg))
+                {
+                    changes += 1;
+                    if changes > RECURSIVE_INSTANTIATIONS {
+                        return true;
+                    }
+                }
+                child = parent_identity;
+            }
+            at = parent;
+        }
+        false
+    }
+}
+
+/// A stop found by a prepared instance, or a worker that could not start.
+enum LevelStop {
+    Stop(u32, InstanceStop),
+    Spawn(std::io::Error),
+}
+impl From<std::io::Error> for LevelStop {
+    fn from(error: std::io::Error) -> Self {
+        Self::Spawn(error)
+    }
 }
 
 /// The emitter supplies mechanical instance dependencies. In particular, a growing
 /// f[T] -> f[List[T]] family stops as a compiler resource outcome, not a language rule.
+/// `dependencies` runs on the calling thread, one level at a time, in identity order.
 pub fn collect_instances(
     roots: impl IntoIterator<Item = Identity>,
     limit: usize,
     mut dependencies: impl FnMut(&Identity) -> Result<Vec<Identity>, InstanceStop>,
 ) -> Result<Vec<Identity>, InstanceStop> {
-    let mut pending: BTreeSet<_> = roots.into_iter().collect();
-    let roots = pending.clone();
-    let mut parents = BTreeMap::new();
-    let mut reached = BTreeSet::new();
-    let mut by_definition = BTreeMap::new();
-    while let Some(key) = pending.pop_first() {
-        if reached.contains(&key) {
-            continue;
+    walk(
+        roots,
+        limit,
+        1,
+        &mut (),
+        |_, _| Ok(()),
+        |_, key, ()| dependencies(key),
+    )
+}
+
+/// The instances `roots` reach: each is `prepare`d on up to `jobs` workers,
+/// reading `state`, then `merge`d with what it prepared into `state`, serially
+/// in identity order within its level, giving the instances it reads. The
+/// result is sorted.
+pub(crate) fn walk<S: Sync, P: Send>(
+    roots: impl IntoIterator<Item = Identity>,
+    limit: usize,
+    jobs: usize,
+    state: &mut S,
+    prepare: impl Fn(&S, &Identity) -> Result<P, InstanceStop> + Sync,
+    mut merge: impl FnMut(&mut S, &Identity, P) -> Result<Vec<Identity>, InstanceStop>,
+) -> Result<Vec<Identity>, InstanceStop> {
+    let mut pool = Pool::default();
+    let mut frontier = Vec::new();
+    for root in roots {
+        let (id, new) = pool.intern(&root);
+        if new {
+            frontier.push(id);
         }
-        if reached.len() == limit {
-            return Err(InstanceStop::Resource { limit, next: key });
-        }
-        if !key.closures.is_empty() && !hirsel_core_front::is_glue(&key.definition) {
-            let count = by_definition
-                .entry(key.definition.clone())
-                .or_insert(0usize);
-            if *count > RECURSIVE_INSTANTIATIONS {
-                check_recursive_chain(&key, &parents)?;
-            }
-            *count += 1;
-        }
-        hirsel_guard::with_memory_context(
-            format!("instantiating function {}", key.definition.0.name),
-            || {
-                let reads = match dependencies(&key) {
-                    Err(InstanceStop::Unsupported(mut stop)) => {
-                        stop.chain = crate::unsupported_reach::chain(&parents, &key);
-                        return Err(InstanceStop::Unsupported(stop));
-                    }
-                    reads => reads?,
-                };
-                for read in &reads {
-                    if !roots.contains(read) && !parents.contains_key(read) {
-                        parents.insert(read.clone(), key.clone());
-                    }
-                }
-                reached.insert(key);
-                pending.extend(reads);
-                Ok(())
-            },
-        )?;
     }
-    Ok(reached.into_iter().collect())
+    let mut reached = 0usize;
+    // Where a stop that an instance's own work raised names its chain.
+    let located = |pool: &Pool, id: u32, stop: InstanceStop| match stop {
+        InstanceStop::Unsupported(mut stop) => {
+            stop.chain = pool.chain(id);
+            InstanceStop::Unsupported(stop)
+        }
+        stop => stop,
+    };
+    while !frontier.is_empty() {
+        frontier.sort_unstable_by(|&a, &b| pool.identity(a).cmp(pool.identity(b)));
+        for (index, &id) in frontier.iter().enumerate() {
+            if reached + index == limit {
+                return Err(InstanceStop::Resource {
+                    limit,
+                    next: pool.identity(id).clone(),
+                });
+            }
+            let definition = pool.definition[id as usize];
+            if definition != NONE
+                && pool.by_definition[definition as usize] as usize > RECURSIVE_INSTANTIATIONS
+                && pool.recursive(id)
+            {
+                return Err(InstanceStop::RecursiveInstantiation {
+                    next: pool.identity(id).clone(),
+                });
+            }
+        }
+        let keys: Vec<(u32, Arc<Identity>)> = frontier
+            .iter()
+            .map(|&id| (id, Arc::clone(&pool.identities[id as usize])))
+            .collect();
+        let workers = hirsel_guard::Pool {
+            threads: jobs,
+            stack: hirsel_guard::JOB_STACK,
+        };
+        let prepared = hirsel_guard::in_order_on(workers, keys, |(id, key)| {
+            hirsel_guard::with_memory_context(
+                format!("instantiating function {}", key.definition.0.name),
+                || prepare(&*state, &key).map_err(|stop| LevelStop::Stop(id, stop)),
+            )
+        });
+        let prepared = match prepared {
+            Ok(prepared) => prepared,
+            // The first failure in identity order: every earlier instance ran.
+            Err(LevelStop::Stop(id, stop)) => return Err(located(&pool, id, stop)),
+            Err(LevelStop::Spawn(error)) => {
+                return Err(InstanceStop::Input {
+                    definition: pool.identity(frontier[0]).definition.clone(),
+                    message: format!("cannot start an instance walk worker: {error}"),
+                });
+            }
+        };
+        let mut next = Vec::new();
+        for (&id, prepared) in frontier.iter().zip(prepared) {
+            let key = Arc::clone(&pool.identities[id as usize]);
+            let reads = hirsel_guard::with_memory_context(
+                format!("instantiating function {}", key.definition.0.name),
+                || merge(state, &key, prepared),
+            )
+            .map_err(|stop| located(&pool, id, stop))?;
+            for read in &reads {
+                let (child, new) = pool.intern(read);
+                if new {
+                    pool.parents[child as usize] = id;
+                    next.push(child);
+                }
+            }
+        }
+        for &id in &frontier {
+            let definition = pool.definition[id as usize];
+            if definition != NONE {
+                pool.by_definition[definition as usize] += 1;
+            }
+        }
+        reached += frontier.len();
+        frontier = next;
+    }
+    drop(pool.ids);
+    let mut reached: Vec<Identity> = pool
+        .identities
+        .into_iter()
+        .map(Arc::unwrap_or_clone)
+        .collect();
+    reached.sort_unstable();
+    Ok(reached)
 }
 
 #[cfg(test)]
@@ -106,6 +269,92 @@ mod tests {
         })
         .unwrap();
         assert_eq!(reached.len(), 14);
+    }
+
+    /// The two stops that depend on order name the least identity of the first
+    /// level that trips them, at any job count. Two branches from one root trip
+    /// in the same level; a stop taken from whichever worker or branch got
+    /// there first would name either. Each instance's work takes a different
+    /// time, so the workers finish out of identity order.
+    #[test]
+    fn order_dependent_stops_name_the_least_identity_at_any_job_count() {
+        use crate::instances::InstanceStop;
+        use hirsel_core_ids::ContentHash;
+        use hirsel_core_ir::Identity;
+
+        let path = |name: &str| DefPath::from_full(&format!("app@1/main/{name}")).unwrap();
+        let root = Identity::plain(path("root"));
+        // `grow[X_d]` reads `grow[X_(d+1)]`; branch `X` is 0xA0, branch `Y` 0x0B.
+        let grow = |branch: u8, depth: u8| {
+            let mut hash = [0; 32];
+            (hash[0], hash[1]) = (branch, depth);
+            Identity {
+                definition: path("grow"),
+                dictionaries: vec![],
+                closures: vec![ContentHash(hash)],
+            }
+        };
+        let recursive = |key: &Identity| -> Vec<Identity> {
+            if *key == root {
+                return vec![grow(0xA0, 0), grow(0x0B, 0)];
+            }
+            let [branch, depth, ..] = key.closures[0].0;
+            vec![grow(branch, depth + 1)]
+        };
+        // `a<d>` reads `a<d+1>` and `b<d>` reads `b<d+1>`.
+        let chained = |key: &Identity| -> Vec<Identity> {
+            let name = &key.definition.0.name;
+            if name == "root" {
+                return vec![Identity::plain(path("a0")), Identity::plain(path("b0"))];
+            }
+            let depth: u32 = name[1..].parse().unwrap();
+            vec![Identity::plain(path(&format!(
+                "{}{}",
+                &name[..1],
+                depth + 1
+            )))]
+        };
+        let run = |limit, jobs, edges: &(dyn Fn(&Identity) -> Vec<Identity> + Sync)| {
+            super::walk(
+                [root.clone()],
+                limit,
+                jobs,
+                &mut (),
+                |_, key| {
+                    let wait = key
+                        .closures
+                        .first()
+                        .map_or(key.definition.0.name.len(), |c| {
+                            usize::from(c.0[1] % 5) + usize::from(c.0[0] & 3)
+                        });
+                    std::thread::sleep(std::time::Duration::from_micros(200 * wait as u64));
+                    Ok(edges(key))
+                },
+                |_, _, reads| Ok(reads),
+            )
+        };
+        for jobs in [1, 4] {
+            // Level d + 1 holds grow[A0 d] and grow[0B d]. The chain of
+            // grow[_ 13] changes the argument of `grow` 13 times, past the
+            // limit of 12, in both branches. 0x0B < 0xA0.
+            assert_eq!(
+                run(1 << 20, jobs, &recursive),
+                Err(InstanceStop::RecursiveInstantiation {
+                    next: grow(0x0B, 13)
+                }),
+                "{jobs} jobs"
+            );
+            // Levels: {root}, {a0, b0}, {a1, b1}, {a2, b2}. Five instances
+            // precede level 3: a2, its least, is the sixth and b2 the seventh.
+            assert_eq!(
+                run(6, jobs, &chained),
+                Err(InstanceStop::Resource {
+                    limit: 6,
+                    next: Identity::plain(path("b2")),
+                }),
+                "{jobs} jobs"
+            );
+        }
     }
 
     #[test]

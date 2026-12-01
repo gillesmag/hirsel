@@ -138,7 +138,6 @@ impl Installed {
                         &mut set,
                         None,
                         &mut resolver,
-                        &mut |_, _| {},
                     );
                     let reads = match step {
                         Ok(reads) => reads,

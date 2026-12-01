@@ -72,27 +72,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         use hirsel_core_ir::Identity;
         use hirsel_intern::instructions::InstructionCounter;
         let counter = InstructionCounter::open()?;
-        let mut previous = counter.read()?;
-        let mut phases = serde_json::Map::new();
+        // The observed walk runs on this thread, so its phases come in order.
+        let observed = std::sync::Mutex::new((counter.read()?, serde_json::Map::new(), Vec::new()));
         meter.finish("instance/setup");
         checked
             .observe_instances(
                 [Identity::plain(DefPath::from_full(&args[1]).unwrap())],
                 100_000,
-                |key, phase| {
+                &|key, phase| {
                     let now = counter.read().unwrap();
+                    let (previous, phases, details) = &mut *observed.lock().unwrap();
                     if phase == "start" {
                         phases.clear();
                     } else {
-                        phases.insert(phase.into(), (now - previous).into());
+                        phases.insert(phase.into(), (now - *previous).into());
                     }
-                    previous = counter.read().unwrap();
+                    *previous = counter.read().unwrap();
                     if phase == "dependencies" {
-                        instance_details.push(serde_json::json!({"key":key,"costs":phases}));
+                        details.push(serde_json::json!({"key":key,"costs":phases}));
                     }
                 },
             )
             .map_err(|e| format!("instance collection: {e:?}"))?;
+        instance_details = observed.into_inner().unwrap().2;
         meter.finish("instance/collection");
         for row in &mut instance_details {
             // Observation order is collection order, which need not be sorted.

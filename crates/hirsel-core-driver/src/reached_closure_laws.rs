@@ -4,6 +4,11 @@
 /// came from whichever body published the name first. Every monomorphic definition
 /// of LangArena, std and the Core corpus (M1 and M2b programs, front cases) is a root.
 ///
+/// The walk prepares each level on the job pool and merges it in identity order,
+/// so a walk on `WALK_JOBS` workers must reach the instances, with the same code,
+/// or stop with the stop, that one job does. A merge in completion order, or a
+/// stop taken from whichever worker tripped first, breaks it.
+///
 /// Every unit that carries a body defines it weak under its code identity and the
 /// linker keeps one, so each code identity must name one Core IR body, anchors
 /// included, across every unit of a product (`carried_law`). A callable adapter
@@ -77,7 +82,36 @@ fn check_reached_closures(part: usize) {
             // Every closure a reached call names imports into its instance; a row of
             // the same name with another closure would stop the walk as an input.
             let mut set = crate::instances::InstanceSet::default();
-            match product.instances_into([root], 1 << 20, &mut set) {
+            let walk = |root: &hirsel_core_ir::Identity, set: &mut _, jobs| {
+                product.instances_observed(
+                    [root.clone()],
+                    1 << 20,
+                    set,
+                    None,
+                    false,
+                    jobs,
+                    &|_, _| {},
+                )
+            };
+            let walked = walk(&root, &mut set, WALK_JOBS);
+            // A level's instances are prepared in any order on the pool: the
+            // walk reaches the same instances with the same code, or stops with
+            // the same stop, as one job does.
+            let mut serial = crate::instances::InstanceSet::default();
+            assert_eq!(walked, walk(&root, &mut serial, 1), "{name}: {root:?}");
+            if let Ok(reached) = &walked {
+                for instance in reached {
+                    let (parallel, serial) = (set.get(instance), serial.get(instance));
+                    assert!(
+                        parallel.code == serial.code
+                            && parallel.slots == serial.slots
+                            && parallel.signatures == serial.signatures
+                            && parallel.described == serial.described,
+                        "{name}: {instance:?} differs between 1 and {WALK_JOBS} jobs"
+                    );
+                }
+            }
+            match walked {
                 Ok(reached) => {
                     built += 1;
                     for instance in reached {
@@ -181,6 +215,8 @@ fn m2b_requests(root: &Path, dir: &Path) -> Vec<(String, CheckRequest)> {
 }
 
 const CLOSURE_PARTS: usize = 4;
+/// The workers of the parallel arm of the walk's job-count law.
+const WALK_JOBS: usize = 8;
 
 #[test]
 fn every_reached_instance_imports_its_closures_0() {

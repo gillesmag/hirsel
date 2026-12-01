@@ -36,7 +36,8 @@ impl CheckProduct {
             &mut materialized,
             records,
             store_teardown,
-            |_, _| {},
+            hirsel_guard::jobs(),
+            &|_, _| {},
         );
         (materialized, instances)
     }
@@ -55,21 +56,35 @@ impl CheckProduct {
     /// Keep the materialized instances when teardown adds a second root. Replay
     /// their edges in the ordinary two-root order so limits and diagnostic
     /// chains are identical to a fresh walk from both roots.
-    pub(crate) fn collect_with_teardown(
+    pub(crate) fn collect_with_teardown<S: Sync, P: Send>(
         &self,
         roots: impl IntoIterator<Item = Identity>,
         limit: usize,
-        mut step: impl FnMut(&Identity) -> Result<Vec<Identity>, crate::instances::InstanceStop>,
+        jobs: usize,
+        state: &mut S,
+        prepare: impl Fn(&S, &Identity) -> Result<P, crate::instances::InstanceStop> + Sync,
+        mut merge: impl FnMut(
+            &mut S,
+            &Identity,
+            P,
+        ) -> Result<Vec<Identity>, crate::instances::InstanceStop>,
     ) -> Result<Vec<Identity>, crate::instances::InstanceStop> {
-        use crate::instances::collect_instances;
+        use crate::instance_walk::walk;
 
         let roots: Vec<_> = roots.into_iter().collect();
         let mut children = std::collections::BTreeMap::new();
-        let reached = collect_instances(roots.iter().cloned(), limit, |id| {
-            let reads = step(id)?;
-            children.insert(id.clone(), reads.clone());
-            Ok(reads)
-        })?;
+        let reached = walk(
+            roots.iter().cloned(),
+            limit,
+            jobs,
+            &mut (&mut *state, &mut children),
+            |(state, _), id| prepare(state, id),
+            |(state, children), id, prepared| {
+                let reads = merge(state, id, prepared)?;
+                children.insert(id.clone(), reads.clone());
+                Ok(reads)
+            },
+        )?;
         let contains = |path: &DefPath| {
             reached.iter().any(|id| &id.definition == path) && !self.is_foreign(path)
         };
@@ -81,12 +96,18 @@ impl CheckProduct {
             return Ok(reached);
         };
         drop(reached);
-        collect_instances(
+        walk(
             roots.into_iter().chain([Identity::plain(extra)]),
             limit,
-            |id| match children.remove(id) {
-                Some(reads) => Ok(reads),
-                None => step(id),
+            jobs,
+            &mut (state, &children),
+            |(state, children), id| match children.contains_key(id) {
+                true => Ok(None),
+                false => prepare(state, id).map(Some),
+            },
+            |(state, children), id, prepared| match prepared {
+                None => Ok(children[id].clone()),
+                Some(prepared) => merge(state, id, prepared),
             },
         )
     }

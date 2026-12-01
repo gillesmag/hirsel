@@ -139,7 +139,6 @@ impl CheckProduct {
                     &mut instances,
                     None,
                     &mut resolver,
-                    &mut |_, _| {},
                 )
             },
         );

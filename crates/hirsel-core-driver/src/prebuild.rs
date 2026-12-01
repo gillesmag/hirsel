@@ -102,7 +102,6 @@ impl CheckProduct {
                     (records, expand)
                 }),
                 &mut resolver,
-                &mut |_, _| {},
             ) {
                 Ok(_) => instances.push(key),
                 Err(_) => prebuilt.skipped += 1,

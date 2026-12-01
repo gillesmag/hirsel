@@ -10,10 +10,12 @@ use std::collections::BTreeSet;
 
 mod body_stops;
 mod materialise;
+mod step;
 mod teardown;
 pub(crate) mod view_results;
 pub(crate) use materialise::{Bindings, Materialised, bind_values};
 use materialise::{MaterializedModule, materialise};
+use step::Walk;
 use view_results::Views;
 
 /// The records-free walk's units, retained until their consumer finishes. Native
@@ -628,15 +630,24 @@ impl CheckProduct {
         limit: usize,
         instances: &mut InstanceSet,
     ) -> Result<Vec<Identity>, InstanceStop> {
-        self.instances_observed(roots, limit, instances, None, false, |_, _| {})
+        self.instances_observed(
+            roots,
+            limit,
+            instances,
+            None,
+            false,
+            hirsel_guard::jobs(),
+            &|_, _| {},
+        )
     }
     /// Measure library loading and mechanical specialization without changing the
-    /// native collection path. The ordinary path erases the no-op observer.
+    /// native collection path. The walk runs on the calling thread, so `observe`
+    /// sees each instance's phases one instance at a time.
     pub fn observe_instances(
         &self,
         roots: impl IntoIterator<Item = Identity>,
         limit: usize,
-        observe: impl FnMut(&Identity, &'static str),
+        observe: &(dyn Fn(&Identity, &'static str) + Sync),
     ) -> Result<Vec<Identity>, InstanceStop> {
         self.instances_observed(
             roots,
@@ -644,9 +655,13 @@ impl CheckProduct {
             &mut InstanceSet::default(),
             None,
             false,
+            1,
             observe,
         )
     }
+    /// The instances `roots` reach, walked on up to `jobs` workers into
+    /// `instances`. The result and the set are the same at any job count.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn instances_observed(
         &self,
         roots: impl IntoIterator<Item = Identity>,
@@ -654,344 +669,27 @@ impl CheckProduct {
         instances: &mut InstanceSet,
         records: Option<(&Records, Expand<'_>)>,
         store_teardown: bool,
-        mut observe: impl FnMut(&Identity, &'static str),
+        jobs: usize,
+        observe: &(dyn Fn(&Identity, &'static str) + Sync),
     ) -> Result<Vec<Identity>, InstanceStop> {
-        let mut resolver = Resolver::default();
-        let step = |key: &Identity| {
-            self.instance_step(key, limit, instances, records, &mut resolver, &mut observe)
+        let mut walk = Walk {
+            resolver: Resolver::default(),
+            instances,
+        };
+        let prepare = |walk: &Walk<'_>, key: &Identity| {
+            self.instance_prepare(key, limit, walk.instances, records, &walk.resolver, observe)
+        };
+        let merge = |walk: &mut Walk<'_>, key: &Identity, stepped| {
+            Ok(walk.instances.merge(&mut walk.resolver, key, stepped))
         };
         let mut reached = if store_teardown {
-            self.collect_with_teardown(roots, limit, step)?
+            self.collect_with_teardown(roots, limit, jobs, &mut walk, prepare, merge)?
         } else {
-            collect_instances(roots, limit, step)?
+            crate::instance_walk::walk(roots, limit, jobs, &mut walk, prepare, merge)?
         };
         if !instances.foreign.is_empty() {
             reached.retain(|identity| !instances.foreign.contains(identity));
         }
         Ok(reached)
-    }
-    /// Walk one instance: its record on a hit, else its materialised body
-    /// (both when the set materialises hits), into `instances`; the instances
-    /// it reaches.
-    pub(crate) fn instance_step(
-        &self,
-        key: &Identity,
-        limit: usize,
-        instances: &mut InstanceSet,
-        records: Option<(&Records, Expand<'_>)>,
-        resolver: &mut Resolver,
-        observe: &mut impl FnMut(&Identity, &'static str),
-    ) -> Result<Vec<Identity>, InstanceStop> {
-        {
-            observe(key, "start");
-            self.check_columns_instance(&key.definition)?;
-            if self.is_foreign(&key.definition) {
-                if instances.summarize_foreign {
-                    instances.foreign.insert(key.clone());
-                    return Ok(Vec::new());
-                }
-                return Err(InstanceStop::Incomplete {
-                    definition: key.definition.clone(),
-                    message: "foreign code requires a native build".into(),
-                });
-            }
-            if let Some((_, expand)) = records
-                && let Some(i) = expand.entry(key)
-            {
-                // An unchanged instance: its table entry, by M2 rule 1.
-                let prior = expand.prior.unwrap();
-                let entry = prior.entry(i);
-                observe(key, "table");
-                resolver.add_closures(prior.closures_of(entry));
-                instances.table.insert(key.clone(), i as u32);
-                return Ok(entry
-                    .children
-                    .iter()
-                    .map(|&c| &prior.entry(c as usize).identity)
-                    .chain(
-                        entry
-                            .slots
-                            .iter()
-                            .filter(|slot| self.is_foreign(&slot.definition)),
-                    )
-                    .cloned()
-                    .collect());
-            }
-            let input = |message: String| InstanceStop::Input {
-                definition: key.definition.clone(),
-                message,
-            };
-            let placement = self.placement_adapter(key)?;
-            let glue = hirsel_core_front::is_glue(&key.definition);
-            // Glue and placement adapters have no separate source definition.
-            let product = if glue || placement.is_some() {
-                None
-            } else {
-                let installed = self
-                    .image
-                    .as_ref()
-                    .map(|i| i.has_body(&key.definition))
-                    .transpose()
-                    .map_err(|e| input(e.to_string()))?
-                    .unwrap_or(false);
-                if !self.definitions.contains_key(&key.definition) && !installed {
-                    if let Some(message) = self
-                        .body_source_stop(&key.definition)
-                        .map_err(|e| input(e.to_string()))?
-                    {
-                        return Err(input(message));
-                    }
-                    if let Some(header) = self.headers.get(&key.definition) {
-                        let site = self
-                            .render_site(&header.site)
-                            .map_err(|e| input(e.to_string()))?;
-                        let reason = self.missing_body_reason(&key.definition);
-                        return Err(input(format!("{site}: body is unavailable. {reason}")));
-                    }
-                    let path = &key.definition.0;
-                    if let Some(module) = self.index.module_at(&path.package, &path.modules) {
-                        if let Some(refusal) = self
-                            .diagnostics
-                            .iter()
-                            .find(|r| r.primary.module == module && r.primary.item == u32::MAX)
-                        {
-                            let message = self
-                                .render_refusal(refusal)
-                                .map_err(|e| input(e.to_string()))?;
-                            return Err(input(message));
-                        }
-                        if let Some(file) = self.files.iter().find(|file| file.module == module) {
-                            let site = self
-                                .render_site(&Site {
-                                    module,
-                                    source: Some(file.file),
-                                    item: u32::MAX,
-                                    span: Default::default(),
-                                })
-                                .map_err(|e| input(e.to_string()))?;
-                            return Err(input(format!(
-                                "{site}: body is unavailable. This module has no declaration named `{}`. Check the entry path",
-                                path.name
-                            )));
-                        }
-                    }
-                    return Err(InstanceStop::OutsideReached(key.definition.clone()));
-                }
-                let product = self
-                    .demand_body(&key.definition)
-                    .map_err(|e| input(e.to_string()))?;
-                let message = if let Some(refusal) = product.check.refusals.first() {
-                    Some(format!("{}: {}", refusal.rule, refusal.message))
-                } else if let Some(gap) = product.incomplete.first() {
-                    Some(gap.message.clone())
-                } else if product.check.function.is_none() {
-                    Some(
-                        self.body_source_stop(&key.definition)
-                            .map_err(|e| input(e.to_string()))?
-                            .unwrap_or_else(|| "body has no complete native product".to_owned()),
-                    )
-                } else {
-                    None
-                };
-                if let Some(message) = message {
-                    return Err(InstanceStop::Incomplete {
-                        definition: key.definition.clone(),
-                        message,
-                    });
-                }
-                Some(product)
-            };
-            let target = instances
-                .target
-                .unwrap_or_else(|| crate::reachability::default_target().into());
-            // The values of the constants the body reads, on this target: a
-            // changed value changes the instance's record, its memo and its group.
-            let values = self.instance_constants(key, product.as_deref(), target)?;
-            let own = product
-                .as_ref()
-                .map(|p| crate::comptime::own_with_values(p.record, &values))
-                .or_else(|| placement.map(crate::PackExportDecl::adapter_hash));
-            let make =
-                |resolver: &Resolver, observe: &mut _| -> Result<Materialised, InstanceStop> {
-                    let arguments = resolver.arguments(key).map_err(|hash| {
-                        input(format!(
-                            "no closure {} reached this instance",
-                            hirsel_core_ir::symbol(hash)
-                        ))
-                    })?;
-                    // A resident compiler retains both code and its representation.
-                    let memo_key = (own != Some(ContentHash::default()))
-                        .then(|| (key.clone(), own, target, instances.compact_recipe));
-                    crate::working_sets::MATERIALISED.get_or(memo_key, || {
-                        materialise(
-                            key,
-                            product.as_deref(),
-                            placement,
-                            &arguments,
-                            observe,
-                            instances.compact_recipe,
-                            target,
-                            &values,
-                        )
-                    })
-                };
-            // Unrelated record hits need no specialization. Only an imported
-            // scoped result can make this object's ABI depend on another body.
-            let has_imports = if records.is_some() {
-                if let Some(decl) = placement {
-                    view_results::has_imports(&decl.module)
-                } else if let Some(p) = &product {
-                    view_results::has_imports(
-                        p.transient_ir().map_err(|e| input(e.to_string()))?.as_ref(),
-                    )
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-            let mut prepared = None;
-            let mut views = Views::default();
-            if has_imports {
-                let made = make(resolver, observe)?;
-                let ir = made
-                    .module
-                    .as_ref()
-                    .expect("materialized module")
-                    .ir(&made.code, &made.values);
-                views = self.view_imports(ir, target, limit)?;
-                prepared = Some(made);
-            }
-            let own = if views.reads.is_empty() {
-                own
-            } else {
-                Some(ContentHash::of_parts(
-                    "hirsel.view-instance.v1",
-                    [encode(&(own, &views.reads, &views.imports))
-                        .map_err(|e| input(e.to_string()))?
-                        .as_slice()],
-                ))
-            };
-            if let Some((records, expand)) = records {
-                let location = if glue
-                    || placement.is_some()
-                    || self.definitions.contains_key(&key.definition)
-                {
-                    Location::Request
-                } else {
-                    Location::Library
-                };
-                let instance_key = records.key(key, own).map_err(|e| input(e.to_string()))?;
-                instances.keys.insert(key.clone(), (instance_key, location));
-                let hit = match expand.damaged.contains(key) {
-                    true => None,
-                    false => (records.load(location, instance_key))
-                        .map_err(|e| input(e.to_string()))?
-                        .filter(|r| r.identity == *key && r.own == own && r.env == records.digest),
-                };
-                if let Some(mut record) = hit {
-                    observe(key, "hit");
-                    for closure in &mut record.closures {
-                        *closure = Arc::clone(resolver.intern(closure));
-                    }
-                    let pending = record.children.clone();
-                    instances.hits.insert(key.clone(), record);
-                    if !instances.materialize_hits {
-                        return Ok(pending);
-                    }
-                }
-            }
-            let Materialised {
-                module,
-                function,
-                children,
-                body,
-                code,
-                slots,
-                signatures,
-                adapters,
-                described,
-                pass,
-                selected_target,
-                unsupported,
-                values,
-            } = match prepared {
-                Some(made) => made,
-                None => make(resolver, observe)?,
-            };
-            let pass = if views.reads.is_empty() {
-                pass
-            } else {
-                let mut pass = pass;
-                Arc::make_mut(&mut pass).view_reads = views.reads;
-                pass
-            };
-            if !views.imports.is_empty() {
-                instances.view_imports.insert(key.clone(), views.imports);
-            }
-            if let Some(why) = unsupported {
-                let stop = crate::unsupported_reach::Unsupported {
-                    why,
-                    target,
-                    chain: Vec::new(),
-                };
-                return Err(InstanceStop::Unsupported(Box::new(stop)));
-            }
-            instances.target_inputs |= selected_target || values.is_some();
-            if records.is_some() {
-                let mut closures = std::collections::BTreeMap::new();
-                for closure in children.iter().flat_map(|c| &c.closures) {
-                    closures
-                        .entry(closure.hash)
-                        .or_insert_with(|| Arc::clone(resolver.intern(closure)));
-                }
-                instances.fields.insert(
-                    key.clone(),
-                    Fields {
-                        own,
-                        children: children
-                            .iter()
-                            .map(|c| c.identity.clone())
-                            .collect::<BTreeSet<_>>()
-                            .into_iter()
-                            .collect(),
-                        closures: closures.into_values().collect(),
-                    },
-                );
-            } else {
-                resolver.add(&children);
-            }
-            let mut externals: Vec<_> = children
-                .into_iter()
-                .map(
-                    |Child {
-                         function, identity, ..
-                     }| (function, identity),
-                )
-                .collect();
-            externals.sort_by_key(|(function, _)| *function);
-            let pending = externals
-                .iter()
-                .map(|(_, identity)| identity.clone())
-                .collect::<BTreeSet<_>>();
-            let row = instances.bodies.len();
-            instances.rows.insert(key.clone(), row);
-            instances.bodies.push(InstanceBody {
-                product,
-                pass,
-                module,
-                function,
-                body,
-                code,
-                slots,
-                signatures,
-                adapters,
-                described,
-                externals,
-                values,
-            });
-            observe(key, "dependencies");
-            Ok(pending.into_iter().collect())
-        }
     }
 }
