@@ -25,8 +25,8 @@ impl Default for UnitCharges {
 impl LangUnit {
     pub(crate) fn refund_retained(&mut self, id: usize) {
         if let Some(charges) = self
-            .operations
-            .as_mut()
+            .ctx
+            .lang_operations_mut()
             .and_then(|ops| ops.charges.as_mut())
         {
             charges.retained.remove(&id);
@@ -43,8 +43,8 @@ impl LangUnit {
 
     pub(crate) fn release_node(&mut self, node: usize) {
         if let Some(charges) = self
-            .operations
-            .as_mut()
+            .ctx
+            .lang_operations_mut()
             .and_then(|ops| ops.charges.as_mut())
         {
             charges.homed.remove(&node);

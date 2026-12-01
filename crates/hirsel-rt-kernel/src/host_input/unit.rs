@@ -55,7 +55,7 @@ pub(crate) unsafe fn pump_unit(
     receiving: bool,
     directory: Option<&Continuations>,
 ) {
-    let wake_inboxes = u.waits > usize::from(receiving);
+    let wake_inboxes = u.ctx.waits_over(u8::from(receiving));
     loop {
         #[cfg(feature = "record")]
         let took_replay = unsafe { units_lang::replay::take_one(u, directory) };

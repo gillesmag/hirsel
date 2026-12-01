@@ -17,7 +17,7 @@ pub unsafe extern "C" fn hirsel_core_inbox_drop(context: *mut Context, inbox: *m
         #[cfg(feature = "record")]
         takes::inbox_drop(u, inbox.addr());
         u.ctx.seal(&owned);
-        u.waits += 1;
+        u.ctx.wait_add();
         let mut spun = false;
         loop {
             if !std::mem::take(&mut spun) {
@@ -37,7 +37,7 @@ pub unsafe extern "C" fn hirsel_core_inbox_drop(context: *mut Context, inbox: *m
                 (crate::prof::Reason::Join, 0),
             );
         }
-        u.waits -= 1;
+        u.ctx.wait_sub();
         (*context).cancel_shield -= 1;
         for v in unsafe { h.taken_newest_first() } {
             drop_packed_owners(
@@ -108,7 +108,7 @@ impl LangUnit {
     #[inline(never)]
     pub(super) fn on_released(&mut self, took: Vec<LedgerTake>) {
         self.reach();
-        let wake = self.waits > 0;
+        let wake = self.ctx.waits_over(0);
         for release in took {
             // SAFETY: a release runs in a commit that owns the unit.
             unsafe { crate::tasks::host_input::UnitArrival::released(self, release, wake) };
@@ -226,7 +226,7 @@ unsafe fn conn_receive<const REC: bool>(
             let u = &mut *unit;
             if wait && tasks::check_cancel_for(context, site, task) != 0 {
                 if waited {
-                    u.waits -= 1;
+                    u.ctx.wait_sub();
                 }
                 return out(1 << 8, 0, 0);
             }
@@ -269,7 +269,7 @@ unsafe fn conn_receive<const REC: bool>(
             });
             if let Some(result) = received {
                 if waited {
-                    u.waits -= 1;
+                    u.ctx.wait_sub();
                 }
                 return match result {
                     Ok(()) => {
@@ -283,7 +283,7 @@ unsafe fn conn_receive<const REC: bool>(
             }
             if unsafe { c.owner_side() }.closed {
                 if waited {
-                    u.waits -= 1;
+                    u.ctx.wait_sub();
                 }
                 if deadline.is_some() {
                     tasks::event(tasks::RECEIVE, event_object, CHANNEL_CLOSED);
@@ -295,7 +295,7 @@ unsafe fn conn_receive<const REC: bool>(
             }
             if !waited {
                 waited = true;
-                u.waits += 1;
+                u.ctx.wait_add();
             }
             if let Some(deadline) = &mut deadline {
                 let status = match deadline.park(context, Waiters::inbox(c), event_object, site) {
@@ -303,7 +303,7 @@ unsafe fn conn_receive<const REC: bool>(
                     Ok(false) => 0,
                     Err(status) => status,
                 };
-                (*unit).waits -= 1;
+                (*unit).ctx.wait_sub();
                 if status != 0 {
                     return out(u64::from(status) << 8, 0, 0);
                 }

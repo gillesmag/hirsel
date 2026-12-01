@@ -47,8 +47,7 @@ impl UnitCtx {
 
     /// The bytes charged to the scope that admits now.
     pub fn current_used(&self) -> u64 {
-        self.retained
-            .as_ref()
+        self.retained()
             .and_then(|r| r.funding.as_ref())
             .map_or(0, |f| unsafe { f.payer() }.usage().0)
     }
@@ -119,8 +118,9 @@ impl UnitCtx {
 
     pub fn enter_bound(&mut self, size: u64) -> Result<(), Cap> {
         let f = self
-            .retained
+            .rare
             .as_mut()
+            .and_then(|rare| rare.retained.as_mut())
             .unwrap()
             .funding
             .as_mut()
@@ -146,8 +146,7 @@ impl UnitCtx {
             .iter()
             .rposition(|(_, b)| matches!(b, Book::Bound(_)));
         self.books.remove(i.expect("cannot exit the root scope"));
-        self.retained
-            .as_mut()
+        self.retained_mut()
             .unwrap()
             .funding
             .as_mut()

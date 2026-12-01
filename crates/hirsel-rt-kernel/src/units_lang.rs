@@ -95,21 +95,16 @@ fn scheduler_hooks() -> &'static SchedulerHooks {
     SCHEDULER_HOOKS.get().expect("language Unit installed")
 }
 
-/// State opened by nested spawns, socket arrivals, waiting sends and surviving charges.
+/// State opened by nested spawns, waiting sends and surviving charges.
 #[derive(Default)]
-struct UnitOperations {
+pub(crate) struct UnitOperations {
     spawn_layout: Option<Arc<helper::SpawnLayout>>,
-    sockets: *mut hirsel_core_net::Sockets,
     sends: Option<Box<Map<u32, *mut SendWait>>>,
     charges: Option<Box<UnitCharges>>,
 }
 
 pub struct LangUnit {
     pub ctx: UnitCtx,
-    operations: Option<Box<UnitOperations>>,
-    /// Tasks waiting on something another unit settles: the scheduler does
-    /// not call such a wait a deadlock.
-    pub(crate) waits: usize,
     /// The unit's recording: its run's, or its helper stream's.
     #[cfg(feature = "record")]
     tape: Option<crate::recording::group::Group>,
@@ -131,23 +126,21 @@ pub struct LangUnit {
 
 impl LangUnit {
     fn operations(&mut self) -> &mut UnitOperations {
-        self.operations.get_or_insert_with(Box::default)
+        self.ctx.rare().operations.get_or_insert_with(Box::default)
     }
 
     pub(crate) fn socket_registry(&self) -> *mut hirsel_core_net::Sockets {
-        self.operations
-            .as_ref()
-            .map_or(ptr::null_mut(), |ops| ops.sockets)
+        self.ctx.socket_registry()
     }
 
     fn take_send(&mut self, id: u32) -> Option<*mut SendWait> {
-        let ops = self.operations.as_mut()?;
+        let ops = self.ctx.lang_operations_mut()?;
         let sends = ops.sends.as_mut()?;
         let waiter = sends.remove(&id);
         if sends.is_empty() {
             ops.sends = None;
-            if ops.spawn_layout.is_none() && ops.sockets.is_null() && ops.charges.is_none() {
-                self.operations = None;
+            if ops.spawn_layout.is_none() && ops.charges.is_none() {
+                self.ctx.rare().operations = None;
             }
         }
         waiter
@@ -187,8 +180,6 @@ impl LangUnit {
         });
         Self {
             ctx,
-            operations: None,
-            waits: 0,
             #[cfg(feature = "record")]
             tape: None,
             #[cfg(feature = "record")]
@@ -555,7 +546,7 @@ unsafe fn conn_send<const REC: bool>(
                 .sends
                 .get_or_insert_with(|| Box::new(map()))
                 .insert(id, &raw mut (*state).frame);
-            (*unit).waits += 1;
+            (*unit).ctx.wait_add();
         }
         let unit = tasks::lang_unit_for(task);
         let st = &mut *state;
@@ -571,7 +562,7 @@ unsafe fn conn_send<const REC: bool>(
             }
             let settled = st.frame.settled.take();
             if settled.is_some() {
-                u.waits -= 1;
+                u.ctx.wait_sub();
                 let sockets = st.sockets.take();
                 if REC {
                     tasks::finish_wait();
@@ -813,7 +804,7 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
         let task = (h as usize | 1) as *mut tasks::TaskHandle;
         #[cfg(feature = "record")]
         if let Some(args) = replayed {
-            u.waits += 1;
+            u.ctx.wait_add();
             replay::spawn(u, k, hctx, terms, args, (input, x.owners()));
             return SpawnUnit {
                 task,
@@ -826,7 +817,7 @@ pub unsafe extern "C" fn hirsel_core_spawn_unit(
         if let Some(t) = &tape {
             t.record_spawn(k);
         }
-        u.waits += 1;
+        u.ctx.wait_add();
         // PACK-14: a Unit owns its loaded code generation from spawn through end
         // publication. Pin the bridge and the entry's code word if in the slab.
         let unit_pins = [
@@ -872,7 +863,7 @@ unsafe fn consume(context: *mut Context, h: *mut HelperH, dest: Option<*mut u8>)
     // SAFETY: the owner consumes the sole handle once.
     unsafe {
         let u = unit();
-        u.waits -= 1;
+        u.ctx.wait_sub();
         let HelperH {
             state,
             charge: mut held,

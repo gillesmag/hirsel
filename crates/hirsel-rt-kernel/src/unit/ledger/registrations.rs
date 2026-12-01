@@ -20,7 +20,7 @@ impl UnitCtx {
             .is_some_and(|core| Arc::as_ptr(core).addr() == key)
         {
             self.first_connection = None;
-        } else if let Some(retained) = &mut self.retained {
+        } else if let Some(retained) = self.retained_mut() {
             retained.other_connections.remove(&key);
         }
     }
@@ -30,7 +30,7 @@ impl UnitCtx {
             .first_connection
             .as_ref()
             .filter(|core| Arc::as_ptr(core).addr() == key)
-            .or_else(|| self.retained.as_ref()?.other_connections.get(&key))?;
+            .or_else(|| self.retained()?.other_connections.get(&key))?;
         core.has_guest_inbox()
             .then(|| NonNull::from(&**core).cast())
     }

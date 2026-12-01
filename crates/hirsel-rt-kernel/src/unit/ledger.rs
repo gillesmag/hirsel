@@ -907,6 +907,21 @@ pub enum Took {
 /// The arrival kind, affected identity, and optional checker name.
 pub type LedgerTake = (Took, usize, TakeInfo);
 
+/// A ledger's rarely live state: arrivals reached but not yet taken,
+/// surviving storage, a wait count above one, the socket registry a taken
+/// item opened and its language operations.
+/// The ledger keeps none of it inline.
+#[derive(Default)]
+pub(crate) struct Rare {
+    reached: reached::Queue,
+    retained: Option<Box<UnitRetention>>,
+    waits: usize,
+    /// Set once a taken item opens the unit's registry with an active
+    /// poller; the scheduler adopts it after the pump.
+    pub(crate) sockets: *mut hirsel_core_net::Sockets,
+    pub(crate) operations: Option<Box<crate::units_lang::UnitOperations>>,
+}
+
 /// Storage surviving a connection cleanup or a resource finalizer.
 #[derive(Default)]
 struct UnitRetention {
@@ -925,7 +940,6 @@ pub struct UnitCtx {
     pub port: PortRef,
     #[cfg(feature = "unit-check")]
     books: Vec<(String, Book)>,
-    reached: reached::Queue,
     /// Pins connection slots until all their arrivals have been taken or dropped.
     first_connection: Option<Arc<ConnCore>>,
     /// Test hook: arrivals published to the unit wait here until the harness
@@ -947,7 +961,7 @@ pub struct UnitCtx {
     /// The ledger model reserves its own primary cell. Language tasks use Context.
     #[cfg(feature = "unit-check")]
     cell: Option<Charge>,
-    retained: Option<Box<UnitRetention>>,
+    rare: Option<Box<Rare>>,
     #[cfg(feature = "unit-check")]
     next_conn: u32,
     #[cfg(feature = "unit-check")]
@@ -957,6 +971,8 @@ pub struct UnitCtx {
     #[cfg(feature = "unit-check")]
     next_board: u32,
     next_send: u32,
+    /// Zero, one or more waits: more keeps the count in `rare`.
+    wait_form: u8,
     #[cfg(feature = "unit-check")]
     next_bound: u32,
     #[cfg(feature = "unit-check")]

@@ -28,7 +28,7 @@ impl UnitCtx {
             .position(|a| a.names.as_ref().is_some_and(|n| n.src == src))?;
         let a = h.remove(i).unwrap();
         let id = a.names.as_ref().unwrap().ident.clone();
-        self.reached.push_back(a);
+        self.rare().reached.push_back(a);
         Some(id)
     }
 
@@ -62,7 +62,7 @@ impl UnitCtx {
         let Some(a) = self.held.as_mut().unwrap().pop_front() else {
             return false;
         };
-        self.reached.push_back(a);
+        self.rare().reached.push_back(a);
         true
     }
 
@@ -70,7 +70,7 @@ impl UnitCtx {
     pub fn unhook(&mut self) {
         if let Some(held) = self.held.take() {
             for arrival in held {
-                self.reached.push_back(arrival);
+                self.rare().reached.push_back(arrival);
             }
         }
     }
@@ -78,7 +78,7 @@ impl UnitCtx {
     /// Test hook: hooked, and an arrival the hook let reach the unit waits
     /// for a take. Unhooked units keep the port's own answer.
     pub fn has_reached(&self) -> bool {
-        self.held.is_some() && !self.reached.is_empty()
+        self.held.is_some() && !self.reached_is_empty()
     }
 
     /// Hooked, at the owner's own release of `conn`: its retirement notice
@@ -99,7 +99,7 @@ impl UnitCtx {
         );
         if let Some(i) = notice {
             let a = held.remove(i).unwrap();
-            self.reached.push_back(a);
+            self.rare().reached.push_back(a);
         }
     }
 }

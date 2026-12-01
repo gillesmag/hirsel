@@ -79,7 +79,7 @@ unsafe fn take_crossing(u: &mut LangUnit, h: &InboxH) {
         let files = unsafe { h.guest_files().open() };
         unsafe { sockets.take(files) };
         if unsafe { (*files).active_poller().is_some() } {
-            u.operations().sockets = files;
+            u.ctx.rare().sockets = files;
         }
     }
 }

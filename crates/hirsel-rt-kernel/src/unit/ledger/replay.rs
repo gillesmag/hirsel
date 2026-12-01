@@ -18,7 +18,7 @@ impl UnitCtx {
     fn admit_published(&mut self) {
         for a in self.port.drain() {
             let a = self.intake_one(a);
-            self.reached.push_back(a);
+            self.rare().reached.push_back(a);
         }
     }
 
@@ -33,7 +33,7 @@ impl UnitCtx {
             return false;
         };
         let a = held.remove(i).unwrap();
-        self.reached.push_back(a);
+        self.rare().reached.push_back(a);
         true
     }
 

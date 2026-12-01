@@ -41,6 +41,6 @@ impl Scheduler {
     /// replay, not while the unit's next frame is a take its pump makes.
     pub(super) fn lang_waits(&self) -> bool {
         // SAFETY: the run pins its unit.
-        unsafe { self.lang.as_ref() }.is_some_and(|u| u.waits > 0 && !u.take_due())
+        unsafe { self.lang.as_ref() }.is_some_and(|u| u.ctx.waits_over(0) && !u.take_due())
     }
 }

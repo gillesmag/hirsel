@@ -574,8 +574,8 @@ fn helper_end(
         // The owner carries the surviving connection and Shared node charges
         // until their last release.
         let mut kept = lu
-            .operations
-            .as_mut()
+            .ctx
+            .lang_operations_mut()
             .and_then(|ops| ops.charges.take())
             .map(|charges| *charges)
             .unwrap_or_default();

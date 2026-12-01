@@ -213,7 +213,7 @@ unsafe fn waited(context: *mut Context, a: *mut Area, job: &Job, what: String) -
         }
         reach(phase);
         // The unit's open waits: each settled wait has closed its own.
-        let waits = (*crate::tasks::lang_unit()).waits;
+        let waits = (*crate::tasks::lang_unit()).ctx.waits();
         log(format!(
             "{phase}: {what} available={} waits={waits}",
             (*context).available()

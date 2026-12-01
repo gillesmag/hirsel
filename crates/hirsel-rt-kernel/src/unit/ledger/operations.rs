@@ -7,7 +7,6 @@ impl UnitCtx {
             port,
             #[cfg(feature = "unit-check")]
             books: Vec::new(),
-            reached: Default::default(),
             first_connection: None,
             #[cfg(any(feature = "unit-check", feature = "testing", feature = "record"))]
             held: None,
@@ -21,7 +20,7 @@ impl UnitCtx {
             cell_res: None,
             #[cfg(feature = "unit-check")]
             cell: None,
-            retained: None,
+            rare: None,
             #[cfg(feature = "unit-check")]
             next_conn: 0,
             #[cfg(feature = "unit-check")]
@@ -31,6 +30,7 @@ impl UnitCtx {
             #[cfg(feature = "unit-check")]
             next_board: 0,
             next_send: 0,
+            wait_form: 0,
             #[cfg(feature = "unit-check")]
             next_bound: 0,
             #[cfg(feature = "unit-check")]
@@ -39,13 +39,90 @@ impl UnitCtx {
     }
 
     pub(super) fn retention(&mut self) -> &mut UnitRetention {
-        self.retained.get_or_insert_with(Box::default)
+        self.rare().retained.get_or_insert_with(Box::default)
+    }
+
+    /// The rarely live ledger state, installed on first use.
+    pub(crate) fn rare(&mut self) -> &mut Rare {
+        self.rare.get_or_insert_with(Box::default)
+    }
+
+    pub(super) fn retained(&self) -> Option<&UnitRetention> {
+        self.rare.as_ref()?.retained.as_deref()
+    }
+
+    pub(super) fn retained_mut(&mut self) -> Option<&mut UnitRetention> {
+        self.rare.as_mut()?.retained.as_deref_mut()
+    }
+
+    pub(crate) fn socket_registry(&self) -> *mut hirsel_core_net::Sockets {
+        self.rare
+            .as_ref()
+            .map_or(std::ptr::null_mut(), |rare| rare.sockets)
+    }
+
+    pub(crate) fn lang_operations_mut(&mut self) -> Option<&mut crate::units_lang::UnitOperations> {
+        self.rare.as_mut()?.operations.as_deref_mut()
+    }
+
+    /// Whether more than `n` (0 or 1) tasks wait on something another
+    /// unit settles: the scheduler does not call such a wait a deadlock.
+    #[inline(always)]
+    pub(crate) fn waits_over(&self, n: u8) -> bool {
+        debug_assert!(n < 2);
+        self.wait_form > n
+    }
+
+    #[cfg(feature = "unit-check")]
+    pub(crate) fn waits(&self) -> usize {
+        match self.wait_form {
+            0 | 1 => usize::from(self.wait_form),
+            _ => self.rare.as_ref().map_or(0, |rare| rare.waits),
+        }
+    }
+
+    pub(crate) fn wait_add(&mut self) {
+        match self.wait_form {
+            0 => self.wait_form = 1,
+            1 => {
+                // The full count is stored before the second wait is accepted.
+                self.rare().waits = 2;
+                self.wait_form = 2;
+            }
+            _ => self.rare().waits += 1,
+        }
+    }
+
+    pub(crate) fn wait_sub(&mut self) {
+        match self.wait_form {
+            0 => panic!("a wait ended twice"),
+            1 => self.wait_form = 0,
+            _ => {
+                let rare = self.rare();
+                rare.waits -= 1;
+                if rare.waits == 1 {
+                    self.wait_form = 1;
+                }
+            }
+        }
+    }
+
+    /// The oldest arrival queued ahead of a take. Queued arrivals are rare,
+    /// so the pop stays out of the inlined pump.
+    #[inline(never)]
+    fn pop_reached(&mut self) -> Option<ArrivalRef> {
+        self.rare.as_mut()?.reached.pop_front()
+    }
+
+    pub(super) fn reached_is_empty(&self) -> bool {
+        self.rare
+            .as_ref()
+            .is_none_or(|rare| rare.reached.is_empty())
     }
 
     #[cfg(feature = "unit-check")]
     pub fn take_finalizer_nodes(&mut self) -> Vec<Option<Shared>> {
-        self.retained
-            .as_mut()
+        self.retained_mut()
             .map_or_else(Vec::new, |r| std::mem::take(&mut r.fin_made))
     }
 
@@ -70,7 +147,7 @@ impl UnitCtx {
     /// receive forms, and a call here costs `x_pingpong` about 2% of its Ir.
     #[inline(always)]
     pub fn take_single_item(&mut self, c: &ConnCore) -> bool {
-        if !self.reached.is_empty() {
+        if !self.reached_is_empty() {
             return false;
         }
         #[cfg(any(feature = "unit-check", feature = "testing", feature = "record"))]
@@ -101,8 +178,7 @@ impl UnitCtx {
     }
 
     pub(super) fn funding(&self) -> &Funding {
-        self.retained
-            .as_ref()
+        self.retained()
             .and_then(|r| r.funding.as_ref())
             .expect("a language unit admits through its program's limits")
     }
@@ -312,9 +388,7 @@ impl UnitCtx {
         } = *unsafe { Box::from_raw(p.as_ptr()) };
         let join = h.join;
         if matches!(result, HelperResult::Ledger(_)) {
-            let hd = self.retained.as_mut().unwrap().helpers[join]
-                .as_ref()
-                .unwrap();
+            let hd = self.retained_mut().unwrap().helpers[join].as_ref().unwrap();
             assert!(
                 matches!(hd.state, HState::Running),
                 "a helper end taken twice"
@@ -331,14 +405,14 @@ impl UnitCtx {
             // SAFETY: this owner is closing its live reservation.
             unsafe { cell.end() };
         }
-        if let Some(root) = h.retained.as_mut().and_then(|r| r.funding.take()) {
+        if let Some(root) = h.retained_mut().and_then(|r| r.funding.take()) {
             // SAFETY: this owner is closing its live reservation.
             unsafe { root.end() };
         }
-        if let Some(f) = self.retained.as_ref().and_then(|r| r.funding.as_ref()) {
+        if let Some(f) = self.retained().and_then(|r| r.funding.as_ref()) {
             f.normalize();
         }
-        if let Some(retained) = &mut h.retained {
+        if let Some(retained) = h.retained_mut() {
             self.retention().rooms.append(&mut retained.rooms);
         }
         // Publication changes the helper's existing parent pin into its
@@ -354,7 +428,13 @@ impl UnitCtx {
         }
         h.port.close_with(FORWARD, &mut rest);
         h.helper = false;
-        for a in h.reached.drain() {
+        for a in h
+            .rare
+            .as_mut()
+            .map(|rare| rare.reached.drain())
+            .into_iter()
+            .flatten()
+        {
             #[cfg(feature = "unit-check")]
             let mut a = a;
             if a.body.forwarded() {
@@ -370,14 +450,14 @@ impl UnitCtx {
                 self.layer(a);
             }
         }
-        if let Some(retained) = &mut h.retained {
+        if let Some(retained) = h.retained_mut() {
             self.retention()
                 .run_lifetime
                 .append(&mut retained.run_lifetime);
         }
         match result {
             HelperResult::Ledger(value) => {
-                self.retained.as_mut().unwrap().helpers[join]
+                self.retained_mut().unwrap().helpers[join]
                     .as_mut()
                     .unwrap()
                     .state = HState::Ended(value)
@@ -390,7 +470,7 @@ impl UnitCtx {
     /// Join (`drop_result` false) or abandon a helper whose end was taken:
     /// releases its result slot and returns or drops the result.
     pub fn consume_helper(&mut self, k: usize, drop_result: bool) -> Option<Value> {
-        let hd = self.retained.as_mut().unwrap().helpers[k].as_mut().unwrap();
+        let hd = self.retained_mut().unwrap().helpers[k].as_mut().unwrap();
         let HState::Ended(ret) = std::mem::replace(&mut hd.state, HState::Consumed) else {
             panic!("a helper consumed before its end was taken, or twice");
         };
@@ -474,7 +554,7 @@ impl UnitCtx {
             h.push_back(a);
             return;
         }
-        self.reached.push_back(a);
+        self.rare().reached.push_back(a);
     }
 
     /// Move everything published to the port into the unit. Items are
@@ -518,7 +598,12 @@ impl UnitCtx {
         let hooked = self.held.is_some();
         #[cfg(not(any(feature = "unit-check", feature = "testing", feature = "record")))]
         let hooked = false;
-        let arrival = match self.reached.pop_front() {
+        let reached = if self.rare.is_some() {
+            self.pop_reached()
+        } else {
+            None
+        };
+        let arrival = match reached {
             Some(a) => a,
             None if hooked => return None,
             None => {
@@ -620,7 +705,7 @@ impl UnitCtx {
 
     /// The value of a waiting send settled `Closed`, back to its sender.
     pub fn closed_value(&mut self, id: u32) -> Option<Value> {
-        let settled = &mut self.retained.as_mut()?.settled;
+        let settled = &mut self.retained_mut()?.settled;
         let i = settled.iter().position(|(s, _)| *s == id)?;
         Some(settled.swap_remove(i).1)
     }
@@ -630,7 +715,7 @@ impl UnitCtx {
     pub fn end_root(&mut self) {
         #[cfg(feature = "unit-check")]
         self.books.retain(|(_, b)| !matches!(b, Book::Root(_)));
-        if let Some(retained) = &mut self.retained {
+        if let Some(retained) = self.retained_mut() {
             retained.run_lifetime.clear();
         }
         self.discard_arrivals();
@@ -645,7 +730,9 @@ impl UnitCtx {
             // can have borrowed this target, and the context is retiring.
             self.port.release_parent();
         }
-        drop(self.reached.drain());
+        if let Some(rare) = self.rare.as_mut() {
+            drop(rare.reached.drain());
+        }
         #[cfg(any(feature = "unit-check", feature = "testing", feature = "record"))]
         {
             self.held = None;
