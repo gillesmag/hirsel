@@ -141,6 +141,56 @@ fn stream_age_refusal_survives_longer_retention(d: Dir, c: Clock, r: Random, tas
     Ok(())
 }
 
+// §1.8 "Sweep schedule". A clean cycle records the earliest deletable time; a row admitted
+// after it with an older stamp must lower it, or the sweep skips past the row's expiry.
+@test
+fn stream_sweep_due_lowered_by_older_admission(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
+    (), u64] waits {
+    let dir = disk_test_directory(d)
+    let mut options = journal_crash_options()
+    options.stream_retention_ms = 3600000u64
+    let mut db = result.unwrap(open_funded(tasks, dir, c, r, options))
+    let time = keyed_time(db)
+    let late = StreamKey(caller: Caller(issuer: 2u8, subject: clone(b"late")), id: StreamId(t: time,
+        n: 1u64))
+    let early = StreamKey(caller: Caller(issuer: 2u8, subject: clone(b"early")), id: StreamId(
+        t: time - 1000u64, n: 1u64))
+    let digest = digest_for("due")
+    let Admitted(take late_held) = result.unwrap(admit(mut db, late, 0u64, digest)) else {
+        return Error(1u64)
+    }
+    let _ = law_settle_reply(mut db, take late_held, b"late")
+    // Three rows fit one run, so this run wraps a clean cycle: due at time + retention.
+    result.unwrap(sweep_streams(mut db, fn(StreamKey) -> bool {
+        false
+    }))
+    let Admitted(take early_held) = result.unwrap(admit(mut db, early, 0u64, digest)) else {
+        return Error(2u64)
+    }
+    let _ = law_settle_reply(mut db, take early_held, b"early")
+    // Keyed time past the early row's expiry and before the late row's.
+    let no_reply: Option[fn(Error) -> bool] = None
+    let advanced = result.unwrap(store_body_at(mut db, 0u64, time + 3600000u64 - 500u64, None,
+        no_reply, fn(mut tx: Tx) -> Result[(), Error] {
+        let _ = info(mut tx)
+        Ok(())
+    }))
+    if let Committed(_) = advanced {} else {
+        return Error(3u64)
+    }
+    result.unwrap(sweep_streams(mut db, fn(StreamKey) -> bool {
+        false
+    }))
+    if let Some(_) = result.unwrap(stream_latest(db, early)) {
+        return Error(4u64)
+    }
+    if let None = result.unwrap(stream_latest(db, late)) {
+        return Error(5u64)
+    }
+    result.unwrap(close(take db))
+    Ok(())
+}
+
 fn count_stream_effect(mut db: Db, take complete: Completion, effect: u64) -> Ticket waits {
     let plan = Plan(n_e: 65536u64, s_e: 1048576u64, reply_max: 8u64)
     let effect_result = result.unwrap(serve(mut db, take complete, plan, effect, fn(mut tx,

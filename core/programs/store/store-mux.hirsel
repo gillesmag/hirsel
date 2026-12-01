@@ -75,7 +75,7 @@ pub fn serve_draft[E: inert](mut db: Db, take complete: Completion, plan: Plan, 
 
 fn serve_with(mut db: Db, take complete: Completion, plan: Plan, body: scoped[view] fn(
     mut BodyDraft, WriteIndexes) -> Result[Bytes, Bytes]) -> Result[Served, ServeError] waits {
-    serve_before(journal_poll(mut db))?
+    // The admission that made `complete` drained the acks (STORE-SPEC §3.3).
     serve_before(healthy(db))?
     registered_completion(db, complete)?
     let wall = host.wall_ms(db.clock)

@@ -73,6 +73,7 @@ fn admit_stream(mut db: Db, name: StreamKey, take key: Bytes, p: u64, digest: Re
     if edits.control.count + db.call_streams.pending_new >= control.max {
         return Ok(StreamOverloaded)
     }
+    lower_sweep_due(mut db, name.id.t)
     reserve_stream(mut db, take key, 0u64, digest, Some(take edits))
 }
 
@@ -204,16 +205,24 @@ pub fn reclaim_startup_streams(mut db: Db, cursor: AnonymousCursor, current: sco
 
 pub fn sweep_streams(mut db: Db, protected: scoped[view] fn(StreamKey) -> bool) -> Result[(),
     Error] waits {
-    journal_poll(mut db)?
-    healthy(db)?
     collect_released_streams(mut db)
     let at = keyed_time(db)
-    let age = txn.age_floor(at, db.call_streams.stream_retention_ms)
+    if at < db.stream_sweep_due {
+        return healthy(db)
+    }
+    journal_poll(mut db)?
+    let retention = db.call_streams.stream_retention_ms
+    let age = txn.age_floor(at, retention)
     let mut control = stream_control(db)?
     let (take start, inclusive): (Option[Bytes], bool) = match db.call_streams.stream_sweep_after {
         Some(cursor) => (Some(clone(cursor.key)), cursor.inclusive),
-        None => (None, false),
+        None => {
+            db.stream_sweep_earliest = NEVER_DUE;
+            (None, false)
+        },
     }
+    // The earliest time at which a row this run examined and kept could be deleted.
+    let mut earliest = NEVER_DUE
     let mut rows = failure_result_from_rep(pages.open_page_range(pages.holder_heads(
         db.holders)[0].roots.streams, start, inclusive, false, None))?
     let mut after: Option[txn.StreamSweepCursor] = None
@@ -258,14 +267,23 @@ pub fn sweep_streams(mut db: Db, protected: scoped[view] fn(StreamKey) -> bool) 
                 }
                 list.push(mut edits, txn.StreamSweepEdit(caller_prefix: take caller_prefix,
                     metadata: None))
+            } else if metadata.count == 0u64 {
+                earliest = order.min(earliest, deletable_at(option.unwrap(metadata.floor).t,
+                    retention))
             }
             continue
         }
         let Some(name) = optional_stream_key_from_rep(format.parse_stream_key(key)) else {
             return Error(failure_from_rep(pages.malformed(0)))
         }
-        if !txn.stream_at_or_below(name.id.t, age) || stream_admit_held(db, key) || protected(
-            name) {
+        let expired = txn.stream_at_or_below(name.id.t, age)
+        if !expired || stream_admit_held(db, key) || protected(name) {
+            // Held or protected expired rows are due now; the rest of this Caller sorts after.
+            earliest = if expired {
+                0u64
+            } else {
+                order.min(earliest, deletable_at(name.id.t, retention))
+            }
             let Some(take next_caller) = txn.stream_prefix_end(caller_prefix) else {
                 break
             }
@@ -290,9 +308,17 @@ pub fn sweep_streams(mut db: Db, protected: scoped[view] fn(StreamKey) -> bool) 
     }
     let _ = take rows
     if list.len(edits) == 0u64 {
+        let cycle = order.min(db.stream_sweep_earliest, earliest)
+        db.stream_sweep_earliest = cycle
+        if let None = after {
+            db.stream_sweep_due = cycle
+        }
         db.call_streams.stream_sweep_after = take after
         return Ok(())
     }
+    // An edit can make a Caller row deletable at once, so this cycle sets no due time.
+    db.stream_sweep_earliest = 0u64
+    db.stream_sweep_due = 0u64
     let no_reply: Option[fn(Error) -> bool] = None
     let settled = store_body_at(mut db, 0u64, at, None, no_reply, scoped fn(mut tx: Tx) -> Result[
         (), Error] {
@@ -320,6 +346,21 @@ pub fn sweep_streams(mut db: Db, protected: scoped[view] fn(StreamKey) -> bool) 
         Aborted(Undone(value: take e, ..)) => Error(take e),
         _ => Error(Missing("stream sweep")),
     }
+}
+
+// No row is due: a cycle that examined no deletable candidate.
+const NEVER_DUE: u64 = 18446744073709551615u64
+
+// `at ≥ t + retention` exactly when `t ≤ age_floor(at, retention)`.
+fn deletable_at(t: u64, retention: u64) -> u64 {
+    int.saturating_add(t, retention)
+}
+
+// A new row is due at its own `t + retention`, which may precede the recorded due time.
+fn lower_sweep_due(mut db: Db, t: u64) {
+    let due = deletable_at(t, db.call_streams.stream_retention_ms)
+    db.stream_sweep_due = order.min(db.stream_sweep_due, due)
+    db.stream_sweep_earliest = order.min(db.stream_sweep_earliest, due)
 }
 
 pub opaque type Completion {

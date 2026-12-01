@@ -49,6 +49,10 @@ pub opaque type Db {
     frame_seq: u64,
     accounting: txn.AccountingState,
     call_streams: txn.CallStreamState,
+    // STORE-SPEC §1.8 "Sweep schedule": a sweep run whose `at` is below it examines nothing.
+    stream_sweep_due: u64,
+    // The earliest deletable time over the running sweep cycle; 0 once it deleted or refused.
+    stream_sweep_earliest: u64,
     // Index drift seen since open (§I.3) & attention_mark's part (store-attention.hirsel).
     attention_seq: u64,
     // The projector pins' roots, rebuilt on each pin change; every Snapshot and
@@ -362,7 +366,8 @@ fn empty_db(c: Clock, id: StoreId, o: OpenPlan) -> Db {
         followers: list.new(), limits: limits_from_rep(types.named_limits(optional_limits_to_rep(
         o.limits))), frame_seq: 0, accounting: txn.new_accounting(o.resident_limit),
         call_streams: txn.new_call_streams(o.stream_retention_ms, o.streams_per_caller_max,
-        genesis_stream_limit(o)), attention_seq: 0, projectors: list.new())
+        genesis_stream_limit(o)), stream_sweep_due: 0, stream_sweep_earliest: 0, attention_seq: 0,
+        projectors: list.new())
 }
 
 pub fn fence_level(db: Db) -> u32 {
