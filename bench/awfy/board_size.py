@@ -28,6 +28,11 @@ STORE_TEXT_BUDGETS = {
     "maintenance": 68_082,
     "manifest": 652_204,
     "object_writer": 413_689,
+    # Moved from std@1 into store@1 in cab6710c (-384 B whole Checkbox .text).
+    "page_descriptor": 4_895,
+    "page_inline": 26_236,
+    "page_layout": 588_598,
+    "page_walk": 28_019,
     "pager": 609_228,
     "pages": 123_841,
     "read": 340_753,
