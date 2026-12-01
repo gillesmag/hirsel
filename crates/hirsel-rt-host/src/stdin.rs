@@ -252,6 +252,8 @@ impl Helper {
     }
 
     fn run(&self, input: &OwnedFd) {
+        // Bind this thread's allocator arena now, not inside a read.
+        drop(std::hint::black_box(Box::new(0u8)));
         loop {
             let mut state = self.state.lock().unwrap();
             while !state.closed && (state.pending.is_empty() || state.fragment.is_some()) {

@@ -129,13 +129,21 @@ impl Retention {
         self.next
     }
 
-    pub(super) fn pop_oldest(&mut self, cutoff: u64) -> Option<(usize, Reclaim)> {
+    /// The oldest item kept before `cutoff`, leaving the newest `warm.0` unit
+    /// stacks and `warm.1` task stacks in stock.
+    pub(super) fn pop_oldest(
+        &mut self,
+        cutoff: u64,
+        warm: (usize, usize),
+    ) -> Option<(usize, Reclaim)> {
         type Pop = fn(&mut Retention) -> Option<(usize, Reclaim)>;
+        let units = self.unit_stacks.idle.len() > warm.0;
+        let tasks = self.task_stacks.idle.len() > warm.1;
         let stocks: &[(Option<u64>, Pop)] = &[
-            (self.unit_stacks.first(), |s| {
+            (self.unit_stacks.first().filter(|_| units), |s| {
                 s.unit_stacks.pop().map(|(x, n)| (n, Reclaim::UnitStack(x)))
             }),
-            (self.task_stacks.first(), |s| {
+            (self.task_stacks.first().filter(|_| tasks), |s| {
                 s.task_stacks.pop().map(|(x, n)| (n, Reclaim::TaskStack(x)))
             }),
             (self.slabs.first(), |s| {

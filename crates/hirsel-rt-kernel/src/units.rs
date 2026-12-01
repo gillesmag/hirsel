@@ -41,18 +41,15 @@ pub use host_calls::{HostCall, off_slot};
 pub mod launch;
 #[path = "units_ledger.rs"]
 pub mod ledger;
-pub use launch::HostPool;
-pub use launch::launch;
+pub use launch::{HostPool, launch};
 #[path = "units_plan.rs"]
 pub mod plan;
 pub use crate::unit::untied;
-pub use hooks::Stock;
-pub use hooks::{install_pool, pool_hooks};
+pub use hooks::{Stock, install_pool, pool_hooks};
 use plan::UntiedPlan;
 #[path = "units_reply.rs"]
 pub mod reply;
-pub use reply::file_poller;
-pub use reply::{Reply, file_request, uses_file_ring};
+pub use reply::{Reply, file_poller, file_request, uses_file_ring};
 #[path = "units_report.rs"]
 pub mod report;
 #[cfg(feature = "unit-check")]
@@ -869,6 +866,9 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
             p.memory.put_turn_stack(ix, stack);
         } else {
             debug_assert!(turn.stackful.get());
+            if !stackful {
+                p.memory.refill_spare(ix);
+            }
             u.set_dispatch(Dispatch::Suspended(stack));
         }
         u.wake().inside.store(false, Ordering::Release);
@@ -989,6 +989,7 @@ fn worker_main(p: &'static Pool, ix: usize) {
     let _worker_profile = crate::prof::Worker::enter();
     crate::fiber::arm();
     let _alt = crate::fiber::Alternate::install().unwrap_or_else(|s| crate::run_stop::raise(s));
+    memory::warm_arena();
     run_slot(p, ix);
     if p.slots[ix].poller.drain_files().is_err() {
         std::process::abort();

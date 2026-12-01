@@ -79,7 +79,8 @@ pub struct Memory {
     launch: OnceLock<hirsel_core_ids::launch::Metadata>,
     pub retention: Mutex<Retention>,
     /// Each worker's spare turn stack, taken and returned without the
-    /// retention lock.
+    /// retention lock. The pool maps them at start, and only teardown frees
+    /// them, so a wake maps no turn stack.
     spares: Vec<Mutex<Option<UnitStack>>>,
     /// Turn stacks Units hold now: running, requeued or parked on one.
     pub turn_stacks: AtomicUsize,
@@ -109,7 +110,9 @@ impl Memory {
             stats,
             launch: OnceLock::new(),
             retention: Mutex::new(Retention::new(stats)),
-            spares: (0..plan.workers).map(|_| Mutex::new(None)).collect(),
+            spares: (0..plan.workers)
+                .map(|_| Mutex::new(Some(UnitStack::new(plan.unit_stack_bytes))))
+                .collect(),
             turn_stacks: AtomicUsize::new(0),
             stackful: AtomicUsize::new(0),
             retained_used: AtomicUsize::new(0),
@@ -238,7 +241,7 @@ impl Memory {
             }
             let evicted = {
                 let mut stock = self.retention.lock().unwrap();
-                stock.pop_oldest(u64::MAX)
+                stock.pop_oldest(u64::MAX, (0, 0))
             };
             if let Some((old_bytes, removed)) = evicted {
                 self.release_retained(old_bytes);
@@ -258,6 +261,28 @@ impl Memory {
         }
         self.take(|stock| &mut stock.unit_stacks, |_| true)
             .unwrap_or_else(|| UnitStack::new(self.plan.unit_stack_bytes))
+    }
+
+    /// A turn kept worker `ix`'s spare across its park. Map the replacement
+    /// on the memory thread so the worker's next turn maps nothing.
+    pub(super) fn refill_spare(&'static self, ix: usize) {
+        if !self
+            .spares
+            .get(ix)
+            .is_some_and(|s| s.lock().unwrap().is_none())
+        {
+            return;
+        }
+        self.post(move || {
+            let stack = UnitStack::new(self.plan.unit_stack_bytes);
+            let mut spare = self.spares[ix].lock().unwrap();
+            if spare.is_none() {
+                *spare = Some(stack);
+            } else {
+                drop(spare);
+                self.put_unit_stack(stack);
+            }
+        });
     }
 
     /// Count one more Unit that leaves the CPU on its stack. With `must`
@@ -329,12 +354,20 @@ impl Memory {
         }
         // A resumed worker can recycle while purge is in flight. Leave that
         // new stock for the next idle period and return to servicing maps.
+        // An idle purge keeps one unit stack per worker beside its spare, so
+        // a worker whose spare a parked turn holds still starts turns warm,
+        // and one task stack, so the next wake's task maps no fiber.
         let cutoff = self.retention.lock().unwrap().cutoff();
+        let warm = if yield_to_maps {
+            (self.plan.workers, 1)
+        } else {
+            (0, 0)
+        };
         loop {
             if yield_to_maps && !self.work.lock().unwrap().maps.is_empty() {
                 return;
             }
-            let next = self.retention.lock().unwrap().pop_oldest(cutoff);
+            let next = self.retention.lock().unwrap().pop_oldest(cutoff, warm);
             match next {
                 Some((bytes, item)) => {
                     self.release_retained(bytes);
@@ -596,4 +629,13 @@ impl Drop for MemoryThread {
         self.memory.ready.notify_one();
         self.thread.take().unwrap().join().unwrap();
     }
+}
+
+/// Raise this thread's allocator arena past 1 MiB before it runs units. glibc
+/// keeps a thread arena's pages writable after a trim, so no wake growing the
+/// arena below that mark makes a mapping call. Each piece stays under the
+/// mmap threshold, so all of it comes from the arena.
+pub(crate) fn warm_arena() {
+    let room: Vec<Vec<u8>> = (0..16).map(|_| Vec::with_capacity(64 << 10)).collect();
+    drop(std::hint::black_box(room));
 }

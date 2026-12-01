@@ -111,9 +111,20 @@ fn shared_retention_cross_stock_eviction_and_idle_purge() {
 
         // This is later than the pool's 100 ms idle release. The one worker
         // is asleep with no runnable unit until this timer fires.
+        // Idle purge releases the slabs and the extent, and keeps at most the
+        // warm floor: one unit stack for the plan's one worker and one task
+        // stack.
         super::super::park(Some(super::super::now() + 200_000_000));
-        assert!(!memory.has_retained());
         assert!(!hirsel_rt_kernel::task_heap::has_retaining());
+        let mut floor = 0;
+        while memory.cached_unit_stack().is_some() {
+            floor += 1;
+        }
+        assert!(floor <= 1, "{floor} unit stacks outlived idle purge");
+        assert!(
+            memory.retention.lock().unwrap().used
+                <= hirsel_rt_kernel::fiber::COMMIT + hirsel_rt_kernel::extent::page_bytes()
+        );
     });
 }
 

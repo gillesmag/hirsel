@@ -46,7 +46,10 @@ pub struct Lane {
 #[derive(Default)]
 pub struct State {
     pub lanes: [Lane; 2],
+    /// Peer threads with a call, including one handed to an idle peer.
     pub peers: usize,
+    idle_peers: usize,
+    peer_jobs: VecDeque<HostJob>,
     pub peak_live: usize,
     pub peak_queued: usize,
     spawn_deferred: u64,
@@ -54,7 +57,7 @@ pub struct State {
 
 impl State {
     fn live(&self) -> usize {
-        self.lanes[0].live + self.lanes[1].live + self.peers
+        self.lanes[0].live + self.lanes[1].live + self.peers + self.idle_peers
     }
 
     pub fn queued(&self) -> usize {
@@ -77,6 +80,7 @@ impl State {
 pub struct Helpers {
     pub state: Mutex<State>,
     ready: [Condvar; 2],
+    peer_ready: Condvar,
 }
 
 impl Helpers {
@@ -91,6 +95,14 @@ impl Helpers {
         let total = p.plan.host_thread_capacity;
         let stack = p.plan.host_stack_bytes;
         if class == HostCall::PeerWait {
+            // An idle peer takes the call without a new thread.
+            if s.idle_peers != 0 {
+                s.idle_peers -= 1;
+                s.peers += 1;
+                s.peer_jobs.push_back(job);
+                pool.peer_ready.notify_one();
+                return Ok(());
+            }
             // A peer cannot borrow an unused system seat.
             let spare = s.unoccupied_system(reserve);
             if s.live() >= total.saturating_sub(spare) {
@@ -101,11 +113,7 @@ impl Helpers {
             thread::Builder::new()
                 .name("hirsel-peer".into())
                 .stack_size(stack)
-                .spawn(move || {
-                    execute(&job);
-                    pool.state.lock().unwrap().peers -= 1;
-                    complete(job);
-                })
+                .spawn(move || Self::peer(p, job))
                 .map_err(|_| {
                     s.peers -= 1;
                     crate::run_stop::Stop::from_static(b"HostThreads")
@@ -160,6 +168,36 @@ impl Helpers {
     fn enqueue(p: &'static Pool, class: HostCall, job: HostJob) {
         if let Err(stop) = Self::try_enqueue(p, class, job) {
             crate::run_stop::raise(stop);
+        }
+    }
+
+    /// A peer serves calls until it idles out. The only idle peer stays, so
+    /// a wake's peer call starts no thread and discards no stack.
+    fn peer(p: &Pool, mut job: HostJob) {
+        let pool = &p.helpers;
+        loop {
+            execute(&job);
+            let mut s = pool.state.lock().unwrap();
+            s.peers -= 1;
+            complete(job);
+            s.idle_peers += 1;
+            let wait = if s.idle_peers == 1 {
+                Duration::MAX
+            } else {
+                Duration::from_millis(p.plan.host_idle_ms)
+            };
+            let (mut s, _) = pool
+                .peer_ready
+                .wait_timeout_while(s, wait, |s| s.peer_jobs.is_empty())
+                .unwrap();
+            // The caller that handed over a call already counted this peer busy.
+            match s.peer_jobs.pop_front() {
+                Some(next) => job = next,
+                None => {
+                    s.idle_peers -= 1;
+                    return;
+                }
+            }
         }
     }
 

@@ -38,13 +38,16 @@ fn entry(take x: u64) -> Result[u64, Capacity] {
     Ok(x)
 }
 
-fn await_sample(input: Stdin, out: Stdout) waits {
-    result.unwrap(stdout.write(out, "ready\n"))
+fn await_sample(input: Stdin, out: Stdout, clock: Clock) waits {
+    // Allocate and start the reader before `ready`, with a read whose
+    // deadline has passed, so the traced window holds only the wakes.
     let mut release: Bytes = list.with_capacity(1u64)
+    let _ = stdin.read(input, mut release, At(clock, 1u64))
+    result.unwrap(stdout.write(out, "ready\n"))
     let _ = stdin.read(input, mut release, Never)
 }
 
-pub fn main(tasks: Tasks, input: Stdin, out: Stdout, argv: Args) -> Result[(), Exit] waits {
+pub fn main(tasks: Tasks, input: Stdin, out: Stdout, clock: Clock, argv: Args) -> Result[(), Exit] waits {
     let Some(ss) = args.get(argv, 0) else {
         return Error(Exit(status: 2))
     }
@@ -61,7 +64,7 @@ pub fn main(tasks: Tasks, input: Stdin, out: Stdout, argv: Args) -> Result[(), E
                 runner.DEFAULT_STEPS))
             list.push(mut places, take place)
         }
-        await_sample(input, out)
+        await_sample(input, out, clock)
         if list.len(places) != n {
             return Error(Exit(status: 1))
         }
@@ -85,7 +88,7 @@ pub fn main(tasks: Tasks, input: Stdin, out: Stdout, argv: Args) -> Result[(), E
             list.push(mut handles, take handle)
             list.push(mut wakes, result.unwrap(conn.receive(reports)))
         }
-        await_sample(input, out)
+        await_sample(input, out, clock)
         let extra: u64 = if live {
             7u64
         } else {

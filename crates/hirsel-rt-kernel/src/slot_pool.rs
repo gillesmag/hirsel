@@ -1,8 +1,9 @@
-//! Stable native handles. A page returns to the allocator with its last live
-//! slot. Each optional payload is reserved beside the hot array, so reserving
+//! Stable native handles. A page stays in its pool after its last live slot
+//! ends, so no release unmaps one: libc maps each aligned page on its own.
+//! Each optional payload is reserved beside the hot array, so reserving
 //! a handle leaves the payload's pages untouched until it is written.
 use std::{
-    alloc::{Layout, alloc, dealloc, handle_alloc_error},
+    alloc::{Layout, alloc, handle_alloc_error},
     marker::PhantomData,
     mem::MaybeUninit,
     ptr::{self, NonNull},
@@ -139,6 +140,7 @@ impl<T, D: Copy> SlotPool<T, D> {
     /// # Safety
     /// The caller returns the sole claim after ending every borrow and taking
     /// or dropping any initialized value. A reserved slot may be unwritten.
+    #[inline(never)]
     pub unsafe fn release(&'static self, slot: NonNull<MaybeUninit<T>>) {
         let page = slot.as_ptr().map_addr(|n| n & !(PAGE - 1)).cast::<Page>();
         let mut list = self.available.lock().unwrap();
@@ -153,11 +155,6 @@ impl<T, D: Copy> SlotPool<T, D> {
             slot.as_ptr().cast::<u16>().write((*page).free);
             (*page).free = index;
             (*page).live -= 1;
-            if (*page).live == 0 {
-                list.remove(page);
-                drop(list);
-                dealloc(page.cast(), LAYOUT);
-            }
         }
     }
 }
