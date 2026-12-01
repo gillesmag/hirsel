@@ -1,6 +1,7 @@
 core/programs/store/STORE-SPEC.md
 docs/spec/budgets.md
 docs/spec/capabilities.md
+docs/spec/certs.md
 docs/spec/compute.md
 docs/spec/core-crypto.md
 docs/spec/core.md

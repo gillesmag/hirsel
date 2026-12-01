@@ -3103,46 +3103,77 @@ instead of falling back silently. The platform host suite
 (`platform_laws.hirsel`) also covers `collect_reservation_handoff`'s host half,
 admit-after-collect, store-identity enforcement, and drift-retry pause recovery.
 
-## Stream ingress behind a TLS front
+## The Front terminates public TLS
 
-**H1** (dependency H1 of [TURN-2](turn.md#turn-2-the-tcp-fallback)). Port 443
-on one address is shared: HTTPS for the places that serve HTTP, and TLS-wrapped byte streams
-(TURN over TLS today) for places that serve something other than HTTP. This section says how
-a place's non-HTTP stream listener sits behind the shared TLS front, and how the program learns
-the client's real address. The design is general: the listener receives a plaintext byte
-stream from a named TLS client and its address, and nothing in it is specific to TURN.
+**H1** (dependency H1 of [TURN-2](turn.md#turn-2-the-tcp-fallback)). The ingress Execution
+("Ingress rights" above) is the edge of a host. It holds the host's public ports 443 and 80,
+performs every public TLS handshake, and routes each connection by its SNI name: to the
+Front route table for HTTP, or to a Place's stream listener for a TLS-wrapped byte stream
+(TURN over TLS). The reference deployment has no other TLS front. Certificates and their
+keys are rows of the built-in Place [`certs@1`](certs.md), issued over ACME and installed by
+the ingress without a restart.
 
-### The shape: a separate front that sends a PROXY v2 header
+This section says how the ingress accepts a public connection, how a place's non-HTTP
+stream listener sits behind it, and how that program learns the client's real address. The
+stream contract is general: the listener receives a plaintext byte stream from a named TLS
+client and its address, and nothing in it is specific to TURN.
 
-A separate TLS front terminates TLS on 443 and routes each connection by SNI. For a stream
-name it opens a TCP connection to the place's stream listener. It writes one PROXY protocol
-version 2 header first (HAProxy, `proxy-protocol.txt` §2.2), then relays plaintext both ways.
-The place reads and checks the header before any byte reaches the program's protocol code.
-*Not reversible without a new section:* this is the ingress contract for every non-HTTP stream.
+### The shape: the ingress terminates, and streams get a PROXY v2 header
 
-Why this is the end-state, and an in-process terminator is not:
+The launcher binds one listener for 443 and one for 80 on the host's public address and
+passes a duplicate of each to the ingress with its other rights. They are **shared
+listeners**: they belong to no group, and the launcher's copies keep their backlogs across
+an ingress restart. For each connection accepted on 443 the ingress does this:
 
-- **The host terminates nothing.** HTTP ingress already sits behind a front. The front
-  owns TLS, and the listener reads `X-Forwarded-For` only from trusted prefixes
-  (`deploy/wire/README.md`, RUNNER-SPEC R2-g). A program can terminate TLS itself on a
-  listener it owns ([TLS-9](tls.md#tls-9-server-handshake)), and a standalone run, a local
-  mock or a proxy does. A hosted place on the shared 443 does not. The address is shared by
-  many groups, so something must read SNI before any group sees the connection. Terminating
-  in each group would also put server certificates, private keys and renewal in every
-  group's process, beside the front that HTTPS keeps. One front for both is like things
-  treated alike.
-- **The platform host never proxies bytes** ("Routing" above). A terminator in the launcher
-  or host would make it a byte relay for every stream. A separate front keeps the launcher
-  holding listeners, not traffic.
-- **Reputable fronts already send the header, and route by SNI before terminating.** nginx
-  stream `ssl_preread` plus `proxy_protocol v2` (v2 since 1.31.4; older nginx sends only
-  version 1). HAProxy `req.ssl_sni` plus `send-proxy-v2`. Envoy `tls_inspector` plus the
-  upstream `proxy_protocol` transport socket. Caddy L4's `tls sni` matcher plus the proxy
-  handler's `proxy_protocol v2`. LiveKit runs TURN over TLS exactly this way
-  (`ExternalTLS` and `ProxyProtocol` with trusted CIDRs, `pkg/service/turn.go:279`).
-- **Not taken:** version 1 (text) headers. A receiver must not guess the format (§2), every
-  front named above sends v2, and one decoder is enough. *Reversible:* v1 can be added as a
-  second accepted signature later without changing anything here.
+1. It calls `tls.hello` ([TLS-9](tls.md#tls-9-server-handshake)) and reads `server_name`
+   and `alpn_offers`.
+2. A hello whose ALPN offers are exactly `acme-tls/1` is a TLS-ALPN-01 validation. The
+   ingress answers it from the challenge row for that name
+   ([CERT-4](certs.md#cert-4-challenges)) and closes.
+3. Otherwise it reads its **certificate set**, a `Latest` value that maps each served name
+   to a chain and a `Secret` with use `tls_serve`. It takes a `secret.share` of the key and
+   calls `tls.accept`.
+4. It routes by the name's `forward` (below). `Http` enters the Front route table. For
+   `Stream` and `Turn` the ingress opens a TCP connection to the place's stream listener,
+   writes one PROXY protocol version 2 header first (HAProxy, `proxy-protocol.txt` §2.2),
+   then relays plaintext both ways. The place reads and checks the header before any byte
+   reaches the program's protocol code.
+5. A name with no entry in the certificate set is declined by dropping the `Hello`, which
+   sends `unrecognized_name`. The ingress starts no order for it.
+
+*Not reversible without a new section:* the PROXY v2 header is the ingress contract for
+every non-HTTP stream, and the ingress Execution is where public TLS ends.
+
+Port 80 serves two things and routes nothing: an HTTP-01 validation
+([CERT-4](certs.md#cert-4-challenges)), and for every other request a `308` to the same
+host and target under `https`.
+
+Why the ingress terminates, and neither each group nor a separate product does:
+
+- **One process per host already sees every connection.** The address is shared by many
+  groups, so something must read SNI before any group sees the connection. The ingress
+  holds every group's listener and the Front end of every Place stream, so it is that
+  reader without a second product to install, configure and keep in step with the catalog.
+- **No group holds a serving key.** Terminating in each group would put server
+  certificates, private keys and renewal in every group's process. Only the ingress
+  unwraps a serving key, and it holds no group's code. A program can still terminate TLS
+  itself on a listener it owns (TLS-9), as a standalone run, a local mock or a proxy does.
+- **The launcher and the catalog host still proxy no bytes** ("Routing" above). The
+  ingress already carries every HTTP byte; it also relays streams.
+- **The header is the one reputable fronts send.** HAProxy `send-proxy-v2`, nginx stream
+  `proxy_protocol`, Envoy's upstream `proxy_protocol` transport socket and Caddy L4 all
+  write it, and LiveKit runs TURN over TLS behind one (`ExternalTLS` and `ProxyProtocol`
+  with trusted CIDRs, `pkg/service/turn.go:279`). A place's stream listener therefore
+  also works behind an operator's own front, which is outside this contract.
+- **Not taken:** version 1 (text) headers. A receiver must not guess the format (§2), and
+  one decoder is enough. *Reversible:* v1 can be added as a second accepted signature
+  later without changing anything here.
+- **Not taken:** issuing at handshake time for a name the catalog does not hold. No caller
+  chooses a served name.
+
+An operator may put a CDN in front of a host. The CDN then terminates the client's TLS, the
+host's names use the HTTP-01 or DNS-01 challenge (CERT-4), and HTTP's `ingress` prefixes
+(HTTP-1 `Config.ingress`) name the CDN as before.
 
 ### Declaring a stream listener
 
@@ -3151,27 +3182,33 @@ A place opens its stream listener as it opens any listener: `host.listen` under 
 a dedicated raw protocol service receives from the launcher. What makes it an H1 listener is that the program
 accepts on it through `proxy.accept` (below), configured with the trusted front prefixes.
 Those prefixes come from the same place configuration as HTTP's `ingress` field (HTTP-1
-`Config.ingress`, "configured proxies").
+`Config.ingress`, "configured proxies"). For a hosted place they are the loopback
+addresses, where the ingress dials from.
 
-For a hosted group, the catalog's `groups` row gains `front: Option[Front]`, with
-`Front { names: List[String], forward: Http | Stream | Turn(u32) }`. These are the SNI
-names the front routes to the group's one listener, and the way it forwards them: as HTTP
-with `X-Forwarded-For`, or as a stream with a PROXY v2 header. A `Turn` forward carries the
+For a hosted group, the catalog's `groups` row has `front: Option[Front]`, with
+`Front { names: List[FrontName], forward: Http | Stream | Turn(u32) }` and
+`FrontName { name: String, challenge: Challenge }`. These are the SNI names the ingress
+routes to the group, the way it forwards them (as HTTP through the Front route table, or
+as a stream with a PROXY v2 header), and the ACME challenge that proves each name
+([CERT-4](certs.md#cert-4-challenges)). A `Turn` forward carries the
 Place's resolved [`place.turn.lifetime_max_s`](../operator-settings.md#place-turn-lifetime-max-s)
 in seconds, so the route is visibly a TURN allocation owner rather than an unknown stream.
 A group serves either HTTP or one stream protocol on its listener, never both. The host's
-routing table carries `front`, and the front's configuration is written from that table.
-The host still never proxies bytes, and no group sees another's names. *Reversible:* the
-field is catalog data. A generator that writes the front's configuration from the table is
-slice H1-c.
+routing table carries `front`. The ingress routes from that table, and `certs@1` derives
+its `names` table from it in the catalog transaction that writes the row, so no file is
+generated for another program and no group sees another's names. *Reversible:* the field
+is catalog data.
 
 ### Routing by SNI
 
-- One name maps to one listener. The front reads the ClientHello's `server_name` (RFC 6066 §3)
-  and picks the listener from the name alone. No ALPN is required. Browsers send none for TURN,
-  so TURN cannot depend on one.
-- A ClientHello with no SNI, or with a name not in the table, never reaches a stream listener.
-  The front sends it to its default (HTTPS) route or closes it.
+- One name maps to one group. The ingress reads the ClientHello's `server_name` (RFC 6066 §3)
+  and picks the route from the name alone. No ALPN is required. Browsers send none for TURN,
+  so TURN cannot depend on one. The one ALPN the ingress reads is `acme-tls/1`, offered
+  alone, which marks a validation and never a client.
+- A name is a DNS name or a wildcard `*.<name>`. A wildcard matches exactly one leftmost
+  label (RFC 6125 §6.4.3), and an exact name wins over a wildcard that also matches.
+- A ClientHello with no SNI, or with a name not in the table, never reaches a stream
+  listener or a route. The ingress declines it with `unrecognized_name`.
 - An HTTPS name and a stream name cannot be the same name, because without ALPN nothing tells
   the two apart. A place that serves both uses two names, for example `turn.example.org` and
   `example.org`. *Reversible:* an ALPN split for a protocol whose clients do send ALPN can be
@@ -3179,24 +3216,38 @@ slice H1-c.
 
 ### Certificates
 
-The front selects the certificate by the same SNI name and holds every certificate and
-private key, including ACME issuance and renewal. A place behind the front holds no server
-key and sees no handshake. The TURN URL's host name (`turns:turn.example.org:443`) is the certificate's name.
-*Reversible.*
+The ingress selects the certificate by the same SNI name. It holds a serving key only as a
+`Secret` with use `tls_serve`, unwrapped from a `certs@1` row under the edge KEK
+([CERT-6](certs.md#cert-6-keys-at-rest-and-the-edge-kek)). A place behind the ingress holds no server
+key and sees no handshake. The TURN URL's host name (`turns:turn.example.org:443`) is the
+certificate's name.
+
+**Installing a set.** When a certificate row arrives, the ingress proves it and only then
+publishes a new certificate set with `latest.publish`, under the one rotation lifecycle
+([TLS-10](tls.md#tls-10-rotation)). A row that fails its proof is not installed, the set in
+use stays, and the host's status names the row and the failed check.
+
+**No connection drops for a certificate.** A serving key is used once per connection, for
+the handshake signature. An established connection holds its own traffic keys. A handshake
+in flight holds its own `secret.share` and the chain it read. Publishing a set touches
+neither, and the ingress is never restarted for a certificate.
+
+**Start.** A started ingress builds its certificate set from the certificate rows before
+it accepts on 443. Until then the connections wait in the launcher-held backlog.
 
 ### What the program sees
 
 A plaintext byte stream on an accepted `Socket`, with the same operations, bounds and deadlines
-as any accepted TCP socket (NET-1). The front ends TLS both ways:
+as any accepted TCP socket (NET-1). The ingress ends TLS both ways:
 
 - the client's `close_notify`, a TLS failure or a TCP end closes the upstream connection, and
   the program sees end of stream (receive returns 0, or `Reset`), which is its "disconnected";
-- the program closing its socket makes the front send `close_notify` to the client;
-- the front's idle timeout must be long enough for the program's own idle or refresh rule,
-  so the front never cuts a stream the program still counts as live. TURN routes carry the
+- the program closing its socket makes the ingress send `close_notify` to the client;
+- the ingress's idle timeout must be long enough for the program's own idle or refresh rule,
+  so the ingress never cuts a stream the program still counts as live. TURN routes carry the
   allocation lifetime and apply the exact bound in [TURN-2](turn.md#turn-2-the-tcp-fallback).
 
-`host.accept`'s `Addr` and `net.peer_addr` stay the kernel's peer, which is the front. The
+`host.accept`'s `Addr` and `net.peer_addr` stay the kernel's peer, which is the ingress. The
 client's address is a value that `proxy.accept` returns. The std implementation splits
 the accepted socket for the bounded read, then rejoins it under NET-7.
 
@@ -3237,8 +3288,8 @@ connection before any byte reaches the program. The checks run in this order:
    block do not tile exactly into TLVs (type, two-byte length, value).
 4. **`Local`.** Command 0 (LOCAL). §2.2 says a receiver accepts LOCAL with the real endpoints.
    On an H1 listener those endpoints are the front's, so a LOCAL connection would carry the
-   front's address as the client's. *Deliberate deviation.* Fronts health-check an H1 listener
-   with a plain TCP connect, which closes `Missing` after the connect has already proven the
+   front's address as the client's. *Deliberate deviation.* A health check of an H1 listener
+   is a plain TCP connect, which closes `Missing` after the connect has already proven the
    listener up.
 5. **`Family`.** A PROXY command with byte 14 not `0x11` (TCP over IPv4) or `0x21` (TCP over
    IPv6): UNSPEC, UDP, or UNIX.
@@ -3265,10 +3316,10 @@ unchanged: the header waits in the launcher-held backlog with the connection, an
 
 ### Trust boundary
 
-- The stream listener must be reachable only from the front: bind it to a private address,
-  or to loopback with the front on the same host. A trusted prefix trusts every process at
-  that address. A loopback prefix trusts every local process, so a loopback listener is safe
-  only on a host where every local process is the operator's.
+- The stream listener must be reachable only from the front. A hosted place binds it to
+  loopback, where the ingress of the same host dials it. A trusted prefix trusts every
+  process at that address. A loopback prefix trusts every local process, so a loopback
+  listener is safe only on a host where every local process is the operator's.
 - Net authority is unchanged. The header names addresses and grants none. Accepted peers
   inherit the listener's authority (NET-6), and `source` is data the program keys on.
 - The trusted list is the operator's, never the client's, and is separate from Net, as
@@ -3276,15 +3327,12 @@ unchanged: the header waits in the launcher-held backlog with the connection, an
 
 ### Build slices
 
-| slice | size | depends on | content | model |
-|---|---|---|---|---|
-| **U6** (turn.md) | S | — | `proxy.step`, the sans-IO decoder: signature, version and command, family, length, TLV tiling, `TooLong` | Devin SWE-2.1 high, as turn.md assigns |
-| **H1-a** stream accept | S | U6 | `proxy.config`, `proxy.accept`: the trust check before reading, exact reads, deadline from `accepted_ns`, drop on refusal; std API page | Sol |
-| **H1-b** front deployment | S | H1-a | `deploy/ingress/`: HAProxy and nginx (≥ 1.31.4) configurations for one HTTPS name and one stream name on 443, and a `tools/tests/` script that runs both in containers like `wire_proxy.py` | Sol |
-| **H1-c** catalog `front` | M | H1-a | the `groups` row's `front`, its routing-table entry, and the generator that writes H1-b's configuration from the table | Sol |
-
-U6 and H1-a can land together. H1-b is the end-to-end proof, and TURN over TLS on a shared 443
-needs only U6, H1-a and H1-b.
+| slice | depends on | content |
+|---|---|---|
+| **U6** (turn.md) | — | `proxy.step`, the sans-IO decoder: signature, version and command, family, length, TLV tiling, `TooLong` |
+| **H1-a** stream accept | U6 | `proxy.config`, `proxy.accept`: the trust check before reading, exact reads, deadline from `accepted_ns`, drop on refusal; std API page |
+| **A1** `alpn_offers` | — | the accessor of [TLS-9](tls.md#tls-9-server-handshake) in core and the TLS provider, with its recording |
+| **A4** ingress TLS | A1, [`certs@1`](certs.md#build-slices) | the shared 443 and 80 listeners, hello and SNI routing, the certificate set on `Latest`, prove-then-publish, the challenge answerers, and the stream relay with its PROXY v2 header. It deletes what the ingress supersedes: the external front configurations under `deploy/wire` and `deploy/ingress`, `tools/tests/wire_proxy.py`, and the generator that wrote a front's configuration from the catalog |
 
 ### Laws
 
@@ -3298,12 +3346,16 @@ needs only U6, H1-a and H1-b.
   a short length, a TLV overrunning the length, and a length over `header_max` are each closed.
   A silent trusted peer is closed at `header_ms`. *Oracle:* `proxy-protocol.txt` §2.2's byte
   layout, by hand.
-- **`tls_front_stream`** (H1-b). It catches a front configuration that routes by anything
-  but SNI, forwards a stream name without the header, or leaks one name's traffic to the
-  other's listener. With HAProxy and nginx in turn: `openssl s_client -connect
-  127.0.0.1:443 -servername stream.test` with no `-alpn` reaches the stream listener. The
-  listener's `Header.source` equals the `s_client` socket's address, and bytes echo both ways.
-  `-servername web.test` reaches the HTTP listener with one `X-Forwarded-For`.
-  `-noservername` never reaches the stream listener. A direct connection to the stream
-  listener from a non-front address is closed. Closing `s_client` ends the program's stream.
-  *Oracle:* OpenSSL's own client and the kernel's view of its socket, not Hirsel's decoder.
+- **`tls_front_stream`** (A4, in `tools/tests/ingress_front.py`, with the ingress as the
+  front under test). It catches an ingress that routes by anything but SNI, forwards a
+  stream name without the header, or leaks one name's traffic to the other's listener.
+  `openssl s_client -connect 127.0.0.1:443 -servername stream.test` with no `-alpn`
+  reaches the stream listener. The listener's `Header.source` equals the `s_client`
+  socket's address, and bytes echo both ways. `-servername web.test` reaches the HTTP
+  route, whose exchange carries the `s_client` address as its peer. `-noservername` and
+  an unknown name each end with the `unrecognized_name` alert and reach no listener. A
+  direct connection to the stream listener from a non-loopback address is closed. Closing
+  `s_client` ends the program's stream. *Oracle:* OpenSSL's own client and the kernel's
+  view of its socket, not Hirsel's decoder.
+- **`edge_handshake_never_gaps`** and the other certificate laws are in
+  [Certs](certs.md#laws).

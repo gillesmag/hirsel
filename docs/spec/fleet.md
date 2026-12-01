@@ -20,7 +20,7 @@ authority:
 
 | Archetype | Workloads | Safety fence | Clock in safety? | Failover / move |
 |---|---|---|---|---|
-| **A · Durable `Place`** | Databases, sharded KV (`cluster@1`), durable workflows, `fleet@1`, `Directory[K]` | `objects@1` head CAS (`ClaimAuth` + `ORIGIN` witness) plus the workload's own in-Place fence | **Never** (`STORE-SPEC`) | Whole-Place move via conditioned claim |
+| **A · Durable `Place`** | Databases, sharded KV (`cluster@1`), durable workflows, `fleet@1`, `certs@1`, `Directory[K]` | `objects@1` head CAS (`ClaimAuth` + `ORIGIN` witness) plus the workload's own in-Place fence | **Never** (`STORE-SPEC`) | Whole-Place move via conditioned claim |
 | **B · Ephemeral Stateful Unit** | `sfu_cascade` media rooms, volatile S3-FIFO caches (`cache@1`), pub/sub relays | Dedicated `Directory[K]` Place(s): term CAS + drift-bounded lease `W = ceil(L_max * (1 + d) / (1 - d))` | **Yes** — suspend-inclusive elapsed clock (`CLOCK_BOOTTIME` / `mach_continuous_time`) | State reset by contract; new term waits `W` after directory takeover |
 | **C · Elastic Remote `Compute`** | Ray/FLAME-style tasks, shuffles, batch and AI jobs, scheduled by the reusable core scheduler (`compute@1`, [compute.md](compute.md)) | Worker-only admission; three retry classes: `pure` ([SEM-8](semantics.md#sem-8-determinism)), `keyed` (receiver-checked idempotency), and `effectful` (inert create, pinned activation, never re-dispatched) | **Never** | Dispatch `(release_id, entry_name, codec_args, bounds)` directly to an admitting worker via [compute.md](compute.md) (never placed by `fleet@1`; never ship functions, [PROG-9](programs.md#prog-9-code-descriptors)) |
 
@@ -500,7 +500,9 @@ post-send stall.
   (RUNNER-SPEC §14.12.4). The launcher hashes each object it receives.
 - **Bucket credential boundaries (L1 minimum):** (1) bucket versioning / object lock preventing
   permanent deletion or version purge; (2) only pinned controller candidates hold write access
-  to `fleet@1`'s prefix; (3) only the operator/publisher writes the code prefix.
+  to `fleet@1`'s prefix; (3) only the operator/publisher writes the code prefix; (4)
+  `certs@1`'s prefix holds serving keys and account keys only as wrap blobs under the
+  edge KEK (FLT-9), so bucket read access alone yields no key.
 
 ### Membership and peer links
 
@@ -620,3 +622,72 @@ commits.
   reducer (`step` and `keys`). Only a clean probe opens CoreIR-to-Lean forward-simulation
   extraction; any unmodelled instruction kinds (such as `Alloc`, `Free`, `Grow` or `Release`)
   are recorded as explicit T3 gaps without blocking T0–T2.
+
+## FLT-9: The edge Place (`certs@1`) and the edge KEK
+
+Every host's ingress Execution terminates public TLS
+([Launch H1](launch.md#the-front-terminates-public-tls)). The certificates it serves are
+rows of [`certs@1`](certs.md), an Archetype A durable `Place` registered as `fleet@1` is:
+Bucket-backed on `objects@1`, placed by a deploy request (FLT-4), and moved under
+`ClaimAuth` like any other. Its head CAS is the only fence on certificate issuance
+([CERT-2](certs.md#cert-2-one-sender-commit-before-send)). A host that serves alone runs
+the same Place on its own Store.
+
+- **Availability.** `certs@1` has one holder. Only issuance and renewal need it. Every
+  ingress keeps serving its installed certificate set while `certs@1` has no holder or is
+  moving, and reads the certificate rows from the bucket
+  ([CERT-7](certs.md#cert-7-failure-behaviour)). `fleet@1` being unreachable changes
+  nothing at the edge.
+- **Who reads it.** `certs@1` answers its certificate and challenge queries to one kind
+  of Caller: the ingress of an enrolled host, on that host's own Place stream or, from
+  another host, on a mutually pinned peer link bound to the enrolled `NodeId` (FLT-6).
+  No group is granted them.
+
+**What enrollment carries.** Enrollment moves public data only. An invitation holds a
+node number, the SPKI pin of the host's link identity and its listen address (FLT-4).
+The join seed holds the controller's roster row and the Fleet's Ed25519 assignment
+public key, which `hirsel host enroll` records in the host's catalog (RUNNER-SPEC
+§14.12.1). No secret crosses a Fleet link, the operator socket or a roster row at
+enrollment, and the platform host's own entry takes no `Secret` and no `Cred`.
+
+A secret reaches a host in one way: as an entry grant
+([TLS-5](tls.md#tls-5-secrets), [TLS-7](tls.md#tls-7-credential-grants)) of the
+Execution that uses it. The grant names a source on that host (an environment variable,
+a file, a `dotenv` field, or for a `Cred` an instance-metadata or STS source). The
+launcher reads the source on that host before the run starts, and the deploy preview
+shows the source and policy, never the value ([Launch](launch.md#deploy-preview)). A
+Bucket-backed Place's bucket credentials arrive this way, as the `Secret` or `Cred`
+its backing takes (RUNNER-SPEC §12.1). The operator, or the machine's own identity
+service, puts the value on each host. Fleet never carries it.
+
+**The edge KEK.** The edge KEK is one `Secret` with use `wrap`
+([TLS-5](tls.md#tls-5-secrets)), the same bytes on every host of the Fleet. It arrives
+as bucket credentials do: an entry grant, read on each host from the source that
+`host.edge.kek` names. That setting has no default. Two Executions on a host are granted
+it and no other: the ingress, and the serving child of `certs@1` when this host holds
+it. As an entry grant it is opaque, which wrapping an opaque serving key requires.
+
+- The operator puts the KEK source on a host before inviting it, in the step that puts
+  the host's link identity key there. An invitation, a join and a deploy order never
+  mention it.
+- A host whose ingress holds no KEK serves no public name and its status says
+  `KekMissing`. A host whose KEK is not the Fleet's fails the proof of every certificate
+  row, installs none, and reports each. Other hosts are unaffected
+  ([CERT-7](certs.md#cert-7-failure-behaviour)).
+- A host that cannot hold the KEK is never a destination for `certs@1`: the holder's
+  open refuses `KekMissing` before it claims, and the deploy or move ends as any refused
+  open does.
+- **Generations.** `host.edge.kek` lists one source per generation, and every
+  `certs@1` row names the generation that wrapped it (`kek_gen`). A new generation is an
+  entry grant, so an Execution takes it at its next start
+  ([TLS-10](tls.md#tls-10-rotation), the one exception): each host's ingress restarts
+  once, one host at a time, and that restart closes the host's Place streams as any
+  ingress restart does. Until the operator asks `certs@1` to rewrap, every row stays
+  under the old generation and every ingress, restarted or not, installs it. The rewrap
+  request names the new generation and is refused `KekMissing` unless the holder has it.
+  It rewrites each blob under the new generation in one transaction per row. An ingress
+  that still lacks the generation keeps the set it has installed and reports the rows it
+  cannot prove. A generation is removed from `host.edge.kek` only when no row names it.
+
+Laws `certs_one_sender`, `challenge_any_host` and `key_never_clear_at_rest`
+([Certs](certs.md#laws)).

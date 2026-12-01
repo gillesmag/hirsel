@@ -34,13 +34,13 @@ The installed packages support simulation and explicit recording and replay unde
 
 The relay accepts a plaintext stream. A direct TCP listener reads no PROXY
 header and uses the accepted connection's addresses. On the shared TLS port
-(TURN-11), a separate TLS front routes on the TURN hostname in SNI without
-requiring ALPN. The front binds
+(TURN-11), the ingress terminates TLS and routes on the TURN hostname in SNI without
+requiring ALPN. It binds
 [`place.turn.idle_timeout`](../operator-settings.md#place-turn-idle-timeout)
 in milliseconds at activation. The exact cross-owner bound with the allocation lifetime
 is part of the relay settings below.
 
-[Launch H1](launch.md#stream-ingress-behind-a-tls-front) defines the trusted front
+[Launch H1](launch.md#the-front-terminates-public-tls) defines the trusted front
 and its required PROXY protocol v2 header. A listener configured behind H1 calls
 `proxy.accept` before passing bytes to the TURN framer. A refusal closes the
 connection. Pass the accepted header's source to `connected` and as every

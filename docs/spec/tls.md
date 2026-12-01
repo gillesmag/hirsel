@@ -1074,7 +1074,8 @@ pub fn from_secret(take access_key_id: String, take secret: Secret, take session
 On `Room` it reserves both reported lengths and fetches once more. `from_secret`
 sets `expires_ns` to `u64` max for a static key. The object client fetches
 within [`host.credentials.refresh_lead_s`](../operator-settings.md#host-credentials-refresh-lead-s)
-of the credential's actual expiry. It installs a replacement only after a successful
+of the credential's actual expiry. It follows the rotation lifecycle
+([TLS-10](#tls-10-rotation)): it installs a replacement only after a successful
 signed bucket `HEAD` and while the replacement is still unexpired. On failure it keeps
 the old set until replacement or expiry. It doubles the retry delay from
 [`host.credentials.retry_initial_ms`](../operator-settings.md#host-credentials-retry-initial-ms)
@@ -1835,6 +1836,11 @@ pub fn accept(take h: Hello, chain: List[Bytes], key: Secret, alpn: List[String]
 or mint a certificate, or decline the connection. `accept` resumes with the
 chosen chain and key.
 
+```hirsel unbuilt
+// Declared by core. Module `tls`.
+pub fn alpn_offers(h: Hello) -> View[List[Bytes]] in h
+```
+
 | type | kind | bounds | logical size | cleanup |
 |---|---|---|---|---|
 | `Hello` | resource, mechanical | `send` | 8 | one nonblocking attempt to send a fatal `unrecognized_name` alert, then close |
@@ -1851,7 +1857,17 @@ client's ClientHello is complete.
   extension without a host name gives `Tls(Protocol(0))` after `illegal_parameter`.
   Two host names give the same result after `decode_error`.
 - The name is an unauthenticated input for certificate selection. No authority
-  check reads it. The program cannot inspect the client's ALPN offers.
+  check reads it.
+- **ALPN offers.** `alpn_offers(h)` borrows the protocol names of the ClientHello's
+  `application_layer_protocol_negotiation` extension, in the client's order (RFC 7301
+  §3.1). Each is the name's 1 to 255 bytes, unchanged: a name is opaque bytes and need not
+  be text (RFC 8701 reserves values that are not UTF-8). A ClientHello without the
+  extension yields the empty list. The storage carries no charge, and the ClientHello's
+  size limit bounds it. An extension that does not tile exactly into nonempty names gives
+  `Tls(Protocol(0))` after `decode_error`. Like the name, the offers are unauthenticated
+  input: `accept` still chooses the protocol from its own `alpn`, and reading the offers
+  changes nothing about the handshake. A TLS-ALPN-01 responder (RFC 8737 §3) is the
+  intended reader: it recognises a hello whose offers are exactly `acme-tls/1`.
 - **Server STARTTLS.** `s` may be an accepted socket that `net.join` rebuilt after a
   plaintext exchange ([NET-7](net.md#net-7-owned-connections)), such as a PostgreSQL
   `SSLRequest` answered `S`, or a [PROXY v2 header](launch.md#the-header-required-checked-consumed-exactly)
@@ -1975,7 +1991,7 @@ CertificateVerify content, which binds the provider's random and key share.
 The holder cannot choose arbitrary messages.
 
 **Recording and replay.** `TLS_HELLO`'s delivery records the outcome and, on success, the
-normalised name. `TLS_ACCEPT`'s issue records the `Hello`'s ordinal, the chain's entries in
+normalised name and the ALPN offers. `TLS_ACCEPT`'s issue records the `Hello`'s ordinal, the chain's entries in
 order, the key's designation and policy, `alpn` and `until`. Its delivery records the
 outcome and, on success, the new stream's ordinal and the chosen index. TLS wire records
 and the key's bytes stay out of the recording. Replay delivers the recorded results without
@@ -2012,6 +2028,9 @@ client:
 
 - `tls.hello` issues `Hello(socket, room)` with `room` 253. The server stages the
   ClientHello's server name with `provide.fill` and answers `Count(n)`, or `Failed(e)`.
+  A served `Hello` has no ALPN offers unless the script stages them: a second
+  `provide.fill` stages the offers in wire form (RFC 7301 §3.1's `ProtocolNameList`
+  body), and bytes that do not tile into nonempty names fail the server.
   The staged bytes must be empty (no name) or a name `tls.server_name` could return under
   the OS provider: lower-case, no trailing dot, not an IP address, at most 253 bytes, a
   DNS name by rustls's rule. Any other bytes, or `n` other than their length, fail the
@@ -2031,7 +2050,72 @@ A failed `accept` releases the socket. The same provenance and sink restrictions
 apply to served sockets. After `accept` the provider serves plaintext I/O as
 for a client half (TLS-4).
 
+### TLS-10: Rotation
+
+Every secret or certificate a running program replaces while it serves follows one
+lifecycle, implemented once in std's `rotate` module. A **material** is the value that
+rotates together with what a holder needs to use it: a chain and its key, a credential
+set, a key set.
+
+```hirsel unbuilt
+// package std, module rotate
+pub type ProofError: send = Refused(String) | TimedOut
+pub type Kept: send = Unproven(ProofError) | Expired
+pub type Proof[M] = fn(M) -> Result[(), ProofError] waits
+
+pub fn install[M](slot: Latest[M], take next: M, proof: Proof[M], expires_ns: u64, now_ns: u64) -> Result[(), Kept] waits
+```
+
+`install` runs `proof(next)`. On `Ok` with `now_ns < expires_ns` it publishes `next` to
+`slot` and returns `Ok`. Otherwise it drops `next`, leaves `slot` as it is, and says why:
+`Unproven(e)` for a failed proof, `Expired` for a replacement that had already expired.
+It reads no clock: the caller supplies `now_ns`, and `expires_ns` is `u64` max for
+material that does not expire.
+
+The five rules:
+
+1. **Prove, then install.** A replacement is installed only after a proof of use that is
+   specific to the material has succeeded with that replacement. Parsing is not a proof.
+2. **Never a gap.** The installed material stays in use until a replacement is installed.
+   Material that cannot work once expired, such as a credential, is dropped at its expiry
+   and its holders then fail in their own terms. A served certificate stays installed
+   past its expiry, because it is still the best answer for its name, and the owner's
+   status says `Expired`.
+3. **Install is a publish, never a restart.** Holders read the `Latest` value once per
+   use. A use in flight keeps what it read, and its own `secret.share` of any key, until
+   it ends. No process and no Place restarts to take a replacement.
+4. **The next attempt survives a restart where a Store exists.** The owner keeps the time
+   of its next attempt and its attempt count in a row when it has a Store, and in memory
+   otherwise. Each failure doubles the delay from a named initial value up to a named
+   cap. A source that states a wait (`Retry-After`) sets a floor under the delay.
+5. **Inside the emergency fraction the status says so.** Each material names the last
+   fraction of its lifetime in which a missing replacement is reported at the owner's
+   status root, whatever the retry schedule says.
+
+| material | proof of use | owner |
+|---|---|---|
+| a served certificate and its key | the chain parses, the leaf covers the row's names, and a signature the key makes over a fresh probe verifies under the leaf's public key | the ingress ([Certs](certs.md#cert-5-the-ingress-installs-by-proof)) |
+| bucket credentials (`cred.Credentials`) | a signed bucket `HEAD` | the object client (TLS-7) |
+| a WebTransport browser identity | the key signs a probe that the certificate's public key verifies | the WebTransport endpoint ([`rotate`](webtransport.md)) |
+| JWKS verification keys | the set parses within its size limit and holds a usable key | the Runner's Issuer (RUNNER-SPEC §15) |
+| the edge KEK | it unwraps the canary blob of its generation | the ingress and `certs@1` ([CERT-6](certs.md#cert-6-keys-at-rest-and-the-edge-kek)) |
+
+**The one exception.** A `Secret` or `Cred` that a program receives as an entry grant
+(TLS-5) is read once, before the run starts. A new value for it reaches the program only
+through a new start. The lifecycle above covers material a program obtains while it
+runs. The edge KEK is entry-granted, so a new generation is taken by a start, and rule 3
+holds for it only in this form: no certificate, credential or key set waits on that start
+(CERT-6).
+
 ## Laws
+
+- **`rotate_prove_then_install`** (class-wide over every material in TLS-10's table).
+  It catches an unproven replacement that is installed, and an installed material that
+  is dropped before its replacement works. For every sequence of good, unproven,
+  expired-on-arrival and failed replacements, the material installed at each instant
+  passed its proof, and at no instant is none installed while an unexpired one exists.
+  *Oracle:* a pure model of the five rules. The cases join the credential refresh cases
+  in `core/std/tests/object_credentials.hirsel`, one material at a time.
 
 - [TLS runtime laws](../../crates/hirsel-core-rt/src/tls/tests.rs)
 - [TLS server laws](../../crates/hirsel-core-rt/src/tls/tests/server.rs)

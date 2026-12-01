@@ -276,7 +276,7 @@ address in subjectAltName.
 the Unix second before which the server rotates. The deadline derives from the credential's
 validity and [`place.webtransport.cert_rotate`](../operator-settings.md#place-webtransport-cert-rotate).
 An explicit age at or after expiry refuses before minting a key. `rotate` promotes the next identity for new handshakes
-and installs the supplied successor. Established connections retain their identity.
+and installs the supplied successor, under the rotation lifecycle of [TLS-10](tls.md#tls-10-rotation). Established connections retain their identity.
 A new connection pinned only to the retired certificate receives `Refused(Pin)`.
 
 ## Settings
