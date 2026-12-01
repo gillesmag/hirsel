@@ -50,7 +50,7 @@ pub use optimized_ir::*;
 use oracle::printed_oracle;
 use partition::{Analyses, Foreign, ForeignBody, bodies, define_static, foreign_symbols, prepare};
 #[cfg(hirsel_lazy_core)]
-pub(crate) use partition::{LowerPartition, Visit, emit_release_unit};
+pub(crate) use partition::{LowerPartition, emit_release_unit};
 mod scalar;
 mod simd;
 mod sink;

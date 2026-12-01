@@ -200,12 +200,9 @@ pub struct ReleaseSites {
     pub debug_sites: Vec<hirsel_core_ir::source::ReleaseSite>,
 }
 
-/// Prepare the joined release `module`, then hand each partition to `each`
-/// on up to `workers` threads, the caller's among them. A unit over `bound`
-/// Core instructions has independently cached partitions. Calling
-/// `ReleasePartition::lower` on a miss is the only LLVM lowering; a partition
-/// lowered on any thread is the same, and `index` is its place in link order.
-#[allow(clippy::too_many_arguments)]
+/// Prepare the joined release `module`, then visit it in link order. A unit
+/// over `bound` Core instructions has independently cached partitions.
+/// Calling `ReleasePartition::lower` on a miss is the only LLVM lowering.
 pub fn lower_release(
     module: hirsel_core_ir::Module,
     facts: &hirsel_core_ir::roles::Facts,
@@ -213,8 +210,7 @@ pub fn lower_release(
     observe_charge: bool,
     closed_executable: bool,
     bound: usize,
-    workers: usize,
-    each: &(dyn Fn(ReleasePartition<'_>) -> Result<(), String> + Sync),
+    each: &mut dyn FnMut(ReleasePartition<'_>) -> Result<(), String>,
 ) -> Result<(), String> {
     let neutral = core::step_neutral_program(&[&module]);
     let number_sites = match target.arch() {
@@ -229,23 +225,13 @@ pub fn lower_release(
         number_sites,
         &neutral,
         bound,
-        workers,
-        &|visit| {
-            each(ReleasePartition {
-                index: visit.index,
-                key: visit.key,
-                lower: visit.lower,
-                target,
-            })
-        },
+        &mut |key, lower| each(ReleasePartition { key, lower, target }),
     )
     .map_err(|error| error.to_string())
 }
 
 /// A release partition prepared in CoreIR.
 pub struct ReleasePartition<'a> {
-    /// Its place in the unit's link order.
-    pub index: usize,
     /// The lowering input's key, present when this unit was partitioned and
     /// the printed oracle does not need to inspect fresh modules.
     pub key: Option<hirsel_core_ids::ContentHash>,

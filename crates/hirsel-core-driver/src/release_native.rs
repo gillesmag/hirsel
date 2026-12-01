@@ -11,15 +11,8 @@
 //! held, and its object is cut per part. An unchanged definition is generated
 //! once, whichever program and build reached it.
 use super::*;
-#[path = "release_partitioning.rs"]
-mod partitioning;
 use super::{recipe_build::Unit, std_release::StdSide};
 use hirsel_core_ir::{Callee, FuncId, RtOp};
-#[cfg(test)]
-pub(crate) use partitioning::{
-    PARTITION_PEAK, RELEASE_BUDGET, RELEASE_JOBS, RELEASE_LOWERED, RELEASE_PARTITION, RELEASE_PEAK,
-};
-use partitioning::{partition_bound, partition_workers};
 use serde::{Deserialize, Serialize};
 
 /// The release unit's key: its inputs and the role facts each unit consumed.
@@ -617,13 +610,9 @@ fn emit_release_image(
         shared,
         remote: remote.as_deref(),
     };
-    // A set: the order entries were reached in, or which of them is the
-    // root, changes no partition's bytes, so it changes no key.
     let exports: Vec<String> = std::iter::once(instance)
         .chain(entered)
         .map(Identity::symbol)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
         .collect();
     let printed = std::env::var_os("HIRSEL_LLVM_PRINTED_ORACLE").is_some();
     let cached = if printed {
@@ -635,79 +624,9 @@ fn emit_release_image(
         Some(hit) => hit,
         None => {
             let ([module], facts) = core.take().expect("the Core unit is not yet lowered");
-            // A partition's bytes are a function of its lowering input, the
-            // generator, the std it is lowered over, whether the image is
-            // closed, and which of its symbols the image exports (`exports`
-            // keep default visibility; every other body is hidden). The
-            // root entry reaches a partition only through `exports`.
-            let partition_key = |input| {
-                crate::native::key(
-                    "hirsel.core-release-partition.v3",
-                    &(
-                        &generator,
-                        &exports,
-                        std_key,
-                        lent_key,
-                        closed_executable,
-                        input,
-                    ),
-                )
-            };
-            let workers = partition_workers();
-            // The partitions lowering now, which share the jobs.
-            let running = std::sync::atomic::AtomicUsize::new(0);
-            #[cfg(test)]
-            let peak = std::sync::atomic::AtomicUsize::new(0);
-            let lent = std::sync::Mutex::new(None::<std::sync::Arc<Vec<u8>>>);
-            #[cfg(test)]
-            let lowered_partitions = std::sync::atomic::AtomicUsize::new(0);
-            let made = std::sync::Mutex::new(BTreeMap::new());
-            let partition = |partition: hirsel_llvm_lazy::ReleasePartition<'_>| {
-                let key = partition.key.map(partition_key).transpose()?;
-                if let Some(key) = key
-                    && let Some(hit) = load_parts(store, key, true)?
-                {
-                    return Ok::<_, NativeStop>(hit);
-                }
-                #[cfg(test)]
-                lowered_partitions.fetch_add(
-                    usize::from(key.is_some()),
-                    std::sync::atomic::Ordering::Relaxed,
-                );
-                let bytes = {
-                    let mut lent = lent.lock().unwrap_or_else(|e| e.into_inner());
-                    match &*lent {
-                        Some(bytes) => bytes.clone(),
-                        None => lent.insert(std::sync::Arc::new(std.lent_bytes()?)).clone(),
-                    }
-                };
-                let lend = if bytes.is_empty() {
-                    hirsel_llvm_lazy::Lend::None
-                } else {
-                    hirsel_llvm_lazy::Lend::Borrow(&bytes)
-                };
-                let beside = running.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-                #[cfg(test)]
-                peak.fetch_max(beside, std::sync::atomic::Ordering::SeqCst);
-                // The partitions lowered beside this one share the jobs.
-                let jobs = (jobs / beside as u32).max(1);
-                let generated = partition
-                    .lower()
-                    .map_err(emit)
-                    .and_then(|(lowered, sites)| {
-                        generation
-                            .parts(|held| lowered.emit(&exports, jobs, held, lend), &emit)
-                            .map(|parts| (parts, sites))
-                    });
-                running.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-                let ((mut record, held), sites) = generated?;
-                record.sites = sites.sites;
-                record.debug_sites = sites.debug_sites;
-                if let Some(key) = key {
-                    store.put_keyed_value(key, &record)?;
-                }
-                Ok((record, held))
-            };
+            let mut joined = Joined::default();
+            let mut stop = None;
+            let mut lent = None;
             let lowered = hirsel_llvm_lazy::lower_release(
                 module,
                 &facts[0],
@@ -715,34 +634,59 @@ fn emit_release_image(
                 options.logical_charge_report.is_some(),
                 closed_executable,
                 partition_bound(),
-                workers,
-                // Each partition's parts, or its stop, by its place in link order.
-                &|visit| {
-                    let index = visit.index;
-                    let result = partition(visit);
-                    let stopped = result.is_err();
-                    made.lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert(index, result);
-                    match stopped {
-                        true => Err("a release partition stopped".into()),
-                        false => Ok(()),
+                &mut |partition| {
+                    let made = (|| {
+                        let key = partition
+                            .key
+                            .map(|input| {
+                                crate::native::key(
+                                    "hirsel.core-release-partition.v2",
+                                    &(
+                                        &generator,
+                                        instance,
+                                        std_key,
+                                        lent_key,
+                                        closed_executable,
+                                        input,
+                                    ),
+                                )
+                            })
+                            .transpose()?;
+                        if let Some(key) = key
+                            && let Some(hit) = load_parts(store, key, true)?
+                        {
+                            return Ok(hit);
+                        }
+                        #[cfg(test)]
+                        RELEASE_LOWERED.set(RELEASE_LOWERED.get() + usize::from(key.is_some()));
+                        let bytes = match &mut lent {
+                            Some(bytes) => bytes,
+                            empty => empty.insert(std.lent_bytes()?),
+                        };
+                        let lend = if bytes.is_empty() {
+                            hirsel_llvm_lazy::Lend::None
+                        } else {
+                            hirsel_llvm_lazy::Lend::Borrow(bytes)
+                        };
+                        let (lowered, sites) = partition.lower().map_err(emit)?;
+                        let (mut record, held) = generation
+                            .parts(|held| lowered.emit(&exports, jobs, held, lend), &emit)?;
+                        record.sites = sites.sites;
+                        record.debug_sites = sites.debug_sites;
+                        if let Some(key) = key {
+                            store.put_keyed_value(key, &record)?;
+                        }
+                        Ok::<_, NativeStop>((record, held))
+                    })();
+                    match made {
+                        Ok((record, held)) => Ok(joined.add(record, held)),
+                        Err(error) => {
+                            stop = Some(error);
+                            Err("a release partition stopped".into())
+                        }
                     }
                 },
             );
-            #[cfg(test)]
-            RELEASE_LOWERED.set(RELEASE_LOWERED.get() + lowered_partitions.into_inner());
-            #[cfg(test)]
-            RELEASE_PEAK.set(RELEASE_PEAK.get().max(peak.into_inner()));
-            let made = made.into_inner().unwrap_or_else(|e| e.into_inner());
-            let mut joined = Joined::default();
-            let mut stop = None;
-            for (_, made) in made {
-                match made {
-                    Ok((record, held)) => joined.add(record, held),
-                    Err(error) => stop = stop.or(Some(error)),
-                }
-            }
             if let Some(error) = stop {
                 return Err(error);
             }
@@ -963,4 +907,24 @@ mod tests {
             );
         }
     }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static RELEASE_LOWERED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The partition bound in place of [`partition_instructions`]: a test
+    /// lowers a small unit in partitions.
+    ///
+    /// [`partition_instructions`]: hirsel_llvm_lazy::core::partition_instructions
+    pub(crate) static RELEASE_PARTITION: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// The size above which the direct release unit lowers in partitions
+/// ([`hirsel_llvm_lazy::core::partition_instructions`]), or a test's.
+fn partition_bound() -> usize {
+    #[cfg(test)]
+    if let Some(bound) = RELEASE_PARTITION.get() {
+        return bound;
+    }
+    hirsel_llvm_lazy::core::partition_instructions()
 }
