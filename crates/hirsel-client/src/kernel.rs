@@ -122,7 +122,7 @@ fn fates(publication: &Publication) -> &[Fate] {
         Publication::Batch(batch) => &batch.fates,
         Publication::Gap(gap) => &gap.fates,
         Publication::Ended(end) => &end.fates,
-        Publication::Room(_) => &[],
+        Publication::Room(_) | Publication::Latest(..) => &[],
     }
 }
 
@@ -186,6 +186,9 @@ pub struct ClientState {
     window: Option<WindowWant>,
     intents: Vec<Intent>,
     lanes: Vec<Lane>,
+    /// The stream whose latest position the host asked for, and whether this connection has
+    /// sent the `Latest` frame. The Runner allows one outstanding per session.
+    latest: Option<(StreamId, bool)>,
     next_lane: u64,
     next_intent: u64,
     open: Option<Open>,
@@ -228,6 +231,7 @@ impl ClientState {
             window: None,
             intents: Vec::new(),
             lanes: Vec::new(),
+            latest: None,
             next_lane: 0,
             next_intent: 1,
             open: None,
@@ -262,13 +266,17 @@ impl ClientState {
         self.version
     }
 
-    /// Names the stream of the session's first lane, for a host that repeats a call it made
-    /// in an earlier process. Without it the lane's stream is leased at the Runner's time. A
-    /// named stream is never given up for its age: the Runner answers for its history.
-    pub fn name_stream(&mut self, stream: StreamId) {
+    /// Names the stream of the session's first lane and the position its next call takes, for
+    /// a host that repeats or continues calls it made in an earlier process. Position 0 starts
+    /// the stream; the position `Publication::Latest` reported resends that call, and each
+    /// recorded reply moves the lane one on. Without it the lane's stream is leased at the
+    /// Runner's time. A named stream is never given up for its age: the Runner answers for
+    /// its history.
+    pub fn name_stream(&mut self, stream: StreamId, position: u64) {
         if self.lanes.is_empty() {
             let mut lane = Lane::new(self.next_lane, stream);
             lane.named = true;
+            lane.position = position;
             self.lanes.push(lane);
             self.next_lane += 1;
         }
@@ -666,6 +674,12 @@ impl ClientState {
                     }
                     // Nothing is retained here, so there is nothing to acknowledge.
                     HostCommand::Acknowledge(_) => return refuse(EndReason::Malformed),
+                    HostCommand::Latest(stream) => {
+                        if self.latest.is_some() {
+                            return refuse(EndReason::Malformed);
+                        }
+                        self.latest = Some((stream, false));
+                    }
                     _ => {}
                 }
                 if self.phase == Phase::Ready {
@@ -833,6 +847,7 @@ impl ClientState {
             self.effect(DriverRequest::Hangup, effects);
         }
         self.subscriptions.clear();
+        self.latest = None;
         let mut owed = settled;
         owed.extend(self.unknown_fates(false, true));
         let size = Size {

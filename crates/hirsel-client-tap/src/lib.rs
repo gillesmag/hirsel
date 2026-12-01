@@ -44,7 +44,7 @@ impl TapProjection {
     /// edits, Gap and Ended drop.
     pub fn fold(&mut self, unit: &Publication) {
         let fates: &[Fate] = match unit {
-            Publication::Room(_) => return,
+            Publication::Room(_) | Publication::Latest(..) => return,
             Publication::Batch(batch) => {
                 if batch.version.is_some() {
                     self.version = batch.version;

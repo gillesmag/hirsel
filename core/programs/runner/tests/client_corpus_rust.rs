@@ -834,6 +834,7 @@ fn run(args: &[String]) -> Law {
     if let Some(url) = args.get(3) {
         let live = live(url)?;
         live_feature(&live, events, emit)?;
+        latest_and_named_stream(&live, emit)?;
         #[cfg(hirsel_tap)]
         tap_laws::tap_laws(&live, events, emit)?;
         room_feature(&live, room)?;

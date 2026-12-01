@@ -100,6 +100,9 @@ public struct ClientState: Sendable {
     private var nextLane: UInt64 = 0
     private var nextIntent: UInt64 = 1
     private var open: Open?
+    /// The stream whose latest position the host asked for, and whether this connection carries
+    /// the ask. One is outstanding at a time.
+    private var latest: (stream: StreamId, sent: Bool)?
     private var queued: [Unit] = []
     private var used: Budget = .zero
     private var held: [UInt64: Budget] = [:]
@@ -288,6 +291,9 @@ public struct ClientState: Sendable {
             case .acknowledge:
                 // Nothing is retained in session memory.
                 return (nil, .malformed)
+            case let .latest(stream):
+                guard latest == nil else { return (nil, .malformed) }
+                latest = (stream, false)
             default:
                 break
             }
@@ -424,6 +430,14 @@ public struct ClientState: Sendable {
         case let (.ready, .live(parts)):
             let mapped = try parts.compactMap { try apply($0, arrivalUs) }
             if !mapped.isEmpty { try enqueue(.room(mapped), bytes, 0, [], &effects) }
+        case let (.ready, .latestPosition(stream, answer)):
+            // The answer names the stream of the one ask this connection carries.
+            guard let asked = latest, asked.sent, asked.stream == stream,
+                  answer.map({ $0.item1.count == 32 }) ?? true
+            else { throw HirselCodecError.invalidTag }
+            latest = nil
+            try enqueue(.latest(stream, answer.map { .init(item0: $0.item0, item1: $0.item1) }),
+                        bytes, 0, [], &effects)
         default:
             throw HirselCodecError.invalidTag
         }
@@ -443,6 +457,10 @@ public struct ClientState: Sendable {
             nextWire += 1
             subscriptions[index].wire = wire
             send(.subscribe(wire, slot, sub.arguments, nil), &effects)
+        }
+        if let asked = latest, !asked.sent {
+            latest?.sent = true
+            send(.latest(asked.stream), &effects)
         }
 
         guard let credit else { return }
@@ -718,6 +736,8 @@ public struct ClientState: Sendable {
             return
         }
         phase = .offline
+        // The read changes nothing, so the next connection asks again.
+        latest?.sent = false
         entries.removeAll()
         let affected = invalidate(&effects)
         let fates = unknownFates(nonReplayableOnly: true)
@@ -775,6 +795,7 @@ public struct ClientState: Sendable {
         if attempt != nil { _ = effect(.hangup, &effects) }
         attempt = nil
         subscriptions.removeAll()
+        latest = nil
         let owed = settled + unknownFates(includeQueued: true)
         let size = Budget(bytes: 0, work: UInt64(owed.count))
         queued.append(Unit(publication: .ended(PublishedEnd(reason: reason, fates: owed)), budget: size, fates: owed))

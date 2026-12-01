@@ -539,7 +539,7 @@ fn wire_decode(b: Bytes, remaining: CreditAmount) -> Result[(Frame, Option[Credi
         return Error(1007u16)
     }
     let tag: u32 = list.word_le(b, 0u64)
-    if tag > 3u32 && tag != 9u32 && tag != 10u32 && tag != 12u32 && tag != 17u32 {
+    if tag > 3u32 && tag != 9u32 && tag != 10u32 && tag != 12u32 && tag != 17u32 && tag != 19u32 {
         return Error(1007u16)
     }
     let cost = if tag == 1u32 {

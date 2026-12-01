@@ -21,7 +21,7 @@ Generated Place code depends on exactly one version of the kernel source in each
 | handle | The u32 the host chooses in `HostCommand.Subscribe`. It names a subscription for as long as the host keeps it. |
 | wire subscription ID | The u32 the step sends in a `Subscribe` frame. Runner requires each to be higher than the last on a connection. |
 | instance | One handle bound to one wire subscription ID. Runner numbers content by instance (RUNNER-SPEC §3 "Subscription instances"). |
-| unit | One whole `Batch`, `Gap`, `Ended` or `Room` publication. |
+| unit | One whole `Batch`, `Gap`, `Ended`, `Room` or `Latest` publication. |
 | head | The oldest unit the host has not pulled. |
 | tick | One `Pull` command and the budget it carries. |
 | page | A pulled unit and its ID. The host holds it until it releases that ID. |
@@ -79,6 +79,10 @@ Runner rule 9 keeps a session's frame versions from decreasing. Several units ca
 A host that waits for repaired rows must match four things: the Place, its history, the principal and the live handle. It must also set a deadline. A successful Fate alone does not satisfy the wait.
 
 Recovery resends with the original authorized identity, position and arguments. A request mismatch has one form, Runner's `Refused(RequestMismatch)`, and the step has no local variant for it. A received `InDoubt` for a stored call is a protocol error. Before Welcome, `SubjectTooLong(limit, actual)` ends the attempt and reports both byte counts. The client keeps this refusal when the accompanying Close arrives and does not retry. The step reports `LocallyUnknown` for sent work whose outcome can no longer be recovered. A new submission is a new intent.
+
+**Latest position.** The host command `Latest(stream)` asks the Place for the latest completed position of one of the Caller's streams (STORE-SPEC §1.8, RUNNER-SPEC §3 "Latest"). The step sends the `Latest` frame once the session is ready and publishes the answer as the unit `Latest(stream, latest)`, where `latest` is the position and its 32-byte request digest, or absent when the Store holds no row for the stream. The unit carries no Fate; its `bytes` is the answer frame's length and its `work` is 0. The read takes no call credit and changes nothing, so after a transport loss the step asks again on the next connection. One ask is outstanding at a time, as Runner allows one per session: the step refuses a second `Latest` command with `Malformed` until the answer is published. A `LatestPosition` frame that answers no outstanding ask, names another stream or carries a digest of another length is a protocol error.
+
+A host that repeats or continues calls an earlier process made names their stream and the position its next call takes. The Rust kernel exposes this as `name_stream(stream, position)` on the session state, before the session's first call. Position 0 starts the stream, and the position a `Latest` unit reported resends that call (§4 "Recovery resends"). Each recorded reply moves the stream one position on. The TypeScript and Swift kernels lease every stream themselves and have no named stream.
 
 ## 5. Room
 

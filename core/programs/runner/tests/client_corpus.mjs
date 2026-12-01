@@ -179,7 +179,7 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
       // The recorded calls overlap, so each takes its own queue.
       const pending=p.h.client.call(wants[item.slot],item.arg,x=>x,{queue:item.stream.n+':'+item.p});
       const stop=p.h.client.observe(unit=>{
-        if(unit.tag==='Room')return;
+        if(unit.tag==='Room'||unit.tag==='Latest')return;
         const fate=unit.fates.find(row=>row.intent===pending.intent);
         if(fate){ record.deliveryVersion=fate.deliveryVersion; stop(); }
       });

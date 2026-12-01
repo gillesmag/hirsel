@@ -29,8 +29,8 @@ pub const BAD_KIND: &[(&str, u32)] = &[
 /// CLIENT-SPEC section 7. `core/tools/client_corpus.py --check` recomputes this from the
 /// spec, the frame schema, the step schema and the executed corpus manifest.
 pub const CLIENT_CONTRACT_DIGEST: Option<[u8; 32]> = Some([
-    0xd7, 0x93, 0xef, 0x6c, 0x20, 0xf3, 0x59, 0xf3, 0xa0, 0x59, 0x83, 0x5e, 0x8e, 0x75, 0x50, 0x3d,
-    0xab, 0xf3, 0x7f, 0xfe, 0xcf, 0x49, 0xc0, 0x31, 0x7c, 0x72, 0xd9, 0xc9, 0xff, 0xc7, 0x30, 0x8d,
+    0x90, 0x74, 0xa1, 0xd7, 0x73, 0xab, 0xa1, 0x31, 0x23, 0x5d, 0x1d, 0xc6, 0x2c, 0x7c, 0xb7, 0x11,
+    0x32, 0xb9, 0xc2, 0xc5, 0x49, 0xd6, 0x8c, 0x9c, 0x92, 0x7b, 0x5a, 0x4c, 0xdb, 0xc8, 0xf4, 0x0a,
 ]);
 
 pub struct ClientSchema {
@@ -140,14 +140,15 @@ impl ClientSchema {
             "Batch"[batch],
             "Gap"[gap],
             "Ended"[ended],
-            "Room"[list(&part)]
+            "Room"[list(&part)],
+            "Latest"[stream, option(&json!([18, [u64_ty, bytes]]))]
         );
         let page = record!(defs, "Page", "id":u64_ty, "unit":publication);
         let pull = sum!(defs, "PullResult", "Empty"[], "NeedBudget"[budget], "Page"[page]);
         let host = sum!(defs, "HostCommand", "Open"[config], "Call"[bytes,want,bytes,option(&u32_ty),bytes],
             "Subscribe"[u32_ty,want,bytes], "Unsubscribe"[u32_ty], "Set"[u32_ty,option(&bytes)],
             "Send"[u32_ty,option(&u32_ty),bytes], "Detach"[bytes], "Pull"[budget], "Release"[u64_ty], "Close"[], "Reconnect"[],
-            "Acknowledge"[bytes]);
+            "Acknowledge"[bytes], "Latest"[stream]);
         let stream_state = record!(defs, "StreamState", "stream":stream, "next":u64_ty, "retired":json!([1]), "pending":option(&pending));
         let snapshot =
             record!(defs, "RecoverySnapshot", "generation":u64_ty, "streams":list(&stream_state));

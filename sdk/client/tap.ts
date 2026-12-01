@@ -79,7 +79,7 @@ function forget(projection: Projection, intents?: readonly string[]): void {
 
 /** Applies one published unit. CLIENT-SPEC §2: Complete replaces from empty, Delta edits, Gap and Ended drop. */
 export function fold(projection: Projection, unit: Publication): void {
-  if (unit.tag === 'Room') return;
+  if (unit.tag === 'Room' || unit.tag === 'Latest') return;
   for (const {intent} of unit.value.fates) {
     const at = projection.pending.indexOf(hex(intent));
     if (at >= 0) projection.pending.splice(at, 1);
@@ -157,6 +157,7 @@ function outcomeName(fate: Extract<Publication, {tag: 'Batch'}>['value']['fates'
 
 function summary(id: bigint, unit: Publication): PageSummary {
   if (unit.tag === 'Room') return {id: String(id), unit: unit.tag, handles: unit.value.map(part => part.sub), fates: []};
+  if (unit.tag === 'Latest') return {id: String(id), unit: unit.tag, handles: [], fates: []};
   const fates = unit.value.fates.map(fate => ({intent: hex(fate.intent), outcome: outcomeName(fate),
     ...(fate.outcome.tag === 'Runner' && {deliveryVersion: String(fate.outcome.values[1])})}));
   if (unit.tag === 'Batch') {

@@ -3,7 +3,7 @@ type Welcome = Extract<Frame, {
     tag: 'Welcome';
 }>;
 type Update = Extract<Frame, {
-    tag: 'Batch' | 'Reset' | 'Live' | 'Ended' | 'SendCredit';
+    tag: 'Batch' | 'Reset' | 'Live' | 'Ended' | 'SendCredit' | 'LatestPosition';
 }>;
 type Credential = {
     bytes: Uint8Array;

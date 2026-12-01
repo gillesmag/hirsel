@@ -28,7 +28,7 @@ public struct TapProjection: Codable, Equatable, Sendable {
     public mutating func fold(_ unit: Publication) {
         let fates: [Fate]
         switch unit {
-        case .room: return
+        case .room, .latest: return
         case let .batch(batch):
             fates = batch.fates
             if let version = batch.version { self.version = version }

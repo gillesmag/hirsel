@@ -46,7 +46,7 @@ impl View {
                 EndReason::Subscription(handle, _) => drop(self.images.remove(handle)),
                 _ => self.images.clear(),
             },
-            Publication::Room(_) => {}
+            Publication::Room(_) | Publication::Latest(..) => {}
         }
         self.unit = Some(unit);
     }
@@ -315,4 +315,77 @@ pub fn frames(live: &Live, event: &EventBinding<u8, (), u8>, write: &Emit, hz: u
         period.as_micros(),
     );
     submit(&mut session, HostCommand::Close)
+}
+
+/// Asks the Place for `stream`'s latest completed position.
+fn latest(session: &mut Driver, stream: &StreamId) -> Law<Option<(u64, Vec<u8>)>> {
+    submit(session, HostCommand::Latest(stream.clone()))?;
+    loop {
+        match unit(session)? {
+            Publication::Latest(answered, latest) if answered == *stream => return Ok(latest),
+            Publication::Latest(other, _) => return Err(format!("Latest answered another stream {other:?}")),
+            Publication::Batch(_) | Publication::Gap(_) => {}
+            other => return Err(format!("Latest went unanswered: {other:?}")),
+        }
+    }
+}
+
+/// The one Fate of a call, as the Runner answered it.
+fn answer(session: &mut Driver, id: Vec<u8>) -> Law<Outcome> {
+    loop {
+        let fates = match unit(session)? {
+            Publication::Batch(batch) => batch.fates,
+            Publication::Gap(gap) => gap.fates,
+            other => return Err(format!("call went unanswered: {other:?}")),
+        };
+        if let Some(Fate { outcome: FateOutcome::Runner(outcome, _), .. }) = fates.into_iter().find(|f| f.intent == id) {
+            return Ok(outcome);
+        }
+    }
+}
+
+/// CLIENT-SPEC §4 "Latest position": `Latest` reads what the Runner holds for a stream, and a
+/// stream named at position q sends its next call at q. The oracle is the Runner's own answer:
+/// a call at position 1 of a stream whose latest is 0 is admitted, where position 0 with other
+/// arguments is a `RequestMismatch` and a fresh stream at 1 is `HistoryUnavailable`.
+pub fn latest_and_named_stream(live: &Live, write: &Emit) -> Law {
+    let place = &live.place;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?;
+    let stream = StreamId { t: now.as_millis() as u64, n: u64::from(now.subsec_nanos()) | 1 << 40 };
+
+    let mut first = live.session(b"allow");
+    submit(&mut first, HostCommand::Open(config()))?;
+    require(latest(&mut first, &stream)?.is_none(), "a stream nothing ran on has a latest position")?;
+    first.state_mut().name_stream(stream.clone(), 0);
+    submit(&mut first, codec(write.command(place, vec![1], &9, 10_000))?)?;
+    require(
+        matches!(answer(&mut first, vec![1])?, Outcome::Returned(_)),
+        "the first call on a named stream was not applied",
+    )?;
+    let Some((0, digest)) = latest(&mut first, &stream)? else {
+        return Err("the call at position 0 is not the stream's latest".into());
+    };
+    require(digest.len() == 32, "the request digest is not a SHA-256")?;
+    submit(&mut first, HostCommand::Close)?;
+
+    // A later process continues the stream at the position after the one the Place reports.
+    let mut next = live.session(b"allow");
+    submit(&mut next, HostCommand::Open(config()))?;
+    let Some((q, _)) = latest(&mut next, &stream)? else {
+        return Err("the stream lost its latest position".into());
+    };
+    next.state_mut().name_stream(stream.clone(), q + 1);
+    submit(&mut next, codec(write.command(place, vec![2], &11, 10_000))?)?;
+    let outcome = answer(&mut next, vec![2])?;
+    require(
+        matches!(outcome, Outcome::Returned(_)),
+        &format!("the call named at position {} was not applied: {outcome:?}", q + 1),
+    )?;
+    require(
+        latest(&mut next, &stream)?.map(|(p, _)| p) == Some(q + 1),
+        "the continued call did not take the named position",
+    )?;
+    submit(&mut next, HostCommand::Close)?;
+    println!("PASS Latest position and a named stream's start position");
+    Ok(())
 }

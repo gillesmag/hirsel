@@ -193,6 +193,9 @@ export class Client extends Session implements EventTransport {
           this.stableTimer = this.arm(Math.max(0, stableMs - (this.clock.now() - action.welcomedAt)),
             () => this.post({tag: 'StableElapsed', epoch, at: this.clock.now()}));
           this.probe?.start();
+          // An ask the session did not answer is sent again; the read changes nothing.
+          if (action.effect?.request.tag === 'Send')
+            await this.send(action.effect.request.value, epoch, action.effect.operation);
           await this.startSession(epoch);
           break;
         case 'Update': await this.publications.receive(action.frame, epoch); break;
@@ -339,6 +342,18 @@ export class Client extends Session implements EventTransport {
   }
   observe(listener: (unit: Publication) => void): () => void {
     return this.publications.observe(listener);
+  }
+  /**
+   * Asks the Place for the latest completed position of the Caller's `stream`. The answer is
+   * published as a `Latest` unit. One ask is outstanding at a time: a second throws
+   * `ClientError('LatestOutstanding')`.
+   */
+  latest(stream: StreamId): void {
+    const {refusal, effects} = this.reduce({tag: 'Host', value: {tag: 'Latest', value: stream}});
+    if (refusal.tag === 'Some') throw new ClientError('LatestOutstanding');
+    for (const {operation, request} of effects) {
+      if (request.tag === 'Send') void this.send(request.value, this.phase.epoch, operation);
+    }
   }
 
   private async startSession(epoch: number): Promise<void> {

@@ -86,7 +86,7 @@ public final class ObservableSession {
         case let .ended(end):
             if case let .subscription(handle, _) = end.reason { next.images.removeValue(forKey: handle) }
             else { next.images.removeAll() }
-        case .room:
+        case .room, .latest:
             break
         }
         next.pending = pending

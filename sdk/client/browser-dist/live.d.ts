@@ -1,7 +1,7 @@
 import { type EventTransport, type Options } from './client-api.js';
 export { ClientError, SubjectTooLong, WindowRefused } from './client-api.js';
 export type { EntryKind, EventTransport, Identity, Options, State, Transport } from './client-api.js';
-import { type HttpRequest } from './persistence.js';
+import { type HttpRequest, type StreamId } from './persistence.js';
 export { CorruptState, RECOVERY_VERSION, intact, validCaller, validHttpRequest } from './persistence.js';
 export type { Clock, Socket } from './browser.js';
 export type { Caller, HttpRequest, Installation, Lease, Pending, QueueEdits, RetainedOutcome, Storage, Stored, StreamId, StreamRecord } from './persistence.js';
@@ -52,6 +52,12 @@ export declare class Client extends Session implements EventTransport {
     /** Deletes a retained intent. Rejects with `ClientError('NotRetained')` for any other. */
     acknowledge(intent: bigint): Promise<void>;
     observe(listener: (unit: Publication) => void): () => void;
+    /**
+     * Asks the Place for the latest completed position of the Caller's `stream`. The answer is
+     * published as a `Latest` unit. One ask is outstanding at a time: a second throws
+     * `ClientError('LatestOutstanding')`.
+     */
+    latest(stream: StreamId): void;
     private startSession;
     call<R>(want: Want, args: Uint8Array, decode: (bytes: Uint8Array) => R, options?: CallOptions): PendingCall<Outcome<R>>;
     /** @internal Used by generated Subscribe bindings. */

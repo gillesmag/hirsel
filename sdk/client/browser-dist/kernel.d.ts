@@ -1,5 +1,5 @@
 import { type FindWant } from './bindings.js';
-import { Frame, type Want, type WindowWant } from './protocol/frame.js';
+import { Frame, type StreamId, type Want, type WindowWant } from './protocol/frame.js';
 import type { Budget, Capability, Completion, DriverRequest, IntentPhase, Open, PendingIntent, Publication, RecoveryIdentity, Scope, StepEffect, StepInput, StepOutput, StreamState } from './protocol/step.js';
 import { type Action, type Event, type Phase, type StepContext } from './state.js';
 export { Frame } from './protocol/frame.js';
@@ -44,6 +44,7 @@ export interface KernelState {
     readonly pendingBytes: bigint;
     readonly stored: Budget;
     readonly bounds: Budget;
+    readonly latest?: StreamId;
 }
 export declare const defaultQueueBounds: Budget;
 export declare function initialState(bindings: StepContext, capabilities: readonly Capability['tag'][], wants?: Want[], identity?: Pick<Scope, 'place' | 'history'>, bounds?: Budget): KernelState;

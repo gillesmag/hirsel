@@ -145,7 +145,7 @@ impl<'a> EntryRequest<'a> {
         let mut driver = Driver::new(place, u64::from_le_bytes(random()?), dial)
             .credential(self.credential.map(<[u8]>::to_vec));
         if let Some((t, n)) = stream {
-            driver.state_mut().name_stream(wire::StreamId { t, n });
+            driver.state_mut().name_stream(wire::StreamId { t, n }, 0);
         }
         // The server's frame limit bounds every unit, and the largest is one message.
         let hard = Budget {
@@ -254,6 +254,9 @@ impl Session<'_> {
                     }))
                 }
                 Publication::Room(_) => Err("server sent Live out of order".into()),
+                Publication::Latest(..) => {
+                    Err("server sent a Latest answer nobody asked for".into())
+                }
             };
         }
     }
@@ -281,7 +284,7 @@ impl Session<'_> {
                 Publication::Batch(batch) => fates.extend(batch.fates),
                 Publication::Gap(gap) => fates.extend(gap.fates),
                 Publication::Ended(end) => fates.extend(end.fates),
-                Publication::Room(_) => {}
+                Publication::Room(_) | Publication::Latest(..) => {}
             }
         }
         Ok(Unit::Over(Over {

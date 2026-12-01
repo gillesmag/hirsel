@@ -1,7 +1,7 @@
 import type {Occurrence} from './event.js';
 import type {ImageChange} from './image.js';
 import type {Outcome, SubscriptionEnd} from './outcome.js';
-import type {Part} from './protocol/frame.js';
+import type {Part, StreamId} from './protocol/frame.js';
 import type {CapacityEnd} from './protocol/step.js';
 
 export interface Fate {
@@ -25,7 +25,10 @@ export type Publication =
   | {readonly tag: 'Gap'; readonly after?: bigint; readonly scopeChanged?: true; readonly handles: readonly number[];
       readonly events: readonly number[]; readonly fates: readonly Fate[]}
   | {readonly tag: 'Ended'; readonly handle?: number; readonly reason: SubscriptionEnd | string; readonly capacity?: CapacityEnd; readonly fates: readonly Fate[]}
-  | {readonly tag: 'Room'; readonly parts: readonly Part[]};
+  | {readonly tag: 'Room'; readonly parts: readonly Part[]}
+  // The answer to `Client.latest`: the latest completed position of the Caller's stream and its
+  // request digest, absent while the Store holds no row for the stream.
+  | {readonly tag: 'Latest'; readonly stream: StreamId; readonly latest?: {readonly position: bigint; readonly digest: Uint8Array}};
 
 export interface Publications {
   observe(listener: (unit: Publication) => void): () => void;

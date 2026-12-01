@@ -8,7 +8,7 @@ import type { Fate, Publication } from './publication.js';
 import { type Event, type Phase } from './state.js';
 import type { Subscriptions } from './subscriptions.js';
 type Update = Extract<Frame, {
-    tag: 'Batch' | 'Reset' | 'Live' | 'Ended' | 'SendCredit';
+    tag: 'Batch' | 'Reset' | 'Live' | 'Ended' | 'SendCredit' | 'LatestPosition';
 }>;
 export declare function intentBytes(intent: bigint): Uint8Array;
 export declare function codecFate({ intent, deliveryVersion, outcome, localRefusal }: Fate): CodecFate;

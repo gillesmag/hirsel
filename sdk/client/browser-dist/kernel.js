@@ -3,7 +3,7 @@
  */
 import { copyWant, indexWants } from './bindings.js';
 /**
- * @import {Want, WindowWant} from './protocol/frame.js'
+ * @import {StreamId, Want, WindowWant} from './protocol/frame.js'
  */
 import { Frame } from './protocol/frame.js';
 /**
@@ -56,7 +56,7 @@ const valid = (/**
  * @typedef {{ readonly request: DriverRequest; readonly epoch: number }} Operation
  */
 /**
- * @typedef {{ readonly bindings: StepContext; readonly identity: Pick<Scope, 'place' | 'history'>; readonly capabilities: readonly Capability['tag'][]; readonly phase: Phase; readonly queue: readonly Head[]; readonly held: ReadonlyMap<bigint, Budget>; readonly charged: Budget; readonly page: bigint; readonly operation: bigint; readonly operations: ReadonlyMap<bigint, Operation>; readonly attempt?: bigint; readonly lease?: bigint; readonly scope?: Scope; readonly streams: readonly StreamState[]; readonly open?: Open; readonly ended: boolean; readonly order: bigint; readonly wants: Want[]; readonly findWant: FindWant; readonly demand: WindowWant; readonly handles: ReadonlyMap<number, {id?: number; slot: number; args: Uint8Array}>; readonly nextWire: number; readonly pending: ReadonlyMap<bigint | string, PendingIntent>; readonly pendingBytes: bigint; readonly stored: Budget; readonly bounds: Budget }} KernelState
+ * @typedef {{ readonly bindings: StepContext; readonly identity: Pick<Scope, 'place' | 'history'>; readonly capabilities: readonly Capability['tag'][]; readonly phase: Phase; readonly queue: readonly Head[]; readonly held: ReadonlyMap<bigint, Budget>; readonly charged: Budget; readonly page: bigint; readonly operation: bigint; readonly operations: ReadonlyMap<bigint, Operation>; readonly attempt?: bigint; readonly lease?: bigint; readonly scope?: Scope; readonly streams: readonly StreamState[]; readonly open?: Open; readonly ended: boolean; readonly order: bigint; readonly wants: Want[]; readonly findWant: FindWant; readonly demand: WindowWant; readonly handles: ReadonlyMap<number, {id?: number; slot: number; args: Uint8Array}>; readonly nextWire: number; readonly pending: ReadonlyMap<bigint | string, PendingIntent>; readonly pendingBytes: bigint; readonly stored: Budget; readonly bounds: Budget; readonly latest?: StreamId }} KernelState
  */
 /**
  * @type {Budget}
@@ -153,6 +153,8 @@ function advance(state, event) {
                 break;
             }
         }
+        if (action.tag === 'BecomeReady' && state.latest)
+            request = { tag: 'Send', value: { tag: 'Latest', value: state.latest } };
         if (request) {
             const next = issue(state, request);
             state = next.state;
@@ -407,6 +409,11 @@ function capacityEnd(state, required, owed) {
     const end = { unit: { tag: 'Ended', value: { reason, fates: [] } }, cost: reserve };
     return result({ ...state, ended: true, queue: [...state.queue, end], charged: add(state.charged, reserve) }, [], [], none, some(reason));
 }
+// `Room` and `Latest` units carry no Fate.
+const fatesOf = (/**
+ * @param {Publication} unit
+ */
+(unit) => unit.tag === 'Room' || unit.tag === 'Latest' ? [] : unit.value.fates);
 /**
  * @param {KernelState} state
  * @param {Extract<KernelEvent, {tag: 'Offer'}>} arg1
@@ -415,7 +422,7 @@ function capacityEnd(state, required, owed) {
 function offer(state, { unit, frame, owed }) {
     if (!state.open || state.ended)
         return result(state);
-    const cost = frame ? frameCost(frame) : { bytes: 0n, work: BigInt(unit.tag === 'Room' ? 0 : unit.value.fates.length) };
+    const cost = frame ? frameCost(frame) : { bytes: 0n, work: BigInt(fatesOf(unit).length) };
     const { hard, reserve } = state.open;
     const capacity = subtract(hard, reserve);
     if (!fits(cost, capacity))
@@ -423,7 +430,8 @@ function offer(state, { unit, frame, owed }) {
     const charged = add(state.charged, cost);
     if (!fits(charged, capacity))
         return result(state, [], [], some({ tag: 'NeedBudget', value: cost }));
-    return result({ ...state, queue: [...state.queue, { unit, cost }], charged });
+    return result({ ...state, queue: [...state.queue, { unit, cost }], charged,
+        latest: unit.tag === 'Latest' ? undefined : state.latest });
 }
 /**
  * @param {KernelState} state
@@ -440,7 +448,7 @@ function pull(state, budget) {
         throw new RangeError('Page IDs exhausted');
     const id = state.page + 1n, held = new Map(state.held).set(id, head.cost);
     // The publication of a Fate retires its intent, or leaves it `Retained` (CLIENT-SPEC §6).
-    const settled = (head.unit.tag === 'Room' ? [] : head.unit.value.fates).map(fate => intentKey(fate.intent))
+    const settled = fatesOf(head.unit).map(fate => intentKey(fate.intent))
         .filter(key => state.pending.get(key)?.phase.tag !== 'Retained');
     return result({ ...forget(state, settled), page: id, queue, held }, [], [], some({ tag: 'Page', value: { id, unit: head.unit } }));
 }
@@ -547,6 +555,14 @@ export function step(state, input) {
                     const key = intentKey(command.value);
                     return state.pending.get(key)?.phase.tag === 'Retained' ? result(forget(state, [key]))
                         : result(state, [], [], none, some({ tag: 'Malformed' }));
+                }
+                case 'Latest': {
+                    // One ask is outstanding at a time, as the Runner allows one per session.
+                    if (state.latest)
+                        return result(state, [], [], none, some({ tag: 'Malformed' }));
+                    const next = { ...state, latest: command.value };
+                    return state.phase.tag === 'Ready' ? issue(next, { tag: 'Send', value: { tag: 'Latest', value: command.value } })
+                        : result(next);
                 }
                 case 'Subscribe': return subscribe(state, ...command.values);
                 case 'Unsubscribe': {

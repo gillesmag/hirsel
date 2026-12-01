@@ -11,7 +11,7 @@ import {current, type Event, type Phase} from './state.js';
 import type {Subscriptions} from './subscriptions.js';
 
 const maxU64 = 0xffffffffffffffffn;
-type Update = Extract<Frame, {tag: 'Batch' | 'Reset' | 'Live' | 'Ended' | 'SendCredit'}>;
+type Update = Extract<Frame, {tag: 'Batch' | 'Reset' | 'Live' | 'Ended' | 'SendCredit' | 'LatestPosition'}>;
 
 export function intentBytes(intent: bigint): Uint8Array {
   const bytes = new Uint8Array(16), view = new DataView(bytes.buffer);
@@ -65,13 +65,17 @@ export class PublicationDriver {
 
   emit(unit: Publication, frame?: Frame, groups: Extract<CodecPublication, {tag: 'Batch'}>['value']['groups'] = [],
     owed?: RecoveryIdentity[]): void {
-    const fates = unit.tag === 'Room' ? [] : unit.fates.map(codecFate);
+    const fates = unit.tag === 'Room' || unit.tag === 'Latest' ? [] : unit.fates.map(codecFate);
     const version = (at?: bigint): Option<bigint> => at === undefined ? {tag: 'None'} : {tag: 'Some', value: at};
     let encoded: CodecPublication;
     switch (unit.tag) {
       case 'Batch': encoded = {tag: 'Batch', value: {version: version(unit.version), groups, fates}}; break;
       case 'Gap': encoded = {tag: 'Gap', value: {after: version(unit.after), handles: [...unit.handles], fates}}; break;
       case 'Room': encoded = {tag: 'Room', value: [...unit.parts]}; break;
+      case 'Latest':
+        encoded = {tag: 'Latest', values: [unit.stream, unit.latest
+          ? {tag: 'Some', value: [unit.latest.position, unit.latest.digest]} : {tag: 'None'}]};
+        break;
       case 'Ended': {
         const reason: EndReason = unit.handle !== undefined && typeof unit.reason !== 'string'
           ? {tag: 'Subscription', values: [unit.handle, unit.reason]}
@@ -218,6 +222,15 @@ export class PublicationDriver {
       else this.emit({tag: 'Room', parts: incoming.parts}, frame);
     } else if (frame.tag === 'SendCredit') {
       this.subscriptions.credit.raise(frame.value);
+    } else if (frame.tag === 'LatestPosition') {
+      // The answer names the stream of the one outstanding ask; its digest is a SHA-256.
+      const [stream, answer] = frame.values, asked = this.session.state().latest;
+      const latest = answer.tag === 'Some' ? {position: answer.value[0], digest: answer.value[1]} : undefined;
+      if (!asked || asked.t !== stream.t || asked.n !== stream.n || (latest && latest.digest.byteLength !== 32)) {
+        await this.session.incompatible(1008, epoch);
+        return;
+      }
+      this.emit({tag: 'Latest', stream, ...(latest && {latest})}, frame);
     } else if (frame.tag === 'Ended') {
       const [id, reason] = frame.values;
       const sub = this.subscriptions.find(id);

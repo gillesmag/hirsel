@@ -359,7 +359,7 @@ export function signals(session, { previews: registry = {}, onError } = {}) {
             view.notify(change);
     }
     const stop = session.observe(unit => {
-        if (unit.tag !== 'Room' && unit.fates.length > 0) {
+        if (unit.tag !== 'Room' && unit.tag !== 'Latest' && unit.fates.length > 0) {
             // A failed intent is still listed, as `Retained`; a succeeded one is not.
             const retained = new Set(session.pending('arguments').filter(intent => intent.phase.tag === 'Retained')
                 .map(intent => intentKey(intent.intent)));

@@ -1,5 +1,5 @@
 import {copyWant, indexWants, type FindWant} from './bindings.js';
-import {Frame, type Want, type WindowWant} from './protocol/frame.js';
+import {Frame, type StreamId, type Want, type WindowWant} from './protocol/frame.js';
 import type {Option} from './protocol/codec.js';
 import type {
   Budget, Capability, Completion, DriverRequest, EndReason, IntentPhase, Open, PendingIntent, Publication,
@@ -61,6 +61,9 @@ export interface KernelState {
   // and their argument bytes. `bounds` limits both (CLIENT-SPEC §6 "Bounds").
   readonly stored: Budget;
   readonly bounds: Budget;
+  // The stream whose latest position the host asked for and has no answer to yet. The `Latest`
+  // frame goes out when the session is `Ready`, again after each reconnect (CLIENT-SPEC §4).
+  readonly latest?: StreamId;
 }
 export const defaultQueueBounds: Budget = {bytes: 8388608n, work: 1024n};
 
@@ -125,6 +128,7 @@ function advance(state: KernelState, event: Event): Transition {
         break;
       }
     }
+    if (action.tag === 'BecomeReady' && state.latest) request = {tag: 'Send', value: {tag: 'Latest', value: state.latest}};
     if (request) {
       const next = issue(state, request);
       state = next.state;
@@ -292,15 +296,19 @@ function capacityEnd(state: KernelState, required: Budget, owed?: RecoveryIdenti
     [], [], none, some(reason));
 }
 
+// `Room` and `Latest` units carry no Fate.
+const fatesOf = (unit: Publication) => unit.tag === 'Room' || unit.tag === 'Latest' ? [] : unit.value.fates;
+
 function offer(state: KernelState, {unit, frame, owed}: Extract<KernelEvent, {tag: 'Offer'}>): Transition {
   if (!state.open || state.ended) return result(state);
-  const cost = frame ? frameCost(frame) : {bytes: 0n, work: BigInt(unit.tag === 'Room' ? 0 : unit.value.fates.length)};
+  const cost = frame ? frameCost(frame) : {bytes: 0n, work: BigInt(fatesOf(unit).length)};
   const {hard, reserve} = state.open;
   const capacity = subtract(hard, reserve);
   if (!fits(cost, capacity)) return capacityEnd(state, cost, owed);
   const charged = add(state.charged, cost);
   if (!fits(charged, capacity)) return result(state, [], [], some({tag: 'NeedBudget', value: cost}));
-  return result({...state, queue: [...state.queue, {unit, cost}], charged});
+  return result({...state, queue: [...state.queue, {unit, cost}], charged,
+    latest: unit.tag === 'Latest' ? undefined : state.latest});
 }
 
 function pull(state: KernelState, budget: Budget): Transition {
@@ -310,7 +318,7 @@ function pull(state: KernelState, budget: Budget): Transition {
   if (state.page === maxU64) throw new RangeError('Page IDs exhausted');
   const id = state.page + 1n, held = new Map(state.held).set(id, head.cost);
   // The publication of a Fate retires its intent, or leaves it `Retained` (CLIENT-SPEC §6).
-  const settled = (head.unit.tag === 'Room' ? [] : head.unit.value.fates).map(fate => intentKey(fate.intent))
+  const settled = fatesOf(head.unit).map(fate => intentKey(fate.intent))
     .filter(key => state.pending.get(key)?.phase.tag !== 'Retained');
   return result({...forget(state, settled), page: id, queue, held}, [], [], some({tag: 'Page', value: {id, unit: head.unit}}));
 }
@@ -393,6 +401,13 @@ export function step(state: KernelState, input: KernelEvent): Transition {
           const key = intentKey(command.value);
           return state.pending.get(key)?.phase.tag === 'Retained' ? result(forget(state, [key]))
             : result(state, [], [], none, some({tag: 'Malformed'}));
+        }
+        case 'Latest': {
+          // One ask is outstanding at a time, as the Runner allows one per session.
+          if (state.latest) return result(state, [], [], none, some({tag: 'Malformed'}));
+          const next = {...state, latest: command.value};
+          return state.phase.tag === 'Ready' ? issue(next, {tag: 'Send', value: {tag: 'Latest', value: command.value}})
+            : result(next);
         }
         case 'Subscribe': return subscribe(state, ...command.values);
         case 'Unsubscribe': {

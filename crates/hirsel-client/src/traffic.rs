@@ -219,6 +219,15 @@ impl ClientState {
                     self.enqueue(Publication::Room(parts), bytes, 0, effects)?;
                 }
             }
+            (Phase::Ready, Frame::LatestPosition(stream, answer)) => {
+                // The answer to the one `Latest` this connection sent, and to no other.
+                let asked = self.latest.take();
+                let digest = answer.as_ref().is_none_or(|(_, digest)| digest.len() == 32);
+                if asked != Some((stream.clone(), true)) || !digest {
+                    return Err(CodecError::InvalidTag);
+                }
+                self.enqueue(Publication::Latest(stream, answer), bytes, 0, effects)?;
+            }
             _ => return Err(CodecError::InvalidTag),
         }
         if self.phase == Phase::Ready {
@@ -250,6 +259,13 @@ impl ClientState {
             let arguments = sub.arguments.clone();
             self.subscriptions[index].wire = Some(wire);
             self.send(Frame::Subscribe(wire, slot, arguments, None), effects);
+        }
+
+        // A read of a stream's latest position costs no call credit.
+        if let Some((stream, sent @ false)) = &mut self.latest {
+            *sent = true;
+            let frame = Frame::Latest(stream.clone());
+            self.send(frame, effects);
         }
 
         let Some(credit) = self.credit.clone() else {
@@ -673,6 +689,10 @@ impl ClientState {
         self.attempt = None;
         self.in_flight.clear();
         (self.send_credit, self.sends) = (0, 0);
+        // The read changes nothing at the Place, so the next connection asks again.
+        if let Some((_, sent)) = &mut self.latest {
+            *sent = false;
+        }
         if [1002, 1003, 1007, 1009].contains(&code) {
             self.end(EndReason::Malformed, effects, Vec::new());
             return Ok(());
