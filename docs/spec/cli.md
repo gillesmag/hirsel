@@ -19,6 +19,15 @@ one JSON line per Cut, Reset or terminal Fate. A lost reply prints
 `LocallyUnknown`. Use [the SDK specification](sdk.md#calling-an-entry-from-the-terminal)
 for flag types, JSON fields and exit status.
 
+`hirsel call --url URL --stream ID --each FILE -- ENTRY` calls a recovered
+transact entry once per line of FILE, in file order. Each line is a JSON object
+of the entry's flags. Line i (from zero) goes to position i on the stream, so
+rerunning the file resumes after the stream's latest position and applies no
+line twice. The run stops at the first entry `Error` and prints its line. The
+JSONL file is a convenience for calling an entry, not a platform format: it
+carries no reserved tables, schema numbers or index state, and Hirsel has no
+`store import`.
+
 ## Driving a Place from an agent
 
 `hirsel mcp --url ws://HOST:PORT/PATH --credential-env VAR [--allow ENTRY...]`

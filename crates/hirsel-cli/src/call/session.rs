@@ -52,6 +52,9 @@ pub(super) enum Unit {
     Batch(wire::PublishedBatch),
     /// The Runner invalidated every image at this version. The kernel subscribes again.
     Reset(Option<u64>, Vec<Fate>),
+    /// The latest completed position of the stream the session asked about, with its request
+    /// digest, or none while the Store holds no row for it.
+    Latest(Option<(u64, Vec<u8>)>),
     Over(Over),
 }
 
@@ -81,7 +84,7 @@ fn accept(_: &[u8]) -> Result<(), CodecError> {
 }
 
 impl<'a> EntryRequest<'a> {
-    /// Opens the session. `stream` names the stream of its call.
+    /// Opens the session. `stream` names the stream of its call, sent at position zero.
     pub fn open(self, stream: Option<(u64, u64)>) -> Result<Session<'a>, Error> {
         let entry = self.entry;
         let want = wire::Want {
@@ -189,8 +192,8 @@ impl Session<'_> {
         ))
     }
 
-    /// The call timeout bounds the wait for an image.
-    pub fn wait_for_image(&mut self) {
+    /// The call timeout bounds each wait: for an image, or for the next of several calls.
+    pub fn wait_again(&mut self) {
         self.deadline = Some(Instant::now() + self.request.timeout);
     }
 
@@ -254,8 +257,9 @@ impl Session<'_> {
                     }))
                 }
                 Publication::Room(_) => Err("server sent Live out of order".into()),
-                Publication::Latest(..) => {
-                    Err("server sent a Latest answer nobody asked for".into())
+                Publication::Latest(_, answer) => {
+                    self.answered = true;
+                    Ok(Unit::Latest(answer))
                 }
             };
         }
@@ -379,41 +383,76 @@ pub(super) fn call(
     argument: &[u8],
     stream: Option<(u64, u64)>,
 ) -> Result<Value, Error> {
-    let local = matches!(
-        request.entry.recovery,
-        Some(hirsel_sdk::Recovery::Unrecovered | hirsel_sdk::Recovery::Participating)
-    );
-    if local && stream.is_some() {
+    if request.local() && stream.is_some() {
         return Err("--stream is unavailable for an unrecovered transaction".into());
     }
-    u32::try_from(argument.len())?
-        .checked_add(if local { 20 } else { 36 })
-        .ok_or("argument exceeds the Call item limit")?;
-    let deadline_ms = u32::try_from(request.timeout.as_millis()).unwrap_or(u32::MAX);
-    let mut session = request.open(stream)?;
-    let want = session.want.clone();
-    session.submit(HostCommand::Call(
-        INTENT.to_vec(),
-        want,
-        argument.to_vec(),
-        Some(deadline_ms),
-        Vec::new(),
-    ))?;
-    loop {
-        let (fates, lost) = match session.next()? {
-            Unit::Batch(batch) => (batch.fates, "the session lost the reply".to_owned()),
-            Unit::Reset(_, fates) => (fates, "the session lost the reply".to_owned()),
-            Unit::Over(over) => {
-                let settled = over.fates.into_iter().find(|fate| fate.intent == INTENT);
-                return match settled {
-                    Some(fate) => session.fate(fate, &over.reason),
-                    None => Err(over.reason.into()),
-                };
+    request.open(stream)?.call(INTENT, argument)
+}
+
+impl EntryRequest<'_> {
+    /// The entry's calls take no stream position.
+    pub fn local(&self) -> bool {
+        matches!(
+            self.entry.recovery,
+            Some(hirsel_sdk::Recovery::Unrecovered | hirsel_sdk::Recovery::Participating)
+        )
+    }
+}
+
+impl Session<'_> {
+    /// Sends one call and waits for its Fate. On a named stream the call takes the lane's
+    /// position, and a recorded reply moves the lane to the next.
+    pub fn call(&mut self, intent: &[u8], argument: &[u8]) -> Result<Value, Error> {
+        u32::try_from(argument.len())?
+            .checked_add(if self.request.local() { 20 } else { 36 })
+            .ok_or("argument exceeds the Call item limit")?;
+        let deadline_ms = u32::try_from(self.request.timeout.as_millis()).unwrap_or(u32::MAX);
+        self.submit(HostCommand::Call(
+            intent.to_vec(),
+            self.want.clone(),
+            argument.to_vec(),
+            Some(deadline_ms),
+            Vec::new(),
+        ))?;
+        let lost = "the session lost the reply";
+        loop {
+            let fates = match self.next()? {
+                Unit::Batch(batch) => batch.fates,
+                Unit::Reset(_, fates) => fates,
+                Unit::Latest(_) => continue,
+                Unit::Over(over) => {
+                    let settled = over.fates.into_iter().find(|fate| fate.intent == intent);
+                    return match settled {
+                        Some(fate) => self.fate(fate, &over.reason),
+                        None => Err(over.reason.into()),
+                    };
+                }
+            };
+            if let Some(fate) = fates.into_iter().find(|fate| fate.intent == intent) {
+                return self.fate(fate, lost);
             }
-        };
-        if let Some(fate) = fates.into_iter().find(|fate| fate.intent == INTENT) {
-            return session.fate(fate, &lost);
         }
+    }
+
+    /// Asks the Place for the latest completed position of the Caller's `stream`.
+    pub fn latest(&mut self, stream: (u64, u64)) -> Result<Option<(u64, Vec<u8>)>, Error> {
+        let (t, n) = stream;
+        self.submit(HostCommand::Latest(wire::StreamId { t, n }))?;
+        loop {
+            match self.next()? {
+                Unit::Latest(answer) => return Ok(answer),
+                Unit::Over(over) => return Err(over.reason.into()),
+                Unit::Batch(_) | Unit::Reset(..) => {}
+            }
+        }
+    }
+
+    /// Names the stream of the session's calls and the position the next one takes.
+    pub fn name_stream(&mut self, stream: (u64, u64), position: u64) {
+        let (t, n) = stream;
+        self.driver
+            .state_mut()
+            .name_stream(wire::StreamId { t, n }, position);
     }
 }
 

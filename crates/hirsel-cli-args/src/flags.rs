@@ -68,7 +68,8 @@ flags! {
     EdgeHttp ["--edge-http"] "ADDRESS:PORT" => "Bind the host's public HTTP listener (80) here and give it to the ingress.";
     ReleaseManifest ["--manifest"] "PATH" => "Write a release manifest from an empty-list preview.";
     Url ["--url"] "URL" => "The running server's ws:// address.";
-    CallStream ["--stream"] "32-HEX" => "Send once at position zero on this saved stream ID.";
+    CallStream ["--stream"] "32-HEX" => "Send at position zero on this saved stream ID, or with --each at each line's position; resends are answered from the Store until retention removes the stream.";
+    CallEach ["--each"] "FILE" => "Call the entry once per JSONL line of FILE on --stream, line i at position i; a rerun resumes after the stream's latest position.";
     CredentialEnv ["--credential-env"] "VAR" => "Read the Place credential as hexadecimal bytes from VAR.";
     DriveAllow ["--allow"] "ENTRY" => "Expose this transact or granted entry as a tool.";
     EmbedRuntime ["--embed-runtime"] "ARCHIVE" => "Install the embedded runtime slot.";

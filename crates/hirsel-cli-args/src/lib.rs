@@ -454,7 +454,7 @@ commands! {
     "sdk rust-protocol", "sdk rust-protocol -o DIR", "Generate the Rust kernel's protocol module.";
         Sdk(SdkOption), None: HELP, Output;
     "call", "call [SERVER] --url ws://HOST:PORT/PATH [options] [-- ENTRY [--FLAG VALUE...]]", "List entries, call an entry, or read and follow a query.";
-        Call(CallOption), Tail: Setting as Repeatable, Url, CallStream, CredentialEnv, Follow, HELP;
+        Call(CallOption), Tail: Setting as Repeatable, Url, CallStream, CallEach, CredentialEnv, Follow, HELP;
     "mcp", "mcp --url ws://HOST:PORT/PATH --credential-env VAR [--allow ENTRY...]", "Serve a Place's entries to an agent as MCP tools and resources on stdio.";
         Mcp(McpOption), None: DriveAllow as Repeatable, Url, CredentialEnv, HELP;
 }

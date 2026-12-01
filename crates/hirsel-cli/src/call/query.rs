@@ -80,9 +80,10 @@ impl<'a> Query<'a> {
                 }
                 Unit::Reset(version, _) => {
                     self.complete = false;
-                    self.session.wait_for_image();
+                    self.session.wait_again();
                     return Ok(json!({"tag": "Reset", "version": version}));
                 }
+                Unit::Latest(_) => {}
                 Unit::Over(over) => {
                     if over.refused {
                         return Err(over.reason.into());

@@ -272,6 +272,7 @@ pub enum DecideOption {
 pub enum CallOption {
     Setting(String),
     CallStream(String),
+    CallEach(String),
     Url(String),
     CredentialEnv(String),
     Follow,

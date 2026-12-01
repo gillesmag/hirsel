@@ -1038,8 +1038,8 @@ Rust client kernel and its frame driver run the session, the same kernel
 `--credential-env VAR` reads the hex-encoded application credential from
 VAR. If omitted, Hello carries no credential.
 It mints a fresh stream ID from the keyed time in Welcome and a random nonce,
-sends one Call at position zero, and reads Batch and Reset frames until the
-matching Done arrives. The Place applies its normal credential binding.
+sends one Call at position zero (with `--each`, one at each line's position), and
+reads Batch and Reset frames until the matching Done arrives. The Place applies its normal credential binding.
 The upgrade offers `hirsel.8`
 and checks `Sec-WebSocket-Accept` and the selected subprotocol. The CLI sends
 one call within the window advertised by Welcome. [`cli.call_timeout_ms`](../launch-settings.md#cli-call-timeout-ms) bounds the
@@ -1052,6 +1052,38 @@ Place. The 32 hexadecimal digits
 encode the 64-bit birth stamp followed by the 64-bit nonce in most-significant
 digit first order. Repeat the command with the same Caller, ID and arguments
 to recover a retained outcome. `wss://` is refused as unsupported.
+
+**One call per line (`--each`).** `--each FILE` with `--stream ID` calls a
+recovered transact entry once per line of FILE, a JSONL file. No flags follow
+ENTRY. Each line is a JSON object whose members are the entry's flags, decoded
+exactly as the flags of a single call: a string member is the flag's text as
+typed, and any other member is its JSON text, so `{"n": 7, "label": "x"}`
+gives flag `n` the text 7 and flag `label` the text x. Every line is checked
+before anything is sent, and a bad line refuses the run with its line number.
+Line i (counting from zero) is position i on the stream (STORE-SPEC §1.8). The
+whole file runs on one session.
+
+- The run first asks the kernel for the stream's latest completed position q
+  (CLIENT-SPEC §4 "Latest position"). An empty stream starts at line 0.
+  Otherwise the kernel's named stream starts at q: the run resends line q at
+  position q, prints it as already ran with its stored reply, and continues at
+  line q + 1. A stream past the file's last line is refused.
+- `RequestMismatch` on that resend refuses the whole run and applies nothing:
+  line q changed after it ran on this stream; use a new `--stream`. Only the
+  latest position keeps a request digest, so lines before q are not compared.
+- The run stops at the first entry `Error` (or stored `Failed`) at line k and
+  exits 1. Positions 0 through k are spent. Rerunning the file reports line k
+  as already ran, failed, and resumes at line k + 1. To retry line k, run it on
+  a new stream.
+- Any other outcome (a refusal, `Abandoned`, `LocallyUnknown`) stops the run
+  with exit 1. Rerunning the file resumes from the stream's latest position.
+- Idempotency lasts while Store retains the stream. A stream that retention
+  removed reads as empty, and a rerun then starts again at line 0.
+
+Each call is printed as `line N: OUTCOME`, N counting from one. The JSONL file
+is a convenience for calling an entry, not a platform format: it carries no
+reserved tables, schema numbers or index state. Seeding goes through the
+entry's own code, and Hirsel has no `store import` verb.
 
 **Schemas.** With SERVER, the CLI builds the SDK manifest from its Describe.
 The Describe registration allowance must match the serving Place. Without

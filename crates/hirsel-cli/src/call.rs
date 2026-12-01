@@ -18,6 +18,7 @@ use url::{MESSAGE_LIMIT, MESSAGE_LIMIT_MIB, Url};
 type Error = Box<dyn std::error::Error>;
 
 mod catalog;
+mod each;
 pub mod mcp;
 mod query;
 mod session;
@@ -33,6 +34,8 @@ pub struct Options {
     stream: Option<(u64, u64)>,
     credential: Option<Vec<u8>>,
     follow: bool,
+    /// A JSONL file of calls for `--stream`, one line per position.
+    each: Option<PathBuf>,
     /// The entry name and its flags, after `--`.
     pub call: Vec<String>,
 }
@@ -53,6 +56,7 @@ impl Options {
             stream: None,
             credential: None,
             follow: false,
+            each: None,
             call: invocation.arguments,
         };
         for option in invocation.options {
@@ -60,6 +64,7 @@ impl Options {
                 Opt::Url(text) => options.url = Some(text),
                 Opt::CredentialEnv(name) => options.credential = Some(credential(&name)?),
                 Opt::Follow => options.follow = true,
+                Opt::CallEach(path) => options.each = Some(PathBuf::from(path)),
                 Opt::Setting(value) => settings.insert(&value)?,
                 Opt::CallStream(text) => {
                     let bytes: [u8; 16] = hex::decode(&text)
@@ -134,7 +139,26 @@ fn run_with(
     if options.follow && entry.kind != Kind::Query {
         return Err("--follow requires a query".into());
     }
-    let argument = arguments(&entry.args, flags)?;
+    // Every line is typed before any connection is made, like the flags.
+    let each = match &options.each {
+        Some(path) => {
+            if entry.kind == Kind::Query {
+                return Err("--each is unavailable for a query".into());
+            }
+            if !flags.is_empty() {
+                return Err("--each takes each call's flags from its file".into());
+            }
+            let stream = options.stream.ok_or("--each requires --stream")?;
+            let text = std::fs::read_to_string(path)
+                .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+            Some((stream, each::lines(&entry.args, &text)?))
+        }
+        None => None,
+    };
+    let argument = match each {
+        Some(_) => Vec::new(),
+        None => arguments(&entry.args, flags)?,
+    };
     let url = url
         .as_ref()
         .ok_or("call requires --url ws://HOST:PORT/PATH")?;
@@ -153,6 +177,15 @@ fn run_with(
             return Err("--stream is unavailable for a query".into());
         }
         return query::run(request, &argument, options.follow, std::io::stdout().lock());
+    }
+    if let Some((stream, lines)) = each {
+        return each::run(
+            request,
+            &entry.result,
+            stream,
+            &lines,
+            std::io::stdout().lock(),
+        );
     }
     let outcome = session::call(request, &argument, options.stream)?;
     let outcome = decode_outcome(&entry.result, outcome)?;
