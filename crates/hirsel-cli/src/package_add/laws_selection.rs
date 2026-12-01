@@ -6,7 +6,7 @@ fn floor_fixture(
     source: &str,
     floor: Option<(&str, [u8; 3], &str)>,
 ) -> Vec<u8> {
-    let mut bytes = vec![3];
+    let mut bytes = vec![4, 0, 4, 4];
     wire_text(&format!("fixture.test/{name}"), &mut bytes);
     bytes.extend(version);
     wire_text(pre, &mut bytes);
@@ -65,7 +65,7 @@ fn l1b_selected_floor_and_version_collision() {
     let w = fixture_root(&wrap);
     assert_eq!(
         w,
-        "sha256:0a8784b0a67e8789914b019e1d8ae502540cd71fb3bd63d7cea77ff7d6084c7a"
+        "sha256:f01a7af1083cadeb343560de64f161e73809590845c8b7cbfdad997290e9fbc6"
     );
     law.write("app/wrap.hpkg", package_bundle(&[&wrap, &json]));
     let tail = |root| {
@@ -90,7 +90,7 @@ fn l1b_selected_floor_and_version_collision() {
     let pin = fixture_root(&z);
     assert_eq!(
         pin,
-        "sha256:1ad0b7636d8b0df47998006c9c53324001ceba7c99cbdd1d7658f2adb191107b"
+        "sha256:84ae6b5bd5a51e929ddf09781d0213c0f8e1a2b7d6d678c75b2877770607f2db"
     );
     law.write("app/json.hpkg", package_bundle(&[&z]));
     let reason = format!(

@@ -834,6 +834,9 @@ fn capture_member(
     let content = Content {
         id: id.clone(),
         version: package.version.clone(),
+        min_hirsel: package
+            .min_hirsel
+            .unwrap_or(hirsel_core_ids::hirsel_version::Core::LOCAL),
         bindings: BTreeMap::new(),
         files,
         foreign,

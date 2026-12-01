@@ -168,7 +168,7 @@ fn l34_locked_builds_use_the_commit() {
     empty(&law, "s");
     PackageLaw::refuse(
         server.run(&law, &["check", "app", "--locked"], "s"),
-        "fixture.test/wrap@1: fetching git:https://alpha.test/r1#daf4441842dbd47464a183be86f1128a41b2bf26/wrap failed: the server would not send commit daf4441842dbd47464a183be86f1128a41b2bf26",
+        "fixture.test/wrap@1: fetching git:https://alpha.test/r1#10db31da08f6c22e51d217d4502d215ca1b54582/wrap failed: the server would not send commit 10db31da08f6c22e51d217d4502d215ca1b54582",
     );
     server.with(|served| served.hook = None);
     server.log();
@@ -177,7 +177,7 @@ fn l34_locked_builds_use_the_commit() {
     empty(&law, "s");
     PackageLaw::refuse(
         server.run(&law, &["check", "app", "--frozen"], "s"),
-        "fixture.test/wrap@1 sha256:c469ba7bc32d09ebf7461d8f075f6cb53ae9009432441da1ab6707229dae69f5 is not in the package store, and --frozen does not fetch (source git:https://alpha.test/r1#daf4441842dbd47464a183be86f1128a41b2bf26/wrap)",
+        "fixture.test/wrap@1 sha256:0964d488f67621104362224e048ed22ec94fe5de0831cf86df2606037a591494 is not in the package store, and --frozen does not fetch (source git:https://alpha.test/r1#10db31da08f6c22e51d217d4502d215ca1b54582/wrap)",
     );
     assert_eq!(server.log(), Vec::<String>::new());
 

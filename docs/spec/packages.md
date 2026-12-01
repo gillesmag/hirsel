@@ -46,15 +46,20 @@ whole prerelease is at most 255 bytes. There is no build metadata (`+…`). Vers
 ordered by [Semantic Versioning 2.0.0 §11](https://semver.org/#spec-item-11).
 The identity's major is `MAJOR`. The version, including its prerelease, enters `C`.
 
+**Minimum Hirsel.** Every package with a scoped or local name declares the least Hirsel
+release that can build it: `min_hirsel`, a `MAJOR.MINOR.PATCH` in the number ranges above,
+with no prerelease ([MIN-1](#minimum-hirsel)). It enters `C`.
+
 **Encoding.** In `C`, a number is unsigned LEB128 with no redundant byte, and a text is its
 byte length as such a number followed by its UTF-8 bytes. `C` holds, in order:
 
-1. the encoding version, the number 3. Any other version or an encoding truncated
-   before the foreign-module count is refused;
-2. the package's name, a text, then its version: `MAJOR`, `MINOR` and `PATCH` as numbers and
+1. the encoding version, the number 4;
+2. the package's minimum Hirsel: `MAJOR`, `MINOR` and `PATCH` as numbers. Every later
+   encoding version keeps items 1 and 2 at these positions;
+3. the package's name, a text, then its version: `MAJOR`, `MINOR` and `PATCH` as numbers and
    `PRE` as a text, empty for none;
-3. its charge policy (PROG-1), the text `charge-v1`;
-4. its **bindings**: their count, then each binding, sorted by alias bytewise. A binding is
+4. its charge policy (PROG-1), the text `charge-v1`;
+5. its **bindings**: their count, then each binding, sorted by alias bytewise. A binding is
    the **alias** its sources name the dependency by (a text), the dependency's package name (a
    text) and major (a number), then a tag:
    - `0`, a toolchain package, with nothing after it;
@@ -62,11 +67,11 @@ byte length as such a number followed by its UTF-8 bytes. `C` holds, in order:
    - `2`, a **floor** binding, followed by the dependency's 32-byte **tested root**, then
      the **bound version**'s `MINOR` and `PATCH` as numbers. Its `MAJOR`
      is the binding's major, and a bound version never has a prerelease;
-5. its **files**: their count, then each file, sorted by path bytewise. A file is its path (a
+6. its **files**: their count, then each file, sorted by path bytewise. A file is its path (a
    text), its module path (the number of components, then each component as a text), and its
    bytes (their length as a number, then the raw bytes);
-6. its **foreign modules** ([FFI-2](foreign.md#ffi-2-foreign-modules)): their count, then each.
-   One is its module path, encoded as in item 5, its symbol prefix (a text) and its
+7. its **foreign modules** ([FFI-2](foreign.md#ffi-2-foreign-modules)): their count, then each.
+   One is its module path, encoded as in item 6, its symbol prefix (a text) and its
    containment tag. Tag `0` (native) is followed by its archive rows: their count, then each
    row, as the target (a text), the file's path (a text), the 32-byte pin, and the archive's
    bytes (their length as a number, then the raw bytes). Tag `1` (contained) is followed by its
@@ -101,7 +106,7 @@ both binding tags from any source.
 **Inventory.** Include exactly the listed `sources` and `foreign` artifacts for all
 targets, with their original bytes and module assignments. Test-only files are excluded
 even when they join a library module. Expand inherited values (§4) and encode member
-bindings by root (§6). Only the manifest fields in items 2–6 enter `C`. Permissions,
+bindings by root (§6). Only the manifest fields in items 2–7 enter `C`. Permissions,
 timestamps, ownership, unlisted files and directory enumeration order have no effect.
 
 **Path rules.** A listed path, a source or an archive's `file`, is relative to the package
@@ -144,7 +149,8 @@ store. It refuses, and its first failure is reported in these words:
 
 | refused | first decoding failure |
 |---|---|
-| a version other than 3 | `unknown version <n>` |
+| an encoding version below 4, or above 4 with a satisfied minimum | `unknown version <n>` |
+| a minimum below the [minimum base](#minimum-hirsel) | `bad minimum <min>` |
 | a number with a redundant byte, or above its range (a major, minor or patch above 4294967295) | `bad number at byte <offset>` |
 | a text that is not UTF-8 | `bad text at byte <offset>` |
 | a package name that is not a scoped name (a local or bare name included); a binding's package name that is neither a scoped name nor a bare name the toolchain supplies | `bad package name "<name>"` |
@@ -156,7 +162,7 @@ store. It refuses, and its first failure is reported in these words:
 | bindings, files, foreign modules or rows out of order or repeated | `<part> out of order at <the later item>`, with part `bindings`, `files`, `foreign modules` or `archive rows` |
 | no files | `no files` |
 | a path or module path that breaks the rules above, including the tree rule | `bad path "<path>": <which rule>` |
-| a foreign module that is not formed by exactly one file of item 5 | `foreign module <m> is formed by <k> files` |
+| a foreign module that is not formed by exactly one file of item 6 | `foreign module <m> is formed by <k> files` |
 | a symbol prefix outside FFI-2's form, or two foreign modules with one prefix | `bad symbol prefix "<prefix>" of <m>` |
 | a target that is not 1 to 64 bytes of `[a-z0-9_.-]` | `bad target "<target>" of <m>` |
 | an archive whose bytes do not hash to its pin | `archive "<path>" of <m> for <target> does not match its pin` |
@@ -171,6 +177,10 @@ an offset counts bytes from the start of `C`. So decoding and re-encoding give t
 two packages with one root have one meaning, and a reader never admits a package that no
 manifest could publish. The decoder does not parse an archive's bytes: whether they are an
 indexed `ar` archive is FFI-3's check at link time.
+
+A decoder reads items 1 and 2 first. For an encoding version of 4 or more, a minimum the
+running toolchain does not satisfy is the `minimum unsatisfied` refusal of section 9 and
+not a decoding failure, whatever follows it in `C`.
 
 **What the compiler reads.** Compile verified published bytes or captured member
 bytes. Diagnostics, sites and annexes name the requested member's files by their
@@ -399,6 +409,9 @@ Compute the member's root as follows.
 - A binding to a published library is encoded as an exact binding to the root the identity
   resolved to (section 5), which is the root the check above used.
 - A binding supplied by the toolchain is encoded as a toolchain binding.
+
+`pack` refuses a member whose `min_hirsel` is below that of a package in its tested
+closure, or below the first Hirsel that reads the encoding it writes (MIN-6).
 
 Each binding keeps its alias. Offline `pack` writes exact pins.
 Registry publication may encode an authenticated tested dependency as a floor before
@@ -913,7 +926,7 @@ version = 2
 [[package]]
 id = "fixture.test/json@1"
 version = "1.0.0"
-root = "sha256:9158205f94d44b9e04d00980842459973c2ea442a48b183097ad9d46fe13a7f7"
+root = "sha256:7e901515569017a3661a4c9c126e7b544b15171f4ec63beb162a1f2c3d82be62"
 source = "archive:vendor/jx.hpkg"
 edges = []
 

@@ -572,6 +572,10 @@ impl Graph<'_> {
             let content = Content {
                 id: member_id.clone(),
                 version: draft.package.version.clone(),
+                min_hirsel: draft
+                    .package
+                    .min_hirsel
+                    .unwrap_or(hirsel_core_ids::hirsel_version::Core::LOCAL),
                 bindings: BTreeMap::new(),
                 files,
                 foreign,

@@ -76,15 +76,15 @@ version = 2
 [[package]]
 id = \"fixture.test/json@1\"
 version = \"1.0.0\"
-root = \"sha256:9158205f94d44b9e04d00980842459973c2ea442a48b183097ad9d46fe13a7f7\"
+root = \"sha256:7e901515569017a3661a4c9c126e7b544b15171f4ec63beb162a1f2c3d82be62\"
 source = \"via:fixture.test/wrap@1\"
 edges = []
 
 [[package]]
 id = \"fixture.test/wrap@1\"
 version = \"1.0.0\"
-root = \"sha256:c469ba7bc32d09ebf7461d8f075f6cb53ae9009432441da1ab6707229dae69f5\"
-source = \"git:https://alpha.test/r1#daf4441842dbd47464a183be86f1128a41b2bf26/wrap\"
+root = \"sha256:0964d488f67621104362224e048ed22ec94fe5de0831cf86df2606037a591494\"
+source = \"git:https://alpha.test/r1#10db31da08f6c22e51d217d4502d215ca1b54582/wrap\"
 edges = [\"fixture.test/json@1\"]
 
 [[package]]

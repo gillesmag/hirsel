@@ -23,8 +23,9 @@ fn c_frame(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(bytes);
 }
 
-/// Independent Phase 0 canonical C v3 encoder (`docs/spec/packages.md` §1).
-pub(super) fn encode_c_v3(
+/// Independent canonical C v4 encoder (`docs/spec/packages.md` §1), whose minimum
+/// Hirsel is the minimum base, 0.4.4.
+pub(super) fn encode_c_v4(
     name: &str,
     (major, minor, patch): (u32, u32, u32),
     pre: &str,
@@ -32,7 +33,10 @@ pub(super) fn encode_c_v3(
     files: &[(&str, &[&str], &[u8])],
 ) -> (ContentHash, Vec<u8>) {
     let mut out = Vec::new();
-    c_leb(&mut out, 3); // C v3
+    c_leb(&mut out, 4); // C v4
+    for n in [0, 4, 4] {
+        c_leb(&mut out, n); // min_hirsel
+    }
     c_frame(&mut out, name.as_bytes());
     for n in [major, minor, patch] {
         c_leb(&mut out, n as usize);
@@ -76,12 +80,12 @@ pub(super) fn encode_c_v3(
     (root, out)
 }
 
-/// Build a well-formed C v3 payload whose total encoded length is `exact_len` bytes,
+/// Build a well-formed C v4 payload whose total encoded length is `exact_len` bytes,
 /// carrying a pinned contained WebAssembly foreign module row sized to hit `exact_len`.
-pub(super) fn encode_c_v3_exact_size(name: &str, exact_len: usize) -> (ContentHash, Vec<u8>) {
+pub(super) fn encode_c_v4_exact_size(name: &str, exact_len: usize) -> (ContentHash, Vec<u8>) {
     use sha2::{Digest, Sha256};
 
-    let (_, mut prefix) = encode_c_v3(
+    let (_, mut prefix) = encode_c_v4(
         name,
         (1, 0, 0),
         "",

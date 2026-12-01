@@ -439,6 +439,7 @@ fn content(name: &str, bindings: BTreeMap<String, (Id, Binding)>) -> (Id, Root, 
     let value = Content {
         id: id.clone(),
         version: Version::parse("1.2.3").unwrap(),
+        min_hirsel: hirsel_core_ids::hirsel_version::Core::minimum_base(),
         bindings,
         files: [("lib.hirsel".into(), file)].into(),
         foreign: BTreeMap::new(),

@@ -2,6 +2,7 @@ use crate::package_dir::{module_path, path_rule};
 use crate::package_manifest::name::{self as names, Version};
 use bytes::Bytes;
 use hirsel_bundled::TOOLCHAIN;
+use hirsel_core_ids::hirsel_version::{Core, HirselVersion};
 use hirsel_core_ids::{ContentHash, PackageId};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -130,9 +131,16 @@ pub fn parse_digest(text: &str) -> Option<[u8; 32]> {
     hirsel_core_ids::hex::decode(text)?.try_into().ok()
 }
 
-/// Canonical library content's encoding version (packages section 1). Version 3
-/// adds the package's version and binds each dependency by alias, exactly or by floor.
-const CONTENT_VERSION: u64 = 3;
+/// Canonical library content's encoding version (packages section 1). Version 4
+/// carries the package's minimum Hirsel as item 2, where every later version keeps it.
+pub const CONTENT_VERSION: u64 = 4;
+
+/// The first Hirsel that reads [`CONTENT_VERSION`]: `pack` refuses a member whose
+/// minimum is below it (MIN-6), so an older Hirsel meeting this encoding always
+/// reports the unsatisfied minimum rather than an unknown version.
+pub fn encoding_first_reader() -> Core {
+    Core::minimum_base()
+}
 
 /// How a binding of `C` binds its dependency (packages section 1, item 4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,6 +205,9 @@ impl std::io::Write for Sha256Writer {
 pub struct Content {
     pub id: Id,
     pub version: Version,
+    /// The package's minimum Hirsel (MIN-1); `0.0.0` for a toolchain package, which
+    /// declares none.
+    pub min_hirsel: Core,
     /// Each binding by its alias.
     pub bindings: BTreeMap<String, (Id, Binding)>,
     pub files: BTreeMap<String, Source>,
@@ -258,20 +269,51 @@ impl Content {
         .unwrap()
     }
 
-    /// Decodes a published `C` (packages section 1), whose own name is scoped.
-
-    /// Decodes `C`, admitting a toolchain package's own bare name when `toolchain` is set:
-    /// the toolchain's installed archives and `hirsel pack` of a toolchain package's
-    /// manifest, which section 2 lets carry a bare name.
+    /// Decodes `C` as the running toolchain reads it, admitting a toolchain package's own
+    /// bare name when `toolchain` is set: the toolchain's installed archives and
+    /// `hirsel pack` of a toolchain package's manifest, which section 2 lets carry a
+    /// bare name.
     pub fn decode_as(bytes: &Bytes, toolchain: bool) -> Result<Self, String> {
+        let running = crate::installed::running_version().map_err(|error| error.to_string())?;
+        Self::decode_for(bytes, toolchain, running)
+    }
+
+    /// `decode_as` as the toolchain `running` reads it. Items 1 and 2 come first, and
+    /// decide in order (MIN-3): an encoding version below 4 is unknown; a minimum
+    /// `running` does not satisfy is refused whatever follows it; an encoding version
+    /// above 4 is unknown.
+    pub fn decode_for(
+        bytes: &Bytes,
+        toolchain: bool,
+        running: &HirselVersion,
+    ) -> Result<Self, String> {
         let mut input = Reader::new(bytes, CONTENT_LIMIT)?;
         let version = input.number(u64::MAX)?;
+        if version < CONTENT_VERSION {
+            return Err(format!("unknown version {version}"));
+        }
+        let min_hirsel = Core::new(
+            input.number(u32::MAX as u64)? as u32,
+            input.number(u32::MAX as u64)? as u32,
+            input.number(u32::MAX as u64)? as u32,
+        );
+        if !running.satisfies(min_hirsel) {
+            return Err(format!(
+                "requires Hirsel {min_hirsel} or later; this is Hirsel {running}"
+            ));
+        }
         if version != CONTENT_VERSION {
             return Err(format!("unknown version {version}"));
         }
         let name = input.text()?.to_owned();
-        if !(names::scoped(&name) || toolchain && toolchain_major(&name).is_some()) {
+        let bare = !names::scoped(&name);
+        if bare && !(toolchain && toolchain_major(&name).is_some()) {
             return Err(format!("bad package name {name:?}"));
+        }
+        // A toolchain package declares no minimum and carries 0.0.0; every other
+        // package's is at least the base (MIN-1).
+        if bare != (min_hirsel == Core::LOCAL) || !bare && min_hirsel < Core::minimum_base() {
+            return Err(format!("bad minimum {min_hirsel}"));
         }
         let major = input.number(u32::MAX as u64)? as u32;
         let minor = input.number(u32::MAX as u64)? as u32;
@@ -425,6 +467,7 @@ impl Content {
         Ok(Self {
             id,
             version,
+            min_hirsel,
             bindings,
             files,
             foreign,
@@ -437,6 +480,9 @@ impl ContentInventory<'_> {
         let content = self.0;
         let mut out = Writer::new(CONTENT_LIMIT);
         out.number(CONTENT_VERSION as usize);
+        out.number(content.min_hirsel.major as usize);
+        out.number(content.min_hirsel.minor as usize);
+        out.number(content.min_hirsel.patch as usize);
         out.text(&content.id.name);
         out.number(content.version.major as usize);
         out.number(content.version.minor as usize);

@@ -296,6 +296,7 @@ mod tests {
                 patch: 0,
                 pre: String::new(),
             },
+            min_hirsel: hirsel_core_ids::hirsel_version::Core::minimum_base(),
             bindings: BTreeMap::new(),
             files,
             foreign,

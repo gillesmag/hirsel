@@ -23,7 +23,7 @@ fn check_library_worker_reply_matches_strict_reader() {
         u64::MAX,
     );
     let leaf = |name| {
-        encode_c_v3(
+        encode_c_v4(
             name,
             (1, 0, 0),
             "",
@@ -35,7 +35,7 @@ fn check_library_worker_reply_matches_strict_reader() {
     let floor_name = "github.com/acme/wire_leaf";
     let (exact_root, exact_content) = leaf(exact_name);
     let (floor_root, floor_content) = leaf(floor_name);
-    let (root, content) = encode_c_v3(
+    let (root, content) = encode_c_v4(
         "github.com/acme/wire",
         (1, 0, 0),
         "",

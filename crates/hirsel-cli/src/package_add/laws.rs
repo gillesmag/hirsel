@@ -159,14 +159,21 @@ fn refusal_keeps_workspace_and_checks_full_closure() {
     law.fixture_json();
     wrap(&law, "app/wrap.hpkg");
     law.app("app", "");
-    fs::create_dir_all(law.path(&package_entry("packages", PACKAGE_W))).unwrap();
+    // Entries are admitted in root order. Blocking the later one leaves the earlier one
+    // admitted, and section 7 requires it whole.
+    let (whole, blocked) = if PACKAGE_W < PACKAGE_X {
+        (PACKAGE_W, PACKAGE_X)
+    } else {
+        (PACKAGE_X, PACKAGE_W)
+    };
+    fs::create_dir_all(law.path(&package_entry("packages", blocked))).unwrap();
     let manifest = fs::read(law.path("app/hirsel.hcfg")).unwrap();
     let (status, _, stderr) = invoke(&law, "app", &["wrap.hpkg"]);
     assert_eq!(status, Some(2), "{stderr}");
     assert!(stderr.contains("cache: partial"), "{stderr}");
     assert_eq!(
-        fs::read(law.path(&package_entry("packages", PACKAGE_X))).unwrap(),
-        law.encoded(PACKAGE_X)
+        fs::read(law.path(&package_entry("packages", whole))).unwrap(),
+        law.encoded(whole)
     );
     assert_eq!(fs::read(law.path("app/hirsel.hcfg")).unwrap(), manifest);
     assert!(!law.path("app/hirsel.lock").exists());
@@ -520,10 +527,10 @@ fn wire_text(field: &str, output: &mut Vec<u8>) {
 fn archive_memory_limits() {
     use sha2::{Digest, Sha256};
 
-    /// `C` v3 (packages.md section 1) up to the one file's bytes: version 1.0.0, each child
+    /// `C` v4 (packages.md section 1) up to the one file's bytes: minimum 0.4.4, version 1.0.0, each child
     /// bound exactly (tag 1) under its short name, one file `source.hirsel` of module `source`.
     fn prefix(name: &str, bindings: &[(String, [u8; 32], Vec<u8>)], len: usize) -> Vec<u8> {
-        let mut bytes = vec![3];
+        let mut bytes = vec![4, 0, 4, 4];
         wire_text(&format!("fixture.test/{name}"), &mut bytes);
         bytes.extend_from_slice(&[1, 0, 0]);
         wire_text("", &mut bytes);
@@ -891,9 +898,9 @@ fn package_l1b_floor_roots() {
     use hirsel_pkg::package_content::{Binding, Content, Root};
 
     let wfloor: Vec<u8> =
-        "03 11 666978747572652e746573742f77726170 01 00 00 00 09 6368617267652d7631
+        "04 00 04 04 11 666978747572652e746573742f77726170 01 00 00 00 09 6368617267652d7631
         01 04 6a736f6e 11 666978747572652e746573742f6a736f6e 01
-        02 9158205f94d44b9e04d00980842459973c2ea442a48b183097ad9d46fe13a7f7 00 00
+        02 7e901515569017a3661a4c9c126e7b544b15171f4ec63beb162a1f2c3d82be62 00 00
         01 0b 777261702e68697273656c 01 04 77726170
         1d 70756220666e206f6e652829202d3e20753634207b2031753634207d0a 00"
             .split_whitespace()
@@ -903,10 +910,10 @@ fn package_l1b_floor_roots() {
                     .map(move |at| u8::from_str_radix(&group[at..at + 2], 16).unwrap())
             })
             .collect();
-    assert_eq!(wfloor.len(), 143);
+    assert_eq!(wfloor.len(), 146);
     assert_eq!(
         Root::of(&wfloor).to_string(),
-        "sha256:0a8784b0a67e8789914b019e1d8ae502540cd71fb3bd63d7cea77ff7d6084c7a"
+        "sha256:f01a7af1083cadeb343560de64f161e73809590845c8b7cbfdad997290e9fbc6"
     );
     let content = Content::decode_as(&bytes::Bytes::copy_from_slice(&wfloor), false).unwrap();
     let (id, binding) = &content.bindings["json"];
@@ -924,7 +931,7 @@ fn package_l1b_floor_roots() {
     law.library("jz", "fixture.test/json", "1.0.0", PACKAGE_Y_SOURCE, "");
     assert_eq!(
         law.fixture("jz", "jz.hpkg"),
-        "fixture.test/json@1 1.0.0 sha256:1ad0b7636d8b0df47998006c9c53324001ceba7c99cbdd1d7658f2adb191107b\n"
+        "fixture.test/json@1 1.0.0 sha256:84ae6b5bd5a51e929ddf09781d0213c0f8e1a2b7d6d678c75b2877770607f2db\n"
     );
 }
 

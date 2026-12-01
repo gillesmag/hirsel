@@ -9,6 +9,7 @@ use std::path::Path;
 
 mod archive;
 mod guest_archives;
+mod minimums;
 use archive::{archive_entries, assemble};
 
 type Failure = Box<dyn std::error::Error>;
@@ -946,6 +947,7 @@ impl Resolution {
             id,
         )?;
         decoded.expect_root(id, decoded.head, "pack output")?;
+        self.pack_minimums(&decoded, crate::package_content::encoding_first_reader())?;
         Ok((bytes, decoded))
     }
 }

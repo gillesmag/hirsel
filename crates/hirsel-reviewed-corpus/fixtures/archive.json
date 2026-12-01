@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "objects": {
-    "1945fa783b83bbbaef9c1740dda6e7955e39016d6f79b95bb23bf02dad4bc367": "28b52ffda01d940400e001000315666978747572652e746573742f726576696577656401000000096368617267652d763100010b6d61696e2e68697273656c01046d61696ee0a71202350c2002350c2002350c2009000000",
-    "3e85245c5f7999c324e75409d76ebff37d2936561d930441dcf910a4194a7ab8": "28b52ffda01d940400340200d4030315666978747572652e746573742f726576696577656401000000096368617267652d763100010b6d61696e2e68697273656c01046d61696ee0a7122001000dfc9f032802001020550000102000010018141d0801",
-    "65582bc3edd519ffb1bb3746bfce214c498655da0cb041be7fe8a04cdd8bbaaf": "28b52ffda01d940400",
-    "76985af9ec6982f129809254eabe1622f92e74815124600d7a7dd536e17cbe97": "28b52ffda01d940400e001000315666978747572652e746573742f726576696577656401000000096368617267652d763100010b6d61696e2e68697273656c01046d61696ee0a71202350c2002350c2002350c20"
+    "33c445152cfe46cb5016a40375e5698cd3b08208816b4e73dc08220dfd373170": "28b52ffda020940400f801000400040415666978747572652e746573742f726576696577656401000000096368617267652d763100010b6d61696e2e68697273656c01046d61696ee0a71202350c2002350c2002350c2009000000",
+    "69279c5ce46294235cf79eab9007489a7e32437db4b62c4a7f8c6f1f55ee75ca": "28b52ffda020940400f801000400040415666978747572652e746573742f726576696577656401000000096368617267652d763100010b6d61696e2e68697273656c01046d61696ee0a71202350c2002350c2002350c20",
+    "abc434a31e71946befe98fb630609fb6f92e63ee5738ee08ffb56e7fdf13ac50": "28b52ffda020940400",
+    "eeb2669fd9eff46a83f77dda6b1f0766646ad6d4195ebb2aef83f0b61064637a": "28b52ffda020940400440200c4030400040415666978747572652e746573742f726576696577656401000000096368617267652d763100010b6d61696e2e68697273656c0104e0a712200200bdff6e1204764201020010204d0000080001001c141d0001"
   },
   "cases": [
     {
@@ -13,7 +13,7 @@
       "law": "reviewed_short_reads",
       "input_kind": "zstd-frame",
       "generator_version": 1,
-      "digest": "1945fa783b83bbbaef9c1740dda6e7955e39016d6f79b95bb23bf02dad4bc367",
+      "digest": "33c445152cfe46cb5016a40375e5698cd3b08208816b4e73dc08220dfd373170",
       "limits": {
         "initial_output_bytes": 65536,
         "max_output_bytes": 67108864
@@ -25,13 +25,13 @@
         ]
       },
       "oracle": {
-        "name": "package-content-v3",
+        "name": "package-content-v4",
         "version": 1
       },
       "expected": {
         "status": "decoded",
-        "root": "sha256:725aca8d1e8c021e1b5b9f5889f3ea40a6cabdcc1acd063a10a073a61c9b3de7",
-        "bytes": 300061,
+        "root": "sha256:8881fd883bb7d9e39eca2e31a40099867f410d0e0ab574f913431ec5a3ffaa9d",
+        "bytes": 300064,
         "package": "fixture.test/reviewed@1"
       },
       "schedules": [
@@ -49,7 +49,7 @@
       "law": "reviewed_short_reads",
       "input_kind": "zstd-frame",
       "generator_version": 1,
-      "digest": "3e85245c5f7999c324e75409d76ebff37d2936561d930441dcf910a4194a7ab8",
+      "digest": "eeb2669fd9eff46a83f77dda6b1f0766646ad6d4195ebb2aef83f0b61064637a",
       "limits": {
         "initial_output_bytes": 65536,
         "max_output_bytes": 67108864
@@ -61,13 +61,13 @@
         ]
       },
       "oracle": {
-        "name": "package-content-v3",
+        "name": "package-content-v4",
         "version": 1
       },
       "expected": {
         "status": "decoded",
-        "root": "sha256:725aca8d1e8c021e1b5b9f5889f3ea40a6cabdcc1acd063a10a073a61c9b3de7",
-        "bytes": 300061,
+        "root": "sha256:8881fd883bb7d9e39eca2e31a40099867f410d0e0ab574f913431ec5a3ffaa9d",
+        "bytes": 300064,
         "package": "fixture.test/reviewed@1"
       },
       "schedules": [
@@ -85,7 +85,7 @@
       "law": "reviewed_short_reads",
       "input_kind": "zstd-frame",
       "generator_version": 1,
-      "digest": "76985af9ec6982f129809254eabe1622f92e74815124600d7a7dd536e17cbe97",
+      "digest": "69279c5ce46294235cf79eab9007489a7e32437db4b62c4a7f8c6f1f55ee75ca",
       "limits": {
         "initial_output_bytes": 65536,
         "max_output_bytes": 67108864
@@ -97,7 +97,7 @@
         ]
       },
       "oracle": {
-        "name": "package-content-v3",
+        "name": "package-content-v4",
         "version": 1
       },
       "expected": {
@@ -120,7 +120,7 @@
       "law": "reviewed_short_reads",
       "input_kind": "zstd-frame",
       "generator_version": 1,
-      "digest": "65582bc3edd519ffb1bb3746bfce214c498655da0cb041be7fe8a04cdd8bbaaf",
+      "digest": "abc434a31e71946befe98fb630609fb6f92e63ee5738ee08ffb56e7fdf13ac50",
       "limits": {
         "initial_output_bytes": 65536,
         "max_output_bytes": 67108864
@@ -132,7 +132,7 @@
         ]
       },
       "oracle": {
-        "name": "package-content-v3",
+        "name": "package-content-v4",
         "version": 1
       },
       "expected": {

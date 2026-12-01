@@ -862,7 +862,7 @@ mod short_reads {
             "archive",
             "reviewed_short_reads",
             "zstd-frame",
-            "package-content-v3",
+            "package-content-v4",
         )
         .unwrap();
         let mut success_cells = 0;

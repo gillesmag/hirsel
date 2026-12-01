@@ -226,7 +226,7 @@ fn package_foreign_roots_and_decoder_domain() {
     let swapped = [&content[..aa], &content[b..], &content[aa..b]].concat();
     assert_eq!(
         hirsel_pkg::package_content::Root::of(&swapped).to_string(),
-        "sha256:79ed8428993d879c742ebf264780eb9cdf68d61fa4410ea7b7256d19ae64b43b"
+        "sha256:5a0bd15b36d2043d6a22a78af0b55fd0cd1196369059195fdaac76be9c3f215c"
     );
     let rows_swapped = [
         &content[..arm],

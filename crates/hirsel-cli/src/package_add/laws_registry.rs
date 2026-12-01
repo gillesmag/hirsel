@@ -91,6 +91,7 @@ fn library(
     let content = Content {
         id: id.clone(),
         version: version.clone(),
+        min_hirsel: hirsel_core_ids::hirsel_version::Core::minimum_base(),
         bindings,
         files: [(
             format!("{module}.hirsel"),

@@ -276,9 +276,9 @@ impl<C: PackageCommand> PackageLaw<C> {
 }
 
 pub const PACKAGE_X: &str =
-    "sha256:9158205f94d44b9e04d00980842459973c2ea442a48b183097ad9d46fe13a7f7";
+    "sha256:7e901515569017a3661a4c9c126e7b544b15171f4ec63beb162a1f2c3d82be62";
 pub const PACKAGE_Y: &str =
-    "sha256:cf5868df5dcd15bcbf2de1e5a6bd4b68d09919c8255e45832858b5aa82c70433";
+    "sha256:4cd35fe96e040d223c02e4db300ee318a72e92add9916d34aba99efdd0616548";
 pub const PACKAGE_X_SOURCE: &str = "pub fn version() -> u64 { 1u64 }\n";
 pub const PACKAGE_Y_SOURCE: &str = "pub fn version() -> u64 { 2u64 }\n";
 pub const PACKAGE_MAIN: &str = "pub fn main() -> Result[(), Exit] { Ok(()) }\n";
@@ -324,9 +324,9 @@ fn falsified() -> Result[(), ()] {
 "#;
 
 pub const PACKAGE_W: &str =
-    "sha256:c469ba7bc32d09ebf7461d8f075f6cb53ae9009432441da1ab6707229dae69f5";
+    "sha256:0964d488f67621104362224e048ed22ec94fe5de0831cf86df2606037a591494";
 pub const PACKAGE_D: &str =
-    "sha256:fc4c9e66e3bb3dcee82a324ed4f2def822c8882b835f3b5177d4fe8fef897ff0";
+    "sha256:eb17f13801b5652db56f454fb78a52b5642da1d42c505eb810e435cca72203ff";
 
 pub fn package_frame(entry: &[u8]) -> Vec<u8> {
     // RFC 8878: one single-segment frame with a raw last block.

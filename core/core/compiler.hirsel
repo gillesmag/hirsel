@@ -103,7 +103,7 @@ pub type SourceReadError = IndexLimit(IndexLimit) | InvalidPath | MissingPath | 
 fn read_archive(c: Compiler, content: Bytes, request: Bytes, limit: u64, mut reply: Bytes) ->
     u64 waits
 
-/// Read one UTF-8 member by its canonical relative path in a library's C v3 bytes.
+/// Read one UTF-8 member by its canonical relative path in a library's C bytes.
 /// The caller verifies the release root before reading. The limit is in bytes.
 pub fn read_source(c: Compiler, content: Bytes, path: String, limit: u64) -> Result[String,
     SourceReadError] waits {
@@ -701,8 +701,8 @@ fn word(b: Bytes, mut at: u64) -> u64 {
 }
 
 fn read_span(b: Bytes, mut at: u64) -> Span {
-    Span(file: read_text(b, mut at), line: word(b, mut at), column: word(b, mut at),
-        end_line: word(b, mut at), end_column: word(b, mut at))
+    Span(file: read_text(b, mut at), line: word(b, mut at), column: word(b, mut at), end_line: word(
+        b, mut at), end_column: word(b, mut at))
 }
 
 fn read_fix(b: Bytes, mut at: u64) -> Fix {
@@ -839,8 +839,8 @@ pub type EvaluateError = Diagnostics(Report) | Compute(OutOfTime) | Memory(u64) 
 pub fn evaluate[F](k: Closure, guest: Guest, abi: ExportAbi[F], input: Bytes, step_limit: u64,
     byte_limit: u64) -> Result[Bytes, EvaluateError] waits {
     let configured = limits(k.compiler) ?=> |s| Refused(Unavailable(take s))
-    if step_limit == 0 || byte_limit == 0 || step_limit > configured.evaluate_steps ||
-        byte_limit > configured.evaluate_bytes {
+    if step_limit == 0 || byte_limit == 0 || step_limit > configured.evaluate_steps || byte_limit >
+        configured.evaluate_bytes {
         return Error(Refused(Limit(Input)))
     }
     let request = guest_request(k, guest, abi) ?=> |r| Refused(take r)

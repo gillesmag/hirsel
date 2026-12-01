@@ -91,7 +91,7 @@ fn package_known_roots() {
         let version = if dir == "jx" { "1.0.0" } else { "1.0.1" };
         assert_eq!(stdout, format!("fixture.test/json@1 {version} {root}\n"));
         let content = std::fs::read(law.path(&package_entry("packages", root))).unwrap();
-        assert_eq!(content.len(), 88);
+        assert_eq!(content.len(), 91);
     }
     // A local name is never published (packages.md section 1): pack writes no archive.
     law.library("lx", "local/json", "1.0.0", PACKAGE_X_SOURCE, "");
@@ -119,6 +119,32 @@ fn package_known_roots() {
         "ws/util/hirsel.hcfg: local/util is a local name and is never packed; give it a scoped name to publish it",
     );
     assert!(!law.path("api.hpkg").exists());
+}
+
+/// L60 (MIN-6), the closure half: `pack` of a member whose minimum is below that of a
+/// package it binds refuses, and writes no archive and no store entry for the member.
+#[test]
+fn package_l60_pack_refuses_a_minimum_below_its_closure() {
+    let law = PackageLaw::new();
+    law.write(
+        "dep/hirsel.hcfg",
+        "pkg_v1.Package(name: \"fixture.test/dep\", version: \"1.0.0\", min_hirsel: \"0.5.0\", charge: ChargeV1, sources: [(\"dep.hirsel\", \"dep\")], dependencies: [])\n",
+    );
+    law.write("dep/dep.hirsel", "pub fn one() -> u64 { 1u64 }\n");
+    let packed = PackageLaw::pass(law.run(&["pack", "dep", "-o", "lib/dep.hpkg"]));
+    let dep = packed.trim_end().rsplit(' ').next().unwrap().to_owned();
+    law.library("lib", "fixture.test/lib", "1.0.0", "pub fn two() -> u64 { dep.one() + 1u64 }\n",
+        &format!("dependencies: [(\"dep\", Published(package: \"fixture.test/dep\", major: 1, root: \"{dep}\", locator: Archive(\"dep.hpkg\"), authority: []))],"));
+    PackageLaw::refuse(
+        law.run(&["pack", "lib", "-o", "lib.hpkg"]),
+        concat!(
+            "lib/hirsel.hcfg: min_hirsel: fixture.test/lib@1 declares 0.4.4, but fixture.test/dep@1 1.0.0 requires Hirsel 0.5.0\n",
+            "  fixture.test/lib@1 -> fixture.test/dep@1\n",
+            "  set min_hirsel: \"0.5.0\" in lib/hirsel.hcfg, or select a release of fixture.test/dep@1 that fits",
+        ),
+    );
+    assert!(!law.path("lib.hpkg").exists());
+    assert!(!law.path("lib/hirsel.lock").exists());
 }
 
 #[test]
@@ -411,8 +437,8 @@ fn package_bad_compressed_entry() {
         ),
         (dictionary, "needs a dictionary"),
         (bad_checksum, "checksum mismatch"),
-        (wrong_size, "inflates to 88 bytes, not 89"),
-        (too_much, "inflates to 88 bytes, not 87"),
+        (wrong_size, "inflates to 91 bytes, not 92"),
+        (too_much, "inflates to 91 bytes, not 90"),
     ] {
         law.write(
             "app/json.hpkg",

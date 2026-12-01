@@ -2,7 +2,7 @@
 //! hostile compile makes a real worker do. The expected refusals are PACK-3's table.
 
 use super::*;
-use c_v3_fixtures::{TestBinding, encode_c_v3, encode_c_v3_exact_size};
+use c_v4_fixtures::{TestBinding, encode_c_v4, encode_c_v4_exact_size};
 use hirsel_mod::{Header, Image};
 use std::os::unix::fs::PermissionsExt;
 
@@ -361,7 +361,7 @@ fn g22_check_library_boundary() {
     }
 
     let (exact_64_root, exact_64_bytes) =
-        encode_c_v3_exact_size("github.com/acme/exact64", SIXTY_FOUR_MIB);
+        encode_c_v4_exact_size("github.com/acme/exact64", SIXTY_FOUR_MIB);
     assert_eq!(exact_64_bytes.len(), SIXTY_FOUR_MIB);
     let exact_64_result =
         real_service.check_library(&req(exact_64_root, &exact_64_bytes, &[], &[]));
@@ -371,7 +371,7 @@ fn g22_check_library_boundary() {
     // -----------------------------------------------------------------------
     // 2 & 3. Independently constructed valid graph + refusal matrix.
     // -----------------------------------------------------------------------
-    let (leaf_root, leaf_bytes) = encode_c_v3(
+    let (leaf_root, leaf_bytes) = encode_c_v4(
         "github.com/acme/leaf",
         (1, 2, 3),
         "",
@@ -382,7 +382,7 @@ fn g22_check_library_boundary() {
             b"pub fn add(a: u64, b: u64) -> u64 { a + b }\n",
         )],
     );
-    let (exact_root, exact_bytes) = encode_c_v3(
+    let (exact_root, exact_bytes) = encode_c_v4(
         "github.com/acme/exactdep",
         (0, 1, 0),
         "alpha.1",
@@ -393,7 +393,7 @@ fn g22_check_library_boundary() {
             b"pub fn tag() -> u64 { 7 }\n",
         )],
     );
-    let (head_root, head_bytes) = encode_c_v3(
+    let (head_root, head_bytes) = encode_c_v4(
         "github.com/acme/head",
         (2, 0, 0),
         "",
@@ -514,7 +514,7 @@ fn g22_check_library_boundary() {
 
     // A constant whose initialiser calls a function runs on the pure core
     // inside the confined worker, which may start no thread or process.
-    let (consts_root, consts_bytes) = encode_c_v3(
+    let (consts_root, consts_bytes) = encode_c_v4(
         "github.com/acme/consts",
         (1, 0, 0),
         "",
@@ -562,7 +562,7 @@ fn g22_check_library_boundary() {
 
     // 2c. False child version: header claims 1.2.4 while floor binds 1.2.3, and
     //     header claims 1.2.3 while verified history says 1.2.2.
-    let (false_leaf_root, false_leaf_bytes) = encode_c_v3(
+    let (false_leaf_root, false_leaf_bytes) = encode_c_v4(
         "github.com/acme/leaf",
         (1, 2, 4),
         "",
@@ -573,7 +573,7 @@ fn g22_check_library_boundary() {
             b"pub fn add(a: u64, b: u64) -> u64 { a + b }\n",
         )],
     );
-    let (head_fv_root, head_fv_bytes) = encode_c_v3(
+    let (head_fv_root, head_fv_bytes) = encode_c_v4(
         "github.com/acme/head",
         (2, 0, 0),
         "",
@@ -618,7 +618,7 @@ fn g22_check_library_boundary() {
         &valid_closure[1..],
         &valid_history[..1],
     ));
-    let (extra_root, extra_bytes) = encode_c_v3(
+    let (extra_root, extra_bytes) = encode_c_v4(
         "github.com/acme/extra",
         (1, 0, 0),
         "",
@@ -633,14 +633,14 @@ fn g22_check_library_boundary() {
     assert_rejected(req(head_root, &head_bytes, &extra_closure, &valid_history));
 
     // 2e. Dependency cycle (A@1 -> B@1 -> A@1) refuses cleanly.
-    let (a_leaf_root, a_leaf_bytes) = encode_c_v3(
+    let (a_leaf_root, a_leaf_bytes) = encode_c_v4(
         "github.com/acme/cyca",
         (1, 0, 0),
         "",
         &[],
         &[("cyca.hirsel", &["cyca"], b"pub fn base() -> u64 { 1 }\n")],
     );
-    let (b_root, b_bytes) = encode_c_v3(
+    let (b_root, b_bytes) = encode_c_v4(
         "github.com/acme/cycb",
         (1, 0, 0),
         "",
@@ -656,7 +656,7 @@ fn g22_check_library_boundary() {
             b"pub fn mid() -> u64 { a.base() }\n",
         )],
     );
-    let (a_head_root, a_head_bytes) = encode_c_v3(
+    let (a_head_root, a_head_bytes) = encode_c_v4(
         "github.com/acme/cyca",
         (1, 0, 1),
         "",
@@ -964,6 +964,6 @@ sys.stderr.write('MEMORY_CAP_BYPASSED\\n'); sys.exit(1)";
     assert_eq!(checked_64.header.charge, "charge-v1");
 }
 
-mod c_v3_fixtures;
+mod c_v4_fixtures;
 mod check_library_reply;
 mod worker_result_tests;

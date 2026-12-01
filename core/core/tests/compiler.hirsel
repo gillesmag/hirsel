@@ -1,19 +1,19 @@
-// Canonical C v3 head and exact child, framed per packages §1.
+// Canonical C v4 head and exact child, framed per packages §1.
 fn fixture() -> compiler.CheckLibrary {
     let leaf = compiler.LibraryEntry(
-        root: "76ae24ce4d9a71210574fcf579054da206f4f2d70b109aa4908233a7e4bb3126",
-        content: b"\x03\x17github.com/example/leaf\x01\x00\x00\x00\x09charge-v1\x00\x01\x0bleaf.hirsel\x01\x04leaf\x1apub fn one() -> u64 { 1 }\x0a\x00")
+        root: "45f236a408728d0ebb3947c5516adcc19e447bbd4df0ec34ae28286eabca4d33",
+        content: b"\x04\x00\x04\x04\x17github.com/example/leaf\x01\x00\x00\x00\x09charge-v1\x00\x01\x0bleaf.hirsel\x01\x04leaf\x1apub fn one() -> u64 { 1 }\x0a\x00")
     let mut deps: List[compiler.LibraryEntry] = list.new()
     list.push(mut deps, take leaf)
-    compiler.CheckLibrary(root: "382a8da3a78f1a4addc58f50e4956abd883809dbb8b0eeb631170508eb044335",
-        content: b"\x03\x1agithub.com/example/checked\x01\x00\x00\x00\x09charge-v1\x01\x03dep\x17github.com/example/leaf\x01\x01v\xae$\xceM\x9aq!\x05t\xfc\xf5y\x05M\xa2\x06\xf4\xf2\xd7\x0b\x10\x9a\xa4\x90\x823\xa7\xe4\xbb1&\x01\x0echecked.hirsel\x01\x07checked\xeb\x01/// Carries designations and resolves a hostname.\x0apub fn inspect(c: Compiler, n: Net, f: fn(u64) -> u64) -> u64 waits {\x0a    let mut ips: List[Ip] = list.new()\x0a    let _ = host.resolve(n, \"example.test\", mut ips, Never)\x0a    dep.one()\x0a}\x0a\x00",
+    compiler.CheckLibrary(root: "19aded93a34d3c31aac17131e6569814fd7898ebb282907e63ccaf6bbaa5d0cb",
+        content: b"\x04\x00\x04\x04\x1agithub.com/example/checked\x01\x00\x00\x00\x09charge-v1\x01\x03dep\x17github.com/example/leaf\x01\x01E\xf26\xa4\x08r\x8d\x0e\xbb9G\xc5Qj\xdc\xc1\x9eD{\xbdM\xf0\xec4\xae((n\xab\xcaM3\x01\x0echecked.hirsel\x01\x07checked\xeb\x01/// Carries designations and resolves a hostname.\x0apub fn inspect(c: Compiler, n: Net, f: fn(u64) -> u64) -> u64 waits {\x0a    let mut ips: List[Ip] = list.new()\x0a    let _ = host.resolve(n, \"example.test\", mut ips, Never)\x0a    dep.one()\x0a}\x0a\x00",
         closure: take deps, history: list.new())
 }
 
 // expect: run source_member(compiler) = true
 fn source_member(c: Compiler) -> bool waits {
     let archive =
-        b"\x03\x17github.com/example/leaf\x01\x00\x00\x00\x09charge-v1\x00\x02\x10src/empty.hirsel\x01\x05empty\x00\x0esrc/one.hirsel\x01\x04leaf\x0d// \xe7\x8c\xab\x0a// \xce\xb1\x0a\x00"
+        b"\x04\x00\x04\x04\x17github.com/example/leaf\x01\x00\x00\x00\x09charge-v1\x00\x02\x10src/empty.hirsel\x01\x05empty\x00\x0esrc/one.hirsel\x01\x04leaf\x0d// \xe7\x8c\xab\x0a// \xce\xb1\x0a\x00"
     let Ok(text) = compiler.read_source(c, archive, "src/one.hirsel", 13) else {
         fail("canonical source refused")
     }
@@ -54,13 +54,13 @@ fn admission(c: Compiler) -> bool waits {
         Error(_) => fail("valid fixture refused")
     }
     if checked.facts_bytes !=
-        b"{\"authority\":{\"carried\":{\"checked/inspect\":{\"returns\":[],\"takes\":[\"Net\",\"Compiler\",\"function\"]}},\"reached\":{\"checked/inspect\":{\"contained\":[],\"kinds\":[\"Net\"],\"operations\":[\"host.resolve\"],\"provided\":[],\"unresolved\":null}},\"verdict\":[\"Net\"]},\"bindings\":[[\"dep\",\"github.com/example/leaf@1\",\"exact\",\"76ae24ce4d9a71210574fcf579054da206f4f2d70b109aa4908233a7e4bb3126\"]],\"header\":{\"charge\":\"charge-v1\",\"identity\":\"github.com/example/checked@1\",\"version\":\"1.0.0\"},\"interface\":{\"modules\":[{\"extends_core\":false,\"items\":[{\"definition\":\"github.com/example/checked@1/checked/inspect\",\"doc\":\"Carries designations and resolves a hostname.\",\"kind\":\"function\",\"name\":\"inspect\",\"signature\":\"pub fn inspect(c: Compiler, n: Net, f: fn(u64) -> u64) -> u64 waits\"}],\"path\":[\"checked\"]}],\"package\":{\"name\":\"github.com/example/checked\",\"version\":\"1\"},\"version\":1},\"root\":\"382a8da3a78f1a4addc58f50e4956abd883809dbb8b0eeb631170508eb044335\"}" ||
+        b"{\"authority\":{\"carried\":{\"checked/inspect\":{\"returns\":[],\"takes\":[\"Net\",\"Compiler\",\"function\"]}},\"reached\":{\"checked/inspect\":{\"contained\":[],\"kinds\":[\"Net\"],\"operations\":[\"host.resolve\"],\"provided\":[],\"unresolved\":null}},\"verdict\":[\"Net\"]},\"bindings\":[[\"dep\",\"github.com/example/leaf@1\",\"exact\",\"45f236a408728d0ebb3947c5516adcc19e447bbd4df0ec34ae28286eabca4d33\"]],\"header\":{\"charge\":\"charge-v1\",\"identity\":\"github.com/example/checked@1\",\"version\":\"1.0.0\"},\"interface\":{\"modules\":[{\"extends_core\":false,\"items\":[{\"definition\":\"github.com/example/checked@1/checked/inspect\",\"doc\":\"Carries designations and resolves a hostname.\",\"kind\":\"function\",\"name\":\"inspect\",\"signature\":\"pub fn inspect(c: Compiler, n: Net, f: fn(u64) -> u64) -> u64 waits\"}],\"path\":[\"checked\"]}],\"package\":{\"name\":\"github.com/example/checked\",\"version\":\"1\"},\"version\":1},\"root\":\"19aded93a34d3c31aac17131e6569814fd7898ebb282907e63ccaf6bbaa5d0cb\"}" ||
         checked.facts_digest !=
-        "1050cff660aa548850fc4c802ba23f73ac29f213ef7b0964b3c5064932c46a9d" || string.byte_len(
+        "c20a88cf224d171e8b6c39262fe9133663b66165694799931b0d11dd028c5843" || string.byte_len(
         checked.compiler_id) != 64 {
         fail("canonical facts or compiler identity")
     }
-    if checked.root != "382a8da3a78f1a4addc58f50e4956abd883809dbb8b0eeb631170508eb044335" ||
+    if checked.root != "19aded93a34d3c31aac17131e6569814fd7898ebb282907e63ccaf6bbaa5d0cb" ||
         checked.header.identity != "github.com/example/checked@1" || checked.header.version !=
         "1.0.0" || checked.header.charge != "charge-v1" {
         fail("header")
@@ -73,7 +73,7 @@ fn admission(c: Compiler) -> bool waits {
         fail("binding tag")
     }
     if alias != "dep" || id != "github.com/example/leaf@1" || tested !=
-        "76ae24ce4d9a71210574fcf579054da206f4f2d70b109aa4908233a7e4bb3126" {
+        "45f236a408728d0ebb3947c5516adcc19e447bbd4df0ec34ae28286eabca4d33" {
         fail("binding values")
     }
     let api: compiler.InterfaceV1 = clone(checked.interface)
