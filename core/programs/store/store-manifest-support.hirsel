@@ -531,14 +531,26 @@ pub opaque type PackDiskState: send {
     // leaves `damaged` when an installed cut no longer lists it.
     feeds: List[Receiver[u64]],
     damaged: Map[u64, ()],
-    repaired: u64
+    repaired: u64,
+    // §11.17 Budget: what is left of this round's repair account. Beginning
+    // a tour sets it; a published cut charges the live bytes of each damaged
+    // pack it unlists.
+    left_bytes: u64,
+    left_ops: u64,
+    left_ms: u64,
+}
+
+pub type RepairAccount: send {
+    bytes_left: u64,
+    ops_left: u64,
+    ms_left: u64,
 }
 
 pub fn genesis_pack_disk() -> PackDiskState {
     PackDiskState(origin: None, next_pack: 1, allocation_next: 1, direct: empty_direct_packs(),
         locations: new_page_locations(), lists: empty_paged_lists(), owners: map.new(),
         carried: list.new(), deferred: None, forked: list.new(), scrubs: list.new(),
-        feeds: list.new(), damaged: map.new(), repaired: 0)
+        feeds: list.new(), damaged: map.new(), repaired: 0, left_bytes: 0, left_ops: 0, left_ms: 0)
 }
 
 pub fn recovered_pack_disk(m: PageManifest, take locations: PageLocations, take lists: PagedLists,
@@ -546,7 +558,8 @@ pub fn recovered_pack_disk(m: PageManifest, take locations: PageLocations, take 
     PackDiskState(origin: m.origin, next_pack: m.next_pack, allocation_next: m.next_pack,
         direct: empty_direct_packs(), locations: take locations, lists: take lists,
         owners: take owners, carried: list.new(), deferred: None, forked: take forked,
-        scrubs: list.new(), feeds: list.new(), damaged: map.new(), repaired: 0)
+        scrubs: list.new(), feeds: list.new(), damaged: map.new(), repaired: 0, left_bytes: 0,
+        left_ops: 0, left_ms: 0)
 }
 
 pub fn retired_pack_disk(layout: PagedCutLayout, holders: List[HeldPage],
@@ -564,7 +577,7 @@ pub fn retired_pack_disk(layout: PagedCutLayout, holders: List[HeldPage],
         allocation_next: layout.lists.run_packs.next_pack, direct: empty_direct_packs(),
         locations: take locations, lists: take installed_lists, owners: take owners,
         carried: take carried, deferred: deferred, forked: list.new(), scrubs: list.new(),
-        feeds: list.new(), damaged: map.new(), repaired: 0)
+        feeds: list.new(), damaged: map.new(), repaired: 0, left_bytes: 0, left_ops: 0, left_ms: 0)
 }
 
 pub fn install_pack_cut(mut previous: PackDiskState, take candidate: PackDiskState) {
@@ -574,6 +587,9 @@ pub fn install_pack_cut(mut previous: PackDiskState, take candidate: PackDiskSta
     installing.feeds = replace(mut previous.feeds, list.new())
     installing.damaged = replace(mut previous.damaged, map.new())
     installing.repaired = previous.repaired
+    installing.left_bytes = previous.left_bytes
+    installing.left_ops = previous.left_ops
+    installing.left_ms = previous.left_ms
     // A damaged pack the installed cut no longer lists left through that
     // cut: relocated, or retired by the ordinary rule.
     // The set is a handful of packs, so a rescan per removal costs nothing
@@ -591,8 +607,21 @@ pub fn install_pack_cut(mut previous: PackDiskState, take candidate: PackDiskSta
         }
         let _ = map.remove(mut installing.damaged, seq)
         installing.repaired += 1
+        if let Some(pack) = disk_index_get(previous.locations.packs, seq) {
+            installing.left_bytes = int.saturating_sub(installing.left_bytes, pack.live)
+        }
     }
     previous = take installing
+}
+
+pub fn pack_repair_account(state: PackDiskState) -> RepairAccount {
+    RepairAccount(bytes_left: state.left_bytes, ops_left: state.left_ops, ms_left: state.left_ms)
+}
+
+pub fn set_repair_account(mut state: PackDiskState, account: RepairAccount) {
+    state.left_bytes = account.bytes_left
+    state.left_ops = account.ops_left
+    state.left_ms = account.ms_left
 }
 
 pub fn pack_restore_origin(state: PackDiskState) -> Option[RestoreOrigin] {
@@ -631,8 +660,8 @@ pub fn append_pack_fork(mut state: PackDiskState, fork_row: LineageFork, take re
     list.push(mut state.forked, fork_row)
 }
 
-pub fn add_pack_scrub(mut state: PackDiskState, take lease: Arc[ScrubLease],
-    take feed: Receiver[u64]) -> Result[(), types.Failure] {
+pub fn add_pack_scrub(mut state: PackDiskState, take lease: Arc[ScrubLease], take feed: Receiver[
+    u64]) -> Result[(), types.Failure] {
     types.capacity(list.try_reserve(mut state.scrubs, 1))?
     types.capacity(list.try_reserve(mut state.feeds, 1))?
     list.push(mut state.scrubs, take lease)

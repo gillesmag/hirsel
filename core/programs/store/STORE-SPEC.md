@@ -2569,7 +2569,7 @@ pub type ScrubReport: send { generation: u64, checked: u64, next: Option[u64], p
 pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error]
 pub fn begin_scrub(mut db: Db) -> Result[Scrub, Error]
 pub fn scrub_step(mut tour: Scrub, budget: u64) -> Result[ScrubReport, Error] waits
-pub type RepairStatus { damaged: u64, repaired: u64 }
+pub type RepairStatus { damaged: u64, repaired: u64, bytes_left: u64, ops_left: u64, ms_left: u64 }
 pub fn repair_status(mut db: Db) -> RepairStatus
 pub fn scrub_repair(mut db: Db) -> Result[Option[Ticket], Error] waits
 ```
@@ -2603,11 +2603,17 @@ Open checks every listed pack once. After that, the Store answers from resident 
 **Repair.** Scrub repairs by relocation. Neither a step nor a repair writes into a pack that exists.
 
 - **The damage set** is writer memory, not format: one entry per damaged pack. A step that reports a fault for a pack adds the pack. A Preview foreign pack is never added, because its bytes belong to the archive. A crash or `close` loses the set. The next tour, or the next open, finds the damage again.
-- **Damage selection.** At AP16 plan item 3, the cut selects every damaged pack of classes 0–2 that its candidate inventory lists with a live frame, whatever the pack's live ratio, alongside the ratio selection. A damaged pack that an installed cut no longer lists leaves the set, and nothing is written for it. A selected damaged pack is then an ordinary selected pack: M, the closure C, emission, S6, retirement and leases are AP16's, unchanged. The cut's own candidate decides which frames are live. The tour's captured generation decides nothing. U13 is unchanged: a cut that drops relocation for memory leaves the set as it was.
+- **Damage selection.** At AP16 plan item 3, the cut selects, in ascending sequence and within the round's budget (below), every damaged pack of classes 0–2 that its candidate inventory lists with a live frame, whatever the pack's live ratio, alongside the ratio selection. A damaged pack that an installed cut no longer lists leaves the set, and nothing is written for it. A selected damaged pack is then an ordinary selected pack: M, the closure C, emission, S6, retirement and leases are AP16's, unchanged. The cut's own candidate decides which frames are live. The tour's captured generation decides nothing. U13 is unchanged: a cut that drops relocation for memory leaves the set as it was.
 - **Classes 0–2.** The cut encodes every frame of M ∪ C from its resident body, as every relocation does, and reads no pack. The resident body was checked at open or encoded by this writer, so it is the verified copy, and a Memory pack needs no other source.
-- **Driving the cut.** `scrub_repair(mut db)` runs one cut when a damaged pack of classes 0–2 is listed with a live frame, returns its ticket, and otherwise cuts nothing. A pacer step, or a Runner upkeep step, that reports a fault calls it. A manual tour's caller calls it or cuts. Repair makes no other cut and waits for none.
+- **Budget.** One account per Db bounds repair. Beginning a tour sets the account to the three settings; it never adds to what is left.
+  - [`store.scrub.repair.round_bytes`](../../../docs/operator-settings.md#store-scrub-repair-round-bytes) bounds the frame bytes moved for damaged packs. The first damaged pack of a round is always selected. Another is selected while the live bytes already selected are below what the account has left. A published cut charges the account the live bytes of each damaged pack it no longer lists.
+  - [`store.scrub.repair.round_ops`](../../../docs/operator-settings.md#store-scrub-repair-round-ops) bounds the reads made of repair sources.
+  - [`store.scrub.repair.round_ms`](../../../docs/operator-settings.md#store-scrub-repair-round-ms) bounds the sum of the deadlines given to those reads. Each read's deadline is the smaller of what is left and, for the archive, [`store.archive.op_ms`](../../../docs/operator-settings.md#store-archive-op-ms).
+
+  A damaged pack the budget did not reach stays listed and in the set; the next tour reports it again and refills the account. No repair work runs without a tour having begun since the account last emptied.
+- **Driving the cut.** `scrub_repair(mut db)` runs one cut when a damaged pack of classes 0–2 is listed with a live frame and the account has bytes left, returns its ticket, and otherwise cuts nothing. A pacer step, or a Runner upkeep step, that reports a fault calls it. A manual tour's caller calls it or cuts. Repair makes no other cut and waits for none.
 - **What a repair leaves.** The damaged pack retires by the ordinary rule and its file is removed when its leases end. The new packs are written as any cut writes them and are not read back. The next tour checks them.
-- **Reporting.** `repair_status(mut db)` first takes what tours have reported, then gives `damaged` (packs in the set) and `repaired` (packs that left the set through a published cut since open). Nothing new is written to `SCRUB`: a repaired pack shows as a later round with no fault, and an unrepaired one as a fault in every round. `last_clean_ms` still advances only on a complete round with zero faults.
+- **Reporting.** `repair_status(mut db)` first takes what tours have reported, then gives `damaged` (packs in the set), `repaired` (packs that left the set through a published cut since open) and what is left of the account (`bytes_left`, `ops_left`, `ms_left`). Nothing new is written to `SCRUB`: a repaired pack shows as a later round with no fault, and an unrepaired one as a fault in every round. `last_clean_ms` still advances only on a complete round with zero faults.
 
 **Scrub scope.**
 - Page body decode and the order of outgoing edges. Open checks them. A reachable frame whose bytes match its parent's pointer is the frame our writer placed there, and §2.8's host rule forbids guarding against our own writer.
@@ -2626,6 +2632,7 @@ A later version may add these without a format change.
 - **Repair laws** (`store_scrub_laws.hirsel`):
   - **Repaired from the resident copy** (`disk_test_scrub_repairs_from_resident`). One frame of data pack A is damaged at rest. Before the cut, a read-only open returns `Corrupt` naming A. A tour reports A, and `scrub_repair` publishes a cut. Then A is not listed, `repair_status` gives `damaged` 0 and `repaired` 1, a second tour reports no fault and `checked` equals the sum of the listed packs' file sizes, every row equals its hand-written value, and a reopen succeeds.
   - **No resurrection** (`disk_test_scrub_repair_no_resurrection`). A tour reports A. Before the repairing cut, a commit deletes half the rows and overwrites the rest, superseding every frame of A. After the cut, the deleted rows are absent, the overwritten rows read their new values, A is not listed, and the listed frame stamps equal those of an undamaged twin that ran the same operations with an ordinary cut. With A retired by an ordinary cut before `scrub_repair`, it cuts nothing and the outcome is the same.
+  - **Budget** (`disk_test_scrub_repair_budget`). Data packs A < B are both damaged and `round_bytes` is 1. The round's cut moves exactly A: B stays listed and the spent account cuts nothing more. A second tour reports B again and refills the account, and that round's cut moves B.
 
 ### 11.19 Read-only open and multi-unit shared capture
 

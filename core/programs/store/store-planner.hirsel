@@ -9,6 +9,10 @@ type OpenPlan: send {
     archive: Option[ArchiveSettings],
     scrub_pace: Option[ScrubConfig],
     round_history: u64,
+    // §11.17 Budget: what beginning a tour sets the repair account to.
+    repair_bytes: u64,
+    repair_ops: u64,
+    repair_ms: u64,
     journal_timing: bool,
     wait_for_ticket: fn(mut Db, Mark, u64) -> Result[u64, Error] waits,
     head_directory_bytes: Option[u64],
@@ -558,6 +562,7 @@ fn make_sized_options(kind: Kind, o: Settings, commits: u32, group: u64, checkpo
             min_rate_bps: option.unwrap(scrub.min_rate_bps))),
         None => None,
     }
+    let (repair_bytes, repair_ops, repair_ms) = repair_budget(scrub)
     let timing = journal_timing_field(o.diagnostic) == Some(true)
     let wait: fn(mut Db, Mark, u64) -> Result[u64, Error] waits = if timing {
         measure_ticket_groups
@@ -572,8 +577,9 @@ fn make_sized_options(kind: Kind, o: Settings, commits: u32, group: u64, checkpo
         small_groups: history.size_or(policy.small_groups, DEFAULT_SMALL_GROUPS),
         lock_poll_ns: history.size_or(policy.lock_poll_ns, DEFAULT_LOCK_POLL_NS),
         archive: o.archive, scrub_pace: pace, round_history: history.size_or(scrub.round_history,
-        MAX_SCRUB_ROUNDS), journal_timing: timing, wait_for_ticket: wait,
-        head_directory_bytes: o.head_directory_bytes, create: match o.create {
+        MAX_SCRUB_ROUNDS), repair_bytes, repair_ops, repair_ms, journal_timing: timing,
+        wait_for_ticket: wait, head_directory_bytes: o.head_directory_bytes,
+        create: match o.create {
         Some(value) => value,
         None => true
     }, lock_wait_ms: history.size_or(o.lock_wait_ms, 0), group_commits: commits,

@@ -126,7 +126,7 @@ fn stats_prints_persisted_scrub_round(d: Dir, c: Clock, r: Random, tasks: Tasks)
     let mut settings = store.default_settings()
     settings.scrub = Some(store.ScrubSettings(target_ms: Some(10000u64), min_rate_bps: Some(
         100000u64), max_rate_bps: Some(1000000u64), slice_bytes: Some(65536u64),
-        round_history: Some(0u64)))
+        round_history: Some(0u64), repair: None))
     let options = store.writer_opening(Directory, 268435456, settings)
     let mut db = store.open(tasks, dir, c, r, options)?
     let mut schema = store.declare(db, Migrate)?

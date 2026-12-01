@@ -85,10 +85,17 @@ pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error
     let lease = arc.new(manifest.ScrubLease(objects: take objects, packs: take seqs))
     let remaining = list.len(packs)
     let (damage, feed): (Sender[u64], Receiver[u64]) = channel.new(order.max(1u64, remaining))
-    write_disk(mut db.disk, take feed, scoped fn(mut state: DiskState, take queued: Receiver[u64]) ->
-        Result[(), Error] {
+    // §11.17 Budget: beginning a tour sets the repair account; it never adds.
+    let round_bytes = disk_state(db).options.repair_bytes
+    let round_ops = disk_state(db).options.repair_ops
+    let round_ms = disk_state(db).options.repair_ms
+    write_disk(mut db.disk, take feed, scoped fn(mut state: DiskState, take queued: Receiver[
+        u64]) -> Result[(), Error] {
         failure_result_from_rep(manifest.add_pack_scrub(mut state.packs, arc.share(lease),
-            take queued))
+            take queued))?
+        manifest.set_repair_account(mut state.packs, manifest.RepairAccount(bytes_left: round_bytes,
+            ops_left: round_ops, ms_left: round_ms))
+        Ok(())
     })?
     let preview: Option[pager.PreviewRead] = match disk_state(db).preview {
         Some(source) => Some(pager.share_preview(source)),
@@ -109,25 +116,30 @@ pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error
 // left it through a published cut since open (§11.17).
 pub type RepairStatus: send {
     damaged: u64,
-    repaired: u64
+    repaired: u64,
+    bytes_left: u64,
+    ops_left: u64,
+    ms_left: u64,
 }
 
 // Moves what finished and running tours reported into the damage set first,
 // so the counts include every fault a step has returned.
 pub fn repair_status(mut db: Db) -> RepairStatus {
     if !is_disk(db) {
-        return RepairStatus(damaged: 0, repaired: 0)
+        return RepairStatus(damaged: 0, repaired: 0, bytes_left: 0, ops_left: 0, ms_left: 0)
     }
     edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
         manifest.prune_pack_scrubs(mut state.packs)
     })
     let packs = disk_state(db).packs
+    let left = manifest.pack_repair_account(packs)
     RepairStatus(damaged: map.len(manifest.pack_damaged(packs)), repaired: manifest.pack_repaired(
-        packs))
+        packs), bytes_left: left.bytes_left, ops_left: left.ops_left, ms_left: left.ms_left)
 }
 
 // Runs the one cut that repairs (§11.17) when a damaged Memory pack is still
-// listed with a live frame, and returns its ticket. Otherwise it cuts nothing.
+// listed with a live frame and the round's account has bytes left, and
+// returns its ticket. Otherwise it cuts nothing.
 // Pacer and Runner upkeep call it after a step that found a fault; a manual
 // tour's caller may call it or cut.
 pub fn scrub_repair(mut db: Db) -> Result[Option[Ticket], Error] waits {
@@ -144,6 +156,9 @@ pub fn scrub_repair(mut db: Db) -> Result[Option[Ticket], Error] waits {
     let mut due = false
     {
         let packs = disk_state(db).packs
+        if manifest.pack_repair_account(packs).bytes_left == 0 {
+            return Ok(None)
+        }
         for (seq, _) in manifest.pack_damaged(packs) {
             if let Some(pack) = manifest.disk_index_get(manifest.pack_locations(packs).packs, seq) {
                 if pack.class < 3 && pack.live != 0 {

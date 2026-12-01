@@ -132,7 +132,23 @@ pub type ScrubSettings: cross {
     slice_bytes: Option[u64],
     /// Directory. Defaults to MAX_SCRUB_ROUNDS recent rounds. Accepts zero through MAX_SCRUB_ROUNDS. The next recorded round trims the history and retains the last clean round separately.
     round_history: Option[u64],
+    repair: Option[ScrubRepairSettings],
 }
+
+pub type ScrubRepairSettings: cross {
+    /// Disk writers. Defaults to DEFAULT_REPAIR_ROUND_BYTES. Positive. Frame bytes a scrub round may move out of damaged packs. The first damaged pack of a round is always moved.
+    round_bytes: Option[u64],
+    /// Disk writers. Defaults to DEFAULT_REPAIR_ROUND_OPS. Positive. Reads of repair sources a scrub round may make.
+    round_ops: Option[u64],
+    /// Disk writers. Defaults to DEFAULT_REPAIR_ROUND_MS. Positive. Total deadline, in milliseconds, a scrub round may give its reads of repair sources.
+    round_ms: Option[u64],
+}
+
+const DEFAULT_REPAIR_ROUND_BYTES: u64 = 67108864
+
+const DEFAULT_REPAIR_ROUND_OPS: u64 = 64
+
+const DEFAULT_REPAIR_ROUND_MS: u64 = 10000
 
 pub type DiagnosticSettings: cross {
     /// Directory. Defaults to false. True collects group and ticket timing and the frame histogram for this open. False reports the observation as unavailable.
@@ -217,8 +233,40 @@ fn scrub_fields(input: Option[ScrubSettings]) -> ScrubSettings {
     match input {
         Some(s) => s,
         None => ScrubSettings(target_ms: None, min_rate_bps: None, max_rate_bps: None,
-            slice_bytes: None, round_history: None),
+            slice_bytes: None, round_history: None, repair: None),
     }
+}
+
+fn repair_fields(input: Option[ScrubRepairSettings]) -> ScrubRepairSettings {
+    match input {
+        Some(s) => s,
+        None => ScrubRepairSettings(round_bytes: None, round_ops: None, round_ms: None),
+    }
+}
+
+// The repair account a tour sets (§11.17 Budget): bytes, source reads, ms.
+fn repair_budget(s: ScrubSettings) -> (u64, u64, u64) {
+    let r = repair_fields(s.repair)
+    (history.size_or(r.round_bytes, DEFAULT_REPAIR_ROUND_BYTES), history.size_or(r.round_ops,
+        DEFAULT_REPAIR_ROUND_OPS), history.size_or(r.round_ms, DEFAULT_REPAIR_ROUND_MS))
+}
+
+fn invalid_repair_setting(kind: Kind, input: Option[ScrubRepairSettings]) -> Option[String] {
+    let r = repair_fields(input)
+    let disk = match kind {
+        Memory => false,
+        _ => true,
+    }
+    if r.round_bytes != None && (!disk || r.round_bytes == Some(0)) {
+        return Some("store.scrub.repair.round_bytes")
+    }
+    if r.round_ops != None && (!disk || r.round_ops == Some(0)) {
+        return Some("store.scrub.repair.round_ops")
+    }
+    if r.round_ms != None && (!disk || r.round_ms == Some(0)) {
+        return Some("store.scrub.repair.round_ms")
+    }
+    None
 }
 
 fn journal_timing_field(input: Option[DiagnosticSettings]) -> Option[bool] {
@@ -229,6 +277,9 @@ fn journal_timing_field(input: Option[DiagnosticSettings]) -> Option[bool] {
 }
 
 fn invalid_scrub_setting(kind: Kind, s: ScrubSettings) -> Option[String] {
+    if let Some(key) = invalid_repair_setting(kind, s.repair) {
+        return Some(key)
+    }
     let directory = match kind {
         Directory => true,
         _ => false,
@@ -471,6 +522,20 @@ fn overlay_field[T: plain](instance: Option[T], template: Option[T]) -> Option[T
     }
 }
 
+fn overlay_repair(instance: Option[ScrubRepairSettings], template: Option[ScrubRepairSettings]) ->
+    Option[ScrubRepairSettings] {
+    let own = repair_fields(instance)
+    let base = repair_fields(template)
+    let merged = ScrubRepairSettings(round_bytes: overlay_field(own.round_bytes, base.round_bytes),
+        round_ops: overlay_field(own.round_ops, base.round_ops), round_ms: overlay_field(
+        own.round_ms, base.round_ms))
+    if merged.round_bytes == None && merged.round_ops == None && merged.round_ms == None {
+        None
+    } else {
+        Some(merged)
+    }
+}
+
 /// Instance fields override only the fields they supply. Omitted genesis
 /// fields stay omitted until the opener has selected the Store.
 pub fn overlay_settings(instance: Settings, template: Settings) -> Result[Settings, String] {
@@ -490,7 +555,7 @@ pub fn overlay_settings(instance: Settings, template: Settings) -> Result[Settin
     }
     let scrub = ScrubSettings(target_ms: own.target_ms, min_rate_bps: own.min_rate_bps,
         max_rate_bps: own.max_rate_bps, slice_bytes: own.slice_bytes, round_history: overlay_field(
-        own.round_history, base.round_history))
+        own.round_history, base.round_history), repair: overlay_repair(own.repair, base.repair))
     let diagnostic = match overlay_field(journal_timing_field(instance.diagnostic),
         journal_timing_field(template.diagnostic)) {
         Some(on) => Some(DiagnosticSettings(journal_timing: Some(on))),

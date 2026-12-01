@@ -435,7 +435,8 @@ fn directory_grows_past_default(c: Clock) -> Result[(), Error] {
 @test
 fn store_settings_removed_keys_refuse() -> Result[(), ()] {
     let budget = std.data.Limits(input_bytes: 8192, depth: 32, nodes: 256, collection: 64,
-        decoded_bytes: 32768, comparison_bytes: 8192, diagnostics: 4, validation_steps: 0, validation_bytes: 0)
+        decoded_bytes: 32768, comparison_bytes: 8192, diagnostics: 4, validation_steps: 0,
+        validation_bytes: 0)
     for source in[b"store.Options()", b"store.Overrides()", b"store.Settings(lease_ms: Some(1))",
         b"store.Settings(lease_ms: Some(1), snapshot: Some(SnapshotSettings(lease_ms: Some(1))))",
         b"store.Settings(tiered_scan_window: Some(8))",
@@ -487,7 +488,8 @@ fn store_settings_removed_keys_refuse() -> Result[(), ()] {
 fn store_setting_refusals() -> Result[(), ()] {
     let lanes = bucket_law_lanes(1)
     let budget = std.data.Limits(input_bytes: 8192, depth: 32, nodes: 256, collection: 64,
-        decoded_bytes: 32768, comparison_bytes: 8192, diagnostics: 4, validation_steps: 0, validation_bytes: 0)
+        decoded_bytes: 32768, comparison_bytes: 8192, diagnostics: 4, validation_steps: 0,
+        validation_bytes: 0)
     let directory_kind: Kind = Directory
     let memory_kind: Kind = Memory
     let bucket_kind: Kind = Bucket(lanes)
@@ -620,7 +622,7 @@ fn store_setting_refusals() -> Result[(), ()] {
         "store.scrub.min_rate_bps", 1u64, 2u64, 1u64, 1u64)] {
         let mut input = default_settings()
         input.scrub = Some(ScrubSettings(target_ms: Some(target), min_rate_bps: Some(floor),
-            max_rate_bps: Some(cap), slice_bytes: Some(slice), round_history: None))
+            max_rate_bps: Some(cap), slice_bytes: Some(slice), round_history: None, repair: None))
         if invalid_store_setting(Directory, input) != Some(clone(key)) {
             fail("invalid paced tour must refuse its qualified setting")
         }

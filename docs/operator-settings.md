@@ -190,6 +190,24 @@ Store binds this `u64` at open. Directory paced tours. Required from the Store o
 
 Store binds this `u64` at open. Directory. Defaults to 64 recent rounds. Accepts zero through 64. The next recorded round trims the history and retains the last clean round separately.
 
+<a id="store-scrub-repair-round-bytes"></a>
+
+## `store.scrub.repair.round_bytes`
+
+Store binds this `u64` at open. Disk writers. Defaults to 67108864. Positive. Frame bytes a scrub round may move out of damaged packs. The first damaged pack of a round is always moved.
+
+<a id="store-scrub-repair-round-ops"></a>
+
+## `store.scrub.repair.round_ops`
+
+Store binds this `u64` at open. Disk writers. Defaults to 64. Positive. Reads of repair sources a scrub round may make.
+
+<a id="store-scrub-repair-round-ms"></a>
+
+## `store.scrub.repair.round_ms`
+
+Store binds this `u64` at open. Disk writers. Defaults to 10000. Positive. Total deadline, in milliseconds, a scrub round may give its reads of repair sources.
+
 <a id="store-diagnostic-journal-timing"></a>
 
 ## `store.diagnostic.journal_timing`

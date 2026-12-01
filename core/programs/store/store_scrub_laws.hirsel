@@ -988,7 +988,7 @@ fn disk_test_scrub_repairs_from_resident(d: Dir, c: Clock, r: Random, tasks: Tas
 fn disk_test_scrub_repair_no_resurrection(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let (reference, a) = repair_after_supersede(d, c, r, tasks, None, false)?
-    for retired_first in [false, true] {
+    for retired_first in[false, true] {
         let (listed, _) = repair_after_supersede(d, c, r, tasks, Some(a), retired_first)?
         if listed != reference {
             fail("the repaired store lists a frame its undamaged twin does not")
@@ -1028,7 +1028,11 @@ fn repair_after_supersede(d: Dir, c: Clock, r: Random, tasks: Tasks, target: Opt
     let mut tour = begin_scrub(mut db)?
     let _ = scrub_to_end(mut tour, 4096, mut faults)?
     drop(take tour)
-    if list.len(faults) != (if damage { 1u64 } else { 0u64 }) {
+    if list.len(faults) != (if damage {
+        1u64
+    } else {
+        0u64
+    }) {
         fail("the tour must report exactly the damaged pack")
     }
     let out = run(mut db, None, copy_env(t), fn(mut tx, rows) -> Result[(), Error] {
@@ -1089,4 +1093,77 @@ fn repair_after_supersede(d: Dir, c: Clock, r: Random, tasks: Tasks, target: Opt
     }
     close(take db)?
     Ok((take listed, a))
+}
+
+// §11.17 Budget: with `round_bytes` 1 a round moves only its first damaged
+// pack. Packs A < B are both damaged; the round's cut moves exactly A, the
+// spent account cuts nothing more, and the next tour reports B again and
+// refills the account so that round's cut moves B.
+@test
+fn disk_test_scrub_repair_budget(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let path = disk_test_directory(d)
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    options.pack_bytes = 512
+    options.repair_bytes = 1
+    let mut db = open_funded(tasks, path, c, r, options)?
+    let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    scrub_fill(mut db, t, 2000, 0)?
+    let _ = checkpoint(mut db)?
+    let mut data: List[u64] = list.new()
+    {
+        let mut cursor = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
+            Unbounded, Unbounded)
+        while let Some((seq, pack)) = std.omap.next(mut cursor) {
+            if pack.class == 0 && list.len(data) < 2 {
+                list.push(mut data, seq)
+            }
+        }
+    }
+    if list.len(data) != 2 {
+        fail("the fill must list two data packs")
+    }
+    let a = data[0u64]
+    let b = data[1u64]
+    let b_name = failure_result_from_rep(manifest.paged_pack_path(b))?
+    let _ = repair_damage_first_frame(path, a)?
+    let _ = repair_damage_first_frame(path, b)?
+    let mut faults: List[Fault] = list.new()
+    let mut tour = begin_scrub(mut db)?
+    let _ = scrub_to_end(mut tour, 4096, mut faults)?
+    drop(take tour)
+    let first = repair_status(mut db)
+    if list.len(faults) != 2 || first.damaged != 2 || first.bytes_left != 1 {
+        fail("the tour must report both packs and set the account to round_bytes")
+    }
+    let Some(_) = scrub_repair(mut db)? else {
+        fail("the first damaged pack of a round is always moved")
+    }
+    let spent = repair_status(mut db)
+    if repair_listed(db, a) || !repair_listed(db, b) || spent.damaged != 1 || spent.repaired != 1 ||
+        spent.bytes_left != 0 {
+        fail("a one-byte round must move exactly the lowest damaged pack")
+    }
+    if let Some(_) = scrub_repair(mut db)? {
+        fail("a spent account must not cut again before the next tour")
+    }
+    let mut again: List[Fault] = list.new()
+    let mut second = begin_scrub(mut db)?
+    let _ = scrub_to_end(mut second, 4096, mut again)?
+    drop(take second)
+    if list.len(again) != 1 || again[0u64].file != b_name || repair_status(mut db).bytes_left != 1 {
+        fail("the next tour must report B again and refill the account")
+    }
+    let Some(_) = scrub_repair(mut db)? else {
+        fail("the next round must move the pack the budget left")
+    }
+    let done = repair_status(mut db)
+    if repair_listed(db, b) || done.damaged != 0 || done.repaired != 2 {
+        fail("the next round's cut must move B")
+    }
+    if !repair_rows_are(db, t, 2000, 0)? {
+        fail("a budgeted repair changed a row")
+    }
+    close(take db)
 }

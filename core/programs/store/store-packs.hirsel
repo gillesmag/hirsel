@@ -255,6 +255,36 @@ fn sparse_pack(known: pages.PagePack) -> bool {
     known.live != 0 && known.frames > 1 && known.live < known.payload_bytes - known.live
 }
 
+// §11.17 Budget: the damaged packs a cut relocates. In ascending sequence,
+// each damaged pack the candidate lists in classes 0-2 with a live frame, while
+// the live bytes already selected are below what the round's account has
+// left; the first is selected whenever the account is not empty.
+pub fn repair_selection(known: PageLocations, damaged: Map[u64, ()], bytes_left: u64) -> Map[u64,
+    ()] {
+    let mut chosen: Map[u64, ()] = map.new()
+    if bytes_left == 0 || map.len(damaged) == 0 {
+        return chosen
+    }
+    let mut seqs: List[u64] = list.with_capacity(map.len(damaged))
+    for (seq, _) in damaged {
+        list.push(mut seqs, seq)
+    }
+    list.sort_ordered(mut seqs)
+    let mut selected = 0u64
+    for seq in seqs {
+        if selected >= bytes_left {
+            break
+        }
+        if let Some(pack) = disk_index_get(known.packs, seq) {
+            if pack.class < 3 && pack.live != 0 {
+                map.insert(mut chosen, seq, ())
+                selected = int.saturating_add(selected, pack.live)
+            }
+        }
+    }
+    take chosen
+}
+
 // The frames a cut relocates out of classes 0-2: every frame of a sparse
 // pack, and every frame of a pack in the damage set (§11.17) whatever its
 // live ratio.
