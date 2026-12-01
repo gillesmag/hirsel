@@ -30,6 +30,31 @@ impl Reporter for Output {
             println!("pass {source} {label}{corpus_note}{laws_note} ({wall_ms:.3} ms)");
             return;
         }
+        if let (Some(recorded), Some(detail)) = (&outcome.recorded, outcome.nondeterminism()) {
+            println!(
+                "fail {source} {label}{corpus_note}{laws_note}: nondeterministic, {detail} ({wall_ms:.3} ms)"
+            );
+            let lines = |name: &str, bytes: &[u8]| {
+                for line in String::from_utf8_lossy(bytes).lines() {
+                    println!("  {name}: {line}");
+                }
+            };
+            println!("  recorded: passed");
+            lines("recorded stdout", &recorded.stdout);
+            lines("recorded stderr", &recorded.stderr);
+            if outcome.output.status.success() {
+                println!("  this run: passed");
+            } else {
+                println!(
+                    "  this run: {}",
+                    hirsel_launch::outcome_text(outcome.output.status)
+                );
+            }
+            lines("stdout", &outcome.output.stdout);
+            lines("stderr", &outcome.output.stderr);
+            println!("  repro: {repro}");
+            return;
+        }
         let mut reason = if outcome.timed_out {
             "execution timed out".to_owned()
         } else {

@@ -425,6 +425,93 @@ fn z_slow(c: Clock) -> Result[(), ()] waits {
     assert_eq!(list(&good)["tests"][0]["source"], "cached");
 }
 
+/// Law (cli.md, "Test failures"; PROG-4): a determined run whose result
+/// contradicts the recorded pass under its key is `nondeterministic`, carries
+/// both runs' outputs, and is reported once, not retried into a plain verdict.
+#[test]
+fn test_cli_reports_a_run_that_contradicts_its_recorded_pass_as_nondeterministic() {
+    use std::os::unix::process::ExitStatusExt;
+    let law = PackageLaw::new();
+    let driver = hirsel_native_fixtures::ClosedTestDriver::install(&law);
+    law.manifest("app", "local/app", "1.0.0",
+        "sources: [(\"main.hirsel\", \"main\")], dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [], runs: [])),",
+    );
+    law.write(
+        "app/main.hirsel",
+        r#"
+@test
+fn flips() -> Result[(), ()] { fail("this run") }
+"#,
+    );
+    let cache = law.path("passes");
+    let run = |extra: &[&str], expected| {
+        let mut args = vec![
+            "test",
+            "app",
+            "--exact",
+            "local/app@1/main/flips",
+            "--test-cache",
+            cache.to_str().unwrap(),
+            "--json",
+        ];
+        args.extend(extra);
+        let (status, stdout, stderr) = driver.run(&law, &args);
+        assert_eq!(status, Some(expected), "{stdout}\n{stderr}");
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()
+    };
+    let plan = run(&["--explain"], 0);
+    let key = hirsel_core_ids::hex::decode(plan["tests"][0]["key"].as_str().unwrap()).unwrap();
+    let key = ContentHash(key.try_into().unwrap());
+    // An earlier run under the same key passed and printed `recorded`.
+    let store = super::TestCache::open(&cache).unwrap();
+    let recorded = std::process::Output {
+        status: std::process::ExitStatus::from_raw(0),
+        stdout: b"recorded\n".to_vec(),
+        stderr: Vec::new(),
+    };
+    store
+        .begin(key)
+        .unwrap()
+        .finish(
+            &recorded,
+            false,
+            &super::LawReport::default(),
+            &RunCoverage::default(),
+            true,
+        )
+        .unwrap();
+
+    // Bug: a contradicted pass reads as a plain test failure, or loses the
+    // recorded output that shows the two runs differ.
+    let report = run(&["--rerun"], 1);
+    let row = &report["tests"][0];
+    assert_eq!(row["passed"], false, "{row}");
+    assert_eq!(row["source"], "executed", "{row}");
+    let failure = &row["failure"];
+    assert_eq!(failure["kind"], "nondeterministic", "{row}");
+    assert_eq!(
+        failure["detail"], "differs from the recorded pass in status, stdout, stderr",
+        "{row}"
+    );
+    assert_eq!(
+        failure["recorded"],
+        serde_json::json!({"status": 0, "stdout": "recorded\n", "stderr": ""}),
+        "{row}"
+    );
+    assert_eq!(failure["run"]["status"], 101, "{row}");
+    assert_eq!(failure["run"]["stdout"], "", "{row}");
+    assert_eq!(failure["run"]["failure"]["kind"], "Fail", "{row}");
+    assert_eq!(failure["run"]["failure"]["detail"], "this run", "{row}");
+    assert_eq!(report["summary"]["failed"], 1, "{report}");
+
+    // Bug: the verdict outlives the pass it contradicted. The key is now
+    // disputed, so the next run has no recorded pass and fails plainly.
+    let report = run(&[], 1);
+    let row = &report["tests"][0];
+    assert_eq!(row["source"], "executed", "{row}");
+    assert_eq!(row["failure"]["kind"], "Fail", "{row}");
+}
+
 #[test]
 fn closed_test_scheduler_visits_both_mailbox_orders() {
     let law = PackageLaw::new();

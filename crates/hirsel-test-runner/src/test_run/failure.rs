@@ -26,6 +26,55 @@ fn failure(kind: &str, site: Option<&str>, detail: Option<String>) -> Value {
 
 /// The failure of a run that ended without passing.
 pub(super) fn of_outcome(outcome: &TestOutcome) -> Value {
+    let Some(recorded) = &outcome.recorded else {
+        return of_run(outcome);
+    };
+    // Never retried: a determined run that contradicts its recorded pass is a
+    // runtime or runner fault, reported with both runs' outputs.
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    let output = &outcome.output;
+    let mut run = json!({
+        "status": output.status.code(),
+        "stdout": text(&output.stdout),
+        "stderr": text(&output.stderr),
+    });
+    if !output.status.success() {
+        run["failure"] = of_run(outcome);
+    }
+    let mut failure = failure("nondeterministic", None, contradiction(outcome));
+    failure["recorded"] = json!({
+        "status": 0,
+        "stdout": text(&recorded.stdout),
+        "stderr": text(&recorded.stderr),
+    });
+    failure["run"] = run;
+    failure
+}
+
+/// What of a run differs from the recorded pass it contradicts: its status,
+/// stdout and stderr, or else its requested observations.
+pub(super) fn contradiction(outcome: &TestOutcome) -> Option<String> {
+    let recorded = outcome.recorded.as_ref()?;
+    let output = &outcome.output;
+    let mut differs: Vec<&str> = [
+        (!output.status.success(), "status"),
+        (output.stdout != recorded.stdout, "stdout"),
+        (output.stderr != recorded.stderr, "stderr"),
+    ]
+    .into_iter()
+    .filter_map(|(differs, part)| differs.then_some(part))
+    .collect();
+    if differs.is_empty() {
+        differs.push("observations");
+    }
+    Some(format!(
+        "differs from the recorded pass in {}",
+        differs.join(", ")
+    ))
+}
+
+/// The failure of a run's own outcome.
+fn of_run(outcome: &TestOutcome) -> Value {
     if outcome.timed_out {
         return failure("timed_out", None, None);
     }

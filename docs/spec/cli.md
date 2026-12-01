@@ -1263,8 +1263,21 @@ Every unsuccessful run carries the same two facts on both outputs:
   `timed_out`, `stopped` (the runner stopped the run; `site` names a recording refusal
   site) or `failure` (a failure with no cause line; its last stderr line). `site` and
   `detail` are null when absent.
+- **Nondeterminism.** An executed determined run whose status, stdout, stderr or
+  requested observations contradict the recorded pass under its key
+  ([PROG-4](programs.md#prog-4-tests)) fails with `kind` `nondeterministic`, whether or
+  not the run itself passed. The runner never retries it: in Hirsel a determined run
+  that changes is a runtime or runner fault, not a property of the test. `detail` is
+  `differs from the recorded pass in PARTS`, PARTS the differing ones of `status`,
+  `stdout` and `stderr`, or `observations` when only those differ. The failure adds
+  `recorded: {status, stdout, stderr}` and `run: {status, stdout, stderr[, failure]}`,
+  `failure` being the run's own failure in the shape above. The terminal row prints
+  `nondeterministic, DETAIL` and both runs' outputs. The contradiction makes the key
+  ineligible for reuse, so a later run of it reports its own result. A timed-out run is
+  reported as `timed_out`, since a deadline is no evidence that the result changed.
 
-A test's stderr never enters the JSON report; the terminal row still shows it.
+A test's stderr never enters the JSON report outside a `nondeterministic` failure; the
+terminal row still shows it.
 
 The package's [refusal cases](programs.md#refusal-cases) run before its tests.
 They run in every round and are not affected by test selection. `--explain` and

@@ -53,7 +53,7 @@ impl Blob {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-struct Evidence {
+pub(super) struct Evidence {
     stdout: Blob,
     stderr: Blob,
     laws: Blob,
@@ -64,6 +64,13 @@ struct Evidence {
 enum Verdict {
     Pass(Evidence),
     Disputed,
+}
+
+/// The outputs of the recorded pass a run contradicted (cli.md, "Test failures").
+#[derive(Debug, Deserialize, Serialize)]
+pub struct Recorded {
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
 }
 
 /// The test instances whose last run in one package directory failed.
@@ -236,6 +243,14 @@ impl TestCache {
         Ok(bytes)
     }
 
+    /// The outputs of a recorded pass, when its evidence is intact.
+    pub(super) fn recorded(&self, evidence: Evidence) -> Option<Recorded> {
+        Some(Recorded {
+            stdout: self.blob(evidence.stdout)?,
+            stderr: self.blob(evidence.stderr)?,
+        })
+    }
+
     pub(super) fn disputed(&self, key: ContentHash) -> bool {
         matches!(self.record(key), Ok(Verdict::Disputed))
     }
@@ -316,7 +331,8 @@ pub(super) struct Execution<'a> {
 
 impl Execution<'_> {
     /// A contradictory execution removes the pass even if new evidence is too
-    /// large to store. An incomplete observation supplies no contrary evidence.
+    /// large to store, and returns the evidence of the pass it contradicted.
+    /// An incomplete observation supplies no contrary evidence.
     pub(super) fn finish(
         &self,
         output: &Output,
@@ -324,21 +340,20 @@ impl Execution<'_> {
         laws: &LawReport,
         profile: &RunCoverage,
         complete: bool,
-    ) -> io::Result<bool> {
+    ) -> io::Result<Option<Evidence>> {
         let prior = match self.cache.record(self.key) {
-            Ok(Verdict::Disputed) => return Ok(false),
+            Ok(Verdict::Disputed) => return Ok(None),
             Ok(Verdict::Pass(evidence)) => Some(evidence),
             Err(_) => None,
         };
         if timed_out || !output.status.success() {
             if prior.is_some() {
                 self.cache.put_record(self.key, Verdict::Disputed)?;
-                return Ok(true);
             }
-            return Ok(false);
+            return Ok(prior);
         }
         if !complete {
-            return Ok(false);
+            return Ok(None);
         }
         let (laws, coverage) = (
             hirsel_core_driver::encode(laws)?,
@@ -350,9 +365,9 @@ impl Execution<'_> {
             laws: Blob::of(&laws),
             coverage: Blob::of(&coverage),
         };
-        if prior.is_some_and(|prior| prior != evidence) {
+        if let Some(prior) = prior.filter(|prior| *prior != evidence) {
             self.cache.put_record(self.key, Verdict::Disputed)?;
-            return Ok(true);
+            return Ok(Some(prior));
         }
         for (blob, bytes) in [
             (evidence.stdout, output.stdout.as_slice()),
@@ -361,13 +376,13 @@ impl Execution<'_> {
             (evidence.coverage, &coverage),
         ] {
             if blob.len > EVIDENCE_LIMIT {
-                return Ok(false);
+                return Ok(None);
             }
             if self.cache.blob(blob).is_none() {
                 self.cache.store.put_keyed(blob.hash, bytes)?;
             }
         }
         self.cache.put_record(self.key, Verdict::Pass(evidence))?;
-        Ok(false)
+        Ok(None)
     }
 }

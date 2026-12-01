@@ -76,6 +76,7 @@ impl Context<'_> {
             corpus: None,
             laws,
             coverage,
+            recorded: None,
         })
     }
 

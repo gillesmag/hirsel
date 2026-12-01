@@ -18,7 +18,7 @@ pub mod session;
 mod slots;
 mod snapshot;
 mod tripwires;
-pub use cache::TestCache;
+pub use cache::{Recorded, TestCache};
 use coverage::CoverageCapture;
 pub use coverage::{Flags, RunCoverage, Session, header, records};
 pub use failure::Repro;
@@ -146,12 +146,21 @@ pub struct TestOutcome {
     pub(crate) corpus: Option<&'static str>,
     pub(crate) laws: LawReport,
     pub(crate) coverage: RunCoverage,
+    /// The recorded pass under this run's key that the run contradicted: the
+    /// run is `nondeterministic` (cli.md, "Test failures").
+    pub recorded: Option<Recorded>,
 }
 
 impl TestOutcome {
-    /// PROG-3 maps every Error, failure, stop and not-started outcome to nonzero.
+    /// PROG-3 maps every Error, failure, stop and not-started outcome to
+    /// nonzero. A run that contradicts its recorded pass does not pass.
     pub fn passed(&self) -> bool {
-        !self.timed_out && self.output.status.success()
+        !self.timed_out && self.output.status.success() && self.recorded.is_none()
+    }
+
+    /// How a `nondeterministic` run differs from its recorded pass.
+    pub fn nondeterminism(&self) -> Option<String> {
+        failure::contradiction(self)
     }
 }
 
@@ -381,6 +390,7 @@ impl<'product> TestProduct<'product> {
                 corpus: None,
                 laws,
                 coverage,
+                recorded: None,
             }));
         }
         let built = if recipe {

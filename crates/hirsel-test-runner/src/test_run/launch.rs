@@ -3,6 +3,7 @@
 //! runner starts the executable in a private working directory under its own
 //! environment, captures and limits it, reads its law and coverage files and
 //! writes the pass cache; the driver only reads the run that comes back.
+use super::cache::Recorded;
 use super::laws::{LawCapture, Sites};
 use super::{CoverageCapture, InheritedSlots, LawReport, RunCoverage, TestCache, TestOutcome};
 use hirsel_core_ids::{ContentHash, DefPath};
@@ -45,6 +46,8 @@ pub struct Ran {
     wall_time: Duration,
     laws: LawReport,
     coverage: RunCoverage,
+    /// The recorded pass under this run's key that the run contradicted.
+    recorded: Option<Recorded>,
 }
 
 impl Ran {
@@ -62,6 +65,7 @@ impl Ran {
             corpus: None,
             laws: self.laws,
             coverage: self.coverage,
+            recorded: self.recorded,
         }
     }
 }
@@ -171,15 +175,25 @@ impl LaunchSpec {
         drop(directory);
         let complete = (!observed || matches!(laws, LawReport::Observed(_)))
             && (coverage.is_none() || matches!(coverage_report, RunCoverage::Observed(_)));
-        if let (Some(execution), Some((_, key, seed))) = (&execution, &self.pass) {
+        let mut recorded = None;
+        if let (Some(execution), Some(cache), Some((_, key, seed))) =
+            (&execution, &cache, &self.pass)
+        {
             match execution.finish(&output, timed_out, &laws, &coverage_report, complete) {
-                Ok(true) => eprintln!(
-                    "hirsel: disputed test pass {key} at seed {seed:?}, status {}{}",
-                    output.status,
-                    if timed_out { " (timeout)" } else { "" },
-                ),
+                Ok(Some(prior)) => {
+                    // A deadline measures the host, not the run: a timeout is
+                    // no evidence that the run's result changed (PROG-4).
+                    recorded = (!timed_out).then(|| cache.recorded(prior)).flatten();
+                    if recorded.is_none() {
+                        eprintln!(
+                            "hirsel: disputed test pass {key} at seed {seed:?}, status {}{}",
+                            output.status,
+                            if timed_out { " (timeout)" } else { "" },
+                        );
+                    }
+                }
                 Err(error) => eprintln!("hirsel: test pass store {key}: {error}"),
-                Ok(false) => (),
+                Ok(None) => (),
             }
         }
         use std::os::unix::process::ExitStatusExt;
@@ -191,6 +205,7 @@ impl LaunchSpec {
             wall_time,
             laws,
             coverage: coverage_report,
+            recorded,
         })
     }
 }
@@ -385,11 +400,12 @@ mod tests {
         assert!(success.status.success());
         assert_eq!(failure.status.code(), Some(1));
         assert!(
-            !cache
+            cache
                 .begin(key)
                 .unwrap()
                 .finish(&success, false, &laws, &coverage, true)
                 .unwrap()
+                .is_none()
         );
 
         let audit = cache.begin(key).unwrap();
@@ -399,9 +415,10 @@ mod tests {
                 ready.wait();
                 let writer = cache.begin(key).unwrap();
                 assert!(
-                    !writer
+                    writer
                         .finish(&success, false, &laws, &coverage, true)
                         .unwrap()
+                        .is_none()
                 );
             });
             ready.wait();
@@ -411,6 +428,7 @@ mod tests {
                 audit
                     .finish(&failure, false, &laws, &coverage, true)
                     .unwrap()
+                    .is_some()
             );
             drop(audit);
         });
