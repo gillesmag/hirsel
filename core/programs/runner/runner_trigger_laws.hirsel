@@ -328,6 +328,60 @@ fn journal_test_trigger_transact(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     }
 }
 
+fn trigger_law_effect(db: store.Db, h: TriggerLawTables) -> Option[u64] waits {
+    result.unwrap(store.get(result.unwrap(store.reader(db, 0u64)), store.snapshot(db), h.effects,
+        0u64))
+}
+
+// `run_due_triggers` runs exactly the rows a transaction wrote, once each. A transaction that
+// wrote no trigger row calls no target; a row that settled is not run again by a later pass.
+// A helper that called targets without a row, or that skipped `finish_transact`, moves the
+// effect digit past 1.
+pub fn journal_law_run_due_once(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
+    let dir = triggers.law_directory(d)
+    let mut db = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
+    let h = result.unwrap(store.bind_declaration(mut db, Migrate, trigger_law_schema))
+    let reg = result.unwrap(placed(code.describe(trigger_law_places), 1048576u64))
+    let target: triggers.Entry[u64] = result.unwrap(triggers.transact(code.describe(
+        trigger_law_body)))
+    let mut allowed = triggers.empty_entries()
+    result.unwrap(triggers.allow(mut allowed, target))
+    let quiet = store.run(mut db, None, store.copy_env(h), fn(mut tx, handles) -> Result[(),
+        triggers.Error] {
+        store.put(mut tx, handles.effects, 1u64, 0u64) ?=> Store
+        Ok(())
+    })
+    result.unwrap(store.durable(mut db, result.unwrap(trigger_commit(take quiet)).ticket))
+    let none_ran = result.unwrap(run_due_triggers(mut db, reg, h, trigger_law_config(clone(
+        allowed)))) == 0u64 && none(trigger_law_effect(db, h))
+    let armed = store.run(mut db, None, (store.copy_env(h), store.copy_env(target), store.copy_env(
+        allowed)), fn(mut tx, call_env) -> Result[triggers.Id, triggers.Error] {
+        triggers.write(mut tx, call_env.0 .triggers, call_env.2, call_env.1, 1u64, AfterCommit)
+    })
+    let committed = result.unwrap(trigger_commit(take armed))
+    result.unwrap(store.durable(mut db, committed.ticket))
+    let once = result.unwrap(run_due_triggers(mut db, reg, h, trigger_law_config(clone(
+        allowed)))) == 1u64 && trigger_law_effect(db, h) == Some(1u64)
+    let settled = result.unwrap(run_due_triggers(mut db, reg, h, trigger_law_config(
+        take allowed))) == 0u64 && trigger_law_effect(db, h) == Some(1u64)
+    let recorded = match result.unwrap(triggers.outcome(result.unwrap(store.reader(db, 0u64)),
+        store.snapshot(db), h.triggers, committed.value)) {
+        Some(Returned(_)) => true,
+        _ => false,
+    }
+    result.unwrap(store.close(take db))
+    none_ran && once && settled && recorded
+}
+
+@test
+fn journal_test_run_due_once(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), ()] waits {
+    if journal_law_run_due_once(d, c, r, tasks) {
+        Ok(())
+    } else {
+        Error(())
+    }
+}
+
 fn trigger_law_entry_key() -> Result[Bytes, std.codec.EncodeError] {
     let args: std.codec.Codec[u64] = std.codec.of()
     let returned: std.codec.Codec[Result[u64, u64]] = std.codec.of()
