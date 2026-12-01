@@ -370,6 +370,69 @@ pub fn jobs() -> usize {
     }
 }
 
+/// `run` over `tasks` on up to [`jobs`] threads, its results in task order.
+/// After a failure only earlier tasks still run, so the error returned is the
+/// first in task order, as one thread running them in order would find it. A
+/// panic in `run` resumes on the caller.
+pub fn in_order<T: Send, R: Send, E: Send + From<std::io::Error>>(
+    tasks: Vec<T>,
+    run: impl Fn(T) -> Result<R, E> + Sync,
+) -> Result<Vec<R>, E> {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let count = tasks.len();
+    let threads = jobs().min(count);
+    if threads <= 1 {
+        return tasks.into_iter().map(run).collect();
+    }
+    let tasks: Vec<Mutex<Option<T>>> = tasks.into_iter().map(|t| Mutex::new(Some(t))).collect();
+    let results: Vec<Mutex<Option<Result<R, E>>>> = (0..count).map(|_| Mutex::new(None)).collect();
+    let next = AtomicUsize::new(0);
+    let failed = AtomicUsize::new(usize::MAX);
+    let work = || {
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            if i >= count || i > failed.load(Ordering::Acquire) {
+                return;
+            }
+            let task = tasks[i]
+                .lock()
+                .unwrap()
+                .take()
+                .expect("each task runs once");
+            let result = run(task);
+            if result.is_err() {
+                failed.fetch_min(i, Ordering::AcqRel);
+            }
+            *results[i].lock().unwrap() = Some(result);
+        }
+    };
+    std::thread::scope(|scope| {
+        let workers = (0..threads)
+            .map(|_| {
+                std::thread::Builder::new()
+                    .name("hirsel-job".into())
+                    .spawn_scoped(scope, work)
+            })
+            .collect::<std::io::Result<Vec<_>>>()?;
+        for worker in workers {
+            if let Err(panic) = worker.join() {
+                std::panic::resume_unwind(panic);
+            }
+        }
+        Ok::<_, std::io::Error>(())
+    })?;
+    let mut out = Vec::with_capacity(count);
+    for result in results {
+        match result.into_inner().unwrap() {
+            Some(Ok(r)) => out.push(r),
+            Some(Err(error)) => return Err(error),
+            None => unreachable!("every task before the first failure ran"),
+        }
+    }
+    Ok(out)
+}
+
 /// Text built on the stack: the reports run where allocation has failed.
 struct Line {
     bytes: [u8; 512],

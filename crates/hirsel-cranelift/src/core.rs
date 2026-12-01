@@ -224,6 +224,37 @@ fn isa(target: Target, optimize: bool) -> Result<cranelift_codegen::isa::OwnedTa
         .map_err(|e| refuse(e.to_string()))
 }
 
+thread_local! {
+    /// This thread's ISAs and function scratch, kept across the objects it
+    /// emits. An ISA is a function of its target and optimization alone, and
+    /// every use of the scratch clears it first, so an object is the same
+    /// bytes whichever thread, and after whichever objects, emits it.
+    static REUSED: std::cell::RefCell<Reused> = Default::default();
+}
+
+#[derive(Default)]
+struct Reused {
+    isas: Vec<((Target, bool), cranelift_codegen::isa::OwnedTargetIsa)>,
+    scratch: Option<Compilation>,
+}
+
+fn reused_isa(target: Target, optimize: bool) -> Result<cranelift_codegen::isa::OwnedTargetIsa> {
+    let key = (target, optimize);
+    let held = REUSED.with_borrow(|reused| {
+        reused
+            .isas
+            .iter()
+            .find(|(held, _)| *held == key)
+            .map(|(_, isa)| isa.clone())
+    });
+    if let Some(isa) = held {
+        return Ok(isa);
+    }
+    let isa = isa(target, optimize)?;
+    REUSED.with_borrow_mut(|reused| reused.isas.push((key, isa.clone())));
+    Ok(isa)
+}
+
 /// Emit scalar-only CoreIR directly to a Linux x86-64 or AArch64 C-ABI object. Modules with
 /// declared types use [`emit_object_with_layouts`] and producer layout recipes. CoreIR is a trusted compiler product;
 /// this entry does not invoke its well-formedness checker or the old pipeline.
@@ -570,7 +601,7 @@ fn emit(
     let c_abi = target.c_abi();
     let isa = {
         let _span = observer.enter("isa_setup");
-        isa(target, options.optimize)?
+        reused_isa(target, options.optimize)?
     };
     let object_setup = observer.enter("object_setup");
     let mut object = object_module(isa.clone(), "hirsel-core")?;
@@ -709,10 +740,12 @@ fn emit(
         })
         .collect::<Result<Vec<_>>>()?;
     let mut task_entries = task_entry::Glues::declare(&mut object, input, c_abi)?;
-    let mut scratch = Compilation {
-        codegen: object.make_context(),
-        frontend: FunctionBuilderContext::new(),
-    };
+    let mut scratch = REUSED
+        .with_borrow_mut(|reused| reused.scratch.take())
+        .unwrap_or_else(|| Compilation {
+            codegen: object.make_context(),
+            frontend: FunctionBuilderContext::new(),
+        });
     let mut unwind = crate::unwind::Unwind::new(object.isa())?;
     macro_rules! tables {
         ($funcs:expr, $unwind:expr) => {
@@ -804,6 +837,7 @@ fn emit(
         tables.define(observer, &mut object, functions[index], context)?;
     }
     task_entries.emit(&mut object, &tables, observer, &mut scratch)?;
+    REUSED.with_borrow_mut(|reused| reused.scratch = Some(scratch));
     let _write = observer.enter("object_write");
     let origin = tables.site_constants.borrow().define(&mut object, format)?;
     let mut product = object.finish();

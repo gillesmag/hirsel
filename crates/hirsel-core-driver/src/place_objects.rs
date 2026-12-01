@@ -7,14 +7,13 @@
 //! these records with everything else it holds (`store::collect`).
 //!
 //! Emission is a function of the key alone, so the misses of one build are
-//! emitted on up to `hirsel_guard::jobs()` threads and joined in unit order:
+//! emitted on [`hirsel_guard::in_order`]'s threads and joined in unit order:
 //! the image is the same bytes however many threads emitted it. A cleanup
 //! object is read or emitted once per build, by whichever unit requires it
 //! first; any unit's emission of it is the same bytes.
 use super::*;
 use crate::store::Bare;
 use hirsel_native_link::module_link::LinkMember;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 pub(super) type Member = Arc<LinkMember>;
@@ -232,65 +231,4 @@ pub(super) fn write(
             anchored,
         })?,
     )
-}
-
-/// `emit` over `tasks` on up to `hirsel_guard::jobs()` threads, its results
-/// in task order. After a failure only earlier tasks still run, so the
-/// failure returned is the first in task order, as one thread would find it.
-pub(super) fn emit_all<T: Send, R: Send>(
-    tasks: Vec<T>,
-    emit: impl Fn(T) -> Result<R, NativeStop> + Sync,
-) -> Result<Vec<R>, NativeStop> {
-    let count = tasks.len();
-    let threads = hirsel_guard::jobs().min(count);
-    if threads <= 1 {
-        return tasks.into_iter().map(emit).collect();
-    }
-    let tasks: Vec<Mutex<Option<T>>> = tasks.into_iter().map(|t| Mutex::new(Some(t))).collect();
-    let results: Vec<Mutex<Option<Result<R, NativeStop>>>> =
-        (0..count).map(|_| Mutex::new(None)).collect();
-    let next = AtomicUsize::new(0);
-    let failed = AtomicUsize::new(usize::MAX);
-    let work = || {
-        loop {
-            let i = next.fetch_add(1, Ordering::Relaxed);
-            if i >= count || i > failed.load(Ordering::Acquire) {
-                return;
-            }
-            let task = tasks[i]
-                .lock()
-                .unwrap()
-                .take()
-                .expect("each task runs once");
-            let result = emit(task);
-            if result.is_err() {
-                failed.fetch_min(i, Ordering::AcqRel);
-            }
-            *results[i].lock().unwrap() = Some(result);
-        }
-    };
-    std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..threads)
-            .map(|_| {
-                std::thread::Builder::new()
-                    .name("hirsel-emit".into())
-                    .spawn_scoped(scope, work)
-            })
-            .collect::<io::Result<_>>()?;
-        for worker in workers {
-            if let Err(panic) = worker.join() {
-                std::panic::resume_unwind(panic);
-            }
-        }
-        Ok::<_, io::Error>(())
-    })?;
-    let mut out = Vec::with_capacity(count);
-    for result in results {
-        match result.into_inner().unwrap() {
-            Some(Ok(r)) => out.push(r),
-            Some(Err(stop)) => return Err(stop),
-            None => unreachable!("every task before the first failure ran"),
-        }
-    }
-    Ok(out)
 }

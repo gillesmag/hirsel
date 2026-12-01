@@ -313,7 +313,7 @@ impl Members {
             }
             placed.push((identity, key, optimized, product));
         }
-        let emitted = place_objects::emit_all(
+        let emitted = hirsel_guard::in_order(
             misses,
             |(index, key, optimized, identity, unit, imports)| {
                 let _phase = crate::meter::trace::span("Place unit emit");
@@ -351,7 +351,7 @@ impl Members {
                     sites: Arc::new(sites),
                     definitions: held(required.definitions),
                 };
-                Ok((index, product))
+                Ok::<_, NativeStop>((index, product))
             },
         )?;
         drop(cleanups);
