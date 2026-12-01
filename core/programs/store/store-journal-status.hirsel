@@ -135,14 +135,16 @@ fn journal_receive(db: Db) -> JournalAck waits {
     }
 }
 
-pub fn manage_journal_groups(mut db: Db) -> Option[u64] {
+// The caller seals this Directory Store's groups with `submit_journal_group`.
+// False for a Store with no Directory journal.
+pub fn manage_journal_groups(mut db: Db) -> bool {
     if let Some(mut state) = db.disk {
         if let DirBackend(mut directory) = state.backend {
             journal.manage_groups(mut directory)
-            return Some(int.widen(state.options.group_commits))
+            return true
         }
     }
-    None
+    false
 }
 
 fn failed_handoff(mut db: Db) -> Result[(), Error] {
@@ -152,21 +154,27 @@ fn failed_handoff(mut db: Db) -> Result[(), Error] {
     journal_ack(mut db, Broken(Closed))
 }
 
-pub fn submit_journal_group(mut db: Db, wait: bool) -> Result[(), Error] waits {
-    let closed = match db.disk {
+// Hands the pending frames to the Directory worker when its buffer is back,
+// or waits for the buffer with `wait`. True when no frame is left pending: a
+// write in flight is the only thing that keeps a group unsealed (§3.3).
+pub fn submit_journal_group(mut db: Db, wait: bool) -> Result[bool, Error] waits {
+    let sealed = match db.disk {
         Some(state) => match state.backend {
             DirBackend(directory) => match journal.submit_group(directory, wait, EarlySync) {
-                Ok(()) => false,
-                Error(_) => true
+                Ok(()) => Some(journal.group_sealed(directory)),
+                Error(_) => None
             },
-            ObjectBackend(_) => false,
+            ObjectBackend(_) => Some(false),
         },
-        None => false,
+        None => Some(false),
     }
-    if closed {
-        return failed_handoff(mut db)
+    match sealed {
+        Some(done) => Ok(done),
+        None => {
+            failed_handoff(mut db)?
+            Ok(false)
+        },
     }
-    Ok(())
 }
 
 fn wait_for_frame_room(mut db: Db, frame: Option[format.DraftFrame]) -> Result[(), Error] waits {
@@ -232,7 +240,7 @@ fn durable_groups(mut db: Db, t: Ticket) -> Result[u64, Error] waits {
 fn wait_ticket_groups(mut db: Db, mark: Mark, prior: u64) -> Result[u64, Error] waits {
     let mut groups = prior
     while !covered(db, mark) {
-        submit_journal_group(mut db, true)?
+        let _ = submit_journal_group(mut db, true)?
         let ack = journal_receive(db)
         journal_ack(mut db, take ack) ?=> durable_latch_error
         groups += 1

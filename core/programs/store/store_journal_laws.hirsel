@@ -303,20 +303,13 @@ fn journal_worker_case(d: Dir, c: Clock, tasks: Tasks, mode: u64) -> bool waits 
     let (written_send, written_receive): (Sender[journal.WriteNotice], Receiver[
         journal.WriteNotice]) = channel.new(2)
     let (synced_send, _synced): (Sender[()], Receiver[()]) = channel.new(1)
-    let max_frames = if mode == 1 {
-        1u32
-    } else if mode == 4 {
-        2u32
-    } else {
-        8u32
-    }
     let max_bytes = if mode == 2 {
         41u32
     } else {
         100u32
     }
     let (returned, recycled): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
-    let group = journal.group_head(max_frames, max_bytes * 2, header, c, true, take recycled)
+    let group = journal.group_head(max_bytes * 2, header, c, true, take recycled)
     let input = journal.JournalWorker(store: store_key_to_rep(id), seq: 7, segment: take segment,
         end_file: take end_file, returned: take returned, group_bytes: max_bytes, clock: c,
         timing: true, cadence: JOURNAL_IMMEDIATE_CADENCE, zero_extension: true,
@@ -332,6 +325,10 @@ fn journal_worker_case(d: Dir, c: Clock, tasks: Tasks, mode: u64) -> bool waits 
     let first = journal_empty_commit(format.DiskContext(store: store_key_to_rep(id), role: 2,
         seq: 7), 72, 1)
     result.unwrap(journal.append_frame(group, send, take first, 1))
+    if mode == 1 {
+        // A standalone call hands each frame over alone.
+        result.unwrap(journal.seal_group(group, send, true, Immediate))
+    }
     if mode == 3 {
         let (take rotated, take rotated_end, take rotated_header) = result.unwrap(
             failure_result_from_rep(journal.disk_new_segment(d, c, store_key_to_rep(id), 8, 114,
@@ -359,9 +356,13 @@ fn journal_worker_case(d: Dir, c: Clock, tasks: Tasks, mode: u64) -> bool waits 
         let raw = journal_empty_commit(format.DiskContext(store: store_key_to_rep(id), role: 2,
             seq: seq), offset, head)
         result.unwrap(journal.append_frame(group, send, take raw, head))
+        if mode == 1 {
+            result.unwrap(journal.seal_group(group, send, true, Immediate))
+        }
     }
     let mut previously_acked = 0u64
     if mode == 4 {
+        result.unwrap(journal.seal_group(group, send, true, EarlySync))
         match result.unwrap(channel.receive(received)) {
             DirJournaled(2, 84) => {},
             _ => return false
@@ -371,6 +372,7 @@ fn journal_worker_case(d: Dir, c: Clock, tasks: Tasks, mode: u64) -> bool waits 
                 seq: 7), 72 + (head - 1) * 42, head)
             result.unwrap(journal.append_frame(group, send, take raw, head))
         }
+        result.unwrap(journal.seal_group(group, send, true, EarlySync))
         match result.unwrap(channel.receive(received)) {
             DirJournaled(4, 168) => {},
             _ => return false
@@ -441,8 +443,8 @@ fn journal_worker_case(d: Dir, c: Clock, tasks: Tasks, mode: u64) -> bool waits 
     }
 }
 
-// L3/L10/L21: close drains every queued frame. Byte and frame bounds give
-// different groupings but the same commit prefix; Rotate preserves that order.
+// L3/L10/L21: close drains every queued frame. The byte bound and the caller's
+// seals give different groupings but the same commit prefix; Rotate preserves that order.
 pub fn journal_law_worker(d: Dir, c: Clock, tasks: Tasks) -> bool waits {
     for mode in 0u64 .. 5 {
         if !journal_worker_case(disk_test_directory(d), c, tasks, mode) {

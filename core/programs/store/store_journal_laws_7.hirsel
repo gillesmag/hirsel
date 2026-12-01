@@ -540,7 +540,7 @@ fn journal_coalesce_and_end_cadence(tasks: Tasks) -> Result[(), Error] waits {
         written_send: take notices, written_receive: take written, synced_send: take synced_send,
         synced_receive: take synced) = journal.dir_journal_channels()
     let (returned, recycled): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
-    let group = journal.group_head(4, 65536, header, c, true, take recycled)
+    let group = journal.group_head(65536, header, c, true, take recycled)
     cadence_frame(group, send, ctx, 1)
     cadence_frame(group, send, ctx, 2)
     result.unwrap(journal.seal_group(group, send, true, EarlySync))
@@ -633,7 +633,7 @@ fn cadence_failed_write(tasks: Tasks, c: Clock, fault: CadenceFailure) -> Result
     let cadence_spec = journal.JournalCadence(bulk_bytes: DEFAULT_BULK_BYTES,
         small_groups: DEFAULT_SMALL_GROUPS, end_groups: 1, end_interval_ms: 10)
     let (returned, recycled): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
-    let group = journal.group_head(12, 65536, header, c, true, take recycled)
+    let group = journal.group_head(65536, header, c, true, take recycled)
     let input = journal.JournalWorker(store: store_key_to_rep(id), seq: 7, segment: take segment,
         end_file: take end_file, returned: take returned, group_bytes: 65536, clock: c,
         timing: true, cadence: cadence_spec, zero_extension: true, receive: take receive,
@@ -649,6 +649,7 @@ fn cadence_failed_write(tasks: Tasks, c: Clock, fault: CadenceFailure) -> Result
         for number in 2u64 .. 14 {
             cadence_frame(group, send, ctx, number)
         }
+        result.unwrap(journal.seal_group(group, send, true, Size))
     } else if fault == FirstEndWrite {
         match result.unwrap(channel.receive(received)) {
             DirJournaled(1, 42) => (),

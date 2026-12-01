@@ -124,8 +124,8 @@ pub type DirJournalStart {
     header: Bytes
 }
 
-pub fn start_directory(tasks: Tasks, d: Dir, c: Clock, id: types.StoreKey, group_commits: u32,
-    group_bytes: u32, cadence: JournalCadence, zero_extension: bool, timing: bool, poll_ns: u64,
+pub fn start_directory(tasks: Tasks, d: Dir, c: Clock, id: types.StoreKey, group_bytes: u32,
+    cadence: JournalCadence, zero_extension: bool, timing: bool, poll_ns: u64,
     take start: DirJournalStart) -> Result[DirJournalState, types.Failure] waits {
     let DirJournalStart(lock: take lock, seq, uncovered, creation: take creation,
         segment: take segment, end_file: take end_file, header: take header) = take start
@@ -140,8 +140,7 @@ pub fn start_directory(tasks: Tasks, d: Dir, c: Clock, id: types.StoreKey, group
     let (returned, group) = manifest.disk_allocation(scoped fn() -> Result[(Sender[Bytes],
         GroupHead), types.Failure] {
         let (released, recycled): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
-        Ok((take released, group_head(group_commits, group_bytes, header, c, timing,
-            take recycled)))
+        Ok((take released, group_head(group_bytes, header, c, timing, take recycled)))
     })?
     let input = JournalWorker(store: id, seq: seq, segment: take segment, end_file: take end_file,
         returned: take returned, group_bytes: group_bytes, clock: c, timing, cadence: cadence,
@@ -197,6 +196,11 @@ pub fn manage_groups(mut state: DirJournalState) {
 pub fn submit_group(state: DirJournalState, wait: bool, reason: GroupClose) -> Result[(),
     types.Failure] waits {
     seal_group(state.group, state.journal, wait, reason)
+}
+
+// Whether every published frame has been handed to the worker.
+pub fn group_sealed(state: DirJournalState) -> bool {
+    !group_pending(state.group)
 }
 
 pub fn read_stats(state: DirJournalState) -> Result[JournalStats, types.Failure] waits {

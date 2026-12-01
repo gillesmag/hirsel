@@ -1082,8 +1082,8 @@ fn seq_prefix_cuts(tasks: Tasks, c: Clock, r: Random, options: OpenPlan, take ro
     let mut model = seq_model()
     let main = main_branch(db)
     let _ = checkpoint(mut db)?
-    if manage_journal_groups(mut db) != Some(2u64) {
-        fail("sequence prefix fixture needs a two-COMMIT group")
+    if !manage_journal_groups(mut db) {
+        fail("sequence prefix fixture needs caller-sealed groups")
     }
     let start = file_end(db)
     let first = seq_model_commit(mut db, main, fixture.other, mut model,[SeqInsert(80), SeqInsert(

@@ -489,12 +489,12 @@ uint8_t __wrap_hirsel_core_os_run_with_sources(const HirselCoreOsConfig *input,
             fprintf(stderr,"checkpoint double crash was not reached in phase %s\n",phases[phase]);status=120;break;
         }
         /* STORE-SPEC §2.4, §3.2 Syncs: 16 frameless wakes do no I/O; four commits
-         * at group_commits 2 are two groups, then one idle END; close with d
+         * sent before one durable are one group, then one idle END; close with d
          * unchanged writes no END; END rewrites never reopen the END file. */
         if(phase==1 && !strcmp(scenario,"journal-sync-count")) {
             uint64_t io[4]; store_crash_armed_io(state,io);
-            if(io[0]!=0 || io[1]!=1 || io[2]!=2 || io[3]!=0) {
-                fprintf(stderr,"sync count: %llu END opens, %llu END syncs, %llu segment syncs, %llu other syncs; want 0 1 2 0\n",
+            if(io[0]!=0 || io[1]!=1 || io[2]!=1 || io[3]!=0) {
+                fprintf(stderr,"sync count: %llu END opens, %llu END syncs, %llu segment syncs, %llu other syncs; want 0 1 1 0\n",
                     (unsigned long long)io[0],(unsigned long long)io[1],(unsigned long long)io[2],(unsigned long long)io[3]);
                 status=120;break;
             }

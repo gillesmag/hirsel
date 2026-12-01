@@ -4,7 +4,6 @@ pub opaque type GroupHead {
     active: core.Cell[Bytes],
     spare: core.Cell[Option[Bytes]],
     returned: Receiver[Bytes],
-    max_frames: u32,
     max_bytes: u64,
     clock: Clock,
     sample: fn(Clock) -> u64,
@@ -28,7 +27,7 @@ pub fn group_storage(reserve: u64) -> u64 {
         bytes[GroupMark]))
 }
 
-pub fn group_head(group_commits: u32, group_bytes: u32, header: Bytes, clock: Clock, timing: bool,
+pub fn group_head(group_bytes: u32, header: Bytes, clock: Clock, timing: bool,
     take returned: Receiver[Bytes]) -> GroupHead {
     let limit = group_payload(int.widen(group_bytes))
     let room = journal_group_room(limit)
@@ -41,9 +40,8 @@ pub fn group_head(group_commits: u32, group_bytes: u32, header: Bytes, clock: Cl
         unmeasured
     }
     GroupHead(active: cell.new(take active), spare: cell.new(Some(take spare)),
-        returned: take returned, max_frames: group_commits, max_bytes: limit, clock, sample,
-        mark: cell.new(GroupMark(frames: 0, prefix: int.truncate(list.len(header)), size: 0,
-        last_frame: 0)))
+        returned: take returned, max_bytes: limit, clock, sample, mark: cell.new(GroupMark(
+        frames: 0, prefix: int.truncate(list.len(header)), size: 0, last_frame: 0)))
 }
 
 fn unmeasured(_clock: Clock) -> u64 {
@@ -95,6 +93,11 @@ pub fn seal_group_keep(group: GroupHead, sender: Sender[DirJournalMsg], wait: bo
         Ok(()) => Ok(()),
         Error(_) => Error(Poisoned(Closed)),
     }
+}
+
+// Whether a published frame has not been handed to the worker yet.
+pub fn group_pending(group: GroupHead) -> bool {
+    cell.get(group.mark).frames != 0
 }
 
 fn group_used(mark: GroupMark) -> u64 {
@@ -163,7 +166,7 @@ pub fn publish_frame(group: GroupHead, sender: Sender[DirJournalMsg], size: u64,
     let mark = GroupMark(frames: prior.frames + 1, prefix: prior.prefix, size: prior.size + size,
         last_frame: number)
     cell.set(group.mark, mark)
-    if mark.frames >= group.max_frames || mark.size >= group.max_bytes {
+    if mark.size >= group.max_bytes {
         seal_group(group, sender, true, Size)?
     }
     Ok(())

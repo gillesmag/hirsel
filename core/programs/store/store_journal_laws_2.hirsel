@@ -530,8 +530,8 @@ fn journal_frameless_wakes(db: Db, wakes: u64) -> Result[(), Error] waits {
 
 // §2.4 and §3.2's Syncs table, counted by the provider after ARM (store_crash.c
 // checks the totals). Frameless wakes do no I/O. Four commits sent before one
-// durable, with group_commits = 2, are two groups: two segment syncs, then one
-// END sync when the queue is found empty. Close leaves d where that END put it,
+// durable seal as one group at the wait: one segment sync, then one END sync
+// when the queue is found empty. Close leaves d where that END put it,
 // so it writes no END. The END file is opened only when its segment is created.
 fn journal_sync_count(take db: Db, t: Table[u64, u64], out: Stdout) -> Result[(), Error] waits {
     let mut owned = take db

@@ -315,8 +315,9 @@ fn unreleased[G: send, H: shareable + inert + send](hd: Head[G, H]) -> bool {
     !none(hd.last) || list.len(hd.held) != 0u64
 }
 
-// V3: a commitless answer goes at once, in a snapshot-less Release behind every earlier
-// Release on the one FIFO to the publisher, held ones included.
+// V3: a commitless answer decided while a commit is unreleased is a row of the open
+// group, or a snapshot-less Release behind the held ones. With nothing unreleased it
+// goes at once.
 fn commitless[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
     take o: Outcome) -> Result[(), store.Error] waits {
     publish_commitless(mut hd, take q, take o, false)
@@ -332,13 +333,18 @@ fn publish_reply_with_expiry[G: send, H: shareable + inert + send](mut hd: Head[
     store.Error] waits {
     let owner = latest.read(q.identity).number
     let Request(stream: take stream, p: p, reply_to: take to, ..) = take q
-    let mut answers: List[CallAnswer] = list.new()
-    list.push(mut answers, call_answer_with_expiry(CallWaiter(owner: owner, target: take to),
-        stream, p, Immediate(take o), replayed, expires))
-    let release = Release(version: None, snapshot: None, answers: take answers)
+    let answer = call_answer_with_expiry(CallWaiter(owner: owner, target: take to), stream, p,
+        Immediate(take o), replayed, expires)
     if hd.r.event_width != 0u64 && !none(hd.last) && held_events(hd.held) != 0u64 {
         close_group(mut hd)?
     }
+    if !none(hd.last) {
+        list.push(mut hd.group, LocalReply(take answer))
+        return Ok(())
+    }
+    let mut answers: List[CallAnswer] = list.new()
+    list.push(mut answers, take answer)
+    let release = Release(version: None, snapshot: None, answers: take answers)
     if list.len(hd.held) != 0u64 {
         list.push(mut hd.held, Loose(take release))
     } else {

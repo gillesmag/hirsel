@@ -11,7 +11,13 @@ type HeadLoop {
     reported: Option[((u64, u64, bool), (u64, u64, u64, u64, u64, u64))],
     waiting: Deque[List[Req]],
     take_waiter: bool,
-    group_limit: Option[u64],
+    // H3: the Directory writer's completions clock the seal.
+    clocked: bool,
+    // The last seal attempt found the writer's buffer out. Its completion's
+    // SyncWake clears this.
+    flight: bool,
+    // A group closed since the head was last idle.
+    closed_group: bool,
 }
 
 type HeadWait = AwaitInput | AwaitHeld | HeadDone(bool)
@@ -29,8 +35,9 @@ fn serve_generations[G: send, H: shareable + inert + send](mut head: Head[G, H],
     let mut staged: Option[Box[StagedGeneration[G, H]]] = None
     let mut state = HeadLoop(closed: false, settled: false, live_sessions: 0u64, pause: None,
         held_write: false, resuming: false, idle: false, ended: false, reported: None,
-        waiting: deque.new(), take_waiter: false, group_limit: store.manage_journal_groups(
-        mut head.db))
+        waiting: deque.new(), take_waiter: false, clocked: false, flight: false,
+        closed_group: false)
+    state.clocked = store.manage_journal_groups(mut head.db) && head.wakes
     let mut input: Option[HeadInput] = None
     if head.upkeep.project_enabled {
         head.upkeep.project_checked = store.main_commit_version(head.db)
@@ -46,7 +53,7 @@ fn serve_generations[G: send, H: shareable + inert + send](mut head: Head[G, H],
                 },
                 None => {
                     if let AwaitHeld = wait {
-                        release_held(mut head, true)?
+                        gate(mut head)?
                     }
                     return Ok(false)
                 },
@@ -66,10 +73,15 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
         if head.cut {
             return Ok(HeadDone(false))
         }
-        if let Some(limit) = state.group_limit {
-            if list.len(head.group) >= limit {
+        if state.clocked && !state.flight && !none(head.last) {
+            // H3: seal when the writer's buffer is back. A write in flight is the
+            // only delay, and the calls run meanwhile seal at its completion.
+            if store.submit_journal_group(mut head.db, false)? {
                 close_group(mut head)?
                 release_held(mut head, false)?
+                state.closed_group = true
+            } else {
+                state.flight = true
             }
         }
         if let Some(control) = drain {
@@ -326,6 +338,7 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                 continue
             },
             Some(SyncWake) => {
+                state.flight = false
                 release_held(mut head, false)?;
                 continue
             },
@@ -404,13 +417,18 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
             gate(mut head)?;
             continue
         }
-        store.submit_journal_group(mut head.db, false)?
-        if list.len(head.group) > 0u64 {
-            // The group's sync runs while the head takes later work; its replies wait
-            // for that sync (release_held), behind every earlier group's.
-            close_group(mut head)?
-            let blocking = !head.wakes
-            release_held(mut head, blocking)?
+        if !state.clocked {
+            // A store with no completion notice: the group closes on an empty inbox.
+            let _ = store.submit_journal_group(mut head.db, false)?
+            if list.len(head.group) > 0u64 {
+                close_group(mut head)?
+                let blocking = !head.wakes
+                release_held(mut head, blocking)?
+                state.closed_group = true
+            }
+        }
+        if state.closed_group {
+            state.closed_group = false
             if !state.closed && none(state.pause) {
                 advance_recovery(mut head)?
             }
@@ -422,6 +440,10 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                 return Ok(AwaitHeld)
             }
             continue
+        }
+        if !none(head.last) {
+            // The open group seals at the completion of the write in flight.
+            return Ok(AwaitHeld)
         }
         if none(state.pause) && advance_stream_retirement(mut head)? {
             continue
