@@ -91,7 +91,7 @@ fn tiered_row_changes(r: Reader, a: Snapshot, b: Snapshot, mut out: ChangeOutput
         Some(suffix) => failure_result_from_rep(catalog.logical_key(diff.id, suffix))?,
         None => failure_result_from_rep(catalog.prefix(diff.id + 1))?
     }
-    let spans = tiered_diff_spans(r, a, b, diff, low, high)?
+    let spans = tiered_diff_spans(ReaderPages(view r), a, b, diff, low, high)?
     for span in spans {
         if !tiered_span_changes(r, a, b, mut out, diff, span.0, span.1)? {
             return Ok(false)
@@ -103,12 +103,12 @@ fn tiered_row_changes(r: Reader, a: Snapshot, b: Snapshot, mut out: ChangeOutput
 fn tiered_span_changes(r: Reader, a: Snapshot, b: Snapshot, mut out: ChangeOutput,
     diff: pager.TieredRowDiff, low: Bytes, high: Bytes) -> Result[bool, Error] waits {
     let mut left = pager.TieredDiffSide(rows: list.new(), at: 0, from: failure_result_from_rep(
-        types.copied(low))?, done: !diff.before)
+        types.copied(low))?, done: !diff.before, visited: 0)
     let mut right = pager.TieredDiffSide(rows: list.new(), at: 0, from: failure_result_from_rep(
-        types.copied(low))?, done: !diff.after)
+        types.copied(low))?, done: !diff.after, visited: 0)
     loop {
-        tiered_diff_fill(r, a, diff.id, mut left, high)?
-        tiered_diff_fill(r, b, diff.id, mut right, high)?
+        tiered_diff_fill(ReaderPages(view r), a, diff.id, mut left, high)?
+        tiered_diff_fill(ReaderPages(view r), b, diff.id, mut right, high)?
         let old_key: Option[View[Bytes]] = if left.at < list.len(left.rows) {
             Some(view left.rows[left.at].0)
         } else {
@@ -158,8 +158,8 @@ fn tiered_span_changes(r: Reader, a: Snapshot, b: Snapshot, mut out: ChangeOutpu
 // it is under a leaf left on that side. The spans are those leaves, each
 // side's replayed keys (an overlay row masks its tree row) and a Log's moved
 // window edges. Otherwise the span is the whole range (§1.5).
-fn tiered_diff_spans(r: Reader, a: Snapshot, b: Snapshot, diff: pager.TieredRowDiff, low: Bytes,
-    high: Bytes) -> Result[List[(Bytes, Bytes)], Error] waits {
+fn tiered_diff_spans(via: TieredDiffPages, a: Snapshot, b: Snapshot, diff: pager.TieredRowDiff,
+    low: Bytes, high: Bytes) -> Result[List[(Bytes, Bytes)], Error] waits {
     let mut spans: List[(Bytes, Bytes)] = list.new()
     let key = failure_result_from_rep(catalog.prefix(diff.id))?
     let both = diff.before && diff.after && tiered_diff_paged(a, key) && tiered_diff_paged(b, key)
@@ -176,9 +176,9 @@ fn tiered_diff_spans(r: Reader, a: Snapshot, b: Snapshot, diff: pager.TieredRowD
         if top == 0 {
             break
         }
-        let deeper_left = tiered_diff_deepen(r, a, take left, top)?
+        let deeper_left = tiered_diff_deepen(via, a, take left, top)?
         left = take deeper_left
-        let deeper_right = tiered_diff_deepen(r, b, take right, top)?
+        let deeper_right = tiered_diff_deepen(via, b, take right, top)?
         right = take deeper_right
     }
     for edge in left {
@@ -220,8 +220,8 @@ fn tiered_diff_paged(s: Snapshot, key: Bytes) -> bool {
 
 // Replaces each edge at level `top` with its children, through `s`'s own pin
 // root; the rest stay.
-fn tiered_diff_deepen(r: Reader, s: Snapshot, take edges: List[pager.TieredDiffEdge], top: u8) ->
-    Result[List[pager.TieredDiffEdge], Error] waits {
+fn tiered_diff_deepen(via: TieredDiffPages, s: Snapshot, take edges: List[pager.TieredDiffEdge],
+    top: u8) -> Result[List[pager.TieredDiffEdge], Error] waits {
     let mut kept: List[pager.TieredDiffEdge] = list.new()
     let mut pending: List[pager.TieredDiffEdge] = list.new()
     for take edge in take edges {
@@ -231,7 +231,7 @@ fn tiered_diff_deepen(r: Reader, s: Snapshot, take edges: List[pager.TieredDiffE
         }
         list.push(mut pending, take edge)
         if list.len(pending) == pager.TIERED_DIFF_EXPAND {
-            let children = tiered_diff_expand(r, s, take pending)?
+            let children = tiered_diff_expand(via, s, take pending)?
             for take child in take children {
                 list.push(mut kept, take child)
             }
@@ -239,7 +239,7 @@ fn tiered_diff_deepen(r: Reader, s: Snapshot, take edges: List[pager.TieredDiffE
         }
     }
     if list.len(pending) != 0 {
-        let children = tiered_diff_expand(r, s, take pending)?
+        let children = tiered_diff_expand(via, s, take pending)?
         for take child in take children {
             list.push(mut kept, take child)
         }
@@ -249,16 +249,14 @@ fn tiered_diff_deepen(r: Reader, s: Snapshot, take edges: List[pager.TieredDiffE
 
 // The children of `edges`, read in one pager attempt. A page that turns out
 // to be a leaf stays as its own edge at level 0.
-fn tiered_diff_expand(r: Reader, s: Snapshot, take edges: List[pager.TieredDiffEdge]) -> Result[
-    List[pager.TieredDiffEdge], Error] waits {
+fn tiered_diff_expand(via: TieredDiffPages, s: Snapshot, take edges: List[pager.TieredDiffEdge]) ->
+    Result[List[pager.TieredDiffEdge], Error] waits {
     let Some(inventory) = view s.roots.collections.paging else {
         fail("store: a pruned Tiered diff reads a paged Snapshot")
     }
-    let (take source, take witness, take grant, root) = snapshot_pager(r, s, inventory)?
-    let empty_hint: Bytes = list.new()
-    retry_tiered_read(source, witness, grant, root, empty_hint, None, TieredForward, scoped fn(
-        attempt: core.Cell[pager.TieredTouchSet], visible: Map[pager.TieredCacheKey, Arc[
-        format.TieredFrame]]) -> Result[List[pager.TieredDiffEdge], Error] {
+    tiered_diff_read(via, s, inventory, scoped fn(attempt: core.Cell[pager.TieredTouchSet],
+        visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[List[
+        pager.TieredDiffEdge], Error] {
         let mut out: List[pager.TieredDiffEdge] = list.new()
         for edge in edges {
             let expected: Option[u8] = if edge.level == pager.TIERED_DIFF_UNREAD {
@@ -274,13 +272,15 @@ fn tiered_diff_expand(r: Reader, s: Snapshot, take edges: List[pager.TieredDiffE
     })
 }
 
-fn tiered_diff_fill(r: Reader, s: Snapshot, id: u32, mut side: pager.TieredDiffSide, high: Bytes) ->
-    Result[(), Error] waits {
+fn tiered_diff_fill(via: TieredDiffPages, s: Snapshot, id: u32, mut side: pager.TieredDiffSide,
+    high: Bytes) -> Result[(), Error] waits {
     if side.done || side.at < list.len(side.rows) {
         return Ok(())
     }
-    let batch = snapshot_collection_rows(r, s, id, side.from, high)?
-    side.done = list.len(batch) < pager.TIERED_DIFF_BATCH
+    let mut limit = pager.TIERED_DIFF_BATCH
+    let batch = tiered_diff_batch(via, s, id, side.from, high, mut limit)?
+    side.done = list.len(batch) < limit
+    side.visited = side.visited + list.len(batch)
     if let Some(final_row) = list.last(batch) {
         side.from = failure_result_from_rep(pager.scan_page_after(final_row.0))?
     }
@@ -289,10 +289,64 @@ fn tiered_diff_fill(r: Reader, s: Snapshot, id: u32, mut side: pager.TieredDiffS
     Ok(())
 }
 
-// Up to TIERED_DIFF_BATCH rows of collection `id` in [low, high) at `s`, in
-// key order, read through `s`'s own pin root when the collection is Tiered.
-fn snapshot_collection_rows(r: Reader, s: Snapshot, id: u32, low: Bytes, high: Bytes) -> Result[
-    List[(Bytes, Arc[Bytes])], Error] waits {
+// The next batch of one side. The export child reads under the writer's pin
+// partition: when a batch's pages outgrow it, the batch halves `limit` and
+// reads again; one row is the least it asks for.
+fn tiered_diff_batch(via: TieredDiffPages, s: Snapshot, id: u32, low: Bytes, high: Bytes,
+    mut limit: u64) -> Result[List[(Bytes, Arc[Bytes])], Error] waits {
+    loop {
+        let read = snapshot_collection_rows(via, s, id, low, high, limit)
+        match take read {
+            Error(Full(Cache(_))) if limit > 1 && tiered_diff_direct(via) => {
+                limit = limit / 2
+            },
+            take settled => return take settled,
+        }
+    }
+}
+
+fn tiered_diff_direct(via: TieredDiffPages) -> bool {
+    match via {
+        ReaderPages(_) => false,
+        DirectPages(_, _, _) => true,
+    }
+}
+
+// How a Tiered diff reaches a Snapshot's Cold pages: through a Reader's
+// pager, or by PagerDirect on a store directory under a pin budget, as the
+// export child reads (§13.10a).
+scoped type TieredDiffPages = ReaderPages(View[Reader]) | DirectPages(Dir, StoreId, u64)
+
+// One forward pager attempt over `s` through `via`, on `s`'s own pin root.
+fn tiered_diff_read[R](via: TieredDiffPages, s: Snapshot, inventory: pages.TieredReadInventory,
+    read_row: scoped[view] fn(core.Cell[pager.TieredTouchSet], Map[pager.TieredCacheKey, Arc[
+    format.TieredFrame]]) -> Result[R, Error]) -> Result[R, Error] waits {
+    let empty_hint: Bytes = list.new()
+    match via {
+        ReaderPages(r) => {
+            let (take source, take witness, take grant, root) = snapshot_pager(r, s, inventory)?
+            retry_tiered_read(source, witness, grant, root, empty_hint, None, TieredForward,
+                read_row)
+        },
+        DirectPages(d, owner, pin_bytes) => {
+            let grant = disk_allocation(scoped fn() -> Result[Arc[pager.TieredReaderGrant], Error] {
+                Ok(arc.new(pager.TieredReaderGrant(store: store_key_to_rep(owner), opened: s.open,
+                    pin_bytes: pin_bytes)))
+            })?
+            let root = pager.TieredPinRoot(domain: s.open, branch: s.branch,
+                generation: inventory.generation, root_stamp: pages.tree_stamp(s.roots.collections),
+                tails: list.new())
+            retry_tiered_read_with(PagerDirect(d, store_key_to_rep(owner)), std.omap.snapshot(
+                inventory.packs), inventory.next_stamp, 0, take grant, root, empty_hint, None,
+                TieredForward, read_row)
+        },
+    }
+}
+
+// Up to `limit` rows of collection `id` in [low, high) at `s`, in key order,
+// read through `s`'s own pin root when the collection is Tiered.
+fn snapshot_collection_rows(via: TieredDiffPages, s: Snapshot, id: u32, low: Bytes, high: Bytes,
+    limit: u64) -> Result[List[(Bytes, Arc[Bytes])], Error] waits {
     let tree = view s.roots.collections
     let key = failure_result_from_rep(catalog.prefix(id))?
     let Some((_, descriptor)) = page_layout.collection_slot(tree.root, key) else {
@@ -300,17 +354,14 @@ fn snapshot_collection_rows(r: Reader, s: Snapshot, id: u32, low: Bytes, high: B
     }
     if let Some(inventory) = view tree.paging {
         if pages.collection_descriptor(descriptor).residency != ResidentMemory {
-            let (take source, take witness, take grant, root) = snapshot_pager(r, s, inventory)?
-            let empty_hint: Bytes = list.new()
-            return retry_tiered_read(source, witness, grant, root, empty_hint, None, TieredForward,
-                scoped fn(attempt: core.Cell[pager.TieredTouchSet], visible: Map[
-                pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[List[(Bytes, Arc[Bytes])],
-                Error] {
+            return tiered_diff_read(via, s, inventory, scoped fn(attempt: core.Cell[
+                pager.TieredTouchSet], visible: Map[pager.TieredCacheKey, Arc[
+                format.TieredFrame]]) -> Result[List[(Bytes, Arc[Bytes])], Error] {
                 let (edge, slot_descriptor) = option.unwrap(page_layout.collection_slot(tree.root,
                     key))
                 let mut rows: List[(Bytes, Arc[Bytes])] = list.new()
                 let mut start = failure_result_from_rep(types.copied(low))?
-                while list.len(rows) < pager.TIERED_DIFF_BATCH {
+                while list.len(rows) < limit {
                     let Some((take row_key, take value)) = failure_result_from_rep(
                         pager.tiered_span_collection(attempt, visible, s.roots.collections, edge,
                         slot_descriptor, id, start, high))? else {
@@ -327,7 +378,7 @@ fn snapshot_collection_rows(r: Reader, s: Snapshot, id: u32, low: Bytes, high: B
         let mut rows: List[(Bytes, Arc[Bytes])] = list.new()
         let mut cursor = byte_cursor(s.roots.collections, Included(failure_result_from_rep(
             types.copied(low))?), high)?
-        while list.len(rows) < pager.TIERED_DIFF_BATCH {
+        while list.len(rows) < limit {
             let Some((take row_key, take value)) = failure_result_from_rep(catalog.next_bytes(
                 mut cursor))? else {
                 break

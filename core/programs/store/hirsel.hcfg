@@ -777,6 +777,7 @@ pkg_v1.Package(
             ("store@1/store/bucket_claim_auth_race_c_stream_janitor_after_move", TestRun(root_limit: Some(402653184))),
             ("store@1/store/test_f4_superseded_redefinition_and_tiered_catchup_diff", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_tiered_catchup_threshold_counts_tiered_bytes", TestRun(root_limit: Some(536870912))),
+            ("store@1/store/test_tiered_catchup_reads_changed_leaves", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_l102_hot_migrate_identity", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_l102_hot_migrate_merge", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_l102_hot_migrate_untouched", TestRun(root_limit: Some(536870912))),

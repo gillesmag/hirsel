@@ -132,8 +132,9 @@ fn residency_catch_up(db: Db, directory: Dir, demoted: Snapshot, tiered: Snapsho
     let mut deferred: List[pager.TieredRowDiff] = list.new()
     list.push(mut deferred, pager.TieredRowDiff(id: t.id, start: None, stop: None, before: true,
         after: true))
+    let mut visited = 0u64
     let finished = catch_up_tiered_diffs(directory, db.store, pager.pin_partition(db.pager), bare,
-        tiered, deferred)
+        tiered, deferred, mut visited)
     let Ok(take found) = take finished else {
         fail("L109: a present Memory side finishes the deferred diff without Drift")
     }

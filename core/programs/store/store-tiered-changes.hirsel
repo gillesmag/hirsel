@@ -171,11 +171,12 @@ pub fn tiered_diff_window_span(mut spans: List[(Bytes, Bytes)], id: u32, old: u6
         new))?, low, high)
 }
 
-// One side's buffered rows: `rows[at..]` are unread, and `from` is where the
-// next batch starts.
+// One side's buffered rows: `rows[at..]` are unread, `from` is where the
+// next batch starts, and `visited` counts the rows read so far.
 pub type TieredDiffSide {
     rows: List[(Bytes, Arc[Bytes])],
     at: u64,
     from: Bytes,
-    done: bool
+    done: bool,
+    visited: u64
 }

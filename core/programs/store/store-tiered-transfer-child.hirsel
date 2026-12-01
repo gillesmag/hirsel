@@ -63,10 +63,12 @@ fn write_tiered_prepared_rows_direct(mut file: transfer.FrameFile, d: Dir, id: S
 // (`before` and `after`) through PagerDirect on `d`. Each present side is
 // read by its own descriptor (§13.10a "Finishes the Tiered diff"): a Memory
 // side needs no inventory, and a Tiered side without one cannot be finished,
-// which is `Drift`.
+// which is `Drift`. The merge reads only the spans `tiered_diff_spans`
+// leaves (§1.5), so a round's reads follow the leaves and replayed keys that
+// differ, not the collection. `visited` gains the rows read from both sides.
 fn catch_up_tiered_diffs(d: Dir, id: StoreId, writer_pin_bytes: u64, before: Snapshot,
-    after: Snapshot, deferred: List[pager.TieredRowDiff]) -> Result[List[transfer.CatchUpChange],
-    DeployError] waits {
+    after: Snapshot, deferred: List[pager.TieredRowDiff], mut visited: u64) -> Result[List[
+    transfer.CatchUpChange], DeployError] waits {
     let mut out: List[transfer.CatchUpChange] = list.new()
     for diff in deferred {
         if (diff.before && deploy_result(catch_up_side_unread(before, diff.id))?) || (diff.after &&
@@ -83,76 +85,61 @@ fn catch_up_tiered_diffs(d: Dir, id: StoreId, writer_pin_bytes: u64, before: Sna
                 suffix)))?,
             None => deploy_result(failure_result_from_rep(catalog.prefix(diff.id + 1u32)))?,
         }
-        let mut left_prev: Option[Bytes] = None
-        let mut right_prev: Option[Bytes] = None
-        let mut left_cur: Option[(Bytes, Arc[Bytes])] = None
-        let mut right_cur: Option[(Bytes, Arc[Bytes])] = None
-        let mut left_done = !diff.before
-        let mut right_done = !diff.after
-        loop {
-            if !left_done && left_cur == None {
-                let next_left = deploy_result(catch_up_next_row(d, id, writer_pin_bytes, before,
-                    diff.id, low, high, left_prev))?
-                match take next_left {
-                    Some((take k, take v, take res)) => {
-                        left_prev = Some(take res)
-                        left_cur = Some((take k, take v))
-                    },
-                    None => {
-                        left_done = true
-                    },
-                }
-            }
-            if !right_done && right_cur == None {
-                let next_right = deploy_result(catch_up_next_row(d, id, writer_pin_bytes, after,
-                    diff.id, low, high, right_prev))?
-                match take next_right {
-                    Some((take k, take v, take res)) => {
-                        right_prev = Some(take res)
-                        right_cur = Some((take k, take v))
-                    },
-                    None => {
-                        right_done = true
-                    },
-                }
-            }
-            let cmp = match (view left_cur, view right_cur) {
-                (None, None) => break,
-                (None, Some(_)) => Greater,
-                (Some(_), None) => Less,
-                (Some((lk, _)), Some((rk, _))) => list.compare_bytes(lk, rk),
-            }
-            match cmp {
-                Less => {
-                    let Some((take lk, take lv)) = replace(mut left_cur, None) else {
-                        break
-                    }
-                    list.push(mut out, transfer.CatchUpChange(tree_key: take lk, before: Some(
-                        take lv), after: None))
-                },
-                Greater => {
-                    let Some((take rk, take rv)) = replace(mut right_cur, None) else {
-                        break
-                    }
-                    list.push(mut out, transfer.CatchUpChange(tree_key: take rk, before: None,
-                        after: Some(take rv)))
-                },
-                Equal => {
-                    let Some((_, take lv)) = replace(mut left_cur, None) else {
-                        break
-                    }
-                    let Some((take rk, take rv)) = replace(mut right_cur, None) else {
-                        break
-                    }
-                    if lv != rv {
-                        list.push(mut out, transfer.CatchUpChange(tree_key: take rk, before: Some(
-                            take lv), after: Some(take rv)))
-                    }
-                },
-            }
+        let spans = deploy_result(tiered_diff_spans(DirectPages(d, id, writer_pin_bytes), before,
+            after, diff, low, high))?
+        for span in spans {
+            deploy_result(catch_up_span_changes(d, id, writer_pin_bytes, before, after, diff,
+                span.0, span.1, mut out, mut visited))?
         }
     }
     Ok(take out)
+}
+
+// Merges one span's rows from both roots into `out`: a key only `before`
+// holds, a key only `after` holds, and a key whose two values differ.
+fn catch_up_span_changes(d: Dir, id: StoreId, writer_pin_bytes: u64, before: Snapshot,
+    after: Snapshot, diff: pager.TieredRowDiff, low: Bytes, high: Bytes, mut out: List[
+    transfer.CatchUpChange], mut visited: u64) -> Result[(), Error] waits {
+    let mut left = pager.TieredDiffSide(rows: list.new(), at: 0, from: failure_result_from_rep(
+        types.copied(low))?, done: !diff.before, visited: 0)
+    let mut right = pager.TieredDiffSide(rows: list.new(), at: 0, from: failure_result_from_rep(
+        types.copied(low))?, done: !diff.after, visited: 0)
+    loop {
+        tiered_diff_fill(DirectPages(d, id, writer_pin_bytes), before, diff.id, mut left, high)?
+        tiered_diff_fill(DirectPages(d, id, writer_pin_bytes), after, diff.id, mut right, high)?
+        let has_left = left.at < list.len(left.rows)
+        let has_right = right.at < list.len(right.rows)
+        let comparison = if has_left && has_right {
+            list.compare_bytes(left.rows[left.at].0, right.rows[right.at].0)
+        } else if has_left {
+            Less
+        } else if has_right {
+            Greater
+        } else {
+            break
+        }
+        if comparison == Less {
+            list.push(mut out, transfer.CatchUpChange(tree_key: failure_result_from_rep(
+                types.copied(left.rows[left.at].0))?, before: Some(arc.share(left.rows[left.at].1)),
+                after: None))
+        } else if comparison == Greater {
+            list.push(mut out, transfer.CatchUpChange(tree_key: failure_result_from_rep(
+                types.copied(right.rows[right.at].0))?, before: None, after: Some(arc.share(
+                right.rows[right.at].1))))
+        } else if left.rows[left.at].1 != right.rows[right.at].1 {
+            list.push(mut out, transfer.CatchUpChange(tree_key: failure_result_from_rep(
+                types.copied(right.rows[right.at].0))?, before: Some(arc.share(
+                left.rows[left.at].1)), after: Some(arc.share(right.rows[right.at].1))))
+        }
+        if comparison != Greater {
+            left.at = left.at + 1
+        }
+        if comparison != Less {
+            right.at = right.at + 1
+        }
+    }
+    visited = visited + left.visited + right.visited
+    Ok(())
 }
 
 // A present side the child cannot read: a Tiered collection with no
@@ -163,34 +150,6 @@ fn catch_up_side_unread(snap: Snapshot, collection_id: u32) -> Result[bool, Erro
         return Ok(false)
     }
     Ok(pages.collection_descriptor(desc).residency != ResidentMemory && !snapshot_paged(snap))
-}
-
-fn catch_up_next_row(d: Dir, id: StoreId, writer_pin_bytes: u64, snap: Snapshot, collection_id: u32,
-    low: Bytes, high: Bytes, previous: Option[Bytes]) -> Result[Option[(Bytes, Arc[Bytes], Bytes)],
-    Error] waits {
-    let key = failure_result_from_rep(catalog.prefix(collection_id))?
-    let Some((_, desc)) = page_layout.collection_slot(snap.roots.collections.root, key) else {
-        return Ok(None)
-    }
-    if pages.collection_descriptor(desc).residency != ResidentMemory {
-        let Some(inventory) = view snap.roots.collections.paging else {
-            return Error(Io(Closed))
-        }
-        return snapshot_tiered_span_step_direct(d, id, writer_pin_bytes, snap, inventory, low, high,
-            previous)
-    }
-    let start = match previous {
-        Some(prev) => Excluded(failure_result_from_rep(types.copied(prev))?),
-        None => Included(failure_result_from_rep(types.copied(low))?),
-    }
-    let mut cursor = byte_cursor(snap.roots.collections, take start, high)?
-    match failure_result_from_rep(catalog.next_bytes(mut cursor))? {
-        Some((take k, take v)) => {
-            let res = failure_result_from_rep(types.copied(k))?
-            Ok(Some((take k, take v, take res)))
-        },
-        None => Ok(None),
-    }
 }
 
 // ---------------------------------------------------------------------------

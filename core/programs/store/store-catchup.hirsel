@@ -71,8 +71,9 @@ pub fn catch_up_export(d: Dir, mut source: Preparation, mut staged: StagedMigrat
             open: stamp.opened, branch: 0u32, head: stamp.head, roots: pages.share_roots(
             replayed.state.tips[0].roots), watermark: replayed.next_node + 1,
             bases: pages.no_tail_bases())
+        let mut visited = 0u64
         let tiered_rows = catch_up_tiered_diffs(source.dir, id, pager.pin_partition(
-            source.db.pager), before_snap, after_snap, deferred)?
+            source.db.pager), before_snap, after_snap, deferred, mut visited)?
         for take item in take tiered_rows {
             list.push(mut row_changes, take item)
         }

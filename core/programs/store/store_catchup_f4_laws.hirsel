@@ -178,8 +178,9 @@ fn test_f4_superseded_redefinition_and_tiered_catchup_diff(d: Dir, c: Clock, r: 
             open: new_stamp.opened, branch: 0u32, head: new_stamp.head, roots: pages.share_roots(
             replayed.state.tips[0].roots), watermark: replayed.next_node + 1,
             bases: pages.no_tail_bases())
+        let mut visited = 0u64
         let diffs = catch_up_tiered_diffs(exported.dir, id, pager.pin_partition(child.db.pager),
-            before_snap, after_snap, deferred)?
+            before_snap, after_snap, deferred, mut visited)?
         if list.len(diffs) != 1 || diffs[0].tree_key != law_read_key(rows.id, 1u64, None) {
             fail("F4 case B1: Tiered catch-up diff must report exact changed table row")
         }
@@ -286,6 +287,87 @@ fn test_tiered_catchup_threshold_counts_tiered_bytes(d: Dir, c: Clock, r: Random
     match advance_export(mut db, scratch, attempt)? {
         Tail(_) => (),
         Full(_) => fail("threshold: a 1 KiB tail under (Memory + Tiered) / 100 catches up"),
+    }
+    deploy_result(close(take db))?
+    Ok(())
+}
+
+/// bug: the child finishes a deferred Tiered diff over the whole collection (start and stop None), reading every row of both roots for a round that changed three.
+/// oracle: 20,000 u64 rows with a u64 value are at least 16 B each, so a leaf of at most PAGE_MAX = 8,384 B holds at most 524; three changed keys lie under at most three leaves a side, so both sides together read at most 2 * 3 * 524 = 3,144 rows, against 40,000 for the whole collection.
+@test
+fn test_tiered_catchup_reads_changed_leaves(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    DeployError] waits {
+    let dir = disk_test_directory(d)
+    let scratch = disk_test_directory(d)
+    let opts = deploy_result(f4_tiered_options())?
+    let mut db = deploy_result(open_funded(tasks, dir, c, r, opts))?
+    let mut init_decl = deploy_result(declare(db, Migrate))?
+    let mut init_staging = deploy_result(finish_migration(db, take init_decl))?
+    let init_desc = install_fixture_bytes(32u64, 65u8)
+    deploy_result(stage_activation(mut init_staging, 1u64, None, init_desc, std.codec.of_bytes(),
+        init_desc))?
+    deploy_result(install_activation(mut db, take init_staging))?
+    let mut decl = deploy_result(declare(db, Migrate))?
+    let rows_decl = deploy_result(declare_table(mut decl, "rows", std.codec.key_u64(),
+        std.codec.of_u64()))?
+    let rows = deploy_result(finish(mut decl, take rows_decl))?
+    let _ = deploy_result(seal(mut db, take decl))?
+    let Committed(_) = deploy_result(run(mut db, None, copy_env(rows), fn(mut tx: Tx, t: Table[u64,
+        u64]) -> Result[(), Error] {
+        for k in 0u64 .. 20000 {
+            put(mut tx, t, k, k * 7u64)?
+        }
+        Ok(())
+    }))? else {
+        fail("changed leaves: the rows commit")
+    }
+    let rows_key = deploy_result(failure_result_from_rep(catalog.prefix(rows.id)))?
+    deploy_result(residency_to_tiered(mut db, rows.id, take rows_key))?
+    let _ = deploy_result(checkpoint(mut db))?
+    let attempt = install_fixture_bytes(16u64, 0xE5u8)
+    let export_job = begin_export_copy(mut db, scratch, clone(attempt), 1u64)?
+    let exported = export_copy(take export_job)?
+    let child_opts = deploy_result(f4_tiered_options())?
+    let child = open_export_funded(exported.dir, c, clone(attempt), child_opts)?
+    deploy_result(d7_index_write(mut db, rows, 100u64, 1u64))?
+    deploy_result(d7_index_write(mut db, rows, 10000u64, 2u64))?
+    deploy_result(d7_index_write(mut db, rows, 19900u64, 3u64))?
+    let Tail(take tail) = advance_export(mut db, scratch, clone(attempt))? else {
+        fail("changed leaves: three small writes catch up")
+    }
+    let _ = copy_export_tail(take tail, exported.dir)?
+    let new_stamp = read_export_stamp(exported.dir)?
+    let id = StoreId(hi: new_stamp.store_hi, lo: new_stamp.store_lo)
+    let steps = transfer_result(transfer.read_steps(exported.dir, types.StoreKey(
+        hi: new_stamp.store_hi, lo: new_stamp.store_lo), new_stamp.head, new_stamp.terminal,
+        new_stamp.end))?
+    let before = pages.share_roots(pages.holder_heads(child.db.holders)[0].roots)
+    let state = deploy_result(failure_result_from_rep(types.capacity(current_state(child.db))))?
+    let mut initial = deploy_result(failure_result_from_rep(pager.journal_replay(take state,
+        pages.holder_next_node(child.db.holders), limits_to_rep(child.db.limits))))?
+    initial.tiered.total = child.db.accounting.tiered
+    let replayed = deploy_result(replay_export(exported.dir, id, child.stamp.terminal,
+        child.stamp.end, new_stamp.terminal, new_stamp.end, steps, take initial))?
+    let (_, take deferred) = deploy_result(catch_up_compare_collections(before.collections,
+        replayed.state.tips[0].roots.collections, replayed.superseded))?
+    let before_snap = Snapshot(domain: 0, clock: None, lease: None, store: id,
+        open: new_stamp.opened, branch: 0u32, head: child.stamp.head, roots: pages.share_roots(
+        before), watermark: pages.holder_next_node(child.db.holders) + 1,
+        bases: pages.no_tail_bases())
+    let after_snap = Snapshot(domain: 0, clock: None, lease: None, store: id,
+        open: new_stamp.opened, branch: 0u32, head: new_stamp.head, roots: pages.share_roots(
+        replayed.state.tips[0].roots), watermark: replayed.next_node + 1,
+        bases: pages.no_tail_bases())
+    let mut visited = 0u64
+    let diffs = catch_up_tiered_diffs(exported.dir, id, pager.pin_partition(child.db.pager),
+        before_snap, after_snap, deferred, mut visited)?
+    if list.len(diffs) != 3 || diffs[0].tree_key != law_read_key(rows.id, 100u64, None) ||
+        diffs[1].tree_key != law_read_key(rows.id, 10000u64, None) || diffs[2].tree_key !=
+        law_read_key(rows.id, 19900u64, None) {
+        fail("changed leaves: the diff is the three changed rows")
+    }
+    if visited > 3144u64 {
+        fail("changed leaves: a round of three rows reads at most three leaves a side")
     }
     deploy_result(close(take db))?
     Ok(())
