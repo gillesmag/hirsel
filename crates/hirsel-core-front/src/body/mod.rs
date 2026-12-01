@@ -53,6 +53,8 @@ mod constants;
 mod control;
 mod debug_rows;
 mod depth_steps;
+mod destinations;
+use destinations::Wrapping;
 mod editor;
 use editor::EditorType;
 mod exits;
@@ -1216,6 +1218,9 @@ struct Cx<'c, 'a, 'e> {
     returned_local: Option<(u32, AddressId)>,
     /// The uninitialized destination offered to this particular expression.
     destination: Option<(NodeId, AddressId, bool)>,
+    /// The `bound` whose body's type is found only by lowering it: the producer of
+    /// that body's value builds the bound's result and writes its payload in place.
+    wrapping: Option<Wrapping>,
     /// A clone body's `to` (MEM-17): its result is built in a local `dest` and moved here on `Ok`.
     clone_to: Option<ValueId>,
     /// How each type this body names is carried, found once per body.
@@ -1387,6 +1392,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             return_place: None,
             returned_local: None,
             destination: None,
+            wrapping: None,
             clone_to: None,
             reps: HashMap::default(),
             kind_cache: HashMap::default(),
@@ -2483,73 +2489,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
     fn return_operand(&mut self, n: NodeId) -> Option<ValueId> {
         self.expr_into(n, expect(self.fd.result), self.return_place)
             .1
-    }
-
-    fn expression_destination(&self, n: NodeId) -> Option<AddressId> {
-        self.destination
-            .filter(|&(node, _, _)| node == n)
-            .map(|(_, to, _)| to)
-    }
-
-    fn fresh_destination_root(&self, n: NodeId) -> Option<SlotId> {
-        let (node, mut address, fresh) = self.destination?;
-        if node != n || !fresh {
-            return None;
-        }
-        loop {
-            address = match self.b.addresses[address.index()].base {
-                AddressBase::Slot(slot) => return Some(slot),
-                AddressBase::Address(base) => base,
-                AddressBase::Value(value) => self.pointer_address(value)?,
-            };
-        }
-    }
-
-    // The enclosing recipe may describe the field as a carrier or holder.
-    // Its constructor uses the field value's own declared recipe.
-    fn field_destination(
-        &mut self,
-        base: AddressId,
-        steps: &[Step],
-        ty: TypeId,
-        n: NodeId,
-    ) -> AddressId {
-        let ty = PlaceTy::Declared(ty);
-        let projected = self.address(AddressBase::Address(base), steps, ty, n);
-        let pointer = self.pointer(projected, n);
-        self.address(AddressBase::Value(pointer), &[], ty, n)
-    }
-
-    fn result_slot(&mut self, ty: PlaceTy, n: NodeId) -> AddressId {
-        self.expression_destination(n)
-            .filter(|to| self.b.addresses[to.index()].ty == ty)
-            .unwrap_or_else(|| self.new_slot(ty, n))
-    }
-
-    fn expr_into(
-        &mut self,
-        n: NodeId,
-        want: Option<Want>,
-        to: Option<AddressId>,
-    ) -> (TyId, Option<ValueId>) {
-        self.expr_into_field(n, want, to, false)
-    }
-
-    fn expr_into_field(
-        &mut self,
-        n: NodeId,
-        want: Option<Want>,
-        to: Option<AddressId>,
-        fresh: bool,
-    ) -> (TyId, Option<ValueId>) {
-        let outer = std::mem::replace(&mut self.destination, to.map(|to| (n, to, fresh)));
-        let result = self.expr(n, want);
-        self.destination = outer;
-        result
-    }
-
-    fn result_expr(&mut self, n: NodeId, want: Option<Want>) -> (TyId, Option<ValueId>) {
-        self.expr_into(n, want, self.expression_destination(self.node))
     }
 
     /// A partial expectation guides the expression's parts. The expression

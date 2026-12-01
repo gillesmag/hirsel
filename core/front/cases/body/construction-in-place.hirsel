@@ -13,6 +13,16 @@
 // expect: run collection_order() = 121234
 // expect: run map_values(false) = 12 trace 1,2
 // expect: run map_values(true) = fail Division trace 2,0,1
+// expect: run bounded_code(0,4096) = 10168 trace 10 copies 80,0
+// expect: run bounded_code(1,4096) = 1
+// expect: run bounded_code(2,4096) = 2 trace 12 used 32
+// expect: run bounded_code(0,16) = 3
+// expect: run bounded_code(0,8192) = 4
+// expect: run local_code(0,4096) = 10168 trace 10 copies 80,0
+// expect: run local_code(1,4096) = 1
+// expect: run local_code(2,4096) = 2 trace 12 used 32
+// expect: run local_code(0,16) = 3
+// expect: run local_code(0,8192) = 4
 type Pair: key + ordered {
     a: u64,
     b: u64
@@ -192,6 +202,67 @@ fn map_values(fails: bool) -> u64 {
     map.insert(mut m, Pair(a: 17, b: 19), replacement_value(fails))
     let got = option.unwrap(map.get(m, Pair(a: 17, b: 19)))
     map.len(m) * 10 + got.part.id
+}
+
+type Stepped {
+    part: Part,
+    load: Eight
+}
+
+// What one isolated step returns: a part that needs its drop and a 64-byte load (depth 0),
+// nothing (1), or a failure after the part exists (2), which drops it inside the isolate.
+fn stepped(depth: u64) -> Option[Stepped] {
+    if depth == 1 {
+        return None
+    }
+    let part = new_part(depth + 10, 1)
+    let _ = 1 / (2 - depth)
+    Some(Stepped(part: take part, load: eight(depth)))
+}
+
+// A bound isolate builds each layer of its nested Result in the place it returns into, so no
+// layer copies the 80-byte result between layers (unwrapping and rewrapping it at each layer
+// copied it three times).
+fn bounded(depth: u64, room: u64) -> Result[Result[Result[Option[Stepped], Causes], Capacity],
+    Capacity] {
+    bound bytes room {
+        isolate(fn() -> Option[Stepped] {
+            stepped(depth)
+        })
+    }
+}
+
+// Which layer answered: the step's part and load (depth 0), its None (1), its caught
+// failure (2), the isolate's refusal (3) or the bound's (4).
+// It views the result, so it copies none of it.
+fn read(ran: Result[Result[Result[Option[Stepped], Causes], Capacity], Capacity]) -> u64 {
+    match ran {
+        Ok(Ok(Ok(Some(s)))) => s.part.id * 1000 + total(s.load),
+        Ok(Ok(Ok(None))) => 1,
+        Ok(Ok(Error(_))) => 2,
+        Ok(Error(_)) => 3,
+        Error(_) => 4,
+    }
+}
+
+// The isolate's 32-byte cause cell does not fit a 16-byte bound; an 8192-byte bound does not
+// fit the 4096 bytes around it.
+fn bounded_code(depth: u64, room: u64) -> u64 {
+    result.unwrap(bound bytes 4096 {
+        read(bounded(depth, room))
+    })
+}
+
+// The same layers bound to a local, whose type the bound learns only from its body.
+fn local_code(depth: u64, room: u64) -> u64 {
+    result.unwrap(bound bytes 4096 {
+        let ran = bound bytes room {
+            isolate(fn() -> Option[Stepped] {
+                stepped(depth)
+            })
+        }
+        read(ran)
+    })
 }
 
 // The primary cause of a caught failure, when it is a refused admission.

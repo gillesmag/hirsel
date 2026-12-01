@@ -3,6 +3,7 @@
 use super::*;
 use hirsel_core_ir::RtOp;
 
+mod bound;
 mod decision;
 mod destructure;
 mod matches;
@@ -1581,6 +1582,19 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         value: Option<ValueId>,
         n: NodeId,
     ) -> Option<ValueId> {
+        self.wrap_case_in(ty, case, payload, value, None, n)
+    }
+    /// Make case `case` of `ty` with `value` as its payload, in `into`'s result place
+    /// when given (whose payload place, when given, `value` already occupies).
+    fn wrap_case_in(
+        &mut self,
+        ty: TyId,
+        case: u32,
+        payload: TyId,
+        value: Option<ValueId>,
+        into: Option<(AddressId, Option<AddressId>)>,
+        n: NodeId,
+    ) -> Option<ValueId> {
         let id = match self.rep(ty) {
             Ok(Rep::Place(id)) => id,
             Err(what) => {
@@ -1592,17 +1606,23 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if !self.live() {
             return None;
         }
-        let to = self.new_slot(PlaceTy::Declared(id), n);
+        let (to, payload_at) = match into {
+            Some((to, at)) => (to, at),
+            None => (self.new_slot(PlaceTy::Declared(id), n), None),
+        };
         self.inst(Inst::SetCase { address: to, case }, n);
         let rep = self.rep_at(payload, n)?;
         let place = rep.stored();
         if let Some(place) = place {
-            let at = self.address(
-                AddressBase::Address(to),
-                &[Step::CaseField { case, field: 0 }],
-                place,
-                n,
-            );
+            let at = match payload_at {
+                Some(at) => at,
+                None => self.address(
+                    AddressBase::Address(to),
+                    &[Step::CaseField { case, field: 0 }],
+                    place,
+                    n,
+                ),
+            };
             self.install(at, rep, value, n);
         }
         let p = self.pointer(to, n);
@@ -2051,199 +2071,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
             _ => false,
         }
-    }
-    pub(super) fn bound_(&mut self, n: NodeId, want: Option<Want>) -> (TyId, Option<ValueId>) {
-        if self.token_text(n) == "steps" {
-            return self.step_bound(n, want);
-        }
-        self.may_admit(n, noalloc::Admits::Operation("opens `bound bytes`"));
-        let c = self.kids(n);
-        let (size_ty, bytes) = self.expr(c[0], expect(scalar(Scalar::U64)));
-        if size_ty == NEVER {
-            return (NEVER, None);
-        }
-        let capacity = self.capacity_ty(n);
-        let body_want = want.and_then(|mut w| {
-            if w.payload != 0 {
-                w.payload -= 1;
-                Some(w)
-            } else {
-                self.result_parts(w.ty)
-                    .and_then(|(_, t, e)| (e == Some(capacity)).then_some(t))
-                    .and_then(expect)
-            }
-        });
-        let expected = body_want.filter(|w| w.payload == 0).map(|w| w.ty);
-        let mark = self.patterns.scopes.len();
-        self.push_frame(None, FrameKind::Block, None);
-        let fi = self.frames.len() - 1;
-        let was_dead = self.dead;
-        let failed = self.new_join();
-        let mut yes = None;
-        if self.live()
-            && let Some(bytes) = bytes
-        {
-            let admitted = self.value(Ty::Scalar(Scalar::Bool));
-            let available = self.value(Ty::Scalar(Scalar::U64));
-            self.inst(
-                Inst::LimitEnter {
-                    admitted,
-                    available,
-                    bytes,
-                },
-                n,
-            );
-            let good = self.new_block(&[]);
-            let bad = self.new_block(&[]);
-            let ye = self.edge(good, &[]);
-            let ne = self.edge(bad, &[]);
-            self.end(
-                Terminator::Branch {
-                    condition: admitted,
-                    yes: ye,
-                    no: ne,
-                },
-                Some(n),
-            );
-            self.start(bad);
-            let value = self.capacity_value(Some(bytes), Some(available), n);
-            self.exit_edge(fi);
-            self.goto(failed, capacity, value, n);
-            yes = Some(good);
-        } else {
-            self.exit_edge(fi);
-        }
-        if let Some(yes) = yes {
-            self.start(yes);
-        }
-        let owners = self.owner_mark();
-        self.patterns.scopes.push(Scope {
-            kind: ScopeKind::Bound,
-            frame: Some(fi),
-            owners: self.owners.len(),
-        });
-        self.epoch += 1;
-        let (t, value) = self.expr(c[1], body_want);
-        let result = match self.p.core_decl("Result") {
-            Some(d) => self
-                .t
-                .mk(TyKind::Adt(d, vec![expected.unwrap_or(t), capacity])),
-            None => {
-                self.gap(n, "Result is not declared by core");
-                ERROR
-            }
-        };
-        self.end_owners(owners, value, false, n);
-        self.pattern_scope_exits(mark, n);
-        self.patterns.scopes.truncate(mark);
-        self.epoch += 1;
-        let exit = self.frames[fi].exit;
-        let good = self.wrap_case(result, 0, expected.unwrap_or(t), value, n);
-        self.exit_edge(fi);
-        self.goto(exit, result, good, n);
-        self.dead = false;
-        let error = self.land(failed);
-        if error.is_some() {
-            let bad = self.wrap_case(result, 1, capacity, error, n);
-            self.goto(exit, result, bad, n);
-        }
-        self.pop_frame(n);
-        let value = self.land(exit);
-        self.dead |= was_dead;
-        (result, value)
-    }
-    fn step_bound(&mut self, n: NodeId, want: Option<Want>) -> (TyId, Option<ValueId>) {
-        let c = self.kids(n);
-        let (size, steps) = self.expr(c[0], expect(scalar(Scalar::U64)));
-        if size == NEVER {
-            return (NEVER, None);
-        }
-        let Some(d) = self.p.core_decl("OutOfTime") else {
-            return self.gap_ty(n, "OutOfTime is not declared by core");
-        };
-        let error = self.t.mk(TyKind::Adt(d, vec![]));
-        let body_want = want.and_then(|mut w| {
-            if w.payload != 0 {
-                w.payload -= 1;
-                Some(w)
-            } else {
-                self.result_parts(w.ty)
-                    .and_then(|(_, t, e)| (e == Some(error)).then_some(t))
-                    .and_then(expect)
-            }
-        });
-        let expected = body_want.filter(|w| w.payload == 0).map(|w| w.ty);
-        let mark = self.patterns.scopes.len();
-        self.push_frame(None, FrameKind::Block, None);
-        let fi = self.frames.len() - 1;
-        let was_dead = self.dead;
-        let failed = self.new_join();
-        if let Some(steps) = steps {
-            if let Some([admitted, ..]) = self.runtime_row(RtOp::StepEnter, &[Arg::Value(steps)], n)
-            {
-                let good = self.new_block(&[]);
-                let bad = self.new_block(&[]);
-                self.runtime_branch(admitted, good, bad, n);
-                self.start(bad);
-                let value = self.step_error(error, Some(steps), n);
-                self.exit_edge(fi);
-                self.goto(failed, error, value, n);
-                self.start(good);
-            }
-        }
-        let owners = self.owner_mark();
-        self.patterns.scopes.push(Scope {
-            kind: ScopeKind::StepBound {
-                failed,
-                steps,
-                error,
-            },
-            frame: Some(fi),
-            owners: self.owners.len(),
-        });
-        self.epoch += 1;
-        self.step_scopes.push((self.frame_level, self.born));
-        let (body, value) = self.expr(c[1], body_want);
-        self.step_scopes.pop();
-        let Some(result) = self.p.core_decl("Result") else {
-            return self.gap_ty(n, "Result is not declared by core");
-        };
-        let result = self
-            .t
-            .mk(TyKind::Adt(result, vec![expected.unwrap_or(body), error]));
-        self.end_owners(owners, value, false, n);
-        self.pattern_scope_exits(mark, n);
-        self.patterns.scopes.truncate(mark);
-        self.epoch += 1;
-        let exit = self.frames[fi].exit;
-        let good = self.wrap_case(result, 0, expected.unwrap_or(body), value, n);
-        self.exit_edge(fi);
-        self.goto(exit, result, good, n);
-        self.dead = false;
-        let failure = self.land(failed);
-        if failure.is_some() {
-            let bad = self.wrap_case(result, 1, error, failure, n);
-            self.goto(exit, result, bad, n);
-        }
-        self.pop_frame(n);
-        let value = self.land(exit);
-        self.dead |= was_dead;
-        (result, value)
-    }
-    fn step_error(&mut self, error: TyId, steps: Option<ValueId>, n: NodeId) -> Option<ValueId> {
-        let id = self.place_row(error, "OutOfTime without storage is not built", n)?;
-        if !self.live() {
-            return None;
-        }
-        let to = self.new_slot(PlaceTy::Declared(id), n);
-        let field = self.address(
-            AddressBase::Address(to),
-            &[Step::Field(0)],
-            PlaceTy::Value(Ty::Scalar(Scalar::U64)),
-            n,
-        );
-        self.install(field, Rep::Scalar(Ty::Scalar(Scalar::U64)), steps, n);
-        Some(self.pointer(to, n))
     }
     pub(super) fn step_place_outside(&self, slot: u32) -> bool {
         self.step_scopes.last().is_some_and(|&(frame, born)| {

@@ -115,13 +115,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let all_carried =
             sig.params.len() == g.params.len() && g.drop_of.is_none() && g.clone_of.is_none();
         // The destination is the first argument: a fresh place the result is written to.
-        let source_call = self.expression_destination(n).is_some()
-            && self.kind(n) == NodeKind::Call
+        let source_call = self.kind(n) == NodeKind::Call
             && matches!(self.p.target(self.at, self.kids(n)[0]), Some(Target::Definition(id))
                 if matches!(self.p.by_definition[id.0 as usize], Some(Def::Fn(source)) if source as usize == f));
         let dest = dest.map(|id| {
             if source_call {
-                self.result_slot(PlaceTy::Declared(id), n)
+                self.result_place(result, id, n)
             } else {
                 self.new_slot(PlaceTy::Declared(id), n)
             }

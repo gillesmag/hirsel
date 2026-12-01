@@ -842,8 +842,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         && let Some(ty) = self.known(own, &found)
                         && let Ok(Rep::Place(id)) = self.rep(ty)
                     {
-                        let to = *destination
-                            .get_or_insert_with(|| self.result_slot(PlaceTy::Declared(id), n));
+                        let to = *destination.get_or_insert_with(|| self.result_place(ty, id, n));
                         let address = self.field_destination(to, &[field_step(case, i)], field, e);
                         field_places.push((i, address));
                         Some(address)
@@ -945,7 +944,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if !self.live() {
             return (ty, None);
         }
-        let to = destination.unwrap_or_else(|| self.result_slot(PlaceTy::Declared(id), n));
+        let to = destination.unwrap_or_else(|| self.result_place(ty, id, n));
         let mut field_places = field_places.into_iter().peekable();
         if let Some(case) = case {
             self.inst(Inst::SetCase { address: to, case }, n);
