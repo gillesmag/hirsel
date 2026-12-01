@@ -2,29 +2,28 @@ use super::request;
 use hirsel_core_driver::{Driver, Meter};
 use hirsel_core_ids::DefPath;
 
+/// Bug: a build from `answer` accepted a package whose unreached `Broken` is refused, so an
+/// ill-typed definition shipped and only `check` saw it. A build is refused by every
+/// diagnostic of its sources (docs/spec/cli.md, Building packages), from a fresh check and
+/// from the stored one alike; the walk itself still reaches only `answer` and `helper`.
 #[test]
-fn reachable_build_ignores_unreached_bodies_and_declarations_after_disk_reuse() {
+fn build_refuses_unreached_declarations_after_disk_reuse() {
     let dir = tempfile::tempdir().unwrap();
     let source = "fn helper() -> u8 { 7u8 }\nfn answer() -> u8 { helper() }\nfn unused[T](take x: T) -> T { x }\ntype Broken = Missing\n";
     let entry = DefPath::from_full("app@1/main/answer").unwrap();
-    let product = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(request(source, dir.path()), &mut Meter::new(false))
-        .unwrap();
-    assert!(
-        !product.accepted(),
-        "whole-package check still rejects the input"
-    );
-    let reachable = product.reachable(&entry, 64).unwrap();
-    assert!(reachable.accepted(), "{:?}", reachable.instances);
-    assert_eq!(reachable.instances.as_ref().unwrap().len(), 2);
-    assert_eq!(reachable.bodies, 2);
-    assert!(reachable.first_stops.is_empty());
-    let cached = Driver::new(hirsel_compiler_id::IDENTITY)
-        .check(request(source, dir.path()), &mut Meter::new(false))
-        .unwrap();
-    assert!(cached.rechecked.is_empty());
-    assert!(!cached.accepted());
-    assert!(cached.reachable(&entry, 64).unwrap().accepted());
+    for stored in [false, true] {
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
+            .check(request(source, dir.path()), &mut Meter::new(false))
+            .unwrap();
+        assert_eq!(product.rechecked.is_empty(), stored);
+        let reachable = product.reachable(&entry, 64).unwrap();
+        assert!(!reachable.accepted());
+        let [refusal] = reachable.diagnostics.as_slice() else {
+            panic!("{:?}", reachable.diagnostics)
+        };
+        assert_eq!(refusal.message, "name `Missing` was not found");
+        assert_eq!(reachable.bodies, 2);
+    }
 }
 
 /// Bug: a resource refusal stored with the product, so a build under a larger instance limit

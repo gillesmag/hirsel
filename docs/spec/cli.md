@@ -528,7 +528,7 @@ fields:
 
 | Field | Value |
 | --- | --- |
-| `accepted` | Whether every checked definition is accepted. |
+| `accepted` | Whether every checked definition is accepted. The checked definitions are all those in the sources the request read; none is left out for being unreached from an entry. |
 | `root` | The content root of the checked program. |
 | `files` | The number of source files the request read. |
 | `checked_definitions` | The number of definitions checked in the sources, including checks answered from cache. |
@@ -558,8 +558,13 @@ is the applier's report.
 ## Building packages
 
 `hirsel build [package-dir]` checks a package, walks it from its entry and
-builds the output its options select. It exits as `check` does, and 2 when the
-build stopped after an accepted check.
+builds the output its options select. It checks every definition in the
+package's sources and in the sources of the packages the request supplies,
+whether or not the entry reaches it, and a refusal of any of them refuses the
+build: the build accepts exactly the sources `check` accepts, apart from the
+package's tests, which only `check` and `test` read. `run`, `dev` and every
+other command that builds follow the same rule. It exits as `check` does, and
+2 when the build stopped after an accepted check.
 
 With `--json` it writes the v1 document described under
 [Operator reads](#operator-reads), with contract `execute`. The outcome kind is
@@ -574,7 +579,7 @@ these differences:
 | --- | --- |
 | `native` | The delivered output: its `executable` path, `identity`, `address`, `revision`, link counters and placement. Null when the package was refused or the build stopped. |
 | `stopped` | The reason the build stopped after checking, or null. |
-| `reachable` | The walk from the entry: `bodies`, `declarations`, a `census` and the `first_stops` that ended it. |
+| `reachable` | The walk from the entry: `bodies`, `declarations`, and the first stop of each refused definition as `first_stops`, counted by construct in `census`. The walk decides what is built, never what is accepted. |
 
 A build of a source package that delivers an executable also writes its
 [debug bundle](../debug-bundle.md) to the output path with `.hirsel-debug` added. The

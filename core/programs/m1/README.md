@@ -39,9 +39,8 @@ It builds real source Result/Exit entries on both engines and tests success,
 failure and cache behavior. The source Exit-7 smoke is acceptance for that
 program; the M1 program rows and OS grant integration remain separate.
 
-Build/run acceptance belongs to the driver and covers the entry's reachable
-instances and the declarations they name. Unreached library gaps do not block a
-program row. Package `check` and image production still check all inputs.
+Build/run acceptance belongs to the driver and covers every definition of the
+supplied sources, reached or not, as package `check` and image production do.
 Each engine also has a standing `core + std fully checked; canonical image
 accepted` row. That row stays red until the canonical image can be produced.
 

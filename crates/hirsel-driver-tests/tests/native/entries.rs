@@ -85,7 +85,7 @@ fn product_entry(backend: Backend, optimize: bool) {
         .append(true)
         .open(dir.path().join("core.hirsel"))
         .unwrap()
-        .write_all(b"pub fn answer() -> u8 { 7u8 }\npub fn identity[T](take x: T) -> T { x }\npub fn unused_bad() -> u64 { true }\n")
+        .write_all(b"pub fn answer() -> u8 { 7u8 }\npub fn identity[T](take x: T) -> T { x }\n")
         .unwrap();
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let checked = Driver::new(hirsel_compiler_id::IDENTITY)
@@ -148,11 +148,9 @@ fn product_entry(backend: Backend, optimize: bool) {
         assert_eq!(core.len(), 2);
         assert!(objects.iter().all(|o| !o.compiled));
     }
-    // A cached negative body is refused only when this entry reaches it.
-    let mut request = source_request(
-        "pub fn main()->Result[(),Exit] { let _=unused_bad(); Ok(()) }",
-        dir.path(),
-    );
+    // Bug: a library product published with a refused body built every program that
+    // did not reach it. `main` never calls `unused_bad`, and the build is refused.
+    let mut request = source_request("pub fn main()->Result[(),Exit] { Ok(()) }", dir.path());
     // source_request refreshes its small core fixture; restore the same package.
     std::fs::OpenOptions::new().append(true).open(dir.path().join("core.hirsel")).unwrap().write_all(b"pub fn answer() -> u8 { 7u8 }\npub fn identity[T](take x: T) -> T { x }\npub fn unused_bad() -> u64 { true }\n").unwrap();
     request.store = dir.path().join("reached-negative");
@@ -160,7 +158,7 @@ fn product_entry(backend: Backend, optimize: bool) {
         .check_reachable_with_product(request, &cache, &mut Meter::new(false))
         .unwrap();
     assert!(
-        matches!(refused.build(&entry,&options),Err(NativeStop::Check(message)) if message.contains("unused_bad"))
+        matches!(refused.build(&entry,&options),Err(NativeStop::Check(message)) if message.contains("LANG-11"))
     );
 }
 #[test]
@@ -219,14 +217,10 @@ fn exercise(backend: Backend) {
     assert!(!missing.linked);
     run_clean(&missing.executable, 7);
 
-    let source = "pub fn main() -> Result[(), Exit] { Error(Exit(status: answer())) }\nfn answer() -> u8 { add(3u8, 4u8) }\nfn add(a: u8, b: u8) -> u8 { a + b }\nfn unused[T](take x: T) -> T { x }\ntype Broken = Missing\n";
+    let source = "pub fn main() -> Result[(), Exit] { Error(Exit(status: answer())) }\nfn answer() -> u8 { add(3u8, 4u8) }\nfn add(a: u8, b: u8) -> u8 { a + b }\nfn unused[T](take x: T) -> T { x }\n";
     let product = driver
         .check(source_request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
-    assert!(
-        !product.accepted(),
-        "unreached body/declaration errors still refuse package check"
-    );
     let built = product.build(&entry, &options).unwrap();
     assert_eq!(built.compiled, 3);
     run_clean(&built.executable, 7);

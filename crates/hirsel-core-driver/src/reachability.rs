@@ -1,4 +1,4 @@
-//! Build acceptance uses demanded definitions; package check keeps every diagnostic.
+//! A build walks the entry's closure and is refused by every diagnostic of its sources, as check is.
 pub mod authority;
 use super::*;
 use crate::reach::Graph;
@@ -12,7 +12,7 @@ pub struct GapStop {
     pub construct: String,
     pub primary: SourceSite,
 }
-/// A census counts the first stop of each demanded definition, not every message.
+/// A census counts the first stop of each refused definition, not every message.
 /// Behind an incomplete body, resolved source names expose the remaining closure.
 /// Completed bodies use their emitted calls and function references.
 pub struct Reachable<'a> {
@@ -288,9 +288,6 @@ enum Reached<'g> {
 impl Reached<'_> {
     fn body(&self, path: &DefPath) -> bool {
         self.has(path, true)
-    }
-    fn declaration(&self, path: &DefPath) -> bool {
-        self.has(path, false)
     }
     fn has(&self, path: &DefPath, body: bool) -> bool {
         match self {
@@ -742,23 +739,6 @@ impl CheckProduct {
                     Some(((h.anchor.1, h.anchor.2), (path, h)))
                 })
                 .collect();
-            let needed = |site: &Site| -> bool {
-                if let Some((path, header)) = crate::item_at(site).and_then(|at| owners.get(&at)) {
-                    reached.body(path)
-                        || reached.declaration(path) && site.span.start < header.header_end
-                } else {
-                    // A file-wide decoding/resource failure affects each demand
-                    // from its file; a module's own failure each from its module.
-                    let within = |h: &reuse::Header| match site.source {
-                        Some(source) => h.anchor.1 == source,
-                        None => h.anchor.0 == site.module,
-                    };
-                    site.item == u32::MAX
-                        && owners
-                            .values()
-                            .any(|(p, h)| within(h) && (reached.body(p) || reached.declaration(p)))
-                }
-            };
             let mut library_diagnostics = vec![];
             let mut library_incomplete = vec![];
             if let Some(image) = &self.image {
@@ -779,13 +759,10 @@ impl CheckProduct {
                     }
                 }
             }
-            diagnostics = self.reached_diagnostics(library_diagnostics, needed);
-            incomplete = self
-                .incomplete
-                .iter()
-                .chain(library_incomplete)
-                .filter(|d| needed(&d.primary))
-                .collect();
+            // Every definition of the request's sources refuses the build, reached
+            // or not: a dependent can call what this entry does not.
+            diagnostics = self.diagnostics.iter().chain(library_diagnostics).collect();
+            incomplete = self.incomplete.iter().chain(library_incomplete).collect();
             for (site, rule, message) in diagnostics
                 .iter()
                 .map(|d| (&d.primary, d.rule.as_str(), d.message.as_str()))
@@ -812,12 +789,7 @@ impl CheckProduct {
                     });
                 }
             }
-            resources = self
-                .resources
-                .iter()
-                .filter(|r| needed(&r.primary))
-                .cloned()
-                .collect();
+            resources.clone_from(&self.resources);
         }
         let unavailable = if recipe_counts.is_some() {
             Vec::new()

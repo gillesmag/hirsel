@@ -275,14 +275,13 @@ summary recipe is not the layout of an instantiated result.
 engines, including `Error(Exit(status: 7u8))`, success, checked overflow, reachable
 calls, cache reuse and callee edits. There is no test-only C Result bridge.
 
-`check` and `image` require every supplied body and declaration to check.
-`build` and `run` require the entry's reachable native instances and the types
-and signatures they name. Unreached body/declaration diagnostics remain visible
-to package check but do not block native assembly. Reachable-image checking loads
-cached library outcomes per demanded body; package checking explicitly enumerates
-all supplied outcomes. Resolved signature/body reads
+`check`, `image`, `build` and `run` require every supplied body and declaration
+to check: a refusal in a definition the entry does not reach refuses the build.
+`build` and `run` also require the entry's reachable native instances and the
+types and signatures they name. A library image's recorded refusals refuse every
+request that loads it, whichever bodies the request demands. Resolved signature/body reads
 are cached separately from invalidation reads, which also include shadowed and
-absent names. The driver reports reached diagnostics and a first-stop census in
+absent names. The driver reports the request's diagnostics and a first-stop census in
 build/run JSON. Behind incomplete bodies the census follows resolved source
 names; completed bodies follow emitted calls/function references.
 

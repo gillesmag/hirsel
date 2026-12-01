@@ -377,6 +377,15 @@ fn run_source_case(path: &Path, source: String) -> Vec<String> {
     let mut want_gaps = vec![];
     let mut want_resources = vec![];
     let mut failures = vec![];
+    // Bug: a build from `main` accepted a program whose unreached definition `check`
+    // refuses. Law: the walk from the case's entry carries every refusal of the check.
+    if let Some(entry) = &p.entry {
+        let built = product.reachable(entry, 65_536).unwrap().diagnostics;
+        if let Some(r) = product.diagnostics.iter().find(|r| !built.contains(r)) {
+            let (rule, at) = (&r.rule, line_col(&modules, &r.primary));
+            failures.push(format!("a build from main does not refuse {rule} at {at}"));
+        }
+    }
     if all_emitted && let Err(e) = wf::module(module) {
         failures.push(format!("emitted CoreIR is not well formed: {e:?}"));
     } else if all_emitted {
@@ -1563,22 +1572,8 @@ fn callable_value() { let _ = bad_callback }
             .function
             .is_some()
     );
-    for (caller, name) in [
-        ("direct", "Pcg"),
-        ("result_call", "MissingResult"),
-        ("callable_value", "MissingInput"),
-    ] {
-        let caller = path(caller);
-        assert!(product.definitions[&caller].check.function.is_none());
-        let reached = product.reachable(&caller, 8).unwrap();
-        let [diagnostic] = reached.diagnostics.as_slice() else {
-            panic!(
-                "expected one signature refusal for {caller}: {:?}",
-                reached.diagnostics
-            );
-        };
-        assert_eq!(diagnostic.rule, "LANG-7");
-        assert_eq!(diagnostic.message, format!("name `{name}` was not found"));
+    for caller in ["direct", "result_call", "callable_value"] {
+        assert!(product.definitions[&path(caller)].check.function.is_none());
     }
 }
 

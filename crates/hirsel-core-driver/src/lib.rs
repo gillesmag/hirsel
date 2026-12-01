@@ -397,9 +397,7 @@ impl Driver {
         result.bytes = bytes_total;
         result.image = image.clone();
         result.prepared_image = prepared_image;
-        if let Some(directory) = &image_directory
-            && !reachable_only
-        {
+        if let Some(directory) = &image_directory {
             result
                 .diagnostics
                 .extend(directory.diagnostics.iter().cloned());

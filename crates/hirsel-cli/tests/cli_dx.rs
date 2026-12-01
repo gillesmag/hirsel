@@ -27,6 +27,9 @@ fn stderr(output: &Output) -> String {
     String::from_utf8(output.stderr.clone()).unwrap()
 }
 
+#[path = "cli_dx/acceptance.rs"]
+mod acceptance;
+
 #[test]
 fn build_entry_path_suggests_the_qualified_spelling() {
     let dir = tempfile::tempdir().unwrap();

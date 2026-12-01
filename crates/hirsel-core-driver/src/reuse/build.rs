@@ -170,7 +170,6 @@ impl Keys {
                     digest,
                     source,
                     has_body,
-                    header_end: end as u32,
                     site: index.get(definition).site,
                     body_reads: body_reads.clone(),
                     contextual_candidates: contextual.then(|| candidates.clone()),

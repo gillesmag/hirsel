@@ -193,7 +193,6 @@ pub struct Header {
     /// occur in `reads` or `body_reads` only as possible bindings.
     pub(crate) contextual_candidates: Option<Vec<DefinitionId>>,
     pub(crate) has_body: bool,
-    pub(crate) header_end: u32,
     pub(crate) site: Site,
     /// The item's module, its file and its ordinal in that file.
     pub anchor: (ModuleId, SourceId, u32),

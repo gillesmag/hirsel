@@ -1,0 +1,6 @@
+// A build checks every definition of its package, as `check` does. `main` never reaches
+// `f`, and a dependent could call it: its body is refused, and so is the build from `main`.
+// expect: refuse LANG-11 at 6:21
+// expect: compared LANG-11 at 6:21 | bool | u64
+pub fn main() -> Result[(), Exit] { Ok(()) }
+pub fn f() -> u64 { true }
