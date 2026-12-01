@@ -1891,3 +1891,43 @@ fn test_reads_kinds_pairs(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     }
     Ok(())
 }
+
+fn expire_ones(_k: u64, v: u64) -> Option[u64] {
+    if v == 1 {
+        Some(0)
+    } else {
+        None
+    }
+}
+
+// A release's index registry is the resolved plan that index builds and the
+// expiry sweep read: the tables it binds. A declaration whose
+// commit binds an expiry on a table the previous release left unindexed must
+// be built and swept from that commit on. Oracle, by hand: row 1 (value 1)
+// is due at time 0 and row 2 never. Mutant, red here (row 1 kept):
+// `install_bindings` keeps the previous release's bound tables.
+@test
+fn test_declaration_rebinds_index_ranges(c: Clock) -> Result[(), Error] waits {
+    let mut db = test_db(c, 1073741824)
+    let key = std.codec.key_u64()
+    let mut first = declare(db, Migrate)?
+    let plain = declare_table(mut first, "items", key, std.codec.of_u64())?
+    let before = finish(mut first, take plain)?
+    let _ = seal(mut db, take first)?
+    if !typed_put(mut db, before, 1, 1) || !typed_put(mut db, before, 2, 2) {
+        fail("declaration rebind: the unindexed puts did not commit")
+    }
+    let mut second = declare(db, Migrate)?
+    let mut expiring = declare_table(mut second, "items", key, std.codec.of_u64())?
+    expire_rows(mut second, mut expiring, code.describe(expire_ones))?
+    let items = finish(mut second, take expiring)?
+    let _ = seal(mut db, take second)?
+    // Unbounded: steps the index build until it finishes.
+    while let Some(_) = index_build_step(mut db, 16)? forever {}
+    let swept = sweep_expired(mut db, Limits(rows: 16, byte_limit: 4096))?
+    if swept.rows != 1 || typed_value(snapshot(db), items, 1) != 0 || typed_value(snapshot(db),
+        items, 2) != 2 {
+        fail("declaration rebind: the newly bound expiry was not swept")
+    }
+    Ok(())
+}

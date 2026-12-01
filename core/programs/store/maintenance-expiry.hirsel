@@ -20,10 +20,14 @@ pub fn due_rows(roots: pages.Roots, owner: indexes.IndexOwner, now: u64, rows: u
     byte_limit: u64) -> Result[List[DueRow], types.Failure] {
     let mut out: List[DueRow] = list.new()
     let mut taken = 0u64
-    let mut records = catalog.named_catalog(roots.catalog, IndexPrefix)?
-    // Unbounded: walks a cursor until its rows run out.
-    while let Some((take key, raw)) = catalog.next_bytes(mut records)? forever {
-        if !catalog.record_public(raw) || catalog.declaration_index_name(key)? != EXPIRY_INDEX {
+    // Only a table this release binds an index on can have a bound expiry
+    // index; its record is the one under the table's expiry key.
+    for table_id in indexes.bound_tables(owner) {
+        let key = catalog.catalog_index_key(table_id, EXPIRY_INDEX)?
+        let Some(raw) = pages.get_page_row(roots.catalog, key) else {
+            continue
+        }
+        if !catalog.record_public(raw) {
             continue
         }
         let record = indexes.decode_catalog_row(key, raw)?

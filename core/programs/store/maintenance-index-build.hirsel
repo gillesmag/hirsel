@@ -303,24 +303,30 @@ pub fn copied_record(record: indexes.Catalog) -> Result[indexes.Catalog, types.F
 
 // The first index on main's head whose record is Backfilling and whose
 // extractor this release binds, with its catalog key and record. An index
-// this release does not bind waits for the release that declares it.
+// this release does not bind waits for the release that declares it, so
+// only the index ranges of the tables it binds are read, in catalog order.
 pub fn building_index(catalog_tree: pages.PageTree, owner: indexes.IndexOwner) -> Result[Option[(
     Bytes, indexes.Catalog)], types.Failure] {
-    let mut records = catalog.named_catalog(catalog_tree, IndexPrefix)?
-    // Unbounded: walks a cursor until its rows run out.
-    while let Some((take key, raw)) = catalog.next_bytes(mut records)? forever {
-        if catalog.record_public(raw) {
+    for table_id in indexes.bound_tables(owner) {
+        let Some(rows) = indexes.index_rows_in(catalog_tree, table_id)? else {
             continue
         }
-        let record = indexes.decode_catalog_row(key, raw)?
-        let building = if let Backfilling(_) = indexes.catalog_index(record)?.state {
-            true
-        } else {
-            false
-        }
-        if building {
-            if let Some(_) = indexes.bound_extractor(owner, record) {
-                return Ok(Some((take key, take record)))
+        let mut records = rows
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some((take key, raw)) = catalog.next_bytes(mut records)? forever {
+            if catalog.record_public(raw) {
+                continue
+            }
+            let record = indexes.decode_catalog_row(key, raw)?
+            let building = if let Backfilling(_) = indexes.catalog_index(record)?.state {
+                true
+            } else {
+                false
+            }
+            if building {
+                if let Some(_) = indexes.bound_extractor(owner, record) {
+                    return Ok(Some((take key, take record)))
+                }
             }
         }
     }

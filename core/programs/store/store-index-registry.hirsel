@@ -420,19 +420,27 @@ pub fn stage_drift(mut into: Option[List[(u32, u32)]], take seen: List[(u32, u32
     }
 }
 
-pub fn index_catalog_in(catalog_tree: pages.PageTree, id: u32) -> Result[List[Catalog],
+// Table `id`'s index records in catalog order, or None when it has none.
+// The catalog is resident and flat, so its ranks count them without a
+// cursor; a table with none, the common case, opens none.
+pub fn index_rows_in(catalog_tree: pages.PageTree, id: u32) -> Result[Option[pages.PageRange],
     types.Failure] {
     let low = catalog.index_prefix(id)?
     let high = catalog.index_prefix(id + 1)?
-    // The catalog is resident and flat, so its ranks count the table's index
-    // records without a cursor; a table with none, the common case, opens none.
     if page_layout.rank(catalog_tree.root, high, false) == page_layout.rank(catalog_tree.root, low,
         false) {
-        return Ok(list.new())
+        return Ok(None)
     }
-    let mut cursor = pages.open_page_range(catalog_tree, Some(take low), true, false, Some(
-        types.copied(high)?))?
+    Ok(Some(pages.open_page_range(catalog_tree, Some(take low), true, false, Some(take high))?))
+}
+
+pub fn index_catalog_in(catalog_tree: pages.PageTree, id: u32) -> Result[List[Catalog],
+    types.Failure] {
     let mut out: List[Catalog] = list.new()
+    let Some(rows) = index_rows_in(catalog_tree, id)? else {
+        return Ok(take out)
+    }
+    let mut cursor = rows
     // Unbounded: walks a cursor until its rows run out.
     while let Some((key, raw)) = catalog.next_bytes(mut cursor)? forever {
         list.push(mut out, decode_catalog_row(key, raw)?)
@@ -590,11 +598,16 @@ pub fn binding_for_schema(bindings: IndexBindings, table_id: u32, schema: u16, r
 
 pub opaque type IndexOwner: send {
     registry: IndexRegistry,
+    // Each table an installed registry binds an index on, by ascending id, so
+    // in catalog order: the only index ranges maintenance reads. Installing a
+    // registry rebuilds it; while one is taken it still names the last one's
+    // tables, which maintenance filters through the (empty) registry.
+    tables: List[u32],
     drift: List[DriftRep]
 }
 
 pub fn empty_index_owner() -> IndexOwner {
-    IndexOwner(registry: empty_index_registry(), drift: list.new())
+    IndexOwner(registry: empty_index_registry(), tables: list.new(), drift: list.new())
 }
 
 pub fn index_registry(owner: IndexOwner) -> View[IndexRegistry] in owner {
@@ -607,6 +620,7 @@ pub fn take_registry(mut owner: IndexOwner) -> IndexRegistry {
 
 pub fn restore_registry(mut owner: IndexOwner, take registry: IndexRegistry) {
     owner.registry = take registry
+    bind_tables(mut owner)
 }
 
 pub fn declared_index_registry(take bindings: IndexBindings) -> IndexRegistry {
@@ -618,10 +632,12 @@ pub fn declared_index_registry(take bindings: IndexBindings) -> IndexRegistry {
 pub fn install_declaration(mut owner: IndexOwner, take bindings: IndexBindings, verifying: bool) {
     owner.registry = declared_index_registry(take bindings)
     owner.registry.verifying = verifying
+    bind_tables(mut owner)
 }
 
 pub fn install_bindings(mut owner: IndexOwner, take bindings: IndexBindings) {
     register_bindings(mut owner.registry, take bindings)
+    bind_tables(mut owner)
 }
 
 fn register_bindings(mut registry: IndexRegistry, take bindings: IndexBindings) {
@@ -629,6 +645,22 @@ fn register_bindings(mut registry: IndexRegistry, take bindings: IndexBindings) 
     for take binding in take items {
         register_index(mut registry, take binding)
     }
+}
+
+// Rebuild the bound tables from the installed bindings, by ascending id.
+fn bind_tables(mut owner: IndexOwner) {
+    let mut ids: List[u32] = list.new()
+    for ((table_id, _, _), _) in owner.registry.rows.entries {
+        list.push(mut ids, table_id)
+    }
+    list.sort_ordered(mut ids)
+    let mut tables: List[u32] = list.new()
+    for id in ids {
+        if list.len(tables) == 0 || tables[list.len(tables) - 1] != id {
+            list.push(mut tables, id)
+        }
+    }
+    owner.tables = take tables
 }
 
 pub fn write_rows(registry: IndexRegistry) -> View[IndexRows] in registry {
@@ -643,6 +675,11 @@ pub fn registered_index(registry: IndexRows, table_id: u32, schema: u16, record:
         }
     }
     None
+}
+
+// Each table this release binds an index on, in catalog order.
+pub fn bound_tables(owner: IndexOwner) -> View[List[u32]] in owner {
+    view owner.tables
 }
 
 pub fn bound_extractor(owner: IndexOwner, record: Catalog) -> Option[View[
