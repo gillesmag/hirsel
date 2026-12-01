@@ -216,19 +216,37 @@ fn retry_fold_edit[R](cut: TieredPageSource, edit: scoped[view] fn(core.Cell[Tie
     }
 }
 
-fn restore_fold_slots(take root: Arc[std.page.Page], first_stamp: u64, visible: Map[TieredCacheKey,
-    Arc[format.TieredFrame]]) -> std.page.Slot {
-    std.page.restore_cold_slots(take root, first_stamp, scoped fn(stamp: u64) -> Option[
-        std.page.PagePtr] {
-        for (_, frame) in visible {
-            let facts = frame.identity
-            if facts.stamp == stamp && facts.kind == 0x0021 {
-                return Some(std.page.PagePtr(pack: facts.pack, offset: facts.offset,
-                    len: int.truncate(facts.len), checksum: facts.checksum, stamp: stamp))
-            }
+// Every pinned page frame's location by its stamp.
+pub fn pinned_page_edges(visible: Map[TieredCacheKey, Arc[format.TieredFrame]]) -> Result[Map[u64,
+    std.page.PagePtr], types.Failure] {
+    let mut edges: Map[u64, std.page.PagePtr] = map.new()
+    types.capacity(map.try_reserve(mut edges, map.len(visible)))?
+    for (_, frame) in visible {
+        let facts = frame.identity
+        if facts.kind == 0x0021 {
+            map.insert(mut edges, facts.stamp, std.page.PagePtr(pack: facts.pack,
+                offset: facts.offset, len: int.truncate(facts.len), checksum: facts.checksum,
+                stamp: facts.stamp))
         }
-        None
-    })
+    }
+    Ok(take edges)
+}
+
+pub fn pinned_page_edge(edges: Map[u64, std.page.PagePtr], stamp: u64) -> Option[std.page.PagePtr] {
+    match map.get(edges, stamp) {
+        Some(edge) => Some(clone(edge)),
+        None => None,
+    }
+}
+
+fn restore_fold_slots(take root: Arc[std.page.Page], first_stamp: u64, visible: Map[TieredCacheKey,
+    Arc[format.TieredFrame]]) -> Result[std.page.Slot, types.Failure] {
+    let edges = pinned_page_edges(visible)?
+    let no_key: Bytes = list.new()
+    Ok(std.page.restore_cold_slots(take root, first_stamp, no_key, true, scoped fn(
+        stamp: u64) -> Option[std.page.PagePtr] {
+        pinned_page_edge(edges, stamp)
+    }))
 }
 
 pub type TieredFoldEffect: send = FoldReplaced(manifest.ReplacedFrame) | FoldDropped(
@@ -348,7 +366,7 @@ pub fn fold_materialize_row(cut: TieredPageSource, current: std.page.Slot, empty
         let key = list.slice(logical, 4, list.len(logical))
         let page = stage_tiered_row(attempt, visible, current, empty_root, key, row.now, inline,
             log_rows, private_from, mut draw)?
-        let restored = restore_fold_slots(take page, next_stamp, visible)
+        let restored = restore_fold_slots(take page, next_stamp, visible)?
         let removed: List[TieredFoldEffect] = if record {
             folded_step_effects(current, restored, next_stamp, visible, false)?
         } else {
@@ -375,7 +393,7 @@ pub fn fold_materialize_trim(cut: TieredPageSource, current: std.page.Slot, empt
         let mut draw = next_stamp
         let (take page, _) = stage_tiered_trim(attempt, visible, current, empty_root, limits,
             before, floor, mut draw)?
-        let restored = restore_fold_slots(take page, next_stamp, visible)
+        let restored = restore_fold_slots(take page, next_stamp, visible)?
         let removed: List[TieredFoldEffect] = if record {
             folded_step_effects(current, restored, next_stamp, visible, true)?
         } else {

@@ -81,6 +81,7 @@ pub fn prepare_tiered_writes(attempt: core.Cell[TieredTouchSet], visible: Map[Ti
     let inline = staged.inline
     let mut draw = first_stamp
     let mut touched: List[PlannedCollection] = list.new()
+    let edges = pinned_page_edges(visible)?
     for slot in 0u64 .. pages.data_row_count(operations) {
         let op = ordered_row(operations, order, slot)
         let id = list.slice(op.key, 0, 4)
@@ -104,7 +105,12 @@ pub fn prepare_tiered_writes(attempt: core.Cell[TieredTouchSet], visible: Map[Ti
             staged, op, prior, first_stamp, mut draw)?
         pages.page_result(std.page.insert(mut staged.root, id, revised, Some(take ready), inline,
             first_stamp, mut draw))?
-        restore_planned_root(mut staged.root, id, first_stamp, visible, mut draw)?
+        let whole = match op.trim {
+            Some(_) => true,
+            None => false,
+        }
+        restore_planned_edges(mut staged.root, id, list.slice(op.key, 4, list.len(op.key)), whole,
+            first_stamp, edges, mut draw)?
         list.push(mut deltas, Some(delta))
         note_planned_collection(mut touched, id, match op.trim {
             Some(_) => true,
@@ -118,8 +124,19 @@ pub fn prepare_tiered_writes(attempt: core.Cell[TieredTouchSet], visible: Map[Ti
 
 // A loaded Cold page the edit left unchanged goes back to its location, as
 // the fold's restore does, so the cut never re-emits a stamp it already has.
-pub fn restore_planned_root(mut root: Arc[std.page.Page], id: Bytes, first_stamp: u64, visible: Map[
-    TieredCacheKey, Arc[format.TieredFrame]], mut draw: u64) -> Result[(), types.Failure] {
+// `key` is the row the edit put or removed, inside collection `id`.
+pub fn restore_planned_root(mut root: Arc[std.page.Page], id: Bytes, key: Bytes, first_stamp: u64,
+    visible: Map[TieredCacheKey, Arc[format.TieredFrame]], mut draw: u64) -> Result[(),
+    types.Failure] {
+    let edges = pinned_page_edges(visible)?
+    restore_planned_edges(mut root, id, key, false, first_stamp, edges, mut draw)
+}
+
+// A point edit restores its key's path; a trim, which has no one key,
+// restores the whole collection.
+fn restore_planned_edges(mut root: Arc[std.page.Page], id: Bytes, key: Bytes, whole: bool,
+    first_stamp: u64, edges: Map[u64, std.page.PagePtr], mut draw: u64) -> Result[(),
+    types.Failure] {
     let held: Option[Arc[std.page.Page]] = match std.page.collection_slot(root, id) {
         Some((HotPage(page), _)) => Some(arc.share(page)),
         _ => None,
@@ -127,7 +144,10 @@ pub fn restore_planned_root(mut root: Arc[std.page.Page], id: Bytes, first_stamp
     let Some(take page) = take held else {
         return Ok(())
     }
-    let restored = restore_fold_slots(take page, first_stamp, visible)
+    let restored = std.page.restore_cold_slots(take page, first_stamp, key, whole, scoped fn(
+        stamp: u64) -> Option[std.page.PagePtr] {
+        pinned_page_edge(edges, stamp)
+    })
     pages.page_result(std.page.install_tiered_root(mut root, id, restored, mut draw))
 }
 

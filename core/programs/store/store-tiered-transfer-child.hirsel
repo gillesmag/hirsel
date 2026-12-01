@@ -232,7 +232,7 @@ fn apply_one_tiered_round_op(mut db: Db, mut tree: pages.PageTree, key: Bytes, t
                 collection_bytes, revised, Some(take ready), staged_inline, private_from,
                 mut draw)))?
             failure_result_from_rep(pager.restore_planned_root(mut staged.root, collection_bytes,
-                private_from, pins.frames, mut draw))?
+                suffix, private_from, pins.frames, mut draw))?
             Ok(Ok((take staged, draw)))
         })
         let state = pager.tiered_finish(take attempt)

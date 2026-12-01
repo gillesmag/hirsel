@@ -351,9 +351,12 @@ pub fn copy_with_stamp(page: Arc[Page], id: u64) -> Arc[Page] {
         loose_below: page.loose_below))
 }
 
-/// Restore located slots for borrowed pages reached by this edit.
-pub fn restore_cold_slots(take root: Arc[Page], first_stamp: u64, locate: scoped[view] fn(u64) ->
-    Option[PagePtr]) -> Slot {
+/// Restore located slots for borrowed pages reached by this edit. Unless it
+/// reached the `whole` tree, the edit of `key` loaded pages only on that key's
+/// path and beside it under the same parent, so every other new page is as an
+/// earlier restore left it.
+pub fn restore_cold_slots(take root: Arc[Page], first_stamp: u64, key: Bytes, whole: bool,
+    locate: scoped[view] fn(u64) -> Option[PagePtr]) -> Slot {
     let id = stamp(root.image)
     if let Some(edge) = locate(id) {
         return ColdPage(edge)
@@ -361,10 +364,19 @@ pub fn restore_cold_slots(take root: Arc[Page], first_stamp: u64, locate: scoped
     let mut staged = take root
     if staged.image.domain == Collection && id >= first_stamp && level(staged.image) != 0 {
         let restore = scoped fn(mut page: Page) {
+            let path: Option[u64] = if whole {
+                None
+            } else {
+                descend(page.image, key)
+            }
             for slot in 0u64 .. list.len(page.kids) {
+                let below = match path {
+                    Some(at) if at != slot => 0xffffffffffffffffu64,
+                    _ => first_stamp,
+                }
                 let previous = replace(mut page.kids[slot], ColdPage(unlocated(0)))
                 let restored = match take previous {
-                    HotPage(take held) => restore_cold_slots(take held, first_stamp, locate),
+                    HotPage(take held) => restore_cold_slots(take held, below, key, whole, locate),
                     ColdPage(edge) => ColdPage(edge),
                 }
                 if let ColdPage(edge) = restored {

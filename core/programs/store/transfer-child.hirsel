@@ -105,8 +105,8 @@ pub fn child_apply_tiered_op(d: Dir, id: types.StoreKey, writer_pin_bytes: u64, 
         let revised = pages.rooted_collection_record(ready, kind_byte, ResidentTiered)?
         pages.page_result(std.page.insert(mut staged.root, collection_bytes, revised, Some(
             take ready), staged_inline, private_from, mut draw))?
-        pager.restore_planned_root(mut staged.root, collection_bytes, private_from, visible,
-            mut draw)?
+        pager.restore_planned_root(mut staged.root, collection_bytes, suffix, private_from,
+            visible, mut draw)?
         Ok((take staged, draw))
     })?
     tree = take updated
@@ -187,8 +187,8 @@ fn apply_tiered_rewrite_backend(take backend: pager.TieredPageBackend, id: types
         let revised = pages.rooted_collection_record(ready, kind_byte, ResidentTiered)?
         pages.page_result(std.page.insert(mut staged.root, collection_bytes, revised, Some(
             take ready), staged_inline, private_from, mut draw))?
-        pager.restore_planned_root(mut staged.root, collection_bytes, private_from, visible,
-            mut draw)?
+        pager.restore_planned_root(mut staged.root, collection_bytes, suffix, private_from,
+            visible, mut draw)?
         Ok((take staged, draw))
     })?
     next_stamp = draw

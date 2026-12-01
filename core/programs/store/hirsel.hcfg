@@ -671,6 +671,7 @@ pkg_v1.Package(
             ("store@1/store/test_l69_pin_after_its_pack_retires", TestRun(root_limit: Some(268435456))),
             ("store@1/store/test_l98_index_residency_pairs_read_the_model", TestRun(root_limit: Some(268435456))),
             ("store@1/store/generation_merge_cold", TestRun(root_limit: Some(268435456))),
+            ("store@1/store/test_tiered_plan_steps_grow_with_rows", TestRun(root_limit: Some(268435456))),
             ("store@1/store/test_set_residency_moves_a_table_to_tiered", TestRun(root_limit: Some(268435456))),
             ("store@1/store/test_set_residency_refused_admission_changes_nothing", TestRun(root_limit: Some(268435456))),
             ("store@1/store/test_set_residency_moves_a_table_back_to_memory", TestRun(root_limit: Some(268435456))),

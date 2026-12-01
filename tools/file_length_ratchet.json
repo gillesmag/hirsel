@@ -50,9 +50,9 @@
     "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/page.hirsel": {
-    "lines": 4399,
-    "raise_revision": 27,
-    "reason": "S4 throughput rank-aware leaf traversal"
+    "lines": 4411,
+    "raise_revision": 28,
+    "reason": "store-tiered-index-build-3977: restore_cold_slots walks one key's path for a point edit"
   },
   "core/std/regex.hirsel": {
     "lines": 14424,

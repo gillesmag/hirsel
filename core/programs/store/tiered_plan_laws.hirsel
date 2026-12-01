@@ -89,3 +89,64 @@ fn test_l63_tiered_plan_writes_deciding_priors() -> Result[(), Error] {
     }
     Ok(())
 }
+
+fn plan_steps_value(key: u64) -> Bytes {
+    let mut body: Bytes = list.with_capacity(100)
+    list.fill(mut body, 100, int.truncate(key))
+    take body
+}
+
+// Overwrites `edits` rows `stride` keys apart and says whether the commit fit
+// its step budget.
+fn plan_steps_commit(mut db: Db, rows: Table[u64, Bytes], stride: u64, edits: u64, steps: u64) ->
+    Result[bool, Error] waits {
+    let handle: Table[u64, Bytes] = clone(rows)
+    match run(mut db, Some(steps), copy_env((handle, stride, edits)), fn(mut tx: Tx, env: (Table[
+        u64, Bytes], u64, u64)) -> Result[(), Error] {
+        for i in 0u64 .. env.2 {
+            put(mut tx, env.0, i * env.1, plan_steps_value(i + 1))?
+        }
+        Ok(())
+    })? {
+        Committed(_) => Ok(true),
+        Stopped(_) => Ok(false),
+        _ => fail("plan steps: an overwrite of Cold rows commits or runs out of steps"),
+    }
+}
+
+// Planning restores the pages one edit loaded, so a commit's steps grow
+// with its rows. Sixteen times the rows, each on a Cold leaf of its own, must
+// fit thirty-two times a budget the small commit fits. A plan that walks every
+// earlier edit's pages for each row needs hundreds of times that budget.
+@test
+fn test_tiered_plan_steps_grow_with_rows(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let floor = 182375272u64
+    let row_count = 20000u64
+    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(floor)?, row_count *
+        400))?
+    let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let fixture: Table[u64, Bytes] = clone(rows)
+    let Committed(_) = run(mut db, None, copy_env((fixture, row_count)), fn(mut tx: Tx, env: (Table[
+        u64, Bytes], u64)) -> Result[(), Error] {
+        for key in 0u64 .. env.1 {
+            put(mut tx, env.0, key, plan_steps_value(key))?
+        }
+        Ok(())
+    })? else {
+        fail("plan steps: fixture puts did not commit")
+    }
+    set_residency(mut db, rows.id, Tiered)?
+    let mut small = 16384u64
+    while !plan_steps_commit(mut db, rows, 800, 25, small)? {
+        small = 2 * small
+        if small > 1u64 << 40 {
+            fail("plan steps: twenty-five overwrites never fit a budget")
+        }
+    }
+    if !plan_steps_commit(mut db, rows, 50, 400, 32 * small)? {
+        fail("plan steps: sixteen times the rows must fit thirty-two times the budget")
+    }
+    close(take db)
+}
