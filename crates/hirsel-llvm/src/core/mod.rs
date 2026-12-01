@@ -317,7 +317,7 @@ enum Item {
 impl Items {
     fn new(module: &Module) -> Self {
         Self {
-            function_symbols: module.link_symbols(),
+            function_symbols: hirsel_core_ir::capture::link_symbols(module),
             versioned: None,
             step_dispatch: vec![None; module.functions.len()],
             callback_sites: None,

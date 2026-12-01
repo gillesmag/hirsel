@@ -37,6 +37,9 @@ pub struct NativeOptions {
     /// Recording runtime (`build --set build.recording=true`, `run --record`, `replay`, `test --replay`).
     pub recording: bool,
     pub store_teardown: bool,
+    /// Capture build (`docs/capture-build.md`): the capture rewrite runs and
+    /// the entry calls the capture runtime. Only `hirsel debug` sets it.
+    pub capture: bool,
     /// A test worker: its entry installs the law board's worker timing.
     pub law_timing: bool,
     /// Coverage build (`docs/coverage.md`) scope, or none.
@@ -174,6 +177,7 @@ impl NativeOptions {
             instance_limit: DEFAULT_INSTANCE_LIMIT,
             recording: false,
             store_teardown: false,
+            capture: false,
             law_timing: false,
             coverage: None,
             replay: None,
@@ -298,7 +302,8 @@ pub(crate) fn environment(options: &NativeOptions, runtime: ContentHash) -> io::
         !options.foreign_grants.is_empty(),
         matches!(options.backend, Backend::Llvm) && !hirsel_llvm_lazy::core::facts_enabled(),
     ))?;
-    // Coverage and store-teardown switches append their tags only when set.
+    // Coverage, store-teardown and capture switches append their tags only
+    // when set.
     if let Some(scope) = &options.coverage {
         environment.extend(encode(&(hirsel_core_ir::coverage::KEY_TAG, scope))?);
     }
@@ -308,6 +313,9 @@ pub(crate) fn environment(options: &NativeOptions, runtime: ContentHash) -> io::
     }
     if options.store_teardown {
         environment.extend(encode(&"hirsel.store-teardown.v1")?);
+    }
+    if options.capture {
+        environment.extend(encode(&hirsel_core_ir::capture::KEY_TAG)?);
     }
     if options.output_kind == OutputKind::Module {
         environment.extend(encode(&"hirsel.pack-module.v1")?);

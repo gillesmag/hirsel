@@ -1,6 +1,7 @@
 //! Tests over the CoreIR samples. Every expected value is the hand-derived `run:`
 //! line in the sample file, not output of this crate.
 
+mod capture;
 mod frame;
 mod metering;
 mod own;

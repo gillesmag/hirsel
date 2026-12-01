@@ -319,8 +319,15 @@ pub(super) fn emit(
             Some((descriptors, spawns)) => (f.address(descriptors), f.address(spawns)),
             None => (f.constant(0), f.constant(0)),
         };
+        // A capture build replays under the capture runtime, which takes
+        // the replay entry's arguments and is in the capture archive alone.
+        let replay = if plan.capture {
+            hirsel_core_ir::capture::ANCHORS
+        } else {
+            "hirsel_core_os_replay"
+        };
         f.value_call(
-            "hirsel_core_os_replay",
+            replay,
             I8,
             &[
                 config,

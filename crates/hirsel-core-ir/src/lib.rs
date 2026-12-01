@@ -1126,6 +1126,7 @@
 hirsel_guard::install!();
 
 pub mod address;
+pub mod capture;
 pub mod contain;
 pub mod coverage;
 pub mod debug_bundle;
@@ -1135,6 +1136,7 @@ pub mod failure;
 pub mod fills;
 mod ir;
 pub mod law;
+pub mod liveness;
 pub mod native_layout;
 pub mod normal;
 pub mod release_recipe;

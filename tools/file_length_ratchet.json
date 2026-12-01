@@ -240,9 +240,9 @@
     "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },
   "crates/hirsel-core-ir/src/lib.rs": {
-    "lines": 1157,
-    "raise_revision": 7,
-    "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
+    "lines": 1159,
+    "raise_revision": 8,
+    "reason": "tape-debugger-ff-a-6301: capture and liveness modules"
   },
   "crates/hirsel-core-ir/src/normal.rs": {
     "lines": 1162,

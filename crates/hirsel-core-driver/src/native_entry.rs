@@ -171,6 +171,10 @@ pub(crate) struct Plan<'a> {
     /// from every other plan's encoding.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     law_timing: bool,
+    /// A capture build's entry hands its replay to the capture runtime
+    /// (`docs/capture-build.md`). Absent from every other plan's encoding.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    capture: bool,
     /// The program reaches a Runner host root, so the entry reads the
     /// place-only launch words (launch.md, "Private prefix"). Absent from a
     /// plain plan's encoding, which keeps every other program's link key.
@@ -378,6 +382,11 @@ impl<'a> Plan<'a> {
                 "replay takes Exec grants from its tape".into(),
             ));
         }
+        if options.capture && !(matches!(options.backend, Backend::Llvm) && options.optimize) {
+            return Err(NativeStop::Entry(
+                "a capture build is an optimized LLVM build".into(),
+            ));
+        }
         let exec = options
             .exec_grants
             .iter()
@@ -422,6 +431,7 @@ impl<'a> Plan<'a> {
             recording: options.recording,
             coverage: options.coverage.is_some(),
             law_timing: options.law_timing,
+            capture: options.capture,
             place: false,
             activation: None,
             place_allowance: launch.place_allowance,

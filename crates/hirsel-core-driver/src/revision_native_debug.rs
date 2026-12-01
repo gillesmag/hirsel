@@ -209,3 +209,68 @@ fn debug_bundle_names_statements_and_bindings() {
         ["let a = x + 1u64", "let b = a * 2u64", "a + b"].map(|s| Some(s.to_owned()))
     );
 }
+
+// A capture build (docs/capture-build.md) rewrites every body after the
+// revision is taken, and its switch appends one tag to an object key. The bug
+// this catches: the capture pass or its option reaching a revision, or the
+// option entering the key encoding of a build that does not set it, which
+// would change every ordinary object key. Oracles: the ordinary build's
+// revision, and the ordinary build's key encoding.
+#[test]
+#[ignore = "explicit native integration target"]
+fn capture_reaches_no_revision_or_ordinary_key() {
+    use object::{Object, ObjectSymbol};
+    let app = revision_cases()
+        .into_iter()
+        .find(|case| case.name == "c01 local rename")
+        .unwrap()
+        .a;
+    let config = (Backend::Llvm, true, 1_048_576);
+    let dir = tempfile::tempdir().unwrap();
+    let at = |side: &str| {
+        let at = dir.path().join(side);
+        std::fs::create_dir_all(&at).unwrap();
+        at
+    };
+    let ordinary = revision_build(app, None, &at("ordinary"), config, Switch::None);
+    let recording = revision_build(app, None, &at("recording"), config, Switch::Observed);
+    assert_eq!(recording, ordinary, "a recording build's revision");
+    // A capture image links only against the capture runtime, so its build is
+    // followed as far as its objects: the revision its link would carry is
+    // the address of the reach those objects were emitted from.
+    let at = at("capture");
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(revision_request(app, None, &at), &mut Meter::new(false))
+        .unwrap();
+    assert!(product.accepted(), "{:?}", product.diagnostics);
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let plain = NativeOptions {
+        optimize: config.1,
+        root_limit: config.2,
+        ..native_options(config.0, &at)
+    };
+    let capture = NativeOptions {
+        capture: true,
+        ..plain.clone()
+    };
+    let objects = product.emit_reachable(&entry, &capture).unwrap();
+    // The rewrite ran: an object calls the capture runtime, which none defines.
+    let entered = objects.iter().any(|o| {
+        let bytes = std::fs::read(&o.path).unwrap();
+        object::File::parse(&bytes[..]).unwrap().symbols().any(|s| {
+            s.is_undefined() && s.name() == Ok(hirsel_core_ir::capture::ENTER)
+        })
+    });
+    assert!(entered, "the capture build's objects were rewritten");
+    let address = product
+        .reachable_recipe(&entry, &capture)
+        .unwrap()
+        .address(&entry)
+        .unwrap();
+    assert_eq!(address, ordinary.0, "a capture build's revision");
+    // The switch's whole contribution to a key is its appended tag.
+    let runtime = ContentHash::of_bytes(b"runtime");
+    let mut tagged = environment(&plain, runtime).unwrap();
+    tagged.extend(encode(&hirsel_core_ir::capture::KEY_TAG).unwrap());
+    assert_eq!(environment(&capture, runtime).unwrap(), tagged);
+}

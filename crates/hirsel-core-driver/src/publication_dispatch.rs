@@ -180,6 +180,7 @@ fn module_options(
         optimize: false,
         recording: false,
         store_teardown: false,
+        capture: false,
         law_timing: false,
         coverage: None,
         replay: None,

@@ -472,7 +472,15 @@ fn emit_release_image(
     // called only from represented frames and the rewritten spawn entries,
     // and every other caller, foreign or not, keeps the stackful bodies, so it
     // holds however the image is linked or launched.
-    if std::env::var_os(hirsel_core_ir::returnable::DISABLE).is_none() {
+    // A capture build keeps every wait stackful and every body's frame where
+    // the capture runtime reads it (docs/capture-build.md). The revision was
+    // taken before this, over the checked code.
+    if options.capture {
+        hirsel_core_ir::capture::apply(&mut joined).map_err(|message| NativeStop::Emit {
+            definition: entry.clone(),
+            message,
+        })?;
+    } else if std::env::var_os(hirsel_core_ir::returnable::DISABLE).is_none() {
         let applied = hirsel_core_ir::returnable::apply(&mut joined);
         if std::env::var_os("HIRSEL_RETURNABLE_REPORT").is_some() {
             eprint!("{}", hirsel_core_ir::returnable::report(&joined, &applied));
@@ -522,6 +530,15 @@ fn emit_release_image(
         std::slice::from_ref(&std_key),
         contained,
     )?;
+    // The facts are read off the rewritten bodies.
+    let facts_key = if options.capture {
+        crate::native::key(
+            "hirsel.native-program-facts.v2",
+            &(facts_key, hirsel_core_ir::capture::KEY_TAG),
+        )?
+    } else {
+        facts_key
+    };
     let crate::native_facts::ProgramFacts { facts, consumed } =
         crate::native_facts::get(store, facts_key, &refs, &[])?;
     let target =
