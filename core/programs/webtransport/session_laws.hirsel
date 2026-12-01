@@ -53,7 +53,7 @@ fn identity() -> quic.handshake.Identity {
     }
     list.push(mut scalar, 3)
     let mut point: Bytes = list.with_capacity(65)
-    let key = result.unwrap(secret.p256_key(provide.random_tape(take scalar), "sign(p256)",
+    let key = result.unwrap(secret.sign_key(P256, provide.random_tape(take scalar), "sign(p256)",
         mut point))
     let mut chain: List[Bytes] = list.with_capacity(1)
     list.push(mut chain, cert_old())
@@ -325,7 +325,8 @@ fn refused_row(take l: Profile, control: Bytes, fields: List[qpack.Field], statu
 
 fn explicit_endpoint_settings(control: Bytes) {
     let envelope = std.data.Limits(input_bytes: 4096, depth: 16, nodes: 128, collection: 16,
-        decoded_bytes: 4096, comparison_bytes: 4096, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
+        decoded_bytes: 4096, comparison_bytes: 4096, diagnostics: 1, validation_steps: 0,
+        validation_bytes: 0)
     let mut admission_fields: List[String] = list.new()
     list.push(mut admission_fields, "authorities: [\"server\"]")
     let mut origins: List[String] = list.new()

@@ -50,7 +50,7 @@ impl HostOp {
             Self::Random
             | Self::ProvideRandom
             | Self::ProvideRandomTape
-            | Self::SecretP256Key
+            | Self::SecretSignKey
             | Self::SecretKeyShare => &[GrantKind::Random],
             Self::Connect
             | Self::Listen
@@ -116,6 +116,7 @@ impl HostOp {
             | Self::SecretVerifyHmac
             | Self::SecretDeriveHmac
             | Self::SecretWrap
+            | Self::SecretPublicKey
             | Self::SecretUnwrap
             | Self::SecretAeadSeal
             | Self::SecretAeadOpen

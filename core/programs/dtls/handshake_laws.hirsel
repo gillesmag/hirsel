@@ -8,7 +8,7 @@ type Party {
 fn party(seed: u64) -> Party {
     let r = provide.random(seed)
     let mut point: Bytes = list.with_capacity(65)
-    let key = result.unwrap(secret.p256_key(r, "sign(p256)", mut point))
+    let key = result.unwrap(secret.sign_key(P256, r, "sign(p256)", mut point))
     let start = option.unwrap(std.time.from_unix(1704067200, 0))
     let end = option.unwrap(std.time.from_unix(2524608000, 0))
     let mut der: Bytes = list.new()
@@ -713,7 +713,7 @@ fn impostor(seed: u64, certificate: Bytes, take holder: List[dtls.Fingerprint], 
     let mut finished_seq: u16 = 3
     if signed {
         let mut point: Bytes = list.with_capacity(65)
-        let own = result.unwrap(secret.p256_key(rc, "sign(p256)", mut point))
+        let own = result.unwrap(secret.sign_key(P256, rc, "sign(p256)", mut point))
         let mut raw: Bytes = list.with_capacity(64)
         let _ = result.unwrap(secret.sign(own, P256, rc, log, mut raw))
         let der = der_of(raw)

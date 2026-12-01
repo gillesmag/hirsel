@@ -34,7 +34,7 @@ pub fn generate_host(
     public: &mut [u8; PUBLIC_LEN],
 ) -> Result<Zeroizing<[u8; DOCUMENT_LEN]>, KeyFailure> {
     let doc = EcdsaKeyPair::generate_pkcs8(&ALGORITHM, &SystemRandom::new())
-        .map_err(|_| KeyFailure::Provider("secret.p256_key: P-256 generation: ring Unspecified"))?;
+        .map_err(|_| KeyFailure::Provider("secret.sign_key: P-256 generation: ring Unspecified"))?;
     let mut key = Zeroizing::new([0; DOCUMENT_LEN]);
     key.copy_from_slice(doc.as_ref());
     public.copy_from_slice(&key[PUBLIC_AT..]);
@@ -57,7 +57,8 @@ pub fn generate_virtual<E>(
     Ok(document)
 }
 
-pub fn sign_virtual(document: &[u8], msg: &[u8]) -> Result<[u8; 64], KeyFailure> {
+/// The private key of a PKCS#8 v1 P-256 document that ring would load too.
+fn parse(document: &[u8]) -> Result<p256::SecretKey, KeyFailure> {
     let parse = || {
         let info = PrivateKeyInfoRef::from_der(document).ok()?;
         if info.version() != Version::V1
@@ -79,7 +80,17 @@ pub fn sign_virtual(document: &[u8], msg: &[u8]) -> Result<[u8; 64], KeyFailure>
         // the embedded bytes with its uncompressed point and requires them.
         (core.public_key? == key.public_key().to_sec1_point(false).as_bytes()).then_some(key)
     };
-    let key = parse().ok_or(KeyFailure::Invalid)?;
+    parse().ok_or(KeyFailure::Invalid)
+}
+
+/// The uncompressed SEC1 public point of a P-256 document.
+pub fn public(document: &[u8]) -> Result<[u8; PUBLIC_LEN], KeyFailure> {
+    let point = parse(document)?.public_key().to_sec1_point(false);
+    Ok(point.as_bytes().try_into().unwrap())
+}
+
+pub fn sign_virtual(document: &[u8], msg: &[u8]) -> Result<[u8; 64], KeyFailure> {
+    let key = parse(document)?;
     let signer = SigningKey::from(key);
     let signature: Signature = signer.sign(msg);
     Ok(signature.to_bytes().into())

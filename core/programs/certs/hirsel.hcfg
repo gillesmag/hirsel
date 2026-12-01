@@ -2,7 +2,7 @@ pkg_v1.Package(
     name: "certs",
     version: "1.0.0",
     charge: ChargeV1,
-    sources: [("certs.hirsel", "certs")],
+    sources: [("certs.hirsel", "certs"), ("dns.hirsel", "certs"), ("leaf.hirsel", "certs")],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("acme", Path(package: "acme", major: 1, path: "../acme", authority: [Random, Secret])),

@@ -17,7 +17,7 @@ pub fn carries_payload(op: u8) -> bool {
             | TLS_HELLO
             | TLS_ACCEPT
             | SECRET_MAC
-            | MEDIA_P256_KEY
+            | MEDIA_SIGN_KEY
             | MEDIA_KEY_SHARE
             | MEDIA_CAPTURE
             | CRED_FETCH

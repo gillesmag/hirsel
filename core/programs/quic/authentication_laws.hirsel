@@ -46,7 +46,7 @@ fn p256_identity(rotated: bool) -> handshake.Identity {
     })
     let random = provide.random_tape(take scalar)
     let mut point: Bytes = list.with_capacity(65)
-    let key = result.unwrap(secret.p256_key(random, "sign(p256)", mut point))
+    let key = result.unwrap(secret.sign_key(P256, random, "sign(p256)", mut point))
     let mut chain: List[Bytes] = list.with_capacity(1)
     list.push(mut chain, if rotated {
         cert_rotated()

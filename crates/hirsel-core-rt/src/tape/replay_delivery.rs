@@ -401,20 +401,21 @@ pub(super) unsafe fn replay_out(
             .require([out.payload.len() as u64, 0])?;
         // SAFETY: the group fixes the public key size and payload fits the writable spare.
         unsafe { crate::secret::key_share::append(&mut r.buffer, &out.payload) };
-    } else if op == MEDIA_P256_KEY {
-        let point: &[u8; hirsel_core_net::p256_key::PUBLIC_LEN] = out
-            .payload
-            .as_slice()
-            .try_into()
-            .map_err(|_| Fault::Corrupt)?;
-        if !ok || out.value != live.schedule.events || point[0] != 4 {
+    } else if op == MEDIA_SIGN_KEY {
+        let call = unsafe { &*r.path.cast::<crate::secret::sign_generation::Generation>() };
+        let public = out.payload.as_slice();
+        if !ok
+            || out.value != live.schedule.events
+            || Some(public.len()) != hirsel_core_net::sign_key::public_len(call.alg)
+            || call.alg == hirsel_core_net::key_wrap::SignAlg::P256 && public[0] != 4
+        {
             return Err(Fault::Corrupt);
         }
         space
             .ok_or(Fault::Corrupt)?
-            .require([point.len() as u64, 0])?;
-        // SAFETY: the delivery has the exact point size and fits the writable spare.
-        unsafe { crate::secret::p256_generation::append_point(&mut r.buffer, point) };
+            .require([public.len() as u64, 0])?;
+        // SAFETY: the delivery has the algorithm's public size and fits the writable spare.
+        unsafe { crate::secret::sign_generation::append_public(&mut r.buffer, public) };
     } else if op == SECRET_KDF {
         if ok {
             if out.value != live.schedule.events {

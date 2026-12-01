@@ -13,7 +13,11 @@ pub const CHECKER: CompilerIdentity = CompilerIdentity(ContentHash(CHECKER_BYTES
 /// The identity the images of a driver for `compiler` record: [`CHECKER`]
 /// for this compiler, and any other identity as it is.
 pub fn checker(compiler: CompilerIdentity) -> CompilerIdentity {
-    if compiler == IDENTITY { CHECKER } else { compiler }
+    if compiler == IDENTITY {
+        CHECKER
+    } else {
+        compiler
+    }
 }
 
 #[cfg(test)]

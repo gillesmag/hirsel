@@ -106,7 +106,8 @@ impl Machine<'_> {
                 return self.secret_derive(t, op, a);
             }
             op if op.is_secret_mac() => return self.secret_mac(t, op, a),
-            HostOp::SecretP256Key => return self.secret_p256_key(t, a),
+            HostOp::SecretSignKey => return self.secret_sign_key(t, a),
+            HostOp::SecretPublicKey => return self.secret_public_key(t, a),
             HostOp::SecretKeyShare => return self.key_share(t, a),
             HostOp::SecretWrap | HostOp::SecretUnwrap | HostOp::SecretSign => {
                 return self.secret_key(t, op, a);
@@ -198,7 +199,8 @@ impl Machine<'_> {
             | HostOp::SecretWrap
             | HostOp::SecretUnwrap
             | HostOp::SecretSign
-            | HostOp::SecretP256Key
+            | HostOp::SecretSignKey
+            | HostOp::SecretPublicKey
             | HostOp::SecretKeyShare
             | HostOp::ScheduleQuicInitial
             | HostOp::ScheduleImportTraffic

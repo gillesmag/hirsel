@@ -22,7 +22,7 @@ fn moq_identity() -> quic.handshake.Identity {
     }
     list.push(mut scalar, 3)
     let mut point: Bytes = list.with_capacity(65)
-    let key = result.unwrap(secret.p256_key(provide.random_tape(take scalar), "sign(p256)",
+    let key = result.unwrap(secret.sign_key(P256, provide.random_tape(take scalar), "sign(p256)",
         mut point))
     let mut chain: List[Bytes] = list.with_capacity(1)
     list.push(mut chain, moq_cert())
@@ -1528,7 +1528,8 @@ fn two_sessions_preserve_peer(tasks: Tasks) -> Result[(), ()] waits {
 @test
 fn duplicate_evidence_settings() -> Result[(), ()] {
     let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 32, collection: 16,
-        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1, validation_steps: 0,
+        validation_bytes: 0)
     match moq.read_limits(b"moq.SessionSettings(duplicate_entries: Some(0))", decode) {
         Error(Range(key)) if key == "place.moq.duplicate_entries" => {},
         _ => fail("a zero-entry evidence limit was accepted"),
@@ -1587,7 +1588,8 @@ fn duplicate_evidence_settings() -> Result[(), ()] {
 
 fn refused_setting(text: Bytes, name: String) {
     let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 32, collection: 16,
-        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1, validation_steps: 0,
+        validation_bytes: 0)
     match moq.read_limits(text, decode) {
         Error(Range(key)) if key == name => {},
         _ => fail("a MoQ session bound was accepted or refused under another name"),
@@ -1599,7 +1601,8 @@ fn refused_setting(text: Bytes, name: String) {
 @test
 fn funded_session() -> Result[(), ()] {
     let decode = std.data.Limits(input_bytes: 256, depth: 8, nodes: 32, collection: 16,
-        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1, validation_steps: 0, validation_bytes: 0)
+        decoded_bytes: 512, comparison_bytes: 512, diagnostics: 1, validation_steps: 0,
+        validation_bytes: 0)
     refused_setting(b"moq.SessionSettings(tracks: Some(0))", "place.moq.tracks")
     refused_setting(b"moq.SessionSettings(control_bytes: Some(65534))", "place.moq.control_bytes")
     refused_setting(b"moq.SessionSettings(object_bytes: Some(0))", "place.moq.object_bytes")

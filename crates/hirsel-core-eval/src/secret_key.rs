@@ -135,59 +135,84 @@ impl Machine<'_> {
         )
     }
 
-    pub(super) fn secret_p256_key(&mut self, t: &Task, a: &[u64]) -> X<Vec<u64>> {
+    /// `secret.sign_key`: RS256 and an off-policy `uses` are Invalid.
+    pub(super) fn secret_sign_key(&mut self, t: &mut Task, a: &[u64]) -> X<Vec<u64>> {
         use hirsel_core_net::{
-            key_wrap::KeyFailure,
-            p256_key::{self, DOCUMENT_LEN, PUBLIC_LEN},
+            key_wrap::{KeyFailure, SignAlg},
+            sign_key,
         };
-        let Some(policy) = SecretPolicy::p256_generation(self.carrier_bytes(a[1])) else {
+        let alg = SignAlg::from_case(a[0]).expect("a SignAlg case");
+        let (Some(document_len), Some(public_len)) =
+            (sign_key::document_len(alg), sign_key::public_len(alg))
+        else {
             return Ok(vec![0, 2, 0, 0]);
         };
-        let (_, data, len, cap) = self.carrier(a[2]);
+        let Some(policy) = SecretPolicy::sign_generation(alg, self.carrier_bytes(a[2])) else {
+            return Ok(vec![0, 2, 0, 0]);
+        };
+        let (_, data, len, cap) = self.carrier(a[3]);
         let spare = cap - len;
-        if spare < PUBLIC_LEN as u64 {
-            return Ok(vec![PUBLIC_LEN as u64, 4, 0, spare]);
+        if spare < public_len as u64 {
+            return Ok(vec![public_len as u64, 4, 0, spare]);
         }
-        let charge = SecretGrant::logical_size(&[], DOCUMENT_LEN as u64).unwrap();
+        self.take_work(t, alg.work(), &[0])?;
+        let charge = SecretGrant::logical_size(&[], document_len as u64).unwrap();
         let payer = t.limits.last().unwrap().clone();
         if let Err(available) = self.admit(&payer, charge) {
             return Ok(vec![charge, 4, 0, available]);
         }
-        let mut point = [0; PUBLIC_LEN];
-        let cell = self.cell(a[0]);
-        let document = if let Some(cell) = cell {
+        let cell = self.cell(a[1]);
+        let generated = if let Some(cell) = cell {
             let VirtualCell::Random(stream) = &mut self.host.world.cells[cell] else {
                 unreachable!("a Random cell");
             };
-            match p256_key::generate_virtual(
-                |draw| stream.fill(draw).then_some(()).ok_or(()),
-                &mut point,
-            ) {
-                Ok(document) => document,
+            match sign_key::generate_virtual(alg, |draw| stream.fill(draw).then_some(()).ok_or(()))
+            {
+                Ok(generated) => generated,
                 Err(()) => {
                     self.refund(payer, charge);
                     return Err(Stop::Cause("Bounds"));
                 }
             }
         } else {
-            match p256_key::generate_host(&mut point) {
-                Ok(document) => document,
+            match sign_key::generate_host(alg) {
+                Ok(generated) => generated,
                 Err(KeyFailure::Provider(reason)) => {
                     std::panic::resume_unwind(Box::new(RunStop(reason)))
                 }
                 Err(_) => unreachable!("ring generation only fails at the provider"),
             }
         };
-        let key = self.store_sealed(
-            policy,
-            Zeroizing::new(document.to_vec()),
-            payer,
-            charge,
-            cell.is_none(),
-        );
-        self.put(data + len, &point);
-        self.store(a[2] + 8, 8, len + PUBLIC_LEN as u64);
+        let key = self.store_sealed(policy, generated.document, payer, charge, cell.is_none());
+        self.put(data + len, &generated.public);
+        self.store(a[3] + 8, 8, len + public_len as u64);
         Ok(vec![key, 0, 0, 0])
+    }
+
+    /// `secret.public_key`: Denied without `sign(<alg>)`, Invalid for bytes
+    /// that are not an `alg` key, Capacity for a short `out`.
+    pub(super) fn secret_public_key(&mut self, t: &mut Task, a: &[u64]) -> X<Vec<u64>> {
+        use hirsel_core_net::{key_wrap::SignAlg, sign_key};
+        let alg = SignAlg::from_case(a[1]).expect("a SignAlg case");
+        let key = self.secret(a[0]).unwrap().clone();
+        if !key.policy.uses().permits(alg.needed()) {
+            return Ok(vec![0, 1, 0, 0]);
+        }
+        // RS256 reads the modulus and exponent and takes only the call step.
+        if alg != SignAlg::Rs256 {
+            self.take_work(t, alg.work(), &[0])?;
+        }
+        let Ok(public) = sign_key::public_key(alg, &key.bytes) else {
+            return Ok(vec![0, 2, 0, 0]);
+        };
+        let (_, data, len, cap) = self.carrier(a[2]);
+        let spare = cap - len;
+        if (public.len() as u64) > spare {
+            return Ok(vec![public.len() as u64, 4, 0, spare]);
+        }
+        self.put(data + len, &public);
+        self.store(a[2] + 8, 8, len + public.len() as u64);
+        Ok(vec![public.len() as u64, 0, 0, 0])
     }
 
     /// `secret.wrap`, `unwrap` and `sign` (native `secret.rs` key

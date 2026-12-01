@@ -5,7 +5,7 @@ use crate::{
     provide::{hirsel_core_provide_random, random::hirsel_core_provide_random_tape},
     secret::{
         self, hirsel_core_secret_drop, hirsel_core_secret_seal, key::*,
-        p256_generation::hirsel_core_secret_p256_key,
+        sign_generation::hirsel_core_secret_sign_key,
     },
 };
 
@@ -66,7 +66,7 @@ fn dark_key_sign_replays() {
                 let mut public = empty(&mut point);
                 let p256_use = view(b"sign(p256)");
                 let host_key =
-                    hirsel_core_secret_p256_key(context, host, &p256_use, &mut public, 7);
+                    hirsel_core_secret_sign_key(context, 1, host, &p256_use, &mut public, 7);
                 assert_eq!((host_key.error, public.len), (IoError::OK, 65));
                 let key = secret::resolve(context, host_key.value);
                 assert!(key.origin.opaque());
@@ -98,8 +98,9 @@ fn dark_key_sign_replays() {
                 assert_eq!(random_tape.error, IoError::OK);
                 scalar.fill(0);
                 public.len = 0;
-                let virtual_key = hirsel_core_secret_p256_key(
+                let virtual_key = hirsel_core_secret_sign_key(
                     context,
+                    1,
                     random_tape.value,
                     &p256_use,
                     &mut public,
@@ -180,7 +181,7 @@ fn dark_key_sign_replays() {
         .iter()
         .filter_map(|frame| match frame {
             Frame::Op {
-                op: MEDIA_P256_KEY,
+                op: MEDIA_SIGN_KEY,
                 out,
                 ..
             } => Some(out.payload.as_slice()),

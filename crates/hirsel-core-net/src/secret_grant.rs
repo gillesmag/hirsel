@@ -369,13 +369,16 @@ impl SecretPolicy {
         (SecretUse::REDACT.permits(*uses) && covered && sends_within).then_some(child)
     }
 
-    /// `secret.p256_key`'s policy (TLS-8): its uses are exactly
-    /// `{sign(p256)}` or `{sign(p256), tls_serve}`, in any order.
-    pub fn p256_generation(text: &[u8]) -> Option<Self> {
+    /// `secret.sign_key`'s policy (TLS-8): its uses are exactly `{sign(<alg>)}`,
+    /// or for P-256 also `{sign(p256), tls_serve}`, in any order.
+    pub fn sign_generation(alg: crate::key_wrap::SignAlg, text: &[u8]) -> Option<Self> {
         let policy = Self::parse(std::str::from_utf8(text).ok()?)?;
-        let serving = SecretUse(SecretUse::SIGN_P256.0 | SecretUse::TLS_SERVE.0);
+        use crate::key_wrap::SignAlg;
+        // TLS-9 serves Ed25519 and P-256 keys only.
+        let serves = matches!(alg, SignAlg::Ed25519 | SignAlg::P256);
+        let serving = SecretUse(alg.needed().0 | SecretUse::TLS_SERVE.0);
         (policy.send().is_empty()
-            && (policy.uses() == SecretUse::SIGN_P256 || policy.uses() == serving))
+            && (policy.uses() == alg.needed() || serves && policy.uses() == serving))
             .then_some(policy)
     }
 

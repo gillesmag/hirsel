@@ -229,11 +229,11 @@ designation's delivery position. It holds no byte of the line and no length
 | `SEND_SECRET` | half ordinal; canonical args = `until`, each secret's designation in `secrets` order, `wire`, `marks` | the outcome, and the committed count on failure |
 | `SECRET_MAC` | run-owned sink at object 0; modes 0/1 for SHA-256, 7/8 for SHA-384 and 9/10 for SHA-512 (sign/verify). Modes 11/12, 13/14 and 15/16 enforce the same algorithms' JWS key minimums. Modes 17/18 sign/verify SHA-1. Canonical args = mode, secret designation and policy, `data` and the input tag for verify. | the 20-, 32-, 48- or 64-byte tag, the verification verdict or the JWS `ShortKey` refusal |
 | `SECRET_KDF` ([secrets](spec/tls.md#tls-5-secrets)) | run-owned sink at object 0; canonical args = parent designation and policy, child policy, then `key_prefix` and `data` for HMAC, or the mode, `salt`, `len` and `info` (HKDF) or `cost` (Argon2id), or `alg`, `inner`, `prefix` and `suffix` (digest), or mode `0x83`, `prefix` and `suffix` (Base64) | the delivery position or Argon2id's or Base64's delivered `Invalid`, without key bytes |
-| `SECRET_MAC` key operations ([secrets](spec/tls.md#tls-5-secrets)) | object 0; mode 2 `wrap`, 3 `unwrap`, 4 `sign`; canonical args = mode, the key's designation and policy, then for `wrap` the wrapped secret's designation and policy, for `unwrap` the `uses` text and the blob, for `sign` the algorithm, `Random` identity and `msg`, and the spare of `out` | the outcome; for `wrap` and `sign` on success the blob or signature. `Capacity`'s available bytes are the recorded spare. |
+| `SECRET_MAC` key operations ([secrets](spec/tls.md#tls-5-secrets)) | object 0; mode 2 `wrap`, 3 `unwrap`, 4 `sign`, 22 `public_key`; canonical args = mode, the key's designation and policy, then for `wrap` the wrapped secret's designation and policy, for `unwrap` the `uses` text and the blob, for `sign` the algorithm, `Random` identity and `msg`, for `public_key` the algorithm, and the spare of `out` | the outcome; for `wrap`, `sign` and `public_key` on success the blob, signature or public key. `Capacity`'s available bytes are the recorded spare. |
 | `SECRET_MAC` redaction ([secrets](spec/tls.md#tls-5-secrets)) | object 0; mode 19 `redactor` and `redactor_add`, 20 `redact`, 21 `redact_finish`; canonical args = mode, the count of secrets the redactor holds, the bytes read since its last finish, for mode 19 the added secret's designation and policy, and `chunk` | the outcome; for modes 20 and 21 the appended bytes |
 | `SECRET_MAC` AEAD ([secrets](spec/tls.md#tls-5-secrets)) | object 0; mode 5 `aead_seal`, 6 `aead_open`; canonical args = mode, key designation and policy, algorithm, nonce, associated data, plaintext or sealed bytes, and output spare | the refusal or the appended bytes, including the authenticated plaintext for open |
 | `MEDIA_KEY_SHARE` ([packet ciphers and key agreement](spec/tls.md#tls-8-packet-ciphers-and-key-agreement)) | object 0. Canonical args bind the Random designation, group and public buffer spare. | The delivery position and public key bytes. Replay holds a share ticket with no private key. |
-| `MEDIA_P256_KEY` ([packet ciphers and key agreement](spec/tls.md#tls-8-packet-ciphers-and-key-agreement)) | root-owned key generator at object 0. Canonical args bind the Random designation, signing policy and public buffer spare. | The delivery position and 65-byte public point. The Secret’s document stays with the provider. |
+| `MEDIA_SIGN_KEY` ([packet ciphers and key agreement](spec/tls.md#tls-8-packet-ciphers-and-key-agreement)) | root-owned key generator at object 0. Canonical args bind the `SignAlg`, Random designation, signing policy and public buffer spare. | The delivery position and the public half: Ed25519's 32 bytes or P-256's 65-byte point. The Secret’s document stays with the provider. |
 | `MEDIA_CAPTURE` ([packet ciphers and key agreement](spec/tls.md#tls-8-packet-ciphers-and-key-agreement)) | The unit's media outcome at object 0. Canonical args bind the operation, public arguments and writable spare. | A child origin, public output bytes, or a refusal. Replay validates the delivery shape before it writes any bytes. |
 | `MEDIA_AGREEMENT` ([packet ciphers and key agreement](spec/tls.md#tls-8-packet-ciphers-and-key-agreement)) | registry verdict at object 0 in the constructor's unit. Canonical args bind the constructor's public operands and share origin, including for virtual shares. | `Invalid` (0), accepted (1), or `Issued` (2). Replay supplies the verdict without an agreement provider call. |
 | `SCRAM` | half ordinal; canonical args = secret designation, `client_first`, `server_first`, `before`, `after`, `until` | the outcome, and the committed count on failure. The new `Scram`'s ordinal on success. |
@@ -251,7 +251,7 @@ snapshot keeps the parameter name, the canonical policy text, and the source lab
 (`env:OPENAI_API_KEY`), but not the bytes. A sealed secret is designated by the order of its
 seal among its unit's seals, an unwrapped one by the order of its unwrap among its unit's
 unwraps. A derived or host-generated P-256 key is designated by the position of its
-`SECRET_KDF` or `MEDIA_P256_KEY` delivery. Each designation also names the stream of the
+`SECRET_KDF` or `MEDIA_SIGN_KEY` delivery. Each designation also names the stream of the
 unit that made it ([designations across units](#unit-recordings)). The tape binds each designation together
 with its policy. The canonical arguments of
 `SEND_SECRET`, `SECRET_MAC` and `SECRET_KDF` hold the designation, never the bytes or any function of them, because an
@@ -1034,10 +1034,10 @@ an owner adopted from a helper is named the same in the owner's `RETIRED`, and r
 resolves another stream's `RETIRED` against the owner's kept survivor charge.
 
 **Designations across units.** A designation is its origin kind (`Granted` 0, `Sealed` 1,
-`Derived` 2, `Unwrapped` 3, `Fetched` 4, `GeneratedP256` 5, `Prompted` 6), the stream
+`Derived` 2, `Unwrapped` 3, `Fetched` 4, `GeneratedSigningKey` 5, `Prompted` 6), the stream
 number of the unit that made it, and that kind's number in that unit's own order: a grant
 ordinal, the order of a seal among that unit's seals or of an unwrap among its unwraps, or
-the position of the `SECRET_KDF`, credential, `MEDIA_P256_KEY` or `STDIN_SECRET` delivery. No count is run-wide. A designation that arrives keeps its origin. The canonical arguments
+the position of the `SECRET_KDF`, credential, `MEDIA_SIGN_KEY` or `STDIN_SECRET` delivery. No count is run-wide. A designation that arrives keeps its origin. The canonical arguments
 of `SEND_SECRET`, `SECRET_MAC` and `SECRET_KDF` bind the full designation. Every field that
 holds a designation, in these arguments, `SCRAM`, `TLS_ACCEPT`, a schedule import and a
 `Secret` snapshot (tag 7), writes it as origin kind `u8`, stream `u32`, ordinal `varint`.

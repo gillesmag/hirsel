@@ -1,0 +1,112 @@
+// Reading the issued leaf of certs@1 (docs/spec/certs.md): its validity window, from the
+// DER of the first certificate in the chain.
+type Span {
+    start: u64,
+    end: u64
+}
+
+fn element(der: Bytes, mut at: u64, end: u64, tag: u8) -> Option[Span] {
+    if at + 2u64 > end || der[at] != tag {
+        return None
+    }
+    let mut len: u64 = int.widen(der[at + 1u64])
+    let mut pos = at + 2u64
+    if len >= 128u64 {
+        let width = len - 128u64
+        if width == 0u64 || width > 4u64 || width > end - pos {
+            return None
+        }
+        len = 0u64
+        for i in pos .. pos + width {
+            len = (len << 8u64) | int.widen(der[i])
+        }
+        pos += width
+    }
+    if len > end - pos {
+        return None
+    }
+    at = pos + len
+    Some(Span(start: pos, end: pos + len))
+}
+
+fn two(der: Bytes, at: u64) -> Option[u64] {
+    let high = der[at]
+    let low = der[at + 1u64]
+    if high < 48u8 || high > 57u8 || low < 48u8 || low > 57u8 {
+        return None
+    }
+    let tens: u64 = int.widen(high - 48u8)
+    let ones: u64 = int.widen(low - 48u8)
+    Some(tens * 10u64 + ones)
+}
+
+// A UTCTime or GeneralizedTime in Zulu, as RFC 5280 section 4.1.2.5 requires, in epoch ms.
+fn instant(der: Bytes, mut at: u64, end: u64) -> Option[u64] {
+    if at >= end {
+        return None
+    }
+    let tag = der[at]
+    let body = element(der, mut at, end, tag)?
+    let digits = body.end - body.start
+    let mut from = body.start
+    let mut year = 0u64
+    if tag == 0x17u8 && digits == 13u64 {
+        let short = two(der, from)?
+        year = if short >= 50u64 {
+            1900u64 + short
+        } else {
+            2000u64 + short
+        }
+        from += 2u64
+    } else if tag == 0x18u8 && digits == 15u64 {
+        year = two(der, from)? * 100u64 + two(der, from + 2u64)?
+        from += 4u64
+    } else {
+        return None
+    }
+    if der[body.end - 1u64] != 0x5au8 {
+        return None
+    }
+    let month = two(der, from)?
+    let day = two(der, from + 2u64)?
+    let hour = two(der, from + 4u64)?
+    let minute = two(der, from + 6u64)?
+    let second = two(der, from + 8u64)?
+    let date = std.time.date(int.narrow(year), int.narrow(month), int.narrow(day))?
+    let civil = std.time.at(date, int.narrow(hour), int.narrow(minute), int.narrow(second), 0u32)?
+    let stamp = std.time.timestamp(civil, 0i32)?
+    int.try_narrow(std.time.unix_ms(stamp))
+}
+
+// The leaf's notBefore and notAfter.
+fn validity(der: Bytes) -> Option[(u64, u64)] {
+    let end = list.len(der)
+    let mut at = 0u64
+    let outer = element(der, mut at, end, 0x30u8)?
+    at = outer.start
+    let tbs = element(der, mut at, outer.end, 0x30u8)?
+    at = tbs.start
+    if at < tbs.end && der[at] == 0xa0u8 {
+        let _ = element(der, mut at, tbs.end, 0xa0u8)?
+    }
+    let _ = element(der, mut at, tbs.end, 0x02u8)?
+    let _ = element(der, mut at, tbs.end, 0x30u8)?
+    let _ = element(der, mut at, tbs.end, 0x30u8)?
+    let window = element(der, mut at, tbs.end, 0x30u8)?
+    let mut inside = window.start
+    let not_before = instant(der, mut inside, window.end)?
+    let not_after = instant(der, mut inside, window.end)?
+    if not_after <= not_before {
+        return None
+    }
+    Some((not_before, not_after))
+}
+
+fn leaf(chain: Bytes) -> Option[Bytes] {
+    let mut reader = std.pem.reader(clone(chain))
+    let Ok(Some(take block)) = std.pem.next(mut reader, 65536u64) else {
+        return None
+    }
+    let std.pem.Block(der: take der, ..) = take block
+    Some(take der)
+}

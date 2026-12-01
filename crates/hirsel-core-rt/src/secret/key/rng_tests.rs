@@ -192,21 +192,22 @@ fn host_p256_key_load_rng_failure_ends_run() {
 }
 
 #[test]
-fn host_p256_generation_and_signing_rng_failure_end_run() {
+fn host_sign_generation_and_signing_rng_failure_end_run() {
     const CASE: &str = "HIRSEL_TEST_P256_GENERATE_OR_SIGN_RNG_FAILURE";
     const TEST: &str =
-        "secret::key::rng_tests::host_p256_generation_and_signing_rng_failure_end_run";
+        "secret::key::rng_tests::host_sign_generation_and_signing_rng_failure_end_run";
     const RETURNED: &str = "provider returned after RNG failure";
     if let Ok(stage) = std::env::var(CASE) {
         if stage == "generation" {
             let mut public = [0; 65];
-            let mut call = crate::secret::p256_generation::Generation {
+            let mut call = crate::secret::sign_generation::Generation {
                 random: 0,
+                alg: hirsel_core_net::key_wrap::SignAlg::P256,
                 policy: String::new(),
                 document: None,
             };
             let mut request = Request {
-                operation: crate::provider::MEDIA_P256_KEY,
+                operation: crate::provider::MEDIA_SIGN_KEY,
                 mode: 0,
                 handle: 0,
                 path: (&raw mut call).cast(),
@@ -219,7 +220,7 @@ fn host_p256_generation_and_signing_rng_failure_end_run() {
                 site: 0,
             };
             fail_getrandom();
-            let provider = crate::secret::p256_generation::PROVIDER;
+            let provider = crate::secret::sign_generation::PROVIDER;
             // SAFETY: each operand is pinned and private to the test task.
             let _ = unsafe { crate::provider::issue(&provider, &mut request, 0) };
         } else {
@@ -298,7 +299,7 @@ fn host_p256_generation_and_signing_rng_failure_end_run() {
     for (stage, diagnostic) in [
         (
             "generation",
-            "secret.p256_key: P-256 generation: ring Unspecified",
+            "secret.sign_key: P-256 generation: ring Unspecified",
         ),
         ("signing", "secret.sign: P-256 signing: ring Unspecified"),
     ] {

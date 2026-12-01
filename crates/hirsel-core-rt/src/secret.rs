@@ -27,8 +27,8 @@ pub(crate) mod key_share;
 mod mac;
 pub(crate) mod sink;
 pub use mac::*;
-pub(crate) mod p256_generation;
 pub(crate) mod redact;
+pub(crate) mod sign_generation;
 use hirsel_core_net::{
     Name, Pattern, SecretGrant, SecretGrantError, SecretPolicy, SecretSource, SecretUse,
     secret_aead::SecretBytes,
@@ -68,7 +68,7 @@ pub(crate) enum Made {
     /// A credential fetch (TLS-7), whose bytes the host sealed, designated
     /// by its delivery position under a tape (0 otherwise).
     Fetched(u64),
-    GeneratedP256(u64),
+    GeneratedSigningKey(u64),
     /// A line read from the terminal by `stdin.read_secret`, designated by
     /// its `STDIN_SECRET` delivery position under a tape (0 otherwise).
     Prompted(u64),
@@ -95,9 +95,10 @@ impl Origin {
     /// derived or unwrapped from one (TLS-5).
     pub(crate) fn opaque(self) -> bool {
         match self.made {
-            Made::Granted(_) | Made::Fetched(_) | Made::GeneratedP256(_) | Made::Prompted(_) => {
-                true
-            }
+            Made::Granted(_)
+            | Made::Fetched(_)
+            | Made::GeneratedSigningKey(_)
+            | Made::Prompted(_) => true,
             Made::Sealed(_) => false,
             Made::Derived { opaque, .. } | Made::Unwrapped { opaque, .. } => opaque,
         }
@@ -112,7 +113,7 @@ impl Origin {
             Made::Derived { ordinal, .. } => (2, ordinal),
             Made::Unwrapped { ordinal, .. } => (3, ordinal),
             Made::Fetched(ordinal) => (4, ordinal),
-            Made::GeneratedP256(ordinal) => (5, ordinal),
+            Made::GeneratedSigningKey(ordinal) => (5, ordinal),
             Made::Prompted(ordinal) => (6, ordinal),
         }
     }

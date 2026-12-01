@@ -6,7 +6,7 @@ fn identity_certificate() -> Bytes {
 
 fn identity_key(r: Random) -> Secret {
     let mut point: Bytes = list.with_capacity(65)
-    result.unwrap(secret.p256_key(r, "sign(p256)", mut point))
+    result.unwrap(secret.sign_key(P256, r, "sign(p256)", mut point))
 }
 
 fn identity_random() -> Random {

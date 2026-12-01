@@ -156,7 +156,7 @@ fn edge_law_client(take job: EdgeLawClient) -> bool waits {
 fn edge_law_row(kek: Secret, issuer: std.x509_build.Issuer, r: Random, serial: u64) ->
     std.https.Row {
     let mut public: Bytes = list.with_capacity(65)
-    let key = result.unwrap(secret.p256_key(r, "tls_serve sign(p256)", mut public))
+    let key = result.unwrap(secret.sign_key(P256, r, "tls_serve sign(p256)", mut public))
     let mut sans: List[std.x509_build.San] = list.new()
     list.push(mut sans, Dns(string.from("edge.test")))
     let mut leaf: Bytes = list.new()
@@ -182,7 +182,7 @@ fn edge_handshake_never_gaps(n: Net, r: Random, tasks: Tasks) -> Result[(), u64]
     let kek = result.unwrap(secret.seal(take raw, "wrap"))
     let v = provide.random(9049)
     let mut ca_public: Bytes = list.with_capacity(65)
-    let ca_key = result.unwrap(secret.p256_key(v, "sign(p256)", mut ca_public))
+    let ca_key = result.unwrap(secret.sign_key(P256, v, "sign(p256)", mut ca_public))
     let issuer = std.x509_build.Issuer(key: take ca_key, public: take ca_public,
         common_name: string.from("edge law CA"))
     let mut ca: Bytes = list.new()

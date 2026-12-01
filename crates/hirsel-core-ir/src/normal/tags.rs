@@ -632,7 +632,7 @@ tags!(HostOp {
     143 => UdpSend,
     144 => UdpLocalAddr,
     145 => UdpFillPackets,
-    146 => SecretP256Key,
+    146 => SecretSignKey,
     147 => SecretKeyShare,
     148 => ScheduleQuicInitial,
     149 => ScheduleSealer,
@@ -698,6 +698,7 @@ tags!(HostOp {
     209 => SeedRead,
     210 => TlsAlpnOffers,
     211 => CompilerEvaluate,
+    212 => SecretPublicKey,
 });
 
 tags!(RaiseCause {

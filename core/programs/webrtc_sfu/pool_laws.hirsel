@@ -342,7 +342,7 @@ fn m12_identity() -> quic.handshake.Identity {
     }
     list.push(mut scalar, 3)
     let mut point: Bytes = list.with_capacity(65)
-    let key = result.unwrap(secret.p256_key(provide.random_tape(take scalar), "sign(p256)",
+    let key = result.unwrap(secret.sign_key(P256, provide.random_tape(take scalar), "sign(p256)",
         mut point))
     let mut chain: List[Bytes] = list.with_capacity(1)
     list.push(mut chain, m12_cert())

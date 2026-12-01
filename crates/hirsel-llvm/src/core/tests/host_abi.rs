@@ -109,14 +109,16 @@ pub(super) fn parameters(op: HostOp) -> &'static [&'static str] {
         | HostOp::SecretVerifyHmacSha384
         | HostOp::SecretVerifyHmacSha512
         | HostOp::SecretVerifyHmac => &["u64", "ptr", "ptr"],
-        HostOp::ReadAt | HostOp::WriteAt | HostOp::SecretWrap | HostOp::SecretKeyShare => {
-            &["u64", "u64", "ptr"]
-        }
+        HostOp::ReadAt
+        | HostOp::WriteAt
+        | HostOp::SecretWrap
+        | HostOp::SecretPublicKey
+        | HostOp::SecretKeyShare => &["u64", "u64", "ptr"],
         HostOp::ZeroAt => &["u64", "u64", "u64"],
         HostOp::SecretJwsHmacSign | HostOp::SecretJwsHmacVerify => &["u64", "ptr", "ptr", "u64"],
         HostOp::SecretUnwrap => &["u64", "ptr", "ptr"],
         HostOp::SecretSign => &["u64", "u64", "u64", "ptr", "ptr"],
-        HostOp::SecretP256Key => &["u64", "ptr", "ptr"],
+        HostOp::SecretSignKey => &["u64", "u64", "ptr", "ptr"],
         HostOp::ScheduleQuicInitial => &["u64", "ptr"],
         HostOp::ScheduleImportTraffic => &["u64"; 3],
         HostOp::ScheduleTls13 => &["u64", "u64", "u64", "u64", "ptr", "ptr"],

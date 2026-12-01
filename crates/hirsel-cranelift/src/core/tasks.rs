@@ -268,7 +268,8 @@ impl Function<'_, '_, '_> {
                     | HostOp::SecretWrap
                     | HostOp::SecretUnwrap
                     | HostOp::SecretSign
-                    | HostOp::SecretP256Key
+                    | HostOp::SecretSignKey
+                    | HostOp::SecretPublicKey
                     | HostOp::SecretKeyShare
                     | HostOp::ScheduleQuicInitial
                     | HostOp::ScheduleImportTraffic

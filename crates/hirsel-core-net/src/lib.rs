@@ -475,6 +475,7 @@ pub mod secret_aead;
 mod secret_grant;
 pub mod secret_kdf;
 pub mod secret_redact;
+pub mod sign_key;
 pub mod srtp_cipher;
 pub mod tls_kdf;
 pub use secret_grant::{

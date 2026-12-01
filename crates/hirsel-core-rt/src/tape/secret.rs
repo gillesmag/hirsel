@@ -1,13 +1,13 @@
 use super::{Args, Provider, Request, put_varint};
 
 pub(super) fn inline_sink(op: u8) -> Option<Provider> {
-    use crate::provider::{MEDIA_AGREEMENT, MEDIA_P256_KEY, SCRAM_VERIFY, SECRET_KDF, SECRET_MAC};
+    use crate::provider::{MEDIA_AGREEMENT, MEDIA_SIGN_KEY, SCRAM_VERIFY, SECRET_KDF, SECRET_MAC};
     Some(match op {
         SECRET_MAC => crate::secret::MAC_PROVIDER,
         SECRET_KDF => crate::secret::kdf::KDF_PROVIDER,
         MEDIA_AGREEMENT => crate::secret::agreement::AGREEMENT_PROVIDER,
         crate::provider::MEDIA_CAPTURE => crate::secret::capture::PROVIDER,
-        MEDIA_P256_KEY => crate::secret::p256_generation::PROVIDER,
+        MEDIA_SIGN_KEY => crate::secret::sign_generation::PROVIDER,
         crate::provider::MEDIA_KEY_SHARE => crate::secret::key_share::PROVIDER,
         SCRAM_VERIFY => crate::scram::VERIFY_PROVIDER,
         _ => return None,
@@ -17,12 +17,12 @@ pub(super) fn inline_sink(op: u8) -> Option<Provider> {
 /// # Safety
 /// A media capture request pins its descriptor through delivery.
 pub(super) unsafe fn designation_delivery(r: &Request) -> bool {
-    use crate::provider::{MEDIA_CAPTURE, MEDIA_KEY_SHARE, MEDIA_P256_KEY, SECRET_KDF};
+    use crate::provider::{MEDIA_CAPTURE, MEDIA_KEY_SHARE, MEDIA_SIGN_KEY, SECRET_KDF};
     if r.operation == MEDIA_CAPTURE {
         // SAFETY: the descriptor is pinned and the tag identifies its layout.
         return unsafe { crate::secret::capture::creates_child(r) };
     }
-    matches!(r.operation, SECRET_KDF | MEDIA_P256_KEY | MEDIA_KEY_SHARE)
+    matches!(r.operation, SECRET_KDF | MEDIA_SIGN_KEY | MEDIA_KEY_SHARE)
 }
 
 /// A key operation's canonical arguments: each Secret's origin and policy,
@@ -55,6 +55,11 @@ pub(super) unsafe fn key_args(r: &Request) -> Args {
             put_varint(&mut head, *random);
             put_varint(&mut head, (r.buffer.capacity - r.buffer.len) as u64);
             msg
+        }
+        KeyOp::Public(alg) => {
+            head.push(alg.case());
+            put_varint(&mut head, (r.buffer.capacity - r.buffer.len) as u64);
+            &[]
         }
         KeyOp::Aead { input, .. } => {
             head.push(input.alg.case());

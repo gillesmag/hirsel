@@ -334,7 +334,7 @@ pub opaque type RunCa {
 pub fn run_ca(r: Random, common_name: String, not_before: time.Timestamp,
     not_after: time.Timestamp) -> Result[RunCa, x509_build.BuildError] {
     let mut public: Bytes = list.with_capacity(65)
-    let key = match secret.p256_key(r, "sign(p256)", mut public) {
+    let key = match secret.sign_key(P256, r, "sign(p256)", mut public) {
         Ok(take k) => take k,
         Error(e) => return Error(Sign(e)),
     }
@@ -361,7 +361,7 @@ pub fn push_roots(mut out: Bytes, ca: RunCa) {
 pub fn issue(mut ca: RunCa, r: Random, common_name: String, names: List[x509_build.San]) -> Result[
     Identity, x509_build.BuildError] {
     let mut public: Bytes = list.with_capacity(65)
-    let signing = match secret.p256_key(r, "sign(p256) tls_serve", mut public) {
+    let signing = match secret.sign_key(P256, r, "sign(p256) tls_serve", mut public) {
         Ok(take k) => take k,
         Error(e) => return Error(Sign(e)),
     }

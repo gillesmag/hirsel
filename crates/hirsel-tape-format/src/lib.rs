@@ -352,7 +352,7 @@ impl Out {
         if lit_max != u64::MAX && (status != OK || value > lit_max) {
             return Err(Corrupt);
         }
-        if matches!(op, op::MEDIA_P256_KEY | op::MEDIA_KEY_SHARE) && (status != OK || value == 0) {
+        if matches!(op, op::MEDIA_SIGN_KEY | op::MEDIA_KEY_SHARE) && (status != OK || value == 0) {
             return Err(Corrupt);
         }
         if op == op::MEDIA_CAPTURE && status != OK && status != ERROR {

@@ -14,9 +14,10 @@ pub(crate) const KEY_UNWRAP: u8 = 3;
 pub(crate) const KEY_SIGN: u8 = 4;
 pub(crate) const KEY_AEAD_SEAL: u8 = 5;
 pub(crate) const KEY_AEAD_OPEN: u8 = 6;
+pub(crate) const KEY_PUBLIC: u8 = 22;
 
 pub(crate) fn is_key_mode(mode: u8) -> bool {
-    (KEY_WRAP..=KEY_AEAD_OPEN).contains(&mode)
+    (KEY_WRAP..=KEY_AEAD_OPEN).contains(&mode) || mode == KEY_PUBLIC
 }
 
 /// `KeyError` as an outcome's error tag: the case index plus one.
@@ -43,6 +44,7 @@ pub(crate) enum KeyOp<'a> {
         input: AeadInput<'a>,
         len: usize,
     },
+    Public(SignAlg),
 }
 
 pub(crate) struct KeyRequest<'a> {
@@ -95,6 +97,7 @@ pub(super) unsafe fn key_issue(request: &mut Request) -> Outcome {
             KeyOp::Sign {
                 alg, source, msg, ..
             } => key_wrap::sign(*alg, key, msg, *source),
+            KeyOp::Public(alg) => hirsel_core_net::sign_key::public_key(*alg, key),
             KeyOp::Aead { input, len } => {
                 let buffer = &mut request.buffer;
                 let spare = if *len == 0 {
@@ -355,6 +358,41 @@ pub unsafe extern "C" fn hirsel_core_secret_sign(
             },
         };
         key_op(context, &args, KEY_SIGN, out, site)
+    }
+}
+
+/// `secret.public_key`: the public half of a signing key, which reveals
+/// nothing of the private key, so it needs only `sign(<alg>)`.
+/// # Safety
+/// The key is live and `out` is a pinned exclusive carrier.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_secret_public_key(
+    context: *mut Context,
+    key: u64,
+    alg: u64,
+    out: *mut Buffer,
+    site: u64,
+) -> Outcome {
+    unsafe {
+        hirsel_rt_kernel::process::deny_describe_capability(context);
+        let key = resolve(context, key);
+        let Some(alg) = SignAlg::from_case(alg) else {
+            hirsel_rt_kernel::run_stop::stop_static(b"SignAlg")
+        };
+        if !key.policy.uses().permits(alg.needed()) {
+            return key_error(KEY_DENIED);
+        }
+        // RS256 reads the modulus and exponent and takes only the call step.
+        if alg != SignAlg::Rs256
+            && !hirsel_rt_kernel::steps::take_work(context, alg.work(), &[0], site)
+        {
+            return hirsel_rt_kernel::provider::Outcome::CANCELLED;
+        }
+        let args = KeyRequest {
+            key: &key,
+            op: KeyOp::Public(alg),
+        };
+        key_op(context, &args, KEY_PUBLIC, out, site)
     }
 }
 

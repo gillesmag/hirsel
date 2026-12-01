@@ -503,12 +503,13 @@ HirselCoreHostOutcome hirsel_core_secret_verify_hmac_sha384(HirselCoreContext *,
 HirselCoreHostOutcome hirsel_core_secret_verify_hmac_sha512(HirselCoreContext *, uint64_t, const HirselCoreBuffer *, const HirselCoreBuffer *, uint64_t);
 HirselCoreHostOutcome hirsel_core_secret_jws_hmac_sign(HirselCoreContext *, uint64_t, const HirselCoreBuffer *, uint8_t *, uint64_t, uint64_t);
 HirselCoreHostOutcome hirsel_core_secret_jws_hmac_verify(HirselCoreContext *, uint64_t, const HirselCoreBuffer *, const HirselCoreBuffer *, uint64_t, uint64_t);
-/* Key operations: SECRET_MAC modes 2 wrap, 3 unwrap, 4 sign; error tag is the
-   KeyError case plus one (Denied 1, Invalid 2, Tampered 3, Capacity 4). */
+/* Key operations: SECRET_MAC modes 2 wrap, 3 unwrap, 4 sign, 22 public_key; error
+   tag is the KeyError case plus one (Denied 1, Invalid 2, Tampered 3, Capacity 4). */
 HirselCoreHostOutcome hirsel_core_secret_wrap(HirselCoreContext *, uint64_t, uint64_t, HirselCoreBuffer *, uint64_t);
 HirselCoreHostOutcome hirsel_core_secret_unwrap(HirselCoreContext *, uint64_t, const HirselCoreBuffer *, const HirselCoreBuffer *, uint64_t);
 HirselCoreHostOutcome hirsel_core_secret_sign(HirselCoreContext *, uint64_t, uint64_t, uint64_t, const HirselCoreBuffer *, HirselCoreBuffer *, uint64_t);
-HirselCoreHostOutcome hirsel_core_secret_p256_key(HirselCoreContext *, uint64_t, const HirselCoreBuffer *, HirselCoreBuffer *, uint64_t);
+HirselCoreHostOutcome hirsel_core_secret_public_key(HirselCoreContext *, uint64_t, uint64_t, HirselCoreBuffer *, uint64_t);
+HirselCoreHostOutcome hirsel_core_secret_sign_key(HirselCoreContext *, uint64_t, uint64_t, const HirselCoreBuffer *, HirselCoreBuffer *, uint64_t);
 HirselCoreHostOutcome hirsel_core_secret_key_share(HirselCoreContext *, uint64_t, uint64_t, HirselCoreBuffer *, uint64_t);
 void hirsel_core_media_drop(HirselCoreContext *, uint64_t);
 HirselCoreHostOutcome hirsel_core_schedule_quic_initial(HirselCoreContext *, uint64_t, const HirselCoreBuffer *, uint64_t);

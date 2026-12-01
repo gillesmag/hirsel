@@ -119,7 +119,7 @@ fn unit_identity(r: Random, clock: Clock) -> Result[dtls.Identity, ServeError] {
 /// `SEC_ERROR_REUSED_ISSUER_AND_SERIAL` on its second call to another unit).
 pub fn unit_certificate(r: Random, clock: Clock) -> Result[(Secret, Bytes), ServeError] {
     let mut point: Bytes = list.with_capacity(65)
-    let key = secret.p256_key(r, "sign(p256)", mut point) ?=> |_| Identity
+    let key = secret.sign_key(P256, r, "sign(p256)", mut point) ?=> |_| Identity
     let now: i64 = int.narrow(host.wall_ms(clock) / 1000)
     let Some(start) = std.time.from_unix(now - 86400, 0) else {
         return Error(Identity)

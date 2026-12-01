@@ -53,7 +53,9 @@ A grant or seal whose `to` text enables cryptographic uses also lets the secret 
 HMAC-SHA256, SHA384 and SHA512 (`mac`/`verify`, [HMAC](hmac.md#secret-keys)),
 key derivation (`secret.derive_hmac_sha256`, `secret.derive_hkdf_sha256`,
 `secret.derive_argon2id`), AEAD wrap/unwrap (`secret.wrap`/`secret.unwrap`),
-asymmetric signing (`secret.sign`), and SCRAM-SHA-256 (`secret.scram_sha256`,
+asymmetric signing (`secret.sign`, with keys from `secret.sign_key`), the public half
+of a signing key (`secret.public_key`, which reveals nothing of the private key), and
+SCRAM-SHA-256 (`secret.scram_sha256`,
 `secret.scram_final_len`, `secret.scram_verify`). For dynamic credential grants (`Cred`),
 see [cred.md](cred.md).
 

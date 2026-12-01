@@ -41,7 +41,7 @@ pub fn browser_identity(w: Endpoint, r: Random, serial: u64, name: String,
         return Error(Rotation)
     }
     let mut public: Bytes = list.with_capacity(65)
-    let key = match secret.p256_key(r, "sign(p256)", mut public) {
+    let key = match secret.sign_key(P256, r, "sign(p256)", mut public) {
         Ok(take key) => take key,
         Error(err) => return Error(Key(err)),
     }

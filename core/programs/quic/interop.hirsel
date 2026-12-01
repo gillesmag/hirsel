@@ -77,7 +77,7 @@ fn argument(a: Args, i: u64) -> String {
 
 fn identity(r: Random) -> (quic.handshake.Identity, Bytes) {
     let mut point: Bytes = list.with_capacity(65)
-    let key = result.unwrap(secret.p256_key(r, "sign(p256)", mut point))
+    let key = result.unwrap(secret.sign_key(P256, r, "sign(p256)", mut point))
     let start = option.unwrap(std.time.from_unix(1704067200, 0))
     let end = option.unwrap(std.time.from_unix(2524608000, 0))
     let mut der: Bytes = list.new()

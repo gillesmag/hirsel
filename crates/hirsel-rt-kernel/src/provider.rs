@@ -176,7 +176,7 @@ pub fn cancellation_point(operation: u8) -> bool {
             | BOOT_NS
             | SECRET_MAC
             | SECRET_KDF
-            | MEDIA_P256_KEY
+            | MEDIA_SIGN_KEY
             | MEDIA_KEY_SHARE
             | MEDIA_AGREEMENT
             | MEDIA_CAPTURE

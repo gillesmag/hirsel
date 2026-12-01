@@ -13,38 +13,25 @@ impl Cx<'_, '_, '_> {
     ) -> Option<ValueId> {
         let u = Ty::Scalar(Scalar::U64);
         let first = vals[0]?;
-        let mut operands = vec![
-            if matches!(op, HostOp::SecretP256Key | HostOp::SecretKeyShare) {
-                first
-            } else {
-                self.runtime_key(first, n)
-            },
-        ];
+        let mut operands = match op {
+            HostOp::SecretSignKey => vec![self.runtime_alg(f, 0, vals[0], n)?],
+            HostOp::SecretKeyShare => vec![first],
+            _ => vec![self.runtime_key(first, n)],
+        };
         match op {
             HostOp::SecretWrap => operands.extend([self.runtime_key(vals[1]?, n), vals[2]?]),
-            HostOp::SecretUnwrap | HostOp::SecretP256Key | HostOp::SecretRedact => {
-                operands.extend([vals[1]?, vals[2]?])
-            }
+            HostOp::SecretUnwrap | HostOp::SecretRedact => operands.extend([vals[1]?, vals[2]?]),
             HostOp::SecretRedactor => {}
             HostOp::SecretRedactorAdd => operands.push(self.runtime_key(vals[1]?, n)),
             HostOp::SecretRedactFinish => operands.push(vals[1]?),
+            HostOp::SecretSignKey => operands.extend([vals[1]?, vals[2]?, vals[3]?]),
             HostOp::SecretSign
+            | HostOp::SecretPublicKey
             | HostOp::SecretAeadSeal
             | HostOp::SecretAeadOpen
             | HostOp::SecretKeyShare => {
-                let (_, at) = self.runtime_place(self.p.fns[f].params[1].ty, vals[1], n)?;
-                let tag = self.net_case(at, n);
-                let alg = self.value(u);
-                self.inst(
-                    Inst::Convert {
-                        result: alg,
-                        flag: None,
-                        operand: tag,
-                        mode: ConvertMode::Widen,
-                    },
-                    n,
-                );
-                if op == HostOp::SecretKeyShare {
+                let alg = self.runtime_alg(f, 1, vals[1], n)?;
+                if matches!(op, HostOp::SecretKeyShare | HostOp::SecretPublicKey) {
                     operands.extend([alg, vals[2]?]);
                 } else {
                     operands.extend([alg, vals[2]?, vals[3]?, vals[4]?]);
@@ -108,6 +95,29 @@ impl Cx<'_, '_, '_> {
         )
     }
 
+    /// The `u64` case of the algorithm enum passed as parameter `param` of `f`.
+    fn runtime_alg(
+        &mut self,
+        f: usize,
+        param: usize,
+        val: Option<ValueId>,
+        n: NodeId,
+    ) -> Option<ValueId> {
+        let (_, at) = self.runtime_place(self.p.fns[f].params[param].ty, val, n)?;
+        let tag = self.net_case(at, n);
+        let alg = self.value(Ty::Scalar(Scalar::U64));
+        self.inst(
+            Inst::Convert {
+                result: alg,
+                flag: None,
+                operand: tag,
+                mode: ConvertMode::Widen,
+            },
+            n,
+        );
+        Some(alg)
+    }
+
     pub(super) fn runtime_secret_mac(
         &mut self,
         op: HostOp,
@@ -137,19 +147,7 @@ impl Cx<'_, '_, '_> {
             Arg::Value(third),
         ];
         if jws {
-            let (_, at) = self.runtime_place(self.p.fns[f].params[1].ty, vals[1], n)?;
-            let case = self.net_case(at, n);
-            let algorithm = self.value(u);
-            self.inst(
-                Inst::Convert {
-                    result: algorithm,
-                    flag: None,
-                    operand: case,
-                    mode: ConvertMode::Widen,
-                },
-                n,
-            );
-            args.push(Arg::Value(algorithm));
+            args.push(Arg::Value(self.runtime_alg(f, 1, vals[1], n)?));
         }
         let [value, error, ..] = self.runtime_row(RtOp::Host(op), &args, n)?;
         let ok = self.runtime_compare(Ty::Scalar(Scalar::U8), error, 0, n)?;

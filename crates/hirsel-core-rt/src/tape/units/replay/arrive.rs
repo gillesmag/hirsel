@@ -49,7 +49,7 @@ pub(in crate::tape) fn word(
                 0 => Made::Granted(ordinal),
                 1 => Made::Sealed(ordinal),
                 4 => Made::Fetched(ordinal),
-                5 => Made::GeneratedP256(ordinal),
+                5 => Made::GeneratedSigningKey(ordinal),
                 6 => Made::Prompted(ordinal),
                 // Whether the program held a derived or unwrapped secret's
                 // bytes follows its parent's, which the designation omits.

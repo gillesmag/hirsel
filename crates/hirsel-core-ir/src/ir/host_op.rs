@@ -55,6 +55,7 @@ pub enum HostOp {
     SecretWrap = 99,
     SecretUnwrap = 100,
     SecretSign = 101,
+    SecretPublicKey = 199,
     SecretAeadSeal = 120,
     SecretAeadOpen = 121,
     SecretDeriveHkdf = 122,
@@ -125,7 +126,7 @@ pub enum HostOp {
     SecretJwsHmacVerify = 130,
     SecretHmacSha1 = 164,
     SecretVerifyHmacSha1 = 165,
-    SecretP256Key = hirsel_core_ids::host_op::MEDIA_P256_KEY as isize,
+    SecretSignKey = hirsel_core_ids::host_op::MEDIA_SIGN_KEY as isize,
     SecretKeyShare = hirsel_core_ids::host_op::MEDIA_KEY_SHARE as isize,
     ScheduleQuicInitial = hirsel_core_ids::host_op::SCHEDULE_QUIC_INITIAL as isize,
     ScheduleImportTraffic = hirsel_core_ids::host_op::SCHEDULE_IMPORT_TRAFFIC as isize,
@@ -207,6 +208,7 @@ pub enum HostOp {
 
 mod authority;
 mod name;
+mod secret_class;
 mod symbol;
 pub use symbol::host_drop_symbol;
 
@@ -322,7 +324,8 @@ impl HostOp {
         HostOp::SecretWrap,
         HostOp::SecretUnwrap,
         HostOp::SecretSign,
-        HostOp::SecretP256Key,
+        HostOp::SecretSignKey,
+        HostOp::SecretPublicKey,
         HostOp::SecretKeyShare,
         HostOp::ScheduleQuicInitial,
         HostOp::ScheduleImportTraffic,
@@ -623,7 +626,6 @@ impl HostOp {
             | HostOp::SecretVerifyHmacSha384
             | HostOp::SecretVerifyHmacSha512
             | HostOp::SecretUnwrap
-            | HostOp::SecretP256Key
             | HostOp::DatagramBind
             | HostOp::DatagramConnect
             | HostOp::ScramFinalLen
@@ -676,7 +678,9 @@ impl HostOp {
             | HostOp::ReadAt
             | HostOp::WriteAt
             | HostOp::SecretWrap
+            | HostOp::SecretPublicKey
             | HostOp::SecretKeyShare => (vec![V(u64_), V(u64_), V(p)], outcome),
+            HostOp::SecretSignKey => (vec![V(u64_), V(u64_), V(p), V(p)], outcome),
             HostOp::ScheduleQuicInitial => (vec![V(u64_), V(p)], outcome),
             HostOp::ScheduleImportTraffic => (vec![V(u64_); 3], outcome),
             HostOp::ScheduleTls13 => (
@@ -862,59 +866,6 @@ impl HostOp {
         matches!(self, Self::TlsServerName | Self::TlsAlpnOffers)
     }
 
-    pub const fn is_secret_key(self) -> bool {
-        matches!(
-            self,
-            Self::SecretWrap
-                | Self::SecretUnwrap
-                | Self::SecretSign
-                | Self::SecretP256Key
-                | Self::SecretKeyShare
-                | Self::SecretAeadSeal
-                | Self::SecretAeadOpen
-                | Self::SecretRedactor
-                | Self::SecretRedactorAdd
-                | Self::SecretRedact
-                | Self::SecretRedactFinish
-        )
-    }
-
-    pub const fn is_secret_derivation(self) -> bool {
-        matches!(
-            self,
-            Self::SecretDeriveHmac
-                | Self::SecretDeriveDigest
-                | Self::SecretDeriveBase64
-                | Self::SecretDeriveHkdf
-                | Self::SecretDeriveArgon2id
-        )
-    }
-
-    /// The secret MAC signing and verification operations, including JWS.
-    pub const fn is_secret_mac(self) -> bool {
-        self.secret_mac_signs()
-            || matches!(
-                self,
-                Self::SecretVerifyHmac
-                    | Self::SecretVerifyHmacSha1
-                    | Self::SecretVerifyHmacSha384
-                    | Self::SecretVerifyHmacSha512
-                    | Self::SecretJwsHmacVerify
-            )
-    }
-
-    /// Whether a Secret MAC operation returns a tag instead of a verdict.
-    pub const fn secret_mac_signs(self) -> bool {
-        matches!(
-            self,
-            Self::SecretHmac
-                | Self::SecretHmacSha1
-                | Self::SecretHmacSha384
-                | Self::SecretHmacSha512
-                | Self::SecretJwsHmacSign
-        )
-    }
-
     /// Whether the operation waits (a cancellation point, so it can fail).
     pub const fn waits(self) -> bool {
         !self.is_media()
@@ -949,7 +900,8 @@ impl HostOp {
                     | HostOp::SecretWrap
                     | HostOp::SecretUnwrap
                     | HostOp::SecretSign
-                    | HostOp::SecretP256Key
+                    | HostOp::SecretSignKey
+                    | HostOp::SecretPublicKey
                     | HostOp::SecretKeyShare
                     | HostOp::SecretAeadSeal
                     | HostOp::SecretAeadOpen

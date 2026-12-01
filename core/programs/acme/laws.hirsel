@@ -773,8 +773,8 @@ fn signs_as_rfc_7515_a3_verifies() -> Result[(), ()] {
     // carried jwk; a body signed by another key must not have been accepted.
     let other = provide.random(8)
     let mut unused: Bytes = list.with_capacity(65)
-    let stranger = acme.Key(secret: result.unwrap(secret.p256_key(other, "sign(p256)", mut unused)),
-        public: point())
+    let stranger = acme.Key(secret: result.unwrap(secret.sign_key(P256, other, "sign(p256)",
+        mut unused)), public: point())
     let mut forged = ca()
     let mut start = order(TlsAlpn01, None)
     let k = account_key()
