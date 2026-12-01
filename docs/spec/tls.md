@@ -295,10 +295,9 @@ granted serving key does on a served `accept`.
 3. **The scripted provider.** `NetOp.Present` in `provide.net`, with
    [NET](net.md) and [provider operations](provider-operations.md). Depends on slice 2.
    Law: `client_presents_to_verifier`'s served case. Small.
-4. **The HTTP client.** The pool dials with `connect_presenting` when it was given a chain
-   and key for an origin. Its interface is [HTTP](http.md)'s to specify first. Depends on
-   slice 2. Law: a pooled request to a loopback `accept_verified` server is answered, and
-   the server's `verified_name` is the fixture's name. Medium.
+4. **The HTTP client.** `pool_presenting` and its laws and slices are
+   [HTTP-18](http.md#http-18-client-fetch-redirects-decoding-and-reuse)'s, under client
+   identity. Depends on slice 2.
 
 ### TLS-2: Plaintext on a TLS stream
 

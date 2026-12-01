@@ -724,6 +724,104 @@ A connection error after any request byte left and before any response byte, whe
 retried, is `Uncertain(e)`: the server may have acted on the request. Every other connection
 error is `Http(e)`.
 
+**Client identity (specified, not built).**
+
+```text
+pub type Identity { names: String, chain: List[Bytes], key: Secret }
+pub fn pool_presenting(n: Net, c: Clock, tasks: Tasks, take trust: Trust, take identities: List[Identity], cfg: Limits) -> Result[Pool, PoolError]
+PoolError gains Identity(u64)
+```
+
+`pool_presenting` is `pool` with a table of client identities, and `pool` is
+`pool_presenting` with an empty table. Both return the same `Pool`, so one pool serves
+origins that are shown a client certificate and origins that are shown none. An identity
+belongs to the pool, as its Net and Trust do. `Fetch`, `Call`, `upload`, `Client` and
+`Endpoint` carry none, so no request chooses, adds or withholds one. It stands beside
+`pool` as `tls.connect_presenting` stands beside `tls.connect`
+([TLS-1](tls.md#tls-1-client-handshake), client certificates).
+
+- **Entry.** `names` is a comma-separated list of
+  [TLS-3](tls.md#tls-3-authority) patterns, without the bare `*`. `chain` and `key` are
+  `connect_presenting`'s. Construction keeps `secret.narrow(key, "mtls_client_id(<names>)")`
+  and drops the caller's holder ([TLS-5](tls.md#tls-5-secrets)). The pool's key therefore
+  holds that one use, for the names that both the entry and the key's policy cover.
+  `Identity(i)` names the first entry, by index, whose narrowing is `Invalid` or which
+  holds a pattern an earlier entry holds. It creates nothing. The table is fixed for the
+  pool's life: a replacement credential is a new pool.
+- **Selection.** A hop to an `https` origin takes the entry holding the most specific
+  pattern that covers its host, with the host normalised as TLS-1's verification name. An
+  exact name comes before a wildcard, and a longer wildcard before a shorter one. The port
+  takes no part: the `Tls` and `Connect` rules of `n` bound the ports. With an entry the
+  dial is `tls.connect_presenting` with its chain and key. With none it is `tls.connect`.
+  An `http` origin has no handshake and no identity.
+- **Authority.** Selection grants nothing. Every presenting dial passes TLS-1's checks
+  before issue, including the `Tls` rule and the key's `mtls_client_id` pattern for the
+  verification name. A selected entry presents or its dial fails. The pool never dials a
+  selected host with `tls.connect`.
+- **Reuse.** A lease takes an idle connection only when it belongs to the hop's origin and
+  was dialled with the entry selection gives that hop, or with none when selection gives
+  none. Slots, waiter order and eviction are unchanged.
+- **Redirects.** Each hop selects from its own URL, as a first hop does. A redirect to a
+  host that no pattern covers, or to an `http` URL, presents nothing. A redirect to a host
+  that another pattern covers presents that entry. The cross-origin rules above still
+  strip and refuse request credentials. An identity is not part of the request, so a hop
+  back to the first origin presents again.
+- **Failures.** No fetch error is added.
+
+  | Case | Result |
+  |---|---|
+  | The server asks for no certificate | `Http(Connect(Tls(Unrequested)))`, with no request byte sent. The dial goes on to the next address as after any failed handshake. |
+  | The key's policy does not cover the host, or the chain or key is refused | `Http(Connect(Denied))`, `Http(Connect(Tls(Chain)))` or `Http(Connect(Tls(Key)))` |
+  | The server refuses the certificate | `Uncertain(Receive(Tls(Protocol(d))))`, with d the alert TLS-1 lists |
+
+  A TLS 1.3 server gives its verdict after the client's Finished, so a refusal arrives at
+  the first receive, after the request has been sent. The client cannot tell it from an
+  alert sent after the server read the request, so the retry rule above classes it. The
+  connection closes. A parked connection has carried a response, so its certificate was
+  accepted.
+- **Charge.** The construction charge includes each entry's names, chain and narrowed
+  key.
+- **Recording.** A presenting dial is TLS-1's `TLS_CONNECT` issue, which carries the chain
+  and the key's designation and policy. The pool adds no replay point and no frame field.
+  Selection is computed from the URL and the table, so a replay selects the same entries
+  and reuses the same connections.
+
+*Laws.* Each is a case of the fetch laws in
+[`http_fetch.hirsel`](../../core/std/tests/http_fetch.hirsel). A loopback
+`tls.accept_verified` server under a `TlsClient` rule answers with its
+`tls.verified_name`, and a loopback `tls.accept` server answers with a fixed body. The
+fixture CA of the [TLS laws](tls.md#laws) signs the client leaf, and the pool holds one
+entry for the verifying server's name.
+
+- **FE17.** It catches a pool that ignores its table, presents another entry's chain, or
+  never reuses an identified connection. Two fetches to the verifying server are both
+  answered with the fixture leaf's name, and the server accepted one connection.
+  *Oracle:* the server's verifier and the name written in the fixture.
+- **FE18.** It catches a pool that presents to every `https` origin, and one that leases
+  an identified connection to a plain origin. On the same pool, a fetch to the plain
+  server on a name no pattern covers is answered. That server asked for no certificate,
+  and `connect_presenting` to it is `Tls(Unrequested)` by TLS-1's
+  `client_credential_never_dropped`, so an answer shows a plain handshake. A fetch to the
+  plain server on a name the entry covers gives `Http(Connect(Tls(Unrequested)))`, and the
+  server read no request byte. *Oracle:* TLS-1's result table.
+- **FE19.** It catches an identity that follows a redirect. The verifying server answers
+  307 to the plain server on an uncovered name. `Follow` returns the plain server's body,
+  and that server asked for no certificate. The same 307 to a second verifying server on
+  an uncovered name gives `Uncertain(Receive(Tls(Protocol(116))))`, and that server's
+  `accept_verified` gave `Certificate(Absent)`. *Oracle:* the second server's verifier and
+  RFC 8446 §6.2's alert code.
+
+*Build slices.* Both depend on TLS-1's handshake slice.
+
+1. **The presenting connection.** The internal TLS open that takes a chain and key and
+   calls `tls.connect_presenting`, and the dial's choice between it and the plain open.
+   Law: FE18's covered-name case. Small.
+2. **The table.** `Identity`, `pool_presenting`, `PoolError.Identity`, construction
+   narrowing, selection, the idle key and the construction charge, with `pool` as the
+   empty-table case, and the [API](../../core/std/api/http_client.md#fetch) text. The
+   `text` fence above becomes a declaration fence and "(specified, not built)" goes.
+   Depends on slice 1. Laws: FE17, FE18 and FE19. Medium.
+
 ## 2. Stream ownership
 
 **Before the head.** A stream starts with HTTP-10's absolute pre-head deadline. It sends no
@@ -1604,6 +1702,7 @@ after jittered backoff, as after a Reset.
 | L-route, L-asset | HTTP-11 and HTTP-14 |
 | L7, L7r, L7o, L8, L9 | HTTP-10, HTTP-13 and §2 |
 | FE1–FE16 | HTTP-18 |
+| FE17–FE19 | HTTP-18 client identity (specified, not built) |
 | L10, L10j, L11–L14, L-op | B-2–7, B-12 and B-13 |
 | L15, L16, L9p | B-8, B-9, B-11, B-13 and §2 |
 | L17–L20, L19r, L20t, L21k, L21r, L-retire, L-claim | K-1–9 |
