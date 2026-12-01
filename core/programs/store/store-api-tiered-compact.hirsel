@@ -264,7 +264,7 @@ fn repair_archive_packs(db: Db, owner: types.StoreKey, wanted: List[u64], mut sp
     let first_ordinal = floor.frontier.first_index_ordinal
     let mut refs: Map[u64, format.ArchivePackRefRep] = map.new()
     let mut cursor: Option[format.ArchiveIndexRefRep] = clone(head.index_tail)
-    while let Some(at) = cursor {
+    while let Some(at) = cursor forever {
         if map.len(refs) == list.len(wanted) || at.ordinal == 0 || at.ordinal < first_ordinal ||
             at.len > format.ARCHIVE_INDEX_LIMIT {
             break

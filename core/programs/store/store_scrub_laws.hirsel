@@ -1480,7 +1480,7 @@ fn archive_repair_case(d: Dir, sim: BucketSim, tasks: Tasks, r: Random, case: u8
     let mut target: Option[u64] = None
     let mut listed = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
         Unbounded, Unbounded)
-    while let Some((seq, pack)) = std.omap.next(mut listed) {
+    while let Some((seq, pack)) = std.omap.next(mut listed) forever {
         if pack.class == 4 {
             target = Some(seq)
         }
