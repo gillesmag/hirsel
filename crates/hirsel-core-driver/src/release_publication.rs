@@ -42,6 +42,8 @@ use unit::{instance_builtins, prepare_unit};
 mod place_image;
 #[path = "place_members.rs"]
 mod place_members;
+#[path = "place_objects.rs"]
+mod place_objects;
 #[path = "place_revisions.rs"]
 mod place_revisions;
 #[cfg(unix)]

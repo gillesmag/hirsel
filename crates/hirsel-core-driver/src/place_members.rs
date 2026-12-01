@@ -1,11 +1,20 @@
 //! Object products retained across admitted Place recipes in the dev compiler.
+use super::place_objects;
 use super::*;
 use crate::native::module::activation;
 use hirsel_core_ir::extent::{ViewContracts, ViewUses};
 use hirsel_native_link::module_link::{Binding, Layout, LinkMember};
 
-type Member = Arc<LinkMember>;
+use place_objects::Member;
 type Definitions = BTreeMap<ContentHash, Member>;
+type Unit = crate::code_admission::AssemblyUnit<crate::code_admission::AdmittedModule>;
+
+fn held(definitions: BTreeMap<ContentHash, place_objects::Held>) -> Definitions {
+    definitions
+        .into_iter()
+        .map(|(identity, held)| (identity, held.member))
+        .collect()
+}
 
 #[derive(Clone)]
 struct Product {
@@ -60,7 +69,7 @@ impl ProjectionSources {
         previous: Option<Self>,
         target: hirsel_core_layout::Target,
         bound: BTreeMap<Identity, Arc<binding::Bound>>,
-        reads: &mut Reads,
+        reads: &Reads,
     ) -> Result<Self, NativeStop> {
         if let Some(mut previous) = previous
             && previous.target == target
@@ -149,64 +158,34 @@ pub(super) struct Members {
 }
 
 pub(super) struct Reads {
-    observed: Option<Vec<String>>,
+    observed: Option<std::sync::Mutex<Vec<String>>>,
 }
 
 impl Default for Reads {
     fn default() -> Self {
         Self {
-            observed: crate::meter::trace::enabled().then(Vec::new),
+            observed: crate::meter::trace::enabled().then(Default::default),
         }
     }
 }
 
 impl Reads {
-    fn decode(&mut self, bytes: &[u8]) -> Result<Member, String> {
-        if let Some(hashes) = &mut self.observed {
-            hashes.push(ContentHash::of_bytes(bytes).to_string());
+    pub(super) fn decode(&self, bytes: &[u8]) -> Result<Member, String> {
+        if let Some(hashes) = &self.observed {
+            let hash = ContentHash::of_bytes(bytes).to_string();
+            hashes.lock().unwrap_or_else(|e| e.into_inner()).push(hash);
         }
         LinkMember::read(bytes).map(Arc::new)
     }
 
     pub(super) fn report(&self) {
         if let Some(hashes) = &self.observed {
+            let hashes = hashes.lock().unwrap_or_else(|e| e.into_inner());
             eprintln!(
                 "hirsel-build-work {}",
-                serde_json::json!({"module_objects_read": hashes})
+                serde_json::json!({"module_objects_read": *hashes})
             );
         }
-    }
-}
-
-struct Cleanup<'a> {
-    optimized: bool,
-    prior: Option<&'a BTreeMap<(bool, ContentHash), Member>>,
-    shared: &'a mut BTreeMap<(bool, ContentHash), Member>,
-    definitions: Definitions,
-    reads: &'a mut Reads,
-}
-
-impl hirsel_core_ir::source::CleanupObjects for Cleanup<'_> {
-    fn require(
-        &mut self,
-        identity: ContentHash,
-        emit: &mut dyn FnMut() -> Result<Vec<u8>, String>,
-    ) -> Result<(), String> {
-        let member = match self.shared.entry((self.optimized, identity)) {
-            std::collections::btree_map::Entry::Occupied(slot) => slot.into_mut(),
-            std::collections::btree_map::Entry::Vacant(slot) => {
-                let member = match self
-                    .prior
-                    .and_then(|definitions| definitions.get(slot.key()))
-                {
-                    Some(hit) => hit.clone(),
-                    None => self.reads.decode(&emit()?)?,
-                };
-                slot.insert(member)
-            }
-        };
-        self.definitions.insert(identity, member.clone());
-        Ok(())
     }
 }
 
@@ -240,10 +219,7 @@ impl Members {
     pub(super) fn contracts(
         &mut self,
         prior: Option<&PlaceLink>,
-        units: &BTreeMap<
-            Identity,
-            crate::code_admission::AssemblyUnit<crate::code_admission::AdmittedModule>,
-        >,
+        units: &BTreeMap<Identity, Unit>,
         facts: &[Arc<Facts>],
     ) -> Result<Arc<ViewContracts>, NativeStop> {
         let views = || {
@@ -266,95 +242,136 @@ impl Members {
         Ok(contracts)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn unit(
+    /// The members of `units`, in order, with their bound sites. A unit is
+    /// the previous recipe's product, else the content store's, else
+    /// emitted; the misses are emitted on several threads (`place_objects`).
+    pub(super) fn units(
         &mut self,
         prior: Option<&PlaceLink>,
         environment: ContentHash,
-        identity: &Identity,
-        unit: crate::code_admission::AssemblyUnit<crate::code_admission::AdmittedModule>,
+        store: &Store,
+        units: Vec<(Identity, Unit, &Facts)>,
         options: &NativeOptions,
         contracts: &ViewContracts,
-        facts: &Facts,
-    ) -> Result<(Member, Arc<binding::Bound>), NativeStop> {
-        // The annex binds unit-local site ordinals. Their final locations and
-        // all transitive revision words are supplied by this recipe's support.
-        let imports = contracts.bind(&facts.uses);
-        let annex = unit.code.annex.hash;
-        let shape = match prior.and_then(|p| p.shapes.get(&annex)) {
-            Some(shape) => *shape,
-            None => binding::emission_shape(&unit.annex)?,
-        };
-        self.shapes.insert(annex, shape);
-        let key = super::key(
-            "hirsel.place-unit.v3",
-            &(
-                environment,
-                unit.code.body.hash,
-                shape,
-                &unit.builtins,
-                &unit.values,
-                &imports,
-            ),
-        )?;
-        let optimized = crate::native::options::optimized(options, identity);
-        let product = match prior.and_then(|p| p.units.get(&key)) {
-            Some(hit) if hit.annex == annex => hit.clone(),
-            Some(hit) => Product {
-                annex,
-                sites: Arc::new(hit.sites.at(&unit.annex)),
-                ..hit.clone()
-            },
-            None => {
-                let _phase = crate::meter::trace::span("Place unit emit");
-                let mut cleanup = Cleanup {
+    ) -> Result<Vec<(Identity, Member, Arc<binding::Bound>)>, NativeStop> {
+        let cleanups = place_objects::Cleanups::new(
+            prior
+                .filter(|link| link.cleanup_environment == Some(environment))
+                .map(|link| &link.definitions),
+            store,
+            environment,
+            &self.reads,
+        );
+        let mut placed = Vec::with_capacity(units.len());
+        let mut misses = Vec::new();
+        for (identity, unit, facts) in units {
+            // The annex binds unit-local site ordinals. Their final locations
+            // and all transitive revision words are supplied by this recipe's
+            // support.
+            let imports = contracts.bind(&facts.uses);
+            let annex = unit.code.annex.hash;
+            let shape = match prior.and_then(|p| p.shapes.get(&annex)) {
+                Some(shape) => *shape,
+                None => binding::emission_shape(&unit.annex)?,
+            };
+            self.shapes.insert(annex, shape);
+            let key = super::key(
+                "hirsel.place-unit.v3",
+                &(
+                    environment,
+                    unit.code.body.hash,
+                    shape,
+                    &unit.builtins,
+                    &unit.values,
+                    &imports,
+                ),
+            )?;
+            let optimized = crate::native::options::optimized(options, &identity);
+            let product = match prior.and_then(|p| p.units.get(&key)) {
+                Some(hit) if hit.annex == annex => Some(hit.clone()),
+                Some(hit) => Some(Product {
+                    annex,
+                    sites: Arc::new(hit.sites.at(&unit.annex)),
+                    ..hit.clone()
+                }),
+                None => place_objects::read(&cleanups, key, optimized)?.map(|stored| Product {
+                    annex,
+                    member: stored.member,
+                    sites: Arc::new(binding::Bound::with(&unit.annex, stored.anchored)),
+                    definitions: held(stored.definitions),
+                }),
+            };
+            if product.is_none() {
+                misses.push((
+                    placed.len(),
+                    key,
                     optimized,
-                    prior: prior
-                        .filter(|link| link.cleanup_environment == Some(environment))
-                        .map(|link| &link.definitions),
-                    shared: &mut self.definitions,
-                    definitions: BTreeMap::new(),
-                    reads: &mut self.reads,
-                };
+                    identity.clone(),
+                    unit,
+                    imports,
+                ));
+            }
+            placed.push((identity, key, optimized, product));
+        }
+        let emitted = place_objects::emit_all(
+            misses,
+            |(index, key, optimized, identity, unit, imports)| {
+                let _phase = crate::meter::trace::span("Place unit emit");
+                let mut required = place_objects::Required::new(&cleanups, optimized);
                 let mut module = unit.module.into_module();
                 let added = bind_module(&mut module, &unit.annex, Some(&identity.symbol()));
-                let sites = Arc::new(binding::Bound::of(&unit.annex, Some(added)));
+                let sites = binding::Bound::of(&unit.annex, Some(added));
                 let object = crate::native::emit_bound(
                     &module,
                     (module.link_symbols(), &imports),
                     options,
                     unit.code.body.hash,
-                    identity,
-                    &mut cleanup,
+                    &identity,
+                    &mut required,
                     None,
                 )
                 .map_err(|message| NativeStop::Emit {
                     definition: identity.definition.clone(),
                     message,
                 })?;
-                let definitions = cleanup.definitions;
-                let member = self
+                let member = cleanups
                     .reads
                     .decode(&object.bytes)
                     .map_err(NativeStop::Module)?;
-                self.emitted += 1;
-                Product {
-                    annex,
-                    sites,
+                place_objects::write(
+                    store,
+                    key,
+                    &object.bytes,
+                    &required.definitions,
+                    sites.anchored.clone(),
+                )?;
+                let product = Product {
+                    annex: unit.code.annex.hash,
                     member,
-                    definitions,
-                }
-            }
-        };
-        for (&hash, definition) in &product.definitions {
-            self.definitions
-                .entry((optimized, hash))
-                .or_insert_with(|| definition.clone());
-            self.glue.entry(hash).or_insert_with(|| definition.clone());
+                    sites: Arc::new(sites),
+                    definitions: held(required.definitions),
+                };
+                Ok((index, product))
+            },
+        )?;
+        drop(cleanups);
+        self.emitted += emitted.len();
+        for (index, product) in emitted {
+            placed[index].3 = Some(product);
         }
-        let result = (product.member.clone(), product.sites.clone());
-        self.units.insert(key, product);
-        Ok(result)
+        let mut members = Vec::with_capacity(placed.len());
+        for (identity, key, optimized, product) in placed {
+            let product = product.expect("every miss was emitted");
+            for (&hash, definition) in &product.definitions {
+                self.definitions
+                    .entry((optimized, hash))
+                    .or_insert_with(|| definition.clone());
+                self.glue.entry(hash).or_insert_with(|| definition.clone());
+            }
+            members.push((identity, product.member.clone(), product.sites.clone()));
+            self.units.insert(key, product);
+        }
+        Ok(members)
     }
 
     /// The carriers of `revisions`. A retained emission of the same symbols

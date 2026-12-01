@@ -369,9 +369,14 @@ impl Bound {
     /// This binding with the sites of `annex`, whose emission shape is the
     /// same: the items keep their site ordinals.
     pub(super) fn at(&self, annex: &Annex) -> Self {
+        Self::with(annex, self.anchored.clone())
+    }
+
+    /// The binding whose added items are `anchored`, at the sites of `annex`.
+    pub(super) fn with(annex: &Annex, anchored: Vec<(u32, u32)>) -> Self {
         Self {
             points: Self::of(annex, None).points,
-            anchored: self.anchored.clone(),
+            anchored,
         }
     }
 }

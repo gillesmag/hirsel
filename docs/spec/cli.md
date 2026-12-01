@@ -656,6 +656,19 @@ absolute `$XDG_CACHE_HOME`, or `$HOME/.cache/hirsel/cas` if only `$HOME` supplie
 an absolute path. A build that needs the user cache refuses if neither path is
 available.
 
+A module build (`--emit module`) also keeps each unit's native object in the
+content store, with the cleanup objects it requires, so any later build takes
+the unit without compiling it. The key is the unit's CoreIR body, its emission
+shape, its builtins, its static values, the view contracts it imports, and the
+emission environment: compiler identity, runtime ABI, engine library, target,
+backend, optimization and the other codegen options. A unit whose record,
+object or any cleanup object is missing or fails its check is compiled again.
+The units a build compiles run on `HIRSEL_JOBS` threads, or one per available
+CPU when it is unset. The module is the same bytes on any number of threads and
+with any of its units taken from the store. These records take no size bound
+or eviction rule of their own: they stay as long as the content store keeps
+them, and one it has removed is a miss, never an error.
+
 ### Structured execution
 
 The entry runs in the same process group as `hirsel run`. A foreground SIGINT or

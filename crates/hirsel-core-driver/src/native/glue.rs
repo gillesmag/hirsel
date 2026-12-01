@@ -13,16 +13,36 @@ pub(super) struct Stored<'a> {
 }
 impl<'a> Stored<'a> {
     pub fn new(store: &'a Store, environment: ContentHash, optimized: bool) -> Self {
-        let environment = ContentHash::of_parts(
-            "hirsel.cleanup-environment.v1",
-            [&environment.0[..], &[u8::from(optimized)]],
-        );
         Self {
             store,
-            environment,
+            environment: cleanup_environment(environment, optimized),
             definitions: vec![],
         }
     }
+}
+
+fn cleanup_environment(environment: ContentHash, optimized: bool) -> ContentHash {
+    ContentHash::of_parts(
+        "hirsel.cleanup-environment.v1",
+        [&environment.0[..], &[u8::from(optimized)]],
+    )
+}
+
+fn object_key(cleanup_environment: ContentHash, identity: ContentHash) -> ContentHash {
+    ContentHash::of_parts(
+        "hirsel.cleanup-object.v1",
+        [&cleanup_environment.0[..], &identity.0],
+    )
+}
+
+/// The content store key of cleanup `identity` compiled in `environment`,
+/// optimized or not.
+pub(crate) fn cleanup_key(
+    environment: ContentHash,
+    optimized: bool,
+    identity: ContentHash,
+) -> ContentHash {
+    object_key(cleanup_environment(environment, optimized), identity)
 }
 impl CleanupObjects for Stored<'_> {
     fn require(
@@ -30,10 +50,7 @@ impl CleanupObjects for Stored<'_> {
         identity: ContentHash,
         build: &mut dyn FnMut() -> Result<Vec<u8>, String>,
     ) -> Result<(), String> {
-        let key = ContentHash::of_parts(
-            "hirsel.cleanup-object.v1",
-            [&self.environment.0[..], &identity.0],
-        );
+        let key = object_key(self.environment, identity);
         let io = |e: io::Error| e.to_string();
         let bare = match self.store.get_keyed_blob(key).map_err(io)? {
             Some((bare, _)) => bare,

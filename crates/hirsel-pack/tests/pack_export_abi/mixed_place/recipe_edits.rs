@@ -346,3 +346,88 @@ fn installed_recipe_leaf_edits() {
 fn source_recipe_leaf_edits() {
     run(true);
 }
+
+/// Laws of the Place objects a module build keeps in the user's content
+/// store and emits on several threads. Oracle: a build on one thread into an
+/// empty cache, as every build was before objects were stored. One cache is
+/// shared by every build below, so each takes the units an earlier one kept.
+/// - Parallel: edit 0 into the empty cache, on every CPU, is the serial
+///   bytes. Red when members join out of unit order, or a cleanup object is
+///   taken from another thread's emission of different bytes.
+/// - Body: edit 1 is its serial bytes. Red when a unit's object is keyed
+///   without its CoreIR body: the edited unit takes edit 0's object.
+/// - Hit: edit 0 again compiles no unit and is the serial bytes. Red when
+///   no stored unit is ever taken, or one is restored with wrong sites or
+///   cleanup objects.
+/// - Codegen: the LLVM backend over the stored Cranelift objects is its own
+///   serial bytes. Red when the key omits the emission environment, which
+///   also carries the target, toolchain and optimization
+///   (object_key_native holds the laws for those).
+#[test]
+fn stored_place_objects_are_fresh_emissions() {
+    let _alone = alone();
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path();
+    let fixture = fixture(work);
+    let original = std::fs::read_to_string(fixture.join("main.hirsel")).unwrap();
+    let edit = |n: u64| {
+        let text = match n {
+            0 => original.clone(),
+            n => original.replacen("Ok(x)", &format!("Ok(x + {n}u64)"), 1),
+        };
+        std::fs::write(fixture.join("main.hirsel"), text).unwrap();
+    };
+    let shared = work.join("shared");
+    // A build on `backend` into `cache` on `jobs` threads (every CPU for
+    // None): its image, and how many units it compiled.
+    let build = |cache: &Path, backend: &str, jobs: Option<&str>| {
+        let output = work.join("place.mod");
+        let mut command = Command::new(work.join("toolchain/hirsel"));
+        command
+            .arg("build")
+            .arg(&fixture)
+            .args(["--locked", "--backend", backend, "--emit", "module"])
+            .args(["--entry", "local/mixed@1/main/main", "--code-store"])
+            .arg(cache.join("release"))
+            .arg("-o")
+            .arg(&output)
+            .env("XDG_CACHE_HOME", cache.join("cache"))
+            .env("HIRSEL_TRACE_REQUEST_PHASES", "1")
+            .env_remove("HIRSEL_JOBS");
+        if let Some(jobs) = jobs {
+            command.env("HIRSEL_JOBS", jobs);
+        }
+        let built = command.output().unwrap();
+        let log = String::from_utf8(built.stderr).unwrap();
+        assert!(built.status.success(), "{backend} build: {log}");
+        let compiled = records(&log, "hirsel-build-work ")
+            .into_iter()
+            .find_map(|r| r["native"]["objects_compiled"].as_u64());
+        (std::fs::read(output).unwrap(), compiled)
+    };
+    let serial = |backend: &str| {
+        let cache = tempfile::tempdir_in(work).unwrap();
+        build(cache.path(), backend, Some("1")).0
+    };
+    edit(0);
+    let zero = serial("cranelift");
+    assert!(
+        build(&shared, "cranelift", None).0 == zero,
+        "parallel edit 0"
+    );
+    edit(1);
+    let one = serial("cranelift");
+    assert!(
+        build(&shared, "cranelift", None).0 == one,
+        "edit 1 over edit 0's objects"
+    );
+    edit(0);
+    let (again, compiled) = build(&shared, "cranelift", None);
+    assert!(again == zero, "edit 0 from the store");
+    assert_eq!(compiled, Some(0), "edit 0 again compiled units");
+    let llvm = serial("llvm");
+    assert!(
+        build(&shared, "llvm", None).0 == llvm,
+        "llvm over the cranelift objects"
+    );
+}

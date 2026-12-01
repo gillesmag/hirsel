@@ -301,17 +301,25 @@ impl VerifiedRelease {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let contracts = members.contracts(retained.as_deref(), &export.units, &facts)?;
-        for ((identity, unit), facts) in export.units.into_iter().zip(&facts) {
+        for facts in &facts {
             activation::merge_bindings(&mut table, &facts.bindings)?;
-            let (member, sites) = members.unit(
-                retained.as_deref(),
-                environment,
-                &identity,
-                unit,
-                &options,
-                &contracts,
-                facts,
-            )?;
+        }
+        let units = export
+            .units
+            .into_iter()
+            .zip(&facts)
+            .map(|((identity, unit), facts)| (identity, unit, &**facts))
+            .collect();
+        let store = Store::cas(&options.cas)?;
+        let placed = members.units(
+            retained.as_deref(),
+            environment,
+            &store,
+            units,
+            &options,
+            &contracts,
+        )?;
+        for (identity, member, sites) in placed {
             objects.push(member);
             bound.insert(identity, sites);
         }
@@ -332,7 +340,7 @@ impl VerifiedRelease {
             retained.as_deref_mut().and_then(|link| link.sources.take()),
             target,
             bound,
-            &mut members.reads,
+            &members.reads,
         )?;
         let symbols = sources.table.clone();
         let sites = if let Some(link) = retained.as_deref_mut() {
