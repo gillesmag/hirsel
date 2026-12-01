@@ -715,6 +715,18 @@ Caller. If it cannot resolve that position before the deadline, `call` returns
 `client.settle` asks again with the same bytes. An anonymous Caller gets
 `LocallyUnknown`.
 
+The native client also starts a recovered transaction without waiting for it.
+`client.start(mut c, e, a, deadline_ms, tag)` queues the call, and
+`client.notify(mut c, to, note)` names one channel the caller already owns.
+The client's reader puts `note` there when anything is ready, without ever
+waiting on it, and the caller then takes results from `client.finished` until
+it returns `None`. Results come out in start order, each once, with the caller's
+tag. One client keeps one call on the wire at a time, so started calls run in
+start order, and at most 64 await `finished` before `start` returns `Backlog`.
+`finished` does not reconnect: on a lost connection the sent call ends
+`Unsettled(pending)` and each unsent one ends `Closed`, and `client.reopen`
+connects again. RUNNER-SPEC §3 "Started calls" is the contract.
+
 A binding that cannot decide answers Close 1013 before Welcome or HTTP 503 at
 bind (RUNNER-SPEC §15.6, J2). It is not a credential failure (J5). The client
 reconnects with jittered backoff and asks the source for the next Hello. The

@@ -194,6 +194,26 @@ hands the same handle back when this attempt was cut too. `settle` refuses local
 is not the pending entry. A body that wants its caller to learn the commit version returns
 `info(mut tx).id.version` in its reply; `Replied.version` is the delivery version.
 
+`client.start(mut c, e, a, deadline_ms, tag) -> Result[(), CallError]` starts a recovered
+`client.transact_entry` call and returns without waiting
+([RUNNER-SPEC §3 "Started calls"](../../programs/runner/RUNNER-SPEC.md#3-sessions-principals-and-frames)).
+`client.notify(mut c, to, note) -> bool` registers the caller's own `Sender[u64]` once: the
+client's reader puts `note` on it, without waiting, whenever something is ready for the
+client. After each message taken from that channel the caller calls
+`client.finished(mut c) -> Option[Finished]` until it returns `None`. `finished` does not wait
+for the place. `client.finished_tag(done)` is the tag given to `start`, and
+`client.outcome_of(e, done)` is the `Result[Replied[R], CallError]` that `call` would have
+returned. Results come in start order, each once. A client sends one call at a time, so a
+started call waits for those started before it, and its deadline runs from `start`. At most
+`client.STARTED_MAX` (64) started calls await `finished`: a further `start` returns
+`Error(Backlog(64))` and queues nothing. `finished` never reconnects. On a lost connection
+the sent call returns `Error(Unsettled(pending))`, or `Error(LocallyUnknown)` under an
+anonymous Caller, each unsent call returns `Error(Closed)`, and `start` returns
+`Error(Closed)` until `client.reopen(mut c, within_ms)` or a waiting call connects again.
+`client.due(c)` is the earliest started call's deadline as a `host.mono_ns` reading, for the
+caller's own timer. `call` and `settle` use the same queue, so a waiting call's reply follows
+every call started before it. A started call cannot be cancelled.
+
 `fixture.relay(tasks, network, upstream)`
 is a law fixture that forwards one TCP address to another. After `relay_cut`, the relay
 forwards the next request bytes, drops the reply bytes that follow and ends the connection.

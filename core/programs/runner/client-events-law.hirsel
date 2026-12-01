@@ -576,3 +576,258 @@ fn call_socket_cuts(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Res
     }
     Ok(())
 }
+
+type StartPeer: send {
+    listener: Listener,
+    clock: Clock,
+    // Calls answered on the first connection. The next Call closes it unanswered.
+    answers: u64,
+}
+
+// Grants one call per demand and answers each Call with its own argument bytes.
+fn start_peer(take job: StartPeer) waits {
+    let mut server = take job
+    let config = std.wsock.defaults(std.http_origin.native_origin())
+    let pool = result.unwrap(std.wsock.pending(config))
+    let mut cut: Option[(store.StreamId, u64, Bytes)] = None
+    for connection_no in 0u64 .. 2u64 {
+        let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
+        let (take socket, remote) = result.unwrap(host.accept(mut server.listener, Never))
+        let std.wsock.Upgraded(reader: take input, writer: take writer, pending: take opening, ..) =
+            result.unwrap(std.wsock.server(take socket, take pending, remote.ip, list.new(), config,
+            server.clock, host.mono_ns(server.clock)))
+        let mut r = take input
+        let mut w = take writer
+        let mut out = result.unwrap(std.wsock.outbound(Server, config, None))
+        let Hello(..) = result.unwrap(wire_client.receive(mut r, mut w, mut out, server.clock,
+            Never)) else {
+            fail("expected Hello")
+        }
+        std.wsock.hello_accepted(take opening)
+        let none = runner.CallCredit(calls: 0u64, byte_count: 0u64, share_calls: 0u32,
+            share_bytes: 0u64)
+        event_client_send(mut w, mut out, server.clock, Welcome(store.Caller(issuer: 2u8,
+            subject: b"start"), connection_no + 1u64, none, 65536u32, 65536u64, b"", "start",
+            1048576u64, 1u64, 10000u64))
+        event_client_send(mut w, mut out, server.clock, Placed(Ready(0u32)))
+        let mut seen = 0u64
+        let mut on: Option[store.StreamId] = None
+        let mut open = true
+        while open {
+            let Ok(take frame) = wire_client.receive(mut r, mut w, mut out, server.clock,
+                Never) else {
+                return
+            }
+            match take frame {
+                Window(epoch, want, spent_calls, spent_bytes) => {
+                    if want.calls != 0u32 {
+                        event_client_send(mut w, mut out, server.clock, Credit(epoch,
+                            runner.CallCredit(calls: spent_calls + 1u64, byte_count: spent_bytes +
+                            want.byte_count, share_calls: 1u32, share_bytes: want.byte_count)))
+                    }
+                },
+                Call(items, _) => {
+                    if list.len(items) != 1u64 {
+                        fail("a started call did not travel as one recovered item")
+                    }
+                    let item = view items[0u64]
+                    if connection_no == 0u64 {
+                        if item.p != seen {
+                            fail("a started call left out of start order")
+                        }
+                        if let Some(stream) = on {
+                            if stream != item.stream {
+                                fail("started calls changed stream")
+                            }
+                        }
+                        on = Some(item.stream)
+                    } else if seen == 0u64 {
+                        let Some(first) = view cut else {
+                            fail("no cut call captured")
+                        }
+                        if item.stream != first.0 || item.p != first.1 || item.arg != first.2 {
+                            fail("settle changed the stream, position or argument")
+                        }
+                    }
+                    if connection_no == 0u64 && seen == server.answers {
+                        cut = Some((item.stream, item.p, clone(item.arg)))
+                        open = false
+                    } else {
+                        let mut done: List[runner.Done] = list.new()
+                        list.push(mut done, runner.Done(stream: item.stream, p: item.p,
+                            outcome: Returned(clone(item.arg))))
+                        event_client_send(mut w, mut out, server.clock, Batch(1u64, list.new(),
+                            take done, list.new()))
+                        seen += 1u64
+                    }
+                },
+                _ => (),
+            }
+        }
+    }
+}
+
+fn start_entry() -> (Callee[u8, u8], List[Bytes]) {
+    let key = entry_key(compute_entry(code.describe(event_client_unrelated)))
+    let mut keys: List[Bytes] = list.new()
+    list.push(mut keys, clone(key))
+    (Callee(key: take key, kind: Transact, local: false, args: std.codec.of_u8(),
+        reply: std.codec.of_u8()), take keys)
+}
+
+/// bug: a started call's result is dropped, delivered twice, tagged as another call's, or handed out ahead of an earlier call's.
+/// oracle: the peer answers each Call with its own argument byte and fails a position out of start order. Eight calls started with tag 100 + i and argument i, then a waiting call with argument 8: the waiting call returns 8, the caller's channel holds the note, and `finished` yields tags 100..108 in order, each Returned(i), then None.
+@test
+fn started_calls_finish_in_start_order(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
+    Result[(), ()] waits {
+    let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 2u16))
+    let peer = task.spawn(tasks, bytes 1048576u64, StartPeer(listener: take listener, clock,
+        answers: 1000u64), start_peer)
+    let (entry, keys) = start_entry()
+    let socket = std.wsock.defaults(std.http_origin.native_origin())
+    let mut c = result.unwrap(client_at(tasks, worker_cost(SocketWorkers), net, clock, random, keys,
+        socket, address, b"127.0.0.1", Anonymous, None, 5000u64))
+    let (nudge, woken): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    if !notify(mut c, nudge, 7u64) {
+        fail("the client refused its first note registration")
+    }
+    for i in 0u64 .. 8u64 {
+        let arg: u8 = int.narrow(i)
+        result.unwrap(start(mut c, entry, arg, 5000u32, 100u64 + i))
+    }
+    // The waiting call runs the queue, so all eight results are held when it returns.
+    match call(mut c, entry, 8u8, 5000u32) {
+        Ok(Replied(answer: Returned(8u8), ..)) => (),
+        _ => fail("the waiting call did not get its own reply behind the started ones"),
+    }
+    if result.unwrap(channel.receive(woken)) != 7u64 {
+        fail("the note carried another value")
+    }
+    for next in 0u64 .. 8u64 {
+        let Some(take done) = finished(mut c) else {
+            fail("a started call's result was dropped")
+        }
+        if finished_tag(done) != 100u64 + next {
+            fail("a result came out of start order or under another call's tag")
+        }
+        let want: u8 = int.narrow(next)
+        match outcome_of(entry, take done) {
+            Ok(Replied(answer: Returned(got), ..)) if got == want => (),
+            _ => fail("a started call's result was not its own"),
+        }
+    }
+    if let Some(_) = finished(mut c) {
+        fail("a result came twice")
+    }
+    close(take c)
+    result.unwrap(task.join(take peer))
+    Ok(())
+}
+
+/// bug: a connection lost with calls started drops one silently, or reports a sent call as a plain failure and leaves its position asked for nothing.
+/// oracle: the peer answers two calls and closes on the third Call. Five started: tags 0 and 1 Returned, tag 2 Unsettled, tags 3 and 4 Closed as never sent, then None, and a start on the lost connection is Closed. After `reopen`, `settle` on the handle reaches the peer with the stream, position and argument bytes it captured from the third Call.
+@test
+fn started_calls_end_at_connection_loss(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
+    Result[(), ()] waits {
+    let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 2u16))
+    let peer = task.spawn(tasks, bytes 1048576u64, StartPeer(listener: take listener, clock,
+        answers: 2u64), start_peer)
+    let (entry, keys) = start_entry()
+    let socket = std.wsock.defaults(std.http_origin.native_origin())
+    let mut c = result.unwrap(client_at(tasks, worker_cost(SocketWorkers), net, clock, random, keys,
+        socket, address, b"127.0.0.1", Anonymous, None, 5000u64))
+    let (nudge, woken): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    let _ = notify(mut c, nudge, 7u64)
+    for i in 0u64 .. 5u64 {
+        let arg: u8 = int.narrow(i)
+        result.unwrap(start(mut c, entry, arg, 5000u32, i))
+    }
+    let mut next = 0u64
+    let mut owed: Option[Pending] = None
+    while next < 5u64 {
+        let _ = result.unwrap(channel.receive(woken))
+        while let Some(take done) = finished(mut c) {
+            if finished_tag(done) != next {
+                fail("a result came out of start order")
+            }
+            let got = outcome_of(entry, take done)
+            if next < 2u64 {
+                let want: u8 = int.narrow(next)
+                match take got {
+                    Ok(Replied(answer: Returned(value), ..)) if value == want => (),
+                    _ => fail("an answered call lost its result"),
+                }
+            } else if next == 2u64 {
+                let Error(Unsettled(take pending)) = take got else {
+                    fail("the sent call was not Unsettled at connection loss")
+                }
+                owed = Some(take pending)
+            } else {
+                let Error(Closed) = take got else {
+                    fail("an unsent call did not end Closed at connection loss")
+                }
+            }
+            next += 1u64
+        }
+    }
+    if let Some(_) = finished(mut c) {
+        fail("a result came twice")
+    }
+    let Error(Closed) = start(mut c, entry, 9u8, 5000u32, 9u64) else {
+        fail("a start on a lost connection was accepted")
+    }
+    result.unwrap(reopen(mut c, 5000u64))
+    match settle(mut c, entry, option.unwrap(take owed), 5000u32) {
+        Ok(Replied(answer: Returned(2u8), ..)) => (),
+        _ => fail("settle did not return the cut call's outcome"),
+    }
+    close(take c)
+    result.unwrap(task.join(take peer))
+    Ok(())
+}
+
+/// bug: started calls pile up without limit behind a caller that is not draining, or a result is lost when the caller's channel is full and the note cannot be queued.
+/// oracle: the caller's one-slot channel already holds the caller's own message, so no note fits. STARTED_MAX starts are accepted and the next is refused Backlog(STARTED_MAX). The caller then takes its own message and each later note, draining `finished` after each: exactly STARTED_MAX results in start order, each Returned its own argument. One more start is accepted and its result is the next one out, so the refused start queued nothing.
+@test
+fn started_calls_are_bounded(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
+    ()] waits {
+    let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 2u16))
+    let peer = task.spawn(tasks, bytes 1048576u64, StartPeer(listener: take listener, clock,
+        answers: 1000u64), start_peer)
+    let (entry, keys) = start_entry()
+    let socket = std.wsock.defaults(std.http_origin.native_origin())
+    let mut c = result.unwrap(client_at(tasks, worker_cost(SocketWorkers), net, clock, random, keys,
+        socket, address, b"127.0.0.1", Anonymous, None, 5000u64))
+    let (nudge, woken): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    result.unwrap(channel.send(nudge, 99u64))
+    let _ = notify(mut c, nudge, 7u64)
+    for i in 0u64 .. STARTED_MAX {
+        let arg: u8 = int.narrow(i)
+        result.unwrap(start(mut c, entry, arg, 5000u32, i))
+    }
+    match start(mut c, entry, 200u8, 5000u32, 999u64) {
+        Error(Backlog(limit)) if limit == STARTED_MAX => (),
+        _ => fail("a start past the bound was not refused Backlog"),
+    }
+    let mut next = 0u64
+    while next < STARTED_MAX + 1u64 {
+        let _ = result.unwrap(channel.receive(woken))
+        while let Some(take done) = finished(mut c) {
+            if finished_tag(done) != next {
+                fail("a result was lost, repeated or out of start order")
+            }
+            let want: u8 = int.narrow(next)
+            match outcome_of(entry, take done) {
+                Ok(Replied(answer: Returned(got), ..)) if got == want => (),
+                _ => fail("a started call's result was not its own"),
+            }
+            next += 1u64
+            if next == STARTED_MAX {
+                result.unwrap(start(mut c, entry, int.narrow(STARTED_MAX), 5000u32, STARTED_MAX))
+            }
+        }
+    }
+    close(take c)
+    result.unwrap(task.join(take peer))
+    Ok(())
+}

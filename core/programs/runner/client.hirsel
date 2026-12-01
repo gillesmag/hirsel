@@ -59,6 +59,7 @@ pub type CallError: send = Deadline(u64) | Closed | Protocol(String) | WindowRef
     | LocallyUnknown | Unsettled(Pending) | Decode(std.codec.DecodeError) | Full(Capacity)
     | ConnectDenied | ConnectUnavailable(Option[u16]) | PeerClosed(u16) | Unbound(Option[u16])
     | CallerChanged | SubjectTooLong(u64, u64) | Underfunded(WorkerShortage) | BindingRevoked
+    | Backlog(u64)
 
 // A sent recovered transact call whose reply a bound Caller still owes (RUNNER-SPEC §3 "Native
 // call liveness"). `settle` re-sends exactly these bytes at this position.
@@ -68,6 +69,48 @@ pub opaque type Pending: codec + send {
     p: u64,
     key: Bytes,
     arg: Bytes
+}
+
+// The most started calls a client holds, sent or not, with results `finished` has not yet
+// returned. `start` refuses the next one with `Backlog(STARTED_MAX)`.
+pub const STARTED_MAX: u64 = 64u64
+
+type Phase = Unsent | Asking | OnWire
+
+// One call the client owes a result for (RUNNER-SPEC §3 "Started calls"). The head of the queue
+// is the only one on the wire.
+type Flight {
+    tag: u64,
+    // The waiting `call` or `settle` takes this result. A started call's goes to `finished`.
+    held: bool,
+    key: Bytes,
+    // None: the place has no such entry, so the call ends `Refused(NoEntry)` in its turn.
+    slot: Option[u32],
+    kind: runner.Kind,
+    local: bool,
+    arg: Bytes,
+    ms: u64,
+    until: u64,
+    caller: store.Caller,
+    // A settle: `at` is the pending position, and the client's own stream does not move.
+    fixed: bool,
+    // Where the call was first sent. Every later send repeats it.
+    at: Option[(store.StreamId, u64)],
+    local_id: u64,
+    phase: Phase,
+    sent: bool,
+}
+
+type Landed {
+    outcome: runner.Outcome,
+    version: u64
+}
+
+// A started call's result, in start order from `finished`. `outcome` decodes it.
+pub opaque type Finished {
+    tag: u64,
+    key: Bytes,
+    result: Result[Landed, CallError]
 }
 
 pub type Answer[R] = Returned(R) | Failed(runner.Fault) | Refused(runner.Refusal) | Abandoned
@@ -133,6 +176,13 @@ pub opaque type Client {
     version: u64,
     clock: Clock,
     window: wire_client.ClientWindow,
+    head: Option[Flight],
+    queue: Deque[Flight],
+    landed: Deque[Finished],
+    held: Option[Finished],
+    // The caller's note-out (notify), and where the current connection's reader takes it.
+    note: Option[wire_client.Note],
+    noting: Option[Sender[wire_client.Note]],
 }
 
 // A typed entry: the key registration computes, so a Callee cannot name another key.
@@ -308,8 +358,9 @@ fn new_client(tasks: Tasks, take d: wire_client.Destination, keys: List[Bytes],
     let mut auth = take session
     let mut inbox: Option[wire_client.Mailbox] = Some(channel.new(64u64))
     let mut close_code: Option[u16] = None
+    let (noting, notes): (Sender[wire_client.Note], Receiver[wire_client.Note]) = channel.new(1u64)
     let conn = wire_client.establish(tasks, d, keys, mut auth, false, d.within_ms, mut inbox,
-        mut close_code, None) ?=> |e| open_error(e, close_code)
+        mut close_code, Some(take notes)) ?=> |e| open_error(e, close_code)
     let sig = channel.sender(conn.wake)
     let caller: store.Caller = clone(conn.caller)
     let clock = d.clock
@@ -326,7 +377,9 @@ fn new_client(tasks: Tasks, take d: wire_client.Destination, keys: List[Bytes],
     Ok(Client(conn: Some(take conn), mailbox: None, sig: take sig, pending_wake: false,
         expired: false, last_close_code: close_code, tasks, destination: take d, auth: take auth,
         caller: take caller, keys: clone(keys), stream, next_p, next_local: 0u64, next_sub: 0u32,
-        subs: map.new(), handles: map.new(), event_mode: false, version: 0u64, clock, window))
+        subs: map.new(), handles: map.new(), event_mode: false, version: 0u64, clock, window,
+        head: None, queue: deque.new(), landed: deque.new(), held: None, note: None, noting: Some(
+        take noting)))
 }
 
 pub fn last_close_code(c: Client) -> Option[u16] {
@@ -450,13 +503,15 @@ fn consume(mut c: Client, take next: wire_client.Incoming, visit: EventVisitor) 
     CallError] waits {
     match take next {
         Got(take f) => {
-            let _ = step(mut c, take f, Nothing, visit)?
+            absorb(mut c, take f, visit)?
+            tend(mut c, visit)
             Ok(false)
         },
         Woke(g) => Ok(g == 0u64),
         Gone => {
             disconnect(mut c, visit)
             reconnect(mut c, c.destination.within_ms)?
+            tend(mut c, visit)
             Ok(false)
         },
     }
@@ -465,6 +520,17 @@ fn consume(mut c: Client, take next: wire_client.Incoming, visit: EventVisitor) 
 fn disconnect(mut c: Client, visit: EventVisitor) waits {
     let Some(take conn) = replace(mut c.conn, None) else {
         return
+    }
+    // The call on the wire: a recovered one is sent again at its position on the next
+    // connection (H4). A dispatched LocalItem or granted call is never sent twice.
+    if let Some(take flight) = replace(mut c.head, None) {
+        let mut f = take flight
+        if f.sent && (f.local || f.kind == Granted) {
+            land(mut c, take f, Error(LocallyUnknown))
+        } else {
+            f.phase = Unsent
+            c.head = Some(take f)
+        }
     }
     c.last_close_code = wire_client.shut_code(conn)
     c.expired = c.last_close_code == Some(4401u16)
@@ -506,8 +572,16 @@ fn reconnect(mut c: Client, within_ms: u64) -> Result[(), CallError] waits {
         return Error(BindingRevoked)
     }
     let expired = replace(mut c.expired, false)
+    // Each connection's reader gets the registration before it reads a frame.
+    let (noting, notes): (Sender[wire_client.Note], Receiver[wire_client.Note]) = channel.new(1u64)
+    if let Some(note) = c.note {
+        let _ = channel.try_send(noting, wire_client.Note(to: channel.sender(note.to),
+            value: note.value))
+    }
+    c.noting = Some(take noting)
     let conn = wire_client.establish(c.tasks, c.destination, c.keys, mut c.auth, expired, within_ms,
-        mut c.mailbox, mut c.last_close_code, None) ?=> |e| open_error(e, c.last_close_code)
+        mut c.mailbox, mut c.last_close_code, Some(take notes)) ?=> |e| open_error(e,
+        c.last_close_code)
     let moved = conn.caller != c.caller
     if moved {
         c.stream = conn.stream
@@ -617,6 +691,7 @@ pub fn wait_visiting(mut c: Client, tasks: Tasks, at: u64, visit: EventVisitor) 
     if replace(mut c.pending_wake, false) {
         return Ok(true)
     }
+    tend(mut c, visit)
     let alarm = schedule(c, tasks, at)
     let next = receive(c)
     let _ = task.cancel_join(take alarm)
@@ -655,32 +730,12 @@ pub fn call_visiting[A: codec, R: codec](mut c: Client, e: Callee[A, R], take a:
         return Ok(Replied(answer: Refused(NoEntry), version: c.version))
     }
     let arg = encoded(e.args, a)?
-    let on = c.stream
-    let p = c.next_p
-    // A reconnect under another Caller moves the client's stream, so keep the one this call used.
-    let recovered = e.kind == Transact && !e.local
-    let caller: Option[store.Caller] = if recovered {
-        Some(clone(c.caller))
-    } else {
-        None
-    }
-    if let Some(take r) = deliver(mut c, e, slot, arg, on, p, deadline_ms, visit)? {
-        return Ok(take r)
-    }
-    // A different request must never reuse an unresolved durable position.
-    c.stream = wire_client.mint_stream(c.destination.random, c.stream.t)
-    c.next_p = 0u64
-    // An anonymous Caller's rows end with its session, so nothing is left to ask.
-    if let Some(take who) = take caller {
-        if who.issuer != 1u8 {
-            return Error(Unsettled(Pending(caller: take who, stream: on, p, key: clone(e.key),
-                arg: take arg)))
-        }
-    }
-    Error(LocallyUnknown)
+    let who: store.Caller = clone(c.caller)
+    enqueue(mut c, e, Some(slot), take arg, deadline_ms, 0u64, true, take who, None)
+    outcome_of(e, await_held(mut c, visit))
 }
 
-// Ask again for a call `call` returned `Unsettled`: the same Caller, stream, position and bytes,
+// Ask again for a call that ended `Unsettled`: the same Caller, stream, position and bytes,
 // so the place returns the saved reply or runs a call that never committed, once. The client's
 // own stream and next position do not move.
 pub fn settle[A: codec, R: codec](mut c: Client, e: Callee[A, R], take pending: Pending,
@@ -699,31 +754,375 @@ pub fn settle_visiting[A: codec, R: codec](mut c: Client, e: Callee[A, R], take 
     let Some(slot) = slot_of(c, e.key) else {
         return Ok(Replied(answer: Refused(NoEntry), version: c.version))
     }
-    let delivered = deliver(mut c, e, slot, pending.arg, pending.stream, pending.p, deadline_ms,
-        visit)
-    match take delivered {
-        Ok(Some(take r)) => Ok(take r),
-        Error(Decode(d)) => Error(Decode(d)),
-        // Cut again, or never reached the place: the outcome is still owed at this position.
-        _ => Error(Unsettled(take pending)),
+    let Pending(caller: take who, stream, p, arg: take arg, ..) = take pending
+    // Cut again, or never reached the place: `land` hands the same handle back.
+    enqueue(mut c, e, Some(slot), take arg, deadline_ms, 0u64, true, take who, Some((stream, p)))
+    outcome_of(e, await_held(mut c, visit))
+}
+
+// Start a transact call without waiting for its reply (RUNNER-SPEC §3 "Started calls"). Its
+// result comes from `finished`, carrying `tag`, after the result of every call started before
+// it. The deadline runs from here. `Backlog`: STARTED_MAX calls already await `finished`.
+// `Closed`: the connection is lost, and `reopen` or a waiting call restores it. A refused start
+// queued nothing.
+pub fn start[A: codec, R: codec](mut c: Client, e: Callee[A, R], take a: A, deadline_ms: u32,
+    tag: u64) -> Result[(), CallError] waits {
+    if e.kind != Transact {
+        return Error(Protocol("start: not a transact entry"))
+    }
+    let waiting = deque.len(c.queue) + deque.len(c.landed) + (match c.head {
+        Some(_) => 1u64,
+        None => 0u64,
+    })
+    if waiting >= STARTED_MAX {
+        return Error(Backlog(STARTED_MAX))
+    }
+    if let None = c.conn {
+        return Error(Closed)
+    }
+    let arg = encoded(e.args, a)?
+    let slot = slot_of(c, e.key)
+    let who: store.Caller = clone(c.caller)
+    enqueue(mut c, e, slot, take arg, deadline_ms, tag, false, take who, None)
+    // With credit in hand and nothing ahead, the call leaves now. A dead writer shows as the
+    // reader's end at the next `finished`.
+    let _ = advance(mut c)
+    Ok(())
+}
+
+// The next started call's result, in start order, or None when none is ready. It takes the
+// frames already received and never waits for the place. It does not reconnect: on a lost
+// connection every started call ends here, a sent one `Unsettled(pending)` under a bound
+// Caller and `LocallyUnknown` otherwise, an unsent one `Closed`.
+pub fn finished(mut c: Client) -> Option[Finished] waits {
+    finished_visiting(mut c, ignore_event)
+}
+
+pub fn finished_visiting(mut c: Client, visit: EventVisitor) -> Option[Finished] waits {
+    pump(mut c, visit)
+    deque.pop_front(mut c.landed)
+}
+
+pub fn finished_tag(done: Finished) -> u64 {
+    done.tag
+}
+
+pub fn finished_key(done: Finished) -> Bytes {
+    clone(done.key)
+}
+
+// A finished call's result, as `call` returns it. `e` is the entry the call was started with.
+pub fn outcome_of[A, R](e: Callee[A, R], take done: Finished) -> Result[Replied[R], CallError] {
+    let Finished(key: take key, result: take result, ..) = take done
+    if key != e.key {
+        return Error(Protocol("outcome: the finished call names another entry"))
+    }
+    let Landed(outcome: take answer, version) = (take result)?
+    replied(e, take answer, version)
+}
+
+// When the earliest started call's deadline passes (host.mono_ns), for a waiter's own timer.
+pub fn due(c: Client) -> Option[u64] {
+    if let Some(f) = c.head {
+        return Some(f.until)
+    }
+    match deque.front(c.queue) {
+        Some(f) => Some(f.until),
+        None => None,
     }
 }
 
-// Send one call at (on, p) until it is answered or its deadline passes, reconnecting between
-// attempts. None: the call was sent and its outcome is unresolved.
-fn deliver[A, R](mut c: Client, e: Callee[A, R], slot: u32, arg: Bytes, on: store.StreamId, p: u64,
-    deadline_ms: u32, visit: EventVisitor) -> Result[Option[Replied[R]], CallError] waits {
+// Registers a note-out: whenever the reader queues a frame for this client, or the end of
+// its connection, it try_sends `note` on `to`. The note coalesces: a full channel already
+// holds one, and the waiter calls `finished` until None after any wake. The registration
+// lasts for the client's life and every reconnect re-registers it. A client takes one
+// registration: a second returns false and changes nothing (docs/spec/tasks.md CONC-12, one
+// inbox per task).
+pub fn notify(mut c: Client, to: Sender[u64], note: u64) -> bool {
+    if let Some(_) = c.note {
+        return false
+    }
+    if let Some(noting) = c.noting {
+        let _ = channel.try_send(noting, wire_client.Note(to: channel.sender(to), value: note))
+    }
+    c.note = Some(wire_client.Note(to: channel.sender(to), value: note))
+    true
+}
+
+// Connect again after a loss, within `within_ms`. A connected client returns at once.
+pub fn reopen(mut c: Client, within_ms: u64) -> Result[(), CallError] waits {
+    if let Some(_) = c.conn {
+        return Ok(())
+    }
+    reconnect(mut c, within_ms)
+}
+
+fn enqueue[A, R](mut c: Client, e: Callee[A, R], slot: Option[u32], take arg: Bytes,
+    deadline_ms: u32, tag: u64, held: bool, take caller: store.Caller, at: Option[(store.StreamId,
+    u64)]) {
     let ms: u64 = int.widen(deadline_ms)
     let until = std.clock.deadline_after_ms(host.mono_ns(c.clock), ms)
-    let mut sent = false
+    let fixed = at != None
+    deque.push_back(mut c.queue, Flight(tag, held, key: clone(e.key), slot, kind: e.kind,
+        local: e.local, arg: take arg, ms, until, caller: take caller, fixed, at, local_id: 0u64,
+        phase: Unsent, sent: false))
+}
+
+fn land(mut c: Client, take f: Flight, take result: Result[Landed, CallError]) {
+    let Flight(tag, held, key: take key, caller: take caller, fixed, at, arg: take arg, ..) = take f
+    let settled: Result[Landed, CallError] = match take result {
+        Error(_) if fixed => {
+            let (stream, p) = option.unwrap(at)
+            Error(Unsettled(Pending(caller: take caller, stream, p, key: clone(key),
+                arg: take arg)))
+        },
+        take other => take other,
+    }
+    let done = Finished(tag, key: take key, result: take settled)
+    if held {
+        c.held = Some(take done)
+    } else {
+        deque.push_back(mut c.landed, take done)
+    }
+}
+
+// The error of a sent call whose outcome is not known. A different request must never reuse
+// an unresolved durable position, so the client's next call starts a fresh stream. An
+// anonymous Caller's rows end with its session, so nothing is left to ask.
+fn unresolved(mut c: Client, f: Flight) -> CallError {
+    if f.fixed {
+        return LocallyUnknown
+    }
+    c.stream = wire_client.mint_stream(c.destination.random, c.stream.t)
+    c.next_p = 0u64
+    if f.kind == Transact && !f.local && f.caller.issuer != 1u8 {
+        if let Some((stream, p)) = f.at {
+            return Unsettled(Pending(caller: clone(f.caller), stream, p, key: clone(f.key),
+                arg: clone(f.arg)))
+        }
+    }
+    LocallyUnknown
+}
+
+fn item_bytes(f: Flight) -> u64 {
+    (if f.local {
+        20u64
+    } else {
+        36u64
+    }) + list.len(f.arg)
+}
+
+fn withdraw(mut c: Client) waits {
+    let idle = wire_client.report_window(mut c.window, wire_client.IDLE_WINDOW,
+        wire_client.IDLE_WINDOW)
+    let _ = write(mut c, take idle)
+}
+
+// Ends each head call whose deadline has passed: unsent, `Deadline`; sent, the connection is
+// dropped and the outcome is unresolved.
+fn expire(mut c: Client, visit: EventVisitor) waits {
+    loop {
+        if let None = c.head {
+            c.head = deque.pop_front(mut c.queue)
+        }
+        let Some(take flight) = replace(mut c.head, None) else {
+            return
+        }
+        let f = take flight
+        if host.mono_ns(c.clock) < f.until {
+            c.head = Some(take f)
+            return
+        }
+        if f.sent {
+            disconnect(mut c, visit)
+            let cut = unresolved(mut c, f)
+            land(mut c, take f, Error(take cut))
+        } else {
+            if let Asking = f.phase {
+                withdraw(mut c)
+            }
+            let ms = f.ms
+            land(mut c, take f, Error(Deadline(ms)))
+        }
+    }
+}
+
+// Moves the head call as far as the connection's credit allows: its demand, then its one
+// send. false: the writer is gone.
+fn advance(mut c: Client) -> bool waits {
+    loop {
+        if let None = c.conn {
+            return true
+        }
+        if let None = c.head {
+            c.head = deque.pop_front(mut c.queue)
+        }
+        let Some(take flight) = replace(mut c.head, None) else {
+            return true
+        }
+        let mut f = take flight
+        if let OnWire = f.phase {
+            c.head = Some(take f)
+            return true
+        }
+        let Some(slot) = f.slot else {
+            let version = c.version
+            land(mut c, take f, Ok(Landed(outcome: Refused(NoEntry), version)))
+            continue
+        }
+        let amount = item_bytes(f)
+        let maximum: u64 = int.widen(c.window.frame_max)
+        if amount + runner.CALL_FRAME_HEADER_BYTES > maximum {
+            land(mut c, take f, Error(WindowRefused(int.narrow(order.min(amount, 4294967295u64)),
+                int.narrow(int.saturating_sub(maximum, runner.CALL_FRAME_HEADER_BYTES)))))
+            continue
+        }
+        let want = wire_client.one_call(amount)
+        if !wire_client.can_send(c.window, amount) {
+            let mut alive = true
+            if let Unsent = f.phase {
+                let demand = wire_client.report_window(mut c.window, want, want)
+                if let Error(_) = write(mut c, take demand) {
+                    alive = false
+                }
+                f.phase = Asking
+            }
+            c.head = Some(take f)
+            return alive
+        }
+        let empty = wire_client.report_window(mut c.window, wire_client.IDLE_WINDOW, want)
+        if let Error(_) = write(mut c, take empty) {
+            c.head = Some(take f)
+            return false
+        }
+        c.window.spent_calls += 1u64
+        c.window.spent_bytes += amount
+        let now = host.mono_ns(c.clock)
+        if now >= f.until {
+            let ms = f.ms
+            land(mut c, take f, Error(Deadline(ms)))
+            continue
+        }
+        let deadline_ms: u32 = int.narrow((f.until - now + 999999u64) / 1000000u64)
+        if f.local {
+            // H5: the one send. Whatever cuts the call from here on leaves it LocallyUnknown.
+            c.next_local += 1u64
+            let id = c.next_local
+            let mut items: List[runner.LocalItem] = list.with_capacity(1u64)
+            list.push(mut items, runner.LocalItem(id: id, slot: slot, deadline_ms: deadline_ms,
+                arg: clone(f.arg)))
+            if let Error(_) = write(mut c, Call(list.new(), take items)) {
+                c.head = Some(take f)
+                return false
+            }
+            f.local_id = id
+        } else {
+            let (on, p) = match f.at {
+                Some(place) => place,
+                None => (c.stream, c.next_p),
+            }
+            if let Error(_) = write(mut c, runner.single_call(on, p, slot, deadline_ms, clone(
+                f.arg))) {
+                c.head = Some(take f)
+                return false
+            }
+            f.at = Some((on, p))
+        }
+        f.phase = OnWire
+        f.sent = true
+        c.head = Some(take f)
+        return true
+    }
+}
+
+fn tend(mut c: Client, visit: EventVisitor) waits {
+    expire(mut c, visit)
+    if !advance(mut c) {
+        disconnect(mut c, visit)
+    }
+}
+
+// Applies one frame. The head call takes its credit, its refusal or its outcome. An error no
+// call took is the caller's.
+fn absorb(mut c: Client, take frame: runner.Frame, visit: EventVisitor) -> Result[(),
+    CallError] waits {
+    let Some(take flight) = replace(mut c.head, None) else {
+        let _ = step(mut c, take frame, Nothing, visit)?
+        return Ok(())
+    }
+    let f = take flight
+    let heard: Result[Option[runner.Outcome], CallError] = match f.phase {
+        Asking => match take frame {
+            Credit(epoch, value) => {
+                wire_client.grant(mut c.window, epoch, value)
+                Ok(None)
+            },
+            WindowRefused(epoch, size, limit) if epoch == c.window.epoch && size ==
+                wire_client.one_call(item_bytes(f)).head_bytes => Error(WindowRefused(size, limit)),
+            take next => step(mut c, take next, Nothing, visit),
+        },
+        OnWire => {
+            let want: Awaited = if f.local {
+                Local(f.local_id)
+            } else {
+                match f.at {
+                    Some((on, p)) => Position(on, p, f.kind),
+                    None => Nothing,
+                }
+            }
+            step(mut c, take frame, want, visit)
+        },
+        Unsent => step(mut c, take frame, Nothing, visit),
+    }
+    match take heard {
+        Ok(None) => {
+            c.head = Some(take f)
+        },
+        Ok(Some(Abandoned)) if f.local => land(mut c, take f, Error(LocallyUnknown)),
+        Ok(Some(take answer)) => {
+            let version = c.version
+            land(mut c, take f, Ok(Landed(outcome: take answer, version)))
+        },
+        Error(Closed) => {
+            c.head = Some(take f)
+            disconnect(mut c, visit)
+        },
+        Error(take why) => {
+            if f.sent {
+                // The connection carries nothing more for a LocalItem, so no later call can
+                // follow this one onto it.
+                let local = f.local
+                let cut = unresolved(mut c, f)
+                land(mut c, take f, Error(take cut))
+                if local {
+                    disconnect(mut c, visit)
+                }
+            } else {
+                if let Asking = f.phase {
+                    withdraw(mut c)
+                }
+                land(mut c, take f, Error(take why))
+            }
+        },
+    }
+    Ok(())
+}
+
+// Runs the queue until the waiting call's result lands, reconnecting between attempts within
+// the head call's deadline. Started calls ahead of it land for `finished` on the way.
+fn await_held(mut c: Client, visit: EventVisitor) -> Finished waits {
     let mut backoff_ms = 100u64
     loop {
-        let now = host.mono_ns(c.clock)
-        if now >= until {
-            break
+        tend(mut c, visit)
+        if let Some(take done) = replace(mut c.held, None) {
+            return take done
         }
-        let left = (until - now + 999999u64) / 1000000u64
+        let (until, ms) = match c.head {
+            Some(f) => (f.until, f.ms),
+            None => fail("client: the waiting call left the queue"),
+        }
         if let None = c.conn {
+            let left = (int.saturating_sub(until, host.mono_ns(c.clock)) + 999999u64) / 1000000u64
             match reconnect(mut c, order.min(left, c.destination.within_ms)) {
                 Ok(()) => (),
                 Error(why) if retry_open(why) => {
@@ -733,125 +1132,80 @@ fn deliver[A, R](mut c: Client, e: Callee[A, R], slot: u32, arg: Bytes, on: stor
                     let remaining = int.saturating_sub(until, host.mono_ns(c.clock))
                     std.clock.sleep_ns(c.clock, order.min(delay, remaining))
                     backoff_ms = order.min(backoff_ms * 2u64, 10000u64)
-                    continue
                 },
                 Error(take why) => {
-                    if sent {
-                        break
+                    if let Some(take f) = replace(mut c.head, None) {
+                        if f.sent {
+                            let cut = unresolved(mut c, f)
+                            land(mut c, take f, Error(take cut))
+                        } else {
+                            land(mut c, take f, Error(take why))
+                        }
                     }
-                    return Error(take why)
                 },
             }
+            continue
         }
-        let result = attempt(mut c, e, slot, arg, on, p, until, ms, mut sent, visit)
-        match take result {
-            Ok(take r) => return Ok(Some(take r)),
-            Error(Closed) => {
-                disconnect(mut c, visit)
-                if sent && (e.local || e.kind == Granted) {
-                    return Error(LocallyUnknown)
+        match direct(mut c, until, ms, visit) {
+            Ok(take frame) => {
+                let _ = absorb(mut c, take frame, visit)
+            },
+            Error(Closed) => disconnect(mut c, visit),
+            // The deadline: `expire` ends the head call at the top of the loop.
+            Error(_) => (),
+        }
+    }
+}
+
+fn poll(c: Client) -> Option[wire_client.Incoming] {
+    let Some(conn) = view c.conn else {
+        return None
+    }
+    match channel.try_receive(conn.from) {
+        Ok(take next) => Some(take next),
+        Error(Empty) => None,
+        Error(_) => Some(Gone),
+    }
+}
+
+// Takes what has arrived without waiting. No waiting call is here to reconnect, so a lost
+// connection ends every call in the queue.
+fn pump(mut c: Client, visit: EventVisitor) waits {
+    loop {
+        tend(mut c, visit)
+        if let None = c.conn {
+            loop {
+                if let None = c.head {
+                    c.head = deque.pop_front(mut c.queue)
+                }
+                let Some(take f) = replace(mut c.head, None) else {
+                    return
+                }
+                if f.sent {
+                    let cut = unresolved(mut c, f)
+                    land(mut c, take f, Error(take cut))
+                } else {
+                    land(mut c, take f, Error(Closed))
+                }
+            }
+        }
+        match poll(c) {
+            Some(Got(take frame)) => {
+                if let Error(_) = absorb(mut c, take frame, visit) {
+                    disconnect(mut c, visit)
                 }
             },
-            Error(Deadline(_)) if sent => {
-                disconnect(mut c, visit);
-                break
+            Some(Woke(0u64)) => {
+                c.pending_wake = true
             },
-            Error(_) if sent => break,
-            Error(take other) => return Error(take other),
-        }
-    }
-    if sent {
-        return Ok(None)
-    }
-    Error(Deadline(ms))
-}
-
-fn attempt[A, R](mut c: Client, e: Callee[A, R], slot: u32, arg: Bytes, on_stream: store.StreamId,
-    p: u64, until: u64, ms: u64, mut sent: bool, visit: EventVisitor) -> Result[Replied[R],
-    CallError] waits {
-    let amount = (if e.local {
-        20u64
-    } else {
-        36u64
-    }) + list.len(arg)
-    let maximum: u64 = int.widen(c.window.frame_max)
-    if amount + runner.CALL_FRAME_HEADER_BYTES > maximum {
-        return Error(WindowRefused(int.narrow(order.min(amount, 4294967295u64)), int.narrow(
-            int.saturating_sub(maximum, runner.CALL_FRAME_HEADER_BYTES))))
-    }
-    let head = wire_client.one_call(amount)
-    if !wire_client.can_send(c.window, amount) {
-        let demand = wire_client.report_window(mut c.window, head, head)
-        write(mut c, take demand)?
-        while !wire_client.can_send(c.window, amount) {
-            let heard: Result[Option[runner.Outcome], CallError] = match direct(mut c, until, ms,
-                visit) {
-                Ok(Credit(epoch, value)) => {
-                    wire_client.grant(mut c.window, epoch, value)
-                    Ok(None)
-                },
-                Ok(WindowRefused(epoch, size, limit)) if epoch == c.window.epoch && size ==
-                    head.head_bytes => Error(WindowRefused(size, limit)),
-                Ok(take next) => step(mut c, take next, Nothing, visit),
-                Error(take why) => Error(take why),
-            }
-            if let Error(take why) = take heard {
-                let idle = wire_client.report_window(mut c.window, wire_client.IDLE_WINDOW,
-                    wire_client.IDLE_WINDOW)
-                let _ = write(mut c, take idle)
-                return Error(take why)
-            }
-        }
-    }
-    let empty = wire_client.report_window(mut c.window, wire_client.IDLE_WINDOW, head)
-    write(mut c, take empty)?
-    c.window.spent_calls += 1u64
-    c.window.spent_bytes += amount
-    let now = host.mono_ns(c.clock)
-    if now >= until {
-        return Error(Deadline(ms))
-    }
-    let deadline_ms: u32 = int.narrow((until - now + 999999u64) / 1000000u64)
-    if e.local {
-        // H5: the one send. Whatever cuts the call from here on leaves it LocallyUnknown.
-        c.next_local += 1u64
-        let id = c.next_local
-        let mut items: List[runner.LocalItem] = list.with_capacity(1u64)
-        list.push(mut items, runner.LocalItem(id: id, slot: slot, deadline_ms: deadline_ms,
-            arg: clone(arg)))
-        if let Error(_) = write(mut c, Call(list.new(), take items)) {
-            return Error(Closed)
-        }
-        sent = true
-        loop {
-            let heard: Result[Option[runner.Outcome], CallError] = match direct(mut c, until, ms,
-                visit) {
-                Ok(take f) => step(mut c, take f, Local(id), visit),
-                Error(_) => Error(Closed),
-            }
-            match take heard {
-                Ok(Some(Abandoned)) => return Error(LocallyUnknown),
-                Ok(Some(take outcome)) => return replied(c, e, take outcome),
-                Ok(None) => (),
-                Error(_) => {
-                    // The connection carries nothing more, so no later call can follow this one
-                    // onto it.
-                    return Error(Closed)
-                },
-            }
-        }
-    }
-    write(mut c, runner.single_call(on_stream, p, slot, deadline_ms, clone(arg)))?
-    sent = true
-    loop {
-        let f = direct(mut c, until, ms, visit)?
-        if let Some(take outcome) = step(mut c, take f, Position(on_stream, p, e.kind), visit)? {
-            return replied(c, e, take outcome)
+            Some(Woke(_)) => (),
+            Some(Gone) => disconnect(mut c, visit),
+            None => return,
         }
     }
 }
 
-fn replied[A, R](c: Client, e: Callee[A, R], take outcome: runner.Outcome) -> Result[Replied[R],
+fn replied[A, R](e: Callee[A, R], take outcome: runner.Outcome, version: u64) -> Result[Replied[R],
     CallError] {
     let answer = match take outcome {
         Returned(b) => match std.codec.decode(e.reply, b) {
@@ -863,7 +1217,7 @@ fn replied[A, R](c: Client, e: Callee[A, R], take outcome: runner.Outcome) -> Re
         Abandoned => Abandoned,
         InDoubt => return Error(Protocol("InDoubt")),
     }
-    Ok(Replied(answer: take answer, version: c.version))
+    Ok(Replied(answer: take answer, version))
 }
 
 // Whether `sub` holds an image and, given `after`, a Batch after that version changed it.
@@ -881,10 +1235,9 @@ fn wait_until(mut c: Client, sub: u32, after: Option[u64], within_ms: u64, visit
     Result[(), CallError] waits {
     let until = std.clock.deadline_after_ms(host.mono_ns(c.clock), within_ms)
     while !opened(c, sub, after)? {
+        tend(mut c, visit)
         match direct(mut c, until, within_ms, visit) {
-            Ok(take f) => {
-                let _ = step(mut c, take f, Nothing, visit)?
-            },
+            Ok(take f) => absorb(mut c, take f, visit)?,
             Error(Closed) => {
                 disconnect(mut c, visit)
                 let left = int.saturating_sub(until, host.mono_ns(c.clock))
