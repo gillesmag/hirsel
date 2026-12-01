@@ -2,8 +2,9 @@ use crate::{
     Context,
     causes::{self, Causes, Cell},
 };
+/// An open isolate. Its cell's 32 bytes are debited from the context's current
+/// limit (`Funding::isolate_reserve`) until the isolate returns or catches.
 pub(crate) struct Reservation {
-    pub(crate) payer: crate::funding::ReservedPayer,
     pub(crate) storage: causes::ReservedStorage,
     pub(crate) saved: Causes,
     pub(crate) obligation: *mut causes::Resource,
@@ -27,12 +28,8 @@ pub struct IsolateCatch {
     pub status: u8,
 }
 
-fn release_unused(
-    context: &mut Context,
-    payer: crate::funding::ReservedPayer,
-    storage: causes::ReservedStorage,
-) {
-    payer.refund(&context.current);
+fn release_unused(context: &mut Context, storage: causes::ReservedStorage) {
+    context.current.isolate_refund();
     context
         .scratch_mut()
         .spare_isolate_cell
@@ -46,22 +43,18 @@ pub unsafe extern "C" fn hirsel_core_isolate_enter(context: *mut Context) -> Iso
     // SAFETY: the engine owns this task context exclusively at every runtime row.
     unsafe {
         let context = &mut *context;
-        let payer = match context.current.isolate_reserve() {
-            Ok(payer) => payer,
-            Err(capacity) => {
-                return IsolateEnter {
-                    entered: false,
-                    available: capacity.available,
-                };
-            }
-        };
+        if let Err(capacity) = context.current.isolate_reserve() {
+            return IsolateEnter {
+                entered: false,
+                available: capacity.available,
+            };
+        }
         let storage = context
             .scratch_mut()
             .spare_isolate_cell
             .take()
             .unwrap_or_else(causes::ReservedStorage::new_uninit);
         let reservation = Reservation {
-            payer,
             storage,
             saved: std::mem::take(&mut context.causes),
             obligation: context.active_resource,
@@ -89,7 +82,7 @@ pub unsafe extern "C" fn hirsel_core_isolate_leave(context: *mut Context) {
             .pop()
             .expect("isolate leave without enter");
         crate::stack::restore(context, reservation.stack_limit);
-        release_unused(context, reservation.payer, reservation.storage);
+        release_unused(context, reservation.storage);
         context.causes = reservation.saved;
     }
 }
@@ -114,7 +107,7 @@ pub unsafe extern "C" fn hirsel_core_isolate_catch(context: *mut Context) -> Iso
                     && crate::steps::is_active(context, cause.message.data.addr() as u64))
         });
         if cancelled {
-            release_unused(context, reservation.payer, reservation.storage);
+            release_unused(context, reservation.storage);
             let mut restored = reservation.saved;
             restored.append_chain(caught);
             context.causes = restored;
@@ -131,14 +124,14 @@ pub unsafe extern "C" fn hirsel_core_isolate_catch(context: *mut Context) -> Iso
         if used {
             let cell = reservation
                 .storage
-                .write(Cell::reserved(reservation.payer.into_cell()));
+                .write(Cell::reserved(context.current.isolate_keep()));
             if context.active_resource.is_null() {
                 context.primary = Some(cell);
             } else {
                 (*context.active_resource).cell = Some(cell);
             }
         } else {
-            release_unused(context, reservation.payer, reservation.storage);
+            release_unused(context, reservation.storage);
         }
         context.causes = reservation.saved;
         IsolateCatch {

@@ -353,8 +353,8 @@ fn flow_stage_refuses_an_item_that_cannot_enter_the_copied_bound() {
 
 #[test]
 fn a_frame_charge_returns_to_its_limit_after_a_scope_outranks_the_body_record() {
-    // A body admits frame bytes, then an isolate cell merges into a bound
-    // scope (rank 1) whose result survives it, so that scope's exit makes its
+    // A body admits frame bytes, then a nested scope whose block survives it
+    // merges into a bound scope (rank 1) whose result survives it, so that scope's exit makes its
     // record lead the body's limit (MEM-20, union by rank). Frame bytes have no block naming a
     // record, so the refund goes to that limit and no record keeps or owes
     // any of them: each record holds exactly what its live blocks hold.
@@ -368,7 +368,10 @@ fn a_frame_charge_returns_to_its_limit_after_a_scope_outranks_the_body_record() 
     ctx.limit_enter(4096).unwrap();
     let scope = unsafe { ctx.current.payer() };
     let result = Block::new(&ctx, Some(16), 16, 8).unwrap();
-    ctx.current.isolate_reserve().unwrap().refund(&ctx.current);
+    ctx.limit_enter(64).unwrap();
+    let inner = Block::new(&ctx, Some(16), 16, 8).unwrap();
+    ctx.limit_exit();
+    drop(inner);
     ctx.limit_exit();
     assert!(
         unsafe { ctx.current.payer() } == scope,

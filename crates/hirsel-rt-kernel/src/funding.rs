@@ -12,7 +12,7 @@ mod inject;
 #[cfg(any(feature = "unit-check", feature = "testing"))]
 pub use inject::AdmissionSite;
 mod isolate;
-pub use isolate::{ISOLATE_CELL, ReservedPayer};
+pub use isolate::ISOLATE_CELL;
 mod refunds;
 use crate::mailbox::Mailbox;
 use refunds::{Handover, Inbox, Queue, Remote};
@@ -709,8 +709,22 @@ impl Funding {
     }
     #[inline(always)]
     fn reserve_scope(&self, bytes: u64) -> Result<Live, Capacity> {
-        // Active contexts always hold a canonical record. A reservation moves
-        // available bytes, not outstanding charges, and transfers the parent's pin.
+        // A reservation moves available bytes, not outstanding charges, and
+        // transfers the parent's pin.
+        self.debit_scope(bytes)?;
+        let parent = self.payer.get();
+        let source = unsafe { (*parent.links()).live };
+        Ok(Live {
+            owner: source.owner,
+            inbox: source.inbox,
+            capacity: bytes,
+            parent: Some(parent),
+        })
+    }
+    /// Debit `bytes` of room from the context's current limit (a scope site).
+    #[inline(always)]
+    fn debit_scope(&self, bytes: u64) -> Result<(), Capacity> {
+        // Active contexts always hold a canonical record.
         let parent = self.payer.get();
         // SAFETY: the task exclusively owns this live canonical context record.
         let r = unsafe { &mut *self.raw_local() };
@@ -726,16 +740,9 @@ impl Funding {
         })?;
         #[cfg(feature = "prof")]
         parent.observe(r.available);
-        let source = unsafe { (*parent.links()).live };
-        let live = Live {
-            owner: source.owner,
-            inbox: source.inbox,
-            capacity: bytes,
-            parent: Some(parent),
-        };
         #[cfg(any(feature = "unit-check", feature = "charge-observation"))]
         parent.domain().operations.sample();
-        Ok(live)
+        Ok(())
     }
     #[inline(always)]
     pub fn enter(&mut self, bytes: u64) -> Result<(), Capacity> {

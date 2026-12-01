@@ -403,7 +403,13 @@ impl Drop for Context {
             payer.settle(charge);
         }
         self.frame_lists = Default::default();
-        self.scratch = None;
+        // A run stop passes open isolates: their cells go back to the current
+        // limit before the bound scopes unwind into their parents.
+        if let Some(scratch) = self.scratch.take() {
+            for _ in &scratch.isolates {
+                self.current.isolate_refund();
+            }
+        }
         self.causes = causes::Causes::default();
         self.primary = None;
         self.task_record = None;

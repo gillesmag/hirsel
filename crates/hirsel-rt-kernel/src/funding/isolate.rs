@@ -1,66 +1,7 @@
-//! A private reservation record cannot acquire children or receive remote posts.
+//! An isolate's cause cell is a frame-like charge on the context's limit until a
+//! caught failure keeps it; only then does it become a record of its own.
 use super::{Capacity, Cell, Funding, Payer};
 pub const ISOLATE_CELL: u64 = 32;
-
-/// The isolate owns this prepaid record until it installs a replacement cell.
-pub struct ReservedPayer {
-    payer: Payer,
-    finish: fn(Payer, u64),
-}
-
-impl ReservedPayer {
-    /// # Safety
-    /// Install the transferred pin in one cell that finishes the reservation exactly once.
-    pub unsafe fn into_cell(self) -> (Payer, fn(Payer, u64)) {
-        let custody = (self.payer, self.finish);
-        std::mem::forget(self);
-        custody
-    }
-
-    pub fn refund(self, current: &Funding) {
-        let child = self.payer;
-        let parent = current.payer.get();
-        // The returning context pins its canonical limit. A forwarded parent
-        // or a different owner still needs the usual handover at this position.
-        let f = child.forest();
-        if f.record(child).live.parent != Some(parent)
-            || f.record(parent).live.owner != crate::tasks::running::current_id()
-        {
-            return; // Drop follows the live destination.
-        }
-        // This rank-zero record has exactly one charge, one pin and no queue.
-        // A ranked union followed by release leaves the current parent ahead
-        // by the charge and with the same rank as a merge with a rank-zero leaf.
-        let links = f.record_mut(parent);
-        links.rank = links.rank.max(1);
-        links.refs -= 1;
-        // SAFETY: the task owns both records and no other code can charge the cell.
-        unsafe {
-            (*child.local()).outstanding = 0;
-            let r = &mut *parent.local();
-            #[cfg(feature = "prof")]
-            {
-                parent.observe(r.available);
-                parent
-                    .domain()
-                    .operations
-                    .forward(parent.local().addr(), parent.local().addr());
-            }
-            r.available = r.available.wrapping_add(ISOLATE_CELL);
-        }
-        let mut funding = std::mem::ManuallyDrop::new(Funding {
-            payer: Cell::new(child),
-        });
-        funding.recycle_scope(parent);
-        std::mem::forget(self);
-    }
-}
-
-impl Drop for ReservedPayer {
-    fn drop(&mut self) {
-        (self.finish)(self.payer, ISOLATE_CELL);
-    }
-}
 
 impl Payer {
     /// Hand a reservation's record over to the scope it leads to, returning the
@@ -104,28 +45,55 @@ impl Payer {
 }
 
 impl Funding {
-    /// Reserve an isolate cell without replacing the context's current scope.
-    /// The returned payer is a child record whose charge is later installed in
-    /// an obligation or refunded and merged back into this scope.
-    ///
-    /// Unlike `enter`, the context keeps its own pin on this scope, so the
-    /// record's parent edge takes a pin of its own: the cell may outlive the
-    /// scope (a caught failure's replacement cell lives until the task's
-    /// Context drops), and the merge releases that edge when the cell finishes.
-    pub fn isolate_reserve(&mut self) -> Result<ReservedPayer, Capacity> {
-        let live = self.reserve_scope(ISOLATE_CELL)?;
-        let domain = unsafe { self.payer.get().0.as_ref().domain };
-        let forest = unsafe { &mut *domain.as_ref().expanded().forest.get() };
-        forest.retain(self.payer.get());
-        let payer = forest.take(domain, live);
+    /// Reserve an isolate cell: debit it from the context's current limit, as a
+    /// frame admission is, without replacing the scope or making a record. The
+    /// isolate is LIFO within the activation that holds this scope, so the
+    /// charge goes back with `isolate_refund` or becomes a record with
+    /// `isolate_keep` while the same logical scope is current.
+    #[inline(always)]
+    pub fn isolate_reserve(&mut self) -> Result<(), Capacity> {
+        self.debit_scope(ISOLATE_CELL)
+    }
+
+    /// Return an unused isolate cell to the current limit. The context's
+    /// record is canonical here: a merge that let a nested scope's record lead
+    /// moved this scope's balance into it, so the cell comes back to the same
+    /// logical limit it left.
+    #[inline(always)]
+    pub fn isolate_refund(&self) {
+        // SAFETY: the task exclusively owns its live canonical context record.
         unsafe {
+            let r = &mut *self.raw_local();
+            #[cfg(feature = "prof")]
+            self.payer.get().observe(r.available);
+            r.available = r.available.wrapping_add(ISOLATE_CELL);
+        }
+    }
+
+    /// Give a caught failure's reserved cell a record of its own: a child of
+    /// the current limit holding the cell's charge, which may outlive the scope
+    /// (a replacement cell lives until the task's Context drops). The record
+    /// pins its parent and finishes through `Payer::finish_reserved`, which
+    /// merges it back into the live limit whichever task drops the cell.
+    pub fn isolate_keep(&mut self) -> (Payer, fn(Payer, u64)) {
+        let parent = self.payer.get();
+        // SAFETY: the task owns the canonical record and its domain's forest.
+        unsafe {
+            let source = (*parent.links()).live;
+            let live = super::Live {
+                owner: source.owner,
+                inbox: source.inbox,
+                capacity: ISOLATE_CELL,
+                parent: Some(parent),
+            };
+            let domain = parent.0.as_ref().domain;
+            let forest = &mut *domain.as_ref().expanded().forest.get();
+            forest.retain(parent);
+            let payer = forest.take(domain, live);
             let record = &mut *payer.local();
             record.available = 0;
             record.outstanding = ISOLATE_CELL;
+            (payer, Payer::finish_reserved)
         }
-        Ok(ReservedPayer {
-            payer,
-            finish: Payer::finish_reserved,
-        })
     }
 }

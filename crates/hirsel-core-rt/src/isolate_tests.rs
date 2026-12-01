@@ -306,6 +306,21 @@ fn caught_reserved_cell_dropped_on_foreign_thread_returns_bytes_to_parent() {
 }
 
 #[test]
+fn a_stopped_task_returns_its_open_isolate_cell_to_the_shared_limit() {
+    // A run stop passes an open isolate (FAIL-16): the task's Context drops
+    // inside the isolate and its bound. The limit it shares with the spawning
+    // context outlives it and must get back every byte: the bound's room and
+    // the isolate's cell.
+    let parent = context::new(1024);
+    let before = parent.available();
+    let mut child = context::with_funding(parent.current.clone(), context::default_keys());
+    child.limit_enter(256).unwrap();
+    assert!(unsafe { hirsel_core_isolate_enter(&mut child) }.entered);
+    drop(child);
+    assert_eq!(parent.available(), before);
+}
+
+#[test]
 fn context_drop_after_task_start_releases_heap_without_orphaning() {
     let mut context = context::new(4096);
     causes::task_start(&mut context).unwrap();
