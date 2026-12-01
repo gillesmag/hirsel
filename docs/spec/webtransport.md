@@ -102,10 +102,10 @@ pub fn close(mut w: Endpoint, mut e: quic.Endpoint, s: SessionHandle, code: u32,
 pub fn dropped_datagrams(w: Endpoint) -> u64
 
 pub opaque type BrowserIdentity
-pub type CertificateError = Lifetime | Rotation | Key(KeyError) | Certificate(std.x509_build.BuildError) | State | Quic(quic.QuicError)
+pub type CertificateError = Lifetime | Rotation | Key(KeyError) | Certificate(std.x509_build.BuildError) | State | Quic(quic.QuicError) | Kept(std.rotate.Kept)
 pub fn browser_identity(w: Endpoint, r: Random, serial: u64, name: String, not_before: std.time.Timestamp, not_after: std.time.Timestamp) -> Result[BrowserIdentity, CertificateError]
-pub fn browser_server(mut w: Endpoint, r: Random, take config: quic.EndpointConfig, take current: BrowserIdentity, take next: BrowserIdentity) -> Result[quic.Endpoint, CertificateError]
-pub fn rotate(mut w: Endpoint, mut e: quic.Endpoint, take next: BrowserIdentity) -> Result[(), CertificateError]
+pub fn browser_server(mut w: Endpoint, r: Random, now: std.time.Timestamp, take config: quic.EndpointConfig, take current: BrowserIdentity, take next: BrowserIdentity) -> Result[quic.Endpoint, CertificateError] waits
+pub fn rotate(mut w: Endpoint, mut e: quic.Endpoint, r: Random, now: std.time.Timestamp, take next: BrowserIdentity) -> Result[(), CertificateError] waits
 pub fn certificate_rotation_at(w: Endpoint) -> Option[i64]
 pub fn certificate_hashes(w: Endpoint) -> List[quic.handshake.Pin]
 ```
@@ -276,7 +276,9 @@ address in subjectAltName.
 the Unix second before which the server rotates. The deadline derives from the credential's
 validity and [`place.webtransport.cert_rotate`](../operator-settings.md#place-webtransport-cert-rotate).
 An explicit age at or after expiry refuses before minting a key. `rotate` promotes the next identity for new handshakes
-and installs the supplied successor, under the rotation lifecycle of [TLS-10](tls.md#tls-10-rotation). Established connections retain their identity.
+and installs the supplied successor, under the rotation lifecycle of [TLS-10](tls.md#tls-10-rotation):
+`browser_server` and `rotate` pass each next identity through `std.rotate.admit` at `now`
+before announcing it, and a refused one returns `Kept` and changes nothing. Established connections retain their identity.
 A new connection pinned only to the retired certificate receives `Refused(Pin)`.
 
 ## Settings

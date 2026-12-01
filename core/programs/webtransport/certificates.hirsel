@@ -4,12 +4,13 @@ const MAX_CERT_SECONDS: i64 = 14 * 86400
 const ROTATE_SECONDS: i64 = 13 * 86400
 
 pub type CertificateError = Lifetime | Rotation | Key(KeyError) | Certificate(
-    std.x509_build.BuildError) | State | Quic(quic.QuicError)
+    std.x509_build.BuildError) | State | Quic(quic.QuicError) | Kept(std.rotate.Kept)
 
-pub opaque type BrowserIdentity {
+pub opaque type BrowserIdentity: send {
     identity: quic.handshake.Identity,
     digest: Inline[u8, 32],
-    rotate_at: i64
+    rotate_at: i64,
+    not_after: i64
 }
 
 type BrowserRotation {
@@ -65,39 +66,46 @@ pub fn browser_identity(w: Endpoint, r: Random, serial: u64, name: String,
     list.push(mut chain, take der)
     let identity: quic.handshake.Identity = Identity(chain: take chain, key: take identity_key,
         alg: P256)
-    Ok(BrowserIdentity(identity: take identity, digest: digest, rotate_at: first_second + age))
+    Ok(BrowserIdentity(identity: take identity, digest: digest, rotate_at: first_second + age,
+        not_after: end))
 }
 
-/// Start a QUIC server with the current identity and publish both certificate pins.
-pub fn browser_server(mut w: Endpoint, r: Random, take config: quic.EndpointConfig,
-    take current: BrowserIdentity, take next: BrowserIdentity) -> Result[quic.Endpoint,
-    CertificateError] {
+/// Start a QUIC server with the current identity and publish both certificate pins. The
+/// next identity is admitted (TLS-10) before it is announced, so rotate installs only
+/// proven material.
+pub fn browser_server(mut w: Endpoint, r: Random, now: std.time.Timestamp,
+    take config: quic.EndpointConfig, take current: BrowserIdentity, take next: BrowserIdentity) ->
+    Result[quic.Endpoint, CertificateError] waits {
     if let Some(_) = w.certificates {
         return Error(State)
     }
     if current.digest == next.digest {
         return Error(State)
     }
-    let BrowserIdentity(identity: take identity, digest: digest, rotate_at: due) = take current
+    let admitted = admit_identity(r, now, take next)?
+    let BrowserIdentity(identity: take identity, digest: digest, rotate_at: due, ..) = take current
     let mut profiles: List[quic.ListenerProfile] = list.with_capacity(1)
     list.push(mut profiles, quic.ListenerProfile(identity: take identity, transport: transport(w)))
     let server = match quic.endpoint(r, take config, take profiles) {
         Ok(take q) => take q,
         Error(err) => return Error(Quic(err)),
     }
-    w.certificates = Some(BrowserRotation(current: digest, rotate_at: due, next: take next))
+    w.certificates = Some(BrowserRotation(current: digest, rotate_at: due, next: take admitted))
     Ok(take server)
 }
 
 /// Old connections keep their TLS state. Only new connections use the promoted identity.
-pub fn rotate(mut w: Endpoint, mut e: quic.Endpoint, take next: BrowserIdentity) -> Result[(),
-    CertificateError] {
+/// The successor is admitted (TLS-10) before it replaces the announced next identity; a
+/// refused one returns Kept and changes nothing.
+pub fn rotate(mut w: Endpoint, mut e: quic.Endpoint, r: Random, now: std.time.Timestamp,
+    take next: BrowserIdentity) -> Result[(), CertificateError] waits {
     if let Some(mut pair) = w.certificates {
         if next.digest == pair.next.digest || next.digest == pair.current {
             return Error(State)
         }
-        let BrowserIdentity(identity: take identity, digest: digest, rotate_at: due) = replace(
-            mut pair.next, take next)
+        let admitted = admit_identity(r, now, take next)?
+        let BrowserIdentity(identity: take identity, digest: digest, rotate_at: due, ..) = replace(
+            mut pair.next, take admitted)
         quic.set_identity(mut e, "h3", take identity) ?=> |refused| Quic(refused)
         pair.current = digest
         pair.rotate_at = due
@@ -122,4 +130,53 @@ pub fn certificate_hashes(w: Endpoint) -> List[quic.handshake.Pin] {
         list.push(mut pins, Cert(pair.next.digest))
     }
     take pins
+}
+
+// TLS-10's proof of use for a browser identity: its key signs a fresh probe that the leaf's
+// public key verifies.
+fn admit_identity(r: Random, now: std.time.Timestamp, take next: BrowserIdentity) -> Result[
+    BrowserIdentity, CertificateError] waits {
+    let expires_ns = unix_ns(next.not_after)
+    let proof = scoped fn(candidate: BrowserIdentity) -> Result[(), std.rotate.ProofError] {
+        signs_probe(r, candidate.identity)
+    }
+    match std.rotate.admit(take next, proof, expires_ns, unix_ns(std.time.unix_secs(now))) {
+        Ok(take admitted) => Ok(take admitted),
+        Error(kept) => Error(Kept(kept)),
+    }
+}
+
+fn unix_ns(seconds: i64) -> u64 {
+    if seconds <= 0 {
+        return 0
+    }
+    let whole: u64 = int.narrow(seconds)
+    int.saturating_mul(whole, 1000000000u64)
+}
+
+fn signs_probe(r: Random, identity: quic.handshake.Identity) -> Result[(), std.rotate.ProofError] {
+    match view identity {
+        Identity(chain, key, ..) => signs_probe_with(r, chain, key),
+    }
+}
+
+fn signs_probe_with(r: Random, chain: List[Bytes], key: Secret) -> Result[(),
+    std.rotate.ProofError] {
+    if list.len(chain) == 0 {
+        return Error(Refused(string.from("no leaf certificate")))
+    }
+    let P256(point) = std.x509_key.read(chain[0]) else {
+        return Error(Refused(string.from("leaf key is not P-256")))
+    }
+    let mut probe: Bytes = list.with_capacity(32)
+    host.random(r, mut probe)
+    let mut signature: Bytes = list.with_capacity(64)
+    if let Error(_) = secret.sign(key, P256, r, probe, mut signature) {
+        return Error(Refused(string.from("identity key cannot sign")))
+    }
+    if p256.verify(point, probe, signature) {
+        Ok(())
+    } else {
+        Error(Refused(string.from("probe signature does not verify under the leaf")))
+    }
 }

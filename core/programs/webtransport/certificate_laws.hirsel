@@ -54,7 +54,7 @@ fn old_only(both: List[quic.handshake.Pin]) -> List[quic.handshake.Pin] {
 /// existing connections' state, or serve a certificate browsers reject for lifetime.
 /// oracle: W3C WebTransport §6.4 and QUIC-3's any-pin rule, on four distinct connections.
 @test
-fn certificate_rotation_accepts_either() -> Result[(), ()] {
+fn certificate_rotation_accepts_either() -> Result[(), ()] waits {
     let l = limits(1024, 4, false)
     for age in[0u32, 14u32 * 86400u32] {
         if let Error(CertRotate) = test_endpoint(clone(l), webtransport.Settings(early_expiry: None,
@@ -74,8 +74,9 @@ fn certificate_rotation_accepts_either() -> Result[(), ()] {
     }
     let current = result.unwrap(certificate(wt, 102, 14))
     let next = result.unwrap(certificate(wt, 103, 14))
-    let q = result.unwrap(webtransport.browser_server(mut wt, provide.random(17), endpoint_config(),
-        take current, take next))
+    let now = option.unwrap(std.time.from_unix(CERT_START, 0))
+    let q = result.unwrap(webtransport.browser_server(mut wt, provide.random(17), now,
+        endpoint_config(), take current, take next))
     if webtransport.certificate_rotation_at(wt) != Some(CERT_START + 12 * DAY) {
         fail("the configured rotation deadline is at 12 days")
     }
@@ -87,7 +88,8 @@ fn certificate_rotation_accepts_either() -> Result[(), ()] {
     let mut first = take first_client
     let _ = fresh_rotation_client(mut server, old_only(before), 24212, true)
     let successor = result.unwrap(certificate(server.wt, 104, 14))
-    result.unwrap(webtransport.rotate(mut server.wt, mut server.q, take successor))
+    result.unwrap(webtransport.rotate(mut server.wt, mut server.q, provide.random(18), now,
+        take successor))
     let after = webtransport.certificate_hashes(server.wt)
     expect(list.len(after), 2, "both pins are still published after rotation")
     if let (Cert(want), Cert(got)) = (before[1], after[0]) {

@@ -190,7 +190,7 @@ pub fn release_grant(e: Endpoint, c: ConnectionHandle) -> Option[u64]
 `quic.handshake` declares the identity and pin types.
 
 ```hirsel signatures quic/handshake
-pub type Identity = Identity(chain: List[Bytes], key: Secret, alg: SignAlg)
+pub type Identity: send = Identity(chain: List[Bytes], key: Secret, alg: SignAlg)
 pub type Pin = Spki(Inline[u8, 32]) | Cert(Inline[u8, 32])
 ```
 

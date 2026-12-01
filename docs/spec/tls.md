@@ -2182,20 +2182,31 @@ lifecycle, implemented once in std's `rotate` module. A **material** is the valu
 rotates together with what a holder needs to use it: a chain and its key, a credential
 set, a key set.
 
-```hirsel unbuilt
+```hirsel core
 // package std, module rotate
 pub type ProofError: send = Refused(String) | TimedOut
 pub type Kept: send = Unproven(ProofError) | Expired
-pub type Proof[M] = fn(M) -> Result[(), ProofError] waits
+pub type Proof[M] = scoped fn(M) -> Result[(), ProofError] waits
 
-pub fn install[M](slot: Latest[M], take next: M, proof: Proof[M], expires_ns: u64, now_ns: u64) -> Result[(), Kept] waits
+pub fn admit[M: send](take next: M, proof: Proof[M], expires_ns: u64, now_ns: u64) -> Result[M, Kept] waits
 ```
 
-`install` runs `proof(next)`. On `Ok` with `now_ns < expires_ns` it publishes `next` to
-`slot` and returns `Ok`. Otherwise it drops `next`, leaves `slot` as it is, and says why:
-`Unproven(e)` for a failed proof, `Expired` for a replacement that had already expired.
-It reads no clock: the caller supplies `now_ns`, and `expires_ns` is `u64` max for
-material that does not expire.
+`admit` decides whether `next` may replace its owner's material, and the owner installs
+what it returns. With `now_ns` at or past `expires_ns` it drops `next` and returns
+`Expired` without running the proof. Otherwise it runs `proof(next)` once: on `Ok` it
+returns `next`, and on an error it drops `next` and returns `Unproven(e)`. A refused
+`next` leaves the owner's material as it is. `admit` reads no clock: the caller supplies
+`now_ns`, and `expires_ns` is `u64` max for material that does not expire. The proof is a
+scoped callback, so it can use the owner's network, pool and keys for the one call.
+A `Latest` cannot hold a `Secret` ([CONC-13](tasks.md#conc-13-latest), [OWN-4](ownership.md#own-4-bounds)),
+so `admit` returns the material rather than publishing it. Each owner installs only what
+`admit` returned:
+
+| owner | installs with |
+|---|---|
+| the object client (TLS-7) | its lane's `AuthState`, and each lane's refresh channel from the renewal task |
+| the WebTransport endpoint | `quic.set_identity`, for an identity that `browser_server` or `rotate` admitted |
+| the JWKS refresher | `latest.publish` of the verifier's seed |
 
 The five rules:
 

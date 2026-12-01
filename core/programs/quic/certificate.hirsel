@@ -1,6 +1,6 @@
 pub type Pin = Spki(Inline[u8, 32]) | Cert(Inline[u8, 32])
 
-pub type Identity = Identity(chain: List[Bytes], key: Secret, alg: SignAlg)
+pub type Identity: send = Identity(chain: List[Bytes], key: Secret, alg: SignAlg)
 
 fn check_pins(certificate: Bytes, pins: List[Pin]) -> Result[Pin, Error] {
     let mut cert: Option[Inline[u8, 32]] = None

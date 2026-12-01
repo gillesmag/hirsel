@@ -1351,10 +1351,10 @@ type Restore: send {
 
 fn validate_credentials(n: Net, server: Endpoint, c: Clock, pool: Sender[PoolMessage],
     lease: Receiver[PoolReply], index: u64, bucket_path: String, proposed: AuthState, deadline: u64,
-    mut wire: WireBuffers, mut counts: RequestCounts) -> bool waits {
+    mut wire: WireBuffers, mut counts: RequestCounts) -> Result[(), rotate.ProofError] waits {
     counts.jobs = int.saturating_add(counts.jobs, 1)
     if host.mono_ns(c) >= deadline {
-        return false
+        return Error(TimedOut)
     }
     let mut probe = new_job(S3Head, string.from(bucket_path), list.new(), deadline)
     let keys = sigv4.share_keys(proposed.signer)
@@ -1362,7 +1362,7 @@ fn validate_credentials(n: Net, server: Endpoint, c: Clock, pool: Sender[PoolMes
         proposed.credentials.access_key_id, proposed.credentials.session_token, c, 0, None, 0,
         MAX_U64, object_request.empty_tag(), mut wire) {
         Ok(take req) => take req,
-        Error(_) => return false,
+        Error(_) => return Error(Refused(string.from("cannot sign the bucket HEAD"))),
     }
     let connection = connect_pool(n, server, c, pool, lease, index, deadline)
     let mut successful = false
@@ -1382,10 +1382,15 @@ fn validate_credentials(n: Net, server: Endpoint, c: Clock, pool: Sender[PoolMes
     }
     object_request.count_attempt(mut counts, seen, false, successful)
     reclaim_request(mut wire, take request)
-    successful
+    if successful {
+        return Ok(())
+    }
+    Error(Refused(string.from("the signed bucket HEAD was refused")))
 }
 
-fn validate(mut checker: Restore, proposed: AuthState, deadline: u64) -> bool waits {
+// TLS-10's proof of use for bucket credentials: a signed bucket HEAD answered 2xx.
+fn validate(mut checker: Restore, proposed: AuthState, deadline: u64) -> Result[(),
+    rotate.ProofError] waits {
     let path = request_path(checker.config, "", true)
     let valid = validate_credentials(checker.network, checker.server, checker.clock, checker.pool,
         checker.lease, checker.index, path, proposed, deadline, mut checker.wire,
@@ -1396,16 +1401,16 @@ fn validate(mut checker: Restore, proposed: AuthState, deadline: u64) -> bool wa
 
 fn adopt(mut checker: Restore, mut active: AuthState, take offered: cred.Credentials,
     deadline: u64) -> bool waits {
-    if cred.expired(checker.clock, offered.expires_ns) {
+    let Ok(candidate) = auth_state(checker.clock, checker.config.aws_region, take offered) else {
         return false
     }
-    let candidate = match auth_state(checker.clock, checker.config.aws_region, take offered) {
-        Ok(take state) => take state,
-        Error(_) => return false,
+    let expires_ns = candidate.credentials.expires_ns
+    let now_ns = int.saturating_mul(host.wall_ms(checker.clock), 1000000u64)
+    let proof = scoped fn(proposed: AuthState) -> Result[(), rotate.ProofError] waits {
+        validate(mut checker, proposed, deadline)
     }
-    if validate(mut checker, candidate, deadline) && !cred.expired(checker.clock,
-        candidate.credentials.expires_ns) {
-        active = take candidate
+    if let Ok(take admitted) = rotate.admit(take candidate, proof, expires_ns, now_ns) {
+        active = take admitted
         return true
     }
     false
@@ -1459,40 +1464,33 @@ fn renew_lane(mut lane: Lane, deadline: u64) -> bool waits {
     let Some(source) = lane.source else {
         return false
     }
-    let set = match cred.credentials(source, At(lane.clock, deadline)) {
-        Ok(take fresh) => take fresh,
-        Error(_) => return false,
-    }
-    if cred.expired(lane.clock, set.expires_ns) {
+    let Ok(set) = cred.credentials(source, At(lane.clock, deadline)) else {
         return false
     }
-    let candidate = match auth_state(lane.clock, lane.region_name, take set) {
-        Ok(take new_state) => take new_state,
-        Error(_) => return false,
+    let Ok(candidate) = auth_state(lane.clock, lane.region_name, take set) else {
+        return false
     }
+    let expires_ns = candidate.credentials.expires_ns
+    let now_ns = int.saturating_mul(host.wall_ms(lane.clock), 1000000u64)
     let i = object_request.request_index(ValidateCredentials)
-    if validate_credentials(lane.network, lane.server, lane.clock, lane.pool, lane.lease,
-        lane.index, lane.bucket_path, candidate, deadline, mut lane.wire,
-        mut lane.counts.rows[i]) && !cred.expired(lane.clock, candidate.credentials.expires_ns) {
-        lane.auth = take candidate
+    let proof = scoped fn(proposed: AuthState) -> Result[(), rotate.ProofError] waits {
+        validate_credentials(lane.network, lane.server, lane.clock, lane.pool, lane.lease,
+            lane.index, lane.bucket_path, proposed, deadline, mut lane.wire, mut lane.counts.rows[i])
+    }
+    if let Ok(take admitted) = rotate.admit(take candidate, proof, expires_ns, now_ns) {
+        lane.auth = take admitted
         return true
     }
     false
 }
 
 fn take_refresh(mut lane: Lane) {
-    let update: Option[cred.Credentials] = match lane.refresh {
-        Some(rx) => {
-            match channel.try_receive(rx) {
-                Ok(take fresh) => Some(take fresh),
-                Error(_) => None,
-            }
-        },
-        None => None,
+    let received = match lane.refresh {
+        Some(rx) => channel.try_receive(rx),
+        None => return,
     }
-    if let Some(take latest_set) = take update {
-        if latest_set.expires_ns >= lane.auth.credentials.expires_ns && !cred.expired(lane.clock,
-            latest_set.expires_ns) {
+    if let Ok(take latest_set) = take received {
+        if latest_set.expires_ns >= lane.auth.credentials.expires_ns {
             if let Ok(take state) = auth_state(lane.clock, lane.region_name, take latest_set) {
                 lane.auth = take state
             }

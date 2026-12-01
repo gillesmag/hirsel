@@ -238,10 +238,18 @@ fn usable(text: String) -> Result[std.jwt.PublicKeys, ConfigError] {
         Ok(take k) => take k,
         Error(e) => return Error(Document(e)),
     }
-    if std.jwt.public_len(keys) == 0u64 {
+    if let Error(_) = holds_usable_key(keys) {
         return Error(NoUsableKey)
     }
     Ok(take keys)
+}
+
+// TLS-10's proof of use for a JWKS: the parsed set holds a usable key.
+fn holds_usable_key(keys: std.jwt.PublicKeys) -> Result[(), std.rotate.ProofError] {
+    if std.jwt.public_len(keys) == 0u64 {
+        return Error(Refused(string.from("no usable key")))
+    }
+    Ok(())
 }
 
 // Checks the configuration, then publishes a Static set once, or starts the refresher and
@@ -372,10 +380,13 @@ fn refresh_once(cl: std.http_client.Client, issuer: Issuer, source: RemoteSource
     let Ok(text) = string.from_utf8(take body) else {
         return false
     }
-    let Ok(keys) = usable(text) else {
+    let Ok(parsed) = std.jwt.jwks_public(text) else {
         return false
     }
     let at = host.mono_ns(clock)
+    let Ok(keys) = std.rotate.admit(take parsed, holds_usable_key, 18446744073709551615u64, at) else {
+        return false
+    }
     let confirmed = int.saturating_add(int.saturating_add(source.every_ms, source.every_ms / 10u64),
         source.fetch_ms)
     latest.publish(root, arc.new(Seed(issuer: clone(issuer), clock: clock, keys: Some(take keys),
