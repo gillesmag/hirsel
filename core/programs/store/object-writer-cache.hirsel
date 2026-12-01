@@ -1,110 +1,72 @@
-const PACK_CACHE_INCOMING: String = "incoming"
-
-const PACK_CACHE_CHECKPOINT: String = "checkpoint-incoming"
-
-// A fixed listing buffer keeps RAM independent of the directory's capacity.
-fn pack_cache_scan(d: Dir, requested: u64, evict: bool) -> Result[u64, types.Failure] waits {
-    let mut listing = manifest.disk_io(host.entries(d, None))?
-    let mut buf = manifest.disk_read_buffer(1024)?
-    let mut remaining = requested
-    let mut total = 0u64
-    // Unbounded: directory entry batches until the host reports none.
-    loop forever {
-        list.clear(mut buf)
-        if manifest.disk_io(host.next_entries(mut listing, mut buf))? == 0 {
-            return Ok(if evict {
-                remaining
-            } else {
-                total
-            })
-        }
-        let mut offset = 0u64
-        while offset < list.len(buf) limit list.len(buf) {
-            let kind = buf[offset]
-            let size: u16 = list.word_le(buf, offset + 1)
-            let from = offset + 3
-            offset = from + int.widen(size)
-            if kind == 1u8 || kind == 2u8 || size < 60u16 || size > 104u16 || buf[from] != b'p' ||
-                (size > 60u16 && buf[from + 60] != b'-') {
-                continue
-            }
-            let path = types.capacity(bound bytes 104 {
-                string.from_utf8(clone(list.slice(buf, from, offset)))
-            })?
-            let Ok(take name) = take path else {
-                continue
-            }
-            if let None = history_parse_name(string.slice(name, 0, 60)) {
-                continue
-            }
-            let status = manifest.disk_io(host.stat(d, name))?
-            let File = status.kind else {
-                continue
-            }
-            if evict {
-                manifest.disk_io(host.remove(d, name))?
-                remaining = remaining - order.min(remaining, status.size)
-                if remaining == 0 {
-                    return Ok(0)
-                }
-            } else {
-                total = int.saturating_add(total, status.size)
-            }
-        }
-    }
-}
-
-// The open checkpoint descriptor holds its staging lock through the scan.
+// The cache files another owner staged: a live checkpoint holds its lock, and
+// a dead one's file is removed. Opened by name, so no listing is needed.
 fn pack_cache_checkpoint_reserved(d: Dir) -> Result[u64, types.Failure] waits {
-    let status = match host.stat(d, PACK_CACHE_CHECKPOINT) {
-        Ok(status) => status,
+    let mut file = match host.open(d, pager.PACK_CACHE_CHECKPOINT, Read) {
+        Ok(take opened) => take opened,
         Error(NotFound) => return Ok(0),
         Error(problem) => return Error(Io(problem)),
     }
-    let mut file = manifest.disk_io(host.open(d, PACK_CACHE_CHECKPOINT, ReadWrite))?
+    let status = manifest.disk_io(host.stat_file(mut file))?
     if !manifest.disk_io(host.try_lock(mut file))? {
         return Ok(status.size)
     }
-    manifest.disk_io(host.remove(d, PACK_CACHE_CHECKPOINT))?
+    manifest.disk_io(host.close(take file))?
+    manifest.disk_io(host.remove(d, pager.PACK_CACHE_CHECKPOINT))?
     Ok(0)
 }
 
-fn pack_cache_room(cache: pager.ObjectsCache, incoming: u64, reserved: u64) -> Result[(),
+// Under the mutation lock: brings the index up to date and evicts until
+// `width` more bytes fit beside `reserved` staged bytes.
+fn pack_cache_room(mut index: pager.PackCacheIndex, width: u64, reserved: u64) -> Result[bool,
     types.Failure] waits {
     // Only a cancelled or crashed writer can leave the short staging file here.
-    match host.remove(cache.dir, PACK_CACHE_INCOMING) {
+    match host.remove(index.cache.dir, pager.PACK_CACHE_INCOMING) {
         Ok(()) => (),
         Error(NotFound) => (),
         Error(problem) => return Error(Io(problem)),
     }
-    let Some(available) = int.checked_sub(cache.capacity_bytes - incoming, reserved) else {
-        return Error(Io(NotFound))
-    }
-    let used = pack_cache_scan(cache.dir, 0, false)?
-    if used > available {
-        if pack_cache_scan(cache.dir, used - available, true)? != 0 {
-            return Error(Io(NotFound))
-        }
-    }
-    Ok(())
+    pager.pack_cache_sync(mut index)?
+    pager.pack_cache_bump(mut index)?
+    pager.pack_cache_make_room(mut index, width, reserved)
 }
 
-fn pack_cache_trim(cache: pager.ObjectsCache) waits {
-    if let Some(take locked) = history.pack_cache_lock(cache.dir) {
-        if let Ok(reserved) = pack_cache_checkpoint_reserved(cache.dir) {
-            let _ = pack_cache_room(cache, 0, reserved)
+// The owner's index over the narrowed objects-cache directory: one listing,
+// then eviction down to the capacity left beside a live checkpoint.
+pub fn pack_cache_open_index(directory: Option[pager.ObjectsCache]) -> Option[
+    pager.PackCacheIndex] waits {
+    let Some(local) = directory else {
+        return None
+    }
+    let mut index = pager.pack_cache_index(local)
+    if let Some(take locked) = history.pack_cache_lock(local.dir) {
+        if let Ok(reserved) = pack_cache_checkpoint_reserved(local.dir) {
+            if let Ok(()) = pager.pack_cache_sync(mut index) {
+                if pager.pack_cache_used(index) > local.capacity_bytes - order.min(reserved,
+                    local.capacity_bytes) {
+                    if let Ok(()) = pager.pack_cache_bump(mut index) {
+                        let _ = pager.pack_cache_make_room(mut index, 0, reserved)
+                    }
+                }
+            }
         }
         drop(take locked)
     }
+    Some(take index)
 }
 
-fn pack_cache_publish(d: Dir, staging: String, path: String, take file: HostFile) waits {
-    if let Ok(()) = host.close(take file) {
-        let _ = host.rename(d, staging, path)
+fn pack_cache_publish(d: Dir, staging: String, path: String, take file: HostFile) -> bool waits {
+    if let Error(_) = host.close(take file) {
+        return false
+    }
+    match host.rename(d, staging, path) {
+        Ok(()) => true,
+        Error(_) => false,
     }
 }
 
-fn pack_cache_write(cache: pager.ObjectsCache, path: String, raw: Bytes, with_trailer: bool) waits {
+// Publishes `raw` (and its xxh3 trailer for a span) as the file for `key`.
+pub fn pack_cache_write(mut index: pager.PackCacheIndex, key: pager.PackCacheKey, raw: Bytes,
+    with_trailer: bool) waits {
     let trailer = if with_trailer {
         8u64
     } else {
@@ -113,43 +75,51 @@ fn pack_cache_write(cache: pager.ObjectsCache, path: String, raw: Bytes, with_tr
     let Some(width) = int.checked_add(list.len(raw), trailer) else {
         return
     }
-    let Some((take locked, take staging)) = pack_cache_stage(cache, PACK_CACHE_INCOMING,
+    let Ok(path) = pager.pack_cache_name(key) else {
+        return
+    }
+    let Some((take locked, take staging)) = pack_cache_stage(mut index, pager.PACK_CACHE_INCOMING,
         width) else {
         return
     }
     let mut file = take staging
     if history.pack_cache_write_payload(mut file, raw, with_trailer) {
-        pack_cache_publish(cache.dir, PACK_CACHE_INCOMING, path, take file)
+        if pack_cache_publish(index.cache.dir, pager.PACK_CACHE_INCOMING, path, take file) {
+            if let Error(_) = pager.pack_cache_published(mut index, key, width) {
+                let _ = host.remove(index.cache.dir, path)
+            }
+        }
     }
-    let _ = host.remove(cache.dir, PACK_CACHE_INCOMING)
+    let _ = host.remove(index.cache.dir, pager.PACK_CACHE_INCOMING)
     drop(take locked)
 }
 
-fn pack_cache_stage(cache: pager.ObjectsCache, staging: String, width: u64) -> Option[(
+fn pack_cache_stage(mut index: pager.PackCacheIndex, staging: String, width: u64) -> Option[(
     std.file.Lock, HostFile)] waits {
-    if width > cache.capacity_bytes {
+    if width > index.cache.capacity_bytes {
         return None
     }
-    let Some(take locked) = history.pack_cache_lock(cache.dir) else {
+    let Some(take locked) = history.pack_cache_lock(index.cache.dir) else {
         return None
     }
-    let Ok(reserved) = pack_cache_checkpoint_reserved(cache.dir) else {
+    let Ok(reserved) = pack_cache_checkpoint_reserved(index.cache.dir) else {
         return None
     }
-    if staging == PACK_CACHE_CHECKPOINT && reserved != 0 {
+    if staging == pager.PACK_CACHE_CHECKPOINT && reserved != 0 {
         return None
     }
-    if let Error(_) = pack_cache_room(cache, width, reserved) {
+    let Ok(true) = pack_cache_room(mut index, width, reserved) else {
         return None
     }
-    let Ok(take file) = host.open(cache.dir, staging, CreateNew) else {
+    let Ok(take file) = host.open(index.cache.dir, staging, CreateNew) else {
         return None
     }
     Some((take locked, take file))
 }
 
-fn pack_cache_stage_checkpoint(cache: pager.ObjectsCache, width: u64) -> Option[HostFile] waits {
-    let Some((take locked, take staging)) = pack_cache_stage(cache, PACK_CACHE_CHECKPOINT,
+fn pack_cache_stage_checkpoint(mut index: pager.PackCacheIndex, width: u64) -> Option[
+    HostFile] waits {
+    let Some((take locked, take staging)) = pack_cache_stage(mut index, pager.PACK_CACHE_CHECKPOINT,
         width) else {
         return None
     }
@@ -162,27 +132,41 @@ fn pack_cache_stage_checkpoint(cache: pager.ObjectsCache, width: u64) -> Option[
             return Some(take file)
         }
     }
-    let _ = host.remove(cache.dir, PACK_CACHE_CHECKPOINT)
+    let _ = host.remove(index.cache.dir, pager.PACK_CACHE_CHECKPOINT)
     drop(take locked)
     None
 }
 
-fn pack_cache_finish_checkpoint(cache: pager.ObjectsCache, path: String, take file: HostFile,
-    verified: bool) waits {
-    if let Some(take locked) = history.pack_cache_lock(cache.dir) {
+fn pack_cache_finish_checkpoint(mut index: pager.PackCacheIndex, item: pages.HistoryRef,
+    path: String, take file: HostFile, verified: bool) waits {
+    if let Some(take locked) = history.pack_cache_lock(index.cache.dir) {
         if verified {
-            pack_cache_publish(cache.dir, PACK_CACHE_CHECKPOINT, path, take file)
+            if let Ok(()) = pager.pack_cache_sync(mut index) {
+                if let Ok(()) = pager.pack_cache_bump(mut index) {
+                    if pack_cache_publish(index.cache.dir, pager.PACK_CACHE_CHECKPOINT, path,
+                        take file) {
+                        let key = pager.pack_cache_key(item, 0, item.len)
+                        if let Error(_) = pager.pack_cache_published(mut index, key, item.len) {
+                            let _ = host.remove(index.cache.dir, path)
+                        }
+                    }
+                }
+            }
         }
-        let _ = host.remove(cache.dir, PACK_CACHE_CHECKPOINT)
+        let _ = host.remove(index.cache.dir, pager.PACK_CACHE_CHECKPOINT)
         drop(take locked)
     }
 }
 
 fn history_read_pack(mut client: std.object.Client, path: String, reference: pages.HistoryRef,
-    cache: pager.ObjectsCache, mut raw: Bytes, deadline: u64) -> Result[(), types.Failure] waits {
-    if history.pack_cache_read(cache, path, reference.len, Some(reference.digest), mut raw) {
+    mut index: pager.PackCacheIndex, mut raw: Bytes, deadline: u64) -> Result[(),
+    types.Failure] waits {
+    let key = pager.pack_cache_key(reference, 0, reference.len)
+    if history.pack_cache_read(index.cache, path, reference.len, Some(reference.digest), mut raw) {
+        pager.pack_cache_touch(mut index, key)
         return Ok(())
     }
+    pager.pack_cache_forget(mut index, key)
     list.clear(mut raw)
     match history.history_fetch(mut client, path, mut raw, deadline) {
         Ok(_) => (),
@@ -190,6 +174,6 @@ fn history_read_pack(mut client: std.object.Client, path: String, reference: pag
         Error(take problem) => return Error(take problem),
     }
     history.history_object_digest(path, reference, raw)?
-    pack_cache_write(cache, path, raw, false)
+    pack_cache_write(mut index, key, raw, false)
     Ok(())
 }

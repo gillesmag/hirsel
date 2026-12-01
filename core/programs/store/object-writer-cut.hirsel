@@ -1,5 +1,5 @@
 fn upload_cut_pack(mut client: std.object.Client, id: types.StoreKey, epoch: u64, kind: u8,
-    seq: u64, mut wire: Bytes, cache: Option[pager.ObjectsCache],
+    seq: u64, mut wire: Bytes, mut cache: Option[pager.PackCacheIndex],
     mut workspace: history.HistoryBuffers, deadline: u64) -> Result[pages.HistoryRef,
     types.Failure] waits {
     history.history_copy_header(mut wire, format.DiskContext(store: id, role: 3, seq: seq), epoch,
@@ -7,23 +7,23 @@ fn upload_cut_pack(mut client: std.object.Client, id: types.StoreKey, epoch: u64
     let item = history.history_new_ref(seq, epoch, wire)
     pager.history_fill_key(mut workspace.key, "p-", item)
     history.history_upload_pack(mut client, workspace.key, wire, mut workspace.compare, deadline)?
-    if let Some(local) = cache {
-        if item.len <= local.capacity_bytes {
-            pack_cache_write(local, workspace.key, wire, false)
+    if let Some(mut local) = cache {
+        if item.len <= local.cache.capacity_bytes {
+            pack_cache_write(mut local, pager.pack_cache_key(item, 0, item.len), wire, false)
         }
     }
     Ok(item)
 }
 
 fn history_write_pack_run(mut client: std.object.Client, id: types.StoreKey, epoch: u64, kind: u8,
-    cache: Option[pager.ObjectsCache], pack_layout: manifest.PackRun,
+    mut cache: Option[pager.PackCacheIndex], pack_layout: manifest.PackRun,
     mut known: manifest.PageLocations, mut pack_objects: Map[u64, pages.HistoryRef],
     mut buffers: manifest.PackBuffers, mut workspace: history.HistoryBuffers, deadline: u64) ->
     Result[(), types.Failure] waits {
     for pack in pack_layout.packs {
         manifest.encode_pack(id, pack_layout, pack, mut known, mut buffers.out)?
-        let item = upload_cut_pack(mut client, id, epoch, kind, pack.seq, mut buffers.out, cache,
-            mut workspace, deadline)?
+        let item = upload_cut_pack(mut client, id, epoch, kind, pack.seq, mut buffers.out,
+            mut cache, mut workspace, deadline)?
         map.insert(mut pack_objects, pack.seq, item)
     }
     Ok(())
@@ -59,17 +59,19 @@ fn history_write_page_cut_direct(mut client: std.object.Client, id: types.StoreK
     let mut known = take locations
     let mut packs = take uploaded
     let mut rows = take covered_packs
+    // One listing for the cut; its packs are recorded as they publish.
+    let mut index = pack_cache_open_index(cache)
     for pack in tiered {
         pager.write_tiered_body(id, pack, emitted, mut buffers.out)?
-        let item = upload_cut_pack(mut client, id, epoch, kind, pack.seq, mut buffers.out, cache,
-            mut workspace, deadline)?
+        let item = upload_cut_pack(mut client, id, epoch, kind, pack.seq, mut buffers.out,
+            mut index, mut workspace, deadline)?
         map.insert(mut packs, pack.seq, item)
     }
-    history_write_pack_run(mut client, id, epoch, kind, cache, blobs, mut known, mut packs,
+    history_write_pack_run(mut client, id, epoch, kind, mut index, blobs, mut known, mut packs,
         mut buffers, mut workspace, deadline)?
-    history_write_pack_run(mut client, id, epoch, kind, cache, data_pages, mut known, mut packs,
+    history_write_pack_run(mut client, id, epoch, kind, mut index, data_pages, mut known, mut packs,
         mut buffers, mut workspace, deadline)?
-    history_write_pack_run(mut client, id, epoch, kind, cache, lists.run_packs, mut known,
+    history_write_pack_run(mut client, id, epoch, kind, mut index, lists.run_packs, mut known,
         mut packs, mut buffers, mut workspace, deadline)?
     let mut cursor = std.omap.range(known.packs.values, Unbounded, Unbounded)
     // Unbounded: walks a cursor until its rows run out.

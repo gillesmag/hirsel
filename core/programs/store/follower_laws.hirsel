@@ -311,9 +311,10 @@ fn follower_destination_admission(tasks: Tasks, sim: BucketSim) -> Result[(), Er
         index: 0)
     // The longest object key has 60 bytes, rounded to 64.
     let key_room = option.unwrap(charge.round(60))
+    let mut uncached: Option[pager.PackCacheIndex] = None
     let bad = failure_result_from_rep(types.capacity(bound bytes key_room {
-        failure_result_from_rep(object_writer.history_load_data_pack(mut client, locator, due, None,
-            store_key_to_rep(store_key_from_rep(observed.store)), 1, pack, 1))
+        failure_result_from_rep(object_writer.history_load_data_pack(mut client, locator, due,
+            mut uncached, store_key_to_rep(store_key_from_rep(observed.store)), 1, pack, 1))
     }))?
     if let Error(Corrupt(Fault(why: Malformed, ..))) = bad {} else {
         fail("L85: the known format error consumed another key allocation")

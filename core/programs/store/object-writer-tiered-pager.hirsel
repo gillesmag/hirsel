@@ -47,14 +47,9 @@ fn run_tiered_pager(take launch: pager.TieredPagerStart) waits {
         PagerDirectory(d) => PagerLocal(d, None),
         PreviewDirectory(d, take preview) => PagerLocal(d, Some(take preview)),
         PreviewBucket(take requests, op_ms, cache, take preview) => PagerObjects(take requests,
-            op_ms, history.pack_cache_directory(cache), Some(take preview)),
-        PagerBucket(take requests, op_ms, cache) => {
-            let local = history.pack_cache_directory(cache)
-            if let Some(directory) = local {
-                pack_cache_trim(directory)
-            }
-            PagerObjects(take requests, op_ms, local, None)
-        },
+            op_ms, pack_cache_open_index(history.pack_cache_directory(cache)), Some(take preview)),
+        PagerBucket(take requests, op_ms, cache) => PagerObjects(take requests, op_ms,
+            pack_cache_open_index(history.pack_cache_directory(cache)), None),
     }
     let mut private_cache = pager.new_tiered_cache(shared)
     // Unbounded: the tiered pager task's service loop.
@@ -417,7 +412,7 @@ fn tiered_pager_frame_with_pack(mut input: pager.TieredPagerInput,
                     demand.next_stamp)
             })?
         },
-        PagerObjects(client, op_ms, cache, _) => {
+        PagerObjects(client, op_ms, mut cache, _) => {
             let item = option.unwrap(demand.object)
             let window = pager.tiered_bucket_range(path, demand.edge, item.len, demand.direction)?
             let deadline = if demand.deadline == 0 {
@@ -426,7 +421,7 @@ fn tiered_pager_frame_with_pack(mut input: pager.TieredPagerInput,
                 demand.deadline
             }
             let request = pager.TieredBucketGet(pack_ref: item, window, deadline)
-            let (_, take checked_frame) = read_checked_bucket_window(client, cache, request,
+            let (_, take checked_frame) = read_checked_bucket_window(client, mut cache, request,
                 scoped fn(raw: Bytes) -> Result[Arc[format.TieredFrame], types.Failure] {
                 manifest.disk_allocation(scoped fn() -> Result[Arc[format.TieredFrame],
                     types.Failure] {

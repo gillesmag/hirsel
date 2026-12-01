@@ -3,7 +3,7 @@ pub type TieredPagerSource: send = PagerDirectory(Dir) | PagerBucket(std.object.
     Option[ObjectsCache], PreviewRead)
 
 pub type TieredPagerInput = PagerLocal(Dir, Option[PreviewRead]) | PagerObjects(std.object.Opener,
-    u64, Option[ObjectsCache], Option[PreviewRead])
+    u64, Option[PackCacheIndex], Option[PreviewRead])
 
 pub fn pager_preview(input: TieredPagerInput) -> Option[View[PreviewRead] in input] {
     match input {

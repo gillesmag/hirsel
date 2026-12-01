@@ -58,47 +58,68 @@ pub fn read_tiered_bucket_windows(client: std.object.Opener, gets: List[pager.Ti
     Ok(take outcomes)
 }
 
-pub fn tiered_window_cache_key(request: pager.TieredBucketGet) -> Result[(String, Option[u64]),
-    types.Failure] {
-    if request.window.lo == 0 && request.window.hi == request.pack_ref.len {
-        return Ok((history_read_key("p-", request.pack_ref)?, Some(request.pack_ref.digest)))
-    }
-    types.capacity(bound bytes 104 {
-        let mut path = string.with_capacity(104)
-        pager.history_fill_key(mut path, "p-", request.pack_ref)
-        string.push(mut path, "-\(request.window.lo)-\(request.window.hi)")
-        (take path, None)
-    })
-}
-
-pub fn tiered_window_cached(cache: pager.ObjectsCache, request: pager.TieredBucketGet) -> Option[
-    Bytes] waits {
-    let width = request.window.hi - request.window.lo
-    if width > cache.capacity_bytes {
+// The cached bytes of a window: the whole pack, the exact span, or a span
+// that covers it (§13.2). An exact file checks its digest or trailer; a slice
+// of a covering file is checked by the caller's frame checks.
+pub fn tiered_window_cached(mut index: pager.PackCacheIndex, request: pager.TieredBucketGet) ->
+    Option[(Bytes, pager.PackCacheKey)] waits {
+    let item = request.pack_ref
+    let (lo, hi) = (request.window.lo, request.window.hi)
+    let width = hi - lo
+    if width > index.cache.capacity_bytes {
         return None
     }
-    let Ok((take path, expected)) = tiered_window_cache_key(request) else {
+    let Some(key) = pager.pack_cache_covering(index, item, lo, hi) else {
         return None
     }
-    let trailer = if expected == None {
-        8u64
-    } else {
-        0u64
+    let Ok(path) = pager.pack_cache_name(key) else {
+        return None
     }
-    let Ok(take buffer) = manifest.disk_read_buffer(width + trailer) else {
+    let (_, _, _, s, e) = key
+    let whole = e == pager.PACK_CACHE_WHOLE
+    let Ok(take buffer) = manifest.disk_read_buffer(width + 8) else {
         return None
     }
     let mut raw = take buffer
-    if pack_cache_read(cache, path, width, expected, mut raw) {
-        Some(take raw)
+    let read = if (whole && lo == 0 && hi == item.len) || (!whole && s == lo && e == hi) {
+        let expected = if whole {
+            Some(item.digest)
+        } else {
+            None
+        }
+        pack_cache_read(index.cache, path, width, expected, mut raw)
     } else {
+        let (stored, base) = if whole {
+            (item.len, 0u64)
+        } else {
+            (e - s + 8, s)
+        }
+        pack_cache_slice(index.cache, path, stored, lo - base, width, mut raw)
+    }
+    if read {
+        pager.pack_cache_touch(mut index, key)
+        Some((take raw, key))
+    } else {
+        pager.pack_cache_forget(mut index, key)
         None
     }
 }
 
-pub fn tiered_window_cache_discard(cache: pager.ObjectsCache,
-    request: pager.TieredBucketGet) waits {
-    if let Ok((take path, _)) = tiered_window_cache_key(request) {
-        pack_cache_discard(cache, path)
+fn pack_cache_slice(cache: pager.ObjectsCache, path: String, stored: u64, offset: u64, width: u64,
+    mut raw: Bytes) -> bool waits {
+    if let Some(take opened) = pack_cache_open(cache, path, stored) {
+        let mut file = take opened
+        if pack_cache_span(mut file, offset, width, mut raw) {
+            return true
+        }
+    }
+    pack_cache_discard(cache, path)
+    false
+}
+
+pub fn tiered_window_cache_discard(mut index: pager.PackCacheIndex, key: pager.PackCacheKey) waits {
+    pager.pack_cache_forget(mut index, key)
+    if let Ok(path) = pager.pack_cache_name(key) {
+        pack_cache_discard(index.cache, path)
     }
 }

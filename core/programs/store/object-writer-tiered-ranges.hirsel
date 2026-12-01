@@ -1,32 +1,31 @@
-fn tiered_window_cache_store(cache: pager.ObjectsCache, request: pager.TieredBucketGet,
-    raw: Bytes) waits {
-    let Ok((take path, expected)) = history.tiered_window_cache_key(request) else {
-        return
+fn tiered_window_cache_store(mut index: pager.PackCacheIndex, request: pager.TieredBucketGet,
+    raw: Bytes) -> pager.PackCacheKey waits {
+    let item = request.pack_ref
+    let key = pager.pack_cache_key(item, request.window.lo, request.window.hi)
+    let (_, _, _, _, hi) = key
+    let whole = hi == pager.PACK_CACHE_WHOLE
+    if !whole || std.check.xxh3(raw, 0, list.len(raw)) == item.digest {
+        pack_cache_write(mut index, key, raw, !whole)
     }
-    if let Some(digest) = expected {
-        if std.check.xxh3(raw, 0, list.len(raw)) != digest {
-            return
-        }
-    }
-    pack_cache_write(cache, path, raw, expected == None)
+    key
 }
 
-fn read_checked_bucket_window[T](client: std.object.Opener, cache: Option[pager.ObjectsCache],
-    request: pager.TieredBucketGet, check: scoped[view] fn(Bytes) -> Result[T, types.Failure]) ->
-    Result[(Bytes, T), types.Failure] waits {
-    if let Some(local) = cache {
-        if let Some(take raw) = history.tiered_window_cached(local, request) {
+pub fn read_checked_bucket_window[T](client: std.object.Opener, mut cache: Option[
+    pager.PackCacheIndex], request: pager.TieredBucketGet, check: scoped[view] fn(Bytes) -> Result[
+    T, types.Failure]) -> Result[(Bytes, T), types.Failure] waits {
+    if let Some(mut local) = cache {
+        if let Some((take raw, key)) = history.tiered_window_cached(mut local, request) {
             if let Ok(take checked_frame) = check(raw) {
                 return Ok((take raw, take checked_frame))
             }
-            history.tiered_window_cache_discard(local, request)
+            history.tiered_window_cache_discard(mut local, key)
         }
     }
     let raw = history.read_tiered_bucket_window(client, request.pack_ref, request.window,
         request.deadline)?
     let checked_frame = check(raw)?
-    if let Some(local) = cache {
-        tiered_window_cache_store(local, request, raw)
+    if let Some(mut local) = cache {
+        let _ = tiered_window_cache_store(mut local, request, raw)
     }
     Ok((take raw, take checked_frame))
 }

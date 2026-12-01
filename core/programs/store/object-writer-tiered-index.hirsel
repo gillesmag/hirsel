@@ -33,7 +33,7 @@ fn read_tiered_index_frame(mut input: pager.TieredPagerInput, owner: types.Store
                 let end = pager.checked_tiered_index(path, owner, request.pack, at, width, wire)?
                 (take wire, end)
             },
-            PagerObjects(client, op_ms, cache, _) => {
+            PagerObjects(client, op_ms, mut cache, _) => {
                 let Some(item) = request.listed.object else {
                     return Error(format.disk_fault(path, at, Absent))
                 }
@@ -47,8 +47,8 @@ fn read_tiered_index_frame(mut input: pager.TieredPagerInput, owner: types.Store
                 }
                 let read = pager.TieredBucketGet(pack_ref: item, window: pager.TieredRange(lo: at,
                     hi: at + width), deadline)
-                read_checked_bucket_window(client, cache, read, scoped fn(wire: Bytes) -> Result[
-                    u64, types.Failure] {
+                read_checked_bucket_window(client, mut cache, read, scoped fn(wire: Bytes) ->
+                    Result[u64, types.Failure] {
                     pager.checked_tiered_index(path, owner, request.pack, at, width, wire)
                 })?
             },

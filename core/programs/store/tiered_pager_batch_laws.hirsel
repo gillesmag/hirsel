@@ -58,7 +58,8 @@ fn l84_bucket_pager_batch(model: BucketSim, tasks: Tasks, cache: Option[pager.Ob
         siblings: take siblings, ahead: NoAhead, packs: take packs, next_stamp: 44, deadline: 0,
         grant: None)
     let mut input: pager.TieredPagerInput = PagerObjects(std.object.opener(client),
-        BUCKET_LAW_OP_MS, history.pack_cache_directory(cache), None)
+        BUCKET_LAW_OP_MS, object_writer.pack_cache_open_index(history.pack_cache_directory(cache)),
+        None)
     let runs = if let None = cache {
         2u64
     } else {

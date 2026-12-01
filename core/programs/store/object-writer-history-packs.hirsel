@@ -1,21 +1,24 @@
 fn history_check_list_pack(mut client: std.object.Client, locator: history.HistoryLocator,
-    deadline: u64, cache: Option[pager.ObjectsCache], id: types.StoreKey, seq: u64, next_stamp: u64,
-    offsets: List[u64]) -> Result[pages.PagePack, types.Failure] waits {
+    deadline: u64, mut cache: Option[pager.PackCacheIndex], id: types.StoreKey, seq: u64,
+    next_stamp: u64, offsets: List[u64]) -> Result[pages.PagePack, types.Failure] waits {
     let item: pages.HistoryRef = clone(option.unwrap(map.get(history.locator_rows(locator), seq)))
     let path = history.history_read_key("p-", item)?
     let mut stream = history.history_pack_stream(item)?
-    if let Some(local) = cache {
-        if let Some(take file) = history.pack_cache_open(local, path, item.len) {
+    if let Some(mut local) = cache {
+        let key = pager.pack_cache_key(item, 0, item.len)
+        if let Some(take file) = history.pack_cache_open(local.cache, path, item.len) {
             history.pack_stream_cache(mut stream, take file)
             let verified = history.history_scan_list_pack(mut client, deadline, path, mut stream,
                 id, next_stamp, offsets)
             if let Ok(found) = verified {
+                pager.pack_cache_touch(mut local, key)
                 return Ok(found)
             }
             history.pack_stream_refetch(mut stream)
-            history.pack_cache_discard(local, path)
+            pager.pack_cache_forget(mut local, key)
+            history.pack_cache_discard(local.cache, path)
         }
-        if let Some(take file) = pack_cache_stage_checkpoint(local, item.len) {
+        if let Some(take file) = pack_cache_stage_checkpoint(mut local, item.len) {
             history.pack_stream_stage(mut stream, take file)
             let checked = history.history_scan_list_pack(mut client, deadline, path, mut stream, id,
                 next_stamp, offsets)
@@ -24,7 +27,7 @@ fn history_check_list_pack(mut client: std.object.Client, locator: history.Histo
                     Ok(_) => true,
                     Error(_) => false,
                 }
-                pack_cache_finish_checkpoint(local, path, take staged, verified)
+                pack_cache_finish_checkpoint(mut local, item, path, take staged, verified)
             }
             return take checked
         }
@@ -33,7 +36,7 @@ fn history_check_list_pack(mut client: std.object.Client, locator: history.Histo
 }
 
 pub fn history_load_data_pack(mut client: std.object.Client, locator: history.HistoryLocator,
-    deadline: u64, cache: Option[pager.ObjectsCache], id: types.StoreKey, seq: u64,
+    deadline: u64, mut cache: Option[pager.PackCacheIndex], id: types.StoreKey, seq: u64,
     pack: pages.PagePack, next_stamp: u64) -> Result[(String, manifest.LoadedPack),
     types.Failure] waits {
     let item: pages.HistoryRef = clone(option.unwrap(map.get(history.locator_rows(locator), seq)))
@@ -48,9 +51,9 @@ pub fn history_load_data_pack(mut client: std.object.Client, locator: history.Hi
         return Error(Corrupt(types.FaultRep(file: take name, offset: 0, why: Malformed)))
     }
     let (take raw, verified) = match cache {
-        Some(local) if item.len <= local.capacity_bytes => {
+        Some(mut local) if item.len <= local.cache.capacity_bytes => {
             let mut bytes_in = manifest.disk_read_buffer(item.len)?
-            history_read_pack(mut client, name, item, local, mut bytes_in, deadline)?
+            history_read_pack(mut client, name, item, mut local, mut bytes_in, deadline)?
             (take bytes_in, true)
         },
         _ => (history.history_read_object(mut client, name, item, deadline)?, false),
@@ -147,8 +150,9 @@ pub fn validate_bucket_preview(mut client: std.object.Client, locator: history.H
     if map.len(history.locator_rows(locator)) != local_count {
         return Error(format.disk_fault(file, 72, Malformed))
     }
+    let mut index = pack_cache_open_index(cache)
     for (seq, offsets) in lists.class_two {
-        let pack = history_check_list_pack(mut client, locator, deadline, cache, id, seq,
+        let pack = history_check_list_pack(mut client, locator, deadline, mut index, id, seq,
             page_record.next_stamp, offsets)?
         types.capacity(map.try_reserve(mut lists.packs, 1))?
         map.insert(mut lists.packs, seq, pack)
@@ -180,7 +184,7 @@ pub fn validate_bucket_preview(mut client: std.object.Client, locator: history.H
             (pager.preview_pack_key(source, seq, ref)?, pager.preview_memory_pack(source, seq, pack,
                 page_record.next_stamp)?)
         } else {
-            history_load_data_pack(mut client, locator, deadline, cache, id, seq, pack,
+            history_load_data_pack(mut client, locator, deadline, mut index, id, seq, pack,
                 page_record.next_stamp)?
         }
         let inventory = manifest.RecoveryInventory(packs: view lists.packs,
@@ -212,9 +216,6 @@ pub fn history_open_checkpoint(mut source: history.ObjectPackRead, head: history
         source.deadline)?
     let name = history.history_read_key("m-", mark.manifest)?
     let cache = history.pack_cache_directory(source.cache)
-    if let Some(local) = cache {
-        pack_cache_trim(local)
-    }
     if source.writer_claim && page_record.binding_id != 0 && source.archive_binding != Some(
         page_record.binding_id) {
         return Error(Conflict("archive binding"))

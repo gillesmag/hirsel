@@ -970,3 +970,130 @@ fn test_l68_lazy_bucket_inventory(c: Clock, tasks: Tasks) -> Result[(), Error] w
     }
     checked
 }
+
+// K1's pack objects: byte i of a pack is i % 251, so any window checks itself.
+fn k1_pack(mut client: std.object.Client, seq: u64, len: u64) -> Result[pages.HistoryRef,
+    Error] waits {
+    let mut data: Bytes = list.with_capacity(len)
+    for at in 0u64 .. len {
+        list.push(mut data, int.truncate(at % 251))
+    }
+    let item = pages.HistoryRef(seq, epoch: 1, len, digest: std.check.xxh3(data, 0, len))
+    let until = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
+    let (take stored, _) = std.object.store(mut client, history.history_key("p-", item), take data,
+        until)
+    let _ = stored ?=> |problem| Remote(problem)
+    Ok(item)
+}
+
+fn k1_read(client: std.object.Opener, mut cache: Option[pager.PackCacheIndex],
+    item: pages.HistoryRef, lo: u64, hi: u64) -> Result[(), Error] waits {
+    let request = pager.TieredBucketGet(pack_ref: item, window: pager.TieredRange(lo, hi),
+        deadline: std.object.opener_deadline_ms(client, BUCKET_LAW_OP_MS))
+    let (take raw, _) = failure_result_from_rep(object_writer.read_checked_bucket_window(client,
+        mut cache, request, scoped fn(wire: Bytes) -> Result[(), types.Failure] {
+        Ok(())
+    }))?
+    if list.len(raw) != hi - lo {
+        fail("K1: the window has the wrong width")
+    }
+    for at in 0u64 .. hi - lo {
+        if raw[at] != int.truncate((lo + at) % 251) {
+            fail("K1: the window holds the wrong bytes")
+        }
+    }
+    Ok(())
+}
+
+fn k1_gets(report: std.sim.s3.Report, item: pages.HistoryRef) -> u64 {
+    let key = history.history_key("p-", item)
+    let mut gets = 0u64
+    for request in report.requests {
+        if request.method == "GET" && request.key == key {
+            gets += 1
+        }
+    }
+    gets
+}
+
+fn k1_covering_reads(d: Dir, tasks: Tasks, model: BucketSim) -> Result[(pages.HistoryRef,
+    pages.HistoryRef), Error] waits {
+    let mut client = bucket_law_client_lanes(model, tasks, "s3.test", 5001, true, 1)?
+    let whole = k1_pack(mut client, 7, 500000)?
+    let ranged = k1_pack(mut client, 8, 600000)?
+    let opener = std.object.opener(client)
+    let mut cache = object_writer.pack_cache_open_index(history.pack_cache_directory(Some(
+        pager.ObjectsCache(dir: disk_test_directory(d), capacity_bytes: 4194304))))
+    k1_read(opener, mut cache, whole, 0, 500000)?
+    k1_read(opener, mut cache, whole, 7290, 261072)?
+    k1_read(opener, mut cache, whole, 100, 200)?
+    k1_read(opener, mut cache, whole, 499000, 500000)?
+    k1_read(opener, mut cache, ranged, 0, 262144)?
+    k1_read(opener, mut cache, ranged, 65536, 196608)?
+    k1_read(opener, mut cache, ranged, 0, 131072)?
+    k1_read(opener, mut cache, ranged, 262000, 262144)?
+    k1_read(opener, mut cache, ranged, 200000, 300000)?
+    Ok((whole, ranged))
+}
+
+// STORE-SPEC §13.2 NVMe tier: a cached whole pack or a cached range serves
+// every window inside it with no Bucket GET.
+@test
+fn test_k1_covering_window(d: Dir, c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    let model = bucket_sim(tasks, c, bucket_sim_spec(5001))
+    let read = k1_covering_reads(d, tasks, model)
+    let report = bucket_law_finish(take model)
+    let (whole, ranged) = read?
+    // One GET fills each cached span; only the window past [0, 262144) needs another.
+    let (whole_gets, ranged_gets) = (k1_gets(report, whole), k1_gets(report, ranged))
+    if whole_gets != 1 || ranged_gets != 2 {
+        fail("K1: a covered window was fetched again (\(whole_gets), \(ranged_gets) GETs)")
+    }
+    Ok(())
+}
+
+fn k1_resident_reads(d: Dir, tasks: Tasks, model: BucketSim) -> Result[(pages.HistoryRef,
+    pages.HistoryRef, u64), Error] waits {
+    let mut client = bucket_law_client_lanes(model, tasks, "s3.test", 5002, true, 1)?
+    let window = 65536u64
+    let hot = k1_pack(mut client, 9, 4 * window)?
+    let cold = k1_pack(mut client, 10, 32 * window)?
+    let opener = std.object.opener(client)
+    // Room for twice the hot set and one cold window; the scan streams 32.
+    let mut cache = object_writer.pack_cache_open_index(history.pack_cache_directory(Some(
+        pager.ObjectsCache(dir: disk_test_directory(d), capacity_bytes: 9 * (window + 8)))))
+    for at in 0u64 .. 12 {
+        let lo = (at % 4) * window
+        k1_read(opener, mut cache, hot, lo, lo + window)?
+    }
+    for at in 0u64 .. 32 {
+        k1_read(opener, mut cache, cold, at * window, (at + 1) * window)?
+    }
+    for at in 0u64 .. 4 {
+        k1_read(opener, mut cache, hot, at * window, (at + 1) * window)?
+    }
+    let walks = match cache {
+        Some(opened) => pager.pack_cache_walks(opened),
+        None => 0,
+    }
+    Ok((hot, cold, walks))
+}
+
+// STORE-SPEC §13.2 NVMe tier: a window read twice outlives a scan that
+// streams through the rest of the cache, and the index lists the directory
+// once, when it opens, however many files it publishes after.
+@test
+fn test_k1_hot_windows_resident(d: Dir, c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    let model = bucket_sim(tasks, c, bucket_sim_spec(5002))
+    let read = k1_resident_reads(d, tasks, model)
+    let report = bucket_law_finish(take model)
+    let (hot, _, walks) = read?
+    if walks != 1 {
+        fail("K1: inserts after open listed the cache directory (\(walks) listings)")
+    }
+    let hot_gets = k1_gets(report, hot)
+    if hot_gets != 4 {
+        fail("K1: the cold scan evicted a window read twice (\(hot_gets) hot GETs)")
+    }
+    Ok(())
+}

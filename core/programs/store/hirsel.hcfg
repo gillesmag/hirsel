@@ -215,6 +215,7 @@ pkg_v1.Package(
         ("store-tiered-packs.hirsel", "pager"),
         ("store-tiered-ranges.hirsel", "pager"),
         ("store-tiered-cache.hirsel", "pager"),
+        ("store-pack-cache-index.hirsel", "pager"),
         ("store-tiered-pager.hirsel", "pager"),
         ("store-tiered-pager-batch.hirsel", "pager"),
         ("store-tiered-attempt.hirsel", "pager"),

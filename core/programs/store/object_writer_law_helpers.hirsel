@@ -159,15 +159,23 @@ pub fn residency_cache_eviction(writer: ObjectWriterState, evict: bool) -> Resul
     let Some(cache) = cache_directory(writer) else {
         fail("missing simulated cache")
     }
-    let before = pack_cache_scan(cache.dir, 0, false)?
+    let Some(opened) = pack_cache_open_index(Some(cache)) else {
+        fail("missing simulated cache")
+    }
+    let mut index = opened
+    let before = pager.pack_cache_used(index)
     if before == 0 {
         fail("no cached pack at the crash boundary")
     }
     if evict {
-        let remaining = pack_cache_scan(cache.dir, 1, true)?
-        if remaining != 0 || pack_cache_scan(cache.dir, 0, false)? >= before {
+        let Some(take locked) = history.pack_cache_lock(cache.dir) else {
+            fail("the cache lock is held")
+        }
+        pager.pack_cache_bump(mut index)?
+        if !pager.pack_cache_evict(mut index)? || pager.pack_cache_used(index) >= before {
             fail("no pack was evicted")
         }
+        drop(take locked)
     }
     manifest.disk_io(host.sync_dir(cache.dir))
 }
