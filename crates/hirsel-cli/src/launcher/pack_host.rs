@@ -363,7 +363,7 @@ impl Host<'_> {
         // SAFETY: the grants come from the plan of the release this image was
         // assembled from, and nothing else enters its Execution.
         let served = unsafe {
-            place.serve(&mut loader.worker(), self.pool, grants, move |result| {
+            place.serve(runtime, &mut loader.worker(), self.pool, grants, move |result| {
                 let status = match result {
                     Ok(code) => Status::Code(code.into()),
                     Err(_) => Status::Signal(libc::SIGKILL),
