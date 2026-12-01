@@ -512,6 +512,178 @@ fn flips() -> Result[(), ()] { fail("this run") }
     assert_eq!(row["failure"]["kind"], "Fail", "{row}");
 }
 
+/// Law (cli.md, "Test selection and scheduling"): `-j N` changes how many
+/// instances run at once, never a verdict, a failure or a repro line.
+/// Bug: the seeds of one test, built at once into its one output directory,
+/// run a half-written executable; or a unit's result is reported against
+/// another unit's row.
+#[test]
+fn test_cli_verdicts_and_repro_lines_are_the_same_at_any_jobs() {
+    let law = PackageLaw::new();
+    let driver = hirsel_native_fixtures::ClosedTestDriver::install(&law);
+    law.manifest("app", "local/app", "1.0.0",
+        "sources: [(\"main.hirsel\", \"main\")], dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [Env([\"HIRSEL_TEST_SIM_SEED\"])], runs: [])),",
+    );
+    law.write(
+        "app/main.hirsel",
+        r#"
+@test
+fn a_good() -> Result[(), ()] { Ok(()) }
+@test
+fn one(e: Env) -> Result[(), ()] {
+    match std.sim.world.test_seed(e) {
+        Some(1) => fail("seed one"),
+        _ => Ok(())
+    }
+}
+@test
+fn two(e: Env) -> Result[(), ()] {
+    match std.sim.world.test_seed(e) {
+        Some(2) => fail("seed two"),
+        _ => Ok(())
+    }
+}
+"#,
+    );
+    let cache = law.path("passes");
+    let cache = cache.to_str().unwrap();
+    let run = |jobs: &str| {
+        let args = [
+            "test",
+            "app",
+            "--sim",
+            "--seeds",
+            "4",
+            "-j",
+            jobs,
+            "--rerun",
+            "--test-cache",
+            cache,
+            "--json",
+        ];
+        let (status, stdout, stderr) = driver.run(&law, &args);
+        assert_eq!(status, Some(1), "{stdout}\n{stderr}");
+        let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        report["tests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                let failure = (row["passed"] == false)
+                    .then(|| (row["failure"]["detail"].clone(), row["repro"].clone()));
+                (row["definition"].clone(), row["seed"].clone(), failure)
+            })
+            .collect::<Vec<_>>()
+    };
+    let serial = run("1");
+    // The oracle: `one` fails at seed 1 alone, `two` at seed 2 alone.
+    let failed = serial
+        .iter()
+        .filter(|(.., failure)| failure.is_some())
+        .map(|(test, seed, failure)| (test.clone(), seed.clone(), failure.clone().unwrap().0))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        failed,
+        [
+            ("local/app@1/main/one".into(), 1.into(), "seed one".into()),
+            ("local/app@1/main/two".into(), 2.into(), "seed two".into()),
+        ],
+        "{serial:?}"
+    );
+    assert_eq!(run("4"), serial);
+}
+
+/// Law (cli.md, "Test rounds and explanation"): `--explain` stores its snapshot under the
+/// digest it prints, and `--since DIGEST` reports the one leaf whose module
+/// changed (its body, and its annex: a leaf's site positions are read from
+/// its module's source), on the path from the test that reaches it, and no
+/// change for a test that does not.
+/// Bug: a closure's leaves read from the other snapshot's leaf table, which
+/// reports leaves that did not change (or misses one that did).
+#[test]
+fn test_cli_explain_since_reports_the_changed_leaf() {
+    let law = PackageLaw::new();
+    let driver = hirsel_native_fixtures::ClosedTestDriver::install(&law);
+    law.manifest(
+        "app",
+        "local/app",
+        "1.0.0",
+        r#"sources: [("main.hirsel", "main"), ("help.hirsel", "help")], dependencies: [],
+tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [], runs: [])),"#,
+    );
+    law.write(
+        "app/main.hirsel",
+        r#"
+fn other(x: u64) -> u64 { x - 1u64 }
+@test
+fn a_alone() -> Result[(), ()] { if other(2u64) == 1u64 { Ok(()) } else { Error(()) } }
+@test
+fn b_reaches() -> Result[(), ()] { if help.helper(1u64) == 1u64 { Ok(()) } else { Error(()) } }
+"#,
+    );
+    let helper = |operator: &str| format!("pub fn helper(x: u64) -> u64 {{ x {operator} 1u64 }}\n");
+    let cache = law.path("passes");
+    let cache = cache.to_str().unwrap();
+    let explain = |since: &[&str]| {
+        let mut args = vec!["test", "app", "--explain", "--test-cache", cache, "--json"];
+        args.extend(since);
+        let (status, stdout, stderr) = driver.run(&law, &args);
+        assert_eq!(status, Some(0), "{stdout}\n{stderr}");
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()
+    };
+    law.write("app/help.hirsel", &helper("*"));
+    // The pass store an explanation stores into exists once a run made it.
+    let (status, stdout, stderr) = driver.run(&law, &["test", "app", "--test-cache", cache]);
+    assert_eq!(status, Some(0), "{stdout}\n{stderr}");
+    let base = explain(&[]);
+    let digest = base["snapshot"].as_str().unwrap();
+    law.write("app/help.hirsel", &helper("+"));
+    let since = explain(&["--since", digest]);
+    let definition = |value: &serde_json::Value| {
+        serde_json::from_value::<DefPath>(value["definition"].clone())
+            .unwrap()
+            .to_string()
+    };
+    let changes = since["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            let changes = row["changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|change| {
+                    let reach = change["reach"].as_array().unwrap();
+                    (
+                        definition(&change["instance"]),
+                        change["changed"].clone(),
+                        reach.iter().map(definition).collect::<Vec<_>>(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            (row["test"].as_str().unwrap().to_owned(), changes)
+        })
+        .collect::<Vec<_>>();
+    let main = |name: &str| format!("local/app@1/main/{name}");
+    let helper = "local/app@1/help/helper".to_owned();
+    assert_eq!(
+        changes,
+        [
+            (main("a_alone"), vec![]),
+            (
+                main("b_reaches"),
+                vec![(
+                    helper.clone(),
+                    serde_json::json!(["body", "annex"]),
+                    vec![main("b_reaches"), helper]
+                )]
+            ),
+        ],
+        "{since}"
+    );
+}
+
 #[test]
 fn closed_test_scheduler_visits_both_mailbox_orders() {
     let law = PackageLaw::new();

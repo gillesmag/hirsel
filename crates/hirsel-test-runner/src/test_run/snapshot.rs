@@ -1,11 +1,12 @@
 //! Immutable inputs for test explanation. A pass can outlive the snapshot that names it.
 use super::{CheckProduct, NativeOptions, TestCache, identity::InstancePlan, session::Prepare};
+use hirsel_core_driver::NativeStop;
 use hirsel_core_driver::test_inputs::TestLeaf;
 use hirsel_core_ids::{ContentHash, DefPath, PackageId, encoding};
 use hirsel_core_ir::Identity;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{self, Write};
 use std::sync::Arc;
 use std::time::Duration;
@@ -29,7 +30,7 @@ impl TestPlan {
         product: &CheckProduct,
         options: &NativeOptions,
         prepare: &Prepare,
-        leaves: &mut HashSet<Arc<TestLeaf>>,
+        leaves: &mut Leaves,
     ) -> Self {
         let recorded = (prepare.laws || prepare.debug).then_some(prepare.plain_runtime.as_deref());
         let checked =
@@ -60,6 +61,41 @@ impl TestPlan {
     }
 }
 
+/// Every distinct leaf of a snapshot's closures, once. Overlapping closures
+/// name a shared leaf (with its source annex and bindings) by its index.
+#[derive(Default, Deserialize, Serialize)]
+pub(super) struct Leaves {
+    table: Vec<Arc<TestLeaf>>,
+    #[serde(skip)]
+    index: HashMap<Arc<TestLeaf>, u32>,
+}
+
+impl Leaves {
+    pub(super) fn intern(&mut self, leaf: TestLeaf) -> Result<u32, NativeStop> {
+        if let Some(&at) = self.index.get(&leaf) {
+            return Ok(at);
+        }
+        let at = u32::try_from(self.table.len()).map_err(|_| {
+            NativeStop::Entry("a test snapshot holds more leaves than it can index".into())
+        })?;
+        let leaf = Arc::new(leaf);
+        self.table.push(Arc::clone(&leaf));
+        self.index.insert(leaf, at);
+        Ok(at)
+    }
+
+    /// The leaves `plan` names, by identity.
+    fn of<'a>(&'a self, plan: &InstancePlan) -> BTreeMap<&'a Identity, &'a TestLeaf> {
+        plan.leaves
+            .iter()
+            .map(|&at| {
+                let leaf = self.table[at as usize].as_ref();
+                (&leaf.identity, leaf)
+            })
+            .collect()
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 pub struct Snapshot {
     format: u32,
@@ -69,15 +105,21 @@ pub struct Snapshot {
     laws: bool,
     coverage: bool,
     timeout: Option<Duration>,
+    leaves: Leaves,
     pub(super) tests: BTreeMap<DefPath, TestPlan>,
 }
 
 impl Snapshot {
-    const DOMAIN: &'static str = "hirsel.test-snapshot.v1";
+    const DOMAIN: &'static str = "hirsel.test-snapshot.v2";
+    const FORMAT: u32 = 2;
 
-    pub(super) fn new(prepare: &Prepare, tests: BTreeMap<DefPath, TestPlan>) -> Self {
+    pub(super) fn new(
+        prepare: &Prepare,
+        leaves: Leaves,
+        tests: BTreeMap<DefPath, TestPlan>,
+    ) -> Self {
         Self {
-            format: 1,
+            format: Self::FORMAT,
             owner: prepare.owner.clone(),
             seed: prepare
                 .sim
@@ -86,23 +128,31 @@ impl Snapshot {
             laws: prepare.laws,
             coverage: prepare.coverage.is_some(),
             timeout: prepare.timeout,
+            leaves,
             tests,
         }
     }
 
-    pub(super) fn digest(bytes: &[u8]) -> ContentHash {
-        ContentHash::of_parts(Self::DOMAIN, [bytes])
+    /// The digest a snapshot's canonical bytes are printed and stored under.
+    fn digest(bytes: &[u8]) -> ContentHash {
+        ContentHash::of_stream(Self::DOMAIN, bytes.len() as u64, |digest| {
+            digest.write_all(bytes)
+        })
+        .expect("a snapshot's bytes hash")
     }
 
+    /// A stored snapshot of this format. Another format's is refused.
     pub fn load(cache: &TestCache, digest: ContentHash) -> Option<Self> {
         let bytes = cache.snapshot(digest)?;
         if Self::digest(&bytes) != digest {
             return None;
         }
         let snapshot: Self = hirsel_core_driver::decode(&bytes)?;
-        (snapshot.format == 1).then_some(snapshot)
+        (snapshot.format == Self::FORMAT).then_some(snapshot)
     }
 
+    /// Print the plan and store it in `cache` under the printed digest, so a
+    /// later `--since DIGEST` compares against it.
     pub(super) fn write(
         &self,
         cache: Option<&TestCache>,
@@ -115,7 +165,15 @@ impl Snapshot {
                 "comparison snapshot belongs to a different package",
             ));
         }
-        let root = encoding::hash_fixed(Self::DOMAIN, self)?;
+        let mut bytes = Vec::with_capacity(encoding::fixed_size(self)? as usize);
+        encoding::write_fixed(&mut bytes, self)?;
+        let root = Self::digest(&bytes);
+        if let Some(cache) = cache
+            && let Err(error) = cache.save_snapshot(root, &bytes)
+        {
+            eprintln!("hirsel: could not store test snapshot {root}: {error}");
+        }
+        drop(bytes);
         let mut rows = Vec::new();
         let mut refused = false;
         for round in 0..self.rounds {
@@ -163,7 +221,7 @@ impl Snapshot {
                 if let Some(base) = base {
                     let changes = match base.tests.get(test) {
                         None => vec![json!({"test": "added"})],
-                        Some(prior) => changes(test, prior, plan),
+                        Some(prior) => changes(test, (&base.leaves, prior), (&self.leaves, plan)),
                     };
                     row["changes"] = json!(changes);
                 }
@@ -232,7 +290,11 @@ impl Snapshot {
     }
 }
 
-fn changes(test: &DefPath, before: &TestPlan, after: &TestPlan) -> Vec<Value> {
+fn changes(
+    test: &DefPath,
+    (base, before): (&Leaves, &TestPlan),
+    (leaves, after): (&Leaves, &TestPlan),
+) -> Vec<Value> {
     let (Ok(before), Ok(after)) = (&before.checked, &after.checked) else {
         return if before.checked == after.checked {
             vec![]
@@ -250,16 +312,8 @@ fn changes(test: &DefPath, before: &TestPlan, after: &TestPlan) -> Vec<Value> {
     if before.live != after.live {
         changes.push(json!({"eligibility": "changed"}));
     }
-    let prior: BTreeMap<_, _> = before
-        .leaves
-        .iter()
-        .map(|leaf| (&leaf.identity, leaf.as_ref()))
-        .collect();
-    let live: BTreeMap<_, _> = after
-        .leaves
-        .iter()
-        .map(|leaf| (&leaf.identity, leaf.as_ref()))
-        .collect();
+    let prior = base.of(before);
+    let live = leaves.of(after);
     let entry = Identity::plain(test.clone());
     let parents = |leaves: &BTreeMap<&Identity, &TestLeaf>| {
         let mut paths = BTreeMap::from([(entry.clone(), None)]);

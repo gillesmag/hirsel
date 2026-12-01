@@ -1,12 +1,11 @@
 //! What the retained native closure and its concrete launch can replay.
+use super::snapshot::Leaves;
 use super::{CheckedLaunch, Runner, SEED_ENV};
 use hirsel_core_driver::native::EntryDecl;
 use hirsel_core_driver::test_inputs::{TestLeaf, retained_test_closure, test_launch_inputs};
 use hirsel_core_driver::{CheckProduct, NativeOptions, NativeStop, Reachable};
 use hirsel_core_ids::{ContentHash, DefPath};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
-use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -162,7 +161,9 @@ pub(super) fn test_key(
 pub(super) struct InstancePlan {
     pub inputs: Option<ContentHash>,
     pub live: Option<String>,
-    pub leaves: Vec<Arc<TestLeaf>>,
+    /// The closure's leaves in order, by index in their snapshot's
+    /// [`Leaves`]; empty outside a snapshot.
+    pub leaves: Vec<u32>,
     pub bindings: ContentHash,
     pub launch: ContentHash,
 }
@@ -189,7 +190,7 @@ impl CheckedLaunch<'_> {
         runner: &Runner,
         laws: bool,
         recorded: bool,
-        shared: Option<&mut HashSet<Arc<TestLeaf>>>,
+        shared: Option<&mut Leaves>,
         timeout: Option<Duration>,
     ) -> Result<InstancePlan, NativeStop> {
         let explain = shared.is_some();
@@ -235,21 +236,15 @@ impl CheckedLaunch<'_> {
         } else {
             None
         };
-        // A snapshot needs each closure in order, but overlapping closures can
-        // share the complete leaf (including its source annex and bindings).
-        let leaves = shared.map_or_else(Vec::new, |shared| {
-            leaves
+        // A snapshot needs each closure in order; overlapping closures share
+        // each leaf they both reach.
+        let leaves = match shared {
+            Some(shared) => leaves
                 .into_iter()
-                .map(|leaf| {
-                    if let Some(existing) = shared.get(&leaf) {
-                        return Arc::clone(existing);
-                    }
-                    let leaf = Arc::new(leaf);
-                    shared.insert(Arc::clone(&leaf));
-                    leaf
-                })
-                .collect()
-        });
+                .map(|leaf| shared.intern(leaf))
+                .collect::<Result<_, _>>()?,
+            None => Vec::new(),
+        };
         Ok(InstancePlan {
             inputs,
             live,

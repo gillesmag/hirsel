@@ -115,7 +115,7 @@ impl LaunchSpec {
 
     /// Run the launch here: in a fresh private working directory, under this
     /// process's environment with the launch's changes, within its deadline.
-    pub(crate) fn run(self) -> io::Result<Ran> {
+    pub fn run(self) -> io::Result<Ran> {
         let setup = hirsel_core_driver::meter::law_report::span("worker_preparation");
         let mut command = Command::new(&self.program);
         command.args(&self.args);
@@ -219,66 +219,84 @@ pub struct Plan {
     pub exclusive: Vec<bool>,
 }
 
+/// The stack of a thread that steps a unit: a unit builds its test there, as
+/// the main thread would.
+pub const UNIT_STACK: usize = 16 << 20;
+
 /// The driver side of a test session: the launch a unit needs next, given
 /// the run of its previous launch (None to start it); None once the unit is
-/// done.
-pub trait Steps {
-    fn step(
-        &mut self,
-        unit: usize,
-        ran: Option<Result<Ran, String>>,
-    ) -> io::Result<Option<LaunchSpec>>;
+/// done. Units step from as many threads as run at once, each unit from one
+/// thread at a time.
+pub trait Steps: Sync {
+    fn step(&self, unit: usize, ran: Option<Result<Ran, String>>)
+    -> io::Result<Option<LaunchSpec>>;
 }
 
-/// Run every unit of `plan` to its end, launching here what `steps` asks for.
-/// One-shot and resident requests share this scheduler.
-pub fn drive(plan: &Plan, steps: &mut impl Steps) -> io::Result<()> {
-    type Done = (usize, Result<Ran, String>);
-    let (completed, results) = std::sync::mpsc::channel::<Done>();
-    let run = |spec: LaunchSpec| spec.run().map_err(|error| error.to_string());
-    let mut running = 0;
-    // Step `unit` with `ran` and run its launches: alone (inline), or on a
-    // thread of its own.
-    let mut advance = |unit: usize,
-                       mut ran: Option<Result<Ran, String>>,
-                       alone: bool,
-                       running: &mut usize|
-     -> io::Result<()> {
+/// Run every unit of `plan` to its end, handing each launch `steps` asks for
+/// to `execute` (here, [`LaunchSpec::run`]): each unit on a worker of its own,
+/// from its first step through its last launch, at most `jobs` at once, and
+/// an exclusive unit alone. The first error stops starting units; the running
+/// ones end first. One-shot and resident requests share this scheduler.
+pub fn drive(
+    plan: &Plan,
+    steps: &impl Steps,
+    execute: impl Fn(LaunchSpec) -> io::Result<Ran> + Sync,
+) -> io::Result<()> {
+    // A panic is a stop of this run, not of the session.
+    let run = |spec: LaunchSpec| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| execute(spec)))
+            .unwrap_or_else(|_| Err(io::Error::other("the test runner panicked")))
+            .map_err(|error| error.to_string())
+    };
+    let work = |unit: usize| -> io::Result<()> {
+        let mut ran = None;
         while let Some(spec) = steps.step(unit, ran.take())? {
-            if alone {
-                ran = Some(run(spec));
-                continue;
-            }
-            let completed = completed.clone();
-            let timing = hirsel_core_driver::meter::law_report::active();
-            std::thread::Builder::new().spawn(move || {
-                let _timing = hirsel_core_driver::meter::law_report::enter(timing);
-                // A panic is a stop of this run, not of the session.
-                let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(spec)))
-                    .unwrap_or_else(|_| Err("the test runner panicked".into()));
-                let _ = completed.send((unit, ran));
-            })?;
-            *running += 1;
-            break;
+            ran = Some(run(spec));
         }
         Ok(())
     };
-    for (unit, &exclusive) in plan.exclusive.iter().enumerate() {
-        let alone = exclusive || plan.jobs <= 1;
-        let slots = if alone { 0 } else { plan.jobs - 1 };
-        while running > slots {
-            let (done, ran) = results.recv().expect("a running launch reports");
-            running -= 1;
-            advance(done, Some(ran), false, &mut running)?;
+    std::thread::scope(|scope| {
+        let (done, ended) = std::sync::mpsc::channel::<std::thread::Result<io::Result<()>>>();
+        let mut first = Ok(());
+        let mut running = 0;
+        let settle =
+            |first: &mut io::Result<()>| match ended.recv().expect("a running unit reports") {
+                Err(panic) => std::panic::resume_unwind(panic),
+                Ok(Err(error)) if first.is_ok() => *first = Err(error),
+                Ok(_) => (),
+            };
+        for (unit, &exclusive) in plan.exclusive.iter().enumerate() {
+            let alone = exclusive || plan.jobs <= 1;
+            let slots = if alone { 0 } else { plan.jobs - 1 };
+            while running > slots {
+                settle(&mut first);
+                running -= 1;
+            }
+            if first.is_err() {
+                break;
+            }
+            if alone {
+                first = work(unit);
+                continue;
+            }
+            let (done, work) = (done.clone(), &work);
+            let timing = hirsel_core_driver::meter::law_report::active();
+            std::thread::Builder::new()
+                .stack_size(UNIT_STACK)
+                .spawn_scoped(scope, move || {
+                    let _timing = hirsel_core_driver::meter::law_report::enter(timing);
+                    let ended =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(unit)));
+                    let _ = done.send(ended);
+                })?;
+            running += 1;
         }
-        advance(unit, None, alone, &mut running)?;
-    }
-    while running > 0 {
-        let (done, ran) = results.recv().expect("a running launch reports");
-        running -= 1;
-        advance(done, Some(ran), false, &mut running)?;
-    }
-    Ok(())
+        while running > 0 {
+            settle(&mut first);
+            running -= 1;
+        }
+        first
+    })
 }
 
 /// The installation's `places` harness helper (launch.md "Launcher services").

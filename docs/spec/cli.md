@@ -1240,7 +1240,9 @@ Coverage never enters a law row.
 
 `--explain` checks the selected package and prints the plan digest and each selected
 test and seed's bindings, eligibility, action and reason. It runs no tests and publishes
-no pass or snapshot. `--since BASE` compares that plan to a stored snapshot digest or
+no pass. When the `--test-cache` pass store exists, it stores the plan's snapshot there
+under the printed digest, so a later `--since DIGEST` compares against it; a snapshot of an earlier format
+is refused. `--since BASE` compares that plan to a stored snapshot digest or
 a checked Git revision. It reports differences in reached instances and launch inputs.
 Every requested test remains in the plan. A comparison reports changes independently
 of whether the current pass is in the store.
@@ -1274,6 +1276,10 @@ under `summary`, with keys `passed`, `failed`, `timed_out`, `cached` and `not_ru
   dropped. `--failed` cannot be combined with `--filter`, `--exact`, `--sim`, `--seed`,
   `--seeds`, `--seed-base` or `--explain`. With no recorded failure it selects no test;
   refusal cases still run, as under any selection.
+- **`-j N`** runs up to N test instances at once. Each instance reaches, looks up,
+  builds and runs its test on its own worker; a test that needs an exclusive run
+  starts once the others have ended and runs alone. Rows, repro lines and the summary
+  are the same at every N and print in selection order.
 - **`--fail-fast`** starts no test after the first unsuccessful run. Tests already
   running finish. Each test left unstarted prints `not run DEFINITION: --fail-fast after
   an earlier failure` and, under `--json`, is a row `{"definition", "passed": false,

@@ -27,7 +27,7 @@ pub fn stage(
             .publish_link_only(test, &options)
             .map(|release| Staged(Artifact::Release(release)));
     }
-    let TestLaunch::Run(_, executable) = TestProduct(product).test_launch(
+    let TestLaunch::Run(_, executable, _) = TestProduct(product).test_launch(
         test,
         &options,
         &Runner::Native,
@@ -37,7 +37,7 @@ pub fn stage(
         None,
         false,
         None,
-        None,
+        false,
     )?
     else {
         unreachable!("link-only tests have no pass cache");

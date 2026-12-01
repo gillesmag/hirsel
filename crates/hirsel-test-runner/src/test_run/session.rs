@@ -1,14 +1,16 @@
 //! A `hirsel test` request as a session (`docs/spec/cli.md`, "The resident
 //! compiler"): the driver checks and builds, and hands each unit's launches
 //! to its caller, which runs them ([`super::launch::drive`]) and steps the unit
-//! with what ran. Its rows print in unit order as units end; coverage folds
+//! with what ran. Each unit is stepped and run on one of the request's `-j`
+//! workers, from its reach through its build to its last launch. Its rows
+//! print in unit order as units end; coverage folds
 //! at [`TestSession::finish`]. A one-shot request drives its
 //! own session; a resident compiler's client drives the server's.
 pub use super::failure::Summary;
 use super::failure::{self, Repro};
-use super::identity::InstancePlan;
 use super::launch::{LaunchSpec, Plan, Ran, Steps};
 use super::replay::{self, Recording};
+pub use super::selection::{instances, select_tests};
 use super::snapshot::{Snapshot, TestPlan};
 use super::tapes::{self, Pending, Tape};
 use super::{RunCoverage, Runner, SEED_ENV, Source, TestCache, TestLaunch, TestOutcome};
@@ -20,7 +22,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 type TestResult = Result<(TestOutcome, Source), NativeStop>;
@@ -34,7 +37,6 @@ pub(super) struct Context<'a> {
     pub expect_verdict: Option<&'a str>,
     pub cache: Option<&'a TestCache>,
     pub rerun: bool,
-    pub plan: Option<&'a TestPlan>,
     pub laws: bool,
     pub debug: bool,
     pub plain_runtime: Option<&'a Path>,
@@ -53,7 +55,6 @@ impl Default for Context<'_> {
             expect_verdict: None,
             cache: None,
             rerun: false,
-            plan: None,
             laws: false,
             debug: false,
             plain_runtime: None,
@@ -63,30 +64,6 @@ impl Default for Context<'_> {
 }
 
 impl Context<'_> {
-    fn cached(
-        &self,
-        test: &DefPath,
-        seed: Option<u64>,
-        plan: &InstancePlan,
-        covered: bool,
-    ) -> Option<TestOutcome> {
-        if self.rerun {
-            return None;
-        }
-        let (output, laws, coverage) = self.cache?.get(plan.key(seed)?, self.laws, covered)?;
-        Some(TestOutcome {
-            definition: test.clone(),
-            output,
-            timed_out: false,
-            wall_time: Duration::ZERO,
-            corpus: None,
-            laws,
-            coverage,
-            recorded: None,
-            tape: None,
-        })
-    }
-
     /// A recording request's plain runtime, for foreign tests (FFI-8).
     fn recorded(&self) -> Option<Option<&Path>> {
         (self.laws || self.debug).then_some(self.plain_runtime)
@@ -152,6 +129,7 @@ impl Unit {
     }
 
     /// Run every launch of this unit here.
+    #[cfg(test)]
     pub(super) fn run_here(mut self, product: &CheckProduct, cx: &Context<'_>) -> TestResult {
         let mut ran = None;
         loop {
@@ -222,13 +200,6 @@ impl Unit {
                         }
                     };
                 }
-                let plan = match cx.plan {
-                    Some(plan) => match &plan.checked {
-                        Ok(plan) => Some(plan),
-                        Err(reason) => return Err(NativeStop::Entry(reason.clone())),
-                    },
-                    None => None,
-                };
                 let seed = self.seed;
                 let cached = |outcome| {
                     if cx.debug {
@@ -236,27 +207,23 @@ impl Unit {
                     }
                     Ok(Err((outcome, Source::Cached)))
                 };
-                if let Some(plan) = plan
-                    && let Some(outcome) =
-                        cx.cached(test, self.seed, plan, options.coverage.is_some())
-                {
-                    return cached(outcome);
-                }
                 match super::TestProduct(product).test_launch(
                     test,
                     &options,
                     cx.runner,
                     cx.cache,
-                    cx.rerun || plan.is_some(),
+                    cx.rerun,
                     self.seed,
                     cx.recorded(),
                     cx.laws,
                     cx.timeout,
-                    plan,
+                    true,
                 )? {
                     TestLaunch::Cached(outcome) => cached(outcome),
-                    TestLaunch::Run(mut spec, _) => {
-                        let tape = cx.debug.then(|| tapes::start(cx.cache, test, seed, plan));
+                    TestLaunch::Run(mut spec, _, plan) => {
+                        let tape = cx
+                            .debug
+                            .then(|| tapes::start(cx.cache, test, seed, plan.as_ref()));
                         if let Some(Ok(pending)) = &tape {
                             pending.record(&mut spec)?;
                         }
@@ -371,7 +338,7 @@ fn corpus_launch(
     seed: Option<u64>,
     input: &str,
 ) -> Result<(LaunchSpec, PathBuf), NativeStop> {
-    let TestLaunch::Run(mut spec, executable) = super::TestProduct(product).test_launch(
+    let TestLaunch::Run(mut spec, executable, _) = super::TestProduct(product).test_launch(
         test,
         options,
         cx.runner,
@@ -381,7 +348,7 @@ fn corpus_launch(
         cx.recorded(),
         cx.laws,
         cx.timeout,
-        None,
+        false,
     )?
     else {
         unreachable!("corpus runs have no pass cache")
@@ -444,6 +411,19 @@ pub struct Prepare {
 
 /// A `hirsel test` request between its check and its exit status.
 pub struct TestSession {
+    units: Units,
+    plan: Plan,
+    snapshot: Option<Snapshot>,
+    meter: Meter,
+    metrics: Option<PathBuf>,
+    /// Where the request's tests are built; removed with the session.
+    _output: Option<hirsel_core_driver::store::Scratch>,
+}
+
+/// A session's units, which its scheduler steps from as many threads as it
+/// runs units at once ([`super::launch::drive`]). One thread steps a unit at
+/// a time; rows still report in unit order.
+pub struct Units {
     reporter: &'static dyn Reporter,
     product: Arc<CheckProduct>,
     options: NativeOptions,
@@ -458,17 +438,26 @@ pub struct TestSession {
     debug: bool,
     plain_runtime: Option<PathBuf>,
     corpus: Option<Corpus>,
-    units: Vec<Unit>,
-    plan: Plan,
-    snapshot: Option<Snapshot>,
+    units: Vec<Mutex<Unit>>,
+    /// Each unit's test and seed, in report order.
+    instances: Vec<(DefPath, Option<u64>)>,
+    /// Held while a unit of the test steps: the rounds of one test build into
+    /// one output directory, so they build one at a time.
+    building: BTreeMap<DefPath, Mutex<()>>,
     repro: Repro,
     fail_fast: bool,
     outputs: Option<PathBuf>,
-    /// The first `--test-outputs` write that failed; it fails the request.
-    outputs_error: Option<std::io::Error>,
     /// A unit has ended without passing.
-    failed: bool,
+    failed: AtomicBool,
     failures: Option<(TestCache, PathBuf)>,
+    report: Mutex<Report>,
+    narrowed: bool,
+    no_tests: bool,
+    json: bool,
+}
+
+/// What a session reports, in unit order.
+struct Report {
     /// Ended units not yet reported, until every earlier one is. None is a
     /// unit `--fail-fast` never started.
     ended: BTreeMap<usize, Option<TestResult>>,
@@ -476,13 +465,12 @@ pub struct TestSession {
     rows: Vec<serde_json::Value>,
     coverage: Option<(super::Session, super::Flags)>,
     reach: Option<super::tripwires::Suite>,
-    narrowed: bool,
-    no_tests: bool,
-    json: bool,
-    meter: Meter,
-    metrics: Option<PathBuf>,
-    /// Where the request's tests are built; removed with the session.
-    _output: Option<hirsel_core_driver::store::Scratch>,
+    /// The first `--test-outputs` write that failed; it fails the request.
+    outputs_error: Option<std::io::Error>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl TestSession {
@@ -493,7 +481,6 @@ impl TestSession {
             runs,
             tests,
             instances,
-            sim,
             corpus,
             replay,
             ..
@@ -515,14 +502,13 @@ impl TestSession {
             }));
             units.push(Unit::new(test.clone(), *seed, configured));
         }
-        let snapshot = if prepare.explain
-            || prepare.cache.is_some()
-            || *sim && corpus.is_none() && !*replay
-        {
+        // Only an explanation plans ahead; a run plans each test as it builds it.
+        let snapshot = prepare.explain.then(|| {
             let mut seen = BTreeSet::new();
-            let configured = units.iter().filter(|unit| seen.insert(unit.test.clone()));
             let mut leaves = Default::default();
-            let tests = configured
+            let tests = units
+                .iter()
+                .filter(|unit| seen.insert(unit.test.clone()))
                 .map(|unit| {
                     let Phase::Start(options) = &unit.phase else {
                         unreachable!()
@@ -536,16 +522,8 @@ impl TestSession {
                     (unit.test.clone(), row)
                 })
                 .collect();
-            Some(Snapshot::new(&prepare, tests))
-        } else {
-            None
-        };
-        if !prepare.explain
-            && let Some(cache) = &prepare.cache
-            && let Some(snapshot) = &snapshot
-        {
-            let _ = cache.save_snapshot(snapshot);
-        }
+            Snapshot::new(&prepare, leaves, tests)
+        });
         let serial = tests.len() <= 1
             || *replay
             || corpus.is_some()
@@ -563,38 +541,49 @@ impl TestSession {
             .and_then(|owner| owner.or_else(|| Some(prepare.tests.first()?.0.package.clone())))
             .map(|package| super::tripwires::Suite::new(&prepare.product, package));
         prepare.meter.finish("test planning");
+        let building = prepare
+            .tests
+            .iter()
+            .map(|test| (test.clone(), Mutex::new(())))
+            .collect();
         Self {
-            product: prepare.product,
-            options: prepare.options,
-            runner: prepare.runner,
-            timeout: prepare.timeout,
-            replay: prepare.replay,
-            replay_tape: prepare.replay_tape,
-            expect_verdict: prepare.expect_verdict,
-            cache: prepare.cache,
-            rerun: prepare.rerun,
-            laws: prepare.laws,
-            debug: prepare.debug,
-            plain_runtime: prepare.plain_runtime,
-            corpus: prepare.corpus,
-            units,
+            units: Units {
+                product: prepare.product,
+                options: prepare.options,
+                runner: prepare.runner,
+                timeout: prepare.timeout,
+                replay: prepare.replay,
+                replay_tape: prepare.replay_tape,
+                expect_verdict: prepare.expect_verdict,
+                cache: prepare.cache,
+                rerun: prepare.rerun,
+                laws: prepare.laws,
+                debug: prepare.debug,
+                plain_runtime: prepare.plain_runtime,
+                corpus: prepare.corpus,
+                units: units.into_iter().map(Mutex::new).collect(),
+                instances: prepare.instances,
+                building,
+                repro: prepare.repro,
+                fail_fast: prepare.fail_fast,
+                outputs: prepare.outputs,
+                failed: AtomicBool::new(false),
+                failures: prepare.failures,
+                report: Mutex::new(Report {
+                    ended: BTreeMap::new(),
+                    reported: 0,
+                    rows: prepare.refusals,
+                    coverage,
+                    reach,
+                    outputs_error: None,
+                }),
+                narrowed: prepare.narrowed,
+                no_tests,
+                reporter: prepare.reporter,
+                json: prepare.json,
+            },
             plan: Plan { jobs, exclusive },
             snapshot,
-            repro: prepare.repro,
-            fail_fast: prepare.fail_fast,
-            outputs: prepare.outputs,
-            outputs_error: None,
-            failed: false,
-            failures: prepare.failures,
-            ended: BTreeMap::new(),
-            reported: 0,
-            rows: prepare.refusals,
-            coverage,
-            reach,
-            narrowed: prepare.narrowed,
-            no_tests,
-            reporter: prepare.reporter,
-            json: prepare.json,
             meter: prepare.meter,
             metrics: prepare.metrics,
             _output: prepare.output,
@@ -605,6 +594,11 @@ impl TestSession {
         &self.plan
     }
 
+    /// What steps this session's units, from any number of threads.
+    pub fn units(&self) -> &Units {
+        &self.units
+    }
+
     pub fn into_snapshot(self) -> Snapshot {
         self.snapshot.expect("an explained session has a snapshot")
     }
@@ -613,82 +607,52 @@ impl TestSession {
         self.snapshot
             .as_ref()
             .expect("an explained session has a snapshot")
-            .write(self.cache.as_ref(), self.rerun, self.json, base)
-    }
-
-    /// The launch `unit` needs after `ran` (None to start it); None once it
-    /// ended, its row reported as soon as every earlier unit's is.
-    pub fn step(&mut self, unit: usize, ran: Option<Result<Ran, String>>) -> Option<LaunchSpec> {
-        let cx = Context {
-            runner: &self.runner,
-            timeout: self.timeout,
-            replay: self.replay,
-            replay_tape: self.replay_tape.as_deref(),
-            expect_verdict: self.expect_verdict.as_deref(),
-            cache: self.cache.as_ref(),
-            rerun: self.rerun,
-            plan: self
-                .snapshot
-                .as_ref()
-                .and_then(|snapshot| snapshot.tests.get(&self.units.get(unit)?.test)),
-            laws: self.laws,
-            debug: self.debug,
-            plain_runtime: self.plain_runtime.as_deref(),
-            corpus: self.corpus.as_ref(),
-        };
-        let _timing = hirsel_core_driver::meter::law_report::span("test_preparation");
-        let state = self.units.get_mut(unit)?;
-        let result = if ran.is_none() && self.fail_fast && self.failed {
-            None
-        } else {
-            match state.step(&self.product, &cx, ran) {
-                Ok(spec) => return Some(spec),
-                Err(result) => {
-                    self.failed |= !matches!(&result, Ok((outcome, _)) if outcome.passed());
-                    Some(result)
-                }
-            }
-        };
-        self.ended.insert(unit, result);
-        while let Some(result) = self.ended.remove(&self.reported) {
-            self.report(self.reported, result);
-            self.reported += 1;
-        }
-        None
+            .write(
+                self.units.cache.as_ref(),
+                self.units.rerun,
+                self.units.json,
+                base,
+            )
     }
 
     /// Drive every unit here, then finish.
-    pub fn conclude(mut self) -> Result<i32, Box<dyn std::error::Error>> {
-        let plan = std::mem::replace(
-            &mut self.plan,
-            Plan {
-                jobs: 1,
-                exclusive: Vec::new(),
-            },
-        );
+    pub fn conclude(self) -> Result<i32, Box<dyn std::error::Error>> {
         let execution = hirsel_core_driver::meter::law_report::span("scheduler");
-        super::launch::drive(&plan, &mut self)?;
+        super::launch::drive(&self.plan, &self.units, LaunchSpec::run)?;
         drop(execution);
         self.finish()
     }
 
     /// Fold coverage, print the report, and give
     /// the request's exit status.
-    pub fn finish(mut self) -> Result<i32, Box<dyn std::error::Error>> {
+    pub fn finish(self) -> Result<i32, Box<dyn std::error::Error>> {
+        let Self {
+            units,
+            mut meter,
+            metrics,
+            ..
+        } = self;
         let timing = hirsel_core_driver::meter::law_report::span("reporting");
-        let coverage = self.coverage.take().and_then(|(session, flags)| {
-            let scope = self.options.coverage.as_ref().unwrap();
-            session.finish(&self.product, scope, &mut self.rows, &flags)
+        let Report {
+            mut rows,
+            coverage,
+            reach,
+            outputs_error,
+            ..
+        } = units
+            .report
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        let coverage = coverage.and_then(|(session, flags)| {
+            let scope = units.options.coverage.as_ref().unwrap();
+            session.finish(&units.product, scope, &mut rows, &flags)
         });
-        let reach = self
-            .reach
-            .take()
-            .filter(|_| !self.narrowed)
+        let reach = reach
+            .filter(|_| !units.narrowed)
             .map(super::tripwires::Suite::finish);
-        if let Some((store, scope)) = &self.failures {
+        if let Some((store, scope)) = &units.failures {
             let tests = || {
-                self.rows
-                    .iter()
+                rows.iter()
                     .filter(|row| row["refusal"] != true && row["not_run"] != true)
             };
             let ran = tests()
@@ -707,30 +671,75 @@ impl TestSession {
                 eprintln!("hirsel: could not record the failed tests for --failed: {error}");
             }
         }
-        let summary = Summary::from_rows(&self.rows);
+        let summary = Summary::from_rows(&rows);
         let failed = summary.failed != 0 || summary.timed_out != 0;
-        let passed = !self.no_tests && !failed;
+        let passed = !units.no_tests && !failed;
         drop(timing);
-        self.reporter.finish(
-            self.json,
+        units.reporter.finish(
+            units.json,
             passed,
             &summary,
-            &self.rows,
+            &rows,
             coverage.as_ref(),
             reach.as_ref(),
         )?;
-        self.meter.finish("test execution/output");
-        if let Some(error) = self.outputs_error.take() {
+        meter.finish("test execution/output");
+        if let Some(error) = outputs_error {
             return Err(format!("could not write --test-outputs: {error}").into());
         }
-        if let Some(path) = &self.metrics {
-            self.meter.write_metrics(path.clone())?;
+        if let Some(path) = &metrics {
+            meter.write_metrics(path.clone())?;
         }
-        Ok(if self.no_tests { 2 } else { i32::from(failed) })
+        Ok(if units.no_tests { 2 } else { i32::from(failed) })
+    }
+}
+
+impl Units {
+    /// The launch `unit` needs after `ran` (None to start it); None once it
+    /// ended, its row reported as soon as every earlier unit's is.
+    pub fn step(&self, unit: usize, ran: Option<Result<Ran, String>>) -> Option<LaunchSpec> {
+        let cx = Context {
+            runner: &self.runner,
+            timeout: self.timeout,
+            replay: self.replay,
+            replay_tape: self.replay_tape.as_deref(),
+            expect_verdict: self.expect_verdict.as_deref(),
+            cache: self.cache.as_ref(),
+            rerun: self.rerun,
+            laws: self.laws,
+            debug: self.debug,
+            plain_runtime: self.plain_runtime.as_deref(),
+            corpus: self.corpus.as_ref(),
+        };
+        let _timing = hirsel_core_driver::meter::law_report::span("test_preparation");
+        let mut state = lock(self.units.get(unit)?);
+        let result = if ran.is_none() && self.fail_fast && self.failed.load(Ordering::Acquire) {
+            None
+        } else {
+            let _building = self.building.get(&state.test).map(lock);
+            match state.step(&self.product, &cx, ran) {
+                Ok(spec) => return Some(spec),
+                Err(result) => {
+                    if !matches!(&result, Ok((outcome, _)) if outcome.passed()) {
+                        self.failed.store(true, Ordering::Release);
+                    }
+                    Some(result)
+                }
+            }
+        };
+        drop(state);
+        let mut report = lock(&self.report);
+        let report = &mut *report;
+        report.ended.insert(unit, result);
+        while let Some(result) = report.ended.remove(&report.reported) {
+            self.report(report, report.reported, result);
+            report.reported += 1;
+        }
+        None
     }
 
-    fn report(&mut self, unit: usize, result: Option<TestResult>) {
-        let Unit { test, seed, .. } = &self.units[unit];
+    fn report(&self, report: &mut Report, unit: usize, result: Option<TestResult>) {
+        let (test, seed) = &self.instances[unit];
         let (test, seed) = (test.clone(), *seed);
         let json = self.json;
         let label = seed.map_or_else(|| test.to_string(), |seed| format!("{test} (seed {seed})"));
@@ -743,17 +752,17 @@ impl TestSession {
             if let Some(seed) = seed {
                 row["seed"] = seed.into();
             }
-            self.rows.push(row);
+            report.rows.push(row);
             return;
         };
         let repro = self.repro.line(&test, seed);
         let mut row = match result {
             Ok((outcome, source)) => {
                 if let Some(dir) = &self.outputs
-                    && self.outputs_error.is_none()
+                    && report.outputs_error.is_none()
                     && let Err(error) = super::streams::write(dir, &test, seed, &outcome.output)
                 {
-                    self.outputs_error = Some(error);
+                    report.outputs_error = Some(error);
                 }
                 let passed = outcome.passed();
                 let wall_ms =
@@ -764,14 +773,9 @@ impl TestSession {
                     .map_or_else(String::new, |state| format!(" [property corpus {state}]"));
                 let strength = self.laws.then(|| outcome.laws.strength());
                 let mut laws_note = strength.map_or_else(String::new, |class| format!(" {class}"));
-                if let Some((session, _)) = &mut self.coverage {
-                    laws_note.push_str(&session.run(
-                        self.rows.len(),
-                        &test,
-                        seed,
-                        passed,
-                        &outcome.coverage,
-                    ));
+                let index = report.rows.len();
+                if let Some((session, _)) = &mut report.coverage {
+                    laws_note.push_str(&session.run(index, &test, seed, passed, &outcome.coverage));
                 }
                 if !json {
                     self.reporter.outcome(
@@ -797,7 +801,7 @@ impl TestSession {
                     tape.report(&self.repro, &test, seed, json, &mut row);
                 }
                 if let Some(strength) = strength {
-                    let reach = self
+                    let reach = report
                         .reach
                         .as_mut()
                         .and_then(|suite| suite.test(&label, Some(&outcome.laws)));
@@ -814,9 +818,10 @@ impl TestSession {
                 row
             }
             Err(error) => {
-                if let Some((session, _)) = &mut self.coverage {
+                let index = report.rows.len();
+                if let Some((session, _)) = &mut report.coverage {
                     session.run(
-                        self.rows.len(),
+                        index,
                         &test,
                         seed,
                         false,
@@ -824,7 +829,7 @@ impl TestSession {
                     );
                 }
                 let mut row = serde_json::json!({"definition":test.to_string(),"passed":false,"source":"executed","failure":failure::of_stop(&error),"repro":repro,"wall_ms":null});
-                if let Some(suite) = &mut self.reach {
+                if let Some(suite) = &mut report.reach {
                     let foreign = matches!(error, NativeStop::ForeignRecording { .. });
                     suite.test(&label, foreign.then_some(&super::LawReport::Foreign));
                 }
@@ -846,57 +851,18 @@ impl TestSession {
         if let Some(seed) = seed {
             row["seed"] = seed.into();
         }
-        self.rows.push(row);
+        report.rows.push(row);
     }
 }
 
-impl Steps for TestSession {
+impl Steps for Units {
     fn step(
-        &mut self,
+        &self,
         unit: usize,
         ran: Option<Result<Ran, String>>,
     ) -> io::Result<Option<LaunchSpec>> {
-        Ok(TestSession::step(self, unit, ran))
+        Ok(Units::step(self, unit, ran))
     }
-}
-
-/// Each run of `tests`: one round per seed, each round every test in order.
-pub fn instances(
-    tests: &[DefPath],
-    sim: bool,
-    seeds: u64,
-    seed: Option<u64>,
-    seed_base: u64,
-) -> Vec<(DefPath, Option<u64>)> {
-    let rounds = if tests.is_empty() { 0 } else { seeds };
-    (0..rounds)
-        .flat_map(|round| {
-            let seed = sim.then_some(seed.unwrap_or(seed_base + round));
-            tests.iter().map(move |test| (test.clone(), seed))
-        })
-        .collect()
-}
-
-pub fn select_tests(
-    product: &CheckProduct,
-    runs: &hirsel_pkg::package_dir::TestRuns,
-    owner: Option<&PackageId>,
-    filter: Option<&str>,
-    exact: &[DefPath],
-) -> Result<Vec<DefPath>, String> {
-    let own_tests = || {
-        product
-            .tests()
-            .filter(|path| owner.is_none_or(|owner| &path.0.package == owner))
-    };
-    runs.check_names(&own_tests().collect())?;
-    Ok(own_tests()
-        .filter(|path| {
-            filter.is_none_or(|filter| path.to_string().contains(filter))
-                && (exact.is_empty() || exact.contains(path))
-        })
-        .cloned()
-        .collect())
 }
 
 /// Each test's own run configuration; one test's never changes another's.

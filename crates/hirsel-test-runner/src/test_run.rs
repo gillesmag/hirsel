@@ -14,6 +14,7 @@ pub use launch::capture;
 mod laws;
 pub mod link_only;
 mod replay;
+mod selection;
 pub mod session;
 mod slots;
 mod snapshot;
@@ -25,7 +26,7 @@ use coverage::CoverageCapture;
 pub use coverage::{Flags, RunCoverage, Session, header, records};
 pub use failure::Repro;
 use launch::Observe;
-pub use launch::{LaunchSpec, Plan, Ran, Steps, drive};
+pub use launch::{LaunchSpec, Plan, Ran, Steps, UNIT_STACK, drive};
 pub(crate) use laws::LawReport;
 pub use session::TestSession;
 pub use session::{Prepare, instances, select_tests};
@@ -271,8 +272,9 @@ impl ReleaseLaunch {
 
 enum TestLaunch {
     Cached(TestOutcome),
-    /// The launch and the executable it runs.
-    Run(LaunchSpec, PathBuf),
+    /// The launch, the executable it runs, and the plan its pass key came
+    /// from when it has one.
+    Run(LaunchSpec, PathBuf, Option<identity::InstancePlan>),
 }
 
 struct CheckedLaunch<'a> {
@@ -347,7 +349,9 @@ impl<'product> TestProduct<'product> {
 
     /// A test's launch, or its stored pass. `recorded` holds the plain
     /// runtime a foreign test of a recording request builds with (FFI-8);
-    /// `laws` asks for law rows.
+    /// `laws` asks for law rows. One reach serves the test's plan, its pass
+    /// key and its build. A seeded determined launch takes the closed
+    /// schedule of its seed when `schedule` allows it.
     #[allow(clippy::too_many_arguments)]
     fn test_launch(
         &self,
@@ -360,29 +364,24 @@ impl<'product> TestProduct<'product> {
         recorded: Option<Option<&Path>>,
         laws: bool,
         timeout: Option<Duration>,
-        plan: Option<&identity::InstancePlan>,
+        schedule: bool,
     ) -> Result<TestLaunch, NativeStop> {
         let checked = self.checked_test_launch(test, options, recorded, false)?;
-        let pass = if let Some(cache) = cache {
-            let key = match plan {
-                Some(plan) => plan.key(seed),
-                None => checked
-                    .plan(
-                        self.0,
-                        test,
-                        runner,
-                        laws,
-                        recorded.is_some(),
-                        None,
-                        timeout,
-                    )?
-                    .key(seed),
-            };
-            key.filter(|key| !cache.disputed(*key))
-                .map(|key| (cache, key))
+        let plan = if cache.is_some() || schedule && seed.is_some() {
+            Some(checked.plan(
+                self.0,
+                test,
+                runner,
+                laws,
+                recorded.is_some(),
+                None,
+                timeout,
+            )?)
         } else {
             None
         };
+        let key = plan.as_ref().and_then(|plan| plan.key(seed));
+        let pass = cache.zip(key).filter(|(cache, key)| !cache.disputed(*key));
         let recipe = checked.recipe();
         let CheckedLaunch {
             mut options,
@@ -423,7 +422,7 @@ impl<'product> TestProduct<'product> {
         }
         if let Some(seed) = seed {
             command.env(SEED_ENV, seed.to_string());
-            if plan.is_some_and(|plan| plan.inputs.is_some()) {
+            if schedule && key.is_some() {
                 command.env(hirsel_core_ids::launch::TEST_SCHEDULE_ENV, seed.to_string());
             }
         }
@@ -443,7 +442,7 @@ impl<'product> TestProduct<'product> {
         };
         let spec =
             LaunchSpec::new(&command, slots, observe, timeout).with_image(executable.clone());
-        Ok(TestLaunch::Run(spec, executable))
+        Ok(TestLaunch::Run(spec, executable, plan))
     }
 
     /// `recorded` holds the plain runtime a foreign test of a recording

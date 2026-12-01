@@ -44,21 +44,20 @@ use crate::request::Outcome;
 use hirsel_core_ids::ContentHash;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
-use std::io::{self, Read, Seek, Write};
+use std::io::{self, Seek, Write};
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use std::sync::atomic::Ordering;
-
 mod budget;
+mod session;
 use hirsel_core_driver::working_sets as memo;
 pub(crate) mod wire;
 use wire::{read_message, write_message};
 
-const PROTOCOL: u32 = 3;
+const PROTOCOL: u32 = 4;
 /// The variables a compiler reads once, when it starts, so that a server
 /// keeps its own: the memory limit and the guard's oracle switch (read at the
 /// first allocation), and the LLVM engine's facts switch, partition bound and
@@ -182,8 +181,12 @@ enum Answer {
     Exceeded(String),
     /// A `test` request's session: how its units' launches may overlap.
     Session(hirsel_test_runner::test_run::Plan),
-    /// A unit's next launch, or None once it ended.
-    Test(Option<hirsel_test_runner::test_run::LaunchSpec>),
+    /// `unit`'s next launch, or None once it ended. Units step at once, so
+    /// their answers come in the order they are ready.
+    Test {
+        unit: usize,
+        launch: Option<hirsel_test_runner::test_run::LaunchSpec>,
+    },
 }
 
 /// A session's client messages after its request.
@@ -380,63 +383,9 @@ fn try_submit(route: &Route, args: &[String]) -> io::Result<Option<i32>> {
             Answer::Refused(_) => Ok(None),
             Answer::Exceeded(why) => Ok(Some(exceeded(&why))),
             // A test request is not retryable, so its output is not held.
-            Answer::Session(plan) => drive_session(&mut stream, &plan).map(Some),
-            Answer::Test(_) => Err(io::Error::other("the server answered out of turn")),
+            Answer::Session(plan) => session::drive(&mut stream, &plan).map(Some),
+            Answer::Test { .. } => Err(io::Error::other("the server answered out of turn")),
         };
-    }
-}
-
-/// A test session's client: run each launch the server hands back here,
-/// then ask the server to finish. The request's exit status.
-fn drive_session(
-    stream: &mut UnixStream,
-    plan: &hirsel_test_runner::test_run::Plan,
-) -> io::Result<i32> {
-    struct Remote<'a> {
-        stream: &'a mut UnixStream,
-        /// The status the server ended the session with early.
-        ended: Option<i32>,
-    }
-    impl Remote<'_> {
-        fn send(&mut self, step: &Step) -> io::Result<Answer> {
-            write_message(self.stream, &serde_json::to_vec(step)?, &[])?;
-            let (answer, _) = read_message(self.stream)?;
-            Ok(serde_json::from_slice(&answer)?)
-        }
-    }
-    impl hirsel_test_runner::test_run::Steps for Remote<'_> {
-        fn step(
-            &mut self,
-            unit: usize,
-            ran: Option<Result<hirsel_test_runner::test_run::Ran, String>>,
-        ) -> io::Result<Option<hirsel_test_runner::test_run::LaunchSpec>> {
-            match self.send(&Step::Unit { unit, ran })? {
-                Answer::Test(launch) => Ok(launch),
-                Answer::Exit(code) => {
-                    self.ended = Some(code);
-                    Err(io::Error::other("the server ended the session"))
-                }
-                Answer::Exceeded(why) => {
-                    self.ended = Some(exceeded(&why));
-                    Err(io::Error::other("the server ended the session"))
-                }
-                _ => Err(io::Error::other("the server answered out of turn")),
-            }
-        }
-    }
-    let mut remote = Remote {
-        stream,
-        ended: None,
-    };
-    let lost =
-        |error: io::Error| io::Error::other(format!("the server ended without an answer: {error}"));
-    if let Err(error) = hirsel_test_runner::test_run::drive(plan, &mut remote) {
-        return remote.ended.ok_or_else(|| lost(error));
-    }
-    match remote.send(&Step::Finish).map_err(lost)? {
-        Answer::Exit(code) => Ok(code),
-        Answer::Exceeded(why) => Ok(exceeded(&why)),
-        _ => Err(io::Error::other("the server answered out of turn")),
     }
 }
 
@@ -790,7 +739,7 @@ fn serve_requests(
             Ok(Outcome::Exit(2))
         };
         let (outcome, panicked) = match outcome {
-            Ok(Outcome::Test(session)) => (None, !serve_session(*session)),
+            Ok(Outcome::Test(session)) => (None, !session::serve(*session)),
             Ok(outcome) => (Some(outcome), false),
             Err(_) => (Some(Outcome::Exit(101)), true),
         };
@@ -821,57 +770,6 @@ fn serve_requests(
         }
     }
     Ok(0)
-}
-
-/// Serve a test session on the connection of its request, under the
-/// client's descriptors and directory, until the client finishes it or hangs
-/// up (which drops it). False when a step panicked: its client is answered
-/// 101, and the caller forgets what the session derived.
-fn serve_session(mut session: hirsel_test_runner::test_run::TestSession) -> bool {
-    use std::panic::{AssertUnwindSafe, catch_unwind};
-    let Some(mut stream) = CLIENT.with_borrow_mut(Option::take) else {
-        return true;
-    };
-    let send = |stream: &mut UnixStream, answer: &Answer| {
-        let _ = io::stdout().flush();
-        let _ = io::stderr().flush();
-        let bytes = serde_json::to_vec(answer).expect("an answer encodes");
-        budget::send(stream, &bytes, matches!(answer, Answer::Exit(_)))
-    };
-    if send(&mut stream, &Answer::Session(session.plan().clone())).is_err() {
-        return true;
-    }
-    loop {
-        let Ok((bytes, _)) = read_message(&mut stream) else {
-            return true;
-        };
-        let Ok(step) = serde_json::from_slice::<Step>(&bytes) else {
-            return true;
-        };
-        let answer = match step {
-            Step::Unit { unit, ran } => {
-                catch_unwind(AssertUnwindSafe(|| session.step(unit, ran))).map(Answer::Test)
-            }
-            Step::Finish => {
-                let code = catch_unwind(AssertUnwindSafe(move || {
-                    session.finish().unwrap_or_else(|error| {
-                        crate::request::report_request_error(error.as_ref())
-                    })
-                }));
-                hirsel_core_driver::meter::trace::finish();
-                let finished = code.is_ok();
-                let _ = send(&mut stream, &Answer::Exit(code.unwrap_or(101)));
-                return finished;
-            }
-        };
-        let Ok(answer) = answer else {
-            let _ = send(&mut stream, &Answer::Exit(101));
-            return false;
-        };
-        if send(&mut stream, &answer).is_err() {
-            return true;
-        }
-    }
 }
 
 fn refuse(stream: &mut UnixStream, reason: &str) -> io::Result<()> {

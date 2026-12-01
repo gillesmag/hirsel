@@ -1,6 +1,6 @@
-use super::{LawReport, RunCoverage, Snapshot};
+use super::{LawReport, RunCoverage};
 use hirsel_core_driver::Store;
-use hirsel_core_ids::{ContentHash, encoding};
+use hirsel_core_ids::ContentHash;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, DirBuilder, File},
@@ -16,6 +16,8 @@ use std::{
 const SCHEMA: u32 = 6;
 const RECORD_LIMIT: u64 = 4096;
 const EVIDENCE_LIMIT: u64 = 256 * 1024 * 1024;
+/// The Zstandard level a test snapshot is stored at.
+const SNAPSHOT_LEVEL: i32 = 3;
 
 type Pass = (Output, LawReport, RunCoverage);
 
@@ -135,29 +137,28 @@ impl TestCache {
         self.root.parent().expect("pass store has a parent")
     }
 
-    pub(super) fn save_snapshot(&self, snapshot: &Snapshot) -> io::Result<()> {
-        let size = encoding::fixed_size(snapshot)?;
-        if size > EVIDENCE_LIMIT {
+    /// Store a snapshot's canonical `bytes` under `digest`, as one
+    /// Zstandard frame that records its content size.
+    pub(super) fn save_snapshot(&self, digest: ContentHash, bytes: &[u8]) -> io::Result<()> {
+        let mut frame = Vec::with_capacity(zstd_safe::compress_bound(bytes.len()));
+        zstd_safe::compress(&mut frame, bytes, SNAPSHOT_LEVEL)
+            .map_err(|code| io::Error::other(zstd_safe::get_error_name(code)))?;
+        if frame.len() as u64 > EVIDENCE_LIMIT {
             return Ok(());
         }
-        let mut bytes = Vec::with_capacity(size as usize);
-        encoding::write_fixed(&mut bytes, snapshot)?;
-        let digest = Snapshot::digest(&bytes);
-        if self
-            .store
-            .get_bounded(digest, size)
-            .ok()
-            .flatten()
-            .as_deref()
-            != Some(&bytes)
-        {
-            self.store.put_keyed(digest, &bytes)?;
+        if self.snapshot(digest).as_deref() != Some(bytes) {
+            self.store.put_keyed(digest, &frame)?;
         }
         Ok(())
     }
 
+    /// The canonical bytes of the snapshot stored under `digest`.
     pub(super) fn snapshot(&self, digest: ContentHash) -> Option<Vec<u8>> {
-        self.store.get_bounded(digest, EVIDENCE_LIMIT).ok()?
+        let frame = self.store.get_bounded(digest, EVIDENCE_LIMIT).ok()??;
+        let size = zstd_safe::get_frame_content_size(&frame).ok()??;
+        let mut bytes = Vec::with_capacity(usize::try_from(size).ok()?);
+        zstd_safe::decompress(&mut bytes, &frame).ok()?;
+        (bytes.len() as u64 == size).then_some(bytes)
     }
 
     fn failures_key(scope: &Path) -> ContentHash {
