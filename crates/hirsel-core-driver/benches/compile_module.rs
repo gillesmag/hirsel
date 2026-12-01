@@ -130,7 +130,7 @@ fn archive(hirsel: &Path, dir: &Path) -> Vec<u8> {
     std::fs::write(bot.join("bot.hirsel"), "pub fn tick(m: u64) -> u64 { m }").unwrap();
     std::fs::write(
         bot.join("hirsel.hcfg"),
-        r#"pkg_v1.Package(name: "foo.bar/bot", version: "1.0.0", charge: ChargeV1, sources: [("bot.hirsel", "bot")], dependencies: [])"#,
+        r#"pkg_v1.Package(name: "foo.bar/bot", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("bot.hirsel", "bot")], dependencies: [])"#,
     )
     .unwrap();
     let pack = std::process::Command::new(hirsel)
