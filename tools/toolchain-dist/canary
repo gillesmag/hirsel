@@ -15,8 +15,8 @@ warm between ticks; it never kills that daemon. The Linux bundle must link
 against the installer's glibc floor, which the pool's image is above, so the
 Buck2 daemon runs in a long-lived container of the pinned manylinux release
 image (.github/workflows/release.yml): the distribution's binary links run
-there (`build --link-local`) and every other action runs on the pool. No PGO,
-BOLT or reproducibility build. The fresh-machine check runs here and the
+there (`build --link-local`) and every other action runs on the pool. It links
+ThinLTO (`build --thin-lto`), with no PGO, BOLT or reproducibility build. The fresh-machine check runs here and the
 installer smoke runs in a clean container.
 
 Settings are operator policy: the skip threshold, pointer lifetime, renewal age
@@ -66,7 +66,7 @@ SMOKE_IMAGE = "ubuntu:24.04"
 TAGGED = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z.-]+))?")
 TRUST = HERE / "release-trust"
 DIST = ["--target-platforms", "//tools/buck2:dist", "-c", "hirsel.dist_pgo=off", "-c", "hirsel.dist_bolt=off",
-        "-c", "hirsel.dist_link=host"]
+        "-c", "hirsel.dist_lto=thin", "-c", "hirsel.dist_link=host"]
 HELPERS = ("//:hirsel-distribution-bin-hirsel-install", "//:hirsel-distribution-bin-hirsel-launcher",
            "//:hirsel-distribution-example-fault-worker", "//:hirsel-distribution-bin-hirsel-release")
 
@@ -226,8 +226,8 @@ def ensure_builder():
     volumes += [f"--volume={path}:{path}:ro" for path in identity]
     # The build's whole CPU policy (PLAN 5114 §D). The container runs outside the unit's
     # cgroup, so the unit's settings never reach it, and a nice value inside it only ranks
-    # the container's own processes. Six CPUs bound the parallel local actions; the fat-LTO
-    # dist link uses one.
+    # the container's own processes. Six CPUs bound the parallel local actions, including
+    # the ThinLTO dist link's backend threads.
     spec =["--init", "--network", "host", f"--user={os.getuid()}:{os.getgid()}", "--cpus=6",
             "--cpu-shares=205", "--memory=24g", "--memory-swap=24g", *volumes,
             f"--tmpfs={BUILDER_TEMP}:rw,exec,size=16g,mode=1777", f"--env=HOME={SHARE / 'home'}",
@@ -279,7 +279,7 @@ def build(tag, commit, work, timings):
     helpers.mkdir()
     env = (("RELEASE_TAG", tag),)
     with phase("build bundle", timings):
-        in_builder("python3", "tools/toolchain-dist/build", "--link-local", "--output", prefix,
+        in_builder("python3", "tools/toolchain-dist/build", "--link-local", "--thin-lto", "--output", prefix,
                    "--work", SHARE / "work/build", env=env)
     with phase("build helpers", timings):
         built = in_builder(".buck2/bin/buck2", "build", *DIST, *HELPERS, "--show-json-output",

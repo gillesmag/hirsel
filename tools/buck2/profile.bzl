@@ -26,7 +26,12 @@ PGO_FLAGS = {
     "generate": ["-Cprofile-generate"],
     "use": ["-Cprofile-use=$(location root//tools/toolchain-dist:profile)", "-Cllvm-args=-pgo-warn-missing-function"],
 }
-DIST_FLAGS = RELEASE_FLAGS + ["-Cembed-bitcode=yes", "-Clto=fat", "-Ccodegen-units=1"] + PGO_FLAGS[DIST_PGO]
+# Tagged releases link fat; the hourly canary sets thin (tools/toolchain-dist/canary),
+# which compiles Hirsel programs as fast and links in less time.
+DIST_LTO = read_root_config("hirsel", "dist_lto", "fat")
+if DIST_LTO not in ["fat", "thin"]:
+    fail("hirsel.dist_lto must be fat or thin")
+DIST_FLAGS = RELEASE_FLAGS + ["-Cembed-bitcode=yes", "-Clto=" + DIST_LTO, "-Ccodegen-units=1"] + PGO_FLAGS[DIST_PGO]
 
 # Keep hot runtime operations at O3; only launch/configuration codecs use Os.
 RUNTIME_FLAGS = RELEASE_FLAGS + ["-Cembed-bitcode=yes", "-Clto=fat", "-Ccodegen-units=1"]

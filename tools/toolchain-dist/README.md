@@ -21,7 +21,8 @@ app uses App Sandbox, copy the helper into the app as nested code, sign it with
 the App Sandbox inherit entitlement, and pass the path of that copy.
 
 The `//tools/buck2:dist` platform and Cargo `--profile dist` use fat LTO and
-one codegen unit. The CLI already uses mimalloc v3 (`mimalloc 0.1.52`,
+one codegen unit. The hourly canary builds with `build --thin-lto`
+(`hirsel.dist_lto=thin`) and links ThinLTO instead; profiled releases stay fat. The CLI already uses mimalloc v3 (`mimalloc 0.1.52`,
 `libmimalloc-sys 0.1.49`, Buck2's v3/static.c fixup). Developer dev/release,
 test tools, build scripts, proc macros and native runtime profiles stay unchanged.
 No target CPU, panic policy or hot/cold linker grouping is changed.

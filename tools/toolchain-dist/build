@@ -2,7 +2,7 @@
 """Build an isolated distribution bundle, optionally from pinned PGO and BOLT profiles.
 
     tools/toolchain-dist/build --train-profile DIR [--llvm-profdata /path/to/llvm-profdata]
-    tools/toolchain-dist/build --output /tmp/dist [--pgo DIR/<sha256>.profdata [--bolt DIR/<sha256>.fdata]]
+    tools/toolchain-dist/build --output /tmp/dist [--pgo DIR/<sha256>.profdata [--bolt DIR/<sha256>.fdata] | --thin-lto]
     tools/toolchain-dist/build --host aarch64-apple-darwin --output /tmp/dist --runtime-archives DIR [--work DIR]
     tools/toolchain-dist/build --check-link generate|off --local
 
@@ -531,6 +531,8 @@ def main():
     parser.add_argument('--link-local', action='store_true',
                         help='link the distribution binaries on this host and run every other action on the pool')
     parser.add_argument('--num-threads', type=int, help='Buck2 execution threads')
+    parser.add_argument('--thin-lto', action='store_true',
+                        help='link the compiler with ThinLTO instead of fat LTO (the unprofiled hourly canary)')
     parser.add_argument('--llvm-profdata', help='llvm-profdata matching the pinned rustc, for --train-profile')
     args = parser.parse_args()
     if (args.bolt or args.pgo) and args.output is None:
@@ -540,6 +542,8 @@ def main():
     if args.bolt and not COMPILER_BOLT:
         parser.error(f'the {HOST_TARGET} compiler is not BOLTed: BOLT cannot keep the Cortex-A53 '
                      'erratum 843419 workaround its link applies')
+    if args.thin_lto and (args.pgo or args.train_profile or args.output is None):
+        parser.error('--thin-lto builds an unprofiled --output bundle; profiled releases link fat')
     if args.llvm_profdata and args.train_profile is None:
         parser.error('--llvm-profdata requires --train-profile')
     if args.runtime_archives is not None and (args.host is None or args.output is None):
@@ -554,7 +558,7 @@ def main():
             parser.error(refusal)
     if args.host is not None:
         if (args.pgo or args.bolt or args.local or args.link_local or args.num_threads or args.train_profile
-                or args.check_glibc or args.check_link):
+                or args.thin_lto or args.check_glibc or args.check_link):
             parser.error('--host takes --output with --runtime-archives, or --check-fresh, and optionally --work')
         def accept(passed, prefix):
             accept_fresh(passed, prefix, {darwin_host.TARGET})
@@ -600,6 +604,8 @@ def main():
         options.append('--no-remote-cache')
     if args.link_local:
         options.extend(['-c', 'hirsel.dist_link=host'])
+    if args.thin_lto:
+        options.extend(['-c', 'hirsel.dist_lto=thin'])
     if args.num_threads is not None:
         options.extend(['--num-threads', str(args.num_threads)])
     bundle_jobs = 1
