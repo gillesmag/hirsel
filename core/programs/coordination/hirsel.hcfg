@@ -35,6 +35,10 @@ pkg_v1.Package(
             Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
             Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
         ],
-        runs: [],
+        runs: [
+            ("coordination@1/laws/participant_persistence", TestRun(root_limit: Some(1342177280))),
+            ("coordination@1/laws/checkout_persistence", TestRun(root_limit: Some(1342177280))),
+            ("coordination@1/laws/fanout_publication", TestRun(root_limit: Some(1342177280))),
+        ],
     )),
 )
