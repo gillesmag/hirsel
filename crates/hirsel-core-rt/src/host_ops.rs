@@ -571,6 +571,22 @@ unsafe fn compiler_call(
                 ..Default::default()
             };
         }
+        install_reply(context, &reply, output, outcome)
+    }
+}
+
+/// Install an owned copy of `reply` in the empty Bytes carrier `output` and
+/// answer `outcome`, or the capacity failure.
+///
+/// # Safety
+/// `output` is null or a fresh empty Bytes carrier lent by the running task.
+pub(crate) unsafe fn install_reply(
+    context: *mut Context,
+    reply: &[u8],
+    output: *mut Buffer,
+    outcome: Outcome,
+) -> Outcome {
+    unsafe {
         if output.is_null() || reply.is_empty() {
             return outcome;
         }

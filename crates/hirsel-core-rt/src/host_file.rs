@@ -293,6 +293,7 @@ pub(crate) struct RunGrants {
     pub(crate) tls: OnceLock<Box<dyn RunPart>>,
     pub(crate) exec_grants: Narrowed<crate::exec::NarrowedGrant>,
     pub(crate) env_grants: Narrowed<crate::env::Grant>,
+    pub(crate) places_grants: Narrowed<crate::places::Grant>,
     secrets: OnceLock<Box<dyn RunPart>>,
     /// Live media charges and key-share agreements, built by the run's first
     /// media resource (`media::run_state`).
@@ -762,6 +763,7 @@ impl Files {
         if let Some(run) = Arc::get_mut(&mut self.registry.run) {
             run.net_grants.clear();
             run.env_grants.clear();
+            run.places_grants.clear();
             run.exec_grants.clear();
             run.secrets.take();
             if let Some(cells) = run.cells.get_mut() {

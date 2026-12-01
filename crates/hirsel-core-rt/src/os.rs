@@ -687,6 +687,7 @@ pub unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64
                     ..Step::default()
                 };
             }
+            (PLACES_CALL, _) => return crate::places::issue(&mut *request, token),
             (EXEC_SPAWN, _) => {
                 let spawn = crate::exec_runtime::operations(request).spawn;
                 return Step {
@@ -811,6 +812,8 @@ unsafe extern "C" fn resume(state: *mut u8, request: *mut Request, token: u64) -
         ) {
             let operations = (*state.cast::<OsProvider>()).compiler_ops.unwrap();
             (operations.step)(&mut *request, token, false)
+        } else if (*request).operation == PLACES_CALL {
+            crate::places::step(&mut *request, token, false)
         } else if (*request).operation == EXEC_WAIT {
             (crate::exec_runtime::operations(request).process)(&mut *request, token)
         } else if matches!((*request).operation, STDIN_READ | STDIN_SECRET) {
@@ -838,6 +841,8 @@ unsafe extern "C" fn abort(
         ) {
             let operations = (*state.cast::<OsProvider>()).compiler_ops.unwrap();
             (operations.abort)(&mut *request)
+        } else if (*request).operation == PLACES_CALL {
+            crate::places::abort(&mut *request)
         } else if (*request).operation == EXEC_WAIT {
             (crate::exec_runtime::operations(request).abort)(&mut *request, reason)
         } else if matches!((*request).operation, STDIN_READ | STDIN_SECRET) {

@@ -686,6 +686,9 @@ tags!(HostOp {
     204 => SecretRedactorAdd,
     205 => SecretRedact,
     206 => SecretRedactFinish,
+    207 => PlacesCall,
+    208 => PlacesNarrow,
+    209 => SeedRead,
 });
 
 tags!(RaiseCause {

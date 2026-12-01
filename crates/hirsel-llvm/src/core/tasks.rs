@@ -3,7 +3,6 @@
 use super::storage::zeroext;
 mod held;
 mod layout;
-
 use super::*;
 const P: Ty = Ty::Ptr;
 const U: Ty = Ty::Scalar(Scalar::U64);
@@ -152,6 +151,9 @@ impl FunctionEmitter<'_> {
             | HostOp::AdmitModule
             | HostOp::CompileModule
             | HostOp::CheckLibrary
+            | HostOp::PlacesCall
+            | HostOp::PlacesNarrow
+            | HostOp::SeedRead
             | HostOp::CompilerReadSource
             | HostOp::CredFetch
             | HostOp::TlsConnect

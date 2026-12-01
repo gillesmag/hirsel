@@ -11,6 +11,7 @@ mod instances;
 mod list;
 mod numeric;
 mod operations;
+mod places;
 mod startup;
 #[path = "../support/mod.rs"]
 mod support;

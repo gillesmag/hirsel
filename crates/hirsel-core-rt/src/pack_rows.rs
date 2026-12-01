@@ -26,6 +26,7 @@ mod functions {
     pub(super) use crate::media::transitions::*;
     pub(super) use crate::media::*;
     pub(super) use crate::net::*;
+    pub(super) use crate::places::*;
     pub(super) use crate::process::*;
     pub(super) use crate::provide::clock::*;
     pub(super) use crate::provide::payload::*;

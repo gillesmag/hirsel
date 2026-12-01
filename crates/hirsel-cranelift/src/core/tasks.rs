@@ -233,6 +233,9 @@ impl Function<'_, '_, '_> {
                     | HostOp::AdmitModule
                     | HostOp::CompileModule
                     | HostOp::CheckLibrary
+                    | HostOp::PlacesCall
+                    | HostOp::PlacesNarrow
+                    | HostOp::SeedRead
                     | HostOp::CompilerReadSource
                     | HostOp::CredFetch
                     | HostOp::TlsConnect

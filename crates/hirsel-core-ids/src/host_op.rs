@@ -191,6 +191,12 @@ host_ops! {
     SHARED_REMOVE = 192,
     SHARED_TAKE = 193,
     ADMIT_MODULE = 194,
+    /// CAP-5: one request to the launcher's `places` service.
+    PLACES_CALL = 195,
+    /// CAP-7: a narrower `Places` designation.
+    PLACES_NARROW = 196,
+    /// CAP-4: read a part of a class child's `Seed`.
+    SEED_READ = 197,
 }
 
 // OpenMode's appended case numbers. Existing cases and tape records keep

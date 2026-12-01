@@ -194,6 +194,12 @@ pub enum HostOp {
     SharedAdd = hirsel_core_ids::host_op::SHARED_ADD as isize,
     SharedRemove = hirsel_core_ids::host_op::SHARED_REMOVE as isize,
     SharedTake = hirsel_core_ids::host_op::SHARED_TAKE as isize,
+    /// CAP-5: one request to the launcher's `places` service.
+    PlacesCall = hirsel_core_ids::host_op::PLACES_CALL as isize,
+    /// CAP-7: a narrower `Places` designation.
+    PlacesNarrow = hirsel_core_ids::host_op::PLACES_NARROW as isize,
+    /// CAP-4: one part of a class child's `Seed`.
+    SeedRead = hirsel_core_ids::host_op::SEED_READ as isize,
 }
 
 mod authority;
@@ -375,6 +381,9 @@ impl HostOp {
         HostOp::SharedAdd,
         HostOp::SharedRemove,
         HostOp::SharedTake,
+        HostOp::PlacesCall,
+        HostOp::PlacesNarrow,
+        HostOp::SeedRead,
         HostOp::NetNarrowResolve,
         HostOp::UnixConnect,
         HostOp::UnixListen,
@@ -441,7 +450,11 @@ impl HostOp {
         let outcome = vec![u64_, u8_, Ty::Scalar(Scalar::U32), u64_];
         match op {
             HostOp::AdmitModule => (vec![V(u64_), V(u64_), V(p), V(p)], outcome),
-            HostOp::CheckLibrary | HostOp::CompileModule => (vec![V(u64_), V(p), V(p)], outcome),
+            HostOp::CheckLibrary | HostOp::CompileModule | HostOp::PlacesCall => {
+                (vec![V(u64_), V(p), V(p)], outcome)
+            }
+            HostOp::PlacesNarrow => (vec![V(u64_), V(p), V(u64_)], outcome),
+            HostOp::SeedRead => (vec![V(u64_), V(u64_), V(p)], outcome),
             HostOp::CompilerReadSource => (vec![V(u64_), V(p), V(p), V(u64_), V(p)], outcome),
             HostOp::Connect => (
                 vec![
@@ -967,6 +980,8 @@ impl HostOp {
                     | HostOp::SharedAdd
                     | HostOp::SharedRemove
                     | HostOp::SharedTake
+                    | HostOp::PlacesNarrow
+                    | HostOp::SeedRead
             )
     }
 }

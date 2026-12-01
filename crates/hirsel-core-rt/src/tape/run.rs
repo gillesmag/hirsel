@@ -386,6 +386,12 @@ unsafe extern "C" fn invoke(
             if req.kind == entry::COMPILER {
                 return stopped(run, "Compiler grant recording and replay are unavailable");
             }
+            if req.kind == entry::PLACES || req.kind == entry::SEED {
+                return stopped(
+                    run,
+                    "Places and Seed grant recording and replay are unavailable",
+                );
+            }
             let source = entry::hirsel_core_entry_grant(config, req.kind, req.index);
             let dir_right = hirsel_core_ids::host_op::DIR_READ_ONLY;
             let value = if req.kind == entry::ARGS {

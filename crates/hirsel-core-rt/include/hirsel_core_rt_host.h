@@ -102,6 +102,14 @@ HirselCoreHostOutcome hirsel_core_compile_module(HirselCoreContext *, uint64_t c
 HirselCoreHostOutcome hirsel_core_compiler_read_source(HirselCoreContext *, uint64_t compiler,
     const HirselCoreView *content, const HirselCoreView *path, uint64_t limit,
     HirselCoreBuffer *output, uint64_t site);
+/* Places (CAP-5, CAP-7): the request is borrowed, the answer's payload goes to the
+   empty output carrier and the value is the answer's tag. */
+HirselCoreHostOutcome hirsel_core_places_call(HirselCoreContext *, uint64_t places,
+    const HirselCoreView *input, HirselCoreBuffer *output, uint64_t site);
+HirselCoreHostOutcome hirsel_core_places_narrow(HirselCoreContext *, uint64_t places,
+    const HirselCoreView *prefix, uint64_t drop_remove, uint64_t site);
+HirselCoreHostOutcome hirsel_core_seed_read(HirselCoreContext *, uint64_t seed, uint64_t part,
+    HirselCoreBuffer *output, uint64_t site);
 /* text/text_len: PROG-3's text of a non-Exit error, set by hirsel_core_main_error
    before the result is cleaned; the run prints and frees it. */
 typedef struct { uint8_t kind, exit; uint8_t *text; size_t text_len; } HirselCoreMainResult;

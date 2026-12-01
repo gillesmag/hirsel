@@ -54,6 +54,7 @@ mod os_net;
 mod os_resolve;
 mod os_tls;
 pub mod pack_rows;
+mod places;
 use host::unix_api as os_unix;
 pub use os_tls::packet_cipher::PacketCipher;
 #[cfg(test)]

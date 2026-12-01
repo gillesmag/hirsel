@@ -19,7 +19,7 @@ impl Cx<'_, '_, '_> {
         Some(output)
     }
 
-    pub(super) fn runtime_compiler(
+    pub(super) fn runtime_service(
         &mut self,
         op: HostOp,
         vals: &[Option<ValueId>],

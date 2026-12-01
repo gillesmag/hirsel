@@ -25,6 +25,8 @@ pub(crate) fn assert_declarations(p: &Program<'_>) {
                     )
                     || entry.module == "compiler"
                         && matches!(entry.name, "admit" | "check" | "compile" | "read_archive")
+                    || entry.module == "places"
+                        && matches!(entry.name, "call" | "narrow" | "seed_read")
                     || entry.module == "map"
                     || entry.module == "list" && entry.name.starts_with("slots_")
                     || matches!(entry.module, "deque" | "heap")
@@ -57,7 +59,7 @@ pub(crate) fn assert_declarations(p: &Program<'_>) {
 pub(crate) fn assert_no_ambient_input(p: &Program<'_>) {
     fn ambient(k: Kernel) -> bool {
         match k {
-            Kernel::Compiler(_)
+            Kernel::Service(_)
             | Kernel::Stream(_)
             | Kernel::StreamTerminal(_)
             | Kernel::StreamSize(_)

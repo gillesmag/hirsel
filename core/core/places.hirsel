@@ -26,3 +26,150 @@ pub type Ensured: codec + send = Created(Reach) | Exists(Reach)
 pub type Limit: codec + send = Class(u32) | Tenant(u64) | KeyBytes(u32) | SeedBytes(u32)
 
 pub type Refused: codec + send = Full(Limit) | Conflict | Gone | Denied | Unavailable
+
+// The private rows. `call` sends one request to the `places` service and writes the
+// answer's payload to the empty `reply`; it returns the answer's tag: 0 for `Ok`, then
+// 1 `Full`, 2 `Conflict`, 3 `Gone`, 4 `Denied` and 5 `Unavailable`. A call the grant's
+// narrowing excludes answers 4 before any host effect.
+fn call(p: Places, request: Bytes, mut reply: Bytes) -> u64 waits
+
+// A narrower designation of `p`: keys must also start with `prefix`, and a nonzero
+// `drop_remove` drops `remove`. No host effect.
+fn narrow(p: Places, prefix: Bytes, drop_remove: u64) -> Places
+
+// Part 0 is the seed bytes, 1 the application key and 2 the PlaceKey text, written to
+// the empty `out`.
+fn seed_read(s: Seed, part: u64, mut out: Bytes) -> u64
+
+pub fn ensure(p: Places, key: Bytes, seed: Bytes) -> Result[Ensured, Refused] waits {
+    let mut request: Bytes = list.with_capacity(17 + list.len(key) + list.len(seed))
+    list.push(mut request, 1u8)
+    put_bytes(mut request, key)
+    put_bytes(mut request, seed)
+    let mut reply: Bytes = list.new()
+    let tag = call(p, request, mut reply)
+    if tag != 0 {
+        return Error(refusal(tag, reply))
+    }
+    let mut at: u64 = 1
+    let reach = read_reach(reply, mut at)
+    if reply[0] == 1u8 {
+        Ok(Created(reach))
+    } else {
+        Ok(Exists(reach))
+    }
+}
+
+pub fn remove(p: Places, key: Bytes) -> Result[(), Refused] waits {
+    let mut request: Bytes = list.with_capacity(9 + list.len(key))
+    list.push(mut request, 2u8)
+    put_bytes(mut request, key)
+    let mut reply: Bytes = list.new()
+    let tag = call(p, request, mut reply)
+    if tag != 0 {
+        return Error(refusal(tag, reply))
+    }
+    Ok(())
+}
+
+pub fn list(p: Places, after: Option[PlaceKey], limit: u32) -> Result[List[Child], Refused] waits {
+    let mut request: Bytes = list.new()
+    list.push(mut request, 3u8)
+    match after {
+        Some(k) => {
+            list.push(mut request, 1u8)
+            put_bytes(mut request, string.as_bytes(k.text))
+        },
+        None => list.push(mut request, 0u8),
+    }
+    let wide: u64 = int.widen(limit)
+    list.put_word_le(mut request, wide)
+    let mut reply: Bytes = list.new()
+    let tag = call(p, request, mut reply)
+    if tag != 0 {
+        return Error(refusal(tag, reply))
+    }
+    let mut at: u64 = 0
+    let n = word(reply, mut at)
+    let mut out: List[Child] = list.with_capacity(n)
+    for _ in 0u64 .. n {
+        let key = read_bytes(reply, mut at)
+        let reach = read_reach(reply, mut at)
+        list.push(mut out, Child(key: take key, reach: take reach))
+    }
+    Ok(take out)
+}
+
+pub fn seed_bytes(s: Seed) -> Bytes {
+    let mut out: Bytes = list.new()
+    let _ = seed_read(s, 0, mut out)
+    take out
+}
+
+pub fn seed_key(s: Seed) -> Bytes {
+    let mut out: Bytes = list.new()
+    let _ = seed_read(s, 1, mut out)
+    take out
+}
+
+pub fn seed_place(s: Seed) -> PlaceKey {
+    let mut out: Bytes = list.new()
+    let _ = seed_read(s, 2, mut out)
+    PlaceKey(text: result.unwrap(string.from_utf8(take out)))
+}
+
+pub fn ensure_only(p: Places) -> Places {
+    narrow(p, b"", 1)
+}
+
+pub fn within(p: Places, prefix: Bytes) -> Places {
+    narrow(p, prefix, 0)
+}
+
+fn put_bytes(mut out: Bytes, b: Bytes) {
+    list.put_word_le(mut out, list.len(b))
+    list.append(mut out, b)
+}
+
+fn word(b: Bytes, mut at: u64) -> u64 {
+    let n: u64 = list.word_le(b, at)
+    at = at + 8
+    n
+}
+
+fn read_bytes(b: Bytes, mut at: u64) -> Bytes {
+    let n = word(b, mut at)
+    let mut out: Bytes = list.with_capacity(n)
+    list.append(mut out, list.slice(b, at, at + n))
+    at = at + n
+    take out
+}
+
+fn read_text(b: Bytes, mut at: u64) -> String {
+    result.unwrap(string.from_utf8(read_bytes(b, mut at)))
+}
+
+fn read_reach(b: Bytes, mut at: u64) -> Reach {
+    let place = read_text(b, mut at)
+    let base = read_text(b, mut at)
+    Reach(place: PlaceKey(text: take place), base: take base)
+}
+
+fn refusal(tag: u64, reply: Bytes) -> Refused {
+    match tag {
+        1 => {
+            let mut at: u64 = 1
+            let n = word(reply, mut at)
+            Full(match reply[0] {
+                0u8 => Class(int.narrow(n)),
+                1u8 => Tenant(n),
+                2u8 => KeyBytes(int.narrow(n)),
+                _ => SeedBytes(int.narrow(n)),
+            })
+        },
+        2 => Conflict,
+        3 => Gone,
+        4 => Denied,
+        _ => Unavailable,
+    }
+}

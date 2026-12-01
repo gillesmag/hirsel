@@ -235,8 +235,7 @@ pub type Limit: codec + send = Class(u32) | Tenant(u64) | KeyBytes(u32) | SeedBy
 pub type Refused: codec + send = Full(Limit) | Conflict | Gone | Denied | Unavailable
 ```
 
-```hirsel unbuilt
-// Declared by core. Module `places`.
+```hirsel signatures core/places
 pub fn ensure(p: Places, key: Bytes, seed: Bytes) -> Result[Ensured, Refused] waits
 pub fn remove(p: Places, key: Bytes) -> Result[(), Refused] waits
 pub fn list(p: Places, after: Option[PlaceKey], limit: u32) -> Result[List[Child], Refused] waits
@@ -289,7 +288,7 @@ the sessions of tenant `abc`. In `tenants@1`, keys are built only by `keys.join`
 writes each component length-prefixed, and `keys.prefix` returns the encoded leading
 components to narrow by. A `Seed` has no narrowing.
 
-```hirsel unbuilt
+```hirsel signatures core/places
 pub fn ensure_only(p: Places) -> Places
 pub fn within(p: Places, prefix: Bytes) -> Places
 ```

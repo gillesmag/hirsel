@@ -284,6 +284,9 @@ impl Machine<'_> {
                 vec![tag, 0, 0, 0]
             }
             HostOp::CredFetch => unreachable!("a model world has no Cred"),
+            HostOp::PlacesCall | HostOp::PlacesNarrow | HostOp::SeedRead => {
+                unreachable!("a model world has no places service")
+            }
             HostOp::ExecSpawn | HostOp::ExecWait | HostOp::ExecSignal => {
                 return self.exec_call(t, op, a);
             }
