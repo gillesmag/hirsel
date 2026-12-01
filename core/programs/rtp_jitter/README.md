@@ -1,17 +1,15 @@
 # rtp_jitter
 
 The receive side of one RTP media stream, without I/O. The package reorders packets, assembles
-codec frames from them, reports what is lost, maps RTP time to the sender's wall clock, and
-gives an adaptive audio playout delay. It is the input stage for recording (C10b
-`media_record`) and any other consumer of whole frames. It depends on `rtp` and `media_bits`
-and is not part of `core/std`.
+codec frames from them, reports what is lost, and maps RTP time to the sender's wall clock. It
+is the input stage for recording (C10b `media_record`) and any other consumer of whole frames.
+It depends on `rtp` and `media_bits` and is not part of `core/std`.
 
 Modules:
 
 - `jitter`: the reorder buffer and frame events (§§2-4).
 - `depack`: per-codec assembly (§3).
 - `sync`: the RTP-to-wall-clock mapper (§5).
-The audio playout target uses `std.playout` (§6).
 
 Nothing in the package reads a clock or a socket. The caller passes arrival times in
 microseconds and collects events.
@@ -199,23 +197,7 @@ Audio and video of one sender share the NTP clock. Equal `wall_ns` values mean t
 capture instant, which is lip sync (RFC 3550 §6.4.1). A consumer that writes a container
 picks one stream's mapping as its timeline and places the other by `wall_ns`.
 
-## 6. Audio playout target (`std.playout`)
-
-`std.playout.new(rate, history, min_us, max_us)` creates the delay manager.
-`std.playout.observe(mut p, ts, arrival_us)` records one packet with its extended RTP timestamp.
-`std.playout.target_us(p)` gives the playout delay to aim for. It works like NetEQ's delay
-manager, simplified to a fixed window:
-
-- A packet's transit is `arrival_us - ts * 10^6 / rate`. The last `history` transits are
-  kept.
-- A packet's delay is its transit minus the smallest transit kept. So clock offset cancels,
-  and delay is measured from the fastest recent packet.
-- Delays are counted in 1 ms buckets. Delays at or past `max_us` share the last bucket.
-- The target is the end of the bucket that holds the 95th percentile, which is the
-  ⌈0.95·n⌉-th smallest delay: `(bucket + 1) * 1000` µs, clamped to `[min_us, max_us]`. With no
-  packets it is `min_us`.
-
-## 7. Laws
+## 6. Laws
 
 Every law goes red on the seeded bug named with it. The lane report lists each red run.
 
@@ -254,8 +236,3 @@ Every law goes red on the seeded bug named with it. The lane report lists each r
      - a frame across the RTP wrap;
      - audio at 48 kHz against video at 90 kHz with reports 0.25 s apart.
    - Seeded bug: truncating instead of flooring.
-5. **Playout** (`playout_target_by_hand`, `playout_converges_to_p95`).
-   - The hand case: delays 0-99 ms give 95 ms, plus the bounds and history eviction.
-   - Convergence: within 10 ms of the distribution's 95th percentile for two distributions,
-     uniform 0-100 ms (95 ms), and 0-10 ms with a tenth of packets at 200-210 ms (205 ms).
-   - Seeded bug: the 50th percentile.

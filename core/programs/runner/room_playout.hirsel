@@ -16,7 +16,7 @@ type Timed[S] {
 
 type Track[S] {
     states: List[Timed[S]],
-    estimator: std.playout.Playout,
+    estimator: playout.Playout,
     origin_us: i64,
     cursor: Option[(u64, i64)],
 }
@@ -66,7 +66,7 @@ fn delay_us[S](track: Track[S], min_delay_us: u64) -> u64 {
     } else {
         int.narrow(gaps[(n + 1) / 2 - 1])
     }
-    std.order.clamp(std.playout.target_us(track.estimator) + interval, min_delay_us, MAX_DELAY_US)
+    std.order.clamp(playout.target_us(track.estimator) + interval, min_delay_us, MAX_DELAY_US)
 }
 
 fn record_state[S: codec](mut p: Playback[S], peer: u32, state: S, arrival_us: u64) {
@@ -76,7 +76,7 @@ fn record_state[S: codec](mut p: Playback[S], peer: u32, state: S, arrival_us: u
     let media_us: i64 = int.narrow(wide * 1000000u64 / p.rate)
     let mut track = match map.remove(mut p.tracks, peer) {
         Some(take old) if tick >= old.states[0].tick => take old,
-        _ => Track(states: list.new(), estimator: std.playout.new(p.rate, HISTORY, 0, MAX_DELAY_US),
+        _ => Track(states: list.new(), estimator: playout.new(p.rate, HISTORY, 0, MAX_DELAY_US),
             origin_us: 0, cursor: None),
     }
     let point: Timed[S] = Timed(tick: tick, media_us: media_us, state: clone(state))
@@ -97,9 +97,9 @@ fn record_state[S: codec](mut p: Playback[S], peer: u32, state: S, arrival_us: u
         let _ = list.remove(mut track.states, 0)
     }
     if newest {
-        std.playout.observe(mut track.estimator, int.widen(tick), arrival_us)
+        playout.observe(mut track.estimator, int.widen(tick), arrival_us)
         let held: i64 = int.narrow(delay_us(track, p.min_delay_us))
-        track.origin_us = option.unwrap(std.playout.offset_us(track.estimator)) + held
+        track.origin_us = option.unwrap(playout.offset_us(track.estimator)) + held
     }
     map.insert(mut p.tracks, peer, take track)
 }

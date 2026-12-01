@@ -1,8 +1,16 @@
-// An adaptive playout target in the manner of NetEQ's delay
-// manager, reduced to a fixed history. Each packet's transit is its arrival
-// time minus its RTP time; the delays are transits above the history's
-// smallest, counted in 1 ms buckets, and the target is the bucket holding the
-// 95th percentile, rounded up to its end and bounded.
+// An adaptive playout target in the manner of NetEQ's delay manager, reduced to a fixed
+// history. It sets the Room client's playout delay (room_playout.hirsel).
+//
+// new(rate, history, min_us, max_us) starts a bounded history for one stream. observe takes
+// an extended RTP timestamp in ticks and a local monotonic arrival in microseconds. A packet's
+// transit is arrival_us - ts * 10^6 / rate in integer microseconds; the last history transits
+// are kept. offset_us returns the smallest kept transit, or None when empty.
+//
+// target_us measures each delay as its transit minus that smallest transit, so clock offset
+// cancels. Delays are counted in 1 ms buckets, and delays at or past max_us share the last
+// bucket. The target is the end of the bucket holding the nearest-rank 95th percentile (the
+// ceil(0.95 n)-th smallest delay), (bucket + 1) * 1000 us, clamped to [min_us, max_us]. An
+// empty history yields min_us.
 pub type Playout {
     rate: u64,
     history: u64,
