@@ -356,11 +356,14 @@ pub(crate) unsafe fn report_startup(error: StartupError, stderr: i32, names: *co
 /// only into a build with a Places or Seed grant.
 pub struct PlacesOperations {
     pub(crate) receive: fn(&[Requirement]) -> Result<Option<OwnedFd>, StartupError>,
+    /// Starts the client over the received stream.
+    pub(crate) start: fn(OwnedFd, &[Requirement]) -> Result<crate::places::Started, &'static str>,
 }
 
 #[unsafe(no_mangle)]
 pub static hirsel_core_os_places_ops: PlacesOperations = PlacesOperations {
     receive: receive_places,
+    start: crate::places::start,
 };
 
 /// A build without a Places or Seed grant refuses a `places` carrier.

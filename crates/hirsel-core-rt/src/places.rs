@@ -152,21 +152,49 @@ impl Seed {
     }
 }
 
+/// A started client: one grant handle per Places or Seed requirement, in order,
+/// and the owner that pins them through the run.
+pub(crate) struct Started {
+    pub(crate) handles: Vec<u64>,
+    _owner: Box<dyn Send + Sync>,
+}
+
+/// Start the client over the launcher's stream for a run with `requirements`.
+pub(crate) fn start(
+    stream: std::os::fd::OwnedFd,
+    requirements: &[hirsel_rt_kernel::entry::Requirement],
+) -> Result<Started, &'static str> {
+    let params = (0..requirements.len() as u64)
+        .filter(|&n| requirements[n as usize].kind == entry::PLACES)
+        .collect();
+    let seed = requirements.iter().any(|r| r.kind == entry::SEED);
+    let binding = Binding::start(stream.into(), params, seed)?;
+    let mut roots = binding.places.iter();
+    let handles = requirements
+        .iter()
+        .filter(|r| matches!(r.kind, entry::PLACES | entry::SEED))
+        .map(|r| match r.kind {
+            entry::PLACES => roots.next().unwrap().handle(),
+            _ => binding.seed.as_ref().unwrap().handle(),
+        })
+        .collect();
+    Ok(Started {
+        handles,
+        _owner: Box::new(binding),
+    })
+}
+
 /// The run's root designations, one per `Places` parameter in order, and its seed,
 /// pinned through the run.
-pub(crate) struct Binding {
-    pub(crate) places: Vec<Box<Designation>>,
-    pub(crate) seed: Option<Box<Seed>>,
+struct Binding {
+    places: Vec<Box<Designation>>,
+    seed: Option<Box<Seed>>,
 }
 
 impl Binding {
     /// Take the launcher's stream. A run with a `Seed` grant reads its seed before
     /// `main`; a refused or broken fetch is a startup error.
-    pub(crate) fn start(
-        stream: UnixStream,
-        params: Vec<u64>,
-        seed: bool,
-    ) -> Result<Self, &'static str> {
+    fn start(stream: UnixStream, params: Vec<u64>, seed: bool) -> Result<Self, &'static str> {
         let mut stream = stream;
         let seed = if seed {
             let mut request = [0; 17];
@@ -218,7 +246,8 @@ impl Binding {
 
 /// Run-owned storage for a narrowed designation.
 pub(crate) struct Grant {
-    _designation: Box<Designation>,
+    /// Erased, so the run's teardown links the client only through this owner.
+    _designation: Box<dyn Send + Sync>,
     payer: hirsel_rt_kernel::funding::Payer,
     charge: u64,
 }
@@ -236,9 +265,49 @@ unsafe fn designation<'a>(context: *mut Context, grant: u64) -> &'a Designation 
     }
 }
 
+/// The OS provider's `PLACES_CALL` steps. Each call carries them, so only a
+/// build that calls a Places links the client.
+pub(crate) struct Operations {
+    pub(crate) issue: unsafe fn(&mut Request, u64) -> Step,
+    pub(crate) step: unsafe fn(&mut Request, u64, bool) -> Step,
+    pub(crate) abort: unsafe fn(&mut Request) -> Outcome,
+}
+
+static OPERATIONS: Operations = Operations {
+    issue: issue_call,
+    step: step_call,
+    abort: abort_call,
+};
+
+/// # Safety
+/// `request` is an outstanding `PLACES_CALL`, which pins its Call.
+unsafe fn operations(request: *const Request) -> &'static Operations {
+    unsafe { (*(*request).path.cast::<Call>()).operations }
+}
+
+/// Issue a `PLACES_CALL` through the operations its Call carries.
+///
+/// # Safety
+/// As for the provider's issue.
+pub(crate) unsafe fn issue(row: &mut Request, token: u64) -> Step {
+    unsafe { (operations(row).issue)(row, token) }
+}
+
+/// # Safety
+/// `row` is an outstanding `PLACES_CALL`.
+pub(crate) unsafe fn step(row: &mut Request, token: u64, first: bool) -> Step {
+    unsafe { (operations(row).step)(row, token, first) }
+}
+
+/// # Safety
+/// `row` is an outstanding `PLACES_CALL`.
+pub(crate) unsafe fn abort(row: &mut Request) -> Outcome {
+    unsafe { (operations(row).abort)(row) }
+}
+
 /// The provider row's call state, pinned by the caller until delivery or abort.
-#[derive(Default)]
-pub(crate) struct Call {
+struct Call {
+    operations: &'static Operations,
     frame: Vec<u8>,
     reply: Vec<u8>,
     pending: Option<Arc<Completion>>,
@@ -273,8 +342,10 @@ pub unsafe extern "C" fn hirsel_core_places_call(
             };
         }
         let mut call = Call {
+            operations: &OPERATIONS,
             frame: designation.frame(request),
-            ..Call::default()
+            reply: Vec::new(),
+            pending: None,
         };
         let mut row = Request {
             operation: crate::provider::PLACES_CALL,
@@ -377,12 +448,12 @@ pub unsafe extern "C" fn hirsel_core_seed_read(
 ///
 /// # Safety
 /// As for [`step`].
-pub(crate) unsafe fn issue(row: &mut Request, token: u64) -> Step {
+unsafe fn issue_call(row: &mut Request, token: u64) -> Step {
     hirsel_rt_kernel::tasks::on_host_stack(
         false,
         #[cfg(feature = "prof")]
         row.site,
-        || unsafe { step(row, token, true) },
+        || unsafe { step_call(row, token, true) },
     )
 }
 
@@ -390,7 +461,7 @@ pub(crate) unsafe fn issue(row: &mut Request, token: u64) -> Step {
 ///
 /// # Safety
 /// The adapter pins the row's Call and designation until delivery or abort.
-pub(crate) unsafe fn step(row: &mut Request, token: u64, first: bool) -> Step {
+unsafe fn step_call(row: &mut Request, token: u64, first: bool) -> Step {
     let call = unsafe { &mut *row.path.cast_mut().cast::<Call>() };
     let answer = if first {
         let designation = unsafe { &*(row.handle as *const Designation) };
@@ -431,7 +502,7 @@ pub(crate) unsafe fn step(row: &mut Request, token: u64, first: bool) -> Step {
 
 /// # Safety
 /// As for [`step`].
-pub(crate) unsafe fn abort(row: &mut Request) -> Outcome {
+unsafe fn abort_call(row: &mut Request) -> Outcome {
     let call = unsafe { &mut *row.path.cast_mut().cast::<Call>() };
     if let Some(pending) = call.pending.take() {
         pending.0.lock().unwrap().0.take();

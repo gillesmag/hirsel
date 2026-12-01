@@ -140,7 +140,7 @@ pub struct OsProcess {
     _env: Option<crate::env::Binding>,
     _compiler: Option<CompilerBinding>,
     /// The run's root Places designation and Seed, over the platform host's stream.
-    _places: Option<crate::places::Binding>,
+    _places: Option<crate::places::Started>,
     _exec: Option<crate::exec::Launch>,
     stdin: Option<Box<crate::stdin::Stream>>,
     grants: Vec<u64>,
@@ -333,14 +333,9 @@ impl OsProcess {
                     (!describe_mode).then(|| (operations.bind)(path, settings, &assignments))
                 })
                 .transpose()?;
+            // Only the installed places operations receive a stream.
             let places = places
-                .map(|stream| {
-                    let params = (0..requirements.len() as u64)
-                        .filter(|&n| requirements[n as usize].kind == PLACES)
-                        .collect();
-                    let seed = requirements.iter().any(|r| r.kind == SEED);
-                    crate::places::Binding::start(stream.into(), params, seed)
-                })
+                .map(|stream| (input.places_ops.as_ref().unwrap().start)(stream, requirements))
                 .transpose()
                 .map_err(|detail| {
                     StartupError::Malformed(startup::LauncherService::Places, detail)
@@ -423,19 +418,15 @@ impl OsProcess {
                 if let Some(places) = &places {
                     // Each Places grant names its own root designation, in parameter
                     // order; every Seed names the run's seed.
-                    let mut roots = places.places.iter();
                     metadata.extend(
                         requirements
                             .iter()
                             .filter(|r| matches!(r.kind, PLACES | SEED))
-                            .map(|r| Grant {
+                            .zip(&places.handles)
+                            .map(|(r, &handle)| Grant {
                                 kind: r.kind,
                                 provider: provider_pointer,
-                                handle: if r.kind == PLACES {
-                                    roots.next().unwrap().handle()
-                                } else {
-                                    places.seed.as_ref().unwrap().handle()
-                                },
+                                handle,
                                 terminal: false,
                             }),
                     );
