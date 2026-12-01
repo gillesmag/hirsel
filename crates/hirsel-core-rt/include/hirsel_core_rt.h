@@ -301,6 +301,8 @@ void hirsel_core_release_buffer_enqueue(HirselCoreWorklist *, void *buffer, uint
 void hirsel_core_release_static_bytes(uint64_t capacity);
 void hirsel_core_drop_static_strings(const uint8_t *carriers, size_t count);
 bool hirsel_core_share_static_frozen(uint64_t metadata);
+/* Opaque channel endpoint: host shared sets and task channels both take it. */
+typedef struct HirselCoreChannel HirselCoreChannel;
 #include "hirsel_core_rt_host.h"
 #include "hirsel_core_rt_tasks.h"
 #include "hirsel_core_rt_isolate.h"
