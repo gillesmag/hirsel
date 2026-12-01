@@ -1853,20 +1853,9 @@ fn exec_close_rows_match_by_part_and_impossible_spawn_issues_no_handles() {
             if case >= 3 {
                 assert_eq!(spawned.outcome.status, STATUS_REFUSED);
                 assert_eq!(spawned.pipes, [0; 3]);
-                assert_eq!(
-                    tape.cell
-                        .state
-                        .lock()
-                        .unwrap()
-                        .live
-                        .as_ref()
-                        .unwrap()
-                        .objects
-                        .len(),
-                    1
-                );
+                assert_eq!(tape.cell.lock().live.as_ref().unwrap().objects.len(), 1);
             } else {
-                let fault = tape.cell.state.lock().unwrap().live.as_ref().unwrap().fault;
+                let fault = tape.cell.lock().live.as_ref().unwrap().fault;
                 assert_eq!(
                     (spawned.outcome.status, spawned.outcome.error),
                     (0, IoError::OK),
@@ -1884,7 +1873,7 @@ fn exec_close_rows_match_by_part_and_impossible_spawn_issues_no_handles() {
                     0,
                     802,
                 );
-                let fault = tape.cell.state.lock().unwrap().live.as_ref().unwrap().fault;
+                let fault = tape.cell.lock().live.as_ref().unwrap().fault;
                 assert_eq!((sent.status, sent.value), (0, 1), "send: {fault:?}");
                 hirsel_core_socket_drop(&mut context, input);
                 let mut bytes = [0xcc; 4];

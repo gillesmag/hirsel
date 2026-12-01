@@ -22,6 +22,8 @@ mod file;
 pub(crate) mod helper;
 pub(crate) mod managed;
 mod observations;
+mod pace;
+pub use pace::Cell;
 mod record_delivery;
 mod recorder;
 mod replayer;
@@ -265,19 +267,6 @@ struct State {
     delivering: BTreeMap<usize, Delivery>,
 }
 
-/// One slot of the table. Cells are never freed; a reused cell has a new
-/// generation, so a handle from its earlier tape stays ended.
-pub struct Cell {
-    state: Mutex<State>,
-    provider: Provider,
-    hooks: &'static dyn dispatch::Hooks,
-}
-
-// SAFETY: the cell's mutable state is behind its mutex; the provider's state
-// pointer is the cell itself and its callbacks are plain functions.
-unsafe impl Sync for Cell {}
-unsafe impl Send for Cell {}
-
 thread_local! {
     /// Ended cells, reused by the next open on this thread (a run's tasks
     /// share one thread).
@@ -296,6 +285,7 @@ fn cell() -> &'static Cell {
             accepted: BTreeMap::new(),
             delivering: BTreeMap::new(),
         }),
+        pace: Cell::new_pace(),
         provider: Provider {
             state: ptr::null_mut(),
             wait: schedule::wait,
@@ -842,7 +832,7 @@ impl Tape {
             }
         };
         let cell = cell();
-        let mut s = cell.state.lock().unwrap();
+        let mut s = cell.lock();
         let Some(generation) = s.generation.checked_add(1) else {
             drop(s);
             stop_static(b"TapeSlots");
@@ -863,13 +853,13 @@ impl Tape {
     }
 
     fn bind_replay_net_rules(&self, handle: u64, rules: u64) {
-        let mut state = self.cell.state.lock().unwrap();
+        let mut state = self.cell.lock();
         let live = state.live.as_mut().unwrap();
         live.replay_net_rules.insert(ordinal_of(handle), rules);
     }
 
     pub(crate) fn set_replay_abort(&self, abort: ReplayAbort) {
-        let mut state = self.cell.state.lock().unwrap();
+        let mut state = self.cell.lock();
         if let Some(live) = state.live.as_mut() {
             live.replay_abort = Some(abort);
         }
@@ -898,7 +888,7 @@ impl Tape {
         let (provider, handle, stored) =
             self.grant(crate::entry::EXEC, snapshot, Some((provider, handle)))?;
         let rules = exec_snapshot_rules(&stored)?;
-        let mut state = self.cell.state.lock().unwrap();
+        let mut state = self.cell.lock();
         let live = state.live.as_mut().unwrap();
         live.exec_rules
             .insert(ordinal_of(handle), std::sync::Arc::new(rules));
@@ -942,7 +932,7 @@ impl Tape {
         source: Option<(Provider, u64)>,
     ) -> Result<(Provider, u64, Vec<u8>), Fault> {
         tasks::before_tape_frame(self.group(), false);
-        let mut s = self.cell.state.lock().unwrap();
+        let mut s = self.cell.lock();
         if s.generation != self.generation {
             return Err(refuse(Fault::Ended));
         }
@@ -1045,7 +1035,7 @@ fn finish(
     expected_generation: u32,
     seal: Seal<'_>,
 ) -> Result<Option<(u64, IoError)>, Fault> {
-    let mut s = cell.state.lock().unwrap();
+    let mut s = cell.lock();
     if s.generation != expected_generation {
         return Err(Fault::Ended);
     }
@@ -1247,7 +1237,7 @@ unsafe fn issue_in(cell: &Cell, r: &mut Request, token: u64) -> Step {
         tasks::before_commit();
     }
     let key = r as *mut Request as usize;
-    let mut s = cell.state.lock().unwrap();
+    let mut s = cell.lock();
     if s.generation != generation_of(h) || s.live.is_none() {
         let orphan = matches!(r.operation, CLOSE | CLOSE_ENTRIES)
             .then(|| s.orphans.remove(&h))
@@ -1312,7 +1302,7 @@ unsafe fn issue_in(cell: &Cell, r: &mut Request, token: u64) -> Step {
         r.handle = h;
         step
     };
-    let mut s = cell.state.lock().unwrap();
+    let mut s = cell.lock();
     let live = s.live.as_mut().unwrap();
     let own = Frame::Issue {
         task,
@@ -1499,7 +1489,7 @@ unsafe extern "C" fn abort(state: *mut u8, r: *mut Request, token: u64, why: u8)
 unsafe fn complete(state: *mut u8, r: *mut Request, token: u64, why: Option<u8>) -> Step {
     let cell = cell_of(state);
     let key = r as usize;
-    let mut s = cell.state.lock().unwrap();
+    let mut s = cell.lock();
     // SAFETY: the scheduler pins the request throughout the callback.
     let current = s.generation == generation_of(unsafe { (*r).handle });
     if let Some(&inner) = s.accepted.get(&key)
@@ -1526,7 +1516,7 @@ unsafe fn complete(state: *mut u8, r: *mut Request, token: u64, why: Option<u8>)
         if step.kind == STEP_PENDING {
             return step;
         }
-        let mut s = cell.state.lock().unwrap();
+        let mut s = cell.lock();
         s.accepted.remove(&key);
         if let Some(live) = s.live.as_mut().filter(|_| current) {
             live.pending.remove(&key);
@@ -1615,7 +1605,7 @@ unsafe fn complete(state: *mut u8, r: *mut Request, token: u64, why: Option<u8>)
     if step.kind == STEP_PENDING {
         return step;
     }
-    let mut s = cell.state.lock().unwrap();
+    let mut s = cell.lock();
     s.accepted.remove(&key);
     let live = s.live.as_mut().unwrap();
     let pending = live.pending.remove(&key).unwrap();
@@ -1652,7 +1642,7 @@ unsafe fn complete(state: *mut u8, r: *mut Request, token: u64, why: Option<u8>)
 /// handle it created to the substitute's; Replay delivers what it answered.
 unsafe extern "C" fn deliver(state: *mut u8, r: *mut Request, outcome: Outcome) -> Outcome {
     let cell = cell_of(state);
-    let pending = cell.state.lock().unwrap().delivering.remove(&(r as usize));
+    let pending = cell.lock().delivering.remove(&(r as usize));
     let Some(d) = pending else {
         return outcome;
     };

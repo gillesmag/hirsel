@@ -75,6 +75,10 @@ pub(crate) fn replay_boundary_for(task: *mut Task, provider_entry: bool) {
         }
         let group = (*task).running.group.unwrap();
         use crate::recording::group::Turn;
+        // Nothing due: `turn` is the plain event, which every arm below passes.
+        if !(*task).running.latest_pair && !group.due() {
+            return;
+        }
         if (*task).running.latest_pair {
             if !matches!(group.turn(), Turn::Fifo | Turn::Event(Some(_))) {
                 group.fail();

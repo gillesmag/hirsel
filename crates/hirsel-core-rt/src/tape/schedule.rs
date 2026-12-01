@@ -28,7 +28,7 @@ impl TapeState for Group {
 
 impl Cell {
     fn with<R>(&self, generation: u32, f: impl FnOnce(&mut Live) -> R) -> Option<R> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
         if state.generation != generation {
             return None;
         }
@@ -40,6 +40,9 @@ pub(super) struct TapeHooks;
 
 impl Operations for Cell {
     fn reach(&self, group: Group) {
+        if self.pace_reach(group.generation) {
+            return;
+        }
         self.with(group.generation, |live| {
             if live.replaying() || live.recording() {
                 live.fresh_takes();
@@ -81,10 +84,11 @@ impl Operations for Cell {
     }
 
     fn fifo(&self, group: Group) -> bool {
-        self.with(group.generation, |live| {
-            live.schedule.chooser == format::CHOOSER_FIFO
-        })
-        .unwrap_or(false)
+        self.pace_fifo(group.generation)
+    }
+
+    fn due(&self, group: Group) -> bool {
+        self.pace_due(group.generation)
     }
 
     fn abort_corrupt(&self, group: Group) {
@@ -155,6 +159,9 @@ impl Operations for Cell {
         group.with_task(task)
     }
     fn event(&self, group: Group, index: &dyn Fn() -> u64, ended: bool) {
+        if !ended && self.pace_event(group.generation) {
+            return;
+        }
         self.with(group.generation, |live| {
             live.commit(group.task, index);
             if ended {
@@ -239,7 +246,7 @@ impl Operations for Cell {
 
 impl Hooks for TapeHooks {
     fn source(&self, cell: &Cell, handle: u64) -> Option<(Provider, u64)> {
-        let state = cell.state.lock().unwrap();
+        let state = cell.lock();
         if state.generation != generation_of(handle) {
             return None;
         }
@@ -248,7 +255,7 @@ impl Hooks for TapeHooks {
     }
 
     fn net_rules(&self, cell: &Cell, handle: u64) -> u64 {
-        let state = cell.state.lock().unwrap();
+        let state = cell.lock();
         let live = state.live.as_ref().unwrap();
         let ordinal = ordinal_of(handle);
         match live.objects[ordinal - 1].inner {
@@ -262,7 +269,7 @@ impl Hooks for TapeHooks {
         cell: &Cell,
         key: u64,
     ) -> Option<std::sync::Arc<hirsel_core_net::exec::ExecRules>> {
-        let state = cell.state.lock().unwrap();
+        let state = cell.lock();
         if state.generation != generation_of(key) {
             return None;
         }
@@ -282,7 +289,7 @@ impl Hooks for TapeHooks {
         rules: hirsel_core_net::exec::ExecRules,
     ) -> u64 {
         hirsel_rt_kernel::tasks::before_commit();
-        let mut state = cell.state.lock().unwrap();
+        let mut state = cell.lock();
         let generation = state.generation;
         let live = state.live.as_mut().unwrap();
         live.commit(
@@ -308,7 +315,7 @@ impl Hooks for TapeHooks {
 
     fn narrow_net(&self, cell: &'static Cell, parent: u64, rules: u64) -> (u64, Group) {
         hirsel_rt_kernel::tasks::before_commit();
-        let mut state = cell.state.lock().unwrap();
+        let mut state = cell.lock();
         let generation = state.generation;
         let live = state.live.as_mut().unwrap();
         let task = super::schedule::task(cell);
@@ -544,7 +551,7 @@ pub(super) unsafe extern "C" fn wait(state: *mut u8, r: *mut Request, token: u64
     // SAFETY: the driver pins this request for the entire operation.
     let h = unsafe { (*r).handle };
     let key = r as usize;
-    let mut s = cell.state.lock().unwrap();
+    let mut s = cell.lock();
     if s.generation != generation_of(h) {
         return Wait::default();
     }
@@ -626,7 +633,7 @@ pub(super) unsafe extern "C" fn wait(state: *mut u8, r: *mut Request, token: u64
         w
     };
     if w.kind != WAIT_READY {
-        let mut s = cell.state.lock().unwrap();
+        let mut s = cell.lock();
         let live = s.live.as_mut().unwrap();
         if live.waiting.insert(key, task).is_none() {
             live.write_input(Frame::Wait { gap: 0, task });

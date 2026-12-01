@@ -4,7 +4,7 @@ use super::*;
 
 /// The typed resources added by Exec and Unix carry CLOSE at release.
 pub(crate) fn typed_socket(provider: &Provider, key: u64) -> bool {
-    let state = cell_of(provider.state).state.lock().unwrap();
+    let state = cell_of(provider.state).lock();
     state.generation == generation_of(key)
         && state
             .live
@@ -14,7 +14,7 @@ pub(crate) fn typed_socket(provider: &Provider, key: u64) -> bool {
 }
 
 pub(crate) fn socket_parts(provider: &Provider, key: u64, parts: u8) {
-    let mut state = cell_of(provider.state).state.lock().unwrap();
+    let mut state = cell_of(provider.state).lock();
     if state.generation == generation_of(key)
         && let Some(resource) = state
             .live

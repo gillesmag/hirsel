@@ -179,7 +179,7 @@ impl Helper {
         let Some(group) = self.group else {
             return body.map(|(ending, written)| take(ending, written));
         };
-        let mut state = group.cell().state.lock().unwrap();
+        let mut state = group.cell().lock();
         if state.generation != group.generation {
             return body.map(|(ending, written)| take(ending, written));
         }
@@ -373,12 +373,12 @@ unsafe fn spawn(
         unsafe { units::item_grants::resolve(context, &(*files).registry, &words) }
     };
     let cell = cell();
-    let mut fresh = cell.state.lock().unwrap();
+    let mut fresh = cell.lock();
     let Some(generation) = fresh.generation.checked_add(1) else {
         drop(fresh);
         hirsel_rt_kernel::run_stop::stop_static(b"TapeSlots");
     };
-    let mut state = spawner.cell().state.lock().unwrap();
+    let mut state = spawner.cell().lock();
     let current = state.generation == spawner.generation;
     let parent = state
         .live

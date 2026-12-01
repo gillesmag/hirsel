@@ -35,8 +35,12 @@ impl Funding {
     }
     #[cfg(feature = "record")]
     fn replay_drains(&self) {
-        self.replay_refunds();
-        self.replay_retirements();
+        // Only a replay whose next frame may be due has a refund or a
+        // retirement to take here.
+        if crate::tasks::running::current_group().is_some_and(|group| group.due()) {
+            self.replay_refunds();
+            self.replay_retirements();
+        }
     }
     #[cfg(feature = "record")]
     fn replay_refunds(&self) {

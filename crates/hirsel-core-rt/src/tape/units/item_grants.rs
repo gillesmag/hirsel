@@ -152,7 +152,7 @@ fn grant(registry: &Registry, word: u64) -> Result<Grant, &'static str> {
         return host(provider, grant.handle, kind);
     }
     let h = grant.handle;
-    let state = cell_of(provider.state).state.lock().unwrap();
+    let state = cell_of(provider.state).lock();
     let live = state
         .live
         .as_ref()
@@ -213,7 +213,7 @@ fn host(provider: &Provider, h: u64, kind: u8) -> Result<Grant, &'static str> {
     }
     // SAFETY: a Cred word's handle is a `cred::Granted` the run pins.
     let granted = unsafe { &*(h as *const crate::cred::Granted) };
-    let state = cell_of(provider.state).state.lock().unwrap();
+    let state = cell_of(provider.state).lock();
     let live = state
         .live
         .as_ref()

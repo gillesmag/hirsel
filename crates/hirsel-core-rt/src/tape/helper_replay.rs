@@ -146,7 +146,7 @@ unsafe fn open(
     let mut live = fresh(run.tape_id, run.chooser, Mode::Replay);
     live.replay_abort = Some(abort);
     let cell = cell();
-    let generation = { cell.state.lock().unwrap().generation.checked_add(1) }
+    let generation = { cell.lock().generation.checked_add(1) }
         .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"TapeSlots"));
     // The wrapped input: the adapter's code word first, which the bridge
     // reads, `f`'s code word at its row, then `x` from the entry's value. Each capability it holds takes the helper's ordinal and
@@ -197,7 +197,7 @@ unsafe fn open(
         alone: run.alone,
         spawns: 0,
     });
-    let mut state = cell.state.lock().unwrap();
+    let mut state = cell.lock();
     state.generation = generation;
     state.live = Some(live);
     drop(state);

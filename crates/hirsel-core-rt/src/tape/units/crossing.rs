@@ -104,7 +104,7 @@ impl Departed {
 pub(crate) fn depart(provider: &Provider, key: u64, handle: u64) -> Option<Box<Departed>> {
     let cell = cell_of(provider.state);
     let generation = generation_of(handle);
-    let mut state = cell.state.lock().unwrap();
+    let mut state = cell.lock();
     if state.generation != generation {
         return None;
     }
@@ -200,7 +200,7 @@ pub(crate) fn settle(
     let cell = cell_of(provider.state);
     let generation = generation_of(handle);
     let at = provider.state as usize;
-    let mut state = cell.state.lock().unwrap();
+    let mut state = cell.lock();
     if state.generation != generation {
         return None;
     }

@@ -17,6 +17,9 @@ pub trait Operations: Any + Sync {
     fn replay_credits(&self, group: Group, apply: &mut ApplyCredit<'_>);
     fn provider_state(&self) -> *mut u8;
     fn fifo(&self, group: Group) -> bool;
+    /// Whether a replay's poll has to read the stream at this event: until
+    /// then `turn` is the plain event and no credit or retirement is due.
+    fn due(&self, group: Group) -> bool;
     fn abort_corrupt(&self, group: Group);
     fn seal_deadlock(&self, group: Group) -> Result<(), Deadlock>;
     fn check(&self, group: Group) -> Result<(), Fault>;
@@ -63,6 +66,10 @@ impl Group {
 
     pub fn fifo(self) -> bool {
         self.owner.fifo(self)
+    }
+
+    pub fn due(self) -> bool {
+        self.owner.due(self)
     }
 
     pub fn abort_corrupt(self) {
