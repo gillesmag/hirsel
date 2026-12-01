@@ -1,6 +1,9 @@
 /// Fault signals raised by touching an inaccessible stack page on Linux.
 pub(crate) const FAULT_SIGNALS: [libc::c_int; 1] = [libc::SIGSEGV];
 
+/// The highest signal number the kernel keeps in a `sigaction` mask (`_NSIG - 1`).
+pub(crate) const MAX_SIGNAL: libc::c_int = 64;
+
 /// The other signals a fault or a trap in loaded code raises (PACK-9).
 pub(crate) const CODE_SIGNALS: [libc::c_int; 4] =
     [libc::SIGILL, libc::SIGTRAP, libc::SIGBUS, libc::SIGFPE];

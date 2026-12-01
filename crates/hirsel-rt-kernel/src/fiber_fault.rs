@@ -98,13 +98,12 @@ fn sigactions_equal(a: &libc::sigaction, b: &libc::sigaction) -> bool {
     if a.sa_sigaction != b.sa_sigaction || a.sa_flags != b.sa_flags {
         return false;
     }
-    // SAFETY: `sigset_t` is plain POD bitmask bytes on Linux and Darwin.
-    unsafe {
-        let len = size_of::<libc::sigset_t>();
-        let a_bytes = std::slice::from_raw_parts((&raw const a.sa_mask).cast::<u8>(), len);
-        let b_bytes = std::slice::from_raw_parts((&raw const b.sa_mask).cast::<u8>(), len);
-        a_bytes == b_bytes
-    }
+    // Compare by membership, never by bytes: libc's `sigset_t` is wider than the
+    // kernel's mask, and `sigaction` leaves the bytes past the kernel mask unset.
+    // SAFETY: `sigismember` only reads the masks.
+    (1..=crate::host::fault::MAX_SIGNAL).all(|signal| unsafe {
+        libc::sigismember(&a.sa_mask, signal) == libc::sigismember(&b.sa_mask, signal)
+    })
 }
 
 fn is_hirsel_handler(action: &libc::sigaction) -> bool {
