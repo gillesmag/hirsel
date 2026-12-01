@@ -70,8 +70,9 @@ fn http_refusal(take why: Refusal, retry_s: u64) -> Result[std.http.Response,
             false),
         HistoryUnavailable => http_reply(410u16, "", false, None, false),
         StreamFuture(at) => {
-            let mut response = http_reply(400u16, "{\"refused\":\"stream_future\"}", false, None,
-                false)?
+            let mut body_text = string.from("{\"refused\":\"stream_future\",\"now\":")
+            string.push(mut body_text, "\(at)}")
+            let mut response = http_reply(400u16, take body_text, false, None, false)?
             let mut now = string.new()
             string.push_u64(mut now, at)
             std.http.header(mut response, b"Hirsel-Now", string.into_bytes(take now))?

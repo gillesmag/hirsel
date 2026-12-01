@@ -324,6 +324,19 @@ fn http_request_identity(req: std.http.Request) -> Option[(StreamId, u64)] {
     http_identity(raw)
 }
 
+/// The form a malformed `Idempotency-Key` refusal names.
+pub const HTTP_IDENTITY_FORMAT: String = "\"<32 hex t‖n>.<p>\""
+
+/// The 400 for a missing, repeated or malformed `Idempotency-Key`: `{"refused":"idempotency_key",
+/// "expected":"\"<32 hex t‖n>.<p>\""}`. A handler that reads the key with `http_identity` answers
+/// its `None` with this reply.
+pub fn http_identity_refusal() -> Result[std.http.Response, std.http.HandlerError] {
+    let mut body_text = string.from("{\"refused\":\"idempotency_key\",\"expected\":")
+    std.json.push_quoted(mut body_text, HTTP_IDENTITY_FORMAT)
+    string.push(mut body_text, "}")
+    http_reply(400u16, take body_text, false, None, false)
+}
+
 // An `Idempotency-Key` value, `"<32 lowercase hex: t ‖ n>.<decimal p>"`: the stream and position
 // of a stored HTTP call (SDK §HTTP transport).
 pub fn http_identity(raw: Bytes) -> Option[(StreamId, u64)] {
@@ -484,7 +497,7 @@ fn http_generated_handler[G: send, H: shareable + inert + send](req: std.http.Re
     }
     let (stream_id, position) = if binding.mode == Stream {
         let Some(identity) = http_request_identity(req) else {
-            return Ok(Reply(http_reply(400u16, "", false, None, false)?))
+            return Ok(Reply(http_identity_refusal()?))
         }
         identity
     } else {
