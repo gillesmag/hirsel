@@ -103,7 +103,8 @@ fn webhook_trigger_config(c: Clock, r: Random, tasks: Tasks, take front: std.htt
     let triggering = HttpTriggers(drive: trigger_law_config(webhook_trigger_entries()),
         attempt: take trigger_mint)
     // The Store share funds the keyed claim and its terminal reply reserve (HTTP K-7).
-    // The HTTP server, publisher and trigger head share the rest of the 64 MiB test root.
+    // The HTTP server, publisher and trigger head share the rest of the 64 MiB test root
+    // with the law's own Front and client, so the server takes 8 MiB.
     let config: HttpPlaceConfig[WebhookTriggerGrant, TriggerLawTables, Sender[u64]] =
         HttpPlaceConfig(backing: memory_backing(), options: store.writer_opening(Memory, 33554432,
         store.default_settings()), selection: Reopen, place: code.describe(webhook_trigger_place),
@@ -112,7 +113,7 @@ fn webhook_trigger_config(c: Clock, r: Random, tasks: Tasks, take front: std.htt
         err: http_law_log(), relay: RelayConfig(http_max: 2, sends_max: 2, positions_max: 2,
         arg_max: 4096), grants: Some(take grants), triggers: Some(take triggering), clock: c, tasks,
         random: r, n_place: HTTP_LAW_PLACE_BYTES, allowances: HttpAllowances(publisher_bytes: Some(
-        8388608), server_bytes: Some(16777216), state_bytes: Some(2097152), request_bytes: Some(
+        8388608), server_bytes: Some(8388608), state_bytes: Some(2097152), request_bytes: Some(
         65536), frame_bytes: Some(65536), stream_queue: Some(4)))
     take config
 }
