@@ -31,7 +31,8 @@ fn class_rig(c: Clock, rnd: Random, children: u32) -> Rig waits {
         let t = view r.h.t
         store.run(mut r.h.db, None, (store.copy_env(line), store.copy_env(secret), store.copy_env(
             t)), fn(mut tx, env) -> Result[(), Refused] {
-            class_put(mut tx, env.2, repos(), env.0, env.1)
+            class_put(mut tx, env.2, repos(), env.0, env.1, Some(ClassImage(assembly: image(),
+                executor: Packed)))
         })
     }
     let _ = must(decided(mut r.h, take made), "class_put")

@@ -147,7 +147,9 @@ fn expire_registering(mut h: Host, name: String, now: Now) waits {
 // One Place class as a grant-diff line, in the preview's text (launch.md "The class line"):
 // the class is authority, so the decision that approves the Hub's bindings shows every fact
 // of it. `tenant` is the Hub's tenant and `prefix` the host's store prefix of its children.
-fn class_line(c: operator.ClassLine, tenant: String, prefix: String) -> String {
+// A template already assembled for the class states its executor.
+fn class_line(c: operator.ClassLine, tenant: String, prefix: String, executor: Option[Executor]) ->
+    String {
     let mut template = string.new()
     std.hex.encode(mut template, c.template)
     let mut holds = string.new()
@@ -156,10 +158,15 @@ fn class_line(c: operator.ClassLine, tenant: String, prefix: String) -> String {
         string.push(mut holds, ", ")
     }
     string.push(mut holds, "Dir(own store)")
+    match executor {
+        Some(Packed) => string.push(mut holds, "        (packed)"),
+        Some(Dedicated(kind)) => string.push(mut holds, "        (dedicated: reaches \(kind))"),
+        None => (),
+    }
     let mut withheld = string.new()
     for kind in authority_kinds() {
         if list.any(c.grants, fn(g: String) -> bool {
-            g == kind || string.starts_with(g, "\(kind)(")
+            grant_reaches(g, kind)
         }) {
             continue
         }
@@ -176,6 +183,12 @@ fn class_line(c: operator.ClassLine, tenant: String, prefix: String) -> String {
         None => string.from("none"),
     }
     "Places `\(c.param)`: up to \(c.children:d) Places of \(template), charged to tenant `\(tenant)`\n    each child holds: \(holds)\n    each child holds no: \(withheld)\n    store: \(prefix)/<PlaceKey>/      memory: \(memory)      retire: Keep"
+}
+
+// Whether grant line `g` is of kind `kind`: the kind alone, one value `kind(…)` or one
+// binding `kind=…`.
+fn grant_reaches(g: String, kind: String) -> bool {
+    g == kind || string.starts_with(g, "\(kind)(") || string.starts_with(g, "\(kind)=")
 }
 
 // The grant kinds the preview names as withheld from a class child when its grants lack them.
@@ -196,7 +209,7 @@ fn class_grants(classes: List[operator.ClassLine], tenant: String, prefix: Strin
     launcher.Grants {
     let mut g = launcher.no_grants()
     for c in classes {
-        list.push(mut g.added, class_line(c, tenant, prefix))
+        list.push(mut g.added, class_line(c, tenant, prefix, None))
     }
     list.sort(mut g.added, fn(a: String, b: String) -> Order {
         order.compare(a, b)
@@ -384,7 +397,7 @@ fn create_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now: 
             // The approved class lines become the Hub's class rows in the commit that
             // registers it (launch.md "The class line").
             for (class, line, secret) in call_env.6 {
-                class_put(mut tx, call_env.5, class, line, secret)?
+                class_put(mut tx, call_env.5, class, line, secret, None)?
             }
             u.groups += 1u64
             st(store.put(mut tx, call_env.5 .usage, call_env.3 .tenant, u))?
@@ -466,7 +479,7 @@ fn classes_approved(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, now:
                 }
             }
             for (class, line, secret) in env.3 {
-                class_put(mut tx, env.2, class, line, secret)?
+                class_put(mut tx, env.2, class, line, secret, None)?
             }
             let mut row = found
             let a = fresh_attempt(mut tx, env.2)?

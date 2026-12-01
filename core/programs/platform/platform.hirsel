@@ -299,6 +299,8 @@ type Admitting {
     genesis: bool,
     // A source's blobs still being received, while the stage is Receiving.
     receive: Option[Receive],
+    // The Place class whose template this admission assembles, ahead of the request's own.
+    template: Option[ClassId],
 }
 
 type Vol {
@@ -1975,8 +1977,8 @@ fn put_deploy(mut tx: store.Tx, t: Tables, name: String, row: DeployRow, class: 
 }
 
 // Fails request d durably before it reached a deploy row.
-// A failed registration also removes its group, which never had a wake row, in the same
-// transaction, and the group's listener is closed.
+// A failed registration also removes its group, which never had a wake row, and its class
+// rows, in the same transaction, and the group's listener is closed.
 fn fail_request(mut h: Host, d: Bytes, class: operator.Class, why: String) waits {
     let made = {
         let t = view h.t
@@ -2003,6 +2005,9 @@ fn fail_request(mut h: Host, d: Bytes, class: operator.Class, why: String) waits
                 return Ok(None)
             }
             let _ = st(store.delete(mut tx, call_env.3 .groups, r.group.name))?
+            for (k, _) in hub_classes(tx, call_env.3, r.group.name)? {
+                let _ = st(store.delete(mut tx, call_env.3 .classes, k))?
+            }
             let mut u = usage_of(tx, call_env.3, g.tenant)?
             u.groups -= 1u64
             st(store.put(mut tx, call_env.3 .usage, g.tenant, u))?
@@ -2429,69 +2434,6 @@ fn needed(mut h: Host, a: launcher.Attempt, keys: List[launcher.Wanted], done: b
     set_stage(mut h, name, Uploading(requested, done))
     if let Some(conn) = owner_of(h, d.request) {
         say(mut h, conn, NeedAnswer(clone(d.request), a, clone(keys), done), false)
-    }
-}
-
-// NEW is assembled and its reservation held: the deploy goes on to Preparing.
-fn assembled(mut h: Host, a: launcher.Attempt, key: Bytes, digest: Bytes, fetch_ns: u64,
-    assemble_ns: u64, description: Option[Bytes], now: Now, mut out: List[launcher.Request]) waits {
-    let Some(name) = admitting_group(h, a) else {
-        return
-    }
-    let Some(d) = vol_read(h, name).admit else {
-        return
-    }
-    let assembling = match d.stage {
-        Assembling => true,
-        _ => false,
-    }
-    let Some(summary) = d.summary else {
-        return
-    }
-    if !assembling {
-        return
-    }
-    let mut v = vol_read(h, name)
-    v.admit = None
-    vol_put(mut h, name, take v)
-    let Ok(Some(row)) = request_row(h, d.request) else {
-        list.push(mut out, Release(a))
-        return
-    }
-    if !subject_still_current(h, row) {
-        list.push(mut out, Release(a))
-        fail_request(mut h, d.request, ConflictClass, "group predecessor changed during assembly")
-        return
-    }
-    if d.genesis {
-        let restored = match prepare_adopted_launch(row.input, key, digest, description) {
-            Ok(adopted) => adopted,
-            Error(e) => {
-                list.push(mut out, Release(a))
-                fail_request(mut h, d.request, class_of(e), refused_text(e))
-                return
-            },
-        }
-        install_first(mut h, name, d, key, fetch_ns, assemble_ns, restored, now, mut out)
-        return
-    }
-    match prepare(mut h, name, d.request, a, key, digest, summary.target, summary.n_place,
-        summary.grants, fetch_ns, assemble_ns) {
-        Ok(more) => {
-            for q in more {
-                list.push(mut out, clone(q))
-            }
-        },
-        Error(e) => {
-            let mut w = vol_read(h, name)
-            w.admit = Some(Admitting(request: clone(d.request), attempt: a,
-                incarnation: d.incarnation, approved: clone(d.approved), stage: Rejected(
-                refused_text(e)), summary: Some(clone(summary)), ended: true, genesis: false,
-                receive: None))
-            vol_put(mut h, name, take w)
-            list.push(mut out, Release(a))
-            fail_request(mut h, d.request, class_of(e), refused_text(e))
-        },
     }
 }
 

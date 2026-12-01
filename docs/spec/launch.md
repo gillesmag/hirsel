@@ -2204,10 +2204,10 @@ drain of a live child, and the retirement of a class and of its Hub) and the pro
 of the `places` grant (`places.ensure`, `remove` and `list`, the seed readers and the
 narrowings, over the `places` stream), the harness provider of `hirsel dev` and
 `hirsel test`, the platform host's `places` service for a dedicated or packed Hub (RUNNER-SPEC
-§14.5 "The places relay"), and the class line of a deploy without its template admission.
-Not built: the template admission and executor note of a class line, the seed of a class
-child, the Front's Place route, `retire: Delete` in a class line, and every part of
-"Open classes".*
+§14.5 "The places relay"), the class line of a deploy, and its template's admission at
+approval with the executor note and the nesting refusal. Not built: the template's describe
+check, the seed of a class child, the Front's Place route, `retire: Delete` in a class line,
+and every part of "Open classes".*
 
 A **Place class** lets one group, the **Hub**, register Places from code. The operator
 approves the class once, in the Hub's deploy decision. Each Place of the class is a

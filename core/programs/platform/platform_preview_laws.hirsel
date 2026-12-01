@@ -671,11 +671,13 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let Some(AwaitDecision(moved)) = status_of(mut r, moved_d) else {
         fail("L2: a redeploy that changes a class line did not hold for a decision")
     }
-    // The Hub's store is empty in this rig, so the line it adds has an empty prefix.
+    // The Hub's store is empty in this rig, so the line it adds has an empty prefix. Both
+    // lines keep the recorded template, so both state its executor (red when a recorded
+    // class shows no executor note).
     let wider_line =
-        "Places `repos`: up to 6000 Places of 0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, charged to tenant `t`\n    each child holds: Clock, Tasks, Dir(own store)\n    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader\n    store: /<PlaceKey>/      memory: 67108864      retire: Keep"
+        "Places `repos`: up to 6000 Places of 0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, charged to tenant `t`\n    each child holds: Clock, Tasks, Dir(own store)        (packed)\n    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader\n    store: /<PlaceKey>/      memory: 67108864      retire: Keep"
     let moved_line =
-        "Places `repos`: up to 5000 Places of 0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, charged to tenant `t`\n    each child holds: Clock, Tasks, Dir(own store)\n    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader\n    store: moved/<PlaceKey>/      memory: 67108864      retire: Keep"
+        "Places `repos`: up to 5000 Places of 0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, charged to tenant `t`\n    each child holds: Clock, Tasks, Dir(own store)        (packed)\n    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader\n    store: moved/<PlaceKey>/      memory: 67108864      retire: Keep"
     let class_stage = match moved.stage {
         ClassStage => true,
         _ => false,
@@ -692,6 +694,136 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(list.len(changed) == 1u64 && changed[0u64].1 .children == 6000u32 &&
         changed[0u64].1 .secret == recorded[0u64].1 .secret && admits(r) == held_before + 1u64,
         "L2: an approved class change did not record the line under its secret and admit")
+    unplug(mut r)
+    Ok(())
+}
+
+// The last Admit the rig's launcher was sent: its attempt and input.
+fn last_admit(r: Rig) -> Option[(launcher.Attempt, launcher.Input)] {
+    let mut found: Option[(launcher.Attempt, launcher.Input)] = None
+    for q in r.asked {
+        if let Admit(_, a, input, _, _) = q {
+            found = Some((a, clone(input)))
+        }
+    }
+    found
+}
+
+fn asked_assemble(r: Rig, a: launcher.Attempt) -> bool {
+    list.any(r.asked, fn(q: launcher.Request) -> bool {
+        match q {
+            Assemble(x) => same_attempt(x, a),
+            _ => false,
+        }
+    })
+}
+
+// Registers Hub `name` under request d with the `repos` class of template `template` and
+// approves the decision shown. Gives the attempt of the template admission the approval
+// opened.
+fn approve_hub(mut r: Rig, d: Bytes, name: String, template: Bytes) -> launcher.Attempt waits {
+    let mut line = repos_class()
+    line.template = clone(template)
+    let mut lines: List[operator.ClassLine] = list.new()
+    list.push(mut lines, take line)
+    let _ = propose(mut r, d, hub_with_class(name, take lines))
+    let Some(AwaitDecision(shown)) = status_of(mut r, d) else {
+        fail("L2: a registration with a Place class did not hold for a decision")
+    }
+    let _ = decide_with(mut r, d, take shown, Approve(runner.fate.none()))
+    match last_admit(r) {
+        Some((a, Publication(h))) if h == template => a,
+        _ => fail("L2: approving a class did not admit its template"),
+    }
+}
+
+// The verifier admits template admission `a` with the template's own grant lines `grants`.
+fn template_grants(mut r: Rig, a: launcher.Attempt, template: Bytes, take grants: List[
+    String]) waits {
+    let mut events: List[launcher.Event] = list.new()
+    list.push(mut events, Admitted(a, clone(template), summary_of(1u64, 0u64, launcher.Grants(
+        added: take grants, dropped: list.new())), ""))
+    feed(mut r, take events)
+}
+
+// Template admission `a` assembles as `key`.
+fn template_built(mut r: Rig, a: launcher.Attempt, key: Bytes) waits {
+    let mut events: List[launcher.Event] = list.new()
+    list.push(mut events, Assembled(a, clone(key), bytes_of(32u64, 99u8), 1u64, 1u64))
+    feed(mut r, take events)
+}
+
+// Whether the Hub's one class records image `key` under a dedicated executor reaching
+// `dedicated`, or under a packed one when `dedicated` is "".
+fn class_image_is(r: Rig, hub: String, key: Bytes, dedicated: String) -> bool waits {
+    let rows = class_rows(r, hub)
+    if list.len(rows) != 1u64 {
+        return false
+    }
+    match rows[0u64].1 .image {
+        Some(built) => built.assembly == key && match built.executor {
+            Packed => dedicated == "",
+            Dedicated(kind) => kind == dedicated,
+        },
+        None => false,
+    }
+}
+
+// L2 `class_never_widens`, the template arm (launch.md "The class line": "Approval assembles
+// the template", "The executor is decided once", "No nesting"). The template grant lines are
+// written by hand and the executor and refusal are derived from them by the spec. Approving
+// a class admits its template before the Hub's own release and records the assembled image
+// with the executor the template's own grants select. A template that declares `Places` is
+// refused as Invalid, naming the class parameter, and leaves no Hub and no class row.
+@test
+fn class_template_admitted(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    // Packed: a template reaching only Clock and Tasks (red when the executor is constant
+    // Dedicated, or when approval opens the Hub's admission before its template's).
+    let packed_t = bytes_of(32u64, 21u8)
+    let packed_a = approve_hub(mut r, request_id(41u64), "packed", clone(packed_t))
+    let mut plain: List[String] = list.new()
+    list.push(mut plain, "Clock")
+    list.push(mut plain, "Tasks")
+    template_grants(mut r, packed_a, clone(packed_t), take plain)
+    expect(asked_assemble(r, packed_a), "L2: an admitted class template was not assembled")
+    let before = admits(r)
+    template_built(mut r, packed_a, bytes_of(32u64, 22u8))
+    expect(class_image_is(r, "packed", bytes_of(32u64, 22u8), ""),
+        "L2: a template reaching no secret did not record a packed image")
+    let hub_admit = match last_admit(r) {
+        Some((a, Attested(_))) => !same_attempt(a, packed_a),
+        _ => false,
+    }
+    expect(hub_admit && admits(r) == before + 1u64,
+        "L2: the Hub's own admission did not follow its template's assembly")
+    // Dedicated: a template binding a Secret (red when the executor is constant Packed).
+    let secret_t = bytes_of(32u64, 23u8)
+    let secret_a = approve_hub(mut r, request_id(42u64), "vault", clone(secret_t))
+    let mut sealed: List[String] = list.new()
+    list.push(mut sealed, "Clock")
+    list.push(mut sealed, "Secret=TOKEN read")
+    template_grants(mut r, secret_a, clone(secret_t), take sealed)
+    template_built(mut r, secret_a, bytes_of(32u64, 24u8))
+    expect(class_image_is(r, "vault", bytes_of(32u64, 24u8), "Secret"),
+        "L2: a template reaching Secret did not record a dedicated image")
+    // Nesting: a template declaring its own `Places` parameter (red when the template's grants
+    // are not checked for Places).
+    let nest_t = bytes_of(32u64, 25u8)
+    let nest_d = request_id(43u64)
+    let nest_a = approve_hub(mut r, clone(nest_d), "nest", clone(nest_t))
+    let mut nested: List[String] = list.new()
+    list.push(mut nested, "Clock")
+    list.push(mut nested, "Places")
+    template_grants(mut r, nest_a, clone(nest_t), take nested)
+    let nest_refused = match status_of(mut r, nest_d) {
+        Some(FailedPhase(class, why, _)) => class_bytes(class) == class_bytes(InvalidClass) &&
+            why == "the template of Places `repos` itself declares a Places parameter",
+        _ => false,
+    }
+    expect(nest_refused && !asked_assemble(r, nest_a) && is_none(must(group_row(r.h, "nest"),
+        "row")) && list.len(class_rows(r, "nest")) == 0u64,
+        "L2: a template declaring Places was not refused as Invalid naming its parameter")
     unplug(mut r)
     Ok(())
 }

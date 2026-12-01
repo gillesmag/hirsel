@@ -15,8 +15,9 @@ fn pin_start(mut tx: store.Tx, t: Tables, g: GroupRow, gen: u64, assembly: Bytes
 
 // The collection roots, from one snapshot: each group's current and retained assemblies,
 // NEW's assembly of each Preparing, Pending or Undecided deploy (OLD's is the group's
-// current one, so both choices stay), and each unexpired recording pin's. A Failed or
-// Installed row is history and roots nothing. A read error gives no roots at all.
+// current one, so both choices stay), each Place class's assembled template, and each
+// unexpired recording pin's. A Failed or Installed row is history and roots nothing. A read
+// error gives no roots at all.
 fn catalog_roots(h: Host, now_s: u64) -> Result[List[Bytes], String] waits {
     let read_handle = result.unwrap(store.reader(h.db, 0u64))
     let snap = store.snapshot(h.db)
@@ -59,6 +60,24 @@ fn catalog_roots(h: Host, now_s: u64) -> Result[List[Bytes], String] waits {
                 },
                 Ok(None) => break,
                 Error(_) => return Error("deploys"),
+            }
+        }
+    }
+    {
+        let Ok(take scanned) = store.scan(read_handle, snap, h.t.classes, Unbounded,
+            Unbounded) else {
+            return Error("classes")
+        }
+        let mut rows = take scanned
+        loop {
+            match store.next(read_handle, mut rows) {
+                Ok(Some((_, c))) => {
+                    if let Some(built) = c.image {
+                        list.push(mut roots, clone(built.assembly))
+                    }
+                },
+                Ok(None) => break,
+                Error(_) => return Error("classes"),
             }
         }
     }

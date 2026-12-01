@@ -128,12 +128,16 @@ fn assembled_tree(h: Host, incarnation: u64, m: launcher.Manifest) -> Result[Byt
     Ok(out)
 }
 
-// Opens request d's admission of `requested` under attempt `a`. A source first answers its
-// owner `Need` with the blobs the group's set lacks, in parts, and receives them; with none
-// lacking it admits at once, from the set.
+// Opens request d's admission of `requested` under attempt `a`, after the template of each
+// class of the group that has no image. A source first answers its owner `Need` with the
+// blobs the group's set lacks, in parts, and receives them; with none lacking it admits at
+// once, from the set.
 fn open_input(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher.Attempt,
     requested: operator.Input, gate: bool, foreign: List[String], exec: List[String],
     added: launcher.Grants, deadline_ms: u64, now: Now, mut out: List[launcher.Request]) waits {
+    if template_admission(mut h, name, g, d, a, added, deadline_ms, mut out) {
+        return
+    }
     if let Some(input) = relayed_input(requested) {
         admit_request(mut h, name, g, d, a, input, foreign, exec, added, deadline_ms, now, mut out)
         return
@@ -175,7 +179,7 @@ fn open_input(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher.Atte
         added))
     v.admit = Some(Admitting(request: clone(d), attempt: a, incarnation: g.incarnation,
         approved: clone(added), stage: Receiving, summary: None, ended: false, genesis: registering(
-        h, name), receive: Some(take receive)))
+        h, name), receive: Some(take receive), template: None))
     vol_put(mut h, name, take v)
 }
 

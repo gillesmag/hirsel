@@ -17,6 +17,11 @@ fn admitted(mut h: Host, a: launcher.Attempt, root: Bytes, summary: launcher.Sum
         return
     }
     let mut d = take adm
+    let template: Option[ClassId] = clone(d.template)
+    if let Some(class) = template {
+        template_admitted(mut h, name, take d, class, summary, display, mut out)
+        return
+    }
     let request: Bytes = clone(d.request)
     let mut why = string.new()
     // OLD and NEW run side by side through the cutover, so the group's memory bounds both.
@@ -98,6 +103,74 @@ fn admitted(mut h: Host, a: launcher.Attempt, root: Bytes, summary: launcher.Sum
             say(mut h, conn, DisplayAnswer(clone(request), a, clone(root), string.from(display)),
                 false)
         }
+    }
+}
+
+// NEW is assembled and its reservation held: the deploy goes on to Preparing.
+fn assembled(mut h: Host, a: launcher.Attempt, key: Bytes, digest: Bytes, fetch_ns: u64,
+    assemble_ns: u64, description: Option[Bytes], now: Now, mut out: List[launcher.Request]) waits {
+    let Some(name) = admitting_group(h, a) else {
+        return
+    }
+    let Some(d) = vol_read(h, name).admit else {
+        return
+    }
+    let assembling = match d.stage {
+        Assembling => true,
+        _ => false,
+    }
+    let Some(summary) = d.summary else {
+        return
+    }
+    if !assembling {
+        return
+    }
+    let mut v = vol_read(h, name)
+    v.admit = None
+    vol_put(mut h, name, take v)
+    let template: Option[ClassId] = clone(d.template)
+    if let Some(class) = template {
+        template_assembled(mut h, name, d, class, key, summary, now, mut out)
+        return
+    }
+    let Ok(Some(row)) = request_row(h, d.request) else {
+        list.push(mut out, Release(a))
+        return
+    }
+    if !subject_still_current(h, row) {
+        list.push(mut out, Release(a))
+        fail_request(mut h, d.request, ConflictClass, "group predecessor changed during assembly")
+        return
+    }
+    if d.genesis {
+        let restored = match prepare_adopted_launch(row.input, key, digest, description) {
+            Ok(adopted) => adopted,
+            Error(e) => {
+                list.push(mut out, Release(a))
+                fail_request(mut h, d.request, class_of(e), refused_text(e))
+                return
+            },
+        }
+        install_first(mut h, name, d, key, fetch_ns, assemble_ns, restored, now, mut out)
+        return
+    }
+    match prepare(mut h, name, d.request, a, key, digest, summary.target, summary.n_place,
+        summary.grants, fetch_ns, assemble_ns) {
+        Ok(more) => {
+            for q in more {
+                list.push(mut out, clone(q))
+            }
+        },
+        Error(e) => {
+            let mut w = vol_read(h, name)
+            w.admit = Some(Admitting(request: clone(d.request), attempt: a,
+                incarnation: d.incarnation, approved: clone(d.approved), stage: Rejected(
+                refused_text(e)), summary: Some(clone(summary)), ended: true, genesis: false,
+                receive: None, template: None))
+            vol_put(mut h, name, take w)
+            list.push(mut out, Release(a))
+            fail_request(mut h, d.request, class_of(e), refused_text(e))
+        },
     }
 }
 
@@ -217,7 +290,7 @@ fn start_admission(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher
     let mut w = vol_read(h, name)
     w.admit = Some(Admitting(request: clone(d), attempt: a, incarnation: g.incarnation,
         approved: clone(approved), stage: Uploading(0u64, false), summary: None, ended: complete,
-        genesis: genesis, receive: None))
+        genesis: genesis, receive: None, template: None))
     vol_put(mut h, name, take w)
 }
 
@@ -225,4 +298,152 @@ fn start_admission(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher
 // (launch.md "The operator socket").
 fn admission_deadline(h: Host, now: Now) -> Option[u64] {
     int.checked_add(now.wall_ms, h.policy.admission_ms)
+}
+
+// Class templates (launch.md "The class line", "Approval assembles the template"). Before a
+// request of the Hub admits its own release, each class of the Hub whose template has no
+// image is admitted as a second admission of the Hub's group, under its author class and
+// admission limits, and assembled. Returns false when every class has its image; true when
+// one template's admission opened or d failed.
+fn template_admission(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launcher.Attempt,
+    added: launcher.Grants, deadline_ms: u64, mut out: List[launcher.Request]) -> bool waits {
+    let (class, template) = match unassembled_class(h, name) {
+        Ok(Some(found)) => found,
+        Ok(None) => return false,
+        Error(e) => {
+            fail_request(mut h, d, class_of(e), refused_text(e))
+            return true
+        },
+    }
+    let approvals = launcher.Approvals(recording: false, foreign: list.new(), exec: list.new(),
+        workdir: string.from(g.workdir), old: None, packages: clone(g.packages))
+    let request: launcher.Request = Admit(group_of(name, g.incarnation), a, Publication(
+        take template), take approvals, deadline_ms)
+    list.push(mut out, take request)
+    let mut v = vol_read(h, name)
+    v.admit = Some(Admitting(request: clone(d), attempt: a, incarnation: g.incarnation,
+        approved: clone(added), stage: Uploading(0u64, false), summary: None, ended: true,
+        genesis: registering(h, name), receive: None, template: Some(take class)))
+    vol_put(mut h, name, take v)
+    true
+}
+
+// The first live class of Hub `hub` whose template has no image, and that template.
+fn unassembled_class(h: Host, hub: String) -> Result[Option[(ClassId, Bytes)], Refused] waits {
+    let reader = st(store.reader(h.db, 0u64))?
+    let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.classes, Included(ClassId(
+        hub: string.from(hub), param: string.new())), Unbounded))?
+    while let Some((k, c)) = st(store.next(reader, mut rows))? {
+        if k.hub != hub {
+            break
+        }
+        if is_none(c.ending) && is_none(c.image) {
+            return Ok(Some((clone(k), clone(c.template))))
+        }
+    }
+    Ok(None)
+}
+
+// The verifier admitted class `class`'s template. A template that itself declares a `Places`
+// parameter is refused ("No nesting"), as is one whose admission needs an approval the class
+// line cannot carry. Any other is assembled at once.
+fn template_admitted(mut h: Host, name: String, take d: Admitting, class: ClassId,
+    summary: launcher.Summary, display: String, mut out: List[launcher.Request]) waits {
+    let mut adm = take d
+    let a = adm.attempt
+    let request: Bytes = clone(adm.request)
+    let mut why = string.new()
+    if list.any(summary.grants.added, fn(g: String) -> bool {
+        grant_reaches(g, "Places")
+    }) {
+        why = "the template of Places `\(class.param)` itself declares a Places parameter"
+    } else if display != "" {
+        why =
+            "the template of Places `\(class.param)` needs an approval its class line cannot carry"
+    }
+    let mut v = vol_read(h, name)
+    if why != "" {
+        adm.stage = Rejected(string.from(why))
+        v.admit = Some(take adm)
+        vol_put(mut h, name, take v)
+        list.push(mut out, Release(a))
+        fail_request(mut h, request, InvalidClass, why)
+        return
+    }
+    adm.stage = Assembling
+    adm.summary = Some(clone(summary))
+    v.admit = Some(take adm)
+    vol_put(mut h, name, take v)
+    list.push(mut out, Assemble(a))
+}
+
+// Class `class`'s template is assembled as `key`. One commit records the class's image, with
+// the executor the template's own grants select, and gives request d a fresh attempt; the
+// template's reservation then ends and d's admission opens as at its Begin.
+fn template_assembled(mut h: Host, name: String, d: Admitting, class: ClassId, key: Bytes,
+    summary: launcher.Summary, now: Now, mut out: List[launcher.Request]) waits {
+    let built = ClassImage(assembly: clone(key), executor: executor_of(summary.grants.added))
+    let made = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(class), store.copy_env(built), store.copy_env(
+            d.request), store.copy_env(t)), fn(mut tx, env) -> Result[(launcher.Attempt,
+            RequestRow), Refused] {
+            let Some(found) = st(store.fetch(tx, env.3 .classes, env.0))? else {
+                return Error(Retiring)
+            }
+            let mut c: ClassRow = clone(found)
+            if !is_none(c.ending) {
+                return Error(Retiring)
+            }
+            c.image = Some(clone(env.1))
+            st(store.put(mut tx, env.3 .classes, env.0, c))?
+            let Some(pending) = st(store.fetch(tx, env.3 .requests, env.2))? else {
+                return Error(Missing("request"))
+            }
+            let mut row: RequestRow = clone(pending)
+            if let Done(_) = row.status {
+                return Error(Missing("request"))
+            }
+            row.attempt = fresh_attempt(mut tx, env.3)?
+            st(store.put(mut tx, env.3 .requests, env.2, clone(row)))?
+            Ok((row.attempt, row))
+        })
+    }
+    let recorded = decided(mut h, take made)
+    list.push(mut out, Release(d.attempt))
+    let (a, row) = match recorded {
+        Ok(pair) => pair,
+        Error(e) => {
+            fail_request(mut h, d.request, class_of(e), refused_text(e))
+            return
+        },
+    }
+    let Ok(Some(g)) = group_row(h, name) else {
+        fail_request(mut h, d.request, UnknownGroupClass, "the group was removed")
+        return
+    }
+    let Some((input, gate, foreign, exec)) = admission_ask(row.begin) else {
+        fail_request(mut h, d.request, StoreClass, "the recorded request does not decode")
+        return
+    }
+    open_input(mut h, name, g, d.request, a, input, gate, foreign, exec, d.approved,
+        row.deadline_ms, now, mut out)
+}
+
+// The executor a template's own grant lines select (launch.md "Serving executor"): the first
+// secret-bearing or unconfined kind it reaches names a dedicated process.
+fn executor_of(grants: List[String]) -> Executor {
+    let mut kinds: List[String] = list.new()
+    list.push(mut kinds, "Secret")
+    list.push(mut kinds, "Cred")
+    list.push(mut kinds, "Exec")
+    list.push(mut kinds, "Foreign")
+    for kind in kinds {
+        if list.any(grants, fn(g: String) -> bool {
+            grant_reaches(g, kind)
+        }) {
+            return Dedicated(string.from(kind))
+        }
+    }
+    Packed
 }

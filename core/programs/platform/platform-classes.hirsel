@@ -23,6 +23,16 @@ pub type ClassLine: send {
 // Why a class is ending: a deploy dropped it, or its Hub is retired after it.
 type ClassEnd: codec + send = Dropped | WithHub(Disposition)
 
+// The class template as the host admitted and assembled it at approval (launch.md "The class
+// line"): the assembly a child names, and the executor its launch plan selects.
+pub type ClassImage: codec + send {
+    assembly: Bytes,
+    executor: Executor
+}
+
+// A dedicated executor names the grant kind of the template that selects it.
+pub type Executor: codec + send = Packed | Dedicated(String)
+
 // `count` is the registered children, charged by the commit that creates one and released
 // by the commit that marks it retiring. `draining` is the children marked retiring whose
 // rows have not gone yet. `ending` is set by the class's own retirement, from which every
@@ -37,7 +47,10 @@ type ClassRow: codec + send {
     prefix: String,
     secret: Bytes,
     draining: u32,
-    ending: Option[ClassEnd]
+    ending: Option[ClassEnd],
+    // None until the template's admission at approval assembles it; a class without one
+    // registers no child.
+    image: Option[ClassImage]
 }
 
 type ChildKey {
@@ -234,7 +247,8 @@ fn class_secret(h: Host) -> Bytes {
 
 // Records an approved class line (launch.md "The class line"). A new class takes a secret
 // the host draws from its `Random`. A class that exists keeps its secret and its children,
-// and takes the line's other facts. An ending class takes no line.
+// and takes the line's other facts. An ending class takes no line. The in-process provider
+// starts no child, so its class names the template itself as a packed image.
 pub fn class_approve(mut h: Host, class: ClassId, line: ClassLine) -> Result[(), Refused] waits {
     let r = class_approve_turn(mut h, class, line)
     turned_result(mut h, take r)
@@ -246,16 +260,18 @@ fn class_approve_turn(mut h: Host, class: ClassId, line: ClassLine) -> Result[()
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(class), store.copy_env(line), store.copy_env(
             secret), store.copy_env(t)), fn(mut tx, env) -> Result[(), Refused] {
-            class_put(mut tx, env.3, env.0, env.1, env.2)
+            let harness = ClassImage(assembly: clone(env.1 .template), executor: Packed)
+            class_put(mut tx, env.3, env.0, env.1, env.2, Some(harness))
         })
     }
     decided(mut h, take made)
 }
 
 // Writes an approved class line's row in the caller's transaction. `secret` is taken only
-// by a class that has no row yet.
-fn class_put(mut tx: store.Tx, t: Tables, class: ClassId, line: ClassLine, secret: Bytes) -> Result[
-    (), Refused] {
+// by a class that has no row yet. With no `built` image, a class whose template is unchanged keeps
+// the one it has; any other waits for its template's admission.
+fn class_put(mut tx: store.Tx, t: Tables, class: ClassId, line: ClassLine, secret: Bytes,
+    built: Option[ClassImage]) -> Result[(), Refused] {
     if list.len(line.template) != 32u64 {
         return Error(Missing("class template"))
     }
@@ -273,7 +289,8 @@ fn class_put(mut tx: store.Tx, t: Tables, class: ClassId, line: ClassLine, secre
     }
     let mut row = ClassRow(template: clone(line.template), grants: clone(line.grants),
         children: line.children, count: 0u32, memory: line.memory, retire: line.retire,
-        prefix: string.from(line.prefix), secret: clone(secret), draining: 0u32, ending: None)
+        prefix: string.from(line.prefix), secret: clone(secret), draining: 0u32, ending: None,
+        image: clone(built))
     if let Some(old) = st(store.fetch(tx, t.classes, class))? {
         if let Some(_) = old.ending {
             return Error(Retiring)
@@ -281,6 +298,9 @@ fn class_put(mut tx: store.Tx, t: Tables, class: ClassId, line: ClassLine, secre
         row.count = old.count
         row.secret = clone(old.secret)
         row.draining = old.draining
+        if is_none(built) && old.template == line.template {
+            row.image = clone(old.image)
+        }
     }
     st(store.put(mut tx, t.classes, class, row))
 }
@@ -318,7 +338,7 @@ fn class_changes(h: Host, hub: String, tenant: String, prefix: String, lines: Li
         }) {
             continue
         }
-        list.push(mut g.dropped, class_line(old, tenant, c.prefix))
+        list.push(mut g.dropped, class_line(old, tenant, c.prefix, row_executor(c)))
         if !list.any(lines, fn(line: operator.ClassLine) -> bool {
             line.param == param
         }) {
@@ -331,10 +351,28 @@ fn class_changes(h: Host, hub: String, tenant: String, prefix: String, lines: Li
             plan_bytes(row_line(entry.0, entry.1)) == plan_bytes(line)
         })
         if !same {
-            list.push(mut g.added, class_line(line, tenant, prefix))
+            list.push(mut g.added, class_line(line, tenant, prefix, known_executor(live, line)))
         }
     }
     Ok((take g, take dropped))
+}
+
+fn row_executor(c: ClassRow) -> Option[Executor] {
+    match c.image {
+        Some(built) => Some(clone(built.executor)),
+        None => None,
+    }
+}
+
+// The executor already decided for `line`'s template on its parameter: a line that keeps
+// its template keeps its executor.
+fn known_executor(live: List[(String, ClassRow)], line: operator.ClassLine) -> Option[Executor] {
+    for (param, c) in live {
+        if param == line.param && c.template == line.template {
+            return row_executor(c)
+        }
+    }
+    None
 }
 
 // Holds Begin d of group `g` at a class decision when its document adds, changes or drops a
@@ -413,6 +451,11 @@ fn place_ensure_turn(mut h: Host, class: ClassId, key: Bytes, seed: Bytes) -> Re
         store.run(mut h.db, None, (store.copy_env(class), store.copy_env(key), store.copy_env(seed),
             store.copy_env(t)), fn(mut tx, env) -> Result[String, PlaceStop] {
             let mut c = live_class(tx, env.3, env.0)?
+            let recorded: Option[ClassImage] = clone(c.image)
+            let Some(built) = recorded else {
+                return Error(Declined(PlaceUnavailable(Missing(
+                    "the class template is not assembled"))))
+            }
             let place = place_key(c.secret, env.1)
             let digest = inline_head(std.sha256.hash(env.2), 32u64)
             let at = child_at(env.0, place)
@@ -442,8 +485,8 @@ fn place_ensure_turn(mut h: Host, class: ClassId, key: Bytes, seed: Bytes) -> Re
             string.push(mut dir, place)
             let spec = NewGroup(name: string.from(place), tenant: string.from(hub.tenant),
                 workdir: string.from(dir), author: hub.author, listen: string.new(), front: None,
-                store: take dir, memory: c.memory, assembly: clone(c.template), activation: 0u64,
-                args: list.new(), record: None)
+                store: take dir, memory: c.memory, assembly: clone(built.assembly),
+                activation: 0u64, args: list.new(), record: None)
             let _ = place_refusal(add_group_rows(mut tx, env.3, spec, None, Some(clone(env.0))))?
             c.count += 1u32
             place_store(store.put(mut tx, env.3 .classes, env.0, c))?
