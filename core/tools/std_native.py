@@ -387,8 +387,8 @@ def test_observation(case, result, entry, *, replay=False):
     if result.returncode != int(not test['passed']):
         return False, f'test aggregate disagrees with its outcome: exit {result.returncode}, {test!r}'
     if replay and (result.returncode != 0 or test['status'] != 0):
-        return True, f"replay did not seal: test exited {test['status']}: {test['stderr']}"
-    stderr = test['stderr']
+        return True, f"replay did not seal: test exited {test['status']}: {test.get('stderr', '')}"
+    stderr = test.get('stderr', '')
     if (wanted := case.arc_releases_after_capacity) is not None:
         observed = re.search(r'Arc releases after (\d+) capacity refusals: ([01]*)\n\Z', stderr)
         if observed is None:
