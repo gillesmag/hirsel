@@ -232,7 +232,7 @@ fn size_limits() -> bool {
 // expect: run query_bytes() = true
 fn query_bytes() -> bool {
     let mut out = b"\x07"
-    let n = dns.encode_query(result.unwrap(dns.name("www.example.com")), A, 0u16, mut out)
+    let n = dns.encode_query(result.unwrap(dns.name("www.example.com")), A, 0u16, None, mut out)
     n == 33 && out[0] == 7 && list.slice(out, 1, list.len(out)) == unhex(
         b"00000100000100000000000003777777076578616d706c6503636f6d0000010001")
 }
@@ -259,7 +259,166 @@ fn flags_and_codes() -> bool {
         b"80", b"20", true, false, NoError) && only(b"80", b"01", false, false, FormErr) && only(
         b"80", b"02", false, false, ServFail) && only(b"80", b"03", false, false, NxDomain) && only(
         b"80", b"04", false, false, NotImp) && only(b"80", b"05", false, false, Refused) && only(
-        b"80", b"09", false, false, Other(9u8)) && only(b"85", b"9f", false, false, Other(15u8))
+        b"80", b"09", false, false, Other(9u16)) && only(b"85", b"9f", false, false, Other(15u16))
+}
+
+fn wrote(r: Result[u64, dns.DnsError], n: u64) -> bool {
+    match r {
+        Ok(v) => v == n,
+        Error(_) => false,
+    }
+}
+
+fn not_host(r: Result[u64, dns.DnsError]) -> bool {
+    match r {
+        Error(e) => e == Host,
+        Ok(_) => false,
+    }
+}
+
+fn mx_is(r: dns.Record, preference: u16, exchange: String) -> bool {
+    match r.data {
+        Mx(preference: p, exchange: x) => p == preference && text_of(x) == exchange,
+        _ => false,
+    }
+}
+
+// DN7. Captured 2026-12-01 from 1.1.1.1: gmail.com MX over UDP with the DN9
+// EDNS query, and _imaps._tcp.gmail.com SRV over DoH (RFC 8484 GET to
+// cloudflare-dns.com, application/dns-message). dig +noall +answer @1.1.1.1
+// prints the same records:
+//   gmail.com. IN MX 5 gmail-smtp-in.l.google.com. (and 10, 20, 30, 40 altN)
+//   _imaps._tcp.gmail.com. 86400 IN SRV 5 0 993 imap.gmail.com.
+// In the MX bytes the first exchange ends in a pointer to "com" (c012), the
+// second is a bare pointer to gmail-smtp-in (c02e), the rest are a label and
+// that pointer. TTL 03fd = 1021 and 00015180 = 86400 are hand-read. The
+// encodes are hand-derived from RFC 1035 3.3.9 and RFC 2782; the SRV one is
+// the captured RDATA.
+// expect: run mx_and_srv() = true
+fn mx_and_srv() -> bool {
+    let Ok(m) = dns.decode(mx_capture()) else {
+        return false
+    }
+    if list.len(m.records) != 5 || m.kind != Mx || m.records[1].ttl != 1021 || text_of(
+        m.records[1].owner) != "gmail.com" {
+        return false
+    }
+    let exchanges = mx_is(m.records[0], 30, "alt3.gmail-smtp-in.l.google.com") && mx_is(
+        m.records[1], 5, "gmail-smtp-in.l.google.com") && mx_is(m.records[2], 20,
+        "alt2.gmail-smtp-in.l.google.com") && mx_is(m.records[3], 10,
+        "alt1.gmail-smtp-in.l.google.com") && mx_is(m.records[4], 40,
+        "alt4.gmail-smtp-in.l.google.com")
+    let srv_rdata = unhex(b"0005000003e104696d617005676d61696c03636f6d00")
+    let mut srv_message = unhex(
+        b"000081800001000100000000065f696d617073045f74637005676d61696c03636f6d0000210001c00c00210001000151800016")
+    list.append(mut srv_message, srv_rdata)
+    let Ok(s) = dns.decode(srv_message) else {
+        return false
+    }
+    let fields = match s.records[0].data {
+        Srv(priority: p, weight: w, port: port, target: t) => p == 5 && w == 0 && port == 993 &&
+            text_of(t) == "imap.gmail.com",
+        _ => false,
+    }
+    let srv = list.len(s.records) == 1 && s.records[0].ttl == 86400 && s.payload == None && fields
+    let mut mx_out = b"\x07"
+    let mx_n = dns.encode_rdata(Mx(preference: 10u16, exchange: result.unwrap(dns.name(
+        "mail.example.com"))), mut mx_out)
+    let mut srv_out: Bytes = list.new()
+    let srv_n = dns.encode_rdata(Srv(priority: 5u16, weight: 0u16, port: 993u16,
+        target: result.unwrap(dns.name("imap.gmail.com"))), mut srv_out)
+    exchanges && srv && wrote(mx_n, 20) && list.slice(mx_out, 1, list.len(mx_out)) == unhex(
+        b"000a046d61696c076578616d706c6503636f6d00") && wrote(srv_n, 22) && srv_out == srv_rdata
+}
+
+fn mx_capture() -> Bytes {
+    unhex(
+        b"12348180000100050000000105676d61696c03636f6d00000f0001c00c000f0001000003fd0020001e04616c74330d676d61696c2d736d74702d696e016c06676f6f676c65c012c00c000f0001000003fd00040005c02ec00c000f0001000003fd0009001404616c7432c02ec00c000f0001000003fd0009000a04616c7431c02ec00c000f0001000003fd0009002804616c7434c02e00002904d0000000000000")
+}
+
+// One answer after a root question of type `qtype`: owner the root, class IN,
+// TTL 0, the given RDATA.
+fn one_answer(qtype: Bytes, rdata: Bytes) -> Bytes {
+    let mut rr = unhex(b"00")
+    list.append(mut rr, unhex(qtype))
+    list.append(mut rr, unhex(b"000100000000"))
+    push_length(mut rr, list.len(rdata))
+    list.append(mut rr, rdata)
+    response(1, b"00", qtype, rr)
+}
+
+// DN8. A space (20) in the exchange or target label "a b" is Host; "a-b" (2d)
+// is a host name and decodes. Encoding the decoded-style name is Host with out
+// unchanged.
+// expect: run host_names() = true
+fn host_names() -> bool {
+    let bad = b"0361206200"
+    let good = b"03612d6200"
+    let mut mx_bad = unhex(b"000a")
+    list.append(mut mx_bad, unhex(bad))
+    let mut mx_good = unhex(b"000a")
+    list.append(mut mx_good, unhex(good))
+    let mut srv_bad = unhex(b"0005000003e1")
+    list.append(mut srv_bad, unhex(bad))
+    let mut srv_good = unhex(b"0005000003e1")
+    list.append(mut srv_good, unhex(good))
+    let mut out = b"\x07"
+    let mx_encode = not_host(dns.encode_rdata(Mx(preference: 10u16, exchange: dns.Name(wire: unhex(
+        bad))), mut out))
+    let srv_encode = not_host(dns.encode_rdata(Srv(priority: 5u16, weight: 0u16, port: 993u16,
+        target: dns.Name(wire: unhex(bad))), mut out))
+    refuses(one_answer(b"000f", mx_bad), Host) && decodes(one_answer(b"000f", mx_good)) && refuses(
+        one_answer(b"0021", srv_bad), Host) && decodes(one_answer(b"0021", srv_good)) &&
+        mx_encode && srv_encode && out == b"\x07"
+}
+
+// A root A question with header byte 3 `low`, `an` answer and `ar` additional
+// records, then `rest`.
+fn counted(low: Bytes, an: u64, ar: u64, rest: Bytes) -> Bytes {
+    let mut m = unhex(b"000081")
+    list.append(mut m, unhex(low))
+    list.append(mut m, unhex(b"0001"))
+    push_length(mut m, an)
+    list.append(mut m, unhex(b"0000"))
+    push_length(mut m, ar)
+    list.append(mut m, unhex(b"0000010001"))
+    list.append(mut m, rest)
+    take m
+}
+
+fn code_is(message: Bytes, code: dns.Rcode, payload: Option[u16]) -> bool {
+    match dns.decode(message) {
+        Ok(a) => a.rcode == code && a.payload == payload,
+        Error(_) => false,
+    }
+}
+
+// DN9. The query is the one sent for the DN7 capture: header with ARCOUNT 1,
+// the question, then OPT per RFC 6891 6.1.2: root 00, type 0029, class 04d0
+// (1232), TTL 0, RDLENGTH 0. The captured response's OPT says 1232 too. An
+// OPT of class 1000 (4096) with TTL top byte 01 beside header rcode 0 is
+// BADVERS, 1 << 4 | 0 = 16 (RFC 6891 9); beside header rcode 3 it is 19.
+// Without OPT the payload is None. Two OPTs, an OPT answer record, and an
+// OPT owned by "a" are Opt.
+// expect: run edns() = true
+fn edns() -> bool {
+    let mut q: Bytes = list.new()
+    let n = dns.encode_query(result.unwrap(dns.name("gmail.com")), Mx, 0x1234u16, Some(1232u16),
+        mut q)
+    let opt = b"0000291000010000000000"
+    let mut two = unhex(opt)
+    list.append(mut two, unhex(opt))
+    let captured = match dns.decode(mx_capture()) {
+        Ok(a) => a.payload == Some(1232u16) && a.rcode == NoError,
+        Error(_) => false,
+    }
+    n == 38 && q == unhex(
+        b"12340100000100000000000105676d61696c03636f6d00000f000100002904d0000000000000") &&
+        captured && code_is(counted(b"80", 0, 1, unhex(opt)), Other(16u16), Some(4096u16)) &&
+        code_is(counted(b"83", 0, 1, unhex(opt)), Other(19u16), Some(4096u16)) && code_is(counted(
+        b"83", 0, 0, list.new()), NxDomain, None) && refuses(counted(b"80", 0, 2, two), Opt) &&
+        refuses(counted(b"80", 1, 0, unhex(opt)), Opt) && refuses(counted(b"80", 0, 1, unhex(
+        b"01610000291000010000000000")), Opt)
 }
 
 // DH1. The RFC 8484 section 4.1.1 GET URL; a resolver with userinfo is

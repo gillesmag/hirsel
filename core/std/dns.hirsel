@@ -1,13 +1,15 @@
 // RFC 1035 section 4 messages: one-question queries out, their responses in.
 // Compression pointers must point strictly backward, so no chain loops.
-pub type RrType: key + send = A | Aaaa | Cname | Txt
+// RFC 6891 EDNS: a query may carry an OPT record, a response at most one.
+pub type RrType: key + send = A | Aaaa | Cname | Txt | Mx | Srv
 
 /// The uncompressed wire form with ASCII letters folded to lower case.
 pub type Name: key + send {
     wire: Bytes
 }
 
-pub type Rdata: send = A(u32) | Aaaa(u64, u64) | Cname(Name) | Txt(List[Bytes])
+pub type Rdata: send = A(u32) | Aaaa(u64, u64) | Cname(Name) | Txt(List[Bytes]) | Mx(
+    preference: u16, exchange: Name) | Srv(priority: u16, weight: u16, port: u16, target: Name)
 
 pub type Record: send {
     owner: Name,
@@ -15,7 +17,7 @@ pub type Record: send {
     data: Rdata
 }
 
-pub type Rcode: key + send = NoError | FormErr | ServFail | NxDomain | NotImp | Refused | Other(u8)
+pub type Rcode: key + send = NoError | FormErr | ServFail | NxDomain | NotImp | Refused | Other(u16)
 
 pub type Answer: send {
     id: u16,
@@ -24,11 +26,12 @@ pub type Answer: send {
     truncated: bool,
     name: Name,
     kind: RrType,
-    records: List[Record]
+    records: List[Record],
+    payload: Option[u16]
 }
 
 pub type DnsError: key + send = NameText | Short | TooLarge | Counts | Label | NameLength | Pointer
-    | PointerLimit | RecordLength | Trailing | NotResponse | Question
+    | PointerLimit | RecordLength | Trailing | NotResponse | Question | Host | Opt
 
 pub const MAX_MESSAGE: u64 = 65535
 
@@ -37,6 +40,8 @@ pub const MAX_POINTERS: u64 = 127
 const MAX_NAME: u64 = 255
 
 const MAX_LABEL: u64 = 63
+
+const OPT: u16 = 41
 
 fn label_byte(b: u8) -> bool {
     int.is_ascii_alpha(b) || int.is_ascii_digit(b) || b == b'-' || b == b'_'
@@ -48,6 +53,8 @@ fn type_code(kind: RrType) -> u16 {
         Aaaa => 28u16,
         Cname => 5u16,
         Txt => 16u16,
+        Mx => 15u16,
+        Srv => 33u16,
     }
 }
 
@@ -60,6 +67,10 @@ fn code_type(code: u16) -> Option[RrType] {
         Some(Cname)
     } else if code == 16 {
         Some(Txt)
+    } else if code == 15 {
+        Some(Mx)
+    } else if code == 33 {
+        Some(Srv)
     } else {
         None
     }
@@ -68,6 +79,12 @@ fn code_type(code: u16) -> Option[RrType] {
 fn push_u16(mut out: Bytes, v: u16) {
     list.push(mut out, int.truncate(v >> 8))
     list.push(mut out, int.truncate(v))
+}
+
+fn push_u64(mut out: Bytes, v: u64) {
+    for i in 0u64 .. 8 {
+        list.push(mut out, int.truncate(v >> (56 - 8 * i)))
+    }
 }
 
 fn u16_at(m: Bytes, at: u64) -> u16 {
@@ -166,22 +183,105 @@ pub fn name_text(n: Name, mut out: String) -> u64 {
     string.byte_len(out) - before
 }
 
-/// Appends a query with only RD set, one question and no other records,
-/// uncompressed and without EDNS. Returns the bytes appended.
-/// Alloc: GROWTH of out by 16 + the wire form. Cost: O(wire length).
-pub fn encode_query(n: Name, kind: RrType, id: u16, mut out: Bytes) -> u64 {
+// Whether every label of n is ASCII letters, digits, '-' and '_', the bytes
+// name() accepts.
+fn host(n: Name) -> bool {
+    let mut at = 0u64
+    while at < list.len(n.wire) && n.wire[at] != 0 {
+        let len: u64 = int.widen(n.wire[at])
+        for i in at + 1 .. at + 1 + len {
+            if !label_byte(n.wire[i]) {
+                return false
+            }
+        }
+        at += 1 + len
+    }
+    true
+}
+
+/// Appends a query with only RD set, one question, uncompressed. With
+/// Some(payload) it adds an RFC 6891 OPT record in the additional section
+/// carrying that UDP payload size, version 0 and no flags or options; with
+/// None no other records. Returns the bytes appended.
+/// Alloc: GROWTH of out by 27 + the wire form. Cost: O(wire length).
+pub fn encode_query(n: Name, kind: RrType, id: u16, edns: Option[u16], mut out: Bytes) -> u64 {
     let before = list.len(out)
-    list.reserve(mut out, 16 + list.len(n.wire))
+    list.reserve(mut out, 27 + list.len(n.wire))
     push_u16(mut out, id)
     push_u16(mut out, 0x0100u16)
     push_u16(mut out, 1u16)
     push_u16(mut out, 0u16)
     push_u16(mut out, 0u16)
-    push_u16(mut out, 0u16)
+    push_u16(mut out, if edns == None {
+        0u16
+    } else {
+        1u16
+    })
     list.append(mut out, n.wire)
     push_u16(mut out, type_code(kind))
     push_u16(mut out, 1u16)
+    if let Some(payload) = edns {
+        list.push(mut out, 0u8)
+        push_u16(mut out, OPT)
+        push_u16(mut out, payload)
+        push_u16(mut out, 0u16)
+        push_u16(mut out, 0u16)
+        push_u16(mut out, 0u16)
+    }
     list.len(out) - before
+}
+
+/// Appends the RDATA of data, names uncompressed (RFC 2782 forbids
+/// compressing an SRV target). Returns the bytes appended. Fails, with out
+/// unchanged: Host when an MX exchange or SRV target has a label byte name()
+/// refuses; RecordLength for TXT with no strings, a string over 255 bytes, or
+/// RDATA over 65535 bytes. Alloc: GROWTH of out. Cost: O(RDATA).
+pub fn encode_rdata(data: Rdata, mut out: Bytes) -> Result[u64, DnsError] {
+    let before = list.len(out)
+    match data {
+        A(v) => {
+            push_u16(mut out, int.truncate(v >> 16))
+            push_u16(mut out, int.truncate(v))
+        },
+        Aaaa(high, low) => {
+            push_u64(mut out, high)
+            push_u64(mut out, low)
+        },
+        Cname(target) => list.append(mut out, target.wire),
+        Txt(strings) => {
+            let mut size = 0u64
+            for s in strings {
+                if list.len(s) > 255 {
+                    return Error(RecordLength)
+                }
+                size += 1 + list.len(s)
+            }
+            if size == 0 || size > MAX_MESSAGE {
+                return Error(RecordLength)
+            }
+            for s in strings {
+                list.push(mut out, int.truncate(list.len(s)))
+                list.append(mut out, s)
+            }
+        },
+        Mx(preference: preference, exchange: exchange) => {
+            if !host(exchange) {
+                return Error(Host)
+            }
+            push_u16(mut out, preference)
+            list.append(mut out, exchange.wire)
+        },
+        Srv(priority: priority, weight: weight, port: port, target: target) => {
+            if !host(target) {
+                return Error(Host)
+            }
+            push_u16(mut out, priority)
+            push_u16(mut out, weight)
+            push_u16(mut out, port)
+            list.append(mut out, target.wire)
+        },
+    }
+    Ok(list.len(out) - before)
 }
 
 // Reads the name at `at` and moves `at` past its in-place bytes. In place,
@@ -257,7 +357,7 @@ fn read_name(m: Bytes, mut at: u64, end: u64, over: DnsError) -> Result[Name, Dn
     }
 }
 
-fn rcode(v: u8) -> Rcode {
+fn rcode(v: u16) -> Rcode {
     if v == 0 {
         NoError
     } else if v == 1 {
@@ -315,12 +415,42 @@ fn rdata(m: Bytes, kind: RrType, start: u64, end: u64) -> Result[Rdata, DnsError
             }
             Ok(Txt(take strings))
         },
+        Mx => {
+            if end - start < 2 {
+                return Error(RecordLength)
+            }
+            let mut at = start + 2
+            let exchange = read_name(m, mut at, end, RecordLength)?
+            if at != end {
+                return Error(RecordLength)
+            }
+            if !host(exchange) {
+                return Error(Host)
+            }
+            Ok(Mx(preference: u16_at(m, start), exchange: take exchange))
+        },
+        Srv => {
+            if end - start < 6 {
+                return Error(RecordLength)
+            }
+            let mut at = start + 6
+            let target = read_name(m, mut at, end, RecordLength)?
+            if at != end {
+                return Error(RecordLength)
+            }
+            if !host(target) {
+                return Error(Host)
+            }
+            Ok(Srv(priority: u16_at(m, start), weight: u16_at(m, start + 2), port: u16_at(m, start +
+                4), target: take target))
+        },
     }
 }
 
 /// Reads one response to a one-question query. Answer records of class IN
-/// and an RrType are typed; other records are framed and skipped. A non-zero
-/// rcode is an answer. Fails: the DnsError cases in dns.md, in that order.
+/// and an RrType are typed; other records are framed and skipped. One OPT
+/// record, root-owned in the additional section, gives the payload size and
+/// the rcode's upper 8 bits. A non-zero rcode is an answer. Fails: the DnsError cases in dns.md, in that order.
 /// Alloc: bounded by the message. Cost: O(len), each name at most
 /// MAX_POINTERS jumps and 255 bytes.
 pub fn decode(message: Bytes) -> Result[Answer, DnsError] {
@@ -345,7 +475,8 @@ fn decode_message(m: Bytes) -> Result[Answer, DnsError] {
         return Error(Question)
     }
     let answers: u64 = int.widen(u16_at(m, 6))
-    let total = answers + int.widen(u16_at(m, 8)) + int.widen(u16_at(m, 10))
+    let additional_from = answers + int.widen(u16_at(m, 8))
+    let total = additional_from + int.widen(u16_at(m, 10))
     let mut at = 12u64
     let question = read_name(m, mut at, n, Short)?
     if n - at < 4 {
@@ -362,6 +493,8 @@ fn decode_message(m: Bytes) -> Result[Answer, DnsError] {
         return Error(Counts)
     }
     let mut records: List[Record] = list.new()
+    let mut payload: Option[u16] = None
+    let mut code_high = 0u16
     for i in 0u64 .. total {
         let owner = read_name(m, mut at, n, Short)?
         if n - at < 10 {
@@ -376,7 +509,13 @@ fn decode_message(m: Bytes) -> Result[Answer, DnsError] {
             return Error(RecordLength)
         }
         let end = at + length
-        if i < answers && class == 1 {
+        if code == OPT {
+            if payload != None || i < additional_from || list.len(owner.wire) != 1 {
+                return Error(Opt)
+            }
+            payload = Some(class)
+            code_high = int.truncate(ttl >> 24)
+        } else if i < answers && class == 1 {
             if let Some(typed) = code_type(code) {
                 let data = rdata(m, typed, at, end)?
                 list.push(mut records, Record(owner: take owner, ttl: ttl, data: take data))
@@ -387,6 +526,8 @@ fn decode_message(m: Bytes) -> Result[Answer, DnsError] {
     if at != n {
         return Error(Trailing)
     }
-    Ok(Answer(id: id, rcode: rcode(low & 0x0F), authenticated: low & 0x20 != 0, truncated: high &
-        0x02 != 0, name: take question, kind: kind, records: take records))
+    let code_low: u16 = int.widen(low & 0x0F)
+    Ok(Answer(id: id, rcode: rcode((code_high << 4) | code_low), authenticated: low & 0x20 != 0,
+        truncated: high & 0x02 != 0, name: take question, kind: kind, records: take records,
+        payload: payload))
 }

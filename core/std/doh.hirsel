@@ -27,7 +27,7 @@ pub fn request_url(resolver: String, n: dns.Name, kind: dns.RrType, mut out: Str
         return Error(Resolver)
     }
     let mut wire: Bytes = list.new()
-    let _ = dns.encode_query(n, kind, 0u16, mut wire)
+    let _ = dns.encode_query(n, kind, 0u16, None, mut wire)
     let before = string.byte_len(out)
     string.push(mut out, resolver)
     string.push(mut out, "?dns=")

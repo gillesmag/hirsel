@@ -19,7 +19,7 @@ pub fn query(c: http_client.Client, resolver: String, name: dns.Name, kind: dns.
 
 1. **Request.** `request_url` appends `resolver`, `?dns=` and the unpadded base64url
    ([RFC 4648 §5](https://www.rfc-editor.org/rfc/rfc4648#section-5)) of
-   `dns.encode_query(n, kind, 0, …)`. The ID is 0, as RFC 8484 §4.1 asks, so equal
+   `dns.encode_query(n, kind, 0, None, …)`, without EDNS. The ID is 0, as RFC 8484 §4.1 asks, so equal
    questions are equal URLs and an HTTP cache can share their answers. `resolver` must be
    an absolute `https` URI ([uri](uri.md)) with no query, no fragment and no userinfo;
    otherwise `Resolver`. `query` sends `GET` to that URL with

@@ -4,24 +4,28 @@
 
 `std.dns` encodes a DNS query and decodes its answer
 ([RFC 1035 §4](https://www.rfc-editor.org/rfc/rfc1035#section-4)). It reads name
-compression under loop and size limits and types the RDATA of `A`, `AAAA`, `CNAME` and
-`TXT`. It does no I/O, so any transport can carry its messages; [`std.doh`](doh.md) is
+compression under loop and size limits and types the RDATA of `A`, `AAAA`, `CNAME`,
+`TXT`, `MX` and `SRV`. A query can carry an EDNS `OPT` record
+([RFC 6891](https://www.rfc-editor.org/rfc/rfc6891)), and an answer reports the
+responder's. It does no I/O, so any transport can carry its messages; [`std.doh`](doh.md) is
 one. It validates no DNSSEC: `Answer.authenticated` is the resolver's `AD` bit as sent.
 
 ```
-pub type RrType: key + send = A | Aaaa | Cname | Txt
+pub type RrType: key + send = A | Aaaa | Cname | Txt | Mx | Srv
 pub type Name: key + send { wire: Bytes }
 pub type Rdata: send = A(u32) | Aaaa(u64, u64) | Cname(Name) | Txt(List[Bytes])
+    | Mx(preference: u16, exchange: Name) | Srv(priority: u16, weight: u16, port: u16, target: Name)
 pub type Record: send { owner: Name, ttl: u32, data: Rdata }
-pub type Rcode: key + send = NoError | FormErr | ServFail | NxDomain | NotImp | Refused | Other(u8)
-pub type Answer: send { id: u16, rcode: Rcode, authenticated: bool, truncated: bool, name: Name, kind: RrType, records: List[Record] }
+pub type Rcode: key + send = NoError | FormErr | ServFail | NxDomain | NotImp | Refused | Other(u16)
+pub type Answer: send { id: u16, rcode: Rcode, authenticated: bool, truncated: bool, name: Name, kind: RrType, records: List[Record], payload: Option[u16] }
 pub type DnsError: key + send = NameText | Short | TooLarge | Counts | Label | NameLength
-    | Pointer | PointerLimit | RecordLength | Trailing | NotResponse | Question
+    | Pointer | PointerLimit | RecordLength | Trailing | NotResponse | Question | Host | Opt
 pub const MAX_MESSAGE: u64 = 65535
 pub const MAX_POINTERS: u64 = 127
 pub fn name(text: String) -> Result[Name, DnsError]
 pub fn name_text(n: Name, mut out: String) -> u64
-pub fn encode_query(n: Name, kind: RrType, id: u16, mut out: Bytes) -> u64
+pub fn encode_query(n: Name, kind: RrType, id: u16, edns: Option[u16], mut out: Bytes) -> u64
+pub fn encode_rdata(data: Rdata, mut out: Bytes) -> Result[u64, DnsError]
 pub fn decode(message: Bytes) -> Result[Answer, DnsError]
 ```
 
@@ -41,13 +45,36 @@ is name equality.
   as `.`. A label byte outside letters, digits, `-` and `_` is written `\DDD`, three decimal
   digits ([RFC 1035 §5.1](https://www.rfc-editor.org/rfc/rfc1035#section-5.1)). It returns
   the bytes appended.
+- A *host name* is a name whose labels hold only the bytes `name` accepts: ASCII letters,
+  digits, `-` and `_`. The root is one. An `MX` exchange and an `SRV` target must be host
+  names, on encode and on decode; anything else there is `Host`. Owners and `CNAME`
+  targets are not checked, since a DNS label may hold any byte.
 
 ## Encoding
 
-`encode_query(n, kind, id, mut out)` appends a 12-byte header (`id`, flags with only `RD`
-set, one question, no other records), `n`'s wire form, `kind`'s code (1, 28, 5 or 16) and
-class `IN` (1), and returns the bytes appended. It uses no compression and adds no EDNS
-`OPT` record.
+`encode_query(n, kind, id, edns, mut out)` appends a 12-byte header (`id`, flags with only
+`RD` set, one question, one additional record when `edns` is `Some`, none otherwise),
+`n`'s wire form, `kind`'s code (1, 28, 5, 16, 15 or 33) and class `IN` (1). With
+`Some(size)` it then appends an `OPT` record (RFC 6891 §6.1.2): owner the root, type 41,
+class `size` (the largest UDP payload the requester reassembles), TTL 0 (extended rcode
+0, version 0, `DO` clear) and no options, 11 bytes. It returns the bytes appended and
+uses no compression. RFC 6891 §6.2.5 reads a size under 512 as 512; the codec writes
+`size` as given.
+
+`encode_rdata(data, mut out)` appends `data`'s RDATA and returns the bytes appended:
+
+- `A` its 4 bytes and `AAAA` its 16, high bits first;
+- `CNAME` the target's wire form;
+- `TXT` each string as a length byte and its bytes;
+- `MX` the 16-bit preference and the exchange
+  ([RFC 1035 §3.3.9](https://www.rfc-editor.org/rfc/rfc1035#section-3.3.9));
+- `SRV` the 16-bit priority, weight and port, then the target
+  ([RFC 2782](https://www.rfc-editor.org/rfc/rfc2782)).
+
+Names are written uncompressed; RFC 2782 forbids compressing an `SRV` target. It fails
+with `out` unchanged: `Host` for an exchange or target that is not a host name;
+`RecordLength` for `TXT` with no strings, a string over 255 bytes, or RDATA over
+`MAX_MESSAGE` bytes.
 
 ## Decoding
 
@@ -74,15 +101,25 @@ class `IN` (1), and returns the bytes appended. It uses no compression and adds 
   - `A` must be 4 bytes and `AAAA` 16;
   - `CNAME` must be one name that fills its RDATA;
   - `TXT` must be one or more character-strings that fill it exactly
-    ([RFC 1035 §3.3.14](https://www.rfc-editor.org/rfc/rfc1035#section-3.3.14)).
+    ([RFC 1035 §3.3.14](https://www.rfc-editor.org/rfc/rfc1035#section-3.3.14));
+  - `MX` must be a 16-bit preference and one name that fills the rest;
+  - `SRV` must be a 16-bit priority, weight and port and one name that fills the rest.
 
-  Each wrong length is `RecordLength`. Other answer records, and the authority and
-  additional sections, are read for framing and names and not returned; an `OPT` record
-  is one of them.
+  Each wrong length is `RecordLength`. The `MX` exchange and the `SRV` target may use
+  compression pointers, under the rules above (RFC 1035 allows them in `MX`; RFC 3597 §4
+  asks a receiver to accept them in `SRV`), and must be host names, else `Host`. Other
+  answer records, and the authority and additional sections, are read for framing and
+  names and not returned.
+- `OPT` records (type 41, RFC 6891 §6.1): a second one, one outside the additional
+  section, or one whose owner is not the root is `Opt`. The one `OPT` record is read for
+  framing; its class is the responder's UDP payload size and its TTL's top byte the
+  upper 8 bits of the extended rcode. Its options are not read.
 - `Trailing` for bytes past the last counted record.
 - Otherwise the `Answer`: the header's `id`, `rcode`, `AD` and `TC` bits, the question's
-  name and type, and the typed answer records in message order. An `rcode` past 15 needs
-  EDNS, which this codec does not send, so the header's four bits are the whole code.
+  name and type, the typed answer records in message order, and `payload`, the `OPT`
+  record's payload size or `None` without one. With an `OPT` record the `rcode` is 12 bits,
+  the `OPT` TTL's top byte above the header's four bits (RFC 6891 §6.1.3), so `BADVERS`
+  is `Other(16)`; without one it is the header's four bits.
 
 `decode` checks no question against a query; a transport does that (see `std.doh`). A
 non-zero `rcode` is an answer, not an error, so a caller can tell `NxDomain` from a
@@ -106,6 +143,9 @@ Cases sit in `core/std/tests/dns.hirsel`.
 | **DN4** size limits | a name over 255 bytes or a 64-byte label read | A name built of four 63-byte labels with pointers to them gives `NameLength`; a label length byte of 64 gives `Label`. |
 | **DN5** query bytes | a header flag, count or byte order wrong | `encode_query(name("www.example.com"), A, 0, …)` appends the 33 bytes of the RFC 8484 §4.1.1 example query, given below. |
 | **DN6** flags and codes | `AD`, `TC` or `rcode` read from the wrong bit | Hand-built headers with each of `AD`, `TC` and rcodes 0 to 5 and 9 set alone give that field alone. |
+| **DN7** MX and SRV | a field read at the wrong offset, a pointer in the exchange not followed, or a name compressed or misframed on encode | Captured resolver answers, cross-checked with `dig`, decode to the preferences, priority, weight, port and names `dig` prints. `encode_rdata` of hand-derived `MX` and `SRV` values gives their RFC 1035 §3.3.9 and RFC 2782 layouts byte for byte, the `SRV` one equal to the captured RDATA. |
+| **DN8** host names | a non-host exchange or target let through | An `MX` exchange and an `SRV` target with a space in a label decode to `Host`, and `encode_rdata` of such values is `Host` with `out` unchanged. |
+| **DN9** EDNS | a missing or misplaced `OPT`, its payload not read, the rcode bits combined wrongly, or a second `OPT` read | `encode_query(name("gmail.com"), Mx, 0x1234, Some(1232), …)` gives the captured query bytes, the RFC 6891 §6.1.2 layout. The captured response reports payload 1232; an answer without `OPT` reports `None`. An `OPT` TTL top byte of 1 beside header rcode 0 gives `Other(16)`, `BADVERS` (RFC 6891 §9). Two `OPT` records, and one in the answer section, are `Opt`. |
 
 The RFC 8484 §4.1.1 query for `www.example.com`, type `A`, with ID 0:
 
@@ -117,12 +157,6 @@ The RFC 8484 §4.1.1 query for `www.example.com`, type `A`, with ID 0:
 
 ## Open items
 
-- **One DNS codec.** The published package `hirsel.ai/dns` carries its own RFC 1035
-  codec, with EDNS0 queries, more record types and a UDP and TCP resolver. With
-  `std.dns` in place that codec is a second implementation of the same format. Its
-  message, name and RDATA modules rebase on `std.dns`, which gains the record types and
-  the EDNS `OPT` encoding they need, and the package keeps its resolver plan and
-  `resolv.conf` reader.
 - **Asking for `AD`.** Setting `AD` in the query asks a validating resolver to report it
   ([RFC 6840 §5.7](https://www.rfc-editor.org/rfc/rfc6840#section-5.7)). `encode_query`
   sets only `RD`, matching the RFC 8484 example; whether a query sets `AD` is decided
