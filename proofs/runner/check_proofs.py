@@ -14,6 +14,10 @@ Checks, in order:
      a duplicate answered from a recovered record) and each credit rule (a
      reclaim reduction, a one-item grant above share, a WindowRefused, a running
      forfeit timer) must occur.
+  4. Gate traces (TraceRunnerGate.tla): the head's own steps, printed by
+     test_runner_gate_trace, must each be a RunnerGate action, and the trace a
+     head mutant in mutants.txt printed must be refused. --trace-only runs just
+     these; --trace-from-tests takes the trace from a `hirsel test --json` report.
 
 A check passes only on the expected outcome: "pass" needs TLC's "No error has
 been found", a mutant or witness needs "Invariant <name> is violated", or for a
@@ -22,6 +26,8 @@ printed, never asserted. TLC lives under ~/.local/opt/fleet-formal
 (never in the repo), as for proofs/store and proofs/fleet.
 """
 
+import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -88,10 +94,166 @@ def tlc(module, mutant, bounds, checks, tmp):
     return "No error has been found" in out, violated, stats, out
 
 
+TRACE_GREEN = HERE / "traces" / "runner-gate-trace-green.ndjson"
+TRACE_TEST = "runner@1/runner/test_runner_gate_trace"
+
+
+def load_trace(path):
+    rows = [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()]
+    if not rows:
+        raise SystemExit(f"{path}: empty gate trace")
+    return rows
+
+
+def trace_shape(rows):
+    """What a conforming trace must exercise to say anything about the gate. Returns the gaps."""
+    gaps = []
+    fresh = {r["s"] for r in rows if r["kind"] == "execute" and r["mode"] == "fresh"}
+    if len(fresh) < 2:
+        gaps.append("fewer than two streams commit")
+    modes = {(r["mode"], r.get("held")) for r in rows if r["kind"] == "execute"}
+    for mode, held, what in (("join", None, "no join"), ("commitless", True, "no commitless answer waits"),
+                             ("commitless", False, "no commitless answer leaves at once")):
+        if (mode, held) not in modes:
+            gaps.append(what)
+    # A flight is set by a seal (at the records committed so far) or by the byte cap, so an
+    # acknowledgement that ends at no seal of its open shows a cap.
+    commits, seals, capped = 0, set(), False
+    for r in rows:
+        if r["kind"] == "execute" and r["mode"] == "fresh":
+            commits += 1
+        elif r["kind"] == "seal":
+            seals.add(commits)
+        elif r["kind"] == "write_done" and r["acked"] not in seals:
+            capped = True
+        elif r["kind"] == "reopen":
+            commits, seals = r["kept"], {r["kept"]}
+    if not capped:
+        gaps.append("no acknowledgement ends inside a group (the byte cap never handed one)")
+    if not any(r["kind"] == "release" and len(r["rows"]) > 1 for r in rows):
+        gaps.append("no group releases more than one row")
+    if not any(r["kind"] == "reopen" for r in rows):
+        gaps.append("no reopen row")
+    return gaps
+
+
+def trace_tlc(path, tmp, locate=True):
+    """(conforms, first unmatched row or None, rows, stats) for one gate trace."""
+    rows = load_trace(path)
+    streams = max(r["s"] for r in rows if "s" in r)
+    # A client's position starts at 1 and moves on at each advance row.
+    reached = {s: 1 + sum(r["kind"] == "advance" and r["s"] == s for r in rows) for s in range(1, streams + 1)}
+    consts = {"NStreams": streams,
+              "MaxPos": max([r["p"] for r in rows if "p" in r] + list(reached.values())),
+              "MaxSend": sum(r["kind"] == "resend" for r in rows),
+              "MaxCrash": sum(r["kind"] == "crash" for r in rows), "Mutant": '"none"'}
+    tag = f"trace-{Path(path).stem}"
+    cfg = Path(tmp) / f"{tag}.cfg"
+    cfg.write_text("SPECIFICATION TraceSpec\nCONSTANTS\n" +
+                   "".join(f"    {k} = {v}\n" for k, v in consts.items()) +
+                   "INVARIANTS\n    TraceUnfinished\n")
+    cmd = ["java", "-Xmx1g", "-XX:+UseParallelGC", "-cp", tlc_classpath(), "tlc2.TLC", "-noGenerateSpecTE",
+           "-deadlock", "-workers", "1", "-metadir", str(Path(tmp) / f"meta-{tag}"),
+           "-config", str(cfg), "TraceRunnerGate.tla"]
+    t0 = time.monotonic()
+    res = subprocess.run(cmd, cwd=HERE, capture_output=True, text=True,
+                         env={**os.environ, "TRACE_FILE": str(Path(path).resolve())})
+    out = res.stdout + res.stderr
+    m = re.search(r"([\d,]+) distinct states found", out)
+    stats = f"{len(rows)} rows, {m.group(1) if m else '?'} distinct states, {time.monotonic() - t0:.1f}s"
+    if "Invariant TraceUnfinished is violated" in out:
+        return True, None, rows, stats
+    if "No error has been found" not in out:
+        print(out[-4000:], file=sys.stderr)
+        return False, None, rows, f"TLC did not finish, {stats}"
+    return False, first_unmatched(path, rows, tmp) if locate else None, rows, stats
+
+
+def first_unmatched(path, rows, tmp):
+    """The first row no RunnerGate action admits: the end of the shortest refused prefix. Silent
+    steps keep TLC's search depth from naming it."""
+    lo, hi = 0, len(rows)
+    while lo + 1 < hi:
+        mid = (lo + hi) // 2
+        prefix = Path(tmp) / f"{Path(path).stem}-prefix-{mid}.ndjson"
+        prefix.write_text("".join(json.dumps(r) + "\n" for r in rows[:mid]))
+        if trace_tlc(prefix, tmp, locate=False)[0]:
+            lo = mid
+        else:
+            hi = mid
+    return hi
+
+
+def row_name(rows, stuck):
+    r = rows[stuck - 1]
+    return f"row {stuck} ({r['kind']}): {json.dumps({k: r[k] for k in r if k != 'kind'})}"
+
+
+def trace_from_tests(report, tmp):
+    """The trace a fresh run of the trace law printed, from `hirsel test --json`."""
+    try:
+        tests = json.loads(Path(report).read_text()).get("tests", [])
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"{report}: no test report ({e})")
+    rows = [t for t in tests if t.get("definition") == TRACE_TEST]
+    if len(rows) != 1:
+        raise SystemExit(f"{report}: no {TRACE_TEST} row")
+    row = rows[0]
+    if not row.get("passed"):
+        raise SystemExit(f"{TRACE_TEST} failed: {row.get('stderr', '')[-2000:]}")
+    if row.get("source") != "executed" or not row.get("stdout", "").strip():
+        raise SystemExit(f"{TRACE_TEST} did not run fresh (source {row.get('source')}): no trace")
+    path = Path(tmp) / "runner-gate-trace-run.ndjson"
+    path.write_text(row["stdout"])
+    return path
+
+
+def head_mutants():
+    """(mutant, trace) for each mutants.txt line of a head mutant: its recorded trace must be refused."""
+    out = []
+    for raw in (HERE / "mutants.txt").read_text().splitlines():
+        if raw.strip() and not raw.startswith("#") and raw.split()[0] == "TraceRunnerGate":
+            out.append((raw.split()[1], HERE / raw.split()[2]))
+    return out
+
+
+def check_traces(green, tmp, failures):
+    print("== gate traces (TraceRunnerGate: the head against RunnerGate)", flush=True)
+    ok, stuck, rows, stats = trace_tlc(green, tmp)
+    gaps = trace_shape(rows)
+    print(f"  {'PASS' if ok and not gaps else 'FAIL'}  {Path(green).name} conforms: {stats}", flush=True)
+    if not ok:
+        failures.append("trace/green")
+        if stuck:
+            print(f"        no RunnerGate action admits {row_name(rows, stuck)}", flush=True)
+    for gap in gaps:
+        failures.append("trace/green-shape")
+        print(f"        vacuous trace: {gap}", flush=True)
+    for mutant, path in head_mutants():
+        ok, stuck, rows, stats = trace_tlc(path, tmp)
+        print(f"  {'REFUSED' if not ok else 'ADMITTED'}  head mutant {mutant} ({path.name}): {stats}", flush=True)
+        if stuck:
+            print(f"        no RunnerGate action admits {row_name(rows, stuck)}", flush=True)
+        if ok:
+            failures.append(f"trace/{mutant}")
+
+
 def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--trace", default=str(TRACE_GREEN), help="gate NDJSON trace that must conform")
+    ap.add_argument("--trace-from-tests", metavar="JSON",
+                    help=f"take the trace from a `hirsel test --json` report of {TRACE_TEST}")
+    ap.add_argument("--trace-only", action="store_true", help="run only the gate trace checks")
+    args = ap.parse_args()
     failures = []
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="tlc-runner-") as tmp:
+        check_traces(trace_from_tests(args.trace_from_tests, tmp) if args.trace_from_tests else args.trace,
+                     tmp, failures)
+        if args.trace_only:
+            print(f"== {'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'} "
+                  f"({time.monotonic() - started:.0f}s)", flush=True)
+            return 1 if failures else 0
         print("== baselines (every invariant holds)", flush=True)
         for name, module, bounds, props in BASELINES:
             ok, _, stats, out = tlc(module, "none", bounds, INVARIANTS[module] + props, tmp)
@@ -103,7 +265,7 @@ def main():
         print("== mutants (each caught by its invariant)", flush=True)
         seeded = caught = 0
         for raw in (HERE / "mutants.txt").read_text().splitlines():
-            if not raw.strip() or raw.startswith("#"):
+            if not raw.strip() or raw.startswith("#") or raw.split()[0] == "TraceRunnerGate":
                 continue
             module, mutant, bounds, inv = raw.split()[:4]
             seeded += 1

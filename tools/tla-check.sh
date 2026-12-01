@@ -20,6 +20,7 @@ Conform reads everystate JSONL observations and prints its JSON report. Use the
 existing TLC replay commands for raw simulator captures:
   python3 proofs/fleet/check_proofs.py --only trace
   python3 proofs/store/check_proofs.py --trace-only
+  python3 proofs/runner/check_proofs.py --trace-only
 Real TLC has no equivalent to the generic conform command.
 USAGE
 }
@@ -64,6 +65,10 @@ parity_key() {
         TraceStoreRetention.tla)
             files+=("$model_dir/StoreRetention.tla")
             trace_file=${TRACE_FILE-traces/retention-trace-green.ndjson}
+            ;;
+        TraceRunnerGate.tla)
+            files+=("$model_dir/RunnerGate.tla")
+            trace_file=${TRACE_FILE-traces/runner-gate-trace-green.ndjson}
             ;;
         *) trace_file= ;;
     esac
@@ -173,7 +178,8 @@ else
         TraceFleetMove.tla:4b10d909d0b598c21916d1d1af5518b5aa53ffe6685d7e9b14f338ac487711e2|\
         TraceStoreRetention.tla:408b4becdc43f7113ff6db85f990c3d33086976b870812c150196f0a7aeb6063|\
         TraceStoreRetention.tla:a998559c605c2d927aba8b5abdd368660fbbb147762b8d46ad316ae2e1eacf73|\
-        TraceStoreRetention.tla:62e77b96f56739030d286e3b7a88f5d0e30939c07d4f491f3de61051bdfe377f)
+        TraceStoreRetention.tla:62e77b96f56739030d286e3b7a88f5d0e30939c07d4f491f3de61051bdfe377f|\
+        TraceRunnerGate.tla:854d9acb2c52729bbf5d87e3087d1073c292008779f642e4fc84c4b7fedd073b)
             find_everystate
             cd -- "$model_dir"
             exec "$everystate" "${args[@]}"

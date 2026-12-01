@@ -14,7 +14,9 @@
  * no count and no timer. The byte cap can hand a proper prefix of the open
  * group to an idle writer (Cap), and the head can close its group of outcome
  * rows while a write is in flight (Close: an event boundary, an empty inbox).
- * Write depth is one.
+ * Write depth is one. The writer is idle again once the device holds
+ * its write (WriteDone, the buffer back); its acknowledgement reaches the head
+ * later (Ack), so the next group can be handed before the head has taken it.
  *
  * G1: a row leaves the process only after the cumulative acknowledgement
  * covers the commit it depends on, and rows leave in commit order.
@@ -41,6 +43,7 @@ VARIABLES
     disk,     \* the records the device holds, a prefix of every mem since they were written
     sealed,   \* records 1..sealed have been handed to the writer
     flight,   \* the write in flight ends at this record (0: the writer is idle)
+    acks,     \* acknowledgements the writer sent that the head has not taken, oldest first
     acked,    \* the cumulative acknowledgement the head has taken
     closed,   \* the open group holds the rows decided after record `closed`
     open,     \* the open group's outcome rows, in decision order
@@ -52,7 +55,7 @@ VARIABLES
     nextr,    \* the next execution's reply
     crashes
 
-vars == <<up, mem, disk, sealed, flight, acked, closed, open, held, out, cur, inbox, sends,
+vars == <<up, mem, disk, sealed, flight, acks, acked, closed, open, held, out, cur, inbox, sends,
           nextr, crashes>>
 
 Max(a, b) == IF a >= b THEN a ELSE b
@@ -88,7 +91,7 @@ After(rows, s) ==
 
 Init ==
     /\ up = TRUE /\ mem = <<>> /\ disk = <<>>
-    /\ sealed = 0 /\ flight = 0 /\ acked = 0 /\ closed = 0
+    /\ sealed = 0 /\ flight = 0 /\ acks = <<>> /\ acked = 0 /\ closed = 0
     /\ open = <<>> /\ held = <<>> /\ out = <<>>
     /\ cur = [s \in Streams |-> 1]
     /\ inbox = [s \in Streams |-> [p \in Positions |-> 0]]
@@ -100,14 +103,14 @@ Resend(s) ==
     /\ up /\ sends < MaxSend /\ inbox[s][cur[s]] < 2
     /\ inbox' = [inbox EXCEPT ![s][cur[s]] = @ + 1]
     /\ sends' = sends + 1
-    /\ UNCHANGED <<up, mem, disk, sealed, flight, acked, closed, open, held, out, cur, nextr,
+    /\ UNCHANGED <<up, mem, disk, sealed, flight, acks, acked, closed, open, held, out, cur, nextr,
                    crashes>>
 
 Advance(s) ==
     /\ cur[s] < MaxPos
     /\ \E i \in DOMAIN out : out[i].s = s /\ out[i].p = cur[s] /\ out[i].r # 0
     /\ cur' = [cur EXCEPT ![s] = @ + 1]
-    /\ UNCHANGED <<up, mem, disk, sealed, flight, acked, closed, open, held, out, inbox, sends,
+    /\ UNCHANGED <<up, mem, disk, sealed, flight, acks, acked, closed, open, held, out, inbox, sends,
                    nextr, crashes>>
 
 Take(s, p) == inbox' = [inbox EXCEPT ![s][p] = @ - 1]
@@ -145,7 +148,7 @@ Execute(s, p) ==
     /\ up /\ inbox[s][p] > 0
     /\ Take(s, p)
     /\ Fresh(s, p) \/ Join(s, p) \/ Commitless(s, p)
-    /\ UNCHANGED <<up, disk, sealed, flight, acked, closed, cur, sends, crashes>>
+    /\ UNCHANGED <<up, disk, sealed, flight, acks, acked, closed, cur, sends, crashes>>
 
 \* The open group closes with the rows decided since the last close.
 CloseOpen ==
@@ -162,28 +165,35 @@ Seal ==
     /\ up /\ flight = 0 /\ sealed < Len(mem)
     /\ flight' = Len(mem) /\ sealed' = Len(mem)
     /\ CloseOpen
-    /\ UNCHANGED <<up, mem, disk, acked, cur, inbox, sends, nextr, crashes>>
+    /\ UNCHANGED <<up, mem, disk, acks, acked, cur, inbox, sends, nextr, crashes>>
 
 \* The byte cap: an idle writer takes a proper prefix and the group stays open.
 Cap(k) ==
     /\ up /\ flight = 0 /\ sealed < k /\ k < Len(mem)
     /\ flight' = k /\ sealed' = k
-    /\ UNCHANGED <<up, mem, disk, acked, closed, open, held, out, cur, inbox, sends, nextr,
+    /\ UNCHANGED <<up, mem, disk, acks, acked, closed, open, held, out, cur, inbox, sends, nextr,
                    crashes>>
 
 \* The group closes while a write is in flight, or with commitless rows alone.
 Close ==
     /\ up /\ open # <<>> /\ (flight # 0 \/ sealed = Len(mem))
     /\ CloseOpen
-    /\ UNCHANGED <<up, mem, disk, sealed, flight, acked, cur, inbox, sends, nextr, crashes>>
+    /\ UNCHANGED <<up, mem, disk, sealed, flight, acks, acked, cur, inbox, sends, nextr, crashes>>
 
-\* The write completes: its records are on the device and the cumulative
-\* acknowledgement covers them. The writer is idle again.
+\* The write completes: its records are on the device, the writer is idle
+\* again and its cumulative acknowledgement is on the way to the head.
 WriteDone ==
     /\ up /\ flight # 0
     /\ disk' = SubSeq(mem, 1, flight)
-    /\ acked' = flight /\ flight' = 0
-    /\ UNCHANGED <<up, mem, sealed, closed, open, held, out, cur, inbox, sends, nextr, crashes>>
+    /\ acks' = Append(acks, flight) /\ flight' = 0
+    /\ UNCHANGED <<up, mem, sealed, acked, closed, open, held, out, cur, inbox, sends, nextr,
+                   crashes>>
+
+\* The head takes the acknowledgements that have arrived, up to any one of them.
+Ack ==
+    /\ up /\ \E i \in 1..Len(acks) : acked' = acks[i] /\ acks' = SubSeq(acks, i + 1, Len(acks))
+    /\ UNCHANGED <<up, mem, disk, sealed, flight, closed, open, held, out, cur, inbox, sends, nextr,
+                   crashes>>
 
 \* H3, V4: the oldest held group is released once the acknowledgement covers
 \* its newest commit.
@@ -194,7 +204,7 @@ Release ==
     /\ up /\ held # <<>> /\ Covered(Head(held))
     /\ out' = out \o Leave(Head(held).rows)
     /\ held' = Tail(held)
-    /\ UNCHANGED <<up, mem, disk, sealed, flight, acked, closed, open, cur, inbox, sends, nextr,
+    /\ UNCHANGED <<up, mem, disk, sealed, flight, acks, acked, closed, open, cur, inbox, sends, nextr,
                    crashes>>
 
 \* The process ends. The device keeps what it held and any prefix of the write
@@ -203,7 +213,7 @@ Crash ==
     /\ up /\ crashes < MaxCrash
     /\ \E k \in Len(disk)..Max(Len(disk), flight) : disk' = SubSeq(mem, 1, k)
     /\ up' = FALSE /\ crashes' = crashes + 1
-    /\ mem' = <<>> /\ sealed' = 0 /\ flight' = 0 /\ acked' = 0 /\ closed' = 0
+    /\ mem' = <<>> /\ sealed' = 0 /\ flight' = 0 /\ acks' = <<>> /\ acked' = 0 /\ closed' = 0
     /\ open' = <<>> /\ held' = <<>>
     /\ inbox' = [s \in Streams |-> [p \in Positions |-> 0]]
     /\ UNCHANGED <<out, cur, sends, nextr>>
@@ -213,12 +223,12 @@ Reopen ==
     /\ ~up
     /\ up' = TRUE /\ mem' = disk
     /\ sealed' = Len(disk) /\ acked' = Len(disk) /\ closed' = Len(disk)
-    /\ UNCHANGED <<disk, flight, open, held, out, cur, inbox, sends, nextr, crashes>>
+    /\ UNCHANGED <<disk, flight, acks, open, held, out, cur, inbox, sends, nextr, crashes>>
 
 Next ==
     \/ \E s \in Streams : Resend(s) \/ Advance(s)
     \/ \E s \in Streams, p \in Positions : Execute(s, p)
-    \/ Seal \/ Close \/ WriteDone \/ Release \/ Crash \/ Reopen
+    \/ Seal \/ Close \/ WriteDone \/ Ack \/ Release \/ Crash \/ Reopen
     \/ \E k \in 1..(NStreams * MaxPos) : Cap(k)
 
 Spec == Init /\ [][Next]_vars

@@ -4,6 +4,9 @@
 # broken rule. Each
 # mutant is a `Mutant = "<name>"` branch in the module; the correct rule is the
 # branch's other arm.
+# A TraceRunnerGate line is a head mutant instead: columns are the module, the
+# mutant, the trace test_runner_gate_trace printed with it applied, and
+# `refused`; the trace must not conform to RunnerGate.
 
 RunnerGate release_on_seal    gate NoByteBeforeDurable a group's rows are sent when the group is sealed, not when its write is acknowledged (H3, G1)
 RunnerGate commitless_at_once gate CommitlessAfterSeen a duplicate or refusal is sent as soon as it is decided, ahead of the commits it saw (V3)
@@ -11,3 +14,4 @@ RunnerGate ack_covers_group   gate NoByteBeforeDurable an acknowledgement that c
 RunnerCredit youngest_first credit NoBypass      raises run youngest FIFO waiter first, so a younger connection takes room the oldest head needed (§3.1 FIFO eligibility)
 RunnerCredit skip_reclaim   credit Settled       no reclaim for the oldest head: unused credit a younger waiter holds within its share blocks it forever (§3.1 Reclaim for the FIFO head)
 RunnerCredit no_restore     credit ShareRestored a holder whose share was cut for a head keeps the cut after that head fits (§3.1, the restoration rule)
+TraceRunnerGate release_at_seal traces/runner-gate-trace-release-at-seal.ndjson refused seal_open (runner-head-loop.hirsel) hands every held group to the publisher at the seal, before its acknowledgement (H3, G1)

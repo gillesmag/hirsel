@@ -45,6 +45,7 @@ JOBS = {
     "laws": Job(7200, (TOOLCHAIN,), "boat-law"),
     "store-retention-trace": Job(2700, (TOOLCHAIN,)),
     "fleet-sm1-trace": Job(2700, (TOOLCHAIN,)),
+    "runner-gate-trace": Job(2700, (TOOLCHAIN,)),
     "store-proofs": Job(7200),
     "fleet-proofs": Job(1800),
     "runner-proofs": Job(900),
@@ -301,18 +302,23 @@ def laws(w):
     return law_package(w, w.subject, w.out, JOBS[w.job].seconds - 60)
 
 
+# job: (package, trace law, verifier, verifier flags, rerun)
+TRACES = {
+    "store-retention-trace": ("store", "store@1/store/test_store_retention_trace", "proofs/store/check_proofs.py",
+                              ["--trace-only"], False),
+    "fleet-sm1-trace": ("fleet", "hirsel.ai/fleet@1/laws/sim_sm1_trace_export_ndjson_and_itf",
+                        "proofs/fleet/check_proofs.py", ["--only", "trace"], True),
+    "runner-gate-trace": ("runner", "runner@1/runner/test_runner_gate_trace", "proofs/runner/check_proofs.py",
+                          ["--trace-only"], False),
+}
+
+
 def trace(w):
-    store = w.job == "store-retention-trace"
-    package, case, verifier, flags = (
-        ("store", "store@1/store/test_store_retention_trace", "proofs/store/check_proofs.py", ["--trace-only"])
-        if store else
-        ("fleet", "hirsel.ai/fleet@1/laws/sim_sm1_trace_export_ndjson_and_itf",
-         "proofs/fleet/check_proofs.py", ["--only", "trace"])
-    )
+    package, case, verifier, flags, rerun = TRACES[w.job]
     evidence = w.out / "tests.json"
     code = w.command([w.toolchain(), "test", ROOT / "core/programs" / package, "--libraries", ROOT / "core",
                       "--exact", case, "--json", "--test-timeout", "300", "--store", w.out / "objects",
-                      *([] if store else ["--rerun"])], timeout=900, output=evidence)
+                      *(["--rerun"] if rerun else [])], timeout=900, output=evidence)
     if code:
         status = verdict(code)
         return Result(status.outcome, reason=f"{case}: {status.reason}")
@@ -437,7 +443,7 @@ def decoders(w):
 
 CHECKS = {
     "fresh-bootstrap": fresh_bootstrap, "launcher-cgroup": launcher_cgroup, "laws": laws,
-    "store-retention-trace": trace, "fleet-sm1-trace": trace, "s4-counts": s4_counts,
+    "store-retention-trace": trace, "fleet-sm1-trace": trace, "runner-gate-trace": trace, "s4-counts": s4_counts,
     "store-proofs": proofs, "fleet-proofs": proofs, "runner-proofs": proofs, "lean-proofs": proofs,
     "containment": containment, "ownership": ownership, "media-vectors": media_vectors,
     "w2-damage": w2_damage, "n1-browser-room": n1, "sanitizers-miri": sanitizers, "decoder-discovery": decoders,

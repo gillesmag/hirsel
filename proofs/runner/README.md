@@ -31,7 +31,8 @@ write in flight.
 | `Seal` | H3: with no write in flight the head hands every unsealed record to the writer and closes its group. A write in flight is the only delay. |
 | `Cap(k)` | The byte cap hands a proper prefix of the open group's records to an idle writer. The group stays open. |
 | `Close` | The group closes while a write is in flight (an event boundary). |
-| `WriteDone` | The write is on the device and the cumulative acknowledgement covers it. |
+| `WriteDone` | The write is on the device and the writer is idle; its cumulative acknowledgement is queued for the head. |
+| `Ack` | The head takes a queued acknowledgement (any one, dropping those before it). |
 | `Release` | The oldest closed group leaves once the acknowledgement covers its newest commit. |
 | `Crash`, `Reopen` | The process ends with its inbox and groups; the head restarts from the recovered prefix (H4). |
 | `Resend`, `Advance` | The client's retry and its move to the next position after a reply. |
@@ -53,11 +54,34 @@ reopen all occur within the bound.
 
 ## Bounds and limits
 
-Two streams of two positions, six sends, one crash: 563,933 distinct states. The model has no
+Two streams of two positions, six sends, one crash: 724,931 distinct states. The model has no
 request digest, deadline or session: `RequestMismatch`, `Abandoned` and per-session spans are
 outside it and stay with the laws (RUNNER-SPEC §8, L61 and `runner_owner_laws`). The durable
 format and recovery are STORE-SPEC §3.4's and are `proofs/store/python/model_v2.py`'s job, whose
 `commit` and `group` families take a commit made during a write and sealed at its completion.
+
+## Gate trace
+
+`TraceRunnerGate.tla` checks the head itself against `RunnerGate`, row by row, the way
+`proofs/store/TraceStoreRetention.tla` checks the Store. `test_runner_gate_trace`
+(`core/programs/runner/runner-gate-trace-law.hirsel`) runs the real head over a Directory Store on
+the simulated file system, with two streams, joins, duplicate and crossed resends, commitless
+answers, byte caps, crashes and reopens, and prints one NDJSON row per head transition: `resend`,
+`advance`, `execute` (fresh, join or commitless, held or at once), `seal`, `close`, `write_done`
+(the acknowledgement the head took), `release`, `crash` and `reopen`. Rows hold observations only;
+whether the head may seal, release or answer is the model's decision. `WriteDone` and `Cap` are
+not observed and run between rows; a byte cap shows as an acknowledgement inside a group.
+
+```sh
+python3 proofs/runner/check_proofs.py --trace-only                  # the committed traces
+python3 proofs/runner/check_proofs.py --trace-only --trace-from-tests out.json
+```
+
+`traces/runner-gate-trace-green.ndjson` (158 rows, 265 distinct states) must conform; check_proofs
+derives the bounds from the trace and names the first refused row otherwise. The head mutant
+`release_at_seal` in `mutants.txt` hands every held group to the publisher at the seal;
+`traces/runner-gate-trace-release-at-seal.ndjson` is its trace and must be refused (row 26). The
+nightly `runner-gate-trace` board job runs the law on the toolchain and checks a fresh trace.
 
 ## Call credit
 
