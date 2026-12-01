@@ -30,14 +30,15 @@ fn probe_routing_key(pack: u64, row: manifest.PackIndexRow) -> Result[View[Bytes
     Ok(list.slice(row.key, 4, list.len(row.key)))
 }
 
-fn probe_tiered_path(cut: TieredPageSource, root: page_layout.Slot, pack: u64,
-    row: manifest.PackIndexRow) -> Result[Option[TieredProbePath], types.Failure] waits {
+fn probe_tiered_path(cut: TieredPageSource, mut reads: TieredRepairReads, root: page_layout.Slot,
+    pack: u64, row: manifest.PackIndexRow) -> Result[Option[TieredProbePath], types.Failure] waits {
     let key = probe_routing_key(pack, row)?
     let mut edge: page_layout.Slot = clone(root)
     let mut expected_level: Option[u8] = None
     let mut slots: List[u64] = list.new()
     loop {
-        let (take page, matched): (Arc[page_layout.Page], Option[page_layout.PagePtr]) = match take edge {
+        let (take page, matched): (Arc[page_layout.Page], Option[page_layout.PagePtr]) =
+            match take edge {
             ColdPage(ptr) => {
                 let target: format.TieredTarget = TieredPage(ptr)
                 let matched = if probe_frame_matches(pack, row, target)? {
@@ -45,7 +46,7 @@ fn probe_tiered_path(cut: TieredPageSource, root: page_layout.Slot, pack: u64,
                 } else {
                     None
                 }
-                let frame = fold_frame_at(cut, target)?
+                let frame = compact_fold(cut, mut reads, target)?
                 (arc.share(manifest.fold_page(frame)), matched)
             },
             HotPage(take page) => (take page, None),
@@ -75,7 +76,7 @@ fn probe_tiered_path(cut: TieredPageSource, root: page_layout.Slot, pack: u64,
                 if let Some(BlobEdge(reference)) = page_layout.owning_edge(image, slot) {
                     if let Some(ColdBlob(ptr)) = page_layout.blob_slot(page, reference.body) {
                         if probe_frame_matches(pack, row, TieredBlob(ptr))? {
-                            let _ = fold_frame_at(cut, TieredBlob(ptr))?
+                            let _ = compact_fold(cut, mut reads, TieredBlob(ptr))?
                             types.capacity(list.try_reserve(mut slots, 1))?
                             list.push(mut slots, slot)
                             return Ok(Some(TieredProbePath(target: TieredBlob(ptr),
@@ -92,7 +93,10 @@ fn probe_tiered_path(cut: TieredPageSource, root: page_layout.Slot, pack: u64,
 pub fn probe_deferred_root(cut: TieredPageSource, queued: format.TieredTarget, pack: u64,
     row: manifest.PackIndexRow) -> Result[Option[TieredProbePath], types.Failure] waits {
     match queued {
-        TieredPage(ptr) => probe_tiered_path(cut, ColdPage(ptr), pack, row),
+        TieredPage(ptr) => {
+            let mut reads = no_repair_reads()
+            probe_tiered_path(cut, mut reads, ColdPage(ptr), pack, row)
+        },
         TieredBlob(ptr) => {
             if probe_frame_matches(pack, row, TieredBlob(ptr))? {
                 let _ = fold_frame_at(cut, TieredBlob(ptr))?

@@ -441,16 +441,18 @@ fn check_test_stamp(stamp: u64) -> Result[page_layout.Image, Error] {
     failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0, stamp, Unprefixed)))
 }
 
-fn check_test_inventory(d: Dir, id: StoreId, second: bool, width: u64) -> Result[page_layout.PagePtr,
-    Error] waits {
+fn check_test_inventory(d: Dir, id: StoreId, second: bool, width: u64) -> Result[
+    page_layout.PagePtr, Error] waits {
     let mut rows: List[page_layout.Entry] = list.with_capacity(2)
     let packed = manifest.encode_pack_row(pages.PagePack(foreign: None, class: 0, frames: 1,
         live: width, payload_bytes: width, index: 0))
     list.push(mut rows, page_layout.Entry(key: types.key_word(1), cell: InlineValue(clone(packed))))
     if second {
-        list.push(mut rows, page_layout.Entry(key: types.key_word(2), cell: InlineValue(take packed)))
+        list.push(mut rows, page_layout.Entry(key: types.key_word(2), cell: InlineValue(
+            take packed)))
     }
-    let image = failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0, 2, Unprefixed)))?
+    let image = failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0, 2,
+        Unprefixed)))?
     check_test_pack(d, id, 3, image, false)
 }
 
@@ -475,8 +477,8 @@ fn check_test_packs(d: Dir, id: StoreId, mut m: manifest.PageManifest, damage: C
     } else {
         first
     }
-    let roots = pages.LocatedRoots(collections: page_layout.unlocated(0), streams: page_layout.unlocated(
-        0), catalog: held, keyed: list.new())
+    let roots = pages.LocatedRoots(collections: page_layout.unlocated(0),
+        streams: page_layout.unlocated(0), catalog: held, keyed: list.new())
     list.push(mut m.pins, manifest.LocatedPin(owner: ApplicationPin, name: "held", branch: 0,
         version: 0, roots: take roots, watermark: 3))
     if damage == RepeatedStamp {
@@ -493,8 +495,10 @@ fn check_test_lineage(d: Dir, id: StoreId, mut m: manifest.PageManifest) -> Resu
     let edge = manifest.lineage_row(ForkRow(manifest.LineageFork(child: 1, parent: 0, watermark: 1,
         adopted: true)))
     let mut rows: List[page_layout.Entry] = list.with_capacity(1)
-    list.push(mut rows, page_layout.Entry(key: clone(edge.key), cell: InlineValue(clone(edge.value))))
-    let image = failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0, 1, Unprefixed)))?
+    list.push(mut rows, page_layout.Entry(key: clone(edge.key), cell: InlineValue(clone(
+        edge.value))))
+    let image = failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0, 1,
+        Unprefixed)))?
     m.lineage = capture_test_page(mut raw, ctx, image)?
     let at = list.len(raw)
     let _ = capture_test_page(mut raw, ctx, check_test_stamp(2)?)?
@@ -1274,4 +1278,136 @@ fn bucket_scrub_first_pack(db: Db) -> Result[(u64, String), Error] {
         fail("a listed Bucket pack must have a locator row")
     }
     Ok((a, history.history_key("p-", clone(row))))
+}
+
+// §13.6 on Tiered packs: the round's cut reads a damaged Cold frame back from
+// a repair source that passes the three checks, and only from one. Pack T is
+// the class-4 pack holding row 1's blob; its first frame is damaged while the
+// store is closed, so no pager cache holds it. With no source, or with an
+// image of another store, the cut cannot relocate the frame: T stays listed
+// and damaged, `unrepaired` counts the one frame it passed, and row 1 reads
+// `Corrupt` naming T. With an image of this store taken before the damage,
+// the cut relocates the image's copy: T leaves the listing and row 1 reads
+// its value. Row 0 reads its value in every case. When the damaged frame is
+// T's PACK_INDEX frame instead, no source can supply it: with this store's
+// image listed, the cut still publishes, T stays listed and damaged with its
+// one undecided frame counted, and row 1, whose data frame is intact, reads
+// its value.
+@test
+fn disk_test_scrub_repair_tiered_from_image(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let other = disk_test_directory(d)
+    let mut stranger = tiered_repair_fill(tasks, other, c, r)?
+    let foreign = tiered_repair_image(mut stranger, d)?
+    close(take stranger)?
+    for source in[0u8, 1u8, 2u8, 3u8] {
+        tiered_repair_case(d, c, r, tasks, source, foreign)?
+    }
+    Ok(())
+}
+
+fn tiered_repair_plan() -> Result[OpenPlan, Error] {
+    Ok(l70_source_plan(l96_tiered_options(182375272u64, 65536, 500)?, 260 + 32 + 2000 + 2 * 96))
+}
+
+fn tiered_repair_fill(tasks: Tasks, path: Dir, c: Clock, r: Random) -> Result[Db, Error] waits {
+    let mut db = open_funded(tasks, path, c, r, tiered_repair_plan()?)?
+    let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    l96_put_bytes(mut db, rows, 0, l96_blob_value(1, 32))?
+    l96_put_bytes(mut db, rows, 1, l96_blob_value(2, 2000))?
+    set_residency(mut db, rows.id, Tiered)?
+    Ok(take db)
+}
+
+fn tiered_repair_image(mut db: Db, d: Dir) -> Result[Dir, Error] waits {
+    let image = disk_test_directory(d)
+    let attempt = b"scrub-repair-img"
+    let job = result.unwrap(begin_backup(mut db, image, failure_result_from_rep(types.copied(
+        attempt))?))
+    let _ = result.unwrap(export_copy(take job))
+    release_export(mut db, attempt)
+    Ok(image)
+}
+
+// `source`: 0 none, 1 an image of this store, 2 an image of another store,
+// 3 an image of this store with T's PACK_INDEX frame damaged.
+fn tiered_repair_case(d: Dir, c: Clock, r: Random, tasks: Tasks, source: u8, foreign: Dir) ->
+    Result[(), Error] waits {
+    let path = disk_test_directory(d)
+    let mut db = tiered_repair_fill(tasks, path, c, r)?
+    let mut sources: List[RepairSource] = list.new()
+    if source == 1 || source == 3 {
+        list.push(mut sources, Image(tiered_repair_image(mut db, d)?))
+    } else if source == 2 {
+        list.push(mut sources, Image(foreign))
+    }
+    let mut target: Option[(u64, u64)] = None
+    let mut listed = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
+        Unbounded, Unbounded)
+    while let Some((seq, pack)) = std.omap.next(mut listed) {
+        if pack.class == 4 {
+            target = Some((seq, pack.index))
+        }
+    }
+    let Some((t, index_at)) = target else {
+        fail("the blob must seal a class-4 pack")
+    }
+    close(take db)?
+    let t_name = failure_result_from_rep(manifest.paged_pack_path(t))?
+    if source == 3 {
+        let mut raw = failure_result_from_rep(manifest.disk_read_paged_file(path, t_name,
+            67108864))?
+        let end = index_at + 16 + format.read_le(raw, index_at + 4, 4)
+        raw[end - 1] = raw[end - 1] ^ 1u8
+        failure_result_from_rep(manifest.disk_write_synced(path, t_name, raw))?
+    } else {
+        let _ = repair_damage_first_frame(path, t)?
+    }
+    let mut options = tiered_repair_plan()?
+    options.repair_sources = take sources
+    let mut reopened = open_funded(tasks, path, c, r, options)?
+    let mut faults: List[Fault] = list.new()
+    let mut tour = begin_scrub(mut reopened)?
+    let _ = scrub_to_end(mut tour, 1048576, mut faults)?
+    drop(take tour)
+    if list.len(faults) != 1 || faults[0u64].file != t_name {
+        fail("the tour must report exactly the damaged Tiered pack")
+    }
+    let _ = scrub_repair(mut reopened)?
+    let status = repair_status(mut reopened)
+    let back = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let rows = reader(reopened, VALUE_LIMIT + 1048576)?
+    let at = snapshot(reopened)
+    if get(rows, at, back, 0)? != Some(l96_blob_value(1, 32)) {
+        fail("repair changed an undamaged row")
+    }
+    if source == 1 {
+        if repair_listed(reopened, t) || status.damaged != 0 || status.unrepaired != 0 {
+            fail("an image of this store must repair the damaged Tiered pack")
+        }
+        if get(rows, at, back, 1)? != Some(l96_blob_value(2, 2000)) {
+            fail("the repaired row must read its value")
+        }
+        return close(take reopened)
+    }
+    if source == 3 {
+        if !repair_listed(reopened, t) || status.damaged != 1 || status.unrepaired != 1 {
+            fail("a damaged PACK_INDEX frame keeps its pack listed, damaged and unrepaired")
+        }
+        if get(rows, at, back, 1)? != Some(l96_blob_value(2, 2000)) {
+            fail("an intact data frame under a damaged PACK_INDEX frame must read its value")
+        }
+        trust_opt_out("scrub/tiered-repair", mut reopened)
+        return close(take reopened)
+    }
+    if !repair_listed(reopened, t) || status.damaged != 1 || status.unrepaired != 1 {
+        fail("with no usable source the damaged Tiered pack stays listed and unrepaired")
+    }
+    match get(rows, at, back, 1) {
+        Error(Corrupt(fault)) if fault.file == t_name => (),
+        _ => fail("the unrepaired row must read Corrupt naming its pack"),
+    }
+    trust_opt_out("scrub/tiered-repair", mut reopened)
+    close(take reopened)
 }

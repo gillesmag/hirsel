@@ -24,11 +24,122 @@ pub type TieredCompaction: send {
     // Remove defers a retired Tiered pack while a share other than this one
     // lists it (§13.5: on log@1 a lease defers Remove). Each cut drops the
     // shares nothing else holds.
-    held: List[Arc[pages.TieredReadInventory]]
+    held: List[Arc[pages.TieredReadInventory]],
+    // §11.17: per damaged pack, the frames its latest finished probe passed
+    // because no copy verified.
+    unrepaired: Map[u64, u64],
+    // What this cut's repairing probes took from the round's account. The
+    // install charges it once.
+    spent_bytes: u64,
+    spent_ops: u64
 }
 
 pub fn no_tiered_compaction() -> TieredCompaction {
-    TieredCompaction(probes: map.new(), held: list.new())
+    TieredCompaction(probes: map.new(), held: list.new(), unrepaired: map.new(), spent_bytes: 0,
+        spent_ops: 0)
+}
+
+// §11.17 "Classes 3-4": what a repairing probe reads beyond the pack's own
+// bytes and the pager's copy. A cut makes one; it is empty unless a tour
+// found damage.
+pub type TieredRepairReads {
+    // The damage set. A probe of one of these packs repairs.
+    damaged: Map[u64, ()],
+    // The image sources whose EXPORT stamp names this store (check 1), in the
+    // open plan's order.
+    images: List[Dir],
+    owner: types.StoreKey,
+    ops_left: u64,
+    // Copies that verified, by stamp, so a frame the cut loads again costs no
+    // second read.
+    verified: Map[u64, Arc[format.TieredFrame]],
+    // The damaged frame (pack, offset) whose last load found no copy, and
+    // whether the account ran out before every source was read.
+    failed: Option[(u64, u64)],
+    stalled: bool,
+    // Frames each damaged pack's probe passed in this cut.
+    passed: Map[u64, u64],
+    spent_bytes: u64,
+    spent_ops: u64
+}
+
+pub fn no_repair_reads() -> TieredRepairReads {
+    TieredRepairReads(damaged: map.new(), images: list.new(), owner: types.StoreKey(hi: 0, lo: 0),
+        ops_left: 0, verified: map.new(), failed: None, stalled: false, passed: map.new(),
+        spent_bytes: 0, spent_ops: 0)
+}
+
+pub fn repair_reads(take damaged: Map[u64, ()], take images: List[Dir], owner: types.StoreKey,
+    ops_left: u64) -> TieredRepairReads {
+    TieredRepairReads(damaged: take damaged, images: take images, owner, ops_left,
+        verified: map.new(), failed: None, stalled: false, passed: map.new(), spent_bytes: 0,
+        spent_ops: 0)
+}
+
+// An image holds a leased pack as the source wrote it, so its frame at the
+// same place passes §2.8's bound check and the pointer's stamp, length and
+// xxh3 (checks 2 and 3) exactly when it is the frame the candidate names.
+fn image_frame(image: Dir, owner: types.StoreKey, target: format.TieredTarget, next_stamp: u64) ->
+    Result[Arc[format.TieredFrame], types.Failure] waits {
+    let wanted = format.tiered_frame_id(target)
+    let path = manifest.paged_pack_path(wanted.pack)?
+    let mut handle = manifest.disk_io(host.open(image, path, Read))?
+    let read = manifest.read_disk_bytes(mut handle, path, wanted.offset, 16 + wanted.len)
+    let _ = host.close(take handle)
+    let raw = read?
+    manifest.disk_allocation(scoped fn() -> Result[Arc[format.TieredFrame], types.Failure] {
+        manifest.read_tiered_frame(path, owner, target, raw, wanted.offset, next_stamp)
+    })
+}
+
+// §11.17's order for a frame of a damaged pack: the pack's own bytes or the
+// pager's copy (one pager read), then each image. A frame no copy verifies
+// keeps the pager's Corrupt and is noted in `failed`. A frame outside the
+// damage set reads as it always does.
+fn compact_fold(source: TieredPageSource, mut reads: TieredRepairReads,
+    target: format.TieredTarget) -> Result[Arc[format.TieredFrame], types.Failure] waits {
+    let wanted = format.tiered_frame_id(target)
+    if map.len(reads.verified) != 0 {
+        if let Some(found) = map.get(reads.verified, wanted.stamp) {
+            return Ok(arc.share(found))
+        }
+    }
+    let fetched = fold_frame_at(source, target)
+    let fault = match take fetched {
+        Error(Corrupt(take fault)) => take fault,
+        Ok(take frame) => return Ok(take frame),
+        Error(take problem) => return Error(take problem),
+    }
+    if let Absent = fault.why {
+        return Error(Corrupt(take fault))
+    }
+    if !map.contains(reads.damaged, wanted.pack) {
+        return Error(Corrupt(take fault))
+    }
+    reads.failed = Some((wanted.pack, wanted.offset))
+    reads.stalled = false
+    for image in reads.images {
+        if reads.ops_left == 0 {
+            reads.stalled = true
+            return Error(Corrupt(take fault))
+        }
+        reads.ops_left -= 1
+        reads.spent_ops += 1
+        match image_frame(image, reads.owner, target, source.next_stamp) {
+            Ok(take found) => {
+                types.capacity(map.try_reserve(mut reads.verified, 1))?
+                map.insert(mut reads.verified, wanted.stamp, arc.share(found))
+                reads.failed = None
+                return Ok(take found)
+            },
+            // A copy that fails a check, or an image without the pack,
+            // supplies nothing.
+            Error(Corrupt(_)) => (),
+            Error(Io(_)) => (),
+            Error(take problem) => return Error(take problem),
+        }
+    }
+    Error(Corrupt(take fault))
 }
 
 pub fn prune_tiered_leases(mut held: List[Arc[pages.TieredReadInventory]]) {
@@ -71,8 +182,8 @@ pub fn lease_cut_inventories(installed: TieredCompaction, roots: List[pages.Root
 
 // A queue row's value once this cut moved it: the copied page with its moved
 // path, or the copied BLOB with the reference it had.
-type TieredQueueValue: send = MovedQueuePage(page_layout.Slot) | MovedQueueBlob(page_layout.BlobRef, Arc[
-    Bytes])
+type TieredQueueValue: send = MovedQueuePage(page_layout.Slot) | MovedQueueBlob(page_layout.BlobRef,
+    Arc[Bytes])
 
 // A queue row this cut's compaction moved. T2 emits its copy under the
 // collection, and a BLOB under the logical key, of the index row it matched.
@@ -92,21 +203,27 @@ pub type TieredCompactWork {
     // The queue rows moved so far, by sequence: the installed rows' own and
     // the added rows' at `deferred_next` onward. A later index row descends
     // from the moved value.
-    queue: Map[u64, TieredQueueMove]
+    queue: Map[u64, TieredQueueMove],
+    reads: TieredRepairReads
 }
 
 pub type TieredCompactStep {
     probes: Map[u64, TieredProbeCursor],
     retiring: List[u64],
     moved: List[(u64, u64)],
-    queue: Map[u64, TieredQueueMove]
+    queue: Map[u64, TieredQueueMove],
+    // The per-pack unrepaired counts the cut installs, and what its
+    // repairing probes spent.
+    unrepaired: Map[u64, u64],
+    spent_bytes: u64,
+    spent_ops: u64
 }
 
-fn compact_load(source: TieredPageSource, edge: page_layout.Slot) -> Result[Arc[page_layout.Page],
-    types.Failure] waits {
+fn compact_load(source: TieredPageSource, mut reads: TieredRepairReads, edge: page_layout.Slot) ->
+    Result[Arc[page_layout.Page], types.Failure] waits {
     match edge {
         ColdPage(ptr) => {
-            let frame = fold_frame_at(source, TieredPage(ptr))?
+            let frame = compact_fold(source, mut reads, TieredPage(ptr))?
             manifest.disk_allocation(scoped fn() -> Result[Arc[page_layout.Page], types.Failure] {
                 Ok(page_layout.copy_with_stamp(manifest.fold_page(frame), ptr.stamp))
             })
@@ -117,8 +234,8 @@ fn compact_load(source: TieredPageSource, edge: page_layout.Slot) -> Result[Arc[
 
 // The page with its stamp, one child or one BLOB replaced. Every other slot
 // keeps its location.
-fn compact_rebuild(page: Arc[page_layout.Page], at: u64, child: Option[page_layout.Slot], body: Option[
-    page_layout.BlobSlot]) -> Result[page_layout.Slot, types.Failure] {
+fn compact_rebuild(page: Arc[page_layout.Page], at: u64, child: Option[page_layout.Slot],
+    body: Option[page_layout.BlobSlot]) -> Result[page_layout.Slot, types.Failure] {
     let image = page_layout.image_of(page)
     manifest.disk_allocation(scoped fn() -> Result[page_layout.Slot, types.Failure] {
         let mut rows: List[page_layout.Entry] = list.new()
@@ -128,8 +245,8 @@ fn compact_rebuild(page: Arc[page_layout.Page], at: u64, child: Option[page_layo
             let mut row = option.unwrap(page_layout.entry(image, slot))
             match row.cell {
                 Child(mut edge) => {
-                    let mut kept: page_layout.Slot = clone(option.unwrap(page_layout.child_slot(page,
-                        slot)))
+                    let mut kept: page_layout.Slot = clone(option.unwrap(page_layout.child_slot(
+                        page, slot)))
                     if slot == at {
                         let Some(replacement) = view child else {
                             fail("store: compaction lost the moved child")
@@ -143,8 +260,8 @@ fn compact_rebuild(page: Arc[page_layout.Page], at: u64, child: Option[page_layo
                     list.push(mut kids, take kept)
                 },
                 BlobValue(mut reference) => {
-                    let mut kept: page_layout.BlobSlot = clone(option.unwrap(page_layout.blob_slot(page,
-                        reference.body)))
+                    let mut kept: page_layout.BlobSlot = clone(option.unwrap(page_layout.blob_slot(
+                        page, reference.body)))
                     if slot == at {
                         let Some(replacement) = view body else {
                             fail("store: compaction lost the moved BLOB")
@@ -158,8 +275,8 @@ fn compact_rebuild(page: Arc[page_layout.Page], at: u64, child: Option[page_layo
             }
             list.push(mut rows, take row)
         }
-        let ready = pages.page_result(page_layout.encode(rows, page_layout.level(image), page_layout.stamp(
-            image), page_layout.key_domain(image)))?
+        let ready = pages.page_result(page_layout.encode(rows, page_layout.level(image),
+            page_layout.stamp(image), page_layout.key_domain(image)))?
         Ok(HotPage(pages.page_result(page_layout.attach(take ready, take kids, take bodies))?))
     })
 }
@@ -178,9 +295,10 @@ fn compact_note_moved(mut work: TieredCompactWork, ptr: page_layout.PagePtr) -> 
 
 // The path's copy from `depth` down. Each Cold ancestor's old copy is dead
 // once every root that reached it takes the new path.
-fn compact_relocate(source: TieredPageSource, edge: page_layout.Slot, path: TieredProbePath,
-    depth: u64, mut work: TieredCompactWork) -> Result[page_layout.Slot, types.Failure] waits {
-    let page = compact_load(source, edge)?
+fn compact_relocate(source: TieredPageSource, mut reads: TieredRepairReads, edge: page_layout.Slot,
+    path: TieredProbePath, depth: u64, mut work: TieredCompactWork) -> Result[page_layout.Slot,
+    types.Failure] waits {
+    let page = compact_load(source, mut reads, edge)?
     let path_end = list.len(path.slots)
     if depth == path_end {
         return Ok(HotPage(take page))
@@ -191,7 +309,7 @@ fn compact_relocate(source: TieredPageSource, edge: page_layout.Slot, path: Tier
     let at = path.slots[depth]
     if depth + 1 == path_end {
         if let TieredBlob(ptr) = view path.target {
-            let frame = fold_frame_at(source, TieredBlob(ptr))?
+            let frame = compact_fold(source, mut reads, TieredBlob(ptr))?
             let TieredValue(body) = view frame.payload else {
                 fail("store: a BLOB reference resolved to a PAGE")
             }
@@ -203,38 +321,40 @@ fn compact_relocate(source: TieredPageSource, edge: page_layout.Slot, path: Tier
         }
     }
     let child: page_layout.Slot = clone(option.unwrap(page_layout.child_slot(page, at)))
-    let moved_child = compact_relocate(source, child, path, depth + 1, mut work)?
+    let moved_child = compact_relocate(source, mut reads, child, path, depth + 1, mut work)?
     compact_rebuild(page, at, Some(moved_child), None)
 }
 
-fn compact_queue_page(source: TieredPageSource, slot: page_layout.Slot, pack: u64,
-    row: manifest.PackIndexRow, mut work: TieredCompactWork) -> Result[Option[TieredQueueValue],
-    types.Failure] waits {
-    let Some(path) = probe_tiered_path(source, slot, pack, row)? else {
+fn compact_queue_page(source: TieredPageSource, mut reads: TieredRepairReads,
+    slot: page_layout.Slot, pack: u64, row: manifest.PackIndexRow, mut work: TieredCompactWork) ->
+    Result[Option[TieredQueueValue], types.Failure] waits {
+    let Some(path) = probe_tiered_path(source, mut reads, slot, pack, row)? else {
         return Ok(None)
     }
-    let moved = compact_relocate(source, slot, path, 0, mut work)?
+    let moved = compact_relocate(source, mut reads, slot, path, 0, mut work)?
     Ok(Some(MovedQueuePage(take moved)))
 }
 
 // §13.6 "Queue rows are their own roots": a Page row is compared and then
 // descended by the index row's key; a Blob row is compared. A match moves.
-fn compact_queue_row(mut work: TieredCompactWork, source: TieredPageSource, at: u64,
-    queued: manifest.DeferredFree, pack: u64, row: manifest.PackIndexRow) -> Result[(),
-    types.Failure] waits {
+fn compact_queue_row(mut work: TieredCompactWork, mut reads: TieredRepairReads,
+    source: TieredPageSource, at: u64, queued: manifest.DeferredFree, pack: u64,
+    row: manifest.PackIndexRow) -> Result[(), types.Failure] waits {
     let current: Option[TieredQueueValue] = match map.get(work.queue, at) {
         Some(earlier) => Some(clone(earlier.value)),
         None => None,
     }
     let found: Option[TieredQueueValue] = match take current {
-        Some(MovedQueuePage(take slot)) => compact_queue_page(source, slot, pack, row, mut work)?,
+        Some(MovedQueuePage(take slot)) => compact_queue_page(source, mut reads, slot, pack, row,
+            mut work)?,
         // A moved BLOB is Hot and names no frame.
         Some(MovedQueueBlob(_, _)) => None,
         None => match queued.target {
-            TieredPage(ptr) => compact_queue_page(source, ColdPage(ptr), pack, row, mut work)?,
+            TieredPage(ptr) => compact_queue_page(source, mut reads, ColdPage(ptr), pack, row,
+                mut work)?,
             TieredBlob(reference) => {
                 if probe_frame_matches(pack, row, TieredBlob(reference))? {
-                    let frame = fold_frame_at(source, TieredBlob(reference))?
+                    let frame = compact_fold(source, mut reads, TieredBlob(reference))?
                     let TieredValue(body) = view frame.payload else {
                         fail("store: a BLOB reference resolved to a PAGE")
                     }
@@ -267,13 +387,24 @@ fn compact_queue_row(mut work: TieredCompactWork, source: TieredPageSource, at: 
 fn compact_row(mut work: TieredCompactWork, source: TieredPageSource, queued: List[
     manifest.DeferredFree], installed_queue: Arc[page_layout.Page], first_added: u64, seq: u64,
     row: manifest.PackIndexRow) -> Result[bool, types.Failure] waits {
+    let mut reads = replace(mut work.reads, no_repair_reads())
+    let done = compact_row_reads(mut work, mut reads, source, queued, installed_queue, first_added,
+        seq, row)
+    work.reads = take reads
+    done
+}
+
+fn compact_row_reads(mut work: TieredCompactWork, mut reads: TieredRepairReads,
+    source: TieredPageSource, queued: List[manifest.DeferredFree], installed_queue: Arc[
+    page_layout.Page], first_added: u64, seq: u64, row: manifest.PackIndexRow) -> Result[bool,
+    types.Failure] waits {
     let mut rows = page_layout.cursor_open(arc.share(installed_queue), None, true, false)
     while let Some(queue_row) = page_layout.cursor_next(mut rows) {
-        compact_queue_row(mut work, source, list.word_be(queue_row.key, 0), manifest.queued_free(
-            queue_row.value), seq, row)?
+        compact_queue_row(mut work, mut reads, source, list.word_be(queue_row.key, 0),
+            manifest.queued_free(queue_row.value), seq, row)?
     }
     for at in 0u64 .. list.len(queued) {
-        compact_queue_row(mut work, source, first_added + at, queued[at], seq, row)?
+        compact_queue_row(mut work, mut reads, source, first_added + at, queued[at], seq, row)?
     }
     let key = catalog.prefix(row.collection)?
     for slot in 0u64 .. list.len(work.roots) {
@@ -281,10 +412,10 @@ fn compact_row(mut work: TieredCompactWork, source: TieredPageSource, queued: Li
             row.collection)? else {
             continue
         }
-        let Some(path) = probe_tiered_path(source, edge, seq, row)? else {
+        let Some(path) = probe_tiered_path(source, mut reads, edge, seq, row)? else {
             continue
         }
-        let moved_root = compact_relocate(source, edge, path, 0, mut work)?
+        let moved_root = compact_relocate(source, mut reads, edge, path, 0, mut work)?
         let (take mapped, following) = manifest.disk_allocation(scoped fn() -> Result[(Arc[
             page_layout.Page], u64), types.Failure] {
             let mut candidate = arc.share(work.roots[slot].collections.root)
@@ -299,10 +430,66 @@ fn compact_row(mut work: TieredCompactWork, source: TieredPageSource, queued: Li
     Ok(true)
 }
 
+// A row of a damaged pack's probe may stop at a frame with no verifying
+// copy after an earlier root took its moved path, so the row runs against a
+// copy of the work and a passed row leaves the work as it was.
+fn compact_saved(work: TieredCompactWork) -> Result[TieredCompactWork, types.Failure] {
+    manifest.disk_allocation(scoped fn() -> Result[TieredCompactWork, types.Failure] {
+        let mut roots: List[pages.Roots] = list.new()
+        types.capacity(list.try_reserve(mut roots, list.len(work.roots)))?
+        for held in work.roots {
+            list.push(mut roots, pages.PageRoots(collections: pages.share_page_tree(
+                held.collections), streams: pages.share_page_tree(held.streams),
+                catalog: pages.share_page_tree(held.catalog), keyed: pages.share_keyed_pages(
+                held.keyed)))
+        }
+        Ok(TieredCompactWork(roots: take roots, next_stamp: work.next_stamp, moved: clone(
+            work.moved), moved_stamps: clone(work.moved_stamps), queue: clone(work.queue),
+            reads: no_repair_reads()))
+    })
+}
+
+// §11.17 "No copy verifies" and §13.6 "Damaged packs": a row whose load
+// found no copy of a damaged frame is passed and the frame stays, or, when
+// the account ran out first, the probe stops before it.
+fn compact_damaged_row(mut work: TieredCompactWork, source: TieredPageSource, queued: List[
+    manifest.DeferredFree], installed_queue: Arc[page_layout.Page], first_added: u64, seq: u64,
+    row: manifest.PackIndexRow) -> Result[bool, types.Failure] waits {
+    let mut saved = compact_saved(work)?
+    let tried = compact_row(mut work, source, queued, installed_queue, first_added, seq, row)
+    let fault = match take tried {
+        Error(Corrupt(take fault)) => take fault,
+        Ok(done) => return Ok(done),
+        Error(take problem) => return Error(take problem),
+    }
+    let Some(_) = work.reads.failed else {
+        return Error(Corrupt(take fault))
+    }
+    work.reads.failed = None
+    work.roots = replace(mut saved.roots, list.new())
+    work.next_stamp = saved.next_stamp
+    work.moved = replace(mut saved.moved, list.new())
+    work.moved_stamps = replace(mut saved.moved_stamps, map.new())
+    work.queue = replace(mut saved.queue, map.new())
+    if work.reads.stalled {
+        work.reads.stalled = false
+        return Ok(false)
+    }
+    let width: u64 = int.widen(row.len)
+    work.reads.spent_bytes = int.saturating_add(work.reads.spent_bytes, 16 + width)
+    let before = match map.remove(mut work.reads.passed, seq) {
+        Some(passes) => passes,
+        None => 0u64,
+    }
+    types.capacity(map.try_reserve(mut work.reads.passed, 1))?
+    let _ = map.insert(mut work.reads.passed, seq, before + 1)
+    Ok(true)
+}
+
 pub fn compact_probes(source: TieredPageSource, queued: List[manifest.DeferredFree],
     installed_queue: Arc[page_layout.Page], first_added: u64, mut work: TieredCompactWork,
-    mut probes: Map[u64, TieredProbeCursor], mut retiring: List[u64], budget: u64) -> Result[(),
-    types.Failure] waits {
+    mut probes: Map[u64, TieredProbeCursor], mut retiring: List[u64], mut unrepaired: Map[u64, u64],
+    budget: u64) -> Result[(), types.Failure] waits {
     let mut packs_in_order: List[u64] = list.new()
     for (seq, _) in probes {
         types.capacity(list.try_reserve(mut packs_in_order, 1))?
@@ -319,12 +506,64 @@ pub fn compact_probes(source: TieredPageSource, queued: List[manifest.DeferredFr
         }
         let mut walk = take cursor
         let rows_before = walk.rows
-        let finished = probe_tiered_index(source, seq, mut walk, left, mut work, scoped fn(
+        let repairing = map.contains(work.reads.damaged, seq)
+        let mut before: Option[(TieredProbeCursor, TieredCompactWork)] = None
+        if repairing {
+            before = Some((clone(walk), compact_saved(work)?))
+        }
+        let walked = probe_tiered_index(source, seq, mut walk, left, mut work, scoped fn(
             mut state: TieredCompactWork, row: manifest.PackIndexRow) -> Result[bool,
             types.Failure] waits {
+            if repairing {
+                return compact_damaged_row(mut state, source, queued, installed_queue, first_added,
+                    seq, row)
+            }
             compact_row(mut state, source, queued, installed_queue, first_added, seq, row)
-        })?
+        })
+        let finished = match take walked {
+            Ok(done) => done,
+            Error(Corrupt(take fault)) if repairing && compact_index_fault(fault, seq)? => {
+                // §13.6 "Damaged packs": a PACK_INDEX frame has no pointer,
+                // so no source supplies it. The pack's probe decides nothing
+                // this round, its cursor stays, and every frame it has not
+                // decided counts as unrepaired.
+                let Some((take resumed, take saved)) = replace(mut before, None) else {
+                    return Error(Corrupt(take fault))
+                }
+                let mut kept = take saved
+                work.roots = replace(mut kept.roots, list.new())
+                work.next_stamp = kept.next_stamp
+                work.moved = replace(mut kept.moved, list.new())
+                work.moved_stamps = replace(mut kept.moved_stamps, map.new())
+                work.queue = replace(mut kept.queue, map.new())
+                let _ = map.remove(mut work.reads.passed, seq)
+                let frames: u64 = match std.omap.get(source.packs, seq) {
+                    Some(listed) => int.widen(listed.inventory.frames),
+                    None => resumed.rows,
+                }
+                types.capacity(map.try_reserve(mut unrepaired, 1))?
+                let _ = map.insert(mut unrepaired, seq, resumed.passed + int.saturating_sub(frames,
+                    resumed.rows))
+                types.capacity(map.try_reserve(mut probes, 1))?
+                map.insert(mut probes, seq, take resumed)
+                continue
+            },
+            Error(take problem) => return Error(take problem),
+        }
         left = int.saturating_sub(left, walk.rows - rows_before)
+        if let Some(passes) = map.remove(mut work.reads.passed, seq) {
+            walk.passed += passes
+        }
+        if finished && repairing {
+            // The latest finished attempt's count replaces the last one.
+            types.capacity(map.try_reserve(mut unrepaired, 1))?
+            let _ = map.insert(mut unrepaired, seq, walk.passed)
+        }
+        if finished && walk.passed != 0 {
+            // A pack that keeps an unverified frame stays listed and damaged,
+            // and the next cohort admits it again.
+            continue
+        }
         if finished {
             types.capacity(list.try_reserve(mut retiring, 1))?
             list.push(mut retiring, seq)
@@ -334,6 +573,16 @@ pub fn compact_probes(source: TieredPageSource, queued: List[manifest.DeferredFr
         }
     }
     Ok(())
+}
+
+// A fault of the pack's own bytes that its probe met outside any data frame
+// load: a data frame of a damaged pack that fails falls back to the sources
+// inside `compact_fold`, so what reaches here is an index frame.
+fn compact_index_fault(fault: types.FaultRep, seq: u64) -> Result[bool, types.Failure] {
+    if let Absent = fault.why {
+        return Ok(false)
+    }
+    Ok(fault.file == manifest.paged_pack_path(seq)?)
 }
 
 fn pack_selected_for_compaction(pack: pages.PagePack, permille: u64) -> bool {
@@ -357,16 +606,42 @@ fn pack_selected_for_compaction(pack: pages.PagePack, permille: u64) -> bool {
 }
 
 pub fn select_compaction(installed: manifest.PageLocations, running: Map[u64, TieredProbeCursor],
-    permille: u64) -> Result[Map[u64, TieredProbeCursor], types.Failure] {
+    permille: u64, damaged: Map[u64, ()], bytes_left: u64) -> Result[Map[u64, TieredProbeCursor],
+    types.Failure] {
     // Reading cuts admit once, at the start of a cut with no cohort.
     // compact_probes serves these cursors in pack sequence order.
     if map.len(running) != 0 {
         return Ok(clone(running))
     }
+    // §13.6 "Damaged packs": a damaged pack with a live frame is admitted
+    // whatever its ratio, in ascending sequence within the round's account.
+    let mut admitted: Map[u64, ()] = map.new()
+    if bytes_left != 0 && map.len(damaged) != 0 {
+        let mut ordered: List[u64] = list.new()
+        types.capacity(list.try_reserve(mut ordered, map.len(damaged)))?
+        for (seq, _) in damaged {
+            list.push(mut ordered, seq)
+        }
+        list.sort_ordered(mut ordered)
+        let mut selected = 0u64
+        for seq in ordered {
+            if selected >= bytes_left {
+                break
+            }
+            let Some(pack) = manifest.disk_index_get(installed.packs, seq) else {
+                continue
+            }
+            if (pack.class == 3 || pack.class == 4) && pack.live != 0 {
+                types.capacity(map.try_reserve(mut admitted, 1))?
+                map.insert(mut admitted, seq, ())
+                selected = int.saturating_add(selected, pack.live)
+            }
+        }
+    }
     let mut probes: Map[u64, TieredProbeCursor] = map.new()
     let mut inventory = std.omap.range(installed.packs.values, Unbounded, Unbounded)
     while let Some((seq, pack)) = std.omap.next(mut inventory) {
-        if !pack_selected_for_compaction(pack, permille) {
+        if !map.contains(admitted, seq) && !pack_selected_for_compaction(pack, permille) {
             continue
         }
         types.capacity(map.try_reserve(mut probes, 1))?
@@ -425,7 +700,8 @@ pub fn settle_queue_moves(mut queue: manifest.CutQueue, moving: Map[u64, TieredQ
                 let HotPage(page) = view slot else {
                     fail("store: a moved queue row lost its copy")
                 }
-                let Some(place) = map.get(emitted, page_layout.stamp(page_layout.image_of(page))) else {
+                let Some(place) = map.get(emitted, page_layout.stamp(page_layout.image_of(
+                    page))) else {
                     fail("store: the cut omitted a moved queue page")
                 }
                 TieredPage(place)
@@ -454,8 +730,8 @@ pub fn settle_queue_moves(mut queue: manifest.CutQueue, moving: Map[u64, TieredQ
 // Tiered-idle when no holder root (branch head, pin, import pin) has a Tiered
 // collection descriptor, the candidate queue (installed and added rows) is
 // empty.
-pub fn cut_tiered_idle(roots: List[pages.Roots], installed_queue: Arc[page_layout.Page], queued: List[
-    manifest.DeferredFree]) -> bool {
+pub fn cut_tiered_idle(roots: List[pages.Roots], installed_queue: Arc[page_layout.Page],
+    queued: List[manifest.DeferredFree]) -> bool {
     !pages.holders_tiered(roots) && page_layout.count(page_layout.image_of(installed_queue)) == 0 &&
         list.len(queued) == 0
 }

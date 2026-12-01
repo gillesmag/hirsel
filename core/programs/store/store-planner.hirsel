@@ -13,6 +13,9 @@ type OpenPlan: send {
     repair_bytes: u64,
     repair_ops: u64,
     repair_ms: u64,
+    // §11.17 "Repair sources", in the order a repairing probe reads them.
+    // The caller sets them after binding; an empty list is legal.
+    repair_sources: List[RepairSource],
     journal_timing: bool,
     wait_for_ticket: fn(mut Db, Mark, u64) -> Result[u64, Error] waits,
     head_directory_bytes: Option[u64],
@@ -577,8 +580,8 @@ fn make_sized_options(kind: Kind, o: Settings, commits: u32, group: u64, checkpo
         small_groups: history.size_or(policy.small_groups, DEFAULT_SMALL_GROUPS),
         lock_poll_ns: history.size_or(policy.lock_poll_ns, DEFAULT_LOCK_POLL_NS),
         archive: o.archive, scrub_pace: pace, round_history: history.size_or(scrub.round_history,
-        MAX_SCRUB_ROUNDS), repair_bytes, repair_ops, repair_ms, journal_timing: timing,
-        wait_for_ticket: wait, head_directory_bytes: o.head_directory_bytes,
+        MAX_SCRUB_ROUNDS), repair_bytes, repair_ops, repair_ms, repair_sources: list.new(),
+        journal_timing: timing, wait_for_ticket: wait, head_directory_bytes: o.head_directory_bytes,
         create: match o.create {
         Some(value) => value,
         None => true

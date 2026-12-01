@@ -112,11 +112,13 @@ fn stage_tiered_cut(db: Db, delta: HolderDelta, take participants: List[pages.Ro
             db).tiered), roots))?
     }
     let pager.TieredCompactStep(probes: take probes, retiring: take retiring, moved: take moved,
-        queue: take moving) = take compacted
+        queue: take moving, unrepaired: take unrepaired, spent_bytes: spent_bytes,
+        spent_ops: spent_ops) = take compacted
     let journal = manifest.direct_packs(disk_state(db).packs)
     let folded = std.omap.len(journal.stamps.values) != 0 || loaded || promoted || materialized ||
         list.len(retiring) != 0 || tiered_without_paging(roots)
-    let compaction = pager.TieredCompaction(probes: take probes, held: take leases)
+    let compaction = pager.TieredCompaction(probes: take probes, held: take leases,
+        unrepaired: take unrepaired, spent_bytes: spent_bytes, spent_ops: spent_ops)
     let mut queue = drain_cut(db, pager_link, take queued, take replaced, moving, next_stamp)?
     queue.moved = take moved
     queue.retiring = take retiring
@@ -174,8 +176,8 @@ fn drain_cut(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMessage]]],
         kills: list.new(), folded: take folded, moved: list.new(), retiring: list.new())
     let installed = disk_state(db).packs
     let budget = disk_state(db).options.free_budget
-    if budget == 0 || (page_layout.count(page_layout.image_of(manifest.pack_lists(installed).deferred)) ==
-        0 && list.len(queue.added) == 0) {
+    if budget == 0 || (page_layout.count(page_layout.image_of(manifest.pack_lists(
+        installed).deferred)) == 0 && list.len(queue.added) == 0) {
         return Ok(take queue)
     }
     let Some(requests) = pager_link else {

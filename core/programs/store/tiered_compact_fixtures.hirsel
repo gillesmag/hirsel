@@ -34,8 +34,8 @@ fn compact_cold_table_of(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, 
     }
     let mut draw = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?
     let first = draw
-    failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, id, descriptor, Some(
-        arc.share(root)), tree.inline, first, mut draw)))?
+    failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, id, descriptor,
+        Some(arc.share(root)), tree.inline, first, mut draw)))?
     failure_result_from_rep(pages.page_result(page_layout.install_tiered_root(mut tree.root, id,
         HotPage(take root), mut draw)))?
     pages.set_head_collection(mut db.holders, 0u64, take tree)
@@ -54,10 +54,10 @@ fn l88_probe_pack(d: Dir, owner: StoreId, seq: u64, first_stamp: u64, frame_coun
         let mut rows: List[page_layout.Entry] = list.with_capacity(1)
         list.push(mut rows, page_layout.Entry(key: types.key_word(slot), cell: InlineValue(
             types.key_word(slot))))
-        let image = failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0, first_stamp +
-            slot, Collection)))?
-        let page = failure_result_from_rep(pages.page_result(page_layout.attach(take image, list.new(),
-            list.new())))?
+        let image = failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0,
+            first_stamp + slot, Collection)))?
+        let page = failure_result_from_rep(pages.page_result(page_layout.attach(take image,
+            list.new(), list.new())))?
         let width = page_layout.sealed_size(page_layout.image_of(page))
         let frame = manifest.PackFrame(stamp: first_stamp + slot, size: width, body: PageBody(
             take page))
@@ -125,13 +125,14 @@ fn cohort_eligible(mut state: CohortFixture, seq: u64) -> Result[(), Error] {
 fn cohort_cut(source: pager.TieredPageSource, mut state: CohortFixture, budget: u64) -> Result[List[
     u64], Error] waits {
     let mut probes = failure_result_from_rep(pager.select_compaction(state.installed, state.running,
-        500))?
+        500, map.new(), 0))?
     let mut retire: List[u64] = list.new()
     let mut work = pager.TieredCompactWork(roots: list.new(), next_stamp: 100, moved: list.new(),
-        moved_stamps: map.new(), queue: map.new())
+        moved_stamps: map.new(), queue: map.new(), reads: pager.no_repair_reads())
     let lists = manifest.empty_paged_lists()
+    let mut unrepaired: Map[u64, u64] = map.new()
     failure_result_from_rep(pager.compact_probes(source, list.new(), lists.deferred, 0, mut work,
-        mut probes, mut retire, budget))?
+        mut probes, mut retire, mut unrepaired, budget))?
     for seq in retire {
         let _ = failure_result_from_rep(types.capacity(manifest.disk_index_remove(
             mut state.installed.packs, seq, manifest.pack_edge_charge)))?

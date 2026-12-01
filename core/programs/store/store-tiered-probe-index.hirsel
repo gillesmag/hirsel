@@ -44,11 +44,15 @@ pub type TieredProbeCursor: send {
     previous_index: u64,
     inside: Option[manifest.PackIndexCursor],
     next_data: u64,
-    rows: u64
+    rows: u64,
+    // §13.6 "Damaged packs": frames a repairing probe passed with no
+    // verifying copy.
+    passed: u64
 }
 
 pub fn start_tiered_probe(pack: pages.PagePack) -> TieredProbeCursor {
-    TieredProbeCursor(index_at: pack.index, previous_index: 0, inside: None, next_data: 72, rows: 0)
+    TieredProbeCursor(index_at: pack.index, previous_index: 0, inside: None, next_data: 72, rows: 0,
+        passed: 0)
 }
 
 pub fn probe_tiered_index[S](cut: TieredPageSource, seq: u64, mut cursor: TieredProbeCursor,

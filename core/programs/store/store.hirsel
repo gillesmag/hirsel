@@ -1727,7 +1727,7 @@ fn disk_cut_with_limit_emitted(mut db: Db, take requested: HolderDelta, write_se
             queue.uncovered = 0
         })
         // Step 5: the lists' rows are now queue rows of the published generation.
-        pager.install_disk_cut(mut state.tiered, take candidate)
+        install_tiered_compaction(mut state, take candidate)
         install_dir_archive_plan(mut state, take installed_archive)
     })
     db.accounting.checkpointed = generation

@@ -864,7 +864,7 @@ fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
     })
     write_disk(mut db.disk, take compaction, scoped fn(mut state: DiskState,
         take candidate: pager.TieredCompaction) {
-        pager.install_disk_cut(mut state.tiered, take candidate)
+        install_tiered_compaction(mut state, take candidate)
     })
     db.accounting.tiered = settled
     db.accounting.checkpointed = generation

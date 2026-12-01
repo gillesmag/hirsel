@@ -16,8 +16,21 @@ fn compact_cut(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMessage]]
         u64, pager.TieredProbeCursor], Error] {
         Ok(clone(running))
     })?
+    // A count outlives its pack's damage only until the next cut.
+    let kept_unrepaired = disk_allocation(scoped fn() -> Result[Map[u64, u64], Error] {
+        let mut kept: Map[u64, u64] = map.new()
+        let damaged = manifest.pack_damaged(disk_state(db).packs)
+        for (seq, passes) in pager.disk_compaction(disk_state(db).tiered).unrepaired {
+            if map.contains(damaged, seq) {
+                failure_result_from_rep(types.capacity(map.try_reserve(mut kept, 1)))?
+                map.insert(mut kept, seq, passes)
+            }
+        }
+        Ok(take kept)
+    })?
     let unchanged = pager.TieredCompactStep(probes: take kept_probes, retiring: list.new(),
-        moved: list.new(), queue: map.new())
+        moved: list.new(), queue: map.new(), unrepaired: take kept_unrepaired, spent_bytes: 0,
+        spent_ops: 0)
     if budget == 0 {
         return Ok(take unchanged)
     }
@@ -28,8 +41,12 @@ fn compact_cut(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMessage]]
                 installed), running, resident, disk_state(db).options.compact_permille, budget))
         })
         return match take idle {
-            Ok((take probes, take retiring)) => Ok(pager.TieredCompactStep(probes: take probes,
-                retiring: take retiring, moved: list.new(), queue: map.new())),
+            Ok((take probes, take retiring)) => {
+                let pager.TieredCompactStep(unrepaired: take kept, ..) = take unchanged
+                Ok(pager.TieredCompactStep(probes: take probes, retiring: take retiring,
+                    moved: list.new(), queue: map.new(), unrepaired: take kept, spent_bytes: 0,
+                    spent_ops: 0))
+            },
             Error(Full(Allocation(_))) => Ok(take unchanged),
             Error(take problem) => Error(take problem),
         }
@@ -40,7 +57,8 @@ fn compact_cut(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMessage]]
     let selecting = disk_allocation(scoped fn() -> Result[Map[u64, pager.TieredProbeCursor],
         Error] {
         failure_result_from_rep(pager.select_compaction(manifest.pack_locations(installed), running,
-            permille))
+            permille, manifest.pack_damaged(installed), manifest.pack_repair_account(
+            installed).bytes_left))
     })
     let selected = match take selecting {
         Ok(take chosen) => take chosen,
@@ -84,19 +102,31 @@ fn compact_cut(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMessage]]
         Error(Full(Allocation(_))) => return Ok(take unchanged),
         Error(take problem) => return Error(take problem),
     }
+    let reads_made = repair_reads(db, selected)
+    let reads = match take reads_made {
+        Ok(take ready) => take ready,
+        Error(Full(Allocation(_))) => return Ok(take unchanged),
+        Error(take problem) => return Error(take problem),
+    }
     let mut work = pager.TieredCompactWork(roots: replace(mut roots, list.new()),
-        next_stamp: next_stamp, moved: list.new(), moved_stamps: map.new(), queue: map.new())
+        next_stamp: next_stamp, moved: list.new(), moved_stamps: map.new(), queue: map.new(),
+        reads: take reads)
     let mut probes = take selected
     let mut retiring: List[u64] = list.new()
+    let mut unrepaired = disk_allocation(scoped fn() -> Result[Map[u64, u64], Error] {
+        Ok(clone(unchanged.unrepaired))
+    })?
     let ran = failure_result_from_rep(pager.compact_probes(source, queued, manifest.pack_lists(
         installed).deferred, manifest.pack_lists(installed).deferred_next, mut work, mut probes,
-        mut retiring, budget))
+        mut retiring, mut unrepaired, budget))
     next_stamp = work.next_stamp
     match ran {
         Ok(()) => {
             roots = replace(mut work.roots, list.new())
             Ok(pager.TieredCompactStep(probes: take probes, retiring: take retiring, moved: replace(
-                mut work.moved, list.new()), queue: replace(mut work.queue, map.new())))
+                mut work.moved, list.new()), queue: replace(mut work.queue, map.new()),
+                unrepaired: take unrepaired, spent_bytes: work.reads.spent_bytes,
+                spent_ops: work.reads.spent_ops))
         },
         Error(Full(Allocation(_))) => {
             roots = take saved
@@ -104,4 +134,53 @@ fn compact_cut(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMessage]]
         },
         Error(take problem) => Error(take problem),
     }
+}
+
+// §11.17 "Repair sources": a cut whose cohort holds a damaged pack reads the
+// open plan's images whose EXPORT stamp names this store (check 1). Any
+// other image supplies nothing. A cut with no damaged member reads none.
+fn repair_reads(db: Db, cohort: Map[u64, pager.TieredProbeCursor]) -> Result[
+    pager.TieredRepairReads, Error] waits {
+    let installed = disk_state(db).packs
+    let mut repairing = false
+    for (seq, _) in cohort {
+        if map.contains(manifest.pack_damaged(installed), seq) {
+            repairing = true
+            break
+        }
+    }
+    if !repairing {
+        return Ok(pager.no_repair_reads())
+    }
+    let owner = store_key_to_rep(db.store)
+    let damaged = disk_allocation(scoped fn() -> Result[Map[u64, ()], Error] {
+        Ok(clone(manifest.pack_damaged(installed)))
+    })?
+    let mut images: List[Dir] = list.new()
+    for source in disk_state(db).options.repair_sources {
+        let Image(image) = source
+        let Ok(stamp) = read_export_stamp(image) else {
+            continue
+        }
+        if stamp.store_hi != owner.hi || stamp.store_lo != owner.lo {
+            continue
+        }
+        failure_result_from_rep(types.capacity(list.try_reserve(mut images, 1)))?
+        list.push(mut images, image)
+    }
+    Ok(pager.repair_reads(take damaged, take images, owner, manifest.pack_repair_account(
+        installed).ops_left))
+}
+
+// A published cut charges the round's account what its repairing probes
+// spent (§11.17 Budget), once.
+fn install_tiered_compaction(mut state: DiskState, take candidate: pager.TieredCompaction) {
+    let mut installing = take candidate
+    let mut left = manifest.pack_repair_account(state.packs)
+    left.bytes_left = int.saturating_sub(left.bytes_left, installing.spent_bytes)
+    left.ops_left = int.saturating_sub(left.ops_left, installing.spent_ops)
+    manifest.set_repair_account(mut state.packs, left)
+    installing.spent_bytes = 0
+    installing.spent_ops = 0
+    pager.install_disk_cut(mut state.tiered, take installing)
 }
