@@ -31,7 +31,7 @@ WORKSPACE = ROOT / "core" / "programs"
 S4_COUNTS = {
     "transfer/body": {"fetches": 8192, "puts": 8192, "admissions": 4096},
     "sdk/steady/one": {"argumentEncodes": 1, "resultDecodes": 1, "callEncodes": 1,
-                       "batchDecodes": 1, "sends": 1, "clones": 0, "logicalWrites": 3},
+                       "batchDecodes": 1, "sends": 1, "clones": 0, "logicalWrites": 4},
     "durable/retry": {"executed_cases": 3, "failed_cases": 0},
 }
 S4_DURABLE = {

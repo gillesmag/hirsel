@@ -88,7 +88,8 @@ impl<Arguments: Wire, Returned: Wire> CallBinding<Arguments, Returned> {
             intent,
             place.entries[self.index].want.clone(),
             self.arguments.encode(arguments)?,
-            deadline_ms,
+            Some(deadline_ms),
+            Vec::new(),
         ))
     }
 }

@@ -8,6 +8,9 @@ export interface Fate {
   readonly intent: bigint;
   readonly outcome: Outcome<Uint8Array>;
   readonly deliveryVersion?: bigint;
+  // Set when the client ended a stored intent itself: `Deadline`, `QueueAge`, `WindowRefused`
+  // or `NoEntry`. `outcome` is then the wire refusal nearest to it.
+  readonly localRefusal?: string;
 }
 
 export interface Content {
@@ -28,4 +31,6 @@ export interface Publications {
   observe(listener: (unit: Publication) => void): () => void;
 }
 
-export type PendingCall<T> = Promise<T> & {readonly intent: bigint; readonly domainError?: () => boolean};
+// `stored` settles when a transact call's intent is durable in the client's storage.
+export type PendingCall<T> = Promise<T> & {readonly intent: bigint; readonly domainError?: () => boolean;
+  readonly stored?: Promise<void>};

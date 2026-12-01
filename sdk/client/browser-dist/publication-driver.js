@@ -49,16 +49,16 @@ export function intentBytes(intent) {
  * @param {Fate} arg0
  * @returns {CodecFate}
  */
-export function codecFate({ intent, deliveryVersion, outcome }) {
+export function codecFate({ intent, deliveryVersion, outcome, localRefusal }) {
     return { intent: intentBytes(intent), outcome: outcome.tag === 'LocallyUnknown' ? { tag: 'LocallyUnknown' }
             : deliveryVersion !== undefined ? { tag: 'Runner', values: [outcome, deliveryVersion] }
-                : { tag: 'LocalRefusal', value: outcome.tag } };
+                : { tag: 'LocalRefusal', value: localRefusal ?? outcome.tag } };
 }
 /**
  * @typedef {{ readonly fate: Fate; readonly call?: Waiter }} Delivery
  */
 /**
- * @typedef {{ phase(): Phase; state(): KernelState; owed(): RecoveryIdentity[]; run(event: Event): Promise<void>; reduce(event: KernelEvent): Transition; inspectOutcomes(done: readonly Done[], local: readonly LocalDone[]): ReadonlyMap<bigint, number> | undefined; storedAnswers(rows: readonly Done[], version: bigint, seen: Set<Lane>): Completion[]; complete(done: readonly Completion[]): Promise<void>; outcomes(rows: readonly Done[], version: bigint): Promise<void>; finishLocal(id: bigint, outcome: Outcome<Uint8Array>, version?: bigint): void; incompatible(code: number, epoch: number): Promise<void>; resubscribe(): Promise<void>; pump(): void }} Session
+ * @typedef {{ phase(): Phase; state(): KernelState; owed(): RecoveryIdentity[]; run(event: Event): Promise<void>; reduce(event: KernelEvent): Transition; inspectOutcomes(done: readonly Done[], local: readonly LocalDone[]): ReadonlyMap<bigint, number> | undefined; storedAnswers(rows: readonly Done[], version: bigint, seen: Set<Lane>): Completion[]; complete(done: readonly Completion[]): Promise<void>; outcomes(rows: readonly Done[], version: bigint): Promise<void>; finishLocal(id: bigint, outcome: Outcome<Uint8Array>, version?: bigint): Promise<void>; incompatible(code: number, epoch: number): Promise<void>; resubscribe(): Promise<void>; pump(): void }} Session
  */
 export class PublicationDriver {
     subscriptions;
@@ -296,7 +296,8 @@ export class PublicationDriver {
             }
             this.deliveries = [];
             await this.session.outcomes(outcomes, version);
-            this.localOutcomes(local, version);
+            if (local.length !== 0)
+                await this.localOutcomes(local, version);
             const delivered = this.takeDeliveries(order);
             if (!current(this.session.phase(), { epoch })) {
                 this.publishBatch(version, [], [], delivered);
@@ -318,7 +319,8 @@ export class PublicationDriver {
             }
             this.deliveries = [];
             await this.session.outcomes(outcomes, version);
-            this.localOutcomes(local, version);
+            if (local.length !== 0)
+                await this.localOutcomes(local, version);
             const delivered = this.takeDeliveries(order);
             const after = this.version;
             this.session.reduce({ tag: 'RetireInstances' });
@@ -372,14 +374,14 @@ export class PublicationDriver {
     /**
      * @param {readonly LocalDone[]} rows
      * @param {bigint} version
-     * @returns {void}
+     * @returns {Promise<void>}
      */
-    localOutcomes(rows, version) {
+    async localOutcomes(rows, version) {
         for (const { id, outcome } of rows) {
             if (outcome.tag === 'Abandoned')
-                this.session.finishLocal(id, { tag: 'LocallyUnknown' });
+                await this.session.finishLocal(id, { tag: 'LocallyUnknown' });
             else
-                this.session.finishLocal(id, outcome, version);
+                await this.session.finishLocal(id, outcome, version);
         }
     }
     /**

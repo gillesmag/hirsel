@@ -21,8 +21,10 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
     // Answers the i-th Call the server received: each in-flight call has its own stream.
     const done=(i,outcome=returned(8))=>{const {stream,p}=h.server.calls[i].frame;return {stream,p,outcome};};
     await emit(1,[complete(0,[row(0,1,10)],bytes(4)),...(second ? [complete(1,[row(0,1,20)])] : [])]);
+    // Each call names its own queue, so the calls of one law are in flight together.
+    let queues=0;
     const call=project=>{
-      const call=h.client.call(want,bytes(8),x=>x);
+      const call=h.client.call(want,bytes(8),x=>x,{queue:'q'+queues++});
       return project ? adapter.preview(call,project) : call;
     };
     return {...h,...left,right,emit,done,call};
@@ -193,27 +195,6 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
         assert.deepEqual([at(sub),at(sub,2)],[12,20]);
         await emit(3,[delta(0,[row(0,1,12)])],[done(1)]);
         assert.equal((await second).tag,'Returned');
-      });
-    },
-    async 'L-D3g_refused_send_drops_early_preview'() {
-      // The earlier call's send fails, so the client backs off before the next
-      // call reaches the queue: that call is refused and its preview must not
-      // return on the resubscribed image.
-      const {sub,call,server,storage,time,emit}=await board();
-      await holdingWrite(storage,async release=>{
-        const first=call();
-        void first.catch(()=>{});
-        await settle();
-        server.sockets.at(-1).send=()=>{throw new Error('socket refused the Call');};
-        const second=call(projection=>projection.put(sub,0,bytes(1),row(0,1,12)));
-        const refused=assert.rejects(second,error=>error.code==='Backoff');
-        assert.equal(at(sub),12);
-        release();await settle();
-        await refused;
-        await time.advance(50);
-        await emit(1,[complete(1,[row(0,1,10)],bytes(4))]);
-        assert.equal(sub.current(),true);
-        assert.equal(at(sub),10);
       });
     },
     async 'L-D3e_early_done_after_loss'() {

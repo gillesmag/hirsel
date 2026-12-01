@@ -7,6 +7,7 @@ export interface Fate {
     readonly intent: bigint;
     readonly outcome: Outcome<Uint8Array>;
     readonly deliveryVersion?: bigint;
+    readonly localRefusal?: string;
 }
 export interface Content {
     readonly handle: number;
@@ -44,4 +45,5 @@ export interface Publications {
 export type PendingCall<T> = Promise<T> & {
     readonly intent: bigint;
     readonly domainError?: () => boolean;
+    readonly stored?: Promise<void>;
 };

@@ -248,7 +248,7 @@ impl Peer {
         let id = codec(encode(&self.next_call))?;
         self.next_call += 1;
         let want = self.place.entries[item.slot as usize].want.clone();
-        self.host(HostCommand::Call(id.clone(), want, item.arg.clone(), item.deadline_ms))?;
+        self.host(HostCommand::Call(id.clone(), want, item.arg.clone(), Some(item.deadline_ms), Vec::new()))?;
         let sent = match self.sends.last() {
             Some(Frame::Call(items, local)) if local.is_empty() && !items.is_empty() => {
                 items[items.len() - 1].clone()
@@ -580,7 +580,7 @@ fn call_routes(file: &Path) -> Law {
     for (slot, route) in routes.iter().enumerate() {
         let kind = route.get("kind").text().unwrap_or("");
         let id = vec![slot as u8];
-        peer.host(HostCommand::Call(id.clone(), entries[slot].want.clone(), id.clone(), 1000))?;
+        peer.host(HostCommand::Call(id.clone(), entries[slot].want.clone(), id.clone(), Some(1000), Vec::new()))?;
         let Some(Frame::Call(stream, local)) = peer.sends.pop() else {
             return Err(format!("missing call for {kind}"));
         };

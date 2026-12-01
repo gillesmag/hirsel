@@ -161,6 +161,44 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
       assert.deepEqual(calls, [[0n, 0], [1n, 2], [1n, 0]]);
       await h.checkEffects([1, 1, 0]);
     },
+    // Q1 (CLIENT-SPEC §6). Bug: an intent submitted with no connection is lost when its process
+    // ends, runs twice when its reply is lost, or overtakes an earlier intent of its queue.
+    // Oracle: the Place's own effect counters and the submission order.
+    async queue_exactly_once_in_order(h) {
+      const offline = Promise.withResolvers();
+      const a = await h.client('queue', {watch: state => { if (state === 'Backoff') offline.resolve(); }});
+      await h.stop();
+      await within(offline.promise, 'the loss of the Place');
+      const plan = [[21], [22, 'x'], [21], [22, 'x'], [21]];
+      const submitted = plan.map(([value, queue]) => a.bump(value, queue && {queue}));
+      const closed = submitted.map(call => assert.rejects(call, {code: 'Closed'}));
+      await Promise.all(submitted.map(call => call.stored));
+      await a.client.close();
+      await Promise.all(closed);
+      await h.start();
+      let dropped = false;
+      const fates = [], complete = Promise.withResolvers();
+      await h.client('queue', {
+        ready: false,
+        // The first reply is lost with its connection, so the head of one queue is sent again.
+        socket: (url, protocol) => {
+          const socket = observedSocket(Frame, undefined, (frame, deliver) => {
+            if (!dropped && outcomes(frame).length) { dropped = true; socket.close(); }
+            else deliver();
+          })(url, protocol);
+          return socket;
+        },
+        onPublication: unit => { for (const fate of unit.fates ?? []) if (fates.push(fate) === plan.length) complete.resolve(); },
+      });
+      await within(complete.promise, 'the adopted queues');
+      assert(dropped);
+      assert.deepEqual(fates.map(({outcome}) => outcome.tag), plan.map(() => 'Returned'));
+      for (const queue of [undefined, 'x']) {
+        const order = submitted.filter((_, i) => plan[i][1] === queue).map(call => call.intent);
+        assert.deepEqual(fates.map(({intent}) => intent).filter(intent => order.includes(intent)), order);
+      }
+      await h.checkEffects([3, 2, 0]);
+    },
     async fresh_installations_share_caller(h) {
       const a = await h.client('first');
       const b = await h.client('second');
@@ -182,7 +220,7 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
             if (frame.tag === 'Call') largest = Math.max(largest, frame.values[0].length);
           }),
         });
-        const replies = await within(Promise.all(Array.from({length: count}, () => a.bump(21))),
+        const replies = await within(Promise.all(Array.from({length: count}, (_, i) => a.bump(21, {queue: String(i)}))),
           'credited Call batch');
         assert.deepEqual(replies, Array.from({length: count}, () => returned(21)));
         assert.equal(largest, count);
@@ -204,7 +242,7 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
           if (committed.size === count) invisible.resolve();
         })(url, protocol),
       });
-      const first = values.map(value => a.bump(value));
+      const first = values.map((value, i) => a.bump(value, {queue: String(i)}));
       await within(invisible.promise, 'forty durable replies withheld from the client');
       const persisted = await a.storage.read();
       assert.equal(sent.length, count);
@@ -399,7 +437,7 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
         if (ready) await client.whenReady();
         const {call} = bind(client);
         return {
-          client, storage, tap: opened.tap, bump: value => call.runner.recovery_bump({value}),
+          client, storage, tap: opened.tap, bump: (value, options) => call.runner.recovery_bump({value}, options),
           double: value => call.runner.recovery_double({value}), echo: value => call.runner.recovery_echo({value}),
         };
       },

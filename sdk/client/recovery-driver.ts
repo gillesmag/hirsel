@@ -1,6 +1,6 @@
 import {
   CorruptState, fresh, intact, sameCaller,
-  type Installation, type InstallationScope, type Lease, type Storage, type StreamEdits,
+  type Installation, type InstallationScope, type Lease, type QueueEdits, type Storage, type StreamEdits,
 } from './persistence.js';
 import type {Caller} from './protocol/frame.js';
 import {intentBytes} from './publication-driver.js';
@@ -40,7 +40,7 @@ export class RecoveryDriver {
       if (!record?.id || !sameCaller(record.caller, caller)) continue;
       const pending = record.pending;
       streams.push({stream: record.id, next: record.next, retired: record.retired,
-        pending: pending ? {tag: 'Some', value: {intent: intentBytes(pending.intent), order: pending.order,
+        pending: pending ? {tag: 'Some', value: {intent: intentBytes(pending.intent), queue: new Uint8Array(), order: pending.order,
           entry: pending.want, arguments: pending.args, phase: {tag: pending.inflight ? 'Sent' : 'Persisted', value: pending.p}}}
           : {tag: 'None'}});
     }
@@ -59,8 +59,8 @@ export class RecoveryDriver {
       throw error;
     }
   }
-  async patch(streams: StreamEdits): Promise<boolean> {
-    try { return await this.storage.patch(this.scope, streams); }
+  async patch(streams: StreamEdits, queue: QueueEdits = {}): Promise<boolean> {
+    try { return await this.storage.patch(this.scope, streams, queue); }
     catch (error) {
       if (!(error instanceof CorruptState)) throw error;
       await this.storage.write(fresh(this.scope.installation));

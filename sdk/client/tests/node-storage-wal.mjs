@@ -13,17 +13,29 @@ const queues = [1n, 2n].map(n => n.toString(16).padStart(32, '0'));
 const nodeModule = new URL('../dist/node.js', import.meta.url).href;
 const run = promisify(execFile);
 
+const caller = {issuer: 1, subject: Uint8Array.of(7)};
+const want = {identity: Uint8Array.of(1), args_fp: 1n, result_fp: 2n, recovery: {tag: "Some", value: {tag: "Recovered"}}};
+// The stored intent bound to position `position` of stream `slot`: queue token `slot + 1`, order `position`.
+const intentKey = (slot, position) => (slot + 1).toString(16).padStart(32, '0') + '-' + position.toString(16).padStart(16, '0');
+const args = (slot, position) => Uint8Array.of(slot, Number(position));
+function intents(position) {
+  return Object.fromEntries(queues.map((_, slot) => [intentKey(slot, position), {
+    queue: BigInt(slot + 1), key: '', order: position, intent: position + 1n, caller, want, args: args(slot, position), at: 0,
+  }]));
+}
+// Each stream holds the one intent of its queue at `position`: every earlier intent is settled and deleted.
 function outbox(position) {
   return {
-    version: 6, installation: 2n, generation: 1n, directory: queues,
+    version: 7, installation: 2n, generation: 1n, caller, directory: queues,
     streams: Object.fromEntries(queues.map((key, slot) => [key, {
-      caller: {issuer: 1, subject: Uint8Array.of(7)}, id: {t: 0n, n: BigInt(slot + 1)},
+      caller, id: {t: 0n, n: BigInt(slot + 1)},
       minter: 2n, next: position, retired: false, sent: true,
-      pending: {intent: 1n, order: 1n,
-        p: position, want: {identity: Uint8Array.of(1), args_fp: 1n, result_fp: 2n, recovery: {tag: "Some", value: {tag: "Recovered"}}},
-        args: Uint8Array.of(slot, Number(position)), slot, inflight: true, untouched: true, remintsLeft: 1,
+      pending: {intent: position + 1n, order: position,
+        p: position, want,
+        args: args(slot, position), slot, inflight: true, untouched: true, remintsLeft: 1, queue: intentKey(slot, position),
       },
     }])),
+    queue: intents(position),
   };
 }
 
@@ -39,9 +51,12 @@ async function write(storage, state) {
   finally { await lease.release(); }
 }
 
-async function patch(storage, state) {
+// One settlement frame (CLIENT-SPEC §6 "Settlement"): each stream advances from `prior`, its
+// settled intent is deleted and the next intent of its queue is bound, in a single patch.
+async function patch(storage, state, prior) {
+  const settled = Object.fromEntries(Object.keys(intents(prior)).map(key => [key, null]));
   const lease = await storage.lock('install', true);
-  try { assert.equal(await storage.patch(state, state.streams), true); }
+  try { assert.equal(await storage.patch(state, state.streams, {...settled, ...state.queue}), true); }
   finally { await lease.release(); }
 }
 
@@ -61,13 +76,14 @@ test('recovers the committed outbox from WAL frames and a compacted checkpoint',
   const storage = new NodeStorage(dir);
   await write(storage, outbox(0n));
   const original = await stat(join(dir, wal));
-  for (let p = 1; p <= checkpointEvery; p++) await patch(storage, outbox(BigInt(p)));
+  for (let p = 1; p <= checkpointEvery; p++) await patch(storage, outbox(BigInt(p)), BigInt(p - 1));
   assert.equal((await stat(join(dir, wal))).ino, original.ino);
   assert.deepEqual(await new NodeStorage(dir).read(), outbox(BigInt(checkpointEvery)));
 
   const next = outbox(BigInt(checkpointEvery));
   next.directory = [queues[1]];
   delete next.streams[queues[0]];
+  delete next.queue[intentKey(0, BigInt(checkpointEvery))];
   await write(storage, next);
   const compacted = await stat(join(dir, wal));
   assert.notEqual(compacted.ino, original.ino);
@@ -87,11 +103,14 @@ test('ignores a partial tail frame and can commit again after restart', async t 
   const frame = (await readFile(join(source, wal))).subarray(prefix);
   await write(storage, outbox(0n));
   await write(storage, outbox(1n));
+  // Q1 queue_exactly_once_in_order, the cut inside one WAL frame: a torn settlement frame must
+  // leave the stream position and the stored intent of the last whole frame together. Applying
+  // half of it would resend a settled intent or lose the one bound next.
   for (const [bytes, prior] of [[1, 1n], [frame.length - 1, 3n]]) {
     await appendFile(join(dir, wal), frame.subarray(0, bytes));
     const reopened = new NodeStorage(dir);
     assert.deepEqual(await reopened.read(), outbox(prior));
-    await patch(reopened, outbox(prior + 2n));
+    await patch(reopened, outbox(prior + 2n), prior);
     assert.deepEqual(await new NodeStorage(dir).read(), outbox(prior + 2n));
   }
 });

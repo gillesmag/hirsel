@@ -540,7 +540,7 @@ impl Recorder {
         };
         let mut call = None;
         match input {
-            StepInput::Host(HostCommand::Call(id, want, argument, _)) => {
+            StepInput::Host(HostCommand::Call(id, want, argument, _, _)) => {
                 entry.intent = Some(hex(id));
                 if output.refusal.is_none() {
                     call = Some(hex(id));

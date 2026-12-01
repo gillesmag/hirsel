@@ -57,18 +57,24 @@ const clientFields = (/**
  * @type {const}
  */
 ({
-    // Milliseconds sent in the u32 wire deadline and the default time a call can wait when submitted before Ready. A local timeout after possible execution reports LocallyUnknown.
+    // Milliseconds sent in the u32 wire deadline and the default time a compute, granted, query, room or event call can wait when submitted before Ready. A transact call is stored, takes no default deadline and is bounded by `client.queue.age_ms`. A local timeout after possible execution reports LocallyUnknown.
     'client.call.deadline_ms': [30000, 4294967295],
     // Milliseconds between checks while an unsent Set waits for the socket.
     'host.sdk.room_check_ms': [16, 2147483647],
     // Unsent socket bytes. Set waits at equality and Send drops above the threshold.
     'host.sdk.pending_byte_threshold': [65536, Number.MAX_SAFE_INTEGER],
+    // Stored transact intents one Caller can hold in one installation, counting waiting, sent and retained intents. A transact call past it is refused with CallQueueFull and stores nothing.
+    'client.queue.intents_max': [1024, 4294967295],
+    // Argument bytes of the stored transact intents one Caller can hold in one installation. A transact call past it is refused with CallQueueFull and stores nothing.
+    'client.queue.bytes_max': [8388608, Number.MAX_SAFE_INTEGER],
+    // Milliseconds a stored transact intent can wait before the client sends it. The default is 7 days. An intent that reaches it unsent ends with the local refusal QueueAge.
+    'client.queue.age_ms': [604800000, Number.MAX_SAFE_INTEGER],
 }));
 /**
  * @typedef {Partial<Record<keyof typeof clientFields, number>>} ClientSettings
  */
 /**
- * @typedef {RoomPacing & { readonly deadlineMs: number }} BoundSettings
+ * @typedef {RoomPacing & { readonly deadlineMs: number; readonly queueIntents: number; readonly queueBytes: number; readonly queueAgeMs: number }} BoundSettings
  */
 /**
  * @param {ClientSettings} [settings]
@@ -92,10 +98,11 @@ export function resolveSettings(settings = {}) {
             throw new RangeError(`SDK client settings: ${key} must be an integer from 1 through ${max}`);
         return value;
     }
-    return { deadlineMs: resolve('client.call.deadline_ms'), checkMs: resolve('host.sdk.room_check_ms'), threshold: resolve('host.sdk.pending_byte_threshold') };
+    return { deadlineMs: resolve('client.call.deadline_ms'), checkMs: resolve('host.sdk.room_check_ms'), threshold: resolve('host.sdk.pending_byte_threshold'),
+        queueIntents: resolve('client.queue.intents_max'), queueBytes: resolve('client.queue.bytes_max'), queueAgeMs: resolve('client.queue.age_ms') };
 }
 /**
- * @typedef {{ settings?: ClientSettings; open?: Open; crashDurable?: boolean; url: string; storage: Storage; frame?: Codec<Frame>; wants: Want[]; kinds: readonly EntryKind[]; identity?: Identity; credential?: () => Promise<Uint8Array | undefined>; http?: HttpOptions; socket?: (url: string, protocol: string) => Socket; clock?: Clock; onPublication?: (unit: Publication) => void }} Options
+ * @typedef {{ settings?: ClientSettings; open?: Open; crashDurable?: boolean; url: string; storage: Storage; frame?: Codec<Frame>; wants: Want[]; kinds: readonly EntryKind[]; identity?: Identity; credential?: () => Promise<Uint8Array | undefined>; http?: HttpOptions; socket?: (url: string, protocol: string) => Socket; clock?: Clock; onPublication?: (unit: Publication) => void; returnedError?: (want: Want, bytes: Uint8Array) => boolean }} Options
  */
 /**
  * @extends {Error}

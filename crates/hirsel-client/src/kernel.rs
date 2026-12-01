@@ -309,6 +309,7 @@ impl ClientState {
             .iter()
             .map(|intent| PendingIntent {
                 intent: intent.id.clone(),
+                queue: Vec::new(),
                 order: intent.order,
                 entry: self.place.entries[intent.entry].want.clone(),
                 arguments: intent.argument.clone(),
@@ -554,12 +555,15 @@ impl ClientState {
                     }))
                 };
                 match command {
-                    HostCommand::Call(id, want, argument, deadline) => {
-                        let Some(entry) = self.entry_index(&want).filter(|entry| {
+                    // This kernel stores no intent: a call names no queue and carries its deadline.
+                    HostCommand::Call(id, want, argument, deadline, queue) => {
+                        let deadline =
+                            deadline.filter(|deadline| *deadline > 0 && queue.is_empty());
+                        let entry = self.entry_index(&want).filter(|entry| {
                             self.place.entries[*entry].kind.accepts_call()
                                 && !self.intents.iter().any(|intent| intent.id == id)
-                                && deadline > 0
-                        }) else {
+                        });
+                        let (Some(entry), Some(deadline)) = (entry, deadline) else {
                             return refuse(EndReason::Malformed);
                         };
                         let bytes = self
@@ -660,6 +664,8 @@ impl ClientState {
                         self.sends += 1;
                         self.send(Frame::Send(wire, peer, message), effects);
                     }
+                    // Nothing is retained here, so there is nothing to acknowledge.
+                    HostCommand::Acknowledge(_) => return refuse(EndReason::Malformed),
                     _ => {}
                 }
                 if self.phase == Phase::Ready {

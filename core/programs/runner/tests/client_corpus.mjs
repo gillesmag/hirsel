@@ -176,7 +176,8 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
     if(frame.tag==='Call') {
       const [item]=frame.values[0], before=p.h.server.calls.length;
       const record={};
-      const pending=p.h.client.call(wants[item.slot],item.arg,x=>x);
+      // The recorded calls overlap, so each takes its own queue.
+      const pending=p.h.client.call(wants[item.slot],item.arg,x=>x,{queue:item.stream.n+':'+item.p});
       const stop=p.h.client.observe(unit=>{
         if(unit.tag==='Room')return;
         const fate=unit.fates.find(row=>row.intent===pending.intent);
@@ -506,17 +507,23 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
     assert.deepEqual(right.get(0,bytes(1)).value.value.value,bytes(23));
 
     const privateCall=first.client.call(want,bytes(44),x=>x);
+    const changed=assert.rejects(privateCall,{code:'CallerChanged'});
     await settle();
+    const fatesBefore=firstUnits.flatMap(unit=>unit.fates ?? []).length;
+    const held=structuredClone(first.storage.raw.queue);
     first.server.close(latest,1001);
     first.server.caller=second.server.caller;
     await settle();
     first.client.reconnect();
     await settle();
-    assert.equal(first.client.state,'Fenced','a different authenticated Caller cannot adopt the old session');
+    // CLIENT-SPEC §6 "Caller": the session goes on with the new Caller, and the old Caller's intent
+    // stays in storage untouched, unsent and unexposed.
+    assert.equal(first.client.state,'Ready');
     assert.equal(first.server.calls.length,3,'the old Caller\'s pending call is never sent by the new Caller');
-    assert.deepEqual(await privateCall,{tag:'LocallyUnknown'});
-    const terminal=firstUnits.flatMap(unit=>unit.fates ?? []).at(-1);
-    assert.equal(Object.hasOwn(terminal,'deliveryVersion'),false,'a local decision has no delivery version');
+    await changed;
+    assert.equal(firstUnits.flatMap(unit=>unit.fates ?? []).length,fatesBefore,'the new Caller sees no Fate of the old Caller');
+    assert.deepEqual(first.client.pending(),[]);
+    assert.deepEqual(first.storage.raw.queue,held);
     assert.equal(left.current(),false);
     assert.deepEqual(secondUnits.flatMap(unit=>unit.fates ?? []).map(fate=>fate.outcome),[returned(23)]);
     assert.deepEqual(right.get(0,bytes(1)).value.value.value,bytes(23));

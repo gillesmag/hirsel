@@ -12,7 +12,7 @@ import { ClientError } from './client-api.js';
  * @import {FindWant} from './bindings.js'
  */
 /**
- * @import {Caller, HttpRequest, Installation, Lease, Pending, StreamId, StreamRecord} from './persistence.js'
+ * @import {Caller, HttpRequest, Installation, Lease, Pending, Storage, StreamId, StreamRecord} from './persistence.js'
  */
 import { CorruptState, fresh, intact, leaseStreams, maxU64, recover, streamHex } from './persistence.js';
 /**
@@ -45,7 +45,7 @@ import { intentBytes } from './publication-driver.js';
  * @typedef {readonly [stream: string, lease: Lease, binding?: Binding]} Leased
  */
 /**
- * @typedef {Waiter & { want: Want; args: Uint8Array; binding?: Binding; http?: HttpRequest }} QueuedCall
+ * @typedef {Waiter & { want: Want; args: Uint8Array; binding?: Binding; http?: HttpRequest; queue?: string; failed?: (bytes: Uint8Array) => boolean }} QueuedCall
  */
 /**
  * @typedef {{ readonly id: number; stream: string; record: StreamRecord; lease: Lease; call?: Waiter; binding?: Binding; abort?: AbortController; retry?: unknown; remintOnWelcome?: boolean; connectDenied?: boolean }} Lane
@@ -81,29 +81,34 @@ export function indexBindings(findWant, kinds) {
 /**
  * @typedef {ReturnType<typeof indexBindings>} FindBinding
  */
+// The stored installation, or a fresh one in place of a missing or corrupt one.
 /**
- * @param {Options} options
- * @param {FindBinding} bindingFor
- * @param {Array<[string, Lease]>} leased
+ * @param {Storage} storage
+ * @returns {Promise<{state: Installation; reset: boolean}>}
  */
-export async function loadLanes(options, bindingFor, leased) {
+export async function readInstallation(storage) {
     /**
      * @type {Installation | null}
      */
     let state;
-    let reset = false;
     try {
-        state = await options.storage.read();
+        state = await storage.read();
     }
     catch (error) {
         if (!(error instanceof CorruptState))
             throw error;
         state = null;
     }
-    if (!state || !intact(state)) {
-        state = fresh(state?.installation);
-        reset = true;
-    }
+    return state && intact(state) ? { state, reset: false } : { state: fresh(state?.installation), reset: true };
+}
+/**
+ * @param {Options} options
+ * @param {FindBinding} bindingFor
+ * @param {Array<[string, Lease]>} leased
+ * @param {Installation} state
+ * @param {boolean} reset
+ */
+export async function loadLanes(options, bindingFor, leased, state, reset) {
     leased.push(...await leaseStreams(options.storage, state));
     if (leased.length === 0)
         throw new ClientError('StreamLeaseUnavailable');
@@ -116,7 +121,7 @@ export async function loadLanes(options, bindingFor, leased) {
         await options.storage.write(state);
     if (reset)
         lost.push(undefined);
-    return { state, lanes, lost };
+    return { lanes, lost };
 }
 /**
  * @param {Installation} state
@@ -125,7 +130,7 @@ export async function loadLanes(options, bindingFor, leased) {
  * @param {(intent: bigint) => void} onLost
  * @returns {{changed: boolean; lanes: Leased[]}}
  */
-function recoverLanes(state, leased, bindingFor, onLost) {
+export function recoverLanes(state, leased, bindingFor, onLost) {
     let changed = false;
     const lanes = leased.map(([stream, lease]) => {
         const pending = state.streams[stream].pending;
@@ -445,7 +450,7 @@ export const pendingFor = (/**
  */
 (record, call, installation) => ({
     p: record.next, intent: call.intent, order: call.order, want: call.want, args: call.args, slot: call.binding?.slot ?? 0, inflight: false,
-    untouched: record.minter === installation, remintsLeft: 1, ...(call.http && { http: call.http }),
+    untouched: record.minter === installation, remintsLeft: 1, ...(call.http && { http: call.http }), ...(call.queue && { queue: call.queue }),
 }));
 /**
  * @param {Completion} arg0

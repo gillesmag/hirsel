@@ -1,6 +1,7 @@
-import { type Storage, type Installation, type InstallationScope, type Lease, type StreamEdits } from './persistence.js';
+import { type Storage, type Installation, type InstallationScope, type Lease, type QueueEdits, type StreamEdits } from './persistence.js';
 export declare class BrowserStorage implements Storage {
     private name;
+    readonly version = 7;
     readonly durability: "crash";
     private db?;
     constructor(name?: string);
@@ -8,6 +9,6 @@ export declare class BrowserStorage implements Storage {
     private database;
     read(): Promise<Installation | null>;
     write(state: Installation): Promise<void>;
-    patch(scope: InstallationScope, streams: StreamEdits): Promise<boolean>;
+    patch(scope: InstallationScope, streams: StreamEdits, intents: QueueEdits): Promise<boolean>;
     close(): void;
 }

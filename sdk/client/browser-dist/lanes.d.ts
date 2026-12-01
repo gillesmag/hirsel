@@ -2,7 +2,7 @@ import type { HttpReply } from './delivery.js';
 import type { Clock } from './browser.js';
 import { type EntryKind, type Options } from './client-api.js';
 import type { FindWant } from './bindings.js';
-import { type HttpRequest, type Installation, type Lease, type Pending, type StreamId, type StreamRecord } from './persistence.js';
+import { type HttpRequest, type Installation, type Lease, type Pending, type Storage, type StreamId, type StreamRecord } from './persistence.js';
 import { type SendWindow } from './credit.js';
 import type { CallItem, Done, Frame, LocalDone, LocalItem, Want, WindowWant } from './protocol/frame.js';
 import type { Outcome } from './outcome.js';
@@ -27,6 +27,8 @@ export interface QueuedCall extends Waiter {
     args: Uint8Array;
     binding?: Binding;
     http?: HttpRequest;
+    queue?: string;
+    failed?: (bytes: Uint8Array) => boolean;
 }
 export interface Lane {
     readonly id: number;
@@ -51,11 +53,18 @@ export interface Completion {
 export declare function rejectLaneCall(lane: Lane, error: Error): void;
 export declare function indexBindings(findWant: FindWant, kinds: readonly EntryKind[]): (want: Want) => Binding | undefined;
 export type FindBinding = ReturnType<typeof indexBindings>;
-export declare function loadLanes(options: Options, bindingFor: FindBinding, leased: Array<[string, Lease]>): Promise<{
+export declare function readInstallation(storage: Storage): Promise<{
     state: Installation;
+    reset: boolean;
+}>;
+export declare function loadLanes(options: Options, bindingFor: FindBinding, leased: Array<[string, Lease]>, state: Installation, reset: boolean): Promise<{
     lanes: Leased[];
     lost: (bigint | undefined)[];
 }>;
+export declare function recoverLanes(state: Installation, leased: readonly Leased[], bindingFor: FindBinding, onLost: (intent: bigint) => void): {
+    changed: boolean;
+    lanes: Leased[];
+};
 export declare const unrecovered: (w: Want) => boolean;
 export declare const callSize: (call: QueuedCall) => number;
 export declare function callDemand(lanes: Iterable<Lane>, local: Iterable<QueuedCall>, queue: Iterable<QueuedCall>): WindowWant;

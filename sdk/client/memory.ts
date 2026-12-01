@@ -1,9 +1,10 @@
-import {matchesRecords, matchesScope, type Installation, type InstallationScope, type Lease, type Storage,
-  type StreamEdits} from './persistence.js';
+import {applyQueue, matchesRecords, matchesScope, RECOVERY_VERSION, type Installation, type InstallationScope,
+  type Lease, type QueueEdits, type Storage, type StreamEdits} from './persistence.js';
 
 interface LockCell { held: boolean; queue: Array<() => void> }
 
 export class MemoryStorage implements Storage {
+  readonly version = RECOVERY_VERSION;
   private installation: Installation | null = null;
   private readonly locks = new Map<string, LockCell>();
 
@@ -47,12 +48,13 @@ export class MemoryStorage implements Storage {
     this.installation = structuredClone(state);
   }
 
-  async patch(scope: InstallationScope, streams: StreamEdits): Promise<boolean> {
+  async patch(scope: InstallationScope, streams: StreamEdits, queue: QueueEdits): Promise<boolean> {
     const state = this.installation;
     if (!state || !matchesScope(state, scope) || !matchesRecords(state, streams)) return false;
     for (const [name, record] of Object.entries(streams)) {
       state.streams[name] = {...record, ...(record.pending && {pending: {...record.pending}})};
     }
+    applyQueue(state.queue, structuredClone(queue));
     return true;
   }
 }

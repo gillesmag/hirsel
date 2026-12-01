@@ -154,7 +154,7 @@ public struct ClientState: Sendable {
                 phase = .queued
             }
             return PendingIntent(
-                intent: intent.id, order: intent.order, entry: place.entries[intent.entry].want,
+                intent: intent.id, queue: Data(), order: intent.order, entry: place.entries[intent.entry].want,
                 arguments: intent.argument, phase: phase
             )
         }
@@ -242,9 +242,10 @@ public struct ClientState: Sendable {
         default:
             guard let open, phase != .ended else { return (nil, .closed) }
             switch command {
-            case let .call(id, want, argument, deadline):
+            // This port stores no intent: a call names a deadline and no queue.
+            case let .call(id, want, argument, limit, queue):
                 guard let entry = entryIndex(want), place.entries[entry].kind.acceptsCall,
-                      !intents.contains(where: { $0.id == id }), deadline > 0
+                      !intents.contains(where: { $0.id == id }), let deadline = limit, deadline > 0, queue.isEmpty
                 else { return (nil, .malformed) }
                 let bytes = intents.reduce(UInt64(argument.count + id.count)) {
                     $0 + UInt64($1.argument.count + $1.id.count)
@@ -284,6 +285,9 @@ public struct ClientState: Sendable {
                       sub.roster?.seat != nil else { return (nil, .malformed) }
                 try validate(message)
                 send(.send(wire, peer, message), &effects)
+            case .acknowledge:
+                // Nothing is retained in session memory.
+                return (nil, .malformed)
             default:
                 break
             }

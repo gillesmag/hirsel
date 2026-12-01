@@ -1,4 +1,4 @@
-import { type Installation, type InstallationScope, type Lease, type Storage, type StreamEdits } from './persistence.js';
+import { type Installation, type InstallationScope, type Lease, type QueueEdits, type Storage, type StreamEdits } from './persistence.js';
 import type { Caller } from './protocol/frame.js';
 import type { Lane } from './lanes.js';
 import type { Completion, DriverRequest, StepEffect, StreamState } from './protocol/step.js';
@@ -16,5 +16,5 @@ export declare class RecoveryDriver {
         issue(request: DriverRequest): StepEffect;
         complete(operation: bigint, completion: Completion): Promise<void>;
     }): Promise<void>;
-    patch(streams: StreamEdits): Promise<boolean>;
+    patch(streams: StreamEdits, queue?: QueueEdits): Promise<boolean>;
 }

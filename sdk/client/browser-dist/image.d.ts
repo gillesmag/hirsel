@@ -59,6 +59,7 @@ export interface SubscriptionCodec<V, Slots extends object, Keys extends Record<
 export interface CallOptions {
     deadlineMs?: number;
     signal?: AbortSignal;
+    queue?: string;
 }
 export interface Sub extends ImageState {
     want: Want;

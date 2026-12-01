@@ -65,7 +65,7 @@ extension Peer {
     mutating func call(_ item: CallItem) throws -> (CallItem, Data) {
         let id = try u64.encode(nextCall)
         nextCall += 1
-        _ = try input(.host(.call(id, place.entries[Int(item.slot)].want, item.arg, item.deadline_ms)))
+        _ = try input(.host(.call(id, place.entries[Int(item.slot)].want, item.arg, item.deadline_ms, Data())))
         guard case let .call(items, local)? = sends.last, local.isEmpty, let sent = items.last else {
             throw LawFailure("Call missing")
         }
@@ -280,7 +280,7 @@ func callRoutes(_ file: URL) throws {
     var streamID: StreamId?
     for (slot, route) in routes.enumerated() {
         let id = Data([UInt8(slot)])
-        _ = try peer.input(.host(.call(id, entries[slot].want, id, 1000)))
+        _ = try peer.input(.host(.call(id, entries[slot].want, id, 1000, Data())))
         guard let sent = peer.sends.popLast(), case let .call(stream, local) = sent else {
             throw LawFailure("missing call for \(route.kind)")
         }

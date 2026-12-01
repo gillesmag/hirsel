@@ -60,7 +60,8 @@ async function memoryStorageIsolation() {
       recovery: {tag: 'Some', value: {tag: 'Recovered'}}},
       args: new Uint8Array([7]), slot: 0, inflight: false, untouched: true, remintsLeft: 1},
   };
-  await storage.write({version: 6, installation: 2n, generation: 1n, directory: [key], streams: {[key]: record}});
+  await storage.write({version: 7, installation: 2n, generation: 1n, caller: null, directory: [key],
+    streams: {[key]: record}, queue: {}});
   record.next = 9n;
   record.pending!.inflight = true;
   const committed = await storage.read();
@@ -205,7 +206,7 @@ try {
       for (let i = 0; i < measuredCalls; i++) {
         assert.deepEqual(observed[i], recovered);
         assert.deepEqual(counters[i + 1].map((value, field) => value - counters[i][field]),
-                         [1, 1, 1, 1, 1, 0, 3]);
+                         [1, 1, 1, 1, 1, 0, 4]);
       }
       console.log(JSON.stringify({acks: observed.length, warmupCalls, wallNs: wallNs.toString(),
         countsPerCall: counters[1].map((value, field) => value - counters[0][field])}));
@@ -236,8 +237,9 @@ try {
     assert.deepEqual(codecOperations, {argumentEncodes: 1, resultDecodes: 1, callEncodes: 1, batchDecodes: 1, sends: 1},
     'one steady-state packed exchange must perform each client codec operation and wire send once');
     assert.equal(clones, 0, 'steady-state dispatch/settle must not deep-clone lane state');
-    assert.ok(logicalWrites > 0 && logicalWrites <= 3,
-      `one steady-state packed exchange must make 1–3 logical writes, got ${logicalWrites}`);
+    // The stored intent's own write at submission (CLIENT-SPEC §6 "Stored intents"), then the bind, the send mark and the settlement.
+    assert.ok(logicalWrites > 0 && logicalWrites <= 4,
+      `one steady-state packed exchange must make 1–4 logical writes, got ${logicalWrites}`);
 
     // Raw wire calls own their input bytes on submission.
     const captured: SentCall[] = [];
@@ -259,6 +261,7 @@ try {
     let armed = false, writes = 0;
     let committed: Installation | null = null;
     const failing: Storage = {
+      version: inner.version,
       lock: (name, wait) => inner.lock(name, wait),
       read: () => inner.read(),
       write: async state => {
@@ -268,11 +271,11 @@ try {
         await inner.write(state);
         if (writes === 1) committed = await inner.read();
       },
-      patch: async (scope, edits) => {
-        if (!armed) return inner.patch(scope, edits);
+      patch: async (scope, edits, queue) => {
+        if (!armed) return inner.patch(scope, edits, queue);
         writes++;
         if (writes === 2) throw new Error('abort write');
-        const result = await inner.patch(scope, edits);
+        const result = await inner.patch(scope, edits, queue);
         if (writes === 1) committed = await inner.read();
         return result;
       },

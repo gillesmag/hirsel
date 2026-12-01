@@ -1412,7 +1412,7 @@ The Swift runtime binds this `UInt32` at startup. Default: 10000. Milliseconds a
 
 ## `client.call.deadline_ms`
 
-The TypeScript client binds this `number` at startup. Default: 30000. Accepts integers from 1 through `4294967295`. Milliseconds sent in the u32 wire deadline and the default time a call can wait when submitted before Ready. A local timeout after possible execution reports LocallyUnknown. Not built: the default wait applies to compute, granted, query, room and event calls only. A transact call submitted before Ready is stored, takes no default deadline and is bounded by `client.queue.age_ms`.
+The TypeScript client binds this `number` at startup. Default: 30000. Accepts integers from 1 through `4294967295`. Milliseconds sent in the u32 wire deadline and the default time a compute, granted, query, room or event call can wait when submitted before Ready. A transact call is stored, takes no default deadline and is bounded by `client.queue.age_ms`. A local timeout after possible execution reports LocallyUnknown.
 
 <a id="host-sdk-room-check-ms"></a>
 
@@ -1430,19 +1430,19 @@ The TypeScript client binds this `number` at startup. Default: 65536. Accepts in
 
 ## `client.queue.intents_max`
 
-The TypeScript client binds this `number` at startup. Default: 1024. Accepts integers from 1 through `4294967295`. Stored transact intents one Caller can hold in one installation, counting waiting, sent and retained intents. A transact call past it is refused with CallQueueFull and stores nothing. Not built: the client refuses this key as an unknown setting.
+The TypeScript client binds this `number` at startup. Default: 1024. Accepts integers from 1 through `4294967295`. Stored transact intents one Caller can hold in one installation, counting waiting, sent and retained intents. A transact call past it is refused with CallQueueFull and stores nothing.
 
 <a id="client-queue-bytes-max"></a>
 
 ## `client.queue.bytes_max`
 
-The TypeScript client binds this `number` at startup. Default: 8388608. Accepts integers from 1 through `Number.MAX_SAFE_INTEGER`. Argument bytes of the stored transact intents one Caller can hold in one installation. A transact call past it is refused with CallQueueFull and stores nothing. Not built: the client refuses this key as an unknown setting.
+The TypeScript client binds this `number` at startup. Default: 8388608. Accepts integers from 1 through `Number.MAX_SAFE_INTEGER`. Argument bytes of the stored transact intents one Caller can hold in one installation. A transact call past it is refused with CallQueueFull and stores nothing.
 
 <a id="client-queue-age-ms"></a>
 
 ## `client.queue.age_ms`
 
-The TypeScript client binds this `number` at startup. Default: 604800000. Accepts integers from 1 through `Number.MAX_SAFE_INTEGER`. Milliseconds a stored transact intent can wait before the client sends it. The default is 7 days. An intent that reaches it unsent ends with the local refusal QueueAge. Not built: the client refuses this key as an unknown setting.
+The TypeScript client binds this `number` at startup. Default: 604800000. Accepts integers from 1 through `Number.MAX_SAFE_INTEGER`. Milliseconds a stored transact intent can wait before the client sends it. The default is 7 days. An intent that reaches it unsent ends with the local refusal QueueAge.
 
 <a id="client-images-bytes-max"></a>
 

@@ -29,8 +29,8 @@ pub const BAD_KIND: &[(&str, u32)] = &[
 /// CLIENT-SPEC section 7. `core/tools/client_corpus.py --check` recomputes this from the
 /// spec, the frame schema, the step schema and the executed corpus manifest.
 pub const CLIENT_CONTRACT_DIGEST: Option<[u8; 32]> = Some([
-    0x41, 0x72, 0x23, 0x22, 0x5c, 0xcd, 0x57, 0x46, 0x34, 0x64, 0xd7, 0x65, 0x81, 0x6a, 0x8, 0x7c,
-    0xe1, 0xf0, 0xfe, 0x33, 0xc5, 0x60, 0x0, 0x7f, 0xd8, 0x98, 0x12, 0x31, 0x9d, 0xb5, 0xe4, 0x81,
+    0xd5, 0xaa, 0xa, 0xb2, 0xbb, 0x39, 0xc4, 0x89, 0x4b, 0xdb, 0x6a, 0xb7, 0x7f, 0xa1, 0x83, 0xb7,
+    0x8c, 0xfc, 0x19, 0x76, 0xa8, 0x17, 0x34, 0xb9, 0x57, 0x38, 0x0, 0xf3, 0x4d, 0x1a, 0x51, 0xc5,
 ]);
 
 pub struct ClientSchema {
@@ -113,13 +113,16 @@ impl ClientSchema {
             record!(defs, "Open", "required":list(&capability), "hard":budget, "reserve":budget);
         let scope = record!(defs, "Scope", "place":bytes, "history":bytes, "principal":caller);
         let position = record!(defs, "Position", "stream":stream, "p":u64_ty);
-        // A persisted or sent intent holds a position on its StreamState's stream.
-        let lifecycle = sum!(defs, "IntentPhase", "Queued"[], "Preparing"[], "Persisted"[u64_ty], "Sent"[u64_ty]);
-        let pending = record!(defs, "PendingIntent", "intent":bytes, "order":u64_ty, "entry":want,
-            "arguments":bytes, "phase":lifecycle);
         // Runner(outcome, deliveryVersion): only a delivered outcome has a version.
         let verdict = sum!(defs, "FateOutcome", "Runner"[outcome, u64_ty], "LocallyUnknown"[],
             "LocalRefusal"[json!([13])]);
+        // A persisted or sent intent holds a position on its queue's stream. A retained one
+        // keeps the outcome that ended it.
+        let lifecycle = sum!(defs, "IntentPhase", "Queued"[], "Preparing"[], "Persisted"[u64_ty], "Sent"[u64_ty],
+            "Retained"[verdict]);
+        // `queue` is the 128-bit token of the intent's queue, empty for a call that is not stored.
+        let pending = record!(defs, "PendingIntent", "intent":bytes, "queue":bytes, "order":u64_ty, "entry":want,
+            "arguments":bytes, "phase":lifecycle);
         let fate = record!(defs, "Fate", "intent":bytes, "outcome":verdict);
         let recovery =
             record!(defs, "RecoveryIdentity", "scope":scope, "intent":bytes, "position":position);
@@ -141,9 +144,10 @@ impl ClientSchema {
         );
         let page = record!(defs, "Page", "id":u64_ty, "unit":publication);
         let pull = sum!(defs, "PullResult", "Empty"[], "NeedBudget"[budget], "Page"[page]);
-        let host = sum!(defs, "HostCommand", "Open"[config], "Call"[bytes,want,bytes,u32_ty],
+        let host = sum!(defs, "HostCommand", "Open"[config], "Call"[bytes,want,bytes,option(&u32_ty),bytes],
             "Subscribe"[u32_ty,want,bytes], "Unsubscribe"[u32_ty], "Set"[u32_ty,option(&bytes)],
-            "Send"[u32_ty,option(&u32_ty),bytes], "Detach"[bytes], "Pull"[budget], "Release"[u64_ty], "Close"[], "Reconnect"[]);
+            "Send"[u32_ty,option(&u32_ty),bytes], "Detach"[bytes], "Pull"[budget], "Release"[u64_ty], "Close"[], "Reconnect"[],
+            "Acknowledge"[bytes]);
         let stream_state = record!(defs, "StreamState", "stream":stream, "next":u64_ty, "retired":json!([1]), "pending":option(&pending));
         let snapshot =
             record!(defs, "RecoverySnapshot", "generation":u64_ty, "streams":list(&stream_state));

@@ -1,5 +1,5 @@
 /**
- * @import {Installation, InstallationScope, Lease, Storage, StreamEdits} from './persistence.js'
+ * @import {Installation, InstallationScope, Lease, QueueEdits, Storage, StreamEdits} from './persistence.js'
  */
 import { CorruptState, fresh, intact, sameCaller, } from './persistence.js';
 /**
@@ -78,7 +78,7 @@ export class RecoveryDriver {
                 continue;
             const pending = record.pending;
             streams.push({ stream: record.id, next: record.next, retired: record.retired,
-                pending: pending ? { tag: 'Some', value: { intent: intentBytes(pending.intent), order: pending.order,
+                pending: pending ? { tag: 'Some', value: { intent: intentBytes(pending.intent), queue: new Uint8Array(), order: pending.order,
                         entry: pending.want, arguments: pending.args, phase: { tag: pending.inflight ? 'Sent' : 'Persisted', value: pending.p } } }
                     : { tag: 'None' } });
         }
@@ -103,11 +103,12 @@ export class RecoveryDriver {
     }
     /**
      * @param {StreamEdits} streams
+     * @param {QueueEdits} [queue]
      * @returns {Promise<boolean>}
      */
-    async patch(streams) {
+    async patch(streams, queue = {}) {
         try {
-            return await this.storage.patch(this.scope, streams);
+            return await this.storage.patch(this.scope, streams, queue);
         }
         catch (error) {
             if (!(error instanceof CorruptState))

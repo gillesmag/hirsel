@@ -19,7 +19,7 @@ const want = {identity: bytes(1), args_fp: 1n, result_fp: 2n, recovery: recovere
 const other = {identity: bytes(2), args_fp: 3n, result_fp: 4n, recovery: recovered};
 const credential = bytes(...Array(16).fill(1));
 const caller = {issuer:2,subject:bytes(...Array(16).fill(7))};
-const initial = () => ({version:6,installation:2n,generation:1n,directory:[],streams:{}});
+const initial = () => ({version:7,installation:2n,generation:1n,caller:null,directory:[],streams:{},queue:{}});
 const birth = 14000000n, retention = 5184000000n;
 const streamKey = id => typeof id === 'object'
   ? id.t.toString(16).padStart(16,'0') + id.n.toString(16).padStart(16,'0') : String(id);
@@ -52,15 +52,17 @@ class Time {
   }
 }
 class Memory {
-  raw=initial();locks=new Map();waiters=new Map();beforeWrite;afterWrite;
+  version=7;raw=initial();locks=new Map();waiters=new Map();beforeWrite;afterWrite;
   async read(){return structuredClone(this.raw);}
   async write(state){await this.beforeWrite?.(state);this.raw=structuredClone(state);await this.afterWrite?.(state);}
-  async patch(scope, edits) {
+  async patch(scope, edits, queue={}) {
     const state = this.raw;
     if (!state || state.installation !== scope.installation || state.generation !== scope.generation ||
         Object.entries(edits).some(([name, record]) =>
           !Object.hasOwn(state.streams, name) || !samePrincipal(state.streams[name].caller, record.caller))) return false;
-    await this.write({...state, streams: {...state.streams, ...edits}});
+    const stored = {...state.queue};
+    for (const [key, record] of Object.entries(queue)) if (record === null) delete stored[key]; else stored[key] = record;
+    await this.write({...state, streams: {...state.streams, ...edits}, queue: stored});
     return true;
   }
   async lock(name,wait) {
@@ -209,7 +211,7 @@ export async function loadRuntime(mutant) {
     await writeFile(join(dir,'package.json'),'{"type":"module"}');
     await cp(new URL('protocol/',source),join(dir,'protocol'),{recursive:true});
     await cp(new URL('http-subscribe.js',source),join(dir,'http-subscribe.js'));
-    for(const name of ['bindings','browser','live','client-api','credit','delivery','durable-browser','event','image','inbox','kernel','lanes','memory','node','outcome','persistence','publication','publication-driver','recovery-driver','room','round-trip','signals','state','subscriptions','tap']) {
+    for(const name of ['bindings','browser','live','client-api','credit','delivery','durable-browser','event','image','inbox','kernel','lanes','memory','node','outcome','persistence','publication','publication-driver','queues','recovery-driver','room','round-trip','session','signals','state','subscriptions','tap']) {
       let text=await readFile(new URL(name+'.ts',source),'utf8');
       if(mutant)text=mutant(name,text);
       await writeFile(join(dir,name+'.js'),stripTypeScriptTypes(text,{mode:'transform'}));
@@ -335,8 +337,11 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     assert.deepEqual(await h.client.call(localWant,bytes(7),x=>x),{tag:'LocallyUnknown'});
     await h.time.advance(1000);
     assert.equal(items.length,1);
+    // The stored intent is retained with its outcome. Nothing else in storage moved.
     const after=await storage.read();
-    assert.deepEqual(after,before);
+    assert.deepEqual(Object.values(after.queue).map(({sent,retained,args})=>({sent,retained,args})),
+      [{sent:true,retained:{outcome:{tag:'LocallyUnknown'}},args:bytes(7)}]);
+    assert.deepEqual({...after,queue:{}},before);
     await h.client.close();
     const reopened=await setup(storage,{wants:[localWant],prepare:server=>{
       server.onLocal=item=>items.push(item);
@@ -502,7 +507,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       if(Object.values(state.streams).some(record=>record.pending?.inflight))
         throw new Error('crash after the grouped attempt commit');
     };
-    for(const n of [7,8,9])void h.client.call(want,bytes(n),x=>x).catch(()=>{});
+    for(const n of [7,8,9])void h.client.call(want,bytes(n),x=>x,{queue:'q'+n}).catch(()=>{});
     await settle();
     assert.equal(h.server.calls.length,0,'commit_before_send: a failed attempt write must prevent the Call');
     const saved=h.storage.raw.directory.map(key=>h.storage.raw.streams[key]);
@@ -523,6 +528,54 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     recovered.server.check();
     await recovered.client.close();
   };
+  // Q1 (CLIENT-SPEC §6). Bug: an intent stored with no transport is lost, applied twice or applied
+  // out of its queue's order when the run is cut at a storage write or a Send and the installation
+  // is reopened. Oracle: the model queues for the order, and the Ledger's stream rows for once.
+  tests.queue_exactly_once_in_order=async()=>{
+    const model={default:[1,2,3],x:[4,5]};
+    const run=async cut=>{
+      const store=new Ledger(),applied=[],storage=new Memory();
+      const offline=await setup(storage,{prepare:server=>{server.welcome=false;}});
+      for(const n of [1,4,2,5,3]) {
+        const stored=offline.client.call(want,bytes(n),x=>x,model.x.includes(n)?{queue:'x'}:undefined);
+        void stored.catch(()=>{});await stored.stored;
+      }
+      await offline.client.close();await settle();
+      let writes=0,sends=0,dead=false;
+      const serve=server=>{server.onCall=(f,s)=>{
+        if(dead)return;
+        const effects=store.effects,outcome=store.attempt(s.principal,f);
+        if(store.effects>effects)applied.push(f.arg[0]);
+        // The Place applied this Send and its reply never arrives.
+        if(cut.at==='send' && ++sends===cut.n){dead=true;return;}
+        server.answer(s,f.stream,f.p,outcome);
+      };};
+      storage.beforeWrite=()=>{
+        if(dead)throw new Error('crashed');
+        if(++writes===cut.n && cut.at==='before'){dead=true;throw new Error('crash before the write');}
+      };
+      storage.afterWrite=()=>{if(writes===cut.n && cut.at==='after'){dead=true;throw new Error('crash after the write');}};
+      let crashed;
+      try{crashed=await setup(storage,{prepare:serve});await crashed.time.advance(1000);await settle();}catch{}
+      storage.beforeWrite=storage.afterWrite=undefined;
+      const cutHit=dead;dead=true;
+      for(const socket of crashed?.server.sockets??[])socket.closed=true;
+      await crashed?.client.close().catch(()=>{});await settle();
+      dead=false;cut={};
+      // Another client opens the installation and adopts the queues.
+      const adopter=await setup(storage,{prepare:serve});
+      await ready(adopter);await settle();await adopter.time.advance(1000);await settle();
+      const label=`queue_exactly_once_in_order: cut ${cutHit?cutAt:'none'}`;
+      for(const queue of Object.values(model))assert.deepEqual(applied.filter(n=>queue.includes(n)),queue,label);
+      assert.equal(store.effects,5,label);
+      assert.deepEqual(storage.raw.queue,{},label);
+      crashed?.server.check();adopter.server.check();
+      await adopter.client.close();
+      return cutHit;
+    };
+    let cutAt;
+    for(const at of ['before','after','send'])for(let n=1;;n++){cutAt=`${at} ${n}`;if(!await run({at,n}))break;}
+  };
   tests.stream_lease=async()=>{
     const h=await setup();await ready(h);
     const b=await setup(h.storage);await ready(b);assert.notEqual(h.storage.raw.directory[0],h.storage.raw.directory[1]);
@@ -539,22 +592,21 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
   };
   // Calls multiplex as lanes, one store stream each, with at most two items outstanding under that fixture's grant.
   tests.calls_multiplex_within_width=async()=>{
-    const kinds=['transact'];
-    const h=await setup(new Memory(),{tap:true,kinds,prepare:server=>{server.windowCalls=2;}});await ready(h);
-    const args=bytes(7),a=h.client.call(want,args,x=>x);args[0]=0;
-    const b=h.client.call(want,bytes(8),x=>x),c=h.client.call(want,bytes(9),x=>x);
+    const compute={...want,identity:bytes(2),recovery:{tag:'None'}};
+    const h=await setup(new Memory(),{tap:true,wants:[want,compute],kinds:['transact','compute'],prepare:server=>{server.windowCalls=2;}});await ready(h);
+    const args=bytes(7),a=h.client.call(want,args,x=>x,{queue:'a'});args[0]=0;
+    const b=h.client.call(want,bytes(8),x=>x,{queue:'b'}),c=h.client.call(want,bytes(9),x=>x,{queue:'c'});
     await settle();
     const sent=()=>h.server.calls.map(({frame:{stream,p,arg}})=>[streamKey(stream),p,arg[0]]);
     const [ka,kb]=sent().map(([k])=>k);
     assert.notEqual(ka,kb);
     assert.deepEqual(sent(),[[ka,0n,7],[kb,0n,8]],'the third call waits for a unit');
     // b's answer arrives first and reaches b alone; its unit sends c on b's stream at its next position.
-    kinds[0]='compute';
     await h.time.advance(30);
     h.server.answer(h.server.sockets[0],h.server.calls[1].frame.stream,0n,returned(80));await settle();
     assert.deepEqual(await b,returned(80));
     assert.deepEqual(sent(),[[ka,0n,7],[kb,0n,8],[kb,1n,9]]);
-    const d=h.client.call(want,bytes(10),x=>x);const closed=assert.rejects(d,{code:'Closed'});await settle();
+    const d=h.client.call(compute,bytes(10),x=>x);const closed=assert.rejects(d,{code:'Closed'});await settle();
     assert.equal(h.server.calls.length,3);
     await h.time.advance(10);
     await h.client.close();
@@ -579,7 +631,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       }} : {});
       await ready(h);
       const delivered=[];
-      const answers=[7,8,9].map(n=>h.client.call(want,bytes(n),x=>x).then(outcome=>{
+      const answers=[7,8,9].map(n=>h.client.call(want,bytes(n),x=>x,{queue:'q'+n}).then(outcome=>{
         delivered.push(outcome);
         return outcome;
       }));
@@ -626,8 +678,8 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       await assert.rejects(setup(undefined,{deadlineMs:1500, settings}),/deadlineMs/);
     }
     const h=await setup(undefined,{settings:{[key]:1500}});await ready(h);
-    const a=h.client.call(want,bytes(7),x=>x),b=h.client.call(want,bytes(8),x=>x,{deadlineMs:1000});
-    const stop=new AbortController(),c=h.client.call(want,bytes(9),x=>x,{signal:stop.signal});
+    const a=h.client.call(want,bytes(7),x=>x,{queue:'a'}),b=h.client.call(want,bytes(8),x=>x,{queue:'b',deadlineMs:1000});
+    const stop=new AbortController(),c=h.client.call(want,bytes(9),x=>x,{queue:'c',signal:stop.signal});
     await settle();
     const [ia,ib,ic]=h.server.calls.map(({frame})=>frame.stream);
     assert.deepEqual(h.server.calls.map(({frame})=>frame),[call(ia,0n,7,0,1500),call(ib,0n,8,0,1000),call(ic,0n,9,0,1500)]);
@@ -654,7 +706,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
   };
   tests.reconnect_replays_every_lane_once=async()=>{
     const h=await setup();await ready(h);
-    const calls=[7,8,9].map(n=>h.client.call(want,bytes(n),x=>x));await settle();
+    const calls=[7,8,9].map(n=>h.client.call(want,bytes(n),x=>x,{queue:'q'+n}));await settle();
     const before=h.server.calls.map(({frame})=>frame);
     h.server.close(h.server.sockets[0],1001);await settle();await h.time.advance(50);await settle();
     const replayed=h.server.calls.slice(3);
@@ -667,7 +719,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
   };
   tests.no_stale_lane_completion_after_reconnect=async()=>{
     const h=await setup();await ready(h);
-    let settled=0;const calls=[7,8].map(n=>h.client.call(want,bytes(n),x=>x).then(o=>{settled++;return o;}));await settle();
+    let settled=0;const calls=[7,8].map(n=>h.client.call(want,bytes(n),x=>x,{queue:'q'+n}).then(o=>{settled++;return o;}));await settle();
     const rows=h.server.calls.map(({frame:{stream,p}})=>({stream,p,outcome:returned(99)}));
     const previous=h.server.sockets[0];
     h.server.close(previous,1001);await settle();await h.time.advance(50);await settle();
@@ -727,7 +779,9 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     }
   };
   tests.subject_length_refused_before_welcome=async()=>{
-    const h=await setup(undefined,{prepare:server=>{
+    // A compute call: a transact call is stored and waits through this state.
+    const compute={...want,recovery:{tag:'None'}};
+    const h=await setup(undefined,{wants:[compute],kinds:['compute'],prepare:server=>{
       server.welcome=false;
     }});
     const socket=h.server.sockets[0];
@@ -735,7 +789,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     queueMicrotask(()=>h.server.close(socket,1008));
     const refused=error=>error instanceof runtime.SubjectTooLong && error.limit===64n && error.actual===71n;
     await assert.rejects(h.client.whenReady(),refused);
-    await assert.rejects(h.client.call(want,bytes(7),x=>x),refused);
+    await assert.rejects(h.client.call(compute,bytes(7),x=>x),refused);
     await h.time.advance(120000);
     assert.equal(h.server.sockets.length,1);
     assert.equal(h.server.calls.length,0);
@@ -1213,6 +1267,25 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     h.server.answer(h.server.sockets[1],0,0n,returned(8));await settle();
     assert.deepEqual(await fresh,returned(8));h.server.check();
   };
+  // Q2 (CLIENT-SPEC §6). Bug: a session bound to another Caller on a shared device sends or lists
+  // the stored intents of the Caller before it. Oracle: the rule, so the frames the scripted server
+  // received and the reads of the second session are empty, and the stored records are untouched.
+  tests.other_caller_sees_nothing=async()=>{
+    const h=await setup();await ready(h);
+    for(const n of [7,8])void h.client.call(want,bytes(n),x=>x).catch(()=>{});
+    await settle();
+    assert.deepEqual(h.server.calls.map(({frame})=>frame.arg[0]),[7]);
+    await h.client.close();await settle();
+    const stored=structuredClone(h.storage.raw.queue);
+    assert.deepEqual(Object.values(stored).map(({args})=>args[0]).sort(),[7,8]);
+    const y=await setup(h.storage,{prepare:server=>{server.caller={issuer:2,subject:bytes(...Array(16).fill(8))};}});
+    await ready(y);await settle();await y.time.advance(1000);await settle();
+    assert.equal(y.server.calls.length,0);
+    assert.deepEqual(y.client.pending(),[]);
+    assert.deepEqual(y.events,[]);
+    assert.deepEqual(h.storage.raw.queue,stored);
+    y.server.check();
+  };
   tests.retry_and_reconnect_order=async()=>{
     const h=await setup();await ready(h);const caches=[];
     observeSubscription(h.client,want,bytes(1),sub=>caches.push(sub.rows(0).value));await settle();
@@ -1565,6 +1638,43 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     h.server.answer(h.server.sockets[0],0,0n,{tag:'Failed',value:{tag:'Raised',value:1}});await settle();
     assert.deepEqual(await a,{tag:'Failed',value:{tag:'Raised',value:1}});assert.equal(savedStream(h.storage.raw).next,1n);
   };
+  // Q3 (CLIENT-SPEC §6). Bug: work that ended in a failure is gone after a restart, or a retained
+  // intent stops counting against the bounds. Oracle: the submitted bytes and the scripted outcome.
+  tests.failure_is_retained=async()=>{
+    const malformed={tag:'Refused',value:{tag:'Malformed',value:{kind:1,at:0n}}},raised={tag:'Failed',value:{tag:'Raised',value:1}};
+    const runner=outcome=>({tag:'Runner',values:[outcome,1n]});
+    for(const {answer,decode=x=>x,lose,options,retained} of [
+      {answer:malformed,retained:runner(malformed)},
+      {answer:raised,retained:runner(raised)},
+      {answer:returned(5),decode:()=>({tag:'Error',value:5}),retained:runner(returned(5))},
+      {lose:true,retained:{tag:'LocallyUnknown'}},
+      {options:{deadlineMs:10},retained:{tag:'LocalRefusal',value:'Deadline'}},
+    ]) {
+      const entry=lose?{...want,recovery:unrecovered}:want,storage=new Memory();
+      const open=()=>setup(storage,{wants:[entry],settings:{'client.queue.intents_max':1},prepare:server=>{
+        // A deadline ends an intent only while it waits, so that case has no transport.
+        if(options)server.welcome=false;
+        server.onCall=(f,s)=>server.answer(s,f.stream,f.p,answer);
+        server.onLocal=(_,s)=>server.close(s,1006);
+      }});
+      const h=await open();
+      void h.client.call(entry,bytes(7,9),decode,options).catch(()=>{});
+      await settle();await h.time.advance(1000);await settle();
+      await h.client.close();await settle();
+      const again=await open();
+      assert.deepEqual(again.client.pending('arguments').map(({arguments:args,phase})=>({args,phase})),
+        [{args:bytes(7,9),phase:{tag:'Retained',value:retained}}]);
+      await again.time.advance(1000);await settle();
+      assert.equal(again.server.calls.length,0,'a retained intent is not sent again');
+      await assert.rejects(again.client.call(entry,bytes(8),x=>x),{code:'CallQueueFull'});
+      await assert.rejects(again.client.acknowledge(1n),{code:'NotRetained'});
+      const [{intent}]=again.client.pending();
+      await again.client.acknowledge(BigInt('0x'+Buffer.from(intent).toString('hex')));
+      assert.deepEqual(storage.raw.queue,{});assert.deepEqual(again.client.pending(),[]);
+      const next=again.client.call(entry,bytes(8),x=>x);void next.catch(()=>{});await next.stored;
+      again.server.check();await again.client.close();
+    }
+  };
   tests.retryable_outcomes_keep_identity=async()=>{
     const h=await setup();await ready(h);const a=h.client.call(want,bytes(7),x=>x);await settle();
     for(const outcome of [{tag:'Abandoned'},refused('Overloaded'),{tag:'Refused',value:{tag:'Budget',value:{requested:10n,available:0n}}}]) {
@@ -1579,7 +1689,8 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
   };
   tests.memory_storage_in_session_reconnect_recovers_outbox=async()=>{
     class ObservedMemory {
-      constructor() { this.inner=new runtime.MemoryStorage();this.raw=null; }
+      constructor() { this.inner=new runtime.MemoryStorage();this.version=this.inner.version;this.raw=null; }
+      async patch(...edits) { const done=await this.inner.patch(...edits);this.raw=await this.inner.read();return done; }
       lock(name,wait) { return this.inner.lock(name,wait); }
       read() { return this.inner.read(); }
       async write(state) { await this.inner.write(state);this.raw=structuredClone(state); }
@@ -1590,7 +1701,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       const outcome=store.attempt(s.principal,f);
       if(answer)server.answer(s,f.stream,f.p,outcome);
     };}});await ready(h);
-    const calls=[7,8,9].map(n=>h.client.call(want,bytes(n),x=>x));await settle();
+    const calls=[7,8,9].map(n=>h.client.call(want,bytes(n),x=>x,{queue:'q'+n}));await settle();
     const before=h.server.calls.map(({frame})=>frame);
     assert.equal(before.length,3);
     h.server.close(h.server.sockets[0],1001);answer=true;await settle();await h.time.advance(50);await settle();
@@ -1644,22 +1755,25 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
   tests.browser_lock_lifetime_and_strict_commit=async()=>{
     const originalNavigator=Object.getOwnPropertyDescriptor(globalThis,'navigator');
     const originalIndexedDB=Object.getOwnPropertyDescriptor(globalThis,'indexedDB');
-    const memory=new Memory(),names=[],transactions=[];let stored=new Map();
-    const db={createObjectStore(){},close(){},transaction(name,mode,options){
-      assert.equal(name,'state');
-      const pending=new Map(stored);
-      const read=result=>{queueMicrotask(()=>tx.oncomplete?.());return {result};};
+    const memory=new Memory(),names=[],transactions=[],created=[];
+    let stored={state:new Map(),queue:new Map()};
+    const db={createObjectStore(name){created.push(name);},close(){},transaction(scope,mode,options){
+      assert.deepEqual(scope,['state','queue'],'the installation and its stored intents commit in one transaction');
+      const pending={state:new Map(stored.state),queue:new Map(stored.queue)};
+      let reads=0;
+      const read=result=>{if(!reads++)queueMicrotask(()=>tx.oncomplete?.());return {result};};
       const tx={oncomplete:null,onabort:null,error:null,
-        objectStore:()=>({
-          getAllKeys:()=>read([...stored.keys()]),
-          getAll:()=>read([...stored.values()]),
+        objectStore:name=>({
+          getAllKeys:()=>read([...stored[name].keys()]),
+          getAll:()=>read([...stored[name].values()]),
           get:key=>{
-            const request={result:stored.get(key),onsuccess:null};
+            const request={result:stored[name].get(key),onsuccess:null};
             queueMicrotask(()=>request.onsuccess?.());
             return request;
           },
-          clear:()=>pending.clear(),
-          put:(value,key)=>{pending.set(key,value);},
+          clear:()=>pending[name].clear(),
+          put:(value,key)=>{pending[name].set(key,value);},
+          delete:key=>{pending[name].delete(key);},
         }),
         commit:()=>{stored=pending;tx.oncomplete?.();},
       };
@@ -1671,8 +1785,17 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       const lease=await memory.lock(name,!options.ifAvailable);
       try{return await fn(lease?{}:null);}finally{await lease?.release();}
     }}}});
-    Object.defineProperty(globalThis,'indexedDB',{configurable:true,value:{open:()=>{
-      const request={result:db};queueMicrotask(()=>{request.onupgradeneeded?.({oldVersion:0});request.onsuccess?.();});return request;
+    // `found` is the version of the database on disk: 0 for none.
+    let found=0,aborted=0;
+    Object.defineProperty(globalThis,'indexedDB',{configurable:true,value:{open:(_name,version)=>{
+      assert.equal(version,3);
+      const request={result:db,error:null,transaction:{abort(){aborted++;}}};
+      queueMicrotask(()=>{
+        if(found>version){request.error={name:'VersionError'};request.onerror?.();return;}
+        if(found<version)request.onupgradeneeded?.({oldVersion:found});
+        if(aborted){request.error={name:'AbortError'};request.onerror?.();}else request.onsuccess?.();
+      });
+      return request;
     }}});
     try {
       const storage=new runtime.BrowserStorage();
@@ -1686,17 +1809,27 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       const key='pending-'+'1'.repeat(32), record=runtime.emptyStream();
       const newRecord=storage.write({...initial(),directory:[key],streams:{[key]:record}});
       await settle();transactions[1].commit();await newRecord;
-      const update=storage.patch(initial(),{[key]:{...record,retired:true}});
+      const update=storage.patch(initial(),{[key]:{...record,retired:true}},{});
       await settle();
       assert.equal(savedStream(await storage.read()).retired,false);
       transactions[2].commit();
       assert.equal(await update,true);
       assert.equal(savedStream(await storage.read()).retired,true);
-      const fenced=storage.patch({...initial(),generation:2n},{[key]:record});
+      const fenced=storage.patch({...initial(),generation:2n},{[key]:record},{});
       await settle();transactions[3].commit();assert.equal(await fenced,false);
       assert.equal(savedStream(await storage.read()).retired,true);
       const failed=storage.write(initial());await settle();transactions[4].onabort();await assert.rejects(failed,/aborted/);
       storage.close();
+      // Bug: a database of another version is upgraded in place, which commits version 3 over
+      // version 2 records, or is read as if it were version 3. The specification refuses both
+      // and leaves the database as it stands (sdk.md "Storage records").
+      const kept=stored,stores=created.length;
+      found=2;
+      await assert.rejects(new runtime.BrowserStorage().read(),/Unsupported browser client storage version/);
+      assert.equal(aborted,1,'the upgrade of a version 2 database is aborted');
+      found=4;
+      await assert.rejects(new runtime.BrowserStorage().read(),/Unsupported browser client storage version/);
+      assert.equal(created.length,stores);assert.equal(stored,kept);
     }finally{
       if(originalNavigator)Object.defineProperty(globalThis,'navigator',originalNavigator);else delete globalThis.navigator;
       if(originalIndexedDB)Object.defineProperty(globalThis,'indexedDB',originalIndexedDB);else delete globalThis.indexedDB;
@@ -1715,7 +1848,7 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
         const proceed=()=>once(process,'message');
         if(mode==='crash') {
           await storage.lock('install',true);
-          const state={version:6,installation:2n,generation:1n,directory:[],streams:{}};
+          const state={version:7,installation:2n,generation:1n,caller:null,directory:[],streams:{},queue:{}};
           await storage.write(state);
           const stop=proceed();
           process.send('committed');

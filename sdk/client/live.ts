@@ -1,180 +1,87 @@
-import {resolveSettings, type BoundSettings} from './client-api.js';
+import {resolveSettings} from './client-api.js';
 import {ClientError, WindowRefused, connectionError, type EventTransport, type Options, type State} from './client-api.js';
 export {ClientError, SubjectTooLong, WindowRefused} from './client-api.js';
 export type {EntryKind, EventTransport, Identity, Options, State, Transport} from './client-api.js';
-import {afterTurn, defaultClock, listenForBrowserWake, type Clock, type Socket} from './browser.js';
-import {copyWant} from './bindings.js';
-import {claimStream, leaseIdleStream, sameCaller, emptyStream, fresh, hex, maxU64, randomGeneration, streamHex, replaceStream,
-  u64, validCaller, validHttpRequest, type Caller, type HttpRequest, type Installation,
-  type Lease, type Storage, type StreamEdits, type StreamId, type StreamRecord} from './persistence.js';
+import {afterTurn, listenForBrowserWake, type Socket} from './browser.js';
+import {copyWant, indexWants} from './bindings.js';
+import {applyQueue, claimStream, leaseIdleStream, leaseStreams, sameCaller, emptyStream, fresh, hex, maxU64, randomGeneration, streamHex,
+  replaceStream, RECOVERY_VERSION, u64, validCaller, validHttpRequest, type Caller, type HttpRequest, type Installation, type Lease, type QueueEdits, type StreamId, type StreamRecord} from './persistence.js';
 export {CorruptState, RECOVERY_VERSION, intact, validCaller, validHttpRequest} from './persistence.js';
 export type {Clock, Socket} from './browser.js';
-export type {Caller, HttpRequest, Installation, Lease, Pending, Storage, StreamId, StreamRecord} from './persistence.js';
+export type {Caller, HttpRequest, Installation, Lease, Pending, QueueEdits, RetainedOutcome, Storage, Stored, StreamId, StreamRecord} from './persistence.js';
 import type {CallOptions, Subscription, SubscriptionCodec} from './image.js';
-import type {PendingCall, Publication} from './publication.js';
+import type {Item} from './queues.js';
+import type {Fate, PendingCall, Publication} from './publication.js';
 export type {Fate, PendingCall, Publication, Publications} from './publication.js';
 import {type LiveRoom, type RoomCodec, type RoomHandlers} from './room.js';
-import {Subscriptions} from './subscriptions.js';
 import {subscribeHttp} from './http-subscribe.js';
-import {eventCallback, type DecodePayload} from './event.js';
-import {PublicationDriver, intentBytes} from './publication-driver.js';
+import {type DecodePayload} from './event.js';
+import {intentBytes} from './publication-driver.js';
 export type {DecodePayload, EventGap, Occurrence} from './event.js';
 export type {LiveRoom, PeerId, RoomCodec, RoomFullReason, RoomHandlers, RoomPeer, RoomPeersChange, RoomPlayout, RoomSample, ValueCodec} from './room.js';
 export {RoomPlayouts} from './room.js';
 export type {Access, CallOptions, Change, Frozen, RowChange, Subscription, SubscriptionCodec, SubscriptionControl} from './image.js';
-import {canReconnect, credential, current, laneOwed, ownsHttp, stableMs, type Event, type Phase} from './state.js';
-import {Frame as protocolFrame, initialState, pendingIntents, step, type KernelEvent, type KernelState, type SessionAction, type Transition} from './kernel.js';
-import type {Completion as DriverCompletion, DriverRequest, IntentPhase, Open, PendingIntent, StepEffect} from './protocol/step.js';
+import {canReconnect, credential, current, laneOwed, ownsHttp, stableMs, type Phase} from './state.js';
+import {Frame as protocolFrame, initialState, pendingIntents, step, type SessionAction} from './kernel.js';
+import type {IntentPhase, Open, PendingIntent} from './protocol/step.js';
 import {callHeader, encodeCall, SendWindow} from './credit.js';
-import {RecoveryDriver} from './recovery-driver.js';
-import {Inbox} from './inbox.js';
-import {LinkProbe, type RoundTrip} from './round-trip.js';
+import {LinkProbe} from './round-trip.js';
 export type {RoundTrip} from './round-trip.js';
 import {subprotocol} from './protocol/frame.js';
-import type {CallItem, Done, Frame, LocalItem, Refusal, Row as SlotRow, Want, WindowWant} from './protocol/frame.js';
-import type {Outcome, SubscriptionEnd} from './outcome.js';
+import type {CallItem, Done, Frame, LocalItem, Refusal, Want} from './protocol/frame.js';
+import type {Outcome} from './outcome.js';
 export type {Done, Entry, Fault, Frame, Group, Part, Refusal, Room, Row as SlotRow, Want} from './protocol/frame.js';
 export type {Option, Codec} from './protocol/codec.js';
 export type {Outcome, SubscriptionEnd} from './outcome.js';
-import {buildCallFrame, callDemand, deadlineRefused, expired, HttpWaiters, indexBindings, owner, owedRecoveries, pendingFor,
-  KeyedTime, loadLanes, mintStream, needsRemint, queueWaiter, rejectLaneCall, settledRecord, storedAnswers, takeCalls, takeRecovery, inspectOutcomes,
-  type Binding, type Completion, type FindBinding, type Lane, type Leased, type QueuedCall, type Waiter} from './lanes.js';
-import {credentialUsable, HttpAuthority, httpVerdict, recordHttpRefusal, sendHttp, type HttpAttempt, type HttpReply} from './delivery.js';
+import {buildCallFrame, callDemand, deadlineRefused, expired, indexBindings, owner, pendingFor, loadLanes, mintStream, needsRemint, queueWaiter, readInstallation,
+  recoverLanes, rejectLaneCall, settledRecord, storedAnswers, takeCalls, takeRecovery, type Binding, type Completion, type Lane, type QueuedCall, type Waiter} from './lanes.js';
+import {Session} from './session.js';
+import {credentialUsable, httpVerdict, recordHttpRefusal, sendHttp, type HttpAttempt, type HttpReply} from './delivery.js';
 export type {HttpReply} from './delivery.js';
 const futureSlackMs = 300000n;
 const gone: Outcome<Uint8Array> = {tag: 'Failed', value: {tag: 'Gone'}};
+const isError = (value: unknown) => value !== null && typeof value === 'object' && 'tag' in value && value.tag === 'Error';
 
-export class Client implements EventTransport {
-  state: State = 'Connecting';
-  private closeCode?: number;
-  get lastCloseCode(): number | undefined { return this.closeCode; }
-  readonly generation: bigint;
-  private readonly installationId: bigint;
-  private readonly recovery: RecoveryDriver;
-  private readonly httpAuthority: HttpAuthority;
-  private caller: Caller | null;
-  private lanes = new Map<number, Lane>();
-  private readonly streams = new Map<string, Lane>();
-  private readonly httpPending = new HttpWaiters();
-  private nextLane = 0;
-  private kernel: KernelState;
-  private get phase(): Phase { return this.kernel.phase; }
-  private socket?: Socket;
-  private probe?: LinkProbe;
-  private window?: SendWindow;
-  private helloWant: WindowWant = {calls: 0, byte_count: 0n, head_bytes: 0};
-  private absent = new Set<number>();
-  private local = new Map<bigint, QueuedCall>();
-  private nextLocal = 0n;
-  private readonly inbox = new Inbox();
-  private work: Promise<void> = Promise.resolve();
-  private pumpQueued = false;
-  private readonly keyed: KeyedTime;
-  private timer?: unknown;
-  private stableTimer?: unknown;
-  private clock: Clock;
-  private removeBrowserWake?: () => void;
-  private subscriptions: Subscriptions;
-  private publications: PublicationDriver;
-  private readonly intentPrefix = randomGeneration() & (maxU64 << 64n);
-  private readonly stateListeners = new Set<(state: State, lastCloseCode?: number) => void>();
-  private nextIntent = 0n;
-  private makeSubscriptions(): Subscriptions {
-    return new Subscriptions(this.kernel.findWant, {
-      ready: () => this.phase.tag === 'Ready' && this.socket !== undefined,
-      pacing: this.settings,
-      backlog: () => this.socket?.bufferedAmount ?? 0,
-      write: frame => this.roomFrame(frame),
-      clock: this.clock,
-      roundTrip: () => this.roundTrip,
-    }, () => { void this.enqueue(() => this.subscribeAll()); }, handle => {
-      const {effects} = this.reduce({tag: 'Host', value: {tag: 'Unsubscribe', value: handle}});
-      for (const {operation, request} of effects) if (request.tag === 'Send') {
-        void this.enqueue(() => this.send(request.value, this.phase.epoch, operation));
-      }
-    });
-  }
-  private calls = new Set<QueuedCall>();
-  private readyResolve!: () => void;
-  private readyReject!: (error: unknown) => void;
-  private ready: Promise<void>;
-  protected constructor(protected readonly options: Options, state: Installation, private readonly wants: Want[],
-    private readonly bindingFor: FindBinding, leased: readonly Leased[], private readonly settings: BoundSettings, opened: KernelState) {
-    this.generation = state.generation; this.installationId = state.installation;
-    this.recovery = new RecoveryDriver(options.storage, {installation: state.installation, generation: state.generation});
-    this.caller = state.streams[leased[0][0]].caller;
-    for (const [stream, lease, binding] of leased) this.addLeased(stream, state.streams[stream], lease, binding);
-    this.clock = options.clock ?? defaultClock;
-    this.keyed = new KeyedTime(this.clock);
-    this.httpAuthority = new HttpAuthority(() => this.state, () => credential(this.phase), options.credential !== undefined,
-      (cause, retried) => this.run({tag: retried ? 'Unbound' : 'CredentialLost', cause}),
-      work => this.enqueue(work));
-    this.kernel = {...opened, identity: {place: new TextEncoder().encode(options.url), history: intentBytes(state.installation)}};
-    this.subscriptions = this.makeSubscriptions();
-    this.publications = new PublicationDriver(this.subscriptions, {
-      phase: () => this.phase, state: () => this.kernel,
-      owed: () => owedRecoveries(this.lanes.values(), this.kernel.scope),
-      run: event => this.run(event),
-      reduce: input => this.reduce(input),
-      inspectOutcomes: (done, local) => inspectOutcomes(this.streams, this.local, done, local),
-      storedAnswers: (rows, version, seen) => storedAnswers(this.streams, rows, version, seen),
-      complete: done => this.completeCalls(done),
-      outcomes: (rows, version) => this.outcomes(rows, version),
-      finishLocal: (id, outcome, version) => this.finishLocal(id, outcome, version),
-      incompatible: (code, epoch) => this.incompatible(code, epoch),
-      resubscribe: () => this.subscribeAll(),
-      pump: () => this.schedulePump(),
-    });
-    if (options.onPublication) this.publications.observe(options.onPublication);
-    this.ready = new Promise((resolve, reject) => {this.readyResolve = resolve; this.readyReject = reject;});
-    void this.ready.catch(() => {});
-  }
-  private addLeased(stream: string, record: StreamRecord, lease: Lease, binding?: Binding): Lane {
-    const lane: Lane = {id: this.nextLane++, stream, record, lease, binding};
-    this.lanes.set(lane.id, lane);
-    this.streams.set(stream, lane);
-    this.httpPending.add(lane);
-    this.watchLease(lane, lease);
-    return lane;
-  }
-  private watchLease(lane: Lane, lease: Lease): void {
-    void lease.lost.then(() => this.enqueue(async () => {
-      if (this.lanes.get(lane.id) === lane && lane.lease === lease && this.state !== 'Closed') await this.apply({tag: 'LeaseLost', value: this.kernel.lease ?? 0n});
-    }));
-  }
+export class Client extends Session implements EventTransport {
   static async open(options: Options): Promise<Client> {
     if (options.kinds.length !== options.wants.length || options.wants.some((want, i) =>
       (options.kinds[i] === 'transact') !== (want.recovery?.tag === 'Some')))
       throw new ClientError('InvalidBindings');
     if (Object.hasOwn(options, 'deadlineMs')) throw new RangeError('Unknown client option deadlineMs');
+    // A driver that does not hold this version's three record kinds is refused (sdk.md "Storage records").
+    if (options.storage.version !== RECOVERY_VERSION) throw new ClientError('StorageUnavailable');
     const settings = resolveSettings(options.settings);
-    const wants = options.wants.map(copyWant);
     const config: Open = options.open ?? {required: [{tag: options.crashDurable ? 'CrashDurable' : 'SessionMemory'}],
       hard: {bytes: 8388608n, work: 1048576n}, reserve: {bytes: 1024n, work: 256n}};
-    const kernel = initialState({wants: wants.length, hasCredentialSource: options.credential !== undefined},
-      ['SessionMemory', 'Live', ...(options.storage.durability === 'crash' ? ['CrashDurable' as const] : [])], wants);
-    const bindingFor = indexBindings(kernel.findWant, options.kinds);
-    const refusal = step(kernel, {tag: 'Host', value: {tag: 'Open', value: config}}).refusal;
-    if (refusal.tag === 'Some') throw new ClientError(refusal.value.tag);
     const lock = await options.storage.lock('install', true);
     if (!lock) throw new ClientError('StorageUnavailable');
     const leased: Array<[string, Lease]> = [];
     try {
-      const {state, lanes, lost} = await loadLanes(options, bindingFor, leased);
+      const {state, reset} = await readInstallation(options.storage);
+      // A stored intent whose entry the loaded bindings do not name is sent as stored, so its
+      // entry joins the Hello and the Place answers for it (CLIENT-SPEC §6 "Entries").
+      const wants = options.wants.map(copyWant), kinds = [...options.kinds];
+      for (const {want} of Object.values(state.queue)) if (indexWants(wants)(want) === undefined) {
+        wants.push(copyWant(want)); kinds.push('transact');
+      }
+      const kernel = initialState({wants: wants.length, hasCredentialSource: options.credential !== undefined},
+        ['SessionMemory', 'Live', ...(options.storage.durability === 'crash' ? ['CrashDurable' as const] : [])], wants, undefined,
+        {bytes: BigInt(settings.queueBytes), work: BigInt(settings.queueIntents)});
+      const bindingFor = indexBindings(kernel.findWant, kinds);
+      const refusal = step(kernel, {tag: 'Host', value: {tag: 'Open', value: config}}).refusal;
+      if (refusal.tag === 'Some') throw new ClientError(refusal.value.tag);
+      const {lanes, lost} = await loadLanes(options, bindingFor, leased, state, reset);
       const client = new this(options, state, wants, bindingFor, lanes, settings, kernel);
       // The refusal check above ran the same pure step. This one is the session's first input.
       const opened = client.reduce({tag: 'Host', value: {tag: 'Open', value: config}});
+      const {fates, changed} = await client.restore(state, leased);
+      if (changed) await options.storage.write(state);
       await lock.release();
       // Calls a previous session left in flight without a stored key end here, in the session stream.
       // A reset installation lost every stored key, so its unknown work has no intent to name.
       for (const intent of lost) client.publications.record({fate: {intent: intent ?? (client.intentPrefix | ++client.nextIntent),
         outcome: {tag: 'LocallyUnknown'}}});
-      for (const lane of client.lanes.values()) {
-        const pending = lane.record.pending;
-        if (!pending) continue;
-        client.reduce({tag: 'Restore', intent: {intent: intentBytes(pending.intent), order: pending.order, entry: pending.want,
-          arguments: pending.args, phase: {tag: 'Persisted', value: pending.p}}});
-      }
+      for (const fate of fates) client.publications.record({fate});
       await client.effects(opened.state.phase, opened.actions);
       client.removeBrowserWake = listenForBrowserWake(() => {
         if (client.phase.tag === 'Backoff') client.post({tag: 'BackoffElapsed', epoch: client.phase.epoch});
@@ -185,96 +92,23 @@ export class Client implements EventTransport {
       await lock.release(); throw error;
     }
   }
-  whenReady(): Promise<void> { return this.ready; }
-  // The session's round trip; undefined until its first Pong. A new session starts a new estimate.
-  get roundTrip(): RoundTrip | undefined { return this.probe?.estimate; }
-  private enqueue(fn: () => Promise<void>): Promise<void> {
-    this.inbox.seal();
-    const next = this.work.then(fn);
-    this.work = next.catch(error => error instanceof ClientError ? undefined : this.unavailable(error));
-    return next;
-  }
-  private setState(state: State): void {
-    this.state = state;
-    this.httpAuthority.stateChanged(state);
-    if (state !== 'CredentialNeeded' && !credentialUsable(state)) {
-      for (const call of this.calls) this.publications.reject(call, connectionError(this.phase, state));
-      this.calls.clear();
+  // Adopts the ownerless queues of the session's Caller and loads `pending` from storage.
+  private async restore(state: Installation, leased: ReadonlyArray<readonly [string, ...unknown[]]>): Promise<{fates: Fate[]; changed: boolean}> {
+    const {edits, restore, fates} = await this.queues.adopt(state, new Set(leased.map(([name]) => name)));
+    applyQueue(state.queue, edits);
+    for (const lane of this.lanes.values()) {
+      const pending = lane.record.pending;
+      if (pending && !this.queues.attach(lane)) this.reduce({tag: 'Restore', intent: {intent: intentBytes(pending.intent),
+        queue: new Uint8Array(), order: pending.order, entry: pending.want, arguments: pending.args, phase: {tag: 'Persisted', value: pending.p}}});
     }
-    for (const listen of [...this.stateListeners]) eventCallback(() => listen(state, this.closeCode));
+    for (const intent of restore) this.reduce({tag: 'Restore', intent});
+    return {fates, changed: Object.keys(edits).length > 0};
   }
-  /** Reports each later change of `state`, with the close code that caused it when there is one. */
-  observeState(listener: (state: State, lastCloseCode?: number) => void): () => void {
-    this.stateListeners.add(listener);
-    return () => this.stateListeners.delete(listener);
+  /** Resolves once the stored installation, queues and retained failures are loaded. It never waits for a connection. */
+  whenOpen(): Promise<void> {
+    return this.state === 'StorageUnavailable' ? Promise.reject(new ClientError('StorageUnavailable')) : Promise.resolve();
   }
-  private async unavailable(error: unknown): Promise<void> {
-    if (this.phase.tag === 'Closed') return;
-    await this.run({tag: 'Stop', state: 'StorageUnavailable', cause: error});
-  }
-  private async installation<T>(fn: (state: Installation) => Promise<T>): Promise<T | undefined> {
-    return this.installationLock(async () => {
-      const state = await this.recovery.current([...this.lanes.values()].map(lane => lane.stream), this.caller);
-      if (!state) {
-        await this.run({tag: 'Stop', state: 'Fenced', outcome: 'LocallyUnknown'}); return;
-      }
-      return fn(state);
-    });
-  }
-  private async installationLock<T>(fn: () => Promise<T>): Promise<T> {
-    const lock = await this.recovery.acquire(true);
-    if (!lock) {
-      const error = new ClientError('StorageUnavailable');
-      await this.unavailable(error);
-      throw error;
-    }
-    try { return await fn(); } finally { await lock.release(); }
-  }
-  /** Every kernel input passes through here. The Tap build overrides it; this build has no other seam. */
-  protected reduce(input: KernelEvent): Transition {
-    const result = step(this.kernel, input);
-    this.kernel = result.state;
-    return result;
-  }
-  private apply(input: KernelEvent): Promise<void> {
-    const {state, actions} = this.reduce(input);
-    return this.effects(state.phase, actions);
-  }
-  private run(event: Event): Promise<void> {
-    return this.apply({tag: 'Phase', event});
-  }
-  private effect(request: DriverRequest): StepEffect {
-    const {effects: [effect]} = this.reduce({tag: 'Request', request});
-    return effect;
-  }
-  private request(request: DriverRequest): bigint { return this.effect(request).operation; }
-
-  private async writeStorage(state: Installation): Promise<void> {
-    await this.recovery.commit({state, lease: this.kernel.lease ?? 0n,
-      streams: this.recovery.streams(this.lanes.values(), state.streams, this.caller),
-      issue: request => this.effect(request), complete: (id, value) => this.complete(id, value)});
-  }
-  private async patchStorage(patch: StreamEdits): Promise<boolean> {
-    const committed = await this.recovery.patch(patch);
-    if (!committed) await this.run({tag: 'Stop', state: 'Fenced', outcome: 'LocallyUnknown'});
-    return committed;
-  }
-  private complete(operation: bigint, completion: DriverCompletion): Promise<void> {
-    return this.apply({tag: 'Completed', values: [operation, completion]});
-  }
-  private arm(ms: number, expired: () => void): unknown {
-    const read = this.request({tag: 'Clock'});
-    const now = BigInt(Math.max(0, Math.floor(this.clock.now())));
-    this.reduce({tag: 'Completed', values: [read, {tag: 'Time', value: now}]});
-    const operation = this.request({tag: 'WaitUntil', value: now + BigInt(Math.ceil(ms))});
-    return this.clock.set(() => {
-      if (this.reduce({tag: 'Completed', values: [operation, {tag: 'Done'}]}).completed) expired();
-    }, ms);
-  }
-  private post(event: Event): void {
-    void this.enqueue(() => this.run(event)).catch(() => {});
-  }
-  private async effects(scope: Phase, actions: readonly SessionAction[]): Promise<void> {
+  protected async effects(scope: Phase, actions: readonly SessionAction[]): Promise<void> {
     const {epoch} = scope;
     for (const action of actions) {
       if (!current(this.phase, scope)) return;
@@ -294,7 +128,10 @@ export class Client implements EventTransport {
           this.window = undefined;
           this.absent.clear();
           this.nextLocal = 0n;
-          for (const [id] of this.local) this.finishLocal(id, {tag: 'LocallyUnknown'});
+          for (const [id, call] of this.local) {
+            if (!call.queue) void this.finishLocal(id, {tag: 'LocallyUnknown'});
+            else { this.local.delete(id); this.queues.lost(call); }
+          }
           for (const lane of this.lanes.values()) { lane.abort?.abort(); lane.abort = undefined; }
           socket?.close();
           void this.complete(action.effect!.operation, {tag: 'Done'});
@@ -391,12 +228,14 @@ export class Client implements EventTransport {
     socket.onmessage = event => { if (current(this.phase, {epoch}) && !probe.receive(event.data)) receive(event); };
     socket.onclose = ({code}) => {
       probe.stop();
+      // A send that was waiting for the installation lock must not reach a closed socket.
+      if (this.socket === socket) this.socket = undefined;
       void this.enqueue(() => this.apply({tag: 'Lost', values: [attempt, code]}));
     };
     // The Close event distinguishes a peer Close from browser status 1006.
     socket.onerror = () => {};
   }
-  private incompatible(code: number, epoch = this.phase.epoch): Promise<void> {
+  protected incompatible(code: number, epoch = this.phase.epoch): Promise<void> {
     return this.run({tag: 'Incompatible', code, epoch});
   }
   reconnect(): void {
@@ -408,26 +247,32 @@ export class Client implements EventTransport {
     if (!validCaller(caller) || !u64(wireEpoch) || !Number.isInteger(frameMax) || frameMax < callHeader ||
         !u64(now) || !u64(retention)) { await this.incompatible(1007, epoch); return; }
     const previous = this.caller;
-    if (previous && !sameCaller(previous, caller) && (previous.issuer !== 1 || caller.issuer !== 1)) {
-      await this.fence('LocallyUnknown', undefined, epoch); return;
-    }
     if (!sameCaller(previous, caller)) {
       await this.installation(async state => {
         if (!current(this.phase, {epoch})) return;
         const lanes = [...this.lanes.values()];
+        if (previous && (previous.issuer !== 1 || caller.issuer !== 1)) { await this.switchCaller(state, caller); return; }
+        state.caller = caller;
         if (previous) {
           this.publications.emit({tag: 'Gap', handles: [], events: [], fates: [], scopeChanged: true});
           // The new Caller owns none of these streams: retire them all and go on with one fresh stream.
           for (const {stream} of lanes) state.streams[stream] = {...state.streams[stream], retired: true};
+          const moved = this.queues.move(caller);
+          applyQueue(state.queue, moved.edits);
           const [first, ...rest] = lanes, record = emptyStream(caller);
           await this.moveStream(first, state, 'pending-' + hex(randomGeneration(), 32), record, true);
+          moved.applied();
           // Publish the committed stream even if the transport went away during the write.
           for (const lane of lanes) if (lane.record.pending) this.finish(lane, {tag: 'LocallyUnknown'});
           for (const lane of rest) await this.dropLane(lane);
           this.httpPending.replace(first, record);
         } else {
           for (const lane of lanes) state.streams[lane.stream] = {...lane.record, caller};
+          const bound = this.queues.bind(caller);
+          applyQueue(state.queue, bound.edits);
+          this.caller = caller;
           await this.writeStorage(state);
+          bound.applied();
           for (const lane of lanes) this.httpPending.replace(lane, state.streams[lane.stream]);
         }
         this.caller = caller;
@@ -441,10 +286,36 @@ export class Client implements EventTransport {
         [...this.lanes.values()].map(lane => [lane.stream, lane.record])), this.caller),
     }]});
   }
+  // A Welcome named another Caller. The intents and streams of the previous one stay in storage
+  // untouched, and the session goes on with the new Caller's own (CLIENT-SPEC §6 "Caller").
+  private async switchCaller(state: Installation, caller: Caller): Promise<void> {
+    const error = new ClientError('CallerChanged');
+    this.publications.emit({tag: 'Gap', handles: [], events: [], fates: [], scopeChanged: true});
+    for (const call of this.calls) call.reject(error);
+    this.calls.clear();
+    for (const lane of [...this.lanes.values()]) { rejectLaneCall(lane, error); await this.dropLane(lane); }
+    await this.queues.release(error);
+    this.reduce({tag: 'Forget'});
+    state.caller = this.caller = caller;
+    const leased = await leaseStreams(this.options.storage, state);
+    if (leased.length === 0) throw new Error('stream lease unavailable');
+    const lost: bigint[] = [];
+    for (const [stream, lease, binding] of recoverLanes(state, leased, this.bindingFor, intent => lost.push(intent)).lanes)
+      this.addLeased(stream, state.streams[stream], lease, binding);
+    const {fates} = await this.restore(state, leased);
+    await this.writeStorage(state);
+    for (const intent of lost) this.publications.record({fate: {intent, outcome: {tag: 'LocallyUnknown'}}});
+    for (const fate of fates) this.publications.record({fate});
+  }
+  /** The session Caller's intents, in every connection state. */
   pending(): Omit<PendingIntent, 'arguments'>[];
   pending(access: 'arguments'): PendingIntent[];
   pending(access?: 'arguments'): (PendingIntent | Omit<PendingIntent, 'arguments'>)[] {
-    return this.state === 'Ready' ? pendingIntents(this.kernel, access === 'arguments') : [];
+    return pendingIntents(this.kernel, access === 'arguments');
+  }
+  /** Deletes a retained intent. Rejects with `ClientError('NotRetained')` for any other. */
+  acknowledge(intent: bigint): Promise<void> {
+    return this.enqueue(() => this.queues.acknowledge(intent));
   }
   observe(listener: (unit: Publication) => void): () => void {
     return this.publications.observe(listener);
@@ -469,16 +340,13 @@ export class Client implements EventTransport {
   }
   call<R>(want: Want, args: Uint8Array, decode: (bytes: Uint8Array) => R, options?: CallOptions): PendingCall<Outcome<R>> {
     let decoded: {bytes: Uint8Array; value: R} | undefined;
+    const read = (bytes: Uint8Array) => decoded?.bytes === bytes ? decoded.value : decode(bytes);
     const work = this.queueCall(want, args, options, undefined, bytes => {
       decoded = {bytes, value: decode(bytes)};
-    });
-    const domainError = () => {
-      const value = decoded?.value;
-      return value !== null && typeof value === 'object' && 'tag' in value && value.tag === 'Error';
-    };
+    }, bytes => isError(read(bytes)));
     return Object.assign(work.then((outcome): Outcome<R> => outcome.tag === 'Returned'
-      ? {tag: 'Returned', value: decoded?.bytes === outcome.value ? decoded.value : decode(outcome.value)} : outcome),
-      {intent: work.intent, domainError});
+      ? {tag: 'Returned', value: read(outcome.value)} : outcome),
+      {intent: work.intent, domainError: () => isError(decoded?.value), stored: work.stored});
   }
   /** @internal Used by generated Subscribe bindings. */
   httpSubscribe(...args: Parameters<typeof subscribeHttp> extends [unknown, ...infer Rest] ? Rest : never) {
@@ -496,27 +364,39 @@ export class Client implements EventTransport {
       {intent: work.intent});
   }
   private queueCall(want: Want, args: Uint8Array, options?: CallOptions, http?: HttpRequest,
-    validate?: (bytes: Uint8Array) => unknown): PendingCall<Outcome<Uint8Array>> {
-    const {signal} = options ?? {};
+    validate?: (bytes: Uint8Array) => unknown, failed?: (bytes: Uint8Array) => boolean): PendingCall<Outcome<Uint8Array>> {
+    const {signal, queue: key = ''} = options ?? {};
     const intent = this.intentPrefix | ++this.nextIntent;
-    if (signal?.aborted) return Object.assign(Promise.reject(signal.reason), {intent});
-    if (!credentialUsable(this.state)) return Object.assign(Promise.reject(connectionError(this.phase, this.state)), {intent});
+    const refuse = (error: unknown) => Object.assign(Promise.reject<Outcome<Uint8Array>>(error), {intent});
     const binding = http ? undefined : this.bindingFor(want);
-    if (!http && !binding) return Object.assign(Promise.reject(new ClientError('UnknownWant')), {intent});
-    const deadlineMs = options?.deadlineMs ?? (this.state === 'Ready' ? undefined : this.settings.deadlineMs);
+    // A transact call is a stored intent: it is accepted with or without a transport.
+    const stored = binding?.kind === 'transact';
+    if (stored && options?.queue !== undefined && (typeof key !== 'string' || key === '' || new TextEncoder().encode(key).length > 64))
+      throw new RangeError('SDK call option queue must be a string of 1 through 64 UTF-8 bytes');
+    if (signal?.aborted) return refuse(signal.reason);
+    if (stored ? this.state === 'Closed' || this.state === 'Fenced' || this.state === 'StorageUnavailable' : !credentialUsable(this.state))
+      return refuse(connectionError(this.phase, this.state));
+    if (!http && !binding) return refuse(new ClientError('UnknownWant'));
+    const deadlineMs = options?.deadlineMs ?? (stored || this.state === 'Ready' ? undefined : this.settings.deadlineMs);
     if (deadlineMs !== undefined && (!Number.isSafeInteger(deadlineMs) || deadlineMs < 0 || deadlineMs > 4294967295))
-      return Object.assign(Promise.reject(new ClientError('InvalidDeadline')), {intent});
+      return refuse(new ClientError('InvalidDeadline'));
     const copied = binding ? this.wants[binding.slot] : copyWant(want), arg = new Uint8Array(args);
-    const host = this.reduce({tag: 'Host', value: {tag: 'Call',
-      values: [intentBytes(intent), copied, arg, deadlineMs ?? this.settings.deadlineMs]}});
+    const wire = stored ? deadlineMs : deadlineMs ?? this.settings.deadlineMs;
+    const host = this.reduce({tag: 'Host', value: {tag: 'Call', values: [intentBytes(intent), copied, arg,
+      wire === undefined ? {tag: 'None'} : {tag: 'Some', value: wire}, stored ? intentBytes(this.queues.token(key)) : new Uint8Array()]}});
     if (host.refusal.tag === 'Some') {
       const code = host.refusal.value.tag === 'Capacity' ? 'CallQueueFull' : host.refusal.value.tag;
-      return Object.assign(Promise.reject(new ClientError(code)), {intent});
+      return refuse(new ClientError(code));
     }
-    const [call, answer] = queueWaiter(this.clock,
-      {want: copied, args: arg, binding, http, intent, order: host.state.order, validate}, signal, deadlineMs,
-      (call, why) => { void this.enqueue(() => this.drop(call, why)).catch(() => {}); });
+    const fields = {want: copied, args: arg, binding, http, intent, order: host.state.order, validate};
     this.inbox.seal();
+    if (stored) {
+      let call!: QueuedCall;
+      const answer = new Promise<Outcome<Uint8Array>>((resolve, reject) => { call = {...fields, failed, resolve, reject}; });
+      return Object.assign(answer, {intent, stored: this.queues.submit(call, key, host.state.order, deadlineMs, signal)});
+    }
+    const [call, answer] = queueWaiter(this.clock, fields, signal, deadlineMs,
+      (call, why) => { void this.enqueue(() => this.drop(call, why)).catch(() => {}); });
     this.calls.add(call);
     this.schedulePump();
     return answer;
@@ -531,26 +411,34 @@ export class Client implements EventTransport {
     };
     if (this.calls.delete(call as QueuedCall)) { end(deadlineRefused); return; }
     for (const [id, pending] of this.local) if (pending === call) {
-      this.finishLocal(id, {tag: 'LocallyUnknown'});
+      await this.finishLocal(id, {tag: 'LocallyUnknown'});
       return;
     }
     const lane = [...this.lanes.values()].find(lane => lane.call === call);
     if (!lane) return;
     const owed = laneOwed(this.phase, lane.id);
-    const pending = lane.record.pending;
+    const pending = lane.record.pending, stored = this.queues.item(call);
     if (!owed && pending && !pending.inflight && pending.untouched) {
-      await this.edit(lane, record => { delete record.pending; }, locked);
+      // The Place has not admitted this position, so a stored intent ends here with the refusal.
+      const settled = this.queues.settle(pending.queue, {tag: 'LocalRefusal', value: 'Deadline'});
+      await this.edit(lane, record => { delete record.pending; }, locked, settled.edits);
       if (lane.call !== call) return;
+      settled.applied();
       lane.call = undefined;
       lane.binding = undefined;
       await this.run({tag: 'CallFinished', epoch: this.phase.epoch, lane: lane.id});
       end(deadlineRefused);
-    } else {
+    } else if (stored) this.queues.unwait(stored);
+    else {
       lane.call = undefined;
       end({tag: 'LocallyUnknown'}, false);
     }
   }
-  private callDemand = () => callDemand(this.lanes.values(), this.local.values(), this.calls);
+  protected async expire(item: Item): Promise<void> {
+    if (item.lane) await this.drop(item.call, {}); else this.queues.unwait(item);
+  }
+  private waiting = () => [...this.queues.heads(), ...this.calls];
+  private callDemand = () => callDemand(this.lanes.values(), this.local.values(), this.waiting());
   private async refuseWindow(wireEpoch: bigint, head: number, max: number): Promise<void> {
     if (wireEpoch !== this.window?.epoch || this.callDemand().head_bytes !== head) return;
     this.window.refused();
@@ -560,14 +448,18 @@ export class Client implements EventTransport {
       // Recovery may refer to work sent on a previous connection.
       await this.retire(oldest, 'LocallyUnknown');
     } else {
-      const call = [...this.calls].find(call => !call.http);
-      if (call && this.calls.delete(call)) call.reject(new WindowRefused(head, max));
+      const call = this.waiting().find(call => !call.http);
+      call?.reject(new WindowRefused(head, max));
+      if (call?.queue) await this.queues.refuse(call, 'WindowRefused');
+      else if (call) this.calls.delete(call);
     }
     this.schedulePump();
   }
   private async pump(): Promise<void> {
     if (this.phase.tag !== 'Ready' || !this.window) return;
     const {epoch} = this.phase, window = this.window;
+    await this.queues.sweep();
+    for (const call of this.queues.heads()) if (this.absent.has(call.binding!.slot)) await this.queues.refuse(call, gone);
     for (const call of this.calls) {
       if (call.deadlineAt !== undefined && expired(call, this.clock.now())) {
         await this.drop(call, {});
@@ -590,12 +482,18 @@ export class Client implements EventTransport {
     }
     if (!current(this.phase, {epoch}) || this.phase.tag !== 'Ready') return;
     const {ready, count, bytes} = takeRecovery(this.lanes.values(), window, this.phase);
-    const {stored: take, local} = takeCalls(this.calls, window, count, bytes);
+    const {stored: take, local} = takeCalls(this.waiting(), window, count, bytes);
+    // The one send of an unrecovered intent is recorded before it leaves.
+    if (local.some(call => call.queue) && !await this.installationLock(() => this.queues.sending(local))) return;
+    if (!current(this.phase, {epoch})) return;
     if (take.length || ready.length) {
-      const free = [...this.lanes.values()].filter(lane => !lane.record.pending && !lane.call).slice(0, take.length);
+      // A queue keeps its stream while it holds an intent, and no other call takes that stream.
+      const kept = this.queues.reserved();
+      const idle = [...this.lanes.values()].filter(lane => !lane.record.pending && !lane.call && !kept.has(lane));
+      const free = take.map(call => { const own = this.queues.laneOf(call); return own && !own.record.pending ? own : idle.shift(); });
       const now = this.keyed.now(), age = this.keyed.retention / 2n - futureSlackMs - BigInt(this.settings.deadlineMs) - 1n;
       const refresh = (lane: Lane) => needsRemint(lane.record, this.installationId, now, age);
-      const needsDirectory = free.length < take.length || free.some(lane => !lane.record.id || refresh(lane)) || ready.some(refresh);
+      const needsDirectory = free.some(lane => !lane?.record.id || refresh(lane)) || ready.some(refresh);
       const send = async (state?: Installation) => {
         if (take.length > 0) {
           const dispatched = await this.dispatch(take, free, state);
@@ -614,14 +512,14 @@ export class Client implements EventTransport {
     const update = window.request(this.callDemand());
     if (update) this.writeFrame(update, epoch);
   }
-  private schedulePump(): void {
+  protected schedulePump(): void {
     if (this.pumpQueued) return;
     this.pumpQueued = true;
     afterTurn(() => {
       void this.enqueue(() => { this.pumpQueued = false; return this.pump(); }).catch(() => {});
     });
   }
-  private async dispatch(take: readonly QueuedCall[], free: readonly Lane[], state?: Installation): Promise<Lane[] | undefined> {
+  private async dispatch(take: readonly QueuedCall[], free: readonly (Lane | undefined)[], state?: Installation): Promise<Lane[] | undefined> {
     if (this.phase.tag !== 'Ready') return;
     for (const call of take) this.calls.delete(call);
     this.reduce({tag: 'IntentPhases', updates: take.map(({intent}) => ({intent, phase: {tag: 'Preparing'}}))});
@@ -651,6 +549,7 @@ export class Client implements EventTransport {
         const call = take[index];
         lane.call = call;
         lane.binding = call.binding;
+        this.queues.bound(call, lane);
         this.httpPending.replace(lane, (state?.streams ?? edits)[lane.stream]);
       }
       this.reduce({tag: 'IntentPhases', updates: used.map(({record: {pending}}) =>
@@ -658,9 +557,7 @@ export class Client implements EventTransport {
       return used;
     } catch (error) {
       for (const {lease} of claimed) await lease.release();
-      for (const call of take) {
-          call.reject(error);
-      }
+      for (const call of take) call.reject(error);
       throw error;
     }
   }
@@ -700,7 +597,8 @@ export class Client implements EventTransport {
       updates.push({intent: pending.intent, phase: {tag: 'Sent', value: pending.p}});
       const delivery = pending.http ? {tag: 'Http', p: pending.p} as const : {tag: 'WebSocket'} as const;
       // Each send carries its own call's remaining time, so the place refuses or abandons it alone.
-      const left = lane.call?.deadlineAt === undefined ? wire : Math.ceil(lane.call.deadlineAt - this.clock.now());
+      const until = lane.call?.deadlineAt ?? this.queues.deadlineAt(lane.call);
+      const left = until === undefined ? wire : Math.ceil(until - this.clock.now());
       await this.run({tag: 'SendCall', epoch, lane: lane.id, delivery});
       if (!current(this.phase, {epoch})) continue;
       if (pending.http) this.startHttp(lane, pending.http, id, pending.p, record.caller!, epoch);
@@ -715,7 +613,8 @@ export class Client implements EventTransport {
     const local: LocalItem[] = [];
     const defaultDeadline = this.settings.deadlineMs;
     for (const call of waiting) {
-      if (!this.calls.delete(call)) continue;
+      const item = this.queues.item(call);
+      if (!item && !this.calls.delete(call)) continue;
       const remaining = call.deadlineAt === undefined ? defaultDeadline : Math.ceil(call.deadlineAt - this.clock.now());
       if (remaining <= 0) {
         this.publications.record({call, fate: {intent: call.intent, outcome: deadlineRefused}});
@@ -727,6 +626,7 @@ export class Client implements EventTransport {
       }
       const id = ++this.nextLocal;
       this.local.set(id, call);
+      if (item) item.local = id;
       updates.push({intent: call.intent, phase: {tag: 'Sent', value: 0n}});
       local.push({id, slot: call.binding!.slot, deadline_ms: Math.min(defaultDeadline, remaining), arg: call.args});
     }
@@ -745,11 +645,11 @@ export class Client implements EventTransport {
     }); };
     void sendHttp(this.options.http!, credential(this.phase), request, id, p, caller, abort.signal).then(complete, () => complete());
   }
-  private edit(lane: Lane, fn: (record: StreamRecord) => void, locked = false): Promise<boolean> {
+  private edit(lane: Lane, fn: (record: StreamRecord) => void, locked = false, queue?: QueueEdits): Promise<boolean> {
     const write = async () => {
       const record = {...lane.record};
       fn(record);
-      if (!await this.patchStorage({[lane.stream]: record})) return false;
+      if (!await this.patchStorage({[lane.stream]: record}, queue)) return false;
       this.httpPending.replace(lane, record);
       return true;
     };
@@ -847,12 +747,16 @@ export class Client implements EventTransport {
     if (lane.call && expired(lane.call, this.clock.now())) await this.drop(lane.call, {});
   }
   // Settles many lanes' answers in one storage write.
-  private async completeCalls(done: readonly Completion[]): Promise<void> {
+  protected async completeCalls(done: readonly Completion[]): Promise<void> {
     if (done.length === 0) return;
     await this.installationLock(async () => {
-      const edits: Record<string, StreamRecord> = {};
-      for (const completion of done) edits[completion.lane.stream] = settledRecord(completion);
-      if (!await this.patchStorage(edits)) return;
+      // The stream advance and the intent's deletion or retention are one write.
+      const edits: Record<string, StreamRecord> = {}, settled = done.map(completion => {
+        edits[completion.lane.stream] = settledRecord(completion);
+        return this.queues.settle(completion.lane.record.pending?.queue, completion.outcome, completion.deliveryVersion);
+      });
+      if (!await this.patchStorage(edits, Object.assign({}, ...settled.map(({edits}) => edits)))) return;
+      for (const {applied} of settled) applied();
       for (const {lane, outcome, deliveryVersion} of done) {
         const intent = lane.record.pending?.intent;
         this.httpPending.replace(lane, edits[lane.stream]);
@@ -865,7 +769,7 @@ export class Client implements EventTransport {
     if (lane.record.pending!.untouched) await this.completeCalls([{lane, outcome: {tag: 'Refused', value: refusal}, advance: false, deliveryVersion}]);
     else await this.retire(lane, 'LocallyUnknown');
   }
-  private async outcomes(rows: readonly Done[], deliveryVersion: bigint): Promise<void> {
+  protected async outcomes(rows: readonly Done[], deliveryVersion: bigint): Promise<void> {
     await this.completeCalls(storedAnswers(this.streams, rows, deliveryVersion));
     for (const row of rows) {
       const lane = owner(this.streams, row);
@@ -895,11 +799,12 @@ export class Client implements EventTransport {
       } else await this.incompatible(1008);
     }
   }
-  private finishLocal(id: bigint, outcome: Outcome<Uint8Array>, deliveryVersion?: bigint): void {
+  protected async finishLocal(id: bigint, outcome: Outcome<Uint8Array>, deliveryVersion?: bigint): Promise<void> {
     const call = this.local.get(id);
     if (!call) return;
     this.local.delete(id);
-    this.publications.record({call, fate: {intent: call.intent, outcome, ...(deliveryVersion !== undefined && {deliveryVersion})}});
+    if (call.queue) await this.queues.refuse(call, outcome.tag === 'Abandoned' || outcome.tag === 'InDoubt' ? {tag: 'LocallyUnknown'} : outcome, deliveryVersion);
+    else this.publications.record({call, fate: {intent: call.intent, outcome, ...(deliveryVersion !== undefined && {deliveryVersion})}});
   }
   private finish(lane: Lane, outcome: Outcome<Uint8Array>, deliveryVersion?: bigint, storedIntent = lane.record.pending?.intent): void {
     void this.run({tag: 'CallFinished', epoch: this.phase.epoch, lane: lane.id});
@@ -911,10 +816,12 @@ export class Client implements EventTransport {
   }
   // A stream whose history is gone ends its own call and lane; the client and other lanes go on.
   private async retire(lane: Lane, outcome: 'LocallyUnknown'): Promise<void> {
+    const settled = this.queues.settle(lane.record.pending?.queue, {tag: outcome});
     if (!await this.edit(lane, record => {
       record.retired = true;
       if (record.pending) record.pending = {...record.pending, inflight: false, untouched: false};
-    })) return;
+    }, false, settled.edits)) return;
+    settled.applied();
     this.finish(lane, {tag: outcome});
     await this.dropLane(lane);
   }
@@ -922,6 +829,7 @@ export class Client implements EventTransport {
     this.lanes.delete(lane.id);
     this.streams.delete(lane.stream);
     this.httpPending.remove(lane);
+    this.queues.dropped(lane);
     if (lane.retry !== undefined) this.clock.clear(lane.retry);
     lane.abort?.abort();
     await lane.lease.release();
@@ -955,14 +863,14 @@ export class Client implements EventTransport {
     handlers: RoomHandlers<S, M>, decode: SubscriptionCodec<V, Slots, Keys>, live: RoomCodec<S, M>): LiveRoom<S, M, V, Slots, Keys> {
     return this.subscriptions.room(want, args, handlers, decode, live);
   }
-  private roomFrame(frame: Frame): void {
+  protected roomFrame(frame: Frame): void {
     if (frame.tag !== 'Set' && frame.tag !== 'Send') return;
     const {effects} = this.reduce({tag: 'Host', value: frame});
     for (const {operation, request} of effects) {
       if (request.tag === 'Send') this.writeFrame(request.value, this.phase.epoch, operation);
     }
   }
-  private subscribeAll(): Promise<void> {
+  protected subscribeAll(): Promise<void> {
     return this.subscriptions.sendPending(() => this.phase.tag === 'Ready',
       sub => this.reduce({tag: 'Host', value: {tag: 'Subscribe', values: [sub.handle, sub.want, sub.args]}}).effects[0],
       (frame, operation) => this.send(frame, this.phase.epoch, operation), () => this.incompatible(1008));
@@ -980,7 +888,7 @@ export class Client implements EventTransport {
       void this.run({tag: 'Transient', epoch});
     }
   }
-  private async send(frame: Frame, epoch: number, operation?: bigint): Promise<void> {
+  protected async send(frame: Frame, epoch: number, operation?: bigint): Promise<void> {
     await this.installation(async () => {
       if (current(this.phase, {epoch})) this.writeFrame(frame, epoch, operation);
     });
@@ -992,6 +900,7 @@ export class Client implements EventTransport {
       const lease = this.kernel.lease;
       const operation = lease === undefined ? undefined : this.request({tag: 'Storage', value: {tag: 'Release', value: lease}});
       for (const lane of this.lanes.values()) await lane.lease.release();
+      await this.queues.close();
       if (operation !== undefined) await this.complete(operation, {tag: 'Done'});
     });
   }

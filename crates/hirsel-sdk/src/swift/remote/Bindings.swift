@@ -78,7 +78,7 @@ public struct CallBinding<Arguments: WireValue, Result: WireValue>: Sendable {
     }
 
     public func command(_ intent: Data, _ args: Arguments, deadline: UInt32) throws -> HostCommand {
-        .call(intent, want, try arguments.encode(args), deadline)
+        .call(intent, want, try arguments.encode(args), deadline, Data())
     }
 }
 

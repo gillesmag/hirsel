@@ -894,9 +894,10 @@ SSE subscription holds one HTTP/1.1 connection for its current request.
 
 ### Offline queue
 
-*Nothing in this section is built. The built client stores a recovered call
-when it dispatches it, gives a call submitted before Ready the client default
-deadline, and keeps images in memory.*
+*Not built: **Images** and the snapshot index. The built client keeps images
+in memory. `CallQueueFull` counts the intents this client holds, its own queues
+and those it adopted. A tab adopts the queues of a tab that is gone when it
+opens, not while it runs.*
 
 [CLIENT-SPEC §6](CLIENT-SPEC.md#6-pending-and-preview) is the contract. This
 section gives its TypeScript surface.
@@ -923,7 +924,9 @@ the [client default deadline](../operator-settings.md#client-call-deadline-ms).
 
 **Outcome.** While the page that submitted an intent lives, its promise
 resolves as for any call. After a reload the promise is gone, and the outcome
-arrives as a Fate under the same `intent` on `client.observe`. An intent whose
+arrives as a Fate under the same `intent` on `client.observe`. When a Welcome
+names another Caller, the promises of the previous Caller's intents reject with
+`ClientError('CallerChanged')` and the intents stay stored. An intent whose
 Fate is anything but a returned `Ok` stays in storage with its argument bytes
 until `await client.acknowledge(intent)`, which rejects with
 `ClientError('NotRetained')` for any other intent. `client.pending()` lists

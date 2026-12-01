@@ -14,7 +14,7 @@
  * @import {CapacityEnd} from './protocol/step.js'
  */
 /**
- * @typedef {{ readonly intent: bigint; readonly outcome: Outcome<Uint8Array>; readonly deliveryVersion?: bigint }} Fate
+ * @typedef {{ readonly intent: bigint; readonly outcome: Outcome<Uint8Array>; readonly deliveryVersion?: bigint; readonly localRefusal?: string }} Fate
  */
 /**
  * @typedef {{ readonly handle: number; readonly change: ImageChange }} Content
@@ -33,6 +33,7 @@
  */
 /**
  * @template T
- * @typedef {Promise<T> & {readonly intent: bigint; readonly domainError?: () => boolean}} PendingCall
+ * @typedef {Promise<T> & {readonly intent: bigint; readonly domainError?: () => boolean;
+  readonly stored?: Promise<void>}} PendingCall
  */
 export {};

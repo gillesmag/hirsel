@@ -29,10 +29,16 @@ declare const clientFields: {
     readonly 'client.call.deadline_ms': readonly [30000, 4294967295];
     readonly 'host.sdk.room_check_ms': readonly [16, 2147483647];
     readonly 'host.sdk.pending_byte_threshold': readonly [65536, number];
+    readonly 'client.queue.intents_max': readonly [1024, 4294967295];
+    readonly 'client.queue.bytes_max': readonly [8388608, number];
+    readonly 'client.queue.age_ms': readonly [604800000, number];
 };
 export type ClientSettings = Partial<Record<keyof typeof clientFields, number>>;
 export interface BoundSettings extends RoomPacing {
     readonly deadlineMs: number;
+    readonly queueIntents: number;
+    readonly queueBytes: number;
+    readonly queueAgeMs: number;
 }
 export declare function resolveSettings(settings?: ClientSettings): BoundSettings;
 export interface Options {
@@ -50,6 +56,7 @@ export interface Options {
     socket?: (url: string, protocol: string) => Socket;
     clock?: Clock;
     onPublication?: (unit: Publication) => void;
+    returnedError?: (want: Want, bytes: Uint8Array) => boolean;
 }
 export declare class ClientError extends Error {
     readonly code: string;

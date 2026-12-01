@@ -42,8 +42,11 @@ export interface KernelState {
     readonly nextWire: number;
     readonly pending: ReadonlyMap<bigint | string, PendingIntent>;
     readonly pendingBytes: bigint;
+    readonly stored: Budget;
+    readonly bounds: Budget;
 }
-export declare function initialState(bindings: StepContext, capabilities: readonly Capability['tag'][], wants?: Want[], identity?: Pick<Scope, 'place' | 'history'>): KernelState;
+export declare const defaultQueueBounds: Budget;
+export declare function initialState(bindings: StepContext, capabilities: readonly Capability['tag'][], wants?: Want[], identity?: Pick<Scope, 'place' | 'history'>, bounds?: Budget): KernelState;
 export type KernelEvent = StepInput | {
     tag: 'Phase';
     event: Event;
@@ -64,6 +67,9 @@ export type KernelEvent = StepInput | {
 } | {
     tag: 'Restore';
     intent: PendingIntent;
+} | {
+    tag: 'Forget';
+    intents?: readonly bigint[];
 } | {
     tag: 'Offer';
     unit: Publication;
@@ -89,35 +95,17 @@ export declare function frameCost(frame: Frame): Budget;
 export declare function frameFits(state: KernelState, frame: Frame): boolean;
 export declare function pendingIntents(state: KernelState, includeArguments: boolean): ({
     intent: Uint8Array<ArrayBuffer>;
+    queue: Uint8Array<ArrayBuffer>;
     order: bigint;
     entry: Want;
-    phase: {
-        tag: "Queued";
-    } | {
-        tag: "Preparing";
-    } | {
-        tag: "Persisted";
-        value: bigint;
-    } | {
-        tag: "Sent";
-        value: bigint;
-    };
+    phase: IntentPhase;
 } | {
     arguments: Uint8Array<ArrayBuffer>;
     intent: Uint8Array<ArrayBuffer>;
+    queue: Uint8Array<ArrayBuffer>;
     order: bigint;
     entry: Want;
-    phase: {
-        tag: "Queued";
-    } | {
-        tag: "Preparing";
-    } | {
-        tag: "Persisted";
-        value: bigint;
-    } | {
-        tag: "Sent";
-        value: bigint;
-    };
+    phase: IntentPhase;
 })[];
 /** Pure transition. Operations and held pages belong to one session. */
 export declare function step(state: KernelState, input: KernelEvent): Transition;

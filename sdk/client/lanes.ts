@@ -2,7 +2,7 @@ import type {HttpReply} from './delivery.js';
 import type {Clock} from './browser.js';
 import {ClientError, type EntryKind, type Options} from './client-api.js';
 import type {FindWant} from './bindings.js';
-import {CorruptState, fresh, intact, leaseStreams, maxU64, recover, sameCaller, streamHex, type Caller, type HttpRequest, type Installation, type Lease, type Pending, type StreamId, type StreamRecord} from './persistence.js';
+import {CorruptState, fresh, intact, leaseStreams, maxU64, recover, sameCaller, streamHex, type Caller, type HttpRequest, type Installation, type Lease, type Pending, type Storage, type StreamId, type StreamRecord} from './persistence.js';
 import {callBytes, callHeader, callItemBytes, callsMax, localItemBytes, type SendWindow} from './credit.js';
 import type {CallItem, Done, Frame, LocalDone, LocalItem, Want, WindowWant} from './protocol/frame.js';
 import type {Outcome} from './outcome.js';
@@ -20,6 +20,8 @@ export interface Binding { readonly slot: number; readonly kind: EntryKind }
 export type Leased = readonly [stream: string, lease: Lease, binding?: Binding];
 export interface QueuedCall extends Waiter {
   want: Want; args: Uint8Array; binding?: Binding; http?: HttpRequest;
+  // A stored intent: the key of its queue record, and whether a returned Result carries `Error`.
+  queue?: string; failed?: (bytes: Uint8Array) => boolean;
 }
 // One leased store stream. A stream passes a position only after its reply is stored (STORE-SPEC
 // §1.8 S7), so a lane carries one call at a time and calls multiplex over the session as lanes.
@@ -43,27 +45,28 @@ export function indexBindings(findWant: FindWant, kinds: readonly EntryKind[]) {
 
 export type FindBinding = ReturnType<typeof indexBindings>;
 
-export async function loadLanes(options: Options, bindingFor: FindBinding, leased: Array<[string, Lease]>) {
-  let state: Installation | null, reset = false;
-  try { state = await options.storage.read(); }
+// The stored installation, or a fresh one in place of a missing or corrupt one.
+export async function readInstallation(storage: Storage): Promise<{state: Installation; reset: boolean}> {
+  let state: Installation | null;
+  try { state = await storage.read(); }
   catch (error) {
     if (!(error instanceof CorruptState)) throw error;
     state = null;
   }
-  if (!state || !intact(state)) {
-    state = fresh(state?.installation);
-    reset = true;
-  }
+  return state && intact(state) ? {state, reset: false} : {state: fresh(state?.installation), reset: true};
+}
+export async function loadLanes(options: Options, bindingFor: FindBinding, leased: Array<[string, Lease]>,
+  state: Installation, reset: boolean) {
   leased.push(...await leaseStreams(options.storage, state));
   if (leased.length === 0) throw new ClientError('StreamLeaseUnavailable');
   const lost: (bigint | undefined)[] = [];
   const {changed, lanes} = recoverLanes(state, leased, bindingFor, intent => lost.push(intent));
   if (changed) await options.storage.write(state);
   if (reset) lost.push(undefined);
-  return {state, lanes, lost};
+  return {lanes, lost};
 }
 
-function recoverLanes(state: Installation, leased: readonly Leased[], bindingFor: FindBinding,
+export function recoverLanes(state: Installation, leased: readonly Leased[], bindingFor: FindBinding,
   onLost: (intent: bigint) => void): {changed: boolean; lanes: Leased[]} {
   let changed = false;
   const lanes = leased.map(([stream, lease]) => {
@@ -236,7 +239,7 @@ export function owner(lanes: ReadonlyMap<string, Lane>, row: Done): Lane | undef
 // A new call at the stream's next position. It is untouched while only this installation has held its key.
 export const pendingFor = (record: StreamRecord, call: QueuedCall, installation: bigint): Pending => ({
   p: record.next, intent: call.intent, order: call.order, want: call.want, args: call.args, slot: call.binding?.slot ?? 0, inflight: false,
-  untouched: record.minter === installation, remintsLeft: 1, ...(call.http && {http: call.http}),
+  untouched: record.minter === installation, remintsLeft: 1, ...(call.http && {http: call.http}), ...(call.queue && {queue: call.queue}),
 });
 export function settledRecord({lane, advance, retire}: Completion): StreamRecord {
   const {pending, ...record} = lane.record;

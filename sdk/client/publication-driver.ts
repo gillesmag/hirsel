@@ -20,10 +20,10 @@ export function intentBytes(intent: bigint): Uint8Array {
   return bytes;
 }
 
-export function codecFate({intent, deliveryVersion, outcome}: Fate): CodecFate {
+export function codecFate({intent, deliveryVersion, outcome, localRefusal}: Fate): CodecFate {
   return {intent: intentBytes(intent), outcome: outcome.tag === 'LocallyUnknown' ? {tag: 'LocallyUnknown'}
     : deliveryVersion !== undefined ? {tag: 'Runner', values: [outcome, deliveryVersion]}
-    : {tag: 'LocalRefusal', value: outcome.tag}};
+    : {tag: 'LocalRefusal', value: localRefusal ?? outcome.tag}};
 }
 
 interface Delivery {
@@ -40,7 +40,7 @@ interface Session {
   storedAnswers(rows: readonly Done[], version: bigint, seen: Set<Lane>): Completion[];
   complete(done: readonly Completion[]): Promise<void>;
   outcomes(rows: readonly Done[], version: bigint): Promise<void>;
-  finishLocal(id: bigint, outcome: Outcome<Uint8Array>, version?: bigint): void;
+  finishLocal(id: bigint, outcome: Outcome<Uint8Array>, version?: bigint): Promise<void>;
   incompatible(code: number, epoch: number): Promise<void>;
   resubscribe(): Promise<void>;
   pump(): void;
@@ -179,7 +179,7 @@ export class PublicationDriver {
       if (!staged || !order) { await this.session.incompatible(1008, epoch); return; }
       this.deliveries = [];
       await this.session.outcomes(outcomes, version);
-      this.localOutcomes(local, version);
+      if (local.length !== 0) await this.localOutcomes(local, version);
       const delivered = this.takeDeliveries(order);
       if (!current(this.session.phase(), {epoch})) { this.publishBatch(version, [], [], delivered); return; }
       await this.session.run({tag: 'PublishedVersion', epoch, version});
@@ -193,7 +193,7 @@ export class PublicationDriver {
       if (!order) { await this.session.incompatible(1008, epoch); return; }
       this.deliveries = [];
       await this.session.outcomes(outcomes, version);
-      this.localOutcomes(local, version);
+      if (local.length !== 0) await this.localOutcomes(local, version);
       const delivered = this.takeDeliveries(order);
       const after = this.version;
       this.session.reduce({tag: 'RetireInstances'});
@@ -228,10 +228,10 @@ export class PublicationDriver {
     this.record({fate: {intent: call.intent, outcome: {tag: 'LocallyUnknown'}}});
     call.reject(error);
   }
-  private localOutcomes(rows: readonly LocalDone[], version: bigint): void {
+  private async localOutcomes(rows: readonly LocalDone[], version: bigint): Promise<void> {
     for (const {id, outcome} of rows) {
-      if (outcome.tag === 'Abandoned') this.session.finishLocal(id, {tag: 'LocallyUnknown'});
-      else this.session.finishLocal(id, outcome, version);
+      if (outcome.tag === 'Abandoned') await this.session.finishLocal(id, {tag: 'LocallyUnknown'});
+      else await this.session.finishLocal(id, outcome, version);
     }
   }
 

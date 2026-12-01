@@ -1,5 +1,6 @@
 import type { Caller, StreamId, Want } from './protocol/frame.js';
 export type { Caller, StreamId } from './protocol/frame.js';
+import type { Outcome } from './outcome.js';
 export interface HttpRequest {
     readonly path: string;
     readonly body?: string;
@@ -15,6 +16,29 @@ export interface Pending {
     inflight: boolean;
     untouched: boolean;
     remintsLeft: 0 | 1;
+    readonly queue?: string;
+}
+export type RetainedOutcome = Exclude<Outcome<Uint8Array>, {
+    tag: 'Abandoned' | 'InDoubt';
+}> | {
+    tag: 'LocalRefusal';
+    value: string;
+};
+export interface Stored {
+    readonly queue: bigint;
+    readonly key: string;
+    readonly order: bigint;
+    readonly intent: bigint;
+    readonly caller: Caller | null;
+    readonly want: Want;
+    readonly args: Uint8Array;
+    readonly at: number;
+    readonly deadlineMs?: number;
+    readonly sent?: true;
+    readonly retained?: {
+        readonly outcome: RetainedOutcome;
+        readonly deliveryVersion?: bigint;
+    };
 }
 export interface StreamRecord {
     readonly caller: Caller | null;
@@ -25,13 +49,15 @@ export interface StreamRecord {
     minter: bigint | null;
     sent: boolean;
 }
-export declare const RECOVERY_VERSION = 6;
+export declare const RECOVERY_VERSION = 7;
 export interface Installation {
     readonly version: typeof RECOVERY_VERSION;
     readonly installation: bigint;
     readonly generation: bigint;
+    caller: Caller | null;
     directory: string[];
     streams: Record<string, StreamRecord>;
+    queue: Record<string, Stored>;
 }
 export interface Lease {
     release(): Promise<void>;
@@ -39,12 +65,14 @@ export interface Lease {
 }
 export type InstallationScope = Pick<Installation, 'installation' | 'generation'>;
 export type StreamEdits = Readonly<Record<string, StreamRecord>>;
+export type QueueEdits = Readonly<Record<string, Stored | null>>;
 export interface Storage {
+    readonly version: number;
     readonly durability?: 'crash';
     lock(name: string, wait: boolean): Promise<Lease | null>;
     read(): Promise<Installation | null>;
     write(state: Installation): Promise<void>;
-    patch(scope: InstallationScope, streams: StreamEdits): Promise<boolean>;
+    patch(scope: InstallationScope, streams: StreamEdits, queue: QueueEdits): Promise<boolean>;
 }
 export declare const matchesScope: (state: InstallationScope, scope: InstallationScope) => boolean;
 export declare const matchesRecords: (state: Installation, edits: StreamEdits) => boolean;
@@ -54,6 +82,9 @@ export declare const maxU64 = 18446744073709551615n;
 export declare const hex: (value: bigint, width: number) => string;
 export declare const streamHex: (id: StreamId) => string;
 export declare const streamLock: (state: Installation, stream: string) => string;
+export declare const queueLock: (state: InstallationScope, queue: bigint) => string;
+export declare const queueKey: (queue: bigint, order: bigint) => string;
+export declare function applyQueue(queue: Record<string, Stored>, edits: QueueEdits): void;
 export declare const u64: (n: unknown) => n is bigint;
 export declare function validCaller(c: Caller): boolean;
 export declare function validHttpRequest(request: HttpRequest): boolean;
@@ -61,13 +92,19 @@ export declare class CorruptState extends Error {
 }
 export declare function randomGeneration(): bigint;
 export declare function intact(s: Installation): boolean;
-export declare function encodeState(value: Installation | StatePatch | StreamRecord): string;
+export declare function encodeState(value: Installation | StatePatch | StreamRecord | Stored): string;
 export declare function decodeState(text: string): Installation;
+export declare function decodeStored(text: string, key: string): Stored;
 export declare function decodeRecord(text: string, name: string): StreamRecord;
 interface StatePatch {
     directory?: string[];
+    bound?: {
+        caller: Caller | null;
+    };
     streams: Record<string, StreamRecord | null>;
+    queue?: Record<string, Stored | null>;
 }
+export declare const encodeEdits: (streams: StreamEdits, queue: QueueEdits) => string;
 export declare function encodePatch(before: Installation, after: Installation): string;
 export declare function applyPatch(state: Installation, text: string): void;
 export declare const decimalU64: (value: string | null) => bigint | undefined;

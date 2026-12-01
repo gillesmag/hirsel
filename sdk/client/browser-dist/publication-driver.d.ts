@@ -11,7 +11,7 @@ type Update = Extract<Frame, {
     tag: 'Batch' | 'Reset' | 'Live' | 'Ended' | 'SendCredit';
 }>;
 export declare function intentBytes(intent: bigint): Uint8Array;
-export declare function codecFate({ intent, deliveryVersion, outcome }: Fate): CodecFate;
+export declare function codecFate({ intent, deliveryVersion, outcome, localRefusal }: Fate): CodecFate;
 interface Delivery {
     readonly fate: Fate;
     readonly call?: Waiter;
@@ -26,7 +26,7 @@ interface Session {
     storedAnswers(rows: readonly Done[], version: bigint, seen: Set<Lane>): Completion[];
     complete(done: readonly Completion[]): Promise<void>;
     outcomes(rows: readonly Done[], version: bigint): Promise<void>;
-    finishLocal(id: bigint, outcome: Outcome<Uint8Array>, version?: bigint): void;
+    finishLocal(id: bigint, outcome: Outcome<Uint8Array>, version?: bigint): Promise<void>;
     incompatible(code: number, epoch: number): Promise<void>;
     resubscribe(): Promise<void>;
     pump(): void;

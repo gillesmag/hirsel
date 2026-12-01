@@ -272,14 +272,14 @@ public final class TapRecorder: @unchecked Sendable {
                              page: nil, refused: output.refusal != nil, payloadInput: nil, payloadOutput: nil)
         var call: String?
         if case let .host(command) = input, output.refusal == nil {
-            if case let .call(id, want, argument, _) = command {
+            if case let .call(id, want, argument, _, _) = command {
                 call = tapHex(id)
                 intents.append((tapHex(id), tapHex(want.identity), capture == .payload ? tapHex(argument) : nil))
             } else if case let .subscribe(handle, want, _) = command {
                 handles[handle] = tapHex(want.identity)
             }
         }
-        if case let .host(.call(id, _, _, _)) = input { entry.intent = tapHex(id) }
+        if case let .host(.call(id, _, _, _, _)) = input { entry.intent = tapHex(id) }
         if case let .received(_, .welcome(caller, _, _, _, _, _, _, _, _, _)) = input { principal = tapHex(caller.subject) }
         var unit: Publication?
         if case let .page(page)? = output.pull {

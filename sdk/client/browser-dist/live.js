@@ -1,6 +1,3 @@
-/**
- * @import {BoundSettings} from './client-api.js'
- */
 import { resolveSettings } from './client-api.js';
 /**
  * @import {EventTransport, Options, State} from './client-api.js'
@@ -8,313 +5,76 @@ import { resolveSettings } from './client-api.js';
 import { ClientError, WindowRefused, connectionError } from './client-api.js';
 export { ClientError, SubjectTooLong, WindowRefused } from './client-api.js';
 /**
- * @import {Clock, Socket} from './browser.js'
+ * @import {Socket} from './browser.js'
  */
-import { afterTurn, defaultClock, listenForBrowserWake } from './browser.js';
-import { copyWant } from './bindings.js';
+import { afterTurn, listenForBrowserWake } from './browser.js';
+import { copyWant, indexWants } from './bindings.js';
 /**
- * @import {Caller, HttpRequest, Installation, Lease, Storage, StreamEdits, StreamId, StreamRecord} from './persistence.js'
+ * @import {Caller, HttpRequest, Installation, Lease, QueueEdits, StreamId, StreamRecord} from './persistence.js'
  */
-import { claimStream, leaseIdleStream, sameCaller, emptyStream, fresh, hex, maxU64, randomGeneration, streamHex, replaceStream, u64, validCaller, validHttpRequest } from './persistence.js';
+import { applyQueue, claimStream, leaseIdleStream, leaseStreams, sameCaller, emptyStream, fresh, hex, maxU64, randomGeneration, streamHex, replaceStream, RECOVERY_VERSION, u64, validCaller, validHttpRequest } from './persistence.js';
 export { CorruptState, RECOVERY_VERSION, intact, validCaller, validHttpRequest } from './persistence.js';
 /**
  * @import {CallOptions, Subscription, SubscriptionCodec} from './image.js'
  */
 /**
- * @import {PendingCall, Publication} from './publication.js'
+ * @import {Item} from './queues.js'
+ */
+/**
+ * @import {Fate, PendingCall, Publication} from './publication.js'
  */
 /**
  * @import {LiveRoom, RoomCodec, RoomHandlers} from './room.js'
  */
-import { Subscriptions } from './subscriptions.js';
 import { subscribeHttp } from './http-subscribe.js';
 /**
  * @import {DecodePayload} from './event.js'
  */
-import { eventCallback } from './event.js';
-import { PublicationDriver, intentBytes } from './publication-driver.js';
+import { intentBytes } from './publication-driver.js';
 export { RoomPlayouts } from './room.js';
 /**
- * @import {Event, Phase} from './state.js'
+ * @import {Phase} from './state.js'
  */
 import { canReconnect, credential, current, laneOwed, ownsHttp, stableMs } from './state.js';
 /**
- * @import {KernelEvent, KernelState, SessionAction, Transition} from './kernel.js'
+ * @import {SessionAction} from './kernel.js'
  */
 import { Frame as protocolFrame, initialState, pendingIntents, step } from './kernel.js';
 /**
- * @import {Completion as DriverCompletion, DriverRequest, IntentPhase, Open, PendingIntent, StepEffect} from './protocol/step.js'
+ * @import {IntentPhase, Open, PendingIntent} from './protocol/step.js'
  */
 import { callHeader, encodeCall, SendWindow } from './credit.js';
-import { RecoveryDriver } from './recovery-driver.js';
-import { Inbox } from './inbox.js';
-/**
- * @import {RoundTrip} from './round-trip.js'
- */
 import { LinkProbe } from './round-trip.js';
 import { subprotocol } from './protocol/frame.js';
 /**
- * @import {CallItem, Done, Frame, LocalItem, Refusal, Row as SlotRow, Want, WindowWant} from './protocol/frame.js'
+ * @import {CallItem, Done, Frame, LocalItem, Refusal, Want} from './protocol/frame.js'
  */
 /**
- * @import {Outcome, SubscriptionEnd} from './outcome.js'
+ * @import {Outcome} from './outcome.js'
  */
 /**
- * @import {Binding, Completion, FindBinding, Lane, Leased, QueuedCall, Waiter} from './lanes.js'
+ * @import {Binding, Completion, Lane, QueuedCall, Waiter} from './lanes.js'
  */
-import { buildCallFrame, callDemand, deadlineRefused, expired, HttpWaiters, indexBindings, owner, owedRecoveries, pendingFor, KeyedTime, loadLanes, mintStream, needsRemint, queueWaiter, rejectLaneCall, settledRecord, storedAnswers, takeCalls, takeRecovery, inspectOutcomes } from './lanes.js';
+import { buildCallFrame, callDemand, deadlineRefused, expired, indexBindings, owner, pendingFor, loadLanes, mintStream, needsRemint, queueWaiter, readInstallation, recoverLanes, rejectLaneCall, settledRecord, storedAnswers, takeCalls, takeRecovery } from './lanes.js';
+import { Session } from './session.js';
 /**
  * @import {HttpAttempt, HttpReply} from './delivery.js'
  */
-import { credentialUsable, HttpAuthority, httpVerdict, recordHttpRefusal, sendHttp } from './delivery.js';
+import { credentialUsable, httpVerdict, recordHttpRefusal, sendHttp } from './delivery.js';
 const futureSlackMs = 300000n;
 /**
  * @type {Outcome<Uint8Array>}
  */
 const gone = { tag: 'Failed', value: { tag: 'Gone' } };
+const isError = (/**
+ * @param {unknown} value
+ */
+(value) => value !== null && typeof value === 'object' && 'tag' in value && value.tag === 'Error');
 /**
+ * @extends {Session}
  * @implements {EventTransport}
  */
-export class Client {
-    options;
-    wants;
-    bindingFor;
-    settings;
-    /**
-     * @type {State}
-     */
-    state = 'Connecting';
-    /**
-     * @type {(number) | undefined}
-     */
-    closeCode;
-    /**
-     * @returns {number | undefined}
-     */
-    get lastCloseCode() { return this.closeCode; }
-    /**
-     * @type {bigint}
-     */
-    generation;
-    /**
-     * @type {bigint}
-     */
-    installationId;
-    /**
-     * @type {RecoveryDriver}
-     */
-    recovery;
-    /**
-     * @type {HttpAuthority}
-     */
-    httpAuthority;
-    /**
-     * @type {Caller | null}
-     */
-    caller;
-    lanes = (/**
-     * @type {Map<number, Lane>}
-     */
-    (new Map()));
-    streams = (/**
-     * @type {Map<string, Lane>}
-     */
-    (new Map()));
-    httpPending = new HttpWaiters();
-    nextLane = 0;
-    /**
-     * @type {KernelState}
-     */
-    kernel;
-    /**
-     * @returns {Phase}
-     */
-    get phase() { return this.kernel.phase; }
-    /**
-     * @type {(Socket) | undefined}
-     */
-    socket;
-    /**
-     * @type {(LinkProbe) | undefined}
-     */
-    probe;
-    /**
-     * @type {(SendWindow) | undefined}
-     */
-    window;
-    /**
-     * @type {WindowWant}
-     */
-    helloWant = { calls: 0, byte_count: 0n, head_bytes: 0 };
-    absent = (/**
-     * @type {Set<number>}
-     */
-    (new Set()));
-    local = (/**
-     * @type {Map<bigint, QueuedCall>}
-     */
-    (new Map()));
-    nextLocal = 0n;
-    inbox = new Inbox();
-    /**
-     * @type {Promise<void>}
-     */
-    work = Promise.resolve();
-    pumpQueued = false;
-    /**
-     * @type {KeyedTime}
-     */
-    keyed;
-    /**
-     * @type {(unknown) | undefined}
-     */
-    timer;
-    /**
-     * @type {(unknown) | undefined}
-     */
-    stableTimer;
-    /**
-     * @type {Clock}
-     */
-    clock;
-    /**
-     * @type {(() => void) | undefined}
-     */
-    removeBrowserWake;
-    /**
-     * @type {Subscriptions}
-     */
-    subscriptions;
-    /**
-     * @type {PublicationDriver}
-     */
-    publications;
-    intentPrefix = randomGeneration() & (maxU64 << 64n);
-    stateListeners = (/**
-     * @type {Set<(state: State, lastCloseCode?: number) => void>}
-     */
-    (new Set()));
-    nextIntent = 0n;
-    /**
-     * @returns {Subscriptions}
-     */
-    makeSubscriptions() {
-        return new Subscriptions(this.kernel.findWant, {
-            ready: () => this.phase.tag === 'Ready' && this.socket !== undefined,
-            pacing: this.settings,
-            backlog: () => this.socket?.bufferedAmount ?? 0,
-            write: frame => this.roomFrame(frame),
-            clock: this.clock,
-            roundTrip: () => this.roundTrip,
-        }, () => { void this.enqueue(() => this.subscribeAll()); }, handle => {
-            const { effects } = this.reduce({ tag: 'Host', value: { tag: 'Unsubscribe', value: handle } });
-            for (const { operation, request } of effects)
-                if (request.tag === 'Send') {
-                    void this.enqueue(() => this.send(request.value, this.phase.epoch, operation));
-                }
-        });
-    }
-    calls = (/**
-     * @type {Set<QueuedCall>}
-     */
-    (new Set()));
-    /**
-     * @type {() => void}
-     */
-    readyResolve = (/**
-     * @type {() => void}
-     */
-    ((/**
-     * @type {unknown}
-     */
-    (undefined))));
-    /**
-     * @type {(error: unknown) => void}
-     */
-    readyReject = (/**
-     * @type {(error: unknown) => void}
-     */
-    ((/**
-     * @type {unknown}
-     */
-    (undefined))));
-    /**
-     * @type {Promise<void>}
-     */
-    ready;
-    /**
-     * @param {Options} options
-     * @param {Installation} state
-     * @param {Want[]} wants
-     * @param {FindBinding} bindingFor
-     * @param {readonly Leased[]} leased
-     * @param {BoundSettings} settings
-     * @param {KernelState} opened
-     */
-    constructor(options, state, wants, bindingFor, leased, settings, opened) {
-        this.options = options;
-        this.wants = wants;
-        this.bindingFor = bindingFor;
-        this.settings = settings;
-        this.generation = state.generation;
-        this.installationId = state.installation;
-        this.recovery = new RecoveryDriver(options.storage, { installation: state.installation, generation: state.generation });
-        this.caller = state.streams[leased[0][0]].caller;
-        for (const [stream, lease, binding] of leased)
-            this.addLeased(stream, state.streams[stream], lease, binding);
-        this.clock = options.clock ?? defaultClock;
-        this.keyed = new KeyedTime(this.clock);
-        this.httpAuthority = new HttpAuthority(() => this.state, () => credential(this.phase), options.credential !== undefined, (cause, retried) => this.run({ tag: retried ? 'Unbound' : 'CredentialLost', cause }), work => this.enqueue(work));
-        this.kernel = { ...opened, identity: { place: new TextEncoder().encode(options.url), history: intentBytes(state.installation) } };
-        this.subscriptions = this.makeSubscriptions();
-        this.publications = new PublicationDriver(this.subscriptions, {
-            phase: () => this.phase, state: () => this.kernel,
-            owed: () => owedRecoveries(this.lanes.values(), this.kernel.scope),
-            run: event => this.run(event),
-            reduce: input => this.reduce(input),
-            inspectOutcomes: (done, local) => inspectOutcomes(this.streams, this.local, done, local),
-            storedAnswers: (rows, version, seen) => storedAnswers(this.streams, rows, version, seen),
-            complete: done => this.completeCalls(done),
-            outcomes: (rows, version) => this.outcomes(rows, version),
-            finishLocal: (id, outcome, version) => this.finishLocal(id, outcome, version),
-            incompatible: (code, epoch) => this.incompatible(code, epoch),
-            resubscribe: () => this.subscribeAll(),
-            pump: () => this.schedulePump(),
-        });
-        if (options.onPublication)
-            this.publications.observe(options.onPublication);
-        this.ready = new Promise((resolve, reject) => { this.readyResolve = resolve; this.readyReject = reject; });
-        void this.ready.catch(() => { });
-    }
-    /**
-     * @param {string} stream
-     * @param {StreamRecord} record
-     * @param {Lease} lease
-     * @param {Binding} [binding]
-     * @returns {Lane}
-     */
-    addLeased(stream, record, lease, binding) {
-        /**
-         * @type {Lane}
-         */
-        const lane = { id: this.nextLane++, stream, record, lease, binding };
-        this.lanes.set(lane.id, lane);
-        this.streams.set(stream, lane);
-        this.httpPending.add(lane);
-        this.watchLease(lane, lease);
-        return lane;
-    }
-    /**
-     * @param {Lane} lane
-     * @param {Lease} lease
-     * @returns {void}
-     */
-    watchLease(lane, lease) {
-        void lease.lost.then(() => this.enqueue(async () => {
-            if (this.lanes.get(lane.id) === lane && lane.lease === lease && this.state !== 'Closed')
-                await this.apply({ tag: 'LeaseLost', value: this.kernel.lease ?? 0n });
-        }));
-    }
+export class Client extends Session {
     /**
      * @param {Options} options
      * @returns {Promise<Client>}
@@ -324,21 +84,15 @@ export class Client {
             throw new ClientError('InvalidBindings');
         if (Object.hasOwn(options, 'deadlineMs'))
             throw new RangeError('Unknown client option deadlineMs');
+        // A driver that does not hold this version's three record kinds is refused (sdk.md "Storage records").
+        if (options.storage.version !== RECOVERY_VERSION)
+            throw new ClientError('StorageUnavailable');
         const settings = resolveSettings(options.settings);
-        const wants = options.wants.map(copyWant);
         /**
          * @type {Open}
          */
         const config = options.open ?? { required: [{ tag: options.crashDurable ? 'CrashDurable' : 'SessionMemory' }],
             hard: { bytes: 8388608n, work: 1048576n }, reserve: { bytes: 1024n, work: 256n } };
-        const kernel = initialState({ wants: wants.length, hasCredentialSource: options.credential !== undefined }, ['SessionMemory', 'Live', ...(options.storage.durability === 'crash' ? [(/**
-                 * @type {const}
-                 */
-                ('CrashDurable'))] : [])], wants);
-        const bindingFor = indexBindings(kernel.findWant, options.kinds);
-        const refusal = step(kernel, { tag: 'Host', value: { tag: 'Open', value: config } }).refusal;
-        if (refusal.tag === 'Some')
-            throw new ClientError(refusal.value.tag);
         const lock = await options.storage.lock('install', true);
         if (!lock)
             throw new ClientError('StorageUnavailable');
@@ -347,23 +101,38 @@ export class Client {
          */
         const leased = [];
         try {
-            const { state, lanes, lost } = await loadLanes(options, bindingFor, leased);
+            const { state, reset } = await readInstallation(options.storage);
+            // A stored intent whose entry the loaded bindings do not name is sent as stored, so its
+            // entry joins the Hello and the Place answers for it (CLIENT-SPEC §6 "Entries").
+            const wants = options.wants.map(copyWant), kinds = [...options.kinds];
+            for (const { want } of Object.values(state.queue))
+                if (indexWants(wants)(want) === undefined) {
+                    wants.push(copyWant(want));
+                    kinds.push('transact');
+                }
+            const kernel = initialState({ wants: wants.length, hasCredentialSource: options.credential !== undefined }, ['SessionMemory', 'Live', ...(options.storage.durability === 'crash' ? [(/**
+                     * @type {const}
+                     */
+                    ('CrashDurable'))] : [])], wants, undefined, { bytes: BigInt(settings.queueBytes), work: BigInt(settings.queueIntents) });
+            const bindingFor = indexBindings(kernel.findWant, kinds);
+            const refusal = step(kernel, { tag: 'Host', value: { tag: 'Open', value: config } }).refusal;
+            if (refusal.tag === 'Some')
+                throw new ClientError(refusal.value.tag);
+            const { lanes, lost } = await loadLanes(options, bindingFor, leased, state, reset);
             const client = new this(options, state, wants, bindingFor, lanes, settings, kernel);
             // The refusal check above ran the same pure step. This one is the session's first input.
             const opened = client.reduce({ tag: 'Host', value: { tag: 'Open', value: config } });
+            const { fates, changed } = await client.restore(state, leased);
+            if (changed)
+                await options.storage.write(state);
             await lock.release();
             // Calls a previous session left in flight without a stored key end here, in the session stream.
             // A reset installation lost every stored key, so its unknown work has no intent to name.
             for (const intent of lost)
                 client.publications.record({ fate: { intent: intent ?? (client.intentPrefix | ++client.nextIntent),
                         outcome: { tag: 'LocallyUnknown' } } });
-            for (const lane of client.lanes.values()) {
-                const pending = lane.record.pending;
-                if (!pending)
-                    continue;
-                client.reduce({ tag: 'Restore', intent: { intent: intentBytes(pending.intent), order: pending.order, entry: pending.want,
-                        arguments: pending.args, phase: { tag: 'Persisted', value: pending.p } } });
-            }
+            for (const fate of fates)
+                client.publications.record({ fate });
             await client.effects(opened.state.phase, opened.actions);
             client.removeBrowserWake = listenForBrowserWake(() => {
                 if (client.phase.tag === 'Backoff')
@@ -378,178 +147,31 @@ export class Client {
             throw error;
         }
     }
-    /**
-     * @returns {Promise<void>}
-     */
-    whenReady() { return this.ready; }
-    // The session's round trip; undefined until its first Pong. A new session starts a new estimate.
-    /**
-     * @returns {RoundTrip | undefined}
-     */
-    get roundTrip() { return this.probe?.estimate; }
-    /**
-     * @param {() => Promise<void>} fn
-     * @returns {Promise<void>}
-     */
-    enqueue(fn) {
-        this.inbox.seal();
-        const next = this.work.then(fn);
-        this.work = next.catch(error => error instanceof ClientError ? undefined : this.unavailable(error));
-        return next;
-    }
-    /**
-     * @param {State} state
-     * @returns {void}
-     */
-    setState(state) {
-        this.state = state;
-        this.httpAuthority.stateChanged(state);
-        if (state !== 'CredentialNeeded' && !credentialUsable(state)) {
-            for (const call of this.calls)
-                this.publications.reject(call, connectionError(this.phase, state));
-            this.calls.clear();
-        }
-        for (const listen of [...this.stateListeners])
-            eventCallback(() => listen(state, this.closeCode));
-    }
-    /** Reports each later change of `state`, with the close code that caused it when there is one. */
-    /**
-     * @param {(state: State, lastCloseCode?: number) => void} listener
-     * @returns {() => void}
-     */
-    observeState(listener) {
-        this.stateListeners.add(listener);
-        return () => this.stateListeners.delete(listener);
-    }
-    /**
-     * @param {unknown} error
-     * @returns {Promise<void>}
-     */
-    async unavailable(error) {
-        if (this.phase.tag === 'Closed')
-            return;
-        await this.run({ tag: 'Stop', state: 'StorageUnavailable', cause: error });
-    }
-    /**
-     * @template T
-     * @param {(state: Installation) => Promise<T>} fn
-     * @returns {Promise<T | undefined>}
-     */
-    async installation(fn) {
-        return this.installationLock(async () => {
-            const state = await this.recovery.current([...this.lanes.values()].map(lane => lane.stream), this.caller);
-            if (!state) {
-                await this.run({ tag: 'Stop', state: 'Fenced', outcome: 'LocallyUnknown' });
-                return;
-            }
-            return fn(state);
-        });
-    }
-    /**
-     * @template T
-     * @param {() => Promise<T>} fn
-     * @returns {Promise<T>}
-     */
-    async installationLock(fn) {
-        const lock = await this.recovery.acquire(true);
-        if (!lock) {
-            const error = new ClientError('StorageUnavailable');
-            await this.unavailable(error);
-            throw error;
-        }
-        try {
-            return await fn();
-        }
-        finally {
-            await lock.release();
-        }
-    }
-    /** Every kernel input passes through here. The Tap build overrides it; this build has no other seam. */
-    /**
-     * @param {KernelEvent} input
-     * @returns {Transition}
-     */
-    reduce(input) {
-        const result = step(this.kernel, input);
-        this.kernel = result.state;
-        return result;
-    }
-    /**
-     * @param {KernelEvent} input
-     * @returns {Promise<void>}
-     */
-    apply(input) {
-        const { state, actions } = this.reduce(input);
-        return this.effects(state.phase, actions);
-    }
-    /**
-     * @param {Event} event
-     * @returns {Promise<void>}
-     */
-    run(event) {
-        return this.apply({ tag: 'Phase', event });
-    }
-    /**
-     * @param {DriverRequest} request
-     * @returns {StepEffect}
-     */
-    effect(request) {
-        const { effects: [effect] } = this.reduce({ tag: 'Request', request });
-        return effect;
-    }
-    /**
-     * @param {DriverRequest} request
-     * @returns {bigint}
-     */
-    request(request) { return this.effect(request).operation; }
+    // Adopts the ownerless queues of the session's Caller and loads `pending` from storage.
     /**
      * @param {Installation} state
+     * @param {ReadonlyArray<readonly [string, ...unknown[]]>} leased
+     * @returns {Promise<{fates: Fate[]; changed: boolean}>}
+     */
+    async restore(state, leased) {
+        const { edits, restore, fates } = await this.queues.adopt(state, new Set(leased.map(([name]) => name)));
+        applyQueue(state.queue, edits);
+        for (const lane of this.lanes.values()) {
+            const pending = lane.record.pending;
+            if (pending && !this.queues.attach(lane))
+                this.reduce({ tag: 'Restore', intent: { intent: intentBytes(pending.intent),
+                        queue: new Uint8Array(), order: pending.order, entry: pending.want, arguments: pending.args, phase: { tag: 'Persisted', value: pending.p } } });
+        }
+        for (const intent of restore)
+            this.reduce({ tag: 'Restore', intent });
+        return { fates, changed: Object.keys(edits).length > 0 };
+    }
+    /** Resolves once the stored installation, queues and retained failures are loaded. It never waits for a connection. */
+    /**
      * @returns {Promise<void>}
      */
-    async writeStorage(state) {
-        await this.recovery.commit({ state, lease: this.kernel.lease ?? 0n,
-            streams: this.recovery.streams(this.lanes.values(), state.streams, this.caller),
-            issue: request => this.effect(request), complete: (id, value) => this.complete(id, value) });
-    }
-    /**
-     * @param {StreamEdits} patch
-     * @returns {Promise<boolean>}
-     */
-    async patchStorage(patch) {
-        const committed = await this.recovery.patch(patch);
-        if (!committed)
-            await this.run({ tag: 'Stop', state: 'Fenced', outcome: 'LocallyUnknown' });
-        return committed;
-    }
-    /**
-     * @param {bigint} operation
-     * @param {DriverCompletion} completion
-     * @returns {Promise<void>}
-     */
-    complete(operation, completion) {
-        return this.apply({ tag: 'Completed', values: [operation, completion] });
-    }
-    /**
-     * @param {number} ms
-     * @param {() => void} expired
-     * @returns {unknown}
-     */
-    arm(ms, expired) {
-        const read = this.request({ tag: 'Clock' });
-        const now = BigInt(Math.max(0, Math.floor(this.clock.now())));
-        this.reduce({ tag: 'Completed', values: [read, { tag: 'Time', value: now }] });
-        const operation = this.request({ tag: 'WaitUntil', value: now + BigInt(Math.ceil(ms)) });
-        return this.clock.set(() => {
-            if (this.reduce({ tag: 'Completed', values: [operation, { tag: 'Done' }] }).completed)
-                expired();
-        }, ms);
-    }
-    /**
-     * @param {Event} event
-     * @returns {void}
-     */
-    post(event) {
-        void this.enqueue(() => this.run(event)).catch(() => { });
+    whenOpen() {
+        return this.state === 'StorageUnavailable' ? Promise.reject(new ClientError('StorageUnavailable')) : Promise.resolve();
     }
     /**
      * @param {Phase} scope
@@ -583,28 +205,34 @@ export class Client {
                     this.window = undefined;
                     this.absent.clear();
                     this.nextLocal = 0n;
-                    for (const [id] of this.local)
-                        this.finishLocal(id, { tag: 'LocallyUnknown' });
+                    for (const [id, call] of this.local) {
+                        if (!call.queue)
+                            void this.finishLocal(id, { tag: 'LocallyUnknown' });
+                        else {
+                            this.local.delete(id);
+                            this.queues.lost(call);
+                        }
+                    }
                     for (const lane of this.lanes.values()) {
                         lane.abort?.abort();
                         lane.abort = undefined;
                     }
                     socket?.close();
                     void this.complete((/**
-                     * @type {StepEffect}
+                     * @type {import("./kernel.js").StepEffect}
                      */
                     (action.effect)).operation, { tag: 'Done' });
                     break;
                 }
                 case 'OpenSocket':
                     this.openSocket((/**
-                     * @type {StepEffect}
+                     * @type {import("./kernel.js").StepEffect}
                      */
                     (action.effect)).operation, epoch);
                     break;
                 case 'SendHello': {
                     const { request, operation } = (/**
-                     * @type {StepEffect}
+                     * @type {import("./kernel.js").StepEffect}
                      */
                     (action.effect));
                     if (request.tag !== 'Send' || request.value.tag !== 'Hello')
@@ -615,7 +243,7 @@ export class Client {
                 }
                 case 'RefreshCredential': {
                     const operation = (/**
-                     * @type {StepEffect}
+                     * @type {import("./kernel.js").StepEffect}
                      */
                     (action.effect)).operation;
                     const complete = (/**
@@ -658,7 +286,7 @@ export class Client {
                 }
                 case 'BindWelcome':
                     await this.bindWelcome(action.frame, epoch, (/**
-                     * @type {StepEffect}
+                     * @type {import("./kernel.js").StepEffect}
                      */
                     (action.effect)).operation);
                     break;
@@ -756,6 +384,9 @@ export class Client {
             receive(event); };
         socket.onclose = ({ code }) => {
             probe.stop();
+            // A send that was waiting for the installation lock must not reach a closed socket.
+            if (this.socket === socket)
+                this.socket = undefined;
             void this.enqueue(() => this.apply({ tag: 'Lost', values: [attempt, code] }));
         };
         // The Close event distinguishes a peer Close from browser status 1006.
@@ -790,22 +421,26 @@ export class Client {
             return;
         }
         const previous = this.caller;
-        if (previous && !sameCaller(previous, caller) && (previous.issuer !== 1 || caller.issuer !== 1)) {
-            await this.fence('LocallyUnknown', undefined, epoch);
-            return;
-        }
         if (!sameCaller(previous, caller)) {
             await this.installation(async (state) => {
                 if (!current(this.phase, { epoch }))
                     return;
                 const lanes = [...this.lanes.values()];
+                if (previous && (previous.issuer !== 1 || caller.issuer !== 1)) {
+                    await this.switchCaller(state, caller);
+                    return;
+                }
+                state.caller = caller;
                 if (previous) {
                     this.publications.emit({ tag: 'Gap', handles: [], events: [], fates: [], scopeChanged: true });
                     // The new Caller owns none of these streams: retire them all and go on with one fresh stream.
                     for (const { stream } of lanes)
                         state.streams[stream] = { ...state.streams[stream], retired: true };
+                    const moved = this.queues.move(caller);
+                    applyQueue(state.queue, moved.edits);
                     const [first, ...rest] = lanes, record = emptyStream(caller);
                     await this.moveStream(first, state, 'pending-' + hex(randomGeneration(), 32), record, true);
+                    moved.applied();
                     // Publish the committed stream even if the transport went away during the write.
                     for (const lane of lanes)
                         if (lane.record.pending)
@@ -817,7 +452,11 @@ export class Client {
                 else {
                     for (const lane of lanes)
                         state.streams[lane.stream] = { ...lane.record, caller };
+                    const bound = this.queues.bind(caller);
+                    applyQueue(state.queue, bound.edits);
+                    this.caller = caller;
                     await this.writeStorage(state);
+                    bound.applied();
                     for (const lane of lanes)
                         this.httpPending.replace(lane, state.streams[lane.stream]);
                 }
@@ -832,12 +471,56 @@ export class Client {
                     generation: acquire, streams: this.recovery.streams(this.lanes.values(), Object.fromEntries([...this.lanes.values()].map(lane => [lane.stream, lane.record])), this.caller),
                 }] });
     }
+    // A Welcome named another Caller. The intents and streams of the previous one stay in storage
+    // untouched, and the session goes on with the new Caller's own (CLIENT-SPEC §6 "Caller").
+    /**
+     * @param {Installation} state
+     * @param {Caller} caller
+     * @returns {Promise<void>}
+     */
+    async switchCaller(state, caller) {
+        const error = new ClientError('CallerChanged');
+        this.publications.emit({ tag: 'Gap', handles: [], events: [], fates: [], scopeChanged: true });
+        for (const call of this.calls)
+            call.reject(error);
+        this.calls.clear();
+        for (const lane of [...this.lanes.values()]) {
+            rejectLaneCall(lane, error);
+            await this.dropLane(lane);
+        }
+        await this.queues.release(error);
+        this.reduce({ tag: 'Forget' });
+        state.caller = this.caller = caller;
+        const leased = await leaseStreams(this.options.storage, state);
+        if (leased.length === 0)
+            throw new Error('stream lease unavailable');
+        /**
+         * @type {bigint[]}
+         */
+        const lost = [];
+        for (const [stream, lease, binding] of recoverLanes(state, leased, this.bindingFor, intent => lost.push(intent)).lanes)
+            this.addLeased(stream, state.streams[stream], lease, binding);
+        const { fates } = await this.restore(state, leased);
+        await this.writeStorage(state);
+        for (const intent of lost)
+            this.publications.record({ fate: { intent, outcome: { tag: 'LocallyUnknown' } } });
+        for (const fate of fates)
+            this.publications.record({ fate });
+    }
     /**
      * @param {'arguments'} [access]
      * @returns {(PendingIntent | Omit<PendingIntent, 'arguments'>)[]}
      */
     pending(access) {
-        return this.state === 'Ready' ? pendingIntents(this.kernel, access === 'arguments') : [];
+        return pendingIntents(this.kernel, access === 'arguments');
+    }
+    /** Deletes a retained intent. Rejects with `ClientError('NotRetained')` for any other. */
+    /**
+     * @param {bigint} intent
+     * @returns {Promise<void>}
+     */
+    acknowledge(intent) {
+        return this.enqueue(() => this.queues.acknowledge(intent));
     }
     /**
      * @param {(unit: Publication) => void} listener
@@ -882,18 +565,18 @@ export class Client {
          * @type {{bytes: Uint8Array; value: R} | undefined}
          */
         let decoded;
+        const read = (/**
+         * @param {Uint8Array} bytes
+         */
+        (bytes) => decoded?.bytes === bytes ? decoded.value : decode(bytes));
         const work = this.queueCall(want, args, options, undefined, bytes => {
             decoded = { bytes, value: decode(bytes) };
-        });
-        const domainError = () => {
-            const value = decoded?.value;
-            return value !== null && typeof value === 'object' && 'tag' in value && value.tag === 'Error';
-        };
+        }, bytes => isError(read(bytes)));
         return Object.assign(work.then((/**
          * @returns {Outcome<R>}
          */
         (outcome) => outcome.tag === 'Returned'
-            ? { tag: 'Returned', value: decoded?.bytes === outcome.value ? decoded.value : decode(outcome.value) } : outcome)), { intent: work.intent, domainError });
+            ? { tag: 'Returned', value: read(outcome.value) } : outcome)), { intent: work.intent, domainError: () => isError(decoded?.value), stored: work.stored });
     }
     /** @internal Used by generated Subscribe bindings. */
     /**
@@ -931,30 +614,61 @@ export class Client {
      * @param {CallOptions} [options]
      * @param {HttpRequest} [http]
      * @param {(bytes: Uint8Array) => unknown} [validate]
+     * @param {(bytes: Uint8Array) => boolean} [failed]
      * @returns {PendingCall<Outcome<Uint8Array>>}
      */
-    queueCall(want, args, options, http, validate) {
-        const { signal } = options ?? {};
+    queueCall(want, args, options, http, validate, failed) {
+        const { signal, queue: key = '' } = options ?? {};
         const intent = this.intentPrefix | ++this.nextIntent;
-        if (signal?.aborted)
-            return Object.assign(Promise.reject(signal.reason), { intent });
-        if (!credentialUsable(this.state))
-            return Object.assign(Promise.reject(connectionError(this.phase, this.state)), { intent });
+        const refuse = (/**
+         * @param {unknown} error
+         */
+        (error) => Object.assign((/**
+         * @type {typeof Promise.reject<Outcome<Uint8Array>>}
+         */
+        (Promise.reject))(error), { intent }));
         const binding = http ? undefined : this.bindingFor(want);
+        // A transact call is a stored intent: it is accepted with or without a transport.
+        const stored = binding?.kind === 'transact';
+        if (stored && options?.queue !== undefined && (typeof key !== 'string' || key === '' || new TextEncoder().encode(key).length > 64))
+            throw new RangeError('SDK call option queue must be a string of 1 through 64 UTF-8 bytes');
+        if (signal?.aborted)
+            return refuse(signal.reason);
+        if (stored ? this.state === 'Closed' || this.state === 'Fenced' || this.state === 'StorageUnavailable' : !credentialUsable(this.state))
+            return refuse(connectionError(this.phase, this.state));
         if (!http && !binding)
-            return Object.assign(Promise.reject(new ClientError('UnknownWant')), { intent });
-        const deadlineMs = options?.deadlineMs ?? (this.state === 'Ready' ? undefined : this.settings.deadlineMs);
+            return refuse(new ClientError('UnknownWant'));
+        const deadlineMs = options?.deadlineMs ?? (stored || this.state === 'Ready' ? undefined : this.settings.deadlineMs);
         if (deadlineMs !== undefined && (!Number.isSafeInteger(deadlineMs) || deadlineMs < 0 || deadlineMs > 4294967295))
-            return Object.assign(Promise.reject(new ClientError('InvalidDeadline')), { intent });
+            return refuse(new ClientError('InvalidDeadline'));
         const copied = binding ? this.wants[binding.slot] : copyWant(want), arg = new Uint8Array(args);
-        const host = this.reduce({ tag: 'Host', value: { tag: 'Call',
-                values: [intentBytes(intent), copied, arg, deadlineMs ?? this.settings.deadlineMs] } });
+        const wire = stored ? deadlineMs : deadlineMs ?? this.settings.deadlineMs;
+        const host = this.reduce({ tag: 'Host', value: { tag: 'Call', values: [intentBytes(intent), copied, arg,
+                    wire === undefined ? { tag: 'None' } : { tag: 'Some', value: wire }, stored ? intentBytes(this.queues.token(key)) : new Uint8Array()] } });
         if (host.refusal.tag === 'Some') {
             const code = host.refusal.value.tag === 'Capacity' ? 'CallQueueFull' : host.refusal.value.tag;
-            return Object.assign(Promise.reject(new ClientError(code)), { intent });
+            return refuse(new ClientError(code));
         }
-        const [call, answer] = queueWaiter(this.clock, { want: copied, args: arg, binding, http, intent, order: host.state.order, validate }, signal, deadlineMs, (call, why) => { void this.enqueue(() => this.drop(call, why)).catch(() => { }); });
+        const fields = { want: copied, args: arg, binding, http, intent, order: host.state.order, validate };
         this.inbox.seal();
+        if (stored) {
+            /**
+             * @type {QueuedCall}
+             */
+            let call = (/**
+             * @type {QueuedCall}
+             */
+            ((/**
+             * @type {unknown}
+             */
+            (undefined))));
+            const answer = (/**
+             * @type {Promise<Outcome<Uint8Array<ArrayBufferLike>>>}
+             */
+            (new Promise((resolve, reject) => { call = { ...fields, failed, resolve, reject }; })));
+            return Object.assign(answer, { intent, stored: this.queues.submit(call, key, host.state.order, deadlineMs, signal) });
+        }
+        const [call, answer] = queueWaiter(this.clock, fields, signal, deadlineMs, (call, why) => { void this.enqueue(() => this.drop(call, why)).catch(() => { }); });
         this.calls.add(call);
         this.schedulePump();
         return answer;
@@ -988,29 +702,45 @@ export class Client {
         }
         for (const [id, pending] of this.local)
             if (pending === call) {
-                this.finishLocal(id, { tag: 'LocallyUnknown' });
+                await this.finishLocal(id, { tag: 'LocallyUnknown' });
                 return;
             }
         const lane = [...this.lanes.values()].find(lane => lane.call === call);
         if (!lane)
             return;
         const owed = laneOwed(this.phase, lane.id);
-        const pending = lane.record.pending;
+        const pending = lane.record.pending, stored = this.queues.item(call);
         if (!owed && pending && !pending.inflight && pending.untouched) {
-            await this.edit(lane, record => { delete record.pending; }, locked);
+            // The Place has not admitted this position, so a stored intent ends here with the refusal.
+            const settled = this.queues.settle(pending.queue, { tag: 'LocalRefusal', value: 'Deadline' });
+            await this.edit(lane, record => { delete record.pending; }, locked, settled.edits);
             if (lane.call !== call)
                 return;
+            settled.applied();
             lane.call = undefined;
             lane.binding = undefined;
             await this.run({ tag: 'CallFinished', epoch: this.phase.epoch, lane: lane.id });
             end(deadlineRefused);
         }
+        else if (stored)
+            this.queues.unwait(stored);
         else {
             lane.call = undefined;
             end({ tag: 'LocallyUnknown' }, false);
         }
     }
-    callDemand = () => callDemand(this.lanes.values(), this.local.values(), this.calls);
+    /**
+     * @param {Item} item
+     * @returns {Promise<void>}
+     */
+    async expire(item) {
+        if (item.lane)
+            await this.drop(item.call, {});
+        else
+            this.queues.unwait(item);
+    }
+    waiting = () => [...this.queues.heads(), ...this.calls];
+    callDemand = () => callDemand(this.lanes.values(), this.local.values(), this.waiting());
     /**
      * @param {bigint} wireEpoch
      * @param {number} head
@@ -1028,9 +758,12 @@ export class Client {
             await this.retire(oldest, 'LocallyUnknown');
         }
         else {
-            const call = [...this.calls].find(call => !call.http);
-            if (call && this.calls.delete(call))
-                call.reject(new WindowRefused(head, max));
+            const call = this.waiting().find(call => !call.http);
+            call?.reject(new WindowRefused(head, max));
+            if (call?.queue)
+                await this.queues.refuse(call, 'WindowRefused');
+            else if (call)
+                this.calls.delete(call);
         }
         this.schedulePump();
     }
@@ -1041,6 +774,13 @@ export class Client {
         if (this.phase.tag !== 'Ready' || !this.window)
             return;
         const { epoch } = this.phase, window = this.window;
+        await this.queues.sweep();
+        for (const call of this.queues.heads())
+            if (this.absent.has((/**
+             * @type {Binding}
+             */
+            (call.binding)).slot))
+                await this.queues.refuse(call, gone);
         for (const call of this.calls) {
             if (call.deadlineAt !== undefined && expired(call, this.clock.now())) {
                 await this.drop(call, {});
@@ -1069,15 +809,23 @@ export class Client {
         if (!current(this.phase, { epoch }) || this.phase.tag !== 'Ready')
             return;
         const { ready, count, bytes } = takeRecovery(this.lanes.values(), window, this.phase);
-        const { stored: take, local } = takeCalls(this.calls, window, count, bytes);
+        const { stored: take, local } = takeCalls(this.waiting(), window, count, bytes);
+        // The one send of an unrecovered intent is recorded before it leaves.
+        if (local.some(call => call.queue) && !await this.installationLock(() => this.queues.sending(local)))
+            return;
+        if (!current(this.phase, { epoch }))
+            return;
         if (take.length || ready.length) {
-            const free = [...this.lanes.values()].filter(lane => !lane.record.pending && !lane.call).slice(0, take.length);
+            // A queue keeps its stream while it holds an intent, and no other call takes that stream.
+            const kept = this.queues.reserved();
+            const idle = [...this.lanes.values()].filter(lane => !lane.record.pending && !lane.call && !kept.has(lane));
+            const free = take.map(call => { const own = this.queues.laneOf(call); return own && !own.record.pending ? own : idle.shift(); });
             const now = this.keyed.now(), age = this.keyed.retention / 2n - futureSlackMs - BigInt(this.settings.deadlineMs) - 1n;
             const refresh = (/**
              * @param {Lane} lane
              */
             (lane) => needsRemint(lane.record, this.installationId, now, age));
-            const needsDirectory = free.length < take.length || free.some(lane => !lane.record.id || refresh(lane)) || ready.some(refresh);
+            const needsDirectory = free.some(lane => !lane?.record.id || refresh(lane)) || ready.some(refresh);
             const send = (/**
              * @param {Installation} [state]
              */
@@ -1119,7 +867,7 @@ export class Client {
     }
     /**
      * @param {readonly QueuedCall[]} take
-     * @param {readonly Lane[]} free
+     * @param {readonly (Lane | undefined)[]} free
      * @param {Installation} [state]
      * @returns {Promise<Lane[] | undefined>}
      */
@@ -1176,6 +924,7 @@ export class Client {
                 const call = take[index];
                 lane.call = call;
                 lane.binding = call.binding;
+                this.queues.bound(call, lane);
                 this.httpPending.replace(lane, (state?.streams ?? edits)[lane.stream]);
             }
             this.reduce({ tag: 'IntentPhases', updates: used.map(({ record: { pending } }) => ({ intent: (/**
@@ -1190,9 +939,8 @@ export class Client {
         catch (error) {
             for (const { lease } of claimed)
                 await lease.release();
-            for (const call of take) {
+            for (const call of take)
                 call.reject(error);
-            }
             throw error;
         }
     }
@@ -1283,7 +1031,8 @@ export class Client {
              */
             ({ tag: 'WebSocket' }));
             // Each send carries its own call's remaining time, so the place refuses or abandons it alone.
-            const left = lane.call?.deadlineAt === undefined ? wire : Math.ceil(lane.call.deadlineAt - this.clock.now());
+            const until = lane.call?.deadlineAt ?? this.queues.deadlineAt(lane.call);
+            const left = until === undefined ? wire : Math.ceil(until - this.clock.now());
             await this.run({ tag: 'SendCall', epoch, lane: lane.id, delivery });
             if (!current(this.phase, { epoch }))
                 continue;
@@ -1314,7 +1063,8 @@ export class Client {
         const local = [];
         const defaultDeadline = this.settings.deadlineMs;
         for (const call of waiting) {
-            if (!this.calls.delete(call))
+            const item = this.queues.item(call);
+            if (!item && !this.calls.delete(call))
                 continue;
             const remaining = call.deadlineAt === undefined ? defaultDeadline : Math.ceil(call.deadlineAt - this.clock.now());
             if (remaining <= 0) {
@@ -1327,6 +1077,8 @@ export class Client {
             }
             const id = ++this.nextLocal;
             this.local.set(id, call);
+            if (item)
+                item.local = id;
             updates.push({ intent: call.intent, phase: { tag: 'Sent', value: 0n } });
             local.push({ id, slot: (/**
                  * @type {Binding}
@@ -1373,13 +1125,14 @@ export class Client {
     /**
      * @param {Lane} lane
      * @param {(record: StreamRecord) => void} fn
+     * @param {QueueEdits} [queue]
      * @returns {Promise<boolean>}
      */
-    edit(lane, fn, locked = false) {
+    edit(lane, fn, locked = false, queue) {
         const write = async () => {
             const record = { ...lane.record };
             fn(record);
-            if (!await this.patchStorage({ [lane.stream]: record }))
+            if (!await this.patchStorage({ [lane.stream]: record }, queue))
                 return false;
             this.httpPending.replace(lane, record);
             return true;
@@ -1568,14 +1321,20 @@ export class Client {
         if (done.length === 0)
             return;
         await this.installationLock(async () => {
+            // The stream advance and the intent's deletion or retention are one write.
             /**
              * @type {Record<string, StreamRecord>}
              */
             const edits = {};
-            for (const completion of done)
+            // The stream advance and the intent's deletion or retention are one write.
+            const settled = done.map(completion => {
                 edits[completion.lane.stream] = settledRecord(completion);
-            if (!await this.patchStorage(edits))
+                return this.queues.settle(completion.lane.record.pending?.queue, completion.outcome, completion.deliveryVersion);
+            });
+            if (!await this.patchStorage(edits, Object.assign({}, ...settled.map(({ edits }) => edits))))
                 return;
+            for (const { applied } of settled)
+                applied();
             for (const { lane, outcome, deliveryVersion } of done) {
                 const intent = lane.record.pending?.intent;
                 this.httpPending.replace(lane, edits[lane.stream]);
@@ -1656,14 +1415,17 @@ export class Client {
      * @param {bigint} id
      * @param {Outcome<Uint8Array>} outcome
      * @param {bigint} [deliveryVersion]
-     * @returns {void}
+     * @returns {Promise<void>}
      */
-    finishLocal(id, outcome, deliveryVersion) {
+    async finishLocal(id, outcome, deliveryVersion) {
         const call = this.local.get(id);
         if (!call)
             return;
         this.local.delete(id);
-        this.publications.record({ call, fate: { intent: call.intent, outcome, ...(deliveryVersion !== undefined && { deliveryVersion }) } });
+        if (call.queue)
+            await this.queues.refuse(call, outcome.tag === 'Abandoned' || outcome.tag === 'InDoubt' ? { tag: 'LocallyUnknown' } : outcome, deliveryVersion);
+        else
+            this.publications.record({ call, fate: { intent: call.intent, outcome, ...(deliveryVersion !== undefined && { deliveryVersion }) } });
     }
     /**
      * @param {Lane} lane
@@ -1686,12 +1448,14 @@ export class Client {
      * @returns {Promise<void>}
      */
     async retire(lane, outcome) {
+        const settled = this.queues.settle(lane.record.pending?.queue, { tag: outcome });
         if (!await this.edit(lane, record => {
             record.retired = true;
             if (record.pending)
                 record.pending = { ...record.pending, inflight: false, untouched: false };
-        }))
+        }, false, settled.edits))
             return;
+        settled.applied();
         this.finish(lane, { tag: outcome });
         await this.dropLane(lane);
     }
@@ -1703,6 +1467,7 @@ export class Client {
         this.lanes.delete(lane.id);
         this.streams.delete(lane.stream);
         this.httpPending.remove(lane);
+        this.queues.dropped(lane);
         if (lane.retry !== undefined)
             this.clock.clear(lane.retry);
         lane.abort?.abort();
@@ -1836,6 +1601,7 @@ export class Client {
             const operation = lease === undefined ? undefined : this.request({ tag: 'Storage', value: { tag: 'Release', value: lease } });
             for (const lane of this.lanes.values())
                 await lane.lease.release();
+            await this.queues.close();
             if (operation !== undefined)
                 await this.complete(operation, { tag: 'Done' });
         });

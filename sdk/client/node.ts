@@ -4,8 +4,8 @@ import {open, mkdir, readlink, rename, stat, symlink, unlink} from 'node:fs/prom
 import {basename, join, resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {
-  applyPatch, CorruptState, decodeState, encodePatch, encodeState, matchesRecords, matchesScope,
-  type Installation, type InstallationScope, type Lease, type Storage, type StreamEdits,
+  applyPatch, applyQueue, CorruptState, decodeState, encodeEdits, encodePatch, encodeState, matchesRecords, matchesScope,
+  RECOVERY_VERSION, type Installation, type InstallationScope, type Lease, type QueueEdits, type Storage, type StreamEdits,
 } from './persistence.js';
 
 const magic = 0x48535731; // HSW1
@@ -23,6 +23,7 @@ interface Journal {
 }
 
 export class NodeStorage implements Storage {
+  readonly version = RECOVERY_VERSION;
   readonly durability = 'crash' as const;
   private readonly directory: string;
   private readonly walPath: string;
@@ -35,7 +36,8 @@ export class NodeStorage implements Storage {
   }
 
   async lock(name: string, wait: boolean): Promise<Lease | null> {
-    const base = join(this.directory, name === 'install' ? 'install.lease' : name + '.stream.lease');
+    const base = join(this.directory, name === 'install' ? 'install.lease'
+      : name + (name.startsWith('queue-') ? '.lease' : '.stream.lease'));
     const owner = join(this.directory, `.owner-${process.pid}-${crypto.randomUUID()}`);
     let generation = this.leaseGenerations.get(base) ?? 0;
     for (;;) {
@@ -104,14 +106,18 @@ export class NodeStorage implements Storage {
     await this.append(previous, frame, () => structuredClone(state));
   }
 
-  async patch(scope: InstallationScope, streams: StreamEdits): Promise<boolean> {
+  // One frame holds the stream records and the stored intents of a bind or a settlement, so a
+  // crash keeps both or neither.
+  async patch(scope: InstallationScope, streams: StreamEdits, queue: QueueEdits): Promise<boolean> {
     const previous = await this.load();
     if (!previous || !matchesScope(previous.state, scope) || !matchesRecords(previous.state, streams)) return false;
-    const frame = encodeFrame(encodeState({streams}));
+    const frame = encodeFrame(encodeEdits(streams, queue));
     await this.append(previous, frame, state => {
       for (const [name, record] of Object.entries(streams)) {
         state.streams[name] = {...record, ...(record.pending && {pending: {...record.pending}})};
       }
+      // A stored record is replaced whole and never edited in place, so the journal keeps it as given.
+      applyQueue(state.queue, queue);
       return state;
     });
     return true;

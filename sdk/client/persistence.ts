@@ -1,34 +1,56 @@
 import type {Caller, StreamId, Want} from './protocol/frame.js';
 export type {Caller, StreamId} from './protocol/frame.js';
 import {equal} from './image.js';
+import type {Outcome} from './outcome.js';
 
 export interface HttpRequest { readonly path: string; readonly body?: string }
 export interface Pending {
   p: bigint; readonly intent: bigint; readonly order: bigint; readonly want: Want; readonly args: Uint8Array; slot: number; readonly http?: HttpRequest;
   inflight: boolean; untouched: boolean; remintsLeft: 0 | 1;
+  // The key of the stored intent this position is bound to (CLIENT-SPEC §6 "Position").
+  readonly queue?: string;
+}
+// The outcome a failed stored intent is retained with until the host acknowledges it.
+export type RetainedOutcome = Exclude<Outcome<Uint8Array>, {tag: 'Abandoned' | 'InDoubt'}> | {tag: 'LocalRefusal'; value: string};
+// One stored intent (CLIENT-SPEC §6 "Stored intents"). A record is replaced whole and never edited in place.
+export interface Stored {
+  readonly queue: bigint; readonly key: string; readonly order: bigint; readonly intent: bigint;
+  readonly caller: Caller | null; readonly want: Want; readonly args: Uint8Array;
+  // Submission time on the clock driver, and the host's deadline measured from it.
+  readonly at: number; readonly deadlineMs?: number;
+  // The single send of an `unrecovered` entry has left. A reply lost after it is LocallyUnknown.
+  readonly sent?: true;
+  readonly retained?: {readonly outcome: RetainedOutcome; readonly deliveryVersion?: bigint};
 }
 export interface StreamRecord {
   readonly caller: Caller | null; next: bigint; pending?: Pending; retired: boolean;
   readonly id?: StreamId; minter: bigint | null; sent: boolean;
 }
-export const RECOVERY_VERSION = 6;
+export const RECOVERY_VERSION = 7;
 export interface Installation {
   readonly version: typeof RECOVERY_VERSION; readonly installation: bigint; readonly generation: bigint;
-  directory: string[]; streams: Record<string, StreamRecord>;
+  // The last bound Caller, the stream records, and the stored intents keyed by queue and order.
+  caller: Caller | null; directory: string[]; streams: Record<string, StreamRecord>; queue: Record<string, Stored>;
 }
 export interface Lease { release(): Promise<void>; lost: Promise<void> }
 export type InstallationScope = Pick<Installation, 'installation' | 'generation'>;
 export type StreamEdits = Readonly<Record<string, StreamRecord>>;
+// A stored intent to write, or null to delete it.
+export type QueueEdits = Readonly<Record<string, Stored | null>>;
 // The installation shell, directory, stream records and pending records are mutable working
 // state between read and write. Nested caller, want, args, http and stream id are immutable once stored.
 // Hold the installation lease across a read/modify/write sequence.
 export interface Storage {
+  // The recovery format this driver stores: the installation state, the stored intents and the
+  // image snapshots of that version. A client refuses a driver of any other version at open.
+  readonly version: number;
   readonly durability?: 'crash';
   lock(name: string, wait: boolean): Promise<Lease | null>;
   read(): Promise<Installation | null>;
   write(state: Installation): Promise<void>;
-  // Atomically replace existing lease records, or return false if their scope or ownership changed.
-  patch(scope: InstallationScope, streams: StreamEdits): Promise<boolean>;
+  // Atomically replace existing lease records and write or delete stored intents, or return
+  // false if the scope or the ownership of a stream changed.
+  patch(scope: InstallationScope, streams: StreamEdits, queue: QueueEdits): Promise<boolean>;
 }
 
 export const matchesScope = (state: InstallationScope, scope: InstallationScope) =>
@@ -39,13 +61,20 @@ export const matchesRecords = (state: Installation, edits: StreamEdits) =>
     Object.hasOwn(state.streams, name) && sameCaller(state.streams[name].caller, record.caller));
 
 export const fresh = (installation = randomGeneration()): Installation => ({
-  version: RECOVERY_VERSION, installation, generation: randomGeneration(), directory: [], streams: {},
+  version: RECOVERY_VERSION, installation, generation: randomGeneration(), caller: null, directory: [], streams: {}, queue: {},
 });
 export const emptyStream = (caller: Caller | null = null): StreamRecord => ({caller, next: 0n, retired: false, minter: null, sent: false});
 export const maxU64 = 0xffffffffffffffffn;
 export const hex = (value: bigint, width: number) => value.toString(16).padStart(width, '0');
 export const streamHex = (id: StreamId) => hex(id.t, 16) + hex(id.n, 16);
 export const streamLock = (state: Installation, stream: string) => `stream-${state.generation}-${stream}`;
+export const queueLock = (state: InstallationScope, queue: bigint) => `queue-${state.generation}-${hex(queue, 32)}`;
+export const queueKey = (queue: bigint, order: bigint) => `${hex(queue, 32)}-${hex(order, 16)}`;
+export function applyQueue(queue: Record<string, Stored>, edits: QueueEdits): void {
+  for (const [key, record] of Object.entries(edits)) {
+    if (record === null) delete queue[key]; else queue[key] = record;
+  }
+}
 export const u64 = (n: unknown): n is bigint => typeof n === 'bigint' && n >= 0n && n <= maxU64;
 
 export function validCaller(c: Caller): boolean {
@@ -65,7 +94,7 @@ export function randomGeneration(): bigint {
 }
 export function intact(s: Installation): boolean {
   if (s.version !== RECOVERY_VERSION || typeof s.installation !== 'bigint' ||
-      typeof s.generation !== 'bigint') return false;
+      typeof s.generation !== 'bigint' || !recordMap(s.queue) || !validBound(s.caller)) return false;
   const {directory, streams} = s;
   for (const name of directory) {
     if (!Object.hasOwn(streams, name)) return false;
@@ -75,7 +104,7 @@ export function intact(s: Installation): boolean {
   return true;
 }
 
-export function encodeState(value: Installation | StatePatch | StreamRecord): string {
+export function encodeState(value: Installation | StatePatch | StreamRecord | Stored): string {
   return JSON.stringify(value, (_, value) => typeof value === 'bigint' ? {$bigint: value.toString()}
     : value instanceof Uint8Array ? {$bytes: [...value]} : value);
 }
@@ -116,13 +145,21 @@ function parseRecoveryValue(text: string): unknown {
 export function decodeState(text: string): Installation {
   const state = parseRecoveryValue(text) as Installation;
   if (!state || state.version !== RECOVERY_VERSION || !token(state.generation) || !token(state.installation)
-    || !validDirectory(state.directory) || !recordMap(state.streams)) throw new CorruptState();
+    || !validDirectory(state.directory) || !recordMap(state.streams) || !validBound(state.caller)
+    || !recordMap(state.queue)) throw new CorruptState();
   // Missing directory members are retained for generation fencing in Client.open().
   const names = new Set(state.directory);
   for (const [name, record] of Object.entries(state.streams)) {
     if (!names.has(name) || !validRecord(record, name)) throw new CorruptState();
   }
+  for (const [key, record] of Object.entries(state.queue)) if (!validStored(record, key)) throw new CorruptState();
   return state;
+}
+
+export function decodeStored(text: string, key: string): Stored {
+  const record = parseRecoveryValue(text) as Stored;
+  if (!validStored(record, key)) throw new CorruptState();
+  return record;
 }
 
 export function decodeRecord(text: string, name: string): StreamRecord {
@@ -133,8 +170,11 @@ export function decodeRecord(text: string, name: string): StreamRecord {
 
 interface StatePatch {
   directory?: string[];
+  bound?: {caller: Caller | null};
   streams: Record<string, StreamRecord | null>;
+  queue?: Record<string, Stored | null>;
 }
+export const encodeEdits = (streams: StreamEdits, queue: QueueEdits): string => encodeState({streams, queue});
 
 function sameFields<T extends object>(before: T, after: T, nested?: keyof T): boolean {
   if (before === after) return true;
@@ -157,6 +197,12 @@ export function encodePatch(before: Installation, after: Installation): string {
       patch.streams[name] = record;
     }
   }
+  if (!sameCaller(before.caller, after.caller)) patch.bound = {caller: after.caller};
+  const queue: Record<string, Stored | null> = {};
+  for (const key of Object.keys(before.queue)) if (!Object.hasOwn(after.queue, key)) queue[key] = null;
+  // A stored intent is replaced whole, so identity decides whether it changed.
+  for (const [key, record] of Object.entries(after.queue)) if (before.queue[key] !== record) queue[key] = record;
+  if (Object.keys(queue).length > 0) patch.queue = queue;
   return encodeState(patch);
 }
 
@@ -177,6 +223,18 @@ export function applyPatch(state: Installation, text: string): void {
     }
   }
   if (patch.directory && Object.keys(state.streams).some(name => !names.has(name))) throw new CorruptState();
+  if (patch.bound !== undefined) {
+    if (!patch.bound || !validBound(patch.bound.caller)) throw new CorruptState();
+    state.caller = patch.bound.caller;
+  }
+  if (patch.queue !== undefined) {
+    if (!recordMap(patch.queue)) throw new CorruptState();
+    for (const [key, record] of Object.entries(patch.queue)) {
+      if (record === null) delete state.queue[key];
+      else if (!validStored(record, key)) throw new CorruptState();
+      else state.queue[key] = record;
+    }
+  }
 }
 
 const recordMap = (value: unknown) => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -186,6 +244,24 @@ const validDirectory = (value: unknown): value is string[] =>
 const byte = (n: unknown) => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 255;
 const u32 = (n: unknown) => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 0xffffffff;
 const token = (n: unknown) => typeof n === 'bigint' && n >= 0n && n < 1n << 128n;
+const validBound = (caller: Caller | null) => caller === null || validCaller(caller);
+const localRefusal = /^[A-Za-z]{1,32}$/;
+function validStored(r: Stored, key: string): boolean {
+  if (!r || !token(r.queue) || !u64(r.order) || key !== queueKey(r.queue, r.order) || !token(r.intent)
+      || typeof r.key !== 'string' || !validBound(r.caller) || !want(r.want) || !(r.args instanceof Uint8Array)
+      || !Number.isSafeInteger(r.at) || r.at < 0 || (r.deadlineMs !== undefined && !u32(r.deadlineMs))
+      || (r.sent !== undefined && r.sent !== true)) return false;
+  if (r.retained === undefined) return true;
+  const {outcome, deliveryVersion} = r.retained;
+  if (!outcome || (deliveryVersion !== undefined && !u64(deliveryVersion))) return false;
+  switch (outcome.tag) {
+    case 'Returned': return outcome.value instanceof Uint8Array;
+    case 'LocalRefusal': return typeof outcome.value === 'string' && localRefusal.test(outcome.value);
+    case 'Failed': case 'Refused': return !!outcome.value && typeof outcome.value.tag === 'string';
+    case 'LocallyUnknown': return true;
+    default: return false;
+  }
+}
 const streamKey = (name: unknown) => typeof name === 'string' && /^(?:pending-)?[a-f0-9]{32}$/.test(name);
 function want(w: Want): boolean {
   return !!w && w.identity instanceof Uint8Array && u64(w.args_fp) && u64(w.result_fp)
@@ -198,7 +274,8 @@ function pending(p: Pending, r: StreamRecord): boolean {
     && p.args instanceof Uint8Array && u32(p.slot) && r.caller !== null
     && typeof p.inflight === 'boolean' && (!p.inflight || r.sent)
     && typeof p.untouched === 'boolean' && (p.remintsLeft === 0 || p.remintsLeft === 1)
-    && (p.http === undefined || validHttpRequest(p.http));
+    && (p.http === undefined || validHttpRequest(p.http))
+    && (p.queue === undefined || (typeof p.queue === 'string' && /^[a-f0-9]{32}-[a-f0-9]{16}$/.test(p.queue)));
 }
 function validRecord(r: StreamRecord, name: string): boolean {
   if (!r || (r.caller !== null && !validCaller(r.caller)) || !u64(r.next) ||
@@ -260,19 +337,18 @@ export async function leaseIdleStream(storage: Storage, state: Installation, cal
 
 export const sameCaller = (a: Caller | null, b: Caller | null) =>
   a === b || (a !== null && b !== null && a.issuer === b.issuer && equal(a.subject, b.subject));
-// Leases the first free stream, and every other free stream of its Caller that still holds a
-// call, so each recovered call resumes on its own lane; else a new empty stream. Empty when
-// none can be leased.
+// Leases the first free stream of the last bound Caller, and every other free stream of that
+// Caller that still holds a call, so each recovered call resumes on its own lane; else a new
+// empty stream. Empty when none can be leased.
 export async function leaseStreams(storage: Storage, state: Installation): Promise<Array<[string, Lease]>> {
   const leased: Array<[string, Lease]> = [];
   try {
-    let caller: Caller | null = null;
     for (const n of state.directory) {
       const record = state.streams[n];
-      if (record.retired || (leased.length > 0 && !(record.pending && sameCaller(record.caller, caller)))) continue;
+      const own = record.caller === null || sameCaller(record.caller, state.caller);
+      if (record.retired || !own || (leased.length > 0 && !record.pending)) continue;
       const lease = await storage.lock(streamLock(state, n), false);
       if (!lease) continue;
-      if (leased.length === 0) caller = record.caller;
       leased.push([n, lease]);
     }
     if (leased.length === 0) {
@@ -282,7 +358,7 @@ export async function leaseStreams(storage: Storage, state: Installation): Promi
       if (!lease) return leased;
       leased.push([stream, lease]);
       state.directory.push(stream);
-      state.streams[stream] = emptyStream();
+      state.streams[stream] = emptyStream(state.caller);
       await storage.write(state);
     }
     return leased;

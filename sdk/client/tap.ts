@@ -73,6 +73,9 @@ const copyProjection = (p: Projection): Projection => ({
   images: Object.fromEntries(Object.entries(p.images).map(([handle, image]) => [handle, {value: image.value, rows: {...image.rows}}])),
 });
 const intentHex = (intent: bigint) => intent.toString(16).padStart(32, '0');
+function forget(projection: Projection, intents?: readonly string[]): void {
+  projection.pending = intents ? projection.pending.filter(id => !intents.includes(id)) : [];
+}
 
 /** Applies one published unit. CLIENT-SPEC §2: Complete replaces from empty, Delta edits, Gap and Ended drop. */
 export function fold(projection: Projection, unit: Publication): void {
@@ -135,6 +138,7 @@ function detail(input: KernelEvent): Record<string, string | number> | undefined
     case 'Completed': return {operation: String(input.values[0])};
     case 'LeaseLost': return {lease: String(input.value)};
     case 'Restore': return {intent: hex(input.intent.intent), entry: hex(input.intent.entry.identity)};
+    case 'Forget': return input.intents && {intents: input.intents.map(intentHex).join(',')};
     case 'Phase': {
       const event = input.event;
       if (event.tag === 'Incompatible') return {code: event.code};
@@ -223,6 +227,11 @@ export class Tap {
       this.intents.set(id, {entry: hex(input.intent.entry.identity), order: Number(input.intent.order),
         ...(this.capture === 'payload' && {arguments: hex(input.intent.arguments)})});
       then(projection => { projection.pending.push(id); });
+    } else if (input.tag === 'Forget') {
+      // Withdrawn intents, or every intent of a Caller the session no longer serves, leave the projection.
+      const gone = input.intents?.map(intentHex) ?? [...this.intents.keys()];
+      for (const id of gone) { this.intents.delete(id); this.open.delete(id); }
+      then(projection => forget(projection, input.intents && gone));
     } else if (input.tag === 'Host' && input.value.tag === 'Subscribe' && accepted) {
       this.handles.set(input.value.values[0], hex(input.value.values[1].identity));
     } else if (input.tag === 'IntentPhases') {
@@ -442,6 +451,7 @@ export function replay(recording: Recording): ProjectionVerdict {
       const intent = entry.detail?.intent;
       if ((entry.input === 'Host.Call' || entry.input === 'Restore') && refusal.tag === 'None' && typeof intent === 'string')
         projection.pending.push(intent);
+      if (entry.input === 'Forget') forget(projection, typeof entry.detail?.intents === 'string' ? entry.detail.intents.split(',') : undefined);
       if (pull.tag === 'Some' && pull.value.tag === 'Page') fold(projection, pull.value.value.unit);
     } catch { holes.push({from: entry.sequence, to: entry.sequence, reason: 'Malformed'}); break; }
   }

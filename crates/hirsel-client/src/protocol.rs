@@ -1,7 +1,7 @@
 //! The client contract's types. `hirsel sdk rust-protocol` writes this file.
 
 pub const CLIENT_CONTRACT_DIGEST: Option<&str> =
-    Some("417223225ccd57463464d765816a087ce1f0fe33c560007fd89812319db5e481");
+    Some("d5aa0ab2bb39c4894bdb6ab77fa183b78cfc1976a81734b9573800f34d1a51c5");
 pub const SUBPROTOCOL: &str = "hirsel.8";
 
 crate::wire! {
@@ -264,29 +264,31 @@ crate::wire! {
 }
 
 crate::wire! {
+    enum FateOutcome {
+        0 => Runner(f0: Outcome, f1: u64),
+        1 => LocallyUnknown,
+        2 => LocalRefusal(f0: String),
+    }
+}
+
+crate::wire! {
     enum IntentPhase {
         0 => Queued,
         1 => Preparing,
         2 => Persisted(f0: u64),
         3 => Sent(f0: u64),
+        4 => Retained(f0: FateOutcome),
     }
 }
 
 crate::wire! {
     struct PendingIntent {
         intent: Vec<u8>,
+        queue: Vec<u8>,
         order: u64,
         entry: Want,
         arguments: Vec<u8>,
         phase: IntentPhase,
-    }
-}
-
-crate::wire! {
-    enum FateOutcome {
-        0 => Runner(f0: Outcome, f1: u64),
-        1 => LocallyUnknown,
-        2 => LocalRefusal(f0: String),
     }
 }
 
@@ -375,7 +377,7 @@ crate::wire! {
 crate::wire! {
     enum HostCommand {
         0 => Open(f0: Open),
-        1 => Call(f0: Vec<u8>, f1: Want, f2: Vec<u8>, f3: u32),
+        1 => Call(f0: Vec<u8>, f1: Want, f2: Vec<u8>, f3: Option<u32>, f4: Vec<u8>),
         2 => Subscribe(f0: u32, f1: Want, f2: Vec<u8>),
         3 => Unsubscribe(f0: u32),
         4 => Set(f0: u32, f1: Option<Vec<u8>>),
@@ -385,6 +387,7 @@ crate::wire! {
         8 => Release(f0: u64),
         9 => Close,
         10 => Reconnect,
+        11 => Acknowledge(f0: Vec<u8>),
     }
 }
 
