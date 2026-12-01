@@ -203,7 +203,7 @@ def make_install(driver, prefix, current, target):
     (prefix / "bin/hirsel").symlink_to("../current/hirsel")
     (prefix / "current").symlink_to(f"versions/{current}")
     write_json(prefix / ".install/owner.json", dict(v=1, install_id=INSTALL_ID))
-    write_json(tree / "hirsel-build.json", dict(commit="1" * 40, hirsel_sha256="2" * 64))
+    write_json(tree / "hirsel-build.json", dict(version=current, commit="1" * 40, hirsel_sha256="2" * 64))
     register(tree, target)
     receipt = dict(v=1, product="hirsel", install_id=INSTALL_ID, method="standalone",
                    installed_by="install.sh", version=current, target=target,

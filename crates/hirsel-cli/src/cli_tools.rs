@@ -147,7 +147,7 @@ pub fn explain(
             }
             println!("{}", serde_json::to_string(&Explanation { rule, example })?);
         } else {
-            let spec_url = hirsel_core_driver::installation::spec_url(rule.spec_file, rule.anchor);
+            let spec_url = hirsel_core_driver::installation::spec_url(rule.spec_file, rule.anchor)?;
             println!(
                 "{}: {}\n\n{}\n\n{}#{}\n{spec_url}",
                 rule.id, rule.title, rule.statement, rule.spec_file, rule.anchor

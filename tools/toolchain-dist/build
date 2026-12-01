@@ -5,8 +5,11 @@
     tools/toolchain-dist/build --output /tmp/dist [--pgo DIR/<sha256>.profdata [--bolt DIR/<sha256>.fdata]]
     tools/toolchain-dist/build --host aarch64-apple-darwin --output /tmp/dist --runtime-archives DIR [--work DIR]
 
-Both bundle builds and profile training require RELEASE_TAG. For an unpublished
-build, set RELEASE_TAG=v0.0.0-local.
+A bundle build requires RELEASE_TAG. For an unpublished build, set
+RELEASE_TAG=v0.0.0-local. The tag reaches only the bundle's build record
+(`hirsel-build.json` `version`), which the compiler reads beside itself, so the
+compiler, its release std and every other built byte are the same for every
+tag built from one commit, and profiles do not depend on the tag.
 
 Training counts differ from run to run, so a release never trains: it takes a
 PGO profile and a BOLT profile, each trained once and named by its SHA-256, and
@@ -421,7 +424,7 @@ def train(output, work, options, cpu, profdata, jobs):
     pin(fdata, output, '.fdata')
 
 
-def manifest(output, mode, fdata, *, darwin_llvm=None):
+def manifest(output, release_tag, mode, fdata, *, darwin_llvm=None):
     try:
         if darwin_llvm is None:
             notices.collect(output, mode)
@@ -434,7 +437,8 @@ def manifest(output, mode, fdata, *, darwin_llvm=None):
         return subprocess.check_output(args, cwd=ROOT, text=True).strip()
     digest = notices.sha256
     rustc = str(ROOT / 'tools/buck2/toolchains/rust-files/bin/rustc') if darwin_llvm is None else 'rustc'
-    record = dict(commit=command('git', 'rev-parse', 'HEAD'),
+    record = dict(version=release_tag.removeprefix('v'),
+                  commit=command('git', 'rev-parse', 'HEAD'),
                   patch_sha256=hashlib.sha256(command('git', 'diff', 'HEAD').encode()).hexdigest(),
                   rustc=command(rustc, '-vV'),
                   profile='dist', pgo=mode, lto='fat', codegen_units=1,
@@ -497,10 +501,10 @@ def main():
         parser.error('--llvm-profdata requires --train-profile')
     if args.runtime_archives is not None and (args.host is None or args.output is None):
         parser.error('--runtime-archives requires --host and --output')
+    release_tag = os.environ.get('RELEASE_TAG', '').strip()
+    if args.output is not None and not release_tag.removeprefix('v').strip():
+        parser.error('set RELEASE_TAG to the release tag or an explicit unpublished tag such as v0.0.0-local')
     if args.output is not None or args.train_profile is not None:
-        release_tag = os.environ.get('RELEASE_TAG', '').strip()
-        if not release_tag.removeprefix('v').strip():
-            parser.error('set RELEASE_TAG to the release tag or an explicit unpublished tag such as v0.0.0-local')
         if args.local and args.link_local:
             parser.error('--local already links on this host; drop --link-local')
         if args.host is None and (refusal := floor_link_host(args.local or args.link_local)):
@@ -523,8 +527,8 @@ def main():
         if output.exists() or output.is_relative_to(ROOT):
             parser.error('output must be a fresh directory outside the checkout')
         work = args.work.resolve() if args.work else output.with_name(output.name + '-work')
-        llvm = darwin_host.build(output, work, release_tag, archives)
-        manifest(output, 'off', None, darwin_llvm=llvm)
+        llvm = darwin_host.build(output, work, archives)
+        manifest(output, release_tag, 'off', None, darwin_llvm=llvm)
         darwin_host.check(output, FRESH_SEQUENCE, accept, relocation_witness)
         return
     if args.check_glibc is not None:
@@ -543,7 +547,7 @@ def main():
         parser.error('output must be outside the checkout')
     work = args.work.resolve() if args.work else output.with_name(output.name + '-work')
     prepare = ['python3', 'tools/buck2/prepare.py']
-    options = ['-c', 'hirsel.release_version=' + release_tag.removeprefix('v')]
+    options = []
     if args.local:
         prepare.append('--local')
         options.append('--no-remote-cache')
@@ -561,14 +565,14 @@ def main():
         return
     if profile is None:
         build('off', output, options, work)
-        manifest(output, 'off', None)
+        manifest(output, release_tag, 'off', None)
         witness(output)
         return
     with profile_lock():
         shutil.copyfile(profile, PROFILE)
         build('use', output, options, work, fdata=fdata)
         shutil.copyfile(profile, output / 'hirsel.profdata')
-        manifest(output, 'use', fdata)
+        manifest(output, release_tag, 'use', fdata)
         witness(output)
 
 

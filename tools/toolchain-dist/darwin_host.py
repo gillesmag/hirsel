@@ -468,12 +468,12 @@ def _relink_with_host(relink_dir, host, destination, env):
         raise RuntimeError(f'relink did not produce {destination}')
 
 
-def build(output, work, release_tag, archives):
+def build(output, work, archives):
     require_host()
     work.mkdir(parents=True, exist_ok=True)
     llvm = work / 'llvm'
     run([sys.executable, ROOT / 'tools/buck2/bootstrap_llvm.py', '--output', llvm], cwd=ROOT)
-    env = dict(cargo_env(work, llvm), HIRSEL_RELEASE_VERSION=release_tag)
+    env = cargo_env(work, llvm)
     driver = ['--locked', '--profile', 'dist', '-p', 'hirsel-cli', '--bin', 'hirsel']
     # The libc crate asks for libiconv on Apple targets and the compiler uses no
     # name from it; the linker drops each library the image does not use.

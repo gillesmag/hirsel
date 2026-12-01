@@ -145,7 +145,8 @@ It leaves out:
   holds or stops the compiler, so they change whether it finishes, never what it emits;
 - Cargo features. Every first-party feature is a test-only or runtime option
   (`tools/buck2/production-features.json`), and the installed driver enables none;
-- the release version, which reaches only `--version` and documentation links;
+- the release version. It is not in the binary: the bundle's `hirsel-build.json` stamps
+  it, and only `--version`, `hirsel env`, `hirsel version` and documentation links read it;
 - the host's libm. The compile-time evaluator uses only `sqrt`, which IEEE 754 rounds
   exactly on every host.
 

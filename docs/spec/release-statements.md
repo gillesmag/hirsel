@@ -222,8 +222,8 @@ Before signing, the host has done all of the following, in this order, for one c
    floor of every ELF file, then the fresh-machine sequence in an empty root.
 4. Packed the release inventory, installed it from that directory with the installer worker
    in a clean container, and passed `tools/toolchain-dist/smoke`.
-5. Checked each archive's `hirsel-build.json` for the commit and an empty patch, and its
-   runtime inventory against the registered targets.
+5. Checked each archive's `hirsel-build.json` for the commit, an empty patch and the
+   record's tag as its `version`, and its runtime inventory against the registered targets.
 6. Uploaded the inventory, downloaded every asset again from its public URL, and compared
    each size and SHA-256 with the values the record binds.
 

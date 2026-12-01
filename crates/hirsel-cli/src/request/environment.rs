@@ -51,7 +51,7 @@ pub(super) fn print_version(compiler: hirsel_core_ids::CompilerIdentity) -> io::
     let executable = compiler_executable()?;
     let installed = Installed::discover(&executable)?;
     let compiler = compiler.0;
-    println!("hirsel {}", version());
+    println!("hirsel {}", version()?);
     println!("compiler {compiler}");
     println!("docs {DOCS_URL}");
     if let Some(installed) = installed {

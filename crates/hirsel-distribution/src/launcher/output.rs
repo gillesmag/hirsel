@@ -32,7 +32,7 @@ pub(super) fn show(
     machine: bool,
 ) -> Result<()> {
     let mut result = json!({"tag":null,"commit":null,"record_sha256":null,"archive_sha256":null,"root":null,"installed":false,
-        "host":HOST,"launcher_version":option_env!("HIRSEL_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))});
+        "host":HOST,"launcher_version":env!("CARGO_PKG_VERSION")});
     let (source, path) = match &winner.source {
         Source::Argument => ("argument", None),
         Source::Environment => ("environment", None),

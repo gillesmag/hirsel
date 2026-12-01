@@ -66,12 +66,13 @@ pub struct HirselVersion {
     core: Core,
 }
 
-/// The version of a build with no embedded release version.
+/// The version of a toolchain outside a release bundle: no build record
+/// stamps one.
 pub const UNRELEASED: &str = "0.0.0-dev";
 
 impl HirselVersion {
-    /// The version of a toolchain built with release version `release` (a
-    /// tag, with or without its `v`); `0.0.0-dev` when none was embedded.
+    /// The version of a toolchain stamped with release version `release` (a
+    /// tag, with or without its `v`); `0.0.0-dev` when none was stamped.
     pub fn from_release(release: Option<&str>) -> Option<Self> {
         let text = release
             .map(|value| value.trim().strip_prefix('v').unwrap_or(value.trim()))
@@ -97,15 +98,6 @@ impl HirselVersion {
             text: text.to_owned(),
             core,
         })
-    }
-
-    /// This toolchain's version.
-    pub fn running() -> &'static Self {
-        static RUNNING: LazyLock<HirselVersion> = LazyLock::new(|| {
-            HirselVersion::from_release(option_env!("HIRSEL_RELEASE_VERSION"))
-                .expect("the embedded release version is MAJOR.MINOR.PATCH[-PRE]")
-        });
-        &RUNNING
     }
 
     pub fn as_str(&self) -> &str {

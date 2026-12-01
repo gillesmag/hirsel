@@ -260,6 +260,10 @@ impl State {
     fn request(&mut self, method: &str, id: &Value, params: &Value) -> Value {
         match (self.phase, method) {
             (Phase::BeforeInitialize, "initialize") if params.is_object() => {
+                let version = match hirsel_core_driver::installation::version() {
+                    Ok(version) => version,
+                    Err(error) => return protocol::error(id, -32603, &error.to_string()),
+                };
                 self.encoding = Encoding::negotiate(params);
                 self.inputs.folders = params["workspaceFolders"]
                     .as_array()
@@ -311,7 +315,7 @@ impl State {
                                 "workspaceFolders": {"supported": true, "changeNotifications": true}
                             }
                         },
-                        "serverInfo": {"name": "Hirsel", "version": hirsel_core_driver::installation::version()}
+                        "serverInfo": {"name": "Hirsel", "version": version}
                     }),
                 )
             }

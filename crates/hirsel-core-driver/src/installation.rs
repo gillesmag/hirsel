@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 mod exec_helper;
 mod prepared;
@@ -327,15 +328,65 @@ fn stage_product<'a>(
 pub const DOCS_URL: &str = "https://hirsel.ai";
 pub const REPOSITORY_URL: &str = "https://github.com/hirsel-lang/hirsel";
 
-/// Full release or pre-release version of this compiler binary; `0.0.0-dev`
-/// for a build with no embedded release version.
-pub fn version() -> &'static str {
-    HirselVersion::running().as_str()
+/// The bundle's build record, `ROOT/hirsel-build.json`, beside the
+/// registration. `tools/toolchain-dist/build` writes it after the bundle is
+/// built; its `version` is the release version.
+pub const BUILD_RECORD: &str = "hirsel-build.json";
+
+/// This toolchain's full release or pre-release version: the `version` its
+/// bundle's build record stamps, or `0.0.0-dev` for a compiler with no build
+/// record (a build outside the release process). The record, not the binary,
+/// carries the version, so every tag built from one commit ships the same
+/// compiler bytes and the same release std.
+pub fn running_version() -> io::Result<&'static HirselVersion> {
+    static RUNNING: LazyLock<Result<HirselVersion, String>> =
+        LazyLock::new(|| stamped_version().map_err(|error| error.to_string()));
+    RUNNING
+        .as_ref()
+        .map_err(|error| io::Error::other(error.clone()))
 }
 
-/// Canonical URL for a specification rule anchor matching this binary's release tag (or `main`).
-pub fn spec_url(spec_file: &str, anchor: &str) -> String {
-    spec_url_for(HirselVersion::running(), spec_file, anchor)
+fn stamped_version() -> io::Result<HirselVersion> {
+    let executable = compiler_executable()?;
+    match Installed::discover(&executable)? {
+        Some(installed) => version_at(&installed.root),
+        None => Ok(HirselVersion::from_release(None).expect("0.0.0-dev is a version")),
+    }
+}
+
+/// The version `root`'s build record stamps; `0.0.0-dev` when it has none.
+pub(crate) fn version_at(root: &Path) -> io::Result<HirselVersion> {
+    #[derive(Deserialize)]
+    struct Stamp {
+        version: String,
+    }
+    let path = root.join(BUILD_RECORD);
+    let bytes = match std::fs::read(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(HirselVersion::from_release(None).expect("0.0.0-dev is a version"));
+        }
+        read => read?,
+    };
+    let invalid = || {
+        io::Error::other(format!(
+            "{} does not stamp a version MAJOR.MINOR.PATCH[-PRE][+BUILD]",
+            path.display()
+        ))
+    };
+    let stamp: Stamp = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+    HirselVersion::from_release(Some(&stamp.version))
+        .filter(|version| version.as_str() == stamp.version)
+        .ok_or_else(invalid)
+}
+
+/// Full release or pre-release version of this toolchain (`running_version`).
+pub fn version() -> io::Result<&'static str> {
+    running_version().map(HirselVersion::as_str)
+}
+
+/// Canonical URL for a specification rule anchor matching this toolchain's release tag (or `main`).
+pub fn spec_url(spec_file: &str, anchor: &str) -> io::Result<String> {
+    Ok(spec_url_for(running_version()?, spec_file, anchor))
 }
 
 pub(crate) fn spec_url_for(version: &HirselVersion, spec_file: &str, anchor: &str) -> String {
@@ -407,7 +458,7 @@ pub fn environment(
         );
     }
     Ok(Environment {
-        version: version(),
+        version: version()?,
         docs: DOCS_URL,
         executable: executable.to_owned(),
         installed_root: installed.map(|i| i.root.clone()),

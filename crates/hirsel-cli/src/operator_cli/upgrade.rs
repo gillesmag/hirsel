@@ -50,8 +50,18 @@ pub(crate) fn version(request: Request<VersionOption>) -> i32 {
         Ok(install) => install,
         Err(failure) => return fail(envelope, failure, machine),
     };
+    let version = match installation::version() {
+        Ok(version) => version,
+        Err(error) => {
+            return fail(
+                envelope,
+                Failure::new(Code::IntegrityFailure, error.to_string()),
+                machine,
+            );
+        }
+    };
     let facts = VersionFacts {
-        version: installation::version(),
+        version,
         commit: install.commit,
         compiler: &hirsel_compiler_id::IDENTITY.0.to_string(),
         toolchain_sha256: install

@@ -274,8 +274,7 @@ def build(tag, commit, work, timings):
         in_builder("python3", "tools/toolchain-dist/build", "--link-local", "--output", prefix,
                    "--work", SHARE / "work/build", env=env)
     with phase("build helpers", timings):
-        built = in_builder(".buck2/bin/buck2", "build", *DIST, "-c",
-                           "hirsel.release_version=" + tag.removeprefix("v"), *HELPERS, "--show-json-output",
+        built = in_builder(".buck2/bin/buck2", "build", *DIST, *HELPERS, "--show-json-output",
                            stdout=subprocess.PIPE, text=True).stdout
         outputs = json.loads(built)
         for target in HELPERS:

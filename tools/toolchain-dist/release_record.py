@@ -53,7 +53,7 @@ def checksums(body):
     return sums
 
 
-def targets(archive, commit):
+def targets(archive, tag, commit):
     files = set()
     docs = {}
     with tarfile.open(archive, "r|gz") as bundle:
@@ -68,6 +68,7 @@ def targets(archive, commit):
     build = docs["hirsel-build.json"]
     check(build["commit"] == commit and build["patch_sha256"] == hashlib.sha256(b"").hexdigest(),
           "archive was built from a different source")
+    check(build.get("version") == tag.removeprefix("v"), "archive stamps a different version")
     runtimes = docs["hirsel-core-toolchain.json"]["runtimes"]
     check(all(row["path"] in files for row in runtimes), "registered runtime absent from archive")
     return sorted({row["target"] for row in runtimes})
@@ -89,7 +90,7 @@ def hosts(tag, commit, directory, sums, qualified):
             assets.append(dict(role=role, host=host, name=helper, sha256=sums[helper]))
             used.add(helper)
         entries.append(dict(host=host, name=name, size=archive.stat().st_size, sha256=digest,
-                            targets=targets(archive, commit), assets=assets))
+                            targets=targets(archive, tag, commit), assets=assets))
     return sorted(entries, key=lambda h: h["host"]), used
 
 

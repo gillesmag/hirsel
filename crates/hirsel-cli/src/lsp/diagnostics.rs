@@ -71,8 +71,12 @@ impl Diagnostic {
         });
         if let Some(code) = &self.code {
             diagnostic["code"] = json!(code);
-            if let Some(rule) = hirsel_core_diag::rule(code) {
-                diagnostic["codeDescription"] = json!({"href": hirsel_core_driver::installation::spec_url(rule.spec_file, rule.anchor)});
+            // `initialize` refused a toolchain whose version is unreadable, so
+            // the spec URL resolves once the server runs.
+            if let Some(href) = hirsel_core_diag::rule(code).and_then(|rule| {
+                hirsel_core_driver::installation::spec_url(rule.spec_file, rule.anchor).ok()
+            }) {
+                diagnostic["codeDescription"] = json!({"href": href});
             }
         }
         if !self.causes.is_empty() {

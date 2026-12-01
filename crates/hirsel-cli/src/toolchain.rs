@@ -147,7 +147,7 @@ pub(crate) fn observe_install(
             executable,
             executable_metadata: &metadata,
             registered_root: installed.map(|installed| installed.root.as_path()),
-            version: installation::version(),
+            version: installation::version()?,
             target: hirsel_core_driver::host::HOST_TARGET.triple(),
         },
         query_managers,

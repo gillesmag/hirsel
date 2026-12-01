@@ -46,8 +46,12 @@ Training checks the retained native hello source and builds it with Cranelift an
 
 The PGO pipeline retains the existing tsrs training structure: instrument, run ordinary source commands, require nonempty profiles, merge, and rebuild with matching symbol metadata.
 
-Set `RELEASE_TAG` for bundle builds and profile training. Use an explicit
-unpublished tag, such as `v0.0.0-local`, for local builds.
+Set `RELEASE_TAG` for bundle builds. Use an explicit unpublished tag, such as
+`v0.0.0-local`, for local builds. The tag reaches only `hirsel-build.json`
+(`version`), written after Buck builds the bundle; the compiler reads its
+version from that record beside it. No build action takes the tag, so every
+tag built from one commit (each canary tick, the nightly and the release)
+reuses the same compiler, release std and bundle actions from the cache.
 
 The x86_64 C toolchain has no glibc sysroot, so the compiler links against the
 glibc of the machine that runs its link. A Linux bundle build or training
@@ -65,8 +69,7 @@ never trains: `--train-profile DIR` writes the BOLT profile beside the PGO one,
 trained on the PGO-use compiler that profile builds, and `--bolt` refuses bytes
 that do not hash to the name. A BOLT profile is valid only for the exact binary
 it was trained on, so `--bolt` requires `--pgo` and the two must come from one
-`--train-profile` run at the same source and `RELEASE_TAG` (the version is
-compiled in). Training and every build print `dist: BOLT input sha256`; the
+`--train-profile` run at the same source. Training and every build print `dist: BOLT input sha256`; the
 digests match when the profile fits. `hirsel-build.json` records
 `profdata_sha256` and `fdata_sha256`. Install the pinned tools with
 `tools/native-toolchain/install --bolt-tools DIR` and put `DIR/bin` on PATH.
@@ -207,7 +210,7 @@ The link kit's stubs hold only the names a Hirsel program may import, so they li
 programs the compiler builds and never a host tool. Every Mach-O is
 built with `MACOSX_DEPLOYMENT_TARGET` from `link_kit.DARWIN_FLOOR` and carries an
 ad-hoc signature. The bundle includes `notices/` and `hirsel-build.json` with the
-compiler, core package and notice digests. Its crate notices cover the compiler,
+version, compiler, core package and notice digests. Its crate notices cover the compiler,
 runtime and Exec helper's Darwin link inputs.
 
 Release smoke compares every registered Darwin runtime archive in the Mac
