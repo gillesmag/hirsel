@@ -2569,7 +2569,7 @@ pub type ScrubReport: send { generation: u64, checked: u64, next: Option[u64], p
 pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error]
 pub fn begin_scrub(mut db: Db) -> Result[Scrub, Error]
 pub fn scrub_step(mut tour: Scrub, budget: u64) -> Result[ScrubReport, Error] waits
-pub type RepairStatus { damaged: u64, repaired: u64, bytes_left: u64, ops_left: u64, ms_left: u64 }
+pub type RepairStatus: send { damaged: u64, repaired: u64, bytes_left: u64, ops_left: u64, ms_left: u64 }
 pub fn repair_status(mut db: Db) -> RepairStatus
 pub fn scrub_repair(mut db: Db) -> Result[Option[Ticket], Error] waits
 ```
