@@ -177,7 +177,7 @@ fn sse_law_render(batch: HttpRenderBatch, previous: Bytes) -> HttpRendered {
 
 fn sse_law_handlers(key: Bytes) -> List[HttpHandlerRoute] {
     let mut handlers: List[HttpHandlerRoute] = list.new()
-    if key == operate_http_law_query_key() {
+    if key == app_http_law_query_key() {
         // A render uses 216 B (128 B image, 32 B event, 32 B isolate cell, 24 B returned pair).
         // A delta retains the 128 B previous image, so its render uses 344 B.
         // The one-row complete stages at 32 + 60 = 92 B. The insert delta stages at
@@ -192,7 +192,7 @@ fn sse_law_handlers(key: Bytes) -> List[HttpHandlerRoute] {
             let mut allowed: List[Bytes] = list.new()
             list.push(mut allowed, std.http.copy_bytes(key))
             list.push(mut handlers, HttpHandlerRoute(method: "GET", path: string.from(path),
-                handler: operate_http_law_managed_query, calls: list.new(), reads: list.new(),
+                handler: app_http_law_managed_query, calls: list.new(), reads: list.new(),
                 subscriptions: take allowed, renderer: Some(take selected), stream_bytes: None,
                 arg_max: 4096u64, body_max: Some(0u64), steps: None))
         }

@@ -192,9 +192,11 @@ fn start_http_relay(c: RelayConfig, key_max: u64, reply_max: u64, with_claims: b
         principal_max) ?=> |_| Overloaded)
 }
 
+type RelayStartError: send = RelayBudget(Capacity) | RelayFailure(Refusal)
+
 fn start_sized_relay(c: RelayConfig, key_max: u64, sizing: (u64, u64, u64), head: Sender[HeadInput],
     pub_to: PublisherPost, clock: Clock, tasks: Tasks, principal_max: u64) -> Result[(Relay, Task[
-    ()]), HttpPlaceError] waits {
+    ()]), RelayStartError] waits {
     let (child_bytes, inbox_size, total) = sizing
     let started: Result[(Relay, Task[()]), Capacity] = bound bytes total {
         let (to, from): (Sender[Relay], Receiver[Relay]) = channel.new(1u64)

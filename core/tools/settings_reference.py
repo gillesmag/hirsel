@@ -29,7 +29,7 @@ DECLARATIONS = (
     "core/programs/platform/local-shards.hirsel", "core/programs/platform/local.hirsel",
     "core/programs/quic/admission.hirsel", "core/programs/quic/connection.hirsel", "core/programs/quic/mtu.hirsel",
     "core/programs/registry/policy-schema.hirsel", "core/programs/rtp/profile.hirsel",
-    "core/programs/runner/runner-operate-http.hirsel", "core/programs/runner/runner-room-relay.hirsel",
+    "core/programs/runner/runner-place-http.hirsel", "core/programs/runner/runner-room-relay.hirsel",
     "core/programs/runner/runner-trigger-context.hirsel", "core/programs/runner/schedule.hirsel",
     "core/programs/search/search.hirsel", "core/programs/sframe/settings.hirsel", "core/programs/srtp/replay.hirsel",
     "core/programs/store/store-api-limits.hirsel", "core/programs/store/store-limits.hirsel",
@@ -258,7 +258,7 @@ def place_references():
     rtp = "core/programs/rtp/profile.hirsel"
     return b"".join(declaration if isinstance(declaration, bytes) else record_reference(*declaration)
                     for declaration in (
-        ("core/programs/runner/runner-operate-http.hirsel", "HttpAllowances", "place", "Runner", "at Place open"),
+        ("core/programs/runner/runner-place-http.hirsel", "HttpAllowances", "place", "Runner", "at Place open"),
         ("core/programs/fleet_kernel/types.hirsel", "Settings", "place.move", "Fleet", "at controller open"),
         ("core/programs/runner/runner-room-relay.hirsel", "RoomRelaySettings", "place", "Runner", "at relay creation"),
         ("core/programs/platform/local-shards.hirsel", "ShardSettings", "host.shards", "Platform", "at in-process host startup"),

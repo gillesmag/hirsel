@@ -13,26 +13,14 @@ fn worker_mint(link: AttemptLink, _h: Producer, ctx: runner.TriggerContext) -> R
         clock: link.clock, tasks: link.tasks, finished: channel.sender(link.finished))))
 }
 
-type ProducerHost: send {
-    config: runner.HttpPlaceConfig[Seed, Producer, AttemptLink],
-    stop: Receiver[()]
-}
-
-fn serve_producer(take host: ProducerHost) -> Result[(), runner.HttpPlaceError] waits {
-    let ProducerHost(config: take cfg, stop: take stop) = take host
-    runner.operate_http(take cfg, take stop)
-}
-
 type ProducerHostRun {
     stop: Sender[()],
     finished: Receiver[bool],
-    run: Task[Result[(), runner.HttpPlaceError]],
-    route_list: Receiver[List[(String, String)]],
-    exchanges: Sender[std.http_front.Exchange]
+    run: Task[Result[runner.Ended, runner.StartError]]
 }
 
-fn start_producer(dir: Dir, c: Clock, random: Random, tasks: Tasks, outside: Net) ->
-    ProducerHostRun {
+fn start_producer(dir: Dir, c: Clock, random: Random, tasks: Tasks, n: Net, outside: Net) ->
+    ProducerHostRun waits {
     let (finished, seen): (Sender[bool], Receiver[bool]) = channel.new(2)
     let auth = runner.Mint(seed: AttemptLink(net: outside, clock: c, tasks,
         finished: take finished), mint: worker_mint, mint_bytes: 65536,
@@ -41,27 +29,18 @@ fn start_producer(dir: Dir, c: Clock, random: Random, tasks: Tasks, outside: Net
     result.unwrap(delivery.allow(mut entries, targets()))
     let drive = runner.TriggerConfig(entries: take entries, author: store.Caller(issuer: 0,
         subject: b"supervisor"))
-    let (routes, route_list): (Sender[List[(String, String)]], Receiver[List[(String, String)]]) =
-        channel.new(1)
-    let (exchanges, incoming): (Sender[std.http_front.Exchange], Receiver[
-        std.http_front.Exchange]) = channel.new(1)
-    let (err, _) = provide.stderr(bytes 0, None)
-    let cfg: runner.HttpPlaceConfig[Seed, Producer, AttemptLink] = runner.HttpPlaceConfig(
-        backing: runner.disk_backing(dir), options: settings(), selection: Reopen,
-        place: code.describe(producer_register), schema: code.describe(producer_schema),
-        front: std.http_front.Front(routes: take routes, exchanges: take incoming),
-        raw: std.router.builder(), managed: list.new(), http: http_config(), err,
-        relay: runner.RelayConfig(http_max: 2, sends_max: 2, positions_max: 2, arg_max: 4096),
-        grants: None, triggers: Some(runner.HttpTriggers(drive: take drive, attempt: take auth)),
-        clock: c, tasks, random, n_place: 4194304, allowances: runner.HttpAllowances(
-        publisher_bytes: Some(8388608), server_bytes: Some(25165824), state_bytes: Some(4194304),
-        request_bytes: Some(1048576), subscription_read_bytes: None, frame_bytes: Some(65536),
-        stream_queue: Some(4)))
-    let (stop, ending): (Sender[()], Receiver[()]) = channel.new(1)
-    let run = task.spawn(tasks, bytes 134217728, ProducerHost(config: take cfg, stop: take ending),
-        serve_producer)
-    ProducerHostRun(stop: take stop, finished: take seen, run: take run,
-        route_list: take route_list, exchanges: take exchanges)
+    let grants: runner.Grants[Seed, Producer, AttemptLink] = runner.Grants(attempt: Some(take auth),
+        call: None, claim: None, bind: None)
+    let cfg: runner.PlaceConfig[Seed, Producer, AttemptLink] = runner.PlaceConfig(startup: None,
+        backing: runner.disk_backing(dir), sizes: settings().settings, selection: Reopen,
+        place: code.describe(producer_register), n_place: 4194304, schema: code.describe(
+        producer_schema), session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),
+        max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(8388608), listen: Tcp(
+        std.net.localhost(0u16)), net: n, tasks, clock: c, random, stop: runner.Stop(lag_ms: 1u64,
+        grace_ms: 2000u64), wire: None, grants: Some(take grants), triggers: Some(take drive),
+        idle: None, http: None)
+    let Server(stop: take stop, head: take run, ..) = start_place(take cfg)
+    ProducerHostRun(stop: take stop, finished: take seen, run: take run)
 }
 
 type HeldReply: send {
@@ -131,8 +110,8 @@ fn request_at(c: Clock, from: Receiver[Bytes], path: String) -> bool waits {
     true
 }
 
-fn worker_recovery(root: Dir, c: Clock, r: Random, tasks: Tasks, verified: delivery.Proof) ->
-    Result[(), store.Error] waits {
+fn worker_recovery(root: Dir, c: Clock, r: Random, tasks: Tasks, n: Net,
+    verified: delivery.Proof) -> Result[(), store.Error] waits {
     let dir = directory(root)
     let mut db = store.open(tasks, dir, c, r, settings())?
     let h = store.bind_declaration(mut db, Migrate, producer_schema)?
@@ -152,9 +131,8 @@ fn worker_recovery(root: Dir, c: Clock, r: Random, tasks: Tasks, verified: deliv
         let (reply, receive_reply): (Sender[Bytes], Receiver[Bytes]) = channel.new(1)
         let peer = task.spawn(tasks, bytes 1048576, HeldReply(port: take port, seen: take notify,
             reply: take receive_reply), serve_reply)
-        let host = start_producer(dir, c, r, tasks, net)
-        let ProducerHostRun(stop: take stop, finished: take completed, run: take run,
-            route_list: take routes, exchanges: take exchanges) = take host
+        let host = start_producer(dir, c, r, tasks, n, net)
+        let ProducerHostRun(stop: take stop, finished: take completed, run: take run) = take host
         if !request_at(c, arrived, if boundary == 0 {
             "POST /receive "
         } else {
@@ -162,8 +140,7 @@ fn worker_recovery(root: Dir, c: Clock, r: Random, tasks: Tasks, verified: deliv
         }) {
             let _ = channel.try_send(stop, ())
             match task.join(take run) {
-                Ok(Error(PlaceStart(problem))) => fail(runner.start_text(problem)),
-                Ok(Error(_)) => fail("producer HTTP startup"),
+                Ok(Error(problem)) => fail(runner.start_text(problem)),
                 Error(_) => fail("producer task fault"),
                 _ => (),
             }
@@ -209,11 +186,11 @@ fn worker_recovery(root: Dir, c: Clock, r: Random, tasks: Tasks, verified: deliv
             result.unwrap(channel.send(reply, take bytes_out))
             require(result.unwrap(channel.receive(completed)), "recorded worker fold failed")
             result.unwrap(channel.send(stop, ()))
-            result.unwrap(result.unwrap(task.join(take run)))
+            let Ok(Ok(Stopped(_))) = task.join(take run) else {
+                fail("the producer did not stop in order")
+            }
             result.unwrap(task.join(take peer))
         }
-        let _ = take routes
-        let _ = take exchanges
         let mut inspected = store.open(tasks, dir, c, r, settings())?
         let schema = store.bind_declaration(mut inspected, Open, producer_schema)?
         let observed = work(inspected, schema, Target(b"A"))

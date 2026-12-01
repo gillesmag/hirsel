@@ -515,7 +515,7 @@ body, annex and group objects in the recipe inventory. Exact-closure admission r
 under Serve, verifies the identities derived from the Serve code and walks their dependencies.
 Admission refuses a Program root recorded with a placement, a Place root recorded as Program,
 and a Place binding whose identities or addresses differ from the checked members.
-A Program may start Places internally with Runner's operate, operate_http or
+A Program may start Places internally with Runner's operate or
 place_head_selected. Each start runs the Place's registration once, in the calling task, and
 adopts the resulting table (PACK-17). The Place's head, publisher and serving
 tasks call that table by its handle, and no task registers again.

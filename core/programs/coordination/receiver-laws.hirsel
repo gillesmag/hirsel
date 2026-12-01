@@ -110,21 +110,57 @@ fn mint(seed: jwtbind.Grant, _h: ReceiverTables, _in: ()) -> Result[jwtbind.Gran
     Ok(jwtbind.share(seed))
 }
 
-type ReceiverServer: send {
-    config: runner.HttpPlaceConfig[jwtbind.Grant, ReceiverTables, jwtbind.Grant],
-    stop: Receiver[()]
+type Hosted[G: send, H: shareable + inert + send, S: send]: send {
+    config: runner.PlaceConfig[G, H, S],
+    stop: Receiver[()],
+    status: Latest[runner.Status],
+    watch: Sender[Receiver[runner.Phase]]
 }
 
-fn serve(take job: ReceiverServer) -> Result[(), runner.HttpPlaceError] waits {
-    let ReceiverServer(config: take config, stop: take stop) = take job
-    runner.operate_http(take config, take stop)
+fn host_place[G: send, H: shareable + inert + send, S: send](take job: Hosted[G, H, S]) -> Result[
+    runner.Ended, runner.StartError] waits {
+    let Hosted(config: take config, stop: take stop, status: take status, watch: take watch) =
+        take job
+    runner.operate(take config, take stop, status, Some(take watch))
 }
 
 type Server {
     addr: Addr,
     stop: Sender[()],
-    head: Task[Result[(), runner.HttpPlaceError]],
-    front: runner.LocalHttpFront
+    head: Task[Result[runner.Ended, runner.StartError]]
+}
+
+// Runs the Place under `runner.operate` on its own directory and returns once it is Ready.
+fn start_place[G: send, H: shareable + inert + send, S: send](take config: runner.PlaceConfig[G, H,
+    S]) -> Server waits {
+    let tasks = config.tasks
+    let (stop, ending): (Sender[()], Receiver[()]) = channel.new(1)
+    let (watch, watching): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
+        channel.new(1)
+    let status = result.unwrap(runner.status_root())
+    let need = match runner.operate_task_bytes(config) {
+        Ok(n) => n,
+        Error(problem) => fail(runner.start_text(problem)),
+    }
+    let run: fn(take Hosted[G, H, S]) -> Result[runner.Ended, runner.StartError] waits = host_place
+    let head = task.spawn(tasks, bytes need, Hosted(config: take config, stop: take ending,
+        status: latest.handle(status), watch: take watch), run)
+    let mut ready = false
+    if let Ok(take phases) = channel.receive(watching) {
+        while let Ok(phase) = channel.receive(phases) {
+            if let Ready = phase {
+                ready = true
+                break
+            }
+        }
+    }
+    if !ready {
+        match task.join(take head) {
+            Ok(Error(problem)) => fail(runner.start_text(problem)),
+            _ => fail("the Place ended before it was Ready"),
+        }
+    }
+    Server(addr: option.unwrap(latest.read(status).addr), stop: take stop, head: take head)
 }
 
 fn http_config() -> std.http.Config {
@@ -140,39 +176,37 @@ fn http_config() -> std.http.Config {
 
 fn start_receiver(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, g: jwtbind.Grant) ->
     Server waits {
-    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0), 8))
-    let http = http_config()
-    let (take session_front, take front_owner) = result.unwrap(runner.local_http_front(
-        take listener, tasks, c, http, runner.FrontFunding(frame_limit: 16384u64,
-        row_bytes: 16356u64, group_bytes: 4194304u64, reader_bytes: 262144u64,
-        writer_bytes: 131072u64, service_bytes: 262144u64)))
-    let grants = runner.HttpGrants(check: runner.wire(code.describe(jwtbind.bind), 524288,
-        runner.DEFAULT_STEPS), bind: runner.Mint(seed: jwtbind.share(g), mint: mint,
-        mint_bytes: 524288, mint_steps: runner.DEFAULT_STEPS), claim: Some(runner.Mint(
+    let grants: runner.Grants[jwtbind.Grant, ReceiverTables, jwtbind.Grant] = runner.Grants(
+        attempt: None, call: None, claim: Some(runner.Mint(seed: jwtbind.share(g), mint: mint,
+        mint_bytes: 524288, mint_steps: runner.DEFAULT_STEPS)), bind: Some(runner.Mint(
         seed: jwtbind.share(g), mint: mint, mint_bytes: 524288, mint_steps: runner.DEFAULT_STEPS)))
-    let mut opening = settings()
+    let mut sizes = settings().settings
     // Each open keyed claim reserves enough resident pages for its terminal write.
-    opening.settings.resident_limit = Some(16777216)
+    sizes.resident_limit = Some(16777216)
     let (err, _) = provide.stderr(bytes 0, None)
-    let config = runner.HttpPlaceConfig(backing: runner.disk_backing(dir), options: take opening,
-        selection: Reopen, place: code.describe(receiver_register), schema: code.describe(
-        receiver_schema), front: take session_front, raw: std.router.builder(), managed: list.new(),
-        http: take http, err, relay: runner.RelayConfig(http_max: 2, sends_max: 2, positions_max: 2,
-        arg_max: 262144), grants: Some(take grants), triggers: None, clock: c, tasks, random: r,
-        n_place: 4194304, allowances: runner.HttpAllowances(publisher_bytes: Some(8388608),
+    let app: runner.PlaceHttp[jwtbind.Grant, ReceiverTables] = runner.PlaceHttp(
+        raw: std.router.builder(), managed: list.new(), http: http_config(), err,
+        relay: runner.RelayConfig(http_max: 2, sends_max: 2, positions_max: 2, arg_max: 262144),
         server_bytes: Some(25165824), state_bytes: Some(4194304), request_bytes: Some(1048576),
-        subscription_read_bytes: None, frame_bytes: Some(65536), stream_queue: Some(4)))
-    let (stop, ending): (Sender[()], Receiver[()]) = channel.new(1)
-    let head = task.spawn(tasks, bytes 134217728, ReceiverServer(config: take config,
-        stop: take ending), serve)
-    Server(addr, stop: take stop, head: take head, front: take front_owner)
+        subscription_read_bytes: None, frame_bytes: Some(65536), stream_queue: Some(4))
+    let config: runner.PlaceConfig[jwtbind.Grant, ReceiverTables, jwtbind.Grant] =
+        runner.PlaceConfig(startup: None, backing: runner.disk_backing(dir), sizes: take sizes,
+        selection: Reopen, place: code.describe(receiver_register), n_place: 4194304,
+        schema: code.describe(receiver_schema), session: runner.wire_defaults(262144u64,
+        std.http_origin.native_origin()), max_sessions: 2u64, proxies: list.new(),
+        publisher_bytes: Some(8388608), listen: Tcp(std.net.localhost(0u16)), net: n, tasks,
+        clock: c, random: r, stop: runner.Stop(lag_ms: 1u64, grace_ms: 2000u64), wire: Some(
+        runner.wire(code.describe(jwtbind.bind), 524288, runner.DEFAULT_STEPS)), grants: Some(
+        take grants), triggers: None, idle: None, http: Some(take app))
+    start_place(take config)
 }
 
 fn stop_receiver(take server: Server) waits {
-    let Server(stop: take stop, head: take head, front: take owner, ..) = take server
+    let Server(stop: take stop, head: take head, ..) = take server
     result.unwrap(channel.send(stop, ()))
-    result.unwrap(result.unwrap(task.join(take head)))
-    let _ = take owner
+    let Ok(Ok(Stopped(_))) = task.join(take head) else {
+        fail("the receiver did not stop in order")
+    }
 }
 
 const PUBLIC_KEYS: String =

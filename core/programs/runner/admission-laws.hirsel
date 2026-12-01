@@ -1272,18 +1272,14 @@ fn stream_close_place(mut r: Registry[(), SseLawTables]) -> Result[(), RegisterE
 }
 
 /// bug: A managed stream's writer can close its response inside a declared chunk, so the observer never sees the admitted snapshots or the cleanup that follows them.
-/// oracle: HTTP B-9 requires whole groups in each delivered batch, and RUNNER-SPEC §3 "Session hooks" requires durable cleanup after a peer disconnect and a forced result when a live writer outlasts drain.
+/// oracle: HTTP B-9 requires whole groups in each delivered batch, and RUNNER-SPEC §3 "Session hooks" requires durable cleanup after a peer disconnect; RUNNER-SPEC §3 cuts an app exchange still open at `http.drain_ms`, so the Place ends inside its grace.
 @test
 fn lifecycle_stream_cancellation(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
     String] waits {
-    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
-    let (take listener_front, take _listener_owner) = http_law_front(take listener, tasks, c,
-        operate_http_law_http())
-    let mut cfg = operate_http_law_config(c, r, tasks, operate_http_law_http(), take listener_front)
+    let mut cfg = app_http_law_config(c, r, tasks, n, app_http_law_app(app_http_law_http()))
     cfg.place = code.describe(stream_close_place)
-    let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let server = task.spawn(tasks, bytes 50331648u64, HttpOperateLaw(config: take cfg,
-        stop: take stopping), operate_http_law_run)
+    let served = result.unwrap(fixture.start(take cfg, 5000u64))
+    let addr = app_http_law_addr(served)
     let mut observer = sse_law_dial(n, c, addr, "/events", false)
     result.unwrap(std.http_client.finish_request(mut observer, 65536u64))
     if sse_law_event(mut observer) != sse_law_vector(B9_EMPTY, 2u64) {
@@ -1298,28 +1294,24 @@ fn lifecycle_stream_cancellation(c: Clock, r: Random, tasks: Tasks, n: Net) -> R
     if sse_law_event(mut observer) != sse_law_vector(B9_INSERTED, 4u64) {
         return Error("peer cancellation did not publish its cleanup")
     }
-    result.unwrap(channel.send(stop, ()))
-    result.unwrap(result.unwrap(task.join(take server)))
+    app_http_law_end(take served)
     std.http_client.close(take observer)
-    let (take next_listener, next_addr) = result.unwrap(host.listen(n, std.net.localhost(0u16),
-        8u16))
-    let (take next_listener_front, take _next_listener_owner) = http_law_front(take next_listener,
-        tasks, c, operate_http_law_http())
-    let mut next = operate_http_law_config(c, r, tasks, operate_http_law_http(),
-        take next_listener_front)
+    // A stream still open at a zero drain is cut at the stop, so it cannot hold the Place
+    // open past its grace.
+    let mut undrained = app_http_law_http()
+    undrained.drain_ms = 0u64
+    let mut next = app_http_law_config(c, r, tasks, n, app_http_law_app(undrained))
     next.place = code.describe(stream_close_place)
-    next.http.drain_ms = 0u64
-    let (force, forced): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let again = task.spawn(tasks, bytes 50331648u64, HttpOperateLaw(config: take next,
-        stop: take forced), operate_http_law_run)
+    let again = result.unwrap(fixture.start(take next, 5000u64))
+    let next_addr = app_http_law_addr(again)
     let mut live = sse_law_dial(n, c, next_addr, "/events", false)
     result.unwrap(std.http_client.finish_request(mut live, 65536u64))
     if sse_law_event(mut live) != sse_law_vector(B9_EMPTY, 2u64) {
-        return Error("forced stream never entered its admitted session")
+        return Error("undrained stream never entered its admitted session")
     }
-    result.unwrap(channel.send(force, ()))
-    if let Ok(Error(Forced)) = task.join(take again) {} else {
-        return Error("open HTTP stream reported a clean stop at its expired deadline")
+    match fixture.end(take again, 5000u64) {
+        Ok(Stopped(_)) => (),
+        _ => return Error("an open HTTP stream held the Place past its drain"),
     }
     std.http_client.close(take live)
     Ok(())

@@ -22,7 +22,8 @@ fn shared_http(method: String, path: String) -> runner.PlaceHttp[Probe, Hd] {
     runner.PlaceHttp(raw: take raw, managed: list.new(), http: take limits, err: err,
         relay: runner.RelayConfig(http_max: 4u64, sends_max: 4u64, positions_max: 4u64,
         arg_max: 4096u64), server_bytes: Some(16777216u64), state_bytes: Some(2097152u64),
-        request_bytes: Some(65536u64), frame_bytes: Some(65536u64), stream_queue: Some(4u64))
+        request_bytes: Some(65536u64), subscription_read_bytes: None, frame_bytes: Some(65536u64),
+        stream_queue: Some(4u64))
 }
 
 fn shared_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, report: Sender[u64],

@@ -90,62 +90,46 @@ fn webhook_trigger_client(take client: WebhookTriggerClient) -> bool waits {
         duplicate.replayed
 }
 
-fn webhook_trigger_config(c: Clock, r: Random, tasks: Tasks, take front: std.http_front.Front,
-    take ack: Sender[u64]) -> HttpPlaceConfig[WebhookTriggerGrant, TriggerLawTables, Sender[u64]] {
+fn webhook_trigger_config(c: Clock, r: Random, tasks: Tasks, n: Net, take ack: Sender[u64]) ->
+    PlaceConfig[WebhookTriggerGrant, TriggerLawTables, Sender[u64]] {
     let bind_mint = Mint(seed: channel.sender(ack), mint: webhook_front_mint, mint_bytes: 8192,
         mint_steps: DEFAULT_STEPS)
     let claim_mint = Mint(seed: channel.sender(ack), mint: webhook_front_mint, mint_bytes: 8192,
         mint_steps: DEFAULT_STEPS)
-    let grants = HttpGrants(check: wire(code.describe(webhook_trigger_wire), 8192, DEFAULT_STEPS),
-        bind: take bind_mint, claim: Some(take claim_mint))
     let trigger_mint = Mint(seed: take ack, mint: webhook_trigger_mint, mint_bytes: 65536,
         mint_steps: DEFAULT_STEPS)
-    let triggering = HttpTriggers(drive: trigger_law_config(webhook_trigger_entries()),
-        attempt: take trigger_mint)
-    // The Store share funds the keyed claim and its terminal reply reserve (HTTP K-7).
-    // The HTTP server, publisher and trigger head share the rest of the 64 MiB test root
-    // with the law's own Front and client, so the server takes 8 MiB.
-    let config: HttpPlaceConfig[WebhookTriggerGrant, TriggerLawTables, Sender[u64]] =
-        HttpPlaceConfig(backing: memory_backing(), options: store.writer_opening(Memory, 33554432,
-        store.default_settings()), selection: Reopen, place: code.describe(webhook_trigger_place),
-        schema: code.describe(trigger_law_schema), front: take front, raw: std.router.builder(),
+    let app: PlaceHttp[WebhookTriggerGrant, TriggerLawTables] = PlaceHttp(raw: std.router.builder(),
         managed: list.new(), http: http_law_config(), err: http_law_log(), relay: RelayConfig(
-        http_max: 2, sends_max: 2, positions_max: 2, arg_max: 4096), grants: Some(take grants),
-        triggers: Some(take triggering), clock: c, tasks, random: r, n_place: HTTP_LAW_PLACE_BYTES,
-        allowances: HttpAllowances(publisher_bytes: Some(8388608), server_bytes: Some(8388608),
+        http_max: 2, sends_max: 2, positions_max: 2, arg_max: 4096), server_bytes: Some(8388608),
         state_bytes: Some(2097152), request_bytes: Some(65536), subscription_read_bytes: None,
-        frame_bytes: Some(65536), stream_queue: Some(4)))
-    take config
-}
-
-@test
-fn http_trigger_tables_require_drive(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
-    ()] waits {
-    let (take listener, _) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
-    let (ack, _): (Sender[u64], Receiver[u64]) = channel.new(1)
-    let (take front, take _front_owner) = http_law_front(take listener, tasks, c, http_law_config())
-    let mut config = webhook_trigger_config(c, r, tasks, take front, take ack)
-    config.triggers = None
-    let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1)
-    result.unwrap(channel.send(stop, ()))
-    match operate_http(take config, take stopping) {
-        Error(PlaceStart(Open(Store(Missing(reason))))) if reason == "HTTP trigger drive" => Ok(()),
-        _ => fail("HTTP Place accepted declared trigger tables without a drive"),
-    }
+        frame_bytes: Some(65536), stream_queue: Some(4))
+    PlaceConfig(startup: None, backing: memory_backing(), sizes: store.default_settings(),
+        selection: Current(0), place: code.describe(webhook_trigger_place),
+        n_place: HTTP_LAW_PLACE_BYTES, schema: code.describe(trigger_law_schema),
+        session: wire_defaults(262144, std.http_origin.native_origin()), max_sessions: 4,
+        proxies: list.new(), publisher_bytes: Some(8388608), listen: Tcp(std.net.localhost(0u16)),
+        net: n, tasks, clock: c, random: r, stop: Stop(lag_ms: 1, grace_ms: 2000), wire: Some(wire(
+        code.describe(webhook_trigger_wire), 8192, DEFAULT_STEPS)), grants: Some(Grants(
+        attempt: Some(take trigger_mint), call: None, claim: Some(take claim_mint), bind: Some(
+        take bind_mint))), triggers: Some(trigger_law_config(webhook_trigger_entries())),
+        idle: None, http: Some(take app))
 }
 
 @test
 fn webhook_executes_trigger_on_http_head(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
     ()] waits {
-    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
     let (ack, seen): (Sender[u64], Receiver[u64]) = channel.new(1)
-    let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1)
-    let client = WebhookTriggerClient(addr, net: n, clock: c, ack: take seen, stop: take stop)
-    let running = task.spawn(tasks, bytes 1048576, take client, webhook_trigger_client)
-    let (take front, take _front_owner) = http_law_front(take listener, tasks, c, http_law_config())
-    let config = webhook_trigger_config(c, r, tasks, take front, take ack)
-    result.unwrap(operate_http(take config, take stopping))
-    if !result.unwrap(task.join(take running)) {
+    let served = result.unwrap(fixture.start(webhook_trigger_config(c, r, tasks, n, take ack),
+        5000))
+    let addr = option.unwrap(fixture.status(served).addr)
+    let (stop, _stopped): (Sender[()], Receiver[()]) = channel.new(1)
+    let delivered = webhook_trigger_client(WebhookTriggerClient(addr, net: n, clock: c,
+        ack: take seen, stop: take stop))
+    match result.unwrap(fixture.end(take served, 5000)) {
+        Stopped(_) => (),
+        _ => fail("the Place did not stop in order"),
+    }
+    if !delivered {
         fail("keyed webhook did not execute its granted trigger on the HTTP head")
     }
     Ok(())

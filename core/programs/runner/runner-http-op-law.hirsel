@@ -328,46 +328,6 @@ fn http_op_cycle(directory: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, plac
     stage: u8, birth: u64) waits {
     let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     let mut db = result.unwrap(store.open(tasks, directory, c, r, options))
-    if stage == 2u8 {
-        let reg = result.unwrap(placed(place, HTTP_LAW_PLACE_BYTES))
-        let cfg = RelayConfig(http_max: 1u64, sends_max: 1u64, positions_max: 2u64, arg_max: 16u64)
-        let current = relay_key_max(reg.t, list.len(reg.t.rows))
-        let prior = result.unwrap(prior_http_activation(db, Install(fate.none())))
-        let before = result.unwrap(current_description(db))
-        let mut expected = current
-        let Some(previous) = view prior else {
-            fail("the second install must have a predecessor")
-        }
-        for entry in previous.exported {
-            expected = order.max(expected, list.len(http_law_key(entry)))
-        }
-        if expected <= current {
-            fail("the predecessor must own the longer key")
-        }
-        let (_, _, exact) = option.unwrap(sized_relay(cfg, expected, DEFAULT_REPLY_MAX, false))
-        let grant = result.unwrap(http_relay_grant(options, true, cfg, current, DEFAULT_REPLY_MAX,
-            false))
-        let (_, _, upper) = option.unwrap(sized_relay(cfg, store.VALUE_LIMIT, REPLY_CEILING, false))
-        if grant != upper || exact > grant {
-            fail("the pre-open grant must fund any admitted predecessor")
-        }
-        let (head, _): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
-        let mail = result.unwrap(mailbox(1u64, RowsOnly))
-        let Error(RelayBudget(cap)) = reserve_open_relay(reg, prior, cfg, exact - 1u64, head,
-            mail.to, c, tasks, 1u64) else {
-            fail("a one-byte-short exact grant must refuse before activation")
-        }
-        if cap.requested != exact || cap.available != exact - 1u64 || result.unwrap(
-            current_description(db)) != before {
-            fail("exact relay refusal must preserve the persisted activation and report its charge")
-        }
-        let (used, _, take owner) = result.unwrap(reserve_open_relay(reg, prior, cfg, grant, head,
-            mail.to, c, tasks, 1u64))
-        if used != exact {
-            fail("the relay must debit the exact predecessor charge")
-        }
-        let _ = task.cancel_join(take owner)
-    }
     let prepared = head_prepare(mut db, Install(fate.none()), false, place, code.describe(
         http_law_schema), HTTP_LAW_PLACE_BYTES, tasks)
     let (take registered, take handles, _) = match take prepared {

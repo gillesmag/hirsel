@@ -42,20 +42,18 @@ fn stream_law_handler(req: std.http.Request, _scratch: Region, mut body: std.htt
 
 @test
 fn http_stream_route_round_trip(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
-    let mut cfg = operate_http_law_http()
+    let mut cfg = app_http_law_http()
     cfg.body_max = 512u64
     cfg.handler_bytes = 16384u64
-    let (take listener_front, take _listener_owner) = http_law_front(take listener, tasks, c, cfg)
-    let mut place = operate_http_law_config(c, r, tasks, cfg, take listener_front)
-    place.allowances.request_bytes = Some(cfg.handler_bytes)
-    result.unwrap(std.router.add(mut place.raw, "POST", "/transfer", http_stream_route(
+    let mut app = app_http_law_app(cfg)
+    app.request_bytes = Some(cfg.handler_bytes)
+    result.unwrap(std.router.add(mut app.raw, "POST", "/transfer", http_stream_route(
         stream_law_handler, Some(STREAM_LAW_TOTAL), 65536u64)))
-    result.unwrap(std.router.add(mut place.raw, "POST", "/small", http_stream_route(
+    result.unwrap(std.router.add(mut app.raw, "POST", "/small", http_stream_route(
         stream_law_handler, Some(32u64), 65536u64)))
-    let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let server = task.spawn(tasks, bytes 50331648u64, HttpOperateLaw(config: take place,
-        stop: take stopping), operate_http_law_run)
+    let served = result.unwrap(fixture.start(app_http_law_config(c, r, tasks, n, take app),
+        5000u64))
+    let addr = app_http_law_addr(served)
     let req = std.http_client.Request(method: "POST", target: "/transfer", headers: list.new(),
         body: Chunked)
     let mut client = result.unwrap(std.http_client.dial(n, addr, "a", c, req,
@@ -108,7 +106,6 @@ fn http_stream_route_round_trip(c: Clock, r: Random, tasks: Tasks, n: Net) -> Re
     if tight.status != 413u16 {
         fail("tight stream route accepted a 33-byte chunk at its 32-byte limit")
     }
-    result.unwrap(channel.send(stop, ()))
-    result.unwrap(result.unwrap(task.join(take server)))
+    app_http_law_end(take served)
     Ok(())
 }

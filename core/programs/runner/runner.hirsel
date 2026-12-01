@@ -256,7 +256,7 @@ pub fn operate[G: send, H: shareable + inert + send, S: send](take p: PlaceConfi
     let mut made = activate(p)
     let held = launch_n_place(p)
     let ended = operate_with_report(mut made, take p, InUnit(take stop), status, take watching,
-        None, None, held)
+        None, None, held, operator.defaults())
     release_activation(take made)
     take ended
 }
@@ -267,7 +267,7 @@ pub fn operate_report[G: send, H: shareable + inert + send, S: send](take p: Pla
     let mut made = activate(p)
     let held = launch_n_place(p)
     let ended = operate_with_report(mut made, take p, InUnit(take stop), status, take watching,
-        None, Some(errors), held)
+        None, Some(errors), held, operator.defaults())
     release_activation(take made)
     take ended
 }
@@ -279,7 +279,7 @@ pub fn operate_sharded[G: send, H: shareable + inert + send, S: send](take made:
     take observer: StatusObserver) -> Result[Ended, StartError] waits {
     let mut owned = take made
     let ended = operate_with_report(mut owned, take p, FromUnit(take stop), status, None, Some(
-        take observer), None, 0u64)
+        take observer), None, 0u64, operator.defaults())
     release_activation(take owned)
     take ended
 }

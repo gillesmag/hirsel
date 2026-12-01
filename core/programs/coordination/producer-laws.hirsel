@@ -272,5 +272,5 @@ fn fanout_publication(root: Dir, c: Clock, r: Random, tasks: Tasks, net: Net) ->
         "recipient effects differ from frozen obligations")
     let _ = take auth_hand
     store.close(take sink)?
-    worker_recovery(root, c, r, tasks, pa)
+    worker_recovery(root, c, r, tasks, net, pa)
 }

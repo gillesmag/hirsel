@@ -603,35 +603,11 @@ fn insufficient_operate(take cfg: PlaceConfig[(), (), ()]) -> StartError waits {
     }
 }
 
-fn fleet_http_refusal(take input: ()) -> StartError {
-    // Fleet's startup had 64 KiB live in a 16 MiB host. Price an HTTP admission
-    // of the same size (including the publisher and server task records).
-    let held: Bytes = list.with_capacity(65536)
-    let records = option.unwrap(charge.task(bytes[()], 0)) + option.unwrap(charge.task(bytes[Result[
-        (), HttpPlaceError]], 0))
-    let Error(cap) = check_http_place_grant(19276368 - records, 0, 0, 0, 0, 0) else {
-        fail("Fleet's 16 MiB child accepted a larger reservation")
-    }
-    if list.capacity(held) != 65536 {
-        fail("missing live reservation")
-    }
-    hosting_shortage(cap)
-}
-
 /// bug: a refusal returned from a child told the parent to rebuild the executable.
 /// oracle: the refusing grant travels through join. The wire reservation grows by the pool
 /// delta. The Memory writer needs its 1 MiB resident, 1 MiB keep, two directory banks and walk.
 @test
 fn startup_binding_grant(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), String] waits {
-    let legacy = task.spawn(tasks, bytes 16777216, (), fleet_http_refusal)
-    let fleet = result.unwrap(task.join(take legacy))
-    let Full(f) = view fleet else {
-        return Error(start_text(fleet))
-    }
-    if f.grant != HostingTask || f.requested != 19276368 || f.available != 16711680 || f.minimum !=
-        19276368 + 65536 {
-        return Error(start_text(fleet))
-    }
     let mut child_cfg = budget_config(memory_backing(), c, r, tasks, n)
     child_cfg.session.n_pool = 33554432
     let child = task.spawn(tasks, bytes 16777216, take child_cfg, insufficient_operate)

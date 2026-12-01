@@ -8,10 +8,12 @@ pub type PlaceHttp[G: send, H: shareable + inert + send]: send {
     relay: RelayConfig,
     /// Required positive server grant in bytes. It must cover the relay, supervisors, connections and handovers.
     server_bytes: Option[u64],
-    /// Required positive factory grant per connection, in bytes. It must cover replay of the Place registration.
+    /// Required positive factory grant per connection, in bytes. It must cover the connection's adapters over the Place registration.
     state_bytes: Option[u64],
     /// Required positive request grant in bytes, up to the HTTP handler's allowance.
     request_bytes: Option[u64],
+    /// Optional bytes that one HTTP subscription or one-shot read holds in the publisher while it lives: its view's read set, CoverSet and last value. The default is `place.publisher_bytes` divided by the subscription slots (`reads_max` plus the stream slots plus one retiring session), and a supplied value must be from 1 through that quotient. A view that needs more is refused with HTTP 503, naming this setting, its limit and the view's actual size.
+    subscription_read_bytes: Option[u64],
     /// Required positive maximum frame size in bytes. The publisher must fund every admitted read and subscription frame.
     frame_bytes: Option[u64],
     /// Required queued stream deliveries, from zero through four.
@@ -31,7 +33,8 @@ fn place_http_funding[G: send, H: shareable + inert + send](settings: operator.B
     publishing: Option[u64], app: PlaceHttp[G, H]) -> Result[HttpFunding, StartError] {
     let supplied = HttpAllowances(publisher_bytes: publishing, server_bytes: app.server_bytes,
         state_bytes: app.state_bytes, request_bytes: app.request_bytes,
-        subscription_read_bytes: None, frame_bytes: app.frame_bytes, stream_queue: app.stream_queue)
+        subscription_read_bytes: app.subscription_read_bytes, frame_bytes: app.frame_bytes,
+        stream_queue: app.stream_queue)
     let selected = operator.place_allowances(settings, supplied) ?=> DuplicateSetting
     http_funding(selected)
 }
@@ -54,7 +57,7 @@ fn place_http_bytes[G: send, H: shareable + inert + send](app: Option[PlaceHttp[
         }, part.http.sockets_max),
         None => return Ok(0u64),
     }
-    let Some(task_bytes) = charge.task(bytes[Result[(), HttpPlaceError]], server) else {
+    let Some(task_bytes) = charge.task(bytes[Result[(), HttpServeError]], server) else {
         return Error(Capacity(requested: server, available: 0u64))
     }
     let shared = place_front_bytes(owners, sockets, max_frame)?
@@ -164,8 +167,20 @@ fn prepare_place_http[G: send, H: shareable + inert + send](db: store.Db, mut re
         return Error(Exceeds(Bound(name: "place.stream_queue", value: funds.stream_queue,
             limit: 4u64)))
     }
-    if let Error(_) = check_http_config(http, has_subscriptions, funds.stream_queue) {
-        return Error(Missing("HTTP configuration"))
+    match check_http_config(http, has_subscriptions, funds.stream_queue) {
+        Ok(()) => (),
+        Error(HandoffBudget(over)) => {
+            let needed = match int.checked_add(over.out_cap, over.state_max) {
+                Some(sum) => match charge.round(sum) {
+                    Some(rounded) => rounded,
+                    None => 0xffffffffffffffffu64,
+                },
+                None => 0xffffffffffffffffu64,
+            }
+            return Error(Exceeds(Bound(name: "http.handler_bytes", value: needed,
+                limit: over.handler_bytes)))
+        },
+        Error(Transport(_)) => return Error(Missing("HTTP configuration")),
     }
     if funds.request_bytes > http.handler_bytes {
         return Error(Exceeds(Bound(name: "place.request_bytes", value: funds.request_bytes,
@@ -273,7 +288,7 @@ fn prepare_place_http[G: send, H: shareable + inert + send](db: store.Db, mut re
 }
 
 type PlaceHttpTasks {
-    server: Task[Result[(), HttpPlaceError]],
+    server: Task[Result[(), HttpServeError]],
     relaying: Task[()],
     stopping: Sender[u64],
 }
@@ -297,7 +312,8 @@ fn start_place_http[G: send, H: shareable + inert + send](take app: ServeHttp[G,
     let (take endpoint, take relaying) = match start_sized_relay(relay, relay_key, relay_sizing,
         head, pub_to, clock, tasks, principal_max) {
         Ok(take started) => take started,
-        Error(_) => return Error(Missing("HTTP relay")),
+        Error(RelayBudget(cap)) => return Error(hosting_shortage(cap)),
+        Error(RelayFailure(_)) => return Error(Missing("HTTP relay")),
     }
     let reads = http_read_labels(pub_to, take labels, funds.frame_bytes, read_bytes, err, held)
     let mut sessions = session_owner(handle, seed)
@@ -307,8 +323,8 @@ fn start_place_http[G: send, H: shareable + inert + send](take app: ServeHttp[G,
         relay: take endpoint, outcome: http_outcome_plan(), head: channel.sender(head),
         binding: take binding, claims: take claims, clock, tasks, random,
         state_bytes: funds.state_bytes, request_bytes: funds.request_bytes,
-        stream_queue: funds.stream_queue, stop: StopDeadline(take stop))
-    let run: fn(take HttpPlaceFront[G, H]) -> Result[(), HttpPlaceError] waits =
+        stream_queue: funds.stream_queue, stop: take stop)
+    let run: fn(take HttpPlaceFront[G, H]) -> Result[(), HttpServeError] waits =
         serve_http_place_front
     let server = match task.try_spawn(tasks, bytes funds.server_bytes - relay_sizing.2, take job,
         run) {
@@ -331,8 +347,159 @@ fn finish_place_http(take running: PlaceHttpTasks, clock: Clock) -> Result[(), S
     let _ = task.cancel_join(take relaying)
     match take ended {
         Ok(Ok(())) => Ok(()),
-        Ok(Error(Route(take problem))) => Error(Route(take problem)),
-        Ok(Error(PlaceStart(take problem))) => Error(take problem),
         _ => Error(Missing("HTTP server")),
     }
+}
+
+pub type HttpAllowances: shareable + send {
+    /// Required positive staging bytes. The publisher must fund all admitted frames.
+    publisher_bytes: Option[u64],
+    /// Required positive server grant in bytes. It must cover the relay, supervisors, connections and handovers and fit the host reservation.
+    server_bytes: Option[u64],
+    /// Required positive factory grant per connection, in bytes. It must cover the connection's adapters over the Place registration.
+    state_bytes: Option[u64],
+    /// Required positive request grant in bytes, up to the HTTP handler's allowance.
+    request_bytes: Option[u64],
+    /// Optional bytes that one HTTP subscription or one-shot read holds in the publisher while it lives: its view's read set, CoverSet and last value. The default is `place.publisher_bytes` divided by the subscription slots (`reads_max` plus the stream slots plus one retiring session), and a supplied value must be from 1 through that quotient. A view that needs more is refused with HTTP 503, naming this setting, its limit and the view's actual size.
+    subscription_read_bytes: Option[u64],
+    /// Required positive maximum frame size in bytes. The publisher must fund every admitted read and subscription frame, including the retiring session.
+    frame_bytes: Option[u64],
+    /// Required queued stream deliveries, from zero through four.
+    stream_queue: Option[u64],
+}
+
+pub fn publisher_allowance(n: Option[u64]) -> HttpAllowances {
+    HttpAllowances(publisher_bytes: n, server_bytes: None, state_bytes: None, request_bytes: None,
+        subscription_read_bytes: None, frame_bytes: None, stream_queue: None)
+}
+
+type HttpFunding: send {
+    publisher_bytes: u64,
+    server_bytes: u64,
+    state_bytes: u64,
+    request_bytes: u64,
+    subscription_read_bytes: Option[u64],
+    frame_bytes: u64,
+    stream_queue: u64,
+}
+
+fn place_allowance(value: Option[u64], name: String, minimum: u64) -> Result[u64, StartError] {
+    let Some(n) = value else {
+        return Error(Missing(string.from(name)))
+    }
+    if n < minimum {
+        return Error(Exceeds(Bound(name: string.from(name), value: minimum, limit: n)))
+    }
+    Ok(n)
+}
+
+fn http_funding(input: HttpAllowances) -> Result[HttpFunding, StartError] {
+    Ok(HttpFunding(
+        publisher_bytes: place_allowance(input.publisher_bytes, "place.publisher_bytes", 1u64)?,
+        server_bytes: place_allowance(input.server_bytes, "place.server_bytes", 1u64)?,
+        state_bytes: place_allowance(input.state_bytes, "place.state_bytes", 1u64)?,
+        request_bytes: place_allowance(input.request_bytes, "place.request_bytes", 1u64)?,
+        subscription_read_bytes: input.subscription_read_bytes,
+        frame_bytes: place_allowance(input.frame_bytes, "place.frame_bytes", 1u64)?,
+        stream_queue: place_allowance(input.stream_queue, "place.stream_queue", 0u64)?,
+    ))
+}
+
+// Every read and stream slot, and one retiring session, can hold a view in the publisher.
+fn subscription_read_allowance(supplied: Option[u64], n_publisher: u64, reads: u64, streams: u64) ->
+    Result[u64, StartError] {
+    let holders = int.saturating_add(int.saturating_add(reads, streams), 1u64)
+    let most = n_publisher / holders
+    let n = match supplied {
+        Some(n) => n,
+        None => most,
+    }
+    if n < 1u64 {
+        return Error(Exceeds(Bound(name: "place.subscription_read_bytes", value: 1u64, limit: n)))
+    }
+    if n > most {
+        return Error(Exceeds(Bound(name: "place.subscription_read_bytes", value: n, limit: most)))
+    }
+    Ok(n)
+}
+
+// A just-retired session can hold its content until the next publisher sweep.
+fn publisher_frame_slots(reads: u64, streams: u64, queue: u64) -> Option[u64] {
+    let per_stream = int.checked_add(queue, 1u64)?
+    let live = int.checked_add(reads, int.checked_mul(streams, per_stream)?)?
+    if live == 0 {
+        return Some(0u64)
+    }
+    int.checked_add(live, if streams == 0 {
+        1u64
+    } else {
+        per_stream
+    })
+}
+
+type HttpPlaceFront[G: send, H: shareable + inert + send]: send {
+    front: std.http_front.Front,
+    http: std.http.Config,
+    err: Stderr,
+    routes: std.router.Router[HttpConnection[G, H]],
+    plans: Arc[HttpRoutes],
+    reads: HttpReadAccess,
+    handle: u64,
+    sessions: Registry[G, H],
+    session_hooks: bool,
+    relay: Relay,
+    outcome: Arc[std.json.JsonPlan],
+    head: Sender[HeadInput],
+    binding: Option[BindGrant[G]],
+    claims: Option[Sender[MintRequest[(), G]]],
+    clock: Clock,
+    tasks: Tasks,
+    random: Random,
+    state_bytes: u64,
+    request_bytes: u64,
+    stream_queue: u64,
+    stop: Receiver[u64],
+}
+
+fn serve_http_place_front[G: send, H: shareable + inert + send](take job: HttpPlaceFront[G, H]) ->
+    Result[(), HttpServeError] waits {
+    let HttpPlaceFront(front: take front, http: take http, err, routes: take routes,
+        plans: take plans, reads: take reads, handle, sessions: take seed, session_hooks,
+        relay: take endpoint, outcome: take outcome, head: take head, binding: take supplied,
+        claims: take claims, clock, tasks, random, state_bytes, request_bytes, stream_queue,
+        stop: take stop) = take job
+    let slot_limit = order.min(WIRE_OWNER_LIMIT, int.saturating_add(http.conns_max,
+        http.streams_max))
+    let sessions = if session_hooks {
+        let (limits, take limiter) = start_admission_owner(tasks, clock, slot_limit)
+        let (to, take owner) = start_http_sessions(tasks, head, limits, slot_limit)
+        Some((take to, take owner, take limiter))
+    } else {
+        None
+    }
+    let make: scoped[view] fn() -> HttpConnection[G, H] = fn() -> HttpConnection[G, H] {
+        let registered = session_owner(handle, seed)
+        let compiled = arc.share(plans)
+        let binding: Option[BindGrant[G]] = copy_bind_grant(supplied)
+        let relay_copy = relay_endpoint(endpoint)
+        let mut client = http_connection(take registered, take compiled, take binding,
+            take relay_copy, random, clock, tasks, request_bytes)
+        if let Some((to, _, _)) = view sessions {
+            client.sessions = Some(box.new(HttpSessions(to: channel.sender(to), phase: latest.new(
+                arc.new(Vacant)))))
+        }
+        if let Some(claim_mint) = claims {
+            let to_claim = channel.sender(claim_mint)
+            http_grant_claims(mut client, take to_claim)
+        }
+        take client
+    }
+    let served = serve_http_planned(take front, clock, tasks, err, take http, take routes, plans,
+        reads, state_bytes, make, stream_queue, Some(take stop), outcome)
+    if let Some((take to_sessions, take owner, take limiter)) = take sessions {
+        let _ = channel.send(to_sessions, ServeRetire)
+        result.unwrap(task.join(take owner))
+        result.unwrap(task.join(take limiter))
+    }
+    take served
 }
