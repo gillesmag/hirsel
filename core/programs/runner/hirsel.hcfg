@@ -319,7 +319,7 @@ pkg_v1.Package(
             // The gate trace: a 192 MiB Directory writer opening over std.sim.fs, printed to stdout.
             ("runner@1/runner/test_runner_gate_trace", TestRun(
                 root_limit: Some(536870912),
-                grant_change: Some(ReplaceNonDir([Tasks, Clock, Random, Stdout])),
+                grant_change: Some(ReplaceNonDir([Tasks, Clock, Random, Stdout, Telemetry])),
             )),
             // L21r: the front's run holds n_e = 192 MiB beside a 36,000,000 B store and the
             // HTTP listener, relay and client tasks.
