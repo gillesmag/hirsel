@@ -137,14 +137,15 @@ fn mn_place(mut r: runner.Registry[Mn, Hd]) -> Result[(), runner.RegisterError] 
 
 // Credential [2] binds at once and [3] is held on the test's gate first; both are
 // Caller(2, [c]). The binding sees only the bind mint's G.
-fn mn_binding(g: Mn, credential: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] waits {
+fn mn_binding(g: Mn, credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
+    runner.BindRefusal] waits {
     if list.len(credential) != 1u64 || g.kind != 3u64 {
         return Error(Rejected)
     }
     if credential[0u64] == 3u8 {
         hold(g)
     }
-    Ok(runner.BoundCaller(caller: subject_caller(credential[0u64]), expires_at_ms: None))
+    Ok(Named(runner.BoundCaller(caller: subject_caller(credential[0u64]), expires_at_ms: None)))
 }
 
 fn mn_grants(report: Sender[u64], arrive: Sender[Sender[()]], take calls: Option[triggers.Entries],

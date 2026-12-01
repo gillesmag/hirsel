@@ -58,16 +58,16 @@ fn recovery_place(mut entries: Registry[(), RecoveryTables]) -> Result[(), Regis
 
 // The empty credential binds the SDK caller. `drive` binds a second caller, for a Drive session
 // that runs beside an observed one.
-fn recovery_binding(_seed: (), credential: Bytes) -> Result[BoundCaller, BindRefusal] {
+fn recovery_binding(_seed: (), credential: Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] {
     if credential == b"drive" {
-        return Ok(BoundCaller(caller: store.Caller(issuer: 2u8, subject: b"sdk-drive"),
-            expires_at_ms: None))
+        return Ok(Named(BoundCaller(caller: store.Caller(issuer: 2u8, subject: b"sdk-drive"),
+            expires_at_ms: None)))
     }
     if credential != b"" {
         return Error(Rejected)
     }
-    Ok(BoundCaller(caller: store.Caller(issuer: 2u8, subject: b"sdk-recovery"),
-        expires_at_ms: None))
+    Ok(Named(BoundCaller(caller: store.Caller(issuer: 2u8, subject: b"sdk-recovery"),
+        expires_at_ms: None)))
 }
 
 // The recovery binding with the unit bind mint `running` serves.

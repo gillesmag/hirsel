@@ -64,24 +64,27 @@ fn http_op_bad_status(mut r: Registry[(), HttpLawHandles]) -> Result[(), Registe
     bind(mut r, take wrong)
 }
 
-fn http_op_bind_original(_seed: (), credential: Bytes) -> Result[BoundCaller, BindRefusal] {
+fn http_op_bind_original(_seed: (), credential: Bytes) -> Result[BindAnswer[BoundCaller],
+    BindRefusal] {
     http_op_bind_value(credential, b"A")
 }
 
-fn http_op_bind_changed(_seed: (), credential: Bytes) -> Result[BoundCaller, BindRefusal] {
+fn http_op_bind_changed(_seed: (), credential: Bytes) -> Result[BindAnswer[BoundCaller],
+    BindRefusal] {
     if credential == b"original-token" {
-        return Ok(BoundCaller(caller: store.Caller(issuer: 7u8, subject: b"A"),
-            expires_at_ms: None))
+        return Ok(Named(BoundCaller(caller: store.Caller(issuer: 7u8, subject: b"A"),
+            expires_at_ms: None)))
     }
     http_op_bind_value(credential, b"B")
 }
 
-fn http_op_bind_value(credential: Bytes, subject: Bytes) -> Result[BoundCaller, BindRefusal] {
+fn http_op_bind_value(credential: Bytes, subject: Bytes) -> Result[BindAnswer[BoundCaller],
+    BindRefusal] {
     if credential != b"token" {
         return Error(Rejected)
     }
-    Ok(BoundCaller(caller: store.Caller(issuer: 7u8, subject: std.http.copy_bytes(subject)),
-        expires_at_ms: None))
+    Ok(Named(BoundCaller(caller: store.Caller(issuer: 7u8, subject: std.http.copy_bytes(subject)),
+        expires_at_ms: None)))
 }
 
 type HttpOpPlace = StaticFn[fn(mut Registry[(), HttpLawHandles]) -> Result[(), RegisterError]]

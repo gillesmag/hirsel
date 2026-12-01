@@ -39,12 +39,13 @@ fn knock(door: Door, _handles: (), _input: ()) -> Result[Knock, Capacity] {
     Ok(Knock(subject: take subject))
 }
 
-fn bind_caller(k: Knock, credential: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
+fn bind_caller(k: Knock, credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
+    runner.BindRefusal] {
     if list.len(credential) != 0 {
         return Error(Rejected)
     }
-    Ok(runner.BoundCaller(caller: store.Caller(issuer: CLIENT_ISSUER, subject: clone(k.subject)),
-        expires_at_ms: None))
+    Ok(Named(runner.BoundCaller(caller: store.Caller(issuer: CLIENT_ISSUER, subject: clone(
+        k.subject)), expires_at_ms: None)))
 }
 
 // The service takes the room's public seat. A client is a Spoke: it is told the service

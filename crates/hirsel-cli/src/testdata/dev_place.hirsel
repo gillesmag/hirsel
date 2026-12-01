@@ -16,7 +16,11 @@ type DevFixtureTables: shareable + send {
 // so a Store holding it refuses the migration, while describe's run over an
 // empty memory store declares cleanly.
 fn dev_fixture_schema(mut declaration: store.Declare) -> Result[DevFixtureTables, store.Error] {
-    let data_name = if DEV_FIXTURE_RELEASE == 1u64 { "dev_data_1" } else { "dev_data" }
+    let data_name = if DEV_FIXTURE_RELEASE == 1u64 {
+        "dev_data_1"
+    } else {
+        "dev_data"
+    }
     let tables = triggers.declare_tables(mut declaration)?
     let id_codec: std.codec.Codec[triggers.Id] = std.codec.of()
     let held_table = store.declare_table(mut declaration, "dev_held", std.codec.key_u64(),
@@ -60,7 +64,7 @@ fn dev_fixture_bind(seed: (), unused_handles: DevFixtureTables, unused: ()) -> R
     Ok(Bound)
 }
 
-fn dev_fixture_caller(unused: DevFixtureGrant, supplied: Bytes) -> Result[BoundCaller,
+fn dev_fixture_caller(unused: DevFixtureGrant, supplied: Bytes) -> Result[BindAnswer[BoundCaller],
     BindRefusal] {
     if list.len(supplied) != 16u64 {
         return Error(Rejected)
@@ -70,7 +74,8 @@ fn dev_fixture_caller(unused: DevFixtureGrant, supplied: Bytes) -> Result[BoundC
     for i in 0u64 .. 16u64 {
         list.push(mut subject, digest[i])
     }
-    Ok(BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject), expires_at_ms: None))
+    Ok(Named(BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject),
+        expires_at_ms: None)))
 }
 
 fn dev_fixture_entries() -> triggers.Entries {

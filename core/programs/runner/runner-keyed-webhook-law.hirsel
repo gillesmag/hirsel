@@ -82,7 +82,7 @@ fn webhook_law_signature(key: Secret, data: Bytes, signatures: Bytes) -> bool {
     false
 }
 
-fn webhook_law_wire(grant: WebhookLawGrant, _credential: Bytes) -> Result[BoundCaller,
+fn webhook_law_wire(grant: WebhookLawGrant, _credential: Bytes) -> Result[BindAnswer[BoundCaller],
     BindRefusal] {
     let _ = channel.try_send(grant.seen, CalledWire)
     Error(Rejected)

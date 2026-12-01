@@ -125,11 +125,12 @@ fn mint_network(seed: Net, _handles: Handles, _input: ()) -> Result[Net, Capacit
     Ok(seed)
 }
 
-fn bind_caller(_net: Net, credential: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
+fn bind_caller(_net: Net, credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
+    runner.BindRefusal] {
     if credential == b"allow" || credential == b"deny" || list.len(credential) >
         runner.SUBJECT_MAX {
-        return Ok(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: clone(credential)),
-            expires_at_ms: None))
+        return Ok(Named(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: clone(
+            credential)), expires_at_ms: None)))
     }
     ingress_fixture.caller((), credential)
 }

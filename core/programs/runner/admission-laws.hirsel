@@ -1080,7 +1080,7 @@ pub fn hold_session_mismatch_reply(take seed: (Sender[HeadInput], Receiver[HeadI
 
 fn storm_connect(mut tx: store.Tx, h: HttpLawHandles, who: Caller, id: SessionId) -> Result[(),
     ConnectRefusal] {
-    let valid = result.unwrap(ingress_fixture.caller((), http_law_credential()))
+    let valid = result.unwrap(ingress_fixture.named_caller(http_law_credential()))
     if who != valid.caller {
         return Error(Denied)
     }

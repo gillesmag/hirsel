@@ -13,8 +13,8 @@ fn progress_mint(p: Progress, _handles: Hd, _arg: ()) -> Result[Progress, Capaci
     Ok(copy_progress(p))
 }
 
-fn progress_binding(_p: Progress, credential: Bytes) -> Result[runner.BoundCaller,
-    runner.BindRefusal] {
+fn progress_binding(_p: Progress, credential: Bytes) -> Result[runner.BindAnswer[
+    runner.BoundCaller], runner.BindRefusal] {
     local_test_caller((), credential)
 }
 

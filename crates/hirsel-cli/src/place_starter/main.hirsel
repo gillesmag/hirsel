@@ -78,12 +78,13 @@ fn mint(seed: jwtbind.Grant, _tables: Tables, _input: ()) -> Result[jwtbind.Gran
     Ok(jwtbind.share(seed))
 }
 
-fn bind(grant: jwtbind.Grant, credential: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
-    let checked = jwtbind.bind(grant, credential)?
+fn bind(grant: jwtbind.Grant, credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
+    runner.BindRefusal] {
+    let checked = jwtbind.verify(grant, credential)?
     if !auth.can_edit(checked.caller) {
         return Error(Rejected)
     }
-    Ok(take checked)
+    Ok(Named(take checked))
 }
 
 fn grants(verifier: jwtbind.Verifier) -> runner.Grants[jwtbind.Grant, Tables, jwtbind.Grant] {

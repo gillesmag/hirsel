@@ -215,13 +215,13 @@ fn scoped_bind_mint(seed: ScopedBindSeed, _tables: (), _request: ()) -> Result[S
         clock: seed.clock))
 }
 
-fn scoped_bind_app(g: ScopedBindGrant, credential: Bytes) -> Result[runner.BoundCaller,
-    runner.BindRefusal] {
+fn scoped_bind_app(g: ScopedBindGrant, credential: Bytes) -> Result[runner.BindAnswer[
+    runner.BoundCaller], runner.BindRefusal] {
     let session = (code.callable(g.token.bind))(g.token.verifier, credential, host.wall_ms(
         g.clock))?
     runner.check_subject_length(list.len(session.subject))?
-    Ok(runner.BoundCaller(caller: store.Caller(issuer: 7u8, subject: clone(session.subject)),
-        expires_at_ms: Some(session.expires_at_ms)))
+    Ok(Named(runner.BoundCaller(caller: store.Caller(issuer: 7u8, subject: clone(session.subject)),
+        expires_at_ms: Some(session.expires_at_ms))))
 }
 
 fn scoped_bind_entries(mut _reg: runner.Registry[ScopedBindGrant, ()]) -> Result[(),
@@ -265,9 +265,9 @@ fn scoped_credential_binding(r: Random, tasks: Tasks, net: Net) -> Result[(), ()
     }
     let bind_bytes = 262144u64
     let bind_steps = 1048576u64
-    let identity = result.unwrap(runner.bind_credential(tasks, time, result.unwrap(scoped_bind_mint(
-        seed, (), ())), code.describe(scoped_bind_app), clone(string.as_bytes(valid)), bind_bytes,
-        bind_steps))
+    let identity = result.unwrap(runner.bind_credential(tasks, time, r, result.unwrap(
+        scoped_bind_mint(seed, (), ())), code.describe(scoped_bind_app), clone(string.as_bytes(
+        valid)), bind_bytes, bind_steps))
     if identity.caller.issuer != 7u8 || identity.caller.subject != b"actor" ||
         identity.expires_at_ms != Some(9000u64) {
         fail("static Place bind did not carry the scoped Session's identity and expiry")

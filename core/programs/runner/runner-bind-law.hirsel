@@ -106,11 +106,12 @@ fn probe_place(mut r: runner.Registry[Probe, Hd]) -> Result[(), runner.RegisterE
 }
 
 // The bind's G is the bind mint's Probe, which this binding only checks the kind of.
-fn chosen_caller(g: Probe, credential: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
+fn chosen_caller(g: Probe, credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
+    runner.BindRefusal] {
     if list.len(credential) != 1u64 || g.kind != 3u64 {
         return Error(Rejected)
     }
-    Ok(runner.BoundCaller(caller: subject_caller(credential[0u64]), expires_at_ms: None))
+    Ok(Named(runner.BoundCaller(caller: subject_caller(credential[0u64]), expires_at_ms: None)))
 }
 
 fn probe_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, report: Sender[u64],
@@ -259,8 +260,8 @@ fn test_bind_granted(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Re
     }
 }
 
-pub fn short_worker_binding(_seed: (), _credential: Bytes) -> Result[runner.BoundCaller,
-    runner.BindRefusal] {
+pub fn short_worker_binding(_seed: (), _credential: Bytes) -> Result[runner.BindAnswer[
+    runner.BoundCaller], runner.BindRefusal] {
     client.admit_workers(client.WorkerBudget(tasks: 2u64, byte_count: 2048u64), client.WorkerBudget(
         tasks: 1u64, byte_count: 1024u64)) ?=> |shortage| Underfunded(shortage)
     fail("bind law: worker admission unexpectedly succeeded")
@@ -299,10 +300,10 @@ fn latch_grant(seed: BindLatch, _h: Hd, _input: ()) -> Result[BindLatch, Capacit
     Ok(channel.sender(seed))
 }
 
-fn latched_binding(latch: BindLatch, credential: Bytes) -> Result[runner.BoundCaller,
-    runner.BindRefusal] waits {
+fn latched_binding(latch: BindLatch, credential: Bytes) -> Result[runner.BindAnswer[
+    runner.BoundCaller], runner.BindRefusal] waits {
     if credential == b"admit" {
-        return Ok(runner.BoundCaller(caller: subject_caller(3u8), expires_at_ms: None))
+        return Ok(Named(runner.BoundCaller(caller: subject_caller(3u8), expires_at_ms: None)))
     }
     if credential != b"client" {
         return Error(Rejected)
@@ -310,7 +311,7 @@ fn latched_binding(latch: BindLatch, credential: Bytes) -> Result[runner.BoundCa
     let (to, resumed): (Sender[()], Receiver[()]) = channel.new(1u64)
     result.unwrap(channel.send(latch, take to))
     result.unwrap(channel.receive(resumed))
-    Ok(runner.BoundCaller(caller: subject_caller(2u8), expires_at_ms: None))
+    Ok(Named(runner.BoundCaller(caller: subject_caller(2u8), expires_at_ms: None)))
 }
 
 fn deny_after_marker(mut tx: store.Tx, h: Hd, who: runner.Caller, id: runner.SessionId) -> Result[
@@ -637,7 +638,8 @@ fn lifecycle_deny_before_service(time: Clock, random: Random, tasks: Tasks, net:
     Ok(())
 }
 
-fn lifecycle_identity(_grant: (), token: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
+fn lifecycle_identity(_grant: (), token: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
+    runner.BindRefusal] {
     if list.len(token) != 9u64 {
         return Error(Rejected)
     }
@@ -647,7 +649,7 @@ fn lifecycle_identity(_grant: (), token: Bytes) -> Result[runner.BoundCaller, ru
     } else {
         Some(expiry)
     }
-    Ok(runner.BoundCaller(caller: subject_caller(token[0u64]), expires_at_ms: end))
+    Ok(Named(runner.BoundCaller(caller: subject_caller(token[0u64]), expires_at_ms: end)))
 }
 
 fn test_close_connect(mut tx: store.Tx, h: Hd, who: runner.Caller, id: runner.SessionId) -> Result[
@@ -1055,13 +1057,13 @@ fn watch_close_mint(seed: Option[Sender[()]], h: Hd, _bind: ()) -> Result[WatchC
     }))
 }
 
-fn watch_close_identity(_g: WatchClose, token: Bytes) -> Result[runner.WatchedCaller,
-    runner.BindRefusal] {
+fn watch_close_identity(_g: WatchClose, token: Bytes) -> Result[runner.BindAnswer[
+    runner.WatchedCaller], runner.BindRefusal] {
     if list.len(token) != 1u64 {
         return Error(Rejected)
     }
-    Ok(runner.WatchedCaller(binding: runner.BoundCaller(caller: subject_caller(token[0u64]),
-        expires_at_ms: None), key: clone(token)))
+    Ok(Named(runner.WatchedCaller(binding: runner.BoundCaller(caller: subject_caller(token[0u64]),
+        expires_at_ms: None), key: clone(token))))
 }
 
 fn watch_close_live(g: WatchClose, reader: store.Reader, snap: store.Snapshot, key: Bytes) ->

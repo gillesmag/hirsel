@@ -139,7 +139,8 @@ fn register(mut reg: runner.Registry[Grant, Handles]) -> Result[(), runner.Regis
         runner.DEFAULT_STEPS)
 }
 
-fn wire(_g: Grant, _raw: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
+fn wire(_g: Grant, _raw: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
+    runner.BindRefusal] {
     Error(Rejected)
 }
 

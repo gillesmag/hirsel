@@ -101,7 +101,7 @@ fn http_law_place(mut reg: Registry[(), HttpLawHandles]) -> Result[(), RegisterE
         body_max: HTTP_LAW_ARG_MAX, arg_max: 65536u64, deadline_ms: 1000u64, steps: DEFAULT_STEPS))
 }
 
-fn http_law_binding(_seed: (), credential: Bytes) -> Result[BoundCaller, BindRefusal] {
+fn http_law_binding(_seed: (), credential: Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] {
     if credential == b"underfunded" {
         return runner_calls.short_worker_binding((), credential)
     }
@@ -109,17 +109,17 @@ fn http_law_binding(_seed: (), credential: Bytes) -> Result[BoundCaller, BindRef
         return Error(Unavailable)
     }
     if credential == b"anonymous" {
-        return Ok(BoundCaller(caller: store.Caller(issuer: 1u8, subject: b"anonymous"),
-            expires_at_ms: None))
+        return Ok(Named(BoundCaller(caller: store.Caller(issuer: 1u8, subject: b"anonymous"),
+            expires_at_ms: None)))
     }
     if credential == b"expired" {
-        let mut expired = ingress_fixture.caller((), b"h5-law-token-123")?
+        let mut expired = ingress_fixture.named_caller(b"h5-law-token-123")?
         expired.expires_at_ms = Some(1000u64)
-        return Ok(take expired)
+        return Ok(Named(take expired))
     }
     if let Some(subject) = subject_law_credential(credential) {
-        return Ok(BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject),
-            expires_at_ms: None))
+        return Ok(Named(BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject),
+            expires_at_ms: None)))
     }
     ingress_fixture.caller((), credential)
 }
@@ -1071,9 +1071,10 @@ fn watch_law_mint(_seed: (), h: WatchLawTables, _bind: ()) -> Result[WatchLawTab
     Ok(clone(h))
 }
 
-fn watch_law_bind(_g: WatchLawTables, credential: Bytes) -> Result[WatchedCaller, BindRefusal] {
-    Ok(WatchedCaller(binding: BoundCaller(caller: store.Caller(issuer: 2u8, subject: clone(
-        credential)), expires_at_ms: None), key: clone(credential)))
+fn watch_law_bind(_g: WatchLawTables, credential: Bytes) -> Result[BindAnswer[WatchedCaller],
+    BindRefusal] {
+    Ok(Named(WatchedCaller(binding: BoundCaller(caller: store.Caller(issuer: 2u8, subject: clone(
+        credential)), expires_at_ms: None), key: clone(credential))))
 }
 
 fn watch_law_live(g: WatchLawTables, reader: store.Reader, snap: store.Snapshot, key: Bytes) ->

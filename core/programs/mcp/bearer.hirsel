@@ -74,7 +74,7 @@ pub fn bearer[App: send, Ctx: send](token: Option[String], site: Bearer[App, Ctx
     let Some(raw) = view token else {
         return None
     }
-    let Ok(binding) = jwtbind.bind(site.grant, std.http.copy_bytes(string.as_bytes(raw))) else {
+    let Ok(binding) = jwtbind.verify(site.grant, std.http.copy_bytes(string.as_bytes(raw))) else {
         return None
     }
     let mut principal: Bytes = list.with_capacity(1u64 + list.len(binding.caller.subject))

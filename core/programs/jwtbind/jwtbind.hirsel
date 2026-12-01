@@ -487,9 +487,15 @@ fn mac_set(keys: List[MacKey]) -> std.jwt.HmacKeys {
     std.jwt.hmac_keys(take out)
 }
 
+// The place's binding: a verified token names its Caller (RUNNER-SPEC §3 "Binding").
+pub fn bind(g: Grant, credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
+    runner.BindRefusal] {
+    Ok(Named(verify(g, credential)?))
+}
+
 // §15.3. The first refusal is the answer; only a missing or stale set and a kid miss on an
 // unconfirmed public set are Unavailable.
-pub fn bind(g: Grant, credential: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
+pub fn verify(g: Grant, credential: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
     let s = latest.read(g.seed)
     let wall_ms = host.wall_ms(s.clock)
     let mono_ns = host.mono_ns(s.clock)

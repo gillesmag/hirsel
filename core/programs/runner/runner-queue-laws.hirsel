@@ -41,11 +41,12 @@ fn q_attempt(s: QLink, unused: Hd, _context: runner.TriggerContext) -> Result[QL
     Ok(q_copy(s))
 }
 
-fn q_binding(g: QLink, credential: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
+fn q_binding(g: QLink, credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
+    runner.BindRefusal] {
     if list.len(credential) != 1u64 {
         return Error(Rejected)
     }
-    Ok(runner.BoundCaller(caller: subject_caller(credential[0u64]), expires_at_ms: None))
+    Ok(Named(runner.BoundCaller(caller: subject_caller(credential[0u64]), expires_at_ms: None)))
 }
 
 fn q_bump(mut tx: store.Tx, h: Hd, k: u64) -> Result[u64, u32] {

@@ -18,7 +18,12 @@ per-caller grant and no `Arc[G]`. Your application does both:
 - **Authentication** is your binding, `runner.wire(seed, bind, ..)`: a
   function from a copy of your plain seed and the client's credential bytes (the
   Hello `credential` or the HTTP `Authorization` value) to
-  `Result[BoundCaller, BindRefusal]`. `Rejected` gives Close 1008 or HTTP 401.
+  `Result[BindAnswer[BoundCaller], BindRefusal]`. `Ok(Named(BoundCaller(..)))`
+  names the session's Caller; issuer 1 is reserved and gives `ReservedIssuer`.
+  `Ok(Anonymous)` admits the session as a guest under a fresh anonymous Caller,
+  exactly as a place with no binding does (below), so a place can admit guests
+  beside its signed-in users without a guest issuer of its own.
+  `Rejected` gives Close 1008 or HTTP 401.
   `Unavailable` gives Close 1013 or HTTP 503 with `Retry-After: 5`. The runner
   bounds the application binding and passes the credential bytes through.
   `runner.wire_bind(latest_seed, bind, ..)` reads a `Latest[B]` once per bind,
@@ -35,9 +40,10 @@ per-caller grant and no `Arc[G]`. Your application does both:
   receive the Caller and decide access in their own code, for example by reading
   a membership row in the same transaction.
 
-With no binding, every session gets a fresh, unguessable anonymous Caller
-(issuer 1, 16 random bytes drawn at Hello). Saved replies are keyed by Caller,
-so they never cross sessions; deduplication across reconnects needs a binding.
+With no binding, or when the binding answers `Anonymous`, every session gets a
+fresh, unguessable anonymous Caller (issuer 1, 16 random bytes drawn at Hello).
+Saved replies are keyed by Caller, so they never cross sessions; deduplication
+across reconnects needs a binding that names the Caller.
 
 ## Running a place
 

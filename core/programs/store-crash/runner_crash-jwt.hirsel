@@ -18,7 +18,8 @@ fn jwt_place(mut r: runner.Registry[JwtGrant, Hd]) -> Result[(), runner.Register
     runner.transact_recovered(mut r, code.describe(trip), 65536u64, runner.DEFAULT_STEPS)
 }
 
-fn jwt_bound(g: JwtGrant, credential: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
+fn jwt_bound(g: JwtGrant, credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
+    runner.BindRefusal] {
     jwtbind.bind(g.jwt, credential)
 }
 

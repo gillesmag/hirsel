@@ -1,5 +1,5 @@
-fn directory_test_caller(_grant: (), supplied: Bytes) -> Result[runner.BoundCaller,
-    runner.BindRefusal] {
+fn directory_test_caller(_grant: (), supplied: Bytes) -> Result[runner.BindAnswer[
+    runner.BoundCaller], runner.BindRefusal] {
     if list.len(supplied) != 16u64 {
         return Error(Rejected)
     }
@@ -8,8 +8,8 @@ fn directory_test_caller(_grant: (), supplied: Bytes) -> Result[runner.BoundCall
     for i in 0u64 .. 16u64 {
         list.push(mut subject, digest[i])
     }
-    Ok(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject),
-        expires_at_ms: None))
+    Ok(Named(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject),
+        expires_at_ms: None)))
 }
 
 fn directory_test_bind_mint(_seed: (), _handles: lease_directory.DirectoryHandles[u64],

@@ -12,8 +12,8 @@ fn webhook_front_mint(_ack: Sender[u64], _h: TriggerLawTables, _input: ()) -> Re
     Ok(Front)
 }
 
-fn webhook_trigger_wire(_grant: WebhookTriggerGrant, _credentials: Bytes) -> Result[BoundCaller,
-    BindRefusal] {
+fn webhook_trigger_wire(_grant: WebhookTriggerGrant, _credentials: Bytes) -> Result[BindAnswer[
+    BoundCaller], BindRefusal] {
     Error(Rejected)
 }
 

@@ -52,12 +52,11 @@ fn read_grant(take key: std.jwt.PublicKey, clock: Clock) -> ReadGrant {
     ReadGrant(token: auth.scoped_credential(take key, EdDsa, take scope), clock: clock)
 }
 
-fn bind_app(g: ReadGrant, credential: Bytes) -> Result[runner.BoundCaller,
-    runner.BindRefusal] {
+fn bind_app(g: ReadGrant, credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
     let session = (code.callable(g.token.bind))(g.token.verifier, credential, host.wall_ms(g.clock))?
     runner.check_subject_length(list.len(session.subject))?
-    Ok(runner.BoundCaller(caller: store.Caller(issuer: 7u8, subject: clone(session.subject)),
-        expires_at_ms: Some(session.expires_at_ms)))
+    Ok(Named(runner.BoundCaller(caller: store.Caller(issuer: 7u8, subject: clone(session.subject)),
+        expires_at_ms: Some(session.expires_at_ms))))
 }
 ```
 

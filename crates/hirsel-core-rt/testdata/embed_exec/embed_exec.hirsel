@@ -84,7 +84,8 @@ fn mint_bind(_seed: PlaceSeed, _h: PlaceTables, _i: ()) -> Result[PlaceGrant, Ca
     Ok(Bound)
 }
 
-fn bind_caller(_g: PlaceGrant, supplied: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
+fn bind_caller(_g: PlaceGrant, supplied: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
+    runner.BindRefusal] {
     if list.len(supplied) != 16u64 {
         return Error(Rejected)
     }
@@ -93,8 +94,8 @@ fn bind_caller(_g: PlaceGrant, supplied: Bytes) -> Result[runner.BoundCaller, ru
     for i in 0u64 .. 16u64 {
         list.push(mut subject, digest[i])
     }
-    Ok(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject),
-        expires_at_ms: None))
+    Ok(Named(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject),
+        expires_at_ms: None)))
 }
 
 fn call_entries() -> runner.triggers.Entries {

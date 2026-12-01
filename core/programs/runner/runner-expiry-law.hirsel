@@ -6,12 +6,13 @@ type Expiring: send {
     hand: ClockHand
 }
 
-fn expiring_caller(_seed: (), credential: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
+fn expiring_caller(_seed: (), credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
+    runner.BindRefusal] {
     if list.len(credential) != 2u64 {
         return Error(Rejected)
     }
-    Ok(runner.BoundCaller(caller: subject_caller(credential[0u64]), expires_at_ms: Some(990u64 +
-        int.widen(credential[1u64]))))
+    Ok(Named(runner.BoundCaller(caller: subject_caller(credential[0u64]), expires_at_ms: Some(
+        990u64 + int.widen(credential[1u64])))))
 }
 
 fn expiring_pair(d: Drive, e: u8) -> Result[(wire_client.Conn, Task[Result[(), std.wsock.Error]]),
@@ -30,8 +31,8 @@ fn expiring_pair(d: Drive, e: u8) -> Result[(wire_client.Conn, Task[Result[(), s
 }
 
 // expiring_caller for a session whose G is the held call's ExpiryHold.
-fn expiring_hold_caller(_g: ExpiryHold, credential: Bytes) -> Result[runner.BoundCaller,
-    runner.BindRefusal] {
+fn expiring_hold_caller(_g: ExpiryHold, credential: Bytes) -> Result[runner.BindAnswer[
+    runner.BoundCaller], runner.BindRefusal] {
     expiring_caller((), credential)
 }
 
@@ -197,12 +198,13 @@ fn test_bind_expiry_late_delivery(r: Random, tasks: Tasks, n: Net) -> Result[(),
 // allowed until row REVOKED_ROW exists. The place's own `write` call commits that row.
 const REVOKED_ROW: u64 = 200
 
-fn revocable_caller(_g: Hd, credential: Bytes) -> Result[runner.WatchedCaller, runner.BindRefusal] {
+fn revocable_caller(_g: Hd, credential: Bytes) -> Result[runner.BindAnswer[runner.WatchedCaller],
+    runner.BindRefusal] {
     if list.len(credential) != 1u64 {
         return Error(Rejected)
     }
-    Ok(runner.WatchedCaller(binding: runner.BoundCaller(caller: subject_caller(credential[0u64]),
-        expires_at_ms: None), key: clone(credential)))
+    Ok(Named(runner.WatchedCaller(binding: runner.BoundCaller(caller: subject_caller(
+        credential[0u64]), expires_at_ms: None), key: clone(credential))))
 }
 
 fn revocable_live(g: Hd, reader: store.Reader, snap: store.Snapshot, _key: Bytes) -> bool waits {

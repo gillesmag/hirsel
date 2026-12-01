@@ -154,17 +154,17 @@ fn room_sdk_entries(mut reg: Registry[(), ()]) -> Result[(), RegisterError] {
 
 // The test binding reads an exclusive Unix-ms expiry. All valid renewals bind
 // the same Caller, so both the pending state and the call stream must continue.
-fn sdk_bind(_g: (), raw: Bytes) -> Result[BoundCaller, BindRefusal] {
+fn sdk_bind(_g: (), raw: Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] {
     if raw == b"device" {
-        return Ok(BoundCaller(caller: store.Caller(issuer: 2u8, subject: b"device"),
-            expires_at_ms: None))
+        return Ok(Named(BoundCaller(caller: store.Caller(issuer: 2u8, subject: b"device"),
+            expires_at_ms: None)))
     }
     if list.len(raw) != 8u64 {
         return Error(Rejected)
     }
     let expires = list.word_le(raw, 0u64)
-    Ok(BoundCaller(caller: store.Caller(issuer: 2u8, subject: b"renew"), expires_at_ms: Some(
-        expires)))
+    Ok(Named(BoundCaller(caller: store.Caller(issuer: 2u8, subject: b"renew"), expires_at_ms: Some(
+        expires))))
 }
 
 type RenewSeed: send {

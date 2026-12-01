@@ -396,7 +396,7 @@ pub fn claim(grant: jwtbind.Grant, request: runner.ClaimRequest, decode_bytes: u
     let Some(key) = take id else {
         return Error(())
     }
-    let identity = jwtbind.bind(grant, token) ?=> |_| ()
+    let identity = jwtbind.verify(grant, token) ?=> |_| ()
     let format: std.json.Format[Wire] = std.json.typed() ?=> |_| ()
     let wire = std.json.decode_typed(format, clone(request.body), decode_bytes) ?=> |_| ()
     if !authorize(identity.caller, wire.operation) {

@@ -161,7 +161,8 @@ const STOP_GRACE_MS: u64 = 5000u64
 // runner.operate owns the place from store open to store close; a SIGINT or SIGTERM sends
 // on `stop` (runner.main), which drains and closes the store.
 // This domain and issuer keep existing Checkbox caller-scoped replies reachable.
-fn checkbox_caller(_seed: (), supplied: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
+fn checkbox_caller(_seed: (), supplied: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
+    runner.BindRefusal] {
     if list.len(supplied) != 16u64 {
         return Error(Rejected)
     }
@@ -174,8 +175,8 @@ fn checkbox_caller(_seed: (), supplied: Bytes) -> Result[runner.BoundCaller, run
     for i in 0u64 .. 16u64 {
         list.push(mut subject, digest[i])
     }
-    Ok(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject),
-        expires_at_ms: None))
+    Ok(Named(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: take subject),
+        expires_at_ms: None)))
 }
 
 fn checkbox_bind_mint(_seed: (), _handles: Handles, _input: ()) -> Result[(), Capacity] {

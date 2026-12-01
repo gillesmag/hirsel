@@ -329,7 +329,7 @@ fn participant_persistence(root: Dir, c: Clock, r: Random, tasks: Tasks, net: Ne
     let g = jwtbind.grant(verifier_state)
     let first = start_receiver(dir, c, r, tasks, net, g)
     let prepare = reservation_op(1, Reserve)
-    let identity = jwtbind.bind(g, string.as_bytes(SESSION_ONE))
+    let identity = jwtbind.verify(g, string.as_bytes(SESSION_ONE))
     let Ok(person) = identity else {
         fail("signed fixture did not bind")
     }

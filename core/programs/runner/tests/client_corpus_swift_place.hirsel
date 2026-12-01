@@ -65,9 +65,9 @@ fn swift_place(mut entries: Registry[(), SwiftTables]) -> Result[(), RegisterErr
         byte_count: 8192u64), 131072u64, DEFAULT_STEPS)
 }
 
-fn swift_bind(_seed: (), credential: Bytes) -> Result[BoundCaller, BindRefusal] {
-    Ok(BoundCaller(caller: store.Caller(issuer: 2u8, subject: clone(credential)),
-        expires_at_ms: None))
+fn swift_bind(_seed: (), credential: Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] {
+    Ok(Named(BoundCaller(caller: store.Caller(issuer: 2u8, subject: clone(credential)),
+        expires_at_ms: None)))
 }
 
 type SwiftManaged: send {

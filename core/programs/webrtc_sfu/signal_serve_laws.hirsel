@@ -5,9 +5,10 @@
 // Caller "sfu". The fixture's binding names each session by its credential: the Caller's
 // subject is the credential. The admission view grants `Join` to "sfu", `Watch` to "watch" and `Spoke` to
 // every other Caller, as a deployment's own view would from its Store.
-fn sfu_bound(_grant: (), credential: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
-    Ok(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: clone(credential)),
-        expires_at_ms: None))
+fn sfu_bound(_grant: (), credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
+    runner.BindRefusal] {
+    Ok(Named(runner.BoundCaller(caller: store.Caller(issuer: 2u8, subject: clone(credential)),
+        expires_at_ms: None)))
 }
 
 fn sfu_bind_mint(_seed: (), _handles: (), _input: ()) -> Result[(), Capacity] {

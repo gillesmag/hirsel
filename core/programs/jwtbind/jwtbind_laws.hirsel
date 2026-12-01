@@ -158,7 +158,7 @@ fn with_prefix(prefix: String, token: String) -> Bytes {
 }
 
 fn try_bind(s: Grant, token: String) -> Result[runner.BoundCaller, runner.BindRefusal] {
-    bind(s, with_prefix("", token))
+    verify(s, with_prefix("", token))
 }
 
 fn binds_as(take r: Result[runner.BoundCaller, runner.BindRefusal], subject: Bytes, expires: u64) ->
@@ -195,7 +195,7 @@ fn bound_child(take job: BoundJob) -> Result[Result[runner.BoundCaller, runner.B
     OutOfTime] {
     let BoundJob(grant: take g, credential: take credential) = take job
     bound steps BIND_STEPS {
-        bind(g, credential)
+        verify(g, credential)
     }
 }
 
@@ -263,13 +263,13 @@ fn jwt_caller_map(r: Random, tasks: Tasks) -> Result[(), ()] waits {
     let s = seed_of(place_issuer(), c, JWKS_K1, 0xffffffffffffffffu64, 0xffffffffffffffffu64)
     check(binds_as(try_bind(s, T_BASE), b"user-42", BASE_END_MS),
         "L65: the bare token binds Caller(9, user-42)")
-    check(binds_as(bind(s, with_prefix("Bearer ", T_BASE)), b"user-42", BASE_END_MS),
+    check(binds_as(verify(s, with_prefix("Bearer ", T_BASE)), b"user-42", BASE_END_MS),
         "L65: Bearer binds the same Caller")
-    check(binds_as(bind(s, with_prefix("bearer ", T_BASE)), b"user-42", BASE_END_MS),
+    check(binds_as(verify(s, with_prefix("bearer ", T_BASE)), b"user-42", BASE_END_MS),
         "L65: bearer binds the same Caller")
-    check(binds_as(bind(s, with_prefix("BeArEr ", T_BASE)), b"user-42", BASE_END_MS),
+    check(binds_as(verify(s, with_prefix("BeArEr ", T_BASE)), b"user-42", BASE_END_MS),
         "L65: the scheme is case-insensitive")
-    check(rejected(bind(s, with_prefix("Bearer  ", T_BASE))),
+    check(rejected(verify(s, with_prefix("Bearer  ", T_BASE))),
         "L65: a second space is part of the token")
     check(binds_as(try_bind(s, T_LATER), b"user-42", LATER_END_MS),
         "L65: a later token with the same sub binds the same Caller")
@@ -521,7 +521,8 @@ fn mac_bind_mint(s: JwtSeed, _h: (), _bind: ()) -> Result[MacGrant, Capacity] {
     Ok(MacGrant(jwt: share(s.jwt)))
 }
 
-fn mac_bound(g: MacGrant, credential: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
+fn mac_bound(g: MacGrant, credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
+    runner.BindRefusal] {
     bind(g.jwt, credential)
 }
 
@@ -539,7 +540,7 @@ fn jwt_hmac_bind(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     let g = grant(one)
     check(binds_as(try_bind(g, H_K1), b"user-42", HMAC_END_MS),
         "L71: a Python-hmac HS256 token binds Caller(9, user-42) as a Hello credential")
-    check(binds_as(bind(g, with_prefix("Bearer ", H_K1)), b"user-42", HMAC_END_MS),
+    check(binds_as(verify(g, with_prefix("Bearer ", H_K1)), b"user-42", HMAC_END_MS),
         "L71: the same token binds the same Caller after Bearer, as over HTTP")
     match try_bind(g, H_SUB_255) {
         Error(SubjectTooLong(64u64, 255u64)) => (),
@@ -796,10 +797,10 @@ fn default_bind_mint(s: JwtSeed, _h: (), _bind: ()) -> Result[DefaultGrant, Capa
 
 // T_BASE expired on the wall clock the place runs on, and an expired result closes 1008, so
 // this binding keeps jwtbind's Caller and drops its expiry: the law is the owner's room.
-fn default_bound(g: DefaultGrant, credential: Bytes) -> Result[runner.BoundCaller,
-    runner.BindRefusal] {
-    let verified = bind(g.jwt, credential)?
-    Ok(runner.BoundCaller(caller: clone(verified.caller), expires_at_ms: None))
+fn default_bound(g: DefaultGrant, credential: Bytes) -> Result[runner.BindAnswer[
+    runner.BoundCaller], runner.BindRefusal] {
+    let verified = verify(g.jwt, credential)?
+    Ok(Named(runner.BoundCaller(caller: clone(verified.caller), expires_at_ms: None)))
 }
 
 fn default_place(mut r: runner.Registry[DefaultGrant, ()]) -> Result[(), runner.RegisterError] {

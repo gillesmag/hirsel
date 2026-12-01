@@ -103,15 +103,15 @@ fn sse_law_override(req: std.http.Request, _scratch: Region, mut _out: std.http.
     Ok(Stream(take spec))
 }
 
-fn sse_law_bind(_seed: (), credential: Bytes) -> Result[BoundCaller, BindRefusal] {
+fn sse_law_bind(_seed: (), credential: Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] {
     if credential == b"short" || credential == b"fresh" {
         let expiry = if credential == b"short" {
             1050u64
         } else {
             1100u64
         }
-        return Ok(BoundCaller(caller: store.Caller(issuer: 7u8, subject: b"A"), expires_at_ms: Some(
-            expiry)))
+        return Ok(Named(BoundCaller(caller: store.Caller(issuer: 7u8, subject: b"A"),
+            expires_at_ms: Some(expiry))))
     }
     http_op_bind_original((), credential)
 }
@@ -133,8 +133,8 @@ fn sse_law_raw(req: std.http.Request, _scratch: Region, mut _out: std.http.Respo
     let Some(auth) = std.http.field(req, b"authorization") else {
         return Ok(Reply(http_reply(401u16, "", false, None, false)?))
     }
-    let identity = match bind_credential(state.tasks, state.clock, (), code.describe(sse_law_bind),
-        std.http.copy_bytes(auth), 8192u64, DEFAULT_STEPS) {
+    let identity = match bind_credential(state.tasks, state.clock, state.random, (), code.describe(
+        sse_law_bind), std.http.copy_bytes(auth), 8192u64, DEFAULT_STEPS) {
         Ok(take caller) => take caller,
         Error(why) => return Ok(Reply(http_bind_refusal(why, operator.http_defaults())?)),
     }
