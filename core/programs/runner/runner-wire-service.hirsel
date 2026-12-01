@@ -46,7 +46,7 @@ type WireState: send {
     sending_local: List[LocalDone],
     join: Option[PubIn],
     sending_complete: bool,
-    posts: List[Req],
+    posts: List[HeadIn],
     batching: bool,
     stream_time: Option[StreamTime],
     rooms: Option[RoomOwner],
@@ -194,7 +194,7 @@ fn wire_deadline_notice(mut work: WireWork, generation: u64) -> WireEvent {
 
 type WireHead: send = LifecycleHead(Sender[HeadInput])
 
-type HeadOffer = Posted | InboxFull(Req) | InboxClosed
+type HeadOffer = Posted | InboxFull(Requests) | InboxClosed
 
 fn copy_wire_head(head: WireHead) -> WireHead {
     match head {
@@ -202,11 +202,11 @@ fn copy_wire_head(head: WireHead) -> WireHead {
     }
 }
 
-fn try_head(head: WireHead, take req: Req) -> HeadOffer {
+fn try_head(head: WireHead, take batch: Requests) -> HeadOffer {
     match head {
-        LifecycleHead(to) => match channel.try_send(to, RunRequest(take req)) {
+        LifecycleHead(to) => match channel.try_send(to, RunRequests(take batch)) {
             Ok(()) => Posted,
-            Error(Full(RunRequest(take back))) => InboxFull(take back),
+            Error(Full(RunRequests(take back))) => InboxFull(take back),
             Error(Full(_)) => fail("runner: the head inbox returned another input"),
             Error(Closed(_)) => InboxClosed,
         },
@@ -321,10 +321,10 @@ fn wire_post_local[G: send](mut s: WireSession[G], mut work: WireWork, id: u64, 
     }
     let seed = owner_seed(lease) ?=> |_| 1013u16
     let req = LocalRequest(id, clock: s.clock, deadline: deadline, credit: take head_credit,
-        caller: take caller, key: take key, arg: take arg, owner: wire_me(s), lease: latest.handle(
+        caller: take caller, key: take key, arg: take arg, work: None, lease: latest.handle(
         lease.live), identity: latest.handle(lease.identity), seed: take seed)
     map.insert(mut s.local_inflight, id, take owner_credit)
-    list.push(mut work.state.posts, Req(e: LocalRequested(take req)))
+    list.push(mut work.state.posts, LocalRequested(take req))
     Ok(())
 }
 
@@ -646,19 +646,16 @@ fn wire_apply_plan[G: send](mut s: WireSession[G], mut work: WireWork, take plan
     } else {
         let digest = sent.digest
         let req = match work.state.head {
-            Some(lease) => prepared_request(lease, take seed, take sent, WireReply(wire_me(s),
-                take head_credit)),
+            Some(lease) => prepared_request(lease, take seed, take sent, Wire(take head_credit)),
             None => fail("runner: missing head lease"),
         }
         let mut sends: List[WireOwed] = list.new()
         list.push(mut sends, take owed)
-        if work.state.batching || list.len(work.state.posts) != 0u64 {
-            list.push(mut work.state.posts, take req)
-        } else {
-            match try_head(s.head, take req) {
-                Posted => (),
-                InboxFull(take back) => list.push(mut work.state.posts, take back),
-                InboxClosed => return Error(1011u16),
+        let single = !work.state.batching && list.len(work.state.posts) == 0u64
+        list.push(mut work.state.posts, take req)
+        if single {
+            if let PostLost = wire_post(mut work, wire_me(s)) {
+                return Error(1011u16)
             }
         }
         map.insert(mut s.held, take k, WireHeld(stream: stream, p: p, digest: digest,

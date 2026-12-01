@@ -50,7 +50,7 @@ fn rerun_parked[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain:
         let ParkedCall(req: take q, served: take parked_call) = list.remove(mut hd.parked, i)
         let run: HeadRun[store.Parked] = match registered_entry(hd.r, q.key) {
             Some(Checked(Transact(_, _, _, go))) => Ran((go.resume)(mut hd.db, take parked_call,
-                hd.h, q.caller, reply_session(hd.r, q.reply_to), q.arg)),
+                hd.h, q.caller, reply_session(hd.r, q.origin), q.arg)),
             Some(WriterOwned(Emitting(..))) => Emits(take parked_call),
             _ => fail("runner: a parked call's entry is registered"),
         }
@@ -74,7 +74,7 @@ fn execute[G: send, H: shareable + inert + send](mut hd: Head[G, H], take incomi
             let plan = store.Plan(n_e: n, s_e: s, reply_max: entry_reply_max(hd.r, q.key) -
                 DONE_POSITION_BYTES)
             Ran((go.serve)(mut hd.db, take complete, plan, hd.h, q.caller, reply_session(hd.r,
-                q.reply_to), mut q.arg))
+                q.origin), mut q.arg))
         },
         Some(WriterOwned(Emitting(..))) => Emits(take complete),
         _ => Unlisted(store.untried(take complete)),
@@ -191,8 +191,8 @@ fn refuse_admitted[G: send, H: shareable + inert + send](mut hd: Head[G, H], tak
 fn worker[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Request,
     take o: DeliveryOutcome, t: store.Ticket, version: u64) -> Result[(), store.Error] {
     let owner = latest.read(q.identity).number
-    let Request(stream: take stream, p: p, digest: d, reply_to: take to, ..) = take q
-    let first = CallWaiter(owner: owner, target: take to)
+    let Request(stream: take stream, p: p, digest: d, origin: take from, ..) = take q
+    let first = CallWaiter(owner: owner, origin: take from)
     let named: Bytes = clone(stream)
     map.insert(mut hd.busy, take named, Worker(p: p, digest: d, version: version, outcome: take o,
         first: take first, waiters: list.new()))
@@ -201,24 +201,37 @@ fn worker[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: Requ
     Ok(())
 }
 
+// Only the head assigns an owner number, at a lease's first request.
+fn owner_number[G: send, H: shareable + inert + send](mut hd: Head[G, H], identity: Latest[
+    OwnerNumber], mut seed: Option[Arc[OwnerNumber]]) -> u64 {
+    let known = latest.read(identity).number
+    if known != 0u64 {
+        return known
+    }
+    hd.minted += 1u64
+    let number = hd.minted
+    let mut id = option.unwrap(replace(mut seed, None))
+    let _ = arc.with_unique(mut id, scoped fn(mut value: OwnerNumber) {
+        value.number = number
+    })
+    latest.publish(identity, take id)
+    number
+}
+
 fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q: LocalRequest,
-    tagged: Option[SessionId], closed: bool) -> Result[(), store.Error] waits {
+    to: Option[WirePort], closed: bool) -> Result[(), store.Error] waits {
     if !latest.read(q.lease).active {
         return Ok(())
     }
     let mut request = take q
-    if latest.read(request.identity).number == 0u64 {
-        hd.minted += 1u64
-        let owner = hd.minted
-        let mut seed = option.unwrap(replace(mut request.seed, None))
-        let _ = arc.with_unique(mut seed, scoped fn(mut value: OwnerNumber) {
-            value.number = owner
-        })
-        latest.publish(request.identity, take seed)
-    }
+    let owner = owner_number(mut hd, request.identity, mut request.seed)
+    note_port(mut hd.ports, owner, to, request.lease)
     let LocalRequest(id: id, clock: clock, deadline: deadline, credit: take credit,
-        caller: take caller, key: take key, arg: take arg, owner: take to, identity: identity, ..) =
-        take request
+        caller: take caller, key: take key, arg: take arg, work: take work, ..) = take request
+    let tagged: Option[SessionId] = match work {
+        Some(tag) => Some(tag.id),
+        None => None,
+    }
     if !closed && host.mono_ns(clock) < deadline {
         reserve_event_turn(mut hd, key)?
     }
@@ -284,17 +297,17 @@ fn execute_local[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
     if let Some(written) = ticket {
         hd.last = Some(written)
     }
-    let answer = CallAnswer(Recipient(owner: latest.read(identity).number, to: take to),
-        LocalDelivery(id, Immediate(take outcome), take credit))
+    drop(take work)
+    let answer = CallAnswer(owner, LocalDelivery(id, Immediate(take outcome), take credit))
     if let Some(_) = hd.last {
         list.push(mut hd.group, LocalReply(take answer))
         if let Some(take surviving) = take tail {
             seal_event(mut hd, take surviving)?
         }
     } else {
-        let mut answers: List[CallAnswer] = list.new()
-        list.push(mut answers, take answer)
-        let release = Release(version: None, snapshot: None, answers: take answers)
+        let mut owed = no_owed()
+        owe_answer(mut owed, hd.ports, take answer)
+        let release = Release(version: None, snapshot: None, owed: take owed)
         if list.len(hd.held) == 0u64 {
             publish_release(mut hd, take release)
         } else {
@@ -332,8 +345,8 @@ fn publish_reply_with_expiry[G: send, H: shareable + inert + send](mut hd: Head[
     take q: Request, take o: Outcome, replayed: bool, expires: Option[u64]) -> Result[(),
     store.Error] waits {
     let owner = latest.read(q.identity).number
-    let Request(stream: take stream, p: p, reply_to: take to, ..) = take q
-    let answer = call_answer_with_expiry(CallWaiter(owner: owner, target: take to), stream, p,
+    let Request(stream: take stream, p: p, origin: take from, ..) = take q
+    let answer = call_answer_with_expiry(CallWaiter(owner: owner, origin: take from), stream, p,
         Immediate(take o), replayed, expires)
     if hd.r.event_width != 0u64 && !none(hd.last) && held_events(hd.held) != 0u64 {
         close_group(mut hd)?
@@ -342,9 +355,9 @@ fn publish_reply_with_expiry[G: send, H: shareable + inert + send](mut hd: Head[
         list.push(mut hd.group, LocalReply(take answer))
         return Ok(())
     }
-    let mut answers: List[CallAnswer] = list.new()
-    list.push(mut answers, take answer)
-    let release = Release(version: None, snapshot: None, answers: take answers)
+    let mut owed = no_owed()
+    owe_answer(mut owed, hd.ports, take answer)
+    let release = Release(version: None, snapshot: None, owed: take owed)
     if list.len(hd.held) != 0u64 {
         list.push(mut hd.held, Loose(take release))
     } else {
@@ -386,8 +399,8 @@ fn close_group[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Resu
     Ok(())
 }
 
-fn joins_worker(busy: Map[Bytes, Worker], incoming: Req) -> bool {
-    let Requested(q) = view incoming.e else {
+fn joins_worker(busy: Map[Bytes, Worker], incoming: HeadIn) -> bool {
+    let Requested(q) = view incoming else {
         return false
     }
     if !none(q.claim) {
@@ -399,8 +412,8 @@ fn joins_worker(busy: Map[Bytes, Worker], incoming: Req) -> bool {
     w.p == q.p && w.digest == q.digest
 }
 
-fn head_arrival[G: send, H: shareable + inert + send](mut hd: Head[G, H], take message: Req,
-    closed: bool, hold: bool) -> Result[(), store.Error] waits {
+fn head_arrival[G: send, H: shareable + inert + send](mut hd: Head[G, H], take message: HeadIn,
+    to: Option[WirePort], closed: bool, hold: bool) -> Result[(), store.Error] waits {
     if hd.r.event_width != 0u64 && held_events(hd.held) != 0u64 && !joins_worker(hd.busy, message) {
         let next = int.saturating_add(window_charge(hd), hd.r.event_bytes)
         if next > hd.r.event_width * hd.r.event_bytes || !window_fits(next) {
@@ -410,8 +423,7 @@ fn head_arrival[G: send, H: shareable + inert + send](mut hd: Head[G, H], take m
             }
         }
     }
-    let Req(e: take e) = take message
-    match take e {
+    match take message {
         Requested(take q) => {
             if none(q.claim) {
                 see_anonymous(mut hd.anonymous, q.caller)
@@ -419,18 +431,11 @@ fn head_arrival[G: send, H: shareable + inert + send](mut hd: Head[G, H], take m
             refresh_waiting(mut hd, true)
             if latest.read(q.live).active {
                 let mut req = take q
-                if latest.read(req.identity).number == 0u64 {
-                    hd.minted += 1u64
-                    let number = hd.minted
-                    let mut id = option.unwrap(replace(mut req.seed, None))
-                    let _ = arc.with_unique(mut id, scoped fn(mut value: OwnerNumber) {
-                        value.number = number
-                    })
-                    latest.publish(req.identity, take id)
-                    if !latest.read(req.live).active {
-                        return Ok(())
-                    }
+                let owner = owner_number(mut hd, req.identity, mut req.seed)
+                if !latest.read(req.live).active {
+                    return Ok(())
                 }
+                note_port(mut hd.ports, owner, to, req.live)
                 if hold && !closed {
                     list.push(mut hd.waiting, Waiting(req: take req, parked: false,
                         held_by_pause: true))
@@ -439,13 +444,7 @@ fn head_arrival[G: send, H: shareable + inert + send](mut hd: Head[G, H], take m
                 }
             }
         },
-        SessionLocal(take item) => {
-            let (take q, take tag) = box.unbox(take item)
-            execute_local(mut hd, take q, Some(tag.id), closed || hold)?
-            drop(take tag)
-        },
-        LocalRequested(take q) => execute_local(mut hd, take q, None, closed || hold)?,
-        OwnerLeft => refresh_waiting(mut hd, false),
+        LocalRequested(take q) => execute_local(mut hd, take q, to, closed || hold)?,
     }
     Ok(())
 }

@@ -55,8 +55,8 @@ fn staged_round_checks(d: Dir, clock: Clock, random: Random, tasks: Tasks) -> Re
     let mut hd: Head[(), ()] = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take empty_registry, h: arc.new(
         ()), out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: Some(
-        ticket), held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None,
-        parked: list.new(), recovery: None, session: None, upkeep: upkeep(
+        ticket), held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
         operator.upkeep_defaults()))
     result.unwrap(close_group(mut hd))
     let Ok(Command(Staged(take next))) = channel.try_receive(plain_messages(inbox)) else {
@@ -87,7 +87,7 @@ fn staged_round_checks(d: Dir, clock: Clock, random: Random, tasks: Tasks) -> Re
     b.reads = publisher_reads()
     result.unwrap(release_held(mut hd, true))
     let Ok(Command(Released(Release(version: Some(released), snapshot: Some(take snapshot),
-        answers: take answers)))) = channel.try_receive(plain_messages(inbox)) else {
+        owed: take answers)))) = channel.try_receive(plain_messages(inbox)) else {
         return Error("durable group did not release")
     }
     if released != v {
@@ -367,8 +367,8 @@ fn staged_socket_trial(take opened: store.Db, random: Random, tasks: Tasks, tria
     let mut hd: Head[(), ()] = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take empty_registry, h: arc.new(
         ()), out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: Some(
-        ticket), held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None,
-        parked: list.new(), recovery: None, session: None, upkeep: upkeep(
+        ticket), held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
         operator.upkeep_defaults()))
     let next = store.snapshot(hd.db)
     let v = store.version(next)
@@ -660,8 +660,8 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     let mut hd: Head[(), ()] = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take empty_registry, h: arc.new(
         ()), out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: Some(
-        ticket_a), held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None,
-        parked: list.new(), recovery: None, session: None, upkeep: upkeep(
+        ticket_a), held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
         operator.upkeep_defaults()))
     let v = store.version(store.snapshot(hd.db))
     result.unwrap(close_group(mut hd))
@@ -741,14 +741,17 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     let raw_stream = result.unwrap(store.stream_key_bytes(skey))
     let held_slot = slot_key(raw_stream, 0u64)
     let mut owed_list: List[WireOwed] = list.with_capacity(1u64)
-    list.push(mut owed_list, WireOwed(generation: 1u64, reply: list.new(), credit: None))
+    // The session reserves each reply's backing at admission (payload + 32).
+    list.push(mut owed_list, WireOwed(generation: 1u64, reply: list.with_capacity(33u64),
+        credit: None))
     let req_digest = store.request_digest(b"f5", b"")
     let held_entry = WireHeld(stream: sid, p: 0u64, digest: req_digest, forwarded: true,
         queued: 0u64, owed: take owed_list)
     map.insert(mut peer.owner.held, take held_slot, take held_entry)
     let reply_payload: Bytes = clone(b"2")
     let who = option.unwrap(peer.owner.joined)
-    let first = CallWaiter(owner: who, target: WireReply(copy_port(peer.to), None))
+    law_port(mut hd, who, peer.to)
+    let first = CallWaiter(owner: who, origin: Wire(None))
     let held_worker = Worker(p: 0u64, digest: req_digest, version: v, outcome: Immediate(Returned(
         clone(reply_payload))), first: take first, waiters: list.new())
     map.insert(mut hd.busy, clone(raw_stream), take held_worker)

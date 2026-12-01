@@ -791,8 +791,8 @@ pub fn journal_attempt_gate[H: shareable + inert + send](take db: store.Db,
     let mut head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take registered, h: arc.new(
         take handles), out: take to, busy: map.new(), waiting: list.new(), group: list.new(),
-        last: None, held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None,
-        parked: list.new(), recovery: None, session: None, upkeep: upkeep(
+        last: None, held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
         operator.upkeep_defaults()))
     let response = trigger_effect(mut head, t, store.Caller(issuer: 0u8, subject: list.new()), a,
         key, arg)

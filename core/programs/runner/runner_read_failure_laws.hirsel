@@ -42,10 +42,10 @@ fn failed_read_owner(mut joined: List[Joiner], mut rounds: RoundRegister, who: u
     let root = latest.new(arc.new(std.http.ReleaseFence(prior: 0u64, latest: 0u64)))
     let identity = latest.new(arc.new(OwnerNumber(number: who)))
     let fences = result.unwrap(fence_reserve(mut rounds, latest.handle(root)))
-    list.push(mut joined, Joiner(grants: None, who: who, to: wire_port(channel.sender(to)), closed: None,
-        ended: list.new(), reset: None, mark: None, identity: Some(take identity), fence: Some(
-        take fences), due: false, progress: None, progressed: false, taken: None, handed: 0u64,
-        http_credit: None))
+    list.push(mut joined, Joiner(grants: None, who: who, to: wire_port(channel.sender(to)),
+        closed: None, ended: list.new(), reset: None, mark: None, identity: Some(take identity),
+        fence: Some(take fences), due: false, progress: None, progressed: false, taken: None,
+        handed: 0u64, http_credit: None))
     FailedReadOwner(from: take from, fence: take root, to: wire_port(take to))
 }
 
@@ -125,12 +125,11 @@ fn read_failure_case(c: Clock, r: Random, problem: FailedRead, phase: ReadPhase)
     if !apply(mut cl, take first) || !image_matches(cl, keys, model, watched) {
         return false
     }
-    let mut answers: List[CallAnswer] = list.new()
-    list.push(mut answers, CallAnswer(Recipient(owner: 1u64, to: copy_port(owner.to)),
-        DeliveryRow(stream: no_arg(), p: 17u64, outcome: Immediate(Abandoned), credit: None)))
-    list.push(mut answers, CallAnswer(Recipient(owner: 1u64, to: copy_port(owner.to)),
-        DeliveryRow(stream: no_arg(), p: 18u64, outcome: Immediate(Refused(Overloaded)),
-        credit: None)))
+    let mut answers = no_owed()
+    owe_to(mut answers, 1u64, owner.to, DeliveryRow(stream: no_arg(), p: 17u64, outcome: Immediate(
+        Abandoned), credit: None))
+    owe_to(mut answers, 1u64, owner.to, DeliveryRow(stream: no_arg(), p: 18u64, outcome: Immediate(
+        Refused(Overloaded)), credit: None))
     let mut waiting: List[Replies] = list.new()
     keep_answers(mut waiting, take answers)
     b.reads = failing_reads(problem, phase)

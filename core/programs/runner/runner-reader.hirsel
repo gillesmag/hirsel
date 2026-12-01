@@ -90,7 +90,7 @@ fn tail_release(mut t: Tail, take snapshot: store.Snapshot) -> bool waits {
         return true
     }
     if let Error(_) = send_input(t.out, Released(Release(version: Some(version), snapshot: Some(
-        take snapshot), answers: list.new()))) {
+        take snapshot), owed: no_owed()))) {
         return false
     }
     t.released = version

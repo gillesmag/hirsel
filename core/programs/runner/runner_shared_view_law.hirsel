@@ -327,7 +327,7 @@ fn projection_transcript(db: store.Db, h: ImageLawHandles, images: List[store.Sn
     let mut packets: Map[(u64, u64), List[Bytes]] = map.new()
     for turn in 1u64 .. list.len(images) {
         let boundary = EventBoundary(image: clone(images[turn]), tail: gap_law_tail(int.narrow(
-            turn)), answers: list.new())
+            turn)), owed: no_owed())
         let _ = publish_event_boundary(mut topics, mut b, mut joined, mut waiting, mut relays,
             mut rounds, box.new(take boundary), 1048576u64)
         for i in 0u64 .. list.len(peers) {

@@ -805,7 +805,7 @@ fn prepare_send(a: Admitted, reply_max: u64, take key: Bytes, stream_id: StreamI
 }
 
 fn prepared_request(lease: HeadLease, take seed: Option[Arc[OwnerNumber]], take prepared: Send,
-    take target: ReplyTarget) -> Req {
+    take from: Origin) -> HeadIn {
     let stream = if none(prepared.claim) {
         result.unwrap(store.stream_key_bytes(prepared.stream))
     } else {
@@ -813,10 +813,10 @@ fn prepared_request(lease: HeadLease, take seed: Option[Arc[OwnerNumber]], take 
     }
     let Send(stream: store.StreamKey(caller: take caller, id: stream_id), key: take key, p: p,
         arg: take arg, digest: digest, deadline: deadline, claim: take claim, ..) = take prepared
-    Req(e: Requested(Request(caller: take caller, stream: take stream, stream_id: stream_id, p: p,
+    Requested(Request(caller: take caller, stream: take stream, stream_id: stream_id, p: p,
         key: take key, arg: take arg, digest: digest, deadline: deadline, claim: take claim,
-        reply_to: take target, live: latest.handle(lease.live), identity: latest.handle(
-        lease.identity), seed: take seed)))
+        origin: take from, live: latest.handle(lease.live), identity: latest.handle(lease.identity),
+        seed: take seed))
 }
 
 fn stream_time(head: Sender[HeadInput]) -> Option[StreamTime] waits {

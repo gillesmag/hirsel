@@ -1,17 +1,20 @@
 type EventBoundary: send {
     image: store.Snapshot,
     tail: Arc[Emission],
-    answers: List[CallAnswer],
+    owed: Owed,
 }
 
 // The ordinary release and the event boundary consume the same worker ledger.
-fn group_answers(mut busy: Map[Bytes, Worker], take group: List[GroupReply]) -> List[CallAnswer] {
-    let mut answers: List[CallAnswer] = list.with_capacity(group_recipients(busy, group))
+// H3: the rows leave in decision order, one span per run of a session's rows.
+fn group_answers(mut busy: Map[Bytes, Worker], ports: HeadPorts, take group: List[GroupReply]) ->
+    Owed {
+    let mut answers = Owed(spans: list.new(), outcomes: list.with_capacity(group_recipients(busy,
+        group)), relay: list.new())
     for take answer in group {
         let stream = match take answer {
             StreamReply(take stream) => take stream,
             LocalReply(take row) => {
-                list.push(mut answers, take row)
+                owe_answer(mut answers, ports, take row)
                 continue
             },
         }
@@ -24,9 +27,10 @@ fn group_answers(mut busy: Map[Bytes, Worker], take group: List[GroupReply]) -> 
         let mut last = take first
         for take next in waiters {
             let recipient = replace(mut last, take next)
-            list.push(mut answers, call_answer(take recipient, stream, p, clone(outcome), false))
+            owe_answer(mut answers, ports, call_answer(take recipient, stream, p, clone(outcome),
+                false))
         }
-        list.push(mut answers, call_answer(take last, stream, p, take outcome, false))
+        owe_answer(mut answers, ports, call_answer(take last, stream, p, take outcome, false))
     }
     take answers
 }
@@ -100,8 +104,34 @@ fn answer_bytes(answer: CallAnswer) -> u64 {
     match answer {
         CallAnswer(_, DeliveryRow(outcome: value, ..)) => delivery_bytes(value),
         CallAnswer(_, LocalDelivery(_, value, _)) => delivery_bytes(value),
-        RelayAnswer(_, value, _, _) => delivery_bytes(value),
+        RelayAnswer(done) => delivery_bytes(done.outcome),
     }
+}
+
+fn owed_row_bytes(row: DeliveryRow) -> u64 {
+    match row {
+        DeliveryRow(outcome: value, ..) => delivery_bytes(value),
+        LocalDelivery(_, value, _) => delivery_bytes(value),
+    }
+}
+
+// A release's first row rides the reservation.
+fn owed_window_charge(owed: Owed, reserved: u64) -> u64 {
+    let mut used = reserved
+    let mut first = true
+    for row in owed.outcomes {
+        if !first {
+            used += event_answer_bytes(owed_row_bytes(row))
+        }
+        first = false
+    }
+    for done in owed.relay {
+        if !first {
+            used += event_answer_bytes(delivery_bytes(done.outcome))
+        }
+        first = false
+    }
+    used
 }
 
 fn group_window_charge(busy: Map[Bytes, Worker], group: List[GroupReply], reserved: u64) -> u64 {
@@ -132,13 +162,7 @@ fn window_charge[G: send, H: shareable + inert + send](hd: Head[G, H]) -> u64 {
         used = int.saturating_add(used, match item {
             Sealed(_, _, group) => group_window_charge(hd.busy, group, reserved),
             EventSealed(pending) => group_window_charge(hd.busy, pending.group, reserved),
-            Loose(release) => {
-                let mut bytes_used = reserved
-                for i in 1u64 .. list.len(release.answers) {
-                    bytes_used += event_answer_bytes(answer_bytes(release.answers[i]))
-                }
-                bytes_used
-            },
+            Loose(release) => owed_window_charge(release.owed, reserved),
         })
     }
     used
@@ -234,14 +258,14 @@ fn handoff_first[G: send, H: shareable + inert + send](mut hd: Head[G, H]) waits
     match list.remove(mut hd.held, 0u64) {
         Loose(take release) => publish_release(mut hd, take release),
         Sealed(_, take at, take group) => {
-            let answers = group_answers(mut hd.busy, take group)
+            let answers = group_answers(mut hd.busy, hd.ports, take group)
             publish_release(mut hd, durable_release(take at, take answers))
         },
         EventSealed(take retained) => {
             let PendingEvent(image: take image, tail: take tail, group: take group, ..) = box.unbox(
                 take retained)
-            let boundary = EventBoundary(image: take image, tail: take tail, answers: group_answers(
-                mut hd.busy, take group))
+            let boundary = EventBoundary(image: take image, tail: take tail, owed: group_answers(
+                mut hd.busy, hd.ports, take group))
             if let Error(_) = send_boundary(hd.out, box.new(take boundary)) {
                 hd.cut = true
             }
@@ -300,7 +324,7 @@ fn execute_event[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
             let plan = store.Plan(n_e: n, s_e: s, reply_max: entry_reply_max(hd.r, q.key) -
                 DONE_POSITION_BYTES)
             let ran = (go.serve)(mut hd.db, take complete, plan, writer_directory(go), hd.h,
-                q.caller, reply_session(hd.r, q.reply_to), mut q.arg)
+                q.caller, reply_session(hd.r, q.origin), mut q.arg)
             EventDecision(take before, take ran)
         },
         _ => Unregistered(store.untried(take complete)),
@@ -322,7 +346,7 @@ fn resume_event[G: send, H: shareable + inert + send](mut hd: Head[G, H], take q
         Some(Emitting(_, _, go)) => {
             let before = store.snapshot(hd.db)
             let ran = (go.resume)(mut hd.db, take parked_call, writer_directory(go), hd.h, q.caller,
-                reply_session(hd.r, q.reply_to), q.arg)
+                reply_session(hd.r, q.origin), q.arg)
             (take before, take ran)
         },
         _ => fail("runner: a parked call's entry is registered"),
@@ -425,9 +449,9 @@ fn settle_event_claim[G: send, H: shareable + inert + send](mut hd: Head[G, H],
                 }
                 for take req in waiters {
                     let owner = latest.read(req.identity).number
-                    let Request(stream: take stream, p: p, reply_to: take target, ..) = take req
+                    let Request(stream: take stream, p: p, origin: take from, ..) = take req
                     let answer = call_answer_with_expiry(CallWaiter(owner: owner,
-                        target: take target), stream, p, Immediate(clone(outcome)), false, expires)
+                        origin: take from), stream, p, Immediate(clone(outcome)), false, expires)
                     list.push(mut hd.group, LocalReply(take answer))
                 }
             }

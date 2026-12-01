@@ -37,11 +37,12 @@ fn board_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
 fn board_local(mut hd: Head[(), Qh], mut peer: StagedOwner, clock: Clock, identity: Latest[
     OwnerNumber], key: Bytes, id: u64, value: u64) -> Result[(), String] waits {
     let req = LocalRequest(id, clock, deadline: 18446744073709551615u64, credit: None,
-        caller: law_caller(1u64), key: clone(key), arg: encoded_u64(value), owner: copy_port(
-        peer.to), lease: latest.new(arc.new(HeadLife(active: true))), identity: latest.handle(
-        identity), seed: None)
+        caller: law_caller(1u64), key: clone(key), arg: encoded_u64(value), work: None,
+        lease: latest.new(arc.new(HeadLife(active: true))), identity: latest.handle(identity),
+        seed: None)
     map.insert(mut peer.owner.local_inflight, id, None)
-    execute_local(mut hd, take req, None, false) ?=> |_| "head failed emitting call"
+    let port = Some(copy_port(peer.to))
+    execute_local(mut hd, take req, port, false) ?=> |_| "head failed emitting call"
     Ok(())
 }
 
@@ -194,8 +195,8 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
     let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take reg, h: arc.new(take handles),
         out: take hold, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
-        held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None,
-        parked: list.new(), recovery: None, session: None, upkeep: upkeep(
+        held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
         operator.upkeep_defaults()))
     if poison {
         let handles_at_commit = Qh(t: clone(hd.h.t))
@@ -503,7 +504,7 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
     }
     result.unwrap(store.durable(mut db, saved.ticket))
     result.unwrap(send_boundary(pub_in, box.new(EventBoundary(image: store.snapshot(db),
-        tail: take tail, answers: list.new()))))
+        tail: take tail, owed: no_owed()))))
     list.push(mut events, witness_sse(mut sse))
     for _ in 0u64 .. 8u64 {
         if let Ok(WireEvent(e: CreditWake)) = channel.try_receive(peer.inbox) {} else {
@@ -538,7 +539,7 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
     }
     result.unwrap(store.durable(mut db, revoked.ticket))
     result.unwrap(send_input(pub_in, Released(Release(version: Some(store.main_commit_version(db)),
-        snapshot: Some(store.snapshot(db)), answers: list.new()))))
+        snapshot: Some(store.snapshot(db)), owed: no_owed()))))
     list.push(mut events, witness_sse(mut sse))
     std.http_client.close(take sse)
     result.unwrap(channel.send(stop, std.clock.deadline_after_ms(host.mono_ns(c), 1000u64)))

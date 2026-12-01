@@ -311,21 +311,21 @@ fn test_unique_conflict_wire(clock: Clock, random: Random) -> Result[(), String]
     let mut head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(clone(
         data)), out: take release_to, busy: map.new(), waiting: list.new(), group: list.new(),
-        last: None, held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None,
-        parked: list.new(), recovery: None, session: None, upkeep: upkeep(
+        last: None, held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
         operator.upkeep_defaults()))
     let (to, heard): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let request = head_request(store.Caller(issuer: 1u8, subject: list.new()), store.StreamId(
         t: store.keyed_time(head.db), n: 1u64), 0u64, take key, clone(b"\x07\x00\x00\x00"),
         wire_port(take to))
-    result.unwrap(head_arrival(mut head, take request, false, false))
+    result.unwrap(head_batch(mut head, take request, false, false))
     result.unwrap(gate(mut head))
     let Command(take message) = result.unwrap(channel.receive(plain_messages(releases)))
     let Released(Release(version: Some(version), snapshot: Some(take snapshot),
-        answers: take answers)) = take message else {
+        owed: take answers)) = take message else {
         return Error("missing reply-only release")
     }
-    if store.version(snapshot) != version || list.len(answers) != 1u64 {
+    if store.version(snapshot) != version || owed_rows(answers) != 1u64 {
         return Error("reply-only release version")
     }
     let reads = result.unwrap(store.reader(head.db, 0u64))
@@ -336,7 +336,7 @@ fn test_unique_conflict_wire(clock: Clock, random: Random) -> Result[(), String]
     }
     let mut wire_reply: Bytes = list.new()
     let codec: std.codec.Codec[Outcome] = std.codec.of()
-    if let CallAnswer(_, DeliveryRow(outcome: outcome, ..)) = answers[0u64] {
+    if let DeliveryRow(outcome: outcome, ..) = answers.outcomes[0u64] {
         result.unwrap(std.codec.encode(codec, mut wire_reply, unpack_outcome(clone(outcome))))
     } else {
         return Error("expected a wire answer")

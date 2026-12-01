@@ -54,17 +54,16 @@ fn argument_law_local(mut rig: W3cRig, wire_slot: u32, take raw: Bytes) -> Frame
     if let Some(take refusal) = transport_receive(mut rig.owner, mut rig.work) {
         return take refusal
     }
-    if let PostTaken = wire_post(mut rig.work) {} else {
+    if let PostTaken = wire_post(mut rig.work, wire_me(rig.owner)) {} else {
         fail("local call lost its head")
     }
     let RunRequests(take requests) = result.unwrap(channel.try_receive(rig.requests)) else {
         fail("local call was not posted")
     }
-    let mut batch = take requests
-    if list.len(batch) != 1 {
+    if list.len(requests.items) != 1 {
         fail("one local call must post one request")
     }
-    w3c_deliver(mut rig, list.remove(mut batch, 0))
+    w3c_deliver(mut rig, take requests)
 }
 
 // A frame-limited session and an item-credit-limited session grant the same

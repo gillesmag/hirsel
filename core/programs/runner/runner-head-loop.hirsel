@@ -9,7 +9,7 @@ type HeadLoop {
     // The forwarded request channel closed (InboxEnded); the head ends once idle.
     ended: bool,
     reported: Option[((u64, u64, bool), (u64, u64, u64, u64, u64, u64))],
-    waiting: Deque[List[Req]],
+    waiting: Deque[Requests],
     take_waiter: bool,
     // H3: the Directory writer's completions clock the seal.
     clocked: bool,
@@ -139,22 +139,29 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                 continue
             }
         }
-        let next = if state.take_waiter && deque.len(state.waiting) != 0u64 {
-            head_batch_item(mut state.waiting)
+        // A round takes one request from the oldest batch or one inbox message, in turn.
+        // Batches are taken whole and in arrival order, so a session's requests keep its order.
+        let mut turn = false
+        let next: Option[HeadInput] = if state.take_waiter && deque.len(state.waiting) != 0u64 {
+            turn = true
+            None
         } else {
             match replace(mut input, None) {
                 Some(take next) => Some(take next),
                 None => match head_next(inbox, false) {
                     Some(take next) => Some(take next),
-                    None => head_batch_item(mut state.waiting),
+                    None => {
+                        turn = deque.len(state.waiting) != 0u64
+                        None
+                    },
                 },
             }
         }
         state.take_waiter = !state.take_waiter
         if head.r.event_width != 0u64 && held_events(head.held) != 0u64 {
             match next {
-                Some(RunRequest(_)) => (),
                 Some(RunRequests(_)) => (),
+                Some(OwnerLeft(_)) => (),
                 Some(SyncWake) => (),
                 None => (),
                 _ => {
@@ -164,6 +171,19 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                     }
                 },
             }
+        }
+        if turn {
+            let mut batch = option.unwrap(deque.pop_front(mut state.waiting))
+            let item = option.unwrap(list.pop(mut batch.items))
+            head_arrival(mut head, take item, batch.to, state.closed, !none(state.pause) ||
+                state.resuming)?
+            if list.len(batch.items) != 0u64 {
+                deque.push_front(mut state.waiting, take batch)
+            }
+            if none(state.pause) {
+                continue
+            }
+            state.held_write = state.held_write || list.len(head.waiting) != 0u64
         }
         match take next {
             Some(CloseSession(take request)) => {
@@ -196,24 +216,22 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                 }
                 continue
             },
-            Some(RunRequest(take req)) => {
-                head_arrival(mut head, take req, state.closed, !none(state.pause) ||
-                    state.resuming)?
-                if none(state.pause) {
-                    continue
-                }
-                state.held_write = state.held_write || list.len(head.waiting) != 0u64
-            },
             Some(RunRequests(take requests)) => {
                 let mut batch = take requests
-                let count = list.len(batch)
-                if count != 0u64 {
-                    // Reverse once so each round takes the next request from the tail.
-                    for i in 0u64 .. count / 2u64 {
-                        list.swap(mut batch, i, count - 1u64 - i)
-                    }
-                    deque.push_back(mut state.waiting, take batch)
+                let count = list.len(batch.items)
+                if count == 0u64 {
+                    continue
                 }
+                // Reverse once so each round takes the next request from the tail.
+                for i in 0u64 .. count / 2u64 {
+                    list.swap(mut batch.items, i, count - 1u64 - i)
+                }
+                deque.push_back(mut state.waiting, take batch)
+                continue
+            },
+            Some(OwnerLeft(owner)) => {
+                forget_port(mut head.ports, owner)
+                refresh_waiting(mut head, false)
                 continue
             },
             Some(StartCutover(take boxed)) => {
@@ -286,7 +304,15 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                 let _ = channel.try_send(host_result, take exported)
                 continue
             },
+            // A snapshot sees every request the head received before it (P2).
             Some(SnapshotCommand(take host_result)) => {
+                while let Some(take queued) = deque.pop_front(mut state.waiting) {
+                    let mut batch = take queued
+                    while let Some(take item) = list.pop(mut batch.items) {
+                        head_arrival(mut head, take item, batch.to, state.closed, !none(
+                            state.pause) || state.resuming)?
+                    }
+                }
                 let _ = channel.try_send(host_result, head_snapshot(head.db))
                 continue
             },
@@ -481,15 +507,6 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
         }
         return Ok(AwaitInput)
     }
-}
-
-fn head_batch_item(mut waiting: Deque[List[Req]]) -> Option[HeadInput] {
-    let mut batch = deque.pop_front(mut waiting)?
-    let first = option.unwrap(list.pop(mut batch))
-    if list.len(batch) != 0u64 {
-        deque.push_back(mut waiting, take batch)
-    }
-    Some(RunRequest(take first))
 }
 
 // Sends the store's attention to Status when its mark moved since the last

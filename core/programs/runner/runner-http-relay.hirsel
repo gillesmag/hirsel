@@ -444,8 +444,9 @@ fn relay_forward(mut s: RelayState, id: u64, sent: Send, session: Option[Session
         arg: std.http.copy_bytes(sent.arg), digest: sent.digest, deadline: sent.deadline,
         budget: sent.budget, expires_at_ms: sent.expires_at_ms, claim: clone(sent.claim),
         reply_max: sent.reply_max)
-    let req = prepared_request(s.owner, take seed, take owned, RelayReply(take receiver))
-    if let Posted = try_head(s.owner.head, take req) {
+    let mut items: List[HeadIn] = list.with_capacity(1u64)
+    list.push(mut items, prepared_request(s.owner, take seed, take owned, Relayed(take receiver)))
+    if let Posted = try_head(s.owner.head, Requests(to: None, items: take items)) {
         list.push(mut s.positions, RelayPosition(id: id, stream: clone(sent.stream),
             position: sent.p, digest: sent.digest, keyed: !none(sent.claim)))
         return true

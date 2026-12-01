@@ -1009,8 +1009,7 @@ fn reader_law_commit(mut hd: ReaderLawHolder, key: u64, value: Option[u64]) -> u
         fail("B-L1: a holder commit did not commit")
     }
     result.unwrap(store.durable(mut hd.db, ticket))
-    let _ = send_input(hd.outlet, Released(durable_release(publisher_base(hd.db, true),
-        list.new())))
+    let _ = send_input(hd.outlet, Released(durable_release(publisher_base(hd.db, true), no_owed())))
     store.version(store.snapshot(hd.db))
 }
 

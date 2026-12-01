@@ -1,9 +1,6 @@
-type ReplyTarget: send = WireReply(WirePort, Option[CreditPart]) | RelayReply(RelayRecipient)
-    | SessionWire(Box[(WirePort, Option[CreditPart], SessionWork)])
-
 type CallWaiter: send {
     owner: u64,
-    target: ReplyTarget
+    origin: Origin
 }
 
 // A receipt already owns the canonical Outcome bytes. Materialize the value only
@@ -170,16 +167,17 @@ fn call_answer(take waiter: CallWaiter, stream: Bytes, p: u64, take outcome: Del
 
 fn call_answer_with_expiry(take waiter: CallWaiter, stream: Bytes, p: u64,
     take outcome: DeliveryOutcome, replayed: bool, expires: Option[u64]) -> CallAnswer {
-    let CallWaiter(owner: owner, target: take target) = take waiter
-    match take target {
-        SessionWire(take item) => {
-            let (take to, take credit, _) = box.unbox(take item)
-            CallAnswer(Recipient(owner: owner, to: take to), DeliveryRow(stream: clone(stream), p,
-                outcome: take outcome, credit: take credit))
+    let CallWaiter(owner: owner, origin: take from) = take waiter
+    match take from {
+        Wire(take credit) => CallAnswer(owner, DeliveryRow(stream: clone(stream), p: p,
+            outcome: take outcome, credit: take credit)),
+        Hooked(take item) => {
+            let (take credit, _) = box.unbox(take item)
+            CallAnswer(owner, DeliveryRow(stream: clone(stream), p, outcome: take outcome,
+                credit: take credit))
         },
-        WireReply(take to, take credit) => CallAnswer(Recipient(owner: owner, to: take to),
-            DeliveryRow(stream: clone(stream), p: p, outcome: take outcome, credit: take credit)),
-        RelayReply(take recipient) => RelayAnswer(take recipient, take outcome, replayed, expires),
+        Relayed(take recipient) => RelayAnswer(RelayDone(recipient: take recipient,
+            outcome: take outcome, replayed: replayed, expires: expires)),
     }
 }
 

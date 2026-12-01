@@ -91,12 +91,10 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
         result.unwrap(wire_call_ready(mut s, reg, mut work, WirePending(stream: store.StreamId(
             t: 0u64, n: int.widen(stream)), p: 0u64, wire_slot: 1u32, deadline: 10000u32,
             arg: take arg, at: at, grows: true)))
-        let RunRequest(Req(e: take input)) = result.unwrap(channel.try_receive(requests)) else {
+        let RunRequests(take posted) = result.unwrap(channel.try_receive(requests)) else {
             return false
         }
-        let Requested(Request(stream: take named, p: p, ..)) = take input else {
-            return false
-        }
+        let Request(stream: take named, p: p, ..) = only_request(take posted)
         let mut reply_bytes: Bytes = list.new()
         let body = result.unwrap(w3c_bytes(8152u32))
         let value: Result[Bytes, u32] = Ok(take body)
@@ -462,9 +460,9 @@ fn w3c_rig_with_data(take backing: store.Db, take data: store.Table[u64, u32], t
     let head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(
         W3cHandles(data: data)), out: take to_pub, busy: map.new(), waiting: list.new(),
-        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_defaults()))
+        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64,
+        ports: head_ports(), cut: false, trigger_drive: None, parked: list.new(), recovery: None,
+        session: None, upkeep: upkeep(operator.upkeep_defaults()))
     W3cRig(head: take head, owner: take owner, work: wire_work(), requests: take requests,
         releases: take releases, inbox: take inbox, t: t)
 }
@@ -484,21 +482,55 @@ fn w3c_send(mut rig: W3cRig, stream: u32, p: u64, wire_slot: u32, take arg: Byte
     if let Some(take out) = transport_receive(mut rig.owner, mut rig.work) {
         return take out
     }
-    let RunRequest(take q) = result.unwrap(channel.try_receive(rig.requests)) else {
+    let RunRequests(take q) = result.unwrap(channel.try_receive(rig.requests)) else {
         fail("W3c: expected request")
     }
     w3c_deliver(mut rig, take q)
 }
 
-fn w3c_deliver(mut rig: W3cRig, take q: Req) -> Frame waits {
-    result.unwrap(head_arrival(mut rig.head, take q, false, false))
+// A law hands the head one batch whole, in order.
+fn head_batch[G: send, H: shareable + inert + send](mut hd: Head[G, H], take batch: Requests,
+    closed: bool, hold: bool) -> Result[(), store.Error] waits {
+    let Requests(to: take to, items: take items) = take batch
+    for take item in items {
+        head_arrival(mut hd, take item, to, closed, hold)?
+    }
+    Ok(())
+}
+
+fn only_request(take batch: Requests) -> Request {
+    let Requests(items: take items, ..) = take batch
+    let mut one = take items
+    if list.len(one) != 1u64 {
+        fail("law: expected a batch of one request")
+    }
+    let Some(Requested(take q)) = list.pop(mut one) else {
+        fail("law: expected an application request")
+    }
+    take q
+}
+
+// A law names its session's port to the head as the session's first batch would.
+fn law_port[G: send, H: shareable + inert + send](mut hd: Head[G, H], owner: u64, to: WirePort) {
+    map.insert(mut hd.ports.known, owner, Port(to: copy_port(to), live: latest.new(arc.new(HeadLife(
+        active: true)))))
+}
+
+fn keep_row(mut waiting: List[Replies], owner: u64, to: WirePort, take row: DeliveryRow) {
+    let mut owed = no_owed()
+    owe_to(mut owed, owner, to, take row)
+    keep_answers(mut waiting, take owed)
+}
+
+fn w3c_deliver(mut rig: W3cRig, take q: Requests) -> Frame waits {
+    result.unwrap(head_batch(mut rig.head, take q, false, false))
     if list.len(rig.head.group) != 0u64 {
         result.unwrap(gate(mut rig.head))
     }
     let release = result.unwrap(channel.try_receive(plain_messages(rig.releases)))
     let Command(take released) = take release
     let answers = match take released {
-        Released(Release(version: _, snapshot: _, answers: take a)) => take a,
+        Released(Release(version: _, snapshot: _, owed: take a)) => take a,
         _ => fail("W3c: expected release")
     }
     let mut waiting: List[Replies] = list.new()
@@ -566,10 +598,13 @@ pub fn law_full_head_waits(tasks: Tasks, clock: Clock, random: Random) -> bool w
         let digest = store.request_digest(key, arg)
         let request = Request(caller: store.Caller(issuer: 1, subject: list.new()),
             stream: list.new(), stream_id: store.StreamId(t: 0u64, n: 0u64), p: p, key: take key,
-            arg: take arg, digest: digest, deadline: deadline, claim: None, reply_to: WireReply(
-            wire_me(rig.owner), None), live: latest.handle(filling.live), identity: latest.handle(
-            filling.identity), seed: result.unwrap(owner_seed(filling)))
-        if let Posted = try_head(rig.owner.head, Req(e: Requested(take request))) {} else {
+            arg: take arg, digest: digest, deadline: deadline, claim: None, origin: Wire(None),
+            live: latest.handle(filling.live), identity: latest.handle(filling.identity),
+            seed: result.unwrap(owner_seed(filling)))
+        let mut items: List[HeadIn] = list.new()
+        list.push(mut items, Requested(take request))
+        if let Posted = try_head(rig.owner.head, Requests(to: Some(wire_me(rig.owner)),
+            items: take items)) {} else {
             return false
         }
     }
@@ -588,22 +623,22 @@ pub fn law_full_head_waits(tasks: Tasks, clock: Clock, random: Random) -> bool w
     for _ in 0u64 .. 5u64 {
         let _ = result.unwrap(channel.try_receive(rig.requests))
     }
-    if let PostTaken = wire_post(mut rig.work) {} else {
+    if let PostTaken = wire_post(mut rig.work, wire_me(rig.owner)) {} else {
         return false
     }
     let RunRequests(take posted) = result.unwrap(channel.try_receive(rig.requests)) else {
         return false
     }
-    if list.len(posted) != 5u64 {
+    let Requests(items: take posts, ..) = take posted
+    if list.len(posts) != 5u64 {
         return false
     }
     let mut stream = 0u64
-    for take req in take posted {
+    for take got in take posts {
         let named = match rig.owner.handshake {
             Open(caller: c, ..) => wire_stream(c, store.StreamId(t: 0u64, n: stream)),
             _ => return false
         }
-        let Req(e: take got) = take req
         match take got {
             Requested(take q) => if q.stream != named {
                 return false
@@ -839,7 +874,7 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     let snapshot = store.snapshot(db)
     let version = store.version(snapshot)
     result.unwrap(send_input(to, Released(Release(version: Some(version), snapshot: Some(
-        take snapshot), answers: list.new()))))
+        take snapshot), owed: no_owed()))))
     let stale = result.unwrap(channel.receive(inbox))
     let _ = wire_step(mut owner, mut work, WClient(Unsubscribe(9u32), 0u64))
     wire_flush_subscriptions(mut owner, mut work)
@@ -908,9 +943,7 @@ pub fn law_after_publication(d: Dir, tasks: Tasks, clock: Clock, random: Random)
     let (to, from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1)
     let req = head_request(take caller, stream, 0u64, take chosen, w3c_arg(7u32), wire_port(
         take to))
-    let Req(e: Requested(take request)) = take req else {
-        return false
-    }
+    let request = only_request(take req)
     let saved = store.StreamKey(caller: clone(request.caller), id: request.stream_id)
     let admission = result.unwrap(store.admit(mut rig.head.db, saved, request.p, request.digest))
     let Admitted(take complete) = take admission else {
@@ -1003,12 +1036,9 @@ fn test_dropped_keeps_outcomes(tasks: Tasks, clock: Clock, random: Random) -> Re
     }
 }
 
-fn keep_answers(mut waiting: List[Replies], take answers: List[CallAnswer]) {
-    for take answer in answers {
-        if let CallAnswer(take recipient, take row) = take answer {
-            keep_wire_answer(mut waiting, take recipient, take row)
-        }
-    }
+fn keep_answers(mut waiting: List[Replies], take answers: Owed) {
+    let Owed(spans: take spans, outcomes: take outcomes, ..) = take answers
+    keep_owed(mut waiting, take spans, take outcomes)
 }
 
 // Forward the first call to the real head and withhold its publisher reply so the
@@ -1022,15 +1052,17 @@ pub fn hold_session_mismatch_reply(take seed: (Sender[HeadInput], Receiver[HeadI
             take message => result.unwrap(channel.send(head, take message)),
         }
     }
-    if list.len(batch) != 1u64 {
+    if list.len(batch.items) != 1u64 {
         fail("session_mismatch: expected the first Call to contain one request")
     }
     let (answer, received): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
-    if let Requested(Request(reply_to: WireReply(mut to, _), ..)) = batch[0u64].e {
-        to = wire_port(take answer)
-    } else {
-        fail("session_mismatch: expected a wire request")
+    // The head keeps a session's port from its first batch, so the law ends the borrowed
+    // one once it has the reply and the session's next batch names its own again.
+    let identity = match batch.items[0u64] {
+        Requested(q) => latest.handle(q.identity),
+        _ => fail("session_mismatch: expected a wire request"),
     }
+    batch.to = Some(wire_port(take answer))
     result.unwrap(channel.send(head, RunRequests(take batch)))
     let WireEvent(e: FromRunner(Notice(e: Updated(reply)))) = result.unwrap(channel.receive(
         received)) else {
@@ -1039,6 +1071,7 @@ pub fn hold_session_mismatch_reply(take seed: (Sender[HeadInput], Receiver[HeadI
     if reply.version != 2u64 || list.len(reply.outcomes) != 1u64 {
         fail("session_mismatch: expected one outcome at the first commit")
     }
+    result.unwrap(channel.send(head, OwnerLeft(latest.read(identity).number)))
     result.unwrap(channel.send(ready, ()))
     while let Ok(take message) = channel.receive(from) {
         result.unwrap(channel.send(head, take message))

@@ -632,7 +632,7 @@ fn note_send(d: NoteDriver, owner: u8, stream: u32, p: u64, f: StaticFn[fn(mut s
     let name = store.StreamId(t: d.birth, n: int.widen(stream))
     let key = key_of(code.identity(f), std.codec.of_u64(), reply(), Some(Recovered))
     let (to, from): (Sender[runner.WireEvent], Receiver[runner.WireEvent]) = channel.new(1u64)
-    result.unwrap(channel.send(d.head, RunRequest(runner.head_request(take caller, name, p,
+    result.unwrap(channel.send(d.head, RunRequests(runner.head_request(take caller, name, p,
         take key, u64_arg(arg), runner.wire_port(take to)))))
     let delivery = option.unwrap(runner.head_outcome(result.unwrap(channel.receive(from))))
     let runner.KeyedDone(outcome: take outcome, ..) = take delivery

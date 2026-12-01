@@ -308,12 +308,12 @@ fn reply_law_http(mut rig: W3cRig, net: Net, clock: Clock, random: Random, tasks
             let HttpLawReply(outcome: take answer, ..) = take reply
             option.unwrap(take answer)
         })
-        let RunRequest(take q) = l15_head_request(requests) else {
+        let RunRequests(take q) = l15_head_request(requests) else {
             fail("HTTP reply law expected a forwarded request")
         }
-        result.unwrap(head_arrival(mut rig.head, take q, false, false))
+        result.unwrap(head_batch(mut rig.head, take q, false, false))
         result.unwrap(gate(mut rig.head))
-        let Command(Released(Release(answers: take answers, ..))) = result.unwrap(channel.receive(
+        let Command(Released(Release(owed: take answers, ..))) = result.unwrap(channel.receive(
             plain_messages(rig.releases))) else {
             fail("HTTP reply law expected a release")
         }

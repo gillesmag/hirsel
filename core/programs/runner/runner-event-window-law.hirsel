@@ -165,8 +165,8 @@ fn window_request(mut hd: Head[(), Qh], key: Bytes, stream: StreamId, deny: bool
     WireEvent]) -> Result[(), store.Error] waits {
     let mut arg: Bytes = list.new()
     result.unwrap(std.codec.encode(std.codec.of_bool(), mut arg, deny))
-    head_arrival(mut hd, head_request(law_caller(1u64), stream, 0u64, clone(key), take arg,
-        wire_port(channel.sender(owner))), false, false)
+    head_batch(mut hd, head_request(law_caller(1u64), stream, 0u64, clone(key), take arg, wire_port(
+        channel.sender(owner))), false, false)
 }
 
 type WindowProbe: send {
@@ -248,8 +248,8 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase) -> 
     let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take reg, h: arc.new(take h),
         out: take publish_to, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
-        held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None,
-        parked: list.new(), recovery: None, session: None, upkeep: upkeep(
+        held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
         operator.upkeep_defaults()))
     let first = store.StreamId(t: store.keyed_time(hd.db), n: 11u64)
     let second = store.StreamId(t: first.t, n: 12u64)
@@ -410,7 +410,7 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase) -> 
         } else {
             1u64
         }) || list.len(boundary.tail.payload) != 1u64 || boundary.tail.payload[0u64] != int.narrow(
-            n) || list.len(boundary.answers) != 3u64 - n {
+            n) || owed_rows(boundary.owed) != 3u64 - n {
             return Error("wrong snapshot, emission, order or number of H1 outcomes")
         }
         window_round(mut audience, take boundary, initial, n, revoked)?

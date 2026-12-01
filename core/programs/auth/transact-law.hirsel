@@ -44,7 +44,7 @@ fn call_protected(d: Drive, issuer: u8, subject: Bytes, n: u64, remove: bool) ->
     let (to, from): (Sender[runner.WireEvent], Receiver[runner.WireEvent]) = channel.new(1)
     let req = runner.head_request(store.Caller(issuer, subject: clone(subject)), store.StreamId(
         t: d.birth, n), 0, take key, take arg, runner.wire_port(take to))
-    result.unwrap(channel.send(d.head, RunRequest(take req)))
+    result.unwrap(channel.send(d.head, RunRequests(take req)))
     let item = option.unwrap(runner.head_outcome(result.unwrap(channel.receive(from))))
     let Returned(raw) = view item.outcome else {
         fail("expected typed reply")

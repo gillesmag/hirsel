@@ -1102,12 +1102,15 @@ pub fn finish(take t: Task[Outcome]) -> Outcome waits {
 // A request at the head. The session computed its digest at ingress (store.request_digest
 // over the requested key and the exact argument bytes, v2.11.3) and never takes one from a
 // client.
-pub opaque type Req: send {
-    e: HeadIn
+// One session's requests, in order, as one message. `to` names the session's port once for
+// the batch; a request carries none. An HTTP relay's batch has no port: its call names its
+// own recipient.
+pub opaque type Requests: send {
+    to: Option[WirePort],
+    items: List[HeadIn]
 }
 
-type HeadIn: send = Requested(Request) | LocalRequested(LocalRequest) | OwnerLeft | SessionLocal(
-    Box[(LocalRequest, SessionWork)])
+type HeadIn: send = Requested(Request) | LocalRequested(LocalRequest)
 
 type LocalRequest: send {
     id: u64,
@@ -1117,7 +1120,7 @@ type LocalRequest: send {
     caller: Caller,
     key: Bytes,
     arg: Bytes,
-    owner: WirePort,
+    work: Option[SessionWork],
     lease: Latest[HeadLife],
     identity: Latest[OwnerNumber],
     seed: Option[Arc[OwnerNumber]],
@@ -1133,7 +1136,7 @@ type Request: send {
     digest: store.RequestDigest,
     deadline: u64,
     claim: Option[Bytes],
-    reply_to: ReplyTarget,
+    origin: Origin,
     live: Latest[HeadLife],
     identity: Latest[OwnerNumber],
     seed: Option[Arc[OwnerNumber]]
@@ -1144,8 +1147,8 @@ type Recipient: send {
     to: WirePort
 }
 
-type CallAnswer: send = CallAnswer(Recipient, DeliveryRow) | RelayAnswer(RelayRecipient,
-    DeliveryOutcome, bool, Option[u64])
+// An answer the head owes, named by its session's owner number.
+type CallAnswer: send = CallAnswer(u64, DeliveryRow) | RelayAnswer(RelayDone)
 
 type Replies: send {
     recipient: Recipient,
@@ -1157,7 +1160,7 @@ type Replies: send {
 pub opaque type Release: send {
     version: Option[u64],
     snapshot: Option[store.Snapshot],
-    answers: List[CallAnswer]
+    owed: Owed
 }
 
 // The publisher's one inbox (v2.12, ruled 2026-11-17: one mailbox per actor). The head's
@@ -1409,6 +1412,7 @@ type Head[G: send, H: shareable + inert + send] {
     // a group's sync is outstanding; without them each group waits at its close.
     wakes: bool,
     minted: u64,
+    ports: HeadPorts,
     // The publisher refused a Release: it has stopped, and R = u64::MAX is published. The
     // head commits nothing more and the place ends with OpenError.PublisherStopped.
     cut: bool,
@@ -1442,7 +1446,7 @@ type LifeEvent: send = StopRequested | Recovered | Activated(Bytes, u64, (u64, u
     | RetirePlace | IdleDeadline(u64) | HeadIdle(bool) | ServeIdle(bool) | HeadIdleChecked(Option[
     Sender[()]]) | ServeIdleChecked(Option[Sender[()]]) | StageRequested(Box[StageRequest])
 
-pub type HeadInput: send = RunRequest(Req) | RunRequests(List[Req]) | RetireCaller(Caller)
+pub type HeadInput: send = RunRequests(Requests) | OwnerLeft(u64) | RetireCaller(Caller)
     | HeadContinue | HeadClose | HeadFinish | TriggerWake(u64) | TriggerMessage(Box[TriggerInput])
     | TriggerDone(triggers.Attempt, Option[Outcome]) | StartCutover(Box[CutoverWork])
     | AbortCutover(Bytes, Option[Bytes], Sender[()]) | PauseDeadline(u64) | ExportCommand(Box[
@@ -1907,12 +1911,12 @@ fn route_admission[G: send, H: shareable + inert + send](mut hd: Head[G, H], tak
         } else if p == q.p {
             let owner = latest.read(q.identity).number
             let reply_max = entry_reply_max(hd.r, q.key)
-            let Request(stream: take stream, reply_to: take to, ..) = take q
+            let Request(stream: take stream, origin: take from, ..) = take q
             let mut w = match map.remove(mut hd.busy, stream) {
                 Some(take x) => take x,
                 None => return Ok(()),
             }
-            list.push(mut w.waiters, CallWaiter(owner: owner, target: take to))
+            list.push(mut w.waiters, CallWaiter(owner: owner, origin: take from))
             map.insert(mut hd.busy, take stream, take w)
             if hd.r.event_width != 0u64 && held_events(hd.held) != 0u64 {
                 let next = int.saturating_add(window_charge(hd), event_answer_bytes(reply_max))
@@ -1950,7 +1954,7 @@ fn next_waiting[G: send, H: shareable + inert + send](mut hd: Head[G, H], drain:
             if held {
                 if let Some(control) = drain {
                     if host.mono_ns(control.clock) >= q.deadline {
-                        if let RelayReply(_) = q.reply_to {
+                        if let Relayed(_) = q.origin {
                             commitless(mut hd, take q, Refused(Deadline))?
                         }
                         continue
@@ -2167,17 +2171,6 @@ fn reply_bucket(waiting: List[Replies], owner: u64) -> Option[u64] {
         i += 1u64
     }
     None
-}
-
-fn keep_wire_answer(mut waiting: List[Replies], take recipient: Recipient, take row: DeliveryRow) {
-    match reply_bucket(waiting, recipient.owner) {
-        Some(i) => list.push(mut waiting[i].rows, take row),
-        None => {
-            let mut rows: List[DeliveryRow] = list.new()
-            list.push(mut rows, take row)
-            list.push(mut waiting, Replies(recipient: take recipient, rows: take rows))
-        },
-    }
 }
 
 // A resubscribed sub's waiting Ended is moot: the new Subscribe's Batch replaces it.
@@ -2483,7 +2476,7 @@ fn update_delivery(at: u64, take content: Option[Owe], take outcomes: List[Deliv
 }
 
 pub fn head_request(take author: Caller, stream_id: StreamId, p: u64, take key: Bytes,
-    take arg: Bytes, take reply_to: WirePort) -> Req {
+    take arg: Bytes, take reply_to: WirePort) -> Requests {
     let stream = wire_stream(author, stream_id)
     let digest = store.request_digest(key, arg)
     let alive = arc.new(HeadLife(active: true))
@@ -2491,10 +2484,12 @@ pub fn head_request(take author: Caller, stream_id: StreamId, p: u64, take key: 
     let blank = arc.new(OwnerNumber(number: 0u64))
     let identity = latest.new(take blank)
     let seed = arc.new(OwnerNumber(number: 0u64))
-    Req(e: Requested(Request(caller: take author, stream: take stream, stream_id: stream_id, p: p,
-        key: take key, arg: take arg, digest: digest, deadline: 18446744073709551615u64,
-        claim: None, reply_to: WireReply(take reply_to, None), live: take live,
+    let mut items: List[HeadIn] = list.new()
+    list.push(mut items, Requested(Request(caller: take author, stream: take stream,
+        stream_id: stream_id, p: p, key: take key, arg: take arg, digest: digest,
+        deadline: 18446744073709551615u64, claim: None, origin: Wire(None), live: take live,
         identity: take identity, seed: Some(take seed))))
+    Requests(to: Some(take reply_to), items: take items)
 }
 
 pub fn head_outcome(take received_event: WireEvent) -> Option[KeyedDone] {
@@ -2560,7 +2555,11 @@ resource type HeadLease: send {
 } drop(lease) {
     latest.publish(lease.live, arc.share(lease.dead))
     if latest.read(lease.identity).number != 0u64 {
-        let _ = try_head(lease.head, Req(e: OwnerLeft))
+        match lease.head {
+            LifecycleHead(to) => {
+                let _ = channel.try_send(to, OwnerLeft(latest.read(lease.identity).number))
+            },
+        }
     }
 }
 

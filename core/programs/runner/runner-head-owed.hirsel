@@ -1,0 +1,169 @@
+// A batch as one batch per request, each naming the batch's port.
+pub fn split_requests(take batch: Requests) -> List[Requests] {
+    let Requests(to: take to, items: take items) = take batch
+    let mut parts: List[Requests] = list.with_capacity(list.len(items))
+    for take item in take items {
+        let mut one: List[HeadIn] = list.with_capacity(1u64)
+        list.push(mut one, take item)
+        let port = match to {
+            Some(known) => Some(copy_port(known)),
+            None => None,
+        }
+        list.push(mut parts, Requests(to: take port, items: take one))
+    }
+    take parts
+}
+
+// `more`'s requests follow `into`'s, under `into`'s port.
+pub fn merge_requests(mut into: Requests, take more: Requests) {
+    let Requests(items: take items, ..) = take more
+    for take item in take items {
+        list.push(mut into.items, take item)
+    }
+}
+
+// Where a call came from: a wire session, with the credit its answer returns and, under a
+// disconnect hook, the session's work handle; or an HTTP relay's reserved position.
+type Origin: send = Wire(Option[CreditPart]) | Hooked(Box[(Option[CreditPart], SessionWork)])
+    | Relayed(RelayRecipient)
+
+// The head's record of a session's port, by owner number, from the session's first batch
+// until its lease ends.
+type Port: send {
+    to: WirePort,
+    live: Latest[HeadLife]
+}
+
+type HeadPorts: send {
+    // The owner number the last batch item named, so a batch costs one lookup.
+    seen: u64,
+    // The size at which the ports of ended leases are swept.
+    mark: u64,
+    known: Map[u64, Port]
+}
+
+fn head_ports() -> HeadPorts {
+    HeadPorts(seen: 0u64, mark: 64u64, known: map.new())
+}
+
+// A lease's OwnerLeft can be lost to a full inbox, so its port is also swept here.
+fn note_port(mut ports: HeadPorts, owner: u64, to: Option[WirePort], live: Latest[HeadLife]) {
+    if ports.seen == owner {
+        return
+    }
+    ports.seen = owner
+    let Some(port) = view to else {
+        return
+    }
+    if map.contains(ports.known, owner) {
+        return
+    }
+    if map.len(ports.known) >= ports.mark {
+        let mut ended: List[u64] = list.new()
+        for (number, known) in ports.known {
+            if !latest.read(known.live).active {
+                list.push(mut ended, number)
+            }
+        }
+        for number in ended {
+            let _ = map.remove(mut ports.known, number)
+        }
+        ports.mark = order.max(64u64, 2u64 * map.len(ports.known))
+    }
+    map.insert(mut ports.known, owner, Port(to: copy_port(port), live: latest.handle(live)))
+}
+
+fn forget_port(mut ports: HeadPorts, owner: u64) {
+    let _ = map.remove(mut ports.known, owner)
+    if ports.seen == owner {
+        ports.seen = 0u64
+    }
+}
+
+// A run of one session's consecutive rows in `Owed.outcomes`, with the session's port.
+type Span: send {
+    owner: u64,
+    to: WirePort,
+    count: u64
+}
+
+// What a Release owes: the rows in decision order, and one span per run of a session's
+// rows. The spans cover `outcomes` in order. An HTTP relay's answers travel beside them.
+type Owed: send {
+    spans: List[Span],
+    outcomes: List[DeliveryRow],
+    relay: List[RelayDone]
+}
+
+fn no_owed() -> Owed {
+    Owed(spans: list.new(), outcomes: list.new(), relay: list.new())
+}
+
+fn owed_rows(owed: Owed) -> u64 {
+    list.len(owed.outcomes) + list.len(owed.relay)
+}
+
+// The row joins the last span when it is the same session's, and opens a span otherwise.
+fn owe_to(mut owed: Owed, owner: u64, to: WirePort, take row: DeliveryRow) {
+    let last = list.len(owed.spans)
+    if last != 0u64 && owed.spans[last - 1u64].owner == owner {
+        owed.spans[last - 1u64].count += 1u64
+    } else {
+        list.push(mut owed.spans, Span(owner: owner, to: copy_port(to), count: 1u64))
+    }
+    list.push(mut owed.outcomes, take row)
+}
+
+// A session whose lease ended has no port, and its row is dropped.
+fn owe_answer(mut owed: Owed, ports: HeadPorts, take answer: CallAnswer) {
+    match take answer {
+        CallAnswer(owner, take row) => {
+            let last = list.len(owed.spans)
+            if last != 0u64 && owed.spans[last - 1u64].owner == owner {
+                owed.spans[last - 1u64].count += 1u64
+                list.push(mut owed.outcomes, take row)
+            } else if let Some(port) = map.get(ports.known, owner) {
+                list.push(mut owed.spans, Span(owner: owner, to: copy_port(port.to), count: 1u64))
+                list.push(mut owed.outcomes, take row)
+            }
+        },
+        RelayAnswer(take done) => list.push(mut owed.relay, take done),
+    }
+}
+
+// H3: the publisher takes each span's rows into its session's bucket, one lookup a span.
+fn keep_owed(mut waiting: List[Replies], take spans: List[Span], take outcomes: List[DeliveryRow]) {
+    let mut places: List[(u64, u64)] = list.with_capacity(list.len(spans))
+    for take span in spans {
+        let Span(owner: owner, to: take to, count: count) = take span
+        let at = match reply_bucket(waiting, owner) {
+            Some(i) => i,
+            None => {
+                list.push(mut waiting, Replies(recipient: Recipient(owner: owner, to: take to),
+                    rows: list.with_capacity(count)))
+                list.len(waiting) - 1u64
+            },
+        }
+        list.push(mut places, (at, count))
+    }
+    let mut k = 0u64
+    let mut at = 0u64
+    let mut left = 0u64
+    for take row in outcomes {
+        while left == 0u64 {
+            let (bucket, count) = places[k]
+            at = bucket
+            left = count
+            k += 1u64
+        }
+        list.push(mut waiting[at].rows, take row)
+        left -= 1u64
+    }
+}
+
+type RelayDone: send {
+    recipient: RelayRecipient,
+    outcome: DeliveryOutcome,
+    replayed: bool,
+    expires: Option[u64]
+}

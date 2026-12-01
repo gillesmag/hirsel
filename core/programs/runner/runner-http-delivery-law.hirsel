@@ -242,7 +242,7 @@ fn http_caller_cap_structured(tasks: Tasks) -> Result[(), ()] waits {
     let _ = take dropped
     relay_step(mut state, result.unwrap(channel.receive(from)))
     for _ in 0u64 .. 3u64 {
-        if let Ok(RunRequest(_)) = channel.try_receive(forwarded) {} else {
+        if let Ok(RunRequests(_)) = channel.try_receive(forwarded) {} else {
             fail("L15 counted a position without forwarding it")
         }
     }
@@ -294,7 +294,7 @@ fn relay_handler_expiry_leaves_ask_queued(tasks: Tasks) -> Result[(), ()] waits 
     let pending_ask = result.unwrap(channel.try_receive(incoming))
     relay_refund(pending_ask, credits, end_credits)
     relay_step(mut state, take pending_ask)
-    if let Ok(RunRequest(_)) = channel.try_receive(forwarded) {} else {
+    if let Ok(RunRequests(_)) = channel.try_receive(forwarded) {} else {
         fail("the handler deadline cancelled the still-live send")
     }
     let _ = std.task.cancel_join(take clock_task)
@@ -345,7 +345,7 @@ fn http_retire_end_credit_survives_owner_failure(tasks: Tasks) -> Result[(), ()]
     }
     relay_refund(first, asks, ends)
     relay_step(mut state, take first)
-    if let Ok(RunRequest(_)) = channel.try_receive(forwarded) {} else {
+    if let Ok(RunRequests(_)) = channel.try_receive(forwarded) {} else {
         return Error(())
     }
     for _ in 0u64 .. 2u64 {
@@ -407,8 +407,10 @@ fn l15_outcome(item: RelayOutcome) -> Outcome {
 }
 
 fn l15_told(take message: HeadInput, answer: Outcome) -> RelayEvent {
-    let RunRequest(Req(e: Requested(Request(reply_to: RelayReply(take destination), ..)))) =
-        take message else {
+    let RunRequests(take batch) = take message else {
+        fail("L15 head did not get the relay's position")
+    }
+    let Request(origin: Relayed(take destination), ..) = only_request(take batch) else {
         fail("L15 head did not get the relay's position")
     }
     let RelayRecipient(to: _, position, backing: take buffer, ..) = take destination
@@ -569,7 +571,7 @@ fn l15_start_relay(reg: Registry[(), HttpLawHandles], head: Sender[HeadInput],
 
 fn l15_head_request(from: Receiver[HeadInput]) -> HeadInput waits {
     let next = result.unwrap(channel.receive(from))
-    if let RunRequest(_) = next {
+    if let RunRequests(_) = next {
         return take next
     }
     fail("L15 expected a forwarded request")
@@ -577,21 +579,24 @@ fn l15_head_request(from: Receiver[HeadInput]) -> HeadInput waits {
 
 fn l15_forward(to: Sender[HeadInput], during: Sender[RelayEvent], take msg: HeadInput) -> Sender[
     RelayEvent] waits {
-    let RunRequest(Req(e: Requested(take req))) = take msg else {
+    let RunRequests(take batch) = take msg else {
         fail("L15 expected a relay request")
     }
+    let req = only_request(take batch)
     let Request(caller: take caller, stream: take stream_bytes, stream_id, p, key: take key,
-        arg: take arg, digest, deadline, claim: take claim, reply_to: RelayReply(RelayRecipient(
+        arg: take arg, digest, deadline, claim: take claim, origin: Relayed(RelayRecipient(
         to: take answer_to, position, backing: take backing, session)), live: take live,
         identity: take identity, seed: take seed) = take req else {
         fail("L15 expected relay reply authority")
     }
-    let target = RelayReply(RelayRecipient(to: channel.sender(during), position,
-        backing: take backing, session))
+    let target = Relayed(RelayRecipient(to: channel.sender(during), position, backing: take backing,
+        session))
     let request = Request(caller: take caller, stream: take stream_bytes, stream_id, p,
-        key: take key, arg: take arg, digest, deadline, claim: take claim, reply_to: take target,
+        key: take key, arg: take arg, digest, deadline, claim: take claim, origin: take target,
         live: take live, identity: take identity, seed: take seed)
-    result.unwrap(channel.send(to, RunRequest(Req(e: Requested(take request)))))
+    let mut items: List[HeadIn] = list.new()
+    list.push(mut items, Requested(take request))
+    result.unwrap(channel.send(to, RunRequests(Requests(to: None, items: take items))))
     take answer_to
 }
 
@@ -809,8 +814,10 @@ fn l15_retire_drive(take seed: L15RetireDrive) waits {
 
 fn l15_request_stream(input: HeadInput) -> store.StreamKey {
     match input {
-        RunRequest(Req(e: Requested(q))) => store.StreamKey(caller: clone(q.caller),
-            id: q.stream_id),
+        RunRequests(batch) => match batch.items[0u64] {
+            Requested(q) => store.StreamKey(caller: clone(q.caller), id: q.stream_id),
+            _ => fail("expected anonymous request"),
+        },
         _ => fail("expected anonymous request"),
     }
 }

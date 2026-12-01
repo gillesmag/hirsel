@@ -132,12 +132,12 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
     let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take operations, h: arc.new(
         take handles), out: take out, busy: map.new(), waiting: list.new(), group: list.new(),
-        last: None, held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None,
-        parked: list.new(), recovery: None, session: None, upkeep: upkeep(
+        last: None, held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
         operator.upkeep_defaults()))
     let request = head_request(law_caller(1), store.StreamId(t: store.keyed_time(hd.db), n: 1u64),
         0, take key, word(7), copy_port(owner.to))
-    head_arrival(mut hd, take request, false, false)?
+    head_batch(mut hd, take request, false, false)?
     let receipt = option.unwrap(hd.last)
     result.unwrap(close_group(mut hd))
     let Ok(Command(Staged(take next))) = channel.try_receive(plain_messages(inbox)) else {
@@ -170,7 +170,7 @@ fn sim_release_round(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r
     }
     release_held(mut hd, true)?
     let Ok(Command(Released(Release(version: Some(6), snapshot: Some(take image),
-        answers: take answers)))) = channel.try_receive(plain_messages(inbox)) else {
+        owed: take answers)))) = channel.try_receive(plain_messages(inbox)) else {
         fail("L56: the head did not release after the strongest barrier")
     }
     let published = store.position(mut hd.db, receipt)?

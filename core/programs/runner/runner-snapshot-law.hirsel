@@ -12,7 +12,7 @@ fn snapshot_law_write(mut tx: store.Tx, rows: store.Table[u64, u64], _author: Ca
 
 type SnapshotLawDrive: send {
     to_head: Sender[HeadInput],
-    requests: List[Req],
+    requests: List[Requests],
     half: u64,
 }
 
@@ -26,7 +26,7 @@ fn snapshot_law_drive(take drive: SnapshotLawDrive) -> (HostReply, HostReply) wa
         if at == half {
             middle = Some(host_snapshot(to_head))
         }
-        result.unwrap(channel.send(to_head, RunRequest(take req)))
+        result.unwrap(channel.send(to_head, RunRequests(take req)))
         at += 1u64
     }
     let last = host_snapshot(to_head)
@@ -65,7 +65,7 @@ fn runner_live_snapshot_matches_quiescent_catalog(random: Random, tasks: Tasks) 
     result.unwrap(transact_recovered(mut entries, definition, 131072, 65536))
     let (half, total) = (5u64, 12u64)
     let (reply_to, _replies): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(total)
-    let mut requests: List[Req] = list.new()
+    let mut requests: List[Requests] = list.new()
     for key in 0u64 .. total {
         let author = store.Caller(issuer: 1u8, subject: list.new())
         let mut arg: Bytes = list.new()
@@ -78,9 +78,9 @@ fn runner_live_snapshot_matches_quiescent_catalog(random: Random, tasks: Tasks) 
     let mut head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(
         store.copy_env(rows)), out: take out, busy: map.new(), waiting: list.new(),
-        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_defaults()))
+        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64,
+        ports: head_ports(), cut: false, trigger_drive: None, parked: list.new(), recovery: None,
+        session: None, upkeep: upkeep(operator.upkeep_defaults()))
     let driving = task.spawn(tasks, bytes 16777216u64, SnapshotLawDrive(to_head: take to_head,
         requests: take requests, half: half), snapshot_law_drive)
     let mut no_triggers: Option[triggers.Tables] = None

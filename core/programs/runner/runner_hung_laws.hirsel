@@ -84,7 +84,7 @@ fn drain_send(to: Sender[runner.HeadInput], stream: String, birth: u64, position
         channel.new(2u64)
     let req = runner.head_request(drain_caller(), drain_id(stream, birth), position, k_write(),
         u64_arg(argument), runner.wire_port(take reply_to))
-    result.unwrap(channel.send(to, RunRequest(take req)))
+    result.unwrap(channel.send(to, RunRequests(take req)))
     take reply_from
 }
 

@@ -660,7 +660,7 @@ type HeadPost = PostTaken | PostHeld | PostLost
 // The session's requests go to the head as one batch, in order, and never with a waiting
 // send: the head's completions come back to the task that would wait. A full inbox
 // leaves the batch where it was, with the requests that follow it behind.
-fn wire_post(mut work: WireWork) -> HeadPost {
+fn wire_post(mut work: WireWork, take me: WirePort) -> HeadPost {
     if list.len(work.state.posts) == 0u64 {
         return PostTaken
     }
@@ -669,11 +669,13 @@ fn wire_post(mut work: WireWork) -> HeadPost {
         None => fail("runner: missing head lease")
     }
     let posts = replace(mut work.state.posts, list.new())
+    let batch = Requests(to: Some(take me), items: take posts)
     match head {
-        LifecycleHead(to) => match channel.try_send(to, RunRequests(take posts)) {
+        LifecycleHead(to) => match channel.try_send(to, RunRequests(take batch)) {
             Ok(()) => PostTaken,
             Error(Full(RunRequests(take back))) => {
-                work.state.posts = take back
+                let Requests(items: take kept, ..) = take back
+                work.state.posts = take kept
                 PostHeld
             },
             Error(_) => PostLost,
@@ -684,7 +686,7 @@ fn wire_post(mut work: WireWork) -> HeadPost {
 // A held batch is offered again after every event and no later than a millisecond on.
 fn wire_owner_post[C: send](mut st: WireLoop[C]) {
     st.post_retry = None
-    match wire_post(mut st.work) {
+    match wire_post(mut st.work, copy_port(st.to)) {
         PostTaken => {},
         PostHeld => {
             st.post_retry = Some(std.clock.deadline_after_ms(host.mono_ns(st.clock), 1u64))

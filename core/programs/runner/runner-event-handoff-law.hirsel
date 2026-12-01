@@ -22,9 +22,9 @@ fn observe_event_handoff(take test: HandoffObservation) -> Result[(), String] wa
         let Ok(EventReleased(take boxed)) = channel.receive(event_messages(test.inbox)) else {
             return Error("missing event boundary")
         }
-        let EventBoundary(image: take image, tail: take tail, answers: take answers) = box.unbox(
+        let EventBoundary(image: take image, tail: take tail, owed: take answers) = box.unbox(
             take boxed)
-        if store.version(image) != test.base + n || list.len(answers) != 1u64 || result.unwrap(
+        if store.version(image) != test.base + n || owed_rows(answers) != 1u64 || result.unwrap(
             store.get(test.rows, image, test.data, 1u64)) != Some(n) || tail.payload != b"A" ||
             none(tail.prior) {
             return Error("handoff changed the exact commit")
@@ -63,17 +63,18 @@ fn event_full_handoff(clock: Clock, random: Random, tasks: Tasks) -> Result[(), 
     let mut hd = Head(publisher_funded: store.reader_pins_active(db), db: take db,
         publish_images: true, anonymous: anonymous_streams(), r: take reg, h: arc.new(take handles),
         out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
-        held: list.new(), wakes: false, minted: 0u64, cut: false, trigger_drive: None,
-        parked: list.new(), recovery: None, session: None, upkeep: upkeep(
+        held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
         operator.upkeep_defaults()))
     let identity = latest.new(arc.new(OwnerNumber(number: 1u64)))
     let (client, _owner): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
+    let port = Some(wire_port(channel.sender(client)))
     for n in 1u64 .. PUBLISHER_INBOX + 3u64 {
         let req = LocalRequest(id: n, clock: clock, deadline: 18446744073709551615u64, credit: None,
-            caller: law_caller(1u64), key: clone(key), arg: encoded_u64(n), owner: wire_port(
-            channel.sender(client)), lease: latest.new(arc.new(HeadLife(active: true))),
-            identity: latest.handle(identity), seed: None)
-        result.unwrap(execute_local(mut hd, take req, None, false))
+            caller: law_caller(1u64), key: clone(key), arg: encoded_u64(n), work: None,
+            lease: latest.new(arc.new(HeadLife(active: true))), identity: latest.handle(identity),
+            seed: None)
+        result.unwrap(execute_local(mut hd, take req, port, false))
     }
     result.unwrap(task.join(take observer))?
     let Head(db: take finished, ..) = take hd

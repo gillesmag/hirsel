@@ -98,7 +98,7 @@ fn upkeep_built[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Res
 fn upkeep_release[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[(),
     store.Error] waits {
     fund_publisher(mut hd)?
-    let release = durable_release(publisher_base(hd.db, hd.publish_images), list.new())
+    let release = durable_release(publisher_base(hd.db, hd.publish_images), no_owed())
     if list.len(hd.held) != 0u64 {
         list.push(mut hd.held, Loose(take release))
     } else {

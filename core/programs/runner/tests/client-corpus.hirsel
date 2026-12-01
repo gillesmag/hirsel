@@ -736,21 +736,31 @@ fn corpus_adjacent_head(take job: (Sender[runner.HeadInput], Receiver[runner.Hea
     ()])) -> () waits {
     let (take head, take inbox, take first_read) = take job
     let mut count = 0u64
-    let mut pair: List[runner.Req] = list.new()
+    let mut pair: Option[runner.Requests] = None
     while let Ok(take message) = channel.receive(inbox) {
         match take message {
             RunRequests(take requests) if count < 3u64 => {
-                for take request in take requests {
+                for take request in runner.split_requests(take requests) {
                     count += 1u64
                     if count == 1u64 {
-                        result.unwrap(channel.send(head, RunRequest(take request)))
+                        result.unwrap(channel.send(head, RunRequests(take request)))
                     } else {
-                        list.push(mut pair, take request)
+                        match replace(mut pair, None) {
+                            Some(take held) => {
+                                let mut joined_pair = take held
+                                runner.merge_requests(mut joined_pair, take request)
+                                pair = Some(take joined_pair)
+                            },
+                            None => {
+                                pair = Some(take request)
+                            },
+                        }
                     }
                 }
                 if count == 3u64 {
                     result.unwrap(channel.receive(first_read))
-                    result.unwrap(channel.send(head, RunRequests(replace(mut pair, list.new()))))
+                    result.unwrap(channel.send(head, RunRequests(option.unwrap(replace(mut pair,
+                        None)))))
                 }
             },
             take other => result.unwrap(channel.send(head, take other)),

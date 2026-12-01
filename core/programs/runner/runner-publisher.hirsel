@@ -145,7 +145,7 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
                 return
             },
             Released(take rel) => {
-                let Release(version: v, snapshot: take snap, answers: take answers) = take rel
+                let Release(version: v, snapshot: take snap, owed: take answers) = take rel
                 collect_answers(mut waiting, mut relay, take answers)
                 let mut newest = take snap
                 let mut newest_at = v
@@ -156,8 +156,7 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
                 loop {
                     match channel.try_receive(from) {
                         Ok(Command(Released(take more))) => {
-                            let Release(version: mv, snapshot: take ms, answers: take ma) =
-                                take more
+                            let Release(version: mv, snapshot: take ms, owed: take ma) = take more
                             collect_answers(mut waiting, mut relay, take ma)
                             if let Some(_) = mv {
                                 newest = take ms
@@ -267,7 +266,7 @@ fn publish_event_boundary[G: send, H: shareable + inert + send](mut topics: Even
     mut b: Board[G, H], mut joined: List[Joiner], mut waiting: List[Replies], mut relay: List[
     Option[RelayTell]], mut rounds: RoundRegister, take boxed: Box[EventBoundary], staging: u64) ->
     u64 waits {
-    let EventBoundary(image: take committed, tail: take tail, answers: take answers) = box.unbox(
+    let EventBoundary(image: take committed, tail: take tail, owed: take answers) = box.unbox(
         take boxed)
     let at = store.version(committed)
     collect_answers(mut waiting, mut relay, take answers)
@@ -297,22 +296,19 @@ fn publish_event_boundary[G: send, H: shareable + inert + send](mut topics: Even
 // Reserve storage at join. Every element consumes a held relay position, so
 // gathering releases needs no more slots than the relay published at startup.
 fn collect_answers(mut waiting: List[Replies], mut relay: List[Option[RelayTell]],
-    take answers: List[CallAnswer]) {
-    for take answer in answers {
-        match take answer {
-            CallAnswer(take recipient, take row) => keep_wire_answer(mut waiting, take recipient,
-                take row),
-            RelayAnswer(take recipient, take outcome, replayed, expires) => {
-                let RelayRecipient(to: take to, position: position, backing: take storage, ..) =
-                    take recipient
-                let mut backing = take storage
-                fill_delivery(outcome, mut backing)
-                let result = RelayOutcome(payload: take backing, replayed: replayed,
-                    expires: expires, at: None)
-                list.push(mut relay, Some(RelayTell(to: take to, position: position,
-                    result: take result)))
-            },
-        }
+    take owed: Owed) {
+    let Owed(spans: take spans, outcomes: take outcomes, relay: take done) = take owed
+    keep_owed(mut waiting, take spans, take outcomes)
+    for take answer in done {
+        let RelayDone(recipient: take recipient, outcome: take outcome, replayed: replayed,
+            expires: expires) = take answer
+        let RelayRecipient(to: take to, position: position, backing: take storage, ..) =
+            take recipient
+        let mut backing = take storage
+        fill_delivery(outcome, mut backing)
+        let result = RelayOutcome(payload: take backing, replayed: replayed, expires: expires,
+            at: None)
+        list.push(mut relay, Some(RelayTell(to: take to, position: position, result: take result)))
     }
 }
 
@@ -405,13 +401,13 @@ fn published_rows(base: PublisherBase) -> View[store.Snapshot] in base {
     }
 }
 
-fn durable_release(take base: PublisherBase, take answers: List[CallAnswer]) -> Release {
+fn durable_release(take base: PublisherBase, take owed: Owed) -> Release {
     let version = published_version(base)
     let snapshot = match take base {
         RowsAt(take image) => Some(take image),
         VersionAt(_) => None
     }
-    Release(version: Some(version), snapshot: take snapshot, answers: take answers)
+    Release(version: Some(version), snapshot: take snapshot, owed: take owed)
 }
 
 // The publisher's way to wake its head at a wall time: one alarm at the earliest instant a

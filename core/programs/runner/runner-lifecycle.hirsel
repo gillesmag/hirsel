@@ -26,12 +26,12 @@ fn bind_session(mut tx: store.Tx, sent_by: Option[SessionId]) {
 }
 
 // The session a call answered at `to` reports to its body.
-fn reply_session[G: send, H: shareable + inert + send](r: Registry[G, H], to: ReplyTarget) ->
-    Option[SessionId] {
-    match to {
-        SessionWire(item) => hooked_session(r, Some(item.2 .id)),
-        RelayReply(recipient) => hooked_session(r, recipient.session),
-        WireReply(..) => None,
+fn reply_session[G: send, H: shareable + inert + send](r: Registry[G, H], from: Origin) -> Option[
+    SessionId] {
+    match from {
+        Hooked(item) => hooked_session(r, Some(item.1 .id)),
+        Relayed(recipient) => hooked_session(r, recipient.session),
+        Wire(_) => None,
     }
 }
 
@@ -793,25 +793,22 @@ fn end_http_session(link: HttpSessions, reason: CloseCause) waits {
     let _ = channel.send(link.to, SessionEnding(id, reason))
 }
 
-fn tag_wire_request(mut queued: Req, work: SessionWork) {
-    match replace(mut queued.e, OwnerLeft) {
-        Requested(take raw) => {
-            let mut req = take raw
-            let placeholder = match req.reply_to {
-                WireReply(socket, _) => WireReply(copy_port(socket), None),
-                _ => fail("wire reply required"),
+// Under a disconnect hook each queued request holds the session's work handle until it is
+// answered, so the hook runs after the session's last call.
+fn tag_wire_request(mut queued: HeadIn, work: SessionWork) {
+    match queued {
+        Requested(mut req) => {
+            let credit = match req.origin {
+                Wire(mut part) => replace(mut part, None),
+                _ => return,
             }
-            let destination = replace(mut req.reply_to, take placeholder)
-            let WireReply(take to, take credit) = take destination else {
-                fail("wire reply required")
+            req.origin = Hooked(box.new((take credit, copy_session_work(work))))
+        },
+        LocalRequested(mut req) => {
+            if none(req.work) {
+                req.work = Some(copy_session_work(work))
             }
-            req.reply_to = SessionWire(box.new((take to, take credit, copy_session_work(work))))
-            queued.e = Requested(take req)
         },
-        LocalRequested(take req) => {
-            queued.e = SessionLocal(box.new((take req, copy_session_work(work))))
-        },
-        _ => fail("session post requires an application request"),
     }
 }
 

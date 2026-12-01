@@ -234,13 +234,16 @@ fn incident_ordinary_requests(clock: Clock, inbox: Sender[HeadInput], replies: W
     let recovered = head_request(clone(caller), store.StreamId(t: host.wall_ms(clock), n: 1u64),
         0u64, incident_request_key(entries.t.exported[0u64]), incident_request_arg(40u64),
         copy_port(replies))
-    result.unwrap(channel.send(inbox, RunRequest(take recovered)))
+    result.unwrap(channel.send(inbox, RunRequests(take recovered)))
     let local = LocalRequest(id: 1u64, clock: clock, deadline: 18446744073709551615u64,
         credit: None, caller: take caller, key: incident_request_key(entries.t.exported[1u64]),
-        arg: incident_request_arg(41u64), owner: copy_port(replies), lease: latest.new(arc.new(
-        HeadLife(active: true))), identity: latest.new(arc.new(OwnerNumber(number: 0u64))),
-        seed: Some(arc.new(OwnerNumber(number: 0u64))))
-    result.unwrap(channel.send(inbox, RunRequest(Req(e: LocalRequested(take local)))))
+        arg: incident_request_arg(41u64), work: None, lease: latest.new(arc.new(HeadLife(
+        active: true))), identity: latest.new(arc.new(OwnerNumber(number: 0u64))), seed: Some(
+        arc.new(OwnerNumber(number: 0u64))))
+    let mut items: List[HeadIn] = list.new()
+    list.push(mut items, LocalRequested(take local))
+    result.unwrap(channel.send(inbox, RunRequests(Requests(to: Some(copy_port(replies)),
+        items: take items))))
 }
 
 // CAC-5. Ordinary recovered and unrecovered calls commit their effects without

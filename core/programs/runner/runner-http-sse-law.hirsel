@@ -501,7 +501,7 @@ fn sse_law_publish(to: PublisherPost, db: store.Db) waits {
     let snap = store.snapshot(db)
     let version = store.version(snap)
     result.unwrap(send_input(to, Released(Release(version: Some(version), snapshot: Some(take snap),
-        answers: list.new()))))
+        owed: no_owed()))))
 }
 
 type SseLawVectors {
@@ -1228,7 +1228,7 @@ fn event_managed_sse(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()
     }
     let tail = option.unwrap(take emissions)
     result.unwrap(send_boundary(pub_in, box.new(EventBoundary(image: take snap, tail: take tail,
-        answers: list.new()))))
+        owed: no_owed()))))
     let delta =
         "event: batch\ndata: {\"version\":\"@version@\",\"groups\":[{\"kind\":\"delta\",\"sub\":0,\"rows\":[],\"events\":[{\"order\":0,\"payload\":65},{\"order\":1,\"payload\":65},{\"order\":2,\"payload\":65},{\"order\":3,\"payload\":65},{\"order\":4,\"payload\":65},{\"order\":5,\"payload\":65},{\"order\":6,\"payload\":65},{\"order\":7,\"payload\":65},{\"order\":8,\"payload\":65},{\"order\":9,\"payload\":65},{\"order\":10,\"payload\":65}]}],\"outcomes\":[]}\n\n"
     if sse_event_batch(mut first) != sse_law_vector(delta, version) {
