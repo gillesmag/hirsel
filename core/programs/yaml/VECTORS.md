@@ -5,13 +5,32 @@ The bundled inputs and expected events come from
 The file keeps the input bytes, the error flag, and a projection of test.event.
 The projection decodes scalar escapes, applies YAML 1.2 Core Schema resolution
 and expands aliases. It preserves document order, collection structure, and
-arbitrary mapping keys. Each accepted tree also goes through the emitter and
+arbitrary mapping keys. Each accepted tree also goes through the writer and
 is parsed again for structural equality.
 
 The release contains 402 cases. The law covers 289 valid trees and all 95
 upstream error cases. It also checks typed refusal for recursive aliases,
 unknown tags, duplicate keys, bytes, steps, and depth. The source license is
 reproduced in LICENSE-vectors.
+
+## What the writer guarantees
+
+The laws check these properties of `yaml.emit`. Its style rules are in
+[README.md](README.md).
+
+- **Round trip.** The text it writes parses back to a tree `yaml.equal` to its
+  input. The law covers the 289 valid suite trees, 81 hostile fragments in nine
+  positions each as a document, a sequence item, a mapping key and a mapping
+  value, and 400 seeded random streams. The fragments are every Core Schema
+  word in every case, the YAML 1.1 words, each indicator, `: `, ` #`, document
+  markers, tab, CR, NEL, U+2028, U+2029, the byte-order mark, and leading and
+  trailing line feeds.
+- **One spelling.** A table of 27 trees fixes the exact bytes, derived by hand
+  from YAML 1.2.2: plain against quoted strings, the three chomping
+  indicators, the indentation indicator, nested and empty collections,
+  explicit keys, the 1,024-byte implicit key bound, floats, and a stream.
+- **Refusal.** A tree with no YAML text is refused with a typed error, and the
+  buffer keeps its entry length.
 
 ## Exclusions
 

@@ -156,20 +156,32 @@ fn yaml_float(s: String) -> Option[u64] {
     }
 }
 
+fn null_word(s: String) -> bool {
+    s == "~" || s == "null" || s == "Null" || s == "NULL"
+}
+
+fn true_word(s: String) -> bool {
+    s == "true" || s == "True" || s == "TRUE"
+}
+
+fn false_word(s: String) -> bool {
+    s == "false" || s == "False" || s == "FALSE"
+}
+
 fn resolve(s: String, plain_style: bool, tag: Tag, at: u64) -> Result[Value, Error] {
     if tag == StrTag || tag == NonSpecific || (tag == Default && !plain_style) {
         return Ok(Text(string.from(s)))
     }
     if tag == Default || tag == NullTag {
-        if s == "" || s == "~" || s == "null" || s == "Null" || s == "NULL" {
+        if s == "" || null_word(s) {
             return Ok(Null)
         }
     }
     if tag == Default || tag == BoolTag {
-        if s == "true" || s == "True" || s == "TRUE" {
+        if true_word(s) {
             return Ok(Boolean(true))
         }
-        if s == "false" || s == "False" || s == "FALSE" {
+        if false_word(s) {
             return Ok(Boolean(false))
         }
     }

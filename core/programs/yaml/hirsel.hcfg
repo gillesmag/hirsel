@@ -8,6 +8,7 @@ pkg_v1.Package(
         ("reader.hirsel", "yaml"),
         ("scalar.hirsel", "yaml"),
         ("properties.hirsel", "yaml"),
+        ("emit.hirsel", "yaml"),
     ],
     dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
     tests: Some(Tests(

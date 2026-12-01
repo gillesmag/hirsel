@@ -1,0 +1,494 @@
+type Style: key = Plain | Single | Double | Literal
+
+/// Appends the documents to `out` as block-style YAML 1.2 that parses back to
+/// equal trees. One tree has one spelling, chosen by the rules in README.md:
+/// block collections indented by two spaces, `[]` and `{}` for empty ones,
+/// strings plain when the Core Schema reads the plain form as that string,
+/// otherwise single-quoted, or double-quoted when they need an escape, and
+/// multi-line strings as literal `|` scalars. A `---` line separates documents.
+/// `limits.depth` bounds collection nesting and `limits.input_bytes` bounds the
+/// appended length, so the text parses under the same limits. The other two
+/// limits bound parsing only: emission takes time linear in the tree.
+/// Fails: DepthLimit, InputLimit, and InvalidValue for a tree no YAML text
+/// parses to (a noncanonical integer or NaN, or a repeated mapping key). An
+/// Error leaves `out` at its entry length.
+/// Alloc: GROWTH of `out`, and one key identity per mapping entry while its
+/// mapping is written.
+pub fn emit(mut out: Bytes, documents: List[Value], limits: Limits) -> Result[(), Error] {
+    let start = list.len(out)
+    match write_stream(mut out, documents, limits, start) {
+        Ok(_) => Ok(()),
+        Error(issue) => {
+            list.truncate(mut out, start)
+            Error(issue)
+        },
+    }
+}
+
+fn write_stream(mut out: Bytes, documents: List[Value], limits: Limits, start: u64) -> Result[(),
+    Error] {
+    let depth = min_depth(limits.depth)
+    let mut first = true
+    for doc in documents {
+        if !first {
+            list.append(mut out, b"---\n")
+        }
+        first = false
+        write_root(mut out, doc, depth)?
+        if list.len(out) - start > limits.input_bytes {
+            return Error(InputLimit)
+        }
+    }
+    Ok(())
+}
+
+fn write_root(mut out: Bytes, value: Value, depth: u64) -> Result[(), Error] {
+    match value {
+        Sequence(items) if list.len(items) != 0 => write_sequence(mut out, items, depth, 0),
+        Mapping(entries) if list.len(entries) != 0 => write_mapping(mut out, entries, depth, 0),
+        // An indentation indicator at the root counts from column 0 in libyaml
+        // and from column -1 in the specification's grammar, so none is written.
+        Text(v) if text_style(v, true) == Literal && !indented_start(v) => {
+            write_literal(mut out, v, 2)
+            Ok(())
+        },
+        _ => {
+            write_inline(mut out, value, depth)?
+            list.push(mut out, b'\n')
+            Ok(())
+        },
+    }
+}
+
+// Writes what follows `-`, `?` or `:` in a collection at `indent` and ends the
+// line. A compact child collection starts on the indicator's own line.
+fn write_child(mut out: Bytes, value: Value, depth: u64, indent: u64, compact: bool) -> Result[(),
+    Error] {
+    match value {
+        Sequence(items) if list.len(items) != 0 => {
+            open_child(mut out, indent + 2, compact)
+            write_sequence(mut out, items, depth, indent + 2)
+        },
+        Mapping(entries) if list.len(entries) != 0 => {
+            open_child(mut out, indent + 2, compact)
+            write_mapping(mut out, entries, depth, indent + 2)
+        },
+        Text(v) if text_style(v, true) == Literal => {
+            list.push(mut out, b' ')
+            write_literal(mut out, v, indent + 2)
+            Ok(())
+        },
+        _ => {
+            list.push(mut out, b' ')
+            write_inline(mut out, value, depth)?
+            list.push(mut out, b'\n')
+            Ok(())
+        },
+    }
+}
+
+fn open_child(mut out: Bytes, indent: u64, compact: bool) {
+    if compact {
+        list.push(mut out, b' ')
+    } else {
+        list.push(mut out, b'\n')
+        push_spaces(mut out, indent)
+    }
+}
+
+fn push_spaces(mut out: Bytes, count: u64) {
+    let mut i = 0u64
+    while i < count {
+        list.push(mut out, b' ')
+        i += 1
+    }
+}
+
+// The first entry starts where the caller left the line, at column `indent`.
+fn write_sequence(mut out: Bytes, items: List[Value], depth: u64, indent: u64) -> Result[(),
+    Error] {
+    collection_depth(depth)?
+    let mut first = true
+    for item in items {
+        if !first {
+            push_spaces(mut out, indent)
+        }
+        first = false
+        list.push(mut out, b'-')
+        write_child(mut out, item, depth - 1, indent, true)?
+    }
+    Ok(())
+}
+
+fn write_mapping(mut out: Bytes, entries: List[Entry], depth: u64, indent: u64) -> Result[(),
+    Error] {
+    collection_depth(depth)?
+    let mut seen: Map[String, bool] = map.new()
+    let mut first = true
+    for entry in entries {
+        match remember_key(mut seen, entry.key, depth - 1, 0) {
+            Ok(_) => (),
+            Error(DuplicateKey(_)) => return Error(InvalidValue),
+            Error(issue) => return Error(issue),
+        }
+        if !first {
+            push_spaces(mut out, indent)
+        }
+        first = false
+        let at = list.len(out)
+        let mut explicit = match entry.key {
+            Sequence(_) => true,
+            Mapping(_) => true,
+            _ => false,
+        }
+        if !explicit {
+            write_inline(mut out, entry.key, depth - 1)?
+            // An implicit key spans at most 1024 characters.
+            if list.len(out) - at > 1024 {
+                list.truncate(mut out, at)
+                explicit = true
+            }
+        }
+        if explicit {
+            list.push(mut out, b'?')
+            write_child(mut out, entry.key, depth - 1, indent, true)?
+            push_spaces(mut out, indent)
+        }
+        list.push(mut out, b':')
+        write_child(mut out, entry.value, depth - 1, indent, explicit)?
+    }
+    Ok(())
+}
+
+// Writes a scalar or an empty collection on the current line.
+fn write_inline(mut out: Bytes, value: Value, depth: u64) -> Result[(), Error] {
+    match value {
+        Null => list.append(mut out, b"null"),
+        Boolean(v) => list.append(mut out, if v {
+            b"true"
+        } else {
+            b"false"
+        }),
+        Integer(v) => {
+            if integer_base(v) != 10 || byte(v, 0) == b'+' || v == "-0" {
+                return Error(InvalidValue)
+            }
+            let digits = sign_width(v)
+            if byte(v, digits) == b'0' && digits + 1 < string.byte_len(v) {
+                return Error(InvalidValue)
+            }
+            list.append(mut out, string.as_bytes(v))
+        },
+        Float(bits) => write_float(mut out, bits)?,
+        Text(v) => match text_style(v, false) {
+            Plain => list.append(mut out, string.as_bytes(v)),
+            Single => write_single(mut out, v),
+            _ => write_double(mut out, v),
+        },
+        Sequence(_) => {
+            collection_depth(depth)?
+            list.append(mut out, b"[]")
+        },
+        Mapping(_) => {
+            collection_depth(depth)?
+            list.append(mut out, b"{}")
+        },
+    }
+    Ok(())
+}
+
+// Shortest round-trip digits. Magnitudes from 1e-6 up to but excluding 1e16 are
+// positional with a fraction digit; the others are d.ddde+x with a signed exponent.
+fn write_float(mut out: Bytes, bits: u64) -> Result[(), Error] {
+    let x = float.from_bits64(bits)
+    if !float.is_finite(x) {
+        match bits {
+            0x7ff0000000000000 => list.append(mut out, b".inf"),
+            0xfff0000000000000 => list.append(mut out, b"-.inf"),
+            0x7ff8000000000000 => list.append(mut out, b".nan"),
+            _ => return Error(InvalidValue),
+        }
+        return Ok(())
+    }
+    if bits >> 63 != 0 {
+        list.push(mut out, b'-')
+    }
+    let (c, p) = float.shortest64(x)
+    if c == 0 {
+        list.append(mut out, b"0.0")
+        return Ok(())
+    }
+    let mut count = 1i64
+    let mut top = 1u64
+    while c / top >= 10 {
+        top *= 10
+        count += 1
+    }
+    let point = count + p
+    if point > 16 || point < -5 {
+        push_digits(mut out, c, top, 0, 1)
+        list.push(mut out, b'.')
+        if count == 1 {
+            list.push(mut out, b'0')
+        } else {
+            push_digits(mut out, c, top, 1, count)
+        }
+        list.push(mut out, b'e')
+        let exponent = point - 1
+        let magnitude: u64 = if exponent < 0 {
+            list.push(mut out, b'-')
+            int.narrow(-exponent)
+        } else {
+            list.push(mut out, b'+')
+            int.narrow(exponent)
+        }
+        let mut scale = 1u64
+        while magnitude / scale >= 10 {
+            scale *= 10
+        }
+        push_digits(mut out, magnitude, scale, 0, 4)
+    } else if point <= 0 {
+        list.append(mut out, b"0.")
+        push_zeros(mut out, -point)
+        push_digits(mut out, c, top, 0, count)
+    } else if point >= count {
+        push_digits(mut out, c, top, 0, count)
+        push_zeros(mut out, point - count)
+        list.append(mut out, b".0")
+    } else {
+        push_digits(mut out, c, top, 0, point)
+        list.push(mut out, b'.')
+        push_digits(mut out, c, top, point, count)
+    }
+    Ok(())
+}
+
+// Appends decimal digits `from..until` of n, counted from its leading digit,
+// whose place value is `top`. Stops at the last digit.
+fn push_digits(mut out: Bytes, n: u64, top: u64, from: i64, until: i64) {
+    let mut scale = top
+    let mut i = 0i64
+    while i < until && scale != 0 {
+        if i >= from {
+            let digit: u8 = int.narrow((n / scale) % 10)
+            list.push(mut out, b'0' + digit)
+        }
+        scale /= 10
+        i += 1
+    }
+}
+
+fn push_zeros(mut out: Bytes, count: i64) {
+    let mut i = 0i64
+    while i < count {
+        list.push(mut out, b'0')
+        i += 1
+    }
+}
+
+// Characters a double-quoted scalar must escape: C0 and C1 controls, DEL,
+// the line and paragraph separators, the byte-order mark and two noncharacters.
+fn needs_escape(cp: u32) -> bool {
+    cp < 32 || (cp >= 127 && cp <= 159) || cp == 0x2028 || cp == 0x2029 || cp == 0xfeff || cp ==
+        0xfffe || cp == 0xffff
+}
+
+fn text_style(v: String, block: bool) -> Style {
+    let mut escape = false
+    let mut breaks = false
+    let mut tab = false
+    let mut ragged = false
+    let mut content = false
+    let mut previous = 0u32
+    let mut at = 0u64
+    while let Some((c, next)) = string.next_scalar(v, at) {
+        let cp = char.to_u32(c)
+        if cp == 10 {
+            breaks = true
+            if previous == 32 || previous == 9 {
+                ragged = true
+            }
+        } else if cp == 9 {
+            tab = true
+            content = true
+        } else if needs_escape(cp) {
+            escape = true
+        } else {
+            content = true
+        }
+        previous = cp
+        at = next
+    }
+    if previous == 32 || previous == 9 {
+        ragged = true
+    }
+    if breaks && block && content && !escape && !ragged {
+        return Literal
+    }
+    if escape || breaks || tab {
+        return Double
+    }
+    if plain_safe(v) {
+        Plain
+    } else {
+        Single
+    }
+}
+
+// The caller has ruled out line breaks, tabs and escaped characters.
+fn plain_safe(v: String) -> bool {
+    let n = string.byte_len(v)
+    if n == 0 {
+        return false
+    }
+    let first = byte(v, 0)
+    let last = byte(v, n - 1)
+    if first == b' ' || last == b' ' || last == b':' {
+        return false
+    }
+    if flow_punctuation(first) || first == b'#' || first == b'&' || first == b'*' || first ==
+        b'!' || first == b'|' || first == b'>' || first == b'\'' || first == b'"' || first ==
+        b'%' || first == b'@' || first == 96 || first == b'?' || first == b':' {
+        return false
+    }
+    if first == b'-' && (n == 1 || byte(v, 1) == b' ') {
+        return false
+    }
+    if string.starts_with(v, "---") || string.starts_with(v, "...") {
+        return false
+    }
+    let mut i = 0u64
+    while i < n {
+        let b = byte(v, i)
+        if b == b':' && byte(v, i + 1) == b' ' {
+            return false
+        }
+        if b == b'#' && byte(v, i - 1) == b' ' {
+            return false
+        }
+        i += 1
+    }
+    !null_word(v) && !true_word(v) && !false_word(v) && !legacy_word(v) && integer_base(v) == 0 &&
+        !float_text(v)
+}
+
+fn float_text(v: String) -> bool {
+    if let Some(_) = yaml_float(v) {
+        true
+    } else {
+        false
+    }
+}
+
+// Plain scalars that YAML 1.1 readers resolve to a boolean, a merge or a value.
+fn legacy_word(v: String) -> bool {
+    v == "yes" || v == "Yes" || v == "YES" || v == "no" || v == "No" || v == "NO" || v == "on" ||
+        v == "On" || v == "ON" || v == "off" || v == "Off" || v == "OFF" || v == "<<" || v == "="
+}
+
+fn write_single(mut out: Bytes, v: String) {
+    list.push(mut out, b'\'')
+    for b in string.as_bytes(v) {
+        if b == b'\'' {
+            list.push(mut out, b'\'')
+        }
+        list.push(mut out, b)
+    }
+    list.push(mut out, b'\'')
+}
+
+fn push_hex(mut out: Bytes, cp: u32, width: u32) {
+    let mut shift = width * 4
+    while shift != 0 {
+        shift -= 4
+        let nibble: u8 = int.narrow((cp >> shift) & 15)
+        list.push(mut out, if nibble < 10 {
+            b'0' + nibble
+        } else {
+            b'a' + nibble - 10
+        })
+    }
+}
+
+fn write_double(mut out: Bytes, v: String) {
+    let raw = string.as_bytes(v)
+    list.push(mut out, b'"')
+    let mut at = 0u64
+    while let Some((c, next)) = string.next_scalar(v, at) {
+        let cp = char.to_u32(c)
+        match cp {
+            34 => list.append(mut out, b"\\\""),
+            92 => list.append(mut out, b"\\\\"),
+            0 => list.append(mut out, b"\\0"),
+            7 => list.append(mut out, b"\\a"),
+            8 => list.append(mut out, b"\\b"),
+            9 => list.append(mut out, b"\\t"),
+            10 => list.append(mut out, b"\\n"),
+            11 => list.append(mut out, b"\\v"),
+            12 => list.append(mut out, b"\\f"),
+            13 => list.append(mut out, b"\\r"),
+            27 => list.append(mut out, b"\\e"),
+            0x85 => list.append(mut out, b"\\N"),
+            0x2028 => list.append(mut out, b"\\L"),
+            0x2029 => list.append(mut out, b"\\P"),
+            _ => if !needs_escape(cp) {
+                list.append(mut out, list.slice(raw, at, next))
+            } else if cp < 256 {
+                list.append(mut out, b"\\x")
+                push_hex(mut out, cp, 2)
+            } else {
+                list.append(mut out, b"\\u")
+                push_hex(mut out, cp, 4)
+            },
+        }
+        at = next
+    }
+    list.push(mut out, b'"')
+}
+
+fn indented_start(v: String) -> bool {
+    let mut at = 0u64
+    while byte(v, at) == b'\n' {
+        at += 1
+    }
+    byte(v, at) == b' '
+}
+
+// Writes the header on the current line and the content at `indent`, which is
+// two columns past the parent collection, the width the indicator states.
+fn write_literal(mut out: Bytes, v: String, indent: u64) {
+    let raw = string.as_bytes(v)
+    let mut end = list.len(raw)
+    while raw[end - 1] == b'\n' {
+        end -= 1
+    }
+    let kept = list.len(raw) - end
+    list.push(mut out, b'|')
+    if indented_start(v) {
+        list.push(mut out, b'2')
+    }
+    if kept == 0 {
+        list.push(mut out, b'-')
+    } else if kept > 1 {
+        list.push(mut out, b'+')
+    }
+    list.push(mut out, b'\n')
+    let mut line = 0u64
+    while line < end {
+        let mut tail = line
+        while tail < end && raw[tail] != b'\n' {
+            tail += 1
+        }
+        if tail > line {
+            push_spaces(mut out, indent)
+            list.append(mut out, list.slice(raw, line, tail))
+        }
+        list.push(mut out, b'\n')
+        line = tail + 1
+    }
+    let mut extra = 1u64
+    while extra < kept {
+        list.push(mut out, b'\n')
+        extra += 1
+    }
+}

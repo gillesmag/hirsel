@@ -345,11 +345,69 @@ fn block_mapping(s: String, mut p: Reader, depth: u64, indent: u64) -> Result[Va
 
 fn remember_key(mut seen: Map[String, bool], key: Value, depth: u64, at: u64) -> Result[(), Error] {
     let mut encoded = string.new()
-    write_key(mut encoded, key, depth)?
+    key_identity(mut encoded, key, depth)?
     if let Some(_) = map.get(seen, encoded) {
         return Error(DuplicateKey(at))
     }
     map.insert(mut seen, take encoded, true)
+    Ok(())
+}
+
+// Two keys are one key when their identities are equal. Mapping order is
+// presentation detail, so a mapping's pairs are sorted.
+fn key_identity(mut output: String, value: Value, depth: u64) -> Result[(), Error] {
+    match value {
+        Null => string.push_char(mut output, 'n'),
+        Boolean(v) => string.push_char(mut output, if v {
+            't'
+        } else {
+            'f'
+        }),
+        Integer(v) => {
+            string.push_char(mut output, 'i')
+            string.push(mut output, v)
+            string.push_char(mut output, ';')
+        },
+        Float(bits) => {
+            string.push_char(mut output, 'd')
+            string.push_u64(mut output, bits)
+            string.push_char(mut output, ';')
+        },
+        Text(v) => {
+            string.push_char(mut output, 's')
+            string.push_u64(mut output, string.byte_len(v))
+            string.push_char(mut output, ':')
+            string.push(mut output, v)
+        },
+        Sequence(items) => {
+            collection_depth(depth)?
+            string.push_char(mut output, '[')
+            for item in items {
+                key_identity(mut output, item, depth - 1)?
+            }
+            string.push_char(mut output, ']')
+        },
+        Mapping(entries) => {
+            collection_depth(depth)?
+            let mut pairs: List[String] = list.new()
+            for entry in entries {
+                let mut pair = string.new()
+                key_identity(mut pair, entry.key, depth - 1)?
+                key_identity(mut pair, entry.value, depth - 1)?
+                list.push(mut pairs, take pair)
+            }
+            list.sort(mut pairs, scoped fn(a: String, b: String) -> Order {
+                list.compare_bytes(string.as_bytes(a), string.as_bytes(b))
+            })
+            string.push_char(mut output, '{')
+            for pair in pairs {
+                string.push_u64(mut output, string.byte_len(pair))
+                string.push_char(mut output, ':')
+                string.push(mut output, pair)
+            }
+            string.push_char(mut output, '}')
+        },
+    }
     Ok(())
 }
 
