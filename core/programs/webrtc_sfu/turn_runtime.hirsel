@@ -329,13 +329,8 @@ fn peer_batch(mut s: Runtime, addr: Addr, id: u64) -> Result[(), turn.TurnError]
     resume_datagrams(s.active[i].port, take batch)
 }
 
-fn on_revoke(mut s: Runtime, revoke: signal.RelayRevoke) waits {
-    let deleted = match signal.apply_revoke(mut s.relay, revoke, now_of(s.clock)) {
-        Ok(k) => k,
-        Error(_) => 0,
-    }
-    let subject = result.unwrap(string.from_utf8(copy_of(revoke.subject)))
-    say(s.out, "revoked \(subject) \(deleted)")
+fn on_revoke(mut s: Runtime, revoke: signal.RelayRevoke) {
+    let _ = signal.apply_revoke(mut s.relay, revoke, now_of(s.clock))
 }
 
 /// Runs UDP and TCP TURN until the monotonic deadline in Start, returning the count of
