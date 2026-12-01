@@ -214,6 +214,7 @@ pkg_v1.Package(
             ("runner_client_image_laws.hirsel", "runner"),
             ("runner-staged-round-law.hirsel", "runner"),
             ("runner-group-head-law.hirsel", "runner"),
+            ("runner-gate-trace-law.hirsel", "runner"),
             ("runner-staged-crash-law.hirsel", "runner"),
             ("runner-sim-release-law.hirsel", "runner"),
             ("runner_owner_laws.hirsel", "runner"),
@@ -306,6 +307,11 @@ pkg_v1.Package(
             ("runner@1/runner/room_client_note_survives_rejoin", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/room_sender_burst_loses_nothing", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/dev_identity_vectors", TestRun(grant_change: Some(ReplaceNonDir([Stdout])))),
+            // The gate trace: a 192 MiB Directory writer opening over std.sim.fs, printed to stdout.
+            ("runner@1/runner/test_runner_gate_trace", TestRun(
+                root_limit: Some(536870912),
+                grant_change: Some(ReplaceNonDir([Tasks, Clock, Random, Stdout])),
+            )),
             // L21r: the front's run holds n_e = 192 MiB beside a 36,000,000 B store and the
             // HTTP listener, relay and client tasks.
             ("runner@1/runner/refused_front_fails_after_recover_max", TestRun(root_limit: Some(805306368))),

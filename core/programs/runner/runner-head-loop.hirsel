@@ -76,11 +76,7 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
             return Ok(HeadDone(false))
         }
         if state.clocked && !state.flight && !none(head.last) {
-            // H3: seal when the writer's buffer is back. A write in flight is the
-            // only delay, and the calls run meanwhile seal at its completion.
-            if store.submit_journal_group(mut head.db, false)? {
-                close_group(mut head)?
-                release_held(mut head, false)?
+            if seal_open(mut head)? {
                 state.closed_group = true
             } else {
                 state.flight = true
@@ -507,6 +503,20 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
         }
         return Ok(AwaitInput)
     }
+}
+
+// H3: seal when the writer's buffer is back. The writer takes every unsealed record, the open
+// group closes behind the held ones, and every held group the acknowledgement covers is
+// released. False while a write is in flight: it is the only delay, and the calls run
+// meanwhile seal at its completion.
+fn seal_open[G: send, H: shareable + inert + send](mut head: Head[G, H]) -> Result[bool,
+    store.Error] waits {
+    if !store.submit_journal_group(mut head.db, false)? {
+        return Ok(false)
+    }
+    close_group(mut head)?
+    release_held(mut head, false)?
+    Ok(true)
 }
 
 // Sends the store's attention to Status when its mark moved since the last

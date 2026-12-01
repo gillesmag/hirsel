@@ -1,0 +1,436 @@
+// Runner gate trace (proofs/runner/TraceRunnerGate.tla). A seeded schedule drives the head's
+// own steps on a Directory store over std.sim.fs: a client on two streams sends and resends its
+// current position, the head decides each send (head_arrival), seals when the writer is idle
+// (seal_open), takes acknowledgements and releases held groups (release_held, as at a SyncWake),
+// and the process crashes and reopens. The byte cap is small, so the journal hands prefixes of
+// the open group on its own; the head does not see those hand-offs, and the trace spec infers them
+// from acknowledgements that end inside a group. One NDJSON row goes to stdout per observed
+// transition:
+//   resend, advance       the client's send of its current position and its move past it;
+//   execute               a send the head decided: fresh (the Store version moved; v is the
+//                         version), join (the stream's worker gained a waiter), or commitless
+//                         (neither; `rows` when its Release left at once, else `held`);
+//   seal                  seal_open closed the open group with no record left unhanded;
+//   close                 a commitless answer waits behind the held groups as its own group;
+//   write_done            the acknowledgement the head has taken moved (ticket_acknowledged),
+//                         in commits counted from the first open;
+//   release               a Release left for the publisher: [stream, position, reply] per row;
+//   crash, reopen         the process ended; the reopened Store holds `kept` commits.
+// Positions and streams are 1-based, as in RunnerGate. A reply is its commit's version, or 0
+// for a commitless refusal. The rows carry observations only: the trace spec decides from them
+// whether each step was one RunnerGate may take, so the head never certifies itself.
+const GT_STREAMS: u32 = 2
+
+const GT_POSITIONS: u64 = 4
+
+const GT_STEPS: u64 = 700
+
+const GT_SENDS: u64 = 64
+
+const GT_CRASHES: u64 = 2
+
+type GtTrace {
+    out: String,
+    // Every commit's version, in commit order across opens (record k is versions[k-1]).
+    versions: List[u64],
+    // This open's commit tickets; commit base + i + 1 is tickets[i].
+    tickets: List[store.Ticket],
+    base: u64,
+    acked: u64
+}
+
+type GtClient {
+    // The position each stream's client works on, 0-based.
+    cur: List[u64],
+    // Sends at the head, not yet decided: (stream, position), 1-based stream.
+    inbox: List[(u32, u64)],
+    sends: u64,
+    // (stream, position) pairs a released row answered with a reply.
+    answered: List[(u32, u64)]
+}
+
+fn gt_row(mut out: String, kind: String) {
+    string.push(mut out, "{\"kind\":\"")
+    string.push(mut out, kind)
+    string.push(mut out, "\"")
+}
+
+fn gt_u64(mut out: String, key: String, v: u64) {
+    string.push(mut out, ",\"")
+    string.push(mut out, key)
+    string.push(mut out, "\":")
+    string.push_u64(mut out, v)
+}
+
+fn gt_str(mut out: String, key: String, v: String) {
+    string.push(mut out, ",\"")
+    string.push(mut out, key)
+    string.push(mut out, "\":\"")
+    string.push(mut out, v)
+    string.push(mut out, "\"")
+}
+
+fn gt_end(mut out: String) {
+    string.push(mut out, "}\n")
+}
+
+fn gt_rows(mut out: String, rows: List[(u32, u64, u64)]) {
+    string.push(mut out, ",\"rows\":[")
+    for i in 0u64 .. list.len(rows) {
+        if i != 0u64 {
+            string.push(mut out, ",")
+        }
+        let (s, p, v) = rows[i]
+        string.push(mut out, "[")
+        string.push_u64(mut out, int.widen(s))
+        string.push(mut out, ",")
+        string.push_u64(mut out, p)
+        string.push(mut out, ",")
+        string.push_u64(mut out, v)
+        string.push(mut out, "]")
+    }
+    string.push(mut out, "]")
+}
+
+fn gt_version(rig: W3cRig) -> u64 {
+    store.version(store.snapshot(rig.head.db))
+}
+
+fn gt_stream_key(rig: W3cRig, s: u32) -> Bytes {
+    wire_stream(group_caller(rig), w3c_stream(rig, s))
+}
+
+// The waiters on the stream's worker, or None with no worker.
+fn gt_waiters(rig: W3cRig, s: u32) -> Option[u64] {
+    match map.get(rig.head.busy, gt_stream_key(rig, s)) {
+        Some(w) => Some(list.len(w.waiters)),
+        None => None,
+    }
+}
+
+// The reply token of an outcome: the version a put returned, 0 for anything else.
+fn gt_token(o: Outcome) -> u64 {
+    match o {
+        Returned(b) => {
+            let mut at = 4u64
+            match std.codec.take_u64(b, mut at) {
+                Ok(v) => v,
+                Error(_) => fail("gate trace: a put reply carries its version"),
+            }
+        },
+        _ => 0u64,
+    }
+}
+
+fn gt_outcome(outcome: DeliveryOutcome) -> u64 {
+    match outcome {
+        Immediate(o) => gt_token(o),
+        EncodedOutcome(raw) => {
+            let codec: std.codec.Codec[Outcome] = std.codec.of()
+            gt_token(result.unwrap(std.codec.decode(codec, raw)))
+        },
+    }
+}
+
+// Every Release the head sent since the last call, oldest first, as rows.
+fn gt_releases(rig: W3cRig) -> List[List[(u32, u64, u64)]] {
+    let caller = group_caller(rig)
+    let mut got: List[List[(u32, u64, u64)]] = list.new()
+    while let Ok(Command(take message)) = channel.try_receive(plain_messages(rig.releases)) {
+        if let Released(Release(owed: take owed, ..)) = take message {
+            let mut rows: List[(u32, u64, u64)] = list.new()
+            for row in owed.outcomes {
+                match row {
+                    DeliveryRow(stream: named, p: p, outcome: outcome, ..) => {
+                        let mut s = 1u32
+                        while s <= GT_STREAMS && wire_stream(caller, w3c_stream(rig, s)) != named {
+                            s += 1u32
+                        }
+                        if s > GT_STREAMS {
+                            fail("gate trace: a row of an unknown stream")
+                        }
+                        list.push(mut rows, (s, p + 1u64, gt_outcome(outcome)))
+                    },
+                    LocalDelivery(_, _, _) => fail("gate trace: expected a call row"),
+                }
+            }
+            list.push(mut got, take rows)
+        }
+    }
+    take got
+}
+
+// The acknowledgement the head has taken, in commits counted from the first open.
+fn gt_acked(rig: W3cRig, t: GtTrace) -> u64 {
+    let mut k = list.len(t.tickets)
+    while k != 0u64 {
+        if result.unwrap(store.ticket_acknowledged(rig.head.db, t.tickets[k - 1u64])) {
+            return t.base + k
+        }
+        k -= 1u64
+    }
+    t.base
+}
+
+fn gt_acks(rig: W3cRig, mut t: GtTrace) {
+    let acked = gt_acked(rig, t)
+    if acked != t.acked {
+        gt_row(mut t.out, "write_done")
+        gt_u64(mut t.out, "acked", acked)
+        gt_end(mut t.out)
+        t.acked = acked
+    }
+}
+
+fn gt_released(rig: W3cRig, mut t: GtTrace, mut c: GtClient) {
+    for rows in gt_releases(rig) {
+        gt_row(mut t.out, "release")
+        gt_rows(mut t.out, rows)
+        gt_end(mut t.out)
+        for (s, p, v) in rows {
+            if v != 0u64 {
+                list.push(mut c.answered, (s, p - 1u64))
+            }
+        }
+    }
+}
+
+fn gt_pending(c: GtClient, s: u32, p: u64) -> u64 {
+    let mut n = 0u64
+    for (a, b) in c.inbox {
+        if a == s && b == p {
+            n += 1u64
+        }
+    }
+    n
+}
+
+fn gt_was_answered(c: GtClient, s: u32, p: u64) -> bool {
+    for (a, b) in c.answered {
+        if a == s && b == p {
+            return true
+        }
+    }
+    false
+}
+
+fn gt_put_value(s: u32, p: u64) -> u32 {
+    100u32 * s + int.narrow(p)
+}
+
+// The head decides one send; the row says what changed.
+fn gt_deliver(mut rig: W3cRig, lease: HeadLease, mut t: GtTrace, mut c: GtClient, at: u64) waits {
+    let (s, p) = list.remove(mut c.inbox, at)
+    let before = gt_version(rig)
+    let waiters = gt_waiters(rig, s)
+    let held = list.len(rig.head.held)
+    let ask = GroupCall(stream: s, p: p, value: gt_put_value(s, p))
+    let batch = group_one(rig, lease, wire_me(rig.owner), ask)
+    result.unwrap(head_batch(mut rig.head, take batch, false, false))
+    let after = gt_version(rig)
+    let released = gt_releases(rig)
+    gt_row(mut t.out, "execute")
+    gt_u64(mut t.out, "s", int.widen(s))
+    gt_u64(mut t.out, "p", p + 1u64)
+    let mut loose = false
+    if after != before {
+        let Some(ticket) = rig.head.last else {
+            fail("gate trace: a fresh commit leaves the open group's ticket")
+        }
+        list.push(mut t.tickets, ticket)
+        list.push(mut t.versions, after)
+        gt_str(mut t.out, "mode", "fresh")
+        gt_u64(mut t.out, "v", after)
+    } else if waiters != None && gt_waiters(rig, s) != waiters {
+        gt_str(mut t.out, "mode", "join")
+    } else {
+        gt_str(mut t.out, "mode", "commitless")
+        if list.len(released) == 1u64 {
+            string.push(mut t.out, ",\"held\":false")
+            gt_rows(mut t.out, released[0u64])
+        } else if list.len(released) == 0u64 {
+            string.push(mut t.out, ",\"held\":true")
+            loose = list.len(rig.head.held) != held
+        } else {
+            fail("gate trace: one commitless send released more than once")
+        }
+    }
+    gt_end(mut t.out)
+    if list.len(released) == 1u64 && after == before {
+        for (rs, rp, v) in released[0u64] {
+            if v != 0u64 {
+                list.push(mut c.answered, (rs, rp - 1u64))
+            }
+        }
+    } else if list.len(released) != 0u64 {
+        fail("gate trace: a fresh commit or a join released a group")
+    }
+    if loose {
+        // The answer waits behind the held groups as a closed group of its own.
+        gt_row(mut t.out, "close")
+        gt_end(mut t.out)
+    }
+    gt_acks(rig, mut t)
+    gt_released(rig, mut t, mut c)
+}
+
+// The head's seal step: false while the writer still has the previous group.
+fn gt_seal(mut rig: W3cRig, mut t: GtTrace, mut c: GtClient) -> bool waits {
+    let sealed = result.unwrap(seal_open(mut rig.head))
+    if sealed {
+        gt_row(mut t.out, "seal")
+        gt_end(mut t.out)
+    }
+    gt_acks(rig, mut t)
+    gt_released(rig, mut t, mut c)
+    !sealed
+}
+
+// A SyncWake: the head takes what the writer acknowledged and releases what it covers.
+fn gt_wake(mut rig: W3cRig, mut t: GtTrace, mut c: GtClient) waits {
+    result.unwrap(release_held(mut rig.head, false))
+    gt_acks(rig, mut t)
+    gt_released(rig, mut t, mut c)
+}
+
+fn gt_schema(mut db: store.Db, mode: store.Mode) -> store.Table[u64, u32] waits {
+    result.unwrap(store.bind_declaration(mut db, mode, fn(mut d) -> Result[store.Table[u64, u32],
+        store.Error] {
+        let declared = store.declare_table(mut d, "data", std.codec.key_u64(), std.codec.of_u32())?
+        store.finish(mut d, take declared)
+    }))
+}
+
+fn gt_options() -> store.Opening {
+    let mut options = store.writer_opening(Directory, 201326592, store.default_settings())
+    options.settings.resident_limit = Some(100663296)
+    options.settings.group_bytes = Some(1024)
+    take options
+}
+
+// A rig over the opened Store whose streams keep the first open's identity.
+fn gt_rig(take db: store.Db, birth: Option[u64], tasks: Tasks, clock: Clock, mode: store.Mode) ->
+    W3cRig waits {
+    let mut opened = take db
+    let data = gt_schema(mut opened, mode)
+    let mut rig = w3c_rig_with_data(take opened, take data, tasks, clock, provide.random(3985))
+    if let Some(t) = birth {
+        rig.t = t
+    }
+    let (to_pub, releases): (PublisherPost, PublisherInbox) = publisher_channel(64u64, RowsOnly)
+    rig.head.out = take to_pub
+    rig.releases = take releases
+    if !store.manage_journal_groups(mut rig.head.db) {
+        fail("gate trace: the Store has a Directory journal")
+    }
+    take rig
+}
+
+fn gt_open_state(mut t: GtTrace) {
+    t.tickets = list.new()
+    t.acked = t.base
+}
+
+fn gt_run(tasks: Tasks, clock: Clock, random: Random, seed: u64) -> GtTrace waits {
+    let mut g = std.rand.new(seed, 3985)
+    let mut options = gt_options()
+    let (first_dir, first_server) = fate_crash_mount(tasks, clock, std.sim.fs.new(),
+        std.sim.world.plan(seed))
+    let mut dir = take first_dir
+    let mut server = take first_server
+    let db = result.unwrap(store.open(tasks, dir, clock, random, options))
+    let mut rig = gt_rig(take db, None, tasks, clock, Migrate)
+    let birth = rig.t
+    let mut lease = result.unwrap(head_lease(copy_wire_head(rig.owner.head)))
+    let mut t = GtTrace(out: string.new(), versions: list.new(), tickets: list.new(), base: 0u64,
+        acked: 0u64)
+    gt_open_state(mut t)
+    let mut c = GtClient(cur: list.new(), inbox: list.new(), sends: 0u64, answered: list.new())
+    for _ in 0u32 .. GT_STREAMS {
+        list.push(mut c.cur, 0u64)
+    }
+    let mut flight = false
+    let mut crashes = 0u64
+    for at in 0u64 .. GT_STEPS {
+        let roll = std.rand.below(mut g, 100)
+        let s: u32 = 1u32 + int.narrow(std.rand.below(mut g, int.widen(GT_STREAMS)))
+        let si: u64 = int.widen(s)
+        let p = c.cur[si - 1u64]
+        if roll < 24 {
+            // A send of an answered position is a retry that crossed its reply.
+            let retry = !gt_was_answered(c, s, p) || roll < 4
+            if c.sends < GT_SENDS && gt_pending(c, s, p) < 2u64 && retry {
+                list.push(mut c.inbox, (s, p))
+                c.sends += 1u64
+                gt_row(mut t.out, "resend")
+                gt_u64(mut t.out, "s", int.widen(s))
+                gt_u64(mut t.out, "p", p + 1u64)
+                gt_end(mut t.out)
+            }
+        } else if roll < 54 {
+            if list.len(c.inbox) != 0u64 {
+                let pick = std.rand.below(mut g, list.len(c.inbox))
+                gt_deliver(mut rig, lease, mut t, mut c, pick)
+            }
+        } else if roll < 70 {
+            if !flight && !none(rig.head.last) {
+                flight = gt_seal(mut rig, mut t, mut c)
+            }
+        } else if roll < 86 {
+            flight = false
+            gt_wake(mut rig, mut t, mut c)
+        } else if roll < 97 {
+            if p + 1u64 < GT_POSITIONS && gt_was_answered(c, s, p) {
+                c.cur[si - 1u64] = p + 1u64
+                gt_row(mut t.out, "advance")
+                gt_u64(mut t.out, "s", int.widen(s))
+                gt_end(mut t.out)
+            }
+        } else if crashes < GT_CRASHES && at > 40u64 {
+            crashes += 1u64
+            gt_row(mut t.out, "crash")
+            gt_end(mut t.out)
+            let _ = take lease
+            drop(take rig)
+            let (take image, _) = fate_crash_unmount(take dir, take server)
+            let mut cut = take image
+            let mut plan = std.sim.world.plan(seed + 100u64 + at)
+            std.sim.fs.crash(mut cut, mut plan)
+            let (next_dir, next_server) = fate_crash_mount(tasks, clock, take cut,
+                std.sim.world.plan(seed + 200u64 + at))
+            options.settings.create = Some(false)
+            let reopened = result.unwrap(store.open(tasks, next_dir, clock, random, options))
+            let recovered = store.version(store.snapshot(reopened))
+            dir = take next_dir
+            server = take next_server
+            let mut kept = 0u64
+            while kept < list.len(t.versions) && t.versions[kept] <= recovered {
+                kept += 1u64
+            }
+            list.truncate(mut t.versions, kept)
+            rig = gt_rig(take reopened, Some(birth), tasks, clock, Open)
+            lease = result.unwrap(head_lease(copy_wire_head(rig.owner.head)))
+            t.base = kept
+            gt_open_state(mut t)
+            c.inbox = list.new()
+            flight = false
+            gt_row(mut t.out, "reopen")
+            gt_u64(mut t.out, "kept", kept)
+            gt_end(mut t.out)
+        }
+    }
+    let _ = take lease
+    w3c_close(take rig)
+    let _ = fate_crash_unmount(take dir, take server)
+    take t
+}
+
+// The seeded run's trace goes to stdout. proofs/runner/check_proofs.py --trace-only checks it
+// against RunnerGate; the nightly board's runner-gate-trace job runs that check.
+@test
+fn test_runner_gate_trace(tasks: Tasks, clock: Clock, random: Random, out: Stdout) -> Result[(),
+    ()] waits {
+    let t = gt_run(tasks, clock, random, 3985u64)
+    let _ = stdout.write(out, t.out)
+    Ok(())
+}
