@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Watch main's compile state from this host, close the tree while it is red, and
-revert the commit that broke it.
+revert the commit that broke it; judge the perf canary's inputs beside it.
 
     main-sentinel install       install and start hirsel-main-sentinel.{service,timer}
     main-sentinel uninstall     stop and remove the units and stop the checkout's Buck2 daemon
@@ -15,8 +15,8 @@ TARGET, plus the `[check]` output of every first-party Rust library and binary
 (test harnesses and feature variants included), on the pool with nothing
 materialized. The result goes to STATE (`state.json` in SHARE), replaced atomically:
 
-    {sha, state: green|red|unknown, stage: toolchain|canary (when red), checked_at,
-     last_green_sha, first_red_sha, errors, canary_green_sha}
+    {sha, state: green|red|unknown, checked_at, last_green_sha, first_red_sha, errors,
+     canary_green_sha, canary_red_sha, canary_first_red_sha, canary_errors}
 
 `red` is a failed build action. A build that fails any other way (the pool, the
 network, preparation) is `unknown` and closes nothing. `checked_at` is renewed
@@ -27,13 +27,19 @@ toolchain-green heads. Once a cycle has written its toolchain verdict it collect
 the finished canary build, if any, and starts at most one more: the newest green
 head not yet judged, else the next step of the canary search. The build runs in a
 second checkout (`canary-checkout` in SHARE) in its own transient unit, so the toolchain
-verdicts of newer heads are written while it is in flight. A canary red closes the
-tree like a compile red: STATE says red with `stage: canary`, its first red commit
-is bisected between `canary_green_sha` (the newest head judged green on both) and
-the red head, and the sentinel reverts it. A search probe is judged on the
-toolchain first; a commit red there cannot be judged on its canary inputs and is
-skipped. When skipped commits hide the first red, nothing is reverted and an alert
-names the oldest red known. A compile red wins over a canary red while both are open.
+verdicts of newer heads are written while it is in flight.
+
+A canary red never closes the tree: `state`, `first_red_sha` and `errors` describe
+the toolchain stage alone. The canary fields carry it instead. `canary_green_sha` is
+the newest head judged green on both stages, and stays there while the canary is red
+(the perf board measures it); `canary_red_sha` is the head found red, and
+`canary_errors` what failed. Its first red commit, `canary_first_red_sha`, is
+bisected between `canary_green_sha` and the red head, and an alert names it with
+its author and subject so its owner can fix it forward; nothing is reverted. A
+search probe is judged on the toolchain first; a commit red there cannot be judged
+on its canary inputs and is skipped. When skipped commits hide the first red, the
+alert says so and names the oldest red known. The next head green on both stages
+clears the canary fields.
 
 The land script (hirsel-briefs/tools/land-main.sh) reads STATE and refuses to
 push while it says red with a `last_green_sha`, unless the pushed commit reverts
@@ -311,20 +317,19 @@ class Sentinel:
         self.publish()
 
     def publish(self):
-        """STATE from both stages: an open canary red closes a tree the toolchain leaves open."""
-        state = dict(self.work["toolchain"], stage="toolchain" if self.work["toolchain"]["state"] == "red" else None)
-        red = self.work.get("canary_red")
-        if red and state["state"] != "red":
-            state.update(state="red", stage="canary", first_red_sha=red.get("first_red"),
-                         errors=[f"{CANARY} is red at {red['sha'][:8]}"] + red["errors"][:19])
-        write_json(self.state_path, dict(state, checked_at=now(), canary_green_sha=self.work.get("canary_green")))
+        """STATE: the toolchain verdict, which alone opens or closes the tree, and the canary fields."""
+        red = self.work.get("canary_red") or {}
+        write_json(self.state_path, dict(self.work["toolchain"], checked_at=now(),
+                                         canary_green_sha=self.work.get("canary_green"),
+                                         canary_red_sha=red.get("sha"), canary_first_red_sha=red.get("first_red"),
+                                         canary_errors=red.get("errors", [])[:20]))
 
     def remember(self, **values):
         self.work.update(values)
         write_json(self.work_path, self.work)
 
-    def alert(self, kind, message, sha=None, first_red=None):
-        line = dict(at=now(), kind=kind, sha=sha, first_red_sha=first_red, message=message)
+    def alert(self, kind, message, sha=None, first_red=None, **details):
+        line = dict(at=now(), kind=kind, sha=sha, first_red_sha=first_red, message=message, **details)
         with (self.share / "alerts.log").open("a") as alerts:
             alerts.write(json.dumps(line, sort_keys=True) + "\n")
         text = f"ALERT {kind}: {message}"
@@ -346,7 +351,7 @@ class Sentinel:
     def tick(self, head):
         """One cycle: the toolchain stage, then the canary stage."""
         self.toolchain(head)
-        self.canary_stage(head)
+        self.canary_stage()
 
     def toolchain(self, head):
         """Build a head not yet judged, then take at most one step of the search for the
@@ -428,7 +433,7 @@ class Sentinel:
 
     # The canary stage --------------------------------------------------------
 
-    def canary_stage(self, head):
+    def canary_stage(self):
         """Collect the finished canary build, then start at most one: the newest toolchain-green
         head not yet judged, else the next step of the search for the first canary red."""
         if not self.work.get("toolchain"):
@@ -450,18 +455,14 @@ class Sentinel:
         green = self.work["toolchain"].get("last_green_sha")
         if green and verdicts.get(green) == "green" and green != self.work.get("canary_green"):
             # A head green on both stages closes every canary red before it.
-            self.remember(canary_green=green, canary_red=None, canary_armed=True, canary_verdicts={green: "green"})
+            self.remember(canary_green=green, canary_red=None, canary_verdicts={green: "green"})
         self.publish()
         if green and green not in self.work.get("canary_verdicts", {}):
             self.start_canary(green, full=False)
             return
         red = self.work.get("canary_red")
         if red and not red.get("first_red"):
-            red = self.canary_search(red)
-            if not red:
-                return
-        if red and red.get("first_red") and not red.get("hidden") and self.work["toolchain"]["state"] == "green":
-            self.canary_revert(head, red["first_red"])
+            self.canary_search(red)
 
     def canary_verdict(self, run, result):
         state = result.get("state")
@@ -474,8 +475,8 @@ class Sentinel:
             self.remember(canary_red=dict(sha=run["sha"], first_red=None, hidden=False, errors=result.get("errors", [])))
 
     def canary_search(self, red):
-        """One step of the search for the first canary red: start a probe, or record the commit.
-        The red with its first commit once known, else None."""
+        """One step of the search for the first canary red: start a probe, or record the
+        commit and alert its owner."""
         git = self.checkout.git
         green = self.work.get("canary_green")
         if green and git("merge-base", "--is-ancestor", green, red["sha"], check=False).returncode:
@@ -489,29 +490,15 @@ class Sentinel:
         if kind == "probe":
             self.start_canary(commit, full=True)
         if kind != "first":
-            return None
-        red = dict(red, first_red=commit, hidden=hidden)
-        self.remember(canary_red=red)
-        self.publish()
-        self.journal(f"first canary red commit is {commit[:8]}" + ("" if self.work.get("canary_armed") else
-                     " (not armed: no head green on both stages since the last canary red, so no revert)"))
-        if hidden:
-            self.alert("canary-hidden", f"{CANARY} broke at or before {commit[:8]}, behind commits red on the "
-                       "toolchain; nothing is reverted and the tree stays closed", red["sha"], commit)
-        return red
-
-    def canary_revert(self, head, offender):
-        if not self.work.get("canary_armed"):
-            return  # Reverted once already, or no head green on both stages seen since the last red.
-        self.remember(canary_armed=False)
-        if os.environ.get("HIRSEL_MAIN_SENTINEL_REVERT") == "off":
-            self.alert("revert-off", f"{offender[:8]} broke {CANARY}; reverting is switched off", head, offender)
             return
-        self.checkout.at(head)
-        if self.revert(offender, [CANARY]):
-            # The revert was built green on the canary inputs: its toolchain verdict closes the red.
-            reverted = self.checkout.git("rev-parse", "HEAD")
-            self.remember(canary_verdicts={**self.work.get("canary_verdicts", {}), reverted: "green"})
+        self.remember(canary_red=dict(red, first_red=commit, hidden=hidden))
+        self.publish()
+        author, subject = git("log", "-1", "--format=%an <%ae>%x00%s", commit).split("\0", 1)
+        where = (f"at or before {commit[:8]}, behind commits red on the toolchain" if hidden else f"at {commit[:8]}")
+        self.alert("canary-hidden" if hidden else "canary-red",
+                   f"{CANARY} broke {where} ({subject}; {author}); the perf board stays at canary_green_sha "
+                   f"{str(self.work.get('canary_green'))[:8]} until it is fixed", red["sha"], commit,
+                   author=author, subject=subject)
 
     def start_canary(self, sha, full):
         token = f"{now()}-{sha[:12]}"

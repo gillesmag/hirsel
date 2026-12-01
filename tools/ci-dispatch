@@ -10,8 +10,9 @@ changes. It refuses unless, in this order:
 
 1. the pinned actionlint passes on that commit's workflows (tools/check_workflows.py);
 2. the main sentinel (~/.local/share/hirsel-main-sentinel/state.json) says the
-   commit, or its base on origin/main, is green. A missing, unknown or red state
-   refuses; `--no-sentinel REASON` overrides that and appends the reason to
+   commit, or its base on origin/main, is green on the toolchain stage (a red perf
+   canary only warns). A missing, unknown or red state refuses; `--no-sentinel
+   REASON` overrides that and appends the reason to
    ~/.local/share/hirsel-ci-dispatch/overrides.jsonl;
 3. no run of WORKFLOW for REF is queued or in progress;
 4. for release.yml and nightly.yml, the ARM64 link probe passes at that commit
@@ -77,9 +78,10 @@ def sentinel_verdict(commit):
     base = git('merge-base', commit, 'origin/main', check=False)
     status, head = state.get('state'), state.get('sha')
     last_green, first_red = state.get('last_green_sha'), state.get('first_red_sha')
-    if status == 'red' and state.get('stage') == 'canary':
-        # The newest toolchain green is red on its canary inputs; only a head green on both covers.
-        last_green = state.get('canary_green_sha')
+    if state.get('canary_red_sha'):
+        # The perf canary's inputs never refuse a dispatch; they only hold the perf board back.
+        print(f'ci-dispatch: warning: the perf canary inputs are red at {state["canary_red_sha"][:12]}'
+              f' (first red {str(state.get("canary_first_red_sha"))[:12]})', flush=True)
     where = f'sentinel at {str(head)[:12]} ({status}, checked {state.get("checked_at")})'
     if status not in ('green', 'red'):
         return f'{where}: state is {status!r}'
