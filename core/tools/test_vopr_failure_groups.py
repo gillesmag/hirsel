@@ -370,6 +370,7 @@ print(json.dumps({"tests": rows}))
             (repo / "dtls/hirsel.hcfg").write_text("""pkg_v1.Package(
     name: "hirsel.ai/dtls",
     version: "1.0.0",
+    min_hirsel: "0.4.4",
     charge: ChargeV1,
     sources: [],
     dependencies: [],
@@ -385,6 +386,7 @@ print(json.dumps({"tests": rows}))
             (pinset / "hirsel.hcfg").write_text(f"""pkg_v1.Package(
     name: "hirsel.ai/fixture_cohort",
     version: "1.0.0",
+    min_hirsel: "0.4.4",
     charge: ChargeV1,
     sources: [],
     dependencies: [("dtls", Published(

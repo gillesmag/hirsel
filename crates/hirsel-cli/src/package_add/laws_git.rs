@@ -19,10 +19,11 @@ const R5: &str = "d37fdca1ca37d5ec8bdefe37f477281a51857a8f";
 const R6: &str = "48dc7934b5ac1c3f8b65be96ba996dfe67f922b5";
 const PACKAGE_W2: &str = "sha256:f9ce1f7be3bb0142c589e371080224a62b625a483bba4347f9e3df47483146c5";
 
-const JSON_MANIFEST: &str = "pkg_v1.Package(name: \"fixture.test/json\", version: \"1.0.0\", charge: ChargeV1, sources: [(\"json.hirsel\", \"json\")], dependencies: [])\n";
+const JSON_MANIFEST: &str = "pkg_v1.Package(name: \"fixture.test/json\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"json.hirsel\", \"json\")], dependencies: [])\n";
 const WRAP_MANIFEST: &str = r#"pkg_v1.Package(
     name: "fixture.test/wrap",
     version: "1.0.0",
+    min_hirsel: "0.4.4",
     charge: ChargeV1,
     sources: [("wrap.hirsel", "wrap")],
     dependencies: [

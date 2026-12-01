@@ -138,7 +138,7 @@ fn source_publishes_with_the_normal_checker() {
     fs::create_dir_all(&app).unwrap();
     fs::write(
         app.join("hirsel.hcfg"),
-        "pkg_v1.Package(name: \"local/app\", version: \"1.0.0\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [])\n",
+        "pkg_v1.Package(name: \"local/app\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [])\n",
     )
     .unwrap();
     let main = |body: &str| {
@@ -573,7 +573,7 @@ fn law_gate_denies_authority_and_reads_the_verdict() {
         fs::write(
             app.join("hirsel.hcfg"),
             format!(
-                "pkg_v1.Package(name: \"local/app\", version: \"1.0.0\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [], tests: Some(Tests(root_limit: Some(67108864), sources: [(\"tests.hirsel\", \"tests\")], {tests})))\n"
+                "pkg_v1.Package(name: \"local/app\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [], tests: Some(Tests(root_limit: Some(67108864), sources: [(\"tests.hirsel\", \"tests\")], {tests})))\n"
             ),
         )
         .unwrap();

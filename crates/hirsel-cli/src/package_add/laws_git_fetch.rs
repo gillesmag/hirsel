@@ -238,6 +238,7 @@ fn r5() -> Repo {
 const R6_MANIFEST: &str = r#"pkg_v1.Package(
     name: "fixture.test/demo",
     version: "1.0.0",
+    min_hirsel: "0.4.4",
     charge: ChargeV1,
     sources: [("api.hirsel", "api"), ("aa.hirsel", "aa"), ("b.hirsel", "b")],
     dependencies: [],
@@ -576,6 +577,7 @@ fn l32_link_that_leaves_the_package() {
                 r#"pkg_v1.Package(
     name: "fixture.test/client",
     version: "1.0.0",
+    min_hirsel: "0.4.4",
     charge: ChargeV1,
     sources: [("client.hirsel", "client")],
     dependencies: [
@@ -588,7 +590,7 @@ fn l32_link_that_leaves_the_package() {
             .link("ws/lib", "../elsewhere/lib")
             .file(
                 "elsewhere/lib/hirsel.hcfg",
-                "pkg_v1.Package(name: \"fixture.test/lib\", version: \"1.0.0\", charge: ChargeV1, sources: [(\"lib.hirsel\", \"lib\")], dependencies: [])\n",
+                "pkg_v1.Package(name: \"fixture.test/lib\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"lib.hirsel\", \"lib\")], dependencies: [])\n",
             )
             .file("elsewhere/lib/lib.hirsel", PACKAGE_X_SOURCE),
     );

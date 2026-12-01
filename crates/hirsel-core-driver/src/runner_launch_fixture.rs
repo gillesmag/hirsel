@@ -242,7 +242,7 @@ fn admission_derives_serving_placement_from_the_checked_root() {
         std::fs::write(path.join("main.hirsel"), source).unwrap();
         let mut request = runner_request(directory, None);
         std::fs::write(path.join("hirsel.hcfg"), format!(
-            r#"pkg_v1.Package(name: "fixture.test/{name}", version: "1.0.0", charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [])"#
+            r#"pkg_v1.Package(name: "fixture.test/{name}", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [])"#
         )).unwrap();
         let mut app = hirsel_pkg::package_resolve::open_directory(&path, || Ok(None))
             .unwrap()

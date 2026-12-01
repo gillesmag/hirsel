@@ -19,6 +19,7 @@ PACKAGES = {
 PACKAGE = '''pkg_v1.Package(
     name: "local/sim_gate",
     version: "1.0.0",
+    min_hirsel: "0.4.4",
     charge: ChargeV1,
     sources: [("fixture.hirsel", "main"), ("counter.hirsel", "counter"),
               ("ingress_fixture.hirsel", "ingress_fixture")],

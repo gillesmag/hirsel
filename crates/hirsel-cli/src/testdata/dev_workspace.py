@@ -55,7 +55,7 @@ def exercise(cli, root):
     gateway = root / "gateway"
     gateway.mkdir()
     (gateway / "hirsel.hcfg").write_text('''pkg_v1.Package(
-        name: "local/gateway", version: "1.0.0", charge: ChargeV1,
+        name: "local/gateway", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1,
         sources: [("main.hirsel", "main")],
         dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
         build: Some(Build(root_limit: Some(1610612736))),

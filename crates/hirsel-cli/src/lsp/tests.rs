@@ -534,7 +534,7 @@ pub(super) fn manifest(name: &str, module: &str) -> String {
 
 pub(super) fn source_manifest(name: &str, file: &str, module: &str) -> String {
     format!(
-        "pkg_v1.Package(name: \"{name}\", version: \"1.0.0\", charge: ChargeV1, sources: [(\"{file}.hirsel\", \"{module}\")], dependencies: [])\n"
+        "pkg_v1.Package(name: \"{name}\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"{file}.hirsel\", \"{module}\")], dependencies: [])\n"
     )
 }
 

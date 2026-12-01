@@ -350,6 +350,7 @@ def main():
                     '''pkg_v1.Package(
     name: "local/srtp_consumer",
     version: "1.0.0",
+    min_hirsel: "0.4.4",
     charge: ChargeV1,
     sources: [("main.hirsel", "main")],
     dependencies: [
@@ -397,6 +398,7 @@ def main():
                     '''pkg_v1.Package(
     name: "local/call",
     version: "1.0.0",
+    min_hirsel: "0.4.4",
     charge: ChargeV1,
     sources: [("main.hirsel", "main")],
     dependencies: [

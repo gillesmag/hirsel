@@ -275,6 +275,65 @@ fn nominal<'s>(head: Site, roots: &[&'s Descriptor]) -> Result<&'s Descriptor, R
     Ok(schema)
 }
 
+/// A tolerant pre-read of one record's top-level string fields, for fields whose
+/// position and spelling a schema family freezes (hcfg.md "Manifest refusals").
+/// The root is `<family><digits>.<root>` for one of `roots`, of any generation.
+/// When `nested` names a field of that root, the record read is the one in
+/// `nested: Some(<Ctor>(...))` instead. Nothing else is checked, so other fields
+/// may use labels, types and constructors this reader does not know. Returns, for
+/// each of `names`, its value when it is a string literal; `None` when the
+/// document does not parse or has another root.
+pub fn pre_read_strings(
+    bytes: &[u8],
+    family: &str,
+    roots: &[(&str, Option<&str>)],
+    names: &[&str],
+) -> Option<Vec<Option<String>>> {
+    let limits = Limits::default();
+    input_limit(bytes, limits).ok()?;
+    let parsed = parse_data(bytes).ok()?;
+    let item = parsed.item();
+    let root = Site(item, item.root);
+    if item.tree.nodes.len() > limits.nodes {
+        return None;
+    }
+    let mut kids = root.kids();
+    let mut words = kids.next()?.words();
+    let module = words.next()?;
+    let generation = module.strip_prefix(family)?;
+    if generation.is_empty() || !generation.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let name = words.nth(1)?;
+    let (_, nested) = roots.iter().find(|(root, _)| *root == name)?;
+    fn labelled<'a>(site: Site<'a>, label: &str) -> Option<Site<'a>> {
+        site.kids()
+            .filter(|arg| arg.kind() == NodeKind::LabelledArgument)
+            .find(|arg| arg.token() == Some(label))
+            .and_then(|arg| arg.kids().next())
+    }
+    let record = match nested {
+        None => root,
+        Some(field) => {
+            let some = labelled(root, field)?;
+            let (head, mut args) = constructor(some).ok()?;
+            let inner = args.next().filter(|_| head == "Some" && args.len() == 0)?;
+            let _ = constructor(inner).ok()?;
+            inner
+        }
+    };
+    let string = |at: Site<'_>| match crate::Scalar::String.literal(at).ok()? {
+        Some((Decoded::Scalar(Value::String(text)), _)) => Some(text),
+        _ => None,
+    };
+    Some(
+        names
+            .iter()
+            .map(|name| labelled(record, name).and_then(string))
+            .collect(),
+    )
+}
+
 /// Bootstrap discovery only checks the requested field. Other fields can belong to a newer compiler.
 pub fn project_field<'s>(
     bytes: &[u8],

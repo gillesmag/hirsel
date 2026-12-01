@@ -433,6 +433,7 @@ The package manifest is [`hirsel.hcfg`](spec/hcfg.md#project-and-workspace-manif
 pkg_v1.Package(
     name: "local/app",
     version: "1.0.0",
+    min_hirsel: "0.4.4",
     charge: ChargeV1,
     sources: [("main.hirsel", "main")],
     dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],

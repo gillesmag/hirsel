@@ -724,7 +724,7 @@ fn forms_that_fetch_nothing() {
     );
     law.write(
         "work/vendor/hirsel.hcfg",
-        "pkg_v1.Package(name: \"fixture.test/v\", version: \"1.0.0\", charge: ChargeV1, sources: [], dependencies: [])\n",
+        "pkg_v1.Package(name: \"fixture.test/v\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [], dependencies: [])\n",
     );
     law.app("work/apps/ui", "dependencies: [],");
     law.write(

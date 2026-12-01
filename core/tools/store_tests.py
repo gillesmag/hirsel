@@ -172,7 +172,7 @@ def place_fixture(work, corpus, entry, exports=None):
                       f' exports: Some([{rows}]))),')
         tag = package['package']['version']
         (directory / 'hirsel.hcfg').write_text(
-            f'pkg_v1.Package(name: "{name}", version: "{tag}.0.0", charge: ChargeV1,\n'
+            f'pkg_v1.Package(name: "{name}", version: "{tag}.0.0", min_hirsel: "0.4.4", charge: ChargeV1,\n'
             f'    sources: [{", ".join(source_rows)}],\n'
             f'    dependencies: [{", ".join(dependencies)}],\n'
             f'    {fields}\n)\n')

@@ -249,6 +249,7 @@ sys.exit(index.read_text() != 'current')
         manifest = self.write('core/programs/ffi_laws/hirsel.hcfg', '''pkg_v1.Package(
     name: "hirsel.ai/ffi_laws",
     version: "1.0.0",
+    min_hirsel: "0.4.4",
     charge: ChargeV1,
     sources: [("native.hirsel", "native")],
     dependencies: [],

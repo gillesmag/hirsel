@@ -21,6 +21,7 @@ contacted.
 pkg_v1.Package(
     name: "fixture.test/json",
     version: "1.0.0",
+    min_hirsel: "0.4.4",
     charge: ChargeV1,
     sources: [("json.hirsel", "json")],
     dependencies: [],
@@ -534,7 +535,7 @@ hash to them.
 Repository r1 holds five files, each ending in one line feed:
 
 - `hirsel.hcfg` contains `pkg_v1.Workspace(members: ["json", "wrap"])`.
-- `json/hirsel.hcfg` contains `pkg_v1.Package(name: "fixture.test/json", version: "1.0.0", charge: ChargeV1, sources: [("json.hirsel", "json")], dependencies: [])`.
+- `json/hirsel.hcfg` contains `pkg_v1.Package(name: "fixture.test/json", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("json.hirsel", "json")], dependencies: [])`.
 - `json/json.hirsel` contains the source of `jx` (see **Known roots**).
 - `wrap/hirsel.hcfg` contains the following bytes.
 
@@ -542,6 +543,7 @@ Repository r1 holds five files, each ending in one line feed:
 pkg_v1.Package(
     name: "fixture.test/wrap",
     version: "1.0.0",
+    min_hirsel: "0.4.4",
     charge: ChargeV1,
     sources: [("wrap.hirsel", "wrap")],
     dependencies: [
@@ -601,6 +603,7 @@ listed under **Known roots** at the top of the tree. Its `hirsel.hcfg` is:
 pkg_v1.Package(
     name: "fixture.test/demo",
     version: "1.0.0",
+    min_hirsel: "0.4.4",
     charge: ChargeV1,
     sources: [("api.hirsel", "api"), ("aa.hirsel", "aa"), ("b.hirsel", "b")],
     dependencies: [],

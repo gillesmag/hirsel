@@ -26,8 +26,9 @@ fn content_bindings(content: &Content) -> Vec<(&str, &Id, Option<Root>)> {
 
 pub fn scaffold_manifest(sources: impl Iterator<Item = &'static str>) -> String {
     use std::fmt::Write;
-    let mut manifest = String::from(
-        "pkg_v1.Package(\n    name: \"local/app\", version: \"1.0.0\", charge: ChargeV1,\n    sources: [\n",
+    let minimum = hirsel_core_ids::hirsel_version::HirselVersion::running().new_package_minimum();
+    let mut manifest = format!(
+        "pkg_v1.Package(\n    name: \"local/app\", version: \"1.0.0\", min_hirsel: \"{minimum}\", charge: ChargeV1,\n    sources: [\n",
     );
     for file in sources {
         let module = file.strip_suffix(".hirsel").unwrap();

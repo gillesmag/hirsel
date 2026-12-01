@@ -55,7 +55,7 @@ fn dev_workspace_edits_match_clean_checks() {
         r#"pkg_v1.Workspace(members: ["app", "dep"])"#,
     )
     .unwrap();
-    fs::write(dep.join("hirsel.hcfg"), r#"pkg_v1.Package(name: "local/lib", version: "1.0.0", charge: ChargeV1, sources: [("lib.hirsel", "lib")], dependencies: [])"#).unwrap();
+    fs::write(dep.join("hirsel.hcfg"), r#"pkg_v1.Package(name: "local/lib", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("lib.hirsel", "lib")], dependencies: [])"#).unwrap();
     let mut session = Session::default();
     let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     let request_key =
@@ -106,7 +106,7 @@ fn dev_workspace_edits_match_clean_checks() {
         (arity, "lib", "", false),
         (pure, "lib", "", true),
     ] {
-        fs::write(app.join("hirsel.hcfg"), format!(r#"pkg_v1.Package(name: "local/app", version: "1.0.0", charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [("{alias}", Path(package: "local/lib", major: 1, path: "../dep", authority: [{grant}]))])"#)).unwrap();
+        fs::write(app.join("hirsel.hcfg"), format!(r#"pkg_v1.Package(name: "local/app", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [("{alias}", Path(package: "local/lib", major: 1, path: "../dep", authority: [{grant}]))])"#)).unwrap();
         fs::write(
             app.join("main.hirsel"),
             "const LIMIT: u64 = 7u64\npub fn independent() -> u64 { if LIMIT == 7u64 { 1u64 } else { 0u64 } }\npub fn read(c: Clock) -> u64 { if LIMIT == 7u64 { lib.value(c) } else { 0u64 } }",

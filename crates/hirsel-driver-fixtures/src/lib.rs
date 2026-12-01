@@ -110,7 +110,7 @@ impl<C: PackageCommand> PackageLaw<C> {
         self.write(
             &format!("{dir}/hirsel.hcfg"),
             format!(
-                "pkg_v1.Package(name: {name:?}, version: {version:?}, charge: ChargeV1, {fields})\n"
+                "pkg_v1.Package(name: {name:?}, version: {version:?}, min_hirsel: \"0.4.4\", charge: ChargeV1, {fields})\n"
             ),
         );
     }

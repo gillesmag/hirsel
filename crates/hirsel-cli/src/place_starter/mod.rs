@@ -20,6 +20,7 @@ pub(super) const GITIGNORE: &str =
 pub(super) struct Starter {
     key: IssuerKey,
     auth: String,
+    manifest: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -40,18 +41,32 @@ impl Starter {
             .map_err(|_| io::Error::other("could not read the generated issuer key"))?;
         let public_key = URL_SAFE_NO_PAD.encode(pair.public_key().as_ref());
         let auth = include_str!("auth.hirsel").replace("LOCAL_PUBLIC_KEY", &public_key);
+        // The checked-in starter declares the minimum base; a new project declares
+        // the running toolchain's minimum (MIN-1).
+        let minimum =
+            hirsel_core_ids::hirsel_version::HirselVersion::running().new_package_minimum();
+        let base = hirsel_core_ids::hirsel_version::Core::minimum_base();
+        let manifest = include_str!("hirsel.hcfg").replacen(
+            &format!("min_hirsel: \"{base}\""),
+            &format!("min_hirsel: \"{minimum}\""),
+            1,
+        );
         let key = IssuerKey {
             kty: "OKP".into(),
             crv: "Ed25519".into(),
             x: public_key,
             d: URL_SAFE_NO_PAD.encode(seed),
         };
-        Ok(Self { key, auth })
+        Ok(Self {
+            key,
+            auth,
+            manifest,
+        })
     }
 
     pub(super) fn files(&self) -> Vec<(&'static str, &str)> {
         vec![
-            ("hirsel.hcfg", include_str!("hirsel.hcfg")),
+            ("hirsel.hcfg", self.manifest.as_str()),
             ("main.hirsel", include_str!("main.hirsel")),
             ("auth.hirsel", self.auth.as_str()),
             ("tests.hirsel", include_str!("tests.hirsel")),

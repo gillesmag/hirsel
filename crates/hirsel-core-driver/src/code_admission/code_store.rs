@@ -164,7 +164,7 @@ fn release_requires_a_root_limit_and_development_defaults() {
         admitted_limit(&["--release", "--set", "build.root_limit=1048576"]),
         1_048_576
     );
-    fs::write(dir.path().join("hirsel.hcfg"), "pkg_v1.Package(name: \"local/app\", version: \"1.0.0\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [], build: Some(Build(root_limit: Some(2097152))), program: Some(Program()))\n").unwrap();
+    fs::write(dir.path().join("hirsel.hcfg"), "pkg_v1.Package(name: \"local/app\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [], build: Some(Build(root_limit: Some(2097152))), program: Some(Program()))\n").unwrap();
     assert_eq!(admitted_limit(&["--release"]), 2_097_152);
 }
 

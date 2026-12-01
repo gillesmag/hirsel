@@ -229,7 +229,7 @@ fn guest_compiles_against_the_pinned_export() {
     let bot = scratch.path().join("bot");
     std::fs::create_dir(&bot).unwrap();
     std::fs::write(bot.join("bot.hirsel"), "pub fn tick() -> u64 { 1 }").unwrap();
-    std::fs::write(bot.join("hirsel.hcfg"), r#"pkg_v1.Package(name: "foo.bar/bot", version: "1.0.0", charge: ChargeV1, sources: [("bot.hirsel", "bot")], dependencies: [])"#).unwrap();
+    std::fs::write(bot.join("hirsel.hcfg"), r#"pkg_v1.Package(name: "foo.bar/bot", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("bot.hirsel", "bot")], dependencies: [])"#).unwrap();
     let pack = Command::new(super::real_worker_path())
         .current_dir(scratch.path())
         .env("XDG_CACHE_HOME", scratch.path().join("cache"))
@@ -258,7 +258,7 @@ fn guest_compiles_against_the_pinned_export() {
         include_str!("compile_guest.hirsel").replace("ARCHIVE_BYTES", &escaped),
     )
     .unwrap();
-    std::fs::write(guest.join("hirsel.hcfg"), r#"pkg_v1.Package(name: "local/compiler_guest", version: "1.0.0", charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [], program: Some(Program(grants: Some([Compiler]))))"#).unwrap();
+    std::fs::write(guest.join("hirsel.hcfg"), r#"pkg_v1.Package(name: "local/compiler_guest", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [], program: Some(Program(grants: Some([Compiler]))))"#).unwrap();
     let out = Command::new(super::real_worker_path())
         .current_dir(scratch.path())
         .env("XDG_CACHE_HOME", scratch.path().join("cache"))

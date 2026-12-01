@@ -132,7 +132,7 @@ def write_consumer(work, found):
             raise ValueError(f"{error} (fence line {_line})") from None
         (package / filename).write_text(text)
         entries.append(f'("{filename}", "{name}")')
-    manifest = ('pkg_v1.Package(name: "local/std_api_recipes", version: "1.0.0", charge: ChargeV1, '
+    manifest = ('pkg_v1.Package(name: "local/std_api_recipes", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, '
                 'dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))], '
                 f'sources: [{", ".join(entries)}])\n')
     (package / "hirsel.hcfg").write_text(manifest)

@@ -7,7 +7,7 @@ pub(super) fn exercise() {
     let bot = dir.path().join("bot");
     fs::create_dir(&bot).unwrap();
     fs::write(bot.join("bot.hirsel"), "pub fn tick(m: u64) -> u64 { m }").unwrap();
-    fs::write(bot.join("hirsel.hcfg"), r#"pkg_v1.Package(name: "foo.bar/bot", version: "1.0.0", charge: ChargeV1, sources: [("bot.hirsel", "bot")], dependencies: [])"#).unwrap();
+    fs::write(bot.join("hirsel.hcfg"), r#"pkg_v1.Package(name: "foo.bar/bot", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("bot.hirsel", "bot")], dependencies: [])"#).unwrap();
     let pack = Command::new(prefix.join("hirsel"))
         .current_dir(dir.path())
         .env("XDG_CACHE_HOME", dir.path().join("cache"))

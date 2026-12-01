@@ -1,13 +1,15 @@
-pub type ToolchainPin {
+pub type ToolchainPin: codec {
     request: String,
     release: String,
     record_sha256: String,
 }
 
-pub type Package {
+pub type Package: codec {
     toolchain: Option[ToolchainPin],
     name: String,
     version: String,
+    /// The least Hirsel release that can build this package, `MAJOR.MINOR.PATCH`. Required for a scoped or local name and omitted by a toolchain package; the empty default is no declaration. Every later package schema keeps this field, name and spelling at the top level of its package record.
+    min_hirsel: String = "",
     description: Option[String],
     charge: Charge,
     sources: Map[String, String],
@@ -23,17 +25,17 @@ pub type Package {
     selections: Option[Map[String, Selection]],
 }
 
-pub type DevSdk = Ts(String) | Swift(String)
+pub type DevSdk: codec = Ts(String) | Swift(String)
 
-pub type DevArgument = Literal(String) | Peer(String) | Origin(String)
+pub type DevArgument: codec = Literal(String) | Peer(String) | Origin(String)
 
-pub type DevPlace {
+pub type DevPlace: codec {
     workdir: Option[String],
     sdk: Option[List[DevSdk]],
     arguments: Option[List[DevArgument]],
 }
 
-pub type Workspace {
+pub type Workspace: codec {
     toolchain: Option[ToolchainPin],
     dev: Option[Map[String, DevPlace]],
     members: List[String],
@@ -43,35 +45,35 @@ pub type Workspace {
     selections: Option[Map[String, Selection]],
 }
 
-pub type VectorTests {
+pub type VectorTests: codec {
     tests: Tests,
     dependencies: Map[String, Dependency],
 }
 
-pub type Charge = ChargeV1 | WorkspaceCharge
+pub type Charge: codec = ChargeV1 | WorkspaceCharge
 
-pub type Dependency = Toolchain(package: String, major: u32, authority: List[Capability]) | Path(
+pub type Dependency: codec = Toolchain(package: String, major: u32, authority: List[Capability]) | Path(
     package: String, major: u32, path: String, authority: List[Capability]) | Published(
     package: String, major: u32, root: String, locator: Locator, authority: List[Capability])
     | Inherit
 
-pub type Selection {
+pub type Selection: codec {
     root: String,
     locator: Locator,
 }
 
-pub type Locator = Store | Archive(String) | Url(String) | Git(url: String, rev: String,
+pub type Locator: codec = Store | Archive(String) | Url(String) | Git(url: String, rev: String,
     reference: Option[String], dir: Option[String]) | Registry(String)
 
-pub type Capability = Args | Compiler | Clock | Random | Tasks | Stdin | Stdout | Stderr | Dir | Net
+pub type Capability: codec = Args | Compiler | Clock | Random | Tasks | Stdin | Stdout | Stderr | Dir | Net
     | Exec | Foreign | Secret | Cred | Env | Process | Loader
 
-pub type Build {
+pub type Build: codec {
     root_limit: Option[u64],
     recording: Option[bool],
 }
 
-pub type Place {
+pub type Place: codec {
     n_place: Option[u64],
 }
 
@@ -84,22 +86,22 @@ pub type Compute: codec {
     cleanup_bytes: u32 = 16384,
 }
 
-pub type Program {
+pub type Program: codec {
     module: Option[String],
     function: Option[String],
     grants: Option[List[Grant]],
     exports: Option[Map[String, Export]],
 }
 
-pub type Export {
+pub type Export: codec {
     role: Role,
     module: Option[String],
     function: String,
 }
 
-pub type Role = Replay | Publish
+pub type Role: codec = Replay | Publish
 
-pub type Tests {
+pub type Tests: codec {
     sources: Map[String, String],
     root_limit: Option[u64],
     grants: List[Grant],
@@ -107,26 +109,26 @@ pub type Tests {
     refusals: Option[List[String]],
 }
 
-pub type TestRun {
+pub type TestRun: codec {
     root_limit: Option[u64],
     grant_change: Option[GrantChange],
 }
 
-pub type GrantChange = ReplaceAll(List[Grant]) | ReplaceDirs(List[Directory]) | ReplaceNonDir(List[
+pub type GrantChange: codec = ReplaceAll(List[Grant]) | ReplaceDirs(List[Directory]) | ReplaceNonDir(List[
     NonDirGrant])
 
-pub type ForeignModule = Native(symbols: String, archives: List[ArchiveFile]) | Contained(
+pub type ForeignModule: codec = Native(symbols: String, archives: List[ArchiveFile]) | Contained(
     symbols: String, file: String, sha256: String)
 
-pub type ArchiveFile {
+pub type ArchiveFile: codec {
     target: String,
     file: String,
     sha256: String,
 }
 
-pub type Directory = Dir(String) | ScopedDir(kind: DirectoryKind, app: String) | ReadOnlyDir(String)
+pub type Directory: codec = Dir(String) | ScopedDir(kind: DirectoryKind, app: String) | ReadOnlyDir(String)
 
-pub type NonDirGrant = Compiler | Clock | Random | Tasks | Stdin | Stdout | Stderr | Process | Net(
+pub type NonDirGrant: codec = Compiler | Clock | Random | Tasks | Stdin | Stdout | Stderr | Process | Net(
     NetRule) | Env(List[String]) | Secret(parameter: String, source: Binding, policy: String)
     | Cred(parameter: String, source: String, policy: String) | Foreign(String) | Exec(
     policy: String, profiles: List[String]) | Loader(String)

@@ -66,7 +66,7 @@ print(json.dumps({'result':{'accepted':True, 'native':{'executable':str(output)}
         for package in ('ffi_laws', 'toml'):
             directory = self.root / 'core/programs' / package
             directory.mkdir(parents=True)
-            (directory / 'hirsel.hcfg').write_text('pkg_v1.Package(name: "local/sample", version: "1.0.0", charge: ChargeV1, sources: [], '
+            (directory / 'hirsel.hcfg').write_text('pkg_v1.Package(name: "local/sample", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [], '
                 'dependencies: [], tests: Some(Tests(sources: [], root_limit: Some(1024), grants: [], runs: [])))\n')
         self.compiler.write_text('''#!/usr/bin/env python3
 import json, pathlib, sys

@@ -32,7 +32,7 @@ fn build_entry_path_suggests_the_qualified_spelling() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("hirsel.hcfg"),
-        r#"pkg_v1.Package(name: "local/app", version: "1.0.0", charge: ChargeV1,
+        r#"pkg_v1.Package(name: "local/app", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1,
     sources: [("main.hirsel", "main")], dependencies: [])"#,
     )
     .unwrap();
@@ -269,7 +269,7 @@ fn terminal_diagnostics_resolve_the_served_request_file() {
     // ordinary resident route. Its manifest is outside the compiler's cwd.
     std::fs::write(
         app.join("hirsel.hcfg"),
-        r#"pkg_v1.Package(name: "local/app", version: "1.0.0", charge: ChargeV1,
+        r#"pkg_v1.Package(name: "local/app", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1,
     sources: [("main.hirsel", "main")], dependencies: [])"#,
     )
     .unwrap();
@@ -780,7 +780,7 @@ fn toolchain_diagnostics_corpus() {
     fs::create_dir(&app).unwrap();
     fs::write(
         app.join("hirsel.hcfg"),
-        r#"pkg_v1.Package(name: "local/app", version: "1.0.0", charge: ChargeV1,
+        r#"pkg_v1.Package(name: "local/app", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1,
     sources: [("main.hirsel", "main")], dependencies: [])"#,
     )
     .unwrap();
@@ -901,7 +901,7 @@ fn toolchain_diagnostics_corpus() {
     fs::remove_file(&registration).unwrap();
     fs::write(
         app.join("hirsel.hcfg"),
-        r#"pkg_v1.Package(name: "local/app", version: "1.0.0", charge: ChargeV1,
+        r#"pkg_v1.Package(name: "local/app", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1,
     sources: [("main.hirsel", "main")],
     dependencies: [("store", Toolchain(package: "store", major: 1, authority: []))])"#,
     )

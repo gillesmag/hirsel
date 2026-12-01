@@ -442,6 +442,7 @@ fn a_user_package_named_runner_is_not_a_place() {
             r#"pkg_v1.Package(
     name: "local/app",
     version: "1.0.0",
+    min_hirsel: "0.4.4",
     charge: ChargeV1,
     sources: [("main.hirsel", "main")],
     dependencies: [("runner", Path(package: "runner", major: 1, path: "../runner", authority: []))],

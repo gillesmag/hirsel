@@ -56,7 +56,7 @@ def audit(work):
     probe.mkdir()
     shutil.copyfile('core/programs/runner/tests/backing_authority.hirsel', probe / 'probe.hirsel')
     (probe / 'hirsel.hcfg').write_text('''pkg_v1.Package(
-        name: "local/probe", version: "1.0.0", charge: ChargeV1, sources: [("probe.hirsel", "probe")],
+        name: "local/probe", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("probe.hirsel", "probe")],
         dependencies: [("runner", Toolchain(package: "runner", major: 1, authority: [])),
                        ("store", Toolchain(package: "store", major: 1, authority: []))])
 ''')
@@ -66,7 +66,7 @@ def audit(work):
         shutil.copyfile(Path('bench/place-density') / file, disk / file)
     (work / 'hirsel.hcfg').write_text(f'''pkg_v1.Workspace(
         members: ["probe", "disk"], root_package: Some(Package(
-        name: "local/app", version: "1.0.0", charge: ChargeV1, sources: [("main.hirsel", "main")],
+        name: "local/app", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("main.hirsel", "main")],
         dependencies: [("probe", Path(package: "local/probe", major: 1, path: "probe",
                                      authority: [{", ".join(BUCKET)}])),
                        ("disk", Path(package: "local/place_density", major: 1, path: "disk",

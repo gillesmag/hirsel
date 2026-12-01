@@ -410,7 +410,7 @@ def authority_contract(compiler, runtime, libraries, scratch, run, cc, engine, p
     (project / 'hirsel.hcfg').write_text('pkg_v1.Workspace(members: ["app", "dep"])\n')
     for directory in (app, dep):
         (directory / 'hirsel.hcfg').write_text(
-            f'pkg_v1.Package(name: "fixture.test/{directory.name}", version: "1.0.0", '
+            f'pkg_v1.Package(name: "fixture.test/{directory.name}", version: "1.0.0", min_hirsel: "0.4.4", '
             'charge: ChargeV1, sources: [("api.hirsel", "api")], dependencies: [])\n')
     (dep / 'api.hirsel').write_text(
         'pub fn inspect(c: Compiler, request: compiler.CheckLibrary) -> bool waits {\n'

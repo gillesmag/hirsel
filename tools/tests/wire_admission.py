@@ -859,6 +859,7 @@ def cli_dev_restores_subscription():
             '''pkg_v1.Package(
     name: "local/board",
     version: "1.0.0",
+    min_hirsel: "0.4.4",
     charge: ChargeV1,
     sources: [("main.hirsel", "main"), ("ingress_fixture.hirsel", "ingress_fixture")],
     dependencies: [

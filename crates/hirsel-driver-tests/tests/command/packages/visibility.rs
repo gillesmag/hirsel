@@ -104,7 +104,7 @@ impl Visibility {
         self.law.write(
             "workspace/provider/hirsel.hcfg",
             format!(
-                "pkg_v1.Package(name: \"{PROVIDER}\", version: \"1.0.0\", charge: ChargeV1, \
+                "pkg_v1.Package(name: \"{PROVIDER}\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, \
                  sources: [(\"types.hirsel\",\"nest.pkg\"), (\"helpers.hirsel\",\"nest.pkg\"), (\"scope.hirsel\",\"scope\")], \
                  dependencies: [], tests: Some(Tests(sources: [(\"owner-test.hirsel\",\"nest.pkg\"), \
                  (\"sibling-test.hirsel\",\"scope\")], grants: [], runs: [], root_limit: Some(67108864), \
@@ -121,7 +121,7 @@ impl Visibility {
         self.law.write(
             &format!("{directory}/hirsel.hcfg"),
             format!(
-                "pkg_v1.Package(name: \"{PROVIDER}\", version: \"2.0.0\", charge: ChargeV1, \
+                "pkg_v1.Package(name: \"{PROVIDER}\", version: \"2.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, \
                  sources: [(\"reader.hirsel\",\"nest.pkg\")], dependencies: [{bindings}])"
             ),
         );

@@ -3,6 +3,7 @@ use crate::package_dir::{module_path, path_rule};
 use hirsel_config_schema::{Config, pkg_v1 as cfg};
 pub mod name;
 use hirsel_core_ids::DefPath;
+use hirsel_core_ids::hirsel_version::{Core, HirselVersion};
 use name::{self as names, Version};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -135,6 +136,8 @@ pub struct Foreign {
 pub struct Package {
     pub id: Id,
     pub version: Version,
+    /// The minimum Hirsel (MIN-1); `None` only for a toolchain package.
+    pub min_hirsel: Option<Core>,
     /// The one-line summary a registry release of this package carries.
     pub description: Option<String>,
     pub inherit_charge: bool,
@@ -211,6 +214,35 @@ impl Manifest {
     }
 
     pub fn classify(bytes: &[u8], path: &Path) -> (bool, Result<Self, String>) {
+        Self::classify_as(bytes, path, HirselVersion::running())
+    }
+
+    /// `classify` as the toolchain `running` reads it. MIN-3: a well-formed
+    /// minimum that `running` does not satisfy refuses before the schema applies,
+    /// whatever else the manifest holds.
+    pub(crate) fn classify_as(
+        bytes: &[u8],
+        path: &Path,
+        running: &HirselVersion,
+    ) -> (bool, Result<Self, String>) {
+        if let Some([Some(minimum), name, version]) =
+            hirsel_config_schema::pre_read_min_hirsel(bytes)
+            && let Some(minimum) = Core::parse(&minimum)
+            && !running.satisfies(minimum)
+        {
+            let id = match (name, version.as_deref().and_then(Version::parse)) {
+                (Some(name), Some(version)) => format!("{name}@{}", version.major),
+                (Some(name), None) => name,
+                (None, _) => "this package".into(),
+            };
+            return (
+                false,
+                Err(format!(
+                    "{}: min_hirsel: {id} requires Hirsel {minimum} or later; this is Hirsel {running}\n  to upgrade, run: hirsel upgrade",
+                    path.display()
+                )),
+            );
+        }
         let mut workspace = false;
         let result = hirsel_config_schema::package_document(bytes, &mut workspace)
             .map_err(|report| {
@@ -306,6 +338,8 @@ impl Manifest {
                 package.version
             )
         })?;
+        let declared = Some(package.min_hirsel.as_str()).filter(|text| !text.is_empty());
+        let min_hirsel = min_hirsel(declared, toolchain)?;
         let id = Id {
             name: package.name,
             major: version.major,
@@ -526,6 +560,7 @@ impl Manifest {
         Ok(Package {
             id,
             version,
+            min_hirsel,
             description: package.description,
             inherit_charge,
             sources,
@@ -541,6 +576,29 @@ impl Manifest {
             exports,
             foreign,
         })
+    }
+}
+
+/// MIN-1: a scoped or local package declares a minimum at or above the base; a
+/// toolchain package declares none.
+fn min_hirsel(declared: Option<&str>, toolchain: bool) -> Result<Option<Core>, String> {
+    let base = Core::minimum_base();
+    match (declared, toolchain) {
+        (None, true) => Ok(None),
+        (Some(_), true) => Err("min_hirsel: a toolchain package declares no minimum".into()),
+        (None, false) => {
+            let example = HirselVersion::running().new_package_minimum();
+            Err(format!(
+                "min_hirsel: a package declares its minimum Hirsel, for example min_hirsel: \"{example}\""
+            ))
+        }
+        (Some(text), false) => match Core::parse(text) {
+            None => Err(format!("min_hirsel: {text:?} is not MAJOR.MINOR.PATCH")),
+            Some(core) if core < base => Err(format!(
+                "min_hirsel: {text:?} is below {base}, the first Hirsel that reads min_hirsel"
+            )),
+            Some(core) => Ok(Some(core)),
+        },
     }
 }
 

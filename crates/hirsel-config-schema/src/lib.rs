@@ -99,6 +99,22 @@ pub fn package_document(
     )
 }
 
+/// The package record's `min_hirsel`, `name` and `version`, read before schema
+/// decoding from a `Package` or `Workspace` root (its `root_package`) of any
+/// `pkg_v<n>` generation (packages.md MIN-3). Each is `None` unless it is a string
+/// literal; the whole is `None` for a document that does not parse or another root.
+pub fn pre_read_min_hirsel(bytes: &[u8]) -> Option<[Option<String>; 3]> {
+    let [minimum, name, version] = hirsel_data::pre_read_strings(
+        bytes,
+        "pkg_v",
+        &[("Package", None), ("Workspace", Some("root_package"))],
+        &["min_hirsel", "name", "version"],
+    )?
+    .try_into()
+    .ok()?;
+    Some([minimum, name, version])
+}
+
 /// Bootstrap projection, independent of package dependency and member decoding.
 pub fn project_toolchain(
     bytes: &[u8],

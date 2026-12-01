@@ -17,6 +17,7 @@ fn json_test_report_refuses_a_full_output_file() {
         r#"pkg_v1.Package(
     name: "local/app",
     version: "1.0.0",
+    min_hirsel: "0.4.4",
     charge: ChargeV1,
     sources: [("main.hirsel", "main")],
     dependencies: [],

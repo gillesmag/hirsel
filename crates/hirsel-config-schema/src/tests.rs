@@ -69,7 +69,7 @@ fn launch_settings_law() {
     use crate::launch::{self, RootLimit};
     let read = |fields| {
         let text = format!(
-            "pkg_v1.Package(name:\"local/law\", version:\"1.0.0\", charge:ChargeV1, sources:[], dependencies:[], {fields})"
+            "pkg_v1.Package(name:\"local/law\", version:\"1.0.0\", min_hirsel: \"0.4.4\", charge:ChargeV1, sources:[], dependencies:[], {fields})"
         );
         pkg_v1::Package::read(text.as_bytes(), Limits::default())
     };

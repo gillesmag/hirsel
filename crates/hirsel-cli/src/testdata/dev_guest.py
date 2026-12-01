@@ -23,7 +23,7 @@ def library(name, bindings, body):
     directory = root / name
     directory.mkdir()
     (directory / "hirsel.hcfg").write_text(f'''pkg_v1.Package(
-        name: "fixture.test/{name}", version: "1.0.0", charge: ChargeV1,
+        name: "fixture.test/{name}", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1,
         sources: [("entry.hirsel", "entry")], dependencies: [{bindings}])''')
     (directory / "entry.hirsel").write_text(body)
 

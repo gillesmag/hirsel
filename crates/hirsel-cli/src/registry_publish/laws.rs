@@ -112,7 +112,7 @@ fn workspace_refuses_unpublishable_members_before_contact() {
     let run = |name: &str, omit_version: bool, source: &str, extra: &str, expected: &str| {
         fs::write(&manifest, format!(
             "pkg_v1.Package(name: {name:?}, {}charge: ChargeV1, sources: [(\"no.hirsel\", \"no\")], {})\n",
-            if omit_version { "" } else { "version: \"1.0.0\", " }, if extra.is_empty() { "dependencies: []," } else { extra },
+            if omit_version { "" } else { "version: \"1.0.0\", min_hirsel: \"0.4.4\", " }, if extra.is_empty() { "dependencies: []," } else { extra },
         )).unwrap();
         fs::write(root.join("workspace/no/no.hirsel"), source).unwrap();
         let result = fixture.publish("workspace", &["--workspace"]);
@@ -153,6 +153,7 @@ fn check_registry_dependency(fixture: &Fixture, peer: &Peer) {
             r#"pkg_v1.Package(
     name: "fixture.test/left",
     version: "1.2.3",
+    min_hirsel: "0.4.4",
     charge: ChargeV1,
     sources: [("lib.hirsel", "lib")],
     dependencies: [
@@ -438,7 +439,7 @@ impl Fixture {
                 format!(r#"("{dep}", Path(package: "fixture.test/{dep}", major: 1, path: "../{dep}", authority: {kinds}))"#)
             }).collect();
             let manifest = format!(
-                r#"pkg_v1.Package(name: "fixture.test/{name}", version: "1.2.3", description: Some("{description}"),
+                r#"pkg_v1.Package(name: "fixture.test/{name}", version: "1.2.3", min_hirsel: "0.4.4", description: Some("{description}"),
                 charge: ChargeV1, sources: [("lib.hirsel", "lib")], dependencies: [{}])"#,
                 deps.join(", ")
             );
@@ -447,7 +448,7 @@ impl Fixture {
         }
         fs::create_dir(root.join("recipe")).unwrap();
         fs::write(root.join("recipe/hirsel.hcfg"),
-            "pkg_v1.Package(name: \"local/recipe\", version: \"1.0.0\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [])\n").unwrap();
+            "pkg_v1.Package(name: \"local/recipe\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [])\n").unwrap();
         fs::write(
             root.join("recipe/main.hirsel"),
             "pub fn main() -> Result[(), Exit] { Ok(()) }\n",

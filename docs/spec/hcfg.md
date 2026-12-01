@@ -241,6 +241,7 @@ for which file a command reads. [Accepted roots][project-roots] and [project sch
 pkg_v1.Package(
     name: "local/app",
     version: "1.0.0",
+    min_hirsel: "0.4.4",
     charge: ChargeV1,
     sources: [("main.hirsel", "main")],
     dependencies: [],
@@ -262,6 +263,7 @@ First-party libraries outside the toolchain inventory use the `hirsel.ai/` scope
 |---|---|---|
 | `name` | `String` | [Package name](packages.md#1-canonical-library-content). Bare names are reserved for toolchain packages. |
 | `version` | `String` | The [version](packages.md#1-canonical-library-content) supplies the major. |
+| `min_hirsel` | `String` | The [minimum Hirsel](packages.md#minimum-hirsel) the package needs, as `MAJOR.MINOR.PATCH` with no suffix. Required for a scoped or local name and refused on a toolchain package. It enters canonical library content. |
 | `description` | `Option[String]` | The registry release's one-line summary. The loader refuses blank strings and control characters. Omission publishes an empty description. This field is outside canonical library content. |
 | `charge` | `Charge` | `ChargeV1` selects the [charge policy](programs.md#prog-1-packages). `WorkspaceCharge` inherits the workspace's charge. |
 | `sources` | `Map[String, String]` | Package-relative source file to module path. Several files may form one module. At least one source is required. Published content uses the same source inventory. The [path and file rules](packages.md#1-canonical-library-content) apply. |
@@ -275,7 +277,7 @@ First-party libraries outside the toolchain inventory use the `hirsel.ai/` scope
 | `tests` | `Option[Tests]` | [Test configuration](#tests). |
 | `foreign` | `Option[Map[String, ForeignModule]]` | Module path to [foreign module configuration](#foreign-modules). |
 | `selections` | `Option[Map[String, Selection]]` | [Published-root selections](#selections), allowed here only when this package is the workspace root. |
-| `toolchain` | `Option[ToolchainPin]` | [Compiler selection](#project-toolchain) for a standalone package. |
+| `toolchain` | `Option[ToolchainPin]` | [Compiler selection](#project-toolchain) for a standalone package. It selects a compiler and is unrelated to `min_hirsel`, which states what the package needs. |
 
 ### Workspace fields
 
@@ -498,6 +500,14 @@ file, symbol and pin checks.
 
 ### Manifest refusals
 
+Before schema decoding, the package loader pre-reads `min_hirsel` from each package record
+with the bounded literal reader of [Project toolchain](#project-toolchain). The reader
+accepts a `Package` or `Workspace` root of any schema generation and decodes only that
+field; other fields may use later labels, types and constructors. A well-formed minimum
+that the running compiler does not satisfy refuses the command under
+[MIN-4](packages.md#minimum-hirsel) before the schema is applied. Every later package
+schema keeps this field, name and spelling at the top level of its package record.
+
 After schema decoding, the package loader checks names, versions, paths,
 identities, and settings. Passing schema decoding alone does not validate
 a project. For instance, `sources: []` has the right type but the loader
@@ -542,6 +552,9 @@ names the release and minimum in its diagnostic.
 The pin selects an executable. It contributes no bytes to package content
 or to the derivation of `hirsel.lock`. Package inputs and published bindings
 continue to use the package specification. [Package identity](packages.md)
+A pinned compiler that does not satisfy a member's `min_hirsel` is refused by that
+compiler under MIN-4, which names `hirsel toolchain pin --update` and the manifest holding
+the pin.
 
 ## Pack host compiler settings
 

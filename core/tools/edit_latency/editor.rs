@@ -142,14 +142,14 @@ pub(super) fn measure(run: &mut Run) {
     )
     .unwrap();
     fs::write(app.join("hirsel.hcfg"), r#"
-pkg_v1.Package(name: "local/app", version: "1.0.0", charge: ChargeV1,
+pkg_v1.Package(name: "local/app", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1,
     sources: [("a-edit.hirsel", "main"), ("b-callers.hirsel", "main"), ("c-stable.hirsel", "main")],
     dependencies: [("dep", Path(package: "fixture.test/lib", major: 1, path: "../lib", authority: []))])
 "#).unwrap();
     fs::write(
         lib.join("hirsel.hcfg"),
         r#"
-pkg_v1.Package(name: "fixture.test/lib", version: "1.0.0", charge: ChargeV1,
+pkg_v1.Package(name: "fixture.test/lib", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1,
     sources: [("main.hirsel", "lib")], dependencies: [])
 "#,
     )

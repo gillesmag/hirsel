@@ -41,6 +41,7 @@ fn foreign_source_replay_refuses_before_reading_tape() {
         r#"pkg_v1.Package(
     name: "local/app",
     version: "1.0.0",
+    min_hirsel: "0.4.4",
     charge: ChargeV1,
     sources: [("main.hirsel", "main"), ("native.hirsel", "native")],
     dependencies: [],

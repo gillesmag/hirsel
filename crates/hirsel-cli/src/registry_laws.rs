@@ -491,6 +491,7 @@ fn builds(server: &Server, dir: &Path, target: Root, child: Root, target_c: &[u8
             r#"pkg_v1.Package(
     name: "local/app",
     version: "1.0.0",
+    min_hirsel: "0.4.4",
     charge: ChargeV1,
     sources: [("main.hirsel", "main")],
     dependencies: [

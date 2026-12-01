@@ -28,7 +28,7 @@ fn write_package(dir: &Path, package: &str, source: &str, grants: &str) {
     fs::write(
         dir.join("hirsel.hcfg"),
         format!(
-            r#"pkg_v1.Package(name: "{package}", version: "1.0.0", charge: ChargeV1,
+            r#"pkg_v1.Package(name: "{package}", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1,
             sources: [("main.hirsel", "main")], dependencies: [],
             program: Some(Program(grants: Some([{grants}]))))"#
         ),
@@ -110,7 +110,7 @@ fn loader_resolution_requires_the_package_grant() {
     fs::write(
         dir.path().join("hirsel.hcfg"),
         r#"pkg_v1.Package(name: "local/loader_client",
-        version: "1.0.0", charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [])"#,
+        version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [])"#,
     )
     .unwrap();
     let output = driver(dir.path())

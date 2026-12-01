@@ -154,7 +154,7 @@ fn allocation() -> Result[(), Capacity] {
         let manifest = format!(
             r#"pkg_v1.Package(
     name: "local/app",
-    version: "1.0.0",
+    version: "1.0.0", min_hirsel: "0.4.4",
     charge: ChargeV1,
     sources: [("main.hirsel", "main")],
     dependencies: [],
@@ -886,7 +886,7 @@ fn package_manifest_refusals_follow_workspace_member_and_key_order() {
     );
     law.write(
         "work/zeta/hirsel.hcfg",
-        "pkg_v1.Package(zzz: true, aaa: true, name: \"local/zeta\", version: \"1.0.0\", charge: ChargeV1, sources: [], dependencies: [])\n",
+        "pkg_v1.Package(zzz: true, aaa: true, name: \"local/zeta\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [], dependencies: [])\n",
     );
     law.library("work/alpha", "Alpha", "1.0.0", PACKAGE_X_SOURCE, "");
 

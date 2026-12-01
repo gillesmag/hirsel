@@ -339,7 +339,7 @@ fn fetch_chain(law: &PackageLaw, server: &GitServer) {
         let tree = Tree::default()
             .file(
                 "hirsel.hcfg",
-                format!("pkg_v1.Package(name: \"fixture.test/n{n}\", version: \"1.0.0\", charge: ChargeV1, sources: [(\"n.hirsel\", \"n\")], {binding})\n"),
+                format!("pkg_v1.Package(name: \"fixture.test/n{n}\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"n.hirsel\", \"n\")], {binding})\n"),
             )
             .file("n.hirsel", "pub fn one() -> u64 { 1u64 }\n");
         let (repo, commit) = built(tree);

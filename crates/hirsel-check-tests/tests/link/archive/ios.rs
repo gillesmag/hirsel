@@ -148,6 +148,7 @@ fn ios_system_archives_carry_the_target_platform_and_floor() {
                 r#"pkg_v1.Package(
     name: "local/embed_place",
     version: "1.0.0",
+    min_hirsel: "0.4.4",
     charge: ChargeV1,
     sources: [
         ("embed_place.hirsel", "main"),

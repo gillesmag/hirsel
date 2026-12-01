@@ -156,7 +156,7 @@ fn g6_cli_named_add_update_audit() {
     let scratch = tempfile::tempdir().unwrap();
     let dir = scratch.path();
     config(dir, false);
-    fs::write(dir.join("hirsel.hcfg"),"pkg_v1.Package(name: \"local/app\", version: \"1.0.0\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [])\n").unwrap();
+    fs::write(dir.join("hirsel.hcfg"),"pkg_v1.Package(name: \"local/app\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [])\n").unwrap();
     fs::write(dir.join("main.hirsel"), APP).unwrap();
     let mut catalog = Catalog {
         server: &server,
@@ -506,7 +506,7 @@ fn cold_floor_proofs_reuse_the_authenticated_release_bundle() {
     let scratch = tempfile::tempdir().unwrap();
     let dir = scratch.path();
     config(dir, false);
-    fs::write(dir.join("hirsel.hcfg"), "pkg_v1.Package(name: \"local/app\", version: \"1.0.0\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [])\n").unwrap();
+    fs::write(dir.join("hirsel.hcfg"), "pkg_v1.Package(name: \"local/app\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [])\n").unwrap();
     fs::write(dir.join("main.hirsel"), APP).unwrap();
     let mut catalog = Catalog {
         server: &server,
@@ -567,7 +567,7 @@ fn decimal_hints_skip_skew_and_unrelated_advisory_lag() {
     let scratch = tempfile::tempdir().unwrap();
     let dir = scratch.path();
     config(dir, false);
-    fs::write(dir.join("hirsel.hcfg"), "pkg_v1.Package(name: \"local/app\", version: \"1.0.0\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [])\n").unwrap();
+    fs::write(dir.join("hirsel.hcfg"), "pkg_v1.Package(name: \"local/app\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [])\n").unwrap();
     fs::write(dir.join("main.hirsel"), APP).unwrap();
     let mut catalog = Catalog {
         server: &server,

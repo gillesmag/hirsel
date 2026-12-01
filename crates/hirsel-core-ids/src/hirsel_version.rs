@@ -113,6 +113,16 @@ impl HirselVersion {
         self.core == Core::LOCAL
     }
 
+    /// The minimum a new package declares (MIN-1): this toolchain's core, or the
+    /// minimum base for a local build.
+    pub fn new_package_minimum(&self) -> Core {
+        if self.is_local() {
+            Core::minimum_base()
+        } else {
+            self.core
+        }
+    }
+
     /// MIN-2: a local build satisfies every minimum; any other toolchain
     /// satisfies a minimum its core is at least.
     pub fn satisfies(&self, minimum: Core) -> bool {

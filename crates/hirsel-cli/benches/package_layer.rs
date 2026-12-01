@@ -40,7 +40,7 @@ fn succeeded(output: Output) -> String {
 
 fn manifest(name: &str, deps: &str) -> String {
     format!(
-        "pkg_v1.Package(name: {name:?}, version: \"1.0.0\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [{deps}])\n"
+        "pkg_v1.Package(name: {name:?}, version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [{deps}])\n"
     )
 }
 

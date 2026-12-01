@@ -95,7 +95,7 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
         fs::write(
             directory.join("hirsel.hcfg"),
             r#"pkg_v1.Package(name: "local/app",
-    version: "1.0.0", charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [],
+    version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [],
     program: Some(Program(exports: Some([("answer", Export(function: "answer", role: Publish))]))))
 "#,
         )
@@ -568,7 +568,7 @@ fn refuse_external_constructor(libraries: &Path, work: &Path) {
     fs::write(
         probe.join("hirsel.hcfg"),
         r#"pkg_v1.Package(
-    name: "local/opaque", version: "1.0.0", charge: ChargeV1,
+    name: "local/opaque", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1,
     sources: [("main.hirsel", "main")],
     dependencies: [],
 )"#,

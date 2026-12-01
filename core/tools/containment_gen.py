@@ -483,6 +483,7 @@ def render(program):
 MANIFEST = '''pkg_v1.Package(
     name: "local/gen",
     version: "1.0.0",
+    min_hirsel: "0.4.4",
     charge: ChargeV1,
     sources: [("main.hirsel", "main")],
     dependencies: [],
