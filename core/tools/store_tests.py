@@ -171,8 +171,10 @@ def place_fixture(work, corpus, entry, exports=None):
             fields = (f'program: Some(Program(module: Some("{module}"), function: Some("{function}"),'
                       f' exports: Some([{rows}]))),')
         tag = package['package']['version']
+        # MIN-1: a scoped or local package declares a minimum; a bare name is a toolchain package's and declares none.
+        minimum = ' min_hirsel: "0.4.4",' if '/' in name else ''
         (directory / 'hirsel.hcfg').write_text(
-            f'pkg_v1.Package(name: "{name}", version: "{tag}.0.0", min_hirsel: "0.4.4", charge: ChargeV1,\n'
+            f'pkg_v1.Package(name: "{name}", version: "{tag}.0.0",{minimum} charge: ChargeV1,\n'
             f'    sources: [{", ".join(source_rows)}],\n'
             f'    dependencies: [{", ".join(dependencies)}],\n'
             f'    {fields}\n)\n')
