@@ -393,7 +393,8 @@ pub(super) fn call(
         INTENT.to_vec(),
         want,
         argument.to_vec(),
-        deadline_ms,
+        Some(deadline_ms),
+        Vec::new(),
     ))?;
     loop {
         let (fates, lost) = match session.next()? {
