@@ -150,37 +150,28 @@ fn hub_settings() -> store.Opening {
     store.writer_opening(Directory, 67108864, options)
 }
 
-fn hub_http() -> std.http.Config {
-    std.http.Config(ingress: list.new(), sockets_max: 2u64, http_max: 2u64, upgrades_max: 0u64,
-        conns_max: 2u64, ip_sockets_max: 2u64, refuse_max: 1u64, refuse_ms: 1000u64,
-        inbox_cap: 8u64, head_max: 8192u64, fields_max: 64u64, pipeline_max: 8192u64,
-        body_inline: 16384u64, body_max: 16384, out_cap: 1024u64, handler_bytes: 1048576u64,
-        first_head_ms: 1000u64, idle_ms: 2000u64, head_ms: 1000u64, body_ms: 1000u64,
-        handler_ms: 2000u64, write_ms: 1000u64, drain_ms: 100u64, linger_ms: 5u64,
-        drain_max: 1024u64, streams_max: 0u64, state_max: 0u64, reads_max: 0u64, heartbeat_ms: 0u64,
-        lease: std.stream.DEFAULT_LEASE)
-}
-
 type HubHost: send {
-    config: runner.HttpPlaceConfig[HubSeed, Hub, HubLink],
-    stop: Receiver[()]
+    config: runner.PlaceConfig[HubSeed, Hub, HubLink],
+    stop: Receiver[()],
+    status: Latest[runner.Status],
+    watch: Sender[Receiver[runner.Phase]]
 }
 
-fn serve_hub(take hosted: HubHost) -> Result[(), runner.HttpPlaceError] waits {
-    let HubHost(config: take cfg, stop: take stop) = take hosted
-    runner.operate_http(take cfg, take stop)
+fn serve_hub(take hosted: HubHost) -> Result[runner.Ended, runner.StartError] waits {
+    let HubHost(config: take cfg, stop: take stop, status: take status, watch: take watch) =
+        take hosted
+    runner.operate(take cfg, take stop, status, Some(take watch))
 }
 
 type HubRun {
     stop: Sender[()],
     finished: Receiver[bool],
-    run: Task[Result[(), runner.HttpPlaceError]],
-    route_list: Receiver[List[(String, String)]],
-    exchanges: Sender[std.http_front.Exchange]
+    run: Task[Result[runner.Ended, runner.StartError]]
 }
 
-fn start_hub(dir: Dir, c: Clock, random: Random, tasks: Tasks, class: places.Places, mac: Secret,
-    steps: runner.steps.Tables) -> HubRun {
+// Runs the Hub's place under `runner.operate` and returns once it is Ready.
+fn start_hub(dir: Dir, c: Clock, random: Random, tasks: Tasks, n: Net, class: places.Places,
+    mac: Secret, steps: runner.steps.Tables) -> HubRun waits {
     let (finished, seen): (Sender[bool], Receiver[bool]) = channel.new(4)
     let auth = runner.Mint(seed: HubLink(class: places.within(class, b""), hub: secret.share(mac),
         finished: take finished), mint: hub_mint, mint_bytes: 65536,
@@ -191,27 +182,42 @@ fn start_hub(dir: Dir, c: Clock, random: Random, tasks: Tasks, class: places.Pla
     }
     let drive = runner.TriggerConfig(entries: take entries, author: store.Caller(issuer: 0,
         subject: b"hub"))
-    let (routes, route_list): (Sender[List[(String, String)]], Receiver[List[(String, String)]]) =
-        channel.new(1)
-    let (exchanges, incoming): (Sender[std.http_front.Exchange], Receiver[
-        std.http_front.Exchange]) = channel.new(1)
-    let (err, _) = provide.stderr(bytes 0, None)
-    let cfg: runner.HttpPlaceConfig[HubSeed, Hub, HubLink] = runner.HttpPlaceConfig(
-        backing: runner.disk_backing(dir), options: hub_settings(), selection: Reopen,
-        place: code.describe(hub_register), schema: code.describe(hub_schema),
-        front: std.http_front.Front(routes: take routes, exchanges: take incoming),
-        raw: std.router.builder(), managed: list.new(), http: hub_http(), err,
-        relay: runner.RelayConfig(http_max: 2, sends_max: 2, positions_max: 2, arg_max: 4096),
-        grants: None, triggers: Some(runner.HttpTriggers(drive: take drive, attempt: take auth)),
-        clock: c, tasks, random, n_place: 4194304, allowances: runner.HttpAllowances(
-        publisher_bytes: Some(8388608), server_bytes: Some(25165824), state_bytes: Some(4194304),
-        request_bytes: Some(1048576), subscription_read_bytes: None, frame_bytes: Some(65536),
-        stream_queue: Some(4)))
+    let grants: runner.Grants[HubSeed, Hub, HubLink] = runner.Grants(attempt: Some(take auth),
+        call: None, claim: None, bind: None)
+    let cfg: runner.PlaceConfig[HubSeed, Hub, HubLink] = runner.PlaceConfig(startup: None,
+        backing: runner.disk_backing(dir), sizes: hub_settings().settings, selection: Reopen,
+        place: code.describe(hub_register), n_place: 4194304, schema: code.describe(hub_schema),
+        session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),
+        max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(8388608), listen: Tcp(
+        std.net.localhost(0u16)), net: n, tasks, clock: c, random, stop: runner.Stop(lag_ms: 1u64,
+        grace_ms: 2000u64), wire: None, grants: Some(take grants), triggers: Some(take drive),
+        idle: None, http: None)
     let (stop, ending): (Sender[()], Receiver[()]) = channel.new(1)
-    let run = task.spawn(tasks, bytes 134217728, HubHost(config: take cfg, stop: take ending),
-        serve_hub)
-    HubRun(stop: take stop, finished: take seen, run: take run, route_list: take route_list,
-        exchanges: take exchanges)
+    let (watch, watching): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
+        channel.new(1)
+    let status = result.unwrap(runner.status_root())
+    let need = match runner.operate_task_bytes(cfg) {
+        Ok(bytes_needed) => bytes_needed,
+        Error(problem) => fail(runner.start_text(problem)),
+    }
+    let run = task.spawn(tasks, bytes need, HubHost(config: take cfg, stop: take ending,
+        status: latest.handle(status), watch: take watch), serve_hub)
+    let mut ready = false
+    if let Ok(take phases) = channel.receive(watching) {
+        while let Ok(phase) = channel.receive(phases) {
+            if let Ready = phase {
+                ready = true
+                break
+            }
+        }
+    }
+    if !ready {
+        match task.join(take run) {
+            Ok(Error(problem)) => fail(runner.start_text(problem)),
+            _ => fail("the Hub's place ended before it was Ready"),
+        }
+    }
+    HubRun(stop: take stop, finished: take seen, run: take run)
 }
 
 fn hub_committed[R, E](mut db: store.Db, take change: Result[store.Outcome[R, E], store.Error]) ->
@@ -227,7 +233,7 @@ fn hub_committed[R, E](mut db: store.Db, take change: Result[store.Outcome[R, E]
 /// oracle: TEN-5 by hand. Rows A and B are wanted; the class holds B's child and an orphan C. After one census, one repair and the staged jobs run, the class holds exactly A's and B's keys, and A is `Active` with the `Reach` the class lists for its key.
 @test
 fn one_repair_round_through_the_steps_registers_exactly_the_wanted_children(p: places.Places,
-    root: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), store.Error] waits {
+    root: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), store.Error] waits {
     let mut name = string.with_capacity(64)
     string.push(mut name, "tenants-")
     let dir = result.unwrap(host.mkdtemp(root, mut name))
@@ -268,9 +274,8 @@ fn one_repair_round_through_the_steps_registers_exactly_the_wanted_children(p: p
         fail("the round did not name the missing child and the orphan")
     }
     store.close(take db)?
-    let hosted = start_hub(dir, c, r, tasks, p, mac, h.steps)
-    let HubRun(stop: take stop, finished: take completed, run: take run, route_list: take routes,
-        exchanges: take exchanges) = take hosted
+    let hosted = start_hub(dir, c, r, tasks, n, p, mac, h.steps)
+    let HubRun(stop: take stop, finished: take completed, run: take run) = take hosted
     for _ in 0u64 .. 2u64 {
         match channel.receive_until(completed, At(c, std.clock.deadline_after_ms(host.mono_ns(c),
             8000))) {
@@ -279,8 +284,7 @@ fn one_repair_round_through_the_steps_registers_exactly_the_wanted_children(p: p
             Error(_) => {
                 let _ = channel.try_send(stop, ())
                 match task.join(take run) {
-                    Ok(Error(PlaceStart(problem))) => fail(runner.start_text(problem)),
-                    Ok(Error(_)) => fail("the Hub's place did not start"),
+                    Ok(Error(problem)) => fail(runner.start_text(problem)),
                     Error(_) => fail("the Hub's task faulted"),
                     _ => fail("a staged job never ran"),
                 }
@@ -288,9 +292,9 @@ fn one_repair_round_through_the_steps_registers_exactly_the_wanted_children(p: p
         }
     }
     result.unwrap(channel.send(stop, ()))
-    result.unwrap(result.unwrap(task.join(take run)))
-    let _ = take routes
-    let _ = take exchanges
+    let Ok(Ok(Stopped(_))) = task.join(take run) else {
+        fail("the Hub's place did not stop cleanly")
+    }
     let Ok(listed) = places.list(p, None, 64) else {
         fail("the class could not be listed after the round")
     }
