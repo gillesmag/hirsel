@@ -1,7 +1,7 @@
 use crate::launch_settings::DevTiming;
 use crate::launcher::{
     dev::{self as launcher, DevChild, Open},
-    session::{HostReply, InstallRefusal, PlaceReady},
+    session::{HostReply, InstallRefusal, PlaceReady, Status},
     store_open::{CurrentStore, StoreId},
 };
 use hirsel_cli_args::{DevOption as Opt, Request};
@@ -260,10 +260,7 @@ impl Supervisor<'_> {
                 self.options.timing,
             )?;
             if let Some(status) = child.exited()? {
-                self.lifecycle(
-                    "PlaceCrashed",
-                    serde_json::json!({"reason": format!("{status:?}")}),
-                )?;
+                self.ended(status)?;
                 return Ok(Open::Unproved(format!(
                     "program exited during launch: {status:?}"
                 )));
@@ -458,11 +455,7 @@ impl Supervisor<'_> {
             let (store, version) = active.store();
             drop(active.child);
             self.stop_place();
-            self.lifecycle(
-                "PlaceCrashed",
-                serde_json::json!({"reason": format!("{status:?}")}),
-            )?;
-            if !stopped() {
+            if self.ended(status)? && !stopped() {
                 match self.try_reopen(active.image, store, version)? {
                     Ok(()) => {
                         let pid = self.active.as_ref().unwrap().child.pid();
@@ -475,6 +468,20 @@ impl Supervisor<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Reports a child's exit and returns whether dev restarts it. A startup
+    /// refusal (`NOT_STARTED`) answers the session's inputs, so the same image
+    /// would be refused again: dev waits for an input edit, whose cycle starts
+    /// the Place once more. Any other exit is a crash.
+    fn ended(&self, status: Status) -> Result<bool, Error> {
+        let reason = serde_json::json!({"reason": format!("{status:?}")});
+        if status == Status::Code(hirsel_rt_kernel::process::NOT_STARTED.into()) {
+            self.lifecycle("NotStarted", reason)?;
+            return Ok(false);
+        }
+        self.lifecycle("PlaceCrashed", reason)?;
+        Ok(true)
     }
 
     fn try_reopen(

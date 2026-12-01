@@ -1124,7 +1124,10 @@ directories on first activation and when the serving image changes. The remote c
 validates the image digest during its handshake, including after a body-only edit.
 A rejected edit leaves the preceding generation and its SDK serving.
 If a child exits, dev reports `PlaceCrashed` and restarts its serving image on
-the same listener. A Place also reopens its store. Before acknowledging the Store or
+the same listener. A Place also reopens its store. A child that exits 103 (`NOT_STARTED`,
+a startup refusal such as an unset Secret source) is not a crash: dev reports `NotStarted`
+and does not restart it, because the same inputs would be refused again. The refusal text
+appears once, and the next edit to a watched input starts the Place once more. Before acknowledging the Store or
 attaching ingress, dev and production validate the opening report against the selected
 activation, Store ID, registration binding and allowance. A recovery open with missing
 or conflicting evidence is refused. Successful recovery reports `Restarted`.
@@ -1276,7 +1279,10 @@ Rules:
    "Hot deploy" apply.
 9. **A Place that exits by itself** produces a named crash event. Dev reaps the child and
    reopens the same image with its expected store and activation. A successful restart requires
-   the serving proof in rule 6a. A refused reopen reports `RestartFailed`.
+   the serving proof in rule 6a. A refused reopen reports `RestartFailed`. Exit 103
+   (`NOT_STARTED`) is a startup refusal, not a crash: dev reports `NotStarted`, reopens
+   nothing, and starts the Place again only in the cycle of the next watched input edit (a
+   source, manifest or grant change). One rule covers every child exit, at launch or later.
 10. **Listener.** Exactly one acceptor per phase. Dev's parent keeps the public listener open
     continuously. Only a serving child inherits it, as FD 3 with `LISTEN_FDS`, and a child is
     spawned only after its predecessor is reaped. A connection that arrives between OLD's reap

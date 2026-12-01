@@ -34,9 +34,18 @@ pub fn main(net: Net, clock: Clock, tasks: Tasks, errors: Stderr, argv: Args) ->
 }
 '''
 
+# Startup refuses this program (exit 103): its Secret names an unset variable.
+UNSET_SECRET = "HIRSEL_DEV_UNSET_SECRET_6259"
+REFUSED = '''
+pub fn main(token: Secret) -> Result[(), Exit] {
+    Error(Exit(status: 1u8))
+}
+'''
+
 
 def exercise(cli, root):
     env = dict(os.environ, XDG_RUNTIME_DIR=str(root / "run"), XDG_CACHE_HOME=str(root / "cache"))
+    env.pop(UNSET_SECRET, None)
     (root / "run").mkdir(mode=0o700)
     names = ("arena", "lobby", "studio")
     for name in names:
@@ -56,12 +65,26 @@ def exercise(cli, root):
     )''')
     gateway_source = gateway / "main.hirsel"
     gateway_source.write_text(PLAIN_HTTP)
+    refuser = root / "refuser"
+    refuser.mkdir()
+    (refuser / "hirsel.hcfg").write_text(f'''pkg_v1.Package(
+        name: "local/refuser", version: "1.0.0", charge: ChargeV1,
+        sources: [("main.hirsel", "main")],
+        dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+        build: Some(Build(root_limit: Some(1610612736))),
+        program: Some(Program(grants: Some([
+            Secret(parameter: "token", source: Environment("{UNSET_SECRET}"), policy: "kdf"),
+        ]))),
+    )''')
+    refuser_source = refuser / "main.hirsel"
+    refuser_source.write_text(REFUSED)
     origin = 'Literal("--origin"), Literal("http://localhost")'
     (root / "hirsel.hcfg").write_text(f'''pkg_v1.Workspace(
-        members: ["arena", "lobby", "studio", "gateway"],
+        members: ["arena", "lobby", "studio", "gateway", "refuser"],
         dev: Some([("arena", DevPlace(sdk: Some([Ts("sdk/arena")]), arguments: Some([{origin}]))),
                    ("lobby", DevPlace(sdk: Some([Swift("sdk/Lobby")]), arguments: Some([{origin}]))),
                    ("gateway", DevPlace(arguments: Some([Literal("gateway"), {origin}]))),
+                   ("refuser", DevPlace(arguments: Some([]))),
                    ("studio", DevPlace(arguments: Some([Peer("lobby"), Literal("--origin"), Origin("studio")])))]),
     )''')
     missing = subprocess.run([cli, "dev", ".", "--member", "studio", "--json"],
@@ -104,14 +127,24 @@ def exercise(cli, root):
             events.append(event)
             if predicate(event):
                 return event["payload"]
-            if event["payload"].get("state") in ("Failed", "SdkFailed", "RestartFailed"):
+            # The refused Place's edit cycles may fail; it must never restart.
+            failure = ("SdkFailed", "RestartFailed") if is_refuser(event) else ("Failed", "SdkFailed", "RestartFailed")
+            if event["payload"].get("state") in failure:
                 raise AssertionError(f"unexpected dev failure: {event}")
 
     def is_state(event, name, state):
         return event["subject"].get("place") == name and event["payload"].get("state") == state
 
+    def is_refuser(event):
+        return event["subject"].get("place") == "refuser"
+
+    def refused_starts():
+        # Each start of the refused Place ends in exactly one exit 103.
+        return sum(is_state(e, "refuser", "NotStarted") for e in events)
+
     def ready():
-        return {e["subject"]["place"]: e["payload"] for e in events if e["payload"].get("state") == "Serving"}
+        return {e["subject"]["place"]: e["payload"] for e in events
+                if e["payload"].get("state") == "Serving" and not is_refuser(e)}
 
     def body(place):
         with urlopen("http://" + place["listen"] + "/", timeout=10) as page:
@@ -127,7 +160,8 @@ def exercise(cli, root):
 
     try:
         until(lambda e: {event["subject"]["place"] for event in events
-                         if event["payload"].get("state") == "Activated"} == {*names, "gateway"})
+                         if event["payload"].get("state") == "Activated" and not is_refuser(event)}
+              == {*names, "gateway"})
         places = ready()
         for place in places.values():
             with urlopen("http://" + place["listen"] + "/", timeout=10) as page:
@@ -146,6 +180,13 @@ def exercise(cli, root):
         assert restarted_gateway["pid"] != edited_gateway["pid"]
         assert_reaped(edited_gateway["pid"])
         assert body(restarted_gateway) == b"plain after"
+        # An exit 103 answers the session's inputs: dev starts the refused Place
+        # once, and once more per input edit, never by itself.
+        if refused_starts() == 0:
+            until(lambda e: is_state(e, "refuser", "NotStarted"))
+        assert refused_starts() == 1, [e for e in events if is_refuser(e)]
+        refuser_source.write_text(REFUSED.replace("1u8", "2u8"))
+        until(lambda e: is_state(e, "refuser", "NotStarted") and refused_starts() == 2)
         if sys.platform == "linux":
             argv = Path(f"/proc/{places['studio']['pid']}/cmdline").read_bytes().split(b"\0")
             assert places["lobby"]["listen"].encode() in argv
@@ -196,6 +237,11 @@ def exercise(cli, root):
             assert os.getpgid(pid) == pid and os.getpgid(pid) != os.getpgid(child.pid)
         child.send_signal(signal.SIGTERM)
         assert child.wait(timeout=30) == 0
+        while (line := lines.get(timeout=30)) is not None:
+            events.append(json.loads(line))
+        refusals = [e for e in events if is_refuser(e)]
+        assert refused_starts() == 2, refusals
+        assert not any(e["payload"].get("state") in ("PlaceCrashed", "Restarted") for e in refusals), refusals
         for pid in pids:
             assert_reaped(pid)
         child, lines = start(["--member", "arena", "--member", "lobby"])
