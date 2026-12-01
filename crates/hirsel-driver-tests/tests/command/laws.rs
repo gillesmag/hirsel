@@ -435,6 +435,11 @@ fn http_dir_asset_ranges() {
 }
 
 #[test]
+fn http_file_changed_mid_send() {
+    run_std_contract("http_writer:http_file_changed_mid_send", "30");
+}
+
+#[test]
 fn http_disk_asset_budget() {
     run_std_contract("http_connection_request:http_disk_asset_budget", "30");
 }

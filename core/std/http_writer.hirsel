@@ -126,26 +126,42 @@ pub type FileSpan: send {
     length: u64
 }
 
+fn span_version(mut source: HostFile, span: FileSpan) -> bool waits {
+    match file.stat(mut source) {
+        Ok(Stat(kind: File, size, modified_ns)) => size == span.size && modified_ns ==
+            span.modified_ns,
+        _ => false,
+    }
+}
+
 /// Reuses the connection buffer for each positional read and waits for every flush.
-pub fn pump_file(mut source: HostFile, offset: u64, length: u64, mut block: Bytes, flush: scoped fn(
-    Bytes) -> bool waits) -> bool waits {
+/// The last block is flushed only while the file still has the span's version, so
+/// a true result means every flushed byte belongs to that version.
+pub fn pump_file(mut source: HostFile, span: FileSpan, mut block: Bytes, flush: scoped fn(Bytes) ->
+    bool waits) -> bool waits {
     let mut sent = 0u64
-    while sent < length {
+    while sent < span.length {
         list.clear(mut block)
         let capacity = list.capacity(block)
-        let pad = capacity - order.min(capacity, length - sent)
+        let pad = capacity - order.min(capacity, span.length - sent)
         list.fill(mut block, pad, 0u8)
-        let Ok(n) = file.read_at(mut source, offset + sent, mut block) else {
-            return false
-        }
-        if n == 0 || !flush(list.slice(block, pad, pad + n)) {
+        let Ok(n) = file.read_at(mut source, span.offset + sent, mut block) else {
             return false
         }
         sent += n
+        if n == 0 || sent == span.length && !span_version(mut source, span) {
+            return false
+        }
+        if !flush(list.slice(block, pad, pad + n)) {
+            return false
+        }
     }
     true
 }
 
+/// A file that changed before the head is sent gets a 500. One that changes after
+/// it ends the connection short of the declared length, because a sent head cannot
+/// be taken back (RFC 9112 §8 makes the response incomplete).
 pub fn guarded_file(mut writer: WriteHalf, mut out: Bytes, span: FileSpan, c: Clock, deadline: u64,
     signal: Option[http.DrainSignal], check: Option[stream_watch.Guard], mut started: bool) ->
     Result[(), NetError] waits {
@@ -156,19 +172,12 @@ pub fn guarded_file(mut writer: WriteHalf, mut out: Bytes, span: FileSpan, c: Cl
             return Error(Reset)
         },
     }
-    // The head already names this version's length and validator. A file that
-    // changed since then gets a 500 instead of bytes the head does not describe.
-    match file.stat(mut source) {
-        Ok(Stat(kind: File, size, modified_ns)) if size == span.size && modified_ns ==
-            span.modified_ns => {},
-        _ => {
-            let _ = reply_error_until(mut writer, 500, c, deadline, signal)
-            return Error(Reset)
-        },
+    if !span_version(mut source, span) {
+        let _ = reply_error_until(mut writer, 500, c, deadline, signal)
+        return Error(Reset)
     }
     write_guarded_progress(mut writer, out, b"", c, deadline, signal, check, mut started)?
-    let sent = pump_file(mut source, span.offset, span.length, mut out, scoped fn(chunk: Bytes) ->
-        bool waits {
+    let sent = pump_file(mut source, span, mut out, scoped fn(chunk: Bytes) -> bool waits {
         if let Error(_) = write_guarded(mut writer, b"", chunk, c, deadline, signal, check) {
             return false
         }

@@ -136,6 +136,34 @@ fn http_segment_boundaries() -> bool {
         "/%2")
 }
 
+// Bug (8048): a file that grew while its body was sent arrived cut at its old length
+// as a whole response. The span names the 300 bytes of the first version, and the
+// file is replaced after the first block, so the pump must not report a whole body
+// and must have flushed fewer bytes than the head declared.
+// expect: run http_file_changed_mid_send(dir) = true
+fn http_file_changed_mid_send(d: Dir) -> bool waits {
+    let mut first: Bytes = list.new()
+    list.fill(mut first, 300, b'a')
+    result.unwrap(file.write(d, "page.js", first))
+    let hashed = result.unwrap(dir.stat(d, "page.js"))
+    let span = http_writer.FileSpan(root: d, path: string.from("page.js"), size: 300,
+        modified_ns: hashed.modified_ns, offset: 0, length: 300)
+    let mut source = result.unwrap(file.open(d, "page.js", Read))
+    let mut block: Bytes = list.with_capacity(128)
+    let mut flushed = 0u64
+    let whole = http_writer.pump_file(mut source, span, mut block, scoped fn(data: Bytes) ->
+        bool waits {
+        if flushed == 0 {
+            let mut second: Bytes = list.new()
+            list.fill(mut second, 400, b'b')
+            result.unwrap(file.write(d, "page.js", second))
+        }
+        flushed += list.len(data)
+        true
+    })
+    !whole && flushed < 300
+}
+
 // A 200 head with an empty body has a 17-byte status line and a 19-byte
 // Content-Length line. The cached Date needs 37 bytes before the final CRLF.
 // A 72-byte buffer refuses before copying Date. A 75-byte buffer fits exactly.

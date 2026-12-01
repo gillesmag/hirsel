@@ -59,8 +59,7 @@ fn disk_bytes(span: http_writer.FileSpan) -> Bytes waits {
     let mut source = result.unwrap(file.open(span.root, span.path, Read))
     let mut output: Bytes = list.new()
     let mut block: Bytes = list.with_capacity(128)
-    if !http_writer.pump_file(mut source, span.offset, span.length, mut block, scoped fn(
-        data: Bytes) -> bool {
+    if !http_writer.pump_file(mut source, span, mut block, scoped fn(data: Bytes) -> bool {
         list.extend(mut output, data)
         true
     }) {
