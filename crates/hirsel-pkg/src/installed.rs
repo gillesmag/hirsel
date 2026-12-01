@@ -2,11 +2,91 @@ use crate::package_content::{
     ARCHIVE_LIMIT, Content, Id, PackageArchive, Sha256Writer, archive_file, check_identity,
     toolchain_bindings,
 };
+use hirsel_core_ids::hirsel_version::HirselVersion;
 use std::{
     collections::BTreeMap,
     io::{self, Read, Seek, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
+    sync::LazyLock,
 };
+
+/// An installation's registration file, at its root.
+pub const REGISTRATION: &str = "hirsel-core-toolchain.json";
+
+/// The bundle's build record, `ROOT/hirsel-build.json`, beside the
+/// registration. `tools/toolchain-dist/build` writes it after the bundle is
+/// built; its `version` is the release version.
+pub const BUILD_RECORD: &str = "hirsel-build.json";
+
+/// The directories that may be the installation root of a compiler in
+/// `directory`: the directory itself, the prefix of a `bin`, and the prefix of
+/// a helper in `libexec/hirsel`.
+pub fn registration_roots(directory: &Path) -> impl Iterator<Item = &Path> {
+    let prefix = directory
+        .parent()
+        .filter(|_| directory.file_name().is_some_and(|name| name == "bin"));
+    let helper_prefix = directory
+        .ancestors()
+        .nth(2)
+        .filter(|_| directory.ends_with("libexec/hirsel"));
+    std::iter::once(directory)
+        .chain(prefix)
+        .chain(helper_prefix)
+}
+
+/// This toolchain's full release or pre-release version: the `version` its
+/// bundle's build record stamps, or `0.0.0-dev` for a compiler with no build
+/// record (a build outside the release process). The record, not the binary,
+/// carries the version, so every tag built from one commit ships the same
+/// compiler bytes and the same release std.
+pub fn running_version() -> io::Result<&'static HirselVersion> {
+    static RUNNING: LazyLock<Result<HirselVersion, String>> =
+        LazyLock::new(|| stamped_version().map_err(|error| error.to_string()));
+    RUNNING
+        .as_ref()
+        .map_err(|error| io::Error::other(error.clone()))
+}
+
+fn stamped_version() -> io::Result<HirselVersion> {
+    let executable = hirsel_host_tools::compiler_executable()?;
+    hirsel_host_tools::require_named_compiler(&executable)?;
+    let directory = executable
+        .parent()
+        .ok_or_else(|| io::Error::other("compiler has no installation directory"))?;
+    for root in registration_roots(directory) {
+        match std::fs::metadata(root.join(REGISTRATION)) {
+            Ok(_) => return version_at(root),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(HirselVersion::from_release(None).expect("0.0.0-dev is a version"))
+}
+
+/// The version `root`'s build record stamps; `0.0.0-dev` when it has none.
+pub fn version_at(root: &Path) -> io::Result<HirselVersion> {
+    #[derive(serde::Deserialize)]
+    struct Stamp {
+        version: String,
+    }
+    let path = root.join(BUILD_RECORD);
+    let bytes = match std::fs::read(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(HirselVersion::from_release(None).expect("0.0.0-dev is a version"));
+        }
+        read => read?,
+    };
+    let invalid = || {
+        io::Error::other(format!(
+            "{} does not stamp a version MAJOR.MINOR.PATCH[-PRE][+BUILD]",
+            path.display()
+        ))
+    };
+    let stamp: Stamp = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+    HirselVersion::from_release(Some(&stamp.version))
+        .filter(|version| version.as_str() == stamp.version)
+        .ok_or_else(invalid)
+}
 
 #[derive(Default)]
 pub struct PackageCache(BTreeMap<Id, ([u8; 32], Content)>);

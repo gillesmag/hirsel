@@ -217,7 +217,10 @@ impl Manifest {
     }
 
     pub fn classify(bytes: &[u8], path: &Path) -> (bool, Result<Self, String>) {
-        Self::classify_as(bytes, path, HirselVersion::running())
+        match crate::installed::running_version() {
+            Ok(running) => Self::classify_as(bytes, path, running),
+            Err(error) => (false, Err(format!("{}: {error}", path.display()))),
+        }
     }
 
     /// `classify` as the toolchain `running` reads it. MIN-3: a well-formed
@@ -591,7 +594,8 @@ fn min_hirsel(declared: Option<&str>, toolchain: bool) -> Result<Option<Core>, S
         (None, true) => Ok(None),
         (Some(_), true) => Err("min_hirsel: a toolchain package declares no minimum".into()),
         (None, false) => {
-            let example = HirselVersion::running().new_package_minimum();
+            let example = crate::installed::running_version()
+                .map_or(base, HirselVersion::new_package_minimum);
             Err(format!(
                 "min_hirsel: a package declares its minimum Hirsel, for example min_hirsel: \"{example}\""
             ))

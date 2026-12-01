@@ -32,11 +32,12 @@ use hirsel_core_ids::ContentHash;
 use hirsel_core_ids::hirsel_version::HirselVersion;
 use hirsel_core_layout::{BuildTarget, Target};
 use hirsel_host_tools::compiler_executable;
+use hirsel_pkg::installed::running_version;
+use hirsel_pkg::installed::{REGISTRATION as FILE, registration_roots};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 
 mod exec_helper;
 mod prepared;
@@ -45,7 +46,6 @@ mod prepared_laws;
 mod profiles;
 pub(crate) use prepared::{PreparedLibrary, PreparedObjects};
 
-const FILE: &str = "hirsel-core-toolchain.json";
 const VERSION: u32 = 11;
 /// The installed compiler's name in its prefix.
 const EXECUTABLE: &str = "hirsel";
@@ -123,19 +123,6 @@ struct Registration {
 }
 
 mod registration;
-
-fn registration_roots(directory: &Path) -> impl Iterator<Item = &Path> {
-    let prefix = directory
-        .parent()
-        .filter(|_| directory.file_name().is_some_and(|name| name == "bin"));
-    let helper_prefix = directory
-        .ancestors()
-        .nth(2)
-        .filter(|_| directory.ends_with("libexec/hirsel"));
-    std::iter::once(directory)
-        .chain(prefix)
-        .chain(helper_prefix)
-}
 
 /// The registration files searched relative to the physical compiler executable.
 pub fn registration_paths(executable: &Path) -> impl Iterator<Item = PathBuf> {
@@ -327,57 +314,6 @@ fn stage_product<'a>(
 }
 pub const DOCS_URL: &str = "https://hirsel.ai";
 pub const REPOSITORY_URL: &str = "https://github.com/hirsel-lang/hirsel";
-
-/// The bundle's build record, `ROOT/hirsel-build.json`, beside the
-/// registration. `tools/toolchain-dist/build` writes it after the bundle is
-/// built; its `version` is the release version.
-pub const BUILD_RECORD: &str = "hirsel-build.json";
-
-/// This toolchain's full release or pre-release version: the `version` its
-/// bundle's build record stamps, or `0.0.0-dev` for a compiler with no build
-/// record (a build outside the release process). The record, not the binary,
-/// carries the version, so every tag built from one commit ships the same
-/// compiler bytes and the same release std.
-pub fn running_version() -> io::Result<&'static HirselVersion> {
-    static RUNNING: LazyLock<Result<HirselVersion, String>> =
-        LazyLock::new(|| stamped_version().map_err(|error| error.to_string()));
-    RUNNING
-        .as_ref()
-        .map_err(|error| io::Error::other(error.clone()))
-}
-
-fn stamped_version() -> io::Result<HirselVersion> {
-    let executable = compiler_executable()?;
-    match Installed::discover(&executable)? {
-        Some(installed) => version_at(&installed.root),
-        None => Ok(HirselVersion::from_release(None).expect("0.0.0-dev is a version")),
-    }
-}
-
-/// The version `root`'s build record stamps; `0.0.0-dev` when it has none.
-pub(crate) fn version_at(root: &Path) -> io::Result<HirselVersion> {
-    #[derive(Deserialize)]
-    struct Stamp {
-        version: String,
-    }
-    let path = root.join(BUILD_RECORD);
-    let bytes = match std::fs::read(&path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Ok(HirselVersion::from_release(None).expect("0.0.0-dev is a version"));
-        }
-        read => read?,
-    };
-    let invalid = || {
-        io::Error::other(format!(
-            "{} does not stamp a version MAJOR.MINOR.PATCH[-PRE][+BUILD]",
-            path.display()
-        ))
-    };
-    let stamp: Stamp = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
-    HirselVersion::from_release(Some(&stamp.version))
-        .filter(|version| version.as_str() == stamp.version)
-        .ok_or_else(invalid)
-}
 
 /// Full release or pre-release version of this toolchain (`running_version`).
 pub fn version() -> io::Result<&'static str> {

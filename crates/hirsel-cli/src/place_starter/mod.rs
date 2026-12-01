@@ -43,8 +43,7 @@ impl Starter {
         let auth = include_str!("auth.hirsel").replace("LOCAL_PUBLIC_KEY", &public_key);
         // The checked-in starter declares the minimum base; a new project declares
         // the running toolchain's minimum (MIN-1).
-        let minimum =
-            hirsel_core_ids::hirsel_version::HirselVersion::running().new_package_minimum();
+        let minimum = hirsel_pkg::installed::running_version()?.new_package_minimum();
         let base = hirsel_core_ids::hirsel_version::Core::minimum_base();
         let manifest = include_str!("hirsel.hcfg").replacen(
             &format!("min_hirsel: \"{base}\""),

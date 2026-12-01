@@ -24,9 +24,9 @@ fn content_bindings(content: &Content) -> Vec<(&str, &Id, Option<Root>)> {
         .collect()
 }
 
-pub fn scaffold_manifest(sources: impl Iterator<Item = &'static str>) -> String {
+pub fn scaffold_manifest(sources: impl Iterator<Item = &'static str>) -> std::io::Result<String> {
     use std::fmt::Write;
-    let minimum = hirsel_core_ids::hirsel_version::HirselVersion::running().new_package_minimum();
+    let minimum = crate::installed::running_version()?.new_package_minimum();
     let mut manifest = format!(
         "pkg_v1.Package(\n    name: \"local/app\", version: \"1.0.0\", min_hirsel: \"{minimum}\", charge: ChargeV1,\n    sources: [\n",
     );
@@ -35,7 +35,7 @@ pub fn scaffold_manifest(sources: impl Iterator<Item = &'static str>) -> String 
         writeln!(manifest, "        ({file:?}, {module:?}),").unwrap();
     }
     manifest.push_str("    ],\n    dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))],\n    tests: Some(Tests(sources: [(\"tests.hirsel\", \"tests\")], root_limit: Some(67108864), grants: [], runs: [])),\n)\n");
-    manifest
+    Ok(manifest)
 }
 
 /// One run's grants, as `--dir` and `--grant` give them or a package's
