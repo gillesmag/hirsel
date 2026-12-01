@@ -61,7 +61,7 @@ export interface Recording {
 
 export interface Diagnostic {
   sequence: number;
-  kind: 'IdentityUnknown' | 'IdentityMismatch' | 'Unbound' | 'CredentialNeeded' | 'Incompatible' | 'Stopped' | 'WindowRefused';
+  kind: 'IdentityUnknown' | 'IdentityMismatch' | 'Unbound' | 'BindingRevoked' | 'CredentialNeeded' | 'Incompatible' | 'Stopped' | 'WindowRefused';
   message: string;
 }
 /** Milliseconds on the client clock. A call can end while still waiting for a lane. */
@@ -324,6 +324,8 @@ export class Tap {
       this.note(sequence, 'Unbound', result.state.bindings.hasCredentialSource
         ? `Unbound: the place refused the credential and one refresh did not recover (${cause})`
         : `Unbound: the place binds callers and needs a credential; pass \`credential\` to Client.open (${cause})`);
+    } else if (state === 'BindingRevoked') {
+      this.note(sequence, 'BindingRevoked', 'BindingRevoked: the place revoked this binding (4402); the credential source is not asked, reconnect explicitly to bind again');
     } else if (state === 'CredentialNeeded') {
       this.note(sequence, 'CredentialNeeded', `CredentialNeeded: the place refused the session credential (${cause}); refreshing once`);
     } else if (state === 'Incompatible') {

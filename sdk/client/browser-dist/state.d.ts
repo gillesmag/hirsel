@@ -30,7 +30,7 @@ type Stopped = 'Fenced' | 'StorageUnavailable' | 'Closed';
 type Reconnectable = (Dormant & {
     tag: 'Backoff' | 'Incompatible' | 'ConnectDenied';
 }) | (Epoch & {
-    tag: 'Unbound';
+    tag: 'Unbound' | 'BindingRevoked';
     backoff: number;
 });
 type LostCall = 'LocallyUnknown';
@@ -48,6 +48,8 @@ type Connection = (Dormant & {
 });
 type Loss = ({
     tag: 'ConnectDenied';
+} | {
+    tag: 'BindingRevoked';
 } | {
     tag: 'Transient';
 } | {
@@ -145,7 +147,7 @@ export type Action = {
     tag: 'Begin' | 'SendPending';
 } | {
     tag: 'State';
-    state: 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'CredentialNeeded' | 'Incompatible' | 'Unbound' | 'SubjectTooLong' | Stopped;
+    state: 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'BindingRevoked' | 'CredentialNeeded' | 'Incompatible' | 'Unbound' | 'SubjectTooLong' | Stopped;
 } | {
     tag: 'RefreshCredential';
 } | {

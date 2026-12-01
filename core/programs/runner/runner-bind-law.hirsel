@@ -673,6 +673,7 @@ fn test_close_disconnect(mut tx: store.Tx, h: Hd, who: runner.Caller, id: runner
         Protocol => 5u64,
         Draining => 6u64,
         Orphaned => 7u64,
+        Revoked => 8u64,
     }
     let prior = match store.fetch(tx, h.t, k)? {
         Some(n) => n,
@@ -1028,4 +1029,190 @@ fn close_while_opening(mark: u8, c: Clock, r: Random, t: Tasks, n: Net) -> Resul
     drop(take dir)
     result.unwrap(task.join(take disk))
     Ok(())
+}
+
+// §3 "Watched binding", "Fail closed": an open wire closes with 4402 when its key stops
+// being allowed. Credential [k] binds Caller(2, [k]) with key [k], which is allowed until
+// row 300 + k is committed. `std.stream_watch` rechecks an idle guarded wire at most
+// 100 ms apart and answers a probe within 100 ms.
+//
+// The pass makes the writer-first order certain. The owner probes twice for each write:
+// before it packs the frame and again as it hands the unit over. With a pass, the first
+// probe of key [12] that sees the revocation is answered "allowed", as a probe answered
+// from a Snapshot older than the revocation is, and takes the pass; every later probe
+// is denied. The wire of key [12] commits its own revocation, so the first probe to see
+// it is the one before its outcome is packed, and the hand-off probe is the first denied.
+type WatchClose: send {
+    h: Hd,
+    pass: Option[Sender[()]]
+}
+
+fn watch_close_mint(seed: Option[Sender[()]], h: Hd, _bind: ()) -> Result[WatchClose, Capacity] {
+    Ok(WatchClose(h: clone(h), pass: match seed {
+        Some(pass) => Some(channel.sender(pass)),
+        None => None,
+    }))
+}
+
+fn watch_close_identity(_g: WatchClose, token: Bytes) -> Result[runner.WatchedCaller,
+    runner.BindRefusal] {
+    if list.len(token) != 1u64 {
+        return Error(Rejected)
+    }
+    Ok(runner.WatchedCaller(binding: runner.BoundCaller(caller: subject_caller(token[0u64]),
+        expires_at_ms: None), key: clone(token)))
+}
+
+fn watch_close_live(g: WatchClose, reader: store.Reader, snap: store.Snapshot, key: Bytes) ->
+    bool waits {
+    if list.len(key) != 1u64 {
+        return false
+    }
+    if let Ok(None) = store.get(reader, snap, g.h.t, 300u64 + int.widen(key[0u64])) {
+        return true
+    }
+    if key[0u64] == 12u8 {
+        if let Some(pass) = view g.pass {
+            if let Ok(()) = channel.try_send(pass, ()) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn watch_close_place(mut reg: runner.Registry[WatchClose, Hd]) -> Result[(), runner.RegisterError] {
+    runner.on_connect(mut reg, code.describe(test_close_connect), 65536u64, runner.DEFAULT_STEPS)?
+    runner.on_disconnect(mut reg, code.describe(test_close_disconnect), 65536u64,
+        runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut reg, code.describe(write), 65536u64, runner.DEFAULT_STEPS)
+}
+
+fn watch_close_call(mut writer: std.wsock.Writer, mut outgoing: std.wsock.Outbound, c: Clock,
+    stream: store.StreamId, row: u64) waits {
+    let codec: std.codec.Codec[runner.Frame] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, runner.single_call(stream, 0u64, 0u32, 5000u32, u64_arg(
+        row)), mut raw))
+    result.unwrap(wire_client.send(mut writer, mut outgoing, 2u8, raw, c))
+}
+
+fn watched_wire_closes(writer_first: bool, parent: Dir, c: Clock, r: Random, t: Tasks, n: Net) ->
+    Result[(), String] waits {
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let dir = result.unwrap(host.mkdtemp(parent, mut name))
+    let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
+    session.n_pool = 4194304u64
+    let (pass, taken): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let seed: Option[Sender[()]] = if writer_first {
+        Some(take pass)
+    } else {
+        None
+    }
+    let mint: fn(Option[Sender[()]], Hd, ()) -> Result[WatchClose, Capacity] = watch_close_mint
+    let grants: runner.Grants[WatchClose, Hd, Option[Sender[()]]] = runner.Grants(attempt: None,
+        call: None, claim: None, bind: Some(runner.Mint(seed: take seed, mint: mint,
+        mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)))
+    let mut sizes = store.default_settings()
+    sizes.resident_limit = Some(1048576u64)
+    sizes.checkpoint_bytes = Some(4194304u64)
+    sizes.pack_bytes = Some(512u64)
+    sizes.group_bytes = Some(1048576u64)
+    sizes.group_commits = Some(2u32)
+    let cfg: runner.PlaceConfig[WatchClose, Hd, Option[Sender[()]]] = runner.PlaceConfig(
+        startup: None, backing: runner.disk_backing(dir), sizes: take sizes, selection: Current(
+        0u64), place: code.describe(watch_close_place), n_place: N_PLACE, on_migrate: None,
+        schema: code.describe(schema), session: session, max_sessions: 2u64, proxies: list.new(),
+        publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n, tasks: t,
+        clock: c, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 3000u64), wire: Some(
+        runner.watched_wire(code.describe(watch_close_identity), code.describe(watch_close_live),
+        65536u64, runner.DEFAULT_STEPS)), grants: Some(take grants), triggers: None, idle: None)
+    let socket: std.wsock.Config = clone(cfg.session.socket)
+    let (running, halt, phases, status) = start_managed(t, take cfg, false)
+    loop {
+        match channel.receive(phases) {
+            Ok(Ready) => break,
+            Ok(Starting(_)) => (),
+            _ => return Error("watched fixture failed to open"),
+        }
+    }
+    let entry_keys = result.unwrap(fixture.entry_keys(code.describe(watch_close_place)))
+    let address = managed_address(latest.read(status))
+    let (take input, take output, take encoder, _, own_stream, own_window) = result.unwrap(
+        wire_client.open(n, address, b"localhost", c, r, entry_keys, Some(b"\x0c"), socket,
+        5000u64))
+    let mut reader = take input
+    let mut writer = take output
+    let mut outgoing = take encoder
+    // Another session commits the revocation.
+    let (take other_in, take other_out, take other_encoder, _, stream, window) = result.unwrap(
+        wire_client.open(n, address, b"localhost", c, r, entry_keys, Some(b"\x0d"), socket,
+        5000u64))
+    let mut revoker_reader = take other_in
+    let mut revoker = take other_out
+    let mut revoking = take other_encoder
+    request_marker_credit(mut revoker_reader, mut revoker, mut revoking, c, window)
+    if writer_first {
+        // The watched wire's own call commits its revocation; its outcome is the write
+        // whose hand-off probe is the first denied.
+        request_marker_credit(mut reader, mut writer, mut outgoing, c, own_window)
+        watch_close_call(mut writer, mut outgoing, c, own_stream, 312u64)
+    } else {
+        // The watched wire neither reads nor writes: only its idle recheck can close it.
+        watch_close_call(mut revoker, mut revoking, c, stream, 312u64)
+    }
+    let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 2000u64))
+    let observed: u16 = loop {
+        match std.wsock.read(mut reader, until) {
+            Ok(Closed(payload)) if payload.len >= 2u64 => {
+                let hi: u16 = int.widen(payload.data[0u64])
+                let lo: u16 = int.widen(payload.data[1u64])
+                break hi * 256u16 + lo
+            },
+            Ok(_) => (),
+            Error(_) => return Error("a revoked watched wire ended without a Close"),
+        }
+    }
+    if observed != 4402u16 {
+        return Error("a revoked watched wire closed with \(observed), not 4402")
+    }
+    if writer_first {
+        if let Error(_) = channel.try_receive(taken) {
+            return Error("the wire closed at the first probe that saw the revocation")
+        }
+    }
+    let _ = wire_client.send(mut writer, mut outgoing, 8u8, b"\x11\x32", c)
+    let _ = wire_client.send(mut revoker, mut revoking, 8u8, b"\x03\xe8", c)
+    result.unwrap(channel.send(halt, ()))
+    if let Ok(Ok(Stopped(None))) = task.join(take running) {} else {
+        return Error("watched fixture did not settle")
+    }
+    let mut db = result.unwrap(store.open(t, dir, c, r, disk_options()))
+    let h = result.unwrap(open_data(mut db))
+    let read = result.unwrap(store.reader(db, store.READER_PIN_MIN))
+    if result.unwrap(store.get(read, store.snapshot(db), h.t, 12u64)) != Some(8u64) {
+        return Error("the revoked session's disconnect did not commit Revoked")
+    }
+    result.unwrap(store.close(take db))
+    result.unwrap(std.dir.remove_all(parent, name))
+    Ok(())
+}
+
+/// bug: a watched wire whose bind reader denies its key closes with 4401, the code of an
+/// expired credential, and its Place is told AuthExpired.
+/// oracle: RUNNER-SPEC §3 "Fail closed": a denied probe closes 4402 with cause Revoked.
+@test
+fn watched_wire_closes_on_revocation(parent: Dir, c: Clock, r: Random, t: Tasks, n: Net) -> Result[
+    (), String] waits {
+    watched_wire_closes(false, parent, c, r, t, n)
+}
+
+/// bug: when the probe at the hand-off of a write is the first to be denied, the wire
+/// ends with no Close frame (the client sees 1006) and its Place is told PeerLost.
+/// oracle: RUNNER-SPEC §3 "Fail closed": every denied probe of a frame not yet begun
+/// closes 4402 with cause Revoked.
+@test
+fn watched_wire_closes_on_revocation_at_write(parent: Dir, c: Clock, r: Random, t: Tasks, n: Net) ->
+    Result[(), String] waits {
+    watched_wire_closes(true, parent, c, r, t, n)
 }

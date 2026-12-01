@@ -10,13 +10,13 @@ type Attempt = {tag: 'Idle' | 'Preparing' | 'WebSocket' | 'Retry'} | {tag: 'Http
 // One lane per leased stream. A successor waits for settlement of its predecessor (STORE §1.8 S7).
 interface Lane { readonly attempt: Attempt; readonly backoff: number }
 type Stopped = 'Fenced' | 'StorageUnavailable' | 'Closed';
-type Reconnectable = (Dormant & {tag: 'Backoff' | 'Incompatible' | 'ConnectDenied'}) | (Epoch & {tag: 'Unbound'; backoff: number});
+type Reconnectable = (Dormant & {tag: 'Backoff' | 'Incompatible' | 'ConnectDenied'}) | (Epoch & {tag: 'Unbound' | 'BindingRevoked'; backoff: number});
 type LostCall = 'LocallyUnknown';
 type Connection =
   | (Dormant & {tag: 'Opening' | 'AwaitWelcome' | 'Binding'})
   | (Dormant & {tag: 'Placing'; remaining: number; welcomedAt: number})
   | (Dormant & {tag: 'Ready'; welcomedAt: number; version: bigint; attempts: Map<number, Lane>});
-type Loss = ({tag: 'ConnectDenied'} | {tag: 'Transient'} | {tag: 'Incompatible'; code: number} |
+type Loss = ({tag: 'ConnectDenied'} | {tag: 'BindingRevoked'} | {tag: 'Transient'} | {tag: 'Incompatible'; code: number} |
   {tag: 'CredentialLost'}) & {closeCode?: number};
 
 export type Phase =
@@ -51,7 +51,7 @@ export type Action =
   | {tag: 'CancelTimers' | 'ClearSubscriptions' | 'CloseSocket' | 'OpenSocket' | 'SendHello' | 'ResetReady' | 'ContinueFrame'}
   | {tag: 'RecordLoss'; closeCode?: number}
   | {tag: 'Begin' | 'SendPending'}
-  | {tag: 'State'; state: 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'CredentialNeeded' | 'Incompatible' | 'Unbound' | 'SubjectTooLong' | Stopped}
+  | {tag: 'State'; state: 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'BindingRevoked' | 'CredentialNeeded' | 'Incompatible' | 'Unbound' | 'SubjectTooLong' | Stopped}
   | {tag: 'RefreshCredential'}
   | {tag: 'BindWelcome'; frame: Welcome}
   | {tag: 'Credit'; frame: Extract<Frame, {tag: 'Credit'}>}
@@ -79,7 +79,8 @@ interface Transition { readonly phase: Phase; readonly actions: readonly Action[
 const change = (phase: Phase, ...actions: Action[]): Transition => ({phase, actions});
 export const current = (phase: Phase, {epoch}: Epoch): boolean => phase.epoch === epoch;
 export const canReconnect = (phase: Phase): phase is Reconnectable =>
-  phase.tag === 'Backoff' || phase.tag === 'Incompatible' || phase.tag === 'ConnectDenied' || phase.tag === 'Unbound';
+  phase.tag === 'Backoff' || phase.tag === 'Incompatible' || phase.tag === 'ConnectDenied' ||
+  phase.tag === 'Unbound' || phase.tag === 'BindingRevoked';
 export const credential = (phase: Phase): Uint8Array | undefined =>
   'credential' in phase ? phase.credential?.bytes : undefined;
 const nextBackoff = (maxMs: number) => Math.min(10000, maxMs * 2);
@@ -111,6 +112,12 @@ function lose(phase: Dormant, loss: Loss, ctx: StepContext): Transition {
         {tag: 'State', state: 'ConnectDenied'}, {tag: 'RejectCalls', code: 'ConnectDenied'},
         {tag: 'RejectReady', code: 'ConnectDenied'});
 
+    // The place said this binding is no longer allowed (Close 4402). The revoked bytes are
+    // dropped and the credential source is not asked: only an explicit reconnect binds again.
+    case 'BindingRevoked':
+      return change({tag: 'BindingRevoked', epoch, backoff}, ...teardown,
+        {tag: 'State', state: 'BindingRevoked'}, {tag: 'RejectCalls', code: 'BindingRevoked'},
+        {tag: 'RejectReady', code: 'BindingRevoked'});
     case 'Transient':
       return change({tag: 'Backoff', epoch, backoff: nextBackoff(backoff), credential}, ...teardown,
         {tag: 'ArmBackoff', maxMs: backoff}, {tag: 'State', state: 'Backoff'});
@@ -131,6 +138,7 @@ function lose(phase: Dormant, loss: Loss, ctx: StepContext): Transition {
 function socketLoss(phase: Connection, code?: number): Loss {
   if (code === 4403) return {tag: 'ConnectDenied', closeCode: code};
   if (code === 4401) return {tag: 'CredentialLost', closeCode: code};
+  if (code === 4402) return {tag: 'BindingRevoked', closeCode: code};
   if (code === 1008 && phase.tag !== 'Ready' && phase.tag !== 'Placing')
     return {tag: 'CredentialLost', closeCode: code};
   if (code === 1007 || code === 1008 || code === 1009) return {tag: 'Incompatible', code, closeCode: code};

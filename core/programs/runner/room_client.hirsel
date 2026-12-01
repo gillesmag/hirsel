@@ -15,7 +15,7 @@ pub type RoomOut[S, M]: send = ToPeer(u32, M) | ToRoom(M) | Set(Option[S])
 
 pub type RoomError: send = Connect(std.wsock.Error) | Encode(std.codec.EncodeError) | Decode(
     std.codec.DecodeError) | Disorder(u64, u64) | Closed | Unbound | CallerChanged | SubjectTooLong(
-    u64, u64) | Underfunded(client.WorkerShortage)
+    u64, u64) | Underfunded(client.WorkerShortage) | BindingRevoked
 
 pub type Peer[S]: send {
     id: u32,
@@ -287,6 +287,7 @@ fn connect(d: Dial, mut auth: credential.Session, expired: bool, mut close_code:
         Error(Fenced) => return Error(CallerChanged),
         Error(Underfunded(shortage)) => return Error(Underfunded(shortage)),
         Error(SubjectTooLong(limit, actual)) => return Error(SubjectTooLong(limit, actual)),
+        Error(Transport(_)) if close_code == Some(4402u16) => return Error(BindingRevoked),
         Error(Transport(e)) => return Error(Connect(e)),
     }
     if let Error(_) = channel.send(conn.to, Send(Subscribe(ROOM_SUB, d.entry, clone(d.arg),
@@ -529,6 +530,13 @@ fn took[S: codec, M: codec](mut room: Membership[S, M], take frame: Result[runne
             }
             let expired = room.last_close_code == Some(4401u16)
             ended(mut room, mut into)
+            // A revoked binding is reported, not reopened: only `rejoin` binds again.
+            if room.last_close_code == Some(4402u16) {
+                if let Some(old) = replace(mut room.conn, None) {
+                    let _ = wire_client.close(take old)
+                }
+                return Error(BindingRevoked)
+            }
             reopen(mut room, expired)?
             return Ok(true)
         },

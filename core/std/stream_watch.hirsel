@@ -118,23 +118,36 @@ pub fn copy_guard(check: Option[Guard]) -> Option[Guard] {
     None
 }
 
-fn probe_denied(check: Guard, c: Clock) -> bool waits {
+/// What one probe of the authority reader found. `Unanswered` covers a full or closed
+/// inbox and a reply that did not come in 100 ms: the transport still fails closed, but
+/// nothing has said the key is no longer allowed.
+pub type Verdict: send = Live | Revoked | Unanswered
+
+fn ask_reader(check: Guard, c: Clock) -> Verdict waits {
     let (reply, answer): (Sender[bool], Receiver[bool]) = channel.new(1u64)
     if let Error(_) = channel.try_send(check.service, Probe(key: arc.share(check.key),
         reply: take reply)) {
-        return true
+        return Unanswered
     }
     match channel.receive_until(answer, At(c, clock.deadline_after_ms(host.mono_ns(c), 100u64))) {
-        Ok(true) => false,
-        _ => true,
+        Ok(true) => Live,
+        Ok(false) => Revoked,
+        _ => Unanswered,
     }
 }
 
-pub fn revoked(check: Option[Guard], c: Clock) -> bool waits {
+pub fn verdict(check: Option[Guard], c: Clock) -> Verdict waits {
     if let Some(g) = view check {
-        return probe_denied(g, c)
+        return ask_reader(g, c)
     }
-    false
+    Live
+}
+
+pub fn revoked(check: Option[Guard], c: Clock) -> bool waits {
+    match verdict(check, c) {
+        Live => false,
+        _ => true,
+    }
 }
 
 /// A guard that one task polls at each 100 ms tick, in place of an alarm task.
@@ -149,23 +162,25 @@ pub fn polled() -> Polled {
     Polled(reply: take reply, answers: take answers, asked: false)
 }
 
-/// Takes the answer to the last probe and asks again. True when that probe was denied
-/// or is unanswered, or the authority reader is gone.
-pub fn poll_denied(check: Option[Guard], mut watch: Polled) -> bool {
+/// Takes the answer to the last probe and asks again. `Revoked` when that probe was
+/// denied, `Unanswered` when it has no answer or the authority reader is gone.
+pub fn poll(check: Option[Guard], mut watch: Polled) -> Verdict {
     let Some(g) = view check else {
-        return false
+        return Live
     }
     if watch.asked {
-        if let Ok(true) = channel.try_receive(watch.answers) {} else {
-            return true
+        match channel.try_receive(watch.answers) {
+            Ok(true) => {},
+            Ok(false) => return Revoked,
+            Error(_) => return Unanswered,
         }
     }
     if let Error(_) = channel.try_send(g.service, Probe(key: arc.share(g.key),
         reply: channel.sender(watch.reply))) {
-        return true
+        return Unanswered
     }
     watch.asked = true
-    false
+    Live
 }
 
 type GuardAlarm[E: send]: send {

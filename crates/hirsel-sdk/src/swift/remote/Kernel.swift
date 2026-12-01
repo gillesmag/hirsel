@@ -709,7 +709,7 @@ public struct ClientState: Sendable {
             end(.malformed, &effects)
             return
         }
-        if [4401, 4403, 1008].contains(code) {
+        if [4401, 4402, 4403, 1008].contains(code) {
             end(.fenced, &effects)
             return
         }

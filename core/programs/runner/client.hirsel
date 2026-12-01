@@ -58,7 +58,7 @@ pub fn admit_workers(needed: WorkerBudget, available: WorkerBudget) -> Result[()
 pub type CallError: send = Deadline(u64) | Closed | Protocol(String) | WindowRefused(u32, u32)
     | LocallyUnknown | Unsettled(Pending) | Decode(std.codec.DecodeError) | Full(Capacity)
     | ConnectDenied | ConnectUnavailable(Option[u16]) | PeerClosed(u16) | Unbound(Option[u16])
-    | CallerChanged | SubjectTooLong(u64, u64) | Underfunded(WorkerShortage)
+    | CallerChanged | SubjectTooLong(u64, u64) | Underfunded(WorkerShortage) | BindingRevoked
 
 // A sent recovered transact call whose reply a bound Caller still owes (RUNNER-SPEC §3 "Native
 // call liveness"). `settle` re-sends exactly these bytes at this position.
@@ -291,6 +291,7 @@ fn open_error(take e: wire_client.OpenError, close_code: Option[u16]) -> CallErr
         Underfunded(shortage) => Underfunded(shortage),
         SubjectTooLong(limit, actual) => SubjectTooLong(limit, actual),
         Transport(Protocol(4403u16)) if close_code == Some(4403u16) => ConnectDenied,
+        Transport(_) if close_code == Some(4402u16) => BindingRevoked,
         Transport(Protocol(1013u16)) => ConnectUnavailable(close_code),
         Transport(Http(503u16)) => ConnectUnavailable(None),
         Transport(Allocation(cap)) => Full(cap),
@@ -498,7 +499,12 @@ fn disconnect(mut c: Client, visit: EventVisitor) waits {
     }
 }
 
+// Close 4402 says the place revoked this binding. The session never binds again and its
+// credential source is not asked; the caller opens a new client to bind again.
 fn reconnect(mut c: Client, within_ms: u64) -> Result[(), CallError] waits {
+    if c.last_close_code == Some(4402u16) {
+        return Error(BindingRevoked)
+    }
     let expired = replace(mut c.expired, false)
     let conn = wire_client.establish(c.tasks, c.destination, c.keys, mut c.auth, expired, within_ms,
         mut c.mailbox, mut c.last_close_code, None) ?=> |e| open_error(e, c.last_close_code)

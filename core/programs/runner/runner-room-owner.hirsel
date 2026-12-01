@@ -78,9 +78,9 @@ fn room_owner(take link: RoomLink, id: RoomSession, owner: WirePort) -> Result[R
         list.push(mut messages, box.new(RoomMsgBlock(instance: 0u64, admission: 0u64,
             member_epoch: 0u32, publish_epoch: 0u32, to: 0u32, len: 0u32, data: take data)))
     }
-    let desk = RoomDesk(session: id, grants: latest.handle(grants), out: take out,
-        owner: copy_port(owner), wake: Some(RoomBell(marker: 0u8)), posted: false, ring: Some(
-        room_ring(link.policy.ring_bytes)), free: take free, seats: take seats, cursor: 0u64)
+    let desk = RoomDesk(session: id, grants: latest.handle(grants), out: take out, owner: copy_port(
+        owner), wake: Some(RoomBell(marker: 0u8)), posted: false, ring: Some(room_ring(
+        link.policy.ring_bytes)), free: take free, seats: take seats, cursor: 0u64)
     let lease = RoomLease(relay: channel.sender(link.relay), id, gone: Some(RoomGoneToken(
         marker: 0u8))) ?=> |(cap, _)| cap
     let fills: List[Box[RoomLiveBuffer]] = list.with_capacity(2u64)
@@ -653,6 +653,6 @@ fn wire_room_offer[C: send](mut st: WireLoop[C]) -> bool waits {
     let mut data: Bytes = list.with_capacity(list.len(framed.data))
     list.append(mut data, framed.data)
     st.unit = Some(RoomUnit(take framed))
-    wire_hand_unit(mut st, take data)
+    wire_hand_unit(mut st, take data, true)
     !none(st.done)
 }

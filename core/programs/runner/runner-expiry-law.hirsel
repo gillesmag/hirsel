@@ -22,8 +22,9 @@ fn expiring_pair(d: Drive, e: u8) -> Result[(wire_client.Conn, Task[Result[(), s
     let mut credential: Bytes = list.new()
     list.push(mut credential, 2u8)
     list.push(mut credential, e)
-    let expiring = wire_client.pair(d.tasks, d.net, d.sockets, d.clock, d.random, take binding, d.head, d.post,
-        code.describe(place), client_keys(), Some(take credential), 1u64, 2097152u64)
+    let expiring = wire_client.pair(d.tasks, d.net, d.sockets, d.clock, d.random, take binding,
+        d.head, d.post, code.describe(place), client_keys(), Some(take credential), 1u64,
+        2097152u64)
     runner.stop_grants(Some(take binds))
     expiring
 }
@@ -125,9 +126,9 @@ fn drive_expiry_late(take job: Expiring) -> () waits {
     let mut credential: Bytes = list.new()
     list.push(mut credential, 2u8)
     list.push(mut credential, 60u8)
-    let (take wire, take session) = paired(wire_client.pair_config(d.tasks, d.net, d.sockets, d.clock,
-        d.random, take binding, runner.grant_calls_of(running), d.head, d.post, code.describe(
-        expiry_hold_place), requested, Some(take credential), config, 2097152u64 +
+    let (take wire, take session) = paired(wire_client.pair_config(d.tasks, d.net, d.sockets,
+        d.clock, d.random, take binding, runner.grant_calls_of(running), d.head, d.post,
+        code.describe(expiry_hold_place), requested, Some(take credential), config, 2097152u64 +
         config.n_granted))
     wire_client.send_call(wire, wire.stream, 0u64, 0u32, 10000u32, u64_arg(7u64))
     clock.set_wall(mut hand, 1050u64)
@@ -147,7 +148,8 @@ fn served_expiring(r: Random, tasks: Tasks, n: Net, f: fn(take Expiring) -> () w
     let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
     let credential = ingress_fixture.credential(r)
     let d = Drive(head: take head, post: runner.post(mail), clock: c, tasks: tasks, net: n,
-        sockets: HostSockets, random: r, token: take credential, accepted: None, birth: host.wall_ms(c))
+        sockets: HostSockets, random: r, token: take credential, accepted: None,
+        birth: host.wall_ms(c))
     let driving = task.spawn(tasks, bytes 33554432u64, Expiring(d: take d, hand: take hand), f)
     let opened = runner.place_head(take db, code.describe(place), N_PLACE, None, code.describe(
         schema), take inbox, take mail, tasks, 1048576u64)
@@ -187,5 +189,106 @@ fn test_bind_expiry_late_delivery(r: Random, tasks: Tasks, n: Net) -> Result[(),
         Ok(())
     } else {
         Error(())
+    }
+}
+
+// A watched binding: credential [s] binds Caller(2, [s]) with no expiry, and stays
+// allowed until row REVOKED_ROW exists. The place's own `write` call commits that row.
+const REVOKED_ROW: u64 = 200
+
+fn revocable_caller(_g: Hd, credential: Bytes) -> Result[runner.WatchedCaller, runner.BindRefusal] {
+    if list.len(credential) != 1u64 {
+        return Error(Rejected)
+    }
+    Ok(runner.WatchedCaller(binding: runner.BoundCaller(caller: subject_caller(credential[0u64]),
+        expires_at_ms: None), key: clone(credential)))
+}
+
+fn revocable_live(g: Hd, reader: store.Reader, snap: store.Snapshot, _key: Bytes) -> bool waits {
+    match store.get(reader, snap, g.t, REVOKED_ROW) {
+        Ok(None) => true,
+        _ => false,
+    }
+}
+
+fn revocable_mint(_seed: (), h: Hd, _bind: ()) -> Result[Hd, Capacity] {
+    Ok(clone(h))
+}
+
+type Revocable: send {
+    d: Drive,
+    binding: Option[runner.BindGrant[Hd]]
+}
+
+fn revocable_place(mut registry: runner.Registry[Hd, Hd]) -> Result[(), runner.RegisterError] {
+    runner.transact_recovered(mut registry, code.describe(write), 65536u64, runner.DEFAULT_STEPS)
+}
+
+// The caller revokes its own binding. The reply to that call is the next released
+// write, so it is never delivered, and the place closes with 4402 BindingRevoked.
+fn drive_revoked(take job: Revocable) -> () waits {
+    let Revocable(d: take d, binding: take binding) = take job
+    let mut requested: List[Bytes] = list.new()
+    list.push(mut requested, k_write())
+    let mut credential: Bytes = list.new()
+    list.push(mut credential, 2u8)
+    let (take wire, take session) = paired(wire_client.pair(d.tasks, d.net, d.sockets, d.clock,
+        d.random, take binding, d.head, d.post, code.describe(revocable_place), requested, Some(
+        take credential), 1u64, 2097152u64))
+    wire_client.send_call(wire, wire.stream, 0u64, 0u32, 10000u32, u64_arg(REVOKED_ROW))
+    loop {
+        match wire_client.wait(wire) {
+            Got(Batch(_, _, done, _)) if list.len(done) != 0u64 => fail(
+                "bind_revoked: a revoked session was sent an outcome"),
+            Got(_) => (),
+            Woke(_) => (),
+            Gone => break,
+        }
+    }
+    want(wire_client.shut_code(wire) == Some(4402u16),
+        "bind_revoked: the session closes with 4402 BindingRevoked")
+    let _ = task.join(take session)
+}
+
+/// bug: a session whose watched binding was revoked closes with 4401, the code of an
+/// expired credential, so a client cannot tell revocation from expiry.
+/// oracle: RUNNER-SPEC §3 "Watched binding", "Fail closed": a denied probe closes 4402.
+@test
+fn test_bind_revoked_close(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 2147483648u64,
+        store.default_settings())))
+    let h = result.unwrap(store.bind_declaration(mut db, Migrate, schema))
+    let trunk = store.main_branch(db)
+    let following = result.unwrap(store.follow(mut db, trunk))
+    let reader = result.unwrap(store.reader(db, store.READER_PIN_MIN))
+    let mint: fn((), Hd, ()) -> Result[Hd, Capacity] = revocable_mint
+    let given: runner.Grants[Hd, Hd, ()] = runner.Grants(attempt: None, call: None, claim: None,
+        bind: Some(runner.Mint(seed: (), mint: mint, mint_bytes: 65536u64,
+        mint_steps: runner.DEFAULT_STEPS)))
+    let watched = runner.watched_wire(code.describe(revocable_caller), code.describe(
+        revocable_live), 65536u64, 65536u64)
+    let running = runner.watched_grant_task(tasks, clone(h), take given, watched, take reader,
+        following)
+    let binding = runner.grant_binds_of(running, take watched)
+    let (head, inbox) = calls_inbox()
+    let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
+    let credential = ingress_fixture.credential(r)
+    let d = Drive(head: take head, post: runner.post(mail), clock: c, tasks: tasks, net: n,
+        sockets: HostSockets, random: r, token: take credential, accepted: None,
+        birth: host.wall_ms(c))
+    let driving = task.spawn(tasks, bytes 33554432u64, Revocable(d: take d, binding: take binding),
+        drive_revoked)
+    let opened = runner.place_head(take db, code.describe(revocable_place), N_PLACE, None,
+        code.describe(schema), take inbox, take mail, tasks, 1048576u64)
+    let drove = task.join(take driving)
+    runner.stop_grants(Some(take running))
+    if let Error(e) = opened {
+        fail(opened_text(e))
+    }
+    match take drove {
+        Ok(()) => Ok(()),
+        Error(Failed(take cs)) => fail(cause_text("bind_revoked: the driver failed: ", cs)),
+        Error(Cancelled(take cs)) => fail(cause_text("bind_revoked: the driver was cancelled: ",
+            cs)),
     }
 }

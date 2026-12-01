@@ -147,8 +147,8 @@ type WireStep = Go(Option[Frame]) | Again | Stop(Result[(), std.wsock.Error])
 fn wire_row_open[C: send](take x: WireOwner[C], id: u64, hooked: bool) -> Result[WireRow[C],
     std.wsock.Error] {
     let WireOwner(upgraded: take up, service: take initial_service, publisher: take pub_to,
-        config: c, reclaim_ns, clock: clock, tasks: tasks, managed: take managed,
-        front: take port, to: take to, read_window) = take x
+        config: c, reclaim_ns, clock: clock, tasks: tasks, managed: take managed, front: take port,
+        to: take to, read_window) = take x
     let std.wsock.Upgraded(reader: take reader, writer: take writer, source: source, timers: timers,
         pending: take pending, ..) = take up
     let lease = Some(take pending)
@@ -177,13 +177,13 @@ fn wire_row_open[C: send](take x: WireOwner[C], id: u64, hooked: bool) -> Result
     let heard_by = std.clock.deadline_after_ms(host.mono_ns(clock), c.socket.idle_ms)
     let st = WireLoop(apply_input: apply_input, work: take work, window_lease: None,
         credit_write: None, credit_sent: None, credit_end: None, reclaim_ns, c: c, clock: clock,
-        tasks: tasks, managed: take managed, pub_to: take pub_to, to: take to,
-        mail: deque.new(), idle: false, read_have: read_window, read_lent: 0u64, probing: false,
-        heard_by, read_over: false, first_write: take first_write, done: None, encoder: encoder,
-        lease: take lease, hello_at: hello_at, hello_seen: false, auth_end: None,
-        auth_guard: None, auth_watch: None, auth_tick: 0u64, deciding: false, post_retry: None,
-        run: 0u64, held: None, held_credit: false, deferred: list.new(), busy: false, unit: None,
-        control: None, hello_refusal: None, closing: false, close_armed: false, room_pass: None,
+        tasks: tasks, managed: take managed, pub_to: take pub_to, to: take to, mail: deque.new(),
+        idle: false, read_have: read_window, read_lent: 0u64, probing: false, heard_by,
+        read_over: false, first_write: take first_write, done: None, encoder: encoder,
+        lease: take lease, hello_at: hello_at, hello_seen: false, auth_end: None, auth_guard: None,
+        auth_watch: None, auth_tick: 0u64, deciding: false, post_retry: None, run: 0u64, held: None,
+        held_credit: false, deferred: list.new(), busy: false, unit: None, control: None,
+        hello_refusal: None, closing: false, close_armed: false, room_pass: None,
         read_back: take read_back, writer: Some(box.new(take writer)), read_closed: false,
         write_closed: false, close_at: None, expired: false, front: take port)
     Ok(WireRow(id, hooked, st: take st, service: Some(take service), end_reported: false,
@@ -242,8 +242,7 @@ fn wire_row_credit[C: send](mut st: WireLoop[C]) waits {
     if st.read_over || st.read_lent >= st.read_have {
         return
     }
-    if queue_front_output(st.front.output, Credit(st.front.session, st.read_have -
-        st.read_lent)) {
+    if queue_front_output(st.front.output, Credit(st.front.session, st.read_have - st.read_lent)) {
         st.read_lent = st.read_have
     }
 }
@@ -277,11 +276,11 @@ fn wire_row_loop[C: send](mut row: WireRow[C], take initial: Box[Service[C]],
         if row.hooked && row.st.closing && !row.end_reported {
             let why: CloseCause = if wire_admission_closed(row.st.work, row.st.clock) {
                 Draining
-            } else if std.stream_watch.revoked(row.st.auth_guard, row.st.clock) || std.stream.auth_lapsed(
-                row.st.clock, row.st.auth_end) {
-                AuthExpired
             } else {
-                Protocol
+                match auth_refusal(row.st.auth_guard, row.st.clock, row.st.auth_end) {
+                    Some((_, cause)) => cause,
+                    None => Protocol,
+                }
             }
             deque.push_back(mut effects, SessionEnding(row.id, why))
             row.end_reported = true
@@ -317,6 +316,9 @@ fn wire_row_loop[C: send](mut row: WireRow[C], take initial: Box[Service[C]],
                 ReadClosed(cause, ..) => Some(cause),
                 FrontGone(cause) => Some(cause),
                 AuthExpired => Some(AuthExpired),
+                AuthRevoked => Some(Revoked),
+                Ended(4402u16) => Some(Revoked),
+                Ended(4401u16) => Some(AuthExpired),
                 Ended(_) => Some(PeerLost),
                 RetireWire => Some(Draining),
                 DrainWake if wire_admission_closed(row.st.work, row.st.clock) => Some(Draining),
@@ -344,8 +346,8 @@ fn wire_row_loop[C: send](mut row: WireRow[C], take initial: Box[Service[C]],
                         Call(..) => host.mono_ns(row.st.clock),
                         _ => at
                     }
-                    match wire_owner_input(mut row.st, take service, mut shared, take f, arrival, take parts,
-                        take backing) {
+                    match wire_owner_input(mut row.st, take service, mut shared, take f, arrival,
+                        take parts, take backing) {
                         Some((take kept, take outcome)) => {
                             service = take kept
                             match take outcome {
@@ -439,11 +441,8 @@ fn wire_row_loop[C: send](mut row: WireRow[C], take initial: Box[Service[C]],
                     let reason: Option[(u16, CloseCause)] = if wire_admission_closed(row.st.work,
                         row.st.clock) {
                         Some((1001u16, Draining))
-                    } else if std.stream_watch.revoked(guard, row.st.clock) || std.stream.auth_lapsed(
-                        row.st.clock, auth_end) {
-                        Some((4401u16, AuthExpired))
                     } else {
-                        None
+                        auth_refusal(guard, row.st.clock, auth_end)
                     }
                     if let Some((code, why)) = reason {
                         deque.push_back(mut effects, SessionEnding(row.id, why))
@@ -458,8 +457,8 @@ fn wire_row_loop[C: send](mut row: WireRow[C], take initial: Box[Service[C]],
                 if row.st.closing {
                     continue
                 }
-                match (row.st.apply_input)(mut service.context, mut row.st.work, WGrantedDone(take tick,
-                    take outcome)) {
+                match (row.st.apply_input)(mut service.context, mut row.st.work, WGrantedDone(
+                    take tick, take outcome)) {
                     Ok(take f) => take f,
                     Error(code) => {
                         wire_owner_refuse(mut row.st, code);
@@ -496,6 +495,12 @@ fn wire_row_loop[C: send](mut row: WireRow[C], take initial: Box[Service[C]],
                 }
                 None
             },
+            AuthRevoked => {
+                if !row.st.closing {
+                    wire_owner_refuse(mut row.st, 4402u16)
+                }
+                None
+            },
             HelloExpired => {
                 if row.st.hello_seen && !row.st.deciding {
                     continue
@@ -526,8 +531,8 @@ fn wire_row_loop[C: send](mut row: WireRow[C], take initial: Box[Service[C]],
             Sent => {
                 match replace(mut row.st.unit, None) {
                     Some(EventOctet(take first, take report)) => {
-                        if let Error(take problem) = finish_event_prefix(mut row.st, mut service, shared,
-                            take first, take report) {
+                        if let Error(take problem) = finish_event_prefix(mut row.st, mut service,
+                            shared, take first, take report) {
                             break Error(take problem)
                         }
                     },
@@ -549,13 +554,14 @@ fn wire_row_loop[C: send](mut row: WireRow[C], take initial: Box[Service[C]],
             Dropped => {
                 row.st.credit_write = None
                 row.st.busy = false
-                if let Error(code) = (row.st.apply_input)(mut service.context, mut row.st.work, WDropped) {
+                if let Error(code) = (row.st.apply_input)(mut service.context, mut row.st.work,
+                    WDropped) {
                     wire_owner_refuse(mut row.st, code)
                 }
                 None
             },
-            ReadClosed(_, payload, take returned) => match wire_owner_read_closed(mut row.st, payload,
-                take returned) {
+            ReadClosed(_, payload, take returned) => match wire_owner_read_closed(mut row.st,
+                payload, take returned) {
                 Go(take next) => take next,
                 Again => continue,
                 Stop(take r) => break take r
@@ -735,8 +741,8 @@ fn wire_owner_next[C: send](mut st: WireLoop[C], mut service: Box[Service[C]]) {
 }
 
 // The session's deadlines. One wait covers the earliest; none of them has a task.
-type WireDue = DueService(u64) | DueHello | DueAuth | DueProbe | DueCredit(u64) | DueClose
-    | DuePost | DueIdle
+type WireDue = DueService(u64) | DueHello | DueAuth | DueProbe | DueCredit(u64) | DueClose | DuePost
+    | DueIdle
 
 fn wire_sooner(first: Option[(u64, WireDue)], at: u64, what: WireDue) -> Option[(u64, WireDue)] {
     if let Some((prior, kept)) = first {
@@ -797,15 +803,22 @@ fn wire_owner_fire[C: send](mut st: WireLoop[C], what: WireDue) {
             st.done = Some(wire_event(AuthExpired))
         },
         DueProbe => {
-            let denied = match st.auth_watch {
-                Some(mut watch) => std.stream_watch.poll_denied(st.auth_guard, mut watch),
-                None => false,
+            let found: std.stream_watch.Verdict = match st.auth_watch {
+                Some(mut watch) => std.stream_watch.poll(st.auth_guard, mut watch),
+                None => Live,
             }
-            if denied {
-                st.auth_watch = None
-                st.done = Some(wire_event(AuthExpired))
-            } else {
-                st.auth_tick = std.clock.deadline_after_ms(host.mono_ns(st.clock), 100u64)
+            match found {
+                Live => {
+                    st.auth_tick = std.clock.deadline_after_ms(host.mono_ns(st.clock), 100u64)
+                },
+                Revoked => {
+                    st.auth_watch = None
+                    st.done = Some(wire_event(AuthRevoked))
+                },
+                Unanswered => {
+                    st.auth_watch = None
+                    st.done = Some(wire_event(AuthExpired))
+                },
             }
         },
         DueCredit(end) => {
@@ -860,7 +873,8 @@ fn wire_owner_refuse[C: send](mut st: WireLoop[C], code: u16) {
 
 // The service's answer to a frame from the client. None when its
 // allocation failed and took the service.
-fn wire_owner_input[C: send](mut st: WireLoop[C], take held: Box[Service[C]], mut shared: WireShared[C], take f: Frame, at: u64, take parts: Deque[CreditParts],
+fn wire_owner_input[C: send](mut st: WireLoop[C], take held: Box[Service[C]],
+    mut shared: WireShared[C], take f: Frame, at: u64, take parts: Deque[CreditParts],
     take backing: Option[WireScratch]) -> Option[(Box[Service[C]], WireStep)] {
     let mut service = take held
     let mut checked = (service.check)(service.context, f)
@@ -896,8 +910,7 @@ fn wire_owner_input[C: send](mut st: WireLoop[C], take held: Box[Service[C]], mu
         Some(code) => Error(code),
         None => if let Subscribe(sub, wire_slot, take arg, take resume) = f {
             let AllocatedState(service: take restored, status: take status) = match shared_allocate(
-                shared, take service, ValidateSubscribe(sub,
-                wire_slot, take arg, take resume)) {
+                shared, take service, ValidateSubscribe(sub, wire_slot, take arg, take resume)) {
                 Some(take returned) => take returned,
                 None => return None,
             }
@@ -937,7 +950,8 @@ fn wire_owner_input[C: send](mut st: WireLoop[C], take held: Box[Service[C]], mu
 
 // The service's answer to a publisher notice. None when its allocation
 // failed and took the service.
-fn wire_owner_runner[C: send](mut st: WireLoop[C], take held: Box[Service[C]], mut shared: WireShared[C], take e: Notice) -> Option[(Box[Service[C]], Option[Frame])] {
+fn wire_owner_runner[C: send](mut st: WireLoop[C], take held: Box[Service[C]],
+    mut shared: WireShared[C], take e: Notice) -> Option[(Box[Service[C]], Option[Frame])] {
     let mut service = take held
     let applied = if let Notice(e: Updated(take published)) = e {
         // Content of a fresh join can come before the owner has seen its Admit.
@@ -951,7 +965,8 @@ fn wire_owner_runner[C: send](mut st: WireLoop[C], take held: Box[Service[C]], m
         list.push(mut updates, take published)
         wire_take_updates(mut st, mut service, mut updates)
         let job = DeliveryJob(updates: take updates, output: take output, drain: take drain)
-        let AllocatedState(service: take restored, status: take status) = match shared_allocate(shared, take service, DeliverUpdate(take job)) {
+        let AllocatedState(service: take restored, status: take status) = match shared_allocate(
+            shared, take service, DeliverUpdate(take job)) {
             Some(take returned) => take returned,
             None => return None,
         }
@@ -979,7 +994,8 @@ fn wire_owner_runner[C: send](mut st: WireLoop[C], take held: Box[Service[C]], m
 // the publisher's rounds takes its backlog at once instead of one job per round.
 fn wire_take_updates[C: send](mut st: WireLoop[C], mut service: Box[Service[C]], mut updates: List[
     Update]) {
-    let wakes = wire_take_queued(mut st.mail, mut st.run, WIRE_OWNER_INBOX, mut updates, mut st.held)
+    let wakes = wire_take_queued(mut st.mail, mut st.run, WIRE_OWNER_INBOX, mut updates,
+        mut st.held)
     if wakes != 0u64 {
         let _ = (st.apply_input)(mut service.context, mut st.work, WDrained)
     }
@@ -1011,7 +1027,9 @@ fn wire_take_queued(mut mail: Deque[WireEvent], mut run: u64, capacity: u64, mut
 }
 
 // Installs the Hello binding's result and joins the session to the ledger.
-fn wire_owner_hello[C: send](mut st: WireLoop[C], take held: Box[Service[C]], mut shared: WireShared[C], take result: Result[Caller, BindRefusal]) -> Option[Box[Service[C]]] {
+fn wire_owner_hello[C: send](mut st: WireLoop[C], take held: Box[Service[C]],
+    mut shared: WireShared[C], take result: Result[Caller, BindRefusal]) -> Option[Box[Service[
+    C]]] {
     let caller = match take result {
         Ok(take caller) => take caller,
         Error(why) => {
@@ -1030,7 +1048,8 @@ fn wire_owner_hello[C: send](mut st: WireLoop[C], take held: Box[Service[C]], mu
         },
     }
     let for_window: Caller = clone(caller)
-    let AllocatedState(service: take restored, status: take status) = match shared_allocate(shared, take held, AcceptHello(take caller)) {
+    let AllocatedState(service: take restored, status: take status) = match shared_allocate(shared,
+        take held, AcceptHello(take caller)) {
         Some(take returned) => take returned,
         None => return None,
     }
@@ -1069,8 +1088,8 @@ fn wire_owner_hello[C: send](mut st: WireLoop[C], take held: Box[Service[C]], mu
 }
 
 // The call's grant backs its decoded input, reply and deadline state.
-fn wire_owner_call[C: send](mut st: WireLoop[C], take held: Box[Service[C]], mut shared: WireShared[C], take input: WireCallInput) -> Option[(Box[Service[C]], Option[
-  Frame])] {
+fn wire_owner_call[C: send](mut st: WireLoop[C], take held: Box[Service[C]], mut shared: WireShared[
+    C], take input: WireCallInput) -> Option[(Box[Service[C]], Option[Frame])] {
     let mut service = take held
     let mut pending = take input
     loop {
@@ -1213,8 +1232,7 @@ fn wire_clear_reclaim[C: send](mut st: WireLoop[C]) {
     st.credit_end = None
 }
 
-fn wire_credit_sent[C: send](mut st: WireLoop[C], mut shared: WireShared[C],
-  sent: CreditUpdate) {
+fn wire_credit_sent[C: send](mut st: WireLoop[C], mut shared: WireShared[C], sent: CreditUpdate) {
     let elapsed_from = host.mono_ns(st.clock)
     let before = st.credit_sent
     st.credit_sent = Some(sent)
@@ -1243,7 +1261,8 @@ fn wire_credit_sent[C: send](mut st: WireLoop[C], mut shared: WireShared[C],
 
 // Packs and offers the next data frame or the queued control frame, and arms
 // the close alarm once closing.
-fn wire_owner_send[C: send](mut st: WireLoop[C], mut service: Box[Service[C]], mut shared: WireShared[C], take outgoing: Option[Frame]) -> WireStep waits {
+fn wire_owner_send[C: send](mut st: WireLoop[C], mut service: Box[Service[C]],
+    mut shared: WireShared[C], take outgoing: Option[Frame]) -> WireStep waits {
     let mut data_frame: Option[(Bytes, bool, Option[u64], Option[CreditUpdate])] = None
     // Outbound delivery is the second check: nothing reaches the client past expiry.
     let _ = wire_auth_lapsed(mut st)
@@ -1348,8 +1367,8 @@ fn wire_owner_send[C: send](mut st: WireLoop[C], mut service: Box[Service[C]], m
         if let Some((take packed, welcome, check, credit)) = take data_frame {
             // The Front learns a grant before the frame that tells the peer of it.
             if let Some(issued) = credit {
-                if !queue_front_output(st.front.output, Bound(st.front.session,
-                    issued.grant.calls, issued.grant.byte_count)) {
+                if !queue_front_output(st.front.output, Bound(st.front.session, issued.grant.calls,
+                    issued.grant.byte_count)) {
                     return Stop(Ok(()))
                 }
             }
@@ -1395,21 +1414,36 @@ fn wire_owner_write[C: send](mut st: WireLoop[C], take u: WireUnit) waits {
             }
             st.unit = Some(EventOctet(box.new(EventFrame(packet: take frame, instances: take stamps,
                 check: option.unwrap(take check))), take report))
-            wire_hand_unit(mut st, b"\x82")
+            wire_hand_unit(mut st, b"\x82", true)
         },
         None => {
             st.unit = Some(Whole(take report))
-            wire_hand_unit(mut st, take frame)
+            wire_hand_unit(mut st, take frame, true)
         },
     }
 }
 
 // No private byte leaves for a binding that lapsed or a guard that was revoked. The
-// Front holds the unit to the binding's expiry and reports it written.
-fn wire_hand_unit[C: send](mut st: WireLoop[C], take data: Bytes) waits {
-    if std.stream_watch.revoked(st.auth_guard, st.clock) || std.stream.auth_lapsed(st.clock,
-        st.auth_end) {
-        st.done = Some(wire_event(Ended(4401u16)));
+// Front holds the unit to the binding's expiry and reports it written. A refusal found
+// here drops the unit unhanded and ends the session as the owner's other checks do:
+// the same Close (4402 or 4401) and the same cause. A unit that continues a frame
+// already begun (`starts_frame` false) cannot be followed by a Close, so the session
+// ends there with that cause alone.
+fn wire_hand_unit[C: send](mut st: WireLoop[C], take data: Bytes, starts_frame: bool) waits {
+    if let Some((code, _)) = auth_refusal(st.auth_guard, st.clock, st.auth_end) {
+        if !starts_frame {
+            st.done = Some(wire_event(Ended(code)));
+            return
+        }
+        st.unit = None
+        st.credit_write = None
+        st.busy = false
+        let refused: WireInput = if code == 4402u16 {
+            AuthRevoked
+        } else {
+            AuthExpired
+        }
+        st.done = Some(wire_event(take refused));
         return
     }
     if !queue_front_output(st.front.output, Unit(st.front.session, st.auth_end, take data)) {

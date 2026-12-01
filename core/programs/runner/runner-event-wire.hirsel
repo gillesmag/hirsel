@@ -123,8 +123,9 @@ fn allocate_event_wire[G: send, H: shareable + inert + send](take installed: Reg
 // Both Batch and Reset start with the same FIN/binary octet, and the Front holds
 // only that public octet. Once the transport accepted it, the owner chooses which
 // frame to finish.
-fn finish_event_prefix[C: send](mut st: WireLoop[C], mut service: Box[Service[C]], shared: WireShared[C], take held: Box[EventFrame], take report: Option[Sender[u64]]) -> Result[(),
-    std.wsock.Error] waits {
+fn finish_event_prefix[C: send](mut st: WireLoop[C], mut service: Box[Service[C]],
+    shared: WireShared[C], take held: Box[EventFrame], take report: Option[Sender[u64]]) -> Result[
+    (), std.wsock.Error] waits {
     let (take original, take selected) = decide_event_suffix(box.unbox(take held), mut service,
         mut st.work)?
     let packet = match take selected {
@@ -141,14 +142,13 @@ fn finish_event_prefix[C: send](mut st: WireLoop[C], mut service: Box[Service[C]
     let mut suffix: Bytes = list.with_capacity(list.len(packet) - 1u64)
     list.append(mut suffix, list.slice(packet, 1u64, list.len(packet)))
     st.unit = Some(Whole(take report))
-    wire_hand_unit(mut st, take suffix)
+    wire_hand_unit(mut st, take suffix, false)
     Ok(())
 }
 
 fn decide_event_suffix[C: send](take starting: EventFrame, mut service: Box[Service[C]],
     mut work: WireWork) -> Result[(Bytes, Option[Frame]), std.wsock.Error] {
-    let EventFrame(packet: take original, instances: take stamps, check: take check) =
-        take starting
+    let EventFrame(packet: take original, instances: take stamps, check: take check) = take starting
     let permitted = release_load(check.round, check.fence, check.version)
     let advance_wire = service.step
     let selected = advance_wire(mut service.context, mut work, WEventPrefix(permitted,

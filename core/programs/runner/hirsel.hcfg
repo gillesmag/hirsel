@@ -237,6 +237,8 @@ pkg_v1.Package(
             ("runner@1/runner_calls/lifecycle_deny_before_service", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/lifecycle_force_and_reopen", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/lifecycle_close_causes", TestRun(root_limit: Some(1342177280))),
+            ("runner@1/runner_calls/watched_wire_closes_on_revocation", TestRun(root_limit: Some(1342177280))),
+            ("runner@1/runner_calls/watched_wire_closes_on_revocation_at_write", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/lifecycle_mixed_transport_storm", TestRun(root_limit: Some(268435456))),
             ("runner@1/runner_calls/test_bind_granted", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/test_local_dial_parity", TestRun(root_limit: Some(1342177280))),

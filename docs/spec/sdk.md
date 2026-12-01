@@ -581,6 +581,27 @@ different Caller follows the Caller change rules above, and the anonymous
 issuer-1 reset to LocallyUnknown is unchanged. Calls queued in memory wait
 through `CredentialNeeded`.
 
+A watched binding's Caller can be revoked before any expiry (RUNNER-SPEC §3).
+The place then closes the socket with the private code 4402 `BindingRevoked`.
+This is not a credential recovery, and no client calls the credential source
+for it. The TypeScript client drops the revoked bytes, clears every public
+image, enters the `BindingRevoked` state, rejects outstanding call promises
+and a pending readiness with `BindingRevoked`, and opens no socket until an
+explicit `reconnect()`, which asks the source for the next Hello as a first
+connection does. Durable pending calls are retained. The native call client
+returns `BindingRevoked` from the operation that saw the close and from every
+later one: the application opens a new client to bind again. Room membership
+returns `BindingRevoked` and reopens only on `rejoin`. Swift ends as for 4403
+and reports 4402 through `lastCloseCode`. A probe that the place's bind reader
+did not answer closes with 4401 instead, because it says nothing about the
+Caller. Every check that finds the revocation before a frame begins sends the
+same Close 4402, whichever check sees it first. The one exception is a
+revocation found after part of a frame has been written: no Close can follow a
+partial frame, so the place ends the transport there and the client sees an
+abnormal closure (1006), which it handles as any lost connection. Its next
+Hello is then refused by the bind itself. HTTP 401 and the SSE `expired` event do not tell a revocation from an
+expiry.
+
 The native call client and Room membership use the same refusal-driven renewal.
 Treat the credential as opaque. The application supplies bytes for each Hello,
 and the Place binds them on the new connection. In Hirsel, pass `Anonymous`,

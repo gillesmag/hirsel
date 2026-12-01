@@ -73,8 +73,8 @@ pub fn reply_room(tx: store.Tx) -> u64 {
 
 // WIRE W3b. The service owns admission, dedup and outcomes.
 // Each owner holds the one publisher sender. Another transport calls the same dispatch.
-pub type ServiceInput: send = WAttach(Ip, WirePort, PublisherPost) | WClient(Frame, u64)
-    | WRunner(Notice) | WGrantedDone(Tick, Outcome) | WPrepared(Box[ServicePlan]) | WDrained | WSent
+pub type ServiceInput: send = WAttach(Ip, WirePort, PublisherPost) | WClient(Frame, u64) | WRunner(
+    Notice) | WGrantedDone(Tick, Outcome) | WPrepared(Box[ServicePlan]) | WDrained | WSent
     | WDropped | WEventPrefix(bool, List[(u32, u64)]) | WPoll(bool) | WClose(u64) | WForce
 
 pub type Service[C: send]: send {
@@ -143,13 +143,12 @@ fn port_send(port: WirePort, take sent: WireEvent) -> Result[(), Closed[WireEven
 }
 
 type WireInput: send = CreditWake | CreditExpired(u64) | RegrantRoom | BellRoom(RoomBell)
-    | RoomPassDone | Input(Frame, u64, Deque[CreditParts], Option[WireScratch]) | FromRunner(
-    Notice) | HelloBound(Result[LiveBinding, BindRefusal], Option[StreamTime]) | GrantedDone(Tick,
-    Outcome) | JoinReady | HeadRetry | Decided | HelloExpired | AuthExpired | Published(Frame) | Control(u8, Box[
-    std.websocket.Control]) | Sent | Dropped
-    | ReadClosed(CloseCause, Box[std.websocket.Control], Option[Box[std.wsock.Reader]])
-    | FrontGone(CloseCause) | Ended(u16) | DrainWake
-    | RetireWire | HttpStream(std.stream.Delivery)
+    | RoomPassDone | Input(Frame, u64, Deque[CreditParts], Option[WireScratch]) | FromRunner(Notice)
+    | HelloBound(Result[LiveBinding, BindRefusal], Option[StreamTime]) | GrantedDone(Tick, Outcome)
+    | JoinReady | HeadRetry | Decided | HelloExpired | AuthExpired | AuthRevoked | Published(Frame)
+    | Control(u8, Box[std.websocket.Control]) | Sent | Dropped | ReadClosed(CloseCause, Box[
+    std.websocket.Control], Option[Box[std.wsock.Reader]]) | FrontGone(CloseCause) | Ended(u16)
+    | DrainWake | RetireWire | HttpStream(std.stream.Delivery)
 
 type WirePacket: send = Fragment | Decoded(Frame, u64, Deque[CreditParts], Option[WireScratch])
     | Pinged(Box[std.websocket.Control]) | Ponged | PeerClosed(Box[std.websocket.Control])
@@ -333,9 +332,9 @@ fn wire_preflight(prefix: u64, have: u64, total: u64, text: bool, remaining: Cre
 
 // One whole message: its frame, the credit halves of a Call's items, and the scratch
 // claim that backed it.
-fn wire_message(payload: Bytes, at: u64, clock: Clock, epoch: u64, return_to: Sender[
-    CreditRelease], take scratch: Option[WireScratch], mut ledger: PlaceCredit) -> Result[Option[
-    WirePacket], std.wsock.Error] {
+fn wire_message(payload: Bytes, at: u64, clock: Clock, epoch: u64, return_to: Sender[CreditRelease],
+    take scratch: Option[WireScratch], mut ledger: PlaceCredit) -> Result[Option[WirePacket],
+    std.wsock.Error] {
     let remaining = credit_available(ledger, epoch)
     match wire_decode(payload, remaining) {
         Ok((take frame, charge)) => {
@@ -386,8 +385,8 @@ fn wire_message_scratch(payload: Bytes, epoch: u64, frame_max: u64, return_to: S
     if wire_scratch_room(ledger, epoch) < reserved {
         return Error(Protocol(1013u16))
     }
-    let claim = WireScratch(to: channel.sender(return_to), epoch: epoch, byte_count: reserved) ?=>
-        |_| Protocol(1013u16)
+    let claim = WireScratch(to: channel.sender(return_to), epoch: epoch,
+        byte_count: reserved) ?=> |_| Protocol(1013u16)
     wire_scratch_add(mut ledger, epoch, reserved)
     Ok(Some(take claim))
 }
@@ -420,8 +419,7 @@ fn shared_join[C: send](mut shared: WireShared[C], take owner: CreditOwner, call
         shared.ledger.limit.calls = order.min(sample.stream_max, shared.window.calls)
         shared.ledger.caller_max = sample.caller_max
     }
-    let item_max = credit_item_maximum(shared.ledger, shared.maximum, reply_slots_max(
-        reply_bounds))
+    let item_max = credit_item_maximum(shared.ledger, shared.maximum, reply_slots_max(reply_bounds))
     let (actual, refusal) = bounded_window_want(want, item_max)
     let mut named: Bytes = list.new()
     let _ = caller_key(caller, mut named)
@@ -441,8 +439,7 @@ fn shared_released[C: send](mut shared: WireShared[C], take filled: List[CreditR
                 let item = (released.epoch, released.sequence)
                 if let Some(_) = map.remove(mut shared.settling, item) {
                     credit_finished(mut shared.ledger, released.epoch, CreditAmount(calls: 1u64,
-                        byte_count: int.widen(released.byte_count)), int.widen(
-                        released.reply_max))
+                        byte_count: int.widen(released.byte_count)), int.widen(released.reply_max))
                     let _ = credit_publish_raises(mut shared.ledger, shared.owners, false)
                 } else {
                     map.insert(mut shared.settling, item, ())
@@ -484,8 +481,8 @@ fn shared_pack[C: send](shared: WireShared[C], take frame: Frame, take tapes: Li
 fn shared_allocate[C: send](shared: WireShared[C], take owned: Box[Service[C]],
     take plan: ServiceAllocation) -> Option[AllocatedState[C]] {
     let ran = bound bytes shared.service_bytes {
-        let (wire_slot, job): (Sender[ServiceAllocationJob[C]], Receiver[ServiceAllocationJob[
-            C]]) = channel.new(1u64)
+        let (wire_slot, job): (Sender[ServiceAllocationJob[C]], Receiver[ServiceAllocationJob[C]]) =
+            channel.new(1u64)
         let _ = channel.try_send(wire_slot, ServiceAllocationJob(service: take owned,
             plan: take plan))
         isolate(scoped fn() -> Option[AllocatedState[C]] {
@@ -639,8 +636,7 @@ fn wire_credit_budget(c: WireConfig, pool_bytes: u64, sessions: u64, window: ope
 // brings freed credit halves back to the session task reading `to`.
 fn wire_shared[C: send](tasks: Tasks, c: WireConfig, clock: Clock, n: u64, sessions: u64,
     window: operator.Window, to: Sender[ServeInput], take allocate: own[send] fn(mut C,
-    take ServiceAllocation) -> Result[ServicePlan, u16]) -> Result[WireShared[C],
-    std.wsock.Error] {
+    take ServiceAllocation) -> Result[ServicePlan, u16]) -> Result[WireShared[C], std.wsock.Error] {
     let return_capacity = wire_return_capacity(c, n, sessions, window.calls)
     let fixed = wire_return_fixed(return_capacity)
     if fixed > n {
@@ -658,12 +654,11 @@ fn wire_shared[C: send](tasks: Tasks, c: WireConfig, clock: Clock, n: u64, sessi
         c.n_granted)
     let initial = CreditAmount(calls: 0u64, byte_count: window.byte_count)
     let encoder = std.wsock.outbound(Server, c.socket, None)?
-    Ok(WireShared(ledger: place_credit(initial, 0u64, backing, session_backing),
-        owners: map.new(), settling: map.new(), encoder: encoder, sessions,
-        maximum: wire_window_item(c.socket.max_frame, window.byte_count),
-        frame_max: c.socket.max_frame, clock: clock, service_bytes: wire_service_job_bytes(c),
-        window, releases: take releases, reuse: take reuse, relay: take relay,
-        allocate: take allocate))
+    Ok(WireShared(ledger: place_credit(initial, 0u64, backing, session_backing), owners: map.new(),
+        settling: map.new(), encoder: encoder, sessions, maximum: wire_window_item(
+        c.socket.max_frame, window.byte_count), frame_max: c.socket.max_frame, clock: clock,
+        service_bytes: wire_service_job_bytes(c), window, releases: take releases,
+        reuse: take reuse, relay: take relay, allocate: take allocate))
 }
 
 // What the session has at the Front until its Sent: a whole frame, with the

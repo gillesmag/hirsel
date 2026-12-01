@@ -26,7 +26,7 @@
  * @typedef {'Fenced' | 'StorageUnavailable' | 'Closed'} Stopped
  */
 /**
- * @typedef {(Dormant & {tag: 'Backoff' | 'Incompatible' | 'ConnectDenied'}) | (Epoch & {tag: 'Unbound'; backoff: number})} Reconnectable
+ * @typedef {(Dormant & {tag: 'Backoff' | 'Incompatible' | 'ConnectDenied'}) | (Epoch & {tag: 'Unbound' | 'BindingRevoked'; backoff: number})} Reconnectable
  */
 /**
  * @typedef {'LocallyUnknown'} LostCall
@@ -37,7 +37,7 @@
   | (Dormant & {tag: 'Ready'; welcomedAt: number; version: bigint; attempts: Map<number, Lane>})} Connection
  */
 /**
- * @typedef {({tag: 'ConnectDenied'} | {tag: 'Transient'} | {tag: 'Incompatible'; code: number} |
+ * @typedef {({tag: 'ConnectDenied'} | {tag: 'BindingRevoked'} | {tag: 'Transient'} | {tag: 'Incompatible'; code: number} |
   {tag: 'CredentialLost'}) & {closeCode?: number}} Loss
  */
 /**
@@ -72,7 +72,7 @@
  * @typedef {| {tag: 'CancelTimers' | 'ClearSubscriptions' | 'CloseSocket' | 'OpenSocket' | 'SendHello' | 'ResetReady' | 'ContinueFrame'}
   | {tag: 'RecordLoss'; closeCode?: number}
   | {tag: 'Begin' | 'SendPending'}
-  | {tag: 'State'; state: 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'CredentialNeeded' | 'Incompatible' | 'Unbound' | 'SubjectTooLong' | Stopped}
+  | {tag: 'State'; state: 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'BindingRevoked' | 'CredentialNeeded' | 'Incompatible' | 'Unbound' | 'SubjectTooLong' | Stopped}
   | {tag: 'RefreshCredential'}
   | {tag: 'BindWelcome'; frame: Welcome}
   | {tag: 'Credit'; frame: Extract<Frame, {tag: 'Credit'}>}
@@ -114,7 +114,8 @@ export const canReconnect = (/**
  * @param {Phase} phase
  * @returns {phase is Reconnectable}
  */
-(phase) => phase.tag === 'Backoff' || phase.tag === 'Incompatible' || phase.tag === 'ConnectDenied' || phase.tag === 'Unbound');
+(phase) => phase.tag === 'Backoff' || phase.tag === 'Incompatible' || phase.tag === 'ConnectDenied' ||
+    phase.tag === 'Unbound' || phase.tag === 'BindingRevoked');
 export const credential = (/**
  * @param {Phase} phase
  * @returns {Uint8Array | undefined}
@@ -161,6 +162,10 @@ function lose(phase, loss, ctx) {
     switch (loss.tag) {
         case 'ConnectDenied':
             return change({ tag: 'ConnectDenied', epoch, backoff, credential }, ...teardown, { tag: 'State', state: 'ConnectDenied' }, { tag: 'RejectCalls', code: 'ConnectDenied' }, { tag: 'RejectReady', code: 'ConnectDenied' });
+        // The place said this binding is no longer allowed (Close 4402). The revoked bytes are
+        // dropped and the credential source is not asked: only an explicit reconnect binds again.
+        case 'BindingRevoked':
+            return change({ tag: 'BindingRevoked', epoch, backoff }, ...teardown, { tag: 'State', state: 'BindingRevoked' }, { tag: 'RejectCalls', code: 'BindingRevoked' }, { tag: 'RejectReady', code: 'BindingRevoked' });
         case 'Transient':
             return change({ tag: 'Backoff', epoch, backoff: nextBackoff(backoff), credential }, ...teardown, { tag: 'ArmBackoff', maxMs: backoff }, { tag: 'State', state: 'Backoff' });
         case 'Incompatible': {
@@ -186,6 +191,8 @@ function socketLoss(phase, code) {
         return { tag: 'ConnectDenied', closeCode: code };
     if (code === 4401)
         return { tag: 'CredentialLost', closeCode: code };
+    if (code === 4402)
+        return { tag: 'BindingRevoked', closeCode: code };
     if (code === 1008 && phase.tag !== 'Ready' && phase.tag !== 'Placing')
         return { tag: 'CredentialLost', closeCode: code };
     if (code === 1007 || code === 1008 || code === 1009)

@@ -53,7 +53,7 @@ fn authentication_close(payload: &[u8]) -> bool {
     let Some(&[high, low]) = payload.get(..2) else {
         return false;
     };
-    matches!(u16::from_be_bytes([high, low]), 1008 | 4401)
+    matches!(u16::from_be_bytes([high, low]), 1008 | 4401 | 4402)
 }
 
 impl Session {

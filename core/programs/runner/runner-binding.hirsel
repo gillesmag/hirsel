@@ -935,21 +935,33 @@ pub fn copy_bind_grant[G: send](supplied: Option[BindGrant[G]]) -> Option[BindGr
     }
 }
 
-// Latches the binding's expiry: at or past it the session closes with 4401
-// AuthExpired and no further data frame is admitted or written.
+// Why a guarded or expiring session may carry no further private byte. A bind-reader
+// answer of "no longer allowed" is 4402 `BindingRevoked`. A lapsed expiry, and a probe
+// that got no answer, is 4401 `AuthExpired`: the client may bind again.
+fn auth_refusal(check: Option[std.stream_watch.Guard], c: Clock, end: Option[u64]) -> Option[(u16,
+    CloseCause)] waits {
+    match std.stream_watch.verdict(check, c) {
+        Revoked => Some((4402u16, Revoked)),
+        Unanswered => Some((4401u16, AuthExpired)),
+        Live => if std.stream.auth_lapsed(c, end) {
+            Some((4401u16, AuthExpired))
+        } else {
+            None
+        },
+    }
+}
+
+// Latches the end of the binding: once it is revoked or at its expiry the session
+// closes with 4402 or 4401 and no further data frame is admitted or written.
 fn wire_auth_lapsed[C: send](mut st: WireLoop[C]) -> bool waits {
     if st.closing {
         return false
     }
-    if std.stream_watch.revoked(st.auth_guard, st.clock) {
-        wire_owner_refuse(mut st, 4401u16)
-        return true
-    }
-    match st.auth_end {
-        Some(end) if host.wall_ms(st.clock) >= end => {
-            wire_owner_refuse(mut st, 4401u16)
+    match auth_refusal(st.auth_guard, st.clock, st.auth_end) {
+        Some((code, _)) => {
+            wire_owner_refuse(mut st, code)
             true
         },
-        _ => false,
+        None => false,
     }
 }

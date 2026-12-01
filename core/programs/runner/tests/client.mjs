@@ -1021,6 +1021,28 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       assert.equal(h.server.sockets.length,ending==='refused'?2:1,ending);
     }
   };
+  // bug: a binding the place revoked (Close 4402) is treated as an expired credential, so the
+  // client asks the credential source and binds the revoked Caller again instead of reporting it.
+  // oracle: docs/spec/sdk.md "Binding revoked": the state is `BindingRevoked`, images clear,
+  // outstanding calls reject with that code, and the source is asked only by an explicit reconnect.
+  tests.binding_revoked_asks_no_credential=async()=>{
+    const c=source(),states=[];
+    const h=await setup(new Memory(),{credential:c.fn});h.client.observeState((state,code)=>states.push([state,code]));
+    await c.give(0,credential);await ready(h);
+    const changes=[];observeSubscription(h.client,want,bytes(1),(_,change)=>changes.push(change));await settle();
+    h.server.emit(h.server.sockets[0],batch(1n,[complete(0,[row(0,1,1)])]));await settle();
+    const answer=h.client.call(want,bytes(7),x=>x);await settle();
+    const refused=assert.rejects(answer,{code:'BindingRevoked'}),seen=changes.length;
+    h.server.close(h.server.sockets[0],4402);
+    await refused;await settle();
+    assert(changes.length>seen,'the public image clears when the revocation is observed');
+    assert.equal(h.client.state,'BindingRevoked');assert.deepEqual(states.at(-1),['BindingRevoked',4402]);
+    await h.time.advance(120000);
+    assert.equal(c.asks.length,1,'a revoked binding never asks the credential source');
+    assert.equal(h.server.sockets.length,1,'a revoked binding never reconnects by itself');
+    h.client.reconnect();await settle();
+    assert.equal(c.asks.length,2);assert.equal(h.server.sockets.length,1,'the revoked bytes are never sent again');
+  };
   // WS and HTTP refusals share one refresh in flight; a refresh that settles after close is discarded.
   tests.refresh_shared_and_discarded_after_close=async()=>{
     const c=source(),states=[];let replies=[];

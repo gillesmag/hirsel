@@ -232,6 +232,7 @@ pub fn start_text(problem: StartError) -> String {
                 PeerLost => " (PeerLost) ",
                 TimedOut => " (TimedOut) ",
                 AuthExpired => " (AuthExpired) ",
+                Revoked => " (Revoked) ",
                 Draining => " (Draining) ",
                 Protocol => " (Protocol) ",
                 Orphaned => " (Orphaned) "

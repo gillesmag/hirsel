@@ -48,7 +48,7 @@ fn hooked_session[G: send, H: shareable + inert + send](r: Registry[G, H], sent_
     sent_by
 }
 
-pub type CloseCause: codec + shareable + cross = Clean | PeerLost | TimedOut | AuthExpired
+pub type CloseCause: codec + shareable + cross = Clean | PeerLost | TimedOut | AuthExpired | Revoked
     | Draining | Protocol | Orphaned
 
 type ConnectHook[H]: shareable + send {
