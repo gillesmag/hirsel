@@ -1,6 +1,7 @@
 //! Versioned toolchain-owned data schemas and their generated Rust projections.
 pub use hirsel_data::Report;
 pub mod launch;
+pub mod rules;
 mod vector;
 pub use vector::{compose as vector_package, compose_static as vector_static_package};
 
@@ -15,6 +16,12 @@ pub trait Config: Sized {
     fn from_value(value: &Value) -> Option<Self>;
     fn read(bytes: &[u8], limits: Limits) -> Result<Self, Report> {
         let document = hirsel_data::decode(bytes, &[Self::schema()], limits)?;
+        Ok(Self::from_value(&document.value).expect("schema-generated projection"))
+    }
+    /// [`hirsel_data::structure`]: build tooling's discovery read, which runs
+    /// no validation rule.
+    fn structure(bytes: &[u8]) -> Result<Self, Report> {
+        let document = hirsel_data::structure(bytes, &[Self::schema()], Limits::default())?;
         Ok(Self::from_value(&document.value).expect("schema-generated projection"))
     }
 }
@@ -56,6 +63,39 @@ impl pkg_v1::Compute {
 #[cfg(test)]
 mod tests;
 
+/// A built-in root that declares a validation hook, with its module's joined
+/// schema source: what `hirsel builtin-rules` compiles into
+/// `rules/<module>.<root>.witness`.
+pub struct HookedRoot {
+    pub module: &'static str,
+    pub root: &'static str,
+    pub source: String,
+}
+
+/// Every hooked built-in root, reading the schema sources under `schemas`
+/// (this crate's `schemas` directory in a checkout).
+pub fn hooked_roots(schemas: &std::path::Path) -> std::io::Result<Vec<HookedRoot>> {
+    let mut hooked = Vec::new();
+    for &(module, roots, with_grants) in rules::MODULES {
+        let mut source = String::new();
+        for part in rules::parts(module, with_grants) {
+            source.push_str(&std::fs::read_to_string(schemas.join(part))?);
+        }
+        for &root in roots {
+            let schema = Descriptor::lower(module, &source, root)
+                .map_err(|e| std::io::Error::other(format!("{module}.{root}: {e}")))?;
+            if schema.hooked().is_some() {
+                hooked.push(HookedRoot {
+                    module,
+                    root,
+                    source: source.clone(),
+                });
+            }
+        }
+    }
+    Ok(hooked)
+}
+
 pub fn read_bounded(input: impl std::io::Read) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
     let mut bytes = Vec::new();
@@ -75,28 +115,34 @@ pub fn read_file<T: Config>(path: &std::path::Path) -> Result<T, Box<dyn std::er
 pub fn export(
     path: &std::path::Path,
     roots: &[&Descriptor],
-    mut out: impl std::io::Write,
+    out: impl std::io::Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let bytes = read_bounded(std::fs::File::open(path)?)?;
-    let document = hirsel_data::decode(&bytes, roots, Limits::default())?;
+    write_projection(hirsel_data::decode(&bytes, roots, Limits::default())?, out)
+}
+
+/// [`export`] for the host bootstrap exporter, which discovers the build
+/// graph before any toolchain exists: the structural read, no rules
+/// ([`hirsel_data::structure`]).
+pub fn export_structure(
+    path: &std::path::Path,
+    roots: &[&Descriptor],
+    out: impl std::io::Write,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let bytes = read_bounded(std::fs::File::open(path)?)?;
+    write_projection(
+        hirsel_data::structure(&bytes, roots, Limits::default())?,
+        out,
+    )
+}
+
+fn write_projection(
+    document: Document<'_>,
+    mut out: impl std::io::Write,
+) -> Result<(), Box<dyn std::error::Error>> {
     serde_json::to_writer(&mut out, &document.projection())?;
     out.write_all(b"\n")?;
     Ok(())
-}
-
-pub fn package_document(
-    bytes: &[u8],
-    is_workspace: &mut bool,
-) -> Result<Document<'static>, Report> {
-    hirsel_data::decode_with_root(
-        bytes,
-        &[pkg_v1::Package::schema(), pkg_v1::Workspace::schema()],
-        Limits {
-            diagnostics: Limits::default().collection,
-            ..Limits::default()
-        },
-        &mut |s| *is_workspace = s.root() == "Workspace",
-    )
 }
 
 /// The package record's `min_hirsel`, `name` and `version`, read before schema

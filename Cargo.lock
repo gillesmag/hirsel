@@ -1096,6 +1096,7 @@ dependencies = [
 name = "hirsel-config-schema"
 version = "0.1.0"
 dependencies = [
+ "hirsel-core-eval",
  "hirsel-core-layout",
  "hirsel-data",
  "hirsel-guard",
@@ -1655,11 +1656,13 @@ dependencies = [
  "hirsel-bundled",
  "hirsel-compiler",
  "hirsel-config-schema",
+ "hirsel-core-eval",
  "hirsel-core-ids",
  "hirsel-core-ir",
  "hirsel-core-net",
  "hirsel-core-resolve",
  "hirsel-core-syntax",
+ "hirsel-data",
  "hirsel-guard",
  "hirsel-host-tools",
  "hirsel-http",

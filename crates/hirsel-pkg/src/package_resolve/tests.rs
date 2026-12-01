@@ -150,6 +150,63 @@ fn compiler_pin_preserves_package_content_and_lock() {
 /// Catches a loader that applies the schema before the minimum, so a package
 /// written for a later Hirsel reports `unknown field` instead of naming the
 /// upgrade, and one that refuses a minimum a local build or a later core meets.
+/// The package description rule (`pkg_v1.check_package`), read through the
+/// manifest reader. Oracle: packages.md's "a nonempty single line" with
+/// Unicode's tables: White_Space alone is blank, and a Cc character (U+0000 to
+/// U+001F, U+007F to U+009F) breaks the line. Bugs: a trim that knows only
+/// ASCII spaces, a control check that stops at C0 or misses DEL, a rule that
+/// refuses interior spacing or non-ASCII text, or a reader that skips the
+/// rule on a workspace's root package.
+#[test]
+fn package_description_is_a_nonempty_single_line() {
+    use crate::package_manifest::Manifest;
+
+    let path = std::path::Path::new("app/hirsel.hcfg");
+    let package = |description: &str| {
+        format!(
+            "pkg_v1.Package(name: \"fixture.test/demo\", version: \"2.1.0\", min_hirsel: \"0.4.4\", \
+             charge: ChargeV1, sources: [(\"demo.hirsel\", \"demo\")], dependencies: [], \
+             description: {description})"
+        )
+    };
+    let refused = "description is not a nonempty single line";
+    for (description, expected) in [
+        ("None", None),
+        (r#"Some("Fast caf\u{e9} parser, v2")"#, None),
+        (r#"Some("a\u{a0}b\u{3000}c")"#, None),
+        (r#"Some("")"#, Some(refused)),
+        (r#"Some("   ")"#, Some(refused)),
+        (r#"Some("\u{3000}\u{a0}")"#, Some(refused)),
+        (r#"Some("first\nsecond")"#, Some(refused)),
+        (r#"Some("tab\there")"#, Some(refused)),
+        (r#"Some("del\u{7f}")"#, Some(refused)),
+        (r#"Some("next\u{85}line")"#, Some(refused)),
+        (r#"Some("end\u{9f}")"#, Some(refused)),
+    ] {
+        let member = package(description);
+        let workspace = format!(
+            "pkg_v1.Workspace(members: [], root_package: Some({}))",
+            member.trim_start_matches("pkg_v1.")
+        );
+        for manifest in [member, workspace] {
+            let result = Manifest::parse(manifest.as_bytes(), path);
+            match expected {
+                None => {
+                    if let Err(error) = result {
+                        panic!("{manifest}\n{error}");
+                    }
+                }
+                Some(expected) => {
+                    let error = result
+                        .err()
+                        .unwrap_or_else(|| panic!("{manifest} was accepted"));
+                    assert!(error.contains(expected), "{manifest}\n{error}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn minimum_hirsel_is_read_before_the_schema() {
     use crate::package_manifest::Manifest;

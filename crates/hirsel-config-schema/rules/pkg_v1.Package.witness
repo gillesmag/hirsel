@@ -1,0 +1,4614 @@
+hirsel.builtin.rules.v1
+source 748f916892fc579baa952342a75309df76bac4720b098d55fb82141763a8833c
+witness 22865
+13073
+[1,"pkg_v1",[{"module":"pkg_v1","name":"Package","body":{"Record":[{"name":"toolchain","shape":{"Option":{"Named":1}},"default":null},{"name":"name","shape":{"Scalar":"String"},"default":null},{"name":"version","shape":{"Scalar":"String"},"default":null},{"name":"min_hirsel","shape":{"Scalar":"String"},"default":""},{"name":"description","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"stated_loops","shape":{"Option":{"Scalar":"Bool"}},"default":null},{"name":"charge","shape":{"Named":2},"default":null},{"name":"sources","shape":{"Map":{"Scalar":"String"}},"default":null},{"name":"dependencies","shape":{"Map":{"Named":3}},"default":null},{"name":"program","shape":{"Option":{"Named":6}},"default":null},{"name":"compute_exports","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null},{"name":"compute_state","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"compute","shape":{"Option":{"Named":13}},"default":null},{"name":"guest_archives","shape":{"Option":{"Map":{"Scalar":"String"}}},"default":null},{"name":"build","shape":{"Option":{"Named":14}},"default":null},{"name":"place","shape":{"Option":{"Named":15}},"default":null},{"name":"tests","shape":{"Option":{"Named":16}},"default":null},{"name":"foreign","shape":{"Option":{"Map":{"Named":21}}},"default":null},{"name":"selections","shape":{"Option":{"Map":{"Named":23}}},"default":null},{"name":"schemas","shape":{"Option":{"Map":{"Scalar":"String"}}},"default":null}]},"validate":"check_package"},{"module":"pkg_v1","name":"ToolchainPin","body":{"Record":[{"name":"request","shape":{"Scalar":"String"},"default":null},{"name":"release","shape":{"Scalar":"String"},"default":null},{"name":"record_sha256","shape":{"Scalar":"String"},"default":null}]}},{"module":"pkg_v1","name":"Charge","body":{"Sum":[{"name":"ChargeV1","fields":{"Positional":[]}},{"name":"WorkspaceCharge","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Dependency","body":{"Sum":[{"name":"Toolchain","fields":{"Labelled":[{"name":"package","shape":{"Scalar":"String"},"default":null},{"name":"major","shape":{"Scalar":"U32"},"default":null},{"name":"authority","shape":{"List":{"Named":4}},"default":null}]}},{"name":"Path","fields":{"Labelled":[{"name":"package","shape":{"Scalar":"String"},"default":null},{"name":"major","shape":{"Scalar":"U32"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null},{"name":"authority","shape":{"List":{"Named":4}},"default":null}]}},{"name":"Published","fields":{"Labelled":[{"name":"package","shape":{"Scalar":"String"},"default":null},{"name":"major","shape":{"Scalar":"U32"},"default":null},{"name":"root","shape":{"Scalar":"String"},"default":null},{"name":"locator","shape":{"Named":5},"default":null},{"name":"authority","shape":{"List":{"Named":4}},"default":null}]}},{"name":"Inherit","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Capability","body":{"Sum":[{"name":"Args","fields":{"Positional":[]}},{"name":"Compiler","fields":{"Positional":[]}},{"name":"Clock","fields":{"Positional":[]}},{"name":"Random","fields":{"Positional":[]}},{"name":"Tasks","fields":{"Positional":[]}},{"name":"Stdin","fields":{"Positional":[]}},{"name":"Stdout","fields":{"Positional":[]}},{"name":"Stderr","fields":{"Positional":[]}},{"name":"Dir","fields":{"Positional":[]}},{"name":"Net","fields":{"Positional":[]}},{"name":"Exec","fields":{"Positional":[]}},{"name":"Foreign","fields":{"Positional":[]}},{"name":"Secret","fields":{"Positional":[]}},{"name":"Cred","fields":{"Positional":[]}},{"name":"Env","fields":{"Positional":[]}},{"name":"Process","fields":{"Positional":[]}},{"name":"Loader","fields":{"Positional":[]}},{"name":"Telemetry","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Locator","body":{"Sum":[{"name":"Store","fields":{"Positional":[]}},{"name":"Archive","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Url","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Git","fields":{"Labelled":[{"name":"url","shape":{"Scalar":"String"},"default":null},{"name":"rev","shape":{"Scalar":"String"},"default":null},{"name":"reference","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"dir","shape":{"Option":{"Scalar":"String"}},"default":null}]}},{"name":"Registry","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Program","body":{"Record":[{"name":"module","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"function","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"grants","shape":{"Option":{"List":{"Named":7}}},"default":null},{"name":"exports","shape":{"Option":{"Map":{"Named":11}}},"default":null}]}},{"module":"pkg_v1","name":"Grant","body":{"Sum":[{"name":"Dir","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"ScopedDir","fields":{"Labelled":[{"name":"kind","shape":{"Named":8},"default":null},{"name":"app","shape":{"Scalar":"String"},"default":null}]}},{"name":"Compiler","fields":{"Positional":[]}},{"name":"Clock","fields":{"Positional":[]}},{"name":"Random","fields":{"Positional":[]}},{"name":"Tasks","fields":{"Positional":[]}},{"name":"Stdin","fields":{"Positional":[]}},{"name":"Stdout","fields":{"Positional":[]}},{"name":"Stderr","fields":{"Positional":[]}},{"name":"Process","fields":{"Positional":[]}},{"name":"Net","fields":{"Positional":[{"Named":9}]}},{"name":"Env","fields":{"Positional":[{"List":{"Scalar":"String"}}]}},{"name":"Secret","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Named":10},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Cred","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Scalar":"String"},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Foreign","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Exec","fields":{"Labelled":[{"name":"policy","shape":{"Scalar":"String"},"default":null},{"name":"profiles","shape":{"List":{"Scalar":"String"}},"default":null}]}},{"name":"Loader","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"ReadOnlyDir","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Telemetry","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"DirectoryKind","body":{"Sum":[{"name":"ConfigDir","fields":{"Positional":[]}},{"name":"CacheDir","fields":{"Positional":[]}},{"name":"DataDir","fields":{"Positional":[]}},{"name":"StateDir","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"NetRule","body":{"Sum":[{"name":"Listen","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null}]}},{"name":"Connect","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null},{"name":"public_only","shape":{"Option":{"Scalar":"Bool"}},"default":null}]}},{"name":"UdpBind","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null}]}},{"name":"UdpSend","fields":{"Labelled":[{"name":"cidr","shape":{"Scalar":"String"},"default":null},{"name":"first_port","shape":{"Scalar":"U16"},"default":null},{"name":"last_port","shape":{"Scalar":"U16"},"default":null}]}},{"name":"UnixRoot","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixListen","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixConnect","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixBind","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"UnixSend","fields":{"Labelled":[{"name":"label","shape":{"Scalar":"String"},"default":null},{"name":"path","shape":{"Scalar":"String"},"default":null}]}},{"name":"Resolve","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Tls","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Binding","body":{"Sum":[{"name":"Environment","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"File","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"Export","body":{"Record":[{"name":"role","shape":{"Named":12},"default":null},{"name":"module","shape":{"Option":{"Scalar":"String"}},"default":null},{"name":"function","shape":{"Scalar":"String"},"default":null}]}},{"module":"pkg_v1","name":"Role","body":{"Sum":[{"name":"Replay","fields":{"Positional":[]}},{"name":"Publish","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"Compute","body":{"Record":[{"name":"memory_pages","shape":{"Scalar":"U32"},"default":128},{"name":"stack_bytes","shape":{"Scalar":"U32"},"default":1048576},{"name":"cleanup_bytes","shape":{"Scalar":"U32"},"default":16384}]}},{"module":"pkg_v1","name":"Build","body":{"Record":[{"name":"root_limit","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"recording","shape":{"Option":{"Scalar":"Bool"}},"default":null}]}},{"module":"pkg_v1","name":"Place","body":{"Record":[{"name":"n_place","shape":{"Option":{"Scalar":"U64"}},"default":null}]}},{"module":"pkg_v1","name":"Tests","body":{"Record":[{"name":"sources","shape":{"Map":{"Scalar":"String"}},"default":null},{"name":"root_limit","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"grants","shape":{"List":{"Named":7}},"default":null},{"name":"runs","shape":{"Map":{"Named":17}},"default":null},{"name":"refusals","shape":{"Option":{"List":{"Scalar":"String"}}},"default":null}]}},{"module":"pkg_v1","name":"TestRun","body":{"Record":[{"name":"root_limit","shape":{"Option":{"Scalar":"U64"}},"default":null},{"name":"grant_change","shape":{"Option":{"Named":18}},"default":null}]}},{"module":"pkg_v1","name":"GrantChange","body":{"Sum":[{"name":"ReplaceAll","fields":{"Positional":[{"List":{"Named":7}}]}},{"name":"ReplaceDirs","fields":{"Positional":[{"List":{"Named":19}}]}},{"name":"ReplaceNonDir","fields":{"Positional":[{"List":{"Named":20}}]}}]}},{"module":"pkg_v1","name":"Directory","body":{"Sum":[{"name":"Dir","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"ScopedDir","fields":{"Labelled":[{"name":"kind","shape":{"Named":8},"default":null},{"name":"app","shape":{"Scalar":"String"},"default":null}]}},{"name":"ReadOnlyDir","fields":{"Positional":[{"Scalar":"String"}]}}]}},{"module":"pkg_v1","name":"NonDirGrant","body":{"Sum":[{"name":"Compiler","fields":{"Positional":[]}},{"name":"Clock","fields":{"Positional":[]}},{"name":"Random","fields":{"Positional":[]}},{"name":"Tasks","fields":{"Positional":[]}},{"name":"Stdin","fields":{"Positional":[]}},{"name":"Stdout","fields":{"Positional":[]}},{"name":"Stderr","fields":{"Positional":[]}},{"name":"Process","fields":{"Positional":[]}},{"name":"Net","fields":{"Positional":[{"Named":9}]}},{"name":"Env","fields":{"Positional":[{"List":{"Scalar":"String"}}]}},{"name":"Secret","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Named":10},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Cred","fields":{"Labelled":[{"name":"parameter","shape":{"Scalar":"String"},"default":null},{"name":"source","shape":{"Scalar":"String"},"default":null},{"name":"policy","shape":{"Scalar":"String"},"default":null}]}},{"name":"Foreign","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Exec","fields":{"Labelled":[{"name":"policy","shape":{"Scalar":"String"},"default":null},{"name":"profiles","shape":{"List":{"Scalar":"String"}},"default":null}]}},{"name":"Loader","fields":{"Positional":[{"Scalar":"String"}]}},{"name":"Telemetry","fields":{"Positional":[]}}]}},{"module":"pkg_v1","name":"ForeignModule","body":{"Sum":[{"name":"Native","fields":{"Labelled":[{"name":"symbols","shape":{"Scalar":"String"},"default":null},{"name":"archives","shape":{"List":{"Named":22}},"default":null}]}},{"name":"Contained","fields":{"Labelled":[{"name":"symbols","shape":{"Scalar":"String"},"default":null},{"name":"file","shape":{"Scalar":"String"},"default":null},{"name":"sha256","shape":{"Scalar":"String"},"default":null}]}}]}},{"module":"pkg_v1","name":"ArchiveFile","body":{"Record":[{"name":"target","shape":{"Scalar":"String"},"default":null},{"name":"file","shape":{"Scalar":"String"},"default":null},{"name":"sha256","shape":{"Scalar":"String"},"default":null}]}},{"module":"pkg_v1","name":"Selection","body":{"Record":[{"name":"root","shape":{"Scalar":"String"},"default":null},{"name":"locator","shape":{"Named":5},"default":null}]}}]]64
+c3205057ccec5b2ac3c9500dffd7e805115bc58ecf361c153e5c6679386fbb9b6
+pkg_v124
+6
+pkg_v17
+Package0
+20
+9
+toolchain4
+6
+1
+0
+4
+name0
+6
+String0
+7
+version0
+6
+String0
+10
+min_hirsel0
+6
+String1
+2
+0
+11
+description4
+0
+6
+String0
+12
+stated_loops4
+0
+4
+bool0
+6
+charge6
+2
+0
+7
+sources3
+0
+6
+String0
+12
+dependencies3
+6
+3
+0
+7
+program4
+6
+6
+0
+15
+compute_exports4
+2
+0
+6
+String0
+13
+compute_state4
+0
+6
+String0
+7
+compute4
+6
+13
+0
+14
+guest_archives4
+3
+0
+6
+String0
+5
+build4
+6
+14
+0
+5
+place4
+6
+15
+0
+5
+tests4
+6
+16
+0
+7
+foreign4
+3
+6
+21
+0
+10
+selections4
+3
+6
+23
+0
+7
+schemas4
+3
+0
+6
+String0
+1
+13
+check_package6
+pkg_v112
+ToolchainPin0
+3
+7
+request0
+6
+String0
+7
+release0
+6
+String0
+13
+record_sha2560
+6
+String0
+0
+6
+pkg_v16
+Charge1
+2
+8
+ChargeV11
+0
+15
+WorkspaceCharge1
+0
+0
+6
+pkg_v110
+Dependency1
+4
+9
+Toolchain0
+3
+7
+package0
+6
+String0
+5
+major0
+3
+u320
+9
+authority2
+6
+4
+0
+4
+Path0
+4
+7
+package0
+6
+String0
+5
+major0
+3
+u320
+4
+path0
+6
+String0
+9
+authority2
+6
+4
+0
+9
+Published0
+5
+7
+package0
+6
+String0
+5
+major0
+3
+u320
+4
+root0
+6
+String0
+7
+locator6
+5
+0
+9
+authority2
+6
+4
+0
+7
+Inherit1
+0
+0
+6
+pkg_v110
+Capability1
+18
+4
+Args1
+0
+8
+Compiler1
+0
+5
+Clock1
+0
+6
+Random1
+0
+5
+Tasks1
+0
+5
+Stdin1
+0
+6
+Stdout1
+0
+6
+Stderr1
+0
+3
+Dir1
+0
+3
+Net1
+0
+4
+Exec1
+0
+7
+Foreign1
+0
+6
+Secret1
+0
+4
+Cred1
+0
+3
+Env1
+0
+7
+Process1
+0
+6
+Loader1
+0
+9
+Telemetry1
+0
+0
+6
+pkg_v17
+Locator1
+5
+5
+Store1
+0
+7
+Archive1
+1
+0
+6
+String3
+Url1
+1
+0
+6
+String3
+Git0
+4
+3
+url0
+6
+String0
+3
+rev0
+6
+String0
+9
+reference4
+0
+6
+String0
+3
+dir4
+0
+6
+String0
+8
+Registry1
+1
+0
+6
+String0
+6
+pkg_v17
+Program0
+4
+6
+module4
+0
+6
+String0
+8
+function4
+0
+6
+String0
+6
+grants4
+2
+6
+7
+0
+7
+exports4
+3
+6
+11
+0
+0
+6
+pkg_v15
+Grant1
+19
+3
+Dir1
+1
+0
+6
+String9
+ScopedDir0
+2
+4
+kind6
+8
+0
+3
+app0
+6
+String0
+8
+Compiler1
+0
+5
+Clock1
+0
+6
+Random1
+0
+5
+Tasks1
+0
+5
+Stdin1
+0
+6
+Stdout1
+0
+6
+Stderr1
+0
+7
+Process1
+0
+3
+Net1
+1
+6
+9
+3
+Env1
+1
+2
+0
+6
+String6
+Secret0
+3
+9
+parameter0
+6
+String0
+6
+source6
+10
+0
+6
+policy0
+6
+String0
+4
+Cred0
+3
+9
+parameter0
+6
+String0
+6
+source0
+6
+String0
+6
+policy0
+6
+String0
+7
+Foreign1
+1
+0
+6
+String4
+Exec0
+2
+6
+policy0
+6
+String0
+8
+profiles2
+0
+6
+String0
+6
+Loader1
+1
+0
+6
+String11
+ReadOnlyDir1
+1
+0
+6
+String9
+Telemetry1
+0
+0
+6
+pkg_v113
+DirectoryKind1
+4
+9
+ConfigDir1
+0
+8
+CacheDir1
+0
+7
+DataDir1
+0
+8
+StateDir1
+0
+0
+6
+pkg_v17
+NetRule1
+11
+6
+Listen0
+3
+4
+cidr0
+6
+String0
+10
+first_port0
+3
+u160
+9
+last_port0
+3
+u160
+7
+Connect0
+4
+4
+cidr0
+6
+String0
+10
+first_port0
+3
+u160
+9
+last_port0
+3
+u160
+11
+public_only4
+0
+4
+bool0
+7
+UdpBind0
+3
+4
+cidr0
+6
+String0
+10
+first_port0
+3
+u160
+9
+last_port0
+3
+u160
+7
+UdpSend0
+3
+4
+cidr0
+6
+String0
+10
+first_port0
+3
+u160
+9
+last_port0
+3
+u160
+8
+UnixRoot0
+2
+5
+label0
+6
+String0
+4
+path0
+6
+String0
+10
+UnixListen0
+2
+5
+label0
+6
+String0
+4
+path0
+6
+String0
+11
+UnixConnect0
+2
+5
+label0
+6
+String0
+4
+path0
+6
+String0
+8
+UnixBind0
+2
+5
+label0
+6
+String0
+4
+path0
+6
+String0
+8
+UnixSend0
+2
+5
+label0
+6
+String0
+4
+path0
+6
+String0
+7
+Resolve1
+1
+0
+6
+String3
+Tls1
+1
+0
+6
+String0
+6
+pkg_v17
+Binding1
+2
+11
+Environment1
+1
+0
+6
+String4
+File1
+1
+0
+6
+String0
+6
+pkg_v16
+Export0
+3
+4
+role6
+12
+0
+6
+module4
+0
+6
+String0
+8
+function0
+6
+String0
+0
+6
+pkg_v14
+Role1
+2
+6
+Replay1
+0
+7
+Publish1
+0
+0
+6
+pkg_v17
+Compute0
+3
+12
+memory_pages0
+3
+u321
+1
+128
+11
+stack_bytes0
+3
+u321
+1
+1048576
+13
+cleanup_bytes0
+3
+u321
+1
+16384
+0
+6
+pkg_v15
+Build0
+2
+10
+root_limit4
+0
+3
+u640
+9
+recording4
+0
+4
+bool0
+0
+6
+pkg_v15
+Place0
+1
+7
+n_place4
+0
+3
+u640
+0
+6
+pkg_v15
+Tests0
+5
+7
+sources3
+0
+6
+String0
+10
+root_limit4
+0
+3
+u640
+6
+grants2
+6
+7
+0
+4
+runs3
+6
+17
+0
+8
+refusals4
+2
+0
+6
+String0
+0
+6
+pkg_v17
+TestRun0
+2
+10
+root_limit4
+0
+3
+u640
+12
+grant_change4
+6
+18
+0
+0
+6
+pkg_v111
+GrantChange1
+3
+10
+ReplaceAll1
+1
+2
+6
+7
+11
+ReplaceDirs1
+1
+2
+6
+19
+13
+ReplaceNonDir1
+1
+2
+6
+20
+0
+6
+pkg_v19
+Directory1
+3
+3
+Dir1
+1
+0
+6
+String9
+ScopedDir0
+2
+4
+kind6
+8
+0
+3
+app0
+6
+String0
+11
+ReadOnlyDir1
+1
+0
+6
+String0
+6
+pkg_v111
+NonDirGrant1
+16
+8
+Compiler1
+0
+5
+Clock1
+0
+6
+Random1
+0
+5
+Tasks1
+0
+5
+Stdin1
+0
+6
+Stdout1
+0
+6
+Stderr1
+0
+7
+Process1
+0
+3
+Net1
+1
+6
+9
+3
+Env1
+1
+2
+0
+6
+String6
+Secret0
+3
+9
+parameter0
+6
+String0
+6
+source6
+10
+0
+6
+policy0
+6
+String0
+4
+Cred0
+3
+9
+parameter0
+6
+String0
+6
+source0
+6
+String0
+6
+policy0
+6
+String0
+7
+Foreign1
+1
+0
+6
+String4
+Exec0
+2
+6
+policy0
+6
+String0
+8
+profiles2
+0
+6
+String0
+6
+Loader1
+1
+0
+6
+String9
+Telemetry1
+0
+0
+6
+pkg_v113
+ForeignModule1
+2
+6
+Native0
+2
+7
+symbols0
+6
+String0
+8
+archives2
+6
+22
+0
+9
+Contained0
+3
+7
+symbols0
+6
+String0
+4
+file0
+6
+String0
+6
+sha2560
+6
+String0
+0
+6
+pkg_v111
+ArchiveFile0
+3
+6
+target0
+6
+String0
+4
+file0
+6
+String0
+6
+sha2560
+6
+String0
+0
+6
+pkg_v19
+Selection0
+2
+4
+root0
+6
+String0
+7
+locator6
+5
+0
+0
+72
+632
+790
+8
+6
+1
+296
+8
+1
+0
+1
+1
+9223372036854775808
+2
+2
+Ok1
+0
+1
+01
+5
+Error1
+0
+1
+058
+632
+782
+8
+5
+20
+208
+9
+toolchain2
+280
+4
+name4
+304
+7
+version4
+328
+10
+min_hirsel4
+352
+11
+description5
+624
+12
+stated_loops6
+625
+6
+charge8
+376
+7
+sources9
+400
+12
+dependencies10
+112
+7
+program16
+424
+15
+compute_exports30
+448
+13
+compute_state5
+608
+7
+compute31
+472
+14
+guest_archives33
+496
+5
+build34
+592
+5
+place38
+0
+5
+tests40
+520
+7
+foreign50
+544
+10
+selections55
+568
+7
+schemas33
+72
+80
+8
+6
+1
+16
+8
+1
+1
+0
+0
+9223372036854775808
+2
+4
+None0
+4
+Some1
+0
+1
+03
+72
+72
+8
+5
+3
+0
+7
+request4
+24
+7
+release4
+48
+13
+record_sha2564
+24
+24
+8
+2
+24
+32
+8
+6
+1
+16
+8
+1
+1
+0
+0
+9223372036854775808
+2
+4
+None0
+4
+Some1
+0
+1
+04
+1
+9
+1
+6
+1
+0
+1
+1
+1
+0
+0
+2
+2
+4
+None0
+4
+Some1
+0
+1
+07
+1
+1
+1
+1
+4
+bool1
+8
+1
+6
+1
+0
+1
+0
+2
+8
+ChargeV10
+15
+WorkspaceCharge0
+24
+24
+8
+4
+4
+56
+8
+48
+0
+24
+24
+24
+8
+4
+11
+208
+8
+200
+176
+0
+176
+204
+8
+6
+1
+112
+8
+1
+2
+0
+3
+9223372036854775808
+4
+9
+Toolchain3
+0
+7
+package4
+48
+5
+major12
+24
+9
+authority13
+4
+Path4
+0
+7
+package4
+72
+5
+major12
+24
+4
+path4
+48
+9
+authority13
+9
+Published5
+96
+7
+package4
+168
+5
+major12
+120
+4
+root4
+0
+7
+locator15
+144
+9
+authority13
+7
+Inherit0
+4
+4
+4
+1
+3
+u3224
+24
+8
+3
+14
+0
+1
+8
+1
+6
+1
+0
+1
+0
+18
+4
+Args0
+8
+Compiler0
+5
+Clock0
+6
+Random0
+5
+Tasks0
+5
+Stdin0
+6
+Stdout0
+6
+Stderr0
+3
+Dir0
+3
+Net0
+4
+Exec0
+7
+Foreign0
+6
+Secret0
+4
+Cred0
+3
+Env0
+7
+Process0
+6
+Loader0
+9
+Telemetry0
+96
+120
+8
+6
+1
+16
+8
+1
+3
+0
+4
+9223372036854775808
+5
+5
+Store0
+7
+Archive1
+24
+1
+04
+3
+Url1
+24
+1
+04
+3
+Git4
+0
+3
+url4
+24
+3
+rev4
+48
+9
+reference5
+72
+3
+dir5
+8
+Registry1
+24
+1
+04
+96
+136
+8
+6
+1
+16
+8
+1
+1
+0
+0
+9223372036854775809
+2
+4
+None0
+4
+Some1
+0
+1
+017
+96
+128
+8
+5
+4
+0
+6
+module5
+24
+8
+function5
+48
+6
+grants18
+72
+7
+exports26
+24
+32
+8
+6
+1
+16
+8
+1
+1
+0
+0
+9223372036854775808
+2
+4
+None0
+4
+Some1
+0
+1
+019
+24
+24
+8
+3
+20
+1
+80
+88
+8
+6
+1
+72
+8
+1
+12
+0
+18
+9223372036854775808
+19
+3
+Dir1
+0
+1
+04
+9
+ScopedDir2
+24
+4
+kind21
+0
+3
+app4
+8
+Compiler0
+5
+Clock0
+6
+Random0
+5
+Tasks0
+5
+Stdin0
+6
+Stdout0
+6
+Stderr0
+7
+Process0
+3
+Net1
+0
+1
+022
+3
+Env1
+0
+1
+024
+6
+Secret3
+56
+9
+parameter4
+0
+6
+source25
+32
+6
+policy4
+4
+Cred3
+0
+9
+parameter4
+24
+6
+source4
+48
+6
+policy4
+7
+Foreign1
+0
+1
+04
+4
+Exec2
+0
+6
+policy4
+24
+8
+profiles24
+6
+Loader1
+0
+1
+04
+11
+ReadOnlyDir1
+0
+1
+04
+9
+Telemetry0
+1
+8
+1
+6
+1
+0
+1
+0
+4
+9
+ConfigDir0
+8
+CacheDir0
+7
+DataDir0
+8
+StateDir0
+56
+56
+8
+6
+1
+0
+1
+0
+11
+6
+Listen3
+8
+4
+cidr4
+32
+10
+first_port23
+34
+9
+last_port23
+7
+Connect4
+8
+4
+cidr4
+32
+10
+first_port23
+34
+9
+last_port23
+36
+11
+public_only6
+7
+UdpBind3
+8
+4
+cidr4
+32
+10
+first_port23
+34
+9
+last_port23
+7
+UdpSend3
+8
+4
+cidr4
+32
+10
+first_port23
+34
+9
+last_port23
+8
+UnixRoot2
+8
+5
+label4
+32
+4
+path4
+10
+UnixListen2
+8
+5
+label4
+32
+4
+path4
+11
+UnixConnect2
+8
+5
+label4
+32
+4
+path4
+8
+UnixBind2
+8
+5
+label4
+32
+4
+path4
+8
+UnixSend2
+8
+5
+label4
+32
+4
+path4
+7
+Resolve1
+8
+1
+04
+3
+Tls1
+8
+1
+04
+2
+2
+2
+1
+3
+u1624
+24
+8
+3
+4
+1
+32
+32
+8
+6
+1
+0
+1
+0
+2
+11
+Environment1
+8
+1
+04
+4
+File1
+8
+1
+04
+24
+32
+8
+6
+1
+16
+8
+1
+1
+0
+0
+9223372036854775808
+2
+4
+None0
+4
+Some1
+0
+1
+027
+24
+24
+8
+4
+28
+88
+8
+80
+56
+0
+56
+64
+8
+5
+3
+48
+4
+role29
+0
+6
+module5
+24
+8
+function4
+1
+8
+1
+6
+1
+0
+1
+0
+2
+6
+Replay0
+7
+Publish0
+24
+32
+8
+6
+1
+16
+8
+1
+1
+0
+0
+9223372036854775808
+2
+4
+None0
+4
+Some1
+0
+1
+024
+16
+20
+4
+6
+1
+0
+1
+0
+2
+4
+None0
+4
+Some1
+4
+1
+032
+12
+12
+4
+5
+3
+0
+12
+memory_pages12
+4
+11
+stack_bytes12
+8
+13
+cleanup_bytes12
+24
+32
+8
+6
+1
+16
+8
+1
+1
+0
+0
+9223372036854775808
+2
+4
+None0
+4
+Some1
+0
+1
+09
+24
+33
+8
+6
+1
+0
+1
+1
+1
+0
+0
+2
+2
+4
+None0
+4
+Some1
+0
+1
+035
+24
+25
+8
+5
+2
+0
+10
+root_limit36
+16
+9
+recording6
+16
+16
+8
+6
+1
+0
+1
+0
+2
+4
+None0
+4
+Some1
+8
+1
+037
+8
+8
+8
+1
+3
+u6416
+24
+8
+6
+1
+0
+1
+1
+1
+0
+0
+2
+2
+4
+None0
+4
+Some1
+0
+1
+039
+16
+16
+8
+5
+1
+0
+7
+n_place36
+112
+128
+8
+6
+1
+16
+8
+1
+1
+0
+0
+9223372036854775808
+2
+4
+None0
+4
+Some1
+0
+1
+041
+112
+120
+8
+5
+5
+0
+7
+sources9
+96
+10
+root_limit36
+24
+6
+grants19
+48
+4
+runs42
+72
+8
+refusals30
+24
+24
+8
+4
+43
+80
+8
+72
+48
+0
+48
+56
+8
+5
+2
+32
+10
+root_limit36
+0
+12
+grant_change44
+32
+40
+8
+6
+1
+0
+1
+1
+1
+0
+0
+3
+2
+4
+None0
+4
+Some1
+0
+1
+045
+32
+32
+8
+6
+1
+0
+1
+0
+3
+10
+ReplaceAll1
+8
+1
+019
+11
+ReplaceDirs1
+8
+1
+046
+13
+ReplaceNonDir1
+8
+1
+048
+24
+24
+8
+3
+47
+1
+32
+40
+8
+6
+1
+24
+8
+1
+1
+0
+2
+9223372036854775808
+3
+3
+Dir1
+0
+1
+04
+9
+ScopedDir2
+0
+4
+kind21
+8
+3
+app4
+11
+ReadOnlyDir1
+0
+1
+04
+24
+24
+8
+3
+49
+1
+80
+88
+8
+6
+1
+72
+8
+1
+10
+0
+15
+9223372036854775808
+16
+8
+Compiler0
+5
+Clock0
+6
+Random0
+5
+Tasks0
+5
+Stdin0
+6
+Stdout0
+6
+Stderr0
+7
+Process0
+3
+Net1
+0
+1
+022
+3
+Env1
+0
+1
+024
+6
+Secret3
+56
+9
+parameter4
+0
+6
+source25
+32
+6
+policy4
+4
+Cred3
+0
+9
+parameter4
+24
+6
+source4
+48
+6
+policy4
+7
+Foreign1
+0
+1
+04
+4
+Exec2
+0
+6
+policy4
+24
+8
+profiles24
+6
+Loader1
+0
+1
+04
+9
+Telemetry0
+24
+32
+8
+6
+1
+16
+8
+1
+1
+0
+0
+9223372036854775808
+2
+4
+None0
+4
+Some1
+0
+1
+051
+24
+24
+8
+4
+52
+104
+8
+96
+72
+0
+72
+80
+8
+6
+1
+16
+8
+1
+1
+0
+0
+9223372036854775808
+2
+6
+Native2
+24
+7
+symbols4
+48
+8
+archives53
+9
+Contained3
+0
+7
+symbols4
+24
+4
+file4
+48
+6
+sha2564
+24
+24
+8
+3
+54
+1
+72
+72
+8
+5
+3
+0
+6
+target4
+24
+4
+file4
+48
+6
+sha2564
+24
+32
+8
+6
+1
+16
+8
+1
+1
+0
+0
+9223372036854775808
+2
+4
+None0
+4
+Some1
+0
+1
+056
+24
+24
+8
+4
+57
+152
+8
+144
+120
+0
+120
+144
+8
+5
+2
+96
+4
+root4
+0
+7
+locator15
+80
+73
+8
+5
+3
+0
+7
+outcome59
+48
+6
+issues62
+72
+9
+truncated7
+48
+48
+8
+6
+1
+0
+1
+0
+3
+7
+Invalid0
+5
+Limit1
+8
+1
+04
+14
+ValidatorFault1
+8
+1
+060
+40
+40
+8
+5
+2
+0
+6
+source4
+24
+4
+span61
+16
+16
+8
+5
+2
+0
+5
+start37
+8
+3
+end37
+24
+24
+8
+3
+63
+1
+120
+128
+8
+5
+5
+0
+4
+code4
+24
+7
+message4
+48
+4
+path24
+72
+7
+primary64
+96
+7
+related66
+24
+24
+8
+5
+2
+16
+4
+role65
+0
+4
+span61
+1
+8
+1
+6
+1
+0
+1
+0
+5
+5
+Value0
+5
+Label0
+6
+MapKey0
+7
+Omitted0
+15
+DeclaredDefault0
+24
+32
+8
+6
+1
+16
+1
+1
+1
+0
+0
+5
+2
+4
+None0
+4
+Some1
+0
+1
+064
+40
+33
+8
+5
+3
+0
+8
+findings68
+24
+4
+room37
+32
+9
+truncated7
+24
+24
+8
+3
+69
+1
+128
+136
+8
+5
+4
+80
+4
+code4
+104
+7
+message4
+0
+7
+primary70
+40
+7
+related71
+40
+40
+8
+5
+2
+0
+8
+selector4
+24
+7
+ordinal36
+40
+48
+8
+6
+1
+16
+8
+1
+1
+0
+0
+9223372036854775808
+2
+4
+None0
+4
+Some1
+0
+1
+070
+0
+1
+0
+1
+67
+hirsel.rules.v1
+1
+0 88044
+core v1
+item i0 = builtin@1/schema/check_package
+item i1 = builtin@1/schema/single_line
+item i2 = core@1/list/grow
+item i3 = core@1/list/grow_by
+item i4 = core@1/string/from
+item i5 = core@1/string/next_scalar
+item i6 = core@1/string/slice
+item i7 = std@1/char/is_whitespace
+item i8 = std@1/data/copy_mark
+item i9 = std@1/data/issue
+item i10 = std@1/data/path
+item i11 = std@1/string/trim
+type t0 = own "builtin@1/schema/Package" codec f57 show layout [layout, string, string, string, layout, layout, layout, fixed "<Map>", fixed "<Map>", layout, layout, layout, layout, layout, layout, layout, layout, layout, layout, layout] { toolchain: t1, name: seq u8, version: seq u8, min_hirsel: seq u8, description: t6, stated_loops: t9, charge: t12, sources: t14, dependencies: t16, program: t24, compute_exports: t48, compute_state: t6, compute: t52, guest_archives: t56, build: t58, place: t65, tests: t69, foreign: t85, selections: t93, schemas: t56 }
+type t1 = own "core@1/core/Option[builtin@1/schema/ToolchainPin]" codec f5 send | None { } | Some { 0: t2 }
+type t2 = own "builtin@1/schema/ToolchainPin" codec f4 show layout [string, string, string] { request: seq u8, release: seq u8, record_sha256: seq u8 }
+type t3 = own "std@1/codec/Codec[builtin@1/schema/ToolchainPin]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t4 = own "core@1/core/Option[core@1/core/StaticFn[fn(core@1/core/List[u8], mut u64) -> core@1/core/Result[(), std@1/codec/DecodeError]]]" send show layout [fixed "<StaticFn>"] | None { } | Some { 0: u64 }
+type t5 = own "std@1/codec/Codec[core@1/core/Option[builtin@1/schema/ToolchainPin]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t6 = own "core@1/core/Option[core@1/core/String]" codec f6 send show layout [string] | None { } | Some { 0: seq u8 }
+type t7 = own "core@1/core/String" send held seq u8 show string [] { bytes: seq u8 }
+type t8 = own "std@1/codec/Codec[core@1/core/Option[core@1/core/String]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t9 = own "core@1/core/Option[bool]" value u8 codec f7 send | None { } | Some { 0: bool }
+type t10 = own "bool" value bool send held bool { 0: bool }
+type t11 = own "std@1/codec/Codec[core@1/core/Option[bool]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t12 = own "builtin@1/schema/Charge" value u8 codec f8 send | ChargeV1 { } | WorkspaceCharge { }
+type t13 = own "std@1/codec/Codec[builtin@1/schema/Charge]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t14 = own "core@1/core/Map[core@1/core/String, core@1/core/String]" clone f9 codec f10 send show fixed "<Map>" [] { entries: map seq u8 seq u8 }
+type t15 = own "std@1/codec/Codec[core@1/core/Map[core@1/core/String, core@1/core/String]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t16 = own "core@1/core/Map[core@1/core/String, builtin@1/schema/Dependency]" clone f14 codec f15 send show fixed "<Map>" [] { entries: map seq u8 t17 }
+type t17 = own "builtin@1/schema/Dependency" codec f13 show layout [string, layout, layout, string, layout, string, layout, string, layout, string, layout, layout] | Toolchain { package: seq u8, major: u32, authority: seq t18 } | Path { package: seq u8, major: u32, path: seq u8, authority: seq t18 } | Published { package: seq u8, major: u32, root: seq u8, locator: t20, authority: seq t18 } | Inherit { }
+type t18 = own "builtin@1/schema/Capability" value u8 codec f11 send | Args { } | Compiler { } | Clock { } | Random { } | Tasks { } | Stdin { } | Stdout { } | Stderr { } | Dir { } | Net { } | Exec { } | Foreign { } | Secret { } | Cred { } | Env { } | Process { } | Loader { } | Telemetry { }
+type t19 = own "std@1/codec/Codec[builtin@1/schema/Capability]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t20 = own "builtin@1/schema/Locator" codec f12 show layout [string, string, string, string, layout, layout, string] | Store { } | Archive { 0: seq u8 } | Url { 0: seq u8 } | Git { url: seq u8, rev: seq u8, reference: t6, dir: t6 } | Registry { 0: seq u8 }
+type t21 = own "std@1/codec/Codec[builtin@1/schema/Locator]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t22 = own "std@1/codec/Codec[builtin@1/schema/Dependency]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t23 = own "std@1/codec/Codec[core@1/core/Map[core@1/core/String, builtin@1/schema/Dependency]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t24 = own "core@1/core/Option[builtin@1/schema/Program]" codec f28 send | None { } | Some { 0: t25 }
+type t25 = own "builtin@1/schema/Program" codec f27 { module: t6, function: t6, grants: t26, exports: t38 }
+type t26 = own "core@1/core/Option[core@1/core/List[builtin@1/schema/Grant]]" codec f21 send | None { } | Some { 0: seq t27 }
+type t27 = own "builtin@1/schema/Grant" codec f19 show layout [string, layout, string, layout, element string, string, layout, string, string, string, string, string, string, element string, string, string] | Dir { 0: seq u8 } | ScopedDir { kind: t28, app: seq u8 } | Compiler { } | Clock { } | Random { } | Tasks { } | Stdin { } | Stdout { } | Stderr { } | Process { } | Net { 0: t30 } | Env { 0: seq seq u8 } | Secret { parameter: seq u8, source: t32, policy: seq u8 } | Cred { parameter: seq u8, source: seq u8, policy: seq u8 } | Foreign { 0: seq u8 } | Exec { policy: seq u8, profiles: seq seq u8 } | Loader { 0: seq u8 } | ReadOnlyDir { 0: seq u8 } | Telemetry { }
+type t28 = own "builtin@1/schema/DirectoryKind" value u8 codec f16 send | ConfigDir { } | CacheDir { } | DataDir { } | StateDir { }
+type t29 = own "std@1/codec/Codec[builtin@1/schema/DirectoryKind]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t30 = own "builtin@1/schema/NetRule" codec f17 show layout [string, layout, layout, string, layout, layout, layout, string, layout, layout, string, layout, layout, string, string, string, string, string, string, string, string, string, string, string, string] | Listen { cidr: seq u8, first_port: u16, last_port: u16 } | Connect { cidr: seq u8, first_port: u16, last_port: u16, public_only: t9 } | UdpBind { cidr: seq u8, first_port: u16, last_port: u16 } | UdpSend { cidr: seq u8, first_port: u16, last_port: u16 } | UnixRoot { label: seq u8, path: seq u8 } | UnixListen { label: seq u8, path: seq u8 } | UnixConnect { label: seq u8, path: seq u8 } | UnixBind { label: seq u8, path: seq u8 } | UnixSend { label: seq u8, path: seq u8 } | Resolve { 0: seq u8 } | Tls { 0: seq u8 }
+type t31 = own "std@1/codec/Codec[builtin@1/schema/NetRule]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t32 = own "builtin@1/schema/Binding" codec f18 show layout [string, string] | Environment { 0: seq u8 } | File { 0: seq u8 }
+type t33 = own "std@1/codec/Codec[builtin@1/schema/Binding]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t34 = own "std@1/codec/Codec[builtin@1/schema/Grant]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t35 = own "core@1/core/List[builtin@1/schema/Grant]" codec f20 send held seq t27 { items: seq t27 }
+type t36 = own "std@1/codec/Codec[core@1/core/List[builtin@1/schema/Grant]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t37 = own "std@1/codec/Codec[core@1/core/Option[core@1/core/List[builtin@1/schema/Grant]]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t38 = own "core@1/core/Option[core@1/core/Map[core@1/core/String, builtin@1/schema/Export]]" codec f26 send show layout [fixed "<Map>"] | None { } | Some { 0: t39 }
+type t39 = own "core@1/core/Map[core@1/core/String, builtin@1/schema/Export]" clone f24 codec f25 send show fixed "<Map>" [] { entries: map seq u8 t40 }
+type t40 = own "builtin@1/schema/Export" codec f23 show layout [layout, layout, string] { role: t41, module: t6, function: seq u8 }
+type t41 = own "builtin@1/schema/Role" value u8 codec f22 send | Replay { } | Publish { }
+type t42 = own "std@1/codec/Codec[builtin@1/schema/Role]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t43 = own "std@1/codec/Codec[builtin@1/schema/Export]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t44 = own "std@1/codec/Codec[core@1/core/Map[core@1/core/String, builtin@1/schema/Export]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t45 = own "std@1/codec/Codec[core@1/core/Option[core@1/core/Map[core@1/core/String, builtin@1/schema/Export]]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t46 = own "std@1/codec/Codec[builtin@1/schema/Program]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t47 = own "std@1/codec/Codec[core@1/core/Option[builtin@1/schema/Program]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t48 = own "core@1/core/Option[core@1/core/List[core@1/core/String]]" codec f30 send show layout [element string] | None { } | Some { 0: seq seq u8 }
+type t49 = own "core@1/core/List[core@1/core/String]" codec f29 send held seq seq u8 show element string [] { items: seq seq u8 }
+type t50 = own "std@1/codec/Codec[core@1/core/List[core@1/core/String]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t51 = own "std@1/codec/Codec[core@1/core/Option[core@1/core/List[core@1/core/String]]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t52 = own "core@1/core/Option[builtin@1/schema/Compute]" codec f32 send | None { } | Some { 0: t53 }
+type t53 = own "builtin@1/schema/Compute" codec f31 send { memory_pages: u32, stack_bytes: u32, cleanup_bytes: u32 }
+type t54 = own "std@1/codec/Codec[builtin@1/schema/Compute]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t55 = own "std@1/codec/Codec[core@1/core/Option[builtin@1/schema/Compute]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t56 = own "core@1/core/Option[core@1/core/Map[core@1/core/String, core@1/core/String]]" codec f33 send show layout [fixed "<Map>"] | None { } | Some { 0: t14 }
+type t57 = own "std@1/codec/Codec[core@1/core/Option[core@1/core/Map[core@1/core/String, core@1/core/String]]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t58 = own "core@1/core/Option[builtin@1/schema/Build]" codec f36 send | None { } | Some { 0: t59 }
+type t59 = own "builtin@1/schema/Build" codec f35 send { root_limit: t60, recording: t9 }
+type t60 = own "core@1/core/Option[u64]" codec f34 send | None { } | Some { 0: u64 }
+type t61 = own "u64" value u64 send held u64 { 0: u64 }
+type t62 = own "std@1/codec/Codec[core@1/core/Option[u64]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t63 = own "std@1/codec/Codec[builtin@1/schema/Build]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t64 = own "std@1/codec/Codec[core@1/core/Option[builtin@1/schema/Build]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t65 = own "core@1/core/Option[builtin@1/schema/Place]" codec f38 send | None { } | Some { 0: t66 }
+type t66 = own "builtin@1/schema/Place" codec f37 send { n_place: t60 }
+type t67 = own "std@1/codec/Codec[builtin@1/schema/Place]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t68 = own "std@1/codec/Codec[core@1/core/Option[builtin@1/schema/Place]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t69 = own "core@1/core/Option[builtin@1/schema/Tests]" codec f47 send | None { } | Some { 0: t70 }
+type t70 = own "builtin@1/schema/Tests" codec f46 show layout [fixed "<Map>", layout, layout, fixed "<Map>", layout] { sources: t14, root_limit: t60, grants: seq t27, runs: t71, refusals: t48 }
+type t71 = own "core@1/core/Map[core@1/core/String, builtin@1/schema/TestRun]" clone f44 codec f45 send show fixed "<Map>" [] { entries: map seq u8 t72 }
+type t72 = own "builtin@1/schema/TestRun" codec f43 { root_limit: t60, grant_change: t73 }
+type t73 = own "core@1/core/Option[builtin@1/schema/GrantChange]" codec f42 send | None { } | Some { 0: t74 }
+type t74 = own "builtin@1/schema/GrantChange" codec f41 | ReplaceAll { 0: seq t27 } | ReplaceDirs { 0: seq t75 } | ReplaceNonDir { 0: seq t77 }
+type t75 = own "builtin@1/schema/Directory" codec f39 show layout [string, layout, string, string] | Dir { 0: seq u8 } | ScopedDir { kind: t28, app: seq u8 } | ReadOnlyDir { 0: seq u8 }
+type t76 = own "std@1/codec/Codec[builtin@1/schema/Directory]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t77 = own "builtin@1/schema/NonDirGrant" codec f40 show layout [layout, element string, string, layout, string, string, string, string, string, string, element string, string] | Compiler { } | Clock { } | Random { } | Tasks { } | Stdin { } | Stdout { } | Stderr { } | Process { } | Net { 0: t30 } | Env { 0: seq seq u8 } | Secret { parameter: seq u8, source: t32, policy: seq u8 } | Cred { parameter: seq u8, source: seq u8, policy: seq u8 } | Foreign { 0: seq u8 } | Exec { policy: seq u8, profiles: seq seq u8 } | Loader { 0: seq u8 } | Telemetry { }
+type t78 = own "std@1/codec/Codec[builtin@1/schema/NonDirGrant]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t79 = own "std@1/codec/Codec[builtin@1/schema/GrantChange]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t80 = own "std@1/codec/Codec[core@1/core/Option[builtin@1/schema/GrantChange]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t81 = own "std@1/codec/Codec[builtin@1/schema/TestRun]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t82 = own "std@1/codec/Codec[core@1/core/Map[core@1/core/String, builtin@1/schema/TestRun]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t83 = own "std@1/codec/Codec[builtin@1/schema/Tests]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t84 = own "std@1/codec/Codec[core@1/core/Option[builtin@1/schema/Tests]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t85 = own "core@1/core/Option[core@1/core/Map[core@1/core/String, builtin@1/schema/ForeignModule]]" codec f52 send show layout [fixed "<Map>"] | None { } | Some { 0: t86 }
+type t86 = own "core@1/core/Map[core@1/core/String, builtin@1/schema/ForeignModule]" clone f50 codec f51 send show fixed "<Map>" [] { entries: map seq u8 t87 }
+type t87 = own "builtin@1/schema/ForeignModule" codec f49 show layout [string, layout, string, string, string] | Native { symbols: seq u8, archives: seq t88 } | Contained { symbols: seq u8, file: seq u8, sha256: seq u8 }
+type t88 = own "builtin@1/schema/ArchiveFile" codec f48 show layout [string, string, string] { target: seq u8, file: seq u8, sha256: seq u8 }
+type t89 = own "std@1/codec/Codec[builtin@1/schema/ArchiveFile]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t90 = own "std@1/codec/Codec[builtin@1/schema/ForeignModule]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t91 = own "std@1/codec/Codec[core@1/core/Map[core@1/core/String, builtin@1/schema/ForeignModule]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t92 = own "std@1/codec/Codec[core@1/core/Option[core@1/core/Map[core@1/core/String, builtin@1/schema/ForeignModule]]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t93 = own "core@1/core/Option[core@1/core/Map[core@1/core/String, builtin@1/schema/Selection]]" codec f56 send show layout [fixed "<Map>"] | None { } | Some { 0: t94 }
+type t94 = own "core@1/core/Map[core@1/core/String, builtin@1/schema/Selection]" clone f54 codec f55 send show fixed "<Map>" [] { entries: map seq u8 t95 }
+type t95 = own "builtin@1/schema/Selection" codec f53 show layout [string, layout] { root: seq u8, locator: t20 }
+type t96 = own "std@1/codec/Codec[builtin@1/schema/Selection]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t97 = own "std@1/codec/Codec[core@1/core/Map[core@1/core/String, builtin@1/schema/Selection]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t98 = own "std@1/codec/Codec[core@1/core/Option[core@1/core/Map[core@1/core/String, builtin@1/schema/Selection]]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t99 = own "std@1/codec/Codec[builtin@1/schema/Package]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t100 = scoped "std@1/data/Check[builtin@1/schema/Package]" show fixed "<Check>" [] { findings: seq t101, room: u64, truncated: bool }
+type t101 = own "std@1/data/Finding" show layout [string, string, layout, layout] { code: seq u8, message: seq u8, primary: t102, related: t103 }
+type t102 = own "std@1/data/Mark" show layout [string, layout] { selector: seq u8, ordinal: t60 }
+type t103 = own "core@1/core/Option[std@1/data/Mark]" send | None { } | Some { 0: t102 }
+type t104 = scoped "std@1/data/Place[builtin@1/schema/Package]" show fixed "<Place>" [] { mark: t102 }
+type t105 = scoped "core@1/core/Option[std@1/data/Place[builtin@1/schema/Package]]" send show layout [fixed "<Place>"] | None { } | Some { 0: t104 }
+type t106 = own "core@1/core/List[u8]" codec f60 send held seq u8 { items: seq u8 }
+type t107 = own "std@1/codec/Codec[core@1/core/List[u8]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t108 = own "core@1/core/Option[(char, u64)]" codec f62 send | None { } | Some { 0: t109 }
+type t109 = own "(char, u64)" codec f61 send { 0: char, 1: u64 }
+type t110 = own "std@1/codec/Codec[(char, u64)]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t111 = own "core@1/core/Result[(char, u64), std@1/codec/DecodeError]" send | Ok { 0: t109 } | Error { 0: t112 }
+type t112 = own "std@1/codec/DecodeError" send | Truncated { 0: u64 } | Invalid { 0: u64 } | Utf8 { 0: u64 } | Duplicate { 0: u64 } | Trailing { 0: u64 } | Schema { 0: u64 } | Value { 0: u64 }
+type t113 = own "core@1/core/Result[(), std@1/codec/EncodeError]" send | Ok { 0: t114 } | Error { 0: t115 }
+type t114 = own "()" nothing send { }
+type t115 = own "std@1/codec/EncodeError" send | CountOverflow { 0: u64 }
+type t116 = own "std@1/codec/Schema" send show fixed "<Schema>" [] { cur: seq u8, saved: seq seq u8, open: seq u64, keys: seq seq u8, defs: seq seq u8, defaults: seq t117, aliases: seq t118, storage: t119 }
+type t117 = own "std@1/codec/SchemaDefault" send show layout [layout, string, layout] { def: u64, field: seq u8, value: seq u8 }
+type t118 = own "std@1/codec/SchemaAlias" send show layout [layout, string, string] { def: u64, entry: seq u8, old: seq u8 }
+type t119 = own "core@1/core/Option[std@1/codec_storage/Graph]" send show layout [fixed "<Graph>"] | None { } | Some { 0: t120 }
+type t120 = own "std@1/codec_storage/Graph" send show fixed "<Graph>" [] { nodes: seq t121, current: t60, available: bool, key: bool }
+type t121 = own "std@1/codec_storage/Node" send { identity: seq u8, descriptor: seq u8, edges: seq t122, nominal: bool }
+type t122 = own "std@1/codec_storage/Edge" send { offset: u64, target: u64 }
+type t123 = scoped "std@1/codec_sink/Sink" show fixed "<Sink>" [] { emit: borrow }
+type t124 = own "char" value char send held char { 0: char }
+type t125 = own "std@1/codec/Codec[char]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t126 = own "core@1/core/Result[char, std@1/codec/DecodeError]" send | Ok { 0: char } | Error { 0: t112 }
+type t127 = own "std@1/codec/Codec[u64]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t128 = own "core@1/core/Result[u64, std@1/codec/DecodeError]" send | Ok { 0: u64 } | Error { 0: t112 }
+type t129 = own "std@1/codec/Codec[core@1/core/Option[(char, u64)]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+type t130 = own "core@1/core/List[std@1/data/Finding]" send held seq t101 { items: seq t101 }
+type t131 = own "u8" value u8 send held u8 { 0: u8 }
+type t132 = own "core@1/core/Option[char]" value u32 codec f66 send | None { } | Some { 0: char }
+type t133 = own "std@1/codec/Codec[core@1/core/Option[char]]" send show fixed "<Codec>" [] { encoder: u64, decoder: u64, describer: u64, smallest: u64, empty: bool, structural: bool, validator: t4 }
+static d0 = align 1 hex 7061636b6167652e6465736372697074696f6e
+static d1 = align 1 hex 6465736372697074696f6e206973206e6f742061206e6f6e656d7074792073696e676c65206c696e65
+static d2 = align 1 hex 6465736372697074696f6e
+static d3 = align 1 hex 646174612e69737375653a20646961676e6f73746963206c696d6974
+sig g0 = (&view t0, &mut t100) -> ()
+sig g1 = () -> () dest t3
+sig g2 = () -> () dest t5
+sig g3 = () -> () dest t8
+sig g4 = () -> () dest t11
+sig g5 = () -> () dest t13
+sig g6 = (ptr, ptr) -> ()
+sig g7 = () -> () dest t15
+sig g8 = () -> () dest t19
+sig g9 = () -> () dest t21
+sig g10 = () -> () dest t22
+sig g11 = () -> () dest t23
+sig g12 = () -> () dest t29
+sig g13 = () -> () dest t31
+sig g14 = () -> () dest t33
+sig g15 = () -> () dest t34
+sig g16 = () -> () dest t36
+sig g17 = () -> () dest t37
+sig g18 = () -> () dest t42
+sig g19 = () -> () dest t43
+sig g20 = () -> () dest t44
+sig g21 = () -> () dest t45
+sig g22 = () -> () dest t46
+sig g23 = () -> () dest t47
+sig g24 = () -> () dest t50
+sig g25 = () -> () dest t51
+sig g26 = () -> () dest t54
+sig g27 = () -> () dest t55
+sig g28 = () -> () dest t57
+sig g29 = () -> () dest t62
+sig g30 = () -> () dest t63
+sig g31 = () -> () dest t64
+sig g32 = () -> () dest t67
+sig g33 = () -> () dest t68
+sig g34 = () -> () dest t76
+sig g35 = () -> () dest t78
+sig g36 = () -> () dest t79
+sig g37 = () -> () dest t80
+sig g38 = () -> () dest t81
+sig g39 = () -> () dest t82
+sig g40 = () -> () dest t83
+sig g41 = () -> () dest t84
+sig g42 = () -> () dest t89
+sig g43 = () -> () dest t90
+sig g44 = () -> () dest t91
+sig g45 = () -> () dest t92
+sig g46 = () -> () dest t96
+sig g47 = () -> () dest t97
+sig g48 = () -> () dest t98
+sig g49 = () -> () dest t99
+sig g50 = (&view t7) -> (bool)
+sig g51 = (ptr, u64) -> (ptr, u64)
+sig g52 = (&view t0, &view t7) -> () dest view t104 in (0)
+sig g53 = (&mut t100, &view t7, &view t7, &view t104, &view t105) -> ()
+sig g54 = (&view t7) -> () dest view t7 in (0)
+sig g55 = () -> () dest t107
+sig g56 = () -> () dest t110
+sig g57 = () -> () dest t129
+sig g58 = (&view t7, u64) -> () dest t108
+sig g59 = (&mut t130) -> ()
+sig g60 = (u64) -> (u64)
+sig g61 = (u64) -> ()
+sig g62 = (&mut t106, u64) -> ()
+sig g63 = (&view t7) -> () dest t7
+sig g64 = (u64, u64, u64) -> ()
+sig g65 = () -> () dest t133
+sig g66 = (&view t7, u64, u64) -> () dest view t7 in (0)
+sig g67 = (char) -> (bool)
+sig g68 = (&view t102) -> () dest t102
+inst n0 = builtin@1/schema/check_package [] []
+inst n1 = builtin@1/schema/ToolchainPin$codec [] []
+inst n2 = std@1/codec/of_option [t2] ["codec[builtin@1/schema/ToolchainPin]"]
+inst n3 = std@1/codec/of_option [t7] ["codec[core@1/core/String]"]
+inst n4 = std@1/codec/of_option [t10] ["codec[bool]"]
+inst n5 = builtin@1/schema/Charge$codec [] []
+inst n6 = core@1/map/Map.$clone [t7, t7] ["key[core@1/core/String]"]
+inst n7 = std@1/codec/of_map [t7, t7] ["key[core@1/core/String]", "codec[core@1/core/String]", "codec[core@1/core/String]"]
+inst n8 = builtin@1/schema/Capability$codec [] []
+inst n9 = builtin@1/schema/Locator$codec [] []
+inst n10 = builtin@1/schema/Dependency$codec [] []
+inst n11 = core@1/map/Map.$clone [t7, t17] ["key[core@1/core/String]"]
+inst n12 = std@1/codec/of_map [t7, t17] ["key[core@1/core/String]", "codec[core@1/core/String]", "codec[builtin@1/schema/Dependency]"]
+inst n13 = builtin@1/schema/DirectoryKind$codec [] []
+inst n14 = builtin@1/schema/NetRule$codec [] []
+inst n15 = builtin@1/schema/Binding$codec [] []
+inst n16 = builtin@1/schema/Grant$codec [] []
+inst n17 = std@1/codec/of_option [t35] ["codec[core@1/core/List[builtin@1/schema/Grant]]"]
+inst n18 = std@1/codec/of_list [t27] ["codec[builtin@1/schema/Grant]"]
+inst n19 = builtin@1/schema/Role$codec [] []
+inst n20 = builtin@1/schema/Export$codec [] []
+inst n21 = core@1/map/Map.$clone [t7, t40] ["key[core@1/core/String]"]
+inst n22 = std@1/codec/of_map [t7, t40] ["key[core@1/core/String]", "codec[core@1/core/String]", "codec[builtin@1/schema/Export]"]
+inst n23 = std@1/codec/of_option [t39] ["codec[core@1/core/Map[core@1/core/String, builtin@1/schema/Export]]"]
+inst n24 = builtin@1/schema/Program$codec [] []
+inst n25 = std@1/codec/of_option [t25] ["codec[builtin@1/schema/Program]"]
+inst n26 = std@1/codec/of_option [t49] ["codec[core@1/core/List[core@1/core/String]]"]
+inst n27 = std@1/codec/of_list [t7] ["codec[core@1/core/String]"]
+inst n28 = builtin@1/schema/Compute$codec [] []
+inst n29 = std@1/codec/of_option [t53] ["codec[builtin@1/schema/Compute]"]
+inst n30 = std@1/codec/of_option [t14] ["codec[core@1/core/Map[core@1/core/String, core@1/core/String]]"]
+inst n31 = std@1/codec/of_option [t61] ["codec[u64]"]
+inst n32 = builtin@1/schema/Build$codec [] []
+inst n33 = std@1/codec/of_option [t59] ["codec[builtin@1/schema/Build]"]
+inst n34 = builtin@1/schema/Place$codec [] []
+inst n35 = std@1/codec/of_option [t66] ["codec[builtin@1/schema/Place]"]
+inst n36 = builtin@1/schema/Directory$codec [] []
+inst n37 = builtin@1/schema/NonDirGrant$codec [] []
+inst n38 = builtin@1/schema/GrantChange$codec [] []
+inst n39 = std@1/codec/of_option [t74] ["codec[builtin@1/schema/GrantChange]"]
+inst n40 = builtin@1/schema/TestRun$codec [] []
+inst n41 = core@1/map/Map.$clone [t7, t72] ["key[core@1/core/String]"]
+inst n42 = std@1/codec/of_map [t7, t72] ["key[core@1/core/String]", "codec[core@1/core/String]", "codec[builtin@1/schema/TestRun]"]
+inst n43 = builtin@1/schema/Tests$codec [] []
+inst n44 = std@1/codec/of_option [t70] ["codec[builtin@1/schema/Tests]"]
+inst n45 = builtin@1/schema/ArchiveFile$codec [] []
+inst n46 = builtin@1/schema/ForeignModule$codec [] []
+inst n47 = core@1/map/Map.$clone [t7, t87] ["key[core@1/core/String]"]
+inst n48 = std@1/codec/of_map [t7, t87] ["key[core@1/core/String]", "codec[core@1/core/String]", "codec[builtin@1/schema/ForeignModule]"]
+inst n49 = std@1/codec/of_option [t86] ["codec[core@1/core/Map[core@1/core/String, builtin@1/schema/ForeignModule]]"]
+inst n50 = builtin@1/schema/Selection$codec [] []
+inst n51 = core@1/map/Map.$clone [t7, t95] ["key[core@1/core/String]"]
+inst n52 = std@1/codec/of_map [t7, t95] ["key[core@1/core/String]", "codec[core@1/core/String]", "codec[builtin@1/schema/Selection]"]
+inst n53 = std@1/codec/of_option [t94] ["codec[core@1/core/Map[core@1/core/String, builtin@1/schema/Selection]]"]
+inst n54 = builtin@1/schema/Package$codec [] []
+inst n55 = builtin@1/schema/single_line [] []
+inst n56 = std@1/data/path [t0] []
+inst n57 = std@1/data/issue [t0] []
+inst n58 = std@1/codec/of_bytes [] []
+inst n59 = std@1/codec/$tuple_of [t109, t110, t111, t113, t106, t116, t123, t124, t125, t126, t61, t127, t128] []
+inst n60 = std@1/codec/of_option [t109] ["codec[(char, u64)]"]
+inst n61 = std@1/string/trim [] []
+inst n62 = core@1/string/next_scalar [] []
+inst n63 = core@1/list/grow [t101] []
+inst n64 = core@1/list/grow_by [t131] []
+inst n65 = core@1/string/from [] []
+inst n66 = std@1/codec/of_option [t124] ["codec[char]"]
+inst n67 = core@1/string/slice [] []
+inst n68 = std@1/char/is_whitespace [] []
+inst n69 = std@1/data/copy_mark [] []
+fn f0 = n0 g0 {
+  slot s0 = t7
+  slot s1 = t7
+  slot s2 = t7
+  slot s3 = t104
+  slot s4 = t105
+  addr a0 = v1 : t100
+  addr a1 = v0 : t0
+  addr a2 = a1 field 4 : t6
+  addr a3 = v2 : t6
+  addr a4 = v3 : t6
+  addr a5 = v3 : t6
+  addr a6 = a5 case 1 0 : t7
+  addr a7 = v7 : t7
+  addr a8 = s0 : t7
+  addr a9 = a8 byte v16 : ptr
+  addr a10 = a8 byte v17 : u64
+  addr a11 = a8 byte v18 : u64
+  addr a12 = s1 : t7
+  addr a13 = a12 byte v25 : ptr
+  addr a14 = a12 byte v26 : u64
+  addr a15 = a12 byte v27 : u64
+  addr a16 = s2 : t7
+  addr a17 = a16 byte v34 : ptr
+  addr a18 = a16 byte v35 : u64
+  addr a19 = a16 byte v36 : u64
+  addr a20 = s3 : t104
+  addr a21 = v0 : t0
+  addr a22 = v37 : t7
+  addr a23 = s4 : t105
+  addr a24 = v10 : t100
+  addr a25 = v19 : t7
+  addr a26 = v28 : t7
+  addr a27 = v38 : t104
+  addr a28 = v39 : t105
+  addr a29 = v39 : t105
+  addr a30 = v38 : t104
+  addr a31 = v37 : t7
+  addr a32 = v28 : t7
+  addr a33 = v19 : t7
+  addr a34 = v37 : t7
+  addr a35 = v28 : t7
+  addr a36 = v19 : t7
+  addr a37 = v39 : t105
+  addr a38 = v38 : t104
+  addr a39 = v37 : t7
+  addr a40 = v28 : t7
+  addr a41 = v19 : t7
+b0(v0: ptr, v1: ptr):
+  address a0 at i0 67..315
+  stack_check at i0 67..315
+  address a1 at i0 93..106
+  address a2 at i0 93..106
+  v2: ptr = pointer a2 at i0 93..106
+  address a3 at i0 93..106
+  v3: ptr = pointer a3 at i0 93..106
+  address a4 at i0 80..90
+  v4: u32 = case a4 at i0 80..90
+  v5: u32 = const 1 at i0 80..90
+  v6: bool = eq v4, v5 at i0 80..90
+  branch v6, b1, b8 at i0 80..90 decision
+b1:
+  address a5 at i0 80..90
+  address a6 at i0 80..90
+  v7: ptr = pointer a6 at i0 80..90
+  step at i0 121..138
+  address a7 at i0 121..138
+  v8: bool = call f1 g50 (&a7) at i0 121..138
+  v9: bool = not v8 at i0 120..138
+  branch v9, b2, b7 at i0 120..138 decision
+b2:
+  v10: ptr = pointer a0 at i0 168..173
+  live s0 at i0 175..196
+  address a8 at i0 175..196
+  v11: u64 = const 19 at i0 175..196
+  v12: u64 = const 0 at i0 175..196
+  v13: ptr = static d0 at i0 175..196
+  v14: ptr, v15: u64 = call rt.static_string g51 (v13, v11) at i0 175..196
+  v16: u64 = const 0 at i0 175..196
+  address a9 at i0 175..196
+  store a9, v14 at i0 175..196
+  v17: u64 = const 8 at i0 175..196
+  address a10 at i0 175..196
+  store a10, v11 at i0 175..196
+  v18: u64 = const 16 at i0 175..196
+  address a11 at i0 175..196
+  store a11, v15 at i0 175..196
+  v19: ptr = pointer a8 at i0 175..196
+  live s1 at i0 198..241
+  address a12 at i0 198..241
+  v20: u64 = const 41 at i0 198..241
+  v21: u64 = const 0 at i0 198..241
+  v22: ptr = static d1 at i0 198..241
+  v23: ptr, v24: u64 = call rt.static_string g51 (v22, v20) at i0 198..241
+  v25: u64 = const 0 at i0 198..241
+  address a13 at i0 198..241
+  store a13, v23 at i0 198..241
+  v26: u64 = const 8 at i0 198..241
+  address a14 at i0 198..241
+  store a14, v20 at i0 198..241
+  v27: u64 = const 16 at i0 198..241
+  address a15 at i0 198..241
+  store a15, v24 at i0 198..241
+  v28: ptr = pointer a12 at i0 198..241
+  live s2 at i0 276..289
+  address a16 at i0 276..289
+  v29: u64 = const 11 at i0 276..289
+  v30: u64 = const 0 at i0 276..289
+  v31: ptr = static d2 at i0 276..289
+  v32: ptr, v33: u64 = call rt.static_string g51 (v31, v29) at i0 276..289
+  v34: u64 = const 0 at i0 276..289
+  address a17 at i0 276..289
+  store a17, v32 at i0 276..289
+  v35: u64 = const 8 at i0 276..289
+  address a18 at i0 276..289
+  store a18, v29 at i0 276..289
+  v36: u64 = const 16 at i0 276..289
+  address a19 at i0 276..289
+  store a19, v33 at i0 276..289
+  v37: ptr = pointer a16 at i0 276..289
+  step fail b3 at i0 259..290
+  live s3 at i0 259..290
+  address a20 at i0 259..290
+  address a21 at i0 259..290
+  address a22 at i0 259..290
+  call f2 g52 (&a20, &a21, &a22) fail b3 at i0 259..290
+  v38: ptr = pointer a20 at i0 259..290
+  live s4 at i0 292..296
+  address a23 at i0 292..296
+  set_case a23, 0 at i0 292..296
+  v39: ptr = pointer a23 at i0 292..296
+  step fail b4 at i0 153..297
+  address a24 at i0 153..297
+  address a25 at i0 153..297
+  address a26 at i0 153..297
+  address a27 at i0 153..297
+  address a28 at i0 153..297
+  call f3 g53 (&a24, &a25, &a26, &a27, &a28) fail b4 at i0 153..297
+  address a29 at i0 139..307
+  drop a29 t105 at i0 139..307
+  address a30 at i0 139..307
+  drop a30 t104 at i0 139..307
+  address a31 at i0 139..307
+  drop a31 t7 at i0 139..307
+  address a32 at i0 139..307
+  drop a32 t7 at i0 139..307
+  address a33 at i0 139..307
+  drop a33 t7 at i0 139..307
+  jump b5 at i0 139..307
+b3:
+  address a34 at i0 259..290
+  drop a34 t7 at i0 259..290
+  address a35 at i0 259..290
+  drop a35 t7 at i0 259..290
+  address a36 at i0 259..290
+  drop a36 t7 at i0 259..290
+  propagate at i0 259..290
+b4:
+  address a37 at i0 153..297
+  drop a37 t105 at i0 153..297
+  address a38 at i0 153..297
+  drop a38 t104 at i0 153..297
+  address a39 at i0 153..297
+  drop a39 t7 at i0 153..297
+  address a40 at i0 153..297
+  drop a40 t7 at i0 153..297
+  address a41 at i0 153..297
+  drop a41 t7 at i0 153..297
+  propagate at i0 153..297
+b5:
+  jump b6 at i0 107..313
+b6:
+  return at i0 67..315
+b7:
+  jump b5 at i0 117..307
+b8:
+  jump b9 at i0 73..313
+b9:
+  jump b6 at i0 73..313
+}
+fn f1 = n55 g50 {
+  slot s0 = t7
+  slot s1 = u64
+  slot s2 = t108
+  addr a0 = s0 : t7
+  addr a1 = v0 : t7
+  addr a2 = v1 : t106
+  addr a3 = a2 field 0 seq len : u64
+  addr a4 = s1 : u64
+  addr a5 = s2 : t108
+  addr a6 = v0 : t7
+  addr a7 = v8 : t108
+  addr a8 = v8 : t108
+  addr a9 = a8 case 1 0 : t109
+  addr a10 = v8 : t108
+  addr a11 = a10 case 1 0 : t109
+  addr a12 = v13 : t109
+  addr a13 = a12 field 1 : u64
+  addr a14 = v13 : t109
+  addr a15 = a14 field 0 : char
+b0(v0: ptr):
+  stack_check at i1 37..368
+  step at i1 62..83
+  live s0 at i1 62..83
+  address a0 at i1 62..83
+  address a1 at i1 62..83
+  call f58 g54 (&a0, &a1) at i1 62..83
+  v1: ptr = pointer a0 at i1 62..83
+  step at i1 46..84
+  builtin_use core@1/string/byte_len at i1 46..84
+  address a2 at i1 46..84
+  address a3 at i1 46..84
+  v2: u64 = read a3 at i1 46..84
+  v3: u64 = const 0 at i1 88..89
+  v4: bool = eq v2, v3 at i1 46..89
+  branch v4, b1, b2 at i1 46..89 decision
+b1:
+  v5: bool = const false at i1 107..112
+  return v5 at i1 100..112
+b2:
+  jump b3 at i1 43..118
+b3:
+  v6: u64 = const 0 at i1 141..142
+  live s1 at i1 131..133
+  address a4 at i1 131..133
+  store a4, v6 at i1 131..133
+  jump b4 at i1 147..357
+b4:
+  v7: u64 = read a4 at i1 200..202
+  step at i1 175..203
+  live s2 at i1 175..203
+  address a5 at i1 175..203
+  address a6 at i1 175..203
+  call f59 g58 (&a5, &a6, v7) at i1 175..203
+  v8: ptr = pointer a5 at i1 175..203
+  address a7 at i1 157..172
+  v9: u32 = case a7 at i1 157..172
+  v10: u32 = const 1 at i1 157..172
+  v11: bool = eq v9, v10 at i1 157..172
+  branch v11, b5, b13 at i1 157..172 decision
+b5:
+  address a8 at i1 157..172
+  address a9 at i1 157..172
+  v12: ptr = pointer a9 at i1 157..172
+  address a10 at i1 157..172
+  address a11 at i1 157..172
+  v13: ptr = pointer a11 at i1 157..172
+  address a12 at i1 162..171
+  address a13 at i1 162..171
+  v14: u64 = read a13 at i1 162..171
+  address a14 at i1 162..171
+  address a15 at i1 162..171
+  v15: char = read a15 at i1 162..171
+  step at i1 225..239
+  builtin_use core@1/char/to_u32 at i1 225..239
+  v16: u32 = widen v15 at i1 225..239
+  v17: u32 = const 32 at i1 258..262
+  v18: bool = lt v16, v17 at i1 251..262
+  branch v18, b6(v18), b10 at i1 251..262 decision
+b6(v19: bool):
+  branch v19, b7, b8 at i1 251..296 decision
+b7:
+  v20: bool = const false at i1 318..323
+  return v20 at i1 311..323
+b8:
+  jump b9 at i1 248..333
+b9:
+  store a4, v14 at i1 342..351
+  step at i1 147..357
+  loop_iteration at i1 147..357
+  jump b4 at i1 204..357
+b10:
+  v21: u32 = const 127 at i1 275..279
+  v22: bool = ge v16, v21 at i1 267..279
+  branch v22, b11, b12(v22) at i1 267..279 decision
+b11:
+  v23: u32 = const 159 at i1 291..295
+  v24: bool = le v16, v23 at i1 283..295
+  jump b12(v24) at i1 283..295
+b12(v25: bool):
+  jump b6(v25) at i1 266..296
+b13:
+  jump b14 at i1 147..357
+b14:
+  v26: bool = const true at i1 362..366
+  return v26 at i1 37..368
+}
+fn f2 = n56 g52 {
+  addr a0 = v0 : t104
+  addr a1 = a0 field 0 : t102
+  addr a2 = v3 : t102
+  addr a3 = a2 field 0 : t7
+  addr a4 = v4 : t7
+  addr a5 = v2 : t7
+  addr a6 = a2 field 1 : t60
+  addr a7 = v6 : t60
+b0(v0: ptr, v1: ptr, v2: ptr):
+  stack_check at i10 64..137
+  address a0 at i10 64..137
+  address a1 at i10 82..134
+  v3: ptr = pointer a1 at i10 82..134
+  address a2 at i10 82..134
+  address a3 at i10 97..118
+  v4: ptr = pointer a3 at i10 97..118
+  address a4 at i10 97..118
+  step at i10 97..118
+  address a5 at i10 97..118
+  call f65 g63 (&a4, &a5) at i10 97..118
+  v5: ptr = pointer a4 at i10 97..118
+  address a6 at i10 129..133
+  v6: ptr = pointer a6 at i10 129..133
+  address a7 at i10 129..133
+  set_case a7, 0 at i10 129..133
+  v7: ptr = pointer a7 at i10 129..133
+  v8: ptr = pointer a2 at i10 82..134
+  v9: ptr = pointer a0 at i10 70..135
+  return at i10 64..137
+}
+fn f3 = n57 g53 {
+  slot s0 = t7
+  slot s1 = t102
+  slot s2 = t102
+  slot s3 = t103
+  slot s4 = bool
+  slot s5 = t101
+  slot s6 = t103
+  addr a0 = v0 : t100
+  addr a1 = a0 field 1 : u64
+  addr a2 = a0 field 2 : bool
+  addr a3 = s0 : t7
+  addr a4 = a3 byte v14 : ptr
+  addr a5 = a3 byte v15 : u64
+  addr a6 = a3 byte v16 : u64
+  addr a7 = v17 : t7
+  addr a8 = v17 : t7
+  addr a9 = a0 field 1 : u64
+  addr a10 = v4 : t105
+  addr a11 = v4 : t105
+  addr a12 = a11 case 1 0 : t104
+  addr a13 = v24 : t104
+  addr a14 = a13 field 0 : t102
+  addr a15 = v25 : t102
+  addr a16 = s1 : t102
+  addr a17 = v26 : t102
+  addr a18 = s2 : t102
+  addr a19 = v28 : t102
+  addr a20 = s3 : t103
+  addr a21 = a20 case 1 0 : t102
+  addr a22 = v29 : t102
+  addr a23 = v32 : t103
+  addr a24 = s4 : bool
+  addr a25 = a0 field 0 : t130
+  addr a26 = v34 : t130
+  addr a27 = v35 : t130
+  addr a28 = a27 field 0 seq len : u64
+  addr a29 = v35 : t130
+  addr a30 = a29 field 0 seq cap : u64
+  addr a31 = s5 : t101
+  addr a32 = v40 : t101
+  addr a33 = a32 field 0 : t7
+  addr a34 = v41 : t7
+  addr a35 = v1 : t7
+  addr a36 = a32 field 1 : t7
+  addr a37 = v43 : t7
+  addr a38 = v2 : t7
+  addr a39 = a32 field 2 : t102
+  addr a40 = v45 : t102
+  addr a41 = v3 : t104
+  addr a42 = a41 field 0 : t102
+  addr a43 = v46 : t102
+  addr a44 = v47 : t102
+  addr a45 = a32 field 3 : t103
+  addr a46 = v49 : t103
+  addr a47 = v32 : t103
+  addr a48 = v42 : t7
+  addr a49 = v44 : t7
+  addr a50 = v42 : t7
+  addr a51 = v52 : t101
+  addr a52 = v35 : t130
+  addr a53 = v35 : t130
+  addr a54 = a53 field 0 seq len : u64
+  addr a55 = v35 : t130
+  addr a56 = a55 field 0 seq data : ptr
+  addr a57 = v54 byte v56 : t101
+  addr a58 = v57 : t101
+  addr a59 = v52 : t101
+  addr a60 = v35 : t130
+  addr a61 = a60 field 0 seq len : u64
+  addr a62 = v35 : t130
+  addr a63 = a62 field 0 seq len : u64
+  addr a64 = v35 : t130
+  addr a65 = a64 field 0 seq len : u64
+  addr a66 = v35 : t130
+  addr a67 = a66 field 0 seq data : ptr
+  addr a68 = v63 byte v65 : t101
+  addr a69 = v4 : t105
+  addr a70 = s6 : t103
+b0(v0: ptr, v1: ptr, v2: ptr, v3: ptr, v4: ptr):
+  address a0 at i9 115..500
+  stack_check at i9 115..500
+  address a1 at i9 124..130
+  v5: u64 = read a1 at i9 124..130
+  v6: u64 = const 0 at i9 134..135
+  v7: bool = eq v5, v6 at i9 124..135
+  branch v7, b1, b3 at i9 124..135 decision
+b1:
+  address a2 at i9 146..157
+  v8: bool = const true at i9 160..164
+  store a2, v8 at i9 146..164
+  live s0 at i9 178..208
+  address a3 at i9 178..208
+  v9: u64 = const 28 at i9 178..208
+  v10: u64 = const 0 at i9 178..208
+  v11: ptr = static d3 at i9 178..208
+  v12: ptr, v13: u64 = call rt.static_string g51 (v11, v9) at i9 178..208
+  v14: u64 = const 0 at i9 178..208
+  address a4 at i9 178..208
+  store a4, v12 at i9 178..208
+  v15: u64 = const 8 at i9 178..208
+  address a5 at i9 178..208
+  store a5, v9 at i9 178..208
+  v16: u64 = const 16 at i9 178..208
+  address a6 at i9 178..208
+  store a6, v13 at i9 178..208
+  v17: ptr = pointer a3 at i9 178..208
+  step fail b2 at i9 173..209
+  builtin_use core@1/core/fail at i9 173..209
+  address a7 at i9 173..209
+  raise fail a7 at i9 173..209
+b2:
+  address a8 at i9 173..209
+  drop a8 t7 at i9 173..209
+  propagate at i9 173..209
+b3:
+  jump b4 at i9 121..215
+b4:
+  address a9 at i9 220..226
+  v18: u64 = read a9 at i9 220..231
+  v19: u64 = const 1 at i9 230..231
+  v20: u64 = sub v18, v19 at i9 220..231
+  store a9, v20 at i9 220..231
+  address a10 at i9 273..284
+  v21: u32 = case a10 at i9 273..284
+  v22: u32 = const 1 at i9 273..284
+  v23: bool = eq v21, v22 at i9 273..284
+  branch v23, b5, b17 at i9 273..284 decision
+b5:
+  address a11 at i9 273..284
+  address a12 at i9 273..284
+  v24: ptr = pointer a12 at i9 273..284
+  address a13 at i9 303..313
+  address a14 at i9 303..313
+  v25: ptr = pointer a14 at i9 303..313
+  address a15 at i9 303..313
+  v26: ptr = pointer a15 at i9 303..313
+  live s1 at i9 303..313
+  address a16 at i9 303..313
+  address a17 at i9 303..313
+  v27: u64 = held_size t102 at i9 303..313
+  copy a16, a17, v27 at i9 303..313
+  v28: ptr = pointer a16 at i9 303..313
+  step at i9 293..314
+  live s2 at i9 293..314
+  address a18 at i9 293..314
+  address a19 at i9 293..314
+  call f69 g68 (&a18, &a19) at i9 293..314
+  v29: ptr = pointer a18 at i9 293..314
+  live s3 at i9 288..315
+  address a20 at i9 288..315
+  set_case a20, 1 at i9 288..315
+  address a21 at i9 288..315
+  address a22 at i9 288..315
+  v30: u64 = held_size t102 at i9 288..315
+  copy a21, a22, v30 at i9 288..315
+  v31: ptr = pointer a20 at i9 288..315
+  jump b6(v31) at i9 288..315
+b6(v32: ptr):
+  address a23 at i9 240..246
+  live s4 at i9 240..246
+  address a24 at i9 240..246
+  v33: bool = const true at i9 240..246
+  store a24, v33 at i9 240..246
+  address a25 at i9 359..373
+  v34: ptr = pointer a25 at i9 359..373
+  address a26 at i9 359..373
+  v35: ptr = pointer a26 at i9 359..373
+  address a27 at i9 375..497
+  address a28 at i9 375..497
+  v36: u64 = read a28 at i9 375..497
+  address a29 at i9 375..497
+  address a30 at i9 375..497
+  v37: u64 = read a30 at i9 375..497
+  v38: bool = eq v36, v37 at i9 375..497
+  branch v38, b7, b16 at i9 375..497
+b7:
+  live s5 at i9 375..497
+  address a31 at i9 375..497
+  v39: ptr = pointer a31 at i9 375..497
+  jump b8(v39) at i9 375..497
+b8(v40: ptr):
+  address a32 at i9 375..497
+  address a33 at i9 389..406
+  v41: ptr = pointer a33 at i9 389..406
+  address a34 at i9 389..406
+  step fail b9 at i9 389..406
+  address a35 at i9 389..406
+  call f65 g63 (&a34, &a35) fail b9 at i9 389..406
+  v42: ptr = pointer a34 at i9 389..406
+  address a36 at i9 417..437
+  v43: ptr = pointer a36 at i9 417..437
+  address a37 at i9 417..437
+  step fail b10 at i9 417..437
+  address a38 at i9 417..437
+  call f65 g63 (&a37, &a38) fail b10 at i9 417..437
+  v44: ptr = pointer a37 at i9 417..437
+  address a39 at i9 456..479
+  v45: ptr = pointer a39 at i9 456..479
+  address a40 at i9 456..479
+  address a41 at i9 466..478
+  address a42 at i9 466..478
+  v46: ptr = pointer a42 at i9 466..478
+  address a43 at i9 466..478
+  v47: ptr = pointer a43 at i9 466..478
+  step fail b11 at i9 456..479
+  address a44 at i9 456..479
+  call f69 g68 (&a40, &a44) fail b11 at i9 456..479
+  v48: ptr = pointer a40 at i9 456..479
+  address a45 at i9 490..496
+  v49: ptr = pointer a45 at i9 490..496
+  address a46 at i9 490..496
+  v50: bool = const false at i9 490..496
+  store a24, v50 at i9 490..496
+  address a47 at i9 375..497
+  v51: u64 = held_size t103 at i9 375..497
+  copy a46, a47, v51 at i9 375..497
+  v52: ptr = pointer a32 at i9 375..497
+  step fail b12 at i9 349..498
+  builtin_use core@1/list/push at i9 349..498
+  branch v38, b13 cold, b15 at i9 349..498
+b9:
+  drop a23 t103 at i9 389..406
+  propagate at i9 389..406
+b10:
+  address a48 at i9 417..437
+  drop a48 t7 at i9 417..437
+  drop a23 t103 at i9 417..437
+  propagate at i9 417..437
+b11:
+  address a49 at i9 456..479
+  drop a49 t7 at i9 456..479
+  address a50 at i9 456..479
+  drop a50 t7 at i9 456..479
+  drop a23 t103 at i9 456..479
+  propagate at i9 456..479
+b12:
+  address a51 at i9 349..498
+  drop a51 t101 at i9 349..498
+  propagate at i9 349..498
+b13:
+  address a52 at i9 349..498
+  call f63 g59 (&a52) fail b12 cold at i9 349..498
+  jump b14 at i9 349..498
+b14:
+  address a53 at i9 349..498
+  address a54 at i9 349..498
+  v53: u64 = read a54 at i9 349..498
+  address a55 at i9 349..498
+  address a56 at i9 349..498
+  v54: ptr = read a56 at i9 349..498
+  v55: u64 = held_size t101 at i9 349..498
+  v56: u64 = wrapping_mul v53, v55 at i9 349..498
+  address a57 at i9 349..498
+  v57: ptr = pointer a57 at i9 349..498
+  address a58 at i9 349..498
+  address a59 at i9 349..498
+  v58: u64 = held_size t101 at i9 349..498
+  copy a58, a59, v58 at i9 349..498
+  jump b15 at i9 349..498
+b15:
+  address a60 at i9 349..498
+  address a61 at i9 349..498
+  v59: u64 = read a61 at i9 349..498
+  v60: u64 = const 1 at i9 349..498
+  v61: u64 = wrapping_add v59, v60 at i9 349..498
+  address a62 at i9 349..498
+  address a63 at i9 349..498
+  store a63, v61 at i9 349..498
+  return at i9 115..500
+b16:
+  address a64 at i9 375..497
+  address a65 at i9 375..497
+  v62: u64 = read a65 at i9 375..497
+  address a66 at i9 375..497
+  address a67 at i9 375..497
+  v63: ptr = read a67 at i9 375..497
+  v64: u64 = held_size t101 at i9 375..497
+  v65: u64 = wrapping_mul v62, v64 at i9 375..497
+  address a68 at i9 375..497
+  v66: ptr = pointer a68 at i9 375..497
+  v67: ptr = pointer a68 at i9 375..497
+  jump b8(v67) at i9 375..497
+b17:
+  address a69 at i9 325..329
+  v68: u32 = case a69 at i9 325..329
+  live s6 at i9 333..337
+  address a70 at i9 333..337
+  set_case a70, 0 at i9 333..337
+  v69: ptr = pointer a70 at i9 333..337
+  jump b6(v69) at i9 333..337
+}
+fn f4 = n1 g1 extern
+fn f5 = n2 g2 extern
+fn f6 = n3 g3 extern
+fn f7 = n4 g4 extern
+fn f8 = n5 g5 extern
+fn f9 = n6 g6 extern
+fn f10 = n7 g7 extern
+fn f11 = n8 g8 extern
+fn f12 = n9 g9 extern
+fn f13 = n10 g10 extern
+fn f14 = n11 g6 extern
+fn f15 = n12 g11 extern
+fn f16 = n13 g12 extern
+fn f17 = n14 g13 extern
+fn f18 = n15 g14 extern
+fn f19 = n16 g15 extern
+fn f20 = n18 g16 extern
+fn f21 = n17 g17 extern
+fn f22 = n19 g18 extern
+fn f23 = n20 g19 extern
+fn f24 = n21 g6 extern
+fn f25 = n22 g20 extern
+fn f26 = n23 g21 extern
+fn f27 = n24 g22 extern
+fn f28 = n25 g23 extern
+fn f29 = n27 g24 extern
+fn f30 = n26 g25 extern
+fn f31 = n28 g26 extern
+fn f32 = n29 g27 extern
+fn f33 = n30 g28 extern
+fn f34 = n31 g29 extern
+fn f35 = n32 g30 extern
+fn f36 = n33 g31 extern
+fn f37 = n34 g32 extern
+fn f38 = n35 g33 extern
+fn f39 = n36 g34 extern
+fn f40 = n37 g35 extern
+fn f41 = n38 g36 extern
+fn f42 = n39 g37 extern
+fn f43 = n40 g38 extern
+fn f44 = n41 g6 extern
+fn f45 = n42 g39 extern
+fn f46 = n43 g40 extern
+fn f47 = n44 g41 extern
+fn f48 = n45 g42 extern
+fn f49 = n46 g43 extern
+fn f50 = n47 g6 extern
+fn f51 = n48 g44 extern
+fn f52 = n49 g45 extern
+fn f53 = n50 g46 extern
+fn f54 = n51 g6 extern
+fn f55 = n52 g47 extern
+fn f56 = n53 g48 extern
+fn f57 = n54 g49 extern
+fn f58 = n61 g54 {
+  slot s0 = u64
+  slot s1 = t108
+  slot s2 = t106
+  slot s3 = u64
+  slot s4 = u64
+  slot s5 = t108
+  slot s6 = t109
+  slot s7 = t7
+  addr a0 = s0 : u64
+  addr a1 = s1 : t108
+  addr a2 = v1 : t7
+  addr a3 = v4 : t108
+  addr a4 = v4 : t108
+  addr a5 = a4 case 1 0 : t109
+  addr a6 = v4 : t108
+  addr a7 = a6 case 1 0 : t109
+  addr a8 = v9 : t109
+  addr a9 = a8 field 1 : u64
+  addr a10 = v9 : t109
+  addr a11 = a10 field 0 : char
+  addr a12 = s2 : t106
+  addr a13 = v1 : t106
+  addr a14 = v15 : t106
+  addr a15 = a14 field 0 seq len : u64
+  addr a16 = s3 : u64
+  addr a17 = s4 : u64
+  addr a18 = v15 : t106
+  addr a19 = v24 : t106
+  addr a20 = a19 field 0 seq len : u64
+  addr a21 = v24 : t106
+  addr a22 = a21 field 0 seq data : ptr
+  addr a23 = v27 index v23 : u8
+  addr a24 = s5 : t108
+  addr a25 = v1 : t7
+  addr a26 = v37 : t108
+  addr a27 = a26 case 1 0 : t109
+  addr a28 = s6 : t109
+  addr a29 = v41 : t109
+  addr a30 = v43 : t109
+  addr a31 = a30 field 0 : char
+  addr a32 = s7 : t7
+  addr a33 = v1 : t7
+  addr a34 = v0 : t7
+  addr a35 = v49 : t7
+b0(v0: ptr, v1: ptr):
+  stack_check at i11 44..570
+  v2: u64 = const 0 at i11 68..69
+  live s0 at i11 58..60
+  address a0 at i11 58..60
+  store a0, v2 at i11 58..60
+  jump b1 at i11 74..217
+b1:
+  v3: u64 = read a0 at i11 124..126
+  step at i11 102..127
+  live s1 at i11 102..127
+  address a1 at i11 102..127
+  address a2 at i11 102..127
+  call f59 g58 (&a1, &a2, v3) at i11 102..127
+  v4: ptr = pointer a1 at i11 102..127
+  address a3 at i11 84..99
+  v5: u32 = case a3 at i11 84..99
+  v6: u32 = const 1 at i11 84..99
+  v7: bool = eq v5, v6 at i11 84..99
+  branch v7, b2, b20 at i11 84..99 decision
+b2:
+  address a4 at i11 84..99
+  address a5 at i11 84..99
+  v8: ptr = pointer a5 at i11 84..99
+  address a6 at i11 84..99
+  address a7 at i11 84..99
+  v9: ptr = pointer a7 at i11 84..99
+  address a8 at i11 89..98
+  address a9 at i11 89..98
+  v10: u64 = read a9 at i11 89..98
+  address a10 at i11 89..98
+  address a11 at i11 89..98
+  v11: char = read a11 at i11 89..98
+  step at i11 142..163
+  v12: bool = call f68 g67 (v11) at i11 142..163
+  v13: bool = not v12 at i11 141..163
+  branch v13, b3, b18 at i11 141..163 decision
+b3:
+  jump b4 at i11 178..183
+b4:
+  step at i11 230..248
+  builtin_use core@1/string/as_bytes at i11 230..248
+  live s2 at i11 230..248
+  address a12 at i11 230..248
+  address a13 at i11 230..248
+  v14: u64 = held_size t106 at i11 230..248
+  copy a12, a13, v14 at i11 230..248
+  v15: ptr = pointer a12 at i11 230..248
+  step at i11 266..277
+  builtin_use core@1/list/len at i11 266..277
+  address a14 at i11 266..277
+  address a15 at i11 266..277
+  v16: u64 = read a15 at i11 266..277
+  live s3 at i11 261..263
+  address a16 at i11 261..263
+  store a16, v16 at i11 261..263
+  jump b5 at i11 282..540
+b5:
+  v17: u64 = read a16 at i11 288..290
+  v18: u64 = read a0 at i11 293..295
+  v19: bool = gt v17, v18 at i11 288..295
+  branch v19, b6, b13 at i11 288..295 decision
+b6:
+  v20: u64 = read a16 at i11 319..321
+  v21: u64 = const 1 at i11 324..325
+  v22: u64 = sub v20, v21 at i11 319..325
+  live s4 at i11 314..316
+  address a17 at i11 314..316
+  store a17, v22 at i11 314..316
+  jump b7 at i11 334..392
+b7:
+  v23: u64 = read a17 at i11 342..344
+  address a18 at i11 340..345
+  v24: ptr = pointer a18 at i11 340..345
+  address a19 at i11 340..345
+  address a20 at i11 340..345
+  v25: u64 = read a20 at i11 340..345
+  v26: bool = lt v23, v25 at i11 340..345
+  branch v26, b8, b17 at i11 340..345
+b8:
+  address a21 at i11 340..345
+  address a22 at i11 340..345
+  v27: ptr = read a22 at i11 340..345
+  address a23 at i11 340..345
+  v28: u8 = read a23 at i11 340..345
+  v29: u8 = const 192 at i11 348..352
+  v30: u8 = bitand v28, v29 at i11 340..352
+  v31: u8 = const 128 at i11 356..360
+  v32: bool = eq v30, v31 at i11 340..360
+  branch v32, b9, b10 at i11 340..360 decision
+b9:
+  v33: u64 = read a17 at i11 375..382
+  v34: u64 = const 1 at i11 381..382
+  v35: u64 = sub v33, v34 at i11 375..382
+  store a17, v35 at i11 375..382
+  step at i11 334..392
+  loop_iteration at i11 334..392
+  jump b7 at i11 361..392
+b10:
+  v36: u64 = read a17 at i11 450..452
+  step at i11 428..453
+  live s5 at i11 428..453
+  address a24 at i11 428..453
+  address a25 at i11 428..453
+  call f59 g58 (&a24, &a25, v36) at i11 428..453
+  v37: ptr = pointer a24 at i11 428..453
+  step at i11 414..454
+  builtin_use core@1/option/unwrap at i11 414..454
+  address a26 at i11 414..454
+  v38: u32 = case a26 at i11 414..454
+  v39: u32 = const 1 at i11 414..454
+  v40: bool = eq v38, v39 at i11 414..454
+  branch v40, b11, b16 at i11 414..454
+b11:
+  address a27 at i11 414..454
+  v41: ptr = pointer a27 at i11 414..454
+  live s6 at i11 414..454
+  address a28 at i11 414..454
+  address a29 at i11 414..454
+  v42: u64 = held_size t109 at i11 414..454
+  copy a28, a29, v42 at i11 414..454
+  v43: ptr = pointer a28 at i11 414..454
+  address a30 at i11 405..411
+  address a31 at i11 405..411
+  v44: char = read a31 at i11 405..411
+  step at i11 467..488
+  v45: bool = call f68 g67 (v44) at i11 467..488
+  v46: bool = not v45 at i11 466..488
+  branch v46, b12, b14 at i11 466..488 decision
+b12:
+  jump b13 at i11 503..508
+b13:
+  v47: u64 = read a0 at i11 561..563
+  v48: u64 = read a16 at i11 565..567
+  step at i11 545..568
+  live s7 at i11 545..568
+  address a32 at i11 545..568
+  address a33 at i11 545..568
+  call f67 g66 (&a32, &a33, v47, v48) at i11 545..568
+  v49: ptr = pointer a32 at i11 545..568
+  address a34 at i11 44..570
+  address a35 at i11 44..570
+  v50: u64 = held_size t7 at i11 44..570
+  copy a34, a35, v50 at i11 44..570
+  return at i11 44..570
+b14:
+  jump b15 at i11 463..518
+b15:
+  v51: u64 = read a17 at i11 532..534
+  store a16, v51 at i11 527..534
+  step at i11 282..540
+  loop_iteration at i11 282..540
+  jump b5 at i11 296..540
+b16:
+  raise unwrap at i11 414..454
+b17:
+  raise bounds at i11 340..345
+b18:
+  jump b19 at i11 138..193
+b19:
+  store a0, v10 at i11 202..211
+  step at i11 74..217
+  loop_iteration at i11 74..217
+  jump b1 at i11 128..217
+b20:
+  jump b4 at i11 74..217
+}
+fn f59 = n62 g58 {
+  slot s0 = t106
+  slot s1 = u32
+  slot s2 = t132
+  addr a0 = v0 : t108
+  addr a1 = s0 : t106
+  addr a2 = v1 : t106
+  addr a3 = v4 : t106
+  addr a4 = a3 field 0 seq len : u64
+  addr a5 = v4 : t106
+  addr a6 = v8 : t106
+  addr a7 = a6 field 0 seq len : u64
+  addr a8 = v8 : t106
+  addr a9 = a8 field 0 seq data : ptr
+  addr a10 = v11 index v2 : u8
+  addr a11 = v4 : t106
+  addr a12 = v17 : t106
+  addr a13 = a12 field 0 seq len : u64
+  addr a14 = v17 : t106
+  addr a15 = a14 field 0 seq data : ptr
+  addr a16 = v20 index v5 : u8
+  addr a17 = s1 : u32
+  addr a18 = v4 : t106
+  addr a19 = v34 : t106
+  addr a20 = a19 field 0 seq len : u64
+  addr a21 = v34 : t106
+  addr a22 = a21 field 0 seq data : ptr
+  addr a23 = v37 index v33 : u8
+  addr a24 = v4 : t106
+  addr a25 = v50 : t106
+  addr a26 = a25 field 0 seq len : u64
+  addr a27 = v50 : t106
+  addr a28 = a27 field 0 seq data : ptr
+  addr a29 = v53 index v49 : u8
+  addr a30 = v4 : t106
+  addr a31 = v66 : t106
+  addr a32 = a31 field 0 seq len : u64
+  addr a33 = v66 : t106
+  addr a34 = a33 field 0 seq data : ptr
+  addr a35 = v69 index v65 : u8
+  addr a36 = a0 case 1 0 : t109
+  addr a37 = v78 : t109
+  addr a38 = s2 : t132
+  addr a39 = a38 case 1 0 : char
+  addr a40 = v82 : t132
+  addr a41 = a40 case 1 0 : char
+  addr a42 = a37 field 0 : char
+  addr a43 = a37 field 1 : u64
+b0(v0: ptr, v1: ptr, v2: u64):
+  address a0 at i5 70..1135
+  builtin_use core@1/string/as_bytes at i5 84..102
+  live s0 at i5 84..102
+  address a1 at i5 84..102
+  address a2 at i5 84..102
+  v3: u64 = held_size t106 at i5 84..102
+  copy a1, a2, v3 at i5 84..102
+  v4: ptr = pointer a1 at i5 84..102
+  builtin_use core@1/list/len at i5 115..126
+  address a3 at i5 115..126
+  address a4 at i5 115..126
+  v5: u64 = read a4 at i5 115..126
+  v6: bool = eq v2, v5 at i5 134..141
+  branch v6, b1, b2 at i5 134..141 decision
+b1:
+  set_case a0, 0 at i5 159..163
+  v7: ptr = pointer a0 at i5 159..163
+  return at i5 152..163
+b2:
+  jump b3 at i5 131..169
+b3:
+  address a5 at i5 228..233
+  v8: ptr = pointer a5 at i5 228..233
+  address a6 at i5 228..233
+  address a7 at i5 228..233
+  v9: u64 = read a7 at i5 228..233
+  v10: bool = lt v2, v9 at i5 228..233
+  branch v10, b4, b48 at i5 228..233
+b4:
+  address a8 at i5 228..233
+  address a9 at i5 228..233
+  v11: ptr = read a9 at i5 228..233
+  address a10 at i5 228..233
+  v12: u8 = read a10 at i5 228..233
+  v13: u8 = const 192 at i5 246..250
+  v14: u8 = bitand v12, v13 at i5 242..250
+  v15: u8 = const 128 at i5 255..259
+  v16: bool = eq v14, v15 at i5 241..259
+  branch v16, b5, b47 at i5 241..259 decision
+b5:
+  address a11 at i5 360..364
+  v17: ptr = pointer a11 at i5 360..364
+  address a12 at i5 360..364
+  address a13 at i5 360..364
+  v18: u64 = read a13 at i5 360..364
+  v19: bool = lt v5, v18 at i5 360..364
+  branch v19, b6, b46 at i5 360..364
+b6:
+  address a14 at i5 360..364
+  address a15 at i5 360..364
+  v20: ptr = read a15 at i5 360..364
+  address a16 at i5 360..364
+  v21: u8 = read a16 at i5 360..364
+  jump b7 at i5 260..370
+b7:
+  v22: u8 = const 128 at i5 395..399
+  v23: bool = lt v12, v22 at i5 391..399
+  branch v23, b8, b39 at i5 391..399 decision
+b8:
+  v24: u64 = const 1 at i5 410..411
+  jump b9(v24) at i5 400..417
+b9(v25: u64):
+  v26: u64 = const 1 at i5 538..539
+  v27: bool = eq v25, v26 at i5 533..539
+  branch v27, b10, b32 at i5 533..539 decision
+b10:
+  jump b11(v12) at i5 540..557
+b11(v28: u8):
+  builtin_use core@1/int/widen at i5 689..704
+  v29: u32 = widen v28 at i5 689..704
+  live s1 at i5 680..681
+  address a17 at i5 680..681
+  store a17, v29 at i5 680..681
+  v30: u64 = const 1 at i5 765..766
+  v31: bool = gt v25, v30 at i5 761..766
+  branch v31, b12, b31 at i5 761..766 decision
+b12:
+  v32: u64 = const 1 at i5 807..808
+  v33: u64 = add v2, v32 at i5 802..808
+  address a18 at i5 800..809
+  v34: ptr = pointer a18 at i5 800..809
+  address a19 at i5 800..809
+  address a20 at i5 800..809
+  v35: u64 = read a20 at i5 800..809
+  v36: bool = lt v33, v35 at i5 800..809
+  branch v36, b13, b30 at i5 800..809
+b13:
+  address a21 at i5 800..809
+  address a22 at i5 800..809
+  v37: ptr = read a22 at i5 800..809
+  address a23 at i5 800..809
+  v38: u8 = read a23 at i5 800..809
+  v39: u8 = const 63 at i5 812..816
+  v40: u8 = bitand v38, v39 at i5 800..816
+  builtin_use core@1/int/widen at i5 790..817
+  v41: u32 = widen v40 at i5 790..817
+  v42: u32 = read a17 at i5 831..832
+  v43: u32 = const 6 at i5 836..837
+  v44: u32 = shl v42, v43 at i5 831..837
+  v45: u32 = bitor v44, v41 at i5 830..842
+  store a17, v45 at i5 826..842
+  jump b14 at i5 767..848
+b14:
+  v46: u64 = const 2 at i5 860..861
+  v47: bool = gt v25, v46 at i5 856..861
+  branch v47, b15, b29 at i5 856..861 decision
+b15:
+  v48: u64 = const 2 at i5 902..903
+  v49: u64 = add v2, v48 at i5 897..903
+  address a24 at i5 895..904
+  v50: ptr = pointer a24 at i5 895..904
+  address a25 at i5 895..904
+  address a26 at i5 895..904
+  v51: u64 = read a26 at i5 895..904
+  v52: bool = lt v49, v51 at i5 895..904
+  branch v52, b16, b28 at i5 895..904
+b16:
+  address a27 at i5 895..904
+  address a28 at i5 895..904
+  v53: ptr = read a28 at i5 895..904
+  address a29 at i5 895..904
+  v54: u8 = read a29 at i5 895..904
+  v55: u8 = const 63 at i5 907..911
+  v56: u8 = bitand v54, v55 at i5 895..911
+  builtin_use core@1/int/widen at i5 885..912
+  v57: u32 = widen v56 at i5 885..912
+  v58: u32 = read a17 at i5 926..927
+  v59: u32 = const 6 at i5 931..932
+  v60: u32 = shl v58, v59 at i5 926..932
+  v61: u32 = bitor v60, v57 at i5 925..937
+  store a17, v61 at i5 921..937
+  jump b17 at i5 862..943
+b17:
+  v62: u64 = const 3 at i5 955..956
+  v63: bool = gt v25, v62 at i5 951..956
+  branch v63, b18, b27 at i5 951..956 decision
+b18:
+  v64: u64 = const 3 at i5 997..998
+  v65: u64 = add v2, v64 at i5 992..998
+  address a30 at i5 990..999
+  v66: ptr = pointer a30 at i5 990..999
+  address a31 at i5 990..999
+  address a32 at i5 990..999
+  v67: u64 = read a32 at i5 990..999
+  v68: bool = lt v65, v67 at i5 990..999
+  branch v68, b19, b26 at i5 990..999
+b19:
+  address a33 at i5 990..999
+  address a34 at i5 990..999
+  v69: ptr = read a34 at i5 990..999
+  address a35 at i5 990..999
+  v70: u8 = read a35 at i5 990..999
+  v71: u8 = const 63 at i5 1002..1006
+  v72: u8 = bitand v70, v71 at i5 990..1006
+  builtin_use core@1/int/widen at i5 980..1007
+  v73: u32 = widen v72 at i5 980..1007
+  v74: u32 = read a17 at i5 1021..1022
+  v75: u32 = const 6 at i5 1026..1027
+  v76: u32 = shl v74, v75 at i5 1021..1027
+  v77: u32 = bitor v76, v73 at i5 1020..1032
+  store a17, v77 at i5 1016..1032
+  jump b20 at i5 957..1038
+b20:
+  address a36 at i5 1091..1132
+  v78: ptr = pointer a36 at i5 1091..1132
+  address a37 at i5 1091..1132
+  v79: u32 = read a17 at i5 1120..1121
+  builtin_use core@1/char/from_u32 at i5 1106..1122
+  v80: char, v81: bool = try_narrow v79 at i5 1106..1122
+  live s2 at i5 1106..1122
+  address a38 at i5 1106..1122
+  branch v81, b21, b25 at i5 1106..1122
+b21:
+  set_case a38, 1 at i5 1106..1122
+  address a39 at i5 1106..1122
+  store a39, v80 at i5 1106..1122
+  jump b22 at i5 1106..1122
+b22:
+  v82: ptr = pointer a38 at i5 1106..1122
+  builtin_use core@1/option/unwrap at i5 1092..1123
+  address a40 at i5 1092..1123
+  v83: u32 = case a40 at i5 1092..1123
+  v84: u32 = const 1 at i5 1092..1123
+  v85: bool = eq v83, v84 at i5 1092..1123
+  branch v85, b23, b24 at i5 1092..1123
+b23:
+  address a41 at i5 1092..1123
+  v86: char = read a41 at i5 1092..1123
+  v87: u64 = add v2, v25 at i5 1125..1131
+  address a42 at i5 1091..1132
+  store a42, v86 at i5 1091..1132
+  address a43 at i5 1091..1132
+  store a43, v87 at i5 1091..1132
+  v88: ptr = pointer a37 at i5 1091..1132
+  set_case a0, 1 at i5 1086..1133
+  v89: ptr = pointer a0 at i5 1086..1133
+  return at i5 70..1135
+b24:
+  raise unwrap at i5 1092..1123
+b25:
+  set_case a38, 0 at i5 1106..1122
+  jump b22 at i5 1106..1122
+b26:
+  raise bounds at i5 990..999
+b27:
+  jump b20 at i5 948..1038
+b28:
+  raise bounds at i5 895..904
+b29:
+  jump b17 at i5 853..943
+b30:
+  raise bounds at i5 800..809
+b31:
+  jump b14 at i5 758..848
+b32:
+  v90: u64 = const 2 at i5 571..572
+  v91: bool = eq v25, v90 at i5 566..572
+  branch v91, b33, b35 at i5 566..572 decision
+b33:
+  v92: u8 = const 31 at i5 587..591
+  v93: u8 = bitand v12, v92 at i5 583..591
+  jump b34(v93) at i5 573..597
+b34(v94: u8):
+  jump b11(v94) at i5 563..667
+b35:
+  v95: u64 = const 3 at i5 611..612
+  v96: bool = eq v25, v95 at i5 606..612
+  branch v96, b36, b38 at i5 606..612 decision
+b36:
+  v97: u8 = const 15 at i5 627..631
+  v98: u8 = bitand v12, v97 at i5 623..631
+  jump b37(v98) at i5 613..637
+b37(v99: u8):
+  jump b34(v99) at i5 603..667
+b38:
+  v100: u8 = const 7 at i5 657..661
+  v101: u8 = bitand v12, v100 at i5 653..661
+  jump b37(v101) at i5 643..667
+b39:
+  v102: u8 = const 224 at i5 430..434
+  v103: bool = lt v12, v102 at i5 426..434
+  branch v103, b40, b42 at i5 426..434 decision
+b40:
+  v104: u64 = const 2 at i5 445..446
+  jump b41(v104) at i5 435..452
+b41(v105: u64):
+  jump b9(v105) at i5 423..510
+b42:
+  v106: u8 = const 240 at i5 465..469
+  v107: bool = lt v12, v106 at i5 461..469
+  branch v107, b43, b45 at i5 461..469 decision
+b43:
+  v108: u64 = const 3 at i5 480..481
+  jump b44(v108) at i5 470..487
+b44(v109: u64):
+  jump b41(v109) at i5 458..510
+b45:
+  v110: u64 = const 4 at i5 503..504
+  jump b44(v110) at i5 493..510
+b46:
+  raise bounds at i5 360..364
+b47:
+  jump b7 at i5 238..370
+b48:
+  raise bounds at i5 228..233
+}
+fn f60 = n58 g55 extern
+fn f61 = n59 g56 extern
+fn f62 = n60 g57 extern
+fn f63 = n63 g59 {
+  addr a0 = v0 : t130
+  addr a1 = v1 : t130
+  addr a2 = a1 field 0 seq len : u64
+  addr a3 = v1 : t130
+  addr a4 = a3 field 0 seq cap : u64
+  addr a5 = v1 : t130
+  addr a6 = v1 : t130
+  addr a7 = a6 field 0 seq data : ptr
+  addr a8 = v51 : u8
+  addr a9 = v48 : u8
+  addr a10 = v1 byte v53 : u64
+  addr a11 = v1 : t130
+  addr a12 = a11 field 0 seq data : ptr
+  addr a13 = v1 : t130
+  addr a14 = a13 field 0 seq cap : u64
+b0(v0: ptr):
+  address a0 at i2 28..54
+  v1: ptr = pointer a0 at i2 42..48
+  v2: u64 = const 1 at i2 50..51
+  builtin_use core@1/list/reserve at i2 34..52
+  address a1 at i2 34..52
+  address a2 at i2 34..52
+  v3: u64 = read a2 at i2 34..52
+  address a3 at i2 34..52
+  address a4 at i2 34..52
+  v4: u64 = read a4 at i2 34..52
+  v5: u64 = call rt.byte_capacity[t130] g60 (v4) at i2 34..52
+  v6: u64, v7: bool = checked_add v3, v2 at i2 34..52
+  v8: bool = gt v6, v5 at i2 34..52
+  v9: bool = bitor v8, v7 at i2 34..52
+  branch v9, b1 cold, b6 at i2 34..52
+b1:
+  v10: u64 = held_size t101 at i2 34..52
+  v11: u64 = const 0 at i2 34..52
+  v12: bool = eq v10, v11 at i2 34..52
+  jump b2 at i2 34..52
+b2:
+  v13: u64 = const 0 at i2 34..52
+  v14: u64 = const 2 at i2 34..52
+  v15: u64 = const 4 at i2 34..52
+  v16: u64, v17: bool = checked_mul v5, v14 at i2 34..52
+  v18: bool = bitor v7, v17 at i2 34..52
+  v19: u64 = max v6, v15 at i2 34..52
+  v20: u64 = max v19, v16 at i2 34..52
+  v21: u64 = const 136 at i2 34..52
+  v22: u64 = held_size t101 at i2 34..52
+  v23: u64, v24: bool = checked_mul v20, v21 at i2 34..52
+  v25: u64 = const 7 at i2 34..52
+  v26: u64, v27: bool = checked_add v23, v25 at i2 34..52
+  v28: u64 = const 18446744073709551608 at i2 34..52
+  v29: u64 = bitand v26, v28 at i2 34..52
+  v30: bool = bitor v24, v27 at i2 34..52
+  v31: bool = bitor v30, v18 at i2 34..52
+  v32: u64 = const 18446744073709551615 at i2 34..52
+  branch v31, b3, b14 at i2 34..52
+b3:
+  jump b4(v32) at i2 34..52
+b4(v33: u64):
+  v34: u64 = saturating_mul v20, v22 at i2 34..52
+  v35: bool = ne v5, v13 at i2 34..52
+  v36: ptr = const 0x0 at i2 34..52
+  v37: u64 = wrapping_mul v3, v22 at i2 34..52
+  branch v35, b5, b9 at i2 34..52
+b5:
+  address a5 at i2 34..52
+  v38: u64 = wrapping_mul v5, v21 at i2 34..52
+  v39: u64 = const 7 at i2 34..52
+  v40: u64 = wrapping_add v38, v39 at i2 34..52
+  v41: u64 = const 18446744073709551608 at i2 34..52
+  v42: u64 = bitand v40, v41 at i2 34..52
+  v43: ptr, v44: u64 = grow a5 v34 align 8 charge v33 capacity v20 moved v37 refund v42 overflow v31 at i2 34..52
+  v45: bool = ne v43, v36 at i2 34..52
+  branch v45, b6, b7 at i2 34..52
+b6:
+  return at i2 28..54
+b7:
+  jump b8(v33, v44) at i2 34..52
+b8(v46: u64, v47: u64):
+  raise capacity v46, v47 at i2 34..52
+b9:
+  v48: ptr, v49: u64 = alloc for seq t101 v34 align 8 charge v33 overflow v31 at i2 34..52
+  v50: bool = ne v48, v36 at i2 34..52
+  branch v50, b10, b13 at i2 34..52
+b10:
+  address a6 at i2 34..52
+  address a7 at i2 34..52
+  v51: ptr = read a7 at i2 34..52
+  v52: bool = ne v3, v13 at i2 34..52
+  branch v52, b11, b12 at i2 34..52
+b11:
+  address a8 at i2 34..52
+  address a9 at i2 34..52
+  copy a9, a8, v37 at i2 34..52
+  jump b12 at i2 34..52
+b12:
+  v53: u64 = const 16 at i2 34..52
+  address a10 at i2 34..52
+  v54: u64 = read a10 at i2 34..52
+  call rt.release_static_bytes g61 (v54) at i2 34..52
+  address a11 at i2 34..52
+  address a12 at i2 34..52
+  store a12, v48 at i2 34..52
+  address a13 at i2 34..52
+  address a14 at i2 34..52
+  store a14, v20 at i2 34..52
+  jump b6 at i2 34..52
+b13:
+  jump b8(v33, v49) at i2 34..52
+b14:
+  jump b4(v29) at i2 34..52
+}
+fn f64 = n64 g62 {
+  addr a0 = v0 : t106
+  addr a1 = v2 : t106
+  addr a2 = a1 field 0 seq len : u64
+  addr a3 = v2 : t106
+  addr a4 = a3 field 0 seq cap : u64
+  addr a5 = v2 : t106
+  addr a6 = v2 : t106
+  addr a7 = a6 field 0 seq data : ptr
+  addr a8 = v51 : u8
+  addr a9 = v48 : u8
+  addr a10 = v2 byte v53 : u64
+  addr a11 = v2 : t106
+  addr a12 = a11 field 0 seq data : ptr
+  addr a13 = v2 : t106
+  addr a14 = a13 field 0 seq cap : u64
+b0(v0: ptr, v1: u64):
+  address a0 at i3 48..83
+  v2: ptr = pointer a0 at i3 62..68
+  builtin_use core@1/list/reserve at i3 54..81
+  address a1 at i3 54..81
+  address a2 at i3 54..81
+  v3: u64 = read a2 at i3 54..81
+  address a3 at i3 54..81
+  address a4 at i3 54..81
+  v4: u64 = read a4 at i3 54..81
+  v5: u64 = call rt.byte_capacity[t106] g60 (v4) at i3 54..81
+  v6: u64, v7: bool = checked_add v3, v1 at i3 54..81
+  v8: bool = gt v6, v5 at i3 54..81
+  v9: bool = bitor v8, v7 at i3 54..81
+  branch v9, b1 cold, b6 at i3 54..81
+b1:
+  v10: u64 = held_size t131 at i3 54..81
+  v11: u64 = const 0 at i3 54..81
+  v12: bool = eq v10, v11 at i3 54..81
+  jump b2 at i3 54..81
+b2:
+  v13: u64 = const 0 at i3 54..81
+  v14: u64 = const 2 at i3 54..81
+  v15: u64 = const 4 at i3 54..81
+  v16: u64, v17: bool = checked_mul v5, v14 at i3 54..81
+  v18: bool = bitor v7, v17 at i3 54..81
+  v19: u64 = max v6, v15 at i3 54..81
+  v20: u64 = max v19, v16 at i3 54..81
+  v21: u64 = const 1 at i3 54..81
+  v22: u64 = held_size t131 at i3 54..81
+  v23: u64, v24: bool = checked_mul v20, v21 at i3 54..81
+  v25: u64 = const 7 at i3 54..81
+  v26: u64, v27: bool = checked_add v23, v25 at i3 54..81
+  v28: u64 = const 18446744073709551608 at i3 54..81
+  v29: u64 = bitand v26, v28 at i3 54..81
+  v30: bool = bitor v24, v27 at i3 54..81
+  v31: bool = bitor v30, v18 at i3 54..81
+  v32: u64 = const 18446744073709551615 at i3 54..81
+  branch v31, b3, b14 at i3 54..81
+b3:
+  jump b4(v32) at i3 54..81
+b4(v33: u64):
+  v34: u64 = saturating_mul v20, v22 at i3 54..81
+  v35: bool = ne v5, v13 at i3 54..81
+  v36: ptr = const 0x0 at i3 54..81
+  v37: u64 = wrapping_mul v3, v22 at i3 54..81
+  branch v35, b5, b9 at i3 54..81
+b5:
+  address a5 at i3 54..81
+  v38: u64 = wrapping_mul v5, v21 at i3 54..81
+  v39: u64 = const 7 at i3 54..81
+  v40: u64 = wrapping_add v38, v39 at i3 54..81
+  v41: u64 = const 18446744073709551608 at i3 54..81
+  v42: u64 = bitand v40, v41 at i3 54..81
+  v43: ptr, v44: u64 = grow a5 v34 align 8 charge v33 capacity v20 moved v37 refund v42 overflow v31 at i3 54..81
+  v45: bool = ne v43, v36 at i3 54..81
+  branch v45, b6, b7 at i3 54..81
+b6:
+  return at i3 48..83
+b7:
+  jump b8(v33, v44) at i3 54..81
+b8(v46: u64, v47: u64):
+  raise capacity v46, v47 at i3 54..81
+b9:
+  v48: ptr, v49: u64 = alloc for seq u8 v34 align 8 charge v33 overflow v31 at i3 54..81
+  v50: bool = ne v48, v36 at i3 54..81
+  branch v50, b10, b13 at i3 54..81
+b10:
+  address a6 at i3 54..81
+  address a7 at i3 54..81
+  v51: ptr = read a7 at i3 54..81
+  v52: bool = ne v3, v13 at i3 54..81
+  branch v52, b11, b12 at i3 54..81
+b11:
+  address a8 at i3 54..81
+  address a9 at i3 54..81
+  copy a9, a8, v37 at i3 54..81
+  jump b12 at i3 54..81
+b12:
+  v53: u64 = const 16 at i3 54..81
+  address a10 at i3 54..81
+  v54: u64 = read a10 at i3 54..81
+  call rt.release_static_bytes g61 (v54) at i3 54..81
+  address a11 at i3 54..81
+  address a12 at i3 54..81
+  store a12, v48 at i3 54..81
+  address a13 at i3 54..81
+  address a14 at i3 54..81
+  store a14, v20 at i3 54..81
+  jump b6 at i3 54..81
+b13:
+  jump b8(v33, v49) at i3 54..81
+b14:
+  jump b4(v29) at i3 54..81
+}
+fn f65 = n65 g63 {
+  slot s0 = t106
+  slot s1 = t106
+  slot s2 = t106
+  slot s3 = bool
+  slot s4 = t106
+  addr a0 = v0 : t7
+  addr a1 = s0 : t106
+  addr a2 = v1 : t106
+  addr a3 = v3 : t106
+  addr a4 = a3 field 0 seq len : u64
+  addr a5 = s1 : t106
+  addr a6 = v8 : t106
+  addr a7 = a6 field 0 seq data : ptr
+  addr a8 = v8 : t106
+  addr a9 = a8 field 0 seq len : u64
+  addr a10 = v8 : t106
+  addr a11 = a10 field 0 seq cap : u64
+  addr a12 = s2 : t106
+  addr a13 = v10 : t106
+  addr a14 = s3 : bool
+  addr a15 = v13 : t106
+  addr a16 = a15 field 0 seq len : u64
+  addr a17 = v3 : t106
+  addr a18 = a17 field 0 seq len : u64
+  addr a19 = v13 : t106
+  addr a20 = a19 field 0 seq len : u64
+  addr a21 = v13 : t106
+  addr a22 = a21 field 0 seq cap : u64
+  addr a23 = v13 : t106
+  addr a24 = v13 : t106
+  addr a25 = a24 field 0 seq data : ptr
+  addr a26 = v28 byte v30 : u8
+  addr a27 = v3 : t106
+  addr a28 = a27 field 0 seq data : ptr
+  addr a29 = v32 : u8
+  addr a30 = v31 : u8
+  addr a31 = v13 : t106
+  addr a32 = a31 field 0 seq len : u64
+  addr a33 = s4 : t106
+  addr a34 = v37 : t106
+  addr a35 = v39 : t7
+  addr a36 = v57 : t106
+  addr a37 = a36 field 0 seq data : ptr
+  addr a38 = v57 : t106
+  addr a39 = a38 field 0 seq len : u64
+  addr a40 = v57 : t106
+  addr a41 = a40 field 0 seq cap : u64
+b0(v0: ptr, v1: ptr):
+  address a0 at i4 33..217
+  builtin_use core@1/string/as_bytes at i4 49..67
+  live s0 at i4 49..67
+  address a1 at i4 49..67
+  address a2 at i4 49..67
+  v2: u64 = held_size t106 at i4 49..67
+  copy a1, a2, v2 at i4 49..67
+  v3: ptr = pointer a1 at i4 49..67
+  builtin_use core@1/list/len at i4 152..165
+  address a3 at i4 152..165
+  address a4 at i4 152..165
+  v4: u64 = read a4 at i4 152..165
+  builtin_use core@1/list/with_capacity at i4 133..166
+  live s1 at i4 133..166
+  address a5 at i4 133..166
+  v5: u64 = const 0 at i4 133..166
+  v6: ptr = const 0x0 at i4 133..166
+  v7: bool = eq v4, v5 at i4 133..166
+  branch v7, b1, b8 at i4 133..166
+b1:
+  v8: ptr = pointer a5 at i4 133..166
+  v9: u64 = const 0 at i4 133..166
+  address a6 at i4 133..166
+  address a7 at i4 133..166
+  store a7, v6 at i4 133..166
+  address a8 at i4 133..166
+  address a9 at i4 133..166
+  store a9, v9 at i4 133..166
+  address a10 at i4 133..166
+  address a11 at i4 133..166
+  store a11, v5 at i4 133..166
+  jump b2 at i4 133..166
+b2:
+  v10: ptr = pointer a5 at i4 133..166
+  live s2 at i4 122..123
+  address a12 at i4 122..123
+  address a13 at i4 122..123
+  v11: u64 = held_size t106 at i4 122..123
+  copy a12, a13, v11 at i4 122..123
+  live s3 at i4 122..123
+  address a14 at i4 122..123
+  v12: bool = const true at i4 122..123
+  store a14, v12 at i4 122..123
+  v13: ptr = pointer a12 at i4 183..188
+  builtin_use core@1/list/append at i4 171..194
+  address a15 at i4 171..194
+  address a16 at i4 171..194
+  v14: u64 = read a16 at i4 171..194
+  address a17 at i4 171..194
+  address a18 at i4 171..194
+  v15: u64 = read a18 at i4 171..194
+  address a19 at i4 171..194
+  address a20 at i4 171..194
+  v16: u64 = read a20 at i4 171..194
+  address a21 at i4 171..194
+  address a22 at i4 171..194
+  v17: u64 = read a22 at i4 171..194
+  v18: u64 = call rt.byte_capacity[t106] g60 (v17) at i4 171..194
+  v19: u64, v20: bool = checked_add v16, v15 at i4 171..194
+  v21: bool = gt v19, v18 at i4 171..194
+  branch v21, b3 cold, b5 at i4 171..194
+b3:
+  address a23 at i4 171..194
+  call f64 g62 (&a23, v15) fail b4 cold at i4 171..194
+  jump b5 at i4 171..194
+b4:
+  drop a12 t106 at i4 171..194
+  propagate at i4 171..194
+b5:
+  v22: u64 = const 1 at i4 171..194
+  v23: u64 = saturating_mul v15, v22 at i4 171..194
+  v24: u64 = const 12 at i4 171..194
+  v25: u64 = const 0 at i4 171..194
+  call rt.work_steps g64 (v23, v24, v25) fail b4 at i4 171..194
+  v26: u64 = const 0 at i4 171..194
+  v27: bool = ne v15, v26 at i4 171..194
+  branch v27, b6, b7 at i4 171..194
+b6:
+  address a24 at i4 171..194
+  address a25 at i4 171..194
+  v28: ptr = read a25 at i4 171..194
+  v29: u64 = const 1 at i4 171..194
+  v30: u64 = wrapping_mul v14, v29 at i4 171..194
+  address a26 at i4 171..194
+  v31: ptr = pointer a26 at i4 171..194
+  address a27 at i4 171..194
+  address a28 at i4 171..194
+  v32: ptr = read a28 at i4 171..194
+  v33: u64 = const 1 at i4 171..194
+  v34: u64 = wrapping_mul v15, v33 at i4 171..194
+  address a29 at i4 171..194
+  address a30 at i4 171..194
+  copy a30, a29, v34 at i4 171..194
+  v35: u64 = wrapping_add v14, v15 at i4 171..194
+  address a31 at i4 171..194
+  address a32 at i4 171..194
+  store a32, v35 at i4 171..194
+  jump b7 at i4 171..194
+b7:
+  v36: bool = const false at i4 208..214
+  store a14, v36 at i4 208..214
+  v37: ptr = pointer a12 at i4 208..214
+  live s4 at i4 208..214
+  address a33 at i4 208..214
+  address a34 at i4 208..214
+  v38: u64 = held_size t106 at i4 208..214
+  copy a33, a34, v38 at i4 208..214
+  v39: ptr = pointer a33 at i4 208..214
+  builtin_use core@1/string/of_bytes at i4 199..215
+  address a35 at i4 33..217
+  v40: u64 = held_size t7 at i4 33..217
+  copy a0, a35, v40 at i4 33..217
+  return at i4 33..217
+b8:
+  v41: u64 = const 1 at i4 133..166
+  v42: u64 = const 1 at i4 133..166
+  v43: u64, v44: bool = checked_mul v4, v41 at i4 133..166
+  v45: u64 = const 7 at i4 133..166
+  v46: u64, v47: bool = checked_add v43, v45 at i4 133..166
+  v48: u64 = const 18446744073709551608 at i4 133..166
+  v49: u64 = bitand v46, v48 at i4 133..166
+  v50: bool = bitor v44, v47 at i4 133..166
+  v51: u64 = const 18446744073709551615 at i4 133..166
+  branch v50, b9, b13 at i4 133..166
+b9:
+  jump b10(v51) at i4 133..166
+b10(v52: u64):
+  v53: u64 = saturating_mul v4, v42 at i4 133..166
+  v54: ptr, v55: u64 = alloc for seq u8 v53 align 8 charge v52 overflow v50 at i4 133..166
+  v56: bool = ne v54, v6 at i4 133..166
+  branch v56, b11, b12 cold at i4 133..166
+b11:
+  v57: ptr = pointer a5 at i4 133..166
+  v58: u64 = const 0 at i4 133..166
+  address a36 at i4 133..166
+  address a37 at i4 133..166
+  store a37, v54 at i4 133..166
+  address a38 at i4 133..166
+  address a39 at i4 133..166
+  store a39, v58 at i4 133..166
+  address a40 at i4 133..166
+  address a41 at i4 133..166
+  store a41, v4 at i4 133..166
+  jump b2 at i4 133..166
+b12:
+  raise capacity v52, v55 at i4 133..166
+b13:
+  jump b10(v49) at i4 133..166
+}
+fn f66 = n66 g65 extern
+fn f67 = n67 g66 {
+  slot s0 = t106
+  slot s1 = t106
+  slot s2 = t7
+  addr a0 = s0 : t106
+  addr a1 = v1 : t106
+  addr a2 = v5 : t106
+  addr a3 = a2 field 0 seq len : u64
+  addr a4 = v5 : t106
+  addr a5 = a4 field 0 seq data : ptr
+  addr a6 = v7 byte v12 : u8
+  addr a7 = s1 : t106
+  addr a8 = v15 : t106
+  addr a9 = a8 field 0 seq data : ptr
+  addr a10 = v15 : t106
+  addr a11 = a10 field 0 seq cap : u64
+  addr a12 = v15 : t106
+  addr a13 = a12 field 0 seq len : u64
+  addr a14 = v5 : t106
+  addr a15 = a14 field 0 seq len : u64
+  addr a16 = v5 : t106
+  addr a17 = v18 : t106
+  addr a18 = a17 field 0 seq len : u64
+  addr a19 = v18 : t106
+  addr a20 = a19 field 0 seq data : ptr
+  addr a21 = v21 index v2 : u8
+  addr a22 = v5 : t106
+  addr a23 = v29 : t106
+  addr a24 = a23 field 0 seq len : u64
+  addr a25 = v29 : t106
+  addr a26 = a25 field 0 seq data : ptr
+  addr a27 = v32 index v16 : u8
+  addr a28 = s2 : t7
+  addr a29 = v15 : t7
+  addr a30 = v0 : t7
+  addr a31 = v35 : t7
+  addr a32 = v5 : t106
+  addr a33 = v38 : t106
+  addr a34 = a33 field 0 seq len : u64
+  addr a35 = v38 : t106
+  addr a36 = a35 field 0 seq data : ptr
+  addr a37 = v41 index v3 : u8
+b0(v0: ptr, v1: ptr, v2: u64, v3: u64):
+  builtin_use core@1/string/as_bytes at i6 85..103
+  live s0 at i6 85..103
+  address a0 at i6 85..103
+  address a1 at i6 85..103
+  v4: u64 = held_size t106 at i6 85..103
+  copy a0, a1, v4 at i6 85..103
+  v5: ptr = pointer a0 at i6 85..103
+  builtin_use core@1/list/slice at i6 169..190
+  address a2 at i6 169..190
+  address a3 at i6 169..190
+  v6: u64 = read a3 at i6 169..190
+  address a4 at i6 169..190
+  address a5 at i6 169..190
+  v7: ptr = read a5 at i6 169..190
+  v8: bool = le v2, v3 at i6 169..190
+  v9: bool = le v3, v6 at i6 169..190
+  v10: bool = bitand v8, v9 at i6 169..190
+  branch v10, b1, b17 at i6 169..190
+b1:
+  v11: u64 = const 1 at i6 169..190
+  v12: u64 = wrapping_mul v2, v11 at i6 169..190
+  address a6 at i6 169..190
+  v13: ptr = pointer a6 at i6 169..190
+  v14: u64 = wrapping_sub v3, v2 at i6 169..190
+  live s1 at i6 169..190
+  address a7 at i6 169..190
+  v15: ptr = pointer a7 at i6 169..190
+  address a8 at i6 169..190
+  address a9 at i6 169..190
+  store a9, v13 at i6 169..190
+  address a10 at i6 169..190
+  address a11 at i6 169..190
+  store a11, v14 at i6 169..190
+  address a12 at i6 169..190
+  address a13 at i6 169..190
+  store a13, v14 at i6 169..190
+  builtin_use core@1/list/len at i6 203..214
+  address a14 at i6 203..214
+  address a15 at i6 203..214
+  v16: u64 = read a15 at i6 203..214
+  v17: bool = lt v2, v16 at i6 223..229
+  branch v17, b2, b4(v17) at i6 223..229 decision
+b2:
+  address a16 at i6 234..239
+  v18: ptr = pointer a16 at i6 234..239
+  address a17 at i6 234..239
+  address a18 at i6 234..239
+  v19: u64 = read a18 at i6 234..239
+  v20: bool = lt v2, v19 at i6 234..239
+  branch v20, b3, b16 at i6 234..239
+b3:
+  address a19 at i6 234..239
+  address a20 at i6 234..239
+  v21: ptr = read a20 at i6 234..239
+  address a21 at i6 234..239
+  v22: u8 = read a21 at i6 234..239
+  v23: u8 = const 192 at i6 242..246
+  v24: u8 = bitand v22, v23 at i6 234..246
+  v25: u8 = const 128 at i6 251..255
+  v26: bool = eq v24, v25 at i6 233..255
+  jump b4(v26) at i6 233..255
+b4(v27: bool):
+  branch v27, b5(v27), b11 at i6 222..256 decision
+b5(v28: bool):
+  branch v28, b6, b10 at i6 222..294 decision
+b6:
+  address a22 at i6 395..399
+  v29: ptr = pointer a22 at i6 395..399
+  address a23 at i6 395..399
+  address a24 at i6 395..399
+  v30: u64 = read a24 at i6 395..399
+  v31: bool = lt v16, v30 at i6 395..399
+  branch v31, b7, b9 at i6 395..399
+b7:
+  address a25 at i6 395..399
+  address a26 at i6 395..399
+  v32: ptr = read a26 at i6 395..399
+  address a27 at i6 395..399
+  v33: u8 = read a27 at i6 395..399
+  jump b8 at i6 295..405
+b8:
+  builtin_use core@1/string/view_string at i6 410..424
+  live s2 at i6 410..424
+  address a28 at i6 410..424
+  address a29 at i6 410..424
+  v34: u64 = held_size t7 at i6 410..424
+  copy a28, a29, v34 at i6 410..424
+  v35: ptr = pointer a28 at i6 410..424
+  address a30 at i6 71..426
+  address a31 at i6 71..426
+  v36: u64 = held_size t7 at i6 71..426
+  copy a30, a31, v36 at i6 71..426
+  return at i6 71..426
+b9:
+  raise bounds at i6 395..399
+b10:
+  jump b8 at i6 219..405
+b11:
+  v37: bool = lt v3, v16 at i6 261..267
+  branch v37, b12, b14(v37) at i6 261..267 decision
+b12:
+  address a32 at i6 272..277
+  v38: ptr = pointer a32 at i6 272..277
+  address a33 at i6 272..277
+  address a34 at i6 272..277
+  v39: u64 = read a34 at i6 272..277
+  v40: bool = lt v3, v39 at i6 272..277
+  branch v40, b13, b15 at i6 272..277
+b13:
+  address a35 at i6 272..277
+  address a36 at i6 272..277
+  v41: ptr = read a36 at i6 272..277
+  address a37 at i6 272..277
+  v42: u8 = read a37 at i6 272..277
+  v43: u8 = const 192 at i6 280..284
+  v44: u8 = bitand v42, v43 at i6 272..284
+  v45: u8 = const 128 at i6 289..293
+  v46: bool = eq v44, v45 at i6 271..293
+  jump b14(v46) at i6 271..293
+b14(v47: bool):
+  jump b5(v47) at i6 260..294
+b15:
+  raise bounds at i6 272..277
+b16:
+  raise bounds at i6 234..239
+b17:
+  raise bounds at i6 169..190
+}
+fn f68 = n68 g67 {
+b0(v0: char):
+  stack_check at i7 38..342
+  step at i7 55..69
+  builtin_use core@1/char/to_u32 at i7 55..69
+  v1: u32 = widen v0 at i7 55..69
+  v2: u32 = const 128 at i7 84..88
+  v3: bool = lt v1, v2 at i7 77..88
+  branch v3, b1, b6 at i7 77..88 decision
+b1:
+  v4: u32 = const 9 at i7 115..116
+  v5: bool = ge v1, v4 at i7 107..116
+  branch v5, b2, b3(v5) at i7 107..116 decision
+b2:
+  v6: u32 = const 13 at i7 128..130
+  v7: bool = le v1, v6 at i7 120..130
+  jump b3(v7) at i7 120..130
+b3(v8: bool):
+  branch v8, b4(v8), b5 at i7 106..131 decision
+b4(v9: bool):
+  return v9 at i7 99..147
+b5:
+  v10: u32 = const 32 at i7 143..147
+  v11: bool = eq v1, v10 at i7 135..147
+  jump b4(v11) at i7 135..147
+b6:
+  jump b7 at i7 74..153
+b7:
+  v12: u32 = const 133 at i7 166..170
+  v13: bool = eq v1, v12 at i7 158..170
+  branch v13, b8(v13), b25 at i7 158..170 decision
+b8(v14: bool):
+  branch v14, b9(v14), b24 at i7 158..186 decision
+b9(v15: bool):
+  branch v15, b10(v15), b21 at i7 158..204 decision
+b10(v16: bool):
+  branch v16, b11(v16), b20 at i7 158..242 decision
+b11(v17: bool):
+  branch v17, b12(v17), b19 at i7 158..268 decision
+b12(v18: bool):
+  branch v18, b13(v18), b18 at i7 158..286 decision
+b13(v19: bool):
+  branch v19, b14(v19), b17 at i7 158..304 decision
+b14(v20: bool):
+  branch v20, b15(v20), b16 at i7 158..322 decision
+b15(v21: bool):
+  return v21 at i7 38..342
+b16:
+  v22: u32 = const 12288 at i7 334..340
+  v23: bool = eq v1, v22 at i7 326..340
+  jump b15(v23) at i7 326..340
+b17:
+  v24: u32 = const 8287 at i7 316..322
+  v25: bool = eq v1, v24 at i7 308..322
+  jump b14(v25) at i7 308..322
+b18:
+  v26: u32 = const 8239 at i7 298..304
+  v27: bool = eq v1, v26 at i7 290..304
+  jump b13(v27) at i7 290..304
+b19:
+  v28: u32 = const 8233 at i7 280..286
+  v29: bool = eq v1, v28 at i7 272..286
+  jump b12(v29) at i7 272..286
+b20:
+  v30: u32 = const 8232 at i7 262..268
+  v31: bool = eq v1, v30 at i7 246..268
+  jump b11(v31) at i7 246..268
+b21:
+  v32: u32 = const 8192 at i7 217..223
+  v33: bool = ge v1, v32 at i7 209..223
+  branch v33, b22, b23(v33) at i7 209..223 decision
+b22:
+  v34: u32 = const 8202 at i7 235..241
+  v35: bool = le v1, v34 at i7 227..241
+  jump b23(v35) at i7 227..241
+b23(v36: bool):
+  jump b10(v36) at i7 208..242
+b24:
+  v37: u32 = const 5760 at i7 198..204
+  v38: bool = eq v1, v37 at i7 190..204
+  jump b9(v38) at i7 190..204
+b25:
+  v39: u32 = const 160 at i7 182..186
+  v40: bool = eq v1, v39 at i7 174..186
+  jump b8(v40) at i7 174..186
+}
+fn f69 = n69 g68 {
+  slot s0 = t60
+  addr a0 = v0 : t102
+  addr a1 = a0 field 0 : t7
+  addr a2 = v2 : t7
+  addr a3 = v1 : t102
+  addr a4 = a3 field 0 : t7
+  addr a5 = v3 : t7
+  addr a6 = v4 : t7
+  addr a7 = a0 field 1 : t60
+  addr a8 = v6 : t60
+  addr a9 = v1 : t102
+  addr a10 = a9 field 1 : t60
+  addr a11 = v7 : t60
+  addr a12 = s0 : t60
+  addr a13 = v8 : t60
+  addr a14 = v10 : t60
+b0(v0: ptr, v1: ptr):
+  stack_check at i8 30..97
+  address a0 at i8 30..97
+  address a1 at i8 51..74
+  v2: ptr = pointer a1 at i8 51..74
+  address a2 at i8 51..74
+  address a3 at i8 63..73
+  address a4 at i8 63..73
+  v3: ptr = pointer a4 at i8 63..73
+  address a5 at i8 63..73
+  v4: ptr = pointer a5 at i8 63..73
+  step at i8 51..74
+  address a6 at i8 51..74
+  call f65 g63 (&a2, &a6) at i8 51..74
+  v5: ptr = pointer a2 at i8 51..74
+  address a7 at i8 85..94
+  v6: ptr = pointer a7 at i8 85..94
+  address a8 at i8 85..94
+  address a9 at i8 85..94
+  address a10 at i8 85..94
+  v7: ptr = pointer a10 at i8 85..94
+  address a11 at i8 85..94
+  v8: ptr = pointer a11 at i8 85..94
+  live s0 at i8 85..94
+  address a12 at i8 85..94
+  address a13 at i8 85..94
+  v9: u64 = held_size t60 at i8 85..94
+  copy a12, a13, v9 at i8 85..94
+  v10: ptr = pointer a12 at i8 85..94
+  address a14 at i8 36..95
+  v11: u64 = held_size t60 at i8 36..95
+  copy a8, a14, v11 at i8 36..95
+  v12: ptr = pointer a0 at i8 36..95
+  return at i8 30..97
+}

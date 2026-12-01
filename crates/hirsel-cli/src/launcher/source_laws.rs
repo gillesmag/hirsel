@@ -390,7 +390,8 @@ fn source_publishes_with_the_normal_checker() {
     // This is the same checked-in entry and native archive as the FFI law. It is a valid
     // Foreign call with the capability granted. An untrusted tree submits no grant.
     let ffi_manifest = fs::read_to_string(ffi.join("hirsel.hcfg")).unwrap();
-    let doc = hirsel_config_schema::package_document(ffi_manifest.as_bytes(), &mut false).unwrap();
+    let doc = hirsel_pkg::package_manifest::package_document(ffi_manifest.as_bytes(), &mut false)
+        .unwrap();
     let tests = doc
         .replace(
             &[hirsel_config_schema::PathPart::Field("tests".into())],

@@ -5,6 +5,7 @@ const GROUP: &[u8] = include_bytes!("../fixtures/group.hcfg");
 const CONFIG: &[u8] = include_bytes!("../fixtures/config.hcfg");
 #[test]
 fn proposal_roots_and_app_edits() {
+    hirsel_core_eval::validate::install();
     use hirsel_data::{Descriptor, PathPart, decode};
     let limits = Limits::default();
     let pkg = pkg_v1::Package::read(MEMBER, limits).unwrap();
@@ -66,6 +67,7 @@ fn proposal_roots_and_app_edits() {
 
 #[test]
 fn launch_settings_law() {
+    hirsel_core_eval::validate::install();
     use crate::launch::{self, RootLimit};
     let read = |fields| {
         let text = format!(

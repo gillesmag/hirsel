@@ -9,7 +9,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err(usage.into());
     }
     if root == "--auto" {
-        return hirsel_config_schema::export(
+        return hirsel_config_schema::export_structure(
             std::path::Path::new(&path),
             &hirsel_config_schema::catalog(),
             std::io::stdout().lock(),
@@ -17,7 +17,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let schema =
         hirsel_config_schema::schema(root.to_str().ok_or(usage)?).ok_or("unknown schema root")?;
-    hirsel_config_schema::export(
+    hirsel_config_schema::export_structure(
         std::path::Path::new(&path),
         &[schema],
         std::io::stdout().lock(),

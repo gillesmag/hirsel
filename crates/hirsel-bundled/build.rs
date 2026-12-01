@@ -48,9 +48,11 @@ fn package(root: &Path, symbol: &str, generated: &mut String) -> [u8; 32] {
     hash.finalize().into()
 }
 
+/// The toolchain is not built yet, so this is a discovery read: the structure
+/// alone ([`hirsel_config_schema::Config::structure`]).
 fn manifest<T: hirsel_config_schema::Config>(path: &Path) -> T {
     println!("cargo:rerun-if-changed={}", path.display());
-    hirsel_config_schema::read_file(path)
+    T::structure(&fs::read(path).unwrap())
         .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 

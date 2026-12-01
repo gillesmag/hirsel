@@ -494,5 +494,6 @@ fn refused_operation(op: RtOp) -> Option<&'static str> {
     })
 }
 
+pub mod builtin;
 #[cfg(test)]
 mod tests;

@@ -1,8 +1,8 @@
 use super::Failure;
 use PathPart::{Field, Index, Key};
-use hirsel_config_schema::{Document, Edit, Limits, PathPart, package_document, quote};
+use hirsel_config_schema::{Document, Edit, Limits, PathPart, quote};
 use hirsel_pkg::package_content::{Id, Root};
-use hirsel_pkg::package_manifest::{Selections, SourceLocation};
+use hirsel_pkg::package_manifest::{Selections, SourceLocation, package_document};
 
 pub(crate) enum Form<'a> {
     Published(Root, Option<&'a SourceLocation>),

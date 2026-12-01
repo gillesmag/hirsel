@@ -1,46 +1,22 @@
 use hirsel_data::{Body, Descriptor, Field, Fields, Scalar, Shape};
-use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, env, fmt::Write, fs, path::PathBuf};
 
-const MODULES: &[(&str, &[&str], bool)] = &[
-    ("pkg_v1", &["Package", "Workspace", "VectorTests"], true),
-    ("registry", &["Settings"], false),
-    ("user_v1", &["Config"], false),
-    (
-        "host_v1",
-        &[
-            "Admission",
-            "Group",
-            "Decision",
-            "Network",
-            "DevSession",
-            "ResidentSession",
-            "PackSession",
-        ],
-        true,
-    ),
-    ("exec_v1", &["Policy"], false),
-    ("product_v1", &["Product"], true),
-    ("toolchain_v1", &["Packages"], false),
-    ("workloads_v1", &["Config"], true),
-];
-/// A hooked built-in root ships `rules/<module>.<Root>.witness`: the compiler
-/// witness of its type and its rule image, built from the joined schema
-/// source whose SHA-256 its first line records. The build runs no generator;
-/// it refuses a missing, stale or orphaned artifact.
-const ARTIFACT: &str = "hirsel.builtin.rules.v1";
+#[path = "src/rules.rs"]
+#[allow(dead_code)]
+mod rules;
+use rules::{MODULES, open_artifact, parts, source_digest};
 
 fn main() {
     println!("cargo:rerun-if-changed=schemas");
     println!("cargo:rerun-if-changed=rules");
     let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let base = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("schemas");
-    let grants = fs::read_to_string(base.join("grants.hirsel")).unwrap();
-    let platform_schema = base.join("../../../core/programs/platform/host-settings.hirsel");
-    println!("cargo:rerun-if-changed={}", platform_schema.display());
-    let platform_source = fs::read_to_string(&platform_schema).unwrap();
-    let registry_schema = base.join("../../../core/programs/registry/policy-schema.hirsel");
-    println!("cargo:rerun-if-changed={}", registry_schema.display());
+    for path in [
+        "../../../core/programs/platform/host-settings.hirsel",
+        "../../../core/programs/registry/policy-schema.hirsel",
+    ] {
+        println!("cargo:rerun-if-changed={}", base.join(path).display());
+    }
     let mut out = String::new();
     let mut entries = String::new();
     let mut catalog = Vec::new();
@@ -51,21 +27,14 @@ fn main() {
         .collect();
     let mut sources = String::new();
     for &(module, roots, with_grants) in MODULES {
-        let own = if module == "registry" {
-            registry_schema.clone()
-        } else {
-            base.join(format!("{module}.hirsel"))
-        };
-        let mut source = fs::read_to_string(&own).unwrap();
-        let mut files = vec![own];
-        if module == "host_v1" {
-            source.push_str(&platform_source);
-            files.push(platform_schema.clone());
-        }
-        if with_grants {
-            source.push_str(&grants);
-            files.push(base.join("grants.hirsel"));
-        }
+        let files: Vec<PathBuf> = parts(module, with_grants)
+            .iter()
+            .map(|part| base.join(part))
+            .collect();
+        let source: String = files
+            .iter()
+            .map(|file| fs::read_to_string(file).unwrap())
+            .collect();
         // The original files the joined source is made of, so tools show
         // and locate each declaration where it is written.
         let rows: Vec<_> = files
@@ -96,10 +65,7 @@ fn main() {
                 .unwrap();
             }
         }
-        let source_digest: String = Sha256::digest(source.as_bytes())
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let source_digest = source_digest(&source);
         let mut seen = BTreeSet::new();
         for &name in roots {
             catalog.push(format!("<{module}::{name} as Config>::schema()"));
@@ -109,21 +75,33 @@ fn main() {
             fs::write(dir.join(&file), schema.bytes()).unwrap();
             let artifact = base.join(format!("../rules/{module}.{name}.witness"));
             shipped.remove(&format!("{module}.{name}.witness"));
+            // A missing or stale artifact still builds: the root then carries
+            // its hook without a rule image, so every host read of it refuses.
+            // The generator needs this crate to build.
             let hooked = match (schema.hooked(), fs::read(&artifact)) {
                 (None, _) => false,
-                (Some(_), Ok(bytes)) => {
-                    let (witness, image) = open_artifact(&bytes, &source_digest).unwrap_or_else(|e| {
-                        panic!("{}: {e}; rebuild it from `CheckProduct::witness_artifact` of a function returning the witness of {module}.{name}", artifact.display())
-                    });
-                    fs::write(dir.join(format!("{file}.witness")), witness).unwrap();
-                    fs::write(dir.join(format!("{file}.rules")), image).unwrap();
-                    true
+                (Some(_), Ok(bytes)) => match open_artifact(&bytes, &source_digest) {
+                    Ok((witness, image)) => {
+                        fs::write(dir.join(format!("{file}.witness")), witness).unwrap();
+                        fs::write(dir.join(format!("{file}.rules")), image).unwrap();
+                        true
+                    }
+                    Err(e) => {
+                        println!(
+                            "cargo:warning={}: {e}; run `hirsel builtin-rules`",
+                            artifact.display()
+                        );
+                        false
+                    }
+                },
+                (Some(n), Err(_)) => {
+                    println!(
+                        "cargo:warning={module}.{name}: {} declares a validation hook but {} is missing; run `hirsel builtin-rules`",
+                        n.name,
+                        artifact.display()
+                    );
+                    false
                 }
-                (Some(n), Err(_)) => panic!(
-                    "{module}.{name}: {} declares a validation hook but {} is missing; build it from `CheckProduct::witness_artifact` of a function returning the witness of {module}.{name}",
-                    n.name,
-                    artifact.display()
-                ),
             };
             let load = if hooked {
                 format!(
@@ -230,39 +208,6 @@ fn main() {
     fs::write(dir.join("schemas.rs"), out).unwrap();
 }
 
-/// The witness and rule image of an artifact built from `source_digest`.
-fn open_artifact<'a>(bytes: &'a [u8], source_digest: &str) -> Result<(&'a [u8], &'a [u8]), String> {
-    let mut rest = bytes;
-    let mut line = || -> Result<&str, String> {
-        let end = rest
-            .iter()
-            .position(|&b| b == b'\n')
-            .ok_or("truncated header")?;
-        let text = std::str::from_utf8(&rest[..end]).map_err(|_| "header is not UTF-8")?;
-        rest = &rest[end + 1..];
-        Ok(text)
-    };
-    if line()? != ARTIFACT {
-        return Err(format!("not a {ARTIFACT} artifact"));
-    }
-    let digest = line()?
-        .strip_prefix("source ")
-        .ok_or("no source line")?
-        .to_owned();
-    let len: usize = line()?
-        .strip_prefix("witness ")
-        .and_then(|n| n.parse().ok())
-        .ok_or("no witness line")?;
-    if digest != source_digest {
-        return Err(format!(
-            "built from source {digest}, but the schema source is now {source_digest}"
-        ));
-    }
-    if len > rest.len() {
-        return Err("truncated witness".into());
-    }
-    Ok(rest.split_at(len))
-}
 fn field_decls(schema: &Descriptor, fields: &[Field], public: bool) -> String {
     fields
         .iter()

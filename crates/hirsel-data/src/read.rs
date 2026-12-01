@@ -156,6 +156,29 @@ pub fn decode_with_root<'s>(
     limits: Limits,
     selected: &mut dyn FnMut(&Descriptor),
 ) -> Result<Document<'s>, Report> {
+    read_document(bytes, roots, limits, selected, true)
+}
+
+/// Bootstrap discovery of a whole document: the structural read alone, with
+/// no validation hook run. Only build tooling uses it, to discover the
+/// repository's own packages before a toolchain that runs their rules exists;
+/// it admits nothing to a program, and every toolchain read of the same file
+/// runs the rules (HCFG-VALIDATE-1).
+pub fn structure<'s>(
+    bytes: &[u8],
+    roots: &[&'s Descriptor],
+    limits: Limits,
+) -> Result<Document<'s>, Report> {
+    read_document(bytes, roots, limits, &mut |_| (), false)
+}
+
+fn read_document<'s>(
+    bytes: &[u8],
+    roots: &[&'s Descriptor],
+    limits: Limits,
+    selected: &mut dyn FnMut(&Descriptor),
+    admit: bool,
+) -> Result<Document<'s>, Report> {
     let mut pay = |_| Ok(());
     let mut collector = Collector::new(limits, &mut pay);
     let result = (|| {
@@ -167,12 +190,12 @@ pub fn decode_with_root<'s>(
             limits,
             &mut collector,
             selected,
-            false,
+            !admit,
         )?;
         Ok(checked.map(|(schema, value, index)| (schema, syntax, value, index)))
     })();
     let (schema, syntax, value, index) = collector.finish(result)?;
-    if let Some(report) = crate::validate::host(schema, &value, &index, limits)? {
+    if admit && let Some(report) = crate::validate::host(schema, &value, &index, limits)? {
         return Err(report);
     }
     Ok(Document {
@@ -334,6 +357,37 @@ pub fn pre_read_strings(
     )
 }
 
+/// Whether a value of `shape` contains a nominal that declares a hook.
+fn reaches_hook(schema: &Descriptor, shape: &Shape, seen: &mut [bool]) -> bool {
+    match shape {
+        Shape::Scalar(_) | Shape::Unit => false,
+        Shape::List(inner) | Shape::Map(inner) | Shape::Option(inner) => {
+            reaches_hook(schema, inner, seen)
+        }
+        Shape::Tuple(items) => items.iter().any(|s| reaches_hook(schema, s, seen)),
+        Shape::Named(i) => {
+            if std::mem::replace(&mut seen[*i], true) {
+                return false;
+            }
+            let nominal = &schema.types[*i];
+            nominal.validate.is_some()
+                || match &nominal.body {
+                    Body::Record(fields) => {
+                        fields.iter().any(|f| reaches_hook(schema, &f.shape, seen))
+                    }
+                    Body::Sum(cases) => cases.iter().any(|c| match &c.fields {
+                        Fields::Labelled(fields) => {
+                            fields.iter().any(|f| reaches_hook(schema, &f.shape, seen))
+                        }
+                        Fields::Positional(shapes) => {
+                            shapes.iter().any(|s| reaches_hook(schema, s, seen))
+                        }
+                    }),
+                }
+        }
+    }
+}
+
 /// Bootstrap discovery only checks the requested field. Other fields can belong to a newer compiler.
 pub fn project_field<'s>(
     bytes: &[u8],
@@ -354,11 +408,6 @@ pub fn project_field<'s>(
         let mut kids = root.kids();
         let head = kids.next().unwrap();
         let schema = nominal(head, roots)?;
-        if schema.hooked().is_some() {
-            return Err(head
-                .error("schema declares a validation hook this reader cannot run")
-                .into());
-        }
         let insert = root
             .kids()
             .nth(1)
@@ -377,6 +426,13 @@ pub fn project_field<'s>(
             .iter()
             .find(|f| f.name == name)
             .ok_or_else(|| root.error("unknown projection field"))?;
+        // A hook on an enclosing type is a whole-document rule the full read
+        // runs; one the projected value reaches would run on it here.
+        if reaches_hook(schema, &field.shape, &mut vec![false; schema.types.len()]) {
+            return Err(head
+                .error("schema declares a validation hook this reader cannot run")
+                .into());
+        }
         let mut reader = Reader {
             schema,
             limits,

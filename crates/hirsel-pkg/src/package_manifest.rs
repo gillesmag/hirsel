@@ -218,6 +218,25 @@ impl ManifestLaunch {
     }
 }
 
+/// Decode a package manifest, a `pkg_v1.Package` or `pkg_v1.Workspace` root,
+/// with its validation rules; `is_workspace` reports which root it is. Every
+/// manifest read goes through here, so this installs the rules' engine.
+pub fn package_document(
+    bytes: &[u8],
+    is_workspace: &mut bool,
+) -> Result<hirsel_config_schema::Document<'static>, hirsel_config_schema::Report> {
+    hirsel_core_eval::validate::install();
+    hirsel_data::decode_with_root(
+        bytes,
+        &[cfg::Package::schema(), cfg::Workspace::schema()],
+        hirsel_config_schema::Limits {
+            diagnostics: hirsel_config_schema::Limits::default().collection,
+            ..hirsel_config_schema::Limits::default()
+        },
+        &mut |s| *is_workspace = s.root() == "Workspace",
+    )
+}
+
 impl Manifest {
     pub fn parse(bytes: &[u8], path: &Path) -> Result<Self, String> {
         Self::classify(bytes, path).1
@@ -257,7 +276,7 @@ impl Manifest {
             );
         }
         let mut workspace = false;
-        let result = hirsel_config_schema::package_document(bytes, &mut workspace)
+        let result = package_document(bytes, &mut workspace)
             .map_err(|report| {
                 report
                     .to_string()
@@ -378,13 +397,6 @@ impl Manifest {
             name: package.name,
             major: version.major,
         };
-        if let Some(description) = &package.description
-            && (description.trim().is_empty() || description.chars().any(char::is_control))
-        {
-            return Err(format!(
-                "description: {description:?} is not a nonempty single line"
-            ));
-        }
         let inherit_charge = package.charge == cfg::Charge::WorkspaceCharge;
         let dependencies = dependencies(package.dependencies, "dependencies", true)?;
         let launch = ManifestLaunch::read(package.build, package.place, package.compute)?;

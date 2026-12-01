@@ -4,6 +4,7 @@ pub type ToolchainPin: codec {
     record_sha256: String,
 }
 
+@validate(check_package)
 pub type Package: codec {
     toolchain: Option[ToolchainPin],
     /// The package identity, including its scope.
@@ -32,6 +33,31 @@ pub type Package: codec {
     selections: Option[Map[String, Selection]],
     /// Registers document roots for `hirsel data check` and the editor. Each key is a qualified root `alias.Type`; its value names this package's public function `module.function` whose whole body is `data.witness("alias")` and whose result is `data.Witness[Type]`.
     schemas: Option[Map[String, String]],
+}
+
+fn check_package(p: Package, mut c: std.data.Check[Package]) -> () {
+    if let Some(text) = p.description {
+        if !single_line(text) {
+            std.data.issue(mut c, "package.description", "description is not a nonempty single line",
+                std.data.path(p, "description"), None)
+        }
+    }
+}
+
+/// Some text outside Unicode White_Space, and no Cc control character.
+fn single_line(text: String) -> bool {
+    if string.byte_len(std.string.trim(text)) == 0 {
+        return false
+    }
+    let mut at: u64 = 0
+    while let Some((c, next)) = string.next_scalar(text, at) {
+        let code = char.to_u32(c)
+        if code < 0x20 || (code >= 0x7f && code <= 0x9f) {
+            return false
+        }
+        at = next
+    }
+    true
 }
 
 pub type DevSdk: codec = Ts(String) | Swift(String)

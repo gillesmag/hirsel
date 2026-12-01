@@ -30,6 +30,39 @@ fn compiler_worker(args: &[String]) -> Option<fn() -> i32> {
     }
 }
 
+/// `hirsel builtin-rules [REPO]`: rewrite the rule artifact of every hooked
+/// built-in root of the repository checkout at REPO (the current directory
+/// by default). A maintainer command, so it is not in the command table.
+fn builtin_rules(args: &[String]) -> i32 {
+    let repo = match args {
+        [] => std::path::PathBuf::from("."),
+        [repo] => std::path::PathBuf::from(repo),
+        _ => {
+            eprintln!("usage: hirsel builtin-rules [REPO]");
+            return 2;
+        }
+    };
+    let artifacts = match hirsel_core_driver::validation::builtin::artifacts(&repo) {
+        Ok(artifacts) => artifacts,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return 1;
+        }
+    };
+    for (path, bytes) in artifacts {
+        let written = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&path, bytes));
+        if let Err(error) = written {
+            eprintln!("error: {}: {error}", path.display());
+            return 1;
+        }
+        println!("{}", path.display());
+    }
+    0
+}
+
 pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::Error>> {
     if let Some(worker) = compiler_worker(&args) {
         return conclude(Outcome::Exit(worker()));
@@ -437,6 +470,9 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
 /// request's store (`crate::resident`). Process setup (allocator guard,
 /// signal dispositions, inherited descriptors) is the caller's.
 pub fn main(mut args: Vec<String>) -> ! {
+    if args.first().is_some_and(|arg| arg == "builtin-rules") {
+        std::process::exit(builtin_rules(&args[1..]));
+    }
     if args
         .first()
         .is_some_and(|arg| arg == module::STORE_RETAIN_WORKER)

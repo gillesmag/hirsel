@@ -92,6 +92,7 @@ pub fn run_packages(
         if !manifest_path.is_file() {
             continue;
         }
+        hirsel_core_eval::validate::install();
         let manifest = hirsel_config_schema::read_file::<pkg_v1::Package>(&manifest_path)?;
         if has_empty_authority(&manifest) {
             let name = dir.file_name().unwrap().to_string_lossy().to_string();

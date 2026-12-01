@@ -28,6 +28,7 @@ fn std_manifest() -> PackageManifest {
 fn library_manifest(name: &str) -> PackageManifest {
     let root = repo().join("core/programs").join(name);
     let path = root.join("hirsel.hcfg");
+    hirsel_core_eval::validate::install();
     let manifest = hirsel_config_schema::read_file::<hirsel_config_schema::pkg_v1::Package>(&path)
         .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
     let dependencies = std::iter::once(package("core"))

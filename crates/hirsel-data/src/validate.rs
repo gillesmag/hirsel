@@ -84,7 +84,9 @@ impl Descriptor {
     pub(crate) fn unrunnable(&self) -> Option<&'static str> {
         self.hooked()?;
         if self.validation.is_none() {
-            Some("schema declares a validation hook but carries no rule image")
+            Some(
+                "schema declares a validation hook but carries no rule image (a built-in root's is rebuilt by `hirsel builtin-rules`)",
+            )
         } else if ENGINE.get().is_none() {
             Some(
                 "schema declares a validation hook but this process installed no validation engine (hirsel_core_eval::validate::install)",

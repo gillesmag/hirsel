@@ -30,6 +30,7 @@ fn runner_request(directory: &Path, runner_override: Option<&Path>) -> CheckRequ
     store.trust_library_root(&root.join("core")); // Installed Store, as the driver binds it.
     let store = store.package;
     let directory = root.join("core/programs/runner");
+    hirsel_core_eval::validate::install();
     let hirsel_config_schema::pkg_v1::Package { sources, .. } =
         hirsel_config_schema::read_file(&directory.join("hirsel.hcfg")).unwrap();
     let mut runner = hirsel_core_resolve::PackageManifest {
