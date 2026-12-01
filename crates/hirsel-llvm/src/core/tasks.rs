@@ -141,6 +141,7 @@ impl FunctionEmitter<'_> {
             | HostOp::SecretSignKey
             | HostOp::SecretPublicKey
             | HostOp::SecretKeyShare
+            | HostOp::SecretAgree
             | HostOp::ScheduleQuicInitial
             | HostOp::ScheduleImportTraffic
             | HostOp::ScheduleTls13

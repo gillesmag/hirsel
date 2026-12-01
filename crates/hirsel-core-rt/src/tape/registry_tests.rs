@@ -48,7 +48,7 @@ unsafe extern "C" fn construct(
         crate::secret::agreement::decide(
             context,
             &job.input,
-            Side::Client,
+            Some(Side::Client),
             &mut job.pending,
             || {
                 job.decisions += 1;

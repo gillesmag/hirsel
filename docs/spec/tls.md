@@ -623,8 +623,9 @@ below).
 
 A secret is **opaque** when the program never held its bytes. Entry grants,
 terminal input from `stdin.read_secret`, fetched keys (TLS-7) and keys `sign_key`
-generates with a host `Random` (TLS-8) are opaque. Sealed secrets and keys `sign_key`
-generates with a virtual `Random` are non-opaque. A derived secret inherits
+generates with a host `Random` (TLS-8) are opaque, as is the Secret `agree` makes from a
+host share (TLS-8). Sealed secrets, keys `sign_key` generates with a virtual `Random` and
+the Secret `agree` makes from a virtual share are non-opaque. A derived secret inherits
 its parent's opacity, a key from `sign_key_from_seed` inherits its seed's, and an
 unwrapped secret inherits its KEK's opacity.
 Wrapping an opaque secret under a non-opaque KEK gives `Denied` because the
@@ -927,6 +928,11 @@ The sink keeps no reuse state. Use a counter stored with the key or draw the non
 with `host.random`, using at most `2^32` random nonces per key under
 [NIST SP 800-38D §8.3](https://csrc.nist.gov/pubs/sp/800/38/d/final).
 Beyond that limit derive a fresh key per message or batch with HKDF and a fresh salt.
+The nonce is `Bytes`, not a `Secret`: a nonce is public, and AES-GCM and ChaCha20-Poly1305
+protect nothing by keeping it from the program. A protocol whose nonce is a function of
+a secret, such as RFC 8188's `NONCE` under an `agree` value, still needs those bytes. No
+derivation returns a readable prefix of its output, so a library cannot compute such a nonce
+today. That gap belongs to a sink for that record format, not to `aead_seal`'s operand.
 
 The results, decided in this order:
 
@@ -1390,6 +1396,7 @@ pub type SpaceInfo { cipher: PacketCipher, send: bool, receive: bool }
 
 // module secret
 pub fn key_share(r: Random, g: Group, mut public: Bytes) -> Result[KeyShare, KeyError]
+pub fn agree(take k: KeyShare, peer: Bytes, uses: String) -> Result[Secret, KeyError]
 pub fn sign_key(alg: SignAlg, r: Random, uses: String, mut public: Bytes) -> Result[Secret, KeyError]
 pub fn sign(key: Secret, alg: SignAlg, r: Random, msg: Bytes, mut out: Bytes) -> Result[u64, KeyError]
 
@@ -1449,8 +1456,9 @@ its charges stay with the limits that admitted them.
 for `g` and appends its public key to the spare of `public`. For X25519 that is 32 bytes
 ([RFC 7748 §6.1](https://www.rfc-editor.org/rfc/rfc7748#section-6.1)). For P-256 it is the
 65-byte uncompressed SEC 1 point. The private key stays in run-owned memory. A share is used
-by exactly one schedule constructor, `tls13` or `dtls12`, which consumes it. No operation
-returns the agreed value or makes a `Secret` of it. The results, in this order:
+by exactly one of `tls13`, `dtls12` and `secret.agree`, which consumes it. No operation
+returns the agreed value as bytes: `agree` (below) holds it as a `Secret`. The results, in
+this order:
 
 - `Capacity(c)` before issue when `public`'s spare is shorter than the public key, with its
   length as `requested`.
@@ -1462,6 +1470,32 @@ SEC 1 v2 §3.3.1 for P-256. A bad peer key delivers `Invalid` and consumes the s
 X25519 requires a 32-byte peer key and a nonzero result. P-256 requires an
 uncompressed point on the curve other than infinity. The caller chooses the peer
 key. Authentication requires the library's signature and Finished checks.
+
+**Agreed secrets.** `secret.agree(take k, peer, uses)` agrees the share `k` with `peer`, as a
+schedule constructor does, and designates the 32-byte agreed value as a `Secret` under
+`uses`. It is for protocols that key their own records from an ECDH value, such as Web Push
+([RFC 8291](https://www.rfc-editor.org/rfc/rfc8291)), which derives its content key with
+`derive_hkdf_sha256` and seals with `aead_seal`. Both groups agree, by the rules above.
+`uses` holds what a derived secret may ([TLS-5](#tls-5-secrets), the derivation child set:
+`mac`, `kdf`, `digest`, `aead` and `open` uses, and no `tls_send`), parsed as every issuing
+call parses it. The share is consumed whatever the result: a refusal before issue drops it
+and refunds its 64. The results, in this order:
+
+- `Invalid` before issue when `uses` does not parse or holds a use outside that set.
+- The work steps of the share's group (charge and steps, below), before issue.
+- `Capacity(c)` before issue when the current limit refuses the Secret's 64 bytes and the
+  registry entry's 48, with their sum, 112, as `requested`.
+- `Invalid` as a delivery for a bad peer key.
+- `Denied` as a delivery when the agreements registry (below) holds the agreed value for
+  either side.
+- The Secret. It is opaque exactly when the share was a host share or arrived from another
+  unit, so the program could not compute the value. From a virtual share it is not opaque.
+
+`agree` reserves the agreed value in the agreements registry for both sides, so no schedule
+can hold the value while its entry lives, and it is refused while any schedule's entry
+holds that value. Without that, a host share agreed against a schedule's peer key would give
+the program that schedule's handshake secret, under whose keys it could seal with the
+schedule's own nonces.
 
 **Signing key and certificate.** `secret.sign_key(alg, r, uses, mut public)` generates an
 Ed25519, P-256 or ML-DSA-65 key and designates its document ([TLS-5](#tls-5-secrets), signing
@@ -1700,7 +1734,10 @@ only within one cipher. A schedule enforces this for every key it holds:
   reserves the pair (agreed value, `side`) across all units. A live reservation
   of that pair gives a delivered `Issued`, consumes the share and refunds all
   admissions. Opposite sides may each succeed. This applies even when different
-  peer public keys produce the same agreed value.
+  peer public keys produce the same agreed value. A valid `secret.agree` reserves
+  the agreed value for both sides: a live reservation of the value for either side
+  gives it a delivered `Denied`, and its own reservation gives either side's
+  constructor `Issued`.
 - **Reservation lifetime.** Only a fingerprint is retained. When every share
   issued by the time of reservation has been dropped or its consuming constructor
   has decided its verdict, erase the fingerprint and refund the registry charge
@@ -1970,11 +2007,12 @@ construction refunds everything it admitted before it returns.
 | --- | --- | --- |
 | `KeyShare` | 64 | at drop, or when a constructor consumes the share after schedule admission. A pre-issue refusal returns the charged share |
 | `Schedule` (each constructor and `srtp`) | 512 | at drop |
-| agreement registry entry (`tls13`, `dtls12`) | 48, together with the schedule | when the entry retires, possibly after schedule drop. A refused construction refunds it at once |
+| agreement registry entry (`tls13`, `dtls12`, `agree`) | 48, together with the schedule or the agreed Secret | when the entry retires, possibly after schedule drop. A refused construction refunds it at once |
 | send-key registry entry (SFrame send import) | 48, together with the schedule | at run end. A refused import refunds it at once |
 | a ledger entry (each issued sealer) | 16 | when its ledger retires |
 | `Sealer`, `Opener` | 1024 | at drop |
 | `HeaderMask` | 512 | at drop |
+| an agreed Secret (`agree`) | 64, `round_up_8(32 + 32)` | when its last designation is released (TLS-5). A refused agreement refunds it at once |
 | a `sign_key` or `sign_key_from_seed` document | `round_up_8(len + 32)`, `len` being the document's length: 48 for Ed25519, 138 for P-256, 54 for ML-DSA-65 | when its last designation is released (TLS-5) |
 | the AAD scratch | `len(buf span) + len(extra)` | at the call's return |
 
@@ -1984,14 +2022,16 @@ the work steps for its algorithm and message length under
 `public_key` take the weight of their algorithm's `secret.sign` row, with no units, before
 issue: each does at most the fixed work of one signature, a fixed-base scalar multiplication
 for Ed25519 and P-256 and, for ML-DSA-65, the key expansion each signature repeats.
-`public_key` with `Rs256` reads the modulus and exponent and takes only its call step. The ratchet step limit
+`public_key` with `Rs256` reads the modulus and exponent and takes only its call step.
+`agree` takes the weight of its group's `secret.agree` row, with no units, before issue:
+one variable-base scalar multiplication. The ratchet step limit
 bounds work per call. Packet lengths do not add a per-byte step charge.
 
 **Replay and recording.** Whether key material can be recomputed on replay is a property of
 its own, separate from opacity. A `Secret` **has bytes on replay** when the operation that
-made its bytes is recomputed on replay: `seal`, and `sign_key` with a virtual `Random`
-(`share`, `narrow` and `provide.secret` designate the same bytes). A grant, a derivation
-(`sign_key_from_seed` among them), an `unwrap` and a host `sign_key` make bytes that a replay does not have, whatever their
+made its bytes is recomputed on replay: `seal`, `sign_key` with a virtual `Random`, and
+`agree` of a share that is not opaque (`share`, `narrow` and `provide.secret` designate the same bytes). A grant, a derivation
+(`sign_key_from_seed` among them), an `unwrap`, a host `sign_key` and `agree` of an opaque share make bytes that a replay does not have, whatever their
 opacity (TLS-5 replays every use of them from the recording). An unwrap under a
 program-sealed KEK is not opaque and still has no bytes on replay. A share, schedule,
 sealer, opener or mask has bytes on replay exactly when it is not opaque. Every import reads
@@ -2003,7 +2043,7 @@ every object made from one, has bytes on replay exactly when it is not opaque.
 An operation **passes the replay point**
 ([CAP-8](capabilities.md#cap-8-the-replay-point)) exactly when it draws from a host `Random`,
 reads key material without bytes on replay (any opaque object, or a `Secret` as above),
-observes an agreement registry verdict at a `tls13` or `dtls12` constructor, or is an
+observes an agreement registry verdict at a `tls13`, `dtls12` or `agree`, or is an
 `import_srtp`, `import_traffic` or `import_sframe`, which observes the run-wide spent mark. A virtual `Random`
 counts as a host one in a unit where its operations pass the replay point
 ([unit recordings](../recording.md#unit-recordings): one made in another unit, or one
@@ -2043,6 +2083,7 @@ as follows. A ledger changes only in the rows that say so.
 | `sign_key_from_seed` | seed designation, algorithm, policy, spare | public key and designation origin, or a refusal | `public` gains the delivered bytes; the designation has no bytes |
 | `public_key` of a key without bytes on replay | key designation, algorithm, `out`'s spare | the public key or a refusal | `out` gains the public key |
 | `sign` | key designation, algorithm, `Random` identity, `msg` by the canonical-arguments rule, `out`'s spare | the signature or a refusal | `out` gains the signature |
+| `agree` | share origin, group, policy, `peer` | the registry verdict and its position, which designates an opaque share's Secret | the share is consumed and its 64 refunded. On success the registry gains an entry for both sides. The Secret has no bytes when the share is opaque; from a virtual share it is agreed again as live, after the recorded verdict. A refusal refunds as live |
 | `tls13`, `dtls12` | share origin, profile, suite, side, epoch, `peer`, randoms and hashes | the schedule's origin, or `Invalid` or `Issued` | the share is consumed and its 64 refunded. On success the registry gains an entry with the live share count, and the schedule has no secrets when opaque; a virtual one computes its secrets as live, after the recorded verdict. A refusal refunds as live |
 | `import_srtp`, `import_traffic`, `import_sframe` | designation, profile or suite | schedule origin or refusal, including custody | Follow the Imports rule for custody and charging against the replay's own limit. |
 | `application` | schedule origin, `finished_hash` | done or a refusal | the stage changes as live |
@@ -2120,6 +2161,14 @@ SCTP uses [`crc32c.update`](../../core/std/api/crc32c.md).
   [MEM-30](budgets.md#mem-30-step-bounds) at `L`, read from the table, and `sign_key`,
   `sign_key_from_seed` and `public_key` of that algorithm charge the row's weight alone.
   *Oracle:* the MEM-30 row.
+- **`agree_matches_rfc8291`.** It catches an agreement that is not the SEC 1 X coordinate,
+  or a Secret that is not the agreed value. Over a `provide.random_tape` holding RFC 8291
+  Appendix A's `as_private`, `key_share(P256)` gives its `as_public`. `agree` with its
+  `ua_public`, then `derive_hkdf_sha256` of the Secret to the IKM and of the IKM to the CEK,
+  seals its plaintext under its `NONCE` to its ciphertext. *Oracle:* RFC 8291 Appendix A.
+- **`agree_refuses_off_curve_peer`.** It catches a P-256 peer key accepted off the curve.
+  `agree` of a P-256 share with RFC 8291's `ua_public` whose last bit is flipped gives
+  `Invalid`. *Oracle:* the agreement rules above.
 
 **Laws.**
 

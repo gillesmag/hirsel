@@ -285,6 +285,7 @@ macro_rules! native_imports {
             hirsel_core_scram_verify Provider,
             hirsel_core_secret_aead_open Provider,
             hirsel_core_secret_aead_seal Provider,
+            hirsel_core_secret_agree Provider,
             hirsel_core_secret_derive_argon2id Provider,
             hirsel_core_secret_derive_base64 Provider,
             hirsel_core_secret_derive_digest Provider,

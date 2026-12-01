@@ -119,6 +119,7 @@ pub(super) fn parameters(op: HostOp) -> &'static [&'static str] {
         HostOp::SecretUnwrap => &["u64", "ptr", "ptr"],
         HostOp::SecretSign => &["u64", "u64", "u64", "ptr", "ptr"],
         HostOp::SecretSignKey => &["u64", "u64", "ptr", "ptr"],
+        HostOp::SecretAgree => &["u64", "ptr", "ptr"],
         HostOp::ScheduleQuicInitial => &["u64", "ptr"],
         HostOp::ScheduleImportTraffic => &["u64"; 3],
         HostOp::ScheduleTls13 => &["u64", "u64", "u64", "u64", "ptr", "ptr"],

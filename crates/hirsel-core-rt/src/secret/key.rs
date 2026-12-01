@@ -21,8 +21,8 @@ pub(crate) fn is_key_mode(mode: u8) -> bool {
 }
 
 /// `KeyError` as an outcome's error tag: the case index plus one.
-pub(super) const KEY_DENIED: u8 = 1;
-pub(super) const KEY_INVALID: u8 = 2;
+pub(crate) const KEY_DENIED: u8 = 1;
+pub(crate) const KEY_INVALID: u8 = 2;
 const KEY_TAMPERED: u8 = 3;
 const KEY_CAPACITY: u8 = 4;
 
@@ -53,7 +53,7 @@ pub(crate) struct KeyRequest<'a> {
     pub(crate) op: KeyOp<'a>,
 }
 
-pub(super) fn key_error(tag: u8) -> Outcome {
+pub(crate) fn key_error(tag: u8) -> Outcome {
     Outcome {
         error: IoError { tag, code: 0 },
         ..Outcome::default()
@@ -72,7 +72,7 @@ pub(super) fn key_failure(failure: hirsel_core_net::key_wrap::KeyFailure) -> Out
     })
 }
 
-pub(super) fn key_capacity(requested: usize, available: usize) -> Outcome {
+pub(crate) fn key_capacity(requested: usize, available: usize) -> Outcome {
     Outcome {
         value: requested as u64,
         written: available as u64,

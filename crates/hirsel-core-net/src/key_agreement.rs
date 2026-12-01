@@ -20,6 +20,15 @@ impl Group {
         }
     }
 
+    /// The work `secret.agree` takes before issue (MEM-30).
+    pub const fn agree_work(self) -> hirsel_core_ids::work_steps::Work {
+        use hirsel_core_ids::work_steps::table;
+        match self {
+            Self::X25519 => table::X25519_AGREE,
+            Self::P256 => table::P256_AGREE,
+        }
+    }
+
     pub const fn public_len(self) -> usize {
         match self {
             Self::X25519 => 32,
@@ -70,6 +79,20 @@ impl KeyShare {
                 Ok(Self(Key::VirtualP256(key)))
             }
         }
+    }
+
+    pub fn group(&self) -> Group {
+        match &self.0 {
+            Key::Host(key) if key.algorithm() == &agreement::X25519 => Group::X25519,
+            Key::Host(_) => Group::P256,
+            Key::VirtualX25519(_) => Group::X25519,
+            Key::VirtualP256(_) => Group::P256,
+        }
+    }
+
+    /// Whether the OS drew this share, so no program can know its scalar.
+    pub fn is_host(&self) -> bool {
+        matches!(self.0, Key::Host(_))
     }
 
     /// Consumes the ephemeral share. For P-256, TLS uses the X coordinate

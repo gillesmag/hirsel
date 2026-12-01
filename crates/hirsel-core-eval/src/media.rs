@@ -34,8 +34,8 @@ fn opener_payload(issued: packet_epoch::Opener<'_, Limit>) -> Payload {
 }
 
 pub(super) struct Media {
-    owner: Limit,
-    payload: Payload,
+    pub(super) owner: Limit,
+    pub(super) payload: Payload,
 }
 
 pub(super) struct RegistryCharge {
@@ -49,7 +49,7 @@ impl Drop for RegistryCharge {
     }
 }
 
-const REGISTRY_CHARGE: u64 = 48;
+pub(super) const REGISTRY_CHARGE: u64 = 48;
 
 fn issue_error(error: IssueError) -> Vec<u64> {
     match error {
@@ -399,6 +399,23 @@ impl Machine<'_> {
                 available,
             }));
         }
+        let result = self.agree_share(payer, share, Some(side), peer);
+        result.map(|(shared, _)| shared).map_err(|error| {
+            self.refund(payer.clone(), packet_epoch::SCHEDULE_CHARGE);
+            issue_error(error)
+        })
+    }
+
+    /// Consumes `share` and reserves its agreed value for `side` (None for
+    /// `secret.agree`, both sides). The caller admitted the registry charge,
+    /// which a refusal refunds. Ok carries whether the share was a host share.
+    pub(super) fn agree_share(
+        &mut self,
+        payer: &Limit,
+        share: u64,
+        side: Option<Side>,
+        peer: u64,
+    ) -> Result<(zeroize::Zeroizing<[u8; 32]>, bool), IssueError> {
         let Media { owner, payload } = self.host.world.media[share as usize].take().unwrap();
         let Payload::Share(key_share::Share { key, ticket }) = payload else {
             unreachable!("checked KeyShare");
@@ -408,9 +425,10 @@ impl Machine<'_> {
             payer: payer.clone(),
             queue: self.host.world.agreement_refunds.clone(),
         };
+        let host = key.is_host();
         let result = match key.agree(self.carrier_bytes(peer)) {
             Some(shared) => match ticket.resolve(side, &shared, charge) {
-                RegistryVerdict::Accepted => Ok(shared),
+                RegistryVerdict::Accepted => Ok((shared, host)),
                 RegistryVerdict::Issued => Err(IssueError::Issued),
             },
             None => {
@@ -419,10 +437,7 @@ impl Machine<'_> {
             }
         };
         self.refund_registry();
-        result.map_err(|error| {
-            self.refund(payer.clone(), packet_epoch::SCHEDULE_CHARGE);
-            issue_error(error)
-        })
+        result
     }
 
     fn schedule_transition(&mut self, op: HostOp, a: &[u64]) -> Vec<u64> {

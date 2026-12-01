@@ -700,6 +700,7 @@ tags!(HostOp {
     210 => TlsAlpnOffers,
     211 => CompilerEvaluate,
     212 => SecretPublicKey,
+    213 => SecretAgree,
 });
 
 tags!(RaiseCause {

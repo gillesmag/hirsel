@@ -201,6 +201,10 @@ pub mod table {
     pub const RSA_VERIFY: Work = Work::per(8).with(2048);
     /// RS256 signing, at the largest modulus admitted: units are message bytes.
     pub const RS256_SIGN: Work = Work::per(8).with(32768);
+    /// `secret.agree` over X25519: no units, the scalar multiplication only.
+    pub const X25519_AGREE: Work = Work::per(0).with(256);
+    /// `secret.agree` over P-256: no units, the scalar multiplication only.
+    pub const P256_AGREE: Work = Work::per(0).with(512);
 }
 
 /// Codes for the core-source work charge (`core.work_steps`): a body written

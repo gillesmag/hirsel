@@ -27,14 +27,18 @@ fn last_in_flight_share_keeps_registry_protection() {
     let shared = [0x78; 32];
     let first_schedule = Charge::admit(&first_payer, 512);
     assert_eq!(
-        a.resolve(Side::Client, &shared, Charge::admit(&first_payer, 48)),
+        a.resolve(Some(Side::Client), &shared, Charge::admit(&first_payer, 48)),
         RegistryVerdict::Accepted
     );
     drop(first_schedule);
     assert_eq!(first_payer.load(Relaxed), 48);
     let refused_schedule = Charge::admit(&second_payer, 512);
     assert_eq!(
-        b.resolve(Side::Client, &shared, Charge::admit(&second_payer, 48)),
+        b.resolve(
+            Some(Side::Client),
+            &shared,
+            Charge::admit(&second_payer, 48)
+        ),
         RegistryVerdict::Issued
     );
     drop(refused_schedule);
@@ -48,12 +52,12 @@ fn last_in_flight_share_keeps_registry_protection() {
         let left = scope.spawn(|| {
             let charge = Charge::admit(&first_payer, 48);
             ready.wait();
-            a.resolve(Side::Client, &shared, charge)
+            a.resolve(Some(Side::Client), &shared, charge)
         });
         let right = scope.spawn(|| {
             let charge = Charge::admit(&second_payer, 48);
             ready.wait();
-            b.resolve(Side::Client, &shared, charge)
+            b.resolve(Some(Side::Client), &shared, charge)
         });
         (left.join().unwrap(), right.join().unwrap())
     });

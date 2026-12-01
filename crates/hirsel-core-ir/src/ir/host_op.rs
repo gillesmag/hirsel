@@ -128,6 +128,8 @@ pub enum HostOp {
     SecretVerifyHmacSha1 = 165,
     SecretSignKey = hirsel_core_ids::host_op::MEDIA_SIGN_KEY as isize,
     SecretKeyShare = hirsel_core_ids::host_op::MEDIA_KEY_SHARE as isize,
+    /// TLS-8: the agreed value of a consumed `KeyShare`, designated as a `Secret`.
+    SecretAgree = 200,
     ScheduleQuicInitial = hirsel_core_ids::host_op::SCHEDULE_QUIC_INITIAL as isize,
     ScheduleImportTraffic = hirsel_core_ids::host_op::SCHEDULE_IMPORT_TRAFFIC as isize,
     ScheduleTls13 = hirsel_core_ids::host_op::SCHEDULE_TLS13 as isize,
@@ -327,6 +329,7 @@ impl HostOp {
         HostOp::SecretSignKey,
         HostOp::SecretPublicKey,
         HostOp::SecretKeyShare,
+        HostOp::SecretAgree,
         HostOp::ScheduleQuicInitial,
         HostOp::ScheduleImportTraffic,
         HostOp::ScheduleTls13,
@@ -681,6 +684,7 @@ impl HostOp {
             | HostOp::SecretPublicKey
             | HostOp::SecretKeyShare => (vec![V(u64_), V(u64_), V(p)], outcome),
             HostOp::SecretSignKey => (vec![V(u64_), V(u64_), V(p), V(p)], outcome),
+            HostOp::SecretAgree => (vec![V(u64_), V(p), V(p)], outcome),
             HostOp::ScheduleQuicInitial => (vec![V(u64_), V(p)], outcome),
             HostOp::ScheduleImportTraffic => (vec![V(u64_); 3], outcome),
             HostOp::ScheduleTls13 => (
@@ -903,6 +907,7 @@ impl HostOp {
                     | HostOp::SecretSignKey
                     | HostOp::SecretPublicKey
                     | HostOp::SecretKeyShare
+                    | HostOp::SecretAgree
                     | HostOp::SecretAeadSeal
                     | HostOp::SecretAeadOpen
                     | HostOp::SecretRedactor

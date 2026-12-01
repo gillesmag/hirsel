@@ -141,6 +141,7 @@ impl HostOp {
             | Self::ScheduleImportSrtp
             | Self::ScheduleImportSframe
             | Self::ScheduleTls13
+            | Self::SecretAgree
             | Self::ScheduleDtls12 => &[GrantKind::Secret],
             Self::NetClass
             | Self::ClockAdvance

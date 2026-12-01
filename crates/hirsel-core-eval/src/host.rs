@@ -109,6 +109,7 @@ impl Machine<'_> {
             HostOp::SecretSignKey => return self.secret_sign_key(t, a),
             HostOp::SecretPublicKey => return self.secret_public_key(t, a),
             HostOp::SecretKeyShare => return self.key_share(t, a),
+            HostOp::SecretAgree => return self.secret_agree(t, a),
             HostOp::SecretWrap | HostOp::SecretUnwrap | HostOp::SecretSign => {
                 return self.secret_key(t, op, a);
             }
@@ -202,6 +203,7 @@ impl Machine<'_> {
             | HostOp::SecretSignKey
             | HostOp::SecretPublicKey
             | HostOp::SecretKeyShare
+            | HostOp::SecretAgree
             | HostOp::ScheduleQuicInitial
             | HostOp::ScheduleImportTraffic
             | HostOp::ScheduleTls13

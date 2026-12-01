@@ -44,7 +44,7 @@ unsafe extern "C" fn issue(_: *mut u8, request: *mut Request, _: u64) -> Step {
 pub unsafe fn decide<C>(
     context: *mut Context,
     canonical: &[u8],
-    side: Side,
+    side: Option<Side>,
     pending: &mut Option<(ShareTicket<C>, C)>,
     mut agree: impl FnMut() -> Option<Zeroizing<[u8; 32]>>,
     site: u64,

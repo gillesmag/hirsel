@@ -72,6 +72,9 @@ pub(crate) enum Made {
     /// A line read from the terminal by `stdin.read_secret`, designated by
     /// its `STDIN_SECRET` delivery position under a tape (0 otherwise).
     Prompted(u64),
+    /// The agreed value of a share the program could not compute (`secret.agree`),
+    /// designated by its `MEDIA_AGREEMENT` delivery position under a tape (0 otherwise).
+    Agreed(u64),
 }
 
 impl Origin {
@@ -98,7 +101,8 @@ impl Origin {
             Made::Granted(_)
             | Made::Fetched(_)
             | Made::GeneratedSigningKey(_)
-            | Made::Prompted(_) => true,
+            | Made::Prompted(_)
+            | Made::Agreed(_) => true,
             Made::Sealed(_) => false,
             Made::Derived { opaque, .. } | Made::Unwrapped { opaque, .. } => opaque,
         }
@@ -115,6 +119,7 @@ impl Origin {
             Made::Fetched(ordinal) => (4, ordinal),
             Made::GeneratedSigningKey(ordinal) => (5, ordinal),
             Made::Prompted(ordinal) => (6, ordinal),
+            Made::Agreed(ordinal) => (7, ordinal),
         }
     }
 

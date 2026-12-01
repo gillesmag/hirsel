@@ -235,7 +235,7 @@ designation's delivery position. It holds no byte of the line and no length
 | `MEDIA_KEY_SHARE` ([packet ciphers and key agreement](spec/tls.md#tls-8-packet-ciphers-and-key-agreement)) | object 0. Canonical args bind the Random designation, group and public buffer spare. | The delivery position and public key bytes. Replay holds a share ticket with no private key. |
 | `MEDIA_SIGN_KEY` ([packet ciphers and key agreement](spec/tls.md#tls-8-packet-ciphers-and-key-agreement)) | root-owned key generator at object 0. Canonical args bind the `SignAlg`, Random designation, signing policy and public buffer spare. | The delivery position and the public half: Ed25519's 32 bytes or P-256's 65-byte point. The Secret’s document stays with the provider. |
 | `MEDIA_CAPTURE` ([packet ciphers and key agreement](spec/tls.md#tls-8-packet-ciphers-and-key-agreement)) | The unit's media outcome at object 0. Canonical args bind the operation, public arguments and writable spare. | A child origin, public output bytes, or a refusal. Replay validates the delivery shape before it writes any bytes. |
-| `MEDIA_AGREEMENT` ([packet ciphers and key agreement](spec/tls.md#tls-8-packet-ciphers-and-key-agreement)) | registry verdict at object 0 in the constructor's unit. Canonical args bind the constructor's public operands and share origin, including for virtual shares. | `Invalid` (0), accepted (1), or `Issued` (2). Replay supplies the verdict without an agreement provider call. |
+| `MEDIA_AGREEMENT` ([packet ciphers and key agreement](spec/tls.md#tls-8-packet-ciphers-and-key-agreement)) | registry verdict at object 0 in the constructor's or `secret.agree`'s unit. Canonical args bind the constructor's public operands and share origin, including for virtual shares; `agree`'s bind side 2, the group, its policy text and `peer`. | `Invalid` (0), accepted (1), or `Issued` (2). Replay supplies the verdict without an agreement provider call. |
 | `SCRAM` | half ordinal; canonical args = secret designation, `client_first`, `server_first`, `before`, `after`, `until` | the outcome, and the committed count on failure. The new `Scram`'s ordinal on success. |
 | `SCRAM_VERIFY` | `Scram` ordinal; canonical args = `server_final` | the verdict |
 
@@ -1034,10 +1034,11 @@ an owner adopted from a helper is named the same in the owner's `RETIRED`, and r
 resolves another stream's `RETIRED` against the owner's kept survivor charge.
 
 **Designations across units.** A designation is its origin kind (`Granted` 0, `Sealed` 1,
-`Derived` 2, `Unwrapped` 3, `Fetched` 4, `GeneratedSigningKey` 5, `Prompted` 6), the stream
+`Derived` 2, `Unwrapped` 3, `Fetched` 4, `GeneratedSigningKey` 5, `Prompted` 6, `Agreed` 7), the stream
 number of the unit that made it, and that kind's number in that unit's own order: a grant
 ordinal, the order of a seal among that unit's seals or of an unwrap among its unwraps, or
-the position of the `SECRET_KDF`, credential, `MEDIA_SIGN_KEY` or `STDIN_SECRET` delivery. No count is run-wide. A designation that arrives keeps its origin. The canonical arguments
+the position of the `SECRET_KDF`, credential, `MEDIA_SIGN_KEY`, `STDIN_SECRET` or, for
+`secret.agree` of an opaque share, `MEDIA_AGREEMENT` delivery. No count is run-wide. A designation that arrives keeps its origin. The canonical arguments
 of `SEND_SECRET`, `SECRET_MAC` and `SECRET_KDF` bind the full designation. Every field that
 holds a designation, in these arguments, `SCRAM`, `TLS_ACCEPT`, a schedule import and a
 `Secret` snapshot (tag 7), writes it as origin kind `u8`, stream `u32`, ordinal `varint`.

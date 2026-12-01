@@ -56,4 +56,57 @@ impl Machine<'_> {
             .ok_or(Stop::Cause("Bounds"))?;
         Ok(self.media_hold(payer, media::Payload::Share(Share { key, ticket })))
     }
+
+    /// `secret.agree`: consumes the share on every result. Invalid for a
+    /// refused `uses`, then the work, then Capacity for the Secret and the
+    /// registry entry, all before issue. A bad peer is a delivered Invalid,
+    /// and an agreed value a live schedule or agree holds is Denied (TLS-8).
+    pub(super) fn secret_agree(&mut self, t: &mut Task, a: &[u64]) -> X<Vec<u64>> {
+        use hirsel_core_net::packet_epoch::IssueError;
+        let share = a[0];
+        let policy = std::str::from_utf8(self.carrier_bytes(a[2]))
+            .ok()
+            .and_then(SecretPolicy::agreed);
+        let Some(policy) = policy else {
+            self.drop_media(share);
+            return Ok(vec![0, 2, 0, 0]);
+        };
+        let Some(media::Media {
+            payload: media::Payload::Share(Share { key, .. }),
+            ..
+        }) = &self.host.world.media[share as usize]
+        else {
+            unreachable!("checked KeyShare");
+        };
+        let work = key.group().agree_work();
+        if let Err(stop) = self.take_work(t, work, &[0]) {
+            self.drop_media(share);
+            return Err(stop);
+        }
+        let size = SecretGrant::logical_size(&[], 32).unwrap();
+        let requested = size + media::REGISTRY_CHARGE;
+        let payer = t.limits.last().unwrap().clone();
+        if let Err(available) = self.admit(&payer, requested) {
+            self.drop_media(share);
+            return Ok(vec![requested, 4, 0, available]);
+        }
+        match self.agree_share(&payer, share, None, a[1]) {
+            Ok((shared, host)) => {
+                let bytes = Zeroizing::new(shared.to_vec());
+                Ok(vec![
+                    self.store_sealed(policy, bytes, payer, size, host),
+                    0,
+                    0,
+                    0,
+                ])
+            }
+            Err(error) => {
+                self.refund(payer, size);
+                Ok(match error {
+                    IssueError::Issued => vec![0, 1, 0, 0],
+                    _ => vec![0, 2, 0, 0],
+                })
+            }
+        }
+    }
 }

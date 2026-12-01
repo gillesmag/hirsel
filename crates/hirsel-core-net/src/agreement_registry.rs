@@ -22,7 +22,8 @@ struct State<Charge> {
 /// delivered a verdict of its own or been dropped.
 struct Entry<Charge> {
     fingerprint: Option<Zeroizing<[u8; 32]>>,
-    side: Side,
+    /// None for `secret.agree`, whose Secret can stand for either side.
+    side: Option<Side>,
     count: u64,
     _charge: Charge,
 }
@@ -86,7 +87,8 @@ impl<Charge> ShareTicket<Charge> {
         self.ordinal.unwrap_or(u64::MAX)
     }
 
-    pub fn resolve(self, side: Side, shared: &[u8; 32], charge: Charge) -> RegistryVerdict {
+    /// A `side` of None (`secret.agree`) collides with both sides.
+    pub fn resolve(self, side: Option<Side>, shared: &[u8; 32], charge: Charge) -> RegistryVerdict {
         let mut hash = digest::Context::new(&digest::SHA256);
         hash.update(b"hirsel agreement 1\0");
         hash.update(shared);
@@ -94,7 +96,10 @@ impl<Charge> ShareTicket<Charge> {
             Zeroizing::new(hash.finish().as_ref().try_into().unwrap());
         let mut state = self.registry.state.lock().unwrap();
         if state.entries.iter().any(|entry| {
-            entry.side == side
+            entry
+                .side
+                .zip(side)
+                .is_none_or(|(held, asked)| held == asked)
                 && entry
                     .fingerprint
                     .as_deref()
@@ -116,7 +121,12 @@ impl<Charge> ShareTicket<Charge> {
 
     /// Replay has the recorded verdict. A replayed admission still lives
     /// until the last eligible share's verdict, even when the key is opaque.
-    pub fn replay(self, side: Side, verdict: RegistryVerdict, charge: Charge) -> RegistryVerdict {
+    pub fn replay(
+        self,
+        side: Option<Side>,
+        verdict: RegistryVerdict,
+        charge: Charge,
+    ) -> RegistryVerdict {
         if verdict == RegistryVerdict::Accepted {
             let mut state = self.registry.state.lock().unwrap();
             let count = state.next;

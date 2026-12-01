@@ -16,6 +16,12 @@ impl Cx<'_, '_, '_> {
         let mut operands = match op {
             HostOp::SecretSignKey => vec![self.runtime_alg(f, 0, vals[0], n)?],
             HostOp::SecretKeyShare => vec![first],
+            // The share is consumed whatever the result (TLS-8).
+            HostOp::SecretAgree => {
+                let share = self.runtime_key(first, n);
+                self.consume(vals[0], n);
+                vec![share]
+            }
             _ => vec![self.runtime_key(first, n)],
         };
         match op {
@@ -25,6 +31,7 @@ impl Cx<'_, '_, '_> {
             HostOp::SecretRedactorAdd => operands.push(self.runtime_key(vals[1]?, n)),
             HostOp::SecretRedactFinish => operands.push(vals[1]?),
             HostOp::SecretSignKey => operands.extend([vals[1]?, vals[2]?, vals[3]?]),
+            HostOp::SecretAgree => operands.extend([vals[1]?, vals[2]?]),
             HostOp::SecretSign
             | HostOp::SecretPublicKey
             | HostOp::SecretAeadSeal

@@ -460,6 +460,8 @@ is core's plain record `{ steps: u64 }`. A loop limit
   | `ed25519.verify`; `secret.sign` with `Ed25519` | `msg` | 64 | 256 |
   | `p256.verify`, `verify_der` | `msg` | 256 | 512 |
   | `secret.sign` with `P256` | `msg` | 256 | 128 |
+  | `secret.agree` with an `X25519` share | none | 1 | 256 |
+  | `secret.agree` with a `P256` share | none | 1 | 512 |
   | `p384.verify`, `verify_der` | `msg` | 64 | 8192 |
   | `rsa.verify_pkcs1_sha256`, `verify_pss_sha256` (to an 8192-bit modulus) | `msg` | 256 | 2048 |
   | `secret.sign` with `Rs256` (to a 4096-bit modulus) | `msg` | 256 | 32768 |

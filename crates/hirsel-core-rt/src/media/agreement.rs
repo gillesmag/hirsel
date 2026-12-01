@@ -13,6 +13,8 @@ use hirsel_rt_kernel::{
     Context,
     provider::{Buffer, IoError, Outcome},
 };
+use std::sync::Arc;
+use zeroize::Zeroizing;
 
 const REGISTRY_CHARGE: u64 = 48;
 
@@ -206,7 +208,7 @@ impl Constructor<'_> {
             agreement::decide(
                 context,
                 &canonical,
-                side,
+                Some(side),
                 &mut pending,
                 || key.take().and_then(|key| key.agree(peer)),
                 site,
@@ -238,4 +240,119 @@ impl Constructor<'_> {
             side_wire,
         ))
     }
+}
+
+/// `secret.agree`. The share is consumed on every result. A refused `uses`,
+/// the work and the admission of the Secret and its registry entry come
+/// before issue. The registry then reserves the agreed value for both sides
+/// (TLS-8), so no schedule can hold it while the Secret's entry lives.
+///
+/// # Safety
+/// The running context owns the share and pins both public operands.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_secret_agree(
+    context: *mut Context,
+    share: u64,
+    peer: *const Buffer,
+    uses: *const Buffer,
+    site: u64,
+) -> Outcome {
+    use crate::secret::{
+        Made, Origin,
+        key::{KEY_DENIED, KEY_INVALID, key_capacity, key_error},
+        store_sealed,
+    };
+    use hirsel_core_net::{SecretGrant, SecretPolicy, secret_aead::SecretBytes};
+    // SAFETY: the checked caller owns the share and lends both operands.
+    unsafe { hirsel_rt_kernel::process::deny_describe_capability(context) };
+    let held = unsafe { take::<Share>(share) };
+    let (peer, uses) = unsafe { (crate::tls::bytes(&*peer), crate::tls::bytes(&*uses)) };
+    let Some(policy) = std::str::from_utf8(uses)
+        .ok()
+        .and_then(SecretPolicy::agreed)
+    else {
+        return key_error(KEY_INVALID);
+    };
+    #[cfg(feature = "record")]
+    let group = held.group;
+    // Only a replay holds a share without its key.
+    #[cfg(not(feature = "record"))]
+    let group = held.key.as_ref().unwrap().group();
+    if !unsafe { hirsel_rt_kernel::steps::take_work(context, group.agree_work(), &[0], site) } {
+        return Outcome::CANCELLED;
+    }
+    let size = SecretGrant::logical_size(&[], 32).unwrap();
+    let requested = size + REGISTRY_CHARGE;
+    let mut charge = match admit(unsafe { &*context }, requested) {
+        Ok(charge) => charge,
+        Err(available) => return key_capacity(requested as usize, available as usize),
+    };
+    let registry_charge = track_as(
+        unsafe { &*context },
+        charge.partition(REGISTRY_CHARGE),
+        crate::media::REGISTRY_ENTRY,
+    );
+    let Share {
+        mut key,
+        ticket,
+        origin,
+        charge: share_charge,
+        tape,
+        ..
+    } = held;
+    #[cfg(feature = "record")]
+    let origin = tape.arrival().map_or(origin, |ordinal| (2, ordinal));
+    #[cfg(not(feature = "record"))]
+    let _ = tape;
+    drop(share_charge);
+    let mut pending = Some((ticket, registry_charge));
+    let opaque = origin.0 != 0;
+    let canonical = {
+        #[cfg(feature = "record")]
+        {
+            let mut bytes = vec![2, origin.0];
+            bytes.extend_from_slice(&origin.1.to_le_bytes());
+            let text = policy.text();
+            let fields: [&[u8]; 3] = [&[2, group as u8], text.as_bytes(), peer];
+            for field in fields {
+                bytes.extend_from_slice(&(field.len() as u64).to_le_bytes());
+                bytes.extend_from_slice(field);
+            }
+            bytes
+        }
+        #[cfg(not(feature = "record"))]
+        []
+    };
+    // SAFETY: the call pins the public arguments, ticket, and exclusive share through issue.
+    let (answer, mut shared) = unsafe {
+        agreement::decide(
+            context,
+            &canonical,
+            None,
+            &mut pending,
+            || key.take().and_then(|key| key.agree(peer)),
+            site,
+        )
+    };
+    if answer.status != 0 || answer.error != IoError::OK {
+        return answer;
+    }
+    match answer.value {
+        agreement::INVALID => return key_error(KEY_INVALID),
+        agreement::ISSUED => return key_error(KEY_DENIED),
+        agreement::ACCEPTED => {}
+        _ => unreachable!("validated agreement verdict"),
+    }
+    // A virtual share agrees again on replay, as `sign_key` generates again.
+    if let Some(key) = key {
+        shared = key.agree(peer);
+        if shared.is_none() {
+            return key_error(KEY_INVALID);
+        }
+    }
+    let bytes = shared.map(|shared| Arc::new(SecretBytes::new(Zeroizing::new(shared.to_vec()))));
+    // A virtual share's value is the program's to compute: a seal, as a
+    // virtual `sign_key` is. A host or arrived share's never is.
+    let origin = opaque.then(|| Origin::here(Made::Agreed(answer.written)));
+    unsafe { store_sealed(context, policy, bytes, charge, origin) }
 }

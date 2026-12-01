@@ -75,6 +75,7 @@ impl HostOp {
             Self::SecretSignKey => native_import::hirsel_core_secret_sign_key,
             Self::SecretPublicKey => native_import::hirsel_core_secret_public_key,
             Self::SecretKeyShare => native_import::hirsel_core_secret_key_share,
+            Self::SecretAgree => native_import::hirsel_core_secret_agree,
             Self::ScheduleQuicInitial => native_import::hirsel_core_schedule_quic_initial,
             Self::ScheduleImportTraffic => native_import::hirsel_core_schedule_import_traffic,
             Self::ScheduleTls13 => native_import::hirsel_core_schedule_tls13,

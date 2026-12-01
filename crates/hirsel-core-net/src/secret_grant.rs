@@ -330,15 +330,20 @@ impl SecretPolicy {
         if !self.uses().permits(needed) {
             return None;
         }
+        let child = Self::agreed(requested)?;
+        let uses = child.uses();
+        (needed != SecretUse::DIGEST
+            || (!uses.permits(SecretUse::DIGEST) && !uses.permits(SecretUse::KDF)))
+        .then_some(child)
+    }
+
+    /// The requested policy of `secret.agree`'s Secret, which may hold what a
+    /// derived key may: mac, kdf, digest and aead uses, and no `tls_send`.
+    pub fn agreed(requested: &str) -> Option<Self> {
         let child = Self::parse(requested)?;
         let Self::Uses { send, uses, .. } = &child else {
             return None;
         };
-        if needed == SecretUse::DIGEST
-            && (uses.permits(SecretUse::DIGEST) || uses.permits(SecretUse::KDF))
-        {
-            return None;
-        }
         let allowed = SecretUse(
             SecretUse::MAC.0 | SecretUse::KDF.0 | SecretUse::DIGEST.0 | SecretUse::AEAD.0,
         );
