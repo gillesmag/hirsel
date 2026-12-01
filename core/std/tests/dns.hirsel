@@ -71,6 +71,16 @@ fn txt_strings(message: Bytes, expected: List[Bytes]) -> bool {
 // the figure: f.isi.arpa, foo.f.isi.arpa, arpa and the root.
 // expect: run compression_example() = true
 fn compression_example() -> bool {
+    let Ok(a) = dns.decode(compression_message()) else {
+        return false
+    }
+    list.len(a.records) == 4 && text_of(a.records[0].owner) == "f.isi.arpa" && text_of(
+        a.records[1].owner) == "foo.f.isi.arpa" && text_of(a.records[2].owner) == "arpa" && text_of(
+        a.records[3].owner) == "." && a.records[1].owner == result.unwrap(dns.name(
+        "FOO.F.ISI.ARPA."))
+}
+
+fn compression_message() -> Bytes {
     let tail = b"0005000100000000000100"
     let mut rest = unhex(b"014603495349044152504100")
     list.append(mut rest, unhex(tail))
@@ -80,13 +90,7 @@ fn compression_example() -> bool {
     list.append(mut rest, unhex(tail))
     list.append(mut rest, unhex(b"00"))
     list.append(mut rest, unhex(tail))
-    let Ok(a) = dns.decode(response(4, b"00", b"0005", rest)) else {
-        return false
-    }
-    list.len(a.records) == 4 && text_of(a.records[0].owner) == "f.isi.arpa" && text_of(
-        a.records[1].owner) == "foo.f.isi.arpa" && text_of(a.records[2].owner) == "arpa" && text_of(
-        a.records[3].owner) == "." && a.records[1].owner == result.unwrap(dns.name(
-        "FOO.F.ISI.ARPA."))
+    response(4, b"00", b"0005", rest)
 }
 
 // DN1 and DN2 on captured resolver bytes, decoded through doh.check. Captured
@@ -102,9 +106,7 @@ fn compression_example() -> bool {
 // 8c527904 = 140.82.121.4, 010b = 267.
 // expect: run captured_resolver_answers() = true
 fn captured_resolver_answers() -> bool {
-    let github = unhex(
-        b"000081800001000200000000037777770667697468756203636f6d0000010001c00c0005000100000d9a0002c010c010000100010000000300048c527904")
-    let Ok(a) = doh.check(200, Some(b"application/dns-message"), github, result.unwrap(dns.name(
+    let Ok(a) = doh.check(200, Some(b"application/dns-message"), github_capture(), result.unwrap(dns.name(
         "www.github.com")), A) else {
         return false
     }
@@ -141,6 +143,11 @@ fn captured_resolver_answers() -> bool {
         _ => false,
     }
     first && second
+}
+
+fn github_capture() -> Bytes {
+    unhex(
+        b"000081800001000200000000037777770667697468756203636f6d0000010001c00c0005000100000d9a0002c010c010000100010000000300048c527904")
 }
 
 // DN2. Character-strings come back exactly; a length past RDATA, or a byte
@@ -339,12 +346,17 @@ fn mx_capture() -> Bytes {
 // One answer after a root question of type `qtype`: owner the root, class IN,
 // TTL 0, the given RDATA.
 fn one_answer(qtype: Bytes, rdata: Bytes) -> Bytes {
+    answers_of(1, qtype, rdata)
+}
+
+// One such record after a header whose ANCOUNT is `count`.
+fn answers_of(count: u64, qtype: Bytes, rdata: Bytes) -> Bytes {
     let mut rr = unhex(b"00")
     list.append(mut rr, unhex(qtype))
     list.append(mut rr, unhex(b"000100000000"))
     push_length(mut rr, list.len(rdata))
     list.append(mut rr, rdata)
-    response(1, b"00", qtype, rr)
+    response(count, b"00", qtype, rr)
 }
 
 // DN8. A space (20) in the exchange or target label "a b" is Host; "a-b" (2d)
@@ -500,4 +512,320 @@ fn answer_bound_to_question() -> bool {
     mismatch(example_answer(b"0001", www(), b"0001")) && mismatch(example_answer(b"0000",
         b"03777777076578616d706c65036e657400", b"0001")) && mismatch(example_answer(b"0000", www(),
         b"001c"))
+}
+
+fn refuses_text(text: String) -> bool {
+    match dns.name(text) {
+        Error(e) => e == NameText,
+        Ok(_) => false,
+    }
+}
+
+// `count` labels of `size` x's, then one of `last`, joined by '.'.
+fn x_text(count: u64, size: u64, last: u64) -> String {
+    let mut out = string.new()
+    for i in 0u64 .. count + 1 {
+        if i != 0 {
+            string.push(mut out, ".")
+        }
+        let n = if i < count {
+            size
+        } else {
+            last
+        }
+        for _ in 0u64 .. n {
+            string.push(mut out, "x")
+        }
+    }
+    take out
+}
+
+fn wire_is(text: String, wire: Bytes) -> bool {
+    match dns.name(text) {
+        Ok(n) => n.wire == wire,
+        Error(_) => false,
+    }
+}
+
+// DN10. RFC 1035 sections 2.3.4 and 3.1: the root is one zero byte, a label
+// is 1 to 63 bytes, and a name is at most 255 wire bytes, each label's length
+// byte and bytes plus the root's zero. Three 63-byte labels and a 61-byte one
+// are 253 text bytes and 3 * 64 + 62 + 1 = 255 wire bytes, with or without
+// the final dot; a 62-byte last label makes 256, NameText. A 64-byte label, an
+// empty label, CR or LF in a label, and empty text are NameText.
+// expect: run name_text_bounds() = true
+fn name_text_bounds() -> bool {
+    let mut longest = labels(1, 63)
+    list.append(mut longest, unhex(b"03636f6d00"))
+    let mut full = labels(3, 63)
+    list.append(mut full, labels(1, 61))
+    list.push(mut full, 0u8)
+    let mut dotted = x_text(3, 63, 61)
+    string.push(mut dotted, ".")
+    let mut long_label = x_text(0, 0, 63)
+    string.push(mut long_label, ".com")
+    wire_is(".", unhex(b"00")) && wire_is(long_label, longest) && refuses_text(x_text(1, 64,
+        3)) && wire_is(x_text(3, 63, 61), full) && wire_is(dotted, full) && refuses_text(x_text(3,
+        63, 62)) && refuses_text("a..b") && refuses_text("a\rb") && refuses_text("a\nb") &&
+        refuses_text("")
+}
+
+fn address_is(message: Bytes, high: u64, low: u64) -> bool {
+    let Ok(a) = dns.decode(message) else {
+        return false
+    }
+    if list.len(a.records) != 1 {
+        return false
+    }
+    match a.records[0].data {
+        A(v) => high == 0 && low == int.widen(v),
+        Aaaa(h, l) => h == high && l == low,
+        _ => false,
+    }
+}
+
+// DN11. Each answer is owned by the root after a root question of its type.
+// An A answer is 1 + 10 + 4 = 15 bytes, so ANCOUNT 2 promises at least
+// 2 * 11 = 22 bytes (RFC 1035 4.1.3: owner, type, class, TTL, RDLENGTH), Counts.
+// A RDATA is 4 bytes (RFC 1035 3.4.1) and AAAA 16 (RFC 3596 2.2), so 3 or 5
+// and 4 or 17 are RecordLength; 0a000001 is 10.0.0.1 and 2001:db8::1 splits
+// into 20010db800000000 and 1. A CNAME RDATA of the root and one more byte,
+// or of a label running past RDATA, is RecordLength; the root alone decodes.
+// expect: run record_framing() = true
+fn record_framing() -> bool {
+    let aaaa = b"20010db8000000000000000000000001"
+    let mut aaaa_long = unhex(aaaa)
+    list.push(mut aaaa_long, 0u8)
+    let cname = match dns.decode(one_answer(b"0005", unhex(b"00"))) {
+        Ok(a) => list.len(a.records) == 1 && match a.records[0].data {
+            Cname(target) => target.wire == unhex(b"00"),
+            _ => false,
+        },
+        Error(_) => false,
+    }
+    address_is(one_answer(b"0001", unhex(b"0a000001")), 0, 0x0a000001) && refuses(answers_of(2,
+        b"0001", unhex(b"0a000001")), Counts) && refuses(one_answer(b"0001", unhex(b"0a0000")),
+        RecordLength) && refuses(one_answer(b"0001", unhex(b"0a00000100")), RecordLength) &&
+        address_is(one_answer(b"001c", unhex(aaaa)), 0x20010db800000000, 1) && refuses(one_answer(
+        b"001c", unhex(b"20010db8")), RecordLength) && refuses(one_answer(b"001c", aaaa_long),
+        RecordLength) && cname && refuses(one_answer(b"0005", unhex(b"0000")), RecordLength) &&
+        refuses(one_answer(b"0005", unhex(b"0161")), RecordLength)
+}
+
+fn edge_byte(mut s: prop.Source) -> u8 {
+    match prop.below(mut s, 6) {
+        0 => 0x00u8,
+        1 => 0xc0u8,
+        2 => 0xffu8,
+        3 => 0x3fu8,
+        4 => 0x40u8,
+        _ => int.truncate(prop.below(mut s, 256)),
+    }
+}
+
+fn show_hex(m: Bytes, mut out: String) {
+    hex.encode(mut out, m)
+}
+
+// A captured or hand-built response cut at a random length, with up to 8
+// bytes overwritten and up to 16 appended, biased to 00, c0, ff, 3f and 40.
+fn mangled_messages() -> prop.Gen[Bytes] {
+    prop.make(fn(mut s: prop.Source) -> Bytes {
+        let seed = match prop.below(mut s, 4) {
+            0 => mx_capture(),
+            1 => github_capture(),
+            2 => compression_message(),
+            _ => one_answer(b"001c", unhex(b"20010db8000000000000000000000001")),
+        }
+        let cut = prop.below(mut s, list.len(seed) + 1)
+        let mut m: Bytes = list.with_capacity(cut + 16)
+        list.append(mut m, list.slice(seed, 0, cut))
+        let edits = prop.below(mut s, 9)
+        for _ in 0u64 .. edits {
+            if list.len(m) > 0 {
+                let at = prop.below(mut s, list.len(m))
+                m[at] = edge_byte(mut s)
+            }
+        }
+        let extra = prop.below(mut s, 17)
+        for _ in 0u64 .. extra {
+            list.push(mut m, edge_byte(mut s))
+        }
+        take m
+    }, show_hex)
+}
+
+fn decode_total(m: Bytes) -> Result[(), String] {
+    let Ok(a) = dns.decode(m) else {
+        return Ok(())
+    }
+    if list.len(a.name.wire) > 255 {
+        return Error(string.from("question name over 255 wire bytes"))
+    }
+    for r in a.records {
+        if list.len(r.owner.wire) > 255 {
+            return Error(string.from("owner over 255 wire bytes"))
+        }
+    }
+    Ok(())
+}
+
+// DN12. decode of any bytes returns, never trapping on a read past the
+// message, and every name it returns is at most 255 wire bytes (RFC 1035
+// 2.3.4).
+// expect: run decode_is_total() = true
+fn decode_is_total() -> bool {
+    let mut c = prop.config()
+    c.cases = 512
+    match prop.check(c, mangled_messages(), decode_total) {
+        Ok(()) => true,
+        Error(()) => false,
+    }
+}
+
+type QueryDraw {
+    text: String,
+    lower: String,
+    wire: Bytes,
+    kind: dns.RrType,
+    id: u16,
+    edns: Option[u16]
+}
+
+fn show_query(d: QueryDraw, mut out: String) {
+    string.push(mut out, d.text)
+    string.push(mut out, " wire ")
+    string.push_u64(mut out, list.len(d.wire))
+    string.push(mut out, " id ")
+    string.push_u64(mut out, int.widen(d.id))
+    if let Some(p) = d.edns {
+        string.push(mut out, " edns ")
+        string.push_u64(mut out, int.widen(p))
+    }
+}
+
+// Choice k of the 64 host-name bytes: a-z, A-Z, 0-9, '-' and '_', with its
+// lower-case form.
+fn label_char(k: u64) -> (u8, u8) {
+    if k < 26 {
+        (int.truncate(0x61 + k), int.truncate(0x61 + k))
+    } else if k < 52 {
+        (int.truncate(0x41 + k - 26), int.truncate(0x61 + k - 26))
+    } else if k < 62 {
+        (int.truncate(0x30 + k - 52), int.truncate(0x30 + k - 52))
+    } else if k == 62 {
+        (b'-', b'-')
+    } else {
+        (b'_', b'_')
+    }
+}
+
+fn push_byte(mut out: String, b: u8) {
+    if let Some(c) = char.from_u32(int.widen(b)) {
+        string.push_char(mut out, c)
+    }
+}
+
+// One to five labels, half the time each 60 to 63 bytes so the wire form
+// lands either side of 255, with the wire form built here by hand.
+fn query_draws() -> prop.Gen[QueryDraw] {
+    prop.make(fn(mut s: prop.Source) -> QueryDraw {
+        let count = 1 + prop.below(mut s, 5)
+        let big = prop.weighted(mut s, 1, 2)
+        let mut text = string.new()
+        let mut lower = string.new()
+        let mut wire: Bytes = list.new()
+        for i in 0u64 .. count {
+            if i != 0 {
+                string.push(mut text, ".")
+                string.push(mut lower, ".")
+            }
+            let size = if big {
+                63 - prop.below(mut s, 4)
+            } else {
+                1 + prop.below(mut s, 63)
+            }
+            list.push(mut wire, int.truncate(size))
+            for _ in 0u64 .. size {
+                let (b, low) = label_char(prop.below(mut s, 64))
+                push_byte(mut text, b)
+                push_byte(mut lower, low)
+                list.push(mut wire, low)
+            }
+        }
+        list.push(mut wire, 0u8)
+        if prop.weighted(mut s, 1, 4) {
+            string.push(mut text, ".")
+        }
+        let kind: dns.RrType = match prop.below(mut s, 6) {
+            0 => A,
+            1 => Aaaa,
+            2 => Cname,
+            3 => Txt,
+            4 => Mx,
+            _ => Srv,
+        }
+        let id: u16 = int.truncate(prop.word(mut s))
+        let opt_size: Option[u16] = if prop.weighted(mut s, 1, 2) {
+            Some(int.truncate(prop.word(mut s)))
+        } else {
+            None
+        }
+        QueryDraw(text: take text, lower: take lower, wire: take wire, kind: kind, id: id,
+            edns: opt_size)
+    }, show_query)
+}
+
+fn query_round_trip(d: QueryDraw) -> Result[(), String] {
+    let fits = list.len(d.wire) <= 255
+    let n = match dns.name(d.text) {
+        Ok(n) => n,
+        Error(_) => {
+            if fits {
+                return Error(string.from("name refused a host name of at most 255 wire bytes"))
+            }
+            return Ok(())
+        },
+    }
+    if !fits {
+        return Error(string.from("name accepted a name over 255 wire bytes"))
+    }
+    if n.wire != d.wire || text_of(n) != d.lower {
+        return Error(string.from("name wire or text differs from the labels"))
+    }
+    let mut q: Bytes = list.new()
+    let written = dns.encode_query(n, d.kind, d.id, d.edns, mut q)
+    let opt = if d.edns == None {
+        0u64
+    } else {
+        11u64
+    }
+    if written != 12 + list.len(d.wire) + 4 + opt || list.len(q) != written || q[2] != 0x01 {
+        return Error(string.from("query size or flags wrong"))
+    }
+    q[2] = 0x81u8
+    let Ok(a) = dns.decode(q) else {
+        return Error(string.from("the query with QR set did not decode"))
+    }
+    if a.id != d.id || a.name != n || a.kind != d.kind || a.payload != d.edns || list.len(
+        a.records) != 0 || a.rcode != NoError || a.truncated || a.authenticated {
+        return Error(string.from("decoded question differs from the query"))
+    }
+    Ok(())
+}
+
+// DN13. A generated host name reads to the wire form built from its labels
+// (RFC 1035 3.1, lower-cased per RFC 4343) exactly when that is at most 255
+// bytes, writes back as its lower-case text, and its query (12-byte header,
+// the name, type and class, and an 11-byte OPT with EDNS, RFC 1035 4.1 and
+// RFC 6891 6.1.2) with QR set decodes to the same ID, name, type and payload
+// size and no records.
+// expect: run query_round_trips() = true
+fn query_round_trips() -> bool {
+    let mut c = prop.config()
+    c.cases = 256
+    match prop.check(c, query_draws(), query_round_trip) {
+        Ok(()) => true,
+        Error(()) => false,
+    }
 }
