@@ -1262,8 +1262,13 @@ Rules:
    the swap. When it settles, dev captures again and runs another cycle if the capture differs
    from the receipt. Settlement is serialized with child exits and SDK publication.
 5. **Three-way gate.** Against the serving generation:
-   - the same captured build inputs as the serving image: dev reports `Unchanged` before
-     checking or producing an executable. If the inputs differ, dev reuses clean parses
+   - the same program as the serving image: the executable, without its embedded source
+     text, would be byte-equal to the serving one, its site table included, so every site
+     keeps its path, line and column. Dev decides this from the captured build inputs,
+     reading each source file as its tokens with their lines and columns: an edit to plain
+     `//` comments or trailing whitespace that moves no token is `Unchanged`, and one that
+     shifts any token restarts the Place. Dev reports `Unchanged` before checking or
+     producing an executable. If the inputs differ, dev reuses clean parses
      with matching captured bytes, parse mode and codec derivation inputs. It binds their
      file-local names to the current symbol table and attaches source sites to this occurrence. If the build produces the same
      executable digest, dev discards the candidate and also reports `Unchanged`. In both

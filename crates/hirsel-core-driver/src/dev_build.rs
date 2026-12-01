@@ -38,6 +38,48 @@ impl Default for Session {
     }
 }
 
+/// One captured source's part of the dev `Unchanged` key (launch.md, dev
+/// rule 5): a source file's tokens with each token's line and column, so an
+/// edit to plain `//` comments or trailing whitespace that moves no token
+/// keeps the key, and the serving image's sites keep their positions. Other
+/// parse modes, and text that does not lex cleanly, keep the byte digest.
+pub(crate) fn source_layout(
+    mode: hirsel_core_syntax::ParseMode,
+    bytes: &[u8],
+    digest: ContentHash,
+) -> ContentHash {
+    use hirsel_core_syntax::{ParseMode, Symbols, TokenKind};
+    let text = match std::str::from_utf8(bytes) {
+        Ok(text) if mode == ParseMode::Source => text,
+        _ => return digest,
+    };
+    let lexed = hirsel_core_syntax::lex(text, &mut Symbols::default());
+    if !lexed.diagnostics.is_empty() {
+        return digest;
+    }
+    let mut out = b"hirsel.dev-source-layout.v1".to_vec();
+    let (mut line, mut line_start, mut scanned) = (1u64, 0, 0);
+    for token in &lexed.tokens {
+        if matches!(token.kind, TokenKind::LineComment | TokenKind::Eof) {
+            continue;
+        }
+        let (start, end) = (token.span.start as usize, token.span.end as usize);
+        for (at, &byte) in bytes[scanned..start].iter().enumerate() {
+            if byte == b'\n' {
+                line += 1;
+                line_start = scanned + at + 1;
+            }
+        }
+        scanned = start;
+        let column = text[line_start..start].chars().count() as u64 + 1;
+        for word in [line, column, (end - start) as u64] {
+            out.extend_from_slice(&word.to_le_bytes());
+        }
+        out.extend_from_slice(&bytes[start..end]);
+    }
+    ContentHash::of_bytes(&out)
+}
+
 /// The candidate identity belongs to one request.
 pub struct Build<'a> {
     pub(crate) session: &'a mut Session,
@@ -110,5 +152,31 @@ impl<'a> Build<'a> {
         self.candidate = Some(key);
         self.unchanged = self.active == Some(key);
         Ok(self.unchanged)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::source_layout;
+    use hirsel_core_ids::ContentHash;
+    use hirsel_core_syntax::ParseMode;
+
+    /// Bug: dev keyed sources by their bytes, so a comment-only save built and
+    /// restarted the Place instead of answering Unchanged (dev_laws
+    /// package_dev_s1_recovers_before_state_publication_and_after_refused_edits).
+    #[test]
+    fn dev_key_ignores_comments_that_move_no_token() {
+        let key = |text: &str| {
+            source_layout(
+                ParseMode::Source,
+                text.as_bytes(),
+                ContentHash::of_bytes(text.as_bytes()),
+            )
+        };
+        let base = "fn one() -> u64 {\n    1u64\n}\n";
+        assert_eq!(key(base), key(&format!("{base}// same program\n")));
+        assert_eq!(key(base), key("fn one() -> u64 { // note\n    1u64\n}\n"));
+        assert_ne!(key(base), key(&format!("// moved\n{base}")));
+        assert_ne!(key(base), key("fn one() -> u64 {\n    2u64\n}\n"));
     }
 }

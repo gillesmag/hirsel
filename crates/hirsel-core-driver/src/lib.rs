@@ -223,24 +223,23 @@ impl Driver {
         let environment = reuse::environment(&resolution_inputs, compiler, self.schema_limits)?;
         let produce = request.library.produces();
         let reachable_only = matches!(request.library, LibraryInput::ReachableImage(_));
-        // The snapshot identifies sources by module, digest and manifest-relative name.
-        let source_stamps: Vec<_> = sources
-            .iter()
-            .map(|s| (&s.0, s.1, s.3, &s.4, s.5, &s.6))
-            .collect();
         let program_exports = program_exports::declared(&request);
-        let snapshot = ContentHash::of_bytes(&encode(&(
+        let parts = encode(&(
             environment,
-            source_stamps,
             image.as_ref().map(|i| i.identity),
             prepared_image,
             produce,
             reachable_only,
             &request.entry,
             &program_exports,
-        ))?);
+        ))?;
+        let snapshot = checked::snapshot(&parts, &sources, |s| s.3)?;
+        // Dev's Unchanged key reads each source's tokens and their positions.
         if let Some((build, Some(key))) = &mut dev
-            && build.matches_active(key, snapshot, &resolution_inputs)?
+            && let layout = checked::snapshot(&parts, &sources, |s| {
+                dev_build::source_layout(s.1, &s.2, s.3)
+            })?
+            && build.matches_active(key, layout, &resolution_inputs)?
         {
             return Ok(Checked::Unchanged);
         }

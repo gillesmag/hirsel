@@ -319,6 +319,24 @@ impl Driver {
     }
 }
 
+/// A request's snapshot: its request-wide `parts`, then each source by
+/// module, `digest` and manifest-relative name.
+pub(super) fn snapshot(
+    parts: &[u8],
+    sources: &[CapturedSource],
+    digest: impl Fn(&CapturedSource) -> ContentHash,
+) -> io::Result<ContentHash> {
+    let stamps: Vec<_> = sources
+        .iter()
+        .map(|s| (&s.0, s.1, digest(s), &s.4, s.5, &s.6))
+        .collect();
+    let stamps = crate::encode(&stamps)?;
+    Ok(ContentHash::of_parts(
+        "hirsel.request-snapshot.v1",
+        [parts, &stamps[..]],
+    ))
+}
+
 type CapturedSource = (
     hirsel_core_resolve::ModulePath,
     hirsel_core_syntax::ParseMode,
