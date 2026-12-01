@@ -3239,6 +3239,133 @@ That is the same limit as Linux `--set host.lifecycle=leader`, stated here for o
 cgroup inventory a successor recovers, `cgroup.kill` and the `cgroup_lifecycle` law do not
 apply. Directory watches use `EVFILT_VNODE` on directory descriptors where Linux uses inotify.
 
+### The Telemetry Unit
+
+**Status.** Ruled on 2026-12-01 and not built yet. Until it is, the read side is as
+[CAP-11](capabilities.md#cap-11-the-telemetry-sink) states it: the Unit allocates the
+sinks of its own process and reads no other, and an operator starts it by hand. This
+section is the end state, and the build deletes what it replaces.
+
+A host whose `host.telemetry.endpoint` is assigned runs one Telemetry Unit: the
+toolchain's `telemetry` package, run by the launcher as a dedicated process and
+supervised apart from the catalog host, like the ingress. It is no group and no Place, it
+has no store, and it is in no pack host. It holds the collector's credential, and a
+secret-bearing program never shares a process with other owners' code
+([packing](packing.md)). A slow or failing collector therefore costs no Place memory and
+no Place scheduler turn. A host that leaves the endpoint unassigned starts no Unit and
+makes no sink, and every sink operation there is one load and a return.
+
+**Sinks are launcher memory.** A process cannot make its own sinks and no program
+attaches them. The launcher makes a **sink region** for a process before it starts it: an
+unnamed shared memory object (a memfd sealed against resizing on Linux, an unlinked POSIX
+shared memory object on macOS) holding a header with the region's geometry and then every
+sink of that process, the unit sinks by directory slot and then the tied ones. The geometry
+is the host's: `unit_sinks`, `tied_sinks`, `ring_bytes`, `open_spans` and `cells` of
+`host.telemetry`. The same geometry serves every process of the host.
+
+The process inherits the region on one descriptor, named in
+`HIRSEL_TELEMETRY_SINK=PPID:FD`. Before any guest code runs, the runtime checks the
+variable against its parent with its other rights, checks that the descriptor is a
+shared memory object of exactly the size its header states, maps it, marks it
+close-on-exec and removes the variable. A failed check ends the process. A process
+started without the variable has no sink. A unit whose directory slot is past
+`unit_sinks`, and a tied thread past `tied_sinks`, has no sink either, and the region
+counts each of its operations.
+
+The launcher gives a region to each pack host, each dedicated serving child, the ingress
+and the catalog host. Describe, preview, prepare and install children, compiler workers
+and installed helpers get none. The region outlives its process: the records a process
+wrote before it crashed stay readable.
+
+**Funding.** `host.telemetry.memory_bytes` is all the memory telemetry takes on the host:
+every live region and the Unit's batch. The launcher charges a region when it makes it
+and releases the charge when the Unit has let it go (below). A configuration whose one
+region and batch do not fit the allowance is refused at host start
+([SET-3](settings.md#set-3-refusal-and-activation)). After that, a process whose region
+does not fit what is left starts with no region, and the launcher counts it. A start is
+never refused or delayed for telemetry.
+
+**Grants.** The Unit's grants are its recipe's grant bindings, as every program's are
+("Release recipe and host assembly"). The launcher derives them from `host.telemetry`,
+publishes the installation's own `telemetry` package with them and assembles the image.
+The build subject is the toolchain package by name, never a copy of its files, so
+[CAP-11](capabilities.md#cap-11-the-telemetry-sink)'s admission of `TelemetrySource` holds.
+Both steps are content-addressed: unchanged settings build nothing on a later start. The
+host serves while the first build runs, and the rings fill and drop until the Unit drains
+them.
+
+For the endpoint `SCHEME://HOST[:PORT]`, with the port defaulting to 443 for `https` and
+80 for `http`, the derived grants are exactly these and no others, beside `Clock` and
+`Tasks`:
+
+| Endpoint | `Net` rules |
+|---|---|
+| `https`, DNS name | `Resolve HOST;Connect 0.0.0.0/0 PORT-PORT;Connect ::/0 PORT-PORT;Tls HOST PORT-PORT System` |
+| `https`, IPv4 literal | `Connect HOST/32 PORT-PORT;Tls HOST PORT-PORT System` |
+| `https`, IPv6 literal | `Connect HOST/128 PORT-PORT;Tls HOST PORT-PORT System` |
+| `http` | the same rules without the `Tls` rule |
+
+A DNS name's addresses are not fixed at host start, because a collector's addresses
+change while the host runs. What a name-bound grant pins is the name: the `Tls` rule
+admits only a handshake that verifies `HOST` under the system roots.
+
+When `host.telemetry.credential` is assigned, the launcher adds
+`Secret:key=SOURCE to HOST`, where `SOURCE` is the setting's text: `env:VAR`,
+`file:PATH` or `dotenv:PATH#NAME` ([TLS-5](tls.md#tls-5-secrets)). The credential
+therefore reaches no other host, and no grant names `*`. A credential with an `http`
+endpoint is refused at host start, because a `to` policy admits only a verified TLS
+peer. An entry grant is present or the run does not start
+([CAP-4](capabilities.md#cap-4-entry-grants)), so the package has two entries and the
+launcher builds the one the settings select: `exporter.main_keyed`, which takes the
+`Secret`, when a credential is assigned, and `exporter.main`, which takes none, when it
+is not.
+
+**Starting the Unit.** The launcher starts the Unit with a fresh unnamed Unix datagram
+pair and a fresh Unix stream pair, named in `HIRSEL_TELEMETRY=PPID:RIGHTS:CONTROL`, and
+the runtime answers the same challenge as for `HIRSEL_INGRESS` ("Ingress rights") before
+any guest code runs. The launcher sends no region before that answer. The Unit's
+arguments are the launcher's alone: the endpoint, the header name, `batch_bytes` and
+`interval_ms`. It reads no sink count, allowance or geometry from its arguments.
+
+One transfer is one datagram: version 1, kind 1, the receiver number and a 64-bit
+transfer number, with exactly one right, a duplicate of one process's region. The stream
+carries length-prefixed control records as the ingress stream does. After the datagram
+the launcher orders `Attach(1, transfer, geometry, kind, name)`: the region's six
+geometry words, the process kind (pack host, dedicated child, ingress or catalog host)
+and, for a dedicated child, its group name. When that process has ended it orders
+`Detach(2, transfer)`. The Unit answers `Attached(1, transfer)` or
+`Refused(2, transfer)`, and `Detached(3, transfer)` once it has drained what the region
+still held and unmapped it. The launcher releases the region's charge at `Detached` or
+when the Unit ends.
+
+The Unit drains every attached region in turn into its one batch. It takes a region's
+geometry from the launcher's `Attach` record and never from the region's header, and it
+reduces every index it reads from a region to that geometry: a dedicated child may run
+foreign code, which can write its own region. A record that does not fit what its ring
+holds ends that drain; the Unit discards the ring's backlog and counts it. Beside its
+other cells the Unit exports the launcher's count of processes started with no region
+and each region's count of operations that had no sink.
+
+**Restart.** The launcher watches the Unit's pidfd and starts it again as it does the
+ingress. Regions, with their rings and cumulative cells, stay as they are across the
+restart, and the launcher transfers every live region again under new transfer numbers.
+A Unit that ends 64 (refused settings) is not started again; the launcher reports it on
+the operator socket and the host keeps serving. While no Unit runs, the rings fill and
+drop, and each drop is counted.
+
+**Settings.** All are `host.telemetry` fields of `host_v1.Host`, bound by the launcher at
+host start. Every default is policy.
+
+| Setting | Meaning |
+|---|---|
+| `endpoint` | The OTLP/HTTP base URL. No default. Unassigned means no Unit and no region. |
+| `header` | The request header that carries the credential. Defaults to `authorization`. |
+| `credential` | Where the credential's bytes come from: `env:VAR`, `file:PATH` or `dotenv:PATH#NAME`. Unassigned means the Unit sends no credential header and holds no `Secret`. |
+| `unit_sinks`, `tied_sinks` | The unit and tied sinks of each region. |
+| `ring_bytes`, `open_spans`, `cells` | The bounds of each sink. |
+| `memory_bytes` | The allowance for every region and the batch. |
+| `batch_bytes`, `interval_ms` | The Unit's batch buffer and metric interval. |
+
 ### Child modes
 
 | Mode | Runs | Store | Inherited listener | Private descriptors |

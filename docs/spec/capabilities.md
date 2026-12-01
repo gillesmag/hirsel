@@ -492,6 +492,11 @@ toolchain's Telemetry Unit, the `telemetry` package the toolchain ships; any oth
 that declares one is refused (PROG-3), and so is a test (PROG-4). No run started from a
 person's configuration holds it.
 
+The rest of this section is the read side as built. It reads only the sinks of the
+Unit's own process. The ruled end state replaces it: the launcher makes each process's
+sinks as shared memory and transfers them to one Telemetry Unit per host, and `attach` is
+deleted ([launch](launch.md#the-telemetry-unit)).
+
 A process has no sink until the Telemetry Unit attaches. `attach` gives every unit of the
 process, and every tied thread, a sink with the stated bounds, and returns 0. It returns
 1 when the process already has sinks and 2 when the host refuses their memory; either
