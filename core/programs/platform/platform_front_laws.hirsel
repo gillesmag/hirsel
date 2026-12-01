@@ -129,3 +129,105 @@ fn front_turn_idle_timeout_lifetime() -> Result[(), ()] {
         "TURN-2: the TURN front refusal did not name both settings")
     Ok(())
 }
+
+type EdgeLawClient: send {
+    n: Net,
+    address: Addr,
+    name: String,
+    roots: Bytes
+}
+
+// One TLS client of the edge: true when its handshake completes under the roots.
+fn edge_law_client(take job: EdgeLawClient) -> bool waits {
+    let EdgeLawClient(n, address, name: take name, roots: take roots) = take job
+    let Ok(socket) = host.connect(n, address, Never) else {
+        return false
+    }
+    let none: List[String] = list.new()
+    match tls.connect(n, take socket, name, Roots(take roots), none, Never) {
+        Ok(_) => true,
+        Error(_) => false,
+    }
+}
+
+// A renewal of edge.test: a fresh key wrapped under KEK generation 1, and a PEM leaf the
+// CA issued for edge.test. r is virtual, so the sealed KEK may wrap the key (TLS-8); the
+// CA's key is drawn from it too, since a key signs only with a Random of its own kind.
+fn edge_law_row(kek: Secret, issuer: std.x509_build.Issuer, r: Random, serial: u64) ->
+    std.https.Row {
+    let mut public: Bytes = list.with_capacity(65)
+    let key = result.unwrap(secret.p256_key(r, "tls_serve sign(p256)", mut public))
+    let mut sans: List[std.x509_build.San] = list.new()
+    list.push(mut sans, Dns(string.from("edge.test")))
+    let mut leaf: Bytes = list.new()
+    result.unwrap(std.x509_build.leaf_p256(mut leaf, issuer, r, public, serial, string.from(
+        "edge.test"), sans, option.unwrap(std.time.from_unix_ms(0)), option.unwrap(
+        std.time.from_unix_ms(4102444800000))))
+    let mut chain: Bytes = list.new()
+    result.unwrap(std.pem.write(mut chain, Certificate, leaf, 65536))
+    let mut blob: Bytes = list.with_capacity(256)
+    let _ = result.unwrap(secret.wrap(kek, key, mut blob))
+    std.https.Row(name: string.from("edge.test"), chain: take chain, key_wrap: take blob,
+        kek_gen: 1, not_after_ns: 4102444800000000000u64)
+}
+
+// A-L2 (TLS-9, TLS-10, launch.md "The Front terminates public TLS"): a renewal never
+// gaps a handshake. Each round the edge reads a client's Hello, installs a renewal of the
+// name, and only then accepts; every client completes against the CA. A name the set
+// never held is declined. Oracle: the client's own verdict under the CA's roots.
+@test
+fn edge_handshake_never_gaps(n: Net, r: Random, tasks: Tasks) -> Result[(), u64] waits {
+    let mut raw: Bytes = list.with_capacity(32)
+    host.random(r, mut raw)
+    let kek = result.unwrap(secret.seal(take raw, "wrap"))
+    let v = provide.random(9049)
+    let mut ca_public: Bytes = list.with_capacity(65)
+    let ca_key = result.unwrap(secret.p256_key(v, "sign(p256)", mut ca_public))
+    let issuer = std.x509_build.Issuer(key: take ca_key, public: take ca_public,
+        common_name: string.from("edge law CA"))
+    let mut ca: Bytes = list.new()
+    result.unwrap(std.x509_build.ca_p256(mut ca, issuer, v, 1, option.unwrap(std.time.from_unix_ms(
+        0)), option.unwrap(std.time.from_unix_ms(4102444800000))))
+    let mut roots: Bytes = list.new()
+    result.unwrap(std.pem.write(mut roots, Certificate, ca, 65536))
+    let mut keks: List[std.https.Kek] = list.new()
+    list.push(mut keks, std.https.Kek(generation: 1, key: secret.share(kek)))
+    let edge = std.https.edge(take keks)
+    if let Error(_) = std.https.install(edge, edge_law_row(kek, issuer, v, 2), v, 1000) {
+        return Error(1)
+    }
+    let (take listener, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 4u16))
+    let mut listening = take listener
+    let none: List[String] = list.new()
+    for round in 0u64 .. 5u64 {
+        let name = if round == 4 {
+            "nobody.test"
+        } else {
+            "edge.test"
+        }
+        let job = EdgeLawClient(n, address, name: string.from(name), roots: clone(roots))
+        let Ok(client) = task.try_spawn(tasks, bytes 262144u64, take job, edge_law_client) else {
+            return Error(2)
+        }
+        let Ok((socket, _)) = host.accept(mut listening, Never) else {
+            return Error(3)
+        }
+        let Ok(hello) = tls.hello(take socket, Never) else {
+            return Error(4)
+        }
+        if let Error(_) = std.https.install(edge, edge_law_row(kek, issuer, v, round + 3), v,
+            1000) {
+            return Error(5)
+        }
+        let served = match std.https.accept(take hello, edge, none, Never) {
+            Ok(_) => true,
+            Error(Tls(Name)) => false,
+            Error(_) => return Error(6),
+        }
+        let completed = result.unwrap(task.join(take client))
+        if served != (round < 4) || completed != served {
+            return Error(10 + round)
+        }
+    }
+    Ok(())
+}

@@ -10,7 +10,7 @@ Canonical address parsing uses inline storage.
 
 This adapts Go's reverse proxy replacement policy and Rust's typed IP and
 prefix comparisons. Goose's hypothetical socket sketch supplies no ingress
-policy. Deployment examples in deploy/wire replace client-provided XFF.
+policy.
 
 `source_for_head(bytes, head, peer, ingress)` applies the same source policy to a parsed head. It borrows the existing head and performs no I/O.
 

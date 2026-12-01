@@ -133,8 +133,7 @@ fn front_reaches_two_places_by_key_through_one_origin(n: Net, c: Clock, tasks: T
     let mut from = take source
     let mut to = take sink
     // Plain HTTP reaches the first Place, which sees the request without the prefix.
-    route_law_send(mut to,
-        b"GET /place/left/hirsel/status?since=4 HTTP/1.1\r\nHost: test\r\n\r\n")
+    route_law_send(mut to, b"GET /place/left/hirsel/status?since=4 HTTP/1.1\r\nHost: test\r\n\r\n")
     let Open(first, _, method, target, Some(1u64), _) = swap_law_receive(mut left.input) else {
         return Error(1u64)
     }
@@ -234,7 +233,8 @@ fn route_law_served(mut place: RouteLawPlace, mut from: ReadHalf, held: u64, poi
     route_law_got(mut from, route_law_switch())
 }
 
-fn route_law_case(n: Net, c: Clock, tasks: Tasks, change: u64, point: u64) -> Result[(), u64] waits {
+fn route_law_case(n: Net, c: Clock, tasks: Tasks, change: u64, point: u64) -> Result[(),
+    u64] waits {
     let (take directory, take serving) = result.unwrap(front_directory(tasks))
     let lobby = route_law_place(n, c, tasks, directory, 1u64, None)
     let mut first = Some(route_law_place(n, c, tasks, directory, 2u64, Some(clone(b"room"))))
@@ -336,12 +336,62 @@ fn route_law_case(n: Net, c: Clock, tasks: Tasks, change: u64, point: u64) -> Re
     Ok(())
 }
 
+// Challenge events: 4 a challenge is registered under the token, 5 it is registered and
+// then cleared. Points: 0 before the request, 1 after the head began and before it is
+// complete. The token resolves when the head is complete, so a client gets the key
+// authorisation after a registration and 404 after a clear, and the connection closes.
+fn route_law_challenge(n: Net, c: Clock, tasks: Tasks, change: u64, point: u64) -> Result[(),
+    u64] waits {
+    let (take directory, take serving) = result.unwrap(front_directory(tasks))
+    let lobby = route_law_place(n, c, tasks, directory, 1u64, None)
+    let client = result.unwrap(host.connect(n, lobby.address, Never))
+    let (take source, take sink) = net.split(take client)
+    let mut from = take source
+    let mut to = take sink
+    if point == 1u64 {
+        route_law_send(mut to,
+            b"GET /.well-known/acme-challenge/tok_1 HTTP/1.1\r\nHost: a.test\r\n")
+    }
+    register_challenge(directory, clone(b"tok_1"), clone(b"tok_1.thumb"))
+    if change == 5u64 {
+        clear_challenge(directory, clone(b"tok_1"))
+    }
+    if point == 1u64 {
+        route_law_send(mut to, b"\r\n")
+    } else {
+        route_law_send(mut to,
+            b"GET /.well-known/acme-challenge/tok_1 HTTP/1.1\r\nHost: a.test\r\n\r\n")
+    }
+    let expected = if change == 4u64 {
+        b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/octet-stream\r\nContent-Length: 11\r\n\r\ntok_1.thumb"
+    } else {
+        b"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+    }
+    if !route_law_got(mut from, expected) {
+        return Error(1u64)
+    }
+    if !route_law_ended(mut from) {
+        return Error(2u64)
+    }
+    route_law_crash(take lobby)
+    let _ = take directory
+    let _ = task.join(take serving)
+    Ok(())
+}
+
 @test
 fn front_route_events_serve_refuse_or_close_by_name(n: Net, c: Clock, tasks: Tasks) -> Result[(),
     u64] waits {
     for change in 0u64 .. 4u64 {
         for point in 0u64 .. 4u64 {
             if let Error(code) = route_law_case(n, c, tasks, change, point) {
+                return Error(change * 100u64 + point * 10u64 + code)
+            }
+        }
+    }
+    for change in 4u64 .. 6u64 {
+        for point in 0u64 .. 2u64 {
+            if let Error(code) = route_law_challenge(n, c, tasks, change, point) {
                 return Error(change * 100u64 + point * 10u64 + code)
             }
         }

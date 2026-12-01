@@ -181,7 +181,7 @@ type ClientReadOrder: send = Assigned(u64) | ReadCredit(u64) | ReuseClient | Upg
 // WriteUnit writes the whole of a framed session's unit before it reports.
 // Drain ends the connection once the orders ahead of it are written.
 type ClientWriteOrder: send = WriteFrame(u64, Bytes) | RefuseHead(u16, Sender[()]) | CloseFrame(
-    Bytes, bool) | WriteUnit(u64, Option[u64], Bytes) | RefusePlace(bool, Sender[()]) | ServeLeg(
+    Bytes, bool) | WriteUnit(u64, Option[u64], Bytes) | AnswerClose(Bytes, Sender[()]) | ServeLeg(
     LegWriter) | LegSwitched | LegDone | Drain
 
 // NetworkClient's flag is false for a socket of a provided Net, which no shared receive
@@ -420,15 +420,15 @@ fn read_front_exchanges(take job: FrontReadJob) -> bool waits {
                 }
                 read_front_exchange(take owned, orders, events, shared)
             },
-            NoPlaceTarget => {
-                refuse_front_place(writes, false)
-                return true
-            },
             PlaceTarget(take key, prefix) => {
                 legs += 1u64
                 let relay = RelayJob(connection, serial: legs, key: take key, prefix,
                     opening: take opening, client: take owned)
                 relay_front_exchange(take relay, routing, writes, events, shared)
+            },
+            take reserved => {
+                answer_reserved_target(routing, writes, take reserved)
+                return true
             },
         }
         match take ended {
@@ -502,8 +502,8 @@ fn write_front_client(take job: FrontWriteJob) waits {
                 let _ = channel.try_send(done, ())
                 return
             },
-            RefusePlace(stopped, take done) => {
-                let _ = write_place_refusal(mut output, stopped, At(clock, deadline))
+            AnswerClose(take reply, take done) => {
+                let _ = write_front_bytes(mut output, reply, At(clock, deadline))
                 let _ = channel.try_send(done, ())
                 return
             },

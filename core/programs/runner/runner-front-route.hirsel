@@ -1,10 +1,11 @@
 // Module runner (Front place routes): `/place/<key>/hirsel` and everything below it goes
-// to the Place registered under `<key>` (docs/spec/launch.md "Place routes"). Each Place
+// to the Place registered under `<key>` (docs/spec/launch.md "Place routes"), and
+// `/.well-known/acme-challenge/<token>` is answered from the challenge registered under
+// `<token>` (docs/spec/certs.md CERT-4). Each Place
 // has its own Front loop. The loop that accepted a client keeps the connection, and the
 // loop of the registered Place serves the exchange through two queues made for that one
 // exchange. Dropping those queues is how the serving loop ends the exchange, so a client
 // never waits on a loop that has gone.
-
 /// The accepting group, its connection, and the exchange's number on that connection.
 type LegId = (u64, u64, u64)
 
@@ -27,7 +28,8 @@ type PlaceEntry = LivePlace(u64, Sender[FrontEvent]) | StoppedPlace
 type PlaceAnswer: send = PlaceLive(Sender[FrontEvent]) | PlaceStopped | PlaceUnknown
 
 type DirectoryOrder: send = RegisterPlace(Bytes, u64, Sender[FrontEvent]) | StopPlace(Bytes, u64)
-    | ResolvePlace(Bytes, Sender[PlaceAnswer])
+    | ResolvePlace(Bytes, Sender[PlaceAnswer]) | RegisterChallenge(Bytes, Bytes) | ClearChallenge(
+    Bytes) | ResolveChallenge(Bytes, Sender[Option[Bytes]])
 
 /// The keys of one host's registered Places. Every Front group that shares a directory
 /// can reach every Place registered in it.
@@ -47,8 +49,8 @@ pub opaque type FrontRouting: send {
 pub const PLACE_KEY_MAX: u64 = 128u64
 
 fn place_key_byte(b: u8) -> bool {
-    (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || (b >= b'0' && b <= b'9') || b == b'-'
-        || b == b'.' || b == b'_' || b == b'~'
+    (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || (b >= b'0' && b <= b'9') || b == b'-' ||
+        b == b'.' || b == b'_' || b == b'~'
 }
 
 /// A key is 1 to 128 bytes of ASCII letters, digits, `-`, `.`, `_` and `~`.
@@ -69,8 +71,22 @@ pub fn place_key(key: Bytes) -> bool {
 // that asks, so a Place that ends after its successor registered changes nothing.
 fn serve_front_directory(take orders: Receiver[DirectoryOrder]) waits {
     let mut places: Map[Bytes, PlaceEntry] = map.new()
+    let mut challenges: Map[Bytes, Bytes] = map.new()
     while let Ok(take order_in) = channel.receive(orders) {
         match take order_in {
+            RegisterChallenge(take token, take answer) => {
+                map.insert(mut challenges, take token, take answer)
+            },
+            ClearChallenge(take token) => {
+                let _ = map.remove(mut challenges, token)
+            },
+            ResolveChallenge(take token, take reply) => {
+                let answer = match map.get(challenges, token) {
+                    Some(found) => Some((clone(found) : Bytes)),
+                    None => None,
+                }
+                let _ = channel.try_send(reply, take answer)
+            },
             RegisterPlace(take key, origin, take port) => {
                 map.insert(mut places, take key, LivePlace(origin, take port))
             },
@@ -115,6 +131,63 @@ pub fn front_routing(directory: FrontDirectory, origin: u64, take key: Option[By
     Some(FrontRouting(orders: channel.sender(directory.orders), origin, key: take key))
 }
 
+/// A token is 1 to 128 bytes of the base64url alphabet (RFC 8555 §8.3).
+pub fn challenge_token(token: Bytes) -> bool {
+    let n = list.len(token)
+    if n == 0u64 || n > PLACE_KEY_MAX {
+        return false
+    }
+    for b in token {
+        if !((b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || (b >= b'0' && b <= b'9') ||
+            b == b'-' || b == b'_') {
+            return false
+        }
+    }
+    true
+}
+
+/// Answer HTTP-01 for `token` with `key_authorization` on every group that shares the
+/// directory, replacing an earlier answer. A token `challenge_token` refuses is ignored.
+pub fn register_challenge(directory: FrontDirectory, take token: Bytes,
+    take key_authorization: Bytes) waits {
+    if challenge_token(token) {
+        let _ = channel.send(directory.orders, RegisterChallenge(take token,
+            take key_authorization))
+    }
+}
+
+/// Stop answering `token`; its route answers 404 from then on.
+pub fn clear_challenge(directory: FrontDirectory, take token: Bytes) waits {
+    let _ = channel.send(directory.orders, ClearChallenge(take token))
+}
+
+fn resolve_challenge(routing: Option[FrontRouting], take token: Bytes) -> Option[Bytes] waits {
+    if let Some(held) = routing {
+        let (reply, resolving): (Sender[Option[Bytes]], Receiver[Option[Bytes]]) = channel.new(1u64)
+        if let Ok(()) = channel.send(held.orders, ResolveChallenge(take token, take reply)) {
+            if let Ok(take found) = channel.receive(resolving) {
+                return take found
+            }
+        }
+    }
+    None
+}
+
+// The key authorisation as application/octet-stream, or 404 without a registration.
+fn challenge_answer(take found: Option[Bytes]) -> Bytes {
+    let Some(take body) = take found else {
+        return clone(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+    }
+    let mut reply: Bytes = clone(
+        b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/octet-stream\r\nContent-Length: ")
+    let mut length = string.new()
+    string.push_u64(mut length, list.len(body))
+    list.append(mut reply, string.as_bytes(length))
+    list.append(mut reply, b"\r\n\r\n")
+    list.append(mut reply, body)
+    take reply
+}
+
 fn share_front_routing(routing: Option[FrontRouting]) -> Option[FrontRouting] {
     match routing {
         Some(held) => Some(FrontRouting(orders: channel.sender(held.orders), origin: held.origin,
@@ -140,12 +213,28 @@ fn stop_front_place(routing: Option[FrontRouting]) waits {
     }
 }
 
-type FrontTarget = OwnTarget | NoPlaceTarget | PlaceTarget(Bytes, u64)
+type FrontTarget = OwnTarget | NoPlaceTarget | PlaceTarget(Bytes, u64) | ChallengeTarget(Bytes)
 
 // `/place` and everything below it is reserved for these routes. The second value of a
 // PlaceTarget is the length of `/place/<key>`, which the registered Place never sees.
+// `/.well-known/acme-challenge/<token>` is a challenge route; a token with a byte outside
+// the base64url alphabet resolves to nothing and gets 404.
 fn place_target(uri: Bytes) -> FrontTarget {
     let n = list.len(uri)
+    let well_known = b"/.well-known/acme-challenge/"
+    let w = list.len(well_known)
+    if n >= w && list.slice(uri, 0u64, w) == well_known {
+        let end = match list.find_byte(uri, w, n, b'?') {
+            Some(at) => at,
+            None => n,
+        }
+        let token: Bytes = clone(list.slice(uri, w, end))
+        return if challenge_token(token) {
+            ChallengeTarget(take token)
+        } else {
+            ChallengeTarget(list.new())
+        }
+    }
     if n < 6u64 || list.slice(uri, 0u64, 6u64) != b"/place" {
         return OwnTarget
     }
@@ -192,14 +281,26 @@ fn write_front_bytes(mut output: std.wsock.Out, data: Bytes, until: Until) -> bo
     true
 }
 
-fn write_place_refusal(mut output: std.wsock.Out, stopped: bool, until: Until) -> bool waits {
-    write_front_bytes(mut output, place_refusal(stopped), until)
+// Write a fixed answer and close the connection once it is written.
+fn answer_front_close(writes: Sender[ClientWriteOrder], take reply: Bytes) waits {
+    let (done, wait_done): (Sender[()], Receiver[()]) = channel.new(1u64)
+    if let Ok(()) = channel.send(writes, AnswerClose(take reply, take done)) {
+        let _ = channel.receive(wait_done)
+    }
 }
 
 fn refuse_front_place(writes: Sender[ClientWriteOrder], stopped: bool) waits {
-    let (done, wait_done): (Sender[()], Receiver[()]) = channel.new(1u64)
-    if let Ok(()) = channel.send(writes, RefusePlace(stopped, take done)) {
-        let _ = channel.receive(wait_done)
+    answer_front_close(writes, place_refusal(stopped))
+}
+
+// A reserved path the Front answers itself and then closes: a challenge, or a place route
+// that names no Place.
+fn answer_reserved_target(routing: Option[FrontRouting], writes: Sender[ClientWriteOrder],
+    take target: FrontTarget) waits {
+    match take target {
+        ChallengeTarget(take token) => answer_front_close(writes, challenge_answer(
+            resolve_challenge(routing, take token))),
+        _ => refuse_front_place(writes, false),
     }
 }
 
@@ -334,11 +435,11 @@ fn write_front_leg(mut output: std.wsock.Out, take leg: LegWriter, clock: Clock,
             },
             Error(_) => {
                 if !wrote {
-                    let _ = write_place_refusal(mut output, true, At(clock, deadline))
+                    let _ = write_front_bytes(mut output, place_refusal(true), At(clock, deadline))
                 } else if switched && !seen.closed && seen.left == 0u64 && list.len(seen.head) ==
                     0u64 {
-                    let _ = write_front_bytes(mut output, b"\x88\x0f\x03\xf4place_stopped", At(clock,
-                        deadline))
+                    let _ = write_front_bytes(mut output, b"\x88\x0f\x03\xf4place_stopped", At(
+                        clock, deadline))
                 }
                 return false
             },
@@ -388,9 +489,8 @@ fn resolve_front_place(routing: Option[FrontRouting], take key: Bytes) -> (u64, 
 
 // Resolve the key once, when the head is complete, and relay this exchange to that
 // registrant. A later registration under the key serves only later exchanges.
-fn relay_front_exchange(take job: RelayJob, routing: Option[FrontRouting],
-    writes: Sender[ClientWriteOrder], events: Sender[FrontEvent], shared: bool) -> ExchangeEnd
-    waits {
+fn relay_front_exchange(take job: RelayJob, routing: Option[FrontRouting], writes: Sender[
+    ClientWriteOrder], events: Sender[FrontEvent], shared: bool) -> ExchangeEnd waits {
     let RelayJob(connection, serial, key: take key, prefix, opening: take opening,
         client: take owned) = take job
     let (origin, take resolved) = resolve_front_place(routing, take key)
@@ -443,8 +543,8 @@ fn relay_front_exchange(take job: RelayJob, routing: Option[FrontRouting],
     }
 }
 
-fn begin_front_relay(mut group: FrontGroup, connection: u64, leg: LegId,
-    take port: Sender[FrontEvent]) -> bool {
+fn begin_front_relay(mut group: FrontGroup, connection: u64, leg: LegId, take port: Sender[
+    FrontEvent]) -> bool {
     let Some(take held) = map.remove(mut group.connections, connection) else {
         return true
     }
@@ -481,8 +581,8 @@ fn front_leg_connection(group: FrontGroup, leg: LegId) -> Option[u64] {
 fn admit_front_leg(mut group: FrontGroup, take leg: RouteLeg, out: Sender[FrontIn]) -> bool waits {
     let RouteLeg(id, opening: take opening, orders: take orders, writes: take writes) = take leg
     if map.len(group.connections) >= group.cfg.sockets_max || group.last_connection ==
-        18446744073709551615u64 || group.last_session >= FRONT_CONTROL_HANDLE - 1u64
-        || !none(front_leg_connection(group, id)) {
+        18446744073709551615u64 || group.last_session >= FRONT_CONTROL_HANDLE - 1u64 || !none(
+        front_leg_connection(group, id)) {
         return true
     }
     let Some(route_key) = leg_route_key(group.index, opening.method, opening.uri) else {
@@ -560,8 +660,7 @@ fn retire_front_leg(mut group: FrontGroup, id: u64) -> bool {
     true
 }
 
-fn close_front_inbox(take inbox: Receiver[FrontEvent]) {
-}
+fn close_front_inbox(take inbox: Receiver[FrontEvent]) {}
 
 // A loop that ends tells each serving loop that its client is gone. An exchange this
 // loop served itself went with its own connections.

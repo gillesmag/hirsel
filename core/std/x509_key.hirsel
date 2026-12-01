@@ -45,7 +45,9 @@ fn optional_field(data: Bytes, mut at: u64, end: u64, tag: u8) -> Result[(), ()]
     Ok(())
 }
 
-fn subject_public_key_info(data: Bytes) -> Result[(Body, SpkiRange), ()] {
+// The certificate's subjectPublicKeyInfo, its range, and the body of its
+// extensions field, empty when absent.
+fn subject_public_key_info(data: Bytes) -> Result[(Body, SpkiRange, Body), ()] {
     let end = list.len(data)
     let mut at = 0u64
     let cert = field(data, mut at, end, 0x30)?
@@ -71,15 +73,67 @@ fn subject_public_key_info(data: Bytes) -> Result[(Body, SpkiRange), ()] {
     let range = SpkiRange(start: start, end: at)
     optional_field(data, mut at, tbs.end, 0x81)? // issuerUniqueID
     optional_field(data, mut at, tbs.end, 0x82)? // subjectUniqueID
-    optional_field(data, mut at, tbs.end, 0xa3)? // extensions
+    let extensions = if at < tbs.end {
+        field(data, mut at, tbs.end, 0xa3)?
+    } else {
+        Body(start: at, end: at)
+    }
     if at != tbs.end {
         return Error(())
     }
-    Ok((take spki, range))
+    Ok((take spki, range, take extensions))
+}
+
+fn subject_dns_names(data: Bytes, mut out: List[String]) -> Result[(), ()] {
+    let (_, _, outer) = subject_public_key_info(data)?
+    if outer.start == outer.end {
+        return Ok(())
+    }
+    let mut at = outer.start
+    let all = field(data, mut at, outer.end, 0x30)?
+    if at != outer.end {
+        return Error(())
+    }
+    at = all.start
+    while at < all.end {
+        let extension = field(data, mut at, all.end, 0x30)?
+        let mut inner = extension.start
+        let oid = field(data, mut inner, extension.end, 0x06)?
+        optional_field(data, mut inner, extension.end, 0x01)? // critical
+        let value = field(data, mut inner, extension.end, 0x04)?
+        if inner != extension.end {
+            return Error(())
+        }
+        // id-ce-subjectAltName, 2.5.29.17.
+        if list.slice(data, oid.start, oid.end) != b"\x55\x1d\x11" {
+            continue
+        }
+        let mut name_at = value.start
+        let names = field(data, mut name_at, value.end, 0x30)?
+        if name_at != value.end {
+            return Error(())
+        }
+        name_at = names.start
+        while name_at < names.end {
+            let tag = data[name_at]
+            if tag == 0x82 {
+                let dns = field(data, mut name_at, names.end, 0x82)?
+                let mut text: Bytes = list.with_capacity(dns.end - dns.start)
+                list.append(mut text, list.slice(data, dns.start, dns.end))
+                match string.from_utf8(take text) {
+                    Ok(take name) => list.push(mut out, take name),
+                    Error(_) => return Error(()),
+                }
+            } else {
+                let _ = field(data, mut name_at, names.end, tag)?
+            }
+        }
+    }
+    Ok(())
 }
 
 fn read_spki(data: Bytes) -> Result[PublicKey, ()] {
-    let (spki, _) = subject_public_key_info(data)?
+    let (spki, _, _) = subject_public_key_info(data)?
     let mut at = spki.start
     let algorithm = field(data, mut at, spki.end, 0x30)?
     let bits = field(data, mut at, spki.end, 0x03)?
@@ -130,7 +184,18 @@ pub fn read(der: Bytes) -> PublicKey {
 /// Locate the complete DER SubjectPublicKeyInfo, including its tag and length.
 pub fn spki_range(der: Bytes) -> Option[SpkiRange] {
     match subject_public_key_info(der) {
-        Ok((_, range)) => Some(range),
+        Ok((_, range, _)) => Some(range),
+        Error(_) => None,
+    }
+}
+
+/// The dNSName entries of the certificate's subjectAltName extension, in
+/// order, or None on malformed framing or a name that is not UTF-8. A
+/// certificate without the extension gives an empty list.
+pub fn dns_names(der: Bytes) -> Option[List[String]] {
+    let mut names: List[String] = list.new()
+    match subject_dns_names(der, mut names) {
+        Ok(()) => Some(take names),
         Error(_) => None,
     }
 }

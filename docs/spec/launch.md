@@ -3400,7 +3400,7 @@ unchanged: the header waits in the launcher-held backlog with the connection, an
 | **U6** (turn.md) | — | `proxy.step`, the sans-IO decoder: signature, version and command, family, length, TLV tiling, `TooLong` |
 | **H1-a** stream accept | U6 | `proxy.config`, `proxy.accept`: the trust check before reading, exact reads, deadline from `accepted_ns`, drop on refusal; std API page |
 | **A1** `alpn_offers` | — | the accessor of [TLS-9](tls.md#tls-9-server-handshake) in core and the TLS provider, with its recording |
-| **A4** ingress TLS | A1, [`certs@1`](certs.md#build-slices) | the shared 443 and 80 listeners, hello and SNI routing, the certificate set on `Latest`, prove-then-publish, the challenge answerers, and the stream relay with its PROXY v2 header. It deletes what the ingress supersedes: the external front configurations under `deploy/wire` and `deploy/ingress`, `tools/tests/wire_proxy.py`, and the generator that wrote a front's configuration from the catalog |
+| **A4** ingress TLS | A1, [`certs@1`](certs.md#build-slices) | the shared 443 and 80 listeners, hello and SNI routing, the certificate set on `Latest`, prove-then-publish, the challenge answerers, and the stream relay with its PROXY v2 header. It deletes what the ingress supersedes: the external front configurations under `deploy/wire` and `deploy/ingress`, their container check, and the generator that wrote a front's configuration from the catalog |
 
 ### Laws
 

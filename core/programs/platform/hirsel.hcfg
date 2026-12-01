@@ -95,6 +95,8 @@ pkg_v1.Package(
             Env(["HIRSEL_TEST_SIM_SEED"]),
             Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
             Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+            // The CA edge_handshake_never_gaps draws from its seeded virtual Random.
+            Net(Tls("edge.test,nobody.test 0-65535 Roots=sha256:2bd658bb5fe4e87bf309b5a49e04b42a99db7afd0b98d5c8ab827f19b107b8a3")),
             Dir("."),
         ],
         runs: [

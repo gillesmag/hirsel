@@ -6,20 +6,50 @@ pub type Identity: send {
     key: Secret
 }
 
+// Where a certificate's key lives: one of the server's own keys, or a blob
+// wrapped under the edge KEK of a generation, unwrapped for each handshake.
+type Key: shareable + send = Held(u64) | Wrapped(u32, Bytes)
+
 type Certificate: shareable + send {
     names: List[String],
-    chain: List[Bytes]
+    chain: List[Bytes],
+    key: Key
 }
 
-/// A server's identities. Every connection gets its own holders of the keys.
+/// One generation of the edge KEK, whose policy holds wrap.
+pub type Kek: send {
+    generation: u32,
+    key: Secret
+}
+
+/// A certificate row to install: its name, the PEM chain leaf first, the key
+/// as a wrap blob under the edge KEK of kek_gen, and the end of its validity.
+pub type Row: send {
+    name: String,
+    chain: Bytes,
+    key_wrap: Bytes,
+    kek_gen: u32,
+    not_after_ns: u64
+}
+
+/// A server's certificate set, read at each handshake. A handshake keeps the
+/// set it read, so publishing a new one never disturbs a handshake in flight.
 pub opaque type Server: send {
-    certificates: Arc[List[Certificate]],
-    keys: List[Secret]
+    set: Latest[List[Certificate]],
+    keys: List[Secret],
+    keks: List[Kek],
+    fallback: bool
 }
 
-/// Builds a server from its identities, the first of which is the default.
-/// Gives None for no identities, an empty chain, or a name that is empty or
-/// ends with a dot.
+fn valid_name(n: String) -> bool {
+    let text = string.as_bytes(n)
+    let end = list.len(text)
+    end > 0 && text[end - 1] != b'.'
+}
+
+/// Builds a server from its identities, the first of which answers a client
+/// whose server name none holds. Gives None for no identities, an empty
+/// chain, or a name that is empty or ends with a dot.
 pub fn server(take identities: List[Identity]) -> Option[Server] {
     if list.len(identities) == 0 {
         return None
@@ -34,55 +64,259 @@ pub fn server(take identities: List[Identity]) -> Option[Server] {
             return None
         }
         for n in names {
-            let text = string.as_bytes(n)
-            let end = list.len(text)
-            if end == 0 || text[end - 1] == b'.' {
+            if !valid_name(n) {
                 return None
             }
         }
-        list.push(mut certificates, Certificate(names: take names, chain: take chain))
+        let held = list.len(keys)
+        list.push(mut certificates, Certificate(names: take names, chain: take chain, key: Held(
+            held)))
         list.push(mut keys, take key)
     }
-    Some(Server(certificates: arc.new(take certificates), keys: take keys))
+    Some(Server(set: latest.new(arc.new(take certificates)), keys: take keys, keks: list.new(),
+        fallback: true))
 }
 
-/// Another holder of the same identities, for one connection.
+/// An edge server: it starts with no certificates, holds the edge KEK of each
+/// generation in keks, takes certificates by install, and declines a client
+/// whose server name no certificate holds.
+pub fn edge(take keks: List[Kek]) -> Server {
+    let empty: List[Certificate] = list.new()
+    Server(set: latest.new(arc.new(take empty)), keys: list.new(), keks: take keks, fallback: false)
+}
+
+/// Another holder of the same certificate set, for one connection or task.
 pub fn share(s: Server) -> Server {
     let mut keys: List[Secret] = list.with_capacity(list.len(s.keys))
     for key in s.keys {
         list.push(mut keys, secret.share(key))
     }
-    Server(certificates: arc.share(s.certificates), keys: take keys)
+    let mut keks: List[Kek] = list.with_capacity(list.len(s.keks))
+    for kek in s.keks {
+        list.push(mut keks, Kek(generation: kek.generation, key: secret.share(kek.key)))
+    }
+    Server(set: latest.handle(s.set), keys: take keys, keks: take keks, fallback: s.fallback)
 }
 
-// The identity whose names hold the client's server name, compared without
-// regard to ASCII case; otherwise the first. A client that sent no name, or
-// an IP address, gets the first.
-fn chosen(s: Server, name: String) -> u64 {
+// Whether a certificate name matches the client's name without regard to
+// ASCII case. A wildcard stands for exactly one leftmost label.
+fn wildcard_matches(pattern: Bytes, wanted: Bytes) -> bool {
+    if list.len(pattern) < 3 || pattern[0] != b'*' || pattern[1] != b'.' {
+        return false
+    }
+    let mut dot = 0u64
+    while dot < list.len(wanted) && wanted[dot] != b'.' {
+        dot += 1
+    }
+    dot > 0 && dot < list.len(wanted) && http1.equal_ascii(list.slice(pattern, 1, list.len(
+        pattern)), list.slice(wanted, dot, list.len(wanted)))
+}
+
+// The certificate holding the client's name: an exact name wins over a
+// wildcard. A client that sent no name, or a name none holds, gets the first
+// certificate of a server built from identities and none at the edge.
+fn chosen(s: Server, set: List[Certificate], name: String) -> Option[u64] {
     let wanted = string.as_bytes(name)
+    let mut wild: Option[u64] = None
     if list.len(wanted) > 0 {
-        for i in 0u64 .. list.len(s.certificates) {
-            for candidate in s.certificates[i].names {
-                if http1.equal_ascii(string.as_bytes(candidate), wanted) {
-                    return i
+        for i in 0u64 .. list.len(set) {
+            for candidate in set[i].names {
+                let pattern = string.as_bytes(candidate)
+                if http1.equal_ascii(pattern, wanted) {
+                    return Some(i)
+                }
+                if wild == None && wildcard_matches(pattern, wanted) {
+                    wild = Some(i)
                 }
             }
         }
     }
-    0
+    if wild != None {
+        return wild
+    }
+    if s.fallback && list.len(set) > 0 {
+        Some(0)
+    } else {
+        None
+    }
+}
+
+fn kek_of(s: Server, generation: u32) -> Option[u64] {
+    for i in 0u64 .. list.len(s.keks) {
+        if s.keks[i].generation == generation {
+            return Some(i)
+        }
+    }
+    None
+}
+
+/// Completes a TLS 1.3 server handshake (TLS-9) on a read Hello with the
+/// certificate chosen by its server name, offering alpn. The handshake keeps
+/// the set it read. A Hello whose name no certificate holds is dropped, which
+/// declines it with unrecognized_name, and gives Tls(Name).
+pub fn accept(take hello: tls.Hello, s: Server, alpn: List[String], until: Until) -> Result[(
+    ReadHalf, WriteHalf, Option[u64]), NetError] waits {
+    let set = latest.read(s.set)
+    let index = match chosen(s, set, tls.server_name(hello)) {
+        Some(i) => i,
+        None => return Error(Tls(Name)),
+    }
+    match set[index].key {
+        Held(k) => tls.accept(take hello, set[index].chain, s.keys[k], alpn, until),
+        Wrapped(generation, blob) => {
+            let at = match kek_of(s, generation) {
+                Some(i) => i,
+                None => return Error(Tls(Key)),
+            }
+            let key = match secret.unwrap(s.keks[at].key, blob, "tls_serve") {
+                Ok(take k) => take k,
+                Error(_) => return Error(Tls(Key)),
+            }
+            tls.accept(take hello, set[index].chain, key, alpn, until)
+        },
+    }
 }
 
 /// Runs a TLS 1.3 server handshake on an accepted socket (TLS-9), offering
-/// HTTP/1.1, with the identity chosen by the client's server name.
+/// HTTP/1.1, with the certificate chosen by the client's server name.
 pub fn handshake(take socket: Socket, s: Server, until: Until) -> Result[(ReadHalf, WriteHalf),
     NetError] waits {
     let hello = tls.hello(take socket, until)?
-    let index = chosen(s, tls.server_name(hello))
     let mut alpn: List[String] = list.new()
     list.push(mut alpn, string.from("http/1.1"))
-    let (take input, take output, _) = tls.accept(take hello, s.certificates[index].chain,
-        s.keys[index], alpn, until)?
+    let (take input, take output, _) = accept(take hello, s, alpn, until)?
     Ok((take input, take output))
+}
+
+// A row whose chain has been read, waiting for its proof.
+type Candidate: send {
+    name: String,
+    chain: List[Bytes],
+    key_wrap: Bytes,
+    kek_gen: u32
+}
+
+fn refused(step: String) -> Result[(), rotate.ProofError] {
+    Error(Refused(string.from(step)))
+}
+
+// CERT-5's proof: the key unwraps for signing under the row's KEK, the leaf
+// holds the row's name, and the key signs a fresh probe that verifies under
+// the leaf's public key. The signing key is dropped on return.
+fn prove(s: Server, c: Candidate, r: Random) -> Result[(), rotate.ProofError] {
+    let at = match kek_of(s, c.kek_gen) {
+        Some(i) => i,
+        None => return refused("kek"),
+    }
+    let signing = match secret.unwrap(s.keks[at].key, c.key_wrap, "sign(p256)") {
+        Ok(take k) => take k,
+        Error(_) => return refused("unwrap"),
+    }
+    let names = match x509_key.dns_names(c.chain[0]) {
+        Some(take n) => take n,
+        None => return refused("chain"),
+    }
+    let wanted = string.as_bytes(c.name)
+    let mut covered = false
+    for n in names {
+        let pattern = string.as_bytes(n)
+        covered = covered || http1.equal_ascii(pattern, wanted) || wildcard_matches(pattern, wanted)
+    }
+    if !covered {
+        return refused("name")
+    }
+    let point = match x509_key.read(c.chain[0]) {
+        P256(take p) => take p,
+        _ => return refused("chain"),
+    }
+    let mut probe: Bytes = list.with_capacity(32)
+    host.random(r, mut probe)
+    let mut signature: Bytes = list.with_capacity(64)
+    match secret.sign(signing, P256, r, probe, mut signature) {
+        Ok(_) => (),
+        Error(_) => return refused("probe"),
+    }
+    if !p256.verify(point, probe, signature) {
+        return refused("probe")
+    }
+    Ok(())
+}
+
+/// Installs a certificate row by proof (CERT-5, TLS-10): the chain parses,
+/// the key unwraps under the KEK of the row's generation, the leaf holds the
+/// row's name and is not past not_after, and the key signs a probe the leaf
+/// verifies. Only then is a new set published, in which the row replaces the
+/// certificate of the same name; a refused row leaves the set in use.
+pub fn install(s: Server, take row: Row, r: Random, now_ns: u64) -> Result[(), rotate.Kept] waits {
+    let Row(name: take name, chain: take pem_chain, key_wrap: take key_wrap, kek_gen,
+        not_after_ns) = take row
+    let mut chain: List[Bytes] = list.new()
+    let mut blocks = pem.reader(take pem_chain)
+    loop {
+        match pem.next(mut blocks, 65536) {
+            Ok(Some(take block)) => {
+                let pem.Block(label, der: take der) = take block
+                if label != Certificate {
+                    return Error(Unproven(Refused(string.from("chain"))))
+                }
+                list.push(mut chain, take der)
+            },
+            Ok(None) => break,
+            Error(_) => return Error(Unproven(Refused(string.from("chain")))),
+        }
+    }
+    if list.len(chain) == 0 || !valid_name(name) {
+        return Error(Unproven(Refused(string.from("chain"))))
+    }
+    let candidate = Candidate(name: take name, chain: take chain, key_wrap: take key_wrap, kek_gen)
+    let proof = scoped fn(c: Candidate) -> Result[(), rotate.ProofError] {
+        prove(s, c, r)
+    }
+    let Candidate(name: take proven, chain: take served, key_wrap: take wrapped,
+        kek_gen: generation) = rotate.admit(take candidate, proof, not_after_ns, now_ns)?
+    let current = latest.read(s.set)
+    let mut next = without(current, proven)
+    let mut names: List[String] = list.with_capacity(1)
+    list.push(mut names, take proven)
+    list.push(mut next, Certificate(names: take names, chain: take served, key: Wrapped(generation,
+        take wrapped)))
+    latest.publish(s.set, arc.new(take next))
+    Ok(())
+}
+
+// The set without the certificate installed for name.
+fn without(set: List[Certificate], name: String) -> List[Certificate] {
+    let mut next: List[Certificate] = list.with_capacity(list.len(set) + 1)
+    for held in set {
+        if list.len(held.names) == 1 && http1.equal_ascii(string.as_bytes(held.names[0]),
+            string.as_bytes(name)) {
+            continue
+        }
+        list.push(mut next, clone(held))
+    }
+    next
+}
+
+fn listed(set: List[Certificate]) -> List[String] {
+    let mut out: List[String] = list.new()
+    for held in set {
+        for n in held.names {
+            list.push(mut out, string.from(n))
+        }
+    }
+    out
+}
+
+/// The names the current set answers, in its order, for the host's status.
+pub fn serving_names(s: Server) -> List[String] {
+    let current = latest.read(s.set)
+    listed(current)
+}
+
+/// Removes the certificate of name, publishing the set without it.
+pub fn remove(s: Server, name: String) {
+    let current = latest.read(s.set)
+    latest.publish(s.set, arc.new(without(current, name)))
 }
 
 /// A certificate authority minted inside one run. Its key signs certificates

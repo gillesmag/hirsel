@@ -42,7 +42,6 @@ its own expected verdicts. It records both behavior and close verdicts and
 splits the UTF-8 section into bounded invocations. `--resume` retains completed
 sections when report cleanup or the runner is interrupted. Use a new report
 directory after changing protocol behavior. Compression sections are excluded.
-The proxy examples have their own real-container check in tools/tests/wire_proxy.py.
 That check and the TLS ingress check use private Docker network namespaces.
 They use `sudo -n nsenter` to run the local peers in those namespaces.
 
