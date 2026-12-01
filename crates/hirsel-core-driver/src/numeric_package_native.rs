@@ -142,6 +142,7 @@ fn bounded_numeric_package_artifacts() {
             &mut r,
             &member,
             &law.path("images"),
+            None,
             meter,
         )
         .unwrap();

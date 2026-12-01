@@ -240,11 +240,13 @@ pub(super) fn selected(
 
 /// The request with its published packages read from their images (PKG §10),
 /// over the toolchain image; `None` when it selects no published package.
+/// `remote`, a build or test request's, may supply received images.
 pub(super) fn images(
     request: &hirsel_core_driver::CheckRequest,
     owner: &hirsel_core_ids::PackageId,
     product: &Path,
     libraries: hirsel_core_driver::product::ProductLibraries,
+    remote: Option<&Remote>,
     meter: &mut hirsel_core_driver::Meter,
 ) -> std::io::Result<Option<hirsel_core_driver::CheckRequest>> {
     let published = |package: &hirsel_core_resolve::PackageManifest| {
@@ -267,6 +269,7 @@ pub(super) fn images(
         &mut composed,
         owner,
         &store,
+        remote,
         meter,
     )?
     .then_some(composed))

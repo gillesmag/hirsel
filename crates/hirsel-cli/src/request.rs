@@ -2,14 +2,10 @@
 //! entry point as the executable.
 use crate::{definition_path, operator_cli, toolchain};
 use hirsel_cli_args::{CompilerOption as Opt, Request};
-use hirsel_core_driver::code_store::CodeStore;
-use hirsel_core_driver::diagnostics::DiagnosticPaths;
-use hirsel_core_driver::installation::installed_packages;
-use hirsel_core_driver::native::recipe_build::Publication;
-use hirsel_core_driver::product::ProductLibraries;
-use hirsel_core_driver::store::remote::Remote;
 use hirsel_core_driver::{
     Backend, CheckRequest, CoreImage, Driver, LibraryInput, Link, Meter, NativeOptions,
+    code_store::CodeStore, diagnostics::DiagnosticPaths, installation::installed_packages,
+    native::recipe_build::Publication, product::ProductLibraries, store::remote::Remote,
 };
 use hirsel_core_layout::OutputKind;
 use hirsel_core_resolve::CorpusManifest;
@@ -634,6 +630,7 @@ fn run_compiler_request(
                 owner,
                 &environment::core_product(core_product.clone())?,
                 ProductLibraries::for_request(source_tree, source_std),
+                remote.as_deref(),
                 &mut meter,
             )?
         {

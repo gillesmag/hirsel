@@ -6,8 +6,9 @@
 //! signer is a key the user listed, the signature verifies over every byte
 //! before it, and its kind and key are exactly the ones asked for. Only the
 //! kinds G1 lets travel have a tag: release std sides, object records
-//! (release parts and development unit objects) and development instances. No tag exists for a linked executable, a test
-//! verdict or coverage, so no record of those can be read. The file is kept
+//! (release parts and development unit objects), development instances and
+//! package images. No tag exists for a linked executable, a test verdict or
+//! coverage, so no record of those can be read. The file is kept
 //! as received and checked again on every read, so a listed key removed
 //! from the configuration withdraws every record it signed.
 //!
@@ -47,6 +48,10 @@ pub(crate) enum Kind {
     Object = 2,
     /// A Cranelift development instance's record.
     Instance = 3,
+    /// A package image (PKG §10), under its image key: the image root and
+    /// its contributors, with the image's pages as blobs. Only a key in
+    /// `trusted_checkers` admits one.
+    PackageImage = 4,
 }
 
 impl Kind {
@@ -55,6 +60,7 @@ impl Kind {
             1 => Some(Self::Std),
             2 => Some(Self::Object),
             3 => Some(Self::Instance),
+            4 => Some(Self::PackageImage),
             _ => None,
         }
     }

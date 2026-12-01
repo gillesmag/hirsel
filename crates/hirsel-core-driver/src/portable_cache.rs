@@ -101,6 +101,7 @@ pub struct Capabilities {
     pub host: &'static str,
     location: Option<std::path::PathBuf>,
     pub trusted_builders: BTreeSet<String>,
+    pub trusted_checkers: BTreeSet<String>,
     pub export_builder: Option<String>,
     record_kinds: [&'static str; 3],
     can_import: bool,
@@ -121,6 +122,11 @@ pub fn info(config: Option<Config>) -> Result<Capabilities, Error> {
         .flat_map(|r| &r.trusted)
         .map(|b| b.id.to_string())
         .collect();
+    let trusted_checkers: BTreeSet<_> = session
+        .iter()
+        .flat_map(|r| &r.checkers)
+        .map(|b| b.id.to_string())
+        .collect();
     let export_builder = session
         .as_ref()
         .and_then(|r| r.signer.as_ref())
@@ -134,6 +140,7 @@ pub fn info(config: Option<Config>) -> Result<Capabilities, Error> {
         can_import: !trusted_builders.is_empty(),
         can_export: export_builder.is_some(),
         trusted_builders,
+        trusted_checkers,
         export_builder,
         record_kinds: ["std", "object", "instance"],
         limits: session.as_ref().map(|r| {
@@ -165,7 +172,12 @@ fn admission(
     trusted: &[Builder],
     policy: Policy,
 ) -> Result<(ContentHash, signed::Signed), Error> {
-    let (_, _, signer) = signed::header(bytes).ok_or(Refusal::Damaged)?;
+    let (kind, _, signer) = signed::header(bytes).ok_or(Refusal::Damaged)?;
+    // A package image record does not travel in a bundle: it is admitted by
+    // checker trust, which a bundle's builder list does not carry.
+    if kind == signed::Kind::PackageImage {
+        return Err(Refusal::Damaged.into());
+    }
     if !trusted.iter().any(|b| b.id == signer) {
         return Err(Refusal::WrongBuilder.into());
     }
@@ -216,6 +228,9 @@ pub fn export(config: Option<Config>, path: &Path, max_bytes: u64) -> Result<u64
     for entry in fs::read_dir(dir.join("r").join(builder.id.to_string()))? {
         let entry = entry?;
         let bytes = read_record(&entry.path(), remaining.min(remote.policy.record_bytes))?;
+        if signed::header(&bytes).is_some_and(|(kind, ..)| kind == signed::Kind::PackageImage) {
+            continue;
+        }
         let (key, record) = admission(&bytes, &[builder], remote.policy)?;
         if entry.file_name().to_str() != Some(&key.to_string()) {
             return Err(Refusal::Damaged.into());

@@ -403,7 +403,7 @@ pub(super) fn resolve_identify_read() {
     fs::create_dir_all(config.join("hirsel")).unwrap();
     fs::write(
         config.join("hirsel/config.hcfg"),
-        format!("user_v1.Config(default_context: Some(\"production\"), contexts: [(\"production\", {record})], routes: [], cache: Some(Remote(url: \"http://{}\", trusted: [], settings: Some(RemoteSettings(record_bytes: Some(1), blob_bytes: Some(1), work_bytes: Some(1))))))",route.local_addr().unwrap()),
+        format!("user_v1.Config(default_context: Some(\"production\"), contexts: [(\"production\", {record})], routes: [], cache: Some(Remote(url: \"http://{}\", trusted: [], trusted_checkers: [], settings: Some(RemoteSettings(record_bytes: Some(1), blob_bytes: Some(1), work_bytes: Some(1))))))",route.local_addr().unwrap()),
     )
     .unwrap();
     for dir in [&config, &config.join("hirsel")] {

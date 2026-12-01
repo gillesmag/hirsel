@@ -6,7 +6,10 @@
 //! A blob is used only when its bytes hash to the name it was fetched under;
 //! a record only when a listed builder key signed it (`store::signed`), and
 //! only for the kinds that travel: release std sides, object records
-//! (release parts and development unit objects) and development instances. A fetched record is never written to `keys/`, so the
+//! (release parts and development unit objects), development instances and
+//! package images. A package image record is admitted only by
+//! `trusted_checkers`, a separate list: its signer and every contributor
+//! must be in it ([`Remote::package_image`]). A fetched record is never written to `keys/`, so the
 //! launcher and runner host, which read only `keys/` and open no session, reuse
 //! nothing this host did not produce (launch.md, "a cached mapping"). A link
 //! over remote content is keyed apart ([`bind`]).
@@ -16,6 +19,8 @@
 //! timeout: a failed request stops every request to it for the configured backoff, and a
 //! missing name is not asked for again until its negative cache entry expires. Uploads run on one
 //! background thread and are drained when the request concludes ([`Remote::finish_uploads`]).
+#[path = "remote_image.rs"]
+mod image;
 #[path = "portable_cache.rs"]
 pub mod portable;
 
@@ -127,12 +132,17 @@ static HEALTH: Mutex<Option<HashMap<String, Health>>> = Mutex::new(None);
 enum Offer {
     Record(Kind, Store, ContentHash),
     Side(Store, ContentHash),
+    /// A package image this host's checker produced: its directory, its key
+    /// and the builders of the received images its check rested on.
+    Image(std::path::PathBuf, ContentHash, Vec<ContentHash>),
 }
 
 /// A remote cache, as one request reads and writes it.
 pub struct Remote {
     url: String,
     trusted: Vec<Builder>,
+    /// The builders whose package images this host uses (`trusted_checkers`).
+    checkers: Vec<Builder>,
     signer: Option<Signer>,
     agent: ureq::Agent,
     policy: Policy,
@@ -248,11 +258,13 @@ impl Remote {
             return Ok(None);
         }
         let policy = Policy::resolve(&config, cli)?;
-        let trusted = config
-            .trusted
-            .iter()
-            .map(|hex| public_key(hex).map(Builder::new))
-            .collect::<Result<Vec<_>, _>>()?;
+        let keys = |list: &[String]| {
+            list.iter()
+                .map(|hex| public_key(hex).map(Builder::new))
+                .collect::<Result<Vec<_>, _>>()
+        };
+        let trusted = keys(&config.trusted)?;
+        let checkers = keys(&config.trusted_checkers)?;
         let signer = match &config.signing_key {
             Some(path) => {
                 let pkcs8 =
@@ -267,7 +279,7 @@ impl Remote {
             }
             None => None,
         };
-        if trusted.is_empty() && signer.is_none() {
+        if trusted.is_empty() && checkers.is_empty() && signer.is_none() {
             return Ok(None);
         }
         let url = config.url.trim_end_matches('/').to_owned();
@@ -282,6 +294,7 @@ impl Remote {
         Ok(Some(Self {
             url,
             trusted,
+            checkers,
             signer,
             agent,
             policy,
@@ -336,24 +349,43 @@ impl Remote {
         builder: &Builder,
     ) -> io::Result<Option<Signed>> {
         let listed = std::slice::from_ref(builder);
-        let signed = match store.signed(kind, key, listed, self.policy.record_bytes)? {
-            Some(signed) => signed,
-            None => {
-                let path = record_path(builder.id, key);
-                let Some(bytes) = self.get_record(&path) else {
-                    return Ok(None);
-                };
-                match store.keep_signed(&bytes, kind, key, listed)? {
-                    Some(signed) => signed,
-                    None => return Ok(None),
-                }
-            }
+        let Some(signed) = self.record(store, kind, key, builder)? else {
+            return Ok(None);
         };
+        if !self.blobs(store, &signed)? {
+            return Ok(None);
+        }
+        self.used.lock().unwrap().insert(builder.id);
+        Ok(Some(signed))
+    }
+
+    /// The record of `kind` under `key` that `builder` signed, kept in
+    /// `store` or received and kept there.
+    fn record(
+        &self,
+        store: &Store,
+        kind: Kind,
+        key: ContentHash,
+        builder: &Builder,
+    ) -> io::Result<Option<Signed>> {
+        let listed = std::slice::from_ref(builder);
+        if let Some(signed) = store.signed(kind, key, listed, self.policy.record_bytes)? {
+            return Ok(Some(signed));
+        }
+        let Some(bytes) = self.get_record(&record_path(builder.id, key)) else {
+            return Ok(None);
+        };
+        store.keep_signed(&bytes, kind, key, listed)
+    }
+
+    /// Whether every blob `signed` names is in `store`'s `o/`, each received
+    /// one checked against its name.
+    fn blobs(&self, store: &Store, signed: &Signed) -> io::Result<bool> {
         if !self
             .policy
             .allows_blobs(signed.blobs.iter().map(|&(_, len)| len))
         {
-            return Ok(None);
+            return Ok(false);
         }
         for &(address, len) in &signed.blobs {
             let path = store.blob_path(address);
@@ -361,11 +393,10 @@ impl Remote {
                 continue;
             }
             if !self.get_blob(store, address, len)? {
-                return Ok(None);
+                return Ok(false);
             }
         }
-        self.used.lock().unwrap().insert(builder.id);
-        Ok(Some(signed))
+        Ok(true)
     }
 
     /// A listed builder's std side under `key`, unpacked into a side of
@@ -415,6 +446,7 @@ impl Remote {
             let remote = Remote {
                 url: self.url.clone(),
                 trusted: Vec::new(),
+                checkers: Vec::new(),
                 signer: self.signer.clone(),
                 agent: self.agent.clone(),
                 policy: self.policy,
@@ -427,6 +459,9 @@ impl Remote {
                     match offer {
                         Offer::Record(kind, store, key) => remote.upload(kind, &store, key),
                         Offer::Side(side, key) => sides.push((side, key)),
+                        Offer::Image(image, key, contributors) => {
+                            remote.upload_image(&image, key, contributors)
+                        }
                     }
                 }
                 for (side, key) in sides {

@@ -248,14 +248,18 @@ pub struct PackageImage {
     root: ImageRoot,
     imports: Imports,
     indexed: Arc<crate::image_index::DiskIndex>,
+    /// The builders of the received images it is or rests on, sorted; empty
+    /// for an image this host checked over its own images only.
+    builders: Vec<ContentHash>,
 }
 impl PackageImage {
-    /// The image stored at `path` under `key`. A root of another compiler or
-    /// stored under another key is a miss.
-    pub fn open(
+    /// The image stored at `path` under `key`, resting on `builders`. A root
+    /// of another compiler or stored under another key is a miss.
+    fn open(
         compiler: hirsel_core_ids::CompilerIdentity,
         path: &Path,
         key: ContentHash,
+        builders: Vec<ContentHash>,
     ) -> io::Result<Option<Arc<Self>>> {
         if !path.exists() {
             return Ok(None);
@@ -288,6 +292,7 @@ impl PackageImage {
             root,
             imports,
             indexed,
+            builders,
         })))
     }
 }
@@ -349,6 +354,7 @@ fn compose(toolchain: &Arc<CoreImage>, images: &[Arc<PackageImage>]) -> io::Resu
     let mut named_definitions = rustc_hash::FxHashMap::<DefPath, u32>::default();
     let mut layers = vec![];
     let mut identities = vec![toolchain.identity];
+    let mut builders = BTreeSet::new();
     for image in images {
         let imports = &image.imports;
         if imports.toolchain != toolchain.identity {
@@ -504,11 +510,17 @@ fn compose(toolchain: &Arc<CoreImage>, images: &[Arc<PackageImage>]) -> io::Resu
             sources: at[s]..at[s] + imports.own[s],
         });
         identities.push(image.identity);
+        builders.extend(image.builders.iter().copied());
     }
     library.types = Arc::new(types);
+    // A composition over received images is keyed apart by their builders,
+    // and so is every check, record and object keyed by it.
     let identity = ContentHash::of_parts(
         "hirsel.composed-image.v1",
-        identities.iter().map(|identity| &identity.0[..]),
+        identities
+            .iter()
+            .chain(&builders)
+            .map(|identity| &identity.0[..]),
     );
     let mut table = 0;
     index.seal(identity, &mut table);
@@ -716,7 +728,7 @@ impl Driver {
         indexed.publish(identity, sections, pages);
         store.select("image-root", identity)?;
         meter.finish("package image publication");
-        PackageImage::open(self.compiler, &store_path, key)
+        PackageImage::open(self.compiler, &store_path, key, vec![])
     }
 }
 
@@ -762,6 +774,19 @@ fn bindings(package: &PackageManifest) -> BTreeMap<String, PackageId> {
     aliases
 }
 
+/// The directory, below the user's images, of the images that rest on
+/// `builders`' received images.
+fn resting(images: &Path, builders: &[ContentHash]) -> PathBuf {
+    let id = ContentHash::of_parts(
+        "hirsel.image-builders.v1",
+        builders.iter().map(|builder| &builder.0[..]),
+    );
+    images.join(RECEIVED).join(id.to_string())
+}
+/// Where received images, their records and their pages are kept, apart
+/// from the images this host checked.
+const RECEIVED: &str = "received";
+
 /// The images of a request's published packages, each opened by its key or
 /// produced on a miss, children first.
 struct Images<'a> {
@@ -770,6 +795,8 @@ struct Images<'a> {
     toolchain: &'a Arc<CoreImage>,
     /// The directory the user's images are kept in, one store per key.
     store: &'a Path,
+    /// The build or test request's remote, the only way to a received image.
+    remote: Option<&'a crate::store::remote::Remote>,
     /// Each published package's key, image and the packages below it in
     /// composition order, itself last; `None` for one without an image.
     done: BTreeMap<PackageId, Option<(ContentHash, Arc<PackageImage>, Vec<PackageId>)>>,
@@ -792,6 +819,7 @@ impl Images<'_> {
         self.done.insert(package.clone(), None);
         let mut children = vec![];
         let mut below: Vec<PackageId> = vec![];
+        let mut rests = BTreeSet::new();
         for (alias, child) in &bindings(&manifest) {
             if self.published(child).is_none() {
                 continue;
@@ -799,7 +827,8 @@ impl Images<'_> {
             if !self.image(child, meter)? {
                 return Ok(false);
             }
-            let (key, _, closure) = self.done[child].as_ref().unwrap();
+            let (key, image, closure) = self.done[child].as_ref().unwrap();
+            rests.extend(image.builders.iter().copied());
             children.push((alias.clone(), *key));
             for package in closure {
                 if !below.contains(package) {
@@ -829,12 +858,31 @@ impl Images<'_> {
             self.toolchain.identity,
             &children,
         )?;
-        let path = self.store.join(key.to_string());
-        let mut image = PackageImage::open(self.compiler, &path, key)?;
+        // An image checked over received images is kept with them, under
+        // their builders, and is one of theirs for every later use.
+        let rests: Vec<ContentHash> = rests.into_iter().collect();
+        let path = match rests.is_empty() {
+            true => self.store.join(key.to_string()),
+            false => resting(self.store, &rests).join(key.to_string()),
+        };
+        let mut image = PackageImage::open(self.compiler, &path, key, rests.clone())?;
+        if image.is_none() {
+            image = self.received(key)?;
+        }
         if image.is_none() {
             let base = CoreImage::compose(self.toolchain, &self.images(&below))?;
-            input.store = path;
-            image = Driver::new(self.compiler).produce_package_image(input, &base, key, meter)?;
+            input.store = path.clone();
+            image = Driver::new(self.compiler)
+                .produce_package_image(input, &base, key, meter)?
+                .map(|image| {
+                    // A builder signs only images its own checker produced.
+                    if let Some(remote) = self.remote {
+                        remote.offer_image(&path, key, rests.clone());
+                    }
+                    PackageImage::open(self.compiler, &path, key, rests)
+                })
+                .transpose()?
+                .flatten();
         }
         let Some(image) = image else {
             return Ok(false);
@@ -842,6 +890,25 @@ impl Images<'_> {
         below.push(package.clone());
         self.done.insert(package.clone(), Some((key, image, below)));
         Ok(true)
+    }
+    /// The image under `key` that a trusted checker signed, received or kept
+    /// from an earlier request, with each page checked against its digest and
+    /// its root against the format before it opens.
+    fn received(&self, key: ContentHash) -> io::Result<Option<Arc<PackageImage>>> {
+        let Some(remote) = self.remote else {
+            return Ok(None);
+        };
+        let store = Store::new(&self.store.join(RECEIVED))?;
+        let Some(offer) = remote.package_image(&store, key)? else {
+            return Ok(None);
+        };
+        let path = resting(self.store, &offer.builders).join(key.to_string());
+        let open = || PackageImage::open(self.compiler, &path, key, offer.builders.clone());
+        let mut image = open()?;
+        if image.is_none() && remote.receive_image(&store, &offer, &path)? {
+            image = open()?;
+        }
+        Ok(image.filter(|image| image.identity == offer.root))
     }
     fn images(&self, packages: &[PackageId]) -> Vec<Arc<PackageImage>> {
         packages
@@ -853,14 +920,17 @@ impl Images<'_> {
 
 /// Give `request` the checked images of its published packages other than
 /// `member`, composed over its toolchain image (PKG §10). `store` holds the
-/// user's images by key; a miss is produced there, children first. False
-/// leaves the request as it was: a refused package has no image, and the
-/// request reports the refusal from source.
+/// user's images by key; a miss is produced there, children first. Only
+/// with `remote`, a build or test request's, does it read or produce an
+/// image resting on a received one: every other caller uses only images
+/// this host checked. False leaves the request as it was: a refused package
+/// has no image, and the request reports the refusal from source.
 pub fn use_package_images(
     compiler: hirsel_core_ids::CompilerIdentity,
     request: &mut CheckRequest,
     member: &PackageId,
     store: &Path,
+    remote: Option<&crate::store::remote::Remote>,
     meter: &mut Meter,
 ) -> io::Result<bool> {
     let (toolchain, reachable) = match &request.library {
@@ -883,6 +953,7 @@ pub fn use_package_images(
         request,
         toolchain: &toolchain,
         store,
+        remote,
         done: BTreeMap::new(),
     };
     let mut order: Vec<PackageId> = vec![];
@@ -896,7 +967,15 @@ pub fn use_package_images(
             }
         }
     }
-    let composed = CoreImage::compose(&toolchain, &images.images(&order))?;
+    let composed_images = images.images(&order);
+    if let Some(remote) = remote {
+        let builders: Vec<ContentHash> = composed_images
+            .iter()
+            .flat_map(|image| image.builders.iter().copied())
+            .collect();
+        remote.rests_on(&builders);
+    }
+    let composed = CoreImage::compose(&toolchain, &composed_images)?;
     for package in &mut request.inputs.packages {
         if order.contains(&package.package) {
             package.sources.clear();

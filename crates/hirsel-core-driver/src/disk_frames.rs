@@ -217,7 +217,7 @@ fn remote_bytes_and_records_are_used_only_when_they_check() {
         let url = remote_fixture(files);
         let trusted = hirsel_core_ids::hex::encode(&builder(&listed).public);
         let config = hirsel_pkg::user_config::decode(format!(
-            "user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted:?}], settings: Some(RemoteSettings(record_bytes: Some(4096), blob_bytes: Some(1024), work_bytes: Some(1024))))))"
+            "user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted:?}], trusted_checkers: [], settings: Some(RemoteSettings(record_bytes: Some(4096), blob_bytes: Some(1024), work_bytes: Some(1024))))))"
         ).as_bytes()).unwrap().cache.unwrap();
         let remote = Remote::new(
             config,
@@ -290,7 +290,7 @@ fn remote_transfer_policy_bounds_both_directions() {
 
     let policy = |fields: &str| {
         let text = format!(
-            r#"user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: "http://127.0.0.1", trusted: []{fields})))"#
+            r#"user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: "http://127.0.0.1", trusted: [], trusted_checkers: []{fields})))"#
         );
         let config = hirsel_pkg::user_config::decode(text.as_bytes())?
             .cache
@@ -362,7 +362,7 @@ fn remote_transfer_policy_bounds_both_directions() {
     let url = remote_fixture(files.clone());
     let remote = |record, blob, work| {
         let config = hirsel_pkg::user_config::decode(format!(
-            "user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted:?}], signing_key: Some({signing_key:?}), settings: Some(RemoteSettings(record_bytes: Some({record}), blob_bytes: Some({blob}), work_bytes: Some({work}))))))"
+            "user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted:?}], trusted_checkers: [], signing_key: Some({signing_key:?}), settings: Some(RemoteSettings(record_bytes: Some({record}), blob_bytes: Some({blob}), work_bytes: Some({work}))))))"
         ).as_bytes()).unwrap().cache.unwrap();
         Remote::new(
             config,

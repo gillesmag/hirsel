@@ -617,20 +617,6 @@ user_v1.Config(
     contexts: [],
     routes: [],
     cache: Some(Remote(url: "https://cache.example.test", trusted: ["<64 hex digits>"],
-        signing_key: Some("/path/to/builder.pk8"),
-        settings: Some(RemoteSettings(record_bytes: Some(268435456),
-            blob_bytes: Some(1073741824), work_bytes: Some(2147483648))))),
-)
-```
-
-Package images add a second trust list to the `Remote` record. The built `hirsel`
-refuses this field until it reads package image records:
-
-```hcfg unbuilt
-user_v1.Config(
-    contexts: [],
-    routes: [],
-    cache: Some(Remote(url: "https://cache.example.test", trusted: ["<64 hex digits>"],
         trusted_checkers: ["<64 hex digits>"],
         signing_key: Some("/path/to/builder.pk8"),
         settings: Some(RemoteSettings(record_bytes: Some(268435456),

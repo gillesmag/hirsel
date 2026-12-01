@@ -70,6 +70,10 @@ type Images = std::collections::BTreeMap<String, ImageFiles>;
 
 /// Every package image in `law`'s user cache: its key and its files' bytes.
 fn package_images(law: &PackageLaw) -> Images {
+    package_images_in(&law.path("cache/hirsel/images"))
+}
+/// Every package image in the images directory `images`, by key.
+fn package_images_in(images: &std::path::Path) -> Images {
     fn files(root: &std::path::Path, dir: &std::path::Path, out: &mut ImageFiles) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -81,8 +85,7 @@ fn package_images(law: &PackageLaw) -> Images {
             }
         }
     }
-    let images = law.path("cache/hirsel/images");
-    std::fs::read_dir(&images)
+    std::fs::read_dir(images)
         .unwrap()
         .map(|entry| {
             let path = entry.unwrap().path();
@@ -228,4 +231,199 @@ pub fn main() -> Result[(), Exit] {
         stderr.contains("fixture.test/upper@1 reaches Clock"),
         "{stdout}\n{stderr}"
     );
+}
+
+/// L50. A remote package image is used only when its signer and every
+/// contributor are in `trusted_checkers`, and only after every page checks,
+/// and removing a checker withdraws its images and every image derived from
+/// one.
+///
+/// `p1` publishes `lower`'s image. `p2`, trusting `p1` for checking,
+/// receives it and publishes `upper`'s image checked over it, naming `p1`
+/// as a contributor. Each case then builds the app over both from a fresh
+/// cache and lists the images it received; it checked the rest itself.
+#[test]
+fn package_l50_only_trusted_checkers_supply_package_images() {
+    use hirsel_core_net::key_wrap;
+    use std::collections::BTreeSet;
+    let law = PackageLaw::new();
+    let rows = package_image_rows(&law, "Clock");
+    package_image_app(
+        &law,
+        "app",
+        "pub fn main() -> Result[(), Exit] { if upper.answer() == 42u64 { Ok(()) } else { Error(Exit(status: 3u8)) } }\n",
+        &rows,
+    );
+    package_image_app(
+        &law,
+        "low",
+        "pub fn main() -> Result[(), Exit] { if lower.base() == 40u64 { Ok(()) } else { Error(Exit(status: 3u8)) } }\n",
+        &rows[..1],
+    );
+    let mut builders = vec![];
+    for name in ["p1", "p2"] {
+        let pkcs8 = key_wrap::ed25519_generate();
+        law.write(&format!("{name}.pk8"), &pkcs8);
+        builders.push(hirsel_core_ids::hex::encode(
+            &key_wrap::ed25519_public(&pkcs8).unwrap(),
+        ));
+    }
+    let (p1, p2) = (builders[0].as_str(), builders[1].as_str());
+    let configure = |name: &str,
+                     endpoint: &str,
+                     trusted: &[&str],
+                     checkers: &[&str],
+                     signer: bool| {
+        let list = |keys: &[&str]| {
+            keys.iter()
+                .map(|key| format!("{key:?}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let signer = match signer {
+            true => format!("Some({:?})", law.path(&format!("{name}.pk8"))),
+            false => "None".into(),
+        };
+        law.write(
+            &format!("{name}/config/hirsel/config.hcfg"),
+            format!(
+                "user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: \"file://{}\", trusted: [{}], trusted_checkers: [{}], signing_key: {signer}, settings: Some(RemoteSettings(record_bytes: Some(16777216), blob_bytes: Some(268435456), work_bytes: Some(1073741824))))))",
+                law.path(endpoint).display(),
+                list(trusted),
+                list(checkers),
+            ),
+        );
+    };
+    let request = |name: &str, args: &[&str]| {
+        let mut command = law.command(args, "packages");
+        command
+            .env("XDG_CACHE_HOME", law.path(&format!("{name}/cache")))
+            .env("XDG_CONFIG_HOME", law.path(&format!("{name}/config")));
+        PackageLaw::pass(PackageLaw::output(command));
+    };
+    let build = |name: &str, app: &str| {
+        let program = law.path(&format!("{name}/program"));
+        request(name, &["build", app, "-o", program.to_str().unwrap()]);
+    };
+    // The keys of the images `name`'s cache holds: those it checked itself,
+    // and those it received or checked over a received one.
+    let images = |name: &str| {
+        let (mut own, mut received) = (BTreeSet::new(), BTreeSet::new());
+        let images = law.path(&format!("{name}/cache/hirsel/images"));
+        for entry in std::fs::read_dir(images).into_iter().flatten() {
+            let entry = entry.unwrap();
+            let file = entry.file_name().into_string().unwrap();
+            if file != "received" {
+                own.insert(file);
+                continue;
+            }
+            for builders in std::fs::read_dir(entry.path()).unwrap() {
+                let builders = builders.unwrap();
+                if builders.file_name().len() != 64 || !builders.path().is_dir() {
+                    continue;
+                }
+                for image in std::fs::read_dir(builders.path()).unwrap() {
+                    received.insert(image.unwrap().file_name().into_string().unwrap());
+                }
+            }
+        }
+        (own, received)
+    };
+    configure("p1", "endpoint", &[], &[], true);
+    build("p1", "low");
+    let (own, _) = images("p1");
+    assert_eq!(own.len(), 1, "{own:?}");
+    let lower = own.into_iter().next().unwrap();
+    configure("p2", "endpoint", &[], &[p1], true);
+    build("p2", "app");
+    let (own, received) = images("p2");
+    assert!(
+        own.is_empty() && received.contains(&lower),
+        "{own:?} {received:?}"
+    );
+    let upper = received.iter().find(|key| **key != lower).unwrap().clone();
+    let both: BTreeSet<String> = [lower.clone(), upper.clone()].into();
+    // An endpoint whose largest page of `p1`'s image no longer has its digest.
+    let page = package_images_in(&law.path("p1/cache/hirsel/images"))[&lower]
+        .values()
+        .max_by_key(|bytes| bytes.len())
+        .map(|bytes| {
+            use sha2::{Digest, Sha256};
+            Sha256::digest(bytes)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        })
+        .unwrap();
+    let copy = |from: &std::path::Path, to: &std::path::Path| {
+        assert!(
+            std::process::Command::new("cp")
+                .arg("-R")
+                .arg(from)
+                .arg(to)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    copy(&law.path("endpoint"), &law.path("damaged"));
+    let page = law.path("damaged/o").join(page);
+    let mut bytes = std::fs::read(&page).unwrap();
+    bytes[0] ^= 1;
+    std::fs::write(&page, bytes).unwrap();
+    let none = BTreeSet::new();
+    let mut failures = vec![];
+    let mut expect = |case: &str, name: &str, received: &BTreeSet<String>| {
+        let seen = images(name);
+        let own: BTreeSet<String> = both.difference(received).cloned().collect();
+        if (&seen.0, &seen.1) != (&own, received) {
+            failures.push(format!(
+                "{case}: checked {:?} and received {:?}, expected {own:?} and {received:?}",
+                seen.0, seen.1
+            ));
+        }
+    };
+    for (case, endpoint, trusted, checkers, received) in [
+        (
+            "an image signed by a trusted key alone",
+            "endpoint",
+            &[p1, p2][..],
+            &[][..],
+            &none,
+        ),
+        (
+            "an image with an untrusted contributor",
+            "endpoint",
+            &[],
+            &[p2],
+            &none,
+        ),
+        ("a page with a bad digest", "damaged", &[], &[p1], &none),
+        (
+            "every builder a trusted checker",
+            "endpoint",
+            &[],
+            &[p1, p2],
+            &both,
+        ),
+    ] {
+        let name = format!("case-{}", case.replace(' ', "-"));
+        configure(&name, endpoint, trusted, checkers, false);
+        build(&name, "app");
+        expect(case, &name, received);
+    }
+    // `upper`, checked here over `p1`'s `lower`, is derived from it: moving
+    // `p1` from `trusted_checkers` to `trusted` withdraws both.
+    configure("withdrawn", "endpoint", &[], &[p1], false);
+    build("withdrawn", "app");
+    expect("received from a checker", "withdrawn", &both);
+    configure("withdrawn", "endpoint", &[p1], &[], false);
+    build("withdrawn", "app");
+    let (own, _) = images("withdrawn");
+    if own != both {
+        failures.push(format!(
+            "removing a checker withdraws its image and one derived from it: checked {own:?}"
+        ));
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
 }

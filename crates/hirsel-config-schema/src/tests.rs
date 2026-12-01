@@ -116,7 +116,7 @@ fn launch_settings_law() {
             ", settings: Some(RemoteSettings(record_bytes: Some(1), blob_bytes: Some(1), work_bytes: Some(1)))",
         ] {
             let doc = format!(
-                r#"user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: "https://cache", trusted: [], {key}: 1{replacement})))"#
+                r#"user_v1.Config(contexts: [], routes: [], cache: Some(Remote(url: "https://cache", trusted: [], trusted_checkers: [], {key}: 1{replacement})))"#
             );
             let error = user_v1::Config::read(doc.as_bytes(), Limits::default()).unwrap_err();
             assert_eq!(error.outcome, hirsel_data::Outcome::Invalid);
