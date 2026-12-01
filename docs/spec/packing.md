@@ -1383,8 +1383,7 @@ under their original generation. The packed entry selects the installation row b
 kind and key and calls its private PACK-15 adapter with the row's capture. Retirement
 releases the installation's captures after the last invocation on that checkout. H1–H4 and L1–L7 qualify the loaded runner, including
 grant disposal, metered bulk operations, stack refusal, capped compilation, lifetime,
-cause stability, stop isolation, accounting and replay. PACK-13's current single-pool
-limitation leaves independent sibling stop qualification open.
+cause stability, stop isolation, accounting and replay.
 
 G8c counts the resident delta for 50,000 dormant sync/dispatch Places above the same
 warmed pool with the shared image installed. Count slot arrays, indexes, instance-owned
