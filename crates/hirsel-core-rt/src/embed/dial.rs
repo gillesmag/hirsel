@@ -222,8 +222,9 @@ fn wait_on_thread(unit: &mut UnitCtx, pending: &mut VecDeque<(Took, usize)>) -> 
         if let Some(pair) = next_take(unit, pending) {
             return pair;
         }
+        // The armed port's thread wake unparks this thread's host parker.
         if unit.port.arm() {
-            thread::park();
+            hirsel_rt_kernel::host::park::park(None);
         }
     }
 }
