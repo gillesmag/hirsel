@@ -304,7 +304,7 @@ def native_tool_inputs():
     launcher sets the variables of `native-toolchain/environment.tsv` from them."""
     return {
         "HIRSEL_TOOLCHAIN_" + name.replace("-", "_").upper(): "root//tools/buck2/native-toolchain:" + name
-        for name in ["arm", "qemu", "valgrind", "kit", "glibc_floor"]
+        for name in ["arm", "qemu", "valgrind", "git", "kit", "glibc_floor"]
     }
 
 # An integration test crate (tests/) is test bodies over libraries that stay at

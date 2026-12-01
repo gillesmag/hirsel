@@ -171,12 +171,18 @@ if [ -n "${HIRSEL_NATIVE_ENVIRONMENT:-}" ]; then
   unset HIRSEL_PRIVATE_NATIVE_INPUTS
   # Each row of tools/buck2/native-toolchain/environment.tsv is a variable, the
   # toolchain whose tree HIRSEL_TOOLCHAIN_<TARGET> names, and a path inside it.
+  # A PATH row prepends its directory, for tools tests run by name (git).
   trees=""
   while IFS="$(printf '\t')" read -r variable target path; do
     case "$variable" in "" | "#"*) continue ;; esac
     name="HIRSEL_TOOLCHAIN_$(printf '%s' "$target" | tr '[:lower:]-' '[:upper:]_')"
     eval "tree=\${$name}"
-    export "$variable=$(cd "$tree" && pwd)/$path"
+    value="$(cd "$tree" && pwd)/$path"
+    if [ "$variable" = PATH ]; then
+      export PATH="$value:${PATH:-/usr/bin:/bin}"
+    else
+      export "$variable=$value"
+    fi
     trees="$trees $name"
   done < "$HIRSEL_NATIVE_ENVIRONMENT"
   unset HIRSEL_NATIVE_ENVIRONMENT $trees

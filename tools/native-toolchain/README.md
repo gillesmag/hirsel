@@ -186,7 +186,9 @@ GitHub excludes the release from its latest-release endpoint.
 
 `BUCK` downloads the locked LLVM bootstrap archive and static linker,
 Arm GNU 14.3.Rel1 (including its Linux sysroot), Debian's static AArch64 qemu
-and Ubuntu's Valgrind 3.22.0 with a matching libc 2.39 loader and debug symbols.
+Ubuntu's Valgrind 3.22.0 with a matching libc 2.39 loader and debug symbols,
+and Ubuntu noble's git 2.43, which links the pool image's libc, zlib and pcre2;
+the test launcher puts it first on PATH with its exec path and templates.
 `native.lock.json` pins the additional archives by SHA-256 and byte size.
 `python3 tools/buck2/sync.py` generates `pins.bzl` from these locks.
 The pool unpacks the archives and resolves symlinks before Buck2 hashes the

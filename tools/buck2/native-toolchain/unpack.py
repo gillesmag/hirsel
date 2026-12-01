@@ -96,6 +96,13 @@ def unpack(kind, output, archives, linker=None):
             output.mkdir()
             for name in ("qemu-aarch64", "qemu-x86_64"):
                 shutil.copy2(tree / "usr/bin" / name, output / name)
+        elif kind == "git":
+            # Ubuntu noble's git: the program, the helpers it runs from its exec
+            # path and its init templates. It links the image's libc, zlib and pcre2.
+            (output / "bin").mkdir(parents=True)
+            shutil.copy2(tree / "usr/bin/git", output / "bin/git")
+            copy_tree(tree / "usr/lib/git-core", output / "libexec/git-core")
+            copy_tree(tree / "usr/share/git-core/templates", output / "share/git-core/templates")
         elif kind == "valgrind":
             copy_tree(tree / "usr", output)
             place_runtime_debug(output)

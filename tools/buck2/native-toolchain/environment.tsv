@@ -1,5 +1,6 @@
 # The variables a native test or tool run sets from the unpacked toolchains of this
 # package: variable, toolchain target, path inside it. tools/buck2/test_launcher.sh
+# sets each; a PATH row puts its directory first on PATH.
 HIRSEL_AARCH64_CC	arm	bin/aarch64-none-linux-gnu-gcc
 HIRSEL_AARCH64_SYSROOT	arm	aarch64-none-linux-gnu/libc
 HIRSEL_QEMU_AARCH64	qemu	qemu-aarch64
@@ -7,5 +8,8 @@ HIRSEL_QEMU_X86_64	qemu	qemu-x86_64
 HIRSEL_VALGRIND	valgrind	bin/valgrind
 VALGRIND_LIB	valgrind	libexec/valgrind
 HIRSEL_VALGRIND_RUNTIME	valgrind	lib/x86_64-linux-gnu
+PATH	git	bin
+GIT_EXEC_PATH	git	libexec/git-core
+GIT_TEMPLATE_DIR	git	share/git-core/templates
 HIRSEL_LINK_KIT	kit	.
 HIRSEL_GLIBC_FLOOR	glibc_floor	.

@@ -32,6 +32,11 @@
       "size": 7466882
     }
   ],
+  "git": {
+    "url": "https://launchpad.net/ubuntu/+archive/primary/+files/git_2.43.0-1ubuntu7.4_amd64.deb",
+    "sha256": "c79b7948ef9860c97ec74293a90178676e63368a0711c95c28a55af4edf1adab",
+    "size": 3680654
+  },
   "link_kit": {
     "abilists": {
       "url": "https://raw.githubusercontent.com/ziglang/zig/bff490a23889750de7096d9057c0a432efc929a8/lib/libc/glibc/abilists",
