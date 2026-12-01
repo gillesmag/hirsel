@@ -550,6 +550,10 @@ fn front_incoming(mut sessions: FrontSessions, take frame: FrontIn, output: Send
 fn front_socket(mut sessions: FrontSessions, id: u64, output: Sender[Bytes], mut port: Served[
     NetOp], take request: Call[NetOp]) -> bool waits {
     let Some(take found) = map.remove(mut sessions.rows, id) else {
+        // A retired id's remaining half still reports its drop, which takes no reply.
+        if let Released(..) = provide.net_op(request) {
+            return true
+        }
         let _ = front_net_reply(mut port, take request, Failed(Reset))
         return true
     }
@@ -585,6 +589,13 @@ fn front_socket(mut sessions: FrontSessions, id: u64, output: Sender[Bytes], mut
                 if row.disconnected {
                     return true
                 }
+                return front_close(output, id)
+            }
+            // The Front reads a client only to its request's end, so no later byte can
+            // reach a Place that has released its write half: that release ends the
+            // exchange, and a read the Place still holds ends now. The id retires.
+            if row.write_closed && !row.disconnected {
+                front_disconnected(mut port, mut row)
                 return front_close(output, id)
             }
         },
