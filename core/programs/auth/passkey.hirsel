@@ -56,11 +56,14 @@ fn client_fields(s: String, mut cursor: std.json.Cursor) -> Result[ClientData, s
             return Error(Syntax(0))
         }
         if k == "type" {
-            data.kind = std.json.read_string(txt, mut v)?
+            data.kind = string.new()
+            std.json.read_string(mut data.kind, txt, mut v)?
         } else if k == "challenge" {
-            data.challenge = std.json.read_string(txt, mut v)?
+            data.challenge = string.new()
+            std.json.read_string(mut data.challenge, txt, mut v)?
         } else if k == "origin" {
-            data.origin = std.json.read_string(txt, mut v)?
+            data.origin = string.new()
+            std.json.read_string(mut data.origin, txt, mut v)?
         } else if k == "crossOrigin" {
             data.cross = std.json.read_bool(txt, mut v)?
         } else {

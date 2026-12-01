@@ -22,7 +22,7 @@ pub fn tool[A: codec + send, Ctx: send](name: String, description: String,
     take format: std.json.Format[A], annotations: List[(String, String)], take handler: Handler[A,
     Ctx]) -> Result[Tool[Ctx], SchemaError] {
     let mut document: Bytes = list.new()
-    if let Error(take issue) = std.json.schema(format, annotations, mut document) {
+    if let Error(take issue) = std.json.schema(mut document, format, annotations) {
         return Error(Encode(take issue))
     }
     let text = result.unwrap(string.from_utf8(take document))

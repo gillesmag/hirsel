@@ -264,7 +264,8 @@ fn check_place_step[T: codec](mut checks: PlaceChecks, p: SimPlace, input: T) {
         let mut msg = "scale_sim invariant: "
         string.push(mut msg,
             "\(reason) seed=\(checks.seed) step=\(checks.steps) place=\(p.place_id) input=")
-        string.push(mut msg, result.unwrap(std.json.to_string(format, input)))
+        let mut scratch: Bytes = list.new()
+        result.unwrap(std.json.push_typed(mut msg, format, input, mut scratch))
         fail(take msg)
     }
 }

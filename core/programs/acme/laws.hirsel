@@ -121,7 +121,7 @@ fn read_envelope(s: String, mut cur: std.json.Cursor) -> Result[Envelope, std.js
     std.json.record_of(s, mut cur, Envelope(protected: None, payload: None, signature: None), fn(
         key: String, input: String, mut v: std.json.Cursor, mut e: Envelope) -> Result[(),
         std.json.Error] {
-        let value = std.json.read_string(input, mut v)?
+        let value = read_text(input, mut v)?
         if key == "protected" {
             e.protected = Some(take value)
         } else if key == "payload" {
@@ -152,7 +152,7 @@ fn read_protected(s: String, mut cur: std.json.Cursor) -> Result[Protected, std.
             p.jwk = Some(string.from(raw))
             return Ok(())
         }
-        let value = std.json.read_string(input, mut v)?
+        let value = read_text(input, mut v)?
         if key == "alg" {
             p.alg = Some(take value)
         } else if key == "nonce" {
@@ -793,4 +793,10 @@ fn signs_as_rfc_7515_a3_verifies() -> Result[(), ()] {
         fail("the model accepted a request signed by another key")
     }
     Ok(())
+}
+
+fn read_text(s: String, mut c: std.json.Cursor) -> Result[String, std.json.Error] {
+    let mut text = string.new()
+    std.json.read_string(mut text, s, mut c)?
+    Ok(take text)
 }

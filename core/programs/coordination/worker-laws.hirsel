@@ -55,8 +55,8 @@ fn start_producer(dir: Dir, c: Clock, random: Random, tasks: Tasks, outside: Net
         positions_max: 2, arg_max: 4096), grants: None, triggers: Some(runner.HttpTriggers(
         drive: take drive, attempt: take auth)), clock: c, tasks, random, n_place: 4194304,
         allowances: runner.HttpAllowances(publisher_bytes: Some(8388608), server_bytes: Some(
-        25165824), state_bytes: Some(4194304), request_bytes: Some(1048576), subscription_read_bytes: None, frame_bytes: Some(
-        65536), stream_queue: Some(4)))
+        25165824), state_bytes: Some(4194304), request_bytes: Some(1048576),
+        subscription_read_bytes: None, frame_bytes: Some(65536), stream_queue: Some(4)))
     let (stop, ending): (Sender[()], Receiver[()]) = channel.new(1)
     let run = task.spawn(tasks, bytes 134217728, ProducerHost(config: take cfg, stop: take ending),
         serve_producer)
@@ -195,11 +195,11 @@ fn worker_recovery(root: Dir, c: Clock, r: Random, tasks: Tasks, verified: deliv
             let _ = take reply
             let _ = task.cancel_join(take peer)
         } else {
-            let mut body: Bytes = list.new()
+            let mut text = string.new()
             let mut scratch: Bytes = list.new()
-            let _ = result.unwrap(std.json.push_typed((result.unwrap(
-                std.json.typed()) : std.json.Format[delivery.Proof]), verified, mut body,
-                mut scratch))
+            result.unwrap(std.json.push_typed(mut text, (result.unwrap(
+                std.json.typed()) : std.json.Format[delivery.Proof]), verified, mut scratch))
+            let body = string.into_bytes(take text)
             let mut response = string.from(
                 "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: ")
             string.push_u64(mut response, list.len(body))

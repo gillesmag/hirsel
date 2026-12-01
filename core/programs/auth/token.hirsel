@@ -29,15 +29,17 @@ pub fn mint_scoped(signer: std.jwt.Signer, alg: std.jwt.Alg, scope: Scope, sessi
         session.id == "" || list.len(session.subject) == 0 {
         return Error(Rejected)
     }
-    let grant = Grant(scope: clone(scope), issued_at_ms: now_ms, expires_at_ms: end,
-        session: clone(session))
+    let grant = Grant(scope: clone(scope), issued_at_ms: now_ms, expires_at_ms: end, session: clone(
+        session))
     let codec: std.codec.Codec[Grant] = std.codec.of()
     let mut payload: Bytes = list.new()
     std.codec.encode(codec, grant, mut payload) ?=> |_| Rejected
     let mut header = string.from("{\"typ\":\"hirsel-scope-v1\",\"alg\":\"")
     string.push(mut header, std.jwt.alg_name(alg))
     string.push(mut header, "\"}")
-    Ok(std.jwt.sign_jws(signer, header, payload) ?=> |_| Rejected)
+    let mut token = string.new()
+    std.jwt.sign_jws(signer, mut token, header, payload) ?=> |_| Rejected
+    Ok(take token)
 }
 
 /// A verified scoped token. `expires_at_ms` is the token's exclusive end; the Session's own

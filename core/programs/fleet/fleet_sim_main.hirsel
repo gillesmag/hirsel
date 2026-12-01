@@ -155,7 +155,9 @@ pub fn main(argv: Args, wall: Clock, tasks: Tasks, out: Stdout, err: Stderr) -> 
         }
         let rep = placement_sim.run(cfg.hosts, cfg.seed)
         let format: std.json.Format[placement_sim.Gate] = result.unwrap(std.json.interop())
-        let mut text_out = result.unwrap(std.json.to_string(format, rep))
+        let mut text_out = string.new()
+        let mut scratch: Bytes = list.new()
+        result.unwrap(std.json.push_typed(mut text_out, format, rep, mut scratch))
         string.push(mut text_out, "\n")
         let _ = stdout.write(out, text_out)
         return Ok(())

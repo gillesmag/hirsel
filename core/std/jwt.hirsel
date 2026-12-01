@@ -106,15 +106,15 @@ pub const MAX_JWKS: u64 = 1048576
 
 const U64_MAX: u64 = 18446744073709551615u64
 
-/// The JWS "alg" spelling.
+/// The JWS "alg" spelling, a static literal: the call allocates nothing.
 pub fn alg_name(a: Alg) -> String {
     match a {
-        Hs256 => string.from("HS256"),
-        Hs384 => string.from("HS384"),
-        Hs512 => string.from("HS512"),
-        EdDsa => string.from("EdDSA"),
-        Es256 => string.from("ES256"),
-        Rs256 => string.from("RS256"),
+        Hs256 => "HS256",
+        Hs384 => "HS384",
+        Hs512 => "HS512",
+        EdDsa => "EdDSA",
+        Es256 => "ES256",
+        Rs256 => "RS256",
     }
 }
 
@@ -327,13 +327,13 @@ fn read_header_seen(s: String, mut c: json.Cursor) -> Result[HeaderSeen, json.Er
             h.dup = true
         }
         if key == "alg" {
-            h.alg = Some(json.read_string(input, mut v)?)
+            h.alg = Some(read_text(input, mut v)?)
         } else if key == "kid" {
-            h.kid = Some(json.read_string(input, mut v)?)
+            h.kid = Some(read_text(input, mut v)?)
         } else if key == "typ" {
-            h.typ = Some(json.read_string(input, mut v)?)
+            h.typ = Some(read_text(input, mut v)?)
         } else if key == "cty" {
-            h.cty = Some(json.read_string(input, mut v)?)
+            h.cty = Some(read_text(input, mut v)?)
         } else if key == "crit" {
             h.crit = true
             json.skip_value(input, mut v)?
@@ -521,13 +521,26 @@ type ClaimsSeen {
     names: set.Set[String]
 }
 
+// A decoded member value becomes a field of the record being read.
+fn read_text(s: String, mut c: json.Cursor) -> Result[String, json.Error] {
+    let mut text = string.new()
+    json.read_string(mut text, s, mut c)?
+    Ok(take text)
+}
+
+fn text_list(s: String, mut c: json.Cursor) -> Result[List[String], json.Error] {
+    let mut texts: List[String] = list.new()
+    json.list_of(mut texts, s, mut c, read_text)?
+    Ok(take texts)
+}
+
 fn read_strings(s: String, mut c: json.Cursor) -> Result[List[String], json.Error] {
     if json.peek(s, c)? == JsonString {
         let mut one: List[String] = list.new()
-        list.push(mut one, json.read_string(s, mut c)?)
+        list.push(mut one, read_text(s, mut c)?)
         return Ok(take one)
     }
-    json.list_of(s, mut c, json.read_string)
+    text_list(s, mut c)
 }
 
 fn read_claims_seen(s: String, mut c: json.Cursor) -> Result[ClaimsSeen, json.Error] {
@@ -539,9 +552,9 @@ fn read_claims_seen(s: String, mut c: json.Cursor) -> Result[ClaimsSeen, json.Er
             m.dup = true
         }
         if key == "iss" {
-            m.iss = Some(json.read_string(input, mut v)?)
+            m.iss = Some(read_text(input, mut v)?)
         } else if key == "sub" {
-            m.sub = Some(json.read_string(input, mut v)?)
+            m.sub = Some(read_text(input, mut v)?)
         } else if key == "aud" {
             m.aud = read_strings(input, mut v)?
         } else if key == "exp" {
@@ -551,7 +564,7 @@ fn read_claims_seen(s: String, mut c: json.Cursor) -> Result[ClaimsSeen, json.Er
         } else if key == "iat" {
             m.iat = Some(json.read_u64(input, mut v)?)
         } else if key == "jti" {
-            m.jti = Some(json.read_string(input, mut v)?)
+            m.jti = Some(read_text(input, mut v)?)
         } else {
             json.skip_value(input, mut v)?
         }
@@ -712,29 +725,45 @@ fn check_token_size(header_len: u64, payload_len: u64, sig_len: u64) -> Result[(
 }
 
 /// Signs payload under the given protected header text, which must parse as
-/// verify reads it and name the signer's alg. Alloc: the token.
-pub fn sign_jws(s: Signer, header: String, payload: Bytes) -> Result[String, Error] {
+/// verify reads it and name the signer's alg, and appends the compact token to out.
+/// An error leaves out at its entry length. Alloc: GROWTH of out by the token, reserved
+/// once for the algorithm's minimum signature length, and the signature.
+pub fn sign_jws(s: Signer, mut out: String, header: String, payload: Bytes) -> Result[(), Error] {
     let header_len = string.byte_len(header)
     let payload_len = list.len(payload)
-    check_token_size(header_len, payload_len, minimum_signature_len(s.alg))?
+    let minimum = minimum_signature_len(s.alg)
+    check_token_size(header_len, payload_len, minimum)?
     let parsed = parse_header(header)?
     if parsed.alg != s.alg {
         return Error(WrongKey)
     }
-    let mut token = string.new()
-    base64.encode_url(mut token, string.as_bytes(header), false)
-    string.push(mut token, ".")
-    base64.encode_url(mut token, payload, false)
-    let sig = sign_bytes(s, string.as_bytes(token))?
-    check_token_size(header_len, payload_len, list.len(sig))?
-    string.push(mut token, ".")
-    base64.encode_url(mut token, sig, false)
-    Ok(take token)
+    let from = string.byte_len(out)
+    string.reserve(mut out, encoded_len(header_len) + encoded_len(payload_len) + encoded_len(
+        minimum) + 2)
+    if let Error(e) = push_token(s, mut out, from, header, payload) {
+        string.truncate(mut out, from)
+        return Error(e)
+    }
+    Ok(())
+}
+
+// Appends the token whose signing input starts at from.
+fn push_token(s: Signer, mut out: String, from: u64, header: String, payload: Bytes) -> Result[(),
+    Error] {
+    base64.encode_url(mut out, string.as_bytes(header), false)
+    string.push(mut out, ".")
+    base64.encode_url(mut out, payload, false)
+    let sig = sign_bytes(s, string.as_bytes(string.slice(out, from, string.byte_len(out))))?
+    check_token_size(string.byte_len(header), list.len(payload), list.len(sig))?
+    string.push(mut out, ".")
+    base64.encode_url(mut out, sig, false)
+    Ok(())
 }
 
 /// Signs a claims object as a JWT with header {"alg":..,"typ":"JWT"} and
-/// the signer's kid. The claims must parse as verify_jwt reads them.
-pub fn sign_jwt(s: Signer, claims: String) -> Result[String, Error] {
+/// the signer's kid, and appends the token to out. The claims must parse as
+/// verify_jwt reads them. An error leaves out at its entry length.
+pub fn sign_jwt(s: Signer, mut out: String, claims: String) -> Result[(), Error] {
     let alg = alg_name(s.alg)
     let mut header_len = string.byte_len("{\"alg\":\"\",\"typ\":\"JWT\"}") + string.byte_len(alg)
     if let Some(kid) = view s.kid {
@@ -757,7 +786,7 @@ pub fn sign_jwt(s: Signer, claims: String) -> Result[String, Error] {
         None => {},
     }
     string.push(mut header, "}")
-    sign_jws(s, header, string.as_bytes(claims))
+    sign_jws(s, mut out, header, string.as_bytes(claims))
 }
 
 // ---- JWK (RFC 7517 section 4, RFC 7518 section 6, RFC 8037 section 2) ----
@@ -787,27 +816,27 @@ fn read_jwk_seen(s: String, mut c: json.Cursor) -> Result[JwkSeen, json.Error] {
             j.dup = true
         }
         if key == "kty" {
-            j.kty = Some(json.read_string(input, mut v)?)
+            j.kty = Some(read_text(input, mut v)?)
         } else if key == "crv" {
-            j.crv = Some(json.read_string(input, mut v)?)
+            j.crv = Some(read_text(input, mut v)?)
         } else if key == "alg" {
-            j.alg = Some(json.read_string(input, mut v)?)
+            j.alg = Some(read_text(input, mut v)?)
         } else if key == "use" {
-            j.usage = Some(json.read_string(input, mut v)?)
+            j.usage = Some(read_text(input, mut v)?)
         } else if key == "key_ops" {
-            j.ops = Some(json.list_of(input, mut v, json.read_string)?)
+            j.ops = Some(text_list(input, mut v)?)
         } else if key == "kid" {
-            j.kid = Some(json.read_string(input, mut v)?)
+            j.kid = Some(read_text(input, mut v)?)
         } else if key == "x" {
-            j.x = Some(json.read_string(input, mut v)?)
+            j.x = Some(read_text(input, mut v)?)
         } else if key == "y" {
-            j.y = Some(json.read_string(input, mut v)?)
+            j.y = Some(read_text(input, mut v)?)
         } else if key == "n" {
-            j.n = Some(json.read_string(input, mut v)?)
+            j.n = Some(read_text(input, mut v)?)
         } else if key == "e" {
-            j.e = Some(json.read_string(input, mut v)?)
+            j.e = Some(read_text(input, mut v)?)
         } else if key == "k" {
-            j.k = Some(json.read_string(input, mut v)?)
+            j.k = Some(read_text(input, mut v)?)
         } else if key == "d" || key == "p" || key == "q" || key == "dp" || key == "dq" || key ==
             "qi" || key == "oth" {
             j.private = true
@@ -968,7 +997,9 @@ fn read_set_seen(s: String, mut c: json.Cursor) -> Result[SetSeen, json.Error] {
             st.dup = true
         }
         if key == "keys" {
-            st.keys = Some(json.list_of(input, mut v, read_jwk_seen)?)
+            let mut keys: List[JwkSeen] = list.new()
+            json.list_of(mut keys, input, mut v, read_jwk_seen)?
+            st.keys = Some(take keys)
         } else {
             json.skip_value(input, mut v)?
         }

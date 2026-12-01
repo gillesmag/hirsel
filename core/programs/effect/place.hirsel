@@ -42,9 +42,9 @@ pub type Error: codec = NoRoute | InvalidKey | Refused(Ack)
 pub fn command[A](take to: PlaceRef, format: std.json.Format[A], value: A) -> Result[Command,
     std.json.TypedWriteError] {
     let mut binary: Bytes = list.new()
-    let mut body: Bytes = list.new()
-    let _ = std.json.push_typed(format, value, mut body, mut binary)?
-    Ok(Command(to: take to, body: take body))
+    let mut body = string.new()
+    std.json.push_typed(mut body, format, value, mut binary)?
+    Ok(Command(to: take to, body: string.into_bytes(take body)))
 }
 
 pub fn send(r: Resolver, key: Bytes, take request_body: Command) -> Option[Result[Ack,

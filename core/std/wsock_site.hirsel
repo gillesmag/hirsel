@@ -93,7 +93,14 @@ fn safe_module_path(path: String, slash: bool) -> bool {
 }
 
 fn read_modules(text: String, mut cursor: json.Cursor) -> Result[List[String], json.Error] {
-    json.list_of(text, mut cursor, json.read_string)
+    let mut modules: List[String] = list.new()
+    json.list_of(mut modules, text, mut cursor, fn(s: String, mut c: json.Cursor) -> Result[String,
+        json.Error] {
+        let mut module = string.new()
+        json.read_string(mut module, s, mut c)?
+        Ok(take module)
+    })?
+    Ok(take modules)
 }
 
 fn sdk_asset(dir: Dir, path: Bytes) -> Result[Option[wsock.Asset], ()] waits {

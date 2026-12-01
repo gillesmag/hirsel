@@ -533,7 +533,9 @@ fn d12_f32_widens_exactly() -> Result[(), ()] {
     let mut out: Bytes = list.new()
     result.unwrap(doc.to_json(doc.root(d), Interop, mut out))
     let f: std.json.Format[f32] = result.unwrap(std.json.interop())
-    let typed = result.unwrap(std.json.to_string(f, x))
+    let mut typed = string.new()
+    let mut scratch: Bytes = list.new()
+    result.unwrap(std.json.push_typed(mut typed, f, x, mut scratch))
     let restored = result.unwrap(doc.decode(s, doc.root(d)))
     if float.to_bits32(restored) == float.to_bits32(x) && typed == "0.1" && out ==
         b"0.10000000149011612" {
@@ -776,7 +778,9 @@ fn d12_typed_json_members() -> Result[(), ()] {
         sample: -12.5f32, note: Some("temp"), status: Published)] {
         let d = result.unwrap(doc.encode(shape, value, doc.limits()))
         let read = result.unwrap(doc.decode(shape, doc.root(d)))
-        let typed_json = result.unwrap(std.json.to_string(format, value))
+        let mut typed_json = string.new()
+        let mut scratch: Bytes = list.new()
+        result.unwrap(std.json.push_typed(mut typed_json, format, value, mut scratch))
         let mut out: Bytes = list.new()
         result.unwrap(doc.to_json(doc.root(d), Interop, mut out))
         let Some(text) = string.view_utf8(out) else {

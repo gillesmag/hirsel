@@ -40,9 +40,9 @@
     "reason": "std-sink-cutover-4131: websocket.accept appends to a caller buffer"
   },
   "core/std/json.hirsel": {
-    "lines": 3677,
-    "raise_revision": 6,
-    "reason": "std-sink-cutover-4132"
+    "lines": 3693,
+    "raise_revision": 7,
+    "reason": "std-sink-cutover-4157: json.list_of, read_string and push_typed append to caller buffers"
   },
   "core/std/object.hirsel": {
     "lines": 3306,

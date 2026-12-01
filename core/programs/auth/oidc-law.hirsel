@@ -85,7 +85,9 @@ fn signed_id(r: Random, nonce: String) -> String {
         "{\"iss\":\"https://issuer.test\",\"sub\":\"42\",\"aud\":\"client +~\",\"iat\":900,\"exp\":1100,\"nonce\":")
     std.json.push_quoted(mut claims, nonce)
     string.push(mut claims, "}")
-    result.unwrap(std.jwt.sign_jwt(signer, claims))
+    let mut token = string.new()
+    result.unwrap(std.jwt.sign_jwt(signer, mut token, claims))
+    take token
 }
 
 @test

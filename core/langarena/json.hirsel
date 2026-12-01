@@ -146,7 +146,7 @@ fn read_coordinates(s: String, mut cursor: std.json.Cursor) -> Result[Coordinate
         input: String, mut value: std.json.Cursor, mut c: Coordinates) -> Result[(),
         std.json.Error] {
         if key == "coordinates" && !c.found {
-            c.items = std.json.list_of(input, mut value, read_coordinate)?
+            std.json.list_of(mut c.items, input, mut value, read_coordinate)?
             c.found = true
         } else {
             std.json.skip_value(input, mut value)?

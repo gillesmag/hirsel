@@ -76,7 +76,12 @@ pub fn object(source: String) -> Result[Fields, std.json.Error] {
 }
 
 pub fn text(source: String) -> Option[String] {
-    match std.json.decode(source, std.json.read_string) {
+    match std.json.decode(source, fn(input: String, mut c: std.json.Cursor) -> Result[String,
+        std.json.Error] {
+        let mut decoded = string.new()
+        std.json.read_string(mut decoded, input, mut c)?
+        Ok(take decoded)
+    }) {
         Ok(take s) => Some(take s),
         Error(_) => None,
     }
@@ -322,7 +327,10 @@ pub type Identity: codec + shareable + send {
 
 pub fn typed_json[T: codec](value: T) -> String {
     let format: std.json.Format[T] = result.unwrap(std.json.interop())
-    result.unwrap(std.json.to_string(format, value))
+    let mut json_text = string.new()
+    let mut scratch: Bytes = list.new()
+    result.unwrap(std.json.push_typed(mut json_text, format, value, mut scratch))
+    take json_text
 }
 
 pub fn contains(fields: Fields, key: String) -> bool {
@@ -369,10 +377,12 @@ pub fn encode_call(id: Option[Id], method: String, params_fields: Fields) -> Str
 pub fn array(source: String) -> Result[List[String], std.json.Error] {
     std.json.decode(source, fn(input: String, mut cursor: std.json.Cursor) -> Result[List[String],
         std.json.Error] {
-        std.json.list_of(input, mut cursor, fn(data: String, mut item: std.json.Cursor) -> Result[
-            String, std.json.Error] {
+        let mut items: List[String] = list.new()
+        std.json.list_of(mut items, input, mut cursor, fn(data: String,
+            mut item: std.json.Cursor) -> Result[String, std.json.Error] {
             let raw = std.json.read_raw(data, mut item)?
             Ok(string.from(raw))
-        })
+        })?
+        Ok(take items)
     })
 }

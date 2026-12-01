@@ -118,9 +118,9 @@ fn read_window(s: String, mut c: std.json.Cursor) -> Result[WindowSeen, std.json
     std.json.record_of(s, mut c, WindowSeen(start: None, end: None), fn(key: String, input: String,
         mut v: std.json.Cursor, mut w: WindowSeen) -> Result[(), std.json.Error] {
         if key == "start" {
-            w.start = Some(std.json.read_string(input, mut v)?)
+            w.start = Some(read_text(input, mut v)?)
         } else if key == "end" {
-            w.end = Some(std.json.read_string(input, mut v)?)
+            w.end = Some(read_text(input, mut v)?)
         } else {
             std.json.skip_value(input, mut v)?
         }

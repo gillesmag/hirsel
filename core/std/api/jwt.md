@@ -21,8 +21,8 @@ pub fn verify_jws(token: String, accept: Allow, k: Key) -> Result[Jws, Error]
 pub fn verify_jwt(token: String, r: Rules, k: Key) -> Result[Jwt, Error]
 pub fn verify_jws_in / verify_jwt_in(..., keys: KeySet)
 pub fn verify_jwt_public(token: String, r: Rules, keys: PublicKeys) -> Result[Jwt, Error]
-pub fn sign_jws(s: Signer, header: String, payload: Bytes) -> Result[String, Error]
-pub fn sign_jwt(s: Signer, claims: String) -> Result[String, Error]
+pub fn sign_jws(s: Signer, mut out: String, header: String, payload: Bytes) -> Result[(), Error]
+pub fn sign_jwt(s: Signer, mut out: String, claims: String) -> Result[(), Error]
 pub fn jwk(text: String) -> Result[Key, Error]
 pub fn jwks(text: String) -> Result[KeySet, Error]
 pub fn key_set(take keys: List[Key]) -> KeySet
@@ -118,7 +118,10 @@ header has been fully admitted, and claims are read only after the signature ver
 `sign_jws` takes the protected header text as given, so the signing input is the caller's
 exact bytes (RFC 7515 A.1's CRLFs survive). The header must parse under the rules above
 and name the signer's algorithm, otherwise `WrongKey`. `sign_jwt` writes
-`{"alg":…,"typ":"JWT"}` plus the signer's `kid`.
+`{"alg":…,"typ":"JWT"}` plus the signer's `kid`. Both append the compact token to `out`;
+the signing input is the appended header and payload segments, never what `out` held
+before. An error leaves `out` at its entry length. `alg_name(alg)` returns the
+algorithm's static spelling and allocates nothing.
 
 - **Authority.** Verification needs none. Signing and HMAC verification use the secret's
   policy ([secrets](../../../docs/spec/tls.md#tls-5-secrets)).

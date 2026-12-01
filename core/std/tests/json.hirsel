@@ -458,7 +458,8 @@ fn read_named_values(s: String, mut cursor: json.Cursor) -> Result[List[f64], js
     json.record_of(s, mut cursor, list.new(), fn(key: String, input: String, mut c: json.Cursor,
         mut values: List[f64]) -> Result[(), json.Error] {
         if key == "xy" {
-            values = json.list_of(input, mut c, json.read_f64)?
+            values = list.new()
+            json.list_of(mut values, input, mut c, json.read_f64)?
         } else {
             json.skip_value(input, mut c)?
         }
@@ -666,6 +667,13 @@ fn typed_input(s: String) -> Bytes {
     string.into_bytes(string.from(s))
 }
 
+fn typed_text[T](format: json.Format[T], value: T) -> String {
+    let mut text = string.new()
+    let mut scratch: Bytes = list.new()
+    result.unwrap(json.push_typed(mut text, format, value, mut scratch))
+    take text
+}
+
 fn profile_encode[T](f: json.Format[T], v: T) -> String {
     let mut scratch: Bytes = list.new()
     let mut output: Bytes = list.new()
@@ -752,7 +760,7 @@ fn typed_json_tuple_schema() -> bool {
     let mut annotations: List[(String, String)] = list.new()
     list.push(mut annotations, ("/prefixItems/1", "Switch"))
     let mut out: Bytes = list.new()
-    result.unwrap(json.schema(format, annotations, mut out))
+    result.unwrap(json.schema(mut out, format, annotations))
     let source = result.unwrap(string.from_utf8(take out))
     region r {
         let doc = result.unwrap(json.parse(r, source))
@@ -921,10 +929,11 @@ fn typed_json_profile_refusals() -> bool {
 fn typed_json_buffer_helpers() -> bool {
     let format: json.Format[String] = result.unwrap(json.typed())
     let text = "é\n"
-    let mut out = typed_input("!")
+    let mut out = string.from("!")
     let mut scratch: Bytes = list.new()
-    let n = result.unwrap(json.push_typed(format, text, mut out, mut scratch))
-    let encoded = result.unwrap(json.to_string(format, text))
+    result.unwrap(json.push_typed(mut out, format, text, mut scratch))
+    let n = string.byte_len(out) - 1
+    let encoded = typed_text(format, text)
     let decoded = result.unwrap(json.from_string(format, " \"\\u00e9\\n\" ", 65536))
     let deep: json.Format[ProfileDepth] = result.unwrap(json.typed())
     let mut nested: ProfileDepth = Stop
@@ -933,7 +942,7 @@ fn typed_json_buffer_helpers() -> bool {
         list.push(mut items, take nested)
         nested = Next(take items)
     }
-    let refused = match json.push_typed(deep, nested, mut out, mut scratch) {
+    let refused = match json.push_typed(mut out, deep, nested, mut scratch) {
         Error(DepthLimit) => true,
         _ => false,
     }
@@ -951,8 +960,8 @@ fn typed_json_buffer_helpers() -> bool {
             false
         }
     })
-    n == 10 && encoded == "\"é\\u000A\"" && decoded == text && refused && out == typed_input(
-        "!\"é\\u000A\"") && match (take enter, caught(take in_bound)) {
+    n == 10 && encoded == "\"é\\u000A\"" && decoded == text && refused && out == "!\"é\\u000A\"" &&
+        match (take enter, caught(take in_bound)) {
         (Ok(Ok(Ok(true))), Some(c)) => c.available == 0,
         _ => false,
     }
@@ -1000,21 +1009,20 @@ fn interop_ignored_members(format: json.Format[InteropRecord]) -> bool {
         Error(Input(11, path, ExpectedValue)) => path == "/x/1",
         _ => false,
     }
-    result.unwrap(json.to_string(format, good)) == "{}" && boundary && far && escaped && literal &&
-        nested && malformed
+    typed_text(format, good) == "{}" && boundary && far && escaped && literal && nested && malformed
 }
 
 fn interop_record_commas(format: json.Format[InteropRecord]) -> bool {
     let value = result.unwrap(json.from_string(format,
         "{\"d\":false,\"c\":null,\"b\":7,\"x\":{\"b\":true}}", 65536))
-    result.unwrap(json.to_string(format, value)) == "{\"b\":7,\"d\":false}"
+    typed_text(format, value) == "{\"b\":7,\"d\":false}"
 }
 
 fn interop_numbers_and_maps() -> bool {
     let map_format: json.Format[Map[String, u64]] = result.unwrap(json.interop())
     let value = result.unwrap(json.from_string(map_format, "{\"z\":18446744073709551615,\"a\":0}",
         65536))
-    let encoded = result.unwrap(json.to_string(map_format, value))
+    let encoded = typed_text(map_format, value)
     let decoded = match (map.get(value, "z"), map.get(value, "a")) {
         (Some(z), Some(a)) => z == 18446744073709551615 && a == 0,
         _ => false,
@@ -1036,9 +1044,8 @@ fn interop_numbers_and_maps() -> bool {
     let other_map: json.Format[Map[u8, bool]] = result.unwrap(json.interop())
     let pairs = result.unwrap(json.from_string(other_map, "[[4,true]]", 65536))
     encoded == "{\"z\":18446744073709551615,\"a\":0}" && decoded && duplicate && minimum ==
-        -9223372036854775808 && result.unwrap(json.to_string(i64_format, minimum)) ==
-        "-9223372036854775808" && quoted && too_big && result.unwrap(json.to_string(other_map,
-        pairs)) == "[[4,true]]"
+        -9223372036854775808 && typed_text(i64_format, minimum) == "-9223372036854775808" &&
+        quoted && too_big && typed_text(other_map, pairs) == "[[4,true]]"
 }
 
 fn interop_closed() -> bool {
@@ -1058,18 +1065,18 @@ fn interop_closed() -> bool {
         Error(Input(0, _, ExpectedValue)) => true,
         _ => false,
     }
-    let mut out = typed_input("keep")
+    let mut out = string.from("keep")
     let mut scratch: Bytes = list.new()
-    let inf = match json.push_typed(small, float.from_bits32(0xff800000), mut out, mut scratch) {
+    let inf = match json.push_typed(mut out, small, float.from_bits32(0xff800000), mut scratch) {
         Error(NonFinite) => true,
         _ => false,
     }
-    let nan = match json.push_typed(real, float.from_bits64(0x7ff8000000000000), mut out,
+    let nan = match json.push_typed(mut out, real, float.from_bits64(0x7ff8000000000000),
         mut scratch) {
         Error(NonFinite) => true,
         _ => false,
     }
-    extra && invalid && named && inf && nan && out == typed_input("keep")
+    extra && invalid && named && inf && nan && out == "keep"
 }
 
 // expect: run typed_json_interop_contract() = true
@@ -1106,11 +1113,15 @@ fn cursor_item(s: String, mut c: json.Cursor) -> Result[u64, json.Error] {
             Some(18446744073709551615) => Ok(4),
             _ => Ok(0),
         },
-        JsonString => Ok(if json.read_string(s, mut c)? == "😀" {
-            5
-        } else {
-            0
-        }),
+        JsonString => {
+            let mut text = string.new()
+            json.read_string(mut text, s, mut c)?
+            Ok(if text == "😀" {
+                5
+            } else {
+                0
+            })
+        },
         JsonArray => {
             let raw = json.read_raw(s, mut c)?
             Ok(if raw == "[null]" {
@@ -1195,7 +1206,9 @@ fn json_streaming_contract() -> bool {
     let items = result.unwrap(json.decode(
         "[false,true, null,18446744073709551615, \"\\ud83d\\ude00\", [null], {\"\\u0061\": 1 } ]",
         fn(s: String, mut c: json.Cursor) -> Result[List[u64], json.Error] {
-        json.list_of(s, mut c, cursor_item)
+        let mut items: List[u64] = list.new()
+        json.list_of(mut items, s, mut c, cursor_item)?
+        Ok(take items)
     }))
     if list.len(items) != 7 {
         return false
@@ -1204,6 +1217,19 @@ fn json_streaming_contract() -> bool {
         if items[i] != i + 1 {
             return false
         }
+    }
+    // The array fails after its first element: the sink is left at its entry length.
+    let mut kept: List[u64] = list.new()
+    list.push(mut kept, 9)
+    let failed = json.decode("[false, ]", fn(s: String, mut c: json.Cursor) -> Result[(),
+        json.Error] {
+        json.list_of(mut kept, s, mut c, cursor_item)
+    })
+    let Error(_) = failed else {
+        return false
+    }
+    if list.len(kept) != 1 || kept[0] != 9 {
+        return false
     }
     cursor_integers() && cursor_writer()
 }
@@ -1392,7 +1418,7 @@ fn schema_annotations() -> List[(String, String)] {
 
 fn schema_text(format: json.Format[SchemaRecord]) -> String {
     let mut out: Bytes = list.new()
-    result.unwrap(json.schema(format, schema_annotations(), mut out))
+    result.unwrap(json.schema(mut out, format, schema_annotations()))
     result.unwrap(string.from_utf8(take out))
 }
 
@@ -1457,7 +1483,7 @@ fn schema_admits_members(root: json.Json, schema: json.Json, value: json.Json) -
 
 fn check_schema_member_cases(format: json.Format[SchemaMembers], admits_extra: bool) {
     let mut out: Bytes = list.new()
-    result.unwrap(json.schema(format, list.new(), mut out))
+    result.unwrap(json.schema(mut out, format, list.new()))
     let source = result.unwrap(string.from_utf8(take out))
     region r {
         let schema = result.unwrap(json.parse(r, source))
@@ -1506,7 +1532,7 @@ fn typed_json_schema_contract() -> bool {
     let mut out = typed_input("keep")
     let mut annotations: List[(String, String)] = list.new()
     list.push(mut annotations, ("/properties/unknown", "Missing"))
-    match json.schema(format, annotations, mut out) {
+    match json.schema(mut out, format, annotations) {
         Error(UnknownAnnotation(path)) => if path != "/properties/unknown" {
             return false
         },
@@ -1515,7 +1541,7 @@ fn typed_json_schema_contract() -> bool {
     list.clear(mut annotations)
     list.push(mut annotations, ("", "One"))
     list.push(mut annotations, ("", "Two"))
-    match json.schema(format, annotations, mut out) {
+    match json.schema(mut out, format, annotations) {
         Error(DuplicateAnnotation(path)) => if path != "" {
             return false
         },
@@ -1531,7 +1557,7 @@ fn typed_json_schema_contract() -> bool {
                 if !example.decodes {
                     return false
                 }
-                let encoded = result.unwrap(json.to_string(format, value))
+                let encoded = typed_text(format, value)
                 if let Error(_) = json.from_string(format, encoded, 65536) {
                     return false
                 }

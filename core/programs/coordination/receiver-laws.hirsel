@@ -143,9 +143,9 @@ fn start_receiver(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, g: jwtbin
     let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0), 8))
     let http = http_config()
     let (take session_front, take front_owner) = result.unwrap(runner.local_http_front(
-        take listener, tasks, c, http, runner.FrontFunding(frame_limit: 16384u64, row_bytes: 16356u64,
-        group_bytes: 4194304u64, reader_bytes: 262144u64, writer_bytes: 131072u64,
-        service_bytes: 262144u64)))
+        take listener, tasks, c, http, runner.FrontFunding(frame_limit: 16384u64,
+        row_bytes: 16356u64, group_bytes: 4194304u64, reader_bytes: 262144u64,
+        writer_bytes: 131072u64, service_bytes: 262144u64)))
     let grants = runner.HttpGrants(check: runner.wire(code.describe(jwtbind.bind), 524288,
         runner.DEFAULT_STEPS), bind: runner.Mint(seed: jwtbind.share(g), mint: mint,
         mint_bytes: 524288, mint_steps: runner.DEFAULT_STEPS), claim: Some(runner.Mint(
@@ -161,7 +161,8 @@ fn start_receiver(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, g: jwtbin
         sends_max: 2, positions_max: 2, arg_max: 262144), grants: Some(take grants), triggers: None,
         clock: c, tasks, random: r, n_place: 4194304, allowances: runner.HttpAllowances(
         publisher_bytes: Some(8388608), server_bytes: Some(25165824), state_bytes: Some(4194304),
-        request_bytes: Some(1048576), subscription_read_bytes: None, frame_bytes: Some(65536), stream_queue: Some(4)))
+        request_bytes: Some(1048576), subscription_read_bytes: None, frame_bytes: Some(65536),
+        stream_queue: Some(4)))
     let (stop, ending): (Sender[()], Receiver[()]) = channel.new(1)
     let head = task.spawn(tasks, bytes 134217728, ReceiverServer(config: take config,
         stop: take ending), serve)
@@ -207,11 +208,12 @@ fn post(n: Net, c: Clock, addr: Addr, path: String, token: String, key: Bytes,
     string.push(mut bearer, token)
     list.push(mut headers, std.http_client.Header(name: "Authorization", value: Public(
         string.into_bytes(take bearer))))
-    let mut body: Bytes = list.new()
+    let mut text = string.new()
     let mut scratch: Bytes = list.new()
     let wire = delivery.Wire(operation: clone(op))
-    let _ = result.unwrap(std.json.push_typed((result.unwrap(std.json.typed()) : std.json.Format[
-        delivery.Wire]), wire, mut body, mut scratch))
+    result.unwrap(std.json.push_typed(mut text, (result.unwrap(std.json.typed()) : std.json.Format[
+        delivery.Wire]), wire, mut scratch))
+    let body = string.into_bytes(take text)
     let req = std.http_client.Request(method: "POST", target: string.from(path),
         headers: take headers, body: Fixed(list.len(body)))
     let mut client = match std.http_client.dial(n, addr, "kit.test", c, req,
@@ -302,9 +304,10 @@ fn participant_persistence(root: Dir, c: Clock, r: Random, tasks: Tasks, net: Ne
     require(authorized(person.caller, prepare), "fixture issuer, target or coordinator differs")
     let format: std.json.Format[delivery.Wire] = result.unwrap(std.json.typed())
     let input = delivery.Wire(operation: clone(prepare))
-    let mut body: Bytes = list.new()
+    let mut text = string.new()
     let mut scratch: Bytes = list.new()
-    let _ = result.unwrap(std.json.push_typed(format, input, mut body, mut scratch))
+    result.unwrap(std.json.push_typed(mut text, format, input, mut scratch))
+    let body = string.into_bytes(take text)
     let parsed = result.unwrap(std.json.decode_typed(format, (clone(body) : Bytes), 262144))
     require(parsed.operation == prepare, "wire request changed in JSON")
     let mut headers: List[(String, Bytes)] = list.new()

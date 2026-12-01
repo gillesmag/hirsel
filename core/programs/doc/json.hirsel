@@ -71,7 +71,9 @@ fn read_text[T](s: String, span: QuotedSpan, use_text: scoped fn(String) -> Resu
     let source = string.slice(s, span.start - 1, span.stop + 1)
     let result = std.json.decode(source, scoped fn(input: String, mut c: std.json.Cursor) -> Result[
         String, std.json.Error] {
-        std.json.read_string(input, mut c)
+        let mut text = string.new()
+        std.json.read_string(mut text, input, mut c)?
+        Ok(take text)
     })
     match take result {
         Ok(take text) => use_text(text),

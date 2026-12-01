@@ -57,10 +57,12 @@ and `write_typed`. Both passes use a fixed 64-entry traversal stack and allocate
 no heap storage. A sink refusal can leave a prefix. The length pass refuses
 nesting over 64 before any output is sent.
 
-`push_typed(format, value, mut out, mut scratch)` measures the value and
-reserves room before appending JSON to Bytes. It returns the appended byte
-count. A refused measurement or reservation leaves the output bytes intact.
-`to_string(format, value)` returns a new String containing the same JSON.
+`push_typed(mut out, format, value, mut scratch)` measures the value and
+reserves room for all of it before appending the JSON text to `out`. The
+appended length is `typed_length` of the value's codec bytes. An error leaves
+`out` at its entry length. `scratch` holds the codec bytes; its contents are
+unspecified on entry and exit. A caller that wants a fresh String writes
+`let mut text = string.new()` and passes it.
 
 `encode_wire(mut out, format, value)` appends the value's codec bytes to
 `out` and returns a shared reference to the prepared plan for the measured
@@ -91,7 +93,7 @@ duplicate names. Floats must be finite. Measurement returns
 
 ## JSON Schema
 
-`json.schema(format, annotations, mut out)` appends a JSON Schema draft
+`json.schema(mut out, format, annotations)` appends a JSON Schema draft
 2020-12 document to Bytes. Use an empty list to omit descriptions.
 Each annotation pairs an RFC 6901 JSON Pointer to a schema object with its
 description. For example, `""` selects the root and `"/properties/query"`
@@ -121,9 +123,11 @@ nesting and allocation limits, and codec `via` constraints.
 quotes, to a String. `json.append_quoted` writes the same bytes to a Bytes buffer.
 
 Use `decode` to read one complete value into an owned type. Compose
-`record_of` for object members and `list_of` for arrays. `peek` reports the
-next `ValueKind` without advancing the cursor. `read_bool` and `read_string`
-read booleans and decoded strings. `read_i64` and `read_u64` require canonical
+`record_of` for object members and `list_of(mut out, s, mut c, item)` for
+arrays: it appends each decoded element to `out`. `peek` reports the
+next `ValueKind` without advancing the cursor. `read_bool` reads a boolean.
+`read_string(mut out, s, mut c)` appends a decoded string to `out`. An error
+from `list_of` or `read_string` leaves `out` at its entry length. `read_i64` and `read_u64` require canonical
 decimal integers in range. These readers report `WrongKind` at a different
 value kind, and the integer readers report `IntegerRange` on overflow.
 `read_f64` reads finite floating-point numbers. `read_option` consumes null as

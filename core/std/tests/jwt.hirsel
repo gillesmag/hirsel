@@ -111,13 +111,6 @@ fn forged(header_json: String, payload_json: String, mac_key: Bytes) -> String {
     t
 }
 
-fn signed(take r: Result[String, jwt.Error], want: String) -> bool {
-    match take r {
-        Ok(t) => t == want,
-        Error(_) => false,
-    }
-}
-
 fn jws_error(take r: Result[jwt.Jws, jwt.Error]) -> Option[jwt.Error] {
     match take r {
         Ok(_) => None,
@@ -160,7 +153,11 @@ const HS512_SHORT_KEY: String =
 
 fn hs2_roundtrip(alg: jwt.Alg, key: String, short_key: String, expected: String) -> bool {
     let signer = jwt.signer(alg, provide.random(0), seal(b64(key), "mac"))
-    if !signed(jwt.sign_jwt(signer, "{\"exp\":2000}"), expected) {
+    let mut token = string.new()
+    let Ok(_) = jwt.sign_jwt(signer, mut token, "{\"exp\":2000}") else {
+        return false
+    }
+    if token != expected {
         return false
     }
     let verifier = jwt.hmac_key(seal(b64(key), "verify"))
@@ -172,8 +169,13 @@ fn hs2_roundtrip(alg: jwt.Alg, key: String, short_key: String, expected: String)
     if value.header.alg != alg || value.claims.exp != Some(2000u64) {
         return false
     }
+    // The key is refused after the signing input is appended: the sink keeps its prefix.
+    let mut kept = string.from("kept")
     let Error(BadKey) = jwt.sign_jwt(jwt.signer(alg, provide.random(0), seal(b64(short_key),
-        "mac")), "{\"exp\":2000}") else {
+        "mac")), mut kept, "{\"exp\":2000}") else {
+        return false
+    }
+    if kept != "kept" {
         return false
     }
     let Error(BadKey) = jwt.verify_jws(expected, jwt.allow(alg), jwt.hmac_key(seal(b64(short_key),
@@ -210,10 +212,17 @@ fn jwt_law() -> u64 {
     if token.claims.exp != Some(A1_EXP) || token.claims.iss != Some(string.from("joe")) {
         return 2
     }
-    // 3. Signing A.1's header text and payload reproduces A.1 byte for byte.
+    // 3. Signing A.1's header text and payload reproduces A.1 byte for byte after
+    // the prefix already in the sink, which the signing input does not cover.
     let header = "{\"typ\":\"JWT\",\r\n \"alg\":\"HS256\"}"
     let hs = jwt.signer(Hs256, provide.random(0), seal(b64(A1_K), "mac"))
-    if !signed(jwt.sign_jws(hs, header, b64(A1_PAYLOAD)), A1) {
+    let mut a1 = string.from("kept.")
+    let Ok(_) = jwt.sign_jws(hs, mut a1, header, b64(A1_PAYLOAD)) else {
+        return 3
+    }
+    let mut a1_want = string.from("kept.")
+    string.push(mut a1_want, A1)
+    if a1 != a1_want {
         return 3
     }
     // 4. RFC 7515 A.2 (RS256) verifies, and PKCS#1 v1.5 signing reproduces it.
@@ -221,7 +230,11 @@ fn jwt_law() -> u64 {
         return 4
     }
     let rs = jwt.signer(Rs256, provide.random(0), seal(unhex(A2_PKCS8), "sign(rs256)"))
-    if !signed(jwt.sign_jws(rs, "{\"alg\":\"RS256\"}", b64(A1_PAYLOAD)), A2) {
+    let mut a2 = string.new()
+    let Ok(_) = jwt.sign_jws(rs, mut a2, "{\"alg\":\"RS256\"}", b64(A1_PAYLOAD)) else {
+        return 5
+    }
+    if a2 != A2 {
         return 5
     }
     // 6. RFC 7515 A.3 (ES256, P1363 r || s) verifies; one flipped bit does not.
@@ -245,8 +258,12 @@ fn jwt_law() -> u64 {
         return 7
     }
     let eds = jwt.signer(EdDsa, provide.random(0), seal(unhex(ED_PKCS8), "sign(ed25519)"))
-    if !signed(jwt.sign_jws(eds, "{\"alg\":\"EdDSA\"}", string.as_bytes(
-        "Example of Ed25519 signing")), ED) {
+    let mut ed_token = string.new()
+    let Ok(_) = jwt.sign_jws(eds, mut ed_token, "{\"alg\":\"EdDSA\"}", string.as_bytes(
+        "Example of Ed25519 signing")) else {
+        return 8
+    }
+    if ed_token != ED {
         return 8
     }
     match jwt.jwk(ED_PRIVATE_JWK) {
@@ -427,7 +444,8 @@ fn jwt_ed25519_key_law() -> u64 {
 // expect: run jwt_audience_presence_law() = 0
 fn jwt_audience_presence_law() -> u64 {
     let hs = jwt.signer(Hs256, provide.random(0), seal(b64(A1_K), "mac"))
-    let Ok(token) = jwt.sign_jwt(hs, "{\"aud\":[],\"exp\":1300819380}") else {
+    let mut token = string.new()
+    let Ok(_) = jwt.sign_jwt(hs, mut token, "{\"aud\":[],\"exp\":1300819380}") else {
         return 1
     }
     match jwt_error(jwt.verify_jwt(token, rules(A1_EXP - 1, 0, None, None), hs_key())) {
@@ -645,13 +663,14 @@ fn nested_set(depth: u64) -> String {
 // expect: run jwt_json_depth_law() = 0
 fn jwt_json_depth_law() -> u64 {
     let hs = jwt.signer(Hs256, provide.random(0), seal(b64(A1_K), "mac"))
-    let Ok(_) = jwt.sign_jws(hs, nested_header(127), b"") else {
+    let mut token = string.new()
+    let Ok(_) = jwt.sign_jws(hs, mut token, nested_header(127), b"") else {
         return 1
     }
     let Ok(_) = jwt.jwks(nested_set(125)) else {
         return 2
     }
-    match jwt.sign_jws(hs, nested_header(128), b"") {
+    match jwt.sign_jws(hs, mut token, nested_header(128), b"") {
         Error(Malformed(Json)) => {},
         _ => return 3,
     }
@@ -669,14 +688,15 @@ fn jwt_sign_size_law() -> u64 {
     }
     string.push(mut text, "\"}")
     let hs = jwt.signer(Hs256, provide.random(0), seal(b64(A1_K), "mac"))
+    let mut token = string.new()
     match (bound bytes 4096 {
-        jwt.sign_jws(hs, "{\"alg\":\"HS256\"}", string.as_bytes(text))
+        jwt.sign_jws(hs, mut token, "{\"alg\":\"HS256\"}", string.as_bytes(text))
     }) {
         Ok(Error(Malformed(Size))) => {},
         _ => return 1,
     }
     match (bound bytes 4096 {
-        jwt.sign_jwt(hs, text)
+        jwt.sign_jwt(hs, mut token, text)
     }) {
         Ok(Error(Malformed(Size))) => 0,
         _ => 2,
@@ -686,11 +706,12 @@ fn jwt_sign_size_law() -> u64 {
 // expect: run jwt_b64_header_law() = 0
 fn jwt_b64_header_law() -> u64 {
     let hs = jwt.signer(Hs256, provide.random(0), seal(b64(A1_K), "mac"))
-    match jwt.sign_jws(hs, "{\"alg\":\"HS256\",\"b64\":false}", b"sample") {
+    let mut token = string.new()
+    match jwt.sign_jws(hs, mut token, "{\"alg\":\"HS256\",\"b64\":false}", b"sample") {
         Error(UnsupportedCrit) => {},
         _ => return 1,
     }
-    let Ok(_) = jwt.sign_jws(hs, "{\"alg\":\"HS256\",\"b64\":true}", b"sample") else {
+    let Ok(_) = jwt.sign_jws(hs, mut token, "{\"alg\":\"HS256\",\"b64\":true}", b"sample") else {
         return 2
     }
     0
@@ -708,7 +729,8 @@ fn jwt_set_allowlist_law() -> u64 {
 fn hmac_minimum(alg: jwt.Alg, minimum: u64) -> u64 {
     let raw = b64(A1_K)
     let hs = jwt.signer(alg, provide.random(0), seal(clone(list.slice(raw, 0, minimum)), "mac"))
-    let Ok(token) = jwt.sign_jwt(hs, "{}") else {
+    let mut token = string.new()
+    let Ok(_) = jwt.sign_jwt(hs, mut token, "{}") else {
         return 1
     }
     let accept = jwt.allow(alg)
@@ -719,7 +741,8 @@ fn hmac_minimum(alg: jwt.Alg, minimum: u64) -> u64 {
     for n in[0u64, minimum - 1] {
         let short_signer = jwt.signer(alg, provide.random(0), seal(clone(list.slice(raw, 0, n)),
             "mac"))
-        match jwt.sign_jwt(short_signer, "{}") {
+        let mut refused = string.new()
+        match jwt.sign_jwt(short_signer, mut refused, "{}") {
             Error(BadKey) => {},
             _ => return 3,
         }

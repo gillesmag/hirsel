@@ -93,21 +93,30 @@ pub fn decode[T](s: String, read: scoped fn(String, mut Cursor) -> Result[T, Err
     Ok(take value)
 }
 
-/// Reads an array directly into a list of decoded elements.
-pub fn list_of[T](s: String, mut c: Cursor, item: scoped fn(String, mut Cursor) -> Result[T,
-    Error]) -> Result[List[T], Error] {
+/// Reads an array, appending each decoded element to out. An error leaves out at its
+/// entry length. Alloc: GROWTH of out and allocations made by item.
+pub fn list_of[T](mut out: List[T], s: String, mut c: Cursor, item: scoped fn(String, mut Cursor) ->
+    Result[T, Error]) -> Result[(), Error] {
+    let from = list.len(out)
+    let read = list_items(mut out, s, mut c, item)
+    if let Error(_) = read {
+        list.truncate(mut out, from)
+    }
+    read
+}
+
+fn list_items[T](mut out: List[T], s: String, mut c: Cursor, item: scoped fn(String, mut Cursor) ->
+    Result[T, Error]) -> Result[(), Error] {
     opening(s, mut c.at, b'[')?
-    let mut out: List[T] = list.new()
     if !ends(s, mut c.at, b']') {
         loop {
-            let v = item(s, mut c)?
-            list.push(mut out, take v)
+            list.push(mut out, item(s, mut c)?)
             if after_item(s, mut c.at, b']')? {
                 break
             }
         }
     }
-    Ok(take out)
+    Ok(())
 }
 
 /// Reads an object into a caller's record. The callback consumes each field
@@ -224,14 +233,16 @@ pub fn read_bool(s: String, mut c: Cursor) -> Result[bool, Error] {
     Ok(at(s, start) == b't')
 }
 
-/// Reads one JSON string, decoding its escapes.
-pub fn read_string(s: String, mut c: Cursor) -> Result[String, Error] {
+/// Reads one JSON string and appends its decoded text to out. The whole string is
+/// checked before the first append, so an error leaves out at its entry length.
+/// Alloc: GROWTH of out by at most the string's encoded length.
+pub fn read_string(mut out: String, s: String, mut c: Cursor) -> Result[(), Error] {
     let (start, quote) = expect_kind(s, c.at, JsonString)?
     let mut end = quote
     let _ = string_size(s, mut end)?
-    let value = decode_string(s, start + 1)?
+    push_decoded(mut out, s, start + 1)?
     c.at = end
-    Ok(take value)
+    Ok(())
 }
 
 /// Reads one canonical signed decimal integer with an exact range check.
@@ -340,14 +351,20 @@ fn member_name(s: String, mut i: u64) -> Result[(u64, u64, u64), Error] {
 
 fn decode_string(s: String, start: u64) -> Result[String, Error] {
     let mut key = string.new()
+    push_decoded(mut key, s, start)?
+    Ok(take key)
+}
+
+// Appends decoded text through the closing quote of a string already checked by string_size.
+fn push_decoded(mut out: String, s: String, start: u64) -> Result[(), Error] {
     let mut i = start
     while at(s, i) != b'"' {
         match decoded_string_part(s, mut i)? {
-            StringRun(from, end) => string.push(mut key, string.slice(s, from, end)),
-            StringEscape(c) => string.push_char(mut key, c),
+            StringRun(from, end) => string.push(mut out, string.slice(s, from, end)),
+            StringEscape(c) => string.push_char(mut out, c),
         }
     }
-    Ok(take key)
+    Ok(())
 }
 
 /// Formatting state for a JSON writer. Each operation borrows its output for the call.
@@ -1422,7 +1439,7 @@ pub type SchemaWriteError = json_schema.SchemaWriteError
 
 /// Appends one JSON Schema draft 2020-12 document for the format's wire shape.
 /// An annotation error leaves out intact.
-pub fn schema[T](format: Format[T], annotations: List[(String, String)], mut out: Bytes) -> Result[
+pub fn schema[T](mut out: Bytes, format: Format[T], annotations: List[(String, String)]) -> Result[
     (), SchemaWriteError] {
     json_schema.write(format.plan, annotations, mut out)
 }
@@ -1541,8 +1558,8 @@ pub fn wire_bytes(mut out: Bytes, plan: JsonPlan, input: String) -> Result[(), T
     Ok(())
 }
 
-fn read_wire(mut out: Bytes, plan: JsonPlan, s: String, mode: ReadMode) -> Result[(
-    TypedLocations, u64), TypedError] {
+fn read_wire(mut out: Bytes, plan: JsonPlan, s: String, mode: ReadMode) -> Result[(TypedLocations,
+    u64), TypedError] {
     let mut d = ReadTyped(pos: 0, path: list.new(), declarations: list.new(),
         mark_tokens: list.new(), marks: list.new(), mode, parts: list.new(),
         seen_fields: bitset.new(0), reordered: list.new())
@@ -2358,29 +2375,28 @@ pub fn encode_typed[T](format: Format[T], value: T, mut scratch: Bytes, start: s
     stream_typed(format, scratch, send, WriteMeasured)
 }
 
-/// Writes one typed JSON value to a new String.
-pub fn to_string[T](format: Format[T], value: T) -> Result[String, TypedWriteError] {
-    let mut out: Bytes = list.new()
-    let mut scratch: Bytes = list.new()
-    let _ = push_typed(format, value, mut out, mut scratch)?
-    match string.from_utf8(take out) {
-        Ok(take text) => Ok(take text),
-        Error(_) => fail("typed JSON output is UTF-8"),
-    }
-}
-
-/// Appends one typed JSON value and returns its byte length. Measures and
-/// reserves the entire append before changing the contents of out.
-pub fn push_typed[T](format: Format[T], value: T, mut out: Bytes, mut scratch: Bytes) -> Result[u64,
+/// Appends one typed JSON value to out. Measures and reserves the entire append
+/// before changing the contents of out, so an error leaves out at its entry length.
+/// Scratch holds the value's codec bytes; its contents are unspecified on entry and exit.
+/// Alloc: GROWTH of out by typed_length of the value, and of scratch by its codec bytes.
+pub fn push_typed[T](mut out: String, format: Format[T], value: T, mut scratch: Bytes) -> Result[(),
     TypedWriteError] {
     let length = measure_typed(format, value, mut scratch)?
-    if let None = int.checked_add(list.len(out), length) {
+    if let None = int.checked_add(string.byte_len(out), length) {
         return Error(LengthOverflow)
     }
-    list.reserve(mut out, length)
-    stream_typed(format, scratch, scoped fn(byte: u8) {
-        list.push(mut out, byte)
+    string.reserve(mut out, length)
+    let mut raw = string.into_bytes(replace(mut out, string.new()))
+    // The reservation covers length, so no push admits anything. The measured
+    // pass already checked the value, so streaming it cannot fail part-way.
+    let _ = stream_typed(format, scratch, scoped fn(byte: u8) {
+        list.push(mut raw, byte)
     }, WriteMeasured)
+    out = match string.from_utf8(take raw) {
+        Ok(take text) => take text,
+        Error(_) => fail("typed JSON output is UTF-8"),
+    }
+    Ok(())
 }
 
 /// Appends a value's codec bytes for the wire writer. Errors leave `out` unchanged.

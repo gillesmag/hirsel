@@ -264,7 +264,9 @@ fn http_query_param_contract() -> bool {
 
 fn typed_response_matches[T: codec](format: json.Format[T], value: T, expected: String) ->
     bool waits {
-    let manual_json = result.unwrap(json.to_string(format, value))
+    let mut manual_json = string.new()
+    let mut scratch: Bytes = list.new()
+    result.unwrap(json.push_typed(mut manual_json, format, value, mut scratch))
     let mut manual = result.unwrap(response(200, copy_bytes(string.as_bytes(manual_json)), false))
     result.unwrap(content_type(mut manual, ApplicationJson))
     let typed = result.unwrap(response_typed(200, format, value))

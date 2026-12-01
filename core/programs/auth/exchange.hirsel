@@ -7,7 +7,9 @@ fn token_response(s: String, mut cursor: std.json.Cursor) -> Result[Option[Strin
             if token != None {
                 return Error(Syntax(0))
             }
-            token = Some(std.json.read_string(text, mut v)?)
+            let mut decoded = string.new()
+            std.json.read_string(mut decoded, text, mut v)?
+            token = Some(take decoded)
         } else {
             std.json.skip_value(text, mut v)?
         }
