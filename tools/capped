@@ -7,7 +7,8 @@ The sanctioned way to run anything outside Buck2 on a shared host (a built
 `hirsel`, `hirsel-conformance`, a probe): the command runs in a systemd user
 scope with `MemoryMax=$HIRSEL_MEMORY_LIMIT` (default 4G), `MemorySwapMax=0`
 and `CPUQuota` of `$HIRSEL_JOBS` CPUs (default 2). Where no user manager is
-reachable (a sandbox without its bus), it falls back to process limits: RLIMIT_DATA at the cap, RLIMIT_NPROC near the
+reachable (a sandbox without its bus), or when the caller's CPUs lie outside
+the user manager's cpuset (a scope would move it off them), it falls back to process limits: RLIMIT_DATA at the cap, RLIMIT_NPROC near the
 user's current process count, and CPU affinity to $HIRSEL_JOBS CPUs; the
 report names the mechanism that applied. The command sees the same
 HIRSEL_MEMORY_LIMIT and HIRSEL_JOBS, so a hirsel binary's own guard (crates/hirsel-guard) caps itself identically.
@@ -49,6 +50,7 @@ LIMIT = re.compile(r'[1-9][0-9]*[KMGT]?')
 UNITS = {'K': 1 << 10, 'M': 1 << 20, 'G': 1 << 30, 'T': 1 << 40}
 # Processes the fallback lets the command add to the user's current count.
 SPARE_PROCESSES = 1024
+CGROUP_ROOT = Path('/sys/fs/cgroup')
 HIRSEL_WORKSPACE = Path(__file__).resolve().parents[1] / 'Cargo.toml'
 CARGO_RULE = ('**Never run bare local `cargo check`/`build`/`test`** '
               '(use Buck2 on Kiln RE; only `apple_check.py` touches Cargo).')
@@ -314,14 +316,47 @@ def own_cgroup() -> Path | None:
     try:
         for line in Path('/proc/self/cgroup').read_text().splitlines():
             if line.startswith('0::'):
-                return Path('/sys/fs/cgroup' + line[3:].rstrip('/'))
+                return Path(str(CGROUP_ROOT) + line[3:].rstrip('/'))
     except OSError:
         pass
     return None
 
 
+def user_scope_cpus() -> set[int] | None:
+    """The CPUs a scope of this user's manager may run on: the effective
+    cpuset of the nearest cgroup at or above the manager's that has one.
+    Moving into that scope resets the command's affinity to these CPUs."""
+    uid = os.getuid()
+    group = CGROUP_ROOT / f'user.slice/user-{uid}.slice/user@{uid}.service'
+    for directory in (group, *group.parents):
+        if not directory.is_relative_to(CGROUP_ROOT):
+            break
+        try:
+            text = (directory / 'cpuset.cpus.effective').read_text().strip()
+        except OSError:
+            continue
+        cpus = set()
+        for part in filter(None, text.split(',')):
+            start, _, end = part.partition('-')
+            cpus.update(range(int(start), int(end or start) + 1))
+        return cpus
+    return None
+
+
+def user_scope_refusal(env) -> str | None:
+    """Why the command cannot run in a user scope, or None. A caller pinned
+    outside the user manager's cpuset (a measurement unit holding reserved
+    CPUs) would be moved off its CPUs, so it keeps them under process limits."""
+    cpus = user_scope_cpus()
+    if cpus is not None and not os.sched_getaffinity(0) <= cpus:
+        return 'a user scope would move the command off its CPUs'
+    if not scope_available(env):
+        return 'no systemd user manager is reachable'
+    return None
+
+
 def cgroup_ancestors():
-    root = Path('/sys/fs/cgroup')
+    root = CGROUP_ROOT
     group = own_cgroup()
     while group is not None and group.is_relative_to(root):
         yield group
@@ -477,8 +512,8 @@ def main() -> int:
         from timing_shield import in_timing_slice, local_host, scoped_command
 
         timing = local_host() and in_timing_slice()
-        if not timing and not scope_available(env):
-            print('capped: no systemd user manager is reachable; using process limits', file=sys.stderr)
+        if not timing and (refusal := user_scope_refusal(env)):
+            print(f'capped: {refusal}; using process limits', file=sys.stderr)
             os.environ.update(HIRSEL_MEMORY_LIMIT=limit, HIRSEL_JOBS=jobs, **{MARKER: str(held)})
             return inside(limit, command, process_limits(limit_bytes(limit), int(jobs)), args.stats)
         inside_command = [sys.executable or 'python3', os.path.abspath(__file__), '--inside',

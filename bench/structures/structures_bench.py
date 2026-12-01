@@ -177,7 +177,9 @@ def gated(out, argv, perf, work, *, counter_times=False, count_cycles=False, lau
     controls = [os.open(p, os.O_RDWR | os.O_NONBLOCK) for p in fifos[1:]] if perf else []
     csv = work / 'perf.csv'
     events = 'instructions:u,cycles:u' if count_cycles else 'instructions:u'
-    prefix = [*shlex.split(perf), 'stat', '--no-big-num', '-x,', '-e', events, '-D', '-1',
+    # -v adds each event's raw value, time enabled and time running, which pmu_times_ns reads.
+    verbose = ['-v'] if counter_times else []
+    prefix = [*shlex.split(perf), 'stat', *verbose, '--no-big-num', '-x,', '-e', events, '-D', '-1',
               f'--control=fifo:{fifos[1]},{fifos[2]}', '-o', csv, '--'] if perf else []
     process = subprocess.Popen([str(a) for a in (*launcher, *prefix, *argv)], cwd=out, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True)

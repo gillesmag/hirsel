@@ -598,6 +598,44 @@ class PerfProducerLaw(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "oracle"):
             structures_metrics(row, "rust")
 
+    def test_structures_gated_counter_reports_the_pmu_times_the_board_requires(self):
+        # A perf stat stand-in with perf's output contract: -o receives the CSV row, and only
+        # -v adds the raw "event: value enabled running" line that pmu_times_ns is read from.
+        from perf_language import structures
+
+        with tempfile.TemporaryDirectory() as scratch:
+            out = Path(scratch)
+            perf = out / "perf"
+            perf.write_text(r'''#!/usr/bin/env python3
+import os, subprocess, sys, threading
+args = sys.argv[2:]
+command = args[args.index("--") + 1:]
+output = args[args.index("-o") + 1]
+control, ack = next(a for a in args if a.startswith("--control=fifo:"))[15:].split(",")
+def acknowledge():
+    with open(control) as requests, open(ack, "w") as replies:
+        for _ in requests:
+            replies.write("ack\n")
+            replies.flush()
+threading.Thread(target=acknowledge, daemon=True).start()
+code = subprocess.run(command).returncode
+with open(output, "w") as csv:
+    if "-v" in args[:args.index("--")]:
+        csv.write("instructions:u: 9000 700 700\n")
+    csv.write("9000,,instructions:u,700,100.00,,\n")
+sys.exit(code)
+''')
+            perf.chmod(0o755)
+            child = out / "child.py"
+            child.write_text("import os, sys\ngate = os.open(sys.argv[1], os.O_RDONLY)\n"
+                             "print('READY', flush=True); os.read(gate, 1)\n"
+                             "print('DONE 5', flush=True); os.read(gate, 1)\nprint('RESULT 1 2 3')\n")
+            sample = structures.gated(out, [sys.executable, child, out / "gate"], str(perf), out / "work",
+                                      counter_times=True)
+        self.assertEqual(sample["pmu_times_ns"], [[700, 700]])
+        self.assertTrue(receipt.counter_ready({"pmu_times_ns": {"instructions:u": sample["pmu_times_ns"]}},
+                                              "instructions:u"))
+
 
 if __name__ == "__main__":
     unittest.main()

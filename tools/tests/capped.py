@@ -154,6 +154,27 @@ class Capped(unittest.TestCase):
         self.assertRegex(result.stderr, r'capped: peak .* of 512M \(process limits\), [0-9.]+ s, exit 0\n')
         self.assertIsNone(json.loads(stats.read_text())['memory_events'])
 
+    def test_a_caller_pinned_outside_the_user_cpuset_keeps_its_cpus(self):
+        # A measurement unit holds reserved CPUs the user manager's cpuset excludes; a
+        # user scope would reset the command's affinity to the user CPUs (5156: Store R1
+        # counted cpu_core events only while it happened to stay on a P-core).
+        cpu = min(os.sched_getaffinity(0))
+        user = Path(self.directory.name) / 'cgroup/user.slice'
+        user.mkdir(parents=True)
+        (user / 'cpuset.cpus.effective').write_text(f'{cpu + 1}-{cpu + 3}\n')
+        seen = self.root / 'affinity'
+        command = [sys.executable, '-c', 'import os, sys; open(sys.argv[1], "w").write(repr(os.sched_getaffinity(0)))',
+                   str(seen)]
+        with patch.dict(os.environ, self.env | {'HIRSEL_JOBS': '1'}, clear=True), \
+                patch.object(capped, 'CGROUP_ROOT', user.parent), \
+                patch.object(capped.os, 'sched_getaffinity', return_value={cpu}), \
+                patch.object(capped.sys, 'argv', [str(CAPPED), *command]), \
+                contextlib.redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(capped.main(), 0)
+        self.assertEqual(seen.read_text(), repr({cpu}))
+        self.assertIn('a user scope would move the command off its CPUs; using process limits', stderr.getvalue())
+        self.assertFalse(self.calls.exists())
+
     def test_a_malformed_limit_or_job_count_refuses_before_running(self):
         for env in ({'HIRSEL_MEMORY_LIMIT': '4GB'}, {'HIRSEL_MEMORY_LIMIT': '0'}, {'HIRSEL_JOBS': '0'},
                     *({'HIRSEL_CAPPED_SLOTS': count} for count in ('0', '-1', '1.5', '', 'two'))):
