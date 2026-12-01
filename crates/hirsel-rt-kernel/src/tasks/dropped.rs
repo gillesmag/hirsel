@@ -7,16 +7,20 @@ use super::{State, Task, TaskHandle, before_commit, event, hirsel_core_cancel, p
 #[cfg(feature = "prof")]
 use crate::prof::Reason;
 use crate::{Context, cause::CANCELLED, cause_data::CauseData, causes::Causes, process::Config};
-use std::sync::OnceLock;
 
-/// Formats the whole line, newline included, against the run's sources. The
-/// host runtime installs it because it owns source binding.
-pub type Format = unsafe fn(*const Config, *const CauseData, u64, &Causes) -> String;
-
-static FORMAT: OnceLock<Format> = OnceLock::new();
-
-pub fn install(format: Format) {
-    let _ = FORMAT.set(format);
+unsafe extern "Rust" {
+    /// Formats the whole line, newline included, against the run's sources. The
+    /// host runtime defines it because it owns source binding; only an image that
+    /// drops a task handle links it.
+    /// # Safety
+    /// `run` and `site_owner` are the dropping task's; every cell pins its owner.
+    #[link_name = "hirsel_rt_tasks_format_dropped"]
+    unsafe fn format(
+        run: *const Config,
+        site_owner: *const CauseData,
+        spawn_site: u64,
+        causes: &Causes,
+    ) -> String;
 }
 
 /// # Safety
@@ -30,9 +34,6 @@ unsafe fn report(context: *mut Context, spawn_site: u64, causes: &Causes) {
     {
         return;
     }
-    let Some(format) = FORMAT.get() else {
-        return;
-    };
     // SAFETY: the dropper's run and site owner are live through its cleanup.
     let line = unsafe { format((*context).run, (*context).site_owner, spawn_site, causes) };
     crate::process::diagnostic(crate::process::stop_fd(), line.as_bytes());

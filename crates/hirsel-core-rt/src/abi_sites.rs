@@ -117,7 +117,8 @@ pub unsafe fn format_cell(
 /// # Safety
 /// `run` and `site_owner` are the dropping task's; every cell pins its owner.
 #[cold]
-pub(crate) unsafe fn format_dropped(
+#[unsafe(export_name = "hirsel_rt_tasks_format_dropped")]
+unsafe fn format_dropped(
     run: *const hirsel_rt_kernel::process::Config,
     site_owner: *const hirsel_rt_kernel::cause_data::CauseData,
     spawn_site: u64,

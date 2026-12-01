@@ -519,7 +519,6 @@ unsafe fn run_prepared_config(
         &mut RunMain<'_>,
     ) -> std::io::Result<Result<(u8, i32), hirsel_rt_kernel::run_stop::EndReason>>,
 ) -> Result<u8, hirsel_rt_kernel::run_stop::EndReason> {
-    hirsel_rt_kernel::tasks::dropped::install(crate::abi_sites::format_dropped);
     // SAFETY: the driver pins configuration and the generated entry thunk.
     unsafe {
         #[cfg(feature = "testing")]

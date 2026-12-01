@@ -74,7 +74,6 @@ fn dropped_failure_child() {
         }
         0
     }
-    hirsel_rt_kernel::tasks::dropped::install(crate::abi_sites::format_dropped);
     assert_eq!(run(root, ()).0, 1);
 }
 #[test]
