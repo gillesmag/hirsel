@@ -31,10 +31,16 @@ pub type State: codec + send = Absent | Valid | Renewing(u32, u64) | Held(Deferr
 pub type DnsApi: send = Route53(dns_route53.Provider) | Cloudflare(dns_cloudflare.Provider)
 pub type DnsProvider: send { api: DnsApi, carrier: Sender[DnsExchange], clock: Clock }
 pub type DnsError: codec + send = Declined(u16, String) | Garbled | Crowded | Unsigned | Unanswered
-    | Overdue | Ungranted
+    | Unreached | Overdue | Ungranted
 pub fn present(p: DnsProvider, name: String, value: String, until: Until) -> Result[(), DnsError] waits
 pub fn clear(p: DnsProvider, name: String, value: String, until: Until) -> Result[(), DnsError] waits
 pub fn lookup(p: DnsProvider, name: String, value: String, until: Until) -> Result[bool, DnsError] waits
+
+// The carrier (CERT-8): the one way a request leaves the Place.
+pub type Carried: codec + send = Replied(Reply) | Unsent | Doubt
+pub type Line: send { net: Net, clock: Clock, trust: Trust, wait_ms: u64 }
+pub const REPLY_MAX: u64 = 1048576
+pub fn carrier(take line: Line, tasks: Tasks, take ca: Receiver[Exchange], take dns: Receiver[DnsExchange]) waits
 ```
 
 ### CERT-1: Tables
@@ -301,6 +307,48 @@ and `certs.statuses` read the per-name part from `certs`, `orders` and `names` i
 snapshot, and `certs.rotation` reads the `kek` row. They return no blob. A `Deferred`
 order is `Held` with its `until`.
 
+### CERT-8: The carrier
+
+**A request is in doubt exactly when the CA or provider may have received it and no whole
+response came back.**
+
+`certs.carrier` serves both of the Place's outbound channels: the CA's `Exchange` and
+the DNS providers' `DnsExchange`.
+Each request is one HTTPS exchange on a new connection over `std.http_client`.
+The server is verified under the `Line`'s `trust`.
+The whole exchange, from the connect to the last body byte, must end within the `Line`'s
+`wait_ms`.
+The CA's `Fetch` is sent as `GET`, `Probe` as `HEAD`, and `Submit` as `POST`.
+A `Submit` carries its body unchanged, with `Content-Type: application/jose+json` (RFC
+8555 §6.2).
+Every request to the CA carries `User-Agent: hirsel-certs/1` (RFC 8555 §6.1).
+A DNS request is sent with the method, headers and body its provider's fetch names.
+
+The carrier reads four things from a response head: the status, `Replay-Nonce`,
+`Location` and `Retry-After`.
+`Retry-After` may be delay-seconds or an HTTP-date (RFC 9110 §10.2.3).
+An HTTP-date becomes a wait in milliseconds from the `Line`'s clock, and a date already
+past is a wait of zero.
+A `Retry-After` of neither form is ignored.
+The carrier reads at most `REPLY_MAX` (1 MiB) of a body.
+A longer body is `Doubt`, because the request was received and no whole response was
+read.
+
+Each request gets one of three answers:
+
+| answer | when |
+|---|---|
+| `Replied(Reply)` | a whole response was read |
+| `Unsent` | no byte of the request was written: the URL is not `https`, the name did not resolve, or no address connected and completed the TLS handshake |
+| `Doubt` | a byte of the request was written and no whole response was read: a write or read error, `wait_ms` passing, a truncated response, or a body past `REPLY_MAX` |
+
+An `Unsent` CA request fails its attempt with the cause `unsent`.
+The order stays as it was, not in doubt, and the next attempt sends the same request with
+no lookup.
+A `Doubt` CA request is resolved by CERT-2's lookup for its step.
+A DNS request's `Unsent` is `DnsError.Unreached`, and its `Doubt` is
+`DnsError.Unanswered`.
+
 ## Settings
 
 | setting | scope | default |
@@ -326,7 +374,7 @@ field takes the default above, and a budget is `{ count, window_s }`.
 |---|---|---|
 | **A1** `alpn_offers` | — | [TLS-9](tls.md#tls-9-server-handshake)'s accessor |
 | **A2** `acme` library | — | RFC 8555 as a step function over an order value; ES256 JWS; renewal information and `replaces`; the certificate request and TLS-ALPN-01 certificate builders in `std.x509_build` |
-| **A3** `certs@1` | A2 | CERT-1 to CERT-3: the tables, the renewal trigger, outside steps with commit before send, the budget, names derived from the catalog |
+| **A3** `certs@1` | A2 | CERT-1 to CERT-3 and CERT-8: the tables, the renewal trigger, outside steps with commit before send, the budget, names derived from the catalog, the carrier |
 | **A4** ingress TLS | A1, A3 | [Launch H1](launch.md#build-slices) and CERT-5 |
 | **A5** `std.rotate` | — | [TLS-10](tls.md#tls-10-rotation), with the object client, the WebTransport endpoint and the JWKS watch moved onto it |
 | **A6** DNS-01 | A3 | the `present` and `clear` seam, Route 53, then Cloudflare |
@@ -347,6 +395,16 @@ Each law names the bug it catches, its oracle and the harness its cases join.
   `core/programs/certs/laws.hirsel`: `certs_one_sender` restarts one host on a disk
   Store, and `certs_one_sender_two_hosts` runs two hosts on one loopback bucket, the
   second taking the claim with the first's request unsent and with it delivered.
+- **`certs_carrier`** (CERT-8). On a live loopback TLS server with a test CA, a
+  `Retry-After` HTTP-date is read as a wait from the clock, a server that reads the whole
+  request and closes without a byte gives `Doubt`, a refused connect gives `Unsent`, and
+  a `Submit` arrives as a `POST` of exactly its body as `application/jose+json`. At each
+  request of an HTTP-01 issuance, a refused connect gives `Unsent`, and the Place's next
+  request is that same request, not a lookup. *Bug:* a lost answer resent blind; an unsent
+  request taken for a doubtful one; a date `Retry-After` ignored. *Oracle:* the bytes the
+  server read, RFC 9110's example date against a fixed clock, and the request log of a
+  model CA. *Harness:* `core/programs/certs/laws.hirsel`: `certs_carrier_*` and
+  `certs_unsent_sends_again`.
 - **`edge_handshake_never_gaps`** (class-wide over certificate events: issued, renewed,
   renewal failed, no holder, and an install at each wait point of a handshake). Every
   handshake for a configured name completes with a chain that verifies for that name and

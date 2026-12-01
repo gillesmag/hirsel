@@ -549,10 +549,14 @@ pub type Reply: codec + send {
     body: Bytes
 }
 
+/// The carrier's answer to one request (CERT-8). Replied: a whole response. Unsent: no
+/// request byte was written, so the far side did not receive the request. Doubt: the
+/// request may have reached the far side and no whole response came back.
+pub type Carried: codec + send = Replied(Reply) | Unsent | Doubt
+
 /// One request handed to the carrier. `id` is the encoded step id whose `Started` row is
 /// durable; `lookup` is set when the request resolves a doubtful step. Fetch is GET,
-/// Probe is HEAD, and Submit is POST of `body` as application/jose+json. The carrier
-/// answers None when it cannot say whether the CA received the request.
+/// Probe is HEAD, and Submit is POST of `body` as application/jose+json.
 pub type Exchange: send {
     step: Option[acme.Step],
     id: Bytes,
@@ -560,7 +564,7 @@ pub type Exchange: send {
     verb: Verb,
     url: String,
     body: Bytes,
-    reply: Sender[Option[Reply]]
+    reply: Sender[Carried]
 }
 
 /// One generation of the edge KEK: a `Secret` with use `wrap`, from one source of
@@ -627,26 +631,23 @@ fn make_grants(seed: Seed, unused_handles: Tables, ctx: runner.TriggerContext) -
 }
 
 fn carry(p: Seed, step: Option[acme.Step], id: Bytes, looking: bool, request: acme.Request) ->
-    Option[acme.Response] waits {
+    Carried waits {
     let verb: Verb = match request.method {
         Get => Fetch,
         Head => Probe,
         Post => Submit,
     }
-    let (to, from): (Sender[Option[Reply]], Receiver[Option[Reply]]) = channel.new(1u64)
+    let (to, from): (Sender[Carried], Receiver[Carried]) = channel.new(1u64)
     let handed = channel.send(p.carrier, Exchange(step: step, id: clone(id), lookup: looking,
         verb: verb, url: clone(request.url), body: clone(request.body), reply: take to))
+    // A carrier that is gone was handed nothing, so nothing was sent. One that took the
+    // request and dropped its reply may have sent it.
     if let Error(_) = handed {
-        return None
+        return Unsent
     }
     match channel.receive(from) {
-        Ok(Some(take answered)) => {
-            let Reply(status: status, nonce: take nonce, location: take location,
-                retry_after_ms: retry_after_ms, body: take body) = take answered
-            Some(acme.Response(status: status, nonce: take nonce, location: take location,
-                retry_after_ms: retry_after_ms, body: take body))
-        },
-        _ => None,
+        Ok(take carried) => take carried,
+        Error(_) => Doubt,
     }
 }
 
@@ -701,9 +702,12 @@ type Outbound: codec + send {
     wait_ms: u64
 }
 
-// More carries the CA's Retry-After for the next request. Lost: the carrier could not
-// say whether the CA received the request. Unreadable: the reply was not ACME.
-type Onward: codec + send = More(u64) | Chain(Bytes) | Refused(acme.Failure) | Lost | Unreadable
+// More carries the CA's Retry-After for the next request. Unsent: the CA did not receive
+// the request, so the order is as it was and the next attempt sends the step itself.
+// Lost: the carrier could not say whether the CA received the request, so the next
+// attempt looks it up. Unreadable: the reply was not ACME.
+type Onward: codec + send = More(u64) | Chain(Bytes) | Refused(acme.Failure) | Unsent | Lost
+    | Unreadable
 
 type Stepped: codec + send {
     order: acme.Order,
@@ -725,8 +729,15 @@ fn exchange(p: Seed, id: Bytes, take o: acme.Order, a: Outbound, looking: bool) 
         Ok(take made) => take made,
         Error(_) => return Ok(Stepped(order: take o, next: Unreadable)),
     }
-    let Some(take answered) = carry(p, Some(acme.at(o)), id, looking, request) else {
-        return Ok(Stepped(order: acme.doubt(take o), next: Lost))
+    let answered = match carry(p, Some(acme.at(o)), id, looking, request) {
+        Replied(take reply) => {
+            let Reply(status: status, nonce: take nonce, location: take location,
+                retry_after_ms: retry_after_ms, body: take body) = take reply
+            acme.Response(status: status, nonce: take nonce, location: take location,
+                retry_after_ms: retry_after_ms, body: take body)
+        },
+        Unsent => return Ok(Stepped(order: take o, next: Unsent)),
+        Doubt => return Ok(Stepped(order: acme.doubt(take o), next: Lost)),
     }
     let before: acme.Order = clone(o)
     match acme.step(take o, k, p.random, take answered) {
@@ -887,6 +898,7 @@ fn to_clear(before: acme.Order, stepped: Stepped) -> Option[(String, String)] {
         return None
     }
     match view stepped.next {
+        Unsent => return None,
         Lost => return None,
         Unreadable => return None,
         More(_) => {
@@ -914,9 +926,13 @@ fn read_window(p: Seed, id: Bytes, take a: AriAsk) -> Result[Option[acme.Window]
     let Some(take request) = acme.renewal_request(a.endpoints, a.id) else {
         return Ok(None)
     }
-    let Some(take answered) = carry(p, None, id, false, request) else {
+    let Replied(take reply) = carry(p, None, id, false, request) else {
         return Ok(None)
     }
+    let Reply(status: status, nonce: take nonce, location: take location,
+        retry_after_ms: retry_after_ms, body: take body) = take reply
+    let answered = acme.Response(status: status, nonce: take nonce, location: take location,
+        retry_after_ms: retry_after_ms, body: take body)
     match acme.renewal_window(take answered) {
         Ok(take window) => Ok(Some(take window)),
         Error(_) => Ok(None),
@@ -1299,6 +1315,13 @@ fn advance(mut tx: store.Tx, h: Tables, a: Advance) -> Result[Verdict, Fault] {
                 Unoffered => string.from("unoffered"),
             }
             Ok(Done(failed(mut tx, h, a.name, a.config, row, None, cause, floor, no_replaces)?))
+        },
+        Unsent => {
+            let keep = Live(order: clone(order), key_wrap: clone(live.key_wrap),
+                kek_gen: live.kek_gen, account_wrap: clone(live.account_wrap),
+                account_public: clone(live.account_public), account_gen: live.account_gen)
+            Ok(Done(failed(mut tx, h, a.name, a.config, row, Some(take keep), "unsent", None,
+                false)?))
         },
         Lost => {
             let keep = Live(order: clone(order), key_wrap: clone(live.key_wrap),

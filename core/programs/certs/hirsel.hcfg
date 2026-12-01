@@ -2,7 +2,8 @@ pkg_v1.Package(
     name: "certs",
     version: "1.0.0",
     charge: ChargeV1,
-    sources: [("certs.hirsel", "certs"), ("dns.hirsel", "certs"), ("leaf.hirsel", "certs")],
+    sources: [("certs.hirsel", "certs"), ("carrier.hirsel", "certs"), ("dns.hirsel", "certs"),
+        ("leaf.hirsel", "certs")],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("acme", Path(package: "acme", major: 1, path: "../acme", authority: [Random, Secret])),
@@ -30,6 +31,8 @@ pkg_v1.Package(
             Net(Resolve("127.0.0.1")),
             Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
             Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+            // The CA the carrier laws draw from their seeded virtual Random.
+            Net(Tls("127.0.0.1 0-65535 Roots=sha256:3cdaa300d198d8d9547c7a6f5c9ac25a61838ebe624fc27958d797f867730041")),
         ],
         runs: [],
     )),

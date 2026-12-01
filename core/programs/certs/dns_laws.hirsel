@@ -142,7 +142,7 @@ fn play(tasks: Tasks, c: Clock, take api: certs.DnsApi, what: Act, take script: 
         }
         let reply = certs.Reply(status: want.status, nonce: None, location: None,
             retry_after_ms: None, body: string.into_bytes(clone(want.reply)))
-        let _ = channel.send(x.reply, Some(take reply))
+        let _ = channel.send(x.reply, Replied(take reply))
     }
     let outcome = result.unwrap(task.join(take running))
     if let Ok(_) = channel.try_receive(inbox) {

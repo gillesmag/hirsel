@@ -3,11 +3,10 @@
 /// The HTTP API of one DNS provider, with the operator's credential for it.
 pub type DnsApi: send = Route53(dns_route53.Provider) | Cloudflare(dns_cloudflare.Provider)
 
-/// One request to a DNS provider, handed to the carrier as a fetch. The carrier answers
-/// None when it cannot say whether the provider received the request.
+/// One request to a DNS provider, handed to the carrier as a fetch (CERT-8).
 pub type DnsExchange: send {
     request: std.http_client.Fetch,
-    reply: Sender[Option[Reply]]
+    reply: Sender[Carried]
 }
 
 /// A granted DNS provider: its API and the carrier its requests leave by.
@@ -19,10 +18,11 @@ pub type DnsProvider: send {
 
 /// A provider refused (its status and error code), its reply was not its documented
 /// shape, the name has more TXT records than one listing returns, the request could not
-/// be signed, the carrier could not say whether the provider received it, `until` passed
-/// first, or the zone's row names an entry the Place was not granted.
+/// be signed, the carrier could not say whether the provider received it, the carrier
+/// wrote no byte of it, `until` passed first, or the zone's row names an entry the Place
+/// was not granted.
 pub type DnsError: codec + send = Declined(u16, String) | Garbled | Crowded | Unsigned | Unanswered
-    | Overdue | Ungranted
+    | Unreached | Overdue | Ungranted
 
 /// The provider entry the `dns` table names: an entry granted to the Place under `entry`.
 pub type DnsGrant: send {
@@ -81,15 +81,16 @@ fn overdue(until: Until) -> bool {
 
 fn carry_dns(p: DnsProvider, take request: std.http_client.Fetch) -> Result[(u16, Bytes),
     DnsError] waits {
-    let (to, from): (Sender[Option[Reply]], Receiver[Option[Reply]]) = channel.new(1u64)
+    let (to, from): (Sender[Carried], Receiver[Carried]) = channel.new(1u64)
     if let Error(_) = channel.send(p.carrier, DnsExchange(request: take request, reply: take to)) {
-        return Error(Unanswered)
+        return Error(Unreached)
     }
     match channel.receive(from) {
-        Ok(Some(take answered)) => {
+        Ok(Replied(take answered)) => {
             let Reply(status: status, body: take body, ..) = take answered
             Ok((status, take body))
         },
+        Ok(Unsent) => Error(Unreached),
         _ => Error(Unanswered),
     }
 }

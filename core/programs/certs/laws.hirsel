@@ -747,8 +747,64 @@ fn fresh_dir(parent: Dir) -> Dir waits {
 
 // ---- A-L1: commit before send, one sender ----
 // What the cut does to the request in flight: the CA never receives it, or the CA
-// handles it and its reply never arrives.
-type Loss: key = Request | Reply
+// handles it and its reply never arrives. Unreached: the Place keeps running and the
+// production carrier sends the request to a loopback port nothing listens on.
+type Loss: key = Request | Reply | Unreached
+
+// The request the next one to the CA must repeat: what an unsent request carried.
+type Again {
+    verb: certs.Verb,
+    url: String,
+    payload: Option[String]
+}
+
+// A loopback port with no listener: a connect to it is refused.
+fn refused_port(n: Net) -> u16 waits {
+    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 1u16))
+    let _ = take listener
+    addr.port
+}
+
+type Carrying: send {
+    line: certs.Line,
+    tasks: Tasks,
+    inbox: Receiver[certs.Exchange],
+    dns: Receiver[certs.DnsExchange]
+}
+
+fn carrying(take job: Carrying) waits {
+    let Carrying(line: take line, tasks: tasks, inbox: take inbox, dns: take dns) = take job
+    certs.carrier(take line, tasks, take inbox, take dns)
+}
+
+// What the production carrier answers to `x` over `line`, once it has served it and
+// ended.
+fn carried_by(take line: certs.Line, tasks: Tasks, take x: certs.Exchange) -> certs.Carried waits {
+    let (to, inbox): (Sender[certs.Exchange], Receiver[certs.Exchange]) = channel.new(1u64)
+    let (dns, dns_inbox): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(
+        1u64)
+    let running = task.spawn(tasks, bytes 33554432u64, Carrying(line: take line, tasks: tasks,
+        inbox: take inbox, dns: take dns_inbox), carrying)
+    let (reply, back): (Sender[certs.Carried], Receiver[certs.Carried]) = channel.new(1u64)
+    let mut sent = take x
+    sent.reply = take reply
+    result.unwrap(channel.send(to, take sent))
+    let carried = result.unwrap(channel.receive(back))
+    let _ = take to
+    let _ = take dns
+    result.unwrap(task.join(take running))
+    carried
+}
+
+// `x` with its origin moved to the loopback port `port`.
+fn to_loopback(take x: certs.Exchange, port: u16) -> certs.Exchange {
+    let mut url = string.from("https://127.0.0.1:")
+    string.push_u64(mut url, int.widen(port))
+    string.push(mut url, string.slice(x.url, string.byte_len(BASE), string.byte_len(x.url)))
+    let mut there = take x
+    there.url = take url
+    there
+}
 
 type Cut {
     at: u64,
@@ -792,6 +848,7 @@ fn issuance(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, challenge: a
     let mut zone = Dns(made: 0u64, records: list.new(), violation: None)
     let mut place = start_place(tasks, settings_for(dir, c, r, tasks, n, carrier, dns, config))
     let mut pending = take cut
+    let mut unsent: Option[Again] = None
     let mut seen = 0u64
     let mut within = 20000u64
     loop {
@@ -810,6 +867,26 @@ fn issuance(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, challenge: a
         seen += 1u64
         if let Some(loss) = lost {
             pending = None
+            if loss == Unreached {
+                let ToCa(take x) = take arrived else {
+                    fail("certs law: an unreached cut fell on a DNS request")
+                }
+                unsent = Some(Again(verb: x.verb, url: clone(x.url), payload: payload_of(x.body)))
+                let certs.Exchange(step: take step, id: take id, lookup: lookup, verb: verb,
+                    url: take url, body: take body, reply: take place_reply) = take x
+                let (unused, _): (Sender[certs.Carried], Receiver[certs.Carried]) = channel.new(
+                    1u64)
+                let rebuilt = certs.Exchange(step: take step, id: take id, lookup: lookup,
+                    verb: verb, url: take url, body: take body, reply: take unused)
+                let line = certs.Line(net: n, clock: c, trust: System, wait_ms: 10000u64)
+                let carried = carried_by(take line, tasks, to_loopback(take rebuilt, refused_port(
+                    n)))
+                let Unsent = carried else {
+                    fail("certs law: a refused connect was not Unsent")
+                }
+                let _ = channel.send(place_reply, Unsent)
+                continue
+            }
             if loss == Reply {
                 match view arrived {
                     ToCa(x) => {
@@ -830,13 +907,28 @@ fn issuance(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, challenge: a
         }
         match take arrived {
             ToCa(take x) => {
+                // CERT-8: the CA did not receive an unsent request, so the next attempt
+                // sends that request again and looks nothing up.
+                let wanted = take unsent
+                unsent = None
+                if let Some(want) = view wanted {
+                    if x.verb != want.verb || x.url != want.url || payload_of(x.body) !=
+                        want.payload {
+                        let mut out = string.from(
+                            "certs law: after an unsent request the next one was not it again: ")
+                        string.push(mut out, want.url)
+                        string.push(mut out, " then ")
+                        string.push(mut out, x.url)
+                        fail(take out)
+                    }
+                }
                 model.published = holds_challenge(zone)
                 let replied = serve(mut model, x, r, host.mono_ns(c))
-                let _ = channel.send(x.reply, Some(take replied))
+                let _ = channel.send(x.reply, Replied(take replied))
             },
             ToDns(take x) => {
                 let replied = dns_serve(mut zone, x)
-                let _ = channel.send(x.reply, Some(take replied))
+                let _ = channel.send(x.reply, Replied(take replied))
             },
         }
     }
@@ -892,6 +984,19 @@ fn certs_one_sender(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result
             let _ = issuance(d, c, r, tasks, n, challenge, Some(Cut(at: at, loss: Request)))
             let _ = issuance(d, c, r, tasks, n, challenge, Some(Cut(at: at, loss: Reply)))
         }
+    }
+    Ok(())
+}
+
+// CERT-8 at each request of an HTTP-01 issuance: the production carrier's connect is
+// refused, it answers Unsent, and the Place's next request to the CA is the same request,
+// not the lookup a doubtful one takes. The issuance then completes with one account.
+@test
+fn certs_unsent_sends_again(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
+    ()] waits {
+    let requests = issuance(d, c, r, tasks, n, Http01, None)
+    for at in 0u64 .. requests {
+        let _ = issuance(d, c, r, tasks, n, Http01, Some(Cut(at: at, loss: Unreached)))
     }
     Ok(())
 }
@@ -1031,7 +1136,7 @@ fn moved(c: Clock, r: Random, tasks: Tasks, n: Net, at: u64, how: Move) -> bool 
         }
         seen += 1u64
         let replied = serve(mut model, x, r, host.mono_ns(c))
-        let _ = channel.send(x.reply, Some(take replied))
+        let _ = channel.send(x.reply, Replied(take replied))
     }
     let x = option.unwrap(take outside)
     let second = match how {
@@ -1045,7 +1150,7 @@ fn moved(c: Clock, r: Random, tasks: Tasks, n: Net, at: u64, how: Move) -> bool 
             let opened = start_place(tasks, settings_over(bucket(n, r, endpoint, key),
                 bucket_sizes(), c, r, tasks, n, to_second, dns, config, 8u64))
             let replied = serve(mut model, x, r, host.mono_ns(c))
-            let _ = channel.send(x.reply, Some(take replied))
+            let _ = channel.send(x.reply, Replied(take replied))
             take opened
         },
     }
@@ -1060,7 +1165,7 @@ fn moved(c: Clock, r: Random, tasks: Tasks, n: Net, at: u64, how: Move) -> bool 
             within = 500u64
         }
         let replied = serve(mut model, y, r, host.mono_ns(c))
-        let _ = channel.send(y.reply, Some(take replied))
+        let _ = channel.send(y.reply, Replied(take replied))
     }
     stop_place(take second)
     let Running(handle: take handle, stop: take stop) = take first
@@ -1313,7 +1418,7 @@ fn renew_budget(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
             fail("certs law: the Place stopped ordering")
         }
         let replied = serve(mut model, x, r, host.mono_ns(c))
-        let _ = channel.send(x.reply, Some(take replied))
+        let _ = channel.send(x.reply, Replied(take replied))
     }
     stop_place(take place)
     if let Some(what) = view model.violation {
@@ -1327,6 +1432,187 @@ fn renew_budget(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
     let span_ms = (model.order_times[ORDERS - 1u64] - started) / 1000000u64
     if ORDERS > PER_WINDOW * (span_ms / WINDOW_MS + 1u64) {
         fail("certs law: more new orders than the budget allows")
+    }
+    Ok(())
+}
+
+// ---- CERT-8: the carrier on a live loopback TLS peer ----
+// A seeded CA and a leaf for 127.0.0.1, so the roots' digest is fixed and the test's Tls
+// grant pins it.
+type Identity {
+    roots: Bytes,
+    chain: List[Bytes],
+    key: Secret
+}
+
+fn identity() -> Identity {
+    let v = provide.random(9050)
+    let mut ca_public: Bytes = list.with_capacity(65)
+    let ca_key = result.unwrap(secret.sign_key(P256, v, "sign(p256)", mut ca_public))
+    let issuer = std.x509_build.Issuer(key: take ca_key, public: take ca_public,
+        common_name: string.from("certs carrier law CA"))
+    let mut authority: Bytes = list.new()
+    result.unwrap(std.x509_build.ca_p256(mut authority, issuer, v, 1, option.unwrap(
+        std.time.from_unix_ms(0)), option.unwrap(std.time.from_unix_ms(4102444800000))))
+    let mut roots: Bytes = list.new()
+    result.unwrap(std.pem.write(mut roots, Certificate, authority, 65536))
+    let mut public: Bytes = list.with_capacity(65)
+    let key = result.unwrap(secret.sign_key(P256, v, "tls_serve sign(p256)", mut public))
+    let mut sans: List[std.x509_build.San] = list.new()
+    list.push(mut sans, Address(std.net.LOCALHOST_V4))
+    let mut leaf: Bytes = list.new()
+    result.unwrap(std.x509_build.leaf_p256(mut leaf, issuer, v, public, 2, string.from("127.0.0.1"),
+        sans, option.unwrap(std.time.from_unix_ms(0)), option.unwrap(std.time.from_unix_ms(
+        4102444800000))))
+    let mut chain: List[Bytes] = list.new()
+    list.push(mut chain, take leaf)
+    Identity(roots: take roots, chain: take chain, key: take key)
+}
+
+type Asking: send {
+    line: certs.Line,
+    tasks: Tasks,
+    x: certs.Exchange
+}
+
+fn asking(take job: Asking) -> certs.Carried waits {
+    let Asking(line: take line, tasks: tasks, x: take x) = take job
+    carried_by(take line, tasks, take x)
+}
+
+fn exchange_to(verb: certs.Verb, url: String, body: Bytes) -> certs.Exchange {
+    let (reply, _): (Sender[certs.Carried], Receiver[certs.Carried]) = channel.new(1u64)
+    certs.Exchange(step: None, id: list.new(), lookup: false, verb: verb, url: string.from(url),
+        body: clone(body), reply: take reply)
+}
+
+fn head_end(read: Bytes) -> Option[u64] {
+    let n = list.len(read)
+    if n < 4u64 {
+        return None
+    }
+    for i in 0u64 .. n - 3u64 {
+        if read[i] == b'\r' && read[i + 1u64] == b'\n' && read[i + 2u64] == b'\r' && read[i +
+            3u64] == b'\n' {
+            return Some(i + 4u64)
+        }
+    }
+    None
+}
+
+// One exchange against a TLS peer on 127.0.0.1: the carrier sends `x` (whose URL path is
+// `at`) over `line`, the peer reads the whole request (its head and `body_len` body
+// bytes) and then writes `response`, or closes without a byte when it is None.
+// Returns the request bytes the peer read and what the carrier answered.
+fn against_peer(n: Net, tasks: Tasks, take line: certs.Line, verb: certs.Verb, at: String,
+    body: Bytes, response: Option[Bytes]) -> (Bytes, certs.Carried) waits {
+    let me = identity()
+    let (take opened, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 1u16))
+    let mut listener = take opened
+    let mut url = string.from("https://127.0.0.1:")
+    string.push_u64(mut url, int.widen(addr.port))
+    string.push(mut url, at)
+    let mut trusted = take line
+    trusted.trust = Roots(clone(me.roots))
+    let client = task.spawn(tasks, bytes 67108864u64, Asking(line: take trusted, tasks: tasks,
+        x: exchange_to(verb, url, body)), asking)
+    let (socket, _) = result.unwrap(host.accept(mut listener, Never))
+    let hello = result.unwrap(tls.hello(take socket, Never))
+    let mut alpn: List[String] = list.new()
+    list.push(mut alpn, string.from("http/1.1"))
+    let (take r, take w, _) = result.unwrap(tls.accept(take hello, me.chain, me.key, alpn, Never))
+    let mut read_half = take r
+    let mut write_half = take w
+    let mut request: Bytes = list.with_capacity(65536u64)
+    loop {
+        if let Some(end) = head_end(request) {
+            if list.len(request) >= end + list.len(body) {
+                break
+            }
+        }
+        if result.unwrap(host.recv_bounded(mut read_half, mut request, 4096u64, Never)) == 0u64 {
+            break
+        }
+    }
+    if let Some(written) = view response {
+        let empty: Bytes = list.new()
+        let _ = result.unwrap(host.send_pair(mut write_half, written, empty, Never))
+    }
+    let _ = take read_half
+    let _ = take write_half
+    let carried = result.unwrap(task.join(take client))
+    (take request, take carried)
+}
+
+// CERT-8, RFC 9110 section 10.2.3: a Retry-After HTTP-date is a wait from the line's
+// clock. Oracle: the RFC's example date, Fri, 31 Dec 1999 23:59:59 GMT, is
+// 946684799000 ms after the epoch, and the clock reads one minute before it.
+@test
+fn certs_carrier_reads_retry_after_date(c: Clock, tasks: Tasks, n: Net) -> Result[(), ()] waits {
+    let (fixed, hand) = provide.clock(0, 946684739000)
+    let line = certs.Line(net: n, clock: fixed, trust: System, wait_ms: 10000u64)
+    let empty: Bytes = list.new()
+    let (_, carried) = against_peer(n, tasks, take line, Fetch, "/directory", empty, Some(
+        string.into_bytes(string.from(
+        "HTTP/1.1 503 Service Unavailable\r\nRetry-After: Fri, 31 Dec 1999 23:59:59 GMT\r\nContent-Length: 0\r\n\r\n"))))
+    let _ = take hand
+    let Replied(reply) = carried else {
+        fail("certs law: a 503 with a Retry-After date was not a Reply")
+    }
+    if reply.status != 503u16 || reply.retry_after_ms != Some(60000u64) {
+        fail("certs law: the Retry-After date was not read as one minute")
+    }
+    Ok(())
+}
+
+// CERT-8: a peer that reads the whole request and closes without answering may have
+// acted on it, so the answer is Doubt; a connect that is refused wrote no byte, so the
+// answer is Unsent.
+@test
+fn certs_carrier_doubt_and_unsent(c: Clock, tasks: Tasks, n: Net) -> Result[(), ()] waits {
+    let body = string.into_bytes(string.from("{\"protected\":\"e30\"}"))
+    let line = certs.Line(net: n, clock: c, trust: System, wait_ms: 10000u64)
+    let (request, carried) = against_peer(n, tasks, take line, Submit, "/finalize/1", body, None)
+    if list.len(request) == 0u64 {
+        fail("certs law: the silent peer read no request")
+    }
+    let Doubt = carried else {
+        fail("certs law: a request read and never answered was not Doubt")
+    }
+    let mut url = string.from("https://127.0.0.1:")
+    string.push_u64(mut url, int.widen(refused_port(n)))
+    string.push(mut url, "/finalize/1")
+    let refused = certs.Line(net: n, clock: c, trust: System, wait_ms: 10000u64)
+    let Unsent = carried_by(take refused, tasks, exchange_to(Submit, url, body)) else {
+        fail("certs law: a refused connect was not Unsent")
+    }
+    Ok(())
+}
+
+// CERT-8, RFC 8555 section 6.2: a Submit is a POST of exactly its body as
+// application/jose+json.
+@test
+fn certs_carrier_submit_is_jose_post(c: Clock, tasks: Tasks, n: Net) -> Result[(), ()] waits {
+    let body = string.into_bytes(string.from(
+        "{\"protected\":\"eyJhbGciOiJFUzI1NiJ9\",\"payload\":\"\",\"signature\":\"c2ln\"}"))
+    let line = certs.Line(net: n, clock: c, trust: System, wait_ms: 10000u64)
+    let (request, carried) = against_peer(n, tasks, take line, Submit, "/new-order", body, Some(
+        string.into_bytes(string.from("HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n"))))
+    let Replied(reply) = carried else {
+        fail("certs law: an answered Submit was not a Reply")
+    }
+    let Some(end) = head_end(request) else {
+        fail("certs law: the peer read no request head")
+    }
+    let Some(head) = string.view_utf8(list.slice(request, 0u64, end)) else {
+        fail("certs law: the request head is not UTF-8")
+    }
+    let mut lowered = string.new()
+    string.push_lower(mut lowered, head)
+    if reply.status != 201u16 || !string.starts_with(head, "POST /new-order HTTP/1.1\r\n") ||
+        !string.contains(lowered, "\r\ncontent-type: application/jose+json\r\n") || list.slice(
+        request, end, list.len(request)) != body {
+        fail("certs law: a Submit did not arrive as a JOSE POST of its body")
     }
     Ok(())
 }
