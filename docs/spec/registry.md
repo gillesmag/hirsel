@@ -528,11 +528,16 @@ accept no trailer. Success returns `[checkpoint_origin,leaf_index,first_head_siz
 using a committed head, with null root for a rebind. An authenticated repeat returns the
 same locator. Use 403 for authority, 409 for label or predecessor conflicts, 422 for invalid
 input, 413 for size caps and 503 for a temporarily unavailable service or uncertain outcome.
-For a configured byte limit the submission decoder returns `["too-large",setting,decimal_limit]`.
-The publishing CLI reports that limit and the submission's encoded byte length.
-A check worker's `Limit(Cpu)`, `Limit(Memory)` and `Limit(Output)` return 413 with the bodies
-`["limit.cpu"]`, `["limit.memory"]` and `["limit.output"]`, respectively. These are
-per-submission caps. `Limit(Wall)` returns 503 with `["unavailable"]` because host contention
+Every 413 from the writer is `["too-large",limit,decimal_value]`. `limit` names the setting
+that refused the submission, such as `host.registry.max_body`, `host.registry.upload.*` or
+`host.registry.check.*`, or a fixed protocol bound: `registry.submit.metadata_bytes` and
+`registry.submit.osv_bytes` (1 MiB each), or `registry.log.entry_bytes` (65535). A check
+worker's `Limit(Cpu)`, `Limit(Memory)`, `Limit(Output)` and `Limit(Input)` name
+`host.registry.check.cpu_seconds`, `memory_bytes`, `output_bytes` and `history_bytes`. These are
+per-submission caps. The publishing CLI reports the limit, its value and the submission's encoded
+byte length. A 413 with any other body comes from a layer in front of the writer, such as an
+edge body cap. The CLI reports it as a size refusal with the byte length and the first 200 bytes
+of that body. `Limit(Wall)` returns 503 with `["unavailable"]` because host contention
 can exhaust the wall budget. A §2 `Internal` refusal returns 500 with `["internal"]` and
 writes nothing.
 With a workspace, preflight the entire requested member graph for cycles, unpublishable names

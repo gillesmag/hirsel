@@ -164,40 +164,17 @@ pub(super) fn submit(
         .take(REPLY_LIMIT as u64 + 1)
         .read_to_end(&mut reply)
         .map_err(|_| format!("{origin}: could not read submit reply (HTTP {status})"))?;
+    // A front layer's 413 page can exceed the writer's reply bound; only its head is quoted.
+    if status == 413 {
+        return Err(size_refusal(&origin, size, &reply).into());
+    }
     if reply.len() > REPLY_LIMIT {
         return Err(format!("{origin}: oversized submit reply (HTTP {status})").into());
     }
     if status != 200 {
-        if status == 413 {
-            if let Ok((tag, setting, limit)) =
-                serde_json::from_slice::<(String, String, String)>(&reply)
-                && tag == "too-large"
-                && matches!(
-                    setting.as_str(),
-                    "host.registry.upload.total_bytes"
-                        | "host.registry.upload.frame_bytes"
-                        | "host.registry.max_body"
-                )
-                && let Some(limit) = decimal(&limit)
-            {
-                return Err(format!(
-                    "{origin}: submission is {size} bytes, {setting} limit {limit} bytes (HTTP 413)"
-                )
-                .into());
-            }
-            if reply.is_empty() || reply == br#"["too-large"]"# {
-                return Err(format!("{origin}: submission is {size} bytes, server refused its size without specifying a limit (HTTP 413)").into());
-            }
-            for reason in ["limit.cpu", "limit.memory", "limit.output"] {
-                if reply == format!("[{reason:?}]").as_bytes() {
-                    return Err(format!("{origin}: {reason} (HTTP 413)").into());
-                }
-            }
-        }
         let reason = match status {
             403 => "unauthorized",
             409 => "conflict",
-            413 => return Err(format!("{origin}: invalid submit refusal (HTTP 413)").into()),
             422 => "invalid-input",
             503 => "unavailable",
             _ => return Err(format!("{origin}: unexpected submit HTTP {status}").into()),
@@ -224,6 +201,23 @@ pub(super) fn submit(
         head_size,
         root,
     })
+}
+
+/// A writer refusal names its limit as `["too-large",key,decimal]`. A 413 from a layer in front
+/// of the writer (edge, proxy or HTTP server) carries its own body, which is quoted.
+fn size_refusal(origin: &dyn std::fmt::Display, size: u64, reply: &[u8]) -> String {
+    if let Ok((tag, key, limit)) = serde_json::from_slice::<(String, String, String)>(reply)
+        && tag == "too-large"
+        && !key.is_empty()
+        && let Some(limit) = decimal(&limit)
+    {
+        return format!("{origin}: submission is {size} bytes; {key} limit {limit} exceeded (HTTP 413)");
+    }
+    let head = &reply[..reply.len().min(200)];
+    format!(
+        "{origin}: submission is {size} bytes; refused for size before the registry writer (HTTP 413, body {:?})",
+        String::from_utf8_lossy(head)
+    )
 }
 
 impl Receipt {

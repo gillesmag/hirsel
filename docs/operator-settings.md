@@ -554,7 +554,7 @@ Registry binds this `u64` at registry startup. Positive bytes. Aggregate compres
 
 ## `host.registry.check.cpu_seconds`
 
-Registry binds this `u64` at registry startup. Positive CPU seconds per isolated check, below the signed host counter limit. Defaults to 10.
+Registry binds this `u64` at registry startup. Positive CPU seconds per isolated check, below the signed host counter limit. Defaults to 20.
 
 <a id="host-registry-check-memory-bytes"></a>
 
