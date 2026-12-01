@@ -252,8 +252,8 @@ pub fn dev_fixture(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Ar
     }
     let reg = code.describe(dev_fixture_registration)
     let schema = code.describe(dev_fixture_schema)
-    main(a, process, errors, tasks, c, reg, schema, scoped fn(take stop: Receiver[()]) -> Result[
-        Ended, MainError] waits {
+    main(a, process, errors, tasks, c, reg, schema, scoped fn() -> Result[PlaceConfig[
+        DevFixtureGrant, DevFixtureTables, ()], MainError] {
         let grants: Grants[DevFixtureGrant, DevFixtureTables, ()] = Grants(attempt: Some(Mint(
             seed: (), mint: dev_fixture_grant, mint_bytes: 65536u64, mint_steps: DEFAULT_STEPS)),
             call: None, claim: None, bind: Some(Mint(seed: (), mint: dev_fixture_bind,
@@ -269,6 +269,9 @@ pub fn dev_fixture(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Ar
             4096u64, 65536u64)), grants: Some(take grants), triggers: Some(TriggerConfig(
             entries: dev_fixture_entries(), author: store.Caller(issuer: 0u8,
             subject: list.new()))), idle: None)
+        Ok(take configured)
+    }, scoped fn(take configured: PlaceConfig[DevFixtureGrant, DevFixtureTables, ()],
+        take stop: Receiver[()]) -> Result[Ended, MainError] waits {
         Ok(operate_report(take configured, take stop, result.unwrap(status_root()), None,
             errors) ?=> Start)
     })

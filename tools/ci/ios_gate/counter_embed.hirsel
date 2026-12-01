@@ -16,8 +16,7 @@ pub fn main(store_dir: Dir, args: Args, process: Process, errors: Stderr, clock:
     random: Random, tasks: Tasks, net: Net) -> Result[(), Exit] waits {
     let register = code.describe(place)
     let declare = code.describe(counter.schema)
-    runner.main(args, process, errors, tasks, clock, register, declare, scoped fn(
-        take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+    runner.main(args, process, errors, tasks, clock, register, declare, scoped fn() -> Result[runner.PlaceConfig[(), store.Table[u64, u64], ()], runner.MainError] waits {
         let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
         session.n_pool = 4194304u64
         session.n_relay = 262144u64
@@ -44,6 +43,8 @@ pub fn main(store_dir: Dir, args: Args, process: Process, errors: Stderr, clock:
             triggers: None,
             idle: None,
         )
+        Ok(take config)
+    }, scoped fn(take config: runner.PlaceConfig[(), store.Table[u64, u64], ()], take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
         Ok(runner.operate_report(take config, take stop, result.unwrap(runner.status_root()), None,
             errors) ?=> Start)
     })

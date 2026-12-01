@@ -1004,16 +1004,6 @@ pub fn activation_version(db: store.Db) -> Result[u64, store.Error] waits {
 
 pub type MainError: send = Usage(Exit) | Start(StartError)
 
-pub fn main[G: send, H: shareable + inert + send](_a: Args, process: Process, errors: Stderr,
-    tasks: Tasks, clock: Clock, place: StaticFn[fn(mut Registry[G, H]) -> Result[(),
-    RegisterError]], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
-    start_server: scoped fn(take Receiver[()]) -> Result[Ended, MainError] waits) -> Result[(),
-    Exit] waits {
-    launch_with(launch_env(), place, clock, schema, scoped fn() -> Result[(), Exit] waits {
-        serve_main(process, errors, tasks, start_server)
-    })
-}
-
 // The first branch precedes the caller's ordinary serve callback, including its
 // store open, listener and every capability use. No n_place runtime argument.
 pub fn launch_server[G: send, H: shareable + inert + send](_a: Args, clock: Clock, place: StaticFn[

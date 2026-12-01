@@ -18,7 +18,7 @@ pub fn replay() -> runner.ReplayEntry[(), ()] {
 pub fn main(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, process: Process,
     errors: Stderr) -> Result[(), Exit] waits {
     runner.main(a, process, errors, tasks, c, code.describe(place), code.describe(schema),
-        scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+        scoped fn() -> Result[runner.PlaceConfig[(), (), ()], runner.MainError] waits {
         let configured: runner.PlaceConfig[(), (), ()] = runner.PlaceConfig(startup: None,
             backing: runner.disk_backing(d), sizes: store.default_settings(),
             selection: runner.launch_selection(a) ?=> Usage, place: code.describe(place),
@@ -29,6 +29,9 @@ pub fn main(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, pro
             stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
             ingress_fixture.binding()), grants: Some(ingress_fixture.bind_grants()), triggers: None,
             idle: None)
+        Ok(take configured)
+    }, scoped fn(take configured: runner.PlaceConfig[(), (), ()], take stop: Receiver[()]) ->
+        Result[runner.Ended, runner.MainError] waits {
         Ok(runner.operate_report(take configured, take stop, result.unwrap(runner.status_root()),
             None, errors) ?=> Start)
     })

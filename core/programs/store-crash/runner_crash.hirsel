@@ -122,8 +122,7 @@ fn hold_install(mut phase: store.Migration) -> Result[(), store.Error] {
 // H4 uses the same registry and durable counter as the W2 crash scenarios.
 pub fn host_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, process: Process,
     errors: Stderr) -> Result[(), Exit] waits {
-    let serve = scoped fn(take stopping: Receiver[()]) -> Result[runner.Ended,
-        runner.MainError] waits {
+    let configure = scoped fn() -> Result[runner.PlaceConfig[(), Hd, ()], runner.MainError] {
         let mut wire = runner.wire_defaults(131072u64, std.http_origin.native_origin())
         wire.n_pool = 4194304u64
         wire.socket.max_frame = 131072u64
@@ -144,18 +143,22 @@ pub fn host_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, 
             random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
             runner_fixtures.ingress.binding()), grants: Some(runner_fixtures.ingress.bind_grants()),
             triggers: None, idle: None)
+        Ok(take config)
+    }
+    let serve = scoped fn(take config: runner.PlaceConfig[(), Hd, ()], take stopping: Receiver[
+        ()]) -> Result[runner.Ended, runner.MainError] waits {
         let ended = runner.operate_report(take config, take stopping, result.unwrap(
             runner.status_root()), None, errors) ?=> Start
         Ok(ended)
     }
-    runner.main(argv, process, errors, tasks, c, code.describe(place), code.describe(schema), serve)
+    runner.main(argv, process, errors, tasks, c, code.describe(place), code.describe(schema),
+        configure, serve)
 }
 
 // T1's executable uses a smaller configured allowance than its hosted recipe.
 pub fn identity_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net,
     process: Process, errors: Stderr) -> Result[(), Exit] waits {
-    let serve = scoped fn(take stopping: Receiver[()]) -> Result[runner.Ended,
-        runner.MainError] waits {
+    let configure = scoped fn() -> Result[runner.PlaceConfig[(), Hd, ()], runner.MainError] {
         let n_place = 524288u64
         let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
         wire.n_pool = 4194304u64
@@ -171,11 +174,16 @@ pub fn identity_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: N
             random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
             runner_fixtures.ingress.binding()), grants: Some(runner_fixtures.ingress.bind_grants()),
             triggers: None, idle: None)
+        Ok(take config)
+    }
+    let serve = scoped fn(take config: runner.PlaceConfig[(), Hd, ()], take stopping: Receiver[
+        ()]) -> Result[runner.Ended, runner.MainError] waits {
         let ended = runner.operate_report(take config, take stopping, result.unwrap(
             runner.status_root()), None, errors) ?=> Start
         Ok(ended)
     }
-    runner.main(argv, process, errors, tasks, c, code.describe(place), code.describe(schema), serve)
+    runner.main(argv, process, errors, tasks, c, code.describe(place), code.describe(schema),
+        configure, serve)
 }
 
 // A client verdict: empty when every call was answered as expected.

@@ -314,15 +314,17 @@ pub fn bucket_main(c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, proces
     if has_flag(argv, "--hold") {
         return bucket_hold(argv, key, c, r, tasks, n, input, out)
     }
-    let serve = scoped fn(take stopping: Receiver[()]) -> Result[runner.Ended,
-        runner.MainError] waits {
-        let config = bucket_config(argv, key, c, r, tasks, n) ?=> Usage
+    let configure = scoped fn() -> Result[runner.PlaceConfig[(), Hd, ()], runner.MainError] {
+        Ok(bucket_config(argv, key, c, r, tasks, n) ?=> Usage)
+    }
+    let serve = scoped fn(take config: runner.PlaceConfig[(), Hd, ()], take stopping: Receiver[
+        ()]) -> Result[runner.Ended, runner.MainError] waits {
         let ended = runner.operate_report(take config, take stopping, result.unwrap(
             runner.status_root()), None, errors) ?=> Start
         Ok(ended)
     }
     runner.main(argv, process, errors, tasks, c, code.describe(bucket_place), code.describe(schema),
-        serve)
+        configure, serve)
 }
 
 // §12.4 uses the live Process grant, including under the crash adapter's
@@ -334,8 +336,7 @@ pub fn stop_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Std
     if scenario == "runner-stop-early" {
         result.unwrap(stdout.write(out, "EARLY"))
         host.stopped(process)
-        let start = scoped fn(take stopping: Receiver[()]) -> Result[runner.Ended,
-            runner.MainError] waits {
+        let configure = scoped fn() -> Result[runner.PlaceConfig[(), Hd, ()], runner.MainError] {
             let mut wire = runner.wire_defaults(131072u64, std.http_origin.native_origin())
             wire.n_pool = 4194304u64
             let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(startup: None,
@@ -354,12 +355,16 @@ pub fn stop_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Std
                 random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
                 runner_fixtures.ingress.binding()), grants: Some(
                 runner_fixtures.ingress.bind_grants()), triggers: None, idle: None)
+            Ok(take config)
+        }
+        let start = scoped fn(take config: runner.PlaceConfig[(), Hd, ()], take stopping: Receiver[
+            ()]) -> Result[runner.Ended, runner.MainError] waits {
             let ended = runner.operate_report(take config, take stopping, result.unwrap(
                 runner.status_root()), None, errors) ?=> Start
             Ok(ended)
         }
         return runner.main(argv, process, errors, tasks, c, code.describe(place), code.describe(
-            schema), start)
+            schema), configure, start)
     }
     if phase == "init" {
         let mut db = result.unwrap(store.open(tasks, d, c, r, options()))
@@ -372,8 +377,7 @@ pub fn stop_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Std
             runner.MainError] waits {
             Ok(freeze_until_stop(d, c, r, tasks, out, n, take stopping, twice))
         }
-        return runner.main(argv, process, errors, tasks, c, code.describe(place), code.describe(
-            schema), start)
+        return runner.serve_main(process, errors, tasks, start)
     } else {
         deadline_reopen(d, c, r, tasks, argv)
     }

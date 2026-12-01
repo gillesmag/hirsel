@@ -67,8 +67,8 @@ pub fn cold_replay() -> runner.ReplayEntry[(), ColdHandles] {
 
 pub fn cold_wake_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net,
     process: Process, errors: Stderr) -> Result[(), Exit] waits {
-    let serve = scoped fn(take stopping: Receiver[()]) -> Result[runner.Ended,
-        runner.MainError] waits {
+    let configure = scoped fn() -> Result[runner.PlaceConfig[(), ColdHandles, ()],
+        runner.MainError] {
         let mut wire = runner.wire_defaults(131072u64, std.http_origin.native_origin())
         wire.n_pool = 4194304u64
         wire.socket.max_frame = 131072u64
@@ -86,10 +86,14 @@ pub fn cold_wake_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: 
             mint_steps: runner.DEFAULT_STEPS)), call: None, claim: None, bind: None)),
             triggers: Some(runner.TriggerConfig(entries: cold_entries(), author: store.Caller(
             issuer: 0u8, subject: list.new()))), idle: None)
+        Ok(take config)
+    }
+    let serve = scoped fn(take config: runner.PlaceConfig[(), ColdHandles, ()],
+        take stopping: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
         let ended = runner.operate_report(take config, take stopping, result.unwrap(
             runner.status_root()), None, errors) ?=> Start
         Ok(ended)
     }
     runner.main(argv, process, errors, tasks, c, code.describe(cold_place), code.describe(
-        cold_schema), serve)
+        cold_schema), configure, serve)
 }

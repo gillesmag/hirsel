@@ -718,6 +718,14 @@ def runner_wake_report(args, work, engine, row, base, store, dir_for):
             diagnostic += armed.stderr.decode(errors='replace')
         row(engine=engine, law=f'wake_report_{mode}', passed=passed,
             result={'status': code, 'frames': [r.hex() for r in reports], 'stderr': diagnostic})
+    # The mode is the place's serving argument and its serve callback refuses a launch
+    # without one (2). A standalone install reads no serving argument, so it installs
+    # over the store `clean` left; a plain start still refuses.
+    for law, argv, exit_code in (('install_without_serving_args', ['--hirsel-install'], 0),
+                                 ('serve_without_serving_args', [], 2)):
+        result = run_case(f'wake-report:{law}', engine, [str(child), *argv], capture_output=True)
+        row(engine=engine, law=law, passed=result.returncode == exit_code,
+            result={'status': result.returncode, 'stderr': result.stderr.decode(errors='replace')})
 
 
 def welcome_n_place(address):

@@ -138,9 +138,13 @@ pub fn main(directory: Dir, web: Dir, net: Net, clock: Clock, random: Random, ta
         code.describe(serve))? else {
         return Ok(())
     }
-    runner.serve_main(process, errors, tasks,
-        scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
-        let config = configuration(directory, web, net, clock, random, tasks, args)?
+    runner.serve_place(process, errors, tasks, scoped fn() -> Result[runner.PlaceConfig[
+        jwtbind.Grant, Tables, jwtbind.Grant], runner.MainError] waits {
+        configuration(directory, web, net, clock, random, tasks, args)
+    }, scoped fn(take configured: runner.PlaceConfig[jwtbind.Grant, Tables, jwtbind.Grant],
+        take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+        let mut config = take configured
+        serving(mut config, args)?
         Ok(runner.operate_report(take config, take stop, result.unwrap(runner.status_root()), None,
             errors) ?=> Start)
     })
@@ -150,19 +154,27 @@ fn serve(directory: Dir, web: Dir, net: Net, clock: Clock, random: Random, tasks
     args: Args, process: Process, errors: Stderr) -> Result[(), Exit] waits {
     runner.serve_main(process, errors, tasks,
         scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
-        let config = configuration(directory, web, net, clock, random, tasks, args)?
+        let mut config = configuration(directory, web, net, clock, random, tasks, args)?
+        serving(mut config, args)?
         Ok(runner.serve_installed(args, take config, take stop, result.unwrap(runner.status_root()),
             errors) ?=> Start)
     })
 }
 
+// The serving arguments: an install reads none of them.
+fn serving(mut config: runner.PlaceConfig[jwtbind.Grant, Tables, jwtbind.Grant], args: Args) ->
+    Result[(), runner.MainError] {
+    config.session.socket = std.wsock.defaults(websocket_origin(args) ?=> Usage)
+    Ok(())
+}
+
+// What an install and serving share.
 fn configuration(directory: Dir, web: Dir, net: Net, clock: Clock, random: Random, tasks: Tasks,
     args: Args) -> Result[runner.PlaceConfig[jwtbind.Grant, Tables, jwtbind.Grant],
     runner.MainError] waits {
     let selected = runner.launch_selection(args) ?=> Usage
-    let origin = websocket_origin(args) ?=> Usage
     let verifier = auth.local_verifier(net, clock, random, tasks)
-    let mut session = runner.wire_defaults(65536u64, take origin)
+    let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     session.site = Some(std.wsock.Site(dir: web, find: asset, sdk: true))
     Ok(runner.PlaceConfig(startup: None, backing: runner.disk_backing(directory),
         sizes: store.default_settings(), selection: take selected, place: code.describe(

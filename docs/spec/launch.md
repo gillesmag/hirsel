@@ -264,6 +264,14 @@ after `--` with `hirsel run`. The install runs `place` and `migrate`, validates
 both handle sets, commits the activation under the store lock, closes the store
 and exits. Start the executable again to serve.
 
+An install reads no serving argument. `runner.main` takes the place's
+`configure` callback, which builds the `PlaceConfig` an install and serving share,
+and its `serve` callback, which reads the arguments only serving needs and serves.
+A launch that only works on the store, that is a standalone, hosted or predecessor
+install, a store operation (launch word 20) or a prepare, runs `configure` and
+never `serve`. A place whose `serve` requires `--listen ADDR` therefore installs
+with `./place --hirsel-install` and still refuses a plain start without it.
+
 An install exits 0 whatever host the store belongs to: it skips the current-identity guard
 and writes its own release identity. That is right for a standalone place, and for a store a
 platform host serves it is right only when the identity is one the host keeps a record for.

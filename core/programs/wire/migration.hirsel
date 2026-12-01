@@ -50,7 +50,7 @@ pub fn main(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, pro
         return Ok(seed(d, c, random, tasks) ?=> |_| Exit(status: 1u8))
     }
     runner.main(a, process, errors, tasks, c, code.describe(place), code.describe(candidate_schema),
-        scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+        scoped fn() -> Result[runner.PlaceConfig[(), Handles, ()], runner.MainError] {
         let configured: runner.PlaceConfig[(), Handles, ()] = runner.PlaceConfig(startup: None,
             backing: runner.disk_backing(d), sizes: store.default_settings(),
             selection: runner.launch_selection(a) ?=> Usage, place: code.describe(place),
@@ -61,6 +61,9 @@ pub fn main(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, pro
             stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
             runner_fixtures.ingress.binding()), grants: Some(runner_fixtures.ingress.bind_grants()),
             triggers: None, idle: None)
+        Ok(take configured)
+    }, scoped fn(take configured: runner.PlaceConfig[(), Handles, ()], take stop: Receiver[()]) ->
+        Result[runner.Ended, runner.MainError] waits {
         Ok(runner.operate_report(take configured, take stop, result.unwrap(runner.status_root()),
             None, errors) ?=> Start)
     })

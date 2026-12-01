@@ -37,11 +37,17 @@ fn due_place(parent: Dir, wall: Clock, random: Random, tasks: Tasks, network: Ne
 
 pub fn wake_report_main(a: Args, process: Process, err: Stderr, d: Dir, c: Clock, r: Random,
     tasks: Tasks, n: Net) -> Result[(), Exit] waits {
-    let run = scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+    // The mode is the place's serving argument: an install needs none.
+    let configure = scoped fn() -> Result[runner.PlaceConfig[(), Hd, ()], runner.MainError] {
+        let mut settings = managed_settings(d, c, r, tasks, n, std.net.localhost(0u16), runner.Stop(
+            lag_ms: 0u64, grace_ms: 1000u64))
+        settings.selection = runner.launch_selection(a) ?=> Usage
+        Ok(take settings)
+    }
+    let run = scoped fn(take settings: runner.PlaceConfig[(), Hd, ()], take stop: Receiver[()]) ->
+        Result[runner.Ended, runner.MainError] waits {
         match args.get(a, 0u64) {
             Some(mode) if mode == "clean" => {
-                let settings = managed_settings(d, c, r, tasks, n, std.net.localhost(0u16),
-                    runner.Stop(lag_ms: 0u64, grace_ms: 1000u64))
                 let ended = runner.operate(take settings, take stop, result.unwrap(
                     runner.status_root()), None) ?=> Start
                 Ok(ended)
@@ -53,7 +59,8 @@ pub fn wake_report_main(a: Args, process: Process, err: Stderr, d: Dir, c: Clock
             _ => Error(Usage(Exit(status: 2u8))),
         }
     }
-    runner.main(a, process, err, tasks, c, code.describe(place), code.describe(schema), run)
+    runner.main(a, process, err, tasks, c, code.describe(place), code.describe(schema), configure,
+        run)
 }
 
 // L3 (§8): a Failed position re-sent k times runs its handler exactly once. A Failed

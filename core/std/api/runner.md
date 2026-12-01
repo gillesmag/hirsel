@@ -41,13 +41,20 @@ so they never cross sessions; deduplication across reconnects needs a binding.
 
 ## Running a place
 
-`runner.main(args, process, tasks, place, serve)` passes a stop receiver to
-`serve` on the normal launch path. Pass that receiver with the place config,
-status and optional phase watcher to `platform.serve`.
+`runner.main(args, process, errors, tasks, clock, place, schema, configure, serve)`
+takes two callbacks. `configure` builds the `PlaceConfig` that an install and
+serving share. `serve` gets that config and a stop receiver, reads the arguments only
+serving needs (a listen address, allowed origins, ingress proxies), sets them on
+the config and serves it. A launch that only works on the store runs `configure`
+and never `serve`: an install, a store dry run, verify or repair, or a prepare. So
+`./place --hirsel-install` needs no serving arguments, and a missing one is still
+refused when the place starts to serve. A place that answers describe through
+`runner.launch_factory` calls `runner.serve_place(process, errors, tasks, configure,
+serve)`, which is `runner.main` after its describe branch.
 The first [process stop](process.md) closes the channel and starts a graceful drain.
-Describe mode runs `place` before the serve callback or the stop task starts.
+Describe mode runs `place` before either callback or the stop task starts.
 
-**Restart and upgrade.** Pass `runner.launch_selection(args)` as
+**Restart and upgrade.** In `configure`, pass `runner.launch_selection(args)` as
 `PlaceConfig.selection`. A launch without options selects `Reopen`: the first start
 on an empty store runs genesis, and every later start of the same executable reopens
 the store at its current activation. A store is bound to the image that activated

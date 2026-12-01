@@ -158,8 +158,7 @@ pub fn main(
 ) -> Result[(), Exit] waits {
     let reg = code.describe(place_registration)
     let schema = code.describe(place_schema)
-    runner.main(a, process, errors, tasks, c, reg, schema, scoped fn(take stop: Receiver[()]) ->
-        Result[runner.Ended, runner.MainError] waits {
+    runner.main(a, process, errors, tasks, c, reg, schema, scoped fn() -> Result[runner.PlaceConfig[PlaceGrant, PlaceTables, PlaceSeed], runner.MainError]  {
         let listen_port = match args.get(a, 0u64) {
             Some(p) => parse_port(string.from(p)),
             None => 0u16,
@@ -201,6 +200,8 @@ pub fn main(
             triggers: None,
             idle: None,
         )
+        Ok(take cfg)
+    }, scoped fn(take cfg: runner.PlaceConfig[PlaceGrant, PlaceTables, PlaceSeed], take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
         Ok(runner.operate_report(take cfg, take stop, result.unwrap(runner.status_root()), None,
             errors) ?=> Start)
     })

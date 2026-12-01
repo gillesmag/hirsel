@@ -1,0 +1,54 @@
+// `configure` builds what an install and serving share; `serve` reads the
+// serving-only arguments and serves. A launch that only works on the store runs
+// `configure` and never `serve` (launch.md "Place activation").
+pub fn main[G: send, H: shareable + inert + send, S: send](_a: Args, process: Process,
+    errors: Stderr, tasks: Tasks, clock: Clock, place: StaticFn[fn(mut Registry[G, H]) -> Result[(),
+    RegisterError]], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    configure: scoped fn() -> Result[PlaceConfig[G, H, S], MainError] waits, serve: scoped fn(
+    take PlaceConfig[G, H, S], take Receiver[()]) -> Result[Ended, MainError] waits) -> Result[(),
+    Exit] waits {
+    launch_with(launch_env(), place, clock, schema, scoped fn() -> Result[(), Exit] waits {
+        serve_place(process, errors, tasks, configure, serve)
+    })
+}
+
+// `main` after its describe branch, for a place that answers describe itself
+// (`launch_factory`).
+pub fn serve_place[G: send, H: shareable + inert + send, S: send](process: Process, errors: Stderr,
+    tasks: Tasks, configure: scoped fn() -> Result[PlaceConfig[G, H, S], MainError] waits,
+    serve: scoped fn(take PlaceConfig[G, H, S], take Receiver[()]) -> Result[Ended,
+    MainError] waits) -> Result[(), Exit] waits {
+    let launch = launch_env()
+    serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[Ended,
+        MainError] waits {
+        let configured = configure()?
+        if !store_only(launch, configured.selection) {
+            return serve(take configured, take stop)
+        }
+        let status = status_root() ?=> |cap| Start(hosting_shortage(cap))
+        Ok(operate_report(take configured, take stop, status, None, errors) ?=> Start)
+    })
+}
+
+// An install (standalone, hosted or a dev predecessor's), a store operation or a
+// prepare: the launches `operate` finishes without serving.
+fn store_only(launch: LaunchEnv, selection: Selection) -> bool {
+    if let Some(_) = launch.install {
+        return true
+    }
+    if let Some(_) = launch.predecessor {
+        return true
+    }
+    if let Some(_) = launch.prepare {
+        return true
+    }
+    if operates(launch.store_op) {
+        return true
+    }
+    match selection {
+        Install(_) => true,
+        InstallAt(_, _) => true,
+        InstallFrom(_) => true,
+        _ => false,
+    }
+}
