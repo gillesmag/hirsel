@@ -78,7 +78,7 @@ These goals decide between designs. A rule that would break one of them is wrong
 | [SDK](sdk.md) | |
 | [Client kernel](CLIENT-SPEC.md) | |
 | [Registry](registry.md) | |
-| [Fleet](fleet.md) | FLT-1 to FLT-9 |
+| [Fleet](fleet.md) | FLT-1 to FLT-10 |
 | [Certs](certs.md) | CERT-1 to CERT-7 |
 | [Tenants](tenants.md) | TEN-1 to TEN-7 |
 | [Compute](compute.md) | COMP-1 to COMP-10 |

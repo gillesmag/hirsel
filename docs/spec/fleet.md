@@ -464,7 +464,8 @@ window:
   taken under another pin or address is refused and nothing changes. A host whose pin the
   roster does not hold fails the link handshake and gains no row. Law
   `fleet_invite_admits_only_the_invited_pin`.
-- **The host's link endpoint.** `hirsel fleet join --state HOSTSTATE --listen IP:PORT
+- **The host's link endpoint.** [FLT-10](#flt-10-a-host-runs-a-bucket-backed-place) specifies the
+  helper that takes this endpoint's place. `hirsel fleet join --state HOSTSTATE --listen IP:PORT
   --controller SEED` runs beside a platform host (`fleet_join/main`, installed as
   `libexec/hirsel/fleet_join`). SEED is the join seed an invitation printed.
   `HOSTSTATE/fleet` holds the host's link identity `key.der` (PKCS#8 P-256) and
@@ -883,3 +884,278 @@ start and passes the generations with the ingress rights
 
 Laws `certs_one_sender`, `challenge_any_host` and `key_never_clear_at_rest`
 ([Certs](certs.md#laws)).
+
+## FLT-10: A host runs a Bucket-backed Place
+
+Specified, not built. This section is the end-state for a production host that holds a
+Fleet Place: how the host learns which Place a group is, how the Place's bucket prefix and
+credentials reach the group's serving child, how a Place's prefix is erased, and how the
+host reaches the controller. Where it differs from FLT-4's "The host's link endpoint" and
+"Deploy and invite commands", from FLT-9's "What enrollment carries" and from RUNNER-SPEC
+§14.12, this section is the target and those describe the build it removes. No reader of
+an earlier order, seed, catalog row or launcher frame is kept: a host or controller that
+meets one refuses it, and the operator enrolls or deploys again.
+
+### The signed order names the Place
+
+An order's `Assignment` is `{ group, place, node, incarnation, generation }`. `place` is
+the Fleet's Place number, a `u64` above 0.
+
+- **Signed bytes.** `assignment_message(a)` is the ASCII context
+  `"hirsel platform assignment v2"`, one zero byte, then `node`, `incarnation`,
+  `generation` and `place` as u64 little-endian, the group name's byte length as u64
+  little-endian, and the name's UTF-8 bytes. `move_message` is the context
+  `"hirsel platform move v2"`, one zero byte, those fields in that order, then the claim
+  as RUNNER-SPEC §14.12.2 lays it out. The contexts differ from every other Fleet
+  message's, so a signature over the layout without `place` never verifies as one with
+  it. `reservation_message` is unchanged: a reservation holds slots for a group and names
+  no Store.
+- **The host records it.** `AssignAsk` and `MoveAsk` carry `place` beside the group. The
+  catalog transaction that accepts the order writes it on the group's
+  `platform.assignments` row. The Place number a link datagram carries outside the signed
+  bytes only routes the controller's answer; the host never reads it.
+- **One Place per group, one group per Place.** A group's first accepted order fixes its
+  Place for as long as the host's catalog holds the group. An order that names another
+  Place for that group, or a Place another group of this host holds, is refused
+  `Place(recorded)` and consumes no generation. So a group's recorded Store pair
+  (`GroupRow.store_claim`) and its move claim (`GroupRow.moved`) are always claims on one
+  prefix.
+- **Place numbers are not reused.** The controller never issues a deploy for a Place
+  number it has recorded as removed (see "Removing a Place"), as it never reuses a
+  `NodeId` (FLT-3). A prefix therefore holds at most one Store in the life of a Fleet.
+  The controller's Place table is keyed by number; it is not a fixed array of slots.
+
+Rejected: deriving the prefix from the group name (a group name is a key of one host's
+catalog and two hosts or two Fleets' groups may share it, so two Stores could meet in one
+prefix); a per-group prefix set by each host's operator (the same fact stated on every
+host, which drifts, and an unsigned source for the one value that decides which Store a
+claim lands on); reading the unsigned Place number from the datagram (the relay is
+untrusted).
+
+### The bucket's coordinates are pinned at enrollment
+
+The bucket's coordinates are public and have one source, the Fleet.
+
+- **The join seed** holds the controller's roster row, the Fleet's assignment public key
+  and the bucket coordinates the controller runs with (`fleet.bucket.endpoint`,
+  `fleet.bucket.aws_region`, `fleet.bucket.name`, `fleet.bucket.prefix`). A controller
+  with no bucket named writes an empty coordinate set.
+- **`hirsel host enroll NODE --seed SEED`** records the node number and the whole seed in
+  the catalog's `platform.node` row once, for the life of the catalog. `EnrollAsk`
+  carries the seed. The same node and seed again is a no-op. Any other is `Denied`. The
+  command takes no `--fleet-key`. Enrollment still moves public data only (FLT-9).
+- **A host sets no coordinate.** The settings it adds are `host.fleet.listen` (the link
+  endpoint's IP:PORT), and the bucket credentials: either `host.bucket.access` with
+  `host.bucket.key`, the access key id and the `Secret` source of the secret key, or
+  `host.bucket.cred`, a `Cred` source ([TLS-7](tls.md#tls-7-credential-grants)). None has
+  a default. Setting both credential forms refuses the host's start. The launcher reads
+  them as it reads `host.edge.*`.
+
+Rejected: `host.bucket.endpoint`, `.name` and `.prefix` as host settings mirroring
+`fleet.bucket.*`. A host whose prefix differed from the controller's would open a Store
+the controller never reads, and every move would end `NoHead` with nothing naming the
+cause.
+
+### The seat
+
+A **seat** is what the host gives a group's serving launch in place of a Store of the
+host's own: the `std.object.Bucket` of the group's Place, which is the enrolled
+coordinates with prefix `<prefix>place/<P>/`, the rights to use it, and the group's claim.
+
+- **Who has one.** A group whose `platform.assignments` row names a Place, on a host
+  whose enrolled seed names a bucket. A group with no accepted order has none and runs as
+  RUNNER-SPEC §14 describes. On a host whose seed names no bucket an order seats nothing,
+  the group runs on the host's own Store, and the controller binds no head for the Place.
+- **What the launch carries.** The catalog host composes the Bucket value and sends it
+  with every serving launch of a seated group, beside the move envelope (launch.md "The
+  move envelope"). The launcher adds the seat's rights to the child's rights descriptor,
+  in the shape that carries the edge KEK to `certs@1`
+  ([CERT-9](certs.md#cert-9-the-host-starts-certs1)): the bucket credentials read from
+  the host's credential source before the run starts, and one `Net` right that resolves
+  the endpoint's host name, connects to it on its port and trusts the system roots for
+  that name. The deploy preview shows the credential's source and policy, never its
+  value. The launch carries no other bucket right, and a launch with no seat carries
+  none.
+- **Only the runner takes it.** The group's `configure` returns `runner.seat(tuning)`,
+  where `tuning` is the fields of a Bucket backing that are the group's to choose
+  (`lanes`, `level`, `op_ms`, `cache`). `runner.operate` takes the seat's Bucket,
+  credentials and `Net` from the launch and builds the backing from them and the tuning.
+  They are not parameters of the group's entry, and no value the group's code holds
+  names them: `runner.Backing` is opaque. A group's code therefore cannot sign a request
+  for its own prefix or any other Place's, although the credential is the Fleet's whole
+  bucket's.
+- **The claim.** The seat's claim is the launch's move envelope, taken from it and from
+  nothing else (RUNNER-SPEC §14.6): the Fleet's `Permit` while `GroupRow.moved` holds
+  one, the group's `Continue` afterwards, and own-claim recovery as FLT-2 gives it. A
+  seated launch with an empty envelope is a group's first deploy, and it creates the
+  Store at the prefix by the head's `If-None-Match: *` write.
+- **Refusals.** In a seated launch, a `configure` that returns any other backing ends the
+  child `Seated` before any Store is opened. In a launch with no seat, `runner.seat` ends
+  it `NoSeat`. A host that holds no credential source refuses the order `NoCredentials`
+  in the catalog transaction and consumes no generation, so the controller places the
+  group elsewhere.
+- **Rotation.** A static key is an entry grant: the child takes a new one at its next
+  start ([TLS-10](tls.md#tls-10-rotation)). A `Cred` refreshes inside the run as TLS-7
+  describes.
+
+Rejected: the seat's `Secret` and `Net` as grants of the group's own entry (the group's
+code would hold a credential for every Place of the Fleet, and confining it would need a
+credential per Place from the operator's identity service); coordinates or credentials in
+the group's own configuration (ambient to the group, and the host could not move it);
+credentials carried by a Fleet order (FLT-9: Fleet never carries a secret).
+
+### Removing a Place
+
+A Place's Store belongs to the Fleet. A host erases a Place's prefix only under a claim
+the Fleet signed for that purpose.
+
+- **The request.** `hirsel fleet remove --place P --state DIR [--wait[=DURATION]]
+  [--json]` asks the controller to remove Place P. The controller commits the Place as
+  `Removing` in `fleet@1`. From that commit it issues no deploy, move or permit for P
+  other than removal's. A Place whose row never bound a head is recorded `Removed` at
+  once.
+- **The order.** Removal is a move whose destination erases. The controller issues a
+  `Permit` over the head's pair (FLT-2) and signs `remove_message`: the context
+  `"hirsel platform remove v1"`, one zero byte, the assignment's fields, then the claim.
+  It sends the order to the Place's holder, or when that node is gone or draining to any
+  member that has the group registered. Removal reserves no slot. `RemoveAsk` applies it
+  on the host as `MoveAsk` applies a move: verified, bound to the incarnation and floored
+  by the group's generations. The transaction writes the claim on the group's row
+  (`GroupRow.removed`), marks the group `Retiring`, and owes the launcher a delete. The
+  host stops the group's serving child before it asks for the delete.
+- **The eraser.** `DeleteStore(name, store)` names either a directory, which the launcher
+  removes as it does today, or a seat with its removal claim. For a seat the launcher
+  starts the helper `store_erase` (package `store`, installed as
+  `libexec/hirsel/store_erase`) as an Execution with the seat's rights, a clock and
+  nothing else. The catalog host and the launcher hold no S3 client.
+  1. The eraser reads the head. With no head it lists the prefix, erases what the list
+     names, and reports done.
+  2. It writes the claim's `ORIGIN` frame on the head by conditional PUT, as a
+     destination's open does. A head that refuses the claim `Superseded` ends the eraser
+     with that answer and nothing is erased. A head at the pair this claim installed is
+     the eraser's own (a rerun). The eraser reads no other object of the Store.
+  3. It lists the prefix and erases every object but the head, repeating until a list
+     names the head alone. It erases the head last, then lists once more and erases what
+     that names.
+  Any failure ends the eraser with nothing reported.
+- **Why this is safe.** No object is erased before the eraser's claim is the head, so the
+  previous holder, wherever it runs, is `Deposed` before its Store loses a byte, and a
+  removal claim that lost the head to a later claim erases nothing. A deposed holder's
+  head write carries `If-Match` and fails on an absent head, so it cannot bring the Store
+  back. An entry it PUT late is an orphan in a prefix no Store will use again, which the
+  last list or the bucket's lifecycle policy removes. In a bucket with versioning or
+  object lock (FLT-6), an erase writes delete markers and the operator's lifecycle policy
+  expires the versions.
+- **Settlement.** The launcher answers `StoreDeleted(name)` when the eraser reported
+  done, and the host deletes the group's rows in that transaction. `Superseded` is
+  answered as `StoreKept(name)`: the host deletes the group's rows and owes nothing more.
+  With no answer the host asks again at every start (RUNNER-SPEC §14.5), and the rerun
+  presents the same claim. The controller settles removal as it settles a move, from the
+  head: an absent head under a `Removing` row commits `Removed`. A head at another pair
+  than removal's means the order did not land, and the controller issues removal's permit
+  again over that pair.
+- **A host alone never erases a seat.** Retiring a seated group on its host with disposal
+  `Delete` removes the host's directory for the group (its cache and local rows) and
+  leaves the prefix and the Place's row in `fleet@1` as they are. The Fleet deploys the
+  Place elsewhere or removes it.
+
+Rejected: an S3 client in the Rust launcher (a second implementation of signing, listing
+and the head's conditional write beside `std.object`); erasing from the catalog host (it
+would hold `Net` and a bucket credential, and it speaks to the launcher alone); erasing
+on the host's own decision under the group's `Continue` (a host partitioned from the
+Fleet could erase a Place the Fleet is moving); a tombstone frame on the head (a Store
+format change that buys nothing the claim does not already give).
+
+### The link endpoint is a helper the host starts
+
+The catalog host starts the link endpoint through the launcher, as it starts `certs@1`
+(CERT-9). No operator command runs beside the host.
+
+- **The helper.** `fleet_link/main` in package `fleet`, installed as
+  `libexec/hirsel/fleet_link`. Package `platform` imports nothing of `fleet` or `quic`:
+  the host knows the helper by its name in the product's helper table and by the frames
+  it already answers on the operator socket.
+- **When it runs.** On an enrolled host with `host.fleet.listen` set, from the end of
+  the host's reconciliation with its launcher until the host stops. The host passes the
+  node number, its incarnation and the enrolled seed's roster row as launch words. When
+  the helper ends, the host starts it again under its usual backoff. A host that restarts
+  finds the earlier incarnation's helper in the launcher's `Inventory`, ends it, and
+  starts one under the new incarnation.
+- **Its grants.** A clock and randomness; UDP bind on `host.fleet.listen` and UDP send;
+  connect to `operator.sock`; and a read-only view of `STATE/fleet`, which holds the link
+  identity `key.der` and `cert.der`. It holds no Fleet key and no bucket right.
+- **What it does.** What `fleet_join/main` does: it joins the roster under the node and
+  incarnation it was started with, passes each order to the host as `AssignAsk`,
+  `MoveAsk` or `RemoveAsk` and returns the host's answer to an assignment, repeats its
+  last answer to a resent order, and reports the host's `max_places`, which it reads with
+  `NodeAsk` once a second, every 100 ms. The host verifies every order, so the helper is
+  an untrusted relay like any other.
+- **Failures.** With no link identity in `STATE/fleet` the helper ends and `hirsel host
+  show` says `LinkIdentityMissing`. A helper crash changes no host state: the node's
+  incarnation is the catalog's, so every assignment and reservation stands.
+- **Deleted.** `hirsel fleet join`, `fleet_join/main`, `libexec/hirsel/fleet_join`, the
+  identity poll and the exit-75 rule.
+
+Rejected: moving the host's entry into package `fleet` (the one platform host image
+would be built from a host application, or a Fleet host and a lone host would run
+different images); a hook in `platform` that an outer entry fills (the entry that fills
+it is that same host application, and the catalog host would bind a UDP socket and run
+QUIC in the process that owns the catalog, where a link fault would end the host and
+raise the node's incarnation).
+
+### What this adds below userspace
+
+Three points reach below Fleet, and each slice that depends on one names it.
+
+1. **Seat rights reach the runner, not the entry.** Taking a `Secret`, a `Cred` and a
+   `Net` from the launch inside `runner.operate` is a way to receive authority that a
+   program's entry signature does not show, open to package `runner` alone. The
+   alternative that needs nothing new is the rejected one above: entry grants, with the
+   Fleet's whole bucket in the group's hands.
+2. **A head claim without an open.** The eraser writes an `ORIGIN` frame without opening
+   the Store. Package `store` exposes that step by itself for the eraser, with the proof
+   obligation that it is the step an open under `Permit` takes.
+3. **Place numbers never reused.** The Place number space is consumed by removal and the
+   controller's Place table is unbounded in number, bounded in live Places.
+
+### Implementation slices
+
+1. **Signed Place.** `Assignment.place`, the `v2` contexts, `AssignAsk` and `MoveAsk`
+   with the Place, the `platform.assignments` row, the one-Place rule, and the
+   controller's signer. Law `assignment_wake` (RUNNER-SPEC §14.7) gains: a signature
+   over the layout without `place` is `Denied`; a second Place for a group and a second
+   group for a Place are `Place(recorded)` with the generation floor unmoved. Law
+   `fleet_deploy_delivers_signed_order` runs on the new order. Depends on nothing.
+2. **Enrollment by seed.** The seed's bucket coordinates, `hirsel host enroll NODE
+   --seed`, `EnrollAsk` with the seed, the `platform.node` row. Law `node_incarnation`
+   gains: a second seed is `Denied` and the row is unchanged. Depends on nothing.
+3. **The link helper.** `fleet_link`, its start and restart by the host,
+   `host.fleet.listen`, and the deletions. Law `fleet-deploy-delivery` drives a host
+   that no operator command runs beside: a deploy starts the group; after the host
+   restarts, an order signed for the earlier incarnation is refused and one for the new
+   incarnation is taken without operator action; killing the helper leaves the
+   incarnation unchanged. Depends on slice 2 and on the launcher's helper start that
+   `certs@1` uses.
+4. **The seat.** The credential settings, the seat on the serving launch, the rights
+   descriptor's bucket rights, `runner.seat`, `Seated`, `NoSeat` and `NoCredentials`.
+   Law `fleet_host_seat_opens_under_claim`, in the `fleet-deploy-delivery` harness
+   against the in-process S3 stand-in the move laws use: a deployed group's head appears
+   at `<prefix>place/<P>/` and the controller binds it; a group whose `configure` returns
+   its own Bucket backing serves nothing and no object is written under any prefix; a
+   group entry that asks for the seat's rights as parameters fails admission. Depends on
+   slices 1 and 2, the rights descriptor, and point 1.
+5. **A move between two hosts.** No new mechanism. Law
+   `fleet_move_deposes_previous_holder` runs on two host processes with their launchers:
+   the source's child ends `Deposed`, the destination serves the rows the source
+   committed, and a destination restart before `PlaceOpened` recovers by own-claim.
+   Depends on slices 3 and 4.
+6. **Removal.** The Place table keyed by number, `Removing` and `Removed` in the kernel
+   and its abstract specification (K8), the remove command, `remove_message`,
+   `RemoveAsk`, `GroupRow.removed`, `DeleteStore` with a seat, `StoreKept`, the head
+   claim step in `store`, and `store_erase`. Law `fleet_remove_erases_only_under_claim`:
+   removal of a Place held on another host deposes that holder before the first erase and
+   leaves the prefix empty; an eraser killed after any erase finishes on the rerun; a
+   removal claim that meets a later head erases nothing and answers `StoreKept`; a deploy
+   for a removed Place number is refused; a host-local retire with `Delete` leaves every
+   object of the prefix. The kernel cases join `hirsel fleet sim` (T0). Depends on slices
+   1 and 4 and on points 2 and 3.
