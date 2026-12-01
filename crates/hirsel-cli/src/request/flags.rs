@@ -246,7 +246,8 @@ impl CompilerFlags {
                 // Routed before the request runs (`resident::submit`).
                 Opt::Resident => {}
                 Opt::Image(value) => flags.image_path = Some(PathBuf::from(value)),
-                Opt::Dependents(_)
+                Opt::DebugOut(_)
+                | Opt::Dependents(_)
                 | Opt::FixMaybe
                 | Opt::FixPlaceholder
                 | Opt::FleetHosts(_)

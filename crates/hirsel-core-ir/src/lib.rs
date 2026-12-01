@@ -1128,6 +1128,7 @@ hirsel_guard::install!();
 pub mod address;
 pub mod contain;
 pub mod coverage;
+pub mod debug_bundle;
 pub mod decode;
 pub mod extent;
 pub mod failure;

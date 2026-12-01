@@ -1,5 +1,6 @@
 //! Publication of native images and resident reuse of source positions.
 use std::path::Path;
+pub mod bundle;
 pub(crate) mod detached;
 pub(crate) mod positions;
 #[cfg(test)]

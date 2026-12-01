@@ -36,6 +36,7 @@ pub fn prepare_retained_assembly(
             edge.cold = false;
         }
         body.callable_parameters.clear();
+        body.debug = crate::debug_bundle::DebugRows::default();
     }
     (annex, module)
 }
@@ -76,6 +77,7 @@ struct SourceRows {
     cold_calls: Vec<bool>,
     cold_edges: Vec<bool>,
     callable_parameters: Vec<ValueId>,
+    debug: crate::debug_bundle::DebugRows,
 }
 
 impl RetainedSites {
@@ -89,6 +91,7 @@ impl RetainedSites {
                 let mut rows = Self::rows(&body);
                 rows.instructions = body.inst_anchors;
                 rows.callable_parameters = body.callable_parameters;
+                rows.debug = body.debug;
                 Some(rows)
             })
             .collect();
@@ -109,6 +112,7 @@ impl RetainedSites {
                 rows.instructions.clone_from(&body.inst_anchors);
                 rows.callable_parameters
                     .clone_from(&body.callable_parameters);
+                rows.debug.clone_from(&body.debug);
                 Some(rows)
             })
             .collect();
@@ -126,6 +130,7 @@ impl RetainedSites {
             cold_calls: body.calls.iter().map(|call| call.cold).collect(),
             cold_edges: body.edges.iter().map(|edge| edge.cold).collect(),
             callable_parameters: Vec::new(),
+            debug: crate::debug_bundle::DebugRows::default(),
         }
     }
 
@@ -192,6 +197,7 @@ impl RetainedSites {
             }
             body.callable_parameters
                 .clone_from(&rows.callable_parameters);
+            body.debug.clone_from(&rows.debug);
         }
         module
     }
@@ -239,6 +245,23 @@ pub fn retain(module: &Module, root: FuncId) -> (EncodedBody, Module) {
             .collect();
         body.callable_parameters.sort_unstable();
         body.callable_parameters.dedup();
+        body.debug.clone_from(&original.debug);
+        body.debug.map_locations(|location| match location {
+            crate::debug_bundle::DebugLocation::Value(value) => order
+                .values
+                .by_row
+                .get(value.index())
+                .copied()
+                .flatten()
+                .map(|value| crate::debug_bundle::DebugLocation::Value(ValueId(value))),
+            crate::debug_bundle::DebugLocation::Address(address) => order
+                .addresses
+                .by_row
+                .get(address.index())
+                .copied()
+                .flatten()
+                .map(|address| crate::debug_bundle::DebugLocation::Address(AddressId(address))),
+        });
     }
     for slot in &mut code.slots {
         if let Slot::External(f) = slot {

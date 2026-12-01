@@ -100,9 +100,10 @@ pub(crate) fn write_bounded(out: &mut impl Write, parts: &[&[u8]]) -> io::Result
 
 const MAGIC: &[u8; 8] = b"HCORE\0\0\0";
 /// A body record's envelope: `BODY_MAGIC VERSION head_len ir_len head ir_hash
-/// ir prefix_check ir_check address`. The address names everything before
-/// the IR, and `ir_hash` names the IR; a head read checks the prefix alone,
-/// a full read checks both parts.
+/// ir prefix_check ir_check address`. The IR part is the module and then its
+/// debug rows. The address names everything before the IR part, and `ir_hash`
+/// names the module alone; a head read checks the prefix alone, a full read
+/// checks both parts.
 const BODY_MAGIC: &[u8; 8] = b"HBODY\0\0\0";
 /// `BODY_MAGIC`, `VERSION` and the two lengths.
 const BODY_HEADER: usize = 28;
@@ -628,10 +629,15 @@ impl Store {
         hirsel_core_front::cost_scope!("non-check", "archive write and digest");
         ContentHash::of_parts(IR, [ir])
     }
-    /// A body record: `head`, then the encoded IR `ir`. Returns
-    /// its address, the IR's hash and the envelope.
-    pub(crate) fn frame_body(head: &[u8], ir: &[u8]) -> (ContentHash, ContentHash, Vec<u8>) {
-        let mut bytes = Vec::with_capacity(BODY_HEADER + head.len() + 32 + ir.len() + BODY_TRAILER);
+    /// A body record: `head`, then the encoded module `ir` and its encoded
+    /// debug rows. Returns its address, the module's hash and the envelope.
+    pub(crate) fn frame_body(
+        head: &[u8],
+        ir: &[u8],
+        rows: &[u8],
+    ) -> (ContentHash, ContentHash, Vec<u8>) {
+        let size = BODY_HEADER + head.len() + 32 + ir.len() + rows.len() + BODY_TRAILER;
+        let mut bytes = Vec::with_capacity(size);
         bytes.extend_from_slice(BODY_MAGIC);
         bytes.extend_from_slice(&VERSION.to_le_bytes());
         bytes.extend_from_slice(&(head.len() as u64).to_le_bytes());
@@ -642,6 +648,7 @@ impl Store {
         let ir_at = bytes.len();
         bytes.extend_from_slice(ir);
         let ir_hash = Self::ir_hash(&bytes[ir_at..]);
+        bytes.extend_from_slice(rows);
         let ir_len = (bytes.len() - ir_at) as u64;
         bytes[20..28].copy_from_slice(&ir_len.to_le_bytes());
         bytes[hash_at..ir_at].copy_from_slice(&ir_hash.0);

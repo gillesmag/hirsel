@@ -51,6 +51,7 @@ mod compact;
 mod compare;
 mod constants;
 mod control;
+mod debug_rows;
 mod depth_steps;
 mod editor;
 use editor::EditorType;
@@ -2296,6 +2297,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         }
         let v = self.return_operand(body);
         self.ret(v, body);
+        self.debug_bindings();
         self.frame_ceiling();
         // A private Runner call enters its checked adapter. The stub body
         // contains no source call from which to infer that adapter's effect.
@@ -2361,6 +2363,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         {
             self.install_entry_setup();
             self.block_order();
+            self.debug_rows();
             if self.fd.generics.is_empty() {
                 patterns::erase_arms(&self.e.module.types, &mut self.b, &self.patterns.erasures);
                 scalar_abi::finish_closed(&self.e.module, &mut self.b, self.has_work_code);

@@ -85,6 +85,7 @@ flags! {
     ExpectVerdict ["--expect-verdict"] "VERDICT" => "With --replay, require each selected test's replay to end with VERDICT.";
     Laws ["--laws"] => "Observe settled law verdicts in the recording build.";
     TapeOut ["--out"] "FILE" => "Create this private export file exclusively.";
+    DebugOut ["--out"] "FILE" => "Write the debug bundle to this file.";
     After ["--after"] "POSITION" => "Resume after the reported position.";
     Ready ["--ready"] => "Require fresh positive serving evidence.";
     Follow ["--follow"] => "Continue until interrupted or the event history has a gap.";

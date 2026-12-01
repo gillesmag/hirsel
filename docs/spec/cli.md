@@ -575,6 +575,10 @@ these differences:
 | `stopped` | The reason the build stopped after checking, or null. |
 | `reachable` | The walk from the entry: `bodies`, `declarations`, a `census` and the `first_stops` that ended it. |
 
+A build of a source package that delivers an executable also writes its
+[debug bundle](../debug-bundle.md) to the output path with `.hirsel-debug` added. The
+bundle is no part of the executable or of its code revision, and no build reads it.
+
 `hirsel build --recipe HASH --json` builds from a published recipe without
 checking source. Its `result` is `{ accepted, native }`.
 `hirsel build --emit recipe --json` publishes the recipe and does not build.
@@ -965,6 +969,12 @@ refusal's line, with its code, collection, field path, stored schema number, row
 and remedy ([STORE-SPEC §1.2](../../core/programs/store/STORE-SPEC.md) "The evolution
 plan"). Its headline, `SE101 accounts Account.bonus`, is the one the deploying release's
 rehearsal printed in its `rollback:` line.
+
+## Debug commands
+
+| Command | Result |
+|---|---|
+| `hirsel debug bundle [package-dir] --out FILE [--entry DEFINITION] [--target TRIPLE]` | Checks the package and writes the [debug bundle](../debug-bundle.md) of its entry to `FILE`. Prints the entry's code revision and `FILE` on one line. Builds nothing. |
 
 ## Tape commands
 

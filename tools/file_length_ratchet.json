@@ -80,9 +80,9 @@
     "reason": "h-release-1895"
   },
   "crates/hirsel-cli/src/request.rs": {
-    "lines": 1796,
-    "raise_revision": 17,
-    "reason": "self-edit-begin-source-2849: --source and --package-root"
+    "lines": 1167,
+    "raise_revision": 18,
+    "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },
   "crates/hirsel-core-driver/src/callable_variants.rs": {
     "lines": 1066,
@@ -138,9 +138,9 @@
     "reason": "git-deps-build-2704"
   },
   "crates/hirsel-core-driver/src/tests.rs": {
-    "lines": 2824,
-    "raise_revision": 3,
-    "reason": "runner-place-provenance-2819"
+    "lines": 2766,
+    "raise_revision": 4,
+    "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },
   "crates/hirsel-core-driver/src/tool_inputs.rs": {
     "lines": 1096,
@@ -184,9 +184,9 @@
     "lines": 1325
   },
   "crates/hirsel-core-front/src/body/mod.rs": {
-    "lines": 2878,
-    "raise_revision": 13,
-    "reason": "LANG11-ARM-JOIN-6282: arm join state and module"
+    "lines": 2881,
+    "raise_revision": 14,
+    "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },
   "crates/hirsel-core-front/src/body/patterns.rs": {
     "lines": 2299,
@@ -235,14 +235,14 @@
     "lines": 1167
   },
   "crates/hirsel-core-ir/src/ir.rs": {
-    "lines": 1556,
-    "raise_revision": 19,
-    "reason": "packing-p2b-s3-typed-export-loader-3340"
+    "lines": 1055,
+    "raise_revision": 21,
+    "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },
   "crates/hirsel-core-ir/src/lib.rs": {
     "lines": 1157,
-    "raise_revision": 6,
-    "reason": "packing-p2-hot-abi-3281"
+    "raise_revision": 7,
+    "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },
   "crates/hirsel-core-ir/src/normal.rs": {
     "lines": 1162,

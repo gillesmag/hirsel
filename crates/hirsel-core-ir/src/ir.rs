@@ -716,6 +716,10 @@ pub struct Body {
     /// The blobs this body roots (MEM-4): each root's type, as a place row, and
     /// the `W` its blob records.
     pub compact_roots: Vec<CompactRoot>,
+    /// An authored body's statements and bindings. No engine reads them, and
+    /// neither the normal form nor a module's serialization holds them.
+    #[serde(skip)]
+    pub debug: crate::debug_bundle::DebugRows,
 }
 
 /// One blob root a body creates: `build_in` or `build_stream_in` of `ty`, whose

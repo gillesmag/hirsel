@@ -36,6 +36,13 @@ pub(crate) fn ir_hash(module: &Module, scratch: &mut Vec<u8>) -> io::Result<Cont
     Ok(Store::ir_hash(scratch))
 }
 
+/// A body record's IR part: the module, then its debug rows.
+fn decode_ir(part: &[u8]) -> Option<Module> {
+    let (mut module, rows) = encoding::read_fixed_prefix::<Module>(part).ok()?;
+    hirsel_core_ir::debug_bundle::DebugRows::put(&mut module, decode(rows)?)?;
+    Some(module)
+}
+
 // Borrow the native result tables for output. No cloned IR, resolver scratch or text.
 // Sites are canonical: each site with an anchor names it by its position in `anchors`.
 #[derive(Serialize)]
@@ -238,8 +245,8 @@ impl DefinitionProduct {
         Ok(())
     }
     /// The body record (`DiskCheck`): its head, then the serialization of
-    /// the module the emitter has, encoded once into the envelope. The
-    /// module part's hash is `ir_hash`.
+    /// the module the emitter has, encoded once into the envelope, then the
+    /// module's debug rows. The module's hash is `ir_hash`.
     fn frame(&mut self) -> io::Result<Vec<u8>> {
         let checked = DiskCheckRef::of(self)?;
         let mut head = encode(&checked)?;
@@ -250,6 +257,7 @@ impl DefinitionProduct {
             encoding::write_fixed(&mut head, &checked.columns)?;
         }
         let ir = self.ir.get().expect("a fresh product holds its IR");
+        let rows = encode(&hirsel_core_ir::debug_bundle::DebugRows::of(ir))?;
         thread_local! {
             static SCRATCH: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
         }
@@ -259,7 +267,7 @@ impl DefinitionProduct {
                 hirsel_core_front::cost_scope!("encoding", "canonical key encoding");
                 encoding::write_fixed(scratch, ir)?;
             }
-            Ok::<_, io::Error>(Store::frame_body(&head, scratch))
+            Ok::<_, io::Error>(Store::frame_body(&head, scratch, &rows))
         })?;
         self.record = record;
         self.ir_hash = ir_hash;
@@ -338,8 +346,8 @@ impl DefinitionProduct {
             .get_body(self.record)?
             .filter(|body| body.ir_hash == self.ir_hash)
             .and_then(|body| match &source.reader {
-                Some(reader) => reader.decode_unrelocated(|| decode::<Module>(body.ir())),
-                None => decode::<Module>(body.ir()),
+                Some(reader) => reader.decode_unrelocated(|| decode_ir(body.ir())),
+                None => decode_ir(body.ir()),
             });
         let Some(ir) = ir else {
             source.store.remove_damaged(self.record)?;

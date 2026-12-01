@@ -14,6 +14,18 @@
 //   corpus program. Oracle: the definition has no engine input.
 // - Determinism: a primed store (the other side built first, then a repeat)
 //   gives a fresh store's revision, whatever was materialised or numbered.
+// - Debug map (docs/debug-bundle.md, "Nothing reaches serving"): two programs
+//   that differ in a local's name alone have different debug maps, one
+//   revision, one module assembled into the entry's object and one module
+//   hash in its object key. Bug: the debug map is folded into the code
+//   address, reaches an emitted object, or names an object's debug symbol
+//   through its key. Oracle: the language rule that a local's name is not
+//   code (c01), and the two names.
+// - Debug tables: a bundle read back from its bytes names each statement of
+//   a function by its source text, and each binding by its name, type, the
+//   value that holds it and the instructions it is bound at. Bug: a pass
+//   that renumbers values or joins units leaves a debug row behind. Oracle:
+//   the fixture's text, read by hand.
 // - Described (PROG-9 `code.revision`): a program prints the revisions of
 //   the functions it describes. An edit to f changes f's and leaves g's
 //   equal; a primed store prints a fresh store's bytes; Cranelift, LLVM dev
@@ -801,6 +813,7 @@ fn link_weak_adapter_order(
 }
 
 include!("revision_native_descriptors.rs");
+include!("revision_native_debug.rs");
 // Hand-framed v1 singleton group. This oracle assembles the specified bytes
 // directly: one binding per builtin at its version, beside the local body hash.
 fn builtin_group(body: ContentHash, slots: usize) -> ContentHash {

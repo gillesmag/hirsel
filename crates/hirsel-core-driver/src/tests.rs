@@ -157,19 +157,23 @@ fn a_body_record_reads_back_only_whole() {
     let store = Store::new(dir.path()).unwrap();
     let (head, ir) = (b"a head".as_slice(), b"the module bytes".as_slice());
     let ir_hash = ContentHash::of_parts("hirsel.core-ir.v1", [ir]);
+    // The IR part is the module and then its debug rows, which `ir_hash` leaves out.
+    let rows = b"its rows".as_slice();
+    let part = [ir, rows].concat();
+    let part = part.as_slice();
     let mut expected = b"HBODY\0\0\0".to_vec();
     expected.extend(crate::store::VERSION.to_le_bytes());
     expected.extend((head.len() as u64).to_le_bytes());
-    expected.extend((ir.len() as u64).to_le_bytes());
+    expected.extend((part.len() as u64).to_le_bytes());
     expected.extend(head);
     expected.extend(ir_hash.0);
     let address = ContentHash(sha2::Sha256::digest(&expected).into());
     let prefix_check = twox_hash::XxHash3_64::oneshot(&expected);
-    expected.extend(ir);
+    expected.extend(part);
     expected.extend(prefix_check.to_le_bytes());
-    expected.extend(twox_hash::XxHash3_64::oneshot(ir).to_le_bytes());
+    expected.extend(twox_hash::XxHash3_64::oneshot(part).to_le_bytes());
     expected.extend(address.0);
-    let framed = Store::frame_body(head, ir);
+    let framed = Store::frame_body(head, ir, rows);
     assert_eq!(framed, (address, ir_hash, expected.clone()));
     let read = |bytes: &[u8]| {
         std::fs::write(store.path(address), bytes).unwrap();
@@ -179,7 +183,7 @@ fn a_body_record_reads_back_only_whole() {
         std::fs::write(store.path(address), bytes).unwrap();
         store.get_body_head(address).unwrap()
     };
-    let ir_at = expected.len() - 48 - ir.len();
+    let ir_at = expected.len() - 48 - part.len();
     let ir_check = expected.len() - 40..expected.len() - 32;
     let whole = read(&expected).unwrap();
     assert_eq!(
@@ -188,13 +192,13 @@ fn a_body_record_reads_back_only_whole() {
             whole.ir(),
             whole.ir_hash
         ),
-        (head, ir, ir_hash)
+        (head, part, ir_hash)
     );
     for at in 0..expected.len() {
         let mut flipped = expected.clone();
         flipped[at] ^= 1;
         assert!(read(&flipped).is_none(), "byte {at}");
-        let in_ir = (ir_at..ir_at + ir.len()).contains(&at) || ir_check.contains(&at);
+        let in_ir = (ir_at..ir_at + part.len()).contains(&at) || ir_check.contains(&at);
         assert_eq!(read_head(&flipped).is_some(), in_ir, "head read, byte {at}");
     }
     for len in 0..expected.len() {

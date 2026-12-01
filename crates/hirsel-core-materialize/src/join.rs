@@ -61,6 +61,9 @@ impl Remap {
         for anchor in &mut body.inst_anchors {
             self.anchor(anchor);
         }
+        for anchor in body.debug.anchors_mut() {
+            anchor.item = self.items[anchor.item.index()];
+        }
         for inst in &mut body.insts {
             match inst {
                 Inst::LayoutConst { query, .. } => {

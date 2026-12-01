@@ -17,6 +17,9 @@ impl Cx<'_, '_, '_> {
                 )
             );
             self.out.counts.nodes += 1;
+            if let Some(statement) = self.anchor(s) {
+                self.b.debug.statements.push(statement);
+            }
             let last = i + 1 == stmts.len();
             let freezes = self.freezes.len();
             let owners = self.owner_mark();

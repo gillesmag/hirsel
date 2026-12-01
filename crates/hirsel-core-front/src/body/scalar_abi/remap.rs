@@ -583,6 +583,19 @@ pub(super) fn compact(
     for i in 0..value_map.len() {
         value_map[i] = value_map[alias(aliases, ValueId(i as u32)).index()];
     }
+    body.debug.map_locations(|location| match location {
+        hirsel_core_ir::debug_bundle::DebugLocation::Value(v) => {
+            let v = alias(aliases, v);
+            (!dead[v.index()])
+                .then(|| hirsel_core_ir::debug_bundle::DebugLocation::Value(value_map[v.index()]))
+        }
+        hirsel_core_ir::debug_bundle::DebugLocation::Address(a) => {
+            let a = address_alias.get(a.index()).copied().unwrap_or(a);
+            live[a.index()].then(|| {
+                hirsel_core_ir::debug_bundle::DebugLocation::Address(address_map[a.index()])
+            })
+        }
+    });
     let map = |v: &mut ValueId| *v = value_map[v.index()];
     let mut established = vec![false; live.len()];
     for a in canonical.iter().flatten() {

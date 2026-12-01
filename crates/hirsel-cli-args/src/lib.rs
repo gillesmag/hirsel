@@ -376,6 +376,10 @@ commands! {
             Candidate, PackageStore, Locked, Frozen, HostState, Tape, ReplayUnit, ReplayOutputs, Diagnose, HELP, Json, SourceCore,
             SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release, DebugLines, Backend, Runtime, LogicalChargeReport,
             Cc, Target, Emulator, Sysroot, Output, Entry, Libraries, Store, Inputs, Metrics, Image, Emit;
+    "debug", "debug <bundle>", "Write what a debugger reads about a build.";
+        Simple(NoOption), Namespace: HELP;
+    "debug bundle", "debug bundle [package-dir] --out FILE [--entry DEFINITION] [--target TRIPLE]", "Write the debug bundle of an entry: its CoreIR, debug map and source.";
+        Compiler(CompilerOption), One: PackageStore, Locked, Frozen, DebugOut, Entry, Target, Libraries, Store, HELP;
     "tape", "tape <export|inspect|replay>", "Export or replay recordings.";
         Simple(NoOption), Namespace: HELP;
     "tape export", "tape export TAPE --out FILE [--state DIR] [--json]", "Seal a recording with the key in HIRSEL_TAPE_KEY_FILE.";

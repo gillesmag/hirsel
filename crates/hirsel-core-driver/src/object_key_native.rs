@@ -373,7 +373,9 @@ fn a_body_record_with_another_module_part_misses_its_object() {
         let cold = objects_of(&check(SHAPE, "store"), &options);
         assert_eq!(compiled_names(&cold).len(), cold.len());
         let variant = check(&SHAPE.replace("{ p.a }", "{ p.a + 0u8 }"), "variant");
-        let other = encode(variant.definitions[&path].ir().unwrap()).unwrap();
+        let variant = variant.definitions[&path].ir().unwrap();
+        let other = encode(variant).unwrap();
+        let rows = encode(&hirsel_core_ir::debug_bundle::DebugRows::of(variant)).unwrap();
         let store = Store::new(&dir.path().join("store")).unwrap();
         let (key, record) = check_index::ProgramIndex::open(&store)
             .unwrap()
@@ -385,7 +387,7 @@ fn a_body_record_with_another_module_part_misses_its_object() {
             .unwrap()
             .head()
             .to_vec();
-        let (forged, part, bytes) = Store::frame_body(&head, &other);
+        let (forged, part, bytes) = Store::frame_body(&head, &other, &rows);
         assert_ne!(part, check(SHAPE, "store").definitions[&path].ir_hash());
         store.write_framed(forged, &bytes).unwrap();
         check_index::forge(&store, |_, leaves| {

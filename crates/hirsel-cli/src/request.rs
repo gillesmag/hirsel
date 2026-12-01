@@ -15,6 +15,7 @@ use hirsel_test_runner::test_run::TestCache;
 use packages::{PackageInput, PackageStages};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+mod debug_bundle;
 mod dispatch;
 mod environment;
 mod flags;
@@ -60,6 +61,7 @@ fn run_compiler_request(
     let inspection = (command == "inspect")
         .then(|| crate::inspect::Inspection::read(&mut invocation))
         .transpose()?;
+    let bundle_out = debug_bundle::out(command, &mut invocation)?;
     let mut inspect_library = inspection.as_ref().and_then(|option| option.source_library);
     let link_only = crate::link_only::requested(&invocation)?;
     let inspect_foreign = inspection
@@ -174,7 +176,7 @@ fn run_compiler_request(
     .or_else(|| {
         (manifest.is_none()
             && recipe_root.is_none()
-            && matches!(command, "check" | "build" | "run" | "test"))
+            && matches!(command, "check" | "build" | "run" | "test" | "debug bundle"))
         .then(|| PathBuf::from("."))
     });
     let (package_mode, package_store, mut workspace_app) = match package_input {
@@ -208,7 +210,7 @@ fn run_compiler_request(
     } else if let Some(package_store) = package_store
         && matches!(
             command,
-            "check" | "build" | "run" | "test" | "inspect" | "tape replay"
+            "check" | "build" | "run" | "test" | "inspect" | "tape replay" | "debug bundle"
         )
     {
         if let Some(directory) = &app_directory {
@@ -558,8 +560,11 @@ fn run_compiler_request(
         if let Some(root) = libraries {
             app.trust_library_root(root);
         }
-        let program =
-            native_command || installed.is_some() || inspection.is_some() || image.is_some();
+        let program = native_command
+            || installed.is_some()
+            || inspection.is_some()
+            || image.is_some()
+            || bundle_out.is_some();
         let libraries = if source_libraries || !program {
             libraries
         } else {
@@ -867,6 +872,10 @@ fn run_compiler_request(
         inspection.write(&product, selected_entry.as_ref(), json)?;
         return conclude(Outcome::Exit(0));
     }
+    if accepted && let Some(out) = &bundle_out {
+        debug_bundle::answer(&product, selected_entry.as_ref(), &target, out)?;
+        return conclude(Outcome::Exit(0));
+    }
     let native_options = if native_command && accepted {
         let mut options = prepared.expect("a native command prepares its options")?;
         if test_coverage {
@@ -934,6 +943,11 @@ fn run_compiler_request(
             .as_ref()
             .ok_or("build/run requires an entry")?;
         let reached = reach.as_mut().unwrap();
+        let writes_bundle = recipe_command && !emit_recipe && !place_module && dev.is_none();
+        let bundle = debug_bundle::Beside::new(
+            writes_bundle && options.output_kind == OutputKind::Executable,
+            options,
+        );
         let assembled = if use_recipe {
             let local_code = (!recipe_command && !grant_lines && !place_module)
                 .then(|| CodeStore::cache(&options.cas, "code"))
@@ -955,6 +969,8 @@ fn run_compiler_request(
                         let mut report = release::Report::new(&product, reached, key, json);
                         let counters = reached.counters;
                         let library = product.image.as_ref().map(|image| image.store_root());
+                        // Taken back below when the build stops.
+                        bundle.write(&product, entry, options)?;
                         drop(reach);
                         drop(product);
                         let output = report.assemble(
@@ -968,7 +984,11 @@ fn run_compiler_request(
                             grant_lines,
                             place_timeout,
                             &mut meter,
-                        )?;
+                        );
+                        if !matches!(&output, Ok(output) if output.stopped.is_none()) {
+                            bundle.clear();
+                        }
+                        let output = output?;
                         return finish(
                             &output,
                             command,
@@ -1016,8 +1036,10 @@ fn run_compiler_request(
         } else {
             product.build_objects(entry, reached, options)
         };
-        match assembled {
-            Ok(native) => Some(native),
+        match assembled.inspect_err(|_| bundle.clear()) {
+            Ok(native) => bundle
+                .write(&product, entry, options)
+                .map(|()| Some(native))?,
             Err(hirsel_core_driver::NativeStop::Output { product, error }) => {
                 stopped = Some(hirsel_core_driver::executable::output_stop(&error));
                 undelivered = Some(*product);
