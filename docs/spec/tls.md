@@ -319,7 +319,7 @@ most once:
 | `aead(<alg>)` | `secret.aead_seal` and `secret.aead_open` with `<alg>`, one of `chacha20-poly1305`, `aes128-gcm` and `aes256-gcm` (the AEAD sink, below) |
 | `open(<alg>)` | `secret.aead_open` only, with `<alg>` |
 | `wrap` | `secret.wrap` and `secret.unwrap` with the secret as the key-encryption key (KEK) |
-| `redact` | `secret.redactor` and `secret.redactor_add` with the secret as the bytes to hide (redaction, below) |
+| `redact(<max bytes>)` | `secret.redactor` and `secret.redactor_add` with the secret as the bytes to hide (redaction, below). `<max bytes>` is the secret's **length class**, a decimal `u64` without a sign or leading zeros: a secret that holds the use is at most that many bytes long |
 | `srtp_import(<dir>)` | `schedule.import_srtp`, with the secret as SRTP master key and salt, making a schedule of direction `<dir>`, `send` or `receive` ([TLS-8](#tls-8-packet-ciphers-and-key-agreement)) |
 | `traffic_import(<dir>)` | `schedule.import_traffic`, with the secret as a TLS 1.3 or QUIC traffic secret, making a schedule of direction `<dir>` (TLS-8) |
 | `sframe_import(<dir>)` | `schedule.import_sframe`, with the secret as an RFC 9605 base key. `<dir>` is `receive`, or `send,<kid>,<bits>`, which names the KIDs the holder may seal (TLS-8, SFrame schedules) |
@@ -351,6 +351,17 @@ order above, the `aead` and `open` uses with their algorithms in the order above
 `traffic_import(<dir>)`, `sframe_import(<dir>)` and `mtls_client_id`, with each pattern as TLS-3 prints it.
 `mtls_client_id` participates in policy intersection and authorizes no built operation.
 
+A length class is part of the policy and public: it is what a redactor's charge, steps and
+recording are computed from, so none of them depends on the secret's own length. Two
+`redact` uses are the same use only with the same class, as two `sign` uses are only with
+the same algorithm: `narrow` keeps `redact(<max>)` when the new policy names the same
+class and drops it otherwise, and `unwrap`'s `uses` may hold `redact(<max>)` only when the
+bound policy holds exactly it. A bare `redact` is `Invalid`. Every way a secret gets the
+use checks the class where the length is known: `seal` and a `Secret` grant against the
+bytes, `stdin.read_secret` against the terminal line limit and `derive_base64` against the
+parent's class, each below. A fetched key's length is not known when its grant is read, so
+a `Cred` policy that holds `redact` is refused (TLS-7).
+
 **Ingestion.** A secret's bytes enter the run in one of three ways:
 
 - **An entry grant.** `main` takes a `Secret` parameter, which the run configuration
@@ -365,7 +376,9 @@ order above, the `aead` and `open` uses with their algorithms in the order above
 
   `Secret:<parameter>` names the `main` parameter. The launcher reads the environment
   variable or the file once, before the run starts. If the source is missing or empty,
-  the run does not start (exit 103). The bytes are kept in run-owned host memory. They
+  the run does not start (exit 103). Nor does it when the policy holds `redact(<max>)` and
+  the source holds more than `<max>` bytes; that diagnostic names the source and the
+  class. The bytes are kept in run-owned host memory. They
   are zeroed when the run ends, or earlier by the import that spends them (TLS-8,
   imports), and are never charged to a limit. Releasing a holder of a granted secret
   never releases them. The program receives a
@@ -400,7 +413,8 @@ order above, the `aead` and `open` uses with their algorithms in the order above
   `round_up_8(pattern_bytes + len(b) + 32)` using the length of `b` before copying.
   `pattern_bytes` is the sum, over the `tls_send` patterns, of 32 plus the bytes of the name for a
   DNS name or a wildcard's suffix, and 32 for an IP literal or `*`; other uses add nothing.
-  A policy that is `Invalid` returns `Error((Invalid, b))`. If
+  A policy that is `Invalid` returns `Error((Invalid, b))`, and so does a policy with
+  `redact(<max>)` when `b` is longer than `<max>` bytes. If
   admission refuses, sealing returns `Error((Capacity(c), b))` with the requested
   charge and available space. Either refusal returns the original bytes with their
   original payer and charge. The call admits nothing and retains neither the bytes
@@ -410,7 +424,8 @@ order above, the `aead` and `open` uses with their algorithms in the order above
 - **`stdin.read_secret`.** One terminal line enters run-owned storage with echo off.
   The bytes never reach program memory, so the secret is as opaque as a granted one.
   It checks the canonical policy and admits the seal charge for the terminal line
-  limit before touching the terminal. Neither the charge nor the recording reveals
+  limit before touching the terminal. A policy with `redact(<max>)` is `Invalid` unless
+  `<max>` is at least that limit, 1024 bytes. Neither the charge nor the recording reveals
   the typed length. The recording holds the designation only.
   [Secret input](../../core/std/api/stdin.md#secret-input).
 
@@ -418,7 +433,7 @@ order above, the `aead` and `open` uses with their algorithms in the order above
 same bytes. Its `tls_send` patterns are the TLS-3 intersection of the two lists, so
 `tls_send` remains when that is not empty. `mac` against `verify` gives `verify`,
 `aead(<alg>)` against `open(<alg>)` gives `open(<alg>)`, and every other use remains when
-both policies hold it. If no use remains, or `uses` is
+both policies hold it; `redact(<max>)` remains when both hold it with the same class. If no use remains, or `uses` is
 `Invalid`, the result is `Invalid`. It admits `round_up_8(pattern_bytes + 32)` for the new designation, and a
 refusal returns `Capacity(c)`.
 
@@ -448,8 +463,9 @@ designation it made is still held, in it or in another unit, the designation's c
 stay with the helper's owner, as the charges of its open connections do
 ([CONC-15](tasks.md#conc-15-units)), until the designation is released.
 
-**No cleartext accessor.** No operation returns a secret's bytes, their length (save
-through a redactor's charge, for a secret that permits `redact`), any unkeyed digest of them, or the result of comparing them. The MAC sink's keyed tag and
+**No cleartext accessor.** No operation returns a secret's bytes, their length, any unkeyed digest of them, or the result of comparing them, with one exception: `wrap`'s blob is ciphertext as long as the wrapped secret
+plus a fixed frame and its policy, and `wrap`'s steps follow that length, so the holder of
+a `wrap` KEK learns the length of each secret it wraps under it. The MAC sink's keyed tag and
 verdict or JWS key-size refusal, the SCRAM sink's verdict, `wrap`'s blob (ciphertext under the KEK), `sign`'s
 signature, the AEAD sink's sealed and opened bytes, a redactor's output, `tls.accept`'s `Tls(Key)` verdict, and the CertificateVerify that
 `tls.accept` sends to its client ([TLS-9](#tls-9-server-handshake)) are the only values
@@ -684,8 +700,12 @@ whoever reads it decodes, so the derivation rule below does not govern it. The c
 goes where the parent may and no further. The results, in this order:
 
 - `Invalid` before issue, with no effect: `prefix` and `suffix` together are over 1024
-  bytes; `uses` is not a policy, holds a use other than `tls_send` and `redact`, or is not
-  within the parent's policy, as `narrow` requires.
+  bytes; `uses` is not a policy, holds a use other than `tls_send` and `redact(<max>)`, or
+  its `tls_send` patterns are not within the parent's, as `narrow` requires; `uses` holds
+  `redact(m)` and the parent holds no `redact`, or holds `redact(k)` with
+  `m < 4 × ⌈(len(prefix) + k + len(suffix)) / 3⌉`. That number is the longest child a
+  parent of class `k` can give, so the check uses public numbers only and the child fits
+  its class.
 - `Capacity(c)` before issue: the caller's current limit refuses the child's storage. Every
   child is charged as the longest one, 4096 bytes, so the charge tells nothing about the
   parent's length.
@@ -872,7 +892,7 @@ too:
 | XML | the piece with `&`, `<`, `>`, `"` and `'` as `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&apos;` |
 | shell | the piece with each `'` as `'\''`, as inside a single-quoted word |
 
-A redactor takes a secret of any length with at least one line of 6 bytes. The longest
+A redactor takes a secret of any length class with at least one line of 6 bytes. The longest
 needle is 6 × 4096 = 24576 bytes: JSON writes a control byte and XML a quote as six bytes,
 and no encoder writes more for one byte. The spellings of a whole line's neighbouring
 pieces overlap wherever the line occurs in one spelling, so a whole occurrence of a long
@@ -891,10 +911,9 @@ and appends them to `out`, three bytes shorter or more for each occurrence among
 `redact_finish` appends the held `min(end, 24575)` bytes likewise and ends the stream; the
 next `redact` starts a new one with the same secrets. So the count a call returns differs
 from the count for a stream with no secret in it only when a whole needle has occurred,
-and the room a call needs is known from byte counts alone. A hold-back sized by the
-longest needle actually held, or one that released early while no match was in
-progress, would tell the caller a needle's length or a prefix of the secret one byte at a
-time.
+and the room a call needs is known from byte counts alone. The hold-back is the same for
+every secret and every class, and it never releases early while no match is in progress,
+so it tells the caller neither a needle's length nor a prefix of the secret.
 
 *The oracle.* A holder of a `redact` secret can test a guess of a whole needle: it feeds the
 guess and sees whether `***` comes back. That is the stated limit of redaction, and it is
@@ -909,17 +928,20 @@ the stream matches a needle. Its steps and its bytes do not.
 - `Denied` before issue, with no effect: the secret does not permit `redact`.
 - `Invalid` before issue, for `redactor_add`: the redactor is inside a stream, having read
   bytes since its last finish. The held bytes were scanned without the new secret.
-- `Invalid` as a delivery: the secret has no line of 6 bytes. This tells the holder that
-  much about the secret; a redactor that took such a secret would pass it unredacted.
-- The call's work steps ([MEM-30](budgets.md#mem-30-step-bounds)) for the secret's needle
-  bound `25 × (n + 6 × ⌊n / 4090⌋)` bytes, where `n` is its length: its pieces hold at most
-  `n` bytes and 6 more for each piece boundary, and a piece byte spells at most 25 needle
-  bytes over the needles above.
-- `Capacity(c)` after the delivery: the caller's current limit refuses the secret's charge,
-  25 bytes for each byte of its needle bound (a matcher node and its linking slot), and for
-  `redactor` 1024 bytes of the matcher's root and the 24576 bytes of the hold-back as well.
-  So `redactor` and `redactor_add` tell the holder of a `redact` secret its length, as
-  sealing tells the sealer; never its lines or its bytes.
+- The call's work steps ([MEM-30](budgets.md#mem-30-step-bounds)) for the class's needle
+  bound `25 × (max + 6 × ⌊max / 4090⌋)` bytes, where `max` is the length class in the
+  secret's policy: the pieces of a secret of that length hold at most `max` bytes and 6
+  more for each piece boundary, and a piece byte spells at most 25 needle bytes over the
+  needles above.
+- `Capacity(c)` before issue, with no effect: the caller's current limit refuses the
+  charge, 25 bytes for each byte of the class's needle bound (a matcher node and its
+  linking slot), and for `redactor` 1024 bytes of the matcher's root and the 24576 bytes
+  of the hold-back as well. The steps, the charge and `c` come from the class alone, so
+  two secrets of one class cost the same whatever their lengths. A class too large for
+  the host to reserve its matcher stops the run with `HostMemory`.
+- `Invalid` as a delivery, with the charge refunded: the secret has no line of 6 bytes.
+  This tells the holder that much about the secret; a redactor that took such a secret
+  would pass it unredacted.
 - The new `Redactor`, or for `redactor_add` the count of secrets the redactor now holds.
 
 For `redact` and `redact_finish`:
@@ -930,7 +952,7 @@ For `redact` and `redact_finish`:
 - The count of bytes appended to `out`.
 
 No call waits. Each is a provider operation ([CAP-5](capabilities.md#cap-5-provider-operations)),
-as the MAC sink is. A recording holds each secret's designation, policy and needle bound,
+as the MAC sink is. A recording holds each secret's designation and policy,
 `chunk` and the appended bytes, and never a secret's bytes; a replay, whose secrets have no bytes
 behind them, builds no matcher and delivers the recorded output. A recording of a
 redacted stream holds the stream before redaction, so it is as sensitive as that stream.
@@ -1085,8 +1107,9 @@ hirsel run app --grant 'Cred:aws=sts:arn:aws:iam::123456789012:role/app file:/va
 
 `Cred:<parameter>` names the `main` parameter. The text after `=` is the source, then the
 policy of every secret key fetched from it, in TLS-5's command-line spelling. The policy is
-the longest space-separated suffix that parses as one, as for a `Secret` grant. The
-sources are:
+the longest space-separated suffix that parses as one, as for a `Secret` grant. A policy
+that holds `redact` is refused as a malformed grant: a fetched key's length is not known
+when the grant is read. The sources are:
 
 - `imds` uses IMDSv2 at the IMDS address and port. `imds:<ipv4>:<port>` selects
   the address explicitly.

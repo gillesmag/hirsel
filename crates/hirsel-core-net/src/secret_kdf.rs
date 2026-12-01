@@ -34,8 +34,11 @@ pub enum Derivation {
         cost: [u32; 3],
         plan: Plan,
     },
-    /// `base64(prefix ++ parent ++ suffix)`, with padding.
-    Base64,
+    /// `base64(prefix ++ parent ++ suffix)`, with padding. `affixes` is the
+    /// length of the prefix and suffix together.
+    Base64 {
+        affixes: u64,
+    },
 }
 
 /// The longest parent `derive_base64` encodes.
@@ -43,7 +46,7 @@ pub const BASE64_PARENT_MAX: usize = 2048;
 /// The longest prefix and suffix together.
 pub const BASE64_AFFIX_MAX: usize = 1024;
 /// The longest child, which every child is charged as: a charge by the real
-/// length would tell the parent's. It fits a redactor's longest secret.
+/// length would tell the parent's.
 pub const BASE64_CHILD_MAX: usize = (BASE64_AFFIX_MAX + BASE64_PARENT_MAX) / 3 * 4;
 
 impl Derivation {
@@ -67,14 +70,15 @@ impl Derivation {
     /// The requested policy of the child, if the parent's allows it.
     pub fn child(&self, parent: &SecretPolicy, requested: &str) -> Option<SecretPolicy> {
         match self {
-            Self::Base64 => parent.encoded(requested),
+            Self::Base64 { affixes } => parent.encoded(requested, *affixes),
             Self::Digest { .. } => parent.derived(SecretUse::DIGEST, requested),
             _ => parent.derived(SecretUse::KDF, requested),
         }
     }
 
     pub fn base64(prefix_len: u64, suffix_len: u64) -> Option<Self> {
-        (prefix_len.checked_add(suffix_len)? <= BASE64_AFFIX_MAX as u64).then_some(Self::Base64)
+        let affixes = prefix_len.checked_add(suffix_len)?;
+        (affixes <= BASE64_AFFIX_MAX as u64).then_some(Self::Base64 { affixes })
     }
 
     /// HKDF output of `n` bytes is a prefix of `n + 1`'s and the MAC sinks take any key
@@ -109,7 +113,7 @@ impl Derivation {
             },
             Self::Hkdf { len } => (*len as u64, 0, 0),
             Self::Argon2id { len, plan, .. } => (*len as u64, plan.steps(), plan.memory_bytes()),
-            Self::Base64 => (BASE64_CHILD_MAX as u64, 0, 0),
+            Self::Base64 { .. } => (BASE64_CHILD_MAX as u64, 0, 0),
         }
     }
 
@@ -160,7 +164,7 @@ impl Derivation {
                 plan.hash(parent, salt_or_prefix, &[], &[], &mut out)?;
                 Ok(out)
             }
-            Self::Base64 => {
+            Self::Base64 { .. } => {
                 if parent.len() > BASE64_PARENT_MAX {
                     return Err(Error::Params);
                 }

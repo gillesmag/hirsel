@@ -5,11 +5,13 @@ impl Machine<'_> {
     /// `stdin.read_secret`: the policy, then seal's charge at 1024 bytes, both
     /// before the provider. The model's stdin is never a terminal, so a call
     /// past them refunds the charge and is `NotTerminal` (error 1). A policy
-    /// refusal is error 9 with code 1 (Invalid) or 2 (Capacity).
+    /// refusal is error 9 with code 1 (Invalid) or 2 (Capacity). A redact
+    /// class below the 1024-byte line limit is Invalid.
     pub(super) fn stdin_secret(&mut self, t: &mut Task, a: &[u64]) -> X<Vec<u64>> {
         let Some(policy) = std::str::from_utf8(self.carrier_bytes(a[1]))
             .ok()
             .and_then(SecretPolicy::parse)
+            .filter(|policy| policy.fits(1024))
         else {
             return Ok(vec![0, 9, 1, 0]);
         };
@@ -32,7 +34,12 @@ impl Machine<'_> {
             return vec![0, 1, 0, 0];
         };
         let (policy, len) = if op == HostOp::SecretSeal {
-            (policy, self.load(a[0] + 8, 8))
+            let len = self.load(a[0] + 8, 8);
+            // The sealer knows the length, so an over-class seal is refused here.
+            if !policy.fits(len) {
+                return vec![0, 1, 0, 0];
+            }
+            (policy, len)
         } else {
             let Some(parent) = self.secret(a[0]) else {
                 return vec![0, 1, 0, 0];

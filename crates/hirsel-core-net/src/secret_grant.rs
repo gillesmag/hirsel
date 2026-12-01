@@ -117,7 +117,8 @@ impl SecretUse {
     /// `tls.accept` with the secret as the server's private key (TLS-9).
     pub const TLS_SERVE: Self = Self(1 << 19);
     /// `secret.redactor` over the secret: an equality oracle for each of its
-    /// lines (TLS-5, redaction).
+    /// lines (TLS-5, redaction). A policy that holds it holds its length
+    /// class too, the `<max bytes>` of `redact(<max bytes>)`.
     pub const REDACT: Self = Self(1 << 20);
 
     pub const fn aead(alg: AeadAlg, mode: AeadMode) -> Self {
@@ -181,11 +182,23 @@ impl SecretUse {
         self.0 == 0
     }
 
+    /// The use a bare word spells. `redact` is never bare: its row only
+    /// places `redact(<max bytes>)` in the canonical order.
     fn word(word: &str) -> Option<Self> {
         Self::WORDS
             .iter()
-            .find(|(w, _)| *w == word)
+            .find(|(w, u)| *w == word && *u != Self::REDACT)
             .map(|&(_, u)| u)
+    }
+
+    /// The class of `redact(<max bytes>)`: a decimal `u64` with no sign and
+    /// no leading zero.
+    fn redact_class(token: &str) -> Option<u64> {
+        let max = token.strip_prefix("redact(")?.strip_suffix(')')?;
+        let minimal = !max.is_empty()
+            && max.bytes().all(|b| b.is_ascii_digit())
+            && (max == "0" || !max.starts_with('0'));
+        minimal.then(|| max.parse().ok())?
     }
 }
 
@@ -196,6 +209,10 @@ pub enum SecretPolicy {
     Uses {
         send: Arc<[Pattern]>,
         uses: SecretUse,
+        /// The most bytes a secret under `redact(<max bytes>)` holds, and 0
+        /// without that use. Every charge and step of a redactor follows it,
+        /// never the secret's own length.
+        redact: u64,
     },
 }
 
@@ -204,6 +221,7 @@ impl Default for SecretPolicy {
         Self::Uses {
             send: Arc::from([]),
             uses: SecretUse::default(),
+            redact: 0,
         }
     }
 }
@@ -215,6 +233,7 @@ impl SecretPolicy {
         }
         let mut send: Option<Box<[Pattern]>> = None;
         let mut uses = SecretUse::default();
+        let mut redact = 0;
         for token in text.split(' ') {
             if let Some(patterns) = token
                 .strip_prefix("tls_send(")
@@ -229,6 +248,12 @@ impl SecretPolicy {
                     return None;
                 }
                 send = Some(patterns);
+            } else if let Some(max) = SecretUse::redact_class(token) {
+                if uses.permits(SecretUse::REDACT) {
+                    return None;
+                }
+                uses.0 |= SecretUse::REDACT.0;
+                redact = max;
             } else {
                 let word = SecretUse::word(token)?;
                 // Reject duplicate permissions and a second AEAD construction.
@@ -241,7 +266,22 @@ impl SecretPolicy {
             }
         }
         let send: Arc<[Pattern]> = send.map_or_else(|| Arc::from([]), Into::into);
-        (!send.is_empty() || !uses.is_empty()).then_some(Self::Uses { send, uses })
+        (!send.is_empty() || !uses.is_empty()).then_some(Self::Uses { send, uses, redact })
+    }
+
+    /// The length class of `redact(<max bytes>)`, when the policy permits
+    /// redaction.
+    pub fn redact(&self) -> Option<u64> {
+        match self {
+            Self::Uses { uses, redact, .. } if uses.permits(SecretUse::REDACT) => Some(*redact),
+            _ => None,
+        }
+    }
+
+    /// Whether a secret of `len` bytes may take this policy: one that permits
+    /// redaction holds at most its class.
+    pub fn fits(&self, len: u64) -> bool {
+        self.redact().is_none_or(|max| len <= max)
     }
 
     /// The import this policy authorises: its one import use, alone.
@@ -281,6 +321,7 @@ impl SecretPolicy {
         Self::Uses {
             send: Arc::from([Pattern::Exact(name.clone())]),
             uses: SecretUse::default(),
+            redact: 0,
         }
     }
 
@@ -290,7 +331,7 @@ impl SecretPolicy {
             return None;
         }
         let child = Self::parse(requested)?;
-        let Self::Uses { send, uses } = &child else {
+        let Self::Uses { send, uses, .. } = &child else {
             return None;
         };
         if needed == SecretUse::DIGEST
@@ -304,14 +345,28 @@ impl SecretPolicy {
         (send.is_empty() && allowed.permits(*uses)).then_some(child)
     }
 
-    /// The requested policy of `secret.derive_base64`'s child: no wider than
-    /// this one, and only `tls_send` and `redact`. The child is this secret in
-    /// another spelling, so it goes where this one may and no further.
-    pub fn encoded(&self, requested: &str) -> Option<Self> {
+    /// The requested policy of `secret.derive_base64`'s child: only `tls_send`
+    /// and `redact`, sending no further than this one. The child is this
+    /// secret in another spelling, `affixes` bytes of prefix and suffix
+    /// around it in padded Base64, so its class must cover the longest
+    /// spelling this one's class allows, `4 * ceil((affixes + max) / 3)`.
+    pub fn encoded(&self, requested: &str, affixes: u64) -> Option<Self> {
         let child = Self::parse(requested)?;
-        (matches!(child, Self::Uses { uses, .. } if SecretUse::REDACT.permits(uses))
-            && child.within(self))
-        .then_some(child)
+        let Self::Uses { send, uses, redact } = &child else {
+            return None;
+        };
+        let covered = match self.redact() {
+            _ if !uses.permits(SecretUse::REDACT) => true,
+            Some(max) => affixes
+                .checked_add(max)
+                .and_then(|plain| plain.div_ceil(3).checked_mul(4))
+                .is_some_and(|longest| longest <= *redact),
+            None => false,
+        };
+        let sends_within = send
+            .iter()
+            .all(|p| self.send().iter().any(|q| p.is_subset_of(q)));
+        (SecretUse::REDACT.permits(*uses) && covered && sends_within).then_some(child)
     }
 
     /// `secret.p256_key`'s policy (TLS-8): its uses are exactly
@@ -328,17 +383,25 @@ impl SecretPolicy {
         match (self, requested) {
             (Self::Import(a), Self::Import(b)) if a == b => Some(Self::Import(*a)),
             (
-                Self::Uses { send, uses },
+                Self::Uses { send, uses, redact },
                 Self::Uses {
                     send: other,
                     uses: requested,
+                    redact: class,
                 },
             ) => {
                 let send = Pattern::intersection(send, other);
-                let uses = SecretUse(uses.0 & requested.0);
+                let mut uses = SecretUse(uses.0 & requested.0);
+                // A class is kept exactly or not at all, as `sign(<alg>)` is:
+                // a narrower class would tell whether the secret fits it.
+                if redact != class {
+                    uses.0 &= !SecretUse::REDACT.0;
+                }
+                let redact = self.redact().filter(|_| uses.permits(SecretUse::REDACT));
                 (!send.is_empty() || !uses.is_empty()).then(|| Self::Uses {
                     send: send.into(),
                     uses,
+                    redact: redact.unwrap_or(0),
                 })
             }
             _ => None,
@@ -349,8 +412,9 @@ impl SecretPolicy {
     pub fn within(&self, bound: &Self) -> bool {
         match self {
             Self::Import(import) => bound.import() == Some(*import),
-            Self::Uses { send, uses } => {
+            Self::Uses { send, uses, .. } => {
                 bound.uses().permits(*uses)
+                    && self.redact().is_none_or(|max| bound.redact() == Some(max))
                     && send
                         .iter()
                         .all(|p| bound.send().iter().any(|q| p.is_subset_of(q)))
@@ -361,18 +425,19 @@ impl SecretPolicy {
     pub fn text(&self) -> String {
         let (patterns, uses) = match self {
             Self::Import(import) => return import.text(),
-            Self::Uses { send, uses } => (send, uses),
+            Self::Uses { send, uses, .. } => (send, uses),
         };
         let mut words = Vec::new();
-        let send;
         if !patterns.is_empty() {
-            send = format!("tls_send({})", Pattern::list_text(patterns));
-            words.push(send.as_str());
+            words.push(format!("tls_send({})", Pattern::list_text(patterns)));
         }
         let mut left = uses.0;
         for (word, u) in SecretUse::WORDS {
             if left & u.0 == u.0 {
-                words.push(word);
+                words.push(match self.redact() {
+                    Some(max) if u == SecretUse::REDACT => format!("redact({max})"),
+                    _ => word.to_owned(),
+                });
                 left &= !u.0;
             }
         }
@@ -497,7 +562,7 @@ impl<'a> SecretSource<'a> {
 }
 
 impl SecretGrant {
-    pub const SYNTAX: &str = "expected --grant 'Secret:<parameter>=env:VAR|file:PATH|dotenv:PATH#NAME <uses>', <uses> being tls_send(<patterns>), tls_serve, mac, verify, kdf, digest, sign(<alg>), aead(<alg>), open(<alg>), wrap, redact, srtp_import(<dir>), traffic_import(<dir>), sframe_import(receive|send,<kid>,<bits>) or mtls_client_id separated by spaces, with 'to <patterns>' for tls_send(<patterns>)";
+    pub const SYNTAX: &str = "expected --grant 'Secret:<parameter>=env:VAR|file:PATH|dotenv:PATH#NAME <uses>', <uses> being tls_send(<patterns>), tls_serve, mac, verify, kdf, digest, sign(<alg>), aead(<alg>), open(<alg>), wrap, redact(<max bytes>), srtp_import(<dir>), traffic_import(<dir>), sframe_import(receive|send,<kid>,<bits>) or mtls_client_id separated by spaces, with 'to <patterns>' for tls_send(<patterns>)";
 
     pub fn logical_size(patterns: &[Pattern], len: u64) -> Option<u64> {
         Pattern::list_bytes(patterns)

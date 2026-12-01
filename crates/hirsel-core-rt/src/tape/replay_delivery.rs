@@ -460,15 +460,13 @@ pub(super) unsafe fn replay_out(
             || crate::secret::redact::is_redact_mode(r.mode))
     {
         // Key operations and redactions record appended bytes, or just an
-        // outcome for unwrap and for a redactor's added secret, whose value is
-        // the secret's needle bound.
+        // outcome for unwrap and for a redactor's added secret.
         let produced = !matches!(
             r.mode,
             crate::secret::key::KEY_UNWRAP | crate::secret::redact::REDACT_ADD
         );
-        let valued = r.mode == crate::secret::redact::REDACT_ADD;
         if if ok {
-            !produced && (!valued && out.value != 0 || !out.payload.is_empty())
+            !produced && (out.value != 0 || !out.payload.is_empty())
                 || produced && out.value != out.payload.len() as u64
         } else {
             !(1..=4).contains(&out.error.0) || !out.payload.is_empty()

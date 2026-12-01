@@ -150,7 +150,12 @@ impl CredGrant {
         Ok(Self {
             parameter: parameter.to_owned(),
             source: source.to_owned(),
-            policy: SecretPolicy::parse(policy).ok_or(Self::SYNTAX)?.text(),
+            // A fetched key's length is not known when the grant is read, so
+            // it takes no length class (TLS-5, redaction).
+            policy: SecretPolicy::parse(policy)
+                .filter(|policy| policy.redact().is_none())
+                .ok_or(Self::SYNTAX)?
+                .text(),
         })
     }
 }

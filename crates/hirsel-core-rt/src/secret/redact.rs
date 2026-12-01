@@ -21,8 +21,6 @@ pub(crate) struct State {
     pub(crate) secrets: u64,
     /// Bytes read since the last finish: the public half of the stream state.
     pub(crate) fed: u64,
-    /// Admitted secrets whose needles the next issue adds to the matcher.
-    pending: Vec<Arc<SecretBytes>>,
     charges: Vec<Charge>,
 }
 
@@ -48,21 +46,18 @@ pub(super) unsafe fn issue(request: &mut Request) -> Outcome {
     unsafe {
         let args = &*request.path.cast::<RedactRequest<'_>>();
         let state = &mut *args.state;
+        let engine = state.engine.get_or_insert_default();
         if request.mode == REDACT_ADD {
-            // Measure only: the charge is admitted after the delivery, so a
-            // replay admits it from the recorded count.
-            let secret = args.secret.unwrap().bytes.as_deref().unwrap();
+            let added = args.secret.unwrap();
+            let secret = added.bytes.as_deref().unwrap();
             if !secret_redact::accepts(secret) {
                 return key::key_error(key::KEY_INVALID);
             }
-            return Outcome {
-                value: secret_redact::needle_bytes(secret.len() as u64),
-                ..Outcome::default()
-            };
-        }
-        let engine = state.engine.get_or_insert_default();
-        for secret in state.pending.drain(..) {
-            engine.add(&secret);
+            // The limit admitted the class's matcher before this issue.
+            if engine.add(secret, added.policy.redact().unwrap()).is_err() {
+                return hirsel_rt_kernel::run_stop::stop_static(b"HostMemory");
+            }
+            return Outcome::default();
         }
         let buffer = &mut request.buffer;
         let room = if request.mode == REDACT_FEED {
@@ -124,19 +119,30 @@ unsafe fn state(context: *mut Context, r: u64) -> *mut State {
     unsafe { (*crate::host_file::files(context)).registry.resolve(r).1 as *mut State }
 }
 
-/// Add `s` to `state`: its policy, the issue that measures it, then the work
-/// and the charge for its needle bytes.
+/// Add `s` to `state`: its policy, the work and the charge of its class, then
+/// the read. Nothing before the issue depends on the secret's bytes or length.
 unsafe fn add(context: *mut Context, state: *mut State, s: u64, site: u64) -> Outcome {
     unsafe {
         let secret = resolve(context, s);
-        if !secret.policy.uses().permits(SecretUse::REDACT) {
+        let Some(max) = secret.policy.redact() else {
             return key::key_error(key::KEY_DENIED);
-        }
+        };
         // A secret joins between streams: the bytes held now were scanned
         // without it.
         if (*state).fed != 0 {
             return key::key_error(key::KEY_INVALID);
         }
+        let needles = secret_redact::needle_bytes(max);
+        if !hirsel_rt_kernel::steps::take_work(context, table::PARSE, &[needles], site) {
+            return Outcome::CANCELLED;
+        }
+        let bytes = secret_redact::charge(needles, (*state).secrets == 0);
+        let payer = (*context).current.payer();
+        if let Err(refused) = payer.admit(Some(bytes)) {
+            return key::key_capacity(bytes as usize, refused.available as usize);
+        }
+        // Dropped, and so refunded, when the delivery refuses the secret.
+        let charge = Charge::new(payer, bytes);
         let mut args = RedactRequest {
             state,
             secret: Some(&secret),
@@ -146,23 +152,11 @@ unsafe fn add(context: *mut Context, state: *mut State, s: u64, site: u64) -> Ou
             fed: 0,
         };
         let outcome = drive(context, &mut args, REDACT_ADD, std::ptr::null_mut(), site);
-        if outcome.status != 0 || outcome.error != IoError::OK {
-            return outcome;
+        if outcome.status == 0 && outcome.error == IoError::OK {
+            (*state).secrets += 1;
+            (*state).charges.push(charge);
         }
-        let needles = outcome.value;
-        if !hirsel_rt_kernel::steps::take_work(context, table::PARSE, &[needles], site) {
-            return Outcome::CANCELLED;
-        }
-        let bytes = secret_redact::charge(needles, (*state).secrets == 0);
-        let payer = (*context).current.payer();
-        if let Err(refused) = payer.admit(Some(bytes)) {
-            return key::key_capacity(bytes as usize, refused.available as usize);
-        }
-        (*state).charges.push(Charge::new(payer, bytes));
-        (*state).secrets += 1;
-        // A replay's secret has no bytes, and its matcher is never built.
-        (*state).pending.extend(secret.bytes.clone());
-        Outcome::default()
+        outcome
     }
 }
 
@@ -181,7 +175,6 @@ pub unsafe extern "C" fn hirsel_core_secret_redactor(
             engine: None,
             secrets: 0,
             fed: 0,
-            pending: Vec::new(),
             charges: Vec::new(),
         }));
         let outcome = add(context, state, s, site);

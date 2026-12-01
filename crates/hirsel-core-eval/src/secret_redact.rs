@@ -28,29 +28,32 @@ impl Machine<'_> {
 
     fn redactor_add(&mut self, t: &mut Task, held: Option<u64>, s: u64) -> X<Vec<u64>> {
         let secret = self.secret(s).unwrap();
-        if !secret.policy.uses().permits(SecretUse::REDACT) {
+        let Some(max) = secret.policy.redact() else {
             return Ok(vec![0, 1, 0, 0]);
-        }
+        };
         let bytes = Arc::clone(&secret.bytes);
         if held.is_some_and(|id| self.host.world.redactors[&id].fed != 0) {
             return Ok(vec![0, 2, 0, 0]);
         }
-        if !secret_redact::accepts(&bytes) {
-            return Ok(vec![0, 2, 0, 0]);
-        }
-        let needles = secret_redact::needle_bytes(bytes.len() as u64);
+        let needles = secret_redact::needle_bytes(max);
         self.take_work(t, table::PARSE, &[needles])?;
         let charge = secret_redact::charge(needles, held.is_none());
         let payer = t.limits.last().unwrap().clone();
         if let Err(available) = self.admit(&payer, charge) {
             return Ok(vec![charge, 4, 0, available]);
         }
+        if !secret_redact::accepts(&bytes) {
+            self.refund(payer, charge);
+            return Ok(vec![0, 2, 0, 0]);
+        }
         let world = &mut self.host.world;
         // A dropped Redactor's word names nothing, so the next may take it.
         let last = world.redactors.keys().next_back();
         let id = held.unwrap_or_else(|| last.map_or(REDACTOR_BASE, |last| last + 1));
         let redactor = world.redactors.entry(id).or_default();
-        redactor.engine.add(&bytes);
+        if redactor.engine.add(&bytes, max).is_err() {
+            std::panic::resume_unwind(Box::new(RunStop("HostMemory")));
+        }
         redactor.secrets += 1;
         redactor.charges.push((payer, charge));
         Ok(vec![held.map_or(id, |_| redactor.secrets), 0, 0, 0])

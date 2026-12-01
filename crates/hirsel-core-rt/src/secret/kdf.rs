@@ -194,7 +194,7 @@ unsafe fn derive(
             Derivation::Hkdf { .. } => HKDF_MODE,
             Derivation::Argon2id { .. } => ARGON2ID_MODE,
             Derivation::Digest { .. } => DIGEST_MODE,
-            Derivation::Base64 => BASE64_MODE,
+            Derivation::Base64 { .. } => BASE64_MODE,
         };
         let mut args = KdfRequest {
             secret: &secret,

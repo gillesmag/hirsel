@@ -152,7 +152,8 @@ prompt, so a program parses `--help`, `--no-input` or `--token-file` before it d
 prompt.
 
 - **Policy first.** `uses` is a policy in canonical spelling, as for `secret.seal`. A
-  policy that does not parse is `Policy(Invalid)`. The call then admits the charge below,
+  policy that does not parse is `Policy(Invalid)`, and so is one with `redact(<max>)`
+  whose `<max>` is below the 1024-byte line limit. The call then admits the charge below,
   and a refusal is `Policy(Capacity(c))`, a value as for `seal`. Both are decided before
   the terminal is touched, have no host effect and pass no replay point.
 - **A terminal, checked live.** The provider asks the descriptor for its modes

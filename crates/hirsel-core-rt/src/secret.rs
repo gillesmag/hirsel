@@ -230,10 +230,17 @@ impl Granted {
                 Zeroizing::new(value.to_vec())
             }
         };
+        let policy = SecretPolicy::parse(&record.policy).ok_or_else(unusable)?;
+        if let Some(max) = policy.redact().filter(|max| bytes.len() as u64 > *max) {
+            return Err(format!(
+                "[secret] source `{}` holds more than the {max} bytes of its policy's redact({max})",
+                record.source
+            ));
+        }
         Ok(Self {
             secret: Secret::new(
                 Origin::root(Made::Granted(index)),
-                SecretPolicy::parse(&record.policy).ok_or_else(unusable)?,
+                policy,
                 Some(Arc::new(SecretBytes::new(bytes))),
                 None,
             ),
@@ -616,6 +623,10 @@ pub unsafe extern "C" fn hirsel_core_secret_seal(
             return INVALID;
         };
         let bytes = crate::tls::bytes(&*source);
+        // The sealer knows the length, so an over-class seal is refused here.
+        if !policy.fits(bytes.len() as u64) {
+            return INVALID;
+        }
         let charge = match admit(
             (*context).current.payer(),
             policy.send(),

@@ -268,7 +268,10 @@ pub unsafe extern "C" fn hirsel_core_stdin_read_secret(
     // until the provider settles it.
     unsafe {
         hirsel_rt_kernel::process::deny_describe_capability(context);
-        let Some(policy) = crate::secret::policy(uses) else {
+        // A class below the line limit could not hold every line it may read.
+        let Some(policy) =
+            crate::secret::policy(uses).filter(|policy| policy.fits(LINE_MAX as u64))
+        else {
             return Outcome {
                 error: IoError {
                     tag: POLICY,

@@ -34,17 +34,17 @@ const NODE: u64 = 1 + 5 * 4 + 4;
 /// The matcher's root table and the hold-back, charged once per redactor.
 const BASE: u64 = 256 * 4 + WINDOW as u64;
 
-/// The most needle bytes a secret of `len` bytes has: its pieces are at most
-/// `len` bytes and [`OVERLAP`] more for each piece boundary, and each piece
-/// byte spells at most [`EXPANSION`] needle bytes.
-pub fn needle_bytes(len: u64) -> u64 {
-    let boundaries = len / STRIDE as u64;
-    EXPANSION.saturating_mul(len.saturating_add(boundaries * OVERLAP as u64))
+/// The most needle bytes a secret of at most `max` bytes has: its pieces are
+/// at most `max` bytes and [`OVERLAP`] more for each piece boundary, and each
+/// piece byte spells at most [`EXPANSION`] needle bytes. `max` is the class of
+/// the secret's `redact(<max bytes>)`, so the bound tells nothing of the secret.
+pub fn needle_bytes(max: u64) -> u64 {
+    let boundaries = max / STRIDE as u64;
+    EXPANSION.saturating_mul(max.saturating_add(boundaries.saturating_mul(OVERLAP as u64)))
 }
 
 /// The charge of one more secret with at most `needles` needle bytes, and of
-/// the hold-back for a redactor's `first` secret. It follows the secret's
-/// length, never its lines or bytes.
+/// the hold-back for a redactor's `first` secret.
 pub fn charge(needles: u64, first: bool) -> u64 {
     needles
         .saturating_mul(NODE)
@@ -201,20 +201,27 @@ impl Matcher {
 
     /// Make room for `nodes` more nodes, so no later push reallocates and
     /// leaves an unzeroed copy behind.
-    fn reserve(&mut self, nodes: usize) {
-        fn grow<T: zeroize::Zeroize + Copy>(v: &mut Zeroizing<Vec<T>>, more: usize) {
+    fn reserve(&mut self, nodes: u64) -> Result<(), HostMemory> {
+        fn grow<T: zeroize::Zeroize + Copy>(
+            v: &mut Zeroizing<Vec<T>>,
+            more: usize,
+        ) -> Result<(), HostMemory> {
             if v.capacity() - v.len() < more {
-                let mut bigger = Vec::with_capacity(v.len() + more);
+                let mut bigger = Vec::new();
+                let room = v.len().checked_add(more).ok_or(HostMemory)?;
+                bigger.try_reserve_exact(room).map_err(|_| HostMemory)?;
                 bigger.extend_from_slice(&v[..]);
                 *v = Zeroizing::new(bigger);
             }
+            Ok(())
         }
-        grow(&mut self.label, nodes);
-        grow(&mut self.child, nodes);
-        grow(&mut self.sibling, nodes);
-        grow(&mut self.fail, nodes);
-        grow(&mut self.own, nodes);
-        grow(&mut self.longest, nodes);
+        let nodes = usize::try_from(nodes).map_err(|_| HostMemory)?;
+        grow(&mut self.label, nodes)?;
+        grow(&mut self.child, nodes)?;
+        grow(&mut self.sibling, nodes)?;
+        grow(&mut self.fail, nodes)?;
+        grow(&mut self.own, nodes)?;
+        grow(&mut self.longest, nodes)
     }
 
     fn next(&self, node: u32, b: u8) -> u32 {
@@ -301,6 +308,10 @@ impl Matcher {
     }
 }
 
+/// The host has no memory for a matcher its limit admitted.
+#[derive(Debug)]
+pub struct HostMemory;
+
 pub struct Redactor {
     matcher: Matcher,
     /// The held bytes, a ring of [`HOLD`] bytes starting at `head`.
@@ -335,10 +346,11 @@ impl Default for Redactor {
 impl Redactor {
     /// Add the needles of a secret that [`accepts`] takes: each piece of each
     /// line raw, without one pair of surrounding quotes, and under each encoder.
-    pub fn add(&mut self, secret: &[u8]) {
+    /// `max` is the secret's class, which bounds its length; the matcher
+    /// reserves for the class, as the charge does.
+    pub fn add(&mut self, secret: &[u8], max: u64) -> Result<(), HostMemory> {
         let matcher = &mut self.matcher;
-        let bound = needle_bytes(secret.len() as u64);
-        matcher.reserve(usize::try_from(bound).expect("a matcher that fits memory"));
+        matcher.reserve(needle_bytes(max))?;
         let mut needle = Zeroizing::new(Vec::with_capacity(WINDOW));
         for line in lines(secret) {
             if let Some(inner) = trimmed(line) {
@@ -360,6 +372,7 @@ impl Redactor {
                 }
             }
         }
+        Ok(())
     }
 
     /// Release the held byte at `position` into `out[*at..]`: one `*` for each
