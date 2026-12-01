@@ -555,7 +555,7 @@ fn settings_for(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, carrier: Se
     // A program-sealed KEK is not opaque, so it wraps only keys that are not opaque either
     // (TLS-5): the Place draws its keys from a virtual stream here. The host's edge KEK is
     // an entry grant and wraps keys drawn from the host.
-    let token = result.unwrap(secret.seal(string.into_bytes("certs-law-token"), "redact"))
+    let token = result.unwrap(secret.seal(string.into_bytes("certs-law-token"), "redact(64)"))
     let mut grants: List[certs.DnsGrant] = list.new()
     list.push(mut grants, certs.DnsGrant(entry: "cf", provider: certs.DnsProvider(api: Cloudflare(
         dns_cloudflare.Provider(zone_id: ZONE_ID, token: take token, ttl: 60u32)),
