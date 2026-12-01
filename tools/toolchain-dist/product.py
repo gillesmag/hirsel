@@ -94,11 +94,12 @@ def release_profiles(release, tag, target):
                 break
         else:
             raise ValueError(f'{bundle} has no build manifest')
-    # A rolling build is built without profiles and records neither digest.
-    if record.get('profdata_sha256') is None and record.get('fdata_sha256') is None:
-        return
+    # A rolling build records neither digest; a compiler that is not BOLTed
+    # (aarch64 Linux) records only the PGO one.
     for suffix in ('profdata', 'fdata'):
         digest = record.get(suffix + '_sha256')
+        if digest is None:
+            continue
         if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
             raise ValueError(f'{bundle}: missing or invalid {suffix} digest')
         yield f'{digest}.{suffix}'

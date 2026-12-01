@@ -87,6 +87,13 @@ compiler; the benchmarks page in the separate hirsel-site repository says so. Th
 compiler is rewritten with `--bolt-info=0`: BOLT's note records its command line, which names temporary
 directories. Given one input and one profile, the rewrite is byte-identical.
 
+The aarch64 Linux compiler is not BOLTed. rustc's `aarch64-unknown-linux-gnu`
+target links every executable with `--fix-cortex-a53-843419`, which patches
+erratum-prone ADRP sequences at their linked addresses; BOLT moves that code and
+cannot keep the workaround, and Cortex-A53 hosts (Raspberry Pi 3 and many boards)
+are supported. There `--train-profile` writes only the PGO profile, `--bolt` is
+refused, and `hirsel-build.json` records no `fdata_sha256`.
+
 The release workflow starts with a fast `plan` job that resolves the version and
 host targets. `build-darwin` takes the Darwin runtime archives from `build-linux`.
 `build-linux` runs `--train-profile` once, then immediately runs `--pgo` and

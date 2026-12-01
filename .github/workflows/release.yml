@@ -1,5 +1,5 @@
 name: Release
-# Linux trains and builds from two pinned profiles in one warmed container.
+# Linux trains and builds from pinned PGO and (x86_64 only) BOLT profiles in one warmed container.
 # macOS builds the compiler without PGO or BOLT and packages Linux's Darwin runtimes.
 on:
   push:
@@ -162,10 +162,13 @@ jobs:
               tools/toolchain-dist/build --train-profile /profiles --work /tmp/train-work \
                 --cpu 3 --local --num-threads 4
               rm -rf /tmp/train-work
+              # Training writes a BOLT profile only for a compiler that is BOLTed: not
+              # aarch64, whose Cortex-A53 erratum workaround BOLT cannot keep.
+              shopt -s nullglob
               profdata=(/profiles/*.profdata)
               fdata=(/profiles/*.fdata)
-              [[ ${#profdata[@]} == 1 && ${#fdata[@]} == 1 ]]
-              tools/toolchain-dist/build --pgo "${profdata[0]}" --bolt "${fdata[0]}" \
+              [[ ${#profdata[@]} == 1 && ${#fdata[@]} -le 1 ]]
+              tools/toolchain-dist/build --pgo "${profdata[0]}" ${fdata[0]:+--bolt "${fdata[0]}"} \
                 --local --num-threads 4 --output /tmp/hirsel-prefix
               tools/toolchain-dist/pack-release --prefix /tmp/hirsel-prefix \
                 --release "$RELEASE_TAG" --output /release
@@ -192,7 +195,7 @@ jobs:
               readelf -W -d -V "/release/hirsel-install-$LINUX_TARGET" "/release/hirsel-launcher-$LINUX_TARGET" \
                 /tmp/hirsel-prefix/hirsel /tmp/hirsel-prefix/libexec/hirsel/fleet_sim
               python3 tools/toolchain-dist/build --check-fresh /tmp/hirsel-prefix
-              cp "${profdata[0]}" "${fdata[0]}" /release/
+              cp "${profdata[0]}" "${fdata[@]}" /release/
             '
       - name: Upload the Darwin runtime archives
         if: matrix.target == 'x86_64-unknown-linux-gnu'

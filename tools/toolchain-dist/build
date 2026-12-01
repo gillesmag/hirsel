@@ -15,7 +15,8 @@ Training counts differ from run to run, so a release never trains: it takes a
 PGO profile and a BOLT profile, each trained once and named by its SHA-256, and
 refuses one whose bytes do not match its name. `--train-profile` writes both;
 the BOLT profile is trained on the PGO-use compiler built from the PGO profile
-beside it, the only binary it is valid for. A Linux bundle build or training
+beside it, the only binary it is valid for. The aarch64 Linux compiler is not
+BOLTed (COMPILER_BOLT), so there it writes and takes only the PGO profile. A Linux bundle build or training
 links the compiler against the glibc of the machine that runs the link, so it
 runs only with `--local` or `--link-local` on a host whose glibc is the
 installer's floor: the manylinux_2_28 release image (.github/workflows/release.yml,
@@ -56,6 +57,12 @@ WASM_LD_TARGET = '//tools/buck2/native-toolchain:wasm-lld'
 PRODUCT = load()
 HOST_TARGET = host_target(PRODUCT['hosts'])
 LINUX_LLVM = PRODUCT['hosts'][HOST_TARGET]['llvm_library']
+# rustc's aarch64-unknown-linux-gnu target links every executable with
+# --fix-cortex-a53-843419, which patches erratum-prone ADRP sequences at their
+# linked addresses. BOLT moves that code and cannot keep the workaround, and
+# Cortex-A53 hosts (Raspberry Pi 3 and many boards) are supported, so the ARM64
+# compiler ships profile-guided but not BOLTed.
+COMPILER_BOLT = HOST_TARGET != 'aarch64-unknown-linux-gnu'
 
 
 def glibc_floor():
@@ -397,7 +404,7 @@ def build_training_prefix(output, options, work, jobs):
 def train(output, work, options, cpu, profdata, jobs):
     """Train both profiles once: write `output/<sha256>.profdata`, then build the
     PGO-use compiler from it, train BOLT on that binary and write
-    `output/<sha256>.fdata`."""
+    `output/<sha256>.fdata`, on a host whose compiler is BOLTed."""
     if profdata is None:
         profdata = subprocess.check_output([str(ROOT / 'tools/toolchain-dist/profile-tools')], text=True).strip()
     work.mkdir(parents=True, exist_ok=True)
@@ -419,6 +426,10 @@ def train(output, work, options, cpu, profdata, jobs):
     output.mkdir(parents=True, exist_ok=True)
     pin(merged, output, '.profdata')
     shutil.copyfile(merged, PROFILE)
+    if not COMPILER_BOLT:
+        print(f'dist: no BOLT profile on {HOST_TARGET}: BOLT cannot keep the Cortex-A53 '
+              'erratum 843419 workaround', flush=True)
+        return
     fdata = work / 'merged.fdata'
     bolt('compiler-profile', 'use', options, work, fdata)
     pin(fdata, output, '.fdata')
@@ -497,6 +508,9 @@ def main():
         parser.error('--bolt and --pgo require --output')
     if args.bolt and not args.pgo:
         parser.error('--bolt requires --pgo: a BOLT profile is trained on the PGO-use compiler')
+    if args.bolt and not COMPILER_BOLT:
+        parser.error(f'the {HOST_TARGET} compiler is not BOLTed: BOLT cannot keep the Cortex-A53 '
+                     'erratum 843419 workaround its link applies')
     if args.llvm_profdata and args.train_profile is None:
         parser.error('--llvm-profdata requires --train-profile')
     if args.runtime_archives is not None and (args.host is None or args.output is None):

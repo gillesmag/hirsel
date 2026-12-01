@@ -168,7 +168,8 @@ def main():
     parser.add_argument('--archive', type=Path, help="the tag's x86_64 Linux release archive "
                         '(hirsel-<tag>-x86_64-unknown-linux-gnu.tar.gz), as published or as the candidate')
     parser.add_argument('--pgo', type=Path, metavar='PROFILE', help="the release's <sha256>.profdata")
-    parser.add_argument('--bolt', type=Path, metavar='FDATA', help="the release's <sha256>.fdata")
+    parser.add_argument('--bolt', type=Path, metavar='FDATA',
+                        help="the release's <sha256>.fdata, when its compiler is BOLTed")
     parser.add_argument('--num-threads', type=int, default=2, help='Buck2 execution threads for the rebuild')
     parser.add_argument('--std-jobs', type=Path, metavar='PREFIX_OR_COMPILER',
                         help='only compare std stores using this installed bundle or build-tree compiler')
@@ -181,8 +182,8 @@ def main():
             parser.error('--std-jobs takes only --output')
         output.mkdir(parents=True)
         return 0 if check_std_jobs(args.std_jobs.resolve(), output) else 1
-    if not (args.tag and args.archive and args.pgo and args.bolt):
-        parser.error('give --tag, --archive, --pgo and --bolt, or --std-jobs')
+    if not (args.tag and args.archive and args.pgo):
+        parser.error('give --tag, --archive, --pgo and (when the compiler is BOLTed) --bolt, or --std-jobs')
     if args.num_threads < 1:
         parser.error('--num-threads must be positive')
     archive = args.archive.resolve()
@@ -191,10 +192,12 @@ def main():
     output.mkdir(parents=True)
     rebuilt = output / 'rebuilt'
     with tempfile.TemporaryDirectory(prefix='hirsel-repro-', dir=output) as scratch:
-        print(f'check-repro: rebuilding {args.tag} with {args.pgo.name} and {args.bolt.name}', flush=True)
+        profiles = [args.pgo] + ([args.bolt] if args.bolt else [])
+        print(f'check-repro: rebuilding {args.tag} with {" and ".join(p.name for p in profiles)}', flush=True)
         # A checkout's Buck2 state is about 18 GB; keep only the bundle.
         build(args.tag, Path(scratch) / 'checkout', args.num_threads,
-              ['--output', rebuilt, '--pgo', args.pgo.resolve(), '--bolt', args.bolt.resolve()])
+              ['--output', rebuilt, '--pgo', args.pgo.resolve(),
+               *(['--bolt', args.bolt.resolve()] if args.bolt else [])])
         # pack-release writes the fixture pair record into the prefix before packing it.
         commit = subprocess.check_output(['git', 'rev-parse', f'refs/tags/{args.tag}^{{commit}}'],
                                          cwd=ROOT, text=True).strip()
