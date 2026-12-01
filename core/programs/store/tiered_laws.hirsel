@@ -1016,8 +1016,8 @@ fn k1_gets(report: std.sim.s3.Report, item: pages.HistoryRef) -> u64 {
     gets
 }
 
-fn k1_covering_reads(d: Dir, tasks: Tasks, model: BucketSim) -> Result[(pages.HistoryRef,
-    pages.HistoryRef), Error] waits {
+fn k1_covering_reads(d: Dir, tasks: Tasks, model: std.sim.bucket.Bucket) -> Result[(
+    pages.HistoryRef, pages.HistoryRef), Error] waits {
     let mut client = bucket_law_client_lanes(model, tasks, "s3.test", 5001, true, 1)?
     let whole = k1_pack(mut client, 7, 500000)?
     let ranged = k1_pack(mut client, 8, 600000)?
@@ -1040,7 +1040,7 @@ fn k1_covering_reads(d: Dir, tasks: Tasks, model: BucketSim) -> Result[(pages.Hi
 // every window inside it with no Bucket GET.
 @test
 fn test_k1_covering_window(d: Dir, c: Clock, tasks: Tasks) -> Result[(), Error] waits {
-    let model = bucket_sim(tasks, c, bucket_sim_spec(5001))
+    let model = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(5001))
     let read = k1_covering_reads(d, tasks, model)
     let report = bucket_law_finish(take model)
     let (whole, ranged) = read?
@@ -1052,8 +1052,8 @@ fn test_k1_covering_window(d: Dir, c: Clock, tasks: Tasks) -> Result[(), Error] 
     Ok(())
 }
 
-fn k1_resident_reads(d: Dir, tasks: Tasks, model: BucketSim) -> Result[(pages.HistoryRef,
-    pages.HistoryRef, u64), Error] waits {
+fn k1_resident_reads(d: Dir, tasks: Tasks, model: std.sim.bucket.Bucket) -> Result[(
+    pages.HistoryRef, pages.HistoryRef, u64), Error] waits {
     let mut client = bucket_law_client_lanes(model, tasks, "s3.test", 5002, true, 1)?
     let window = 65536u64
     let hot = k1_pack(mut client, 9, 4 * window)?
@@ -1084,7 +1084,7 @@ fn k1_resident_reads(d: Dir, tasks: Tasks, model: BucketSim) -> Result[(pages.Hi
 // once, when it opens, however many files it publishes after.
 @test
 fn test_k1_hot_windows_resident(d: Dir, c: Clock, tasks: Tasks) -> Result[(), Error] waits {
-    let model = bucket_sim(tasks, c, bucket_sim_spec(5002))
+    let model = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(5002))
     let read = k1_resident_reads(d, tasks, model)
     let report = bucket_law_finish(take model)
     let (hot, _, walks) = read?
