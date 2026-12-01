@@ -23,7 +23,8 @@ fn decide_held_packet(config: WireConfig, take check: WireCheck, take generation
     let original = result.unwrap(encode_published_frame(out, private_frame, list.new()))
     let (take saved, take input) = event_prefix_input(EventFrame(packet: take original,
         instances: take generations, check: take check))
-    let replacement = result.unwrap((service.step)(mut service.context, mut work, take input))
+    let advance = service.step
+    let replacement = result.unwrap(advance(mut service.context, mut work, take input))
     let packet = match take replacement {
         None if !revoked => take saved,
         Some(take reset) if revoked => result.unwrap(encode_published_frame(out, reset,
@@ -140,7 +141,7 @@ fn event_law_backlog_owner(take seed: EventLawBacklog) -> () waits {
     row.st.work.state.fence = Some(take fence)
     row.st.hello_seen = true
     row.st.auth_end = Some(10u64)
-    let mut service = option.unwrap(replace(mut row.service, None))
+    let mut service = option.unwrap(replace(mut row.st.service, None))
     service.context.joined = Some(7u64)
     list.push(mut service.context.subs, (1u32, 4u64))
     map.insert(mut service.context.local_inflight, 22u64, None)
@@ -153,7 +154,7 @@ fn event_law_backlog_owner(take seed: EventLawBacklog) -> () waits {
         result.unwrap(wire_update(mut service.context, mut row.st.work, event_budget_update(1u32,
             4u64, 6u64 + i, owed)))
     }
-    row.service = Some(take service)
+    row.st.service = Some(take service)
     row.st.done = Some(wire_event(JoinReady))
     let mut effects: Deque[ServeInput] = deque.new()
     loop {
