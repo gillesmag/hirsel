@@ -10,10 +10,7 @@ pub fn feed_key[H: send, K: codec, R: codec, P](definition: Feed[H, K, R, P], de
     Result[Bytes, std.codec.EncodeError] {
     let topic: std.codec.Codec[K] = std.codec.of()
     let value: std.codec.Codec[R] = std.codec.of()
-    let value_schema = std.codec.schema(value)?
-    let payload_schema = std.codec.schema(definition.payload)?
-    let result_schema = encode_event_schema(take value_schema, slot_descriptions(declared),
-        take payload_schema)?
+    let result_schema = event_result_schema(value, declared, definition.payload)?
     let args_fp = std.codec.schema_fingerprint(topic)?
     Ok(entry_key(code.identity(definition.admit), args_fp, std.codec.fingerprint_of(result_schema),
         None))
@@ -62,11 +59,7 @@ pub fn event[G: send, H: shareable + inert + send, K: codec, R: codec, P](mut r:
             }
         }
         let cr: std.codec.Codec[R] = std.codec.of()
-        let value = std.codec.schema(cr) ?=> |_| Bounds
-        let schemas = slot_descriptions(declared)
-        let payload = std.codec.schema(definition.payload) ?=> |_| Bounds
-        let result_schema = encode_event_schema(take value, take schemas,
-            take payload) ?=> |_| Bounds
+        let result_schema = event_result_schema(cr, declared, definition.payload) ?=> |_| Bounds
         Ok(described_result(mark, code.revision(definition.admit), Event, None, ca,
             take result_schema) ?=> |_| Bounds)
     })?

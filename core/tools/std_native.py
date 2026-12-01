@@ -569,62 +569,22 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                 if case.call.startswith(('ts_codec_vectors(', 'ts_hirsel_differential(', 'ts_frame_vectors(', 'ts_frame_differential(')):
                     frame = case.package == 'runner'
                     if frame and protocol_codec is None and typescript_override is None:
-                        description_file = work / 'description.bin'
-                        def count(n):
-                            return n.to_bytes(4, 'little')
-                        def blob(b):
-                            return count(len(b)) + b
-                        def exported(kind, identity, args, result, args_fp, result_fp, schemas=b""):
-                            result_schema = result if kind == 2 else bytes([3, 0, 0, 0, 0]) + result
-                            return (count(kind) + blob(identity) + blob(bytes([3, 0, 0, 0, 0]) + args)
-                                    + blob(result_schema) + count(0) + (8192).to_bytes(8, 'little')
-                                    + args_fp.to_bytes(8, 'little') + result_fp.to_bytes(8, 'little') + blob(bytes(32)) + (schemas or bytes(8)))
-                        def record_definition(name, field, ty):
-                            return (blob(name.encode()) + count(0) + bytes([0])
-                                    + count(1) + bytes([0]) + blob(field.encode()) + ty)
-                        # Scripted Describe entries exercise the generator, with Frame from std.codec.
-                        returned = (bytes([3]) + count(2) + record_definition('fixture.main.Reply', 'n', bytes([6]))
-                                    + record_definition('fixture.main.Problem', 'message', bytes([13]))
-                                    + bytes([17, 19]) + count(0) + bytes([19]) + count(1))
-                        transaction = (count(1) + blob(b'\x02fixture@1/main/commit(take u64)->core@1/core/Result[fixture@1/main/Reply,fixture@1/main/Problem]')
-                                       + blob(bytes([3, 0, 0, 0, 0, 6])) + blob(returned) + count(1) + count(0) + (8192).to_bytes(8, 'little')
-                                       + (5).to_bytes(8, 'little') + (9).to_bytes(8, 'little') + blob(bytes(32)) + bytes(8))
-                        unit = blob(bytes([3, 0, 0, 0, 0, 0]))
-                        slots = (count(1) + blob(b"rows") + count(0) + blob(bytes([4, 0, 0, 0, 0, 6]))
-                                 + blob(bytes([3, 0, 0, 0, 0, 6]))
-                                 + blob(bytes([3, 0, 0, 0, 0, 14, 3])))
-                        events_identity = b'\x02fixture@1/main/events(take ())->EventValue'
-                        event_value = bytes([3]) + count(1) + blob(b'fixture.main.EventValue') + count(0) + bytes([0]) + count(0) + bytes([19]) + count(0)
-                        def event_slot(name, value):
-                            return (blob(name) + count(0) + blob(bytes([4, 0, 0, 0, 0, 5]))
-                                    + blob(bytes([3, 0, 0, 0, 0, 5])) + blob(bytes([3, 0, 0, 0, 0]) + value))
-                        event_slots = count(2) + event_slot(b'unit', bytes([0])) + event_slot(b'option', bytes([16, 5]))
-                        event_entry = (count(2) + blob(events_identity) + unit + blob(bytes([3, 0, 0, 0, 0, 0])) + count(0) + (8192).to_bytes(8, 'little')
-                                       + (11).to_bytes(8, 'little') + (12).to_bytes(8, 'little') + blob(bytes(32)) + event_slots + blob(event_value))
-                        event_binding = (blob(b'events') + count(0) + blob(b'/events')
-                                         + blob(events_identity + (11).to_bytes(8, 'little') + (12).to_bytes(8, 'little') + bytes([0]))
-                                         + count(0) + count(1) + (200).to_bytes(2, 'little') + (422).to_bytes(2, 'little')
-                                         + b''.join(n.to_bytes(8, 'little') for n in [0, 4096, 1000, 10000]) + count(0))
-                        feed_identity = b'\x02fixture@1/main/feed(take ())->EventValue'
-                        feed_result = blob(b'hirsel.event.v1') + unit + count(0) + blob(bytes([3, 0, 0, 0, 0, 3]))
-                        feed_fps = bytes.fromhex('3094f3da2a0e9b6786d4db36fb9f16cb')
-                        feed_entry = (count(5) + blob(feed_identity) + unit + blob(feed_result) + count(0) + (8192).to_bytes(8, 'little')
-                                      + feed_fps + blob(bytes(32)) + count(0) + unit)
-                        feed_binding = (blob(b'feed') + count(0) + blob(b'/feed')
-                                        + blob(feed_identity + feed_fps + bytes([0]))
-                                        + count(0) + count(1) + (200).to_bytes(2, 'little') + (422).to_bytes(2, 'little')
-                                        + b''.join(n.to_bytes(8, 'little') for n in [0, 4096, 1000, 10000]) + count(0))
-                        description = (count(0xffffffff) + count(3) + blob(bytes([1, 2])) + blob(b't') + (16777216).to_bytes(8, 'little') + blob(bytes(32)) + count(5)
-                                       + exported(0, b'\x02fixture@1/main/toggle(take u64)->u64', b'\x06', b'\x06', 9007199254740993, 7)
-                                       + exported(2, b'\x02fixture@1/main/rows(take u32)->Bytes', b'\x05', unit + slots, 2, 3, slots + unit)
-                                       + transaction + event_entry + feed_entry + count(0) + count(2) + event_binding + feed_binding)
-                        description_file.write_bytes(description)
                         (work / 'package.json').write_text('{"type":"commonjs"}\n')
                         generated = output.with_name(output.stem + '-sdk') if output else work / 'sdk'
                         probe = work / 'frame-schema.hirsel'
                         probe.write_text(case.file.read_text())
                         probe_inputs = work / 'frame-schema.json'
                         probe_inputs.write_text(json.dumps(manifest(root, case, probe)))
+                        # The Runner's own encode_describe writes the Describe document the SDK binds.
+                        described = resident.evaluate(probe_inputs, 'runner@1/tests/codec_frames/ts_frame_describe',
+                                                      progress=progress)
+                        report = json.loads(described.stdout)
+                        if described.returncode or report.get('outcome') != {'kind': 'returned', 'values': [1]}:
+                            resident.errors.seek(0)
+                            detail = resident.errors.read().decode(errors='replace')
+                            raise ValueError('Frame Describe fixture failed: ' + str(report) + '\n' + detail)
+                        description_file = work / 'description.bin'
+                        description_file.write_bytes(bytes(report['stdout']))
                         built = resident.evaluate(probe_inputs, 'runner@1/tests/codec_frames/ts_frame_schema', progress=progress,
                                                   sdk_out=generated, sdk_describe=description_file)
                         report = json.loads(built.stdout)

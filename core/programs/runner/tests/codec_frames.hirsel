@@ -38,6 +38,98 @@ pub fn ts_frame_schema(out: Stdout) -> Result[(), Exit] waits {
     }
 }
 
+// The Describe document codec_frames.mjs binds: the Runner's own encoder over toggle (a
+// fingerprint above 2^53), a rows query, a recovered transaction, an events query and a feed.
+type Reply: codec {
+    n: u64
+}
+
+type Problem: codec {
+    message: String
+}
+
+type EventValue: codec {}
+
+type EventTables: shareable + send {
+    unit: store.Table[u32, ()],
+    option: store.Table[u32, Option[u32]]
+}
+
+fn rows_table(t: store.Table[u64, Bytes]) -> store.Table[u64, Bytes] {
+    clone(t)
+}
+
+fn unit_table(h: EventTables) -> store.Table[u32, ()] {
+    clone(h.unit)
+}
+
+fn option_table(h: EventTables) -> store.Table[u32, Option[u32]] {
+    clone(h.option)
+}
+
+fn fixture_entry[A](kind: runner.Kind, take identity: Bytes, args: std.codec.Codec[A],
+    take returned: Bytes, recovery: Option[runner.Recovery], args_fp: u64, result_fp: u64) ->
+    runner.Exported {
+    let mut revision: Bytes = list.new()
+    list.fill(mut revision, 32u64, 0u8)
+    runner.Exported(described: runner.Described(kind: kind, identity: take identity,
+        args: result.unwrap(std.codec.schema(args)), result: take returned, recovery: recovery,
+        reply_max: runner.DEFAULT_REPLY_MAX), args_fp: args_fp, result_fp: result_fp,
+        revision: take revision)
+}
+
+fn subscribed(op: String, path: String, entry: runner.Exported) -> runner.HttpDescribe {
+    let key = runner.entry_key(view entry.described.identity, entry.args_fp, entry.result_fp, None)
+    runner.HttpDescribe(binding: runner.HttpBinding(op: clone(op), method: Get, path: clone(path),
+        entry: take key, fields: list.new(), mode: Subscribe, ok_status: 200u16,
+        error_status: 422u16, body_max: 0u64, arg_max: 4096u64, deadline_ms: 1000u64,
+        steps: 10000u64), defaults: list.new())
+}
+
+pub fn ts_frame_describe(out: Stdout) -> Result[(), Exit] waits {
+    let value: std.codec.Codec[u64] = std.codec.of()
+    let toggle = fixture_entry(Compute, b"\x02fixture@1/main/toggle(take u64)->u64", value,
+        result.unwrap(std.codec.schema(value)), None, 9007199254740993u64, 7u64)
+    let rows = result.unwrap(runner.query_result_schema(std.codec.of_unit(), result.unwrap(
+        runner.table_slot("rows", code.describe(rows_table)))))
+    let reply: std.codec.Codec[Result[Reply, Problem]] = std.codec.of()
+    let commit = fixture_entry(Transact,
+        b"\x02fixture@1/main/commit(take u64)->core@1/core/Result[fixture@1/main/Reply,fixture@1/main/Problem]",
+        value, result.unwrap(std.codec.schema(reply)), Some(Recovered), 5u64, 9u64)
+    let mut slots: runner.Slots[EventTables] = runner.slots()
+    result.unwrap(runner.slot(mut slots, "unit", code.describe(unit_table)))
+    result.unwrap(runner.slot(mut slots, "option", code.describe(option_table)))
+    let event_value: std.codec.Codec[EventValue] = std.codec.of()
+    let events = fixture_entry(Query, b"\x02fixture@1/main/events(take ())->EventValue",
+        std.codec.of_unit(), result.unwrap(runner.query_result_schema(event_value, slots)), None,
+        11u64, 12u64)
+    let feed_result = result.unwrap(runner.event_result_schema(std.codec.of_unit(),
+        (runner.slots() : runner.Slots[()]), (std.codec.of() : std.codec.Codec[u8])))
+    let feed_fp = std.codec.fingerprint_of(feed_result)
+    let feed = fixture_entry(Event, b"\x02fixture@1/main/feed(take ())->EventValue",
+        std.codec.of_unit(), take feed_result, None, result.unwrap(std.codec.schema_fingerprint(
+        std.codec.of_unit())), feed_fp)
+    let mut bindings: List[runner.HttpDescribe] = list.new()
+    list.push(mut bindings, subscribed("events", "/events", events))
+    list.push(mut bindings, subscribed("feed", "/feed", feed))
+    let mut exported: List[runner.Exported] = list.new()
+    list.push(mut exported, take toggle)
+    list.push(mut exported, fixture_entry(Query, b"\x02fixture@1/main/rows(take u32)->Bytes",
+        std.codec.of_u32(), take rows, None, 2u64, 3u64))
+    list.push(mut exported, take commit)
+    list.push(mut exported, take events)
+    list.push(mut exported, take feed)
+    let mut revision: Bytes = list.new()
+    list.fill(mut revision, 32u64, 0u8)
+    let description = runner.Describe(digest: raw("0102"), target: "t", n_place: 16777216u64,
+        revision: take revision, exported: take exported, tables: list.new(),
+        bindings: take bindings, hooks: list.new())
+    match stdout.write_bytes(out, result.unwrap(runner.encode_describe(description))) {
+        Ok(()) => Ok(()),
+        Error(_) => Error(Exit(status: 1))
+    }
+}
+
 const SAMPLE_GRANT: runner.CallCredit = runner.CallCredit(calls: 4u64, byte_count: 200u64,
     share_calls: 3u32, share_bytes: 120u64)
 

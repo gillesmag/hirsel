@@ -9,6 +9,13 @@ fn encode_event_schema(take value: Bytes, take declarations: List[SlotSchema],
     Ok(take raw_value)
 }
 
+/// An event entry's Describe result: its value, slot and payload schemas.
+pub fn event_result_schema[H: send, R, P](value: std.codec.Codec[R], declared: Slots[H],
+    payload: std.codec.Codec[P]) -> Result[Bytes, std.codec.EncodeError] {
+    encode_event_schema(std.codec.schema(value)?, slot_descriptions(declared), std.codec.schema(
+        payload)?)
+}
+
 fn event_schemas(entry: Exported) -> Result[(Bytes, List[SlotSchema], Bytes),
     std.codec.DecodeError] {
     if entry.args_fp != std.codec.fingerprint_of(entry.described.args) || entry.result_fp !=
