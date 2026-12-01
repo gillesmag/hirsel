@@ -200,14 +200,15 @@ pub struct ReleaseSites {
     pub debug_sites: Vec<hirsel_core_ir::source::ReleaseSite>,
 }
 
-/// Prepare the joined release `module`, then hand each partition to `each`
-/// on up to `workers` threads, the caller's among them. A unit over `bound`
-/// Core instructions has independently cached partitions. Calling
+/// Prepare the joined release `module` of package `own`, then hand each
+/// partition to `each` on up to `workers` threads, the caller's among them. A
+/// unit over `bound` Core instructions has independently cached partitions. Calling
 /// `ReleasePartition::lower` on a miss is the only LLVM lowering; a partition
 /// lowered on any thread is the same, and `index` is its place in link order.
 #[allow(clippy::too_many_arguments)]
 pub fn lower_release(
     module: hirsel_core_ir::Module,
+    own: &hirsel_core_ids::PackageId,
     facts: &hirsel_core_ir::roles::Facts,
     target: hirsel_core_layout::Target,
     observe_charge: bool,
@@ -223,6 +224,7 @@ pub fn lower_release(
     };
     core::emit_release_unit(
         module,
+        own,
         facts,
         target,
         observe_charge,
@@ -234,6 +236,7 @@ pub fn lower_release(
             each(ReleasePartition {
                 index: visit.index,
                 key: visit.key,
+                symbols: visit.symbols,
                 lower: visit.lower,
                 target,
             })
@@ -249,11 +252,26 @@ pub struct ReleasePartition<'a> {
     /// The lowering input's key, present when this unit was partitioned and
     /// the printed oracle does not need to inspect fresh modules.
     pub key: Option<hirsel_core_ids::ContentHash>,
+    symbols: Option<Vec<String>>,
     lower: core::LowerPartition<'a>,
     target: hirsel_core_layout::Target,
 }
 
 impl ReleasePartition<'_> {
+    /// The `exports` (sorted) that name a function of the partition's module:
+    /// the only ones its emission reads, by name ([`Lowered::emit`]).
+    pub fn exported<'e>(&self, exports: &'e [String]) -> Vec<&'e str> {
+        exports
+            .iter()
+            .filter(|export| {
+                self.symbols
+                    .as_ref()
+                    .is_none_or(|symbols| symbols.binary_search(*export).is_ok())
+            })
+            .map(String::as_str)
+            .collect()
+    }
+
     pub fn lower(self) -> Result<(Lowered, ReleaseSites), String> {
         let (module, sites) = (self.lower)().map_err(|error| error.to_string())?;
         let lowered = Lowered {

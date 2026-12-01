@@ -197,7 +197,7 @@ struct Parts {
     debug_sites: Vec<hirsel_core_ir::source::ReleaseSite>,
     remarks: Vec<hirsel_core_ir::source::CodegenRemark>,
 }
-const PARTS_SCHEMA: u32 = 6;
+const PARTS_SCHEMA: u32 = 7;
 
 /// The checked release unit selected by a publication's code-generation inputs.
 /// Link-only settings (including the standalone Place allowance) do not change it.
@@ -637,21 +637,28 @@ fn emit_release_image(
             let ([module], facts) = core.take().expect("the Core unit is not yet lowered");
             // A partition's bytes are a function of its lowering input, the
             // generator, the std it is lowered over, whether the image is
-            // closed, and which of its symbols the image exports (`exports`
+            // closed, and which of its functions the image exports (`exports`
             // keep default visibility; every other body is hidden). The
-            // root entry reaches a partition only through `exports`.
-            let partition_key = |input| {
-                crate::native::key(
-                    "hirsel.core-release-partition.v3",
-                    &(
-                        &generator,
-                        &exports,
-                        std_key,
-                        lent_key,
-                        closed_executable,
-                        input,
-                    ),
-                )
+            // root entry reaches a partition only through `exports`, and
+            // another Place's partition of the same bodies has the same key.
+            let partition_key = |partition: &hirsel_llvm_lazy::ReleasePartition<'_>| {
+                partition
+                    .key
+                    .map(|input| {
+                        crate::native::key(
+                            "hirsel.core-release-partition.v4",
+                            &(
+                                &generator,
+                                partition.exported(&exports),
+                                exports.is_empty(),
+                                std_key,
+                                lent_key,
+                                closed_executable,
+                                input,
+                            ),
+                        )
+                    })
+                    .transpose()
             };
             let workers = partition_workers();
             // The partitions lowering now, which share the jobs.
@@ -663,7 +670,7 @@ fn emit_release_image(
             let lowered_partitions = std::sync::atomic::AtomicUsize::new(0);
             let made = std::sync::Mutex::new(BTreeMap::new());
             let partition = |partition: hirsel_llvm_lazy::ReleasePartition<'_>| {
-                let key = partition.key.map(partition_key).transpose()?;
+                let key = partition_key(&partition)?;
                 if let Some(key) = key
                     && let Some(hit) = load_parts(store, key, true)?
                 {
@@ -710,6 +717,7 @@ fn emit_release_image(
             };
             let lowered = hirsel_llvm_lazy::lower_release(
                 module,
+                &instance.definition.0.package,
                 &facts[0],
                 target,
                 options.logical_charge_report.is_some(),

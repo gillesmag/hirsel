@@ -21,6 +21,7 @@ pub fn link_symbol(module: &Module, function: FuncId, semantic: impl FnOnce() ->
         .map_or_else(semantic, |&code| symbol(code))
 }
 
+/// Where each row of an added unit is in the joined tables.
 #[derive(Default)]
 struct Remap {
     types: Vec<TypeId>,
@@ -30,132 +31,21 @@ struct Remap {
     statics: Vec<StaticId>,
     items: Vec<ItemId>,
 }
-impl Remap {
-    fn place(&self, ty: &mut PlaceTy) {
-        if let PlaceTy::Declared(t) = ty {
-            *t = self.types[t.index()];
-        }
+impl renumber::Renumber for Remap {
+    fn ty(&mut self, ty: TypeId) -> TypeId {
+        self.types[ty.index()]
     }
-    fn signature(&self, signature: &mut Signature) {
-        for p in &mut signature.params {
-            if let Param::Address { place, .. } = p {
-                self.place(place);
-            }
-        }
-        signature.dest = signature.dest.map(|t| self.types[t.index()]);
+    fn signature(&mut self, signature: SigId) -> SigId {
+        self.signatures[signature.index()]
     }
-    fn anchor(&self, anchor: &mut Option<Anchor>) {
-        if let Some(a) = anchor {
-            a.item = self.items[a.item.index()];
-        }
+    fn function(&mut self, function: FuncId) -> FuncId {
+        self.functions[function.index()]
     }
-    fn body(&self, body: &mut Body) {
-        for ty in &mut body.slots {
-            self.place(ty);
-        }
-        for address in &mut body.addresses {
-            self.place(&mut address.ty);
-        }
-        for block in &mut body.blocks {
-            self.anchor(&mut block.anchor);
-        }
-        for anchor in &mut body.inst_anchors {
-            self.anchor(anchor);
-        }
-        for anchor in body.debug.anchors_mut() {
-            anchor.item = self.items[anchor.item.index()];
-        }
-        for inst in &mut body.insts {
-            match inst {
-                Inst::LayoutConst { query, .. } => {
-                    query.map_types(|t| TypeRef(self.types[t.index()].0));
-                }
-                Inst::ReadStatic { data, .. } => *data = self.statics[data.index()],
-                Inst::FunctionRef { function, .. } => *function = self.functions[function.index()],
-                Inst::DescriptorRef {
-                    function,
-                    identity,
-                    spawn,
-                    ..
-                } => {
-                    *function = self.functions[function.index()];
-                    *identity = self.statics[identity.index()];
-                    if let Some(spawn) = spawn {
-                        spawn.x = self.types[spawn.x.index()];
-                        spawn.r = self.types[spawn.r.index()];
-                    }
-                }
-                Inst::Drop { ty, .. }
-                | Inst::Release { ty, .. }
-                | Inst::CompactWidth { ty, .. } => *ty = self.types[ty.index()],
-                Inst::Mark { ty, .. } | Inst::Unmark { ty, .. } => self.place(ty),
-                Inst::Alloc {
-                    kind: AllocKind::Own { edge },
-                    ..
-                } => {
-                    std::sync::Arc::make_mut(edge)
-                        .map_refs(&mut |r| TypeRef(self.types[r.index()].0));
-                }
-                Inst::Alloc {
-                    kind: AllocKind::Environment { ty },
-                    ..
-                } => *ty = TypeRef(self.types[ty.index()].0),
-                _ => {}
-            }
-        }
-        for root in &mut body.compact_roots {
-            root.ty = self.types[root.ty.index()];
-        }
-        for call in &mut body.calls {
-            call.signature = self.signatures[call.signature.index()];
-            match &mut call.callee {
-                Callee::Direct(f) => *f = self.functions[f.index()],
-                Callee::Runtime(op) => match op {
-                    RtOp::Spawn { x, r } | RtOp::SpawnUnit { x, r } => {
-                        *x = self.types[x.index()];
-                        *r = self.types[r.index()];
-                    }
-                    RtOp::DataDecode {
-                        witness,
-                        bytes,
-                        output,
-                    } => {
-                        *witness = self.types[witness.index()];
-                        *bytes = self.types[bytes.index()];
-                        *output = self.types[output.index()];
-                    }
-                    RtOp::Join { r } | RtOp::TryJoin { r } => *r = self.types[r.index()],
-                    RtOp::LaunchTarget { view } | RtOp::ServingFields { view } => {
-                        *view = self.types[view.index()]
-                    }
-                    RtOp::ByteCapacity { carrier } => *carrier = self.types[carrier.index()],
-                    RtOp::ChannelNew { item }
-                    | RtOp::HeldNew { item }
-                    | RtOp::HeldTake { item }
-                    | RtOp::ResourceOrigin { item }
-                    | RtOp::ConnNew { item }
-                    | RtOp::ConnSend { item }
-                    | RtOp::ConnTrySend { item }
-                    | RtOp::ConnReceive { item }
-                    | RtOp::ConnTryReceive { item }
-                    | RtOp::ConnReceiveUntil { item }
-                    | RtOp::Send { item }
-                    | RtOp::TrySend { item }
-                    | RtOp::Receive { item }
-                    | RtOp::ReceiveUntil { item }
-                    | RtOp::TryReceive { item }
-                    | RtOp::LatestNew { item }
-                    | RtOp::SharedNew { item }
-                    | RtOp::SharedRelease { item } => {
-                        *item = self.types[item.index()];
-                    }
-                    _ => {
-                        op.map_binding_types(|ty| self.types[ty.index()]);
-                    }
-                },
-                Callee::Indirect(_) | Callee::PackExport(_) => {}
-            }
-        }
+    fn data(&mut self, data: StaticId) -> StaticId {
+        self.statics[data.index()]
+    }
+    fn item(&mut self, item: ItemId) -> ItemId {
+        self.items[item.index()]
     }
 }
 
@@ -290,7 +180,7 @@ impl<'e> Join<'e> {
         }
         for signature in &module.signatures {
             let mut signature = signature.clone();
-            map.signature(&mut signature);
+            renumber::signature(&mut map, &mut signature);
             let id = *self
                 .signatures
                 .entry(signature)
@@ -425,17 +315,9 @@ impl<'e> Join<'e> {
         if identity == self.entry {
             self.root = Some(map.functions[root_function.index()]);
         }
-        for &i in &map.fresh_types {
+        for i in std::mem::take(&mut map.fresh_types) {
             let mut shape = Shape::clone(&module.types[i]);
-            shape.map_refs(&mut |r| TypeRef(map.types[r.index()].0));
-            for hook in [
-                &mut shape.finalizer,
-                &mut shape.clone,
-                &mut shape.codec,
-                &mut shape.key_codec,
-            ] {
-                *hook = hook.map(|f| FuncRef(map.functions[f.0 as usize].0));
-            }
+            renumber::shape(&mut map, &mut shape);
             out.types[map.types[i].index()] = Row::new(shape);
         }
         for i in 0..module.functions.len() {
@@ -445,7 +327,7 @@ impl<'e> Join<'e> {
             };
             let Some(mut body) = body else { continue };
             let function = &module.functions[i];
-            map.body(&mut body);
+            renumber::body(&mut map, &mut body);
             let row = &mut out.functions[map.functions[i].index()];
             if let Some(prior) = &row.body {
                 if *prior != body || row.signature != map.signatures[function.signature.index()] {

@@ -416,6 +416,21 @@ impl Facts {
             .collect()
     }
 
+    /// The facts of another module whose function `j` is `functions[j]` of
+    /// the module these are the facts of.
+    pub fn project(&self, functions: &[FuncId]) -> Self {
+        Self {
+            sealed: functions
+                .iter()
+                .map(|f| self.sealed[f.index()].clone())
+                .collect(),
+            blind: functions
+                .iter()
+                .map(|f| self.blind[f.index()].clone())
+                .collect(),
+        }
+    }
+
     /// Whether parameter `i` of `f` is sealed.
     pub fn sealed(&self, f: FuncId, i: u32) -> bool {
         self.sealed[f.index()]

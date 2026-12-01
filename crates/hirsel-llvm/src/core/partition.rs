@@ -403,44 +403,153 @@ pub(super) fn foreign_symbols(
     }
 }
 
-/// Each body's partition of a release unit over `bound` Core instructions,
-/// with their count: a power of two, so each body's partition is its link
-/// symbol's hash (FNV-1a) modulo the count. A body keeps its partition while
-/// the unit grows or shrinks within a count. A unit within the bound is one
-/// partition, lowered whole.
+/// A release unit's partitions over `bound` Core instructions, in link order,
+/// each its bodies in order; a unit within the bound is one partition,
+/// lowered whole. The cut reads only the bodies, so a partition of the same
+/// bodies is cut alike from any unit that holds them:
+///
+/// - The bodies of the unit's own package `own`, and those of its libraries
+///   instantiated at or calling into its own, are cut apart from each
+///   library's own bodies, so a library's partitions hold only what every
+///   unit over that library reaches alike.
+/// - Within a group, by definition then link symbol, a body starts a
+///   partition when its link symbol draws under its share of half the bound
+///   (a content-defined boundary, as in content-defined chunking), or when the
+///   partition would pass the bound. A body reached or not, or edited, moves
+///   only the boundaries around it.
 #[cfg(hirsel_lazy_core)]
-fn partitions(module: &Module, bound: usize) -> Option<(usize, Vec<usize>)> {
+fn partitions(
+    module: &Module,
+    symbols: &[String],
+    own: &hirsel_core_ids::PackageId,
+    bound: usize,
+) -> Option<Vec<Vec<FuncId>>> {
     let total: usize = bodies(module, None).map(|(_, body)| body.insts.len()).sum();
     if total <= bound {
         return None;
     }
-    let count = total.div_ceil(bound).next_power_of_two();
-    let of = |symbol: &str| {
-        let hash = symbol
-            .bytes()
-            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-                (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-            });
-        (hash % count as u64) as usize
+    let owned = owned(module, own);
+    let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
+    for (i, _) in bodies(module, None) {
+        let definition = &module.instances[module.functions[i].instance.index()].definition;
+        let package = (!owned[i]).then(|| &definition.0.package);
+        groups
+            .entry(package.map(|p| (&p.name, &p.version)))
+            .or_default()
+            .push((definition.to_string(), i));
+    }
+    // Bits of the code hash apart from those [`release_partition_label`] reads.
+    let draw = |f: usize| {
+        symbols[f]
+            .get(17..33)
+            .and_then(|digits| u64::from_str_radix(digits, 16).ok())
+            .expect("a body's link symbol is its code hash")
     };
-    Some((count, module.link_symbols().iter().map(|s| of(s)).collect()))
+    let half = (bound / 2).max(1) as u128;
+    let mut plan = Vec::new();
+    for (_, mut group) in groups {
+        group.sort_unstable_by(|(a, i), (b, j)| {
+            a.cmp(b).then_with(|| symbols[*i].cmp(&symbols[*j]))
+        });
+        let (mut partition, mut size) = (Vec::new(), 0);
+        for (_, f) in group {
+            let insts = module.functions[f]
+                .body
+                .as_ref()
+                .unwrap()
+                .insts
+                .len()
+                .max(1);
+            if !partition.is_empty()
+                && (u128::from(draw(f)) * half < (insts as u128) << 64 || size + insts > bound)
+            {
+                plan.push(std::mem::take(&mut partition));
+                size = 0;
+            }
+            partition.push(FuncId(f as u32));
+            size += insts;
+        }
+        plan.push(partition);
+    }
+    Some(plan)
+}
+
+/// The functions of `own`'s package, or instantiated at its rows or
+/// implementations, and every body that calls or names one.
+#[cfg(hirsel_lazy_core)]
+fn owned(module: &Module, own: &hirsel_core_ids::PackageId) -> Vec<bool> {
+    let root = format!("{}@{}/", own.name, own.version);
+    // A package name may hold `.`, `-`, `_` and `/`, so `x.y/a@1/` is not `a@1/`.
+    let names = |text: &str| {
+        text.match_indices(&root).any(|(at, _)| {
+            text[..at]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !(c.is_alphanumeric() || "._-/".contains(c)))
+        })
+    };
+    let mut owned: Vec<bool> = module
+        .functions
+        .iter()
+        .map(|f| {
+            let key = &module.instances[f.instance.index()];
+            key.definition.0.package == *own
+                || key
+                    .arguments
+                    .iter()
+                    .any(|t| names(&module.types[t.index()].name))
+                || key.dictionaries.iter().any(|d| names(d))
+        })
+        .collect();
+    let mut callers = vec![Vec::new(); module.functions.len()];
+    for (i, body) in bodies(module, None) {
+        let named = body
+            .calls
+            .iter()
+            .filter_map(|call| match call.callee {
+                Callee::Direct(f) => Some(f),
+                _ => None,
+            })
+            .chain(body.insts.iter().filter_map(|inst| match *inst {
+                Inst::FunctionRef { function, .. } | Inst::DescriptorRef { function, .. } => {
+                    Some(function)
+                }
+                _ => None,
+            }));
+        for f in named {
+            callers[f.index()].push(i);
+        }
+    }
+    let mut work: Vec<usize> = (0..owned.len()).filter(|&f| owned[f]).collect();
+    while let Some(f) = work.pop() {
+        for &caller in &callers[f] {
+            if !owned[caller] {
+                owned[caller] = true;
+                work.push(caller);
+            }
+        }
+    }
+    owned
 }
 
 #[cfg(hirsel_lazy_core)]
-mod key;
+mod project;
 
 #[cfg(hirsel_lazy_core)]
 pub(crate) type LowerPartition<'a> =
     Box<dyn FnOnce() -> Result<(crate::construction::NativeModule, crate::ReleaseSites)> + 'a>;
 
 /// One partition of a release unit as [`emit_release_unit`] visits it: its
-/// position in link order, its key (present when the unit was partitioned and
-/// the printed oracle is off), and its lowering, which builds its LLVM
-/// context and module on the calling thread.
+/// position in link order, its key (present when the unit was partitioned
+/// apart from a coverage build, and the printed oracle is off), the link
+/// symbols of the functions its module defines or declares, and its lowering,
+/// which builds its LLVM context and module on the calling thread.
 #[cfg(hirsel_lazy_core)]
 pub(crate) struct Visit<'a> {
     pub(crate) index: usize,
     pub(crate) key: Option<hirsel_core_ids::ContentHash>,
+    /// Absent for a partition lowered from the whole unit.
+    pub(crate) symbols: Option<Vec<String>>,
     pub(crate) lower: LowerPartition<'a>,
 }
 
@@ -451,8 +560,8 @@ struct Prepared<'u> {
     module: &'u Module,
     recipes: &'u [hirsel_core_layout::RecipeRow],
     analyses: &'u Analyses,
-    keys: Option<&'u key::Keys>,
-    plan: Option<&'u (usize, Vec<usize>)>,
+    roles: &'u hirsel_core_ir::roles::Facts,
+    plan: Option<&'u [Vec<FuncId>]>,
     debug_items: Option<&'u std::sync::Arc<[hirsel_core_ids::DefPath]>>,
     printed: Option<&'u std::ffi::OsStr>,
     target: Target,
@@ -463,41 +572,87 @@ struct Prepared<'u> {
     provided: EmissionFacts<'u>,
 }
 
+/// What one partition lowers from: the unit, whole or with the partition's
+/// members marked (a coverage build, whose records read every body), or the
+/// partition's projection.
+#[cfg(hirsel_lazy_core)]
+enum Input {
+    Unit(Option<Vec<bool>>),
+    Projected(Box<project::Projection>),
+}
+
 #[cfg(hirsel_lazy_core)]
 impl Prepared<'_> {
-    fn members(&self, partition: usize) -> Option<Vec<bool>> {
-        self.plan
-            .map(|(_, of)| of.iter().map(|&p| p == partition).collect())
-    }
-
-    /// Key partition `partition` of `members` and hand its lowering to `each`.
+    /// Key partition `partition` and hand its lowering to `each`.
     fn visit(
         &self,
         partition: usize,
-        members: Option<&[bool]>,
         each: &(dyn Fn(Visit<'_>) -> std::result::Result<(), String> + Sync),
     ) -> Result<()> {
-        let module = self.module;
-        let namespace = members.map(|_| u32::try_from(partition).expect("Core function indices"));
-        let key = self
-            .keys
-            .zip(members)
-            .map(|(keys, members)| {
-                keys.partition(module, self.analyses, members, namespace.unwrap())
-            })
-            .transpose()
-            .map_err(|e| Error::Llvm(e.to_string()))?;
+        let members = self.plan.map(|plan| plan[partition].as_slice());
+        let label = members.map(|members| {
+            hirsel_core_ir::source::release_partition_label(
+                &self.analyses.items.function_symbols[members[0].index()],
+            )
+        });
+        let (input, key, symbols) = match members {
+            Some(members) if self.module.coverage.is_none() => {
+                let projection =
+                    project::Projection::new(self.module, self.analyses, self.roles, members);
+                let key = self
+                    .printed
+                    .is_none()
+                    .then(|| projection.key(self.facts))
+                    .transpose()
+                    .map_err(|e| Error::Llvm(e.to_string()))?;
+                let symbols = projection.symbols();
+                (Input::Projected(Box::new(projection)), key, Some(symbols))
+            }
+            members => {
+                let mask = members.map(|members| {
+                    let mut mask = vec![false; self.module.functions.len()];
+                    for f in members {
+                        mask[f.index()] = true;
+                    }
+                    mask
+                });
+                (Input::Unit(mask), None, None)
+            }
+        };
         // Match the whole-unit emitter's context on the former composed
         // paths, and the direct emitter's context on the x86 executable path.
         let anonymous = self.number_sites;
         let lower = Box::new(move || {
+            let (module, recipes, analyses, members, roles, items) = match &input {
+                Input::Unit(mask) => (
+                    self.module,
+                    self.recipes,
+                    self.analyses,
+                    mask.as_deref(),
+                    self.provided.roles,
+                    self.debug_items.cloned(),
+                ),
+                Input::Projected(projection) => (
+                    &projection.module,
+                    projection.recipes.as_slice(),
+                    &projection.analyses,
+                    Some(projection.members.as_slice()),
+                    Some(&projection.roles),
+                    self.debug_items.map(|_| projection.items.clone()),
+                ),
+            };
+            let provided = EmissionFacts {
+                roles,
+                ..self.provided
+            };
             let context = std::rc::Rc::new(
                 crate::construction::Context::with_anonymous_locals(anonymous)
                     .map_err(Error::Llvm)?,
             );
             let debug = || {
-                self.debug_items
-                    .map(|items| sites::ReleaseDebug::new(items.clone(), namespace))
+                items
+                    .clone()
+                    .map(|items| sites::ReleaseDebug::new(items, label))
             };
             let mut native = match debug() {
                 Some(debug) => sink::native::NativeSink::release(context, debug),
@@ -505,18 +660,18 @@ impl Prepared<'_> {
             };
             let produce = |sink: &mut dyn Sink| {
                 let mut sites = self.number_sites.then(|| ReleaseSites {
-                    partition: namespace,
+                    partition: label,
                     ..ReleaseSites::default()
                 });
                 let foreign = emit_prepared(
                     module,
-                    self.recipes,
-                    self.analyses,
+                    recipes,
+                    analyses,
                     self.target,
                     self.observe_charge,
                     self.facts,
                     self.source,
-                    self.provided,
+                    provided,
                     members,
                     &mut sites,
                     sink,
@@ -528,7 +683,7 @@ impl Prepared<'_> {
                 .map(|_| native.unresolved().map_err(Error::Llvm))
                 .transpose()?;
             if let Some(names) = &unresolved {
-                close_partition(module, self.recipes, &foreign, names, &mut native);
+                close_partition(module, recipes, &foreign, names, &mut native);
             }
             if let Some(dir) = self.printed {
                 let text = debug().map_or_else(sink::TextSink::default, sink::TextSink::release);
@@ -541,7 +696,7 @@ impl Prepared<'_> {
                     |text| {
                         let (foreign, _) = produce(text)?;
                         if let Some(names) = &unresolved {
-                            close_partition(module, self.recipes, &foreign, names, text);
+                            close_partition(module, recipes, &foreign, names, text);
                         }
                         Ok(())
                     },
@@ -555,6 +710,7 @@ impl Prepared<'_> {
         each(Visit {
             index: partition,
             key,
+            symbols,
             lower,
         })
         .map_err(Error::Llvm)
@@ -566,17 +722,19 @@ impl Prepared<'_> {
 #[cfg(hirsel_lazy_core)]
 const WORKER_STACK: usize = 16 << 20;
 
-/// Prepare a release unit, then hand each partition to `each` on up to
-/// `workers` threads, the caller's among them. A partition's key is available
-/// before its LLVM context or module exists, and each partition lowers from
-/// the prepared unit alone, so the threads change no partition's output:
-/// `each` gets each partition's position in link order to join them in it.
-/// One worker visits the partitions in link order on the calling thread and
-/// frees each partition's bodies once `each` returns ([`release_bodies`]).
+/// Prepare a release unit of package `own`, then hand each partition
+/// ([`partitions`]) to `each` on up to `workers` threads, the caller's among
+/// them. A partition's key is available before its LLVM context or module
+/// exists, and each partition lowers from its projection alone, so the
+/// threads change no partition's output: `each` gets each partition's
+/// position in link order to join them in it. One worker visits the
+/// partitions in link order on the calling thread and frees each partition's
+/// bodies once `each` returns ([`release_bodies`]).
 #[cfg(hirsel_lazy_core)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_release_unit(
     module: Module,
+    own: &hirsel_core_ids::PackageId,
     roles: &hirsel_core_ir::roles::Facts,
     target: Target,
     observe_charge: bool,
@@ -609,17 +767,11 @@ pub(crate) fn emit_release_unit(
     let recipes = hirsel_core_layout::compute(&module.types).expect("producer layouts");
     let debug_items = number_sites.then(|| std::sync::Arc::<[_]>::from(module.items.clone()));
     let mut module = prepare(Cow::Owned(module), &recipes, source, provided);
-    let plan = partitions(&module, bound);
     let facts = facts_enabled();
     let analyses = Analyses::new(&module, &recipes, source, provided, facts);
+    let plan = partitions(&module, &analyses.items.function_symbols, own, bound);
     let printed = std::env::var_os("HIRSEL_LLVM_PRINTED_ORACLE");
-    let keys = plan
-        .as_ref()
-        .filter(|_| printed.is_none())
-        .map(|_| key::Keys::new(&module, &analyses, roles, facts))
-        .transpose()
-        .map_err(|e| Error::Llvm(e.to_string()))?;
-    let count = plan.as_ref().map_or(1, |(count, _)| *count);
+    let count = plan.as_ref().map_or(1, Vec::len);
     // The printed oracle writes each partition's text as it lowers.
     let workers = if printed.is_some() {
         1
@@ -632,8 +784,8 @@ pub(crate) fn emit_release_unit(
                 module: &module,
                 recipes: &recipes,
                 analyses: &analyses,
-                keys: keys.as_ref(),
-                plan: plan.as_ref(),
+                roles,
+                plan: plan.as_deref(),
                 debug_items: debug_items.as_ref(),
                 printed: printed.as_deref(),
                 target,
@@ -643,10 +795,9 @@ pub(crate) fn emit_release_unit(
                 source,
                 provided,
             };
-            let members = prepared.members(partition);
-            prepared.visit(partition, members.as_deref(), each)?;
-            if let Some(members) = &members {
-                release_bodies(module.to_mut(), members);
+            prepared.visit(partition, each)?;
+            if let Some(plan) = &plan {
+                release_bodies(module.to_mut(), &plan[partition]);
             }
         }
         return Ok(());
@@ -655,8 +806,8 @@ pub(crate) fn emit_release_unit(
         module: &module,
         recipes: &recipes,
         analyses: &analyses,
-        keys: keys.as_ref(),
-        plan: plan.as_ref(),
+        roles,
+        plan: plan.as_deref(),
         debug_items: debug_items.as_ref(),
         printed: None,
         target,
@@ -677,8 +828,7 @@ pub(crate) fn emit_release_unit(
             if partition >= count {
                 return;
             }
-            let members = prepared.members(partition);
-            if let Err(error) = prepared.visit(partition, members.as_deref(), each) {
+            if let Err(error) = prepared.visit(partition, each) {
                 next.store(count, Ordering::Relaxed);
                 stops
                     .lock()
@@ -709,22 +859,19 @@ pub(crate) fn emit_release_unit(
     }
 }
 
-/// Free the bodies of a lowered partition's `members` that no later partition
-/// reads: a partition reads another's body only to see that it is one
-/// ([`foreign_symbols`]), and a caller's lowering reads a scalar callee's
-/// ([`steps::read_by_callers`]). Every analysis that reads the whole unit's
-/// bodies ran before the first partition ([`Analyses`]); a coverage build's
-/// records read every body in each partition, so it keeps them.
+/// Free the bodies of a lowered partition's `members`: a later partition
+/// reads only its own bodies, and of another's only that it is one
+/// ([`foreign_symbols`]). Every analysis that reads the whole unit's bodies
+/// ran before the first partition ([`Analyses`]); a coverage build's records
+/// read every body in each partition, so it keeps them.
 #[cfg(hirsel_lazy_core)]
-fn release_bodies(module: &mut Module, members: &[bool]) {
+fn release_bodies(module: &mut Module, members: &[FuncId]) {
     if module.coverage.is_some() {
         return;
     }
-    for (i, &member) in members.iter().enumerate() {
-        if member && !steps::read_by_callers(module, FuncId(i as u32)) {
-            if let Some(body) = &mut module.functions[i].body {
-                *body = Body::default();
-            }
+    for f in members {
+        if let Some(body) = &mut module.functions[f.index()].body {
+            *body = Body::default();
         }
     }
 }

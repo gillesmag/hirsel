@@ -73,6 +73,12 @@ impl ResultCases {
         Self(cases)
     }
 
+    /// The cases of another module whose function `j` is `functions[j]` of
+    /// the module these are the cases of.
+    pub fn project(&self, functions: &[FuncId]) -> Self {
+        Self(functions.iter().map(|f| self.0[f.index()]).collect())
+    }
+
     pub fn only_ok(&self, function: FuncId) -> bool {
         self.0[function.index()] == OK
     }

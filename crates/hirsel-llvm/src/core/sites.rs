@@ -304,7 +304,7 @@ pub(super) fn debug_plan(
     analyses: &Analyses,
     target: Target,
     release: bool,
-    partition: Option<u32>,
+    partition: Option<u64>,
     members: Option<&[bool]>,
     next: &mut usize,
     sink: &mut dyn Sink,
@@ -479,7 +479,7 @@ pub(super) fn debug_plan(
 #[cfg(hirsel_lazy_core)]
 pub(crate) struct ReleaseDebug {
     items: std::sync::Arc<[hirsel_core_ids::DefPath]>,
-    partition: Option<u32>,
+    partition: Option<u64>,
     pending: std::collections::HashMap<usize, (u32, u32, usize)>,
     ordinals: std::collections::HashMap<(u32, u32), u32>,
     next: std::collections::HashMap<hirsel_core_ids::DefPath, u32>,
@@ -490,7 +490,7 @@ pub(crate) struct ReleaseDebug {
 impl ReleaseDebug {
     pub(super) fn new(
         items: std::sync::Arc<[hirsel_core_ids::DefPath]>,
-        partition: Option<u32>,
+        partition: Option<u64>,
     ) -> Self {
         Self {
             items,

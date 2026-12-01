@@ -59,6 +59,10 @@ b0(v0: ptr):
     let partitions = std::sync::Mutex::new(Vec::new());
     hirsel_llvm_lazy::lower_release(
         module,
+        &hirsel_core_ids::PackageId {
+            name: "tests".into(),
+            version: "0".into(),
+        },
         &facts,
         Target::X86_64Linux,
         false,

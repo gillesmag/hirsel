@@ -268,7 +268,21 @@ pub struct ReleaseSite {
     pub item: DefPath,
     pub start: u32,
     pub ordinal: u32,
-    pub partition: Option<u32>,
+    /// The partition the site's code is in, by its label
+    /// ([`release_partition_label`]).
+    pub partition: Option<u64>,
+}
+
+/// A release partition's label: the leading 64 bits of the link symbol
+/// ([`crate::symbol`]) of its first body. A partition of the same bodies has
+/// the same label in every unit; two partitions of one unit start at distinct
+/// bodies, whose code hashes share their first 64 bits with negligible odds
+/// (and two sites of one name would stop the link).
+pub fn release_partition_label(first: &str) -> u64 {
+    first
+        .get(1..17)
+        .and_then(|digits| u64::from_str_radix(digits, 16).ok())
+        .expect("a body's link symbol is its code hash")
 }
 
 /// The item whose release sites `item`'s are numbered among. A recipe unit
@@ -293,21 +307,21 @@ pub fn numbers_unit_sites(item: &DefPath) -> bool {
 
 /// Synthetic DWARF file identity for release-code locations numbered by
 /// the instructions that use them. The link binds those ordinals to sources.
-pub fn release_debug_owner(item: &DefPath, partition: Option<u32>) -> DefPath {
+pub fn release_debug_owner(item: &DefPath, partition: Option<u64>) -> DefPath {
     let mut owner = release_site_owner(item);
     owner.0.modules.insert(0, "$debug".into());
     if let Some(partition) = partition {
-        owner.0.modules.insert(1, format!("p{partition}"));
+        owner.0.modules.insert(1, format!("p{partition:016x}"));
     }
     owner
 }
 
 /// The symbol of the site numbered `ordinal` among those of `item`'s owner
 /// ([`release_site_owner`]).
-pub fn release_site_symbol(item: &DefPath, ordinal: u32, partition: Option<u32>) -> String {
+pub fn release_site_symbol(item: &DefPath, ordinal: u32, partition: Option<u64>) -> String {
     let owner = site_symbol(&release_site_owner(item));
     match partition {
-        Some(partition) => format!("{owner}_release_p{partition}_{ordinal}"),
+        Some(partition) => format!("{owner}_release_p{partition:016x}_{ordinal}"),
         None => format!("{owner}_release_{ordinal}"),
     }
 }

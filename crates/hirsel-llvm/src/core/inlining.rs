@@ -21,6 +21,17 @@ impl CallbackSites {
         self.0.iter().map(|role| (role.caller, role.output_loop))
     }
 
+    /// The sites of another module whose function `j` is `functions[j]` here.
+    #[cfg(hirsel_lazy_core)]
+    pub(super) fn project(&self, functions: &[FuncId]) -> Self {
+        Self(
+            functions
+                .iter()
+                .map(|f| self.0[f.index()].clone())
+                .collect(),
+        )
+    }
+
     pub(super) fn new(module: &Module, step_variants: &BTreeMap<FuncId, FuncId>) -> Self {
         Self(
             module

@@ -35,7 +35,12 @@ fn release_parts() -> String {
 /// with memory left for two partitions at their peak (`2 * PARTITION_PEAK`
 /// and a little over) never optimise three at once, and link the same bytes:
 /// catches parallel O3 sized by jobs alone, which a wide machine takes past
-/// the memory limit.
+/// the memory limit. A body added beside an edit to its one caller (`ping`
+/// calls the new `cold fn one` for its `1`, exit still 32) lowers those two
+/// partitions alone, and links as the cold build does: catches a key of the
+/// whole unit's tables or numbering, under which any body added anywhere,
+/// or a second Place's bodies beside the same library's, re-lowers every
+/// partition.
 #[test]
 #[ignore = "explicit native integration target"]
 fn release_partitions_edit_is_the_cold_build() {
@@ -84,6 +89,17 @@ fn release_partitions_edit_is_the_cold_build() {
     let (_, abi_fresh, abi_fresh_status) = reach_build(
         &record_check(&fallible, &core, dir.path(), "abi-fresh"),
         &apart("abi-fresh"),
+    );
+    let added = program
+        .replace("pong(n - 1u64) + 1u64", "pong(n - 1u64) + one()")
+        .replace("fn ping(", "cold fn one() -> u64 { 1u64 }\nfn ping(");
+    super::release::RELEASE_LOWERED.set(0);
+    let (_, added_bytes, added_status) =
+        reach_build(&record_check(&added, &core, dir.path(), "store"), &options);
+    let added_lowered = super::release::RELEASE_LOWERED.get();
+    let (_, added_fresh, added_fresh_status) = reach_build(
+        &record_check(&added, &core, dir.path(), "added-fresh"),
+        &apart("added-fresh"),
     );
     super::release::RELEASE_JOBS.set(Some(1));
     let (_, serial_bytes, serial_status) = reach_build(
@@ -137,6 +153,12 @@ fn release_partitions_edit_is_the_cold_build() {
     assert!(
         abi_bytes == abi_fresh,
         "the edited ABI links like the cold build"
+    );
+    assert_eq!((added_status, added_fresh_status), (Some(32), Some(32)));
+    assert_eq!(added_lowered, 2, "the added body and its caller lower alone");
+    assert!(
+        added_bytes == added_fresh,
+        "the added body's build is the cold build"
     );
 }
 

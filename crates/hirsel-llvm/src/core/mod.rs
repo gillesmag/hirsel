@@ -300,7 +300,7 @@ struct Items {
 }
 #[derive(Default)]
 struct ReleaseSites {
-    partition: Option<u32>,
+    partition: Option<u64>,
     names: std::collections::HashMap<(ItemId, u32), String>,
     /// The next ordinal of each owner's release sites.
     next: std::collections::HashMap<hirsel_core_ids::DefPath, u32>,

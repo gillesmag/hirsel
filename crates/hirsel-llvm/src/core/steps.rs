@@ -17,16 +17,6 @@ fn next(body: &Body, block: usize) -> Option<Vec<usize>> {
         _ => return None,
     })
 }
-/// Whether `f`'s ABI is scalar: no destination and only scalar parameters and results.
-pub(super) fn read_by_callers(module: &Module, f: FuncId) -> bool {
-    let signature = &module.signatures[module.functions[f.index()].signature.index()];
-    signature.dest.is_none()
-        && signature
-            .params
-            .iter()
-            .all(|p| matches!(p, Param::Value(Ty::Scalar(_))))
-        && signature.results.iter().all(|t| matches!(t, Ty::Scalar(_)))
-}
 fn inert_field(
     module: &Module,
     field: &hirsel_core_layout::FieldTy,

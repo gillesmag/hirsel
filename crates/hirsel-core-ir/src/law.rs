@@ -328,7 +328,7 @@ fn conformance_outcome(module: &Module, layouts: &[RecipeRow], ty: TypeId) -> Ve
 
 /// A tripwire kind (`docs/laws.md`, "Tripwire reach"). Each kind numbers its
 /// sites separately within a definition.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, serde::Serialize)]
 pub enum Tripwire {
     /// A direct call of core's `assert`.
     Assert,
@@ -349,7 +349,7 @@ impl Tripwire {
 /// One tripwire of a checked definition: its kind and the byte range, relative
 /// to the start of its item, of the source that wrote it. An `assert` site is
 /// the call; a loop site is its `limit` bound.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize)]
 pub struct TripwireSite {
     pub kind: Tripwire,
     pub start: u32,
@@ -366,7 +366,7 @@ pub struct TripwireSite {
 /// **Dense index.** A site's index is its row among every site here: the
 /// definitions in path order, each definition's sites in source order with the
 /// kinds interleaved. [`Self::keys`] gives every site's key in index order.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Hash)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Hash, serde::Serialize)]
 pub struct Tripwires(std::collections::BTreeMap<DefPath, Vec<TripwireSite>>);
 
 impl Tripwires {

@@ -106,9 +106,8 @@
 //!   step order a counted release resumes by, dynamic sequences and maps
 //!   included, are stated in `hirsel-core-layout` (`DropRecipe`, `map_entry`).
 //!
-//! **FORM v1c (slot kernels; header `core v1`):** `mark` and a core finalizer on
-//! an own row, below ("Slot kernels"). Nothing else changes, and no v1a or v1b row
-//! changes meaning.
+//! **FORM v1c (slot kernels; header `core v1`):** `mark` and a core finalizer on an own row,
+//! below ("Slot kernels"). Nothing else changes, and no v1a or v1b row changes meaning.
 //!
 //! **FORM v1d (growth, #93; header `core v1`):** `grow`, the one instruction that
 //! replaces a sequence carrier's owned storage, below ("Growth"). No earlier row
@@ -1140,6 +1139,7 @@ pub mod liveness;
 pub mod native_layout;
 pub mod normal;
 pub mod release_recipe;
+pub mod renumber;
 pub mod result_cases;
 pub mod returnable;
 pub mod roles;
