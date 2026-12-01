@@ -935,14 +935,14 @@ fn freeze_until_stop(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: 
         SocketWorkers), n, status_address(latest.read(status)), c, r, keys, Some(clone(credential)),
         client_config))
     remember(out, credential)
-    result.unwrap(stdout.write(out, "FREEZE"))
+    result.unwrap(stdout.write(out, "FREEZE WRITE"))
     runner.wire_client.send_call(connection, store.StreamId(t: 0u64, n: 0u64), 0u64, 0u32, 10000u32,
         u64_bytes(9u64))
     let watchdog = host.mono_ns(c) + 5000000000u64
     while let Error(_) = stdout.write(out, "FROZEN?") {
         let now = host.mono_ns(c)
         if now >= watchdog {
-            fail("runner-deadline: no journal sync to freeze")
+            fail("runner-deadline: no journal write to freeze")
         }
         host.sleep_until(c, now + 1000000u64)
     }

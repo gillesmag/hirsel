@@ -33,7 +33,7 @@ typedef struct { pid_t pid; int fd,finished,status; } Child;
 static int rpc;
 static unsigned port;
 static char saved_token[33]="-";
-static int freeze_sync, sync_parked;
+static int freeze_write, write_parked;
 static void transfer(int fd,void *data,size_t len,int writing) {
     uint8_t *p=data;
     while(len) {
@@ -43,22 +43,23 @@ static void transfer(int fd,void *data,size_t len,int writing) {
         p+=n;len-=(size_t)n;
     }
 }
+/* A journal group commit's durable point is its Direct write_at (STORE-SPEC
+ * §3.3b), so freezing it is what holds an effect short of disk. */
 static int is_frozen_op(uint8_t op) {
-    return (freeze_sync && op==16) || (freeze_sync==2 && (op==2 || op==38));
+    return freeze_write && (op==2 || op==38);
 }
 static HirselCoreWait ready(void *s,HirselCoreHostRequest *r,uint64_t token) {
     (void)s;(void)token;
     if(is_frozen_op(r->operation)) {
-        sync_parked=1;
+        write_parked=1;
         return (HirselCoreWait){.kind=2};
     }
     return (HirselCoreWait){0};
 }
 static HirselCoreStep issue(void *s,HirselCoreHostRequest *r,uint64_t token) {
     (void)s;(void)token;
-    if(r->operation==12 && r->buffer.len==6 && !memcmp(r->buffer.data,"FREEZE",6)) freeze_sync=1;
-    if(r->operation==12 && r->buffer.len==12 && !memcmp(r->buffer.data,"FREEZE WRITE",12)) freeze_sync=2;
-    if(r->operation==12 && r->buffer.len==7 && !memcmp(r->buffer.data,"FROZEN?",7) && !sync_parked)
+    if(r->operation==12 && r->buffer.len==12 && !memcmp(r->buffer.data,"FREEZE WRITE",12)) freeze_write=1;
+    if(r->operation==12 && r->buffer.len==7 && !memcmp(r->buffer.data,"FROZEN?",7) && !write_parked)
         return (HirselCoreStep){.outcome.error.tag=1};
     Request q={r->handle,r->path_len,r->buffer.len,r->buffer.capacity,r->operation,r->mode};
     transfer(rpc,&q,sizeof q,1);
