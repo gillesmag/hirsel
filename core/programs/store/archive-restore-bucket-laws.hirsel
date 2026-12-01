@@ -270,8 +270,20 @@ fn restore_tiered_bucket_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, task
     deploy_result(close(take db))?
     let mut dst = deploy_result(arch_law_sink_client(sim, tasks, 852, "tiered-child/"))?
     let names = RestoreNamespaces(source_place: None, host_stream: None)
+    // §13.2: a warm hint that outlived an earlier history is all the
+    // destination holds. The restore goes ahead and removes it.
+    let mut stale: Bytes = list.new()
+    list.fill(mut stale, 16, 7u8)
+    let (take planted, _) = std.object.store(mut dst, "warm", take stale,
+        std.object.deadline_after_ms(dst, DF_OP_MS))
+    let _ = result.unwrap(take planted)
     let restored = restore_to_bucket_funded(tasks, StampedBackup(backup_dir), mut dst, "bucket",
         names, work, sim.time, r, local_opts, Latest,[4; 16], DF_OP_MS, plain_restore_release)?
+    match std.object.stat(std.object.opener(dst), "warm", std.object.deadline_after_ms(dst,
+        DF_OP_MS)) {
+        Error(NotFound) => (),
+        _ => fail("a restore kept the destination's stale warm hint"),
+    }
     let mut opts = exit_open_opts(false, 1)
     opts.expect = Some(restored.child)
     opts.retain = 1
@@ -337,16 +349,35 @@ fn restore_tiered_bucket_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, task
         }
     }
     deploy_result(close(take child))?
+    // Warm hints on (§13.2): this open reads the Cold row from the bucket, cuts
+    // and closes, so the Place holds a hint when the backup below is taken.
     let again = deploy_result(arch_law_sink_client(sim, tasks, 853, "tiered-child/"))?
-    let mut reopened = match open_authority_funded(tasks, object_authority(take again, "bucket",
-        DF_OP_MS), sim.time, r, opts) {
+    let mut hinting = match open_authority_funded(tasks, objects_cache(object_authority(take again,
+        "bucket", DF_OP_MS), disk_test_directory(d), 1048576, 1048576), sim.time, r, opts) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take e, ..)) => return Error(Store(take e)),
     }
-    if deploy_result(get(deploy_result(reader(reopened, READER_PIN_MIN))?, snapshot(reopened), t,
+    if deploy_result(get(deploy_result(reader(hinting, READER_PIN_MIN))?, snapshot(hinting), t,
         5u64))? != Some(clone(after)) {
         fail("reopened Tiered Bucket lost the replacement")
     }
+    deploy_result(l96_put_bytes(mut hinting, t, 6, l96_blob_value(6, 64)))?
+    let hint_cut = deploy_result(checkpoint(mut hinting))?
+    deploy_result(durable(mut hinting, hint_cut))?
+    let _ = warmed(hinting)
+    deploy_result(close(take hinting))?
+    let probe = deploy_result(arch_law_sink_client(sim, tasks, 856, "tiered-child/"))?
+    if let Error(_) = std.object.stat(std.object.opener(probe), "warm",
+        std.object.deadline_after_ms(probe, DF_OP_MS)) {
+        fail("the hinted Tiered Bucket holds no warm hint before its backup")
+    }
+    let third = deploy_result(arch_law_sink_client(sim, tasks, 855, "tiered-child/"))?
+    let mut reopened = match open_authority_funded(tasks, objects_cache(object_authority(take third,
+        "bucket", DF_OP_MS), disk_test_directory(d), 1048576, 1048576), sim.time, r, opts) {
+        Ok(take opened) => take opened,
+        Error(Refusal(error: take e, ..)) => return Error(Store(take e)),
+    }
+    let _ = warmed(reopened)
     let second = disk_test_directory(d)
     let copy_attempt = exit_attempt(5)
     let copied = begin_backup(mut reopened, second, clone(copy_attempt))?
@@ -355,6 +386,16 @@ fn restore_tiered_bucket_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, task
     deploy_result(close(take reopened))?
     let final_dir = disk_test_directory(d)
     let _ = restore_funded(tasks, second, final_dir, sim.time, r, local_opts, Latest,[5; 16])?
+    // §15.1: no backup holds the hint and a restore writes none.
+    for copied_dir in[second, final_dir] {
+        let mut files: List[std.dir.Entry] = list.new()
+        result.unwrap(std.dir.list(copied_dir, mut files, None))
+        for file in files {
+            if file.name == "warm" {
+                fail("a backup or restore of a hinted Tiered Bucket carries the warm hint")
+            }
+        }
+    }
     let mut final_db = deploy_result(open_funded(tasks, final_dir, sim.time, r, local_opts))?
     let final_rows = deploy_result(table(mut final_db, "rows", std.codec.key_u64(),
         std.codec.of_bytes()))?

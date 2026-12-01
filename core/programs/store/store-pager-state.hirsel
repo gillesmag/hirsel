@@ -284,6 +284,49 @@ pub fn reset_compaction(mut state: DiskPagerState) {
     state.compaction = no_tiered_compaction()
 }
 
+// Asks the pager for the warm hint body without waiting for it. None when
+// there is no pager or its inbox is full: the next cut asks again.
+pub fn ask_warm_hint(state: PagerState) -> Option[Receiver[Option[Bytes]]] {
+    let Some(requests) = view state.pager else {
+        return None
+    }
+    let made = manifest.disk_allocation(fn() -> Result[(Sender[Option[Bytes]], Receiver[Option[
+        Bytes]]), types.Failure] {
+        Ok(channel.new(1))
+    })
+    let (take answer, take body) = match take made {
+        Ok(take ends) => take ends,
+        Error(_) => return None,
+    }
+    match channel.try_send(requests, PagerWarm(take answer)) {
+        Ok(()) => Some(take body),
+        Error(_) => None,
+    }
+}
+
+// Waits for this open's warm-up to end. A store with no pager has none.
+pub fn await_warmup(state: PagerState) -> Warmup waits {
+    let nothing = Warmup(packs: 0, requested: 0, skipped: 0)
+    let Some(requests) = view state.pager else {
+        return nothing
+    }
+    let made = manifest.disk_allocation(fn() -> Result[(Sender[Warmup], Receiver[Warmup]),
+        types.Failure] {
+        Ok(channel.new(1))
+    })
+    let (take answer, take ended) = match take made {
+        Ok(take ends) => take ends,
+        Error(_) => return nothing,
+    }
+    if let Error(_) = channel.send(requests, PagerWarmup(take answer)) {
+        return nothing
+    }
+    match channel.receive(ended) {
+        Ok(report) => report,
+        Error(_) => nothing,
+    }
+}
+
 pub fn has_requests(state: PagerState) -> bool {
     match state.pager {
         Some(_) => true,

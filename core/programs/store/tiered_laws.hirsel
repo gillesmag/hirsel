@@ -1023,7 +1023,8 @@ fn k1_covering_reads(d: Dir, tasks: Tasks, model: std.sim.bucket.Bucket) -> Resu
     let ranged = k1_pack(mut client, 8, 600000)?
     let opener = std.object.opener(client)
     let mut cache = object_writer.pack_cache_open_index(history.pack_cache_directory(Some(
-        pager.ObjectsCache(dir: disk_test_directory(d), capacity_bytes: 4194304))))
+        pager.ObjectsCache(dir: disk_test_directory(d), capacity_bytes: 4194304,
+        warmup_budget_bytes: 0))))
     k1_read(opener, mut cache, whole, 0, 500000)?
     k1_read(opener, mut cache, whole, 7290, 261072)?
     k1_read(opener, mut cache, whole, 100, 200)?
@@ -1061,7 +1062,8 @@ fn k1_resident_reads(d: Dir, tasks: Tasks, model: std.sim.bucket.Bucket) -> Resu
     let opener = std.object.opener(client)
     // Room for twice the hot set and one cold window; the scan streams 32.
     let mut cache = object_writer.pack_cache_open_index(history.pack_cache_directory(Some(
-        pager.ObjectsCache(dir: disk_test_directory(d), capacity_bytes: 9 * (window + 8)))))
+        pager.ObjectsCache(dir: disk_test_directory(d), capacity_bytes: 9 * (window + 8),
+        warmup_budget_bytes: 0))))
     for at in 0u64 .. 12 {
         let lo = (at % 4) * window
         k1_read(opener, mut cache, hot, lo, lo + window)?
@@ -1094,6 +1096,222 @@ fn test_k1_hot_windows_resident(d: Dir, c: Clock, tasks: Tasks) -> Result[(), Er
     let hot_gets = k1_gets(report, hot)
     if hot_gets != 4 {
         fail("K1: the cold scan evicted a window read twice (\(hot_gets) hot GETs)")
+    }
+    Ok(())
+}
+
+// L111 (K7): warm hints are advice. Every count below is read from the
+// simulator's request log, never from the pager.
+const K7_ROWS: u64 = 2000
+
+const K7_CACHE: u64 = 8388608
+
+fn k7_open(model: std.sim.bucket.Bucket, tasks: Tasks, r: Random, cache: Dir, budget: u64,
+    create: bool) -> Result[Db, Error] waits {
+    k7_open_at(model, tasks, r, cache, budget, create, "k7/")
+}
+
+fn k7_open_at(model: std.sim.bucket.Bucket, tasks: Tasks, r: Random, cache: Dir, budget: u64,
+    create: bool, prefix: String) -> Result[Db, Error] waits {
+    let client = df_client_host(model.endpoint, model.time, tasks, "spare.test", 7001, prefix, 2)?
+    let auth = objects_cache(object_authority(take client, "bucket", DF_OP_MS), cache, K7_CACHE,
+        budget)
+    let mut options = exit_open_opts(create, 1)
+    options.retain = 1
+    options.probe_budget = 65536
+    options.free_budget = 65536
+    options.lease_generations = 32
+    Ok(open_authority_funded(tasks, take auth, model.time, r, options) ?=> |Refusal(error: take e,
+        ..)| take e)
+}
+
+fn k7_touch(mut db: Db, rows: Table[u64, Bytes]) -> Result[(), Error] waits {
+    let fixture: Table[u64, Bytes] = clone(rows)
+    let Committed(_) = run(mut db, Some(100000000u64), copy_env((fixture, 1u64)), fn(mut tx: Tx,
+        env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
+        put(mut tx, env.0, env.1, residency_value(env.1))
+    })? else {
+        fail("K7: the touch did not commit")
+    }
+    let _ = checkpoint(mut db)?
+    Ok(())
+}
+
+// One open on an empty cache directory: the warm-up, then the hot reads.
+// `cut` also commits and cuts after the reads, so the holder writes a hint.
+fn k7_reopen(d: Dir, model: std.sim.bucket.Bucket, tasks: Tasks, r: Random, rows: Table[u64, Bytes],
+    aux: Option[Table[u64, Bytes]], budget: u64, phase: String) -> Result[Warmup, Error] waits {
+    df_marker(model, tasks, "spare.test", "\(phase)-open")?
+    let mut db = k7_open(model, tasks, r, disk_test_directory(d), budget, false)?
+    let report = warmed(db)
+    df_marker(model, tasks, "spare.test", "\(phase)-read")?
+    residency_check_rows(db, snapshot(db), rows, K7_ROWS)?
+    df_marker(model, tasks, "spare.test", "\(phase)-end")?
+    if let Some(other) = aux {
+        k7_touch(mut db, other)?
+        let _ = warmed(db)
+    }
+    close(take db)?
+    Ok(report)
+}
+
+fn k7_put_hint(mut probe: std.object.Client, body: Bytes) -> Result[(), Error] waits {
+    let due = std.object.deadline_after_ms(probe, DF_OP_MS)
+    let (take written, _) = std.object.store(mut probe, "warm", clone(body), due)
+    let _ = (take written) ?=> Remote
+    Ok(())
+}
+
+fn k7_set_word(mut body: Bytes, at: u64, value: u64) {
+    for i in 0u64 .. 8 {
+        body[at + i] = int.truncate(value >> (8 * i))
+    }
+}
+
+// A hint with a valid checksum whose first rows lie: one byte longer than
+// its pack, a wrong digest, and a pack that never existed.
+fn k7_forged(good: Bytes) -> Bytes {
+    let mut body: Bytes = clone(good)
+    let named = list.word_le(body, 16)
+    k7_set_word(mut body, 24 + 16, list.word_le(body, 24 + 16) + 1)
+    if named > 1 {
+        k7_set_word(mut body, 72 + 24, list.word_le(body, 72 + 24) ^ 1)
+    }
+    if named > 2 {
+        k7_set_word(mut body, 120, list.word_le(body, 120) + 1000000)
+    }
+    let end = list.len(body) - 8
+    k7_set_word(mut body, end, std.check.xxh3(body, 0, end))
+    take body
+}
+
+// The pack GETs between two markers and the bytes of the objects they name.
+fn k7_pack_gets(report: std.sim.s3.Report, from: String, to: String) -> (u64, u64) {
+    let mut inside = false
+    let mut gets = 0u64
+    let mut sizes = 0u64
+    for request in report.requests {
+        if request.key == from {
+            inside = true
+        } else if request.key == to {
+            inside = false
+        } else if inside && request.method == "GET" && string.starts_with(request.key, "k7/p-") {
+            gets += 1
+            if let Some(object) = map.get(report.objects, request.key) {
+                sizes += list.len(object.data)
+            }
+        }
+    }
+    (gets, sizes)
+}
+
+fn k7_warm_case(d: Dir, model: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[u64,
+    Error] waits {
+    let mut probe = df_client_host(model.endpoint, model.time, tasks, "spare.test", 7002, "k7/", 1)?
+    // A hint that outlived an earlier history is all the prefix holds: genesis
+    // still creates the store.
+    let mut stale: Bytes = list.new()
+    list.fill(mut stale, 16, 7u8)
+    k7_put_hint(mut probe, stale)?
+    let mut db = k7_open(model, tasks, r, disk_test_directory(d), K7_CACHE, true)?
+    let (rows, aux) = law_pair(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes(), "aux",
+        std.codec.key_u64(), std.codec.of_bytes())?
+    for batch in 0u64 .. K7_ROWS / 200 {
+        let fixture: Table[u64, Bytes] = clone(rows)
+        let Committed(_) = run(mut db, None, copy_env((fixture, batch * 200)), fn(mut tx: Tx, env: (
+            Table[u64, Bytes], u64)) -> Result[(), Error] {
+            for key in env.1 .. env.1 + 200 {
+                put(mut tx, env.0, key, residency_value(key))?
+            }
+            Ok(())
+        })? else {
+            fail("K7: fixture puts did not commit")
+        }
+        let _ = checkpoint(mut db)?
+    }
+    set_residency(mut db, rows.id, Tiered)?
+    close(take db)?
+    // No hint yet: this open pays the cold GETs, then writes the hint.
+    let _ = k7_reopen(d, model, tasks, r, rows, Some(clone(aux)), K7_CACHE, "cold")?
+    let (take status, take good) = std.object.fetch(mut probe, "warm", list.with_capacity(
+        pager.WARM_HINT_BYTES), std.object.deadline_after_ms(probe, DF_OP_MS))
+    if let Error(_) = status {
+        fail("K7: the holder stored no warm hint at its cut")
+    }
+    let Some(hinted) = pager.tiered_warm_decode(good) else {
+        fail("K7: the stored hint does not decode")
+    }
+    let mut hot_bytes = 0u64
+    for row in hinted {
+        hot_bytes += row.item.len
+    }
+    let small = hot_bytes / 2
+    let _ = k7_reopen(d, model, tasks, r, rows, None, K7_CACHE, "warm")?
+    k7_put_hint(mut probe, good)?
+    let _ = k7_reopen(d, model, tasks, r, rows, None, small, "small")?
+    let mut short: Bytes = list.with_capacity(100)
+    for at in 0u64 .. 100 {
+        list.push(mut short, good[at])
+    }
+    k7_put_hint(mut probe, short)?
+    let truncated = k7_reopen(d, model, tasks, r, rows, None, K7_CACHE, "short")?
+    let mut flipped: Bytes = clone(good)
+    flipped[40] ^= 1u8
+    k7_put_hint(mut probe, flipped)?
+    let damaged = k7_reopen(d, model, tasks, r, rows, None, K7_CACHE, "flip")?
+    if truncated.packs != 0 || truncated.requested != 0 || damaged.packs != 0 ||
+        damaged.requested != 0 {
+        fail("K7: a damaged hint was followed")
+    }
+    k7_put_hint(mut probe, k7_forged(good))?
+    let _ = k7_reopen(d, model, tasks, r, rows, None, K7_CACHE, "forged")?
+    // Reclaim runs with the hint in place and leaves it there.
+    k7_put_hint(mut probe, good)?
+    let mut holder = k7_open(model, tasks, r, disk_test_directory(d), K7_CACHE, false)?
+    for _ in 0u64 .. 3 {
+        k7_touch(mut holder, aux)?
+    }
+    reclaim_barrier(holder)?
+    close(take holder)?
+    match std.object.stat(std.object.opener(probe), "warm", std.object.deadline_after_ms(probe,
+        DF_OP_MS)) {
+        Ok(_) => (),
+        Error(_) => fail("K7: reclaim removed the warm hint"),
+    }
+    Ok(small)
+}
+
+@test
+fn test_k7_warm_hints(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let model = df_complete_expired_sim(tasks, c, 7111)
+    let outcome = k7_warm_case(d, model, r, tasks)
+    let report = std.sim.bucket.finish(take model)
+    let small = outcome?
+    let (cold, _) = k7_pack_gets(report, "cold-read", "cold-end")
+    let (hot, _) = k7_pack_gets(report, "warm-read", "warm-end")
+    if cold < 5 || hot * 5 > cold {
+        fail("K7: the hinted reopen saved under 80% of the cold GETs (\(hot) of \(cold))")
+    }
+    // An open with no hint is the baseline: what a hinted open adds to it is
+    // the warm-up, and a damaged hint adds nothing.
+    let (plain_gets, plain_bytes) = k7_pack_gets(report, "cold-open", "cold-read")
+    let (_, warm_bytes) = k7_pack_gets(report, "warm-open", "warm-read")
+    let (_, small_bytes) = k7_pack_gets(report, "small-open", "small-read")
+    if warm_bytes <= plain_bytes || warm_bytes - plain_bytes > K7_CACHE || small_bytes >
+        plain_bytes + small {
+        fail(
+            "K7: a warm-up left its budget (\(warm_bytes), \(small_bytes) over \(plain_bytes), budget \(small))")
+    }
+    for phase in["short", "flip"] {
+        let (fetched, _) = k7_pack_gets(report, "\(phase)-open", "\(phase)-read")
+        if fetched != plain_gets {
+            fail("K7: a damaged hint changed the open's pack GETs (\(fetched) of \(plain_gets))")
+        }
+    }
+    for request in report.requests {
+        if request.method == "DELETE" && string.ends_with(request.key, "warm") {
+            fail("K7: a store erased the warm hint")
+        }
     }
     Ok(())
 }

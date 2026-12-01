@@ -4,7 +4,7 @@ pub type JournalMsg: send = Frame(Bytes, u64) | Barrier | ObjectStop | IdleCheck
     journal.ObjectExportFetch) | ObjectArchiveFetch(history.ArchiveFetchReq) | StreamAnswer(
     journal.SlotAck) | ObjectClose(Sender[Result[(), types.Failure]]) | ArchiveSettleTick
     | ArchiveSettleNow(Sender[Result[ArchiveObservedState, types.Failure]]) | SetArchiveReclaim(
-    Option[ObjectArchiveReclaimConfig])
+    Option[ObjectArchiveReclaimConfig]) | WarmHint(Receiver[Option[Bytes]])
 
 pub type ObjectAck: send = ObjectJournaled(u64, u64, u64) | ObjectBroken(types.Failure)
 

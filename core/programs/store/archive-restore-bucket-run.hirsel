@@ -108,7 +108,7 @@ fn plan_bucket_restore_selected(tasks: Tasks, mut source: RestoreSource,
     deploy_result(restore_disjoint(std.object.bucket_config(destination), source, namespaces))?
     let due = std.object.deadline_after_ms(destination, op_ms)
     deploy_result(failure_result_from_rep(history.history_check_endpoint(mut destination, due)))?
-    deploy_result(restore_check_keys(mut destination, map.new(), due))?
+    let _ = deploy_result(restore_check_keys(mut destination, map.new(), due))?
     let resolution = bucket_restore_selection(mut source, target)?
     let RestorePresent(point) = resolution else {
         return Ok(take resolution)

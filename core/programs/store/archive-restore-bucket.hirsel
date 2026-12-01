@@ -29,8 +29,11 @@ fn restore_disjoint(dest: std.object.Bucket, source: RestoreSource, names: Resto
     Ok(())
 }
 
-fn restore_check_keys(mut dst: std.object.Client, held: Map[String, ()], due: u64) -> Result[(),
+// Says whether the destination holds a warm hint, which is advice and never
+// a reason to refuse (§13.2).
+fn restore_check_keys(mut dst: std.object.Client, held: Map[String, ()], due: u64) -> Result[bool,
     Error] waits {
+    let mut hinted = false
     let mut batch: List[std.object.Entry] = list.with_capacity(std.object.LIST_PAGE_MAX)
     let mut after = string.new()
     // Unbounded: object listing pages until the bucket reports no more.
@@ -41,12 +44,14 @@ fn restore_check_keys(mut dst: std.object.Client, held: Map[String, ()], due: u6
         for member in batch {
             string.clear(mut name)
             std.object.push_key(mut name, member.key)
-            if !map.contains(held, name) {
+            if name == pager.WARM_KEY {
+                hinted = true
+            } else if !map.contains(held, name) {
                 return Error(Exists("restore destination"))
             }
         }
         if !page.truncated {
-            return Ok(())
+            return Ok(hinted)
         }
         let mut next_key = string.new()
         std.object.push_key(mut next_key, page.after)
@@ -72,7 +77,10 @@ fn reserve_bucket_child(mut dst: std.object.Client, origin: manifest.RestoreOrig
     match history.history_fetch(mut dst, RESTORE_RESERVATION, mut raw, due) {
         Ok(_) => (),
         Error(Remote(NotFound)) => {
-            restore_check_keys(mut dst, map.new(), due)?
+            // A hint left by an earlier Place names packs the child never has.
+            if restore_check_keys(mut dst, map.new(), due)? {
+                let _ = std.object.erase(mut dst, pager.WARM_KEY, due)
+            }
             let child = match expected {
                 Some(fixed) => fixed,
                 None => failure_result_from_rep(types.capacity(types.disk_identity(r)))?,

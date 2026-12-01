@@ -22,7 +22,8 @@ pub fn pack_cache_directory(cache: Option[pager.ObjectsCache]) -> Option[pager.O
         },
         Error(_) => return None,
     }
-    Some(pager.ObjectsCache(dir: directory, capacity_bytes: location.capacity_bytes))
+    Some(pager.ObjectsCache(dir: directory, capacity_bytes: location.capacity_bytes,
+        warmup_budget_bytes: location.warmup_budget_bytes))
 }
 
 pub fn pack_cache_lock(d: Dir) -> Option[std.file.Lock] waits {

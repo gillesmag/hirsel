@@ -58,14 +58,221 @@ pub type TieredCache: send {
     overlap_bytes: u64,
     reader_reserved: u64,
     shared_bytes: u64,
-    small_limit: u64
+    small_limit: u64,
+    // Warm hints (§13.2): the heat of at most WARM_PACKS packs. Empty and
+    // never touched unless `warm_on`.
+    warm: Map[u64, WarmPack],
+    warm_on: bool,
+    warm_era: u64,
+    warm_bumps: u64,
+    // Set when this open could not tell whether a hint exists: it then
+    // gives no body, so it never replaces a hint it has not read.
+    warm_mute: bool
+}
+
+pub const WARM_KEY: String = "warm"
+
+pub const WARM_PACKS: u64 = 256
+
+pub const WARM_DECAY: u64 = 4096
+
+const WARM_HEAT_MAX: u64 = 4294967295
+
+const WARM_MAGIC: u64 = 0x4d52415753524948
+
+const WARM_ROW: u64 = 48
+
+pub const WARM_HINT_BYTES: u64 = 24 + WARM_PACKS * WARM_ROW + 8
+
+// A tracked pack's count is `heat` halved once per era since `era`.
+pub type WarmPack {
+    item: pages.HistoryRef,
+    class: u8,
+    heat: u64,
+    era: u64
+}
+
+// What one open's warm-up did: packs stored, bytes requested, rows dropped
+// or skipped.
+pub type Warmup {
+    packs: u64,
+    requested: u64,
+    skipped: u64
+}
+
+fn warm_heat(pack: WarmPack, era: u64) -> u64 {
+    let age = era - pack.era
+    if age >= 32 {
+        0u64
+    } else {
+        pack.heat >> age
+    }
+}
+
+// Turns heat tracking on. The table's room is reserved here, so a later
+// note or hit never allocates.
+pub fn tiered_warm_enable(mut pager_cache: TieredCache) {
+    if let Ok(()) = map.try_reserve(mut pager_cache.warm, WARM_PACKS) {
+        pager_cache.warm_on = true
+    }
+}
+
+pub fn tiered_warm_mute(mut pager_cache: TieredCache) {
+    pager_cache.warm_mute = true
+}
+
+fn tiered_warm_count(mut pager_cache: TieredCache) {
+    pager_cache.warm_bumps += 1
+    if pager_cache.warm_bumps == WARM_DECAY {
+        pager_cache.warm_bumps = 0
+        pager_cache.warm_era += 1
+    }
+}
+
+// One served frame of a tracked pack.
+fn tiered_warm_hit(mut pager_cache: TieredCache, seq: u64) {
+    let era = pager_cache.warm_era
+    let hit = map.update(mut pager_cache.warm, seq, fn(mut pack: WarmPack) {
+        let current = warm_heat(pack, era)
+        pack.heat = if current < WARM_HEAT_MAX {
+            current + 1
+        } else {
+            current
+        }
+        pack.era = era
+    })
+    if let Some(()) = hit {
+        tiered_warm_count(mut pager_cache)
+    }
+}
+
+fn tiered_warm_place(mut pager_cache: TieredCache, item: pages.HistoryRef, class: u8, heat: u64) {
+    if map.len(pager_cache.warm) >= WARM_PACKS {
+        let era = pager_cache.warm_era
+        let mut coldest: Option[(u64, u64)] = None
+        for (seq, pack) in pager_cache.warm {
+            let rank: (u64, u64) = (warm_heat(pack, era), clone(seq))
+            coldest = match coldest {
+                Some(least) if least <= rank => Some(least),
+                _ => Some(rank),
+            }
+        }
+        if let Some((_, seq)) = coldest {
+            let _ = map.remove(mut pager_cache.warm, seq)
+        }
+    }
+    map.insert(mut pager_cache.warm, item.seq, WarmPack(item: item, class: class, heat: heat,
+        era: pager_cache.warm_era))
+}
+
+// A frame of `item` read outside the RAM cache: a tracked pack gains one, a
+// new index or branch pack enters at 1 and replaces the coldest when full.
+pub fn tiered_warm_note(mut pager_cache: TieredCache, item: pages.HistoryRef, class: u8) {
+    if !pager_cache.warm_on || (class != 3 && class != 4) {
+        return
+    }
+    if map.contains(pager_cache.warm, item.seq) {
+        tiered_warm_hit(mut pager_cache, item.seq)
+        return
+    }
+    tiered_warm_place(mut pager_cache, item, class, 1)
+    tiered_warm_count(mut pager_cache)
+}
+
+// A hint row seeds the table at half its count, rounded up, unless this
+// open already tracks the pack.
+pub fn tiered_warm_seed(mut pager_cache: TieredCache, row: WarmPack) {
+    if !pager_cache.warm_on || map.contains(pager_cache.warm, row.item.seq) {
+        return
+    }
+    tiered_warm_place(mut pager_cache, row.item, row.class, (row.heat + 1) / 2)
+}
+
+fn warm_order(a: WarmPack, b: WarmPack) -> Order {
+    match order.compare(a.class, b.class) {
+        Equal => match order.compare(b.heat, a.heat) {
+            Equal => order.compare(a.item.seq, b.item.seq),
+            other => other,
+        },
+        other => other,
+    }
+}
+
+// The hint body for the table as it is now (STORE-FORMAT "The warm hint"),
+// or None when it has no pack with a count, or equals the last body given.
+pub fn tiered_warm_encode(mut pager_cache: TieredCache) -> Result[Option[Bytes], types.Failure] {
+    if !pager_cache.warm_on || pager_cache.warm_mute {
+        return Ok(None)
+    }
+    let era = pager_cache.warm_era
+    let mut rows: List[WarmPack] = list.new()
+    types.capacity(list.try_reserve(mut rows, map.len(pager_cache.warm)))?
+    for (_, pack) in pager_cache.warm {
+        let current = warm_heat(pack, era)
+        if current != 0 {
+            list.push(mut rows, WarmPack(item: pack.item, class: pack.class, heat: current, era: 0))
+        }
+    }
+    if list.len(rows) == 0 {
+        return Ok(None)
+    }
+    list.sort(mut rows, warm_order)
+    let mut body: Bytes = list.new()
+    types.capacity(list.try_reserve(mut body, WARM_HINT_BYTES))?
+    list.put_word_le(mut body, WARM_MAGIC)
+    list.put_word_le(mut body, 1u64)
+    list.put_word_le(mut body, list.len(rows))
+    for row in rows {
+        list.put_word_le(mut body, row.item.seq)
+        list.put_word_le(mut body, row.item.epoch)
+        list.put_word_le(mut body, row.item.len)
+        list.put_word_le(mut body, row.item.digest)
+        let class: u64 = int.widen(row.class)
+        list.put_word_le(mut body, class)
+        list.put_word_le(mut body, row.heat)
+    }
+    list.fill(mut body, WARM_HINT_BYTES - 8 - list.len(body), 0u8)
+    let sum = std.check.xxh3(body, 0, list.len(body))
+    list.put_word_le(mut body, sum)
+    Ok(Some(take body))
+}
+
+// The rows of a hint body in warm-up order, or None for anything that is
+// not exactly a version 1 hint. Nothing in a row is trusted.
+pub fn tiered_warm_decode(body: Bytes) -> Option[List[WarmPack]] {
+    if list.len(body) != WARM_HINT_BYTES || list.word_le(body, 0) != WARM_MAGIC || list.word_le(
+        body, 8) != 1 {
+        return None
+    }
+    let count = list.word_le(body, 16)
+    if count > WARM_PACKS || std.check.xxh3(body, 0, WARM_HINT_BYTES - 8) != list.word_le(body,
+        WARM_HINT_BYTES - 8) {
+        return None
+    }
+    let mut rows: List[WarmPack] = list.new()
+    if let Error(_) = list.try_reserve(mut rows, count) {
+        return None
+    }
+    for slot in 0u64 .. count {
+        let at = 24 + slot * WARM_ROW
+        let class = list.word_le(body, at + 32)
+        let heat = list.word_le(body, at + 40)
+        if (class != 3 && class != 4) || heat == 0 || heat > WARM_HEAT_MAX {
+            return None
+        }
+        list.push(mut rows, WarmPack(item: pages.HistoryRef(seq: list.word_le(body, at),
+            epoch: list.word_le(body, at + 8), len: list.word_le(body, at + 16),
+            digest: list.word_le(body, at + 24)), class: int.truncate(class), heat: heat, era: 0))
+    }
+    Some(take rows)
 }
 
 pub fn new_tiered_cache(shared: u64) -> TieredCache {
     TieredCache(entries: map.new(), small: tiered_fifo(), main: tiered_fifo(),
         ghosts: tiered_fifo(), ghost_numbers: map.new(), ghost_next: 1, ghost_limit: shared / 24,
         overlap: list.new(), reader_grants: list.new(), cached_bytes: 0, small_bytes: 0,
-        overlap_bytes: 0, reader_reserved: 0, shared_bytes: shared, small_limit: shared / 10)
+        overlap_bytes: 0, reader_reserved: 0, shared_bytes: shared, small_limit: shared / 10,
+        warm: map.new(), warm_on: false, warm_era: 0, warm_bumps: 0, warm_mute: false)
 }
 
 pub fn tiered_cache_key(facts: format.TieredFrameId) -> TieredCacheKey {
@@ -88,7 +295,12 @@ pub fn tiered_cache_lookup(mut pager_cache: TieredCache, path: String,
         Ok(arc.share(cached_entry.frame))
     })
     match take found {
-        Some(Ok(take retained)) => Ok(Some(take retained)),
+        Some(Ok(take retained)) => {
+            if pager_cache.warm_on {
+                tiered_warm_hit(mut pager_cache, key.0)
+            }
+            Ok(Some(take retained))
+        },
         Some(Error(take problem)) => Error(take problem),
         None => Ok(None),
     }

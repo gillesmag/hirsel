@@ -5,7 +5,7 @@ pub type BucketBacking: send {
     lanes: std.object.LaneConfig,
     level: String,
     op_ms: u64,
-    cache: Option[(Dir, u64)],
+    cache: Option[(Dir, u64, u64)],
     claim_auth: Option[store.ClaimAuth]
 }
 
@@ -219,7 +219,8 @@ fn bucket_authority(take bucket: BucketBacking, options: store.Opening, tasks: T
         random, lanes, deadline) ?=> |problem| Start(Open(Store(Remote(take problem))))
     let authority = store.object_authority(take client, level, op_ms)
     let configured = match cache {
-        Some((dir, cache_bytes)) => store.objects_cache(take authority, dir, cache_bytes),
+        Some((dir, cache_bytes, warmup_bytes)) => store.objects_cache(take authority, dir,
+            cache_bytes, warmup_bytes),
         None => take authority,
     }
     Ok((take configured, take opening))

@@ -23,7 +23,8 @@ pub fn history_check_empty(mut client: std.object.Client, deadline: u64) -> Resu
         for member in listed_entries {
             string.clear(mut name)
             std.object.push_key(mut name, member.key)
-            if !history_genesis_debris(name) {
+            // A warm hint that outlived its history is advice (§13.2).
+            if name != pager.WARM_KEY && !history_genesis_debris(name) {
                 return Error(Exists("authority"))
             }
         }

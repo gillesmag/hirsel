@@ -883,6 +883,14 @@ fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
     let authority = object_state(db)
     object_writer.schedule_reclaim(mut lane, object_writer.recovered_checkpoint(authority),
         generation, manifest.pack_next(disk_state(db).packs), take read_packs)
+    // §13.2 "Warm hints": the pager's answer goes to the journal worker.
+    if let Some(grant) = object_writer.cache_grant(authority) {
+        if grant.warmup_budget_bytes != 0 {
+            if let Some(take body) = pager.ask_warm_hint(db.pager) {
+                object_writer.send_warm_hint(authority, take body)
+            }
+        }
+    }
     Ok(Ticket(store: store_key_from_rep(old.store), open: old.pair.epoch, mark: Cut(generation)))
 }
 

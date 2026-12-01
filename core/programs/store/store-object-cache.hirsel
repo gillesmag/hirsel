@@ -1,5 +1,6 @@
-pub fn objects_cache(take a: Authority, d: Dir, capacity_bytes: u64) -> Authority {
-    let cache = Some(pager.ObjectsCache(dir: d, capacity_bytes))
+pub fn objects_cache(take a: Authority, d: Dir, capacity_bytes: u64, warmup_budget_bytes: u64) ->
+    Authority {
+    let cache = Some(pager.ObjectsCache(dir: d, capacity_bytes, warmup_budget_bytes))
     match take a {
         ObjectAuthority(take settings) => {
             let mut config = take settings
@@ -13,4 +14,18 @@ pub fn objects_cache(take a: Authority, d: Dir, capacity_bytes: u64) -> Authorit
         },
         LogAuthority(dir, take arch) => LogAuthority(dir, take arch),
     }
+}
+
+// What one open's warm-up did (§13.2 "Warm hints").
+pub type Warmup {
+    packs: u64,
+    requested: u64,
+    skipped: u64
+}
+
+// Returns once this open's warm-up has ended. A store with no pager, no
+// NVMe tier or no warm-up budget answers at once with zeros.
+pub fn warmed(db: Db) -> Warmup waits {
+    let report = pager.await_warmup(db.pager)
+    Warmup(packs: report.packs, requested: report.requested, skipped: report.skipped)
 }

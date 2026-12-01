@@ -78,11 +78,14 @@ pub type TieredPointDelivery: send {
 
 // PagerKick only wakes a pager blocked on its inbox so that it looks at the
 // writer slot (§13.3a); it carries nothing.
+// PagerWarm asks for the warm hint body, and PagerWarmup is answered once
+// this open's warm-up has ended (§13.2 "Warm hints").
 pub type TieredPagerMessage: send = PagerRead(TieredPagerTarget, Sender[Result[Arc[
     format.TieredFrame], types.Failure]]) | PagerPoint(TieredPointDemand, Sender[Result[
     TieredPointDelivery, types.Failure]]) | PagerReserve(u64, Sender[Result[Arc[TieredReaderGrant],
     types.Failure]]) | PagerIndex(TieredIndexRequest, Sender[Result[Arc[Bytes], types.Failure]])
     | PagerWitness(pages.BucketObservations, Sender[Result[(), types.Failure]]) | PagerKick
+    | PagerWarm(Sender[Option[Bytes]]) | PagerWarmup(Sender[Warmup])
 
 pub type TieredPagerStart: send {
     store: types.StoreKey,

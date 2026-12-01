@@ -1040,7 +1040,8 @@ fn bucket_test_pack_cache(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant:
     let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(bucket_law_seed(seed_grant, 72)))
     let (take setup, head) = bucket_m2_upload_checkpoint(checkpoint_dir, tasks, sim)?
     drop(take setup)
-    let local = pager.ObjectsCache(dir: disk_test_directory(d), capacity_bytes: 1048576)
+    let local = pager.ObjectsCache(dir: disk_test_directory(d), capacity_bytes: 1048576,
+        warmup_budget_bytes: 0)
     let arms: Inline[Option[pager.ObjectsCache], 4] =[None, None, Some(local), Some(local)]
     for i in 0u64 .. BUCKET_LAW_ROUNDS {
         if i != 0 {
@@ -1055,7 +1056,8 @@ fn bucket_test_pack_cache(d: Dir, c: Clock, r: Random, tasks: Tasks, seed_grant:
     let report = bucket_law_finish(take sim)
     bucket_cache_samples(report, 4 * BUCKET_LAW_ROUNDS + 1, out)
     let cold_pager = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(8464))
-    let window_cache = pager.ObjectsCache(dir: disk_test_directory(d), capacity_bytes: 1048576)
+    let window_cache = pager.ObjectsCache(dir: disk_test_directory(d), capacity_bytes: 1048576,
+        warmup_budget_bytes: 0)
     let paging = l84_bucket_pager_batch(cold_pager, tasks, Some(window_cache))
     let requests = std.sim.bucket.finish(take cold_pager)
     paging?
@@ -1082,7 +1084,7 @@ fn cache_fill_follower(take job: CacheFillFollower) -> Result[(), Error] waits {
     let client = bucket_endpoint_client(endpoint, std.sim.s3.endpoint_network(endpoint), time,
         tasks, "s3.test", 3684, true, 0)?
     let authority = objects_cache(object_authority(take client, "bucket", BUCKET_LAW_OP_MS),
-        cache_dir, 1048576)
+        cache_dir, 1048576, 0)
     let mut ids = followers()
     let followed = follower(mut ids, take slot, take authority, time, Some(owner))?
     let snap = snapshot_follower(followed, follower_main(followed))?
@@ -1119,7 +1121,7 @@ fn cache_fill_read(db: Db, rows: Table[u64, Bytes], local: pager.ObjectsCache,
 fn cache_fill_run(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks, cache_dir: Dir,
     blocked: String, nth: u64, cold: pages.HistoryRef) -> Result[bool, Error] waits {
     let local = option.unwrap(history.pack_cache_directory(Some(pager.ObjectsCache(dir: cache_dir,
-        capacity_bytes: 1048576))))
+        capacity_bytes: 1048576, warmup_budget_bytes: 0))))
     let (take initial, head) = bucket_upload_checkpoint(d, tasks, sim, 29, Some(local.dir))?
     let mut source = take initial
     let mut workspace = failure_result_from_rep(history.history_buffers(1024))?
@@ -1142,7 +1144,7 @@ fn cache_fill_run(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks, c
     options.claim_auth = Some(bucket_law_adopt_auth())
     options.expect = Some(store_key_from_rep(head.store))
     let cached = objects_cache(object_authority(take client, "bucket", BUCKET_LAW_OP_MS), cache_dir,
-        local.capacity_bytes)
+        local.capacity_bytes, 0)
     let mut db = open_authority_funded(tasks, take cached, sim.time, r, options) ?=> |Refusal(
         error: take problem, ..)| take problem
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?

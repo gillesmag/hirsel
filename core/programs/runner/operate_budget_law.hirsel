@@ -398,7 +398,7 @@ fn restart_cache_config(c: Clock, r: Random, tasks: Tasks, n: Net, endpoint: Str
         fail("Bucket restart fixture has no backing")
     }
     let mut with_cache = take backing
-    with_cache.cache = Some((d, 1048576u64))
+    with_cache.cache = Some((d, 1048576u64, 0u64))
     config.backing = bucket_backing(take with_cache)
     take config
 }
@@ -413,7 +413,7 @@ fn cold_budget_backing(c: Clock, r: Random, tasks: Tasks, n: Net, endpoint: Stri
     let mut selected = take backing
     selected.place.prefix = "cold-publisher/"
     if let Some(d) = cache {
-        selected.cache = Some((d, 1048576u64))
+        selected.cache = Some((d, 1048576u64, 0u64))
     }
     take selected
 }

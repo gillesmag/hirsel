@@ -208,6 +208,107 @@ fn test_directory_drain_to_baseline(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     Ok(())
 }
 
+// One Bucket Place under `prefix`: Tiered rows are read Cold and cut, then
+// every row is deleted and the Place cuts until reclaim has run. Returns the
+// pack keys the hint named after the read, none when hints are off.
+fn drain_bucket_place(d: Dir, model: std.sim.bucket.Bucket, r: Random, tasks: Tasks, prefix: String,
+    budget: u64) -> Result[List[String], Error] waits {
+    let row_count = 400u64
+    let mut db = k7_open_at(model, tasks, r, disk_test_directory(d), budget, true, prefix)?
+    let (rows, aux) = law_pair(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes(), "aux",
+        std.codec.key_u64(), std.codec.of_bytes())?
+    let fixture: Table[u64, Bytes] = clone(rows)
+    let Committed(_) = run(mut db, None, copy_env((fixture, row_count)), fn(mut tx: Tx, env: (Table[
+        u64, Bytes], u64)) -> Result[(), Error] {
+        for key in 0u64 .. env.1 {
+            put(mut tx, env.0, key, residency_value(key))?
+        }
+        Ok(())
+    })? else {
+        fail("bucket drain: fixture puts did not commit")
+    }
+    set_residency(mut db, rows.id, Tiered)?
+    close(take db)?
+    let mut reading = k7_open_at(model, tasks, r, disk_test_directory(d), budget, false, prefix)?
+    let _ = warmed(reading)
+    residency_check_rows(reading, snapshot(reading), rows, row_count)?
+    k7_touch(mut reading, aux)?
+    let _ = warmed(reading)
+    close(take reading)?
+    let mut hinted: List[String] = list.new()
+    if budget != 0 {
+        let mut probe = df_client_host(model.endpoint, model.time, tasks, "spare.test", 7002,
+            prefix, 1)?
+        let (_, take body) = std.object.fetch(mut probe, "warm", list.with_capacity(
+            pager.WARM_HINT_BYTES), std.object.deadline_after_ms(probe, DF_OP_MS))
+        let Some(named) = pager.tiered_warm_decode(body) else {
+            fail("bucket drain: the holder stored no warm hint")
+        }
+        for row in named {
+            list.push(mut hinted, "\(prefix)\(history.history_key("p-", row.item))")
+        }
+    }
+    let mut draining = k7_open_at(model, tasks, r, disk_test_directory(d), budget, false, prefix)?
+    let _ = warmed(draining)
+    let doomed: Table[u64, Bytes] = clone(rows)
+    let Committed(_) = run(mut draining, Some(100000000u64), copy_env((doomed, row_count)), fn(
+        mut tx: Tx, env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
+        for key in 0u64 .. env.1 {
+            let _ = delete(mut tx, env.0, key)?
+        }
+        Ok(())
+    })? else {
+        fail("bucket drain: the deletes did not commit")
+    }
+    for _ in 0u64 .. 8 {
+        k7_touch(mut draining, aux)?
+    }
+    reclaim_barrier(draining)?
+    close(take draining)?
+    Ok(take hinted)
+}
+
+fn drain_bucket_packs(report: std.sim.s3.Report, prefix: String) -> List[u64] {
+    let mut sizes: List[u64] = list.new()
+    for (key, object) in report.objects {
+        if string.starts_with(key, "\(prefix)p-") {
+            list.push(mut sizes, list.len(object.data))
+        }
+    }
+    list.sort_ordered(mut sizes)
+    take sizes
+}
+
+// §12.6 "Reclaim never touches the warm hint": a hint protects no pack. Two
+// Places run the same schedule, one with warm hints on. After the drain the
+// hinted Place keeps the packs its twin keeps, none of the packs its hint
+// named, and its hint.
+@test
+fn test_bucket_drain_with_warm_hint(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let model = df_complete_expired_sim(tasks, c, 7121)
+    let with_hint = drain_bucket_place(d, model, r, tasks, "dw/", 8388608)
+    let without = drain_bucket_place(d, model, r, tasks, "dn/", 0)
+    let report = std.sim.bucket.finish(take model)
+    let hinted = with_hint?
+    let _ = without?
+    if list.len(hinted) == 0 {
+        fail("bucket drain: the hint named no pack")
+    }
+    for key in hinted {
+        if map.contains(report.objects, key) {
+            fail("bucket drain: a pack the hint named outlived the drain (\(key))")
+        }
+    }
+    if drain_bucket_packs(report, "dw/") != drain_bucket_packs(report, "dn/") {
+        fail("bucket drain: the hinted Place kept other packs than its twin")
+    }
+    if !map.contains(report.objects, "dw/warm") || map.contains(report.objects, "dn/warm") {
+        fail("bucket drain: the hint is missing with hints on or present with hints off")
+    }
+    Ok(())
+}
+
 // L87 (a) through the cut (§13.6a T8 step 3): a journaled floor reopens as
 // a replay overlay; the fold cut detaches the whole first Cold leaf without
 // reading it and queues exactly that location for main. A second, idle cut

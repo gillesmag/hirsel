@@ -332,6 +332,12 @@ pub fn archive_observed(writer: ObjectWriterState) -> ArchiveObservedState {
         known: current.known)
 }
 
+// Hands the journal worker the pager's pending answer to PagerWarm. A full
+// queue drops it: the next cut asks again.
+pub fn send_warm_hint(writer: ObjectWriterState, take body: Receiver[Option[Bytes]]) {
+    let _ = channel.try_send(writer.journal, WarmHint(take body))
+}
+
 pub fn send_archive_reclaim(writer: ObjectWriterState, take cfg: Option[
     ObjectArchiveReclaimConfig]) waits {
     let _ = channel.send(writer.journal, SetArchiveReclaim(take cfg))

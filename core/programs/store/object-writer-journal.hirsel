@@ -206,6 +206,10 @@ fn object_journal_loop(take input: ObjectJournalTask, take initial: ObjectJourna
     let mut is_stalled = false
     let mut stream_awaiting_fence = false
     let mut stream_queued: List[(Bytes, u64)] = list.new()
+    // The pager's answer to the last cut's request for the warm hint (§13.2).
+    let mut warm_hint: Option[Receiver[Option[Bytes]]] = None
+    // The checksum of the last hint this worker stored, 0 before the first.
+    let mut warm_stored = 0u64
     if let Some(link) = lane.stream {
         host_stream.slot_report_head(link, history.register_head(lane.register).store,
             history.register_attach(lane.register), host_stream.slot_last_batch(link))
@@ -226,6 +230,7 @@ fn object_journal_loop(take input: ObjectJournalTask, take initial: ObjectJourna
             None => match channel.try_receive(input.receive) {
                 Ok(take queued) => take queued,
                 Error(Empty) => {
+                    store_warm_hint(mut lane, mut warm_hint, mut warm_stored)
                     if reclaim_due {
                         if let Some(take pending_reclaim) = replace(mut lane.reclaim, None) {
                             match history_execute_reclaim(mut lane, pending_reclaim) {
@@ -457,6 +462,7 @@ fn object_journal_loop(take input: ObjectJournalTask, take initial: ObjectJourna
             },
             ObjectStop => return Ok(()),
             ObjectClose(take close_reply) => {
+                store_warm_hint(mut lane, mut warm_hint, mut warm_stored)
                 let close_info: Option[u64] = match lane.stream {
                     Some(link) => match history.register_attach(lane.register) {
                         Some(_) => Some(host_stream.slot_last_batch(link)),
@@ -628,6 +634,9 @@ fn object_journal_loop(take input: ObjectJournalTask, take initial: ObjectJourna
                     return Error(Fenced(ep))
                 }
             },
+            WarmHint(take body) => {
+                warm_hint = Some(take body)
+            },
             SetArchiveReclaim(take cfg) => {
                 lane.archive_reclaim = take cfg
                 if let Some(shared) = input.archive_observed {
@@ -750,4 +759,30 @@ pub fn paused_terminal(lane: ObjectJournalSession) -> bool {
 
 pub fn paused_deadline(lane: ObjectJournalSession) -> u64 {
     std.object.deadline_after_ms(lane.client, lane.op_ms)
+}
+
+// Stores the warm hint once the pager has answered: one unconditional PUT
+// whose failure is dropped (§13.2 "Warm hints"). A body equal to the last one
+// stored is not sent again. An answer that has not arrived stays pending.
+fn store_warm_hint(mut lane: ObjectJournalSession, mut pending: Option[Receiver[Option[Bytes]]],
+    mut stored: u64) waits {
+    let Some(take answer) = replace(mut pending, None) else {
+        return
+    }
+    match channel.try_receive(answer) {
+        Ok(Some(take body)) => {
+            let sum = list.word_le(body, list.len(body) - 8)
+            if sum != stored {
+                let due = std.object.deadline_after_ms(lane.client, lane.op_ms)
+                let (written, _) = std.object.store(mut lane.client, pager.WARM_KEY, take body, due)
+                if let Ok(_) = written {
+                    stored = sum
+                }
+            }
+        },
+        Error(Empty) => {
+            pending = Some(take answer)
+        },
+        _ => (),
+    }
 }

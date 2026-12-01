@@ -418,7 +418,7 @@ fn residency_crash_open(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, dir
     options.pack_bytes = 65536
     options.probe_budget = 0
     options.free_budget = 0
-    let auth = objects_cache(object_authority(take client, "bucket", DF_OP_MS), dir, 65536)
+    let auth = objects_cache(object_authority(take client, "bucket", DF_OP_MS), dir, 65536, 0)
     let backing = match take slot {
         Some(take link) => streamed(take auth, take link)?,
         None => take auth,

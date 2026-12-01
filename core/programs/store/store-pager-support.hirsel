@@ -408,7 +408,9 @@ pub fn history_missing_object(path: String, reference: pages.HistoryRef) -> type
 // A disposable pack cache below a host-granted directory.
 pub type ObjectsCache: send {
     dir: Dir,
-    capacity_bytes: u64
+    capacity_bytes: u64,
+    // The most bytes one open's warm-up may request (§13.2). 0: no warm hints.
+    warmup_budget_bytes: u64
 }
 
 pub fn scan_page_after(key: Bytes) -> Result[Bytes, types.Failure] {

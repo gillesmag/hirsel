@@ -556,7 +556,7 @@ fn restored_bucket_delivery(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks
         let authority = if pass == 0 {
             take remote
         } else {
-            objects_cache(take remote, cache, 1048576)
+            objects_cache(take remote, cache, 1048576, 0)
         }
         let db = match open_authority_funded(tasks, take authority, time, r, opts) {
             Ok(take opened) => take opened,
@@ -1552,7 +1552,7 @@ fn residency_cache_open(model: std.sim.bucket.Bucket, tasks: Tasks, r: Random, c
         "cache-place/", 2)?
     let source = object_authority(take client, "bucket", DF_OP_MS)
     let auth = match cache {
-        Some(dir) => objects_cache(take source, dir, 1048576),
+        Some(dir) => objects_cache(take source, dir, 1048576, 0),
         None => take source,
     }
     let mut options = exit_open_opts(create, 1)

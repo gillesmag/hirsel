@@ -107,9 +107,12 @@ fn tiered_pager_bucket_batch(mut input: pager.TieredPagerInput, mut pager_cache:
             Ok(Some(take frame)) => {
                 outcomes[slot] = Some(Ok(take frame))
             },
-            Ok(None) => list.push(mut misses, pager.TieredBucketTarget(slot: slot,
-                pack: option.unwrap(target.object), edge: clone(edge),
-                direction: target.direction)),
+            Ok(None) => {
+                let item = option.unwrap(target.object)
+                pager.tiered_warm_note(mut pager_cache, item, target.inventory.class)
+                list.push(mut misses, pager.TieredBucketTarget(slot: slot, pack: item, edge: clone(
+                    edge), direction: target.direction))
+            },
             Error(take problem) => {
                 outcomes[slot] = Some(Error(take problem))
             },
