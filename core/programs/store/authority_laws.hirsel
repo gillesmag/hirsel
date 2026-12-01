@@ -570,13 +570,19 @@ fn bucket_test_m2_sim_levels(c: Clock, r: Random, tasks: Tasks, seed_grant: Env)
 
 type ReplaySchemaStep = CreateRows | AddIndex | RenameRows | ConvertRows | DropIndex | DropRows
 
-fn replay_convert_rows(mut migration: Migration) -> Result[(), Error] {
-    let key = std.codec.key_u64()
-    let value = std.codec.of_u64()
-    migrate_table(mut migration, "renamed", key, value, "renamed", key, value, fn(k: u64, v: u64) ->
-        Result[Option[(u64, u64)], Capacity] {
-        Ok(Some((k, v * 2 + 1)))
-    })
+fn replay_convert(mut out: Seed, mut _look: Lookup, t: Target[u64, u64], k: u64, take v: u64) ->
+    Result[(), Error] {
+    emit(mut out, t, k, v * 2 + 1)
+}
+
+// `renamed` seeded from its former rows, each value v as 2v + 1.
+fn replay_convert_rows(mut d: Declare) -> Result[(), Error] {
+    let stored = former_table(mut d, "renamed", std.codec.key_u64(), std.codec.of_u64())?
+    let target = seed_target(mut d, "renamed", std.codec.key_u64(), std.codec.of_u64())?
+    let mut filled: List[Owned] = list.new()
+    list.push(mut filled, owns(target))
+    seed_from_former(mut d, "renamed-convert", stored, filled, read_list(0, list.new()), target,
+        code.describe(replay_convert))
 }
 
 type ReplaySchema {
@@ -669,7 +675,11 @@ fn schema_steps_journal_replay_run(d: Dir, c: Clock, r: Random, tasks: Tasks, se
                 renamed(mut stated, "rows", "renamed")?
                 take stated
             },
-            ConvertRows => declare_migration(db, tasks, code.describe(replay_convert_rows))?,
+            ConvertRows => {
+                let mut stated = declare(db, Migrate)?
+                replay_convert_rows(mut stated)?
+                take stated
+            },
             DropRows => {
                 let mut stated = declare(db, Migrate)?
                 former(mut stated, "renamed")?

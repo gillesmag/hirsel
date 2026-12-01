@@ -88,8 +88,8 @@ fn lcu_public(db: Db, id: u32) -> Result[bool, Error] {
 
 // The release the child prepares: rows with by_v (and by_id), and other.
 fn lcu_stage(source: Preparation, tasks: Tasks, unique: bool) -> Result[(StagedMigration, u32, u32),
-    Error] waits {
-    let mut d = declare_export(source, tasks, None)?
+    Error] {
+    let mut d = declare_export(source)?
     let (by_v, by_id) = lcu_schema(mut d, unique)?
     let staged = finish_export_declaration(source, take d)?
     Ok((take staged, by_v, by_id))
@@ -113,10 +113,9 @@ fn lcu_schema(mut d: Declare, unique: bool) -> Result[(u32, u32), Error] {
 
 // The untouched release: rows is only redeclared, while by_v stays an
 // unchanged index of the small `other` table. No range of by_v is shipped.
-fn lcu_stage_untouched(source: Preparation, tasks: Tasks) -> Result[(StagedMigration, u32),
-    Error] waits {
+fn lcu_stage_untouched(source: Preparation, tasks: Tasks) -> Result[(StagedMigration, u32), Error] {
     let key = std.codec.key_u64()
-    let mut d = declare_export(source, tasks, None)?
+    let mut d = declare_export(source)?
     let rows = declare_table(mut d, "rows", key, std.codec.of_u64())?
     let _ = finish(mut d, take rows)?
     let mut other = declare_table(mut d, "other", key, std.codec.of_u64())?
@@ -127,7 +126,7 @@ fn lcu_stage_untouched(source: Preparation, tasks: Tasks) -> Result[(StagedMigra
 }
 
 fn lcu_stage_case(source: Preparation, tasks: Tasks, unique: bool, untouched: bool) -> Result[(
-    StagedMigration, u32, u32), Error] waits {
+    StagedMigration, u32, u32), Error] {
     if untouched {
         let (take staged, by_v) = lcu_stage_untouched(source, tasks)?
         return Ok((take staged, by_v, 0u32))

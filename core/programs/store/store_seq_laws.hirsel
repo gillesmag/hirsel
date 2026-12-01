@@ -34,17 +34,6 @@ fn law_bind_seq(mut d: Declare, name: String) -> Result[SeqTable[u64], Error] {
     finish_seq(mut d, take t)
 }
 
-fn law_seq_listing(mut m: Migration) -> Result[(), Error] {
-    let listed = list_collections(m)?
-    if list.len(listed) != 1 || listed[0].name != "events" {
-        fail("sequence listing exposed the wrong names")
-    }
-    let SeqTable() = listed[0].kind else {
-        fail("sequence listing lost its kind")
-    }
-    Ok(())
-}
-
 // A staged catalog that holds the sequence table `events` and the table `ordinary`.
 fn law_seq_both(db: Db) -> Result[SchemaPlan, Error] {
     let mut both = declare(db, Migrate)?
@@ -63,17 +52,6 @@ fn law_seq_names(db: Db) -> Result[(), Error] {
     let mut second = new_declaration(Migrate, declaration_base(db), law_seq_both(db)?, false)
     if let Error(Exists(_)) = renamed(mut second, "events", "ordinary") {} else {
         fail("sequence rename acquired an ordinary name")
-    }
-    let mut m = Migration(plan: law_seq_both(db)?)
-    let key = std.codec.key_u64()
-    let value = std.codec.of_u64()
-    if let Error(Exists(_)) = migrate_table(mut m, "ordinary", key, value, "events", key, value,
-        crash_thousand) {} else {
-        fail("generic migration acquired a sequence name")
-    }
-    if let Error(Exists(_)) = migrate_table(mut m, "events", key, value, "converted", key, value,
-        crash_thousand) {} else {
-        fail("generic migration rekeyed sequence rows")
     }
     Ok(())
 }
@@ -162,7 +140,6 @@ fn test_seq_declaration_migration(c: Clock, tasks: Tasks) -> Result[(), Error] w
         fail("ordinary system handle bound sequence rows")
     }
     law_seq_names(db)?
-    run_migration(mut db, tasks, code.describe(law_seq_listing))?
     let mut moving = declare(db, Migrate)?
     renamed(mut moving, "events", "relabelled")?
     let _ = law_bind_seq(mut moving, "relabelled")?
@@ -219,7 +196,7 @@ fn test_seq_prepared_install(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     if fence_level(source.db) != 2 {
         fail("PREPARED reader lost its source fence")
     }
-    let mut dec = deploy_result(declare_export(source, tasks, None))?
+    let mut dec = deploy_result(declare_export(source))?
     deploy_result(renamed(mut dec, "events", "renamed"))?
     let _ = deploy_result(law_bind_seq(mut dec, "renamed"))?
     let _ = deploy_result(law_bind_seq(mut dec, "new"))?

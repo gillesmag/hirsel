@@ -1,5 +1,5 @@
 // L102 (g) and the preview of hot Tiered builds (§13.10a "Hot Tiered
-// builds"). The shared fixtures are in tiered_hot_migrate_laws.
+// builds"). The shared fixtures are in tiered_hot_index_laws.
 // L102 (g) fixture: `wide` holds L102_G_ROWS values of L102_G_VALUE bytes,
 // so its rows alone pass the Tiered Memory room L102_G_ROOM.
 const L102_G_ROWS: u64 = 20000
@@ -173,15 +173,6 @@ fn test_l102_hot_memory_index(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     close(take again)
 }
 
-// The preview's release: `rows` moved to `moved` (from `hot_migrate`).
-fn l102_preview_moved(mut decl: Declare) -> Result[(), Error] {
-    let moved_decl = declare_table(mut decl, "moved", std.codec.key_u64(), std.codec.of_u64())?
-    let _ = finish(mut decl, take moved_decl)?
-    let other_decl = declare_table(mut decl, "other", std.codec.key_u64(), std.codec.of_u64())?
-    let _ = finish(mut decl, take other_decl)?
-    Ok(())
-}
-
 // The preview's release: `by_v` added on the Tiered `rows`.
 fn l102_preview_indexed(mut decl: Declare) -> Result[(), Error] {
     let mut rows_decl = declare_table(mut decl, "rows", std.codec.key_u64(), std.codec.of_u64())?
@@ -215,12 +206,11 @@ fn l102_deferred(plan: EvolutionPlan, name: String, ix: Option[String]) -> bool 
 }
 
 // §13.10a "Hot Tiered builds" (ruling 1, closing 3224 open question 1):
-// `plan_evolution` cannot cut, so a step that needs a hot Tiered build, a
-// `migrate_table` from the Tiered `rows` or a new index on it, is planned as
-// a deferred `Build` carrying the source's 500 rows from its collection descriptor,
-// with read and written 0. Neither preview moves the head, lists an owner-3
-// pin or changes a file, and `rows` still holds its model rows. Red on main:
-// both previews fail `Tiered(Migrate)`.
+// `plan_evolution` cannot cut, so a new index on the Tiered `rows`, which
+// needs a hot Tiered build, is planned as a deferred `Build` carrying the
+// source's 500 rows from its collection descriptor, with read and written 0.
+// The preview does not move the head, list an owner-3 pin or change a file,
+// and `rows` still holds its model rows. Red on main: `Tiered(Migrate)`.
 @test
 fn test_l102_preview_deferred(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
@@ -229,18 +219,13 @@ fn test_l102_preview_deferred(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     let _ = hot_seed(mut db, 500)?
     let before = refusal_directory(directory)
     let head = version(snapshot(db))
-    let moved = plan_evolution(db, tasks, Some(code.describe(hot_migrate)), code.describe(
-        l102_preview_moved))?
-    if !l102_deferred(moved, string.from("moved"), None) {
-        fail("L102 preview: the Tiered migrate_table is not one Deferred(500) backfill")
-    }
-    let indexed = plan_evolution(db, tasks, None, code.describe(l102_preview_indexed))?
+    let indexed = plan_evolution(db, code.describe(l102_preview_indexed))?
     if !l102_deferred(indexed, string.from("rows"), Some(string.from("by_v"))) {
         fail("L102 preview: the index on the Tiered table is not one Deferred(500) backfill")
     }
     if head != version(snapshot(db)) || l102_owner3_pin(db) || !refusal_directory_unchanged(
         directory, before) {
-        fail("L102 preview: a preview changed the store")
+        fail("L102 preview: the preview changed the store")
     }
     hot_rows(mut db, string.from("rows"), 500)?
     close(take db)

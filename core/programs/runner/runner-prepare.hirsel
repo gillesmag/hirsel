@@ -207,8 +207,7 @@ fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
         (std.codec.key_of() : std.codec.Key[SessionId]), (std.codec.of() : std.codec.Codec[
         SessionDebt]), (std.codec.of_list() : std.codec.Codec[List[HookContract]])))?
     prepare_open_result(check_session_contract(session_contracts(registered), owed))?
-    let mut declaration = store.declare_export(source, p.tasks, None) ?=> |problem| Open(Migrate(
-        problem))
+    let mut declaration = store.declare_export(source) ?=> |problem| Open(Migrate(problem))
     let handles = match (code.callable(p.schema))(mut declaration) {
         Ok(take made) => take made,
         Error(take problem) => return Error(Open(migrate_refused(declaration, take problem))),

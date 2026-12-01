@@ -16,8 +16,7 @@ fn restored_setup(d: Dir, c: Clock, rnd: Random, tasks: Tasks, sim: RecoveryBuck
     let raw = result.unwrap(runner.encode_describe(desc))
     let rec = runner.ReleaseRecord(release: take release, digest: clone(desc.digest),
         binding: clone(binding), n_place: desc.n_place, prepared: list.new())
-    let mut staged = result.unwrap(store.stage_migration(db, tasks, code.describe(
-        object_install_noop)))
+    let mut staged = result.unwrap(store.stage_migration(db))
     let rc: std.codec.Codec[runner.ReleaseRecord] = std.codec.of()
     result.unwrap(store.stage_activation(mut staged, 1, None, raw, rc, rec))
     result.unwrap(store.install_bound_activation(mut db, take staged, 1, binding))

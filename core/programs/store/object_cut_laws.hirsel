@@ -635,7 +635,7 @@ fn stage_object_preparation(mut db: Db, scratch: Dir, c: Clock, tasks: Tasks, at
     let pending = begin_export_copy(mut db, scratch, clone(attempt), 1)?
     let image = export_copy(take pending)?
     let mut source = open_export_funded(image.dir, c, attempt, disk_crash_options("install"))?
-    let staged = deploy_result(stage_next(source, tasks))?
+    let staged = deploy_result(stage_next(source))?
     let target = PreparedTarget(describe: install_fixture_bytes(32, 66),
         release: install_fixture_bytes(32, 67), digest: install_fixture_bytes(32, 68),
         resident_limit: resident, pack_bytes: 1048576, checkpoint_bytes: 4096,
@@ -818,10 +818,6 @@ fn bucket_test_m2_pack_emission(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     outcome
 }
 
-fn bucket_activation_noop(mut _phase: Migration) -> Result[(), Error] {
-    Ok(())
-}
-
 fn object_binding_law(c: Clock, r: Random, tasks: Tasks, sim: BucketSim) -> Result[(),
     Error] waits {
     let client = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 1)?
@@ -844,7 +840,7 @@ fn object_binding_law(c: Clock, r: Random, tasks: Tasks, sim: BucketSim) -> Resu
     let description = string.into_bytes(string.from("release 12"))
     let mut schema_binding: Bytes = list.with_capacity(32)
     list.fill(mut schema_binding, 32, 91u8)
-    let mut stale = stage_migration(writer, tasks, code.describe(bucket_activation_noop))?
+    let mut stale = stage_migration(writer)?
     stage_activation(mut stale, 12, None, description, std.codec.of_u64(), 73u64)?
     let committed = run(mut writer, None, copy_env(rows), fn(mut tx, call_env) -> Result[(),
         Error] {
@@ -877,7 +873,7 @@ fn object_binding_law(c: Clock, r: Random, tasks: Tasks, sim: BucketSim) -> Resu
     if let Error(Missing(_)) = unpublished {} else {
         fail("the refused activation published its release table")
     }
-    let mut staged = stage_migration(writer, tasks, code.describe(bucket_activation_noop))?
+    let mut staged = stage_migration(writer)?
     stage_activation(mut staged, 12, None, description, std.codec.of_u64(), 73u64)?
     install_bound_activation(mut writer, take staged, 12, schema_binding)?
     let d = bucket_law_client_lanes(sim, tasks, "s3.test", 2, true, 1)?

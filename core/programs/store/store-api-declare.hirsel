@@ -180,9 +180,8 @@ pub fn declare_read_only(source: ReadOnly) -> Declare {
     let plan = SchemaPlan(minimum_at: 0, schema: catalog.schema_plan(pages.share_roots(roots),
         stamp, 0u32, 0u64, 0u64, false, VALUE_LIMIT), store: store_key_from_rep(store),
         bindings: indexes.empty_bindings(), chunk_freed: None, step_rows: list.new(),
-        step_drift: false, migrate_sources: list.new(), pending_migrates: list.new(),
-        pending_indexes: list.new(), evolution: no_evolution(), staged_map: pages.share_page_tree(
-        roots.collections))
+        step_drift: false, migrate_sources: list.new(), pending_indexes: list.new(),
+        evolution: no_evolution(), staged_map: pages.share_page_tree(roots.collections))
     new_declaration(Follower, read_only_base(source), take plan, true)
 }
 
@@ -228,17 +227,10 @@ pub fn declare_follower(f: Follower) -> Declare {
         f.slot.plan.options.resident_limit, false, VALUE_LIMIT), store: store_key_from_rep(
         capture.store), bindings: indexes.empty_bindings(), chunk_freed: None,
         step_rows: list.new(), step_drift: false, migrate_sources: list.new(),
-        pending_migrates: list.new(), pending_indexes: list.new(), evolution: no_evolution(),
-        staged_map: pages.share_page_tree(capture.state.tips[0].roots.collections))
+        pending_indexes: list.new(), evolution: no_evolution(), staged_map: pages.share_page_tree(
+        capture.state.tips[0].roots.collections))
     new_declaration(Follower, catalog.follower_base(f.capture.store.hi, f.capture.store.lo, f.open,
         f.capture.state.tips[0].head, f.capture.watermark, f.capture.resident), take plan, true)
-}
-
-pub fn declare_migration(db: Db, tasks: Tasks, configure: StaticFn[fn(mut Migration) -> Result[(),
-    Error] waits]) -> Result[Declare, Error] waits {
-    let staged = stage_migration(db, tasks, configure)?
-    let StagedMigration(inner, plan: take plan, ..) = take staged
-    Ok(new_declaration(Migrate, catalog.declaration_base_of(inner), take plan, is_disk(db)))
 }
 
 pub fn finish_migration(db: Db, take d: Declare) -> Result[StagedMigration, Error] {
@@ -257,23 +249,8 @@ pub fn finish_migration(db: Db, take d: Declare) -> Result[StagedMigration, Erro
 // installed back into that disk store, so its declaration is versioned like
 // the disk store's own: an unchanged index keeps its composite identity and is
 // not rebuilt.
-pub fn declare_export(source: Preparation, tasks: Tasks, configure: Option[StaticFn[fn(
-    mut Migration) -> Result[(), Error] waits]]) -> Result[Declare, Error] waits {
-    let mut d = match configure {
-        Some(callback) => {
-            healthy(source.db)?
-            let ctx = child_cut_context(source)
-            let mut staged = schema_plan(source.db)
-            staged.schema.defer_tiered = true
-            let (take plan, take updated_ctx) = stage_migration_plan_with(source.db, tasks,
-                callback, take staged, Some(take ctx), source.stamp.opened)?
-            if let Some(done_ctx) = updated_ctx {
-                save_child_cut_pack(source, done_ctx.next_pack)
-            }
-            new_declaration(Migrate, declaration_base(source.db), take plan, true)
-        },
-        None => declare(source.db, Migrate)?,
-    }
+pub fn declare_export(source: Preparation) -> Result[Declare, Error] {
+    let mut d = declare(source.db, Migrate)?
     d.plan.schema.defer_tiered = true
     d.versioned = true
     Ok(take d)
@@ -842,19 +819,6 @@ pub fn seal_follower(f: Follower, take d: Declare) -> Result[(), Error] {
         return Error(Foreign)
     }
     complete_declaration(d)
-}
-
-pub fn migrate_table[K, V, K2, V2](mut m: Migration, from: String, take from_key: std.codec.Key[K],
-    take from_value: std.codec.Codec[V], to: String, take to_key: std.codec.Key[K2],
-    take to_value: std.codec.Codec[V2], convert: fn(K, V) -> Result[Option[(K2, V2)], Capacity]) ->
-    Result[(), Error] {
-    failure_result_from_rep(catalog.declaration_name(from))?
-    failure_result_from_rep(catalog.declaration_name(to))?
-    check_other_table_name(m.plan.schema.roots.catalog, from, NamedPrefix)?
-    check_other_table_name(m.plan.schema.roots.catalog, to, NamedPrefix)?
-    let prior = catalog_handle(m.plan.store, m.plan.schema.roots.catalog, failure_result_from_rep(
-        catalog.named(from))?, from_key, from_value)?
-    stage_migrate(mut m.plan, take prior, to, to_key, to_value, convert)
 }
 
 // The stored collection `name`, table, sequence table, Cell or Log: its

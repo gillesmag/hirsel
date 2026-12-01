@@ -246,15 +246,9 @@ written by each cut and restored by open and replay. A refusal for resident
 space first settles the account; a schema commit refuses on the
 conservative live figure. CALL frames name their branch.
 
-`migrate_table(mut m, from, to, f)` is a `Migration` operation, which only
-`store.declare_migration` makes; a Place has no call that reaches it. It rewrites every row of
-`from` through `f: fn(K, V) -> Result[Option[(K2, V2)], Capacity]` into the table `to`
-names, and the declaration that follows builds that table's indexes from the new rows.
-The rows take one new schema number, the source entry's `next`; numbers are never
-reused. A Capacity from `f` or an extractor, or a build past the ceiling, is `Full`;
-an oversized key is `Limit(Key)`; two rows with one new key, or a target name naming
-another live table, is `Exists`; a unique duplicate is `Conflict`. Each refusal changes
-nothing. A handle or pin older than the migrate is `Stale`. A table leaves the
+A key change states the stored table with `store.former_table` and seeds the new
+table from it with `store.seed_from_former`; a value change is a `store.evolve` hop.
+Both run inside the declaration, and their refusals change nothing. A table leaves the
 declaration by `store.former` or `store.renamed`.
 
 A cut waits for all previously sent frames to be synced before creating the

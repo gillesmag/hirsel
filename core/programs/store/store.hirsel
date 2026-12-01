@@ -1422,10 +1422,6 @@ type NewAccount {
     bonus: u64
 }
 
-fn upgrade(k: u64, v: OldAccount) -> Result[Option[(u64, NewAccount)], Capacity] {
-    Ok(Some((k, NewAccount(balance: v.balance, bonus: v.balance * 10))))
-}
-
 pub type Looked[R] = Seen(Seen[R]) | Failed(Causes, List[Read]) | Refused(StoreCapacity, List[Read])
     | Stopped(OutOfTime, List[Read])
 
@@ -1448,11 +1444,6 @@ pub fn changes(r: Reader, a: Snapshot, b: Snapshot) -> Result[Changes, Error] wa
         return Error(Foreign)
     }
     snapshot_changes(r, a, b)
-}
-
-pub fn stage_export_migration(source: Preparation, tasks: Tasks, configure: StaticFn[fn(
-    mut Migration) -> Result[(), Error] waits]) -> Result[StagedMigration, Error] waits {
-    stage_migration(source.db, tasks, configure)
 }
 
 pub fn export_system_get[K, V](source: Preparation, name: String, take key: std.codec.Key[K],

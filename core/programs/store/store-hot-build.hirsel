@@ -1,5 +1,5 @@
 // §13.10a "Hot Tiered builds" (M3b-S5b): a hot `Migrate` builds every Tiered
-// target off-root under the owner-3 `build` pin, through the writer's own
+// index off-root under the owner-3 `build` pin, through the writer's own
 // cuts, and the publish grafts the built roots onto main in one schema commit
 // that drops the pin. The build lives only in this call's values, so every
 // error return forgets it; a pin an earlier build cut left is an orphan, which
@@ -15,9 +15,7 @@ type HotBuild {
     workspace: u64,
 }
 
-// A source's share of W₀: its `row_bytes` + 8 × `rows` on main's head. A
-// source this call builds (a migrate target) is not on the head; its own
-// source was counted.
+// A source's share of W₀: its `row_bytes` + 8 × `rows` on main's head.
 fn hot_source_bytes(head: Arc[page_layout.Page], id: u32) -> Result[u64, Error] {
     let Some(raw) = page_layout.lookup(head, failure_result_from_rep(catalog.prefix(id))?) else {
         return Ok(0u64)
@@ -33,14 +31,11 @@ fn hot_admit(db: Db, plan: SchemaPlan, indexes: List[transfer.DeferredIndexBuild
     u64), Error] {
     let head = pages.holder_heads(db.holders)[0u64].roots.collections.root
     let mut sources = 0u64
-    for job in plan.pending_migrates {
-        sources = int.saturating_add(sources, hot_source_bytes(head, job.from_id)?)
-    }
     for job in indexes {
         sources = int.saturating_add(sources, hot_source_bytes(head, decode_catalog(
             job.record_raw)?.owner)?)
     }
-    let descriptors = list.len(plan.pending_migrates) + list.len(indexes)
+    let descriptors = list.len(indexes)
     let base = int.saturating_add(plan.schema.live, int.saturating_mul(126u64, descriptors))
     let workspace = order.min(disk_state(db).options.dirty_bytes, sources)
     failure_result_from_rep(catalog.over_ceiling(int.saturating_add(base, workspace),
@@ -86,10 +81,6 @@ fn run_hot_builds(mut db: Db, mut plan: SchemaPlan) -> Result[Option[u64], Error
     let inline = pages.holder_heads(db.holders)[0u64].roots.collections.inline
     let mut work = HotBuild(map: pages.new_page_tree(CollectionMap, inline), built: list.new(),
         base: base, workspace: workspace)
-    let pending = replace(mut plan.pending_migrates, list.new())
-    for take job in take pending {
-        hot_build_migrate(mut db, mut work, mut plan, take job)?
-    }
     for take job in take tiered_indexes {
         hot_build_index(mut db, mut work, mut plan, take job)?
     }
@@ -151,17 +142,15 @@ fn hot_put(mut db: Db, mut builder: transfer.StreamBuilder, mut map: pages.PageT
     Ok(())
 }
 
-// What two rows of one key in a target mean (§13.10a): a migrate target's
-// duplicate is `Exists(target name)`; an entry index keeps the first, and a
+// What two rows of one key in a target mean (§13.10a): an entry index keeps the first, and a
 // `Unique` index whose two rows name different owners is `Conflict(name)`;
 // an aggregate's equal group keys combine, as `merged_groups` combines them.
-type HotKeys = MigrateKeys | EntryKeys(bool) | GroupKeys(indexes.GroupFormat)
+type HotKeys = EntryKeys(bool) | GroupKeys(indexes.GroupFormat)
 
 // The row kept for a key met twice, or the refusal.
 fn hot_combine(keys: HotKeys, name: String, take kept: Bytes, again: Bytes) -> Result[Bytes,
     Error] {
     match keys {
-        MigrateKeys => Error(Exists(failure_result_from_rep(catalog.named(name))?)),
         EntryKeys(unique) => {
             if unique && list.slice(kept, 4, failure_result_from_rep(indexes.unique_owner_end(
                 kept))?) != list.slice(again, 4, failure_result_from_rep(indexes.unique_owner_end(
@@ -476,90 +465,8 @@ fn hot_finish(mut db: Db, mut work: HotBuild, take target0: HotTarget) -> Result
     Ok(())
 }
 
-// One Tiered `migrate_table` target: the source is read from main's head as
-// the last cut published it, one chunk at a time, converted into runs of at
-// most `dirty_bytes` of charge, and built into the working map.
-fn hot_build_migrate(mut db: Db, mut work: HotBuild, mut plan: SchemaPlan,
-    take job: transfer.DeferredMigrate) -> Result[(), Error] waits {
-    let dirty = disk_state(db).options.dirty_bytes
-    let target_prefix = failure_result_from_rep(catalog.prefix(job.to_id))?
-    let mut target = hot_target(db, work.map, job.to_id, job.to_id + 1u32, 1u8, job.to_name,
-        MigrateKeys)
-    let mut kept: List[page_layout.Row] = list.new()
-    let mut charge = 0u64
-    // A source this call built (the middle of a chain A -> B -> C) is read
-    // from the working map; any other from main's head (F1).
-    let from_work = list.contains(work.built, job.from_id)
-    let low = failure_result_from_rep(catalog.prefix(job.from_id))?
-    let high = failure_result_from_rep(catalog.prefix(job.from_id + 1u32))?
-    let mut previous: Option[Bytes] = None
-    // Unbounded: reads a collection in INDEX_CHUNK rows until done.
-    loop forever {
-        let (take rows, done) = if from_work {
-            work_rows(db, work.map, low, high, clone(previous), maintenance.INDEX_CHUNK)?
-        } else {
-            let cursor: Option[Bytes] = match previous {
-                Some(seen) => Some(failure_result_from_rep(types.copied(list.slice(seen, 4,
-                    list.len(seen))))?),
-                None => None,
-            }
-            tiered_rows_after(db, job.from_id, cursor, maintenance.INDEX_CHUNK)?
-        }
-        for (logical, raw) in rows {
-            let suffix = failure_result_from_rep(types.copied(list.slice(logical, 4, list.len(
-                logical))))?
-            if let Some((take key, take value)) = failure_result_from_rep((job.convert)(suffix,
-                raw))? {
-                let mut full = failure_result_from_rep(types.copied(target_prefix))?
-                list.append(mut full, key)
-                let row_charge = txn.entry(full, value)
-                charge = int.saturating_add(charge, row_charge + 8u64)
-                hot_grow(db, mut work, charge)?
-                list.push(mut kept, page_layout.Row(key: take key, value: take value,
-                    charge: row_charge))
-                if charge >= dirty {
-                    hot_run(mut db, mut work.map, mut target, mut kept)?
-                    charge = 0
-                }
-            }
-            previous = Some(failure_result_from_rep(types.copied(logical))?)
-        }
-        if done {
-            break
-        }
-    }
-    hot_run(mut db, mut work.map, mut target, mut kept)?
-    hot_finish(mut db, mut work, take target)?
-    // A chain's middle table is consumed: the graft never publishes it.
-    if from_work {
-        let consumed = job.from_id
-        list.retain(mut work.built, fn(id: u32) -> bool {
-            id != consumed
-        })
-    }
-    // The source and its retired indexes leave the plan's map; the graft
-    // supersedes them.
-    let mut ids = pages.holder_next_node(db.holders)
-    let mut removed: List[u32] = list.with_capacity(1 + list.len(job.olds))
-    list.push(mut removed, job.from_id)
-    for old_id in job.olds {
-        list.push(mut removed, old_id)
-    }
-    for gone in removed {
-        let earlier = failure_result_from_rep(catalog.remove_store_collection(
-            mut plan.schema.roots.collections, gone, mut ids))?
-        if !plan.schema.retained {
-            plan.schema.live = int.saturating_sub(plan.schema.live, earlier)
-        }
-    }
-    pages.set_next_node(mut db.holders, ids)
-    Ok(())
-}
-
-// One Tiered index build, in catalog-key order after every migrate. The
-// owner's rows are read from the working map when this call built the owner
-// (an index on a migrate target), else from main's head as the last cut
-// published it, one chunk at a time. Each row's entries go into runs of at
+// One Tiered index build, in catalog-key order. The owner's rows are read
+// from main's head as the last cut published it, one chunk at a time. Each row's entries go into runs of at
 // most `dirty_bytes` of charge, built into the working map at the record's
 // id. An aggregate is rebuilt from an empty tree, each part a group row of
 // one member; a rebuilt index's old id is superseded.
@@ -575,24 +482,18 @@ fn hot_build_index(mut db: Db, mut work: HotBuild, mut plan: SchemaPlan,
     }
     let dirty = disk_state(db).options.dirty_bytes
     let mut target = hot_target(db, work.map, record.id, job.scratch, 2u8, job.name, keys)
-    let from_work = list.contains(work.built, record.owner)
-    let low = failure_result_from_rep(catalog.prefix(record.owner))?
-    let high = failure_result_from_rep(catalog.prefix(record.owner + 1u32))?
     let mut previous: Option[Bytes] = None
     let mut kept: List[page_layout.Row] = list.new()
     let mut charge = 0u64
     // Unbounded: reads a collection in INDEX_CHUNK rows until done.
     loop forever {
-        let (take rows, done) = if from_work {
-            work_rows(db, work.map, low, high, clone(previous), maintenance.INDEX_CHUNK)?
-        } else {
-            let cursor: Option[Bytes] = match previous {
-                Some(seen) => Some(failure_result_from_rep(types.copied(list.slice(seen, 4,
-                    list.len(seen))))?),
-                None => None,
-            }
-            tiered_rows_after(db, record.owner, cursor, maintenance.INDEX_CHUNK)?
+        let cursor: Option[Bytes] = match previous {
+            Some(seen) => Some(failure_result_from_rep(types.copied(list.slice(seen, 4, list.len(
+                seen))))?),
+            None => None,
         }
+        let (take rows, done) = tiered_rows_after(db, record.owner, cursor,
+            maintenance.INDEX_CHUNK)?
         for (logical, raw) in rows {
             let primary = list.slice(logical, 4, list.len(logical))
             let indexes.IndexValue(keys: take entry_keys, payload: take payload, sums: sums) =

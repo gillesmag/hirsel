@@ -39,9 +39,8 @@ pub type SchemaPlan: send {
     changed: bool,
     superseded: List[u32],
     // Whether Tiered builds are deferred, set only by `declare_export`: the
-    // prepare child cuts them in `write_prepared` and `run_deferred_migrates`;
-    // a hot Migrate builds them through writer cuts under the build pin
-    // (§13.10a "Hot Tiered builds").
+    // prepare child cuts them in `write_prepared`; a hot Migrate builds them
+    // through writer cuts under the build pin (§13.10a "Hot Tiered builds").
     defer_tiered: bool,
     // Each declared Log's retention, in declaration order (§14.4a). Only a
     // whole declaration's install (`seal`, an activation) binds it.

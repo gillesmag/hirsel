@@ -1,19 +1,24 @@
 // L17 and L33. The rewrite, its index and the extra table are published at
-// one version: the migration phase rewrites rows, and crash_schema declares
-// by_v and added in the same declaration.
-fn crash_migration(mut phase: Migration) -> Result[(), Error] {
-    migrate_table(mut phase, "rows", std.codec.key_u64(), std.codec.of_u64(), "rows",
-        std.codec.key_u64(), std.codec.of_u64(), crash_thousand)
+// one version: crash_rewrite seeds rows from their former rows, and
+// crash_schema declares by_v and added in the same declaration.
+fn crash_rewrite(mut d: Declare, name: String) -> Result[(), Error] {
+    let stored = former_table(mut d, name, std.codec.key_u64(), std.codec.of_u64())?
+    let target = seed_target(mut d, name, std.codec.key_u64(), std.codec.of_u64())?
+    let mut filled: List[Owned] = list.new()
+    list.push(mut filled, owns(target))
+    seed_from_former(mut d, "\(name)-rewrite", stored, filled, read_list(0, list.new()), target,
+        code.describe(crash_plus_thousand))
+}
+
+fn crash_plus_thousand(mut out: Seed, mut _look: Lookup, t: Target[u64, u64], k: u64,
+    take v: u64) -> Result[(), Error] {
+    emit(mut out, t, k, v + 1000)
 }
 
 fn crash_value(_k: u64, v: u64) -> Result[List[u64], Capacity] {
     let mut keys: List[u64] = list.new()
     list.push(mut keys, v)
     Ok(take keys)
-}
-
-fn crash_thousand(k: u64, v: u64) -> Result[Option[(u64, u64)], Capacity] {
-    Ok(Some((k, v + 1000)))
 }
 
 fn disk_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, scenario: String,
@@ -245,7 +250,7 @@ fn crash_import_with(mut db: Db, scratch: Dir, c: Clock, tasks: Tasks, attempt: 
     journal_cap: u64, options: OpenPlan) -> Result[Inline[u8, 32], DeployError] waits {
     let resident = options.resident_limit
     let mut source = open_export_funded(scratch, c, attempt, options)?
-    let staged = deploy_result(stage_next(source, tasks))?
+    let staged = deploy_result(stage_next(source))?
     let header = PreparedTarget(describe: install_fixture_bytes(32u64, image),
         release: install_fixture_bytes(32u64, 67u8), digest: install_fixture_bytes(32u64, 68u8),
         resident_limit: resident, pack_bytes: 1048576u64, checkpoint_bytes: 4096u64,
@@ -570,28 +575,6 @@ pub fn disk_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, ou
     }
     if scenario == "catch-up" {
         return lcu_crash_phase(d, c, r, tasks, argv, out, phase)
-    }
-    if scenario == "hot-migrate" {
-        if phase == "init" {
-            l102_crash_init(d, c, r, tasks) ?=> |_| Exit(status: 74u8)
-            return Ok(())
-        }
-        if phase == "write" {
-            return match l102_crash_write(d, c, r, tasks) {
-                Ok(()) => {
-                    let _ = stdout.write(out, "DONE");
-                    Ok(())
-                },
-                Error(Io(_)) => Ok(()),
-                Error(Poisoned(_)) => Ok(()),
-                Error(_) => Error(Exit(status: 75u8)),
-            }
-        }
-        let required_new = option.unwrap(args.get(argv, 2u64)) == "new"
-        return match l102_crash_read(d, c, r, tasks, required_new) {
-            Ok(true) => Ok(()),
-            _ => Error(Exit(status: 76u8)),
-        }
     }
     if scenario == "hot-index-build" {
         if phase == "init" {

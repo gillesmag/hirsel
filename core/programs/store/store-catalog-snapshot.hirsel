@@ -73,16 +73,15 @@ pub fn new_store_text(found: PlatformNumber) -> String {
 // an empty store the caller opened for this plan, and run `plan_evolution`'s
 // planner on it with the snapshot's row counts and disk flag. Steps and
 // refusals that depend on the rows themselves (a Unique conflict, a build's
-// read and written counts, a hot Tiered build's deferral) are absent or zero.
+// read and written counts, a hot Tiered index build's deferral) are absent or zero.
 // A `scratch` that already holds a catalog row is refused `Exists`. A
 // snapshot of another platform (`snapshot_platform`, with `describe` the
 // release's Describe layout version) is refused before anything is loaded.
-pub fn plan_snapshot[H](mut scratch: Db, taken: CatalogSnapshot, describe: u32, tasks: Tasks,
-    configure: Option[StaticFn[fn(mut Migration) -> Result[(), Error] waits]], schema: StaticFn[fn(
+pub fn plan_snapshot[H](mut scratch: Db, taken: CatalogSnapshot, describe: u32, schema: StaticFn[fn(
     mut Declare) -> Result[H, Error]]) -> Result[EvolutionPlan, Error] waits {
     snapshot_platform(taken, describe)?
     let counts = load_snapshot(mut scratch, taken)?
-    planned_evolution(scratch, Some(take counts), taken.disk, tasks, configure, schema)
+    planned_evolution(scratch, Some(take counts), taken.disk, schema)
 }
 
 // Writes every catalog row and an empty collection for each into `scratch`

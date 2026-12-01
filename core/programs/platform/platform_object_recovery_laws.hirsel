@@ -80,10 +80,6 @@ fn recovery_bucket_wire_client(endpoint: std.sim.s3.Endpoint, time: Clock, tasks
         provide.random(seed), lanes, deadline))
 }
 
-fn object_install_noop(mut _phase: store.Migration) -> Result[(), store.Error] {
-    Ok(())
-}
-
 fn object_install_at(mut db: store.Db, tasks: Tasks, activation: u64,
     description: runner.Describe) -> Result[Bytes, store.Error] waits {
     object_install_record(mut db, tasks, activation, description, list.new())
@@ -95,7 +91,7 @@ fn object_install_record(mut db: store.Db, tasks: Tasks, activation: u64,
     let encoded = runner.encode_describe(description) ?=> |_| Limit(Value)
     let record = runner.ReleaseRecord(release: list.new(), digest: clone(description.digest),
         binding: clone(identity), n_place: description.n_place, prepared: take attempt_digest)
-    let mut staged = store.stage_migration(db, tasks, code.describe(object_install_noop))?
+    let mut staged = store.stage_migration(db)?
     let release_codec: std.codec.Codec[runner.ReleaseRecord] = std.codec.of()
     store.stage_activation(mut staged, activation, None, encoded, release_codec, record)?
     store.install_bound_activation(mut db, take staged, activation, identity)?

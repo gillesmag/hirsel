@@ -23,7 +23,7 @@ fn refuse_newer_prepared(mut db: store.Db, scratch: Dir, clock: Clock, tasks: Ta
     let exported = result.unwrap(store.export_copy(take copying))
     let mut source = result.unwrap(store.open_export(exported.dir, clock, clone(attempt), clone(
         options)))
-    let mut declaration = result.unwrap(store.declare_export(source, tasks, None))
+    let mut declaration = result.unwrap(store.declare_export(source))
     result.unwrap(trigger_law_schema(mut declaration))
     let staged = result.unwrap(store.finish_export_declaration(source, take declaration))
     let sizes = result.unwrap(store.writer_sizes(options))

@@ -408,7 +408,6 @@ bind_read_only	store-declare.hirsel	store	store	-
 DeclaredCollection	store-declare.hirsel	store	store	-
 describe_declarations	store-declare.hirsel	store	store	-
 declare_follower	store-declare.hirsel	store	store	-
-declare_migration	store-declare.hirsel	store	store	-
 finish_migration	store-declare.hirsel	store	store	-
 declare_export	store-declare.hirsel	store	store	-
 finish_export_declaration	store-declare.hirsel	store	store	-
@@ -439,7 +438,6 @@ finish	store-declare.hirsel	store	store	-
 complete_declaration	store-declare.hirsel	catalog	store	-	Root types at the catalog boundary (L3)
 seal	store-declare.hirsel	store	store	-
 seal_follower	store-declare.hirsel	store	store	-
-migrate_table	store-declare.hirsel	store	store	-
 former	store-declare.hirsel	store	store	-
 renamed	store-declare.hirsel	store	store	-
 Edge	store-edge.hirsel	store	store	-
@@ -1129,19 +1127,13 @@ validate_cut_pages	store-manifest.hirsel	manifest	store	-	push-up manifest -> pa
 publish_page_manifest_bytes	store-manifest.hirsel	manifest	manifest	L4
 journal_path	store-manifest.hirsel	manifest	manifest	L4
 journal_header	store-manifest.hirsel	manifest	manifest	L4
-Migration	store-migration.hirsel	store	store	-
 CollectionKind	store-migration.hirsel	store	store	-
 CollectionInfo	store-migration.hirsel	store	store	-
-list_collections	store-migration.hirsel	store	store	-
 top_level_catalog	store-migration.hirsel	catalog	catalog	L3
 SchemaPlan	store-migration.hirsel	catalog	store	-	Root migration plan and Tiered orchestration (L10 ruling 3284)
 schema_plan	store-migration.hirsel	store	store	-
 keep_schema	store-migration.hirsel	catalog	store	-	Root migration plan and Tiered orchestration (L10 ruling 3284)
-MigrationJob	store-migration.hirsel	catalog	store	-	push-up catalog -> store (refs at layer 12)
-prepare_migration	store-migration.hirsel	catalog	store	-	push-up catalog -> store (refs at layer 12)
 stage_migration	store-migration.hirsel	store	store	-
-stage_migration_plan	store-migration.hirsel	store	store	-
-run_migration	store-migration.hirsel	store	store	-
 ConflictKeys	store-migration.hirsel	store	store	-
 Build	store-migration.hirsel	store	store	-
 EvolutionStep	store-migration.hirsel	store	store	-
@@ -2852,7 +2844,6 @@ insert_row	store.hirsel	catalog	catalog	L3
 migrate_build	store.hirsel	catalog	store	-	L14: takes public Table and calls the typed Readers decoder
 same_bytes	store.hirsel	catalog	catalog	L3
 catalog_insert	store.hirsel	catalog	catalog	L3
-stage_migrate	store.hirsel	catalog	store	-	L14: takes public Table and the root SchemaPlan
 bucket	store.hirsel	tests	tests	-
 typed_put	store.hirsel	store	store	-
 check_table_write	store.hirsel	txn	store	-	push-up txn -> store (refs at layer 11)
@@ -2860,7 +2851,6 @@ put	store.hirsel	store	store	-
 delete	store.hirsel	store	store	-
 OldAccount	store.hirsel	tests	tests	-
 NewAccount	store.hirsel	tests	tests	-
-upgrade	store.hirsel	tests	tests	-
 Looked	store.hirsel	store	store	-
 Seen	store.hirsel	store	store	-
 Change	store.hirsel	store	store	-
@@ -2898,7 +2888,6 @@ disk_remove_optional	store-manifest-support.hirsel	journal	manifest	L4	pull-down
 DiskLoaded	store-manifest-support.hirsel	manifest	manifest	L4
 disk_loaded	store.hirsel	manifest	history	L7	push-up manifest -> history (refs at layer 6)
 disk_publish_manifest	store-manifest-support.hirsel	manifest	manifest	L4
-stage_export_migration	store.hirsel	store	store	-
 export_system_get	store.hirsel	store	store	-
 staged_snapshot	store.hirsel	store	store	-
 PreparedTarget	store.hirsel	store	store	-
@@ -3147,7 +3136,6 @@ DeployFailure	transfer-errors.hirsel	transfer	transfer	L13	L13 transfer module
 scratch_result	transfer-errors.hirsel	transfer	transfer	L13	L13 transfer module
 MigrateSource	transfer-tiered.hirsel	transfer	transfer	L13	L13 transfer module
 QueuedRewrite	transfer-tiered.hirsel	transfer	transfer	L13	L13 transfer module
-DeferredMigrate	transfer-tiered.hirsel	transfer	transfer	L13	L13 transfer module
 DeferredIndexBuild	transfer-tiered.hirsel	transfer	transfer	L13	L13 transfer module
 export_source_map	transfer-tiered.hirsel	transfer	transfer	L13	L13 transfer module
 collect_base_descriptors	transfer-tiered.hirsel	transfer	transfer	L13	L13 transfer module

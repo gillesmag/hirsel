@@ -360,56 +360,6 @@ fn disk_test_load_path_layout(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     }
 }
 
-fn migrate_workspace_row(k: u64, v: u64) -> Result[Option[(u64, u64)], Capacity] {
-    Ok(Some((k, v + 1)))
-}
-
-fn migrate_workspace_rows(mut m: Migration) -> Result[(), Error] {
-    migrate_table(mut m, "rows", std.codec.key_u64(), std.codec.of_u64(), "next",
-        std.codec.key_u64(), std.codec.of_u64(), migrate_workspace_row)
-}
-
-fn migrate_workspace(mut db: Db, tasks: Tasks) -> Result[Ticket, Error] waits {
-    let mut d = declare_migration(db, tasks, code.describe(migrate_workspace_rows))?
-    let declared = declare_table(mut d, "next", std.codec.key_u64(), std.codec.of_u64())?
-    let _ = finish(mut d, take declared)?
-    seal(mut db, take d)
-}
-
-// AP13 and AP15. Each scalar table has a 5-byte catalog key and a
-// 59-byte catalog value: 62 + 8 + 64 + 126 = 260 with its descriptor.
-// The source has one row: 62 + round8(4 + 8) + round8(2 + 8) = 94.
-// The workspace peaks at (260 + 94) + 260 + (94 + 8) = 716.
-@test
-fn migrate_workspace_ceiling(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
-    for ceiling in 715u64 .. 717 {
-        let mut db = test_db(c, ceiling)
-        let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
-        let old = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
-        if !typed_put(mut db, old, 7, 70) {
-            fail("workspace fixture did not commit")
-        }
-        match migrate_workspace(mut db, tasks) {
-            Ok(_) if ceiling == 716 => {
-                let rebuilt = table(mut db, "next", std.codec.key_u64(), std.codec.of_u64())?
-                if version(snapshot(db)) != 3 || get(reader(db, 0)?, snapshot(db), rebuilt, 7)? !=
-                    Some(71) {
-                    fail("migration at the ceiling did not publish the rebuilt row")
-                }
-            },
-            Error(Full(Resident(p))) if ceiling == 715 && p.requested == 716 && p.available ==
-                715 => {
-                if version(snapshot(db)) != 2 || get(reader(db, 0)?, snapshot(db), old, 7)? != Some(
-                    70) {
-                    fail("workspace refusal changed the source table")
-                }
-            },
-            _ => fail("wrong result at the migration workspace ceiling"),
-        }
-    }
-    Ok(())
-}
-
 fn seq_plain_profile[K: inert](mut db: Db, dir: Dir, t: Table[K, u64], key: K) -> Result[(u64,
     Bytes), Error] waits {
     let start = file_end(db)

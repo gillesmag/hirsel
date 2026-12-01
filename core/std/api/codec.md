@@ -79,7 +79,8 @@ and `Arc` also satisfy:
 
 Any other K is refused at the call (`key_of` requires a type in the admitted set). A record with
 a defaulted or removed field is refused at the call: a key has no reader, so any edit
-to a key type is a `migrate_table` rewrite. The format is prefix-free (no key's bytes
+to a key type states the old table with `former_table` and seeds
+the new one from it. The format is prefix-free (no key's bytes
 are a proper prefix of another's), so bytewise order is value order, a tuple's order is
 lexicographic, and inversion reverses the order. `Desc[T]` is `ordered` in reverse, so
 the program's `<` agrees with the store's order (law `key_order`: for random values of

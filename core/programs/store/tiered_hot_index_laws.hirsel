@@ -1,6 +1,6 @@
-// L102 (§13.10a "Hot Tiered builds"): a hot Migrate on a Tiered log@1 store
-// builds each Tiered target through writer cuts under the build pin and
-// publishes it in one schema commit. Fixture: log@1, table `rows` u64 -> u64
+// L102 (§13.10a "Hot Tiered builds"): a Migrate declaration on a Tiered
+// log@1 store builds each new index through writer cuts under the build pin
+// and publishes it in one schema commit. Fixture: log@1, table `rows` u64 -> u64
 // seeded with `k % 97`, then `set_residency(Tiered)`.
 fn hot_options(dirty: u64) -> Result[OpenPlan, Error] {
     let mut overrides = default_settings()
@@ -10,7 +10,7 @@ fn hot_options(dirty: u64) -> Result[OpenPlan, Error] {
     if dirty != 0 {
         overrides.dirty_bytes = Some(dirty)
     }
-    Ok(bind_settings(Directory, 2147483648u64, overrides) ?=> |_| Missing("hot migrate sizing"))
+    Ok(bind_settings(Directory, 2147483648u64, overrides) ?=> |_| Missing("hot build sizing"))
 }
 
 fn hot_seed(mut db: Db, n: u64) -> Result[Table[u64, u64], Error] waits {
@@ -28,7 +28,7 @@ fn hot_seed(mut db: Db, n: u64) -> Result[Table[u64, u64], Error] waits {
         }
         Ok(())
     })? else {
-        fail("hot migrate: seed did not commit")
+        fail("hot build: seed did not commit")
     }
     set_residency(mut db, rows.id, Tiered)?
     let _ = checkpoint(mut db)?
@@ -47,20 +47,12 @@ fn hot_rows(mut db: Db, name: String, n: u64) -> Result[(), Error] waits {
         }
         Ok(count(tx, env.0, Unbounded, Unbounded)? == env.1)
     })? else {
-        fail("hot migrate: read did not commit")
+        fail("hot build: read did not commit")
     }
     if !ok {
-        fail("hot migrate: the seeded rows changed")
+        fail("hot build: the seeded rows changed")
     }
     Ok(())
-}
-
-fn hot_migrate(mut phase: Migration) -> Result[(), Error] {
-    migrate_table(mut phase, "rows", std.codec.key_u64(), std.codec.of_u64(), "moved",
-        std.codec.key_u64(), std.codec.of_u64(), fn(k: u64, v: u64) -> Result[Option[(u64, u64)],
-        Capacity] {
-        Ok(Some((k, v)))
-    })
 }
 
 // No owner-3 pin is listed (L102: after a publish, and after a holder-free
@@ -84,73 +76,6 @@ fn l102_stamps(d: Dir, db: Db, id: u32) -> Result[(), Error] waits {
     Ok(())
 }
 
-// L102 (a) after the publish: `moved` holds exactly the model rows, `rows`
-// is gone, no owner-3 pin is listed, and the stamps are published (F2).
-fn l102_moved(d: Dir, mut db: Db, n: u64) -> Result[(), Error] waits {
-    hot_rows(mut db, string.from("moved"), n)?
-    if let Ok(_) = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()) {
-        fail("L102 (a): the migrate source is still listed")
-    }
-    if l102_owner3_pin(db) {
-        fail("L102 (a): an owner-3 pin is listed after the publish")
-    }
-    let moved = table(mut db, "moved", std.codec.key_u64(), std.codec.of_u64())?
-    l102_stamps(d, db, moved.id)
-}
-
-// L102 (a): `run_migration` with an identity `migrate_table(rows -> moved)`
-// on a Tiered table. Past `dirty_bytes` the build cuts at least once and ends
-// with a partial chunk (F1), over a tail replayed at reopen; under it no build
-// cut runs and no pin is held. Model: keys 0..n with `k % 97`. Red on main:
-// `Tiered(Migrate)`, and before 3220b the target published empty.
-@test
-fn test_l102_hot_migrate_identity(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
-    let big = disk_test_directory(d)
-    let mut db = open_funded(tasks, big, c, r, hot_options(65536)?)?
-    let rows = hot_seed(mut db, 6000)?
-    let Committed(_) = run(mut db, Some(100000000u64), copy_env(rows), fn(mut tx: Tx, t: Table[u64,
-        u64]) -> Result[(), Error] {
-        for k in 6000u64 .. 6050u64 {
-            put(mut tx, t, k, k % 97)?
-        }
-        Ok(())
-    })? else {
-        fail("L102 (a): the tail did not commit")
-    }
-    close(take db)?
-    let mut replayed = open_funded(tasks, big, c, r, hot_options(65536)?)?
-    run_migration(mut replayed, tasks, code.describe(hot_migrate))?
-    l102_moved(big, mut replayed, 6050)?
-    let _ = checkpoint(mut replayed)?
-    close(take replayed)?
-    let mut again = open_funded(tasks, big, c, r, hot_options(65536)?)?
-    l102_moved(big, mut again, 6050)?
-    close(take again)?
-    let small = disk_test_directory(d)
-    let mut under = open_funded(tasks, small, c, r, hot_options(0)?)?
-    let _ = hot_seed(mut under, 500)?
-    run_migration(mut under, tasks, code.describe(hot_migrate))?
-    l102_moved(small, mut under, 500)?
-    close(take under)?
-    let mut reopened = open_funded(tasks, small, c, r, hot_options(0)?)?
-    l102_moved(small, mut reopened, 500)?
-    close(take reopened)
-}
-
-fn hot_reverse(mut phase: Migration) -> Result[(), Error] {
-    migrate_table(mut phase, "rows", std.codec.key_u64(), std.codec.of_u64(), "moved",
-        std.codec.key_u64(), std.codec.of_u64(), fn(k: u64, v: u64) -> Result[Option[(u64, u64)],
-        Capacity] {
-        Ok(Some((1000000u64 - k, v)))
-    })?
-    migrate_table(mut phase, "other", std.codec.key_u64(), std.codec.of_u64(), "moved2",
-        std.codec.key_u64(), std.codec.of_u64(), fn(k: u64, v: u64) -> Result[Option[(u64, u64)],
-        Capacity] {
-        Ok(Some((k, v)))
-    })
-}
-
 // Seeds `other` with keys 0..n and `k % 97`, then makes it Tiered.
 fn hot_seed_other(mut db: Db, n: u64) -> Result[(), Error] waits {
     let other = table(mut db, "other", std.codec.key_u64(), std.codec.of_u64())?
@@ -169,104 +94,6 @@ fn hot_seed_other(mut db: Db, n: u64) -> Result[(), Error] waits {
     Ok(())
 }
 
-// The second target: model rows, stamps published (F2) and placed once.
-fn l102_second(d: Dir, mut db: Db, n: u64) -> Result[(), Error] waits {
-    hot_rows(mut db, string.from("moved2"), n)?
-    let moved2 = table(mut db, "moved2", std.codec.key_u64(), std.codec.of_u64())?
-    l102_stamps(d, db, moved2.id)
-}
-
-// `moved` holds exactly key 1,000,000 - k with value k % 97 for k in 0..n.
-fn l102_reversed(d: Dir, mut db: Db, n: u64) -> Result[(), Error] waits {
-    let t = table(mut db, "moved", std.codec.key_u64(), std.codec.of_u64())?
-    let target_id = t.id
-    let Committed(Done(value: ok, ..)) = run(mut db, Some(100000000u64), copy_env((t, n)), fn(
-        mut tx: Tx, env: (Table[u64, u64], u64)) -> Result[bool, Error] {
-        for k in 0u64 .. env.1 {
-            if fetch(tx, env.0, 1000000u64 - k)? != Some(k % 97) {
-                return Ok(false)
-            }
-        }
-        Ok(count(tx, env.0, Unbounded, Unbounded)? == env.1)
-    })? else {
-        fail("L102 merge: read did not commit")
-    }
-    if !ok {
-        fail("L102 merge: the reversed rows are not the model's")
-    }
-    if l102_owner3_pin(db) {
-        fail("L102 merge: an owner-3 pin is listed after the publish")
-    }
-    l102_stamps(d, db, target_id)
-}
-
-fn hot_collide(mut phase: Migration) -> Result[(), Error] {
-    migrate_table(mut phase, "rows", std.codec.key_u64(), std.codec.of_u64(), "moved",
-        std.codec.key_u64(), std.codec.of_u64(), fn(k: u64, v: u64) -> Result[Option[(u64, u64)],
-        Capacity] {
-        Ok(Some(((1000000u64 - k) % 3000u64, v)))
-    })
-}
-
-// L102 (e) after build cuts: keys k and k + 3000 collide, never inside one
-// run, so the duplicate is met in the merge, after scratch cuts set the build
-// pin. The refusal is the Memory path's `Exists("moved")`, the source keeps
-// its model rows, a holder-free cut leaves no owner-3 pin, and reopen agrees.
-fn l102_merge_refused(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let mut db = open_funded(tasks, d, c, r, hot_options(65536)?)?
-    let _ = hot_seed(mut db, 6000)?
-    match run_migration(mut db, tasks, code.describe(hot_collide)) {
-        Error(Exists(name)) => {
-            if name != "moved" {
-                fail("L102 (e): the merge duplicate named another table")
-            }
-        },
-        _ => fail("L102 (e): a duplicate met in the merge was not Exists"),
-    }
-    // Fixture guard: the build cut at least once before the refusal.
-    if !l102_owner3_pin(db) {
-        fail("L102 (e): the fixture refused before any build cut")
-    }
-    hot_rows(mut db, string.from("rows"), 6000)?
-    let _ = checkpoint(mut db)?
-    if l102_owner3_pin(db) {
-        fail("L102 (e): an owner-3 pin outlived a holder-free cut after the refusal")
-    }
-    close(take db)?
-    let mut again = open_funded(tasks, d, c, r, hot_options(65536)?)?
-    hot_rows(mut again, string.from("rows"), 6000)?
-    if let Ok(_) = table(mut again, "moved", std.codec.key_u64(), std.codec.of_u64()) {
-        fail("L102 (e): the refused target is listed after reopen")
-    }
-    close(take again)
-}
-
-// L102 (a), merge: a `migrate_table` that reverses key order. Each run past
-// the first is below its predecessor, so the build turns to the merge (run 0
-// in the second scratch id, later runs in the first), and the merged target
-// must hold exactly the model rows with no scratch frame reachable. A second
-// Tiered target in the same plan builds after it, cutting past `dirty_bytes`
-// while the first's packed tree sits in the working map: each target's
-// stamps must be published and placed once. Red before the merge:
-// `MigrationFault` on the first out-of-order run.
-@test
-fn test_l102_hot_migrate_merge(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
-    Error] waits {
-    let mut db = open_funded(tasks, d, c, r, hot_options(65536)?)?
-    let _ = hot_seed(mut db, 6000)?
-    hot_seed_other(mut db, 5000)?
-    run_migration(mut db, tasks, code.describe(hot_reverse))?
-    l102_reversed(d, mut db, 6000)?
-    l102_second(d, mut db, 5000)?
-    let _ = checkpoint(mut db)?
-    close(take db)?
-    let mut again = open_funded(tasks, d, c, r, hot_options(65536)?)?
-    l102_reversed(d, mut again, 6000)?
-    l102_second(d, mut again, 5000)?
-    close(take again)?
-    l102_merge_refused(disk_test_directory(d), c, r, tasks)
-}
-
 // L102 (d): a build cut whose probe relocates frames of an untouched second
 // Tiered table. `other` (3000 Tiered rows) is half rewritten, so its packs
 // hold dead frames. The store then reopens with `compact_permille` 1001, so
@@ -274,9 +101,9 @@ fn test_l102_hot_migrate_merge(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
 // the hot build's cuts move `other`'s frames on main. The graft keeps main's
 // current slot for an id the plan did not change (F3), so after the publish
 // and after a reopen `other` reads all its model rows. The guard requires that
-// some frame of `other` moved during the migrate.
+// some frame of `other` moved during the index build.
 @test
-fn test_l102_hot_migrate_untouched(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+fn test_l102_hot_build_untouched(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let mut seeded = open_funded(tasks, d, c, r, hot_options(65536)?)?
     let _ = hot_seed(mut seeded, 6000)?
@@ -299,7 +126,7 @@ fn test_l102_hot_migrate_untouched(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     options.probe_budget = 1073741824u64
     let mut db = open_funded(tasks, d, c, r, options)?
     let before = compact_walk(d, db, other_id)?
-    run_migration(mut db, tasks, code.describe(hot_migrate))?
+    let (ix, _) = l102_declare(mut db, Migrate)?
     let after = compact_walk(d, db, other_id)?
     let mut relocated = false
     for (stamp, place) in before.places {
@@ -317,22 +144,20 @@ fn test_l102_hot_migrate_untouched(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     if !relocated {
         fail("L102 (d): no frame of the untouched table moved during the build")
     }
-    l102_moved(d, mut db, 6000)?
+    l102_by_v(db, ix, 6000)?
     hot_rows(mut db, string.from("other"), 3000)?
     let _ = checkpoint(mut db)?
     close(take db)?
     let mut again = open_funded(tasks, d, c, r, options)?
     hot_rows(mut again, string.from("other"), 3000)?
-    l102_moved(d, mut again, 6000)?
+    let (reopened, _) = l102_declare(mut again, Open)?
+    l102_by_v(again, reopened, 6000)?
+    l102_stamps(d, again, reopened.id)?
     close(take again)
 }
 
-// L102 (c): the "hot-migrate" W2 crash scenario (store_crash_tests.py). The
-// write phase runs `hot_reverse` over `L102_CRASH_ROWS` Tiered rows at dirty
-// 65536, so cuts land while runs stream, at the turn to the merge, in the
-// merge, and at the publish. A completed write that ran fewer than two cuts
-// refuses, so the scenario cannot pass with no cut inside the build.
-// The crash binary runs under a 64 MiB process limit, so its cache is the
+// L102 (c): the "hot-index-build" W2 crash scenario's fixture
+// (store_crash_tests.py). The crash binary runs under a 64 MiB process limit, so its cache is the
 // smallest the Tiered floor admits: the writer's pins plus one reader
 // (`VALUE_LIMIT` + 1 MiB).
 // The crash fixtures' row count: enough that each build crosses
@@ -352,76 +177,6 @@ fn l102_crash_init(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Erro
     let mut db = open_funded(tasks, d, c, r, l102_crash_options()?)?
     let _ = hot_seed(mut db, L102_CRASH_ROWS)?
     close(take db)
-}
-
-fn l102_crash_write(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let mut db = open_funded(tasks, d, c, r, l102_crash_options()?)?
-    let before = db.accounting.checkpointed
-    run_migration(mut db, tasks, code.describe(hot_reverse))?
-    if db.accounting.checkpointed - before < 2 {
-        return Error(Missing("build cut"))
-    }
-    close(take db)
-}
-
-// The recovered state is exactly OLD (`rows` with its model rows, no
-// `moved`) or exactly NEW (`moved` reversed, no `rows`); `required_new`
-// demands NEW. One holder-free cut leaves no owner-3 pin, the surviving
-// table's stamps are published (F2), and a further write and cut reopen to
-// the same state with no pin.
-fn l102_crash_state(d: Dir, mut db: Db, old: bool) -> Result[bool, Error] waits {
-    if l102_owner3_pin(db) {
-        return Ok(false)
-    }
-    if old {
-        hot_rows(mut db, string.from("rows"), L102_CRASH_ROWS)?
-        if let Ok(_) = table(mut db, "moved", std.codec.key_u64(), std.codec.of_u64()) {
-            return Ok(false)
-        }
-        let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
-        l102_stamps(d, db, rows.id)?
-        return Ok(true)
-    }
-    if let Ok(_) = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()) {
-        return Ok(false)
-    }
-    l102_reversed(d, mut db, L102_CRASH_ROWS)?
-    Ok(true)
-}
-
-fn l102_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, required_new: bool) -> Result[bool,
-    Error] waits {
-    let mut db = open_funded(tasks, d, c, r, l102_crash_options()?)?
-    trust_store(mut db)?
-    let old = match table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()) {
-        Ok(_) => true,
-        Error(_) => false,
-    }
-    if old && required_new {
-        return Ok(false)
-    }
-    let _ = checkpoint(mut db)?
-    if !l102_crash_state(d, mut db, old)? {
-        return Ok(false)
-    }
-    let (name, key) = if old {
-        ("rows", 7u64)
-    } else {
-        ("moved", 1000000u64 - 7u64)
-    }
-    let t = table(mut db, name, std.codec.key_u64(), std.codec.of_u64())?
-    let Committed(_) = run(mut db, Some(100000000u64), copy_env((t, key)), fn(mut tx: Tx, env: (
-        Table[u64, u64], u64)) -> Result[(), Error] {
-        put(mut tx, env.0, env.1, 7u64)
-    })? else {
-        return Ok(false)
-    }
-    let _ = checkpoint(mut db)?
-    close(take db)?
-    let mut again = open_funded(tasks, d, c, r, l102_crash_options()?)?
-    let good = l102_crash_state(d, mut again, old)?
-    close(take again)?
-    Ok(good)
 }
 
 // L102 (b): the declaration that adds `by_v`, a `Many` index over `k % 97`.
@@ -662,8 +417,8 @@ fn l102_owner3_names(db: Db) -> List[String] {
 }
 
 // The child's release for (c)'s second row: OLD's schema, redeclared.
-fn l102_lease_stage(source: Preparation, tasks: Tasks) -> Result[StagedMigration, Error] waits {
-    let mut decl = declare_export(source, tasks, None)?
+fn l102_lease_stage(source: Preparation, tasks: Tasks) -> Result[StagedMigration, Error] {
+    let mut decl = declare_export(source)?
     let rows_decl = declare_table(mut decl, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let _ = finish(mut decl, take rows_decl)?
     let other_decl = declare_table(mut decl, "other", std.codec.key_u64(), std.codec.of_u64())?
@@ -791,72 +546,6 @@ fn test_l102_hot_unique_conflict(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     close(take again)
 }
 
-fn l102_chain(mut phase: Migration) -> Result[(), Error] {
-    migrate_table(mut phase, "rows", std.codec.key_u64(), std.codec.of_u64(), "mid",
-        std.codec.key_u64(), std.codec.of_u64(), fn(k: u64, v: u64) -> Result[Option[(u64, u64)],
-        Capacity] {
-        Ok(Some((k, v)))
-    })?
-    migrate_table(mut phase, "mid", std.codec.key_u64(), std.codec.of_u64(), "last",
-        std.codec.key_u64(), std.codec.of_u64(), fn(k: u64, v: u64) -> Result[Option[(u64, u64)],
-        Capacity] {
-        Ok(Some((k, v)))
-    })
-}
-
-fn l102_chain_declare(mut decl: Declare) -> Result[Index[u64, u64, u64, ()], Error] {
-    let mut last_decl = declare_table(mut decl, "last", std.codec.key_u64(), std.codec.of_u64())?
-    let ix = index(mut decl, mut last_decl, "by_v", Many, code.describe(crash_value),
-        std.codec.key_u64())?
-    let _ = finish(mut decl, take last_decl)?
-    let other_decl = declare_table(mut decl, "other", std.codec.key_u64(), std.codec.of_u64())?
-    let _ = finish(mut decl, take other_decl)?
-    Ok(ix)
-}
-
-// L102 (f): one Migration migrates rows -> mid -> last, identity each, and
-// its declaration adds `by_v` on `last`. Past `dirty_bytes` (6000 rows at
-// 65536) `mid` builds through build cuts and ends with a partial run, and
-// `last` reads it from the working map, not main's head. `last` and `by_v`
-// equal the model before and after reopen; `rows` and `mid` are gone. Red
-// on main: `Tiered(Migrate)` at the first `migrate_table`.
-@test
-fn test_l102_hot_chain(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let mut db = open_funded(tasks, d, c, r, hot_options(65536)?)?
-    let _ = hot_seed(mut db, 6000)?
-    let before = db.accounting.checkpointed
-    let mut decl = declare_migration(db, tasks, code.describe(l102_chain))?
-    let ix = l102_chain_declare(mut decl)?
-    let staged = finish_migration(db, take decl)?
-    install_activation(mut db, take staged)?
-    if db.accounting.checkpointed - before < 2 {
-        fail("L102 (f): the fixture must run a build cut before its publish")
-    }
-    hot_rows(mut db, string.from("last"), 6000)?
-    for gone in["rows", "mid"] {
-        if let Ok(_) = table(mut db, gone, std.codec.key_u64(), std.codec.of_u64()) {
-            fail("L102 (f): a chain source is still listed")
-        }
-    }
-    l102_by_v(db, ix, 6000)?
-    if l102_owner3_pin(db) {
-        fail("L102 (f): an owner-3 pin is listed after the publish")
-    }
-    let _ = checkpoint(mut db)?
-    close(take db)?
-    let mut again = open_funded(tasks, d, c, r, hot_options(65536)?)?
-    let mut reopened_decl = declare(again, Open)?
-    let reopened = l102_chain_declare(mut reopened_decl)?
-    let _ = seal(mut again, take reopened_decl)?
-    hot_rows(mut again, string.from("last"), 6000)?
-    l102_by_v(again, reopened, 6000)?
-    l102_packs(d, again)?
-    let final_table = table(mut again, "last", std.codec.key_u64(), std.codec.of_u64())?
-    l102_stamps(d, again, final_table.id)?
-    l102_stamps(d, again, reopened.id)?
-    close(take again)
-}
-
 // L102 (c) for the index build: crash scenario `hot-index-build` cuts W2 at
 // every boundary of (b)'s declaration on `L102_CRASH_ROWS` rows at the crash
 // sizing; a completed write that ran fewer than two cuts refuses.
@@ -924,18 +613,6 @@ fn l102_index_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, required_new
     Ok(good)
 }
 
-fn l70_listing(mut phase: Migration) -> Result[(), Error] {
-    let listed = list_collections(phase)?
-    if list.len(listed) != 2 {
-        fail("L70(c): list_collections on a Tiered store")
-    }
-    Ok(())
-}
-
-fn l70_noop(mut _phase: Migration) -> Result[(), Error] {
-    Ok(())
-}
-
 // L70(c) exercises the public schema cut on Directory and Bucket.
 @test
 fn tiered_l70_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
@@ -968,7 +645,6 @@ fn tiered_l70_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     }
     let mut db = open_funded(tasks, store_dir, c, r, hot_options(0)?)?
     let _ = hot_seed(mut db, 300)?
-    run_migration(mut db, tasks, code.describe(l70_listing))?
     law_restate(mut db, fn(mut dec: Declare) -> Result[(), Error] {
         renamed(mut dec, "rows", "renamed")
     })?
@@ -985,7 +661,7 @@ fn tiered_l70_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     if !refusal_directory_unchanged(scratch, scratch_before) {
         fail("L70(c): export lease changed scratch before export_copy")
     }
-    let staged = stage_migration(db, tasks, code.describe(l70_noop))?
+    let staged = stage_migration(db)?
     install_activation(mut db, take staged)?
     close(take db)?
     let mut again = open_funded(tasks, store_dir, c, r, hot_options(0)?)?

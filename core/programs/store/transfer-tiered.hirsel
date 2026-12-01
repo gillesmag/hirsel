@@ -4,9 +4,9 @@
 // - Child Tiered scratch cuts, streaming inventory/row emission, deferred Tiered diffs,
 //   and Tiered round application on OLD and child;
 // - Queued Cold `stage_rewrite` validation and activation application;
-// - Chunked Tiered `migrate_table` and declared index builds in the prepare child.
+// - Chunked Tiered declared index builds in the prepare child.
 // One entry of PREPARED frame 0x008B (role 6, limit 1,048,832): binds a new
-// migrated table id to its base source table id on OLD.
+// incarnation's table id to its base source table id on OLD.
 pub type MigrateSource: codec + send {
     target: u32,
     source: u32
@@ -23,17 +23,6 @@ pub type QueuedRewrite: send {
     logical: Bytes,
     raw: Bytes,
     staged_range: bool
-}
-
-// One deferred Tiered `migrate_table` conversion queued by `stage_migrate`
-// and executed in chunked commits inside `prepare_migration`.
-pub type DeferredMigrate: send {
-    from_id: u32,
-    to_id: u32,
-    to_name: String,
-    olds: List[u32],
-    convert: own[send] fn(Bytes, Bytes) -> Result[Option[(Bytes, Bytes)], types.Failure],
-    preview_slot: Option[u64]
 }
 
 // One deferred Tiered index build queued by `stage_index_build` and executed

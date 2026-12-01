@@ -1,16 +1,9 @@
-pub opaque type Migration {
-    plan: SchemaPlan
-}
+// An application collection's name and kind, as the catalog lists it.
+type CollectionKind: send = Table() | Cell() | Log() | SeqTable()
 
-pub type CollectionKind: send = Table() | Cell() | Log() | SeqTable()
-
-pub type CollectionInfo: send {
+type CollectionInfo: send {
     name: String,
     kind: CollectionKind
-}
-
-pub fn list_collections(m: Migration) -> Result[List[CollectionInfo], Error] {
-    listed_collections(m.plan.schema.roots.catalog)
 }
 
 fn listed_collections(tree: pages.PageTree) -> Result[List[CollectionInfo], Error] {
@@ -54,10 +47,9 @@ type SchemaPlan: send {
     // non-replayable under an export lease (`Drift`).
     step_rows: List[transfer.StepOp],
     step_drift: bool,
-    // M3b-S3: migrate_table target -> base source id bindings for frame 0x008B,
-    // and deferred Tiered builds executed in chunked commits.
+    // A new incarnation's target -> base source id (§6.6), for frame 0x008B
+    // and the plan's builds.
     migrate_sources: List[transfer.MigrateSource],
-    pending_migrates: List[transfer.DeferredMigrate],
     pending_indexes: List[transfer.DeferredIndexBuild],
     // What this declaration refused and, under `plan_evolution`, built (§1.2 "The
     // evolution plan").
@@ -73,99 +65,13 @@ fn schema_plan(db: Db) -> SchemaPlan {
         db.accounting.resident, txn.available_resident(db.accounting, db.call_streams.keyed_credit),
         retaining(db), db.limits.value), store: db.store, bindings: indexes.empty_bindings(),
         chunk_freed: None, step_rows: list.new(), step_drift: false, migrate_sources: list.new(),
-        pending_migrates: list.new(), pending_indexes: list.new(), evolution: no_evolution(),
-        staged_map: pages.share_page_tree(pages.holder_heads(db.holders)[0].roots.collections))
+        pending_indexes: list.new(), evolution: no_evolution(), staged_map: pages.share_page_tree(
+        pages.holder_heads(db.holders)[0].roots.collections))
 }
 
-type MigrationJob: send {
-    plan: SchemaPlan,
-    child_cut: Option[transfer.ChildCutContext],
-    opened: u64,
-    configure: StaticFn[fn(mut Migration) -> Result[(), Error] waits],
-    answer: Sender[Result[(SchemaPlan, Option[transfer.ChildCutContext]), Error]]
-}
-
-fn prepare_migration(take job: MigrationJob) -> () waits {
-    let MigrationJob(plan: take plan, child_cut: take child_cut, opened: opened,
-        configure: configure, answer: take answer) = take job
-    let mut working = Migration(plan: take plan)
-    let result = (code.callable(configure))(mut working)
-    let completed: Result[(SchemaPlan, Option[transfer.ChildCutContext]), Error] =
-        match take result {
-        Ok(()) => {
-            let Migration(plan: take committed, ..) = take working
-            let mut finished = take committed
-            match take child_cut {
-                Some(take ctx) => {
-                    let mut run_ctx = take ctx
-                    match run_deferred_migrates(mut run_ctx, opened, mut finished) {
-                        Ok(()) => Ok((take finished, Some(take run_ctx))),
-                        Error(take problem) => Error(take problem),
-                    }
-                },
-                None => Ok((take finished, None)),
-            }
-        },
-        Error(take problem) => Error(take problem)
-    }
-    let _ = channel.send(answer, take completed)
-}
-
-pub fn stage_migration(db: Db, tasks: Tasks, configure: StaticFn[fn(mut Migration) -> Result[(),
-    Error] waits]) -> Result[StagedMigration, Error] waits {
+pub fn stage_migration(db: Db) -> Result[StagedMigration, Error] {
     healthy(db)?
-    let plan = stage_migration_plan(db, tasks, configure, schema_plan(db))?
-    Ok(staged_migration(db, take plan, false, list.new()))
-}
-
-fn stage_migration_plan(db: Db, tasks: Tasks, configure: StaticFn[fn(mut Migration) -> Result[(),
-    Error] waits], take plan: SchemaPlan) -> Result[SchemaPlan, Error] waits {
-    let (take built, _) = stage_migration_plan_with(db, tasks, configure, take plan, None,
-        open_number(db))?
-    Ok(take built)
-}
-
-fn stage_migration_plan_with(db: Db, tasks: Tasks, configure: StaticFn[fn(mut Migration) -> Result[
-    (), Error] waits], take plan: SchemaPlan, take child_cut: Option[transfer.ChildCutContext],
-    opened: u64) -> Result[(SchemaPlan, Option[transfer.ChildCutContext]), Error] waits {
-    let (answer, from): (Sender[Result[(SchemaPlan, Option[transfer.ChildCutContext]), Error]],
-        Receiver[Result[(SchemaPlan, Option[transfer.ChildCutContext]), Error]]) = channel.new(1)
-    let job = MigrationJob(plan: take plan, child_cut: take child_cut, opened: opened,
-        configure: configure, answer: take answer)
-    // The callback can wait, so its fault boundary is a task (FAIL-14).
-    // An empty task result costs 288 B (MEM-24). Use the parent's remaining
-    // grant for this phase and release the unused portion before the cut.
-    let first = task.try_spawn(tasks, bytes 18446744073709551327u64, take job, prepare_migration)
-    let running = match take first {
-        Ok(take handle) => take handle,
-        Error((c, take returned)) => {
-            if c.available < 288 {
-                return Error(Full(Allocation(c)))
-            }
-            task.spawn(tasks, bytes (c.available - 288), take returned, prepare_migration)
-        },
-    }
-    match task.join(take running) {
-        Ok(()) => (),
-        Error(Failed(causes)) => return Error(match manifest.raised_capacity(causes) {
-            Some(c) => Full(Allocation(c)),
-            None => MigrationFault,
-        }),
-        Error(Cancelled(_)) => return Error(MigrationFault),
-    }
-    result.unwrap(channel.receive(from))
-}
-
-pub fn run_migration(mut db: Db, tasks: Tasks, configure: StaticFn[fn(mut Migration) -> Result[(),
-    Error] waits]) -> Result[(), Error] waits {
-    let StagedMigration(plan: take plan, ..) = stage_migration(db, tasks, configure)?
-    if plan.schema.changed {
-        let _ = publish_schema_plan(mut db, take plan)?
-    } else {
-        let SchemaPlan(bindings: take bindings, ..) = take plan
-        indexes.install_bindings(mut db.indexes, take bindings)
-    }
-    Ok(())
+    Ok(staged_migration(db, schema_plan(db), false, list.new()))
 }
 
 pub type ConflictKeys: codec + shareable + cross {
@@ -181,7 +87,8 @@ pub type SeedKeys: codec + shareable + cross {
     target: Bytes
 }
 
-// One build of an evolution plan. `index` None: a `migrate_table` target.
+// One build of an evolution plan. `index` None: a table an evolve, compact
+// or seed writes.
 // `cause`, an index build's reason: "new index", "unfinished build", or the
 // changed inputs ("row codec", "extractor code", ...). `deferred`: a hot
 // Tiered build (§13.10a), which the planner cannot run because only writer
@@ -298,7 +205,7 @@ pub fn refusal_remedy(reason: RefusalReason) -> String {
             "restore the stored variant order: append new variants last and write `removed` in place of a deleted one",
         TypeChanged => "keep the stored type and add a field for the new one",
         KeyChanged =>
-            "keep the stored key, or declare a collection under another name with the new key",
+            "keep the stored key, or state the stored table with `former_table` and seed it under the new key",
         CollectionNotDeclared =>
             "declare the collection, or write `store.former(mut d, NAME)` to delete it and its rows, or `store.renamed(mut d, NAME, NEW)` above the declaration of the collection it became",
         KindChanged =>
@@ -535,27 +442,21 @@ fn refuse_collection(mut plan: SchemaPlan, take reason: RefusalReason, name: Str
 // ordinary migration operations against shared roots, keep every refusal
 // instead of stopping at the first, and return what activation would do. No
 // staged roots can be installed.
-pub fn plan_evolution[H](db: Db, tasks: Tasks, configure: Option[StaticFn[fn(mut Migration) ->
-    Result[(), Error] waits]], schema: StaticFn[fn(mut Declare) -> Result[H, Error]]) -> Result[
-    EvolutionPlan, Error] waits {
-    planned_evolution(db, None, is_disk(db), tasks, configure, schema)
+pub fn plan_evolution[H](db: Db, schema: StaticFn[fn(mut Declare) -> Result[H, Error]]) -> Result[
+    EvolutionPlan, Error] {
+    planned_evolution(db, None, is_disk(db), schema)
 }
 
 // The one planner. `counts` None: the rows are the store's own; Some: a
 // snapshot's, loaded into `db` (`plan_snapshot`). `disk`: the store being
 // planned is a disk store.
-fn planned_evolution[H](db: Db, counts: Option[Map[u32, u64]], disk: bool, tasks: Tasks,
-    configure: Option[StaticFn[fn(mut Migration) -> Result[(), Error] waits]], schema: StaticFn[fn(
-    mut Declare) -> Result[H, Error]]) -> Result[EvolutionPlan, Error] waits {
+fn planned_evolution[H](db: Db, counts: Option[Map[u32, u64]], disk: bool, schema: StaticFn[fn(
+    mut Declare) -> Result[H, Error]]) -> Result[EvolutionPlan, Error] {
     healthy(db)?
     let mut plan = schema_plan(db)
     plan.evolution.planning = true
     plan.evolution.counts = clone(counts)
-    let ready = match configure {
-        Some(callback) => stage_migration_plan(db, tasks, callback, take plan)?,
-        None => take plan,
-    }
-    let mut declared = new_declaration(Migrate, declaration_base(db), take ready, disk)
+    let mut declared = new_declaration(Migrate, declaration_base(db), take plan, disk)
     let checked = match (code.callable(schema))(mut declared) {
         Ok(_) => refuse_undeclared(mut declared),
         Error(take problem) => Error(take problem),
@@ -672,7 +573,7 @@ fn rollback_verdict(before: pages.PageTree, after: pages.PageTree) -> Result[Rol
             std.string.starts_with(name, "hirsel.") {
             continue
         }
-        // A table `migrate_table` rewrote keeps its name under a new id (I3),
+        // A table written as a new incarnation keeps its name under a new id (I3),
         // and every number it lists is new.
         let mut earlier: Option[u32] = None
         for i in 0u64 .. list.len(names) {

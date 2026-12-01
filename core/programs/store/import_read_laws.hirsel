@@ -374,11 +374,6 @@ fn rewrite_law_due(_k: u64, row: RewriteLawRow) -> Result[List[u64], Capacity] {
     Ok(take keys)
 }
 
-// A migration that changes nothing: the staging carries only rewrites.
-fn rewrite_law_schema(mut _migration: Migration) -> Result[(), Error] {
-    Ok(())
-}
-
 // rewrite with its due index, declared in `mode`.
 fn rewrite_law_declare(mut db: Db, mode: Mode) -> Result[(Table[u64, RewriteLawRow], Index[u64, u64,
     RewriteLawRow, ()]), Error] waits {
@@ -403,15 +398,15 @@ fn rewrite_law_declared(mut d: Declare) -> Result[(), Error] {
     Ok(())
 }
 
-fn rewrite_law_stage(db: Db, tasks: Tasks) -> Result[StagedMigration, Error] waits {
-    let mut d = declare_migration(db, tasks, code.describe(rewrite_law_schema))?
+// A staging that changes nothing, so it carries only rewrites.
+fn rewrite_law_stage(db: Db) -> Result[StagedMigration, Error] {
+    let mut d = declare(db, Migrate)?
     rewrite_law_declared(mut d)?
     finish_migration(db, take d)
 }
 
-fn rewrite_law_stage_export(source: Preparation, tasks: Tasks) -> Result[StagedMigration,
-    Error] waits {
-    let mut d = declare_export(source, tasks, None)?
+fn rewrite_law_stage_export(source: Preparation) -> Result[StagedMigration, Error] {
+    let mut d = declare_export(source)?
     rewrite_law_declared(mut d)?
     finish_export_declaration(source, take d)
 }
@@ -427,13 +422,9 @@ fn rewrite_law_refusals(mut staged: StagedMigration, rows: Table[u64, RewriteLaw
     }
 }
 
-fn rewrite_law_replace(mut migration: Migration) -> Result[(), Error] {
-    let codec: std.codec.Codec[RewriteLawRow] = std.codec.of()
-    migrate_table(mut migration, "rewrite", std.codec.key_u64(), codec, "rewrite",
-        std.codec.key_u64(), codec, fn(k: u64, row: RewriteLawRow) -> Result[Option[(u64,
-        RewriteLawRow)], Capacity] {
-        Ok(Some((k, clone(row))))
-    })
+fn rewrite_law_copy(mut out: Seed, mut _look: Lookup, t: Target[u64, RewriteLawRow], k: u64,
+    take row: RewriteLawRow) -> Result[(), Error] {
+    emit(mut out, t, k, row)
 }
 
 fn rewrite_law_target() -> PreparedTarget {
@@ -442,8 +433,8 @@ fn rewrite_law_target() -> PreparedTarget {
         checkpoint_bytes: 4096, journal_limit: 16781392, limits: None)
 }
 
-fn rewrite_law_append(d: Dir, base: Bytes, id: u32, keys: (u64, Option[u64]), truncated: bool) ->
-    Result[(), DeployError] waits {
+fn rewrite_law_append(d: Dir, base: Bytes, rows: Table[u64, RewriteLawRow], keys: (u64, Option[
+    u64]), truncated: bool) -> Result[(), DeployError] waits {
     let header = deploy_result(failure_result_from_rep(manifest.disk_read_header("PREPARED", base,
         6, None, optional_store_key_to_rep(None))))?
     let mut payload: Bytes = list.new()
@@ -459,7 +450,10 @@ fn rewrite_law_append(d: Dir, base: Bytes, id: u32, keys: (u64, Option[u64]), tr
         } else {
             option.unwrap(keys.1)
         }
-        list.put_word_le(mut payload, id)
+        let named: u32 = int.narrow(list.len(rows.catalog_key))
+        list.put_word_le(mut payload, named)
+        list.append(mut payload, rows.catalog_key)
+        list.put_word_le(mut payload, rows.id)
         list.put_word_le(mut payload, 8u32)
         list.put_word_be(mut payload, key)
         list.put_word_le(mut payload, 18u32)
@@ -487,25 +481,32 @@ fn rewrite_law_append(d: Dir, base: Bytes, id: u32, keys: (u64, Option[u64]), tr
     scratch_result(failure_result_from_rep(manifest.disk_io(host.close(take file))))
 }
 
-fn rewrite_law_import_refused(mut db: Db, scratch: Dir, base: u64) -> () waits {
+fn rewrite_law_import_refused(mut db: Db, scratch: Dir, base: u64, what: String) -> () waits {
     let imported = match validate_prepared(scratch) {
         Ok(take checked) => reserve_import(mut db, take checked),
         Error(take error) => Error(take error),
     }
-    if let Error(ImportMalformed) = imported {} else {
-        fail("L51(e″): imported a malformed rewrite")
+    match imported {
+        Error(ImportMalformed) => (),
+        Ok(_) => fail("L51(e″): imported a malformed rewrite (\(what))"),
+        Error(_) => fail("L51(e″): refused a malformed rewrite with another error (\(what))"),
     }
     if version(snapshot(db)) != base {
         fail("L51(e″): refused rewrite changed OLD")
     }
 }
 
-// rewrite_law_replace's migration with the due index declared on the new
-// table, staged from the export.
-fn rewrite_law_replace_indexed(source: Preparation, tasks: Tasks) -> Result[StagedMigration,
-    Error] waits {
+// rewrite replaced by a seed that copies its rows, with the due index
+// declared on the new table, staged from the export.
+fn rewrite_law_replace_indexed(source: Preparation) -> Result[StagedMigration, Error] {
     let codec: std.codec.Codec[RewriteLawRow] = std.codec.of()
-    let mut d = declare_export(source, tasks, Some(code.describe(rewrite_law_replace)))?
+    let mut d = declare_export(source)?
+    let stored = former_table(mut d, "rewrite", std.codec.key_u64(), codec)?
+    let target = seed_target(mut d, "rewrite", std.codec.key_u64(), codec)?
+    let mut filled: List[Owned] = list.new()
+    list.push(mut filled, owns(target))
+    seed_from_former(mut d, "rewrite-copy", stored, filled, read_list(0, list.new()), target,
+        code.describe(rewrite_law_copy))?
     let mut declared = declare_table(mut d, "rewrite", std.codec.key_u64(), codec)?
     let _ = index(mut d, mut declared, "due", Many, code.describe(rewrite_law_due),
         std.codec.key_u64())?
@@ -522,7 +523,7 @@ fn rewrite_law_staged_range(mut db: Db, d: Dir, c: Clock, tasks: Tasks, old_rows
     let attempt = install_fixture_bytes(16, 9)
     let (scratch, base) = crash_install_prepared(mut db, d, c, tasks, attempt)?
     let mut source = open_export_funded(scratch, c, attempt, disk_crash_options("install"))?
-    let mut staged = deploy_result(rewrite_law_replace_indexed(source, tasks))?
+    let mut staged = deploy_result(rewrite_law_replace_indexed(source))?
     let rows = deploy_result(catalog_handle(source.db.store, staged.plan.schema.roots.catalog,
         "rewrite", std.codec.key_u64(), codec))?
     if rows.id == old_rows.id {
@@ -593,7 +594,7 @@ fn disk_test_activation_rewrites(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     })) else {
         fail("L51(e″): seed rows")
     }
-    let mut standalone = deploy_result(rewrite_law_stage(db, tasks))?
+    let mut standalone = deploy_result(rewrite_law_stage(db))?
     rewrite_law_refusals(mut standalone, rows)
     deploy_result(stage_rewrite(mut standalone, rows, 1, RewriteLawRow(due: 10, body: 4)))?
     deploy_result(install_activation(mut db, take standalone))?
@@ -603,14 +604,13 @@ fn disk_test_activation_rewrites(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     let mut source = open_export_funded(scratch, c, attempt, disk_crash_options("install"))?
     let exported_rows = deploy_result(catalog_handle(source.db.store, pages.holder_heads(
         source.db.holders)[0].roots.catalog, "rewrite", std.codec.key_u64(), codec))?
-    let replaced = deploy_result(stage_export_migration(source, tasks, code.describe(
-        rewrite_law_replace)))?
+    let replaced = deploy_result(rewrite_law_replace_indexed(source))?
     write_prepared(mut source, replaced, scratch, rewrite_law_target())?
     let replacement = scratch_result(failure_result_from_rep(manifest.disk_read_paged_file(scratch,
         "PREPARED", 1048576)))?
-    rewrite_law_append(scratch, replacement, exported_rows.id, (1u64, None), false)?
-    rewrite_law_import_refused(mut db, scratch, base)
-    let mut staged = deploy_result(rewrite_law_stage_export(source, tasks))?
+    rewrite_law_append(scratch, replacement, exported_rows, (1u64, None), false)?
+    rewrite_law_import_refused(mut db, scratch, base, "a replaced table")
+    let mut staged = deploy_result(rewrite_law_stage_export(source))?
     rewrite_law_refusals(mut staged, exported_rows)
     write_prepared(mut source, staged, scratch, rewrite_law_target())?
     let empty = scratch_result(failure_result_from_rep(manifest.disk_read_paged_file(scratch,
@@ -619,18 +619,18 @@ fn disk_test_activation_rewrites(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     if list.len(empty) != 372 {
         fail("L51(e″): preparation without rewrites has a suffix")
     }
-    rewrite_law_append(scratch, empty, exported_rows.id, (3u64, None), false)?
-    rewrite_law_import_refused(mut db, scratch, base)
+    rewrite_law_append(scratch, empty, exported_rows, (3u64, None), false)?
+    rewrite_law_import_refused(mut db, scratch, base, "a missing row")
     for keys in[(2u64, Some(1u64)), (1u64, Some(1u64))] {
-        rewrite_law_append(scratch, empty, exported_rows.id, keys, false)?
-        rewrite_law_import_refused(mut db, scratch, base)
+        rewrite_law_append(scratch, empty, exported_rows, keys, false)?
+        rewrite_law_import_refused(mut db, scratch, base, "unsorted keys")
     }
-    rewrite_law_append(scratch, empty, exported_rows.id, (1u64, None), true)?
+    rewrite_law_append(scratch, empty, exported_rows, (1u64, None), true)?
     if let Error(Scratch(Corrupt(Fault(why: Truncated, ..)))) = validate_prepared(scratch) {} else {
         fail("L51(e″): truncated rewrite payload did not return Corrupt")
     }
     deploy_result(stage_rewrite(mut staged, exported_rows, 1, RewriteLawRow(due: 10, body: 5)))?
-    rewrite_law_append(scratch, empty, exported_rows.id, (1u64, None), false)?
+    rewrite_law_append(scratch, empty, exported_rows, (1u64, None), false)?
     let expected = scratch_result(failure_result_from_rep(manifest.disk_read_paged_file(scratch,
         "PREPARED", 1048576)))?
     write_prepared(mut source, staged, scratch, rewrite_law_target())?

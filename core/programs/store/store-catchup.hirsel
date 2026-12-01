@@ -4,7 +4,7 @@
 // catch up and the deploy needs a fresh full preparation: OLD moved an index
 // record the preparation changed but does not ship, the preparation carries
 // activation rewrites computed at its base, or it ships a populated table
-// (a `migrate_table` copy, whose converter would have to run on every
+// (a new incarnation, whose hop or seed would have to run on every
 // caught-up row).
 pub fn catch_up_export(d: Dir, mut source: Preparation, mut staged: StagedMigration) -> Result[u64,
     DeployError] waits {

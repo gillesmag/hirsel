@@ -15,17 +15,10 @@ fn park_law_old(mut d: store.Declare) -> Result[(triggers.Tables, park.Tables[u6
     Ok((take pending, take tables))
 }
 
-fn park_law_v2(id: park.ParkId, value: u64) -> Result[Option[(park.ParkId, ParkLawState)],
-    Capacity] {
-    Ok(Some((id, ParkLawState(value: value, label: "v2"))))
-}
-
 // park-law.state's values move from u64 to ParkLawState.
-fn park_law_upgrade(mut m: store.Migration) -> Result[(), store.Error] {
-    let old_codec: std.codec.Codec[u64] = std.codec.of()
-    let next_codec: std.codec.Codec[ParkLawState] = std.codec.of()
-    store.migrate_table(mut m, "park-law.state", park.key(), old_codec, "park-law.state",
-        park.key(), next_codec, park_law_v2)
+fn park_law_v2(mut _reads: store.Lookup, _env: (), take value: u64) -> Result[ParkLawState,
+    store.Error] {
+    Ok(ParkLawState(value: value, label: "v2"))
 }
 
 fn park_law_schema(mut d: store.Declare) -> Result[ParkLawHandles, store.Error] {
@@ -110,8 +103,9 @@ fn promise_resumes_once(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
         Ok((parked, park.park_id(promise)))
     })
     let (parked, promise) = park_law_commit(mut db, take asked)
-    let mut upgrade = result.unwrap(store.declare_migration(db, tasks, code.describe(
-        park_law_upgrade)))
+    let mut upgrade = result.unwrap(store.declare(db, Migrate))
+    result.unwrap(store.evolve(mut upgrade, "park-law.state", store.read_list(0, list.new()), (),
+        code.describe(park_law_v2)))
     let _ = result.unwrap(park_law_schema(mut upgrade))
     let migrated = result.unwrap(store.seal(mut db, take upgrade))
     result.unwrap(store.durable(mut db, migrated))

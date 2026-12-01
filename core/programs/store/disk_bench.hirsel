@@ -11,21 +11,23 @@ fn disk_bench_bucket(_k: u64, a: DiskAccount) -> Result[List[u64], Capacity] {
     Ok(take keys)
 }
 
-fn disk_bench_upgrade(key: u64, a: DiskAccount) -> Result[Option[(u64, DiskAccount)], Capacity] {
+fn disk_bench_upgrade(mut out: Seed, mut _look: Lookup, migrated: Target[u64, DiskAccount],
+    key: u64, take a: DiskAccount) -> Result[(), Error] {
     let changed = DiskAccount(id: a.id, balance: a.balance + 1, owner: clone(a.owner))
-    Ok(Some((key, take changed)))
+    emit(mut out, migrated, key, changed)
 }
 
-fn disk_bench_migration(mut m: Migration) -> Result[(), Error] {
+// accounts rewritten into migrated, with bucket when indexed, in one commit:
+// a seed from the former table.
+fn disk_bench_migrate(mut db: Db, indexed: bool) -> Result[Ticket, Error] waits {
     let dictionary: std.codec.Codec[DiskAccount] = std.codec.of()
-    migrate_table(mut m, "accounts", std.codec.key_u64(), dictionary, "migrated",
-        std.codec.key_u64(), dictionary, disk_bench_upgrade)
-}
-
-// accounts rewritten into migrated, with bucket when indexed, in one commit.
-fn disk_bench_migrate(mut db: Db, tasks: Tasks, indexed: bool) -> Result[Ticket, Error] waits {
-    let dictionary: std.codec.Codec[DiskAccount] = std.codec.of()
-    let mut d = declare_migration(db, tasks, code.describe(disk_bench_migration))?
+    let mut d = declare(db, Migrate)?
+    let accounts = former_table(mut d, "accounts", std.codec.key_u64(), dictionary)?
+    let migrated = seed_target(mut d, "migrated", std.codec.key_u64(), dictionary)?
+    let mut filled: List[Owned] = list.new()
+    list.push(mut filled, owns(migrated))
+    seed_from_former(mut d, "migrated-from-accounts", accounts, filled, read_list(0, list.new()),
+        migrated, code.describe(disk_bench_upgrade))?
     let mut declared = declare_table(mut d, "migrated", std.codec.key_u64(), dictionary)?
     if indexed {
         let _ = index(mut d, mut declared, "bucket", Many, code.describe(disk_bench_bucket),
@@ -577,7 +579,7 @@ fn disk_bench_body(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, argv:
         let _ = result.unwrap(disk_cut_timed(mut holder[0], NoHolderChange, seal_page_manifest_file,
             mut timing))
     } else if migrating {
-        let cut = result.unwrap(disk_bench_migrate(mut holder[0], tasks, indexed))
+        let cut = result.unwrap(disk_bench_migrate(mut holder[0], indexed))
         result.unwrap(durable(mut holder[0], cut))
     }
     let elapsed = host.mono_ns(c) - started

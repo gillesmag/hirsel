@@ -31,13 +31,9 @@ fn leased_open(directory: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenP
     Ok((take reopened, take rebound))
 }
 
-fn leased_unchanged(mut _migration: Migration) -> Result[(), Error] {
-    Ok(())
-}
-
 // An activation installed over the unchanged schema, so the export is fenced.
-fn leased_activate(mut db: Db, tasks: Tasks) -> Result[(), Error] waits {
-    let mut d = declare_migration(db, tasks, code.describe(leased_unchanged))?
+fn leased_activate(mut db: Db) -> Result[(), Error] waits {
+    let mut d = declare(db, Migrate)?
     let declared = declare_table(mut d, "leased", std.codec.key_u64(), std.codec.of_u64())?
     let _ = finish(mut d, take declared)?
     let staged = finish_migration(db, take d)?
@@ -45,8 +41,8 @@ fn leased_activate(mut db: Db, tasks: Tasks) -> Result[(), Error] waits {
 }
 
 // The release redeclares `leased` unchanged and rewrites 1 to 11 and 3 to 33.
-fn leased_stage(source: Preparation, tasks: Tasks) -> Result[StagedMigration, Error] waits {
-    let mut d = declare_export(source, tasks, None)?
+fn leased_stage(source: Preparation) -> Result[StagedMigration, Error] {
+    let mut d = declare_export(source)?
     let declared = declare_table(mut d, "leased", std.codec.key_u64(), std.codec.of_u64())?
     let _ = finish(mut d, take declared)?
     let mut staged = finish_export_declaration(source, take d)?
@@ -82,7 +78,7 @@ fn test_l110_leased_old_rows(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     let options = deploy_result(l70_open_options(300000000))?
     let (opened, rows) = deploy_result(leased_open(disk_test_directory(d), c, r, tasks, options))?
     let mut db = take opened
-    deploy_result(leased_activate(mut db, tasks))?
+    deploy_result(leased_activate(mut db))?
     let attempt = install_fixture_bytes(16, 7)
     let (scratch, _) = crash_install_prepared(mut db, d, c, tasks, attempt)?
     // Main demotes the leased table, then overwrites 2 and removes 3.
@@ -96,7 +92,7 @@ fn test_l110_leased_old_rows(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
         fail("L110: main's writes commit")
     }
     let mut source = open_export_funded(scratch, c, attempt, options)?
-    let staged = deploy_result(leased_stage(source, tasks))?
+    let staged = deploy_result(leased_stage(source))?
     write_prepared(mut source, staged, scratch, rewrite_law_target())?
     let validated = validate_prepared(scratch)?
     let settled = import_settlement(db, validated, "leased")?

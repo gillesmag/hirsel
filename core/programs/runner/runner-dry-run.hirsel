@@ -84,7 +84,7 @@ fn operate_dry_run[G: send, H: shareable + inert + send, S: send](p: PlaceConfig
     let db = store.open(p.tasks, dir, p.clock, p.random, opening) ?=> |problem| Open(Store(problem))
     opening.settings.limits = Some(store.store_limits(db))
     let mut text = dry_run_sizes(opening)
-    let planned = store.plan_evolution(db, p.tasks, None, p.schema)
+    let planned = store.plan_evolution(db, p.schema)
     store.close(take db) ?=> |problem| Open(Store(problem))
     dry_run_report(mut text, take planned)
 }
@@ -377,8 +377,7 @@ fn operate_snapshot_dry_run[G: send, H: shareable + inert + send, S: send](p: Pl
     let snapshot_codec: std.codec.Codec[store.CatalogSnapshot] = std.codec.of()
     let taken = std.codec.decode(snapshot_codec, raw) ?=> |_| Missing("catalog snapshot")
     let mut scratch = snapshot_store(p, options, n_place)?
-    let planned = store.plan_snapshot(mut scratch, taken, describe_version(), p.tasks, None,
-        p.schema)
+    let planned = store.plan_snapshot(mut scratch, taken, describe_version(), p.schema)
     store.close(take scratch) ?=> |problem| Open(Store(problem))
     let mut text = string.new()
     dry_run_report(mut text, take planned)

@@ -615,273 +615,10 @@ fn old_balance(_k: u64, v: OldAccount) -> Result[List[u64], Capacity] {
     Ok(take keys)
 }
 
-fn twice_balance(_k: u64, v: OldAccount) -> Result[List[u64], Capacity] {
-    let mut keys: List[u64] = list.new()
-    list.push(mut keys, v.balance * 2)
-    Ok(take keys)
-}
-
 fn new_bonus(_k: u64, v: NewAccount) -> Result[List[u64], Capacity] {
     let mut keys: List[u64] = list.new()
     list.push(mut keys, v.bonus)
     Ok(take keys)
-}
-
-// L31 (b): Capacity from the extractor on the second row, k2 (balance 9).
-fn bonus_refuses(_k: u64, v: NewAccount) -> Result[List[u64], Capacity] {
-    if v.balance == 9 {
-        return Error(Capacity(requested: 1, available: 0))
-    }
-    let mut keys: List[u64] = list.new()
-    list.push(mut keys, v.bonus)
-    Ok(take keys)
-}
-
-// L31 (b): a 5000-byte index key, past the key limit.
-fn wide_key(_k: u64, v: NewAccount) -> Result[List[Bytes], Capacity] {
-    let mut raw: Bytes = list.new()
-    list.fill(mut raw, 5000, int.truncate(v.balance))
-    let mut keys: List[Bytes] = list.new()
-    list.push(mut keys, take raw)
-    Ok(take keys)
-}
-
-fn keep_new(k: u64, v: NewAccount) -> Result[Option[(u64, NewAccount)], Capacity] {
-    Ok(Some((k, v)))
-}
-
-fn collapse(k: u64, v: NewAccount) -> Result[Option[(u64, NewAccount)], Capacity] {
-    Ok(Some((0, v)))
-}
-
-// by_b's order as one number: each row is k * 1000 + bonus, four digits
-// each, so (70, k1), (90, k2) is 1070 2090.
-fn bonus_order(s: Snapshot, ix: Index[u64, u64, NewAccount, ()]) -> Result[u64, Error] waits {
-    let mut rows = find(law_reader(s), s, ix, Unbounded, Unbounded)?
-    let mut keys = 0u64
-    // Unbounded: walks a cursor until its rows run out.
-    while let Some((k, v)) = next(law_reader(rows.capture), mut rows)? forever {
-        keys = keys * 10000 + k * 1000 + v.bonus
-    }
-    Ok(keys)
-}
-
-// L31: t moves from Old to New under the same name, keys kept.
-fn migrate_upgrade(mut m: Migration) -> Result[(), Error] {
-    migrate_table(mut m, "t", std.codec.key_u64(), old_codec(), "t", std.codec.key_u64(),
-        new_codec(), upgrade)
-}
-
-fn migrate_keep_new(mut m: Migration) -> Result[(), Error] {
-    migrate_table(mut m, "t", std.codec.key_u64(), new_codec(), "t", std.codec.key_u64(),
-        new_codec(), keep_new)
-}
-
-fn migrate_collapse(mut m: Migration) -> Result[(), Error] {
-    migrate_table(mut m, "t", std.codec.key_u64(), new_codec(), "t", std.codec.key_u64(),
-        new_codec(), collapse)
-}
-
-// One migration of t with the single index `index_name`, sealed or refused
-// whole.
-fn try_migrate[J](mut db: Db, tasks: Tasks, configure: StaticFn[fn(mut Migration) -> Result[(),
-    Error] waits], index_name: String, by: StaticFn[fn(u64, NewAccount) -> Result[List[J],
-    Capacity]], take index_key: std.codec.Key[J]) -> Result[(Table[u64, NewAccount], Index[J, u64,
-    NewAccount, ()]), Error] waits {
-    let mut d = declare_migration(db, tasks, configure)?
-    let mut declared = declare_table(mut d, "t", std.codec.key_u64(), new_codec())?
-    let ix = index(mut d, mut declared, index_name, Many, by, index_key)?
-    let t = finish(mut d, take declared)?
-    let _ = seal(mut db, take d)?
-    Ok((take t, take ix))
-}
-
-// L31 by hand, AB1's trace with Old {balance} for Old {a} and New {balance,
-// bonus} for New {b}. Table t (id 1) with by_a (id 2) = Old.balance holds
-// k1 = Old 7 and k2 = Old 9 at v2. migrate to `t` with by_b = New.bonus and
-// f(k, Old a) = (k, New a, 10a): t gets id 3 and by_b id 4, at v3; the rows
-// take schema number 1, the old entry's next, and number 0 retires. by_b
-// lists (70, k1), (90, k2); by_a and its entries are gone. Old handles are
-// Stale(1) and Stale(2) against v3 and read M at v2, where the new handles
-// are Stale(3). A New put k3 = (5, 50) joins by_b first. (b) A migrate whose
-// extractor refuses k2 is Full, one whose index key is 5000 bytes is
-// Limit(Key), and one whose f sends two rows to one key is Exists; each leaves v4, the catalog and by_b as
-// they were. (c) A table declared with two indexes is one commit, and both
-// hold the first put. Wrong implementations caught: a migrate that keeps
-// from's indexes (by_a still listed); one that installs rows past a failed
-// index build (b is Ok); a reused schema number (the entry lists 0).
-pub fn law_migrate(c: Clock, tasks: Tasks) -> bool waits {
-    let mut db = test_db(c, 1073741824)
-    let (t, ix_a) = result.unwrap(law_indexed(mut db, "t", std.codec.key_u64(), old_codec(), "by_a",
-        code.describe(old_balance), std.codec.key_u64()))
-    let writer = result.unwrap(table(mut db, "t", std.codec.key_u64(), old_codec()))
-    let first = result.unwrap(run(mut db, None, t, fn(mut tx, call_env) -> Result[(), Error] {
-        put(mut tx, call_env, 1, OldAccount(balance: 7))?
-        put(mut tx, call_env, 2, OldAccount(balance: 9))
-    }))
-    match take first {
-        Committed(_) => {},
-        _ => return false
-    }
-    let before = snapshot(db)
-    let _ = result.unwrap(pin(mut db, "before", before))
-    let old_shape: Table[u64, OldAccount] = clone(t)
-    if version(before) != 2 || t.id != 1 || ix_a.id != 2 {
-        return false
-    }
-    let (nt, ix_b) = result.unwrap(try_migrate(mut db, tasks, code.describe(migrate_upgrade),
-        "by_b", code.describe(new_bonus), std.codec.key_u64()))
-    let now = snapshot(db)
-    if version(now) != 3 || nt.id != 3 {
-        return false
-    }
-    let meta = result.unwrap(catalog_entry(db, nt.catalog_key))
-    if ix_b.id != 4 || list.len(meta.schemas) != 1 || meta.schemas[0].number != 1 || meta.next !=
-        2 {
-        return false
-    }
-    let listed = result.unwrap(index_catalog(db, 3))
-    if list.len(listed) != 1 || listed[0].id != 4 || list.len(result.unwrap(index_catalog(db,
-        1))) != 0 {
-        return false
-    }
-    let order = result.unwrap(bonus_order(now, ix_b))
-    if order != 10702090 {
-        return false
-    }
-    match get(result.unwrap(reader(db, 0u64)), now, old_shape, 1) {
-        Error(Stale(id)) => if id != 1 {
-            return false
-        },
-        _ => return false
-    }
-    match find(result.unwrap(reader(db, 0u64)), now, ix_a, Unbounded, Unbounded) {
-        Error(Stale(id)) => if id != 2 {
-            return false
-        },
-        _ => return false
-    }
-    match result.unwrap(get(result.unwrap(reader(db, 0u64)), before, old_shape, 1)) {
-        Some(v) => if v.balance != 7 {
-            return false
-        },
-        None => return false
-    }
-    let mut old_rows = result.unwrap(find(result.unwrap(reader(db, 0u64)), before, ix_a, Unbounded,
-        Unbounded))
-    match result.unwrap(next(law_reader(old_rows.capture), mut old_rows)) {
-        Some((k, _)) => if k != 1 {
-            return false
-        },
-        None => return false
-    }
-    match get(result.unwrap(reader(db, 0u64)), before, nt, 1) {
-        Error(Stale(id)) => if id != 3 {
-            return false
-        },
-        _ => return false
-    }
-    let held = match pinned(db, "before") {
-        Some(x) => x,
-        None => return false
-    }
-    match get(result.unwrap(reader(db, 0u64)), held, nt, 1) {
-        Error(Stale(_)) => {},
-        _ => return false
-    }
-    let late = result.unwrap(run(mut db, None, nt, fn(mut tx, call_env) -> Result[(), Error] {
-        put(mut tx, call_env, 3, NewAccount(balance: 5, bonus: 50))
-    }))
-    match take late {
-        Committed(_) => {},
-        _ => return false
-    }
-    let stale_put = result.unwrap(run(mut db, None, writer, fn(mut tx, call_env) -> Result[(),
-        Error] {
-        put(mut tx, call_env, 4, OldAccount(balance: 1))
-    }))
-    match take stale_put {
-        Aborted(undone) => match undone.value {
-            Stale(id) => if id != 1 {
-                return false
-            },
-            _ => return false
-        },
-        _ => return false
-    }
-    if result.unwrap(bonus_order(snapshot(db), ix_b)) != 305010702090 || version(snapshot(db)) !=
-        4 {
-        return false
-    }
-    // (b) each refusal leaves v4, ids, catalog and by_b as they were.
-    match try_migrate(mut db, tasks, code.describe(migrate_keep_new), "by_r", code.describe(
-        bonus_refuses), std.codec.key_u64()) {
-        Error(Full(_)) => {},
-        _ => return false
-    }
-    match try_migrate(mut db, tasks, code.describe(migrate_keep_new), "by_w", code.describe(
-        wide_key), std.codec.key_bytes()) {
-        Error(Limit(Key)) => {},
-        _ => return false
-    }
-    match try_migrate(mut db, tasks, code.describe(migrate_collapse), "by_b", code.describe(
-        new_bonus), std.codec.key_u64()) {
-        Error(Exists(_)) => {},
-        _ => return false
-    }
-    let fourth = result.unwrap(table(mut db, "t", std.codec.key_u64(), new_codec()))
-    if version(snapshot(db)) != 4 || catalog.next_table_id(db.schema) != 5 || fourth.id != 3 {
-        return false
-    }
-    if list.len(result.unwrap(index_catalog(db, 3))) != 1 || result.unwrap(bonus_order(snapshot(db),
-        ix_b)) != 305010702090 {
-        return false
-    }
-    // (c) two indexes, one commit.
-    let mut d = result.unwrap(declare(db, Migrate))
-    let mut kept = result.unwrap(declare_table(mut d, "t", std.codec.key_u64(), new_codec()))
-    let _ = result.unwrap(index(mut d, mut kept, "by_b", Many, code.describe(new_bonus),
-        std.codec.key_u64()))
-    let _ = result.unwrap(finish(mut d, take kept))
-    let mut both = result.unwrap(declare_table(mut d, "w", std.codec.key_u64(), old_codec()))
-    let wa = result.unwrap(index(mut d, mut both, "by_a", Many, code.describe(old_balance),
-        std.codec.key_u64()))
-    let wt = result.unwrap(index(mut d, mut both, "by_twice", Many, code.describe(twice_balance),
-        std.codec.key_u64()))
-    let w = result.unwrap(finish(mut d, take both))
-    let _ = result.unwrap(seal(mut db, take d))
-    if version(snapshot(db)) != 5 {
-        return false
-    }
-    let put_w = result.unwrap(run(mut db, None, w, fn(mut tx, call_env) -> Result[(), Error] {
-        put(mut tx, call_env, 1, OldAccount(balance: 3))
-    }))
-    match take put_w {
-        Committed(_) => {},
-        _ => return false
-    }
-    let mut by_a = result.unwrap(find(result.unwrap(reader(db, 0u64)), snapshot(db), wa, Included(
-        3), Included(3)))
-    let mut by_t = result.unwrap(find(result.unwrap(reader(db, 0u64)), snapshot(db), wt, Included(
-        6), Included(6)))
-    let a_hit = match result.unwrap(next(law_reader(by_a.capture), mut by_a)) {
-        Some((k, _)) => k == 1,
-        None => false
-    }
-    let t_hit = match result.unwrap(next(law_reader(by_t.capture), mut by_t)) {
-        Some((k, _)) => k == 1,
-        None => false
-    }
-    a_hit && t_hit && w.id == 5 && wa.id == 6 && wt.id == 7
-}
-
-@test
-fn test_migrate(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
-    if law_migrate(c, tasks) {
-        Ok(())
-    } else {
-        Error(())
-    }
 }
 
 // Initial ids and epochs are input validity rules, not B-tree invariants.
@@ -1403,18 +1140,25 @@ fn ev_many(mut d: Declare) -> Result[(), Error] {
     ev_indexed(mut d, Many)
 }
 
-fn ev_rekey(k: u64, v: OldAccount) -> Result[Option[(i64, OldAccount)], Capacity] {
+fn ev_rekey(mut out: Seed, mut _look: Lookup, target: Target[i64, OldAccount], k: u64,
+    take v: OldAccount) -> Result[(), Error] {
     let moved: i64 = if k == 1 {
         1
     } else {
         2
     }
-    Ok(Some((moved, OldAccount(balance: v.balance))))
+    emit(mut out, target, moved, v)
 }
 
-fn ev_rekey_rows(mut m: Migration) -> Result[(), Error] {
-    migrate_table(mut m, "accounts", std.codec.key_u64(), old_codec(), "accounts",
-        std.codec.key_i64(), old_codec(), ev_rekey)
+// SE106's remedy: the old shape as a former table, seeded under the new key.
+fn ev_rekey_rows(mut d: Declare) -> Result[(), Error] {
+    let old = former_table(mut d, "accounts", std.codec.key_u64(), old_codec())?
+    let target = seed_target(mut d, "accounts", std.codec.key_i64(), old_codec())?
+    let mut filled: List[Owned] = list.new()
+    list.push(mut filled, owns(target))
+    seed_from_former(mut d, "accounts-by-i64", old, filled, read_list(0, list.new()), target,
+        code.describe(ev_rekey))?
+    ev_rekeyed(mut d)
 }
 
 // `ev_old` with SE201's remedy for the stored `other`.
@@ -1506,38 +1250,38 @@ fn test_evolution_plan_classes(c: Clock, tasks: Tasks) -> Result[(), Error] wait
     let old = ev_old_store(c)?
     let bare = ev_bare_store(c)?
     let tagged = ev_tag_store(c)?
-    if !ev_resolves(plan_evolution(old, tasks, None, code.describe(ev_new))?) {
+    if !ev_resolves(plan_evolution(old, code.describe(ev_new))?) {
         fail("EV-1: a field added with a default does not resolve")
     }
-    if !ev_resolves(plan_evolution(bare, tasks, None, code.describe(ev_tomb))?) {
+    if !ev_resolves(plan_evolution(bare, code.describe(ev_tomb))?) {
         fail("EV-1: a field removed by tombstone does not resolve")
     }
-    if !ev_refusal(plan_evolution(old, tasks, None, code.describe(ev_bare))?, "SE102",
+    if !ev_refusal(plan_evolution(old, code.describe(ev_bare))?, "SE102",
         "store.tests.Account.bonus", Some(0), "", "u64") {
         fail("EV-1: a field added without a default is not SE102 at the field")
     }
-    if !ev_refusal(plan_evolution(bare, tasks, None, code.describe(ev_old))?, "SE101",
+    if !ev_refusal(plan_evolution(bare, code.describe(ev_old))?, "SE101",
         "store.tests.Account.bonus", Some(0), "u64", "") {
         fail("EV-1: a field removed without a tombstone is not SE101 at the field")
     }
-    if !ev_refusal(plan_evolution(old, tasks, None, code.describe(ev_retyped))?, "SE105",
+    if !ev_refusal(plan_evolution(old, code.describe(ev_retyped))?, "SE105",
         "store.tests.Account.balance", Some(0), "u64", "i64") {
         fail("EV-1: a retyped field is not SE105 at the field")
     }
-    let removed = plan_evolution(tagged, tasks, None, code.describe(ev_plain))?
+    let removed = plan_evolution(tagged, code.describe(ev_plain))?
     if list.len(removed.refusals) != 1 || refusal_code(removed.refusals[0].reason) != "SE103" ||
         removed.refusals[0].path != "store.tests.Tag.Marked" || removed.refusals[0].rows != 2 {
         fail("EV-1: a removed variant is not SE103 at the variant")
     }
-    if !ev_refusal(plan_evolution(tagged, tasks, None, code.describe(ev_flagged))?, "SE104",
+    if !ev_refusal(plan_evolution(tagged, code.describe(ev_flagged))?, "SE104",
         "store.tests.Tag.Marked", Some(0), "Marked", "Flagged") {
         fail("EV-1: a renamed variant is not SE104 at the variant")
     }
-    let rekeyed = plan_evolution(old, tasks, None, code.describe(ev_rekeyed))?
+    let rekeyed = plan_evolution(old, code.describe(ev_rekeyed))?
     if !ev_refusal(rekeyed, "SE106", "", None, "", "") || !rekeyed.partial {
         fail("EV-1: a retyped key is not a partial plan refused SE106")
     }
-    let recast = plan_evolution(old, tasks, None, code.describe(ev_cell))?
+    let recast = plan_evolution(old, code.describe(ev_cell))?
     if !ev_refusal(recast, "SE202", "", None, "", "") || !recast.partial {
         fail("EV-1: a table declared as a cell is not a partial plan refused SE202")
     }
@@ -1547,7 +1291,7 @@ fn test_evolution_plan_classes(c: Clock, tasks: Tasks) -> Result[(), Error] wait
     let _ = run(mut pair, None, other, fn(mut tx, rows) -> Result[(), Error] {
         put(mut tx, rows, 4, 44)
     })?
-    let left = plan_evolution(pair, tasks, None, code.describe(ev_old))?
+    let left = plan_evolution(pair, code.describe(ev_old))?
     if list.len(left.refusals) != 1 || refusal_code(left.refusals[0].reason) != "SE201" ||
         left.refusals[0].collection != "other" || left.refusals[0].rows != 1 || left.partial {
         fail("EV-1: a stored collection left out is not SE201 with its row count")
@@ -1578,13 +1322,9 @@ fn ev_refuse(db: Db, refused: StaticFn[fn(mut Declare) -> Result[(), Error]], wa
     Ok(refusal_headline(noted[0]))
 }
 
-fn ev_activate(mut db: Db, tasks: Tasks, configure: Option[StaticFn[fn(mut Migration) -> Result[(),
-    Error] waits]], schema: StaticFn[fn(mut Declare) -> Result[(), Error]]) -> Result[(),
+fn ev_activate(mut db: Db, schema: StaticFn[fn(mut Declare) -> Result[(), Error]]) -> Result[(),
     Error] waits {
-    let mut d = match configure {
-        Some(callback) => declare_migration(db, tasks, callback)?,
-        None => declare(db, Migrate)?,
-    }
+    let mut d = declare(db, Migrate)?
     (code.callable(schema))(mut d)?
     let _ = seal(mut db, take d)?
     Ok(())
@@ -1597,14 +1337,14 @@ fn ev_activate(mut db: Db, tasks: Tasks, configure: Option[StaticFn[fn(mut Migra
 // SE101 by `removed bonus: u64` (balance 10 kept), SE102 by the default
 // (`bonus` reads 7), SE103 by `removed Marked(u64)`, SE104 by the stored
 // name, SE105 by the stored type with a new defaulted field, SE106 by
-// `migrate_table` under the new key, SE201 by `store.former`, SE202 by
+// a former table seeded under the new key, SE201 by `store.former`, SE202 by
 // the stored kind, SE301 by `Many`. A remedy text that names a change the
 // declaration still refuses fails it.
 @test
 fn test_evolution_remedies(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     let mut bare = ev_bare_store(c)?
     let _ = ev_refuse(bare, code.describe(ev_old), "SE101")?
-    ev_activate(mut bare, tasks, None, code.describe(ev_tomb))?
+    ev_activate(mut bare, code.describe(ev_tomb))?
     let cut = table(mut bare, "accounts", std.codec.key_u64(), tomb_codec())?
     let Some(kept) = get(reader(bare, 0u64)?, snapshot(bare), cut, 1)? else {
         fail("EV-3: the tombstone lost a row")
@@ -1621,7 +1361,7 @@ fn test_evolution_remedies(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     if still.balance != 10 {
         fail("EV-7: the serving release reads another row after a refusal")
     }
-    ev_activate(mut old, tasks, None, code.describe(ev_new))?
+    ev_activate(mut old, code.describe(ev_new))?
     let wide = table(mut old, "accounts", std.codec.key_u64(), new_codec())?
     let Some(grown) = get(reader(old, 0u64)?, snapshot(old), wide, 1)? else {
         fail("EV-3: the default lost a row")
@@ -1631,27 +1371,27 @@ fn test_evolution_remedies(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     }
     let mut removed = ev_tag_store(c)?
     let _ = ev_refuse(removed, code.describe(ev_plain), "SE103")?
-    ev_activate(mut removed, tasks, None, code.describe(ev_cut))?
+    ev_activate(mut removed, code.describe(ev_cut))?
     let mut relabelled = ev_tag_store(c)?
     let _ = ev_refuse(relabelled, code.describe(ev_flagged), "SE104")?
-    ev_activate(mut relabelled, tasks, None, code.describe(ev_tag))?
+    ev_activate(mut relabelled, code.describe(ev_tag))?
     let mut retyped = ev_old_store(c)?
     let _ = ev_refuse(retyped, code.describe(ev_retyped), "SE105")?
-    ev_activate(mut retyped, tasks, None, code.describe(ev_new))?
+    ev_activate(mut retyped, code.describe(ev_new))?
     let mut rekeyed = ev_old_store(c)?
     let _ = ev_refuse(rekeyed, code.describe(ev_rekeyed), "SE106")?
-    ev_activate(mut rekeyed, tasks, Some(code.describe(ev_rekey_rows)), code.describe(ev_rekeyed))?
+    ev_activate(mut rekeyed, code.describe(ev_rekey_rows))?
     let mut recast = ev_old_store(c)?
     let _ = ev_refuse(recast, code.describe(ev_cell), "SE202")?
-    ev_activate(mut recast, tasks, None, code.describe(ev_old))?
+    ev_activate(mut recast, code.describe(ev_old))?
     let mut doubled = ev_old_store(c)?
     let _ = ev_refuse(doubled, code.describe(ev_unique), "SE301")?
-    ev_activate(mut doubled, tasks, None, code.describe(ev_many))?
+    ev_activate(mut doubled, code.describe(ev_many))?
     let mut pair = test_db(c, 1073741824)
     let _ = law_pair(mut pair, "accounts", std.codec.key_u64(), old_codec(), "other",
         std.codec.key_u64(), std.codec.of_u64())?
     let _ = ev_refuse(pair, code.describe(ev_old), "SE201")?
-    ev_activate(mut pair, tasks, None, code.describe(ev_old_alone))
+    ev_activate(mut pair, code.describe(ev_old_alone))
 }
 
 fn ev_rollback(take plan: EvolutionPlan) -> Rollback {
@@ -1672,27 +1412,25 @@ fn ev_rollback(take plan: EvolutionPlan) -> Rollback {
 @test
 fn test_rollback_verdict(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     let mut grown = ev_old_store(c)?
-    let Refused(reasons) = ev_rollback(plan_evolution(grown, tasks, None, code.describe(
-        ev_new))?) else {
+    let Refused(reasons) = ev_rollback(plan_evolution(grown, code.describe(ev_new))?) else {
         fail("SE-R8: a release that cannot read the new rows is not Refused")
     }
     if list.len(reasons) != 1 || refusal_headline(reasons[0]) !=
         "SE101 accounts store.tests.Account.bonus" {
         fail("SE-R8: the verdict does not name the field")
     }
-    ev_activate(mut grown, tasks, None, code.describe(ev_new))?
+    ev_activate(mut grown, code.describe(ev_new))?
     if ev_refuse(grown, code.describe(ev_old), "SE101")? != refusal_headline(reasons[0]) {
         fail("SE-R8: the rollback's refusal is not the verdict's")
     }
     let mut indexed = ev_old_store(c)?
-    let Opens = ev_rollback(plan_evolution(indexed, tasks, None, code.describe(ev_many))?) else {
+    let Opens = ev_rollback(plan_evolution(indexed, code.describe(ev_many))?) else {
         fail("SE-R8: a release that reads every row is not Opens")
     }
-    ev_activate(mut indexed, tasks, None, code.describe(ev_many))?
-    ev_activate(mut indexed, tasks, None, code.describe(ev_old))?
+    ev_activate(mut indexed, code.describe(ev_many))?
+    ev_activate(mut indexed, code.describe(ev_old))?
     let bare = ev_bare_store(c)?
-    let Depends(fields) = ev_rollback(plan_evolution(bare, tasks, None, code.describe(
-        ev_tomb))?) else {
+    let Depends(fields) = ev_rollback(plan_evolution(bare, code.describe(ev_tomb))?) else {
         fail("SE-R8: a field only the previous release declares is not Depends")
     }
     if list.len(fields) != 1 || refusal_headline(fields[0]) !=
@@ -1748,14 +1486,12 @@ fn ev_plan_text(plan: EvolutionPlan) -> String {
 
 // The same declaration planned on `db` and on its snapshot loaded into an
 // empty scratch store.
-fn ev_snapshot_same(db: Db, c: Clock, tasks: Tasks, configure: Option[StaticFn[fn(mut Migration) ->
-    Result[(), Error] waits]], schema: StaticFn[fn(mut Declare) -> Result[(), Error]],
+fn ev_snapshot_same(db: Db, c: Clock, schema: StaticFn[fn(mut Declare) -> Result[(), Error]],
     what: String) -> Result[(), Error] waits {
-    let full = ev_plan_text(plan_evolution(db, tasks, configure, schema)?)
+    let full = ev_plan_text(plan_evolution(db, schema)?)
     let mut scratch = test_db(c, 1073741824)
     let taken = catalog_snapshot(db, EV_DESCRIBE)?
-    let loaded = ev_plan_text(plan_snapshot(mut scratch, taken, EV_DESCRIBE, tasks, configure,
-        schema)?)
+    let loaded = ev_plan_text(plan_snapshot(mut scratch, taken, EV_DESCRIBE, schema)?)
     if full != loaded {
         fail(
             "EV-2: the snapshot's plan differs from the store's for \(what): \(full) against \(loaded)")
@@ -1784,23 +1520,20 @@ fn test_snapshot_plan(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     let _ = run(mut pair, None, other, fn(mut tx, rows) -> Result[(), Error] {
         put(mut tx, rows, 4, 44)
     })?
-    let rekey_rows: Option[StaticFn[fn(mut Migration) -> Result[(), Error] waits]] = Some(
-        code.describe(ev_rekey_rows))
-    ev_snapshot_same(old, c, tasks, None, code.describe(ev_new), "a resolving field")?
-    ev_snapshot_same(bare, c, tasks, None, code.describe(ev_tomb), "a tombstone")?
-    ev_snapshot_same(old, c, tasks, None, code.describe(ev_bare), "SE102")?
-    ev_snapshot_same(bare, c, tasks, None, code.describe(ev_old), "SE101")?
-    ev_snapshot_same(old, c, tasks, None, code.describe(ev_retyped), "SE105")?
-    ev_snapshot_same(tagged, c, tasks, None, code.describe(ev_plain), "SE103")?
-    ev_snapshot_same(tagged, c, tasks, None, code.describe(ev_flagged), "SE104")?
-    ev_snapshot_same(old, c, tasks, None, code.describe(ev_rekeyed), "SE106")?
-    ev_snapshot_same(old, c, tasks, None, code.describe(ev_cell), "SE202")?
-    ev_snapshot_same(pair, c, tasks, None, code.describe(ev_old), "SE201")?
-    ev_snapshot_same(pair, c, tasks, None, code.describe(ev_old_alone), "a drop")?
-    ev_snapshot_same(old, c, tasks, None, code.describe(ev_many), "a new index")?
-    ev_snapshot_same(old, c, tasks, None, code.describe(ev_unique),
-        "a new Unique index over doubled rows")?
-    ev_snapshot_same(old, c, tasks, rekey_rows, code.describe(ev_rekeyed), "a rekeyed table")?
+    ev_snapshot_same(old, c, code.describe(ev_new), "a resolving field")?
+    ev_snapshot_same(bare, c, code.describe(ev_tomb), "a tombstone")?
+    ev_snapshot_same(old, c, code.describe(ev_bare), "SE102")?
+    ev_snapshot_same(bare, c, code.describe(ev_old), "SE101")?
+    ev_snapshot_same(old, c, code.describe(ev_retyped), "SE105")?
+    ev_snapshot_same(tagged, c, code.describe(ev_plain), "SE103")?
+    ev_snapshot_same(tagged, c, code.describe(ev_flagged), "SE104")?
+    ev_snapshot_same(old, c, code.describe(ev_rekeyed), "SE106")?
+    ev_snapshot_same(old, c, code.describe(ev_cell), "SE202")?
+    ev_snapshot_same(pair, c, code.describe(ev_old), "SE201")?
+    ev_snapshot_same(pair, c, code.describe(ev_old_alone), "a drop")?
+    ev_snapshot_same(old, c, code.describe(ev_many), "a new index")?
+    ev_snapshot_same(old, c, code.describe(ev_unique), "a new Unique index over doubled rows")?
+    ev_snapshot_same(old, c, code.describe(ev_rekey_rows), "a rekeyed table")?
     Ok(())
 }
 
@@ -1906,14 +1639,14 @@ const EV_DESCRIBE: u32 = 6u32
 fn ev_platform_refused(c: Clock, tasks: Tasks, taken: CatalogSnapshot, good: CatalogSnapshot,
     line: String) -> Result[(), Error] waits {
     let mut scratch = test_db(c, 1073741824)
-    match plan_snapshot(mut scratch, taken, EV_DESCRIBE, tasks, None, code.describe(ev_new)) {
+    match plan_snapshot(mut scratch, taken, EV_DESCRIBE, code.describe(ev_new)) {
         Error(NewStore(found)) => if new_store_text(found) != line {
             fail("EV-8: the refusal reads \(new_store_text(found)), not \(line)")
         },
         Error(_) => fail("EV-8: another platform's snapshot is refused for another reason"),
         Ok(_) => fail("EV-8: another platform's snapshot was planned"),
     }
-    let _ = plan_snapshot(mut scratch, good, EV_DESCRIBE, tasks, None, code.describe(ev_new))?
+    let _ = plan_snapshot(mut scratch, good, EV_DESCRIBE, code.describe(ev_new))?
     Ok(())
 }
 
@@ -1968,10 +1701,10 @@ fn ev_migrate_refuses(written: Db, candidate: StaticFn[fn(mut Declare) -> Result
 fn ev_check_refuses(c: Clock, tasks: Tasks, rev: StaticFn[fn(mut Declare) -> Result[(), Error]],
     candidate: StaticFn[fn(mut Declare) -> Result[(), Error]]) -> Result[bool, Error] waits {
     let mut release = test_db(c, 1073741824)
-    ev_activate(mut release, tasks, None, rev)?
+    ev_activate(mut release, rev)?
     let taken = catalog_snapshot(release, EV_DESCRIBE)?
     let mut scratch = test_db(c, 1073741824)
-    let plan = plan_snapshot(mut scratch, taken, EV_DESCRIBE, tasks, None, candidate)?
+    let plan = plan_snapshot(mut scratch, taken, EV_DESCRIBE, candidate)?
     Ok(list.len(plan.refusals) != 0)
 }
 

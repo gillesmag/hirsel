@@ -298,7 +298,7 @@ fn publish_schema_plan_binding(mut db: Db, take staged: SchemaPlan, activation: 
     Error] waits {
     let mut prepared = take staged
     let mut dropped = drop_pin
-    if list.len(prepared.pending_migrates) != 0 || list.len(prepared.pending_indexes) != 0 {
+    if list.len(prepared.pending_indexes) != 0 {
         dropped = run_hot_builds(mut db, mut prepared)?
     }
     let SchemaPlan(minimum_at: minimum_at, schema: catalog.SchemaPlan(roots: take roots,

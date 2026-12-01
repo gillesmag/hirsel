@@ -4,32 +4,21 @@ fn bucket_keys(key: u64, value: u64) -> Result[List[u64], Capacity] {
     Ok(take keys)
 }
 
-fn migration_list_baseline(mut m: Migration) -> Result[(), Error] {
-    let found = list_collections(m)?
-    if list.len(found) != 3 || found[0].name != "Z" || found[1].name != "a" || found[2].name !=
-        "é" {
-        fail("migration listing: expected only Z, a, é in byte order")
-    }
-    let (Table(), Cell(), Log()) = (found[0].kind, found[1].kind, found[2].kind) else {
-        fail("migration listing: expected Edge as Table, Cell, Log")
-    }
+fn retirement_schema(mut d: Declare) -> Result[(), Error] {
+    let _ = declare_log(mut d, "é", std.codec.of_u64(), Forever)?
+    let _ = declare_cell(mut d, "a", std.codec.of_u64())?
+    let pair_key: std.codec.Key[(u64, u64)] = std.codec.key_of()
+    let _ = declare_edge(mut d, "Z", "reverse", pair_key, std.codec.key_u64(), std.codec.key_u64())?
     Ok(())
 }
 
-fn migration_list_schema(mut d: Declare) -> Result[(u32, u32), Error] {
-    let log = declare_log(mut d, "é", std.codec.of_u64(), Forever)?
-    let cell = declare_cell(mut d, "a", std.codec.of_u64())?
-    let pair_key: std.codec.Key[(u64, u64)] = std.codec.key_of()
-    let _ = declare_edge(mut d, "Z", "reverse", pair_key, std.codec.key_u64(), std.codec.key_u64())?
-    let (_, log_id) = log_identity(log)
-    let (_, cell_id) = cell_identity(cell)
-    Ok((log_id, cell_id))
-}
-
-// L17: the retirement publishes once and the same migration and schema then open unchanged.
-fn migration_list_retirement(mut db: Db, tasks: Tasks) -> Result[(), Error] waits {
+// L17: the retirement publishes once and the same declaration then opens
+// unchanged.
+@test
+fn test_declare_retirement(c: Clock) -> Result[(), Error] waits {
+    let mut db = test_db(c, 1073741824)
     let mut with_retired = declare(db, Migrate)?
-    let _ = migration_list_schema(mut with_retired)?
+    retirement_schema(mut with_retired)?
     let retired = declare_table(mut with_retired, "retired", std.codec.key_u64(),
         std.codec.of_u64())?
     let _ = finish(mut with_retired, take retired)?
@@ -38,7 +27,7 @@ fn migration_list_retirement(mut db: Db, tasks: Tasks) -> Result[(), Error] wait
     for _ in 0u64 .. 2 {
         let mut d = declare(db, Migrate)?
         former(mut d, "retired")?
-        let _ = migration_list_schema(mut d)?
+        retirement_schema(mut d)?
         let _ = seal(mut db, take d)?
         let after = snapshot(db)
         if has_table(after, "retired")? {
@@ -48,37 +37,6 @@ fn migration_list_retirement(mut db: Db, tasks: Tasks) -> Result[(), Error] wait
             fail("L17: the retirement and its rerun must publish exactly once")
         }
     }
-    Ok(())
-}
-
-@test
-fn test_migration_list_collections(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
-    let mut db = test_db(c, 1073741824)
-    let _ = law_system_table(mut db, "hirsel.internal", std.codec.key_u64(), std.codec.of_u64())?
-    let mut d = declare(db, Migrate)?
-    let (log_id, _) = migration_list_schema(mut d)?
-    let _ = seal(mut db, take d)?
-    let before = version(snapshot(db))
-    run_migration(mut db, tasks, code.describe(migration_list_baseline))?
-    if version(snapshot(db)) != before {
-        fail("migration listing: a read-only migration published a new version")
-    }
-    migration_list_retirement(mut db, tasks)?
-    // L70 revised: listing lifts on Tiered descriptors (v2.170).
-    let key = failure_result_from_rep(catalog.prefix(log_id))?
-    let mut tree = pages.share_page_tree(pages.holder_heads(db.holders)[0].roots.collections)
-    let (take root, take descriptor) = {
-        let (root, desc) = option.unwrap(page_layout.collection_entry(tree.root, key))
-        (arc.share(root), failure_result_from_rep(types.copied(desc))?)
-    }
-    let mut record = take descriptor
-    page_descriptor.set_collection_residency(mut record, ResidentTiered)
-    let first = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?
-    let mut stamp = first
-    failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, key, take record,
-        Some(take root), tree.inline, first, mut stamp)))?
-    pages.set_head_collection(mut db.holders, 0, take tree)
-    let _ = stage_migration(db, tasks, code.describe(migration_list_baseline))?
     Ok(())
 }
 
@@ -777,7 +735,7 @@ fn test_migration_preview_conflict(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     durable(mut db, done.ticket)?
     let before = refusal_directory(directory)
     let head = version(snapshot(db))
-    let plan = plan_evolution(db, tasks, None, code.describe(preview_law_schema))?
+    let plan = plan_evolution(db, code.describe(preview_law_schema))?
     if let Some(_) = plan.failure {
         return Error(MigrationFault)
     }
@@ -975,9 +933,9 @@ fn ev4_row(db: Db, t: Table[u64, u64], key: u64) -> Result[Option[u64], Error] w
 
 // One refusal with this code and collection, and nothing committed.
 fn ev4_refused[H](mut db: Db, tasks: Tasks, schema: StaticFn[fn(mut Declare) -> Result[H, Error]],
-    code_wanted: String, collection: String, rows: u64) -> Result[bool, Error] waits {
+    code_wanted: String, collection: String, rows: u64) -> Result[bool, Error] {
     let head = version(snapshot(db))
-    let plan = plan_evolution(db, tasks, None, schema)?
+    let plan = plan_evolution(db, schema)?
     if list.len(plan.refusals) != 1 || refusal_code(plan.refusals[0].reason) != code_wanted ||
         plan.refusals[0].collection != collection || plan.refusals[0].rows != rows {
         return Ok(false)
@@ -998,7 +956,7 @@ fn ev4_refused[H](mut db: Db, tasks: Tasks, schema: StaticFn[fn(mut Declare) -> 
 fn test_former_renamed_stored_shape(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     // A store that never held `items` or `old`: nothing is dropped or renamed.
     let mut blank = test_db(c, 1073741824)
-    let first = plan_evolution(blank, tasks, None, code.describe(ev4_release))?
+    let first = plan_evolution(blank, code.describe(ev4_release))?
     if list.len(first.refusals) != 0 || list.len(first.steps) != 1 {
         fail("EV-4: a blank store plans more than creating `new`")
     }
@@ -1020,7 +978,7 @@ fn test_former_renamed_stored_shape(c: Clock, tasks: Tasks) -> Result[(), Error]
     if !typed_put(mut db, items, 1, 10) || !typed_put(mut db, old, 7, 6) {
         fail("EV-4: the rows before were not written")
     }
-    let held_plan = plan_evolution(db, tasks, None, code.describe(ev4_release))?
+    let held_plan = plan_evolution(db, code.describe(ev4_release))?
     let mut dropped = 0u64
     let mut moved = 0u64
     for each in held_plan.steps {
@@ -1046,7 +1004,7 @@ fn test_former_renamed_stored_shape(c: Clock, tasks: Tasks) -> Result[(), Error]
         fail("EV-4: the store does not hold `new` with the row of `old`")
     }
     // The second run: the same release plans nothing and commits nothing.
-    let again = plan_evolution(db, tasks, None, code.describe(ev4_release))?
+    let again = plan_evolution(db, code.describe(ev4_release))?
     if list.len(again.steps) != 0 || list.len(again.refusals) != 0 {
         fail("EV-4: the second run plans a step")
     }
@@ -1233,7 +1191,7 @@ fn ev_plans_nothing(plan: EvolutionPlan) -> bool {
 @test
 fn test_evolve_stored_shape(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     let mut blank = test_db(c, 1073741824)
-    let blank_plan = plan_evolution(blank, tasks, None, code.describe(ev_release))?
+    let blank_plan = plan_evolution(blank, code.describe(ev_release))?
     if list.len(blank_plan.steps) != 1 || list.len(blank_plan.refusals) != 0 {
         fail("EV-4: a blank store plans more than creating `rows`")
     }
@@ -1243,7 +1201,7 @@ fn test_evolve_stored_shape(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     let at_three = bind_declaration(mut blank, Migrate, ev_release)?
     ev_put(mut blank, at_three, 1, EvRow(a: 1, b: 2, c: 4))?
     let three_head = version(snapshot(blank))
-    if !ev_plans_nothing(plan_evolution(blank, tasks, None, code.describe(ev_release))?) {
+    if !ev_plans_nothing(plan_evolution(blank, code.describe(ev_release))?) {
         fail("EV-4: a store at the declared shape plans a step")
     }
     let kept = bind_declaration(mut blank, Migrate, ev_release)?
@@ -1256,8 +1214,8 @@ fn test_evolve_stored_shape(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     ev_put(mut one, written_one, 1, EvOne(a: 5))?
     ev_put(mut one, written_one, 2, EvOne(a: 7))?
     let one_head = version(snapshot(one))
-    if !ev_one_build(plan_evolution(one, tasks, None, code.describe(ev_release))?, "evolve", 2) ||
-        version(snapshot(one)) != one_head {
+    if !ev_one_build(plan_evolution(one, code.describe(ev_release))?, "evolve", 2) || version(
+        snapshot(one)) != one_head {
         fail("EV-4: the store at shape 1 does not plan one evolve build of 2 rows")
     }
     let from_one = bind_declaration(mut one, Migrate, ev_release)?
@@ -1265,7 +1223,7 @@ fn test_evolve_stored_shape(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
         one, from_one, 2, 7, 14, 21)? || ev_numbers(one, from_one)? != 1 {
         fail("EV-4: the store at shape 1 does not hold the literal rows at shape 3")
     }
-    if !ev_plans_nothing(plan_evolution(one, tasks, None, code.describe(ev_release))?) {
+    if !ev_plans_nothing(plan_evolution(one, code.describe(ev_release))?) {
         fail("EV-4: the second run plans a step")
     }
     let again = bind_declaration(mut one, Migrate, ev_release)?
@@ -1290,12 +1248,11 @@ fn test_evolve_stored_shape(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     ev_put(mut wide, narrow, 1, EvTwo(a: 5, b: 3))?
     let widened = bind_declaration(mut wide, Migrate, ev_write_wide)?
     ev_put(mut wide, widened, 2, EvWide(a: 1, b: 1, c: 1))?
-    if ev_numbers(wide, widened)? != 2 || !ev_plans_nothing(plan_evolution(wide, tasks, None,
-        code.describe(ev_write_wide))?) {
+    if ev_numbers(wide, widened)? != 2 || !ev_plans_nothing(plan_evolution(wide, code.describe(
+        ev_write_wide))?) {
         fail("EV-4: the structural change was not two numbers with nothing to plan")
     }
-    if !ev_one_build(plan_evolution(wide, tasks, None, code.describe(ev_compacted))?, "compact",
-        2) {
+    if !ev_one_build(plan_evolution(wide, code.describe(ev_compacted))?, "compact", 2) {
         fail("EV-4: compact over two numbers does not plan one build of 2 rows")
     }
     let compacted = bind_declaration(mut wide, Migrate, ev_compacted)?
@@ -1308,7 +1265,7 @@ fn test_evolve_stored_shape(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     if r1.a != 5 || r1.b != 3 || r1.c != 9 || r2.a != 1 || r2.c != 1 {
         fail("EV-4: compact changed a row")
     }
-    if !ev_plans_nothing(plan_evolution(wide, tasks, None, code.describe(ev_compacted))?) {
+    if !ev_plans_nothing(plan_evolution(wide, code.describe(ev_compacted))?) {
         fail("EV-4: compact at one number plans a build")
     }
     Ok(())
@@ -1333,7 +1290,7 @@ fn test_evolve_build_boundaries(c: Clock, tasks: Tasks) -> Result[(), Error] wai
             start = end
         }
         let head = version(snapshot(db))
-        let _ = plan_evolution(db, tasks, None, code.describe(ev_release))?
+        let _ = plan_evolution(db, code.describe(ev_release))?
         if version(snapshot(db)) != head {
             fail("EV-5: planning the evolve committed")
         }
@@ -1463,7 +1420,7 @@ fn sd_one_build(plan: EvolutionPlan, cause: String, written: u64) -> bool {
 fn test_seed_stored_shape(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     // A blank store: the seed's source holds no rows, so nothing is built.
     let mut blank = test_db(c, 1073741824)
-    let blank_plan = plan_evolution(blank, tasks, None, code.describe(sd_release))?
+    let blank_plan = plan_evolution(blank, code.describe(sd_release))?
     for each in blank_plan.steps {
         let Creates(_) = each else {
             fail("EV-4: a blank store plans more than creating its tables")
@@ -1479,11 +1436,11 @@ fn test_seed_stored_shape(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     ev_put(mut db, grants, 2, 7)?
     ev_put(mut db, grants, 3, 9)?
     let head = version(snapshot(db))
-    if !sd_one_build(plan_evolution(db, tasks, None, code.describe(sd_release))?,
-        "seed owners-from-grants", 2) || version(snapshot(db)) != head {
+    if !sd_one_build(plan_evolution(db, code.describe(sd_release))?, "seed owners-from-grants",
+        2) || version(snapshot(db)) != head {
         fail("EV-4: the store with grants does not plan one seed build of 2 rows")
     }
-    let clash = plan_evolution(db, tasks, None, code.describe(sd_conflicting))?
+    let clash = plan_evolution(db, code.describe(sd_conflicting))?
     let mut grant_one: Bytes = list.new()
     std.codec.encode_key(std.codec.key_u64(), mut grant_one, 1)
     let mut grant_two: Bytes = list.new()
@@ -1513,7 +1470,7 @@ fn test_seed_stored_shape(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
         ev_numbers(db, owners)? != 1 {
         fail("EV-4: `owners` does not hold the literal rows 7 -> 70 and 9 -> 90")
     }
-    if !ev_plans_nothing(plan_evolution(db, tasks, None, code.describe(sd_release))?) {
+    if !ev_plans_nothing(plan_evolution(db, code.describe(sd_release))?) {
         fail("EV-4: the second run plans a step")
     }
     let _ = bind_declaration(mut db, Migrate, sd_release)?
@@ -1541,14 +1498,14 @@ fn test_seed_stored_shape(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
         after, 2u32)? != Some(12u64) || get(rekey_reader, rekey_rows, after, 3u32)? != None {
         fail("EV-4: the rekeyed `pairs` does not hold 1 -> 10 and 2 -> 12")
     }
-    if !ev_plans_nothing(plan_evolution(rekey, tasks, None, code.describe(sd_rekeyed))?) {
+    if !ev_plans_nothing(plan_evolution(rekey, code.describe(sd_rekeyed))?) {
         fail("EV-4: the rekeyed store plans a step on the second run")
     }
     let _ = bind_declaration(mut rekey, Migrate, sd_rekeyed)?
     if version(snapshot(rekey)) != rekey_head {
         fail("EV-4: the second rekey run changed the store")
     }
-    let blank_rekey = plan_evolution(blank, tasks, None, code.describe(sd_rekeyed))?
+    let blank_rekey = plan_evolution(blank, code.describe(sd_rekeyed))?
     if list.len(blank_rekey.steps) != 1 || list.len(blank_rekey.refusals) != 0 {
         fail("EV-4: a store that never held `pairs` plans more than creating it")
     }
@@ -1601,7 +1558,7 @@ fn test_seed_build_boundaries(c: Clock, tasks: Tasks) -> Result[(), Error] waits
             start = end
         }
         let head = version(snapshot(db))
-        let _ = plan_evolution(db, tasks, None, code.describe(sd_halved))?
+        let _ = plan_evolution(db, code.describe(sd_halved))?
         if version(snapshot(db)) != head {
             fail("EV-5: planning the seed committed")
         }
@@ -1786,9 +1743,9 @@ fn rd_evolved_capped(mut d: Declare) -> Result[Table[u64, EvTwo], Error] {
 // `wanted` (with `rule` for SE213, or the hex source key for SE304), and a
 // Migrate declaration fails and commits nothing.
 fn rd_refused[H](db: Db, tasks: Tasks, schema: StaticFn[fn(mut Declare) -> Result[H, Error]],
-    wanted: String, detail: String) -> Result[bool, Error] waits {
+    wanted: String, detail: String) -> Result[bool, Error] {
     let head = version(snapshot(db))
-    let plan = plan_evolution(db, tasks, None, schema)?
+    let plan = plan_evolution(db, schema)?
     if list.len(plan.refusals) != 1 || refusal_code(plan.refusals[0].reason) != wanted {
         return Ok(false)
     }
@@ -1811,7 +1768,7 @@ fn rd_refused[H](db: Db, tasks: Tasks, schema: StaticFn[fn(mut Declare) -> Resul
 // then succeeds.
 fn rd_allowed[H](mut db: Db, tasks: Tasks, schema: StaticFn[fn(mut Declare) -> Result[H, Error]]) ->
     Result[Option[H], Error] waits {
-    let plan = plan_evolution(db, tasks, None, schema)?
+    let plan = plan_evolution(db, schema)?
     if list.len(plan.refusals) != 0 {
         return Ok(None)
     }
