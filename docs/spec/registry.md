@@ -178,7 +178,7 @@ environment or none.
 |---|---|---|---|---|
 | `github` | `repository_id` | `workflow_ref` with the prefix `<repository>/` (from the signed `repository` claim) and the suffix from its last `@` removed; a `workflow_ref` without that prefix refuses | `environment` | PerIntent |
 | `gitlab` | `project_id`; a token whose `pipeline_source` is `merge_request_event` refuses, because there `project_id` names the source project | `ci_config_ref_uri` with the prefix `<issuer host>/<project_path>//` and the suffix from its last `@` removed; a token without the claim, or whose claim names another project, refuses | `environment` | Fixed |
-| `forgejo` | `repository_id` | `workflow_ref`, as for `github` | None: only a subject whose `environment` is null matches | Fixed |
+| `forgejo` | `repository_id` (with `repository_owner_id`, per [Forgejo Actions OIDC](https://forgejo.org/docs/latest/user/actions/security-openid-connect/#custom-claims)) | `workflow_ref`, as for `github` | None: only a subject whose `environment` is null matches | Fixed |
 
 A reusable workflow claim alone cannot identify the calling repository. An issuer with no
 forge profile row, a row whose `oidc` is null, and a row of kind `sourcehut` or `bitbucket`
@@ -829,8 +829,10 @@ same locator. Use 403 for authority, 409 for label, generation or predecessor co
 422 for invalid input, 413 for size caps, 429 for quotas (§1) and 503 for a temporarily
 unavailable service or uncertain outcome. A 403, 409 or 422 body is `[code,message]` with a
 UTF-8 message and one of these codes: 403 `authority` (no grant, or a proof that does not
-verify), `role`, `token-reused`, `enrollment-refused` or `denied`; 409 `label-conflict`,
-`stale-generation` or `predecessor`; 422 `invalid`, `no-owner`, `owner-must-be-key` or
+verify), `role`, `token-reused`, `enrollment-refused` or `denied`; 409 `label-conflict`
+(including publishing a taken-down root), `stale-generation` (including a scope already bound
+or reserved under another enrollment) or `predecessor` (including a status change after a
+terminal takedown); 422 `invalid`, `no-owner`, `owner-must-be-key` or
 `check-failed` (a §2 `Rejected` or `Unsupported`).
 Every 413 from the writer is `["too-large",limit,decimal_value]`. `limit` names the setting
 that refused the submission, such as `host.registry.max_body`, `host.registry.upload.*` or
