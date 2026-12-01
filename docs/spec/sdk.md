@@ -625,6 +625,14 @@ The Session's expiry bounds how long the bound wire lives.
 Invalid credentials produce J5 (Close 1008).
 See the [Place binder example](../../core/programs/auth/README.md#scoped-bearer-credentials).
 
+A browser session has an exclusive expiry and a maximum lifetime fixed at `auth.create`.
+`auth.renew` slides the expiry to `min(now + ttl, created + lifetime)`, never earlier than
+before, and keeps the session id and cookie. It refuses a session that is revoked or expired at
+its transaction time. A bound wire keeps the expiry it bound with: a renewal never extends a
+live wire, so it cannot keep a revoked session's wire open. The session monitor closes that wire
+on revoke. A client that wants the later expiry on a wire binds again.
+See [Browser sessions and renewal](../../core/programs/auth/README.md#browser-sessions-and-renewal).
+
 ## Schema manifest
 
 `hirsel sdk json <program>` writes the same `manifest.json` bytes to stdout.

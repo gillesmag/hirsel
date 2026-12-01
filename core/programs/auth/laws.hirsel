@@ -1,31 +1,100 @@
+fn renew_with(mut tx: store.Tx, t: auth.Tables, cookie: String, ttl_ms: u64) -> Result[auth.Session,
+    auth.Error] {
+    auth.with_session(mut tx, t, cookie, scoped fn(mut inner: store.Tx, proof: auth.Proof) ->
+        Result[auth.Session, auth.Error] {
+        auth.renew(mut inner, t, proof, ttl_ms)
+    })
+}
+
+/// The session's exclusive expiry as `verify` reads it now, or None when it refuses.
+fn expiry_now(mut db: store.Db, take t: auth.Tables, take cookie: String) -> Result[Option[u64],
+    store.Error] waits {
+    let out = store.run(mut db, None, (t, cookie), fn(mut tx, env) -> Result[u64, auth.Error] {
+        Ok(auth.verify(mut tx, env.0, env.1)?.expires_at_ms)
+    })?
+    if let Committed(done) = out {
+        return Ok(Some(done.value))
+    }
+    Ok(None)
+}
+
+/// bug: A session outlives revoke or its TTL, or a renew slides it past its maximum lifetime,
+/// moves its expiry earlier, rotates its id, or revives a session revoked before the renew runs.
+/// oracle: Hand-derived days (d = 86400000 ms). A is created at 0 for 7 d with a 30 d lifetime
+/// and renewed at 6 d for 7 d, so it expires at 13 d: verify passes at 12 d and refuses at
+/// 13 d + 1. A second renew at 6 d for 1 d leaves 13 d. B has a 10 d lifetime, so the same renew
+/// caps at 10 d. C is revoked inside its renewing transaction, so the renew refuses.
 @test
-fn session_lifecycle(c: Clock, r: Random) -> Result[(), store.Error] waits {
-    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 268435456,
+fn session_lifecycle(r: Random) -> Result[(), store.Error] waits {
+    let (time, take h) = provide.clock(0u64, 0u64)
+    let mut hand = take h
+    let mut db = result.unwrap(store.memory(time, r, store.writer_opening(Memory, 268435456,
         store.default_settings())))
     let tables = store.bind_declaration(mut db, Migrate, auth.declare)?
-    let (take cookie, take registration) = auth.fresh(r)
-    let issuance: (auth.Tables, auth.Registration) = (clone(tables), take registration)
+    let (take a, take reg_a) = auth.fresh(r)
+    let (take b, take reg_b) = auth.fresh(r)
+    let (take c, take reg_c) = auth.fresh(r)
+    let issuance: (auth.Tables, auth.Registration, auth.Registration, auth.Registration) = (clone(
+        tables), take reg_a, take reg_b, take reg_c)
     let saved = store.run(mut db, None, issuance, fn(mut tx, input) -> Result[(), auth.Error] {
-        auth.create(mut tx, input.0, input.1, b"actor", 60000)
+        if let Ok(_) = auth.create(mut tx, input.0, input.1, b"actor", 604800001, 604800000) {
+            fail("ttl beyond lifetime")
+        }
+        auth.create(mut tx, input.0, input.1, b"actor", 604800000, 2592000000)?
+        auth.create(mut tx, input.0, input.2, b"actor", 604800000, 864000000)?
+        auth.create(mut tx, input.0, input.3, b"actor", 604800000, 2592000000)
     })?
     let Committed(_) = saved else {
         fail("session creation")
     }
-    let proof = store.run(mut db, None, (tables, cookie), fn(mut tx, input) -> Result[(),
-        auth.Error] {
-        let active = auth.verify(mut tx, input.0, input.1)?
-        if active.subject != b"actor" || active.expires_at_ms <= store.info(mut tx).at {
-            fail("identity or expiry")
+    clock.set_wall(mut hand, 518400000u64)
+    let renewal: (auth.Tables, String, String, String) = (clone(tables), clone(a), clone(b), clone(
+        c))
+    let renewed = store.run(mut db, None, renewal, fn(mut tx, env) -> Result[(), auth.Error] {
+        let before = auth.verify(mut tx, env.0, env.1)?
+        let slid = renew_with(mut tx, env.0, env.1, 604800000)?
+        if slid.expires_at_ms != 1123200000 || slid.renewed_at_ms != 518400000 || slid.id !=
+            before.id {
+            fail("renew did not slide to 13 d")
         }
-        auth.revoke(mut tx, input.0, active.id)?
-        if let Ok(_) = auth.verify(mut tx, input.0, input.1) {
+        if renew_with(mut tx, env.0, env.1, 86400000)?.expires_at_ms != 1123200000 {
+            fail("renew moved the expiry earlier")
+        }
+        if renew_with(mut tx, env.0, env.2, 604800000)?.expires_at_ms != 864000000 {
+            fail("renew passed the maximum lifetime")
+        }
+        let revived = auth.with_session(mut tx, env.0, env.3, scoped fn(mut inner: store.Tx,
+            proof: auth.Proof) -> Result[auth.Session, auth.Error] {
+            auth.revoke(mut inner, env.0, clone(auth.session_id(proof)))?
+            auth.renew(mut inner, env.0, proof, 604800000)
+        })
+        if let Ok(_) = revived {
+            fail("renew revived a revoked session")
+        }
+        if let Ok(_) = auth.verify(mut tx, env.0, env.3) {
             fail("revoked session")
         }
         Ok(())
     })?
-    let Committed(_) = proof else {
-        fail("session verification")
+    let Committed(_) = renewed else {
+        fail("session renewal")
     }
+    clock.set_wall(mut hand, 1036800000u64)
+    if expiry_now(mut db, clone(tables), clone(a))? != Some(1123200000) {
+        fail("renewed session refused at 12 d")
+    }
+    clock.set_wall(mut hand, 1123200001u64)
+    if expiry_now(mut db, clone(tables), clone(a))? != None {
+        fail("renewed session accepted after 13 d")
+    }
+    let lapsed: (auth.Tables, String) = (clone(tables), clone(a))
+    let late = store.run(mut db, None, lapsed, fn(mut tx, env) -> Result[auth.Session, auth.Error] {
+        renew_with(mut tx, env.0, env.1, 604800000)
+    })?
+    if let Committed(_) = late {
+        fail("renew revived an expired session")
+    }
+    let _ = take hand
     Ok(())
 }
 
@@ -46,7 +115,7 @@ fn restored_cookie(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), stor
     let (take cookie, take reg) = auth.fresh(r)
     let issuance: (auth.Tables, auth.Registration) = (clone(t), take reg)
     let write = store.run(mut db, None, issuance, fn(mut tx, env) -> Result[(), auth.Error] {
-        auth.create(mut tx, env.0, env.1, b"actor", 60000)
+        auth.create(mut tx, env.0, env.1, b"actor", 60000, 60000)
     })?
     let Committed(done) = write else {
         fail("create")
@@ -91,7 +160,7 @@ fn scoped_token_limits(r: Random) -> Result[(), ()] {
     let signing = std.jwt.signer(Hs256, r, result.unwrap(secret.seal(clone(key), "mac")))
     let checking = std.jwt.hmac_key(result.unwrap(secret.seal(clone(key), "verify")))
     let principal = auth.Session(origin: store.StoreId(hi: 11, lo: 22), id: "session",
-        subject: b"actor", expires_at_ms: 999999)
+        subject: b"actor", expires_at_ms: 999999, renewed_at_ms: 0)
     let scope = auth.Scope(issuer: "issuer", audience: "recipient", action: "read")
     if let Ok(_) = auth.mint_scoped(signing, Hs256, scope, principal, 1000, 300001) {
         fail("mint exceeded 300 seconds")
@@ -166,7 +235,7 @@ fn scoped_credential_binding(r: Random, tasks: Tasks, net: Net) -> Result[(), ()
         b"fedcba9876543210fedcba9876543210", "mac")))
     let seed = ScopedBindSeed(key: result.unwrap(secret.seal(clone(raw), "verify")), clock: time)
     let principal = auth.Session(origin: store.StoreId(hi: 11u64, lo: 22u64), id: "session",
-        subject: b"actor", expires_at_ms: 9000u64)
+        subject: b"actor", expires_at_ms: 9000u64, renewed_at_ms: 0u64)
     let scope = read_scope()
     let wrong_scope = auth.Scope(issuer: "source", audience: "target", action: "write")
     let valid = result.unwrap(auth.mint_scoped(signer, Hs256, scope, principal, 1000u64, 2000u64))

@@ -58,7 +58,7 @@ fn revoke_open_response(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
     let (take cookie, take registration) = auth.fresh(r)
     let args: (auth.Tables, auth.Registration) = (clone(t), take registration)
     let saved = store.run(mut db, None, args, fn(mut tx, env) -> Result[(), auth.Error] {
-        auth.create(mut tx, env.0, env.1, b"user", 60000)
+        auth.create(mut tx, env.0, env.1, b"user", 60000, 60000)
     })?
     let Committed(_) = saved else {
         fail("create session")

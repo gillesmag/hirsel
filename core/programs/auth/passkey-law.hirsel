@@ -127,7 +127,7 @@ fn passkey(c: Clock, r: Random, ed: bool) -> Result[(), store.Error] waits {
         take registration, clone(cookie), take first)
     let issued = store.run(mut db, None, initial, fn(mut tx, env) -> Result[auth.Challenge,
         auth.Error] {
-        auth.create(mut tx, env.0, env.1, b"user", 60000)?
+        auth.create(mut tx, env.0, env.1, b"user", 60000, 60000)?
         auth.with_session(mut tx, env.0, env.2, scoped fn(mut inner: store.Tx, proof: auth.Proof) ->
             Result[auth.Challenge, auth.Error] {
             auth.begin_registration(mut inner, env.0, site(), proof, env.3, 60000)

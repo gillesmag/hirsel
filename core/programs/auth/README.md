@@ -1,5 +1,35 @@
 # Auth
 
+## Browser sessions and renewal
+
+`auth.create(tx, t, registration, principal, ttl_ms, lifetime_ms)` stores a session that
+expires `ttl_ms` after creation. `lifetime_ms` is its maximum lifetime, fixed at creation and
+at least `ttl_ms`: no renewal moves the expiry past creation plus `lifetime_ms`.
+
+`auth.renew(tx, t, proof, ttl_ms)` slides a verified session's expiry to
+`min(now + ttl_ms, created + lifetime_ms)`. It never moves the expiry earlier, and it keeps the
+session id and cookie value. A session revoked or expired at `now` is refused with `Rejected`,
+so a renewal never resurrects one. The returned Session carries the new `expires_at_ms` and
+`renewed_at_ms = now`. How often to renew is the caller's policy. For example, a handler
+renews only when `auth.renewed_at_ms(proof)` is at least a day old:
+
+```hirsel
+fn session_expiry(mut tx: store.Tx, t: auth.Tables, cookie: String) -> Result[u64, auth.Error] {
+    auth.with_session(mut tx, t, cookie, scoped fn(mut inner: store.Tx, proof: auth.Proof) ->
+        Result[u64, auth.Error] {
+        if store.info(mut inner).at - auth.renewed_at_ms(proof) < 86400000 {
+            return Ok(auth.expires_at_ms(proof))
+        }
+        Ok(auth.renew(mut inner, t, proof, 604800000)?.expires_at_ms)
+    })
+}
+```
+
+`verify`, the Runner adapter behind `auth.transact`, the session monitor and new scoped tokens
+read the renewed expiry. A wire bound before the renewal keeps the expiry it bound with and
+closes then; the client binds again to pick up the later expiry. Revoking the session still
+closes that wire through the session monitor.
+
 ## Scoped bearer credentials
 
 Use `auth.mint_scoped` to issue a short-lived token for one issuer, audience and

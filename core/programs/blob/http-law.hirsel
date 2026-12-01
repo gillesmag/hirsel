@@ -94,7 +94,7 @@ fn run_writer(take job: Writer) waits {
     let saved: store.Outcome[(), auth.Error] = result.unwrap(store.run(mut db, None,
         take registration_input, fn(mut tx: store.Tx, input: (auth.Tables, auth.Registration)) ->
         Result[(), auth.Error] {
-        auth.create(mut tx, input.0, input.1, b"writer", 60000)
+        auth.create(mut tx, input.0, input.1, b"writer", 60000, 60000)
     }))
     if let Committed(_) = saved {} else {
         fail("persist test session")

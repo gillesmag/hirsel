@@ -75,7 +75,7 @@ fn transact_authority(c: Clock, r: Random, tasks: Tasks) -> Result[(), store.Err
     let (take cookie, take registration) = auth.fresh(r)
     let inputs: (auth.Tables, auth.Registration) = (take t, take registration)
     let write = store.run(mut db, None, inputs, fn(mut tx, env) -> Result[(), auth.Error] {
-        auth.create(mut tx, env.0, env.1, b"actor", 60000)
+        auth.create(mut tx, env.0, env.1, b"actor", 60000, 60000)
     })?
     let Committed(_) = write else {
         fail("create")

@@ -9,7 +9,9 @@ type Row: codec + send {
     origin: store.StoreId,
     digest: Bytes,
     subject: Bytes,
-    expires_at_ms: u64
+    expires_at_ms: u64,
+    renewed_at_ms: u64,
+    ends_by_ms: u64
 }
 
 pub opaque type Tables: shareable + send {
@@ -21,11 +23,14 @@ pub opaque type Tables: shareable + send {
     invalidations: store.Table[String, bool]
 }
 
+/// `expires_at_ms` is the exclusive expiry. `renewed_at_ms` is the time of creation or of
+/// the last `renew`, for a caller's renewal throttle.
 pub type Session: codec + send {
     origin: store.StoreId,
     id: String,
     subject: Bytes,
-    expires_at_ms: u64
+    expires_at_ms: u64,
+    renewed_at_ms: u64
 }
 
 pub fn declare(mut d: store.Declare) -> Result[Tables, store.Error] {
@@ -70,21 +75,24 @@ pub fn fresh(r: Random) -> (String, Registration) {
     (take raw, Registration(id: take id, digest: digest_of(secret_part)))
 }
 
+/// The session expires `ttl_ms` after creation. `lifetime_ms` is its maximum lifetime: no
+/// `renew` moves the expiry past creation plus `lifetime_ms`.
 pub fn create(mut tx: store.Tx, t: Tables, registration: Registration, principal: Bytes,
-    ttl_ms: u64) -> Result[(), Error] {
+    ttl_ms: u64, lifetime_ms: u64) -> Result[(), Error] {
     let info = store.info(mut tx)
-    let Some(end) = int.checked_add(info.at, ttl_ms) else {
+    let Some(ends_by) = int.checked_add(info.at, lifetime_ms) else {
         return Error(Rejected)
     }
     if string.byte_len(registration.id) != 22 || list.len(registration.digest) != 32 || ttl_ms ==
-        0 || list.len(principal) == 0 || list.len(principal) > runner.SUBJECT_MAX {
+        0 || ttl_ms > lifetime_ms || list.len(principal) == 0 || list.len(principal) >
+        runner.SUBJECT_MAX {
         return Error(Rejected)
     }
     if let Some(_) = store.fetch(tx, t.sessions, registration.id) ?=> |_| Unavailable {
         return Error(Rejected)
     }
     let row = Row(origin: info.id.store, digest: clone(registration.digest), subject: clone(
-        principal), expires_at_ms: end)
+        principal), expires_at_ms: info.at + ttl_ms, renewed_at_ms: info.at, ends_by_ms: ends_by)
     store.put(mut tx, t.sessions, registration.id, row) ?=> |_| Unavailable
     Ok(())
 }
@@ -111,7 +119,7 @@ fn live(id: String, row: Option[Row], origin: store.StoreId, now_ms: u64) -> Res
         return Error(Rejected)
     }
     Ok(Session(origin: origin, id: clone(id), subject: clone(value.subject),
-        expires_at_ms: value.expires_at_ms))
+        expires_at_ms: value.expires_at_ms, renewed_at_ms: value.renewed_at_ms))
 }
 
 fn checked(id: String, digest: Bytes, row: Option[Row], origin: store.StoreId, now_ms: u64) ->
@@ -149,6 +157,34 @@ pub fn bind_session(reader: store.Reader, snap: store.Snapshot, t: Tables, cooki
     watched(service, Local(Invalidation(origin, id: take id)), take caller, clock)
 }
 
+/// Slide a verified session's expiry to `now + ttl_ms`, capped at its maximum lifetime and never
+/// earlier than before. The id and cookie stay the same. A session revoked or expired at `now`
+/// is refused, so a renew never resurrects one. A wire bound earlier keeps its bound expiry.
+pub fn renew(mut tx: store.Tx, t: Tables, proof: Proof, ttl_ms: u64) -> Result[Session, Error] {
+    let info = store.info(mut tx)
+    let id: String = clone(proof.session.id)
+    let found = store.fetch(tx, t.sessions, id) ?=> |_| Unavailable
+    let Some(take row) = take found else {
+        return Error(Rejected)
+    }
+    if ttl_ms == 0 || row.origin != info.id.store || info.at >= row.expires_at_ms {
+        return Error(Rejected)
+    }
+    let mut renewed = take row
+    let wanted = match int.checked_add(info.at, ttl_ms) {
+        Some(end) => order.min(end, renewed.ends_by_ms),
+        None => renewed.ends_by_ms,
+    }
+    if wanted > renewed.expires_at_ms {
+        renewed.expires_at_ms = wanted
+    }
+    renewed.renewed_at_ms = info.at
+    let session = Session(origin: renewed.origin, id: clone(id), subject: clone(renewed.subject),
+        expires_at_ms: renewed.expires_at_ms, renewed_at_ms: info.at)
+    store.put(mut tx, t.sessions, id, renewed) ?=> |_| Unavailable
+    Ok(take session)
+}
+
 pub fn revoke(mut tx: store.Tx, t: Tables, id: String) -> Result[(), Error] {
     let found = store.fetch(tx, t.sessions, id) ?=> |_| Unavailable
     if let Some(take row) = take found {
@@ -173,6 +209,10 @@ pub fn session_id(proof: Proof) -> View[String] in proof {
 
 pub fn expires_at_ms(proof: Proof) -> u64 {
     proof.session.expires_at_ms
+}
+
+pub fn renewed_at_ms(proof: Proof) -> u64 {
+    proof.session.renewed_at_ms
 }
 
 type Env[H, A, R, E]: send {
