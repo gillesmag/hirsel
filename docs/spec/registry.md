@@ -25,82 +25,349 @@ generations and Unix seconds in log and intent schemas are unsigned decimal **st
 most the u64 maximum. Sets are distinct and sorted by canonical element bytes. `null` is
 literal JSON null. A registry origin is an HTTPS origin with lowercase DNS host, no userinfo,
 path, query or fragment and the default port omitted. Protocol paths below start at that origin.
+**Base32** here is RFC 4648 base32 written with the lowercase alphabet `a`–`z`, `2`–`7` and no
+padding.
 
-A scope has an immutable spelling and an initial nonempty set of subjects. Each subject can
-authorize an operation. Its wire value is one of:
+A scope has an immutable spelling, fixed at its first committed bind, and a **grant set**:
+the subjects that may act in it and the role each holds. External proof is read once, at
+**genesis** (the first bind). From then on the release log is the only authority for the scope.
 
-| Subject | Fields and equality |
-|---|---|
-| workload | `["oidc",issuer,id,workflow_ref]`, pinned HTTPS issuer, tagged positive decimal `owner/ID` or `repo/ID`, and exact workflow selector |
-| signing key | `["ed25519",key]`, the 32 public key bytes |
+### Subjects
 
-The issuer profile specifies which signed claims supply the **numeric** identifier and workflow
-selector. For GitHub Actions, use `repository_owner_id` or `repository_id` respectively.
-Match the token's `workflow_ref` against its signed `repository` prefix and use
-`<repository_id>/<workflow path>@<full git ref>` as the selector. Thus an owner login change
-preserves the selector, and another repository of the same owner cannot supply it. A reusable
-workflow claim alone cannot identify the calling repository. Unknown issuers or claim profiles
-refuse. For example, a workflow at
-`acme/build/.github/workflows/publish.yml@refs/heads/main` in repository 123 keeps selector
-`123/.github/workflows/publish.yml@refs/heads/main` after an org rename. A different forge
-can be enrolled by an authorized rebind.
+A **subject** can authorize an operation. Two subjects are equal when their canonical wire
+bytes are equal. The wire value is one of:
 
-**Enrollment.** Read the folded release log and the first-bind reservation at `s/<scope>`.
-For an unclaimed forge tenant, require the signed current owner login to match TENANT and the
-workflow to be explicitly authorized by the organization for *scope enrollment*. The forge
-profile must verify that delegation. The GitHub organization profile reads the public
-organization record directly from the pinned GitHub API, checks its login and numeric id
-against the signed owner claims, and requires its owner-controlled description to contain
-the complete standalone line `hirsel-enroll-v1=<digest>`. The digest commits to the canonical
-enrollment array below. This lets the organization delegate just this subject set without
-handing the registry an administrator credential. An ordinary repository job cannot supply
-the organization's endorsement. Other forge profiles require equivalent administrator proof.
-For a custom domain read `https://HOST/.well-known/hirsel-registry.json` over certificate-verified
-HTTPS, no redirects, from a public address for the public service. Its value is
-`["hirsel-enroll-v1",origin,scope,subjects]`. Compare all fields, require proof of
-possession by one listed subject and bind exactly that set. A forge authorization names the
-same fields and subjects. The first successful reservation fixes that enrollment. On `Exists`,
-read it and use only its subjects until the first bind commits. Afterward use only the logged
-generation. DNS control, a recycled login, or an unsigned replacement document cannot reset
-it. No lost-key reset exists. A currently authorized subject signs a rebind of the same scope
-from its current generation to the complete next set. The old set authorizes the change;
-generation increases by one and releases keep their original spelling.
+| Subject | Wire value | Proof for one intent |
+|---|---|---|
+| ML-DSA-65 key | `["ml-dsa-65",key]`, the 1952-byte public key | A 3309-byte FIPS 204 ML-DSA-65 signature over the intent bytes, pure mode with an empty context string, checked by `mldsa65.verify` ([Core cryptography](core-crypto.md)) |
+| Ed25519 key | `["ed25519",key]`, the 32-byte public key | A raw 64-byte Ed25519 signature over the intent bytes, checked by `ed25519.verify`, **or** an SSHSIG signature of type `ssh-ed25519` over the intent bytes |
+| FIDO Ed25519 key | `["sk-ed25519",key,application]`, the 32-byte public key and its application string | An SSHSIG signature of type `sk-ssh-ed25519@openssh.com` over the intent bytes |
+| CI workload | `["oidc",issuer,repo_id,workflow,environment]` | A compact JWS ID token from `issuer`, checked under its claim profile (below) |
 
-**Intent.** The bytes to authorize are
-`["hirsel-intent-v1",origin,action,scope,generation,root,body]`. For a release, action is
-`publish`, root is P, and the body is
-`["publish-v2",identity,version,description,source_commit,enrollment,ceilings]`. The
-description is the released package's own manifest `description`, or empty when it has none
-([packages §2](packages.md#2-hirselhcfg)).
-Enrollment is the initial subject set for first use, otherwise null. For `scope-rebind`,
-root is null and body is the new subject set. For each status action, root is the affected P
-and body is `[previous_event,payload]` as in §3. The generation is zero for enrollment, one
-for the initial committed bind, and increases by one at each committed rebind. Metadata is
-covered even when a retry uses another token.
+The first three kinds are **key subjects**. An SSHSIG signature follows OpenSSH
+`PROTOCOL.sshsig` version 1 and is checked by `std.sshsig`. Its namespace is exactly
+`hirsel-intent` and its hash is `sha256` or `sha512`. A signature made under any other
+namespace never verifies, so an SSH authentication signature can never authorize an intent.
+For `sk-ssh-ed25519@openssh.com` the registry verifies the signature over the application
+hash, flags and counter. It requires no flag, user presence included. Whether a key needs a
+touch is a property of how the key was made, not of the registry. A key proof of exactly 64
+bytes is a raw signature. Any other key proof is the binary SSHSIG blob, which begins with the
+six bytes `SSHSIG`. An `ml-dsa-65` key that is not 1952 bytes, or a signature that is not 3309
+bytes, fails verification.
+
+In an `oidc` subject, `issuer` is the `oidc` issuer of a configured forge profile row (below),
+`repo_id` is the repository's numeric ID as a positive decimal string, `workflow` is the
+workflow file's path within the repository, and `environment` is a deployment environment name
+or null. Repository and owner logins never appear in a subject, so a renamed or recycled
+repository name cannot inherit it.
+
+The wire lets any key subject hold any role. The client makes new owner and recovery keys
+`ml-dsa-65`, and adds the SSH key that proves a personal forge scope as a publisher
+([CLI](cli.md#enrollment)), so a scope's long-lived ownership does not rest on a classical
+key.
+
+A subject's **fingerprint** is `SHA256:` followed by the unpadded base64 SHA-256 of the
+OpenSSH public key blob for `ed25519` and `sk-ed25519` (the value `ssh-keygen -l` prints), of
+the 1952 key bytes for `ml-dsa-65`, and of the canonical wire bytes for `oidc`. Output names
+the kind before it, as `MLDSA65`, `ED25519`, `SK-ED25519` or `OIDC`. A fingerprint selects
+and displays a subject; the protocol never carries one.
+
+### Grants and roles
+
+A **grant** gives one subject one role:
+
+```text
+["owner",subject]
+["publisher",subject,packages,actions]
+```
+
+`packages` is null, meaning every package of the scope, or a nonempty set of package `NAME`s
+(the last component of a scoped name, [Packages §1](packages.md#1-canonical-library-content)).
+`actions` is `["publish"]` or `["advise","publish"]`. A **grant set** is a nonempty list of
+grants, sorted by the canonical bytes of each grant's subject, in which no subject appears
+twice.
+
+| Intent action | Owner | Publisher |
+|---|---|---|
+| `enroll`, or `publish` carrying enrollment | May sign as a member of the initial set | May sign as a member of the initial set; the release in a `publish` still follows the `publish` row |
+| `publish` | Any package of the scope | Only a package in its `packages`, or any when null |
+| `advise` | Any package | Only when `actions` holds `advise`, under the same package rule |
+| `scope-rebind` | Yes | Never |
+| `retire`, `reinstate` | Yes | Never |
+| `takedown` | Never: only the registry legal key (§3) | Never |
+
+These rules hold for every grant set the registry accepts:
+
+1. **Every committed grant set holds at least one owner grant.** An enrollment or rebind
+   whose grant set holds none refuses with `no-owner`.
+2. **Only a key subject can hold an owner grant.** An enrollment or rebind with an `oidc`
+   subject in an owner grant refuses with `owner-must-be-key`. A CI token therefore never
+   changes a grant set.
+3. **A publisher grant authorizes nothing outside its row.** A publish of a package outside
+   the signer's `packages`, an advise by a publisher whose `actions` lacks `advise`, and a
+   `scope-rebind`, `retire` or `reinstate` signed by a publisher each refuse with `role`
+   before any outside lookup or compile.
+4. **Only genesis lets a member that is not an owner choose owners.** The proof channel, not
+   the signer's role, authorizes the initial grant set; its signer need only be a member of
+   it. After genesis only an owner of the current generation changes the set.
+
+A compromised publisher is contained, not gated: it can release only what its grant names,
+every release it makes is logged, and automatic selection waits for the minimum age (§5).
+An owner can retire such a release and revoke the grant without any outside step.
+
+### Intents
+
+The bytes to authorize are
+`["hirsel-intent-v1",origin,action,scope,generation,root,body]`:
+
+| Action | Generation | Root | Body |
+|---|---|---|---|
+| `enroll` | `"0"` | null | The initial grant set |
+| `publish` | `"0"` when it carries enrollment, otherwise the current generation | P | `["publish-v2",identity,version,description,source_commit,enrollment,ceilings]` |
+| `scope-rebind` | The current generation | null | The complete next grant set |
+| `retire`, `reinstate`, `advise`, `takedown` | As in §3 | The affected P | `[previous_event,payload]` as in §3 |
+
+The description is the released package's own manifest `description`, or empty when it has
+none ([packages §2](packages.md#2-hirselhcfg)). `enrollment` is the initial grant set when the
+publish enrolls the scope, otherwise null. An `enroll` commits the scope-bind entry alone. A
+publish that carries enrollment commits the same scope-bind entry, followed by its release, in
+one batch. The generation is zero for enrollment, one for the initial committed bind, and
+increases by one at each committed rebind. Metadata is covered even when a retry uses another
+token.
 For each checked non-toolchain binding, the publisher includes one
 `[alias,[kind,...]]` row in `ceilings`. Sort aliases and grant kinds in byte order.
 An omitted manifest allowance yields an empty kind list. Admission rejects unknown kinds,
 duplicate or missing aliases, duplicate kinds and grants on toolchain bindings. These are
 the publisher's declared allowances for the consumer. Build-time authority checks still apply.
 
-An Ed25519 publisher signs these exact bytes. A workload requests a token with a single
-audience equal to `origin + "/intent/" + action + "/" + (root or "-") + "/" + hex(SHA256(intent))`.
-Use the actual compact JWS ASCII bytes for `token_sha256`.
+A key subject signs the exact intent bytes. A workload presents an ID token whose single
+audience depends on its claim profile's **audience mode**:
 
-Verify with the configured issuer's public JWKS over TLS and its pinned asymmetric algorithm
-allowlist, using `std.jwt.jwks_public` and `verify_jwt_public`. Require an unambiguous key,
-issuer, exact audience, unexpired exp, valid nbf when present, iat no later than admission,
-and the signed subject claims. No key URL or algorithm supplied by the token selects the
-trust policy. For keys, use `ed25519.verify`. First-use key publication still requires
-enrollment. Persist the signed intent digest and public evidence. For OIDC the log commits
-the token digest. Where the issuer's historical keys can be archived, accept the matching
-compact token for a public evidence archive **only after expiry**, validated against its
-historical keys and admission time. The publisher or a monitor can deposit it after expiry.
-Distinguish missing archival evidence from independently reverified evidence. Never persist
-a live bearer in a row, pending intent, diagnostic or log. Scope records hold public
-identifiers and keys. There are zero publisher accounts, password hashes, reusable tokens or
-credential tables. Service-owned bucket, log-signing and witness transport configuration is
-outside publisher state.
+- **PerIntent.** The audience is
+  `origin + "/intent/" + action + "/" + (root or "-") + "/" + hex(SHA256(intent))`. A profile
+  in this mode never accepts any other audience, the bare origin included.
+- **Fixed**, only for issuers that cannot put the intent digest in the audience. The audience
+  is exactly the origin. `exp − iat` is at most the row's `max_token_s` (unset: 3600 seconds).
+  The token authorizes only `enroll` and `publish`, the two actions that commit to the release
+  log. **A fixed-audience token authorizes at most one intent digest:** when SHA-256 of the
+  token appears in the `auth` of a committed release-log entry or of a pending release-log
+  proposal for a different intent digest, the submission refuses with `token-reused`. The
+  registry checks this at admission and again at step 3 of §4 against the exact parent it
+  extends, so of two submissions racing with one token at one parent, at most one commits.
+  The same token on the same intent digest is an authenticated retry.
+
+Use the actual compact JWS ASCII bytes for `token_sha256`. Verify with the issuer's public
+JWKS over TLS and its pinned asymmetric algorithm allowlist, using `std.jwt.jwks_public` and
+`verify_jwt_public`. The registry refreshes each configured issuer's key set on its own
+schedule; a submission never causes a key fetch, and a token whose key is not in the current
+set gets the 503 refusal. Require an unambiguous key, issuer, the audience above, unexpired
+exp, valid nbf when present, iat no later than admission, and the profile's signed claims. No
+key URL or algorithm supplied by the token selects the trust policy.
+
+### Claim profiles
+
+A forge profile row's `kind` selects one claim profile. A token matches an `oidc` subject when
+its `iss` equals `issuer`, its repository ID claim equals `repo_id`, its workflow equals
+`workflow`, and, when the subject's `environment` is not null, its environment claim is
+present and equal to it. A subject whose `environment` is null matches a token from any
+environment or none.
+
+| Profile | Repository ID claim | Workflow | Environment claim | Audience mode |
+|---|---|---|---|---|
+| `github` | `repository_id` | `workflow_ref` with the prefix `<repository>/` (from the signed `repository` claim) and the suffix from its last `@` removed; a `workflow_ref` without that prefix refuses | `environment` | PerIntent |
+| `gitlab` | `project_id`; a token whose `pipeline_source` is `merge_request_event` refuses, because there `project_id` names the source project | `ci_config_ref_uri` with the prefix `<issuer host>/<project_path>//` and the suffix from its last `@` removed; a token without the claim, or whose claim names another project, refuses | `environment` | Fixed |
+| `forgejo` | `repository_id` | `workflow_ref`, as for `github` | None: only a subject whose `environment` is null matches | Fixed |
+
+A reusable workflow claim alone cannot identify the calling repository. An issuer with no
+forge profile row, a row whose `oidc` is null, and a row of kind `sourcehut` or `bitbucket`
+accept no token. For example, the GitHub workflow
+`acme/build/.github/workflows/publish.yml@refs/tags/release-12` in repository 123, run in
+environment `release`, matches
+`["oidc","https://token.actions.githubusercontent.com","123",".github/workflows/publish.yml","release"]`
+for every tag and branch, and still matches after the organization or repository is renamed.
+A team that wants to limit which refs may publish configures that on the forge's deployment
+environment; the registry reads no environment rules and adds no approval step.
+
+### Genesis
+
+At genesis the client computes the **enrollment value**
+`["hirsel-enroll-v1",origin,scope,grants]`, where `grants` is the initial grant set, and its
+**proof line**:
+
+```text
+hirsel-enroll=<base32(SHA-256(canonical enrollment value))>
+```
+
+The line has 52 characters after `=`. The registry recomputes the value from the intent and
+looks for the exact line in the scope's channel. Because the value names the origin, the
+scope and every grant with its role, **a proof line or token made for one origin or scope
+never enrolls another, and a line never enrolls a grant set other than the one it digests.**
+The genesis intent is an `enroll`, or a `publish` carrying enrollment, signed by a member of
+the initial grant set.
+
+The scope's spelling selects its channels. There is no reserved list.
+
+| Scope | Channels, checked in this order | Proves |
+|---|---|---|
+| `HOST`, or `HOST/TENANT` where HOST is not `k.hirsel.ai` and has no forge profile | DNS, then HTTPS, on HOST | Control of the domain. A domain's owner also enrolls tenants under it. |
+| `HOST/TENANT` where HOST has a forge profile and TENANT is a user | Forge key list, then the user's profile bio | Control of the forge account |
+| `HOST/TENANT` where HOST has a forge profile and TENANT is an organization or group | The organization or group description | Consent of its administrators |
+| `k.hirsel.ai/FP` | None: the spelling itself (self-certifying) | Possession of the initial keys |
+
+- **DNS.** Query TXT for `_hirsel.HOST` through both of the registry's configured
+  DNS-over-HTTPS resolvers, using `std.doh` (RFC 8484) and `std.dns` (RFC 1035). The channel
+  proves the scope when both answers contain a character-string equal to the line. When
+  exactly one does, the enrollment refuses with `enrollment-refused` and both answers are
+  archived. When neither does, the registry checks HTTPS.
+- **HTTPS.** Fetch `https://HOST/.well-known/hirsel-enroll`, a text document of at most
+  4 KiB. The channel proves the scope when one of its lines equals the line.
+- **Description and bio.** The forge account or organization record proves the scope when
+  its profile field (bio for a user, description for an organization or group) contains the
+  line as one complete line.
+- **Forge key list.** The signer of the genesis intent is an `ed25519` or `sk-ed25519`
+  subject whose key appears in the forge's public SSH key list for the user (rules below).
+  The signer commits to every other grant in the set through the signed intent, so this
+  channel needs no proof line.
+- **Self-certifying.** `FP` is the first 26 characters of
+  base32(H("hirsel.key-scope.v1", canonical initial grant set)), where H is the
+  length-framed SHA-256 used for P. The registry makes no outside lookup. **A
+  self-certifying scope binds only a grant set whose digest equals its spelling.** Later
+  rebinds keep the spelling, as for every scope.
+
+**Forge key-list rules.** Key lists are parsed by `std.ssh_key`.
+
+- Only `ssh-ed25519` and `sk-ssh-ed25519@openssh.com` lines can match. **A line of an RSA, DSA
+  or ECDSA type (`ssh-rsa`, `ssh-dss`, `ecdsa-sha2-*`, `sk-ecdsa-*`) or of any other type never
+  matches**, whatever key it holds.
+- An `ed25519` subject matches a line with the same 32-byte key. An `sk-ed25519` subject
+  matches a line with the same key and application.
+- Where the forge separates signing keys from login keys, the registry reads the **signing
+  list** first and the **login list** only when the key is absent from it. A match in the
+  signing list records `signing`; **a match found only in a login list records `login` in the
+  evidence**, and the client reports the warning `login-key-proof`.
+
+**Forge profiles are data.** A forge profile row is operator configuration with the fields
+`host`, `kind`, `api_base`, `keys_url`, `user_api`, `org_api`, `description_field`, an `oidc`
+that is null or `{issuer, max_token_s}`, and an optional read credential. `kind` is one of
+`github`, `gitlab`, `forgejo` (which also covers Gitea), `sourcehut` or `bitbucket`, and fixes
+the URL shapes and JSON field names in one exhaustive match. The account record classifies
+TENANT as a user or an organization or group and supplies its numeric ID.
+
+| Kind | Signing list | Login list | Profile field |
+|---|---|---|---|
+| `github` | `api.github.com/users/<u>/ssh_signing_keys` | `github.com/<u>.keys` | `bio`; organization `description` |
+| `gitlab` | `/api/v4/users/<u>/keys` with `usage_type` `signing` or `auth_and_signing` | `<host>/<u>.keys` | `bio`; group `description` |
+| `forgejo` | None | `<host>/<u>.keys` | `description`; organization `description` |
+| `sourcehut` | None | `meta.sr.ht/~<u>.keys` | The row's `description_field` |
+| `bitbucket` | None | None | The row's `description_field` |
+
+The public registry ships rows for `github.com`, `gitlab.com`, `codeberg.org`, `gitea.com`,
+`git.sr.ht` and `bitbucket.org`. A self-hosted forge opts in through its own domain: when HOST
+has no row and its DNS or HTTPS channel holds the line `hirsel-forge=<kind>`, a
+`HOST/TENANT` genesis treats HOST as a forge of that kind with `api_base` `https://HOST` and no
+`oidc` issuer, and archives the declaration with the evidence. A HOST without a row or a
+declaration is a plain domain. A forge declaration affects genesis proofs only. It never
+selects a route, a trust pin or content.
+
+**Fetches.** Every genesis fetch uses the public-only `Net` narrow with system-trust TLS, port
+443 only, no redirects, a 5 second deadline, at most one concurrent fetch per host, and a body
+cap of 64 KiB (16 KiB for key lists). A forge row with a read credential sends it; the
+credential is never archived. After a channel finds no line for a scope, the registry answers
+the same (channel, scope) from a negative cache for 10 minutes. These numbers are operator
+configuration with the defaults given.
+
+**Evidence.** The scope-bind entry's `enrollment_digest` is the SHA-256 of the canonical
+evidence array `[channel,list,account,enrollment,fetches]`, stored at `e/<digest>`:
+
+- `channel` is `dns`, `https`, `forge-keys`, `forge-bio`, `forge-org` or `self-certified`;
+- `list` is `signing` or `login` for `forge-keys`, otherwise null;
+- `account` is `[kind,api_base,id]` with the numeric account or organization ID for a forge
+  channel, otherwise null;
+- `enrollment` is the enrollment value;
+- `fetches*` holds `[url,time,body]` for every outside response the decision read, in fetch
+  order: both DoH answer messages, documents, account records, key lists and any forge
+  declaration. It is empty for `self-certified`.
+
+### After genesis
+
+Read the folded release log and the first-bind reservation at `s/<scope>`. The first
+successful reservation fixes the enrollment. On `Exists`, read it and use only its grant set
+until the first bind commits. A losing enrollment with a different grant set refuses.
+Afterward use only the logged generation. An owner of the current generation signs a
+`scope-rebind` from that generation to the complete next grant set; the generation increases
+by one and releases keep their original spelling. An owner may remove or demote its own grant.
+
+**The log is authority after genesis.** No outside fact changes a committed scope:
+
+| Case | Result |
+|---|---|
+| A forge user renames their login | The scope keeps its grant set; whoever later takes the old login cannot enroll it, because it is committed. The evidence keeps the numeric ID. |
+| A login is recycled before its first owner enrolled | The new holder can enroll. Nothing was logged under the scope. |
+| A domain lapses and is re-registered | The new holder cannot reset the scope. |
+| An owner loses every key | No reset exists. A recovery owner (see [CLI](cli.md#registry-publication-and-routing)) is the remedy. |
+| The proof line is removed after enrollment | No effect: the evidence is archived and the log is authoritative. |
+
+**A recycled login, a lapsed domain or a removed proof line never changes a committed
+scope.**
+
+### Namespace policy
+
+Only scoped names publish, so toolchain names and `local/` names never do. No scope is
+reserved in code or configuration: a scope under `hirsel.ai` needs a proof from `hirsel.ai`'s
+DNS or HTTPS, and `github.com/hirsel-lang` needs that organization's description line. The
+admission configuration's `namespaces` list restricts which scopes a registry accepts; a
+private registry uses it, and the public registry sets `["*"]`. Its `deny` rows refuse
+writes from named scopes or subjects with `denied`, change no history and leave existing
+releases verifiable. Names that look alike are a display concern of clients and the
+Directory, not an admission rule.
+
+### Admission order and quotas
+
+The registry checks a submission in this order, cheapest first, and **writes nothing before
+the last check passes**:
+
+1. Edge request budgets.
+2. Metadata size and decoding.
+3. Origin, `namespaces` and `deny`.
+4. The proof (signature or token), then the role rules of the grant set the intent's
+   generation selects.
+5. Quotas.
+6. Genesis lookups, for an unclaimed scope only.
+7. Frame sizes, P, and §2 compiler admission.
+
+Steps 1 to 3 do no I/O. **A submission whose proof fails at step 4 never reaches an outside
+lookup or a compile.**
+
+Quotas are admission policy derived from the committed logs. A count covers the committed
+entries whose `time` lies within the window ending at admission time, plus the submission:
+
+| Budget | Default |
+|---|---|
+| Release entries per scope per 24 h | 50 |
+| Declared compressed frame bytes per scope per 24 h | 512 MiB |
+| Declared compressed frame bytes per scope in total | 4 GiB |
+| Frame size, without a raised per-scope quota | 64 MiB |
+| `scope-bind` entries whose `auth` subject is the genesis signer, per 24 h | 3 |
+| `scope-bind` entries per hour, all scopes | 200 |
+
+A self-certifying scope gets half of each per-scope default. Operator configuration may set
+any budget and override it per scope. Quotas are not logged history: changing one changes no
+entry and no client. **A quota refusal writes nothing**, not even a reservation. It returns
+429 with `["quota",budget,limit]`, where `budget` is `releases`, `bytes-day`, `bytes-total`,
+`frame`, `scopes-subject` or `scopes-global`. The compile queue gives each scope a fair share
+of PACK-3 seats; a full queue returns 503 with `Retry-After`.
+
+### Public records
+
+Persist the signed intent digest and public evidence. For OIDC the log commits the token
+digest. Where the issuer's historical keys can be archived, accept the matching compact token
+for a public evidence archive **only after expiry**, validated against its historical keys and
+admission time. The publisher or a monitor can deposit it after expiry. Distinguish missing
+archival evidence from independently reverified evidence. Never persist a live bearer in a
+row, pending intent, diagnostic or log. Scope records hold public identifiers and keys. There
+are zero publisher accounts, password hashes, reusable tokens or credential tables.
+Service-owned bucket, log-signing, witness transport and forge read credentials are outside
+publisher state.
 
 ## 2. Compiler admission
 
@@ -288,8 +555,8 @@ right), and the empty tree is SHA-256(empty). Use RFC 6962 tree shape and proof 
 
 | Entry | E, in field order |
 |---|---|
-| Initial scope | `["scope-bind",scope,subjects,enrollment_digest,time,auth]` |
-| Scope change | `["scope-rebind",scope,old_generation,subjects,time,auth]` |
+| Initial scope | `["scope-bind",scope,grants,enrollment_digest,time,auth]` |
+| Scope change | `["scope-rebind",scope,old_generation,grants,time,auth]` |
 | Release | `["release",identity,version,root,description,source_commit,time,generation,compiler_id,facts_digest,auth]` |
 | Retirement | `["retire",root,previous_event,reason,message,time,auth]` |
 | Reinstatement | `["reinstate",root,previous_event,message,time,auth]` |
@@ -300,17 +567,17 @@ The first three types belong only to the release log, the last four only to stat
 is registry admission time in UTC Unix seconds. `source_commit` is a full lowercase hex Git
 object name (40 or 64 digits) or null for a non-Git source. Description, message and reason
 are UTF-8 strings. Retirement reason is one of security, deprecated, invalid, renamed, other.
-`compiler_id`, `facts_digest`, `enrollment_digest` and `osv_digest` are digests. Enrollment
-evidence bytes are the canonical array `[profile,source,document]`: profile is "domain" or
-the configured forge issuer, source is the authenticated enrollment URL, and document is the
-verified enrollment value from §1.
+`compiler_id`, `facts_digest`, `enrollment_digest` and `osv_digest` are digests. `grants` is
+a grant set and `enrollment_digest` addresses the genesis evidence, both as in §1.
 `auth` is `[subject,intent_digest,token_sha256,signature]` with exactly the field of its
-proof kind populated, the other null. Store canonical intent bytes and referenced public
+proof kind populated, the other null: `token_sha256` for an `oidc` subject, otherwise
+`signature`, the base64 key proof (a raw Ed25519 signature, an ML-DSA-65 signature or an
+SSHSIG blob). Store canonical intent bytes and referenced public
 evidence at `e/<digest>`, addressed by ordinary SHA-256. For a status action its intent
 payload is the row's fields between previous_event and time, in order, as an array. Its
-generation selects the subject set in the release log. Takedown uses a separately configured
-registry legal operator key (the route pins its public key as `legal-key`), generation zero. All other status events require scope authority for
-the committed release. There is no status for a nonexistent root.
+generation selects the grant set in the release log. Takedown uses a separately configured
+registry legal operator key (the route pins its public key as `legal-key`), generation zero. Every other status event
+requires a grant in that generation whose role permits the action (§1) for the committed release. There is no status for a nonexistent root.
 
 Fold status rows in index order. `previous_event` is null for the first event on that root,
 otherwise the leaf hash of the immediately preceding event on it. A retire changes active
@@ -400,7 +667,8 @@ registry. These paths carry no protocol meaning, and clients must not depend on 
 0. **Admit before any write.** Verify the precise intent and current scope authority,
    capture the parent and authenticated child history, check the Zstd and C limits and P,
    and run §2. Check that header identity and version equal the requested label. Check all row
-   sizes, authorized subject, generation, label conflicts and state transition before
+   sizes, the signer's grant and role, quotas, generation, label conflicts and state
+   transition, in the order of §1, before
    accepting any durable reservation. A refused admission writes nothing. Freeze the entry
    bytes, timestamp and public evidence. For a status change first read the status parent, then authenticate against the
    committed release and scope generation read during this admission. Retain that status
@@ -426,8 +694,9 @@ registry. These paths carry no protocol meaning, and clients must not depend on 
    unrelated releases can proceed. No helper is required to invent missing upload bytes.
 3. **Choose the next leaves.** Read the signed parent and strong ETag together from the
    destination log. Against that exact committed state recheck uniqueness, scope generation,
-   status predecessor and admission validity. A first publish batches the saved scope-bind
-   then release, in that order, in **one** CAS. If another authorized first publisher has the
+   status predecessor, admission validity and the single use of a fixed-audience token (§1).
+   An `enroll` batches the saved scope-bind alone. A first publish batches the saved
+   scope-bind then release, in that order, in **one** CAS. If another authorized first publisher has the
    same reservation, it can commit that initial bind with its own release. Later operations
    cite the resulting generation. The proposal at `pending/<N>` has bytes
    `["hirsel-pending-v1",checkpoint_origin,N,parent_tree_hash,[base64(E),…]]`,
@@ -481,7 +750,7 @@ A heartbeat races on the current checkpoint's ETag by the same rules, so cannot 
 | Death immediately before/after checkpoint CAS or after commit before reply (6) | Zero or one committed operation, exactly one after retry, one consistent history containing every acknowledged operation. |
 | Lose response on each conditional PUT with the write applied and with it absent | Readback distinguishes the outcomes or leaves the caller unacknowledged. |
 | Two writers at one parent, one resuming a full publish late; concurrent heartbeat | No overwrite, duplicate leaf or stale acknowledgement. Both nonconflicting requests can finish. |
-| 100 contenders with distinct roots for one label; concurrent enrollment/rebind | Exactly one winning root and immutable label, one valid scope history. A removed subject cannot win at a later release parent. |
+| 100 contenders with distinct roots for one label; concurrent enrollment/rebind | Exactly one winning root and immutable label, one valid scope history. A removed grant cannot win at a later release parent. |
 | Terminal takedown versus delayed frame PUT; interruption before cleanup | The committed denial and deletion marker survive retries. A fresh fetch gets the logged reason. |
 | Crash after terminal status commit, before CDN purge | The edge can still hold the frame. Reconciliation withdraws it and purges its URL before the takedown completes. |
 | CDN refuses the purge or its reply is lost | Cleanup remains incomplete. Reconciliation repeats the purge until the CDN confirms removal. A fresh edge fetch then returns HTTP 410. |
@@ -517,34 +786,31 @@ a scope. Never fall back from a failing private route to the public one. Key cac
 verified checkpoints by origin, log and trust policy. Changing a URL for a pinned manifest
 source requires an explicit source change; preview state cannot seed witnessed acceptance.
 
-`hirsel registry publish [--workspace]`<!-- doc-ref: planned --> captures and checks the member.
+`hirsel publish [--workspace]`<!-- doc-ref: planned --> captures and checks the member
+([CLI](cli.md#registry-publication-and-routing)).
 Each released member's description comes from its own manifest, or is empty when the
 manifest declares none; no command-line text replaces it.
-Unless `--enroll` supplies the initial subject set, the client reads the scope's current
-generation before signing: at a verified release-log checkpoint, the newest `scope-bind`
-or `scope-rebind` entry for the scope. `scope-bind` starts generation 1; after a rebind
-the current generation is its `old_generation` plus one. `--generation N` is a must-match
-pin; a mismatch refuses before signing and names both values. A scope with no bind in the
-log refuses as not enrolled. `--enroll` uses generation zero, reads no log and refuses
-`--generation`. For a registry-derived tested dependency, encode a floor only after checking
+The client reads the scope's current generation before signing: at a verified release-log
+checkpoint, the newest `scope-bind` or `scope-rebind` entry for the scope. `scope-bind`
+starts generation 1; after a rebind the current generation is its `old_generation` plus one.
+A scope with no bind in the log and no reservation is unclaimed: the publish carries
+enrollment at generation zero. For a registry-derived tested dependency, encode a floor only after checking
 a stable child release's inclusion and matching its C. Prerelease and unlogged Git/URL/archive
 dependencies use exact pins. The publisher builds those C bytes *before* computing P, compressing and
 obtaining root-bound authorization. Deliver the head and the exact-pin unlogged closure
 frames needed at the receiving registry; logged children are fetched or verified through
 their own trusted routes. A single publish cannot upload under another scope's release label.
 
-`hirsel registry rebind SCOPE --subjects FILE [--generation N]` selects the route
-for the scope. The file holds the complete next subject array as canonical JSON bytes with
-distinct entries in canonical byte order. The client derives the current generation from the
-verified release log as for publish, and `--generation` is the same must-match pin. Use the
-same key or OIDC signer options as publish. A current subject may authorize its own removal.
-The client verifies the matching rebind entry in the release log and prints the receipt.
+Every command that changes a grant set builds the complete next grant set from the current
+one, at the generation it derived from the verified release log, and signs a `scope-rebind`
+with an owner of that generation. The client verifies the matching rebind entry in the
+release log before reporting success.
 
 The write endpoint is
 `POST /v1/submit` over TLS. The body is a four-byte big-endian metadata length, canonical
 JSON metadata `[intent,subject,proof,frame_roots,child_releases]`, then for each listed root a four-byte
-big-endian frame length and one frame. Metadata is at most 1 MiB. The proof is the compact
-JWS or base64 Ed25519 signature. Check the head first, then distinct tested child roots in
+big-endian frame length and one frame. Metadata is at most 1 MiB. `subject` is the signer's
+subject, and `proof` is the compact JWS for an `oidc` subject or the base64 key proof (§1). Check the head first, then distinct tested child roots in
 byte order. Each child release hint is `[identity,version,root,release_index]` in root order.
 The registry routes by identity and verifies inclusion itself; the authenticated rows and
 any missing logged frames become §2 inputs. Reject missing, duplicate or unrelated entries.
@@ -552,8 +818,13 @@ The worker checks that all floors have history. Non-publish actions have two emp
 sidecar follows the metadata as a u32-length-prefixed value (at most 1 MiB); other actions
 accept no trailer. Success returns `[checkpoint_origin,leaf_index,first_head_size,root]`
 using a committed head, with null root for a rebind. An authenticated repeat returns the
-same locator. Use 403 for authority, 409 for label or predecessor conflicts, 422 for invalid
-input, 413 for size caps and 503 for a temporarily unavailable service or uncertain outcome.
+same locator. Use 403 for authority, 409 for label, generation or predecessor conflicts,
+422 for invalid input, 413 for size caps, 429 for quotas (§1) and 503 for a temporarily
+unavailable service or uncertain outcome. A 403, 409 or 422 body is `[code,message]` with a
+UTF-8 message and one of these codes: 403 `authority` (no grant, or a proof that does not
+verify), `role`, `token-reused`, `enrollment-refused` or `denied`; 409 `label-conflict`,
+`stale-generation` or `predecessor`; 422 `invalid`, `no-owner`, `owner-must-be-key` or
+`check-failed` (a §2 `Rejected` or `Unsupported`).
 Every 413 from the writer is `["too-large",limit,decimal_value]`. `limit` names the setting
 that refused the submission, such as `host.registry.max_body`, `host.registry.upload.*` or
 `host.registry.check.*`, or a fixed protocol bound: `registry.submit.metadata_bytes` and
