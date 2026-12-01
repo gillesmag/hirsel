@@ -61,8 +61,13 @@ def canary_pending(store, catalog, repository, briefs, activated_at):
 
 
 def timings(state, catalog, deployment, now):
-    settings = {(item["suite"], item["shard"], item["host"]): item
-                for item in json.loads((state / "registrations.json").read_text())}
+    settings, standby = {}, set()
+    for item in json.loads((state / "registrations.json").read_text()):
+        settings[item["suite"], item["shard"], item["host"]] = item
+        if item.get("fallback"):
+            slot = item["suite"], item["shard"], item["fallback"]["host"]
+            settings[slot] = item
+            standby.add(slot)
     with closing(Schedule(state)) as schedule:
         selected = {(row["suite"], row["shard"], row["host"]): row for row in schedule.db.execute("""
             SELECT suite,shard,host,MAX(slot) AS slot FROM dispatch_selection
@@ -82,7 +87,10 @@ def timings(state, catalog, deployment, now):
                 cadence = "hourly" if interval == 3600 else "six-hourly" if interval == 21600 else "nightly"
                 first = deployment["activated_at"]
                 initial_due = first + config.get("seconds", interval)
-                yield slot, Timing.for_cadence(cadence, initial_due=utc(initial_due), next_due=utc(next_slot))
+                if slot in standby:
+                    yield slot, Timing.for_cadence(cadence, initial_due=utc(initial_due), standby=True)
+                else:
+                    yield slot, Timing.for_cadence(cadence, initial_due=utc(initial_due), next_due=utc(next_slot))
 
 
 def publish_live(state, now):

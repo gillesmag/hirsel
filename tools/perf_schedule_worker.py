@@ -274,8 +274,10 @@ def measure_boat(request, repository, work, deadline, receiver):
         data["boat"] = [json.loads(line) for line in timings.read_text().splitlines()]
         if data["boat"]:
             data["phase"] = data["boat"][-1]["phase"]
-    if status == os.EX_TEMPFAIL:
-        return "deferred-capacity", data | {"reason": refusal(work), "phase": "admit"}
+    if status in (os.EX_TEMPFAIL, os.EX_CANTCREAT):
+        # EX_CANTCREAT is the dispatcher out of day starts: the scheduler places the fallback class.
+        return "deferred-capacity", data | {"reason": refusal(work), "phase": "admit",
+                                            "starts_exhausted": status == os.EX_CANTCREAT}
     return MEASURE_OUTCOMES.get(status, "infrastructure"), data
 
 

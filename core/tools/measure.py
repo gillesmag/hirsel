@@ -18,6 +18,31 @@ TOOLCHAIN = '1.99.0'
 TARGET = 'x86_64-unknown-linux-gnu'
 
 
+def counted_events(events, cpus=None):
+    """The perf event list to count on these CPUs, reported under the names given.
+
+    A hybrid Intel kernel reports instructions:u as cpu_core/instructions/u beside an
+    uncounted cpu_atom twin. On P-cores each event opens on cpu_core alone and keeps the
+    requested name, so a producer reads one spelling on every machine class."""
+    core = Path('/sys/bus/event_source/devices/cpu_core/cpus')
+    cpus = os.sched_getaffinity(0) if cpus is None else set(cpus)
+    if not core.is_file():
+        return events
+    p_cores = set()
+    for part in core.read_text().strip().split(','):
+        first, _, last = part.partition('-')
+        p_cores.update(range(int(first), int(last or first) + 1))
+    if not cpus <= p_cores:
+        return events
+
+    def named(match):
+        event, _, modifier = match[0].partition(':')
+        return f'cpu_core/{event},name={match[0]}/{modifier}'
+
+    return re.sub(r'(?<![\w/=-])(?:instructions|cycles|cache-misses|dTLB-load-misses)(?::[uk])?(?![\w/-])',
+                  named, events)
+
+
 def parse_json(data, source):
     try:
         return json.loads(data)
@@ -125,7 +150,8 @@ def sample(command, directory, compiler_only=False, env=None, *, cycles=False, c
         verbose = ['-vv'] if pmu_times else []
         launch = [str(REPO/'tools/capped'), '--stats', str(stats), *pin,
                   'perf', 'stat', *verbose, '-x', ';',
-                  '-e', 'instructions:u,duration_time', '-o', str(perf),
+                  '-e', counted_events('instructions:u,duration_time', None if unshielded else {16}),
+                  '-o', str(perf),
                   '--control', f'fifo:{control},{control.with_suffix(".ack")}',
                   '--', *map(str, command)]
     else:
@@ -135,7 +161,7 @@ def sample(command, directory, compiler_only=False, env=None, *, cycles=False, c
         launch = [str(REPO/'tools/capped')]
         if smt_siblings is not None:
             launch.extend([sys.executable, str(ROOT/'tools/bench_cpus.py'), str(activity), ','.join(map(str, smt_siblings))])
-        launch.extend(['perf', 'stat', *verbose, '-x', ';', '-e', events + ',duration_time',
+        launch.extend(['perf', 'stat', *verbose, '-x', ';', '-e', counted_events(events + ',duration_time'),
                        '-o', str(perf), '--', '/usr/bin/time', '-f', '%e\t%M',
                        '-o', str(stats), *map(str, command)])
     started = time.monotonic()

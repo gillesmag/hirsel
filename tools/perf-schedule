@@ -49,19 +49,25 @@ def registrations(path, catalog):
         if not job.owner:
             raise ValueError("a scheduled producer must supply its catalog owner")
         booked = catalog.shard(job.suite, job.shard)
-        if job.host not in booked["hosts"] or job.owner != catalog.suites[job.suite]["owner"]:
-            raise ValueError(f"{job.suite}/{job.shard} owner or host class differs from its catalog booking")
-        if job.pool == "boat" and not job.reservation:
-            raise ValueError("a Boat producer must supply a measurement reservation")
+        if job.owner != catalog.suites[job.suite]["owner"]:
+            raise ValueError(f"{job.suite}/{job.shard} owner differs from its catalog booking")
         if job.pool == "boat-law" and (booked.get("kind") != "check" or job.suite != "laws"):
             raise ValueError("the law Boat pool requires a nightly law check shard")
-        if job.reservation.get("physical") and job.pool not in KILN_HOSTS | {"boat"}:
-            raise ValueError("a physical CPU booking requires a named Kiln host")
-        expected = catalog.hosts[job.host].get("cpus", {}).get("measure")
-        if expected is not None and job.reservation.get("cpus", {}).get("measure") != expected:
-            raise ValueError(f"{job.suite}/{job.shard} CPU affinity differs from its catalog booking")
+        if job.fallback and job.pool != "boat":
+            raise ValueError("only a Boat producer runs out of starts and takes a fallback class")
+        for placed in filter(None, (job, job.standby())):
+            if placed.host not in booked["hosts"]:
+                raise ValueError(f"{job.suite}/{job.shard} host class differs from its catalog booking")
+            if placed.pool == "boat" and not placed.reservation:
+                raise ValueError("a Boat producer must supply a measurement reservation")
+            if placed.reservation.get("physical") and placed.pool not in KILN_HOSTS | {"boat"}:
+                raise ValueError("a physical CPU booking requires a named Kiln host")
+            expected = catalog.hosts[placed.host].get("cpus", {}).get("measure")
+            if expected is not None and placed.reservation.get("cpus", {}).get("measure") != expected:
+                raise ValueError(f"{job.suite}/{job.shard} CPU affinity differs from its catalog booking")
         result.append(job)
-    identities = [(job.suite, job.shard, job.host) for job in result]
+    identities = [(placed.suite, placed.shard, placed.host)
+                  for job in result for placed in filter(None, (job, job.standby()))]
     if len(identities) != len(set(identities)):
         raise ValueError("duplicate suite, shard and host registration")
     return result

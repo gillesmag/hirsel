@@ -8,6 +8,7 @@ import re
 import subprocess
 
 from bench_cpus import cpu_list, sibling_cpus, smt_activity
+from measure import counted_events
 from measurement_artifacts import sha256
 from omap_bench import PHASE_EVENTS, measure
 import store_bench
@@ -58,13 +59,12 @@ def run(row, out, host, assets, cpu, reserved_cpus):
     siblings = sibling_cpus((cpu,))
     if not host["class"].startswith("boat-") and not set(siblings) <= set(reserved_cpus):
         raise ValueError("Store CPU's SMT siblings were not reserved")
-    event_map = {}
     if workload == "R1":
         core_cpus = cpu_list(Path("/sys/bus/event_source/devices/cpu_core/cpus").read_text().strip())
         if cpu not in core_cpus:
             raise ValueError(f"CPU {cpu} is not an Intel P-core")
-        event_map = {"cpu_core/instructions/u": "instructions:u", "cpu_core/cycles/u": "cycles:u"}
-    events = ",".join(event_map) if event_map else journal.FSYNC_EVENTS if disk else PHASE_EVENTS
+    events = counted_events("instructions:u,cycles:u" if workload == "R1" else
+                            journal.FSYNC_EVENTS if disk else PHASE_EVENTS, {cpu})
     index = int(detail[0][1:]) if detail and not disk else 0
     if detail:
         if ((disk and (profile, workload) != (journal.FSYNC_PROFILE, journal.FSYNC_PHASE))
@@ -94,8 +94,6 @@ def run(row, out, host, assets, cpu, reserved_cpus):
         sample = measure(argv, out, env, tag, expected, host_directory=grant, events=events,
                          before_phase=before_phase if workload == "R6" else None,
                          unshielded=True, deadline_s=deadline, phase=workload, perf_board=True)
-    for field in ("counts", "active"):
-        sample[field] = {event_map.get(name, name): value for name, value in sample[field].items()}
     sample["oracle_ok"] = sample["phase_verified"]
     output = (out / tag / "stdout").read_text()
     if detail:

@@ -200,6 +200,61 @@ class PerfScheduleLaw(unittest.TestCase):
             self.assertEqual(schedule.attempt(retry["id"])["result"]["receiver"]["finish_event_id"], event["event_id"])
             self.assertEqual(schedule.claim(7200), [])
 
+    def test_boat_out_of_day_starts_measures_the_selection_on_its_fallback_class(self):
+        """12-01: Boat had 9 of its 200 day starts left, perf yields its last 24, and awfy sat
+        at 0/91 fresh rows, deferred every minute.
+
+        A selection refused for day starts runs on the job's fallback class at once; a job
+        with no fallback, and a refusal that passes within the hour, wait on Boat. Boat is
+        asked again at the next slot."""
+        sys.path.insert(0, str(TOOLS))
+        from perf_schedule import BACKOFF_SECONDS, Job, Schedule
+
+        kiln = {"host": "i9-p-core", "resource": "bazelbox-04", "reservation": {"host_id": "bazelbox-04"}}
+        booked = {"cpus": {"measure": [2]}}
+        jobs = (Job("awfy", "main", "boat-zen5", 3600, 0, 600, targets=("//:kit",), resource="boat",
+                    reservation=booked, fallback=kiln),
+                Job("structures", "main", "boat-zen5", 3600, 0, 600, targets=("//:kit",), resource="boat",
+                    reservation=booked))
+        sha, now = "1" * 40, 1_796_000_400 // 3600 * 3600
+        out_of_starts = {"phase": "admit", "starts_exhausted": True, "reason": "Boat perf is out of day starts"}
+        busy = {"phase": "admit", "starts_exhausted": False, "reason": "Boat hour start limit reached"}
+        with tempfile.TemporaryDirectory() as directory:
+            schedule = Schedule(Path(directory))
+            self.addCleanup(schedule.close)
+
+            def claimed(at):
+                runs = schedule.claim(at)
+                for run in runs:
+                    self.assertTrue(schedule.start(run["id"], at))
+                return {(run["suite"], run["host"]): run for run in runs if run["phase"] == "measure"}, runs
+
+            schedule.select(sha, jobs, now, {sha: 0}, canonical=())
+            _, (build,) = claimed(now)
+            self.assertTrue(schedule.finish(build["id"], "ok", now, {"artifacts": {"//:kit": {"sha256": "k"}}}))
+            boat, _ = claimed(now)
+            self.assertEqual(set(boat), {("awfy", "boat-zen5"), ("structures", "boat-zen5")})
+            for run in boat.values():
+                self.assertTrue(schedule.finish(run["id"], "deferred-capacity", now + 1, out_of_starts))
+
+            placed, _ = claimed(now + 2)
+            self.assertEqual(set(placed), {("awfy", "i9-p-core")}, "the starved suite waited on Boat")
+            fallback = placed["awfy", "i9-p-core"]
+            starved = boat["awfy", "boat-zen5"]
+            self.assertEqual([fallback[key] for key in ("pool", "sha", "slot", "selected", "reservation")],
+                             ["bazelbox-04", sha, starved["slot"], starved["selected"], kiln["reservation"]])
+            waiting, _ = claimed(now + 1 + BACKOFF_SECONDS)
+            self.assertEqual(set(waiting), {("structures", "boat-zen5")}, "no fallback class: it waits on Boat")
+            self.assertTrue(schedule.finish(fallback["id"], "ok", now + 700, {"value": 1}))
+            self.assertTrue(schedule.finish(waiting["structures", "boat-zen5"]["id"], "ok", now + 700, {"value": 1}))
+
+            # The next slot asks Boat first. A refusal that clears within the hour stays on Boat.
+            schedule.select(sha, jobs, now + 3600, {sha: 0}, canonical=())
+            resumed, _ = claimed(now + 3600)
+            self.assertEqual(set(resumed), {("awfy", "boat-zen5"), ("structures", "boat-zen5")})
+            self.assertTrue(schedule.finish(resumed["awfy", "boat-zen5"]["id"], "deferred-capacity", now + 3601, busy))
+            retried, _ = claimed(now + 3601 + BACKOFF_SECONDS)
+            self.assertEqual(set(retried), {("awfy", "boat-zen5")})
 
 
 class PerfBoardPageTest(unittest.TestCase):
@@ -208,6 +263,66 @@ class PerfBoardPageTest(unittest.TestCase):
 
     def test_canary_waits_for_three_acquisitions_and_keeps_qualified_values(self):
         assert_canary_qualification(self)
+
+    def test_fallback_rows_never_enter_the_boat_baseline(self):
+        """Zen 5 and an i9 P-core count different instructions for one binary. A fallback row
+        that became the Boat series' baseline, or was judged against it, would report a
+        regression nobody wrote; an idle fallback class is not a stale board either."""
+        sys.path.insert(0, str(TOOLS))
+        from perf_board.page import Timing
+        from perf_board.render import publish
+        from perf_board_fixture import Feed, INSTRUCTIONS, suite
+
+        row = {"contract": "1" * 64, "rounds": 1, "engines": {"hirsel": {"toolchain": None}},
+               "metrics": {"instructions": dict(INSTRUCTIONS, gate={"percent": 2})}}
+        booked = suite({"mandelbrot": row})
+        booked["shards"]["main"]["hosts"] = ["boat-zen5", "i9-p-core"]
+        commits = [letter * 40 for letter in "abcd"]
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            feed = Feed(base / "state", {"awfy": booked})
+            timing = {
+                ("awfy", "main", "boat-zen5"): Timing.for_cadence(
+                    "hourly", initial_due="2026-11-30T08:00:00Z", next_due="2026-11-30T11:00:00Z"),
+                ("awfy", "main", "i9-p-core"): Timing.for_cadence(
+                    "hourly", initial_due="2026-11-30T08:00:00Z", standby=True),
+            }
+
+            def measure(generation, host, value):
+                feed.now = f"2026-11-30T09:0{generation}:00Z"
+                ticket = feed.ticket("awfy", commits[generation - 1], generation, commits[:generation - 1], host=host)
+                sample = feed.sample(ticket, "mandelbrot", "hirsel", feed.now, instructions=value)
+                feed.finish(ticket, [sample])
+                return ticket["attempt_id"]
+
+            def page():
+                publish(feed.store, feed.catalog, base / "board.md", timing=timing, evidence_root=base / "evidence")
+                return (base / "board.md").read_text()
+
+            feed.now = "2026-11-30T08:30:00Z"
+            page()
+            alerts = [json.loads(line) for line in (feed.store.base / "alerts/2026-11-30.jsonl").read_text().splitlines()]
+            self.assertEqual([alert["details"]["host_class"] for alert in alerts], ["boat-zen5"])
+
+            first = measure(1, "boat-zen5", 500)
+            measure(2, "i9-p-core", 900)
+            later = measure(3, "boat-zen5", 505)
+            again = measure(4, "i9-p-core", 905)
+            with feed.store.snapshot() as db:
+                baselines = dict(db.execute("""SELECT attempt_id, baseline_attempt_id FROM comparison
+                    WHERE row='mandelbrot' AND metric='instructions' AND baseline_attempt_id IS NOT NULL"""))
+                verdicts = {verdict for verdict, in db.execute("SELECT verdict FROM comparison")}
+            self.assertEqual(baselines[later], first)
+            self.assertNotIn(baselines[again], (first, later))
+            self.assertNotIn("regression", verdicts)
+
+            shown = page()
+            self.assertIn("1/1 fresh · boat-zen5 · next due 2026-11-30 11:00:00Z", shown)
+            self.assertIn("1/1 fresh · i9-p-core · fallback", shown)
+            labelled = {line.split(" | ")[2]: line.split(" | ")[-1]
+                        for line in shown.splitlines() if line.startswith("| awfy / mandelbrot |")}
+            self.assertEqual({value.split("]")[0]: label.split("<br>")[0] for value, label in labelled.items()},
+                             {"[505": "boat-zen5", "[905": "i9-p-core"})
 
 
 if __name__ == "__main__":

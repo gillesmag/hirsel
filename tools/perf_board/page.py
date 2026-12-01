@@ -49,10 +49,13 @@ class Timing:
     initial_due: str
     next_due: str | None = None
     tip_lag: int | None = None
+    # A fallback class is measured only while its primary class is out of starts,
+    # so its age is shown and never alerted.
+    standby: bool = False
 
     @classmethod
-    def for_cadence(cls, cadence, *, initial_due, next_due=None, tip_lag=None):
-        return cls(STALE_AFTER[cadence], initial_due, next_due, tip_lag)
+    def for_cadence(cls, cadence, *, initial_due, next_due=None, tip_lag=None, standby=False):
+        return cls(STALE_AFTER[cadence], initial_due, next_due, tip_lag, standby)
 
 
 @dataclass(frozen=True)
@@ -201,12 +204,12 @@ def _provenance(row):
         if arm is None:
             continue
         groups[(arm.commit[:8], arm.host_id, _utc(arm.measured_at))].append(engine)
-    lines = []
+    lines = [_text(row.host)]
     for provenance, engines in groups.items():
         names = ", ".join(PEERS.get(engine, engine.capitalize()) for engine in sorted(engines))
         prefix = f"{names} · " if len(groups) > 1 else ""
         lines.append(_text(prefix + " · ".join(provenance)))
-    return "<br>".join(lines) or EMPTY
+    return "<br>".join(lines)
 
 
 def _arm_cell(view, engine, root):
@@ -309,15 +312,19 @@ def markdown(rows, attempts, checks, now, *, directory, evidence_root):
         shown = [arm for arm in required if arm is not None]
         latest = max((arm.measured_at for view in group for arm in view.row.arms.values()), key=_datetime, default=None)
         cutoff = min((arm.measured_at for arm in shown), key=_datetime, default=None)
-        fresh = sum(engine in view.fresh for view in group for engine in view.row.required)
-        next_due = min((view.row.timing.next_due for view in group if view.row.timing.next_due),
-                       key=_datetime, default=None)
-        hosts = ", ".join(sorted({view.row.host for view in group}))
         incomplete = " · never complete" if len(shown) < len(required) else ""
-        summary.extend((
-            f"Measured through {_utc(cutoff)} · latest valid {_utc(latest)}{incomplete}",
-            f"{fresh}/{len(required)} fresh · {_text(hosts)} · next due {_utc(next_due)}",
-        ))
+        summary.append(f"Measured through {_utc(cutoff)} · latest valid {_utc(latest)}{incomplete}")
+        # Each machine label is its own series, so each counts its own fresh rows.
+        for host in sorted({view.row.host for view in group}):
+            labelled = [view for view in group if view.row.host == host]
+            fresh = sum(engine in view.fresh for view in labelled for engine in view.row.required)
+            total = sum(len(view.row.required) for view in labelled)
+            if all(view.row.timing.standby for view in labelled):
+                due = "fallback, measured while its primary class is out of starts"
+            else:
+                due = "next due " + _utc(min((view.row.timing.next_due for view in labelled
+                                              if view.row.timing.next_due), key=_datetime, default=None))
+            summary.append(f"{fresh}/{total} fresh · {_text(host)} · {due}")
         for slot, attempt in sorted(attempts.get(suite, {}).items()):
             reason = f" · {_text(attempt.reason)}" if attempt.reason else ""
             outstanding = f" · {attempt.outstanding} deliveries pending" if attempt.outstanding else ""
@@ -339,7 +346,7 @@ def markdown(rows, attempts, checks, now, *, directory, evidence_root):
     header = ["Section / row", "Metric", "Hirsel", *PEERS.values()]
     if extra:
         header.append("Other peers")
-    header.extend(("Worst matched gap", "Baseline Δ / flags", "SHA · host · measured UTC"))
+    header.extend(("Worst matched gap", "Baseline Δ / flags", "Machine · SHA · host · measured UTC"))
     align = ["---"] * len(header)
     align[2:6] = ["---:"] * 4
 

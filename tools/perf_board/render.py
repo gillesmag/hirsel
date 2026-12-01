@@ -116,7 +116,7 @@ def publish(store, catalog, destination, *, timing, evidence_root):
     with output.renderer_lock(store.base):
         now = wire.utc(store.clock())
         policies = {slot: {"initial_due": window.initial_due, "stale_after": window.stale_after}
-                    for slot, window in timing.items()}
+                    for slot, window in timing.items() if not window.standby}
         store.evaluate_freshness(catalog, policies, now=now)
         with store.snapshot() as db:
             snapshot = store.board_snapshot(catalog, db=db)

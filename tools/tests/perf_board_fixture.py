@@ -23,13 +23,15 @@ class Feed:
     def __init__(self, base, suites):
         self.now = "2026-11-30T07:59:00Z"
         self.store = Store(base, clock=lambda: self.now)
-        self.catalog = Catalog({"hosts": {"boat": {}}, "suites": suites})
+        classes = {host for section in suites.values() for shard in section["shards"].values()
+                   for host in shard["hosts"]}
+        self.catalog = Catalog({"hosts": {host: {} for host in sorted(classes)}, "suites": suites})
 
-    def ticket(self, suite, commit, generation, ancestors=(), shard="main"):
+    def ticket(self, suite, commit, generation, ancestors=(), shard="main", host="boat"):
         attempt_id = str(uuid4())
-        self.store.register_ticket(self.catalog, attempt_id, suite, shard, commit, "boat", generation,
+        self.store.register_ticket(self.catalog, attempt_id, suite, shard, commit, host, generation,
                                    self.now, ancestors=ancestors)
-        return self.store.claim(self.catalog, OWNER, suite, shard, commit, attempt_id=attempt_id)
+        return self.store.claim(self.catalog, OWNER, suite, shard, commit, host_class=host, attempt_id=attempt_id)
 
     def submit(self, event):
         return self.store.submit(OWNER, wire.canonical(event))
@@ -43,7 +45,8 @@ class Feed:
         row = self.catalog.shard(ticket["suite"], ticket["shard"])["rows"][name]
         metrics = {key: {"unit": row["metrics"][key]["unit"], "value": value} for key, value in values.items()}
         event = self.event(
-            ticket, "sample", row=name, engine=engine, cohort=ticket["cohort"], contract=row["contract"], host=HOST,
+            ticket, "sample", row=name, engine=engine, cohort=ticket["cohort"], contract=row["contract"],
+            host=HOST | {"class": ticket["host_class"]},
             rounds=row["rounds"], failures=0, started_at=measured_at, measured_at=measured_at, status="ok",
             evidence=f"{ticket['attempt_id']}/{engine}.json",
             pins={"toolchain": ticket["commit"]} if engine == "hirsel" else {}, metrics=metrics,

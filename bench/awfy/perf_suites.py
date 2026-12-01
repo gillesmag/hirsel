@@ -241,8 +241,8 @@ def check_affinity(request, raw):
         if request["host"]["id"] not in ("bazelbox-03", "bazelbox-04"):
             raise ValueError("Compile registry requires the four-core Kiln reservation")
     siblings = sibling_cpus(assigned)
-    if assigned | set(siblings) != reserved:
-        raise ValueError("worker reservation differs from guest-visible SMT topology")
+    if not assigned | set(siblings) <= reserved:
+        raise ValueError("worker measures a CPU or SMT sibling outside its reservation")
     facts = board_host.facts(assigned)
     facts["calibration"] = request["calibration"]
     facts["reserved_cpus"] = sorted(reserved)

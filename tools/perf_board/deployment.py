@@ -120,15 +120,23 @@ def compose(settings):
     hosts = settings["hosts"]
     manifest = json.loads(subprocess.check_output([ROOT / "tools/perf-check-worker", "--manifest"]))
     suites, jobs = {}, []
+
+    def book(suite, shard, owner, rows, job):
+        """Book the shard on its host class and, when the deployment names one, its fallback class."""
+        classes = [job["host"]]
+        placement = settings["fallbacks"].get(f"{suite}/{shard}")
+        if placement is not None:
+            route = settings["placements"][placement]
+            job = dict(job, fallback={key: route[key] for key in ("host", "resource", "reservation")})
+            classes.append(route["host"])
+        suites.setdefault(suite, {"owner": owner, "shards": {}})["shards"][shard] = {
+            "kind": "perf", "rows": rows, "hosts": classes}
+        jobs.append(dict(job, suite=suite, shard=shard, owner=owner))
+
     for suite, shard, owner, rows, job in language_plan(settings):
-        suites.setdefault(suite, {"owner": owner, "shards": {}})["shards"][shard] = {
-            "kind": "perf", "rows": rows, "hosts": [job["host"]]}
-        jobs.append(dict(job, suite=suite, shard=shard, owner=owner))
+        book(suite, shard, owner, rows, job)
     for suite, shard, rows, job in sr_plan(settings):
-        owner = "store-runner"
-        suites.setdefault(suite, {"owner": owner, "shards": {}})["shards"][shard] = {
-            "kind": "perf", "rows": rows, "hosts": [job["host"]]}
-        jobs.append(dict(job, suite=suite, shard=shard, owner=owner))
+        book(suite, shard, "store-runner", rows, job)
     for suite, shard, owner, policy, job in check_plan(settings, manifest):
         host = job["host"] if job else settings["placements"].get(
             "receipt-owner" if suite == "vopr" else "controller")["host"]

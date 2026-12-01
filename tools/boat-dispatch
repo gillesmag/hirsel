@@ -41,6 +41,10 @@ class StartUnavailable(ValueError):
     pass
 
 
+class DayStartsExhausted(StartUnavailable):
+    """Boat has no day start left for perf: no retry helps until the rolling day moves on."""
+
+
 class LawStartUnavailable(ValueError):
     pass
 
@@ -318,7 +322,8 @@ class LocalBudget:
                                     (day_limit if window == "day" else reported["limit"]) - reported["used"])
             if service_remaining <= 0:
                 if window == "day":
-                    raise unavailable(f"Boat daily start limit reached ({day_limit}){fallback}")
+                    raise (DayStartsExhausted if job_class == "perf" else unavailable)(
+                        f"Boat daily start limit reached ({day_limit}){fallback}")
                 raise unavailable(f"Boat {window} start limit reached{fallback}")
             remaining = service_remaining - ambiguous[window]
             if remaining <= 0:
@@ -344,14 +349,16 @@ class LocalBudget:
         ):
             raise StartUnavailable("Boat VOPR deferred to preserve start capacity for laws")
         if job_class == "perf":
-            if (day_remaining <= NIGHT_STARTS + LAW_DAY_RESERVE
-                    or hour_remaining <= 1 or minute_remaining <= 1 or active >= active_limit - 1):
+            if day_remaining <= NIGHT_STARTS + LAW_DAY_RESERVE:
+                raise DayStartsExhausted(f"Boat perf is out of day starts: the last "
+                                         f"{NIGHT_STARTS + LAW_DAY_RESERVE} are the laws' and the nightly VOPR's")
+            if hour_remaining <= 1 or minute_remaining <= 1 or active >= active_limit - 1:
                 raise StartUnavailable("Boat perf deferred to preserve shared start capacity")
             spent, live = self.db.execute("SELECT COUNT(CASE WHEN at > ? THEN 1 END), "
                                           "COUNT(CASE WHEN expires > ? THEN 1 END) FROM perf_starts",
                                           (now - self.DAY_SECONDS, now)).fetchone()
             if spent >= PERF_DAY_STARTS:
-                raise StartUnavailable(f"Boat perf reached {PERF_DAY_STARTS} starts in a rolling 24 hours")
+                raise DayStartsExhausted(f"Boat perf reached {PERF_DAY_STARTS} starts in a rolling 24 hours")
             if live >= PERF_ACTIVE:
                 raise StartUnavailable(f"Boat perf has {PERF_ACTIVE} live or unconfirmed VMs")
 
@@ -674,6 +681,9 @@ def main():
         parser.error("--ttl must leave room beyond --batch-seconds for setup and upload")
     try:
         return run(args, parser)
+    except DayStartsExhausted as error:
+        print(f"boat-dispatch: {error}", file=sys.stderr)
+        return os.EX_CANTCREAT
     except StartUnavailable as error:
         print(f"boat-dispatch: {error}", file=sys.stderr)
         return os.EX_TEMPFAIL
