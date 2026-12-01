@@ -128,6 +128,23 @@ fn inline_head(d: Inline[u8, 32], n: u64) -> Bytes {
     out
 }
 
+// RFC 4648 section 6 in lowercase digits, over the first 20 bytes of `d`: 160 bits are exactly
+// 32 digits, so there is no padding.
+fn push_base32lower_head(d: Inline[u8, 32], mut out: Bytes) {
+    let alphabet = string.as_bytes("abcdefghijklmnopqrstuvwxyz234567")
+    let mut bits: u16 = 0
+    let mut pending: u16 = 0
+    for i in 0u64 .. 20u64 {
+        bits = (bits << 8) | int.widen(d[i])
+        pending += 8
+        while pending >= 5 {
+            pending -= 5
+            list.push(mut out, alphabet[(bits >> pending) & 31])
+        }
+        bits &= (1u16 << pending) - 1
+    }
+}
+
 // launch.md "Identity":
 // "c" ‖ base32lower(HMAC-SHA256(S, "hirsel.place.v1" ‖ len32(key) ‖ key)[0..20]).
 fn place_key(secret: Bytes, key: Bytes) -> String {
@@ -139,16 +156,9 @@ fn place_key(secret: Bytes, key: Bytes) -> String {
         std.hmac.add_byte(mut m, int.narrow((n >> (8u64 * i)) & 255u64))
     }
     std.hmac.add(mut m, key, 0u64, n)
-    let digits = std.base32.encode(inline_head(std.hmac.finish(m), 20u64), false)
     let mut out: Bytes = list.with_capacity(33u64)
     list.push(mut out, b'c')
-    for d in digits {
-        if d >= b'A' && d <= b'Z' {
-            list.push(mut out, d + 32u8)
-        } else {
-            list.push(mut out, d)
-        }
-    }
+    push_base32lower_head(std.hmac.finish(m), mut out)
     result.unwrap(string.from_utf8(take out))
 }
 
