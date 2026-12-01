@@ -144,7 +144,7 @@ pub fn main(directory: Dir, web: Dir, net: Net, clock: Clock, random: Random, ta
         return Ok(())
     }
     runner.store_place(process, errors, tasks, scoped fn() -> Result[runner.PlaceConfig[
-        jwtbind.PublicGrant, Tables, jwtbind.PublicGrant], runner.MainError] waits {
+        jwtbind.PublicGrant, Tables, jwtbind.PublicGrant], runner.MainError] {
         configuration(directory, web, net, clock, random, tasks, args, trace_sink)
     })
 }
@@ -170,7 +170,7 @@ fn serving(mut config: runner.PlaceConfig[jwtbind.PublicGrant, Tables, jwtbind.P
 // What an install and serving share.
 fn configuration(directory: Dir, web: Dir, net: Net, clock: Clock, random: Random, tasks: Tasks,
     args: Args, trace_sink: Telemetry) -> Result[runner.PlaceConfig[jwtbind.PublicGrant, Tables, jwtbind.PublicGrant],
-    runner.MainError] waits {
+    runner.MainError] {
     let selected = runner.launch_selection(args) ?=> Usage
     let verifier = auth.local_verifier(clock)
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
