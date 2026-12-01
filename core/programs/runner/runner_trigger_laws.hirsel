@@ -382,6 +382,73 @@ fn journal_test_run_due_once(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     }
 }
 
+// G2: a trigger names a `transact_via_recovered` entry through `triggers.transact_via`. The
+// adapter hands `trigger_via_app` the configured author's subject byte, and the body writes
+// `base + digit` to effect 0 and that byte to effect 1, where `base` is the descriptor's.
+type TriggerVia: shareable + send {
+    body: StaticFn[fn(mut store.Tx, TriggerLawTables, u64, take u64, u64) -> Result[u64, u64]],
+    base: u64
+}
+
+fn trigger_via_run(mut tx: store.Tx, h: TriggerLawTables, author: Caller, take digit: u64,
+    d: TriggerVia) -> Result[u64, u64] {
+    let who: u64 = int.widen(author.subject[0])
+    (code.callable(d.body))(mut tx, h, who, take digit, d.base)
+}
+
+fn trigger_via_app(mut tx: store.Tx, h: TriggerLawTables, who: u64, take digit: u64, base: u64) ->
+    Result[u64, u64] {
+    result.unwrap(store.put(mut tx, h.effects, 0u64, base + digit))
+    result.unwrap(store.put(mut tx, h.effects, 1u64, who))
+    Ok(base + digit)
+}
+
+fn trigger_via_places(mut reg: Registry[TriggerContext, TriggerLawTables]) -> Result[(),
+    RegisterError] {
+    use_trigger_tables(mut reg, fn(h: TriggerLawTables) -> triggers.Tables {
+        clone(h.triggers)
+    })
+    transact_via_recovered(mut reg, code.describe(trigger_via_app), TriggerVia(body: code.describe(
+        trigger_via_app), base: 500u64), trigger_via_run, 131072u64, DEFAULT_STEPS)
+}
+
+// The armed row runs the via entry once, with the descriptor's base (500) and the configured
+// author's subject byte (7): effect 0 is 501 and effect 1 is 7.
+pub fn journal_law_trigger_via(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
+    let dir = triggers.law_directory(d)
+    let mut db = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
+    let h = result.unwrap(store.bind_declaration(mut db, Migrate, trigger_law_schema))
+    let reg = result.unwrap(placed(code.describe(trigger_via_places), 1048576u64))
+    let target: triggers.Entry[u64] = result.unwrap(triggers.transact_via(code.describe(
+        trigger_via_app), trigger_via_run))
+    let mut allowed = triggers.empty_entries()
+    result.unwrap(triggers.allow(mut allowed, target))
+    let armed = store.run(mut db, None, (store.copy_env(h), store.copy_env(target), store.copy_env(
+        allowed)), fn(mut tx, call_env) -> Result[triggers.Id, triggers.Error] {
+        triggers.write(mut tx, call_env.0 .triggers, call_env.2, call_env.1, 1u64, AfterCommit)
+    })
+    result.unwrap(store.durable(mut db, result.unwrap(trigger_commit(take armed)).ticket))
+    let mut subject: Bytes = list.new()
+    list.push(mut subject, 7u8)
+    let config = TriggerConfig(entries: take allowed, author: store.Caller(issuer: 2u8,
+        subject: take subject))
+    let ran = result.unwrap(run_due_triggers(mut db, reg, h, config)) == 1u64
+    let reader = result.unwrap(store.reader(db, 0u64))
+    let value = result.unwrap(store.get(reader, store.snapshot(db), h.effects, 0u64))
+    let who = result.unwrap(store.get(reader, store.snapshot(db), h.effects, 1u64))
+    result.unwrap(store.close(take db))
+    ran && value == Some(501u64) && who == Some(7u64)
+}
+
+@test
+fn journal_test_trigger_via(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), ()] waits {
+    if journal_law_trigger_via(d, c, r, tasks) {
+        Ok(())
+    } else {
+        Error(())
+    }
+}
+
 fn trigger_law_entry_key() -> Result[Bytes, std.codec.EncodeError] {
     let args: std.codec.Codec[u64] = std.codec.of()
     let returned: std.codec.Codec[Result[u64, u64]] = std.codec.of()

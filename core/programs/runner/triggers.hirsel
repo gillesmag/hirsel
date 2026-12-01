@@ -218,6 +218,13 @@ pub fn transact[H, A: codec, R, E](f: StaticFn[fn(mut store.Tx, H, store.Caller,
     entry(f, false)
 }
 
+/// The entry a `transact_via_*` registration names: `definition` with the argument `run`
+/// takes. The registration carries the descriptor and runs the body with the trigger's Caller.
+pub fn transact_via[F, H, Env, A: codec, R, E](definition: StaticFn[F], run: fn(mut store.Tx, H,
+    store.Caller, take A, Env) -> Result[R, E]) -> Result[Entry[A], std.codec.EncodeError] {
+    entry(definition, false)
+}
+
 pub fn emitting[H, A: codec, R, E](f: StaticFn[fn(mut runner.EventTx, H, store.Caller, take A) ->
     Result[R, E]]) -> Result[Entry[A], std.codec.EncodeError] {
     entry(f, false)

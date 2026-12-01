@@ -487,6 +487,49 @@ fn test_query_as_caller(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
     }
 }
 
+// query_as_via_caller (G1): the same caller-scoped subscriptions through `query_as_via`. A and
+// B (subject bytes 1 and 2) subscribe `mine_via`, which covers keys from subject byte plus the
+// descriptor's shift (2): A from 3, B from 4. Each image is worked out by hand from the writes.
+// - Subscribe: W wrote key 3 at 2. A's image is {3}; B's is empty.
+// - Rerun: W writes key 0 at 3, which both runs read, then key 4 at 4. A's image is {3, 4} and
+//   B's is {4}.
+fn drive_query_as_via_caller(take d: Drive) -> () waits {
+    let w = conn(d, 1u64)
+    put_at(w, d.clock, 0u64, 3u64)
+    let a: Conn = Held(runner.fixture_owner(d.post, subject_caller(1u8)))
+    let b: Conn = Held(runner.fixture_owner(d.post, subject_caller(2u8)))
+    subscribe(a, 1u32, k_mine_via())
+    subscribe(b, 1u32, k_mine_via())
+    let mut ia = Image(rows: map.new(), at: 0u64, completes: 0u64)
+    let mut ib = Image(rows: map.new(), at: 0u64, completes: 0u64)
+    image_at(a, mut ia, 2u64, 1u64, key_list(Some(3u64), None), string.from(
+        "query_as_via: A's initial image is {3} at 2"))
+    image_at(b, mut ib, 2u64, 1u64, list.new(), string.from(
+        "query_as_via: B's initial image is empty at 2"))
+    put_at(w, d.clock, 1u64, 0u64)
+    put_at(w, d.clock, 2u64, 4u64)
+    image_at(a, mut ia, 4u64, 1u64, key_list(Some(3u64), Some(4u64)), string.from(
+        "query_as_via: A's image after the rerun is {3, 4} at 4"))
+    image_at(b, mut ib, 4u64, 1u64, key_list(Some(4u64), None), string.from(
+        "query_as_via: B's image after the rerun is {4} at 4"))
+    hang(take a)
+    hang(take b)
+    hang(take w)
+}
+
+pub fn law_query_as_via_caller(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
+    served(c, r, tasks, n, drive_query_as_via_caller)
+}
+
+@test
+fn test_query_as_via_caller(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
+    if law_query_as_via_caller(c, r, tasks, n) {
+        Ok(())
+    } else {
+        Error(())
+    }
+}
+
 pub fn law_publisher_never_blocks(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool waits {
     served(c, r, tasks, n, drive_publisher_never_blocks)
 }

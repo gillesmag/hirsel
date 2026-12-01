@@ -164,7 +164,9 @@ fn place_with_hung_steps(mut r: Calls, steps: u64) -> Result[(), runner.Register
     runner.transact_recovered(mut r, code.describe(hung), 65536u64, steps)?
     runner.compute(mut r, code.describe(answer), 65536u64, runner.DEFAULT_STEPS)?
     runner.query(mut r, code.describe(everything), query_slots()?, 65536u64, runner.DEFAULT_STEPS)?
-    runner.query_as(mut r, code.describe(mine), query_slots()?, 65536u64, runner.DEFAULT_STEPS)
+    runner.query_as(mut r, code.describe(mine), query_slots()?, 65536u64, runner.DEFAULT_STEPS)?
+    runner.query_as_via(mut r, code.describe(mine_low), MineVia(body: code.describe(mine_low),
+        shift: MINE_VIA_SHIFT), mine_via, query_slots()?, 65536u64, runner.DEFAULT_STEPS)
 }
 
 // subs_wired's query: keys 0 to 1,000 of "data".
@@ -181,6 +183,27 @@ fn mine(tx: store.Tx, h: Hd, caller: runner.Caller, take _arg: u32) -> Result[ru
     runner.table_answer("data", h.t, Included(low), Included(1000u64))
 }
 
+// query_as_via_caller's entry: an access-module shape. `mine_via` reads the Caller and hands
+// `mine_low` only a key derived from it, shifted by the descriptor's `shift`, so the
+// descriptor's value and each session's own Caller both reach the body.
+type MineVia: shareable + send {
+    body: StaticFn[fn(store.Tx, Hd, u64, take u32) -> Result[runner.Answer[()], Capacity]],
+    shift: u64
+}
+
+const MINE_VIA_SHIFT: u64 = 2u64
+
+fn mine_via(tx: store.Tx, h: Hd, caller: runner.Caller, take arg: u32, d: MineVia) -> Result[
+    runner.Answer[()], Capacity] {
+    let low: u64 = int.widen(caller.subject[0])
+    (code.callable(d.body))(tx, h, low + d.shift, take arg)
+}
+
+fn mine_low(tx: store.Tx, h: Hd, low: u64, take _arg: u32) -> Result[runner.Answer[()], Capacity] {
+    let _ = store.fetch(tx, h.t, 0u64)
+    runner.table_answer("data", h.t, Included(low), Included(1000u64))
+}
+
 fn query_key(id: View[Bytes]) -> Bytes {
     let result_schema = result.unwrap(runner.query_result_schema(std.codec.of_unit(), result.unwrap(
         query_slots())))
@@ -190,6 +213,10 @@ fn query_key(id: View[Bytes]) -> Bytes {
 
 fn k_mine() -> Bytes {
     query_key(code.identity(code.describe(mine)))
+}
+
+fn k_mine_via() -> Bytes {
+    query_key(code.identity(code.describe(mine_low)))
 }
 
 fn k_everything() -> Bytes {

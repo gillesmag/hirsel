@@ -98,8 +98,8 @@ pub fn room[G: send, H: shareable + inert + send, A: codec, S: codec, M: codec](
     }
     let definition = RoomEntry(bounds, arg_limit, state_schema: take state_schema,
         message_schema: take message_schema, codecs: take make, hooks: room_hooks, index)
-    register_query(mut r, As(admit), take declarations, store.copy_env, n, steps, Some(
-        take definition))
+    register_query(mut r, admit, admit, as_query, true, take declarations, store.copy_env, n, steps,
+        Some(take definition))
 }
 
 fn room_live_minimum(state: u32, message: u32) -> u64 {

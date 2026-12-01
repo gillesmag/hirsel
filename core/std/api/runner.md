@@ -1,7 +1,7 @@
 # Runner
 
 Package `runner`, module `runner`, implements the entries of a place as a library:
-`Registry[G, H]`, `compute`, `granted`, `transact`, `query`/`query_as`, `describe`,
+`Registry[G, H]`, `compute`, `granted`, `transact`, `query`/`query_as`/`query_as_via`, `describe`,
 `operate`, wire serving, triggers, and cold-wake/deploy lifecycles.
 
 To use `runner`, add `runner = { major = 1 }` under `[dependencies]` in
@@ -262,8 +262,14 @@ conversion shares those limits. A `count` query returns `Answer { value: n, cove
 covers() }`; a list query returns `Answer { value: (), covers }`, whose value costs
 0 bytes.
 
+`query_as_via(mut r, definition, descriptor, run, slots, n, s)` is `query_as` in the
+`transact_via_recovered` shape: `definition` names the view, and `run` is
+`fn(Tx, H, Caller, take A, Env) -> Result[Answer[R], Capacity]` and gets the subscribing
+Caller and `descriptor` at every run. An application's access module uses it so query
+bodies take a `Principal` it mints from the Caller, never a raw Caller.
+
 Subscriptions with the same key and argument bytes share one **view**, and for
-`query_as` only when the Callers' bytes are equal too. A view runs once per round,
+`query_as` and `query_as_via` only when the Callers' bytes are equal too. A view runs once per round,
 encodes its group once and splices it into every subscriber's frame; each subscriber
 is still charged the full read set and cover, so sharing never changes admission. A
 Subscribe joins a live view's current image without a run. The publisher keeps each
@@ -522,7 +528,10 @@ settles the rows already in its store: cancels and holds run, and a row whose en
 gone is consumed `Gone`.
 
 A transaction uses `triggers.write(mut tx, tables, entries, target, arg, when)`
-with a typed entry reference from `triggers.transact` or `triggers.granted`.
+with a typed entry reference from `triggers.transact`, `triggers.transact_via` or
+`triggers.granted`. `triggers.transact_via(definition, run)` names an entry registered with
+`transact_via_recovered` or `transact_via_unrecovered`, so a trigger body behind an access
+module takes a `Principal` instead of a raw Caller.
 The configured list and the registry control which paths the head can dispatch.
 Use `AfterCommit` or `At(T)`, where T is in the units of `store.CallInfo.at`.
 Read the terminal result by trigger identity with `triggers.outcome` on a
