@@ -277,6 +277,10 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                 let _ = channel.try_send(host_result, take exported)
                 continue
             },
+            Some(SnapshotCommand(take host_result)) => {
+                let _ = channel.try_send(host_result, head_snapshot(head.db))
+                continue
+            },
             Some(BackupCommand(take command)) => {
                 let BackupCommand(target: target, attempt: take attempt, answer: take host_result) =
                     box.unbox(take command)
@@ -547,4 +551,8 @@ pub type UpkeepCounts: shareable + send {
     walks: u64,
     walk_findings: u64,
     projected: u64
+}
+
+fn drain_window(window: Option[DrainWindow]) -> Option[DrainWindow] {
+    window
 }

@@ -156,7 +156,10 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
             disposal),
         BackupAsk(_) if !h.binds_sent => refuse(mut h, conn, BusyClass,
             "the host is reconciling with the launcher"),
-        BackupAsk(name) => backup_ask(mut h, conn, name, mut out),
+        BackupAsk(name) => backup_ask(mut h, conn, name, false, mut out),
+        SnapshotAsk(_) if !h.binds_sent => refuse(mut h, conn, BusyClass,
+            "the host is reconciling with the launcher"),
+        SnapshotAsk(name) => backup_ask(mut h, conn, name, true, mut out),
     }
     notify(mut h)
     drain_later(mut h, mut out)

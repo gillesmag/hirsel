@@ -142,6 +142,7 @@ pkg_v1.Package(
             ("runner-event-reopen-law.hirsel", "runner"),
             ("runner-dev-identity-law.hirsel", "runner"),
             ("runner-backup-law.hirsel", "runner"),
+            ("runner-snapshot-law.hirsel", "runner"),
             ("operate_budget_law.hirsel", "runner"),
             ("sizes_law.hirsel", "runner_laws"),
             ("steps_laws.hirsel", "steps"),

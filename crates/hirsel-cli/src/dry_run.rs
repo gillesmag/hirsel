@@ -50,12 +50,15 @@ fn execute(
     let name = invocation.command.name;
     let usage = match name {
         "store rehearse" => "store rehearse DIR|--snapshot FILE --release EXE",
-        "store snapshot" => "store snapshot [DIR] --release EXE -o FILE",
+        "store snapshot" => {
+            "store snapshot [DIR] --release EXE -o FILE | store snapshot --state DIR --group NAME -o FILE"
+        }
         "store verify" => "store verify DIR --release EXE",
         _ => "store repair DIR --release EXE",
     };
     let usage_error = || -> Error { format!("usage: hirsel {usage}").into() };
     let (mut executable, mut snapshot, mut output) = (None, None, None);
+    let (mut state, mut group) = (None, None);
     let store = invocation.positional.map(PathBuf::from);
     for option in invocation.options {
         let (destination, value) = match option {
@@ -63,12 +66,26 @@ fn execute(
             Opt::StoreRelease(value) => (&mut executable, value),
             Opt::StoreSnapshot(value) => (&mut snapshot, value),
             Opt::Output(value) => (&mut output, value),
+            Opt::HostState(value) => (&mut state, value),
+            Opt::GroupName(value) => (&mut group, value),
             _ => return Err(usage_error()),
         };
         if destination.is_some() {
             return Err(usage_error());
         }
         *destination = Some(PathBuf::from(value));
+    }
+    if state.is_some() || group.is_some() {
+        // A served group's snapshot, taken by its serving place over the host's operator socket.
+        return match (name, &store, executable, snapshot, state, group, output) {
+            ("store snapshot", None, None, None, Some(state), Some(group), Some(output))
+                if invocation.arguments.is_empty() =>
+            {
+                let group = group.to_str().ok_or_else(usage_error)?;
+                super::store_cli::online_snapshot(&state, group, &output)
+            }
+            _ => Err(usage_error()),
+        };
     }
     let Some(executable) = executable else {
         return Err(usage_error());

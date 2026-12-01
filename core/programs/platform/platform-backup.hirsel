@@ -4,6 +4,9 @@
 // to that place without stopping it and relays `PlaceBackedUp` back as `BackupAnswer`.
 // When the registered group is cold (no running serving child), the host answers
 // `BackupOfflineAnswer(g.store)` so the CLI backs up the stopped store directly.
+// `SnapshotAsk(name)` takes the same slot: the host forwards `HostSnapshot` and relays
+// `PlaceSnapshot(bytes)` as `SnapshotAnswer`. A cold group's snapshot is refused with
+// its store path, which `hirsel store snapshot DIR --release EXE` reads offline.
 fn empty_vol() -> Vol {
     Vol(run: None, cut: None, count: 0u64, retry_at: None, failing: false,
         failed_before_ready: None, last: string.new(), reprobe: false, cause: None, deposed: None,
@@ -28,6 +31,8 @@ type BackupWait {
     incarnation: u64,
     gen: u64,
     attempt: launcher.Attempt,
+    // A catalog snapshot, not a backup.
+    snapshot: bool,
 }
 
 fn backup_of(h: Host, name: String) -> Option[BackupWait] {
@@ -43,7 +48,8 @@ fn set_backup(mut h: Host, name: String, take b: Option[BackupWait]) {
     vol_put(mut h, name, take v)
 }
 
-fn backup_ask(mut h: Host, conn: u64, name: String, mut out: List[launcher.Request]) waits {
+fn backup_ask(mut h: Host, conn: u64, name: String, snapshot: bool, mut out: List[
+    launcher.Request]) waits {
     let g = match group_row(h, name) {
         Ok(Some(_)) if registering(h, name) => {
             refuse(mut h, conn, UnknownGroupClass, "the group is still registering")
@@ -74,11 +80,17 @@ fn backup_ask(mut h: Host, conn: u64, name: String, mut out: List[launcher.Reque
             h.next_backup += 1u64
             let a = launcher.Attempt(hi: 1u64, lo: seq)
             set_backup(mut h, name, Some(BackupWait(conn: conn, incarnation: g.incarnation,
-                gen: gen, attempt: a)))
-            list.push(mut out, Command(child_of(name, g.incarnation, gen), HostBackup(attempt_bytes(
-                a))))
+                gen: gen, attempt: a, snapshot: snapshot)))
+            let command: runner.HostCommand = if snapshot {
+                HostSnapshot
+            } else {
+                HostBackup(attempt_bytes(a))
+            }
+            list.push(mut out, Command(child_of(name, g.incarnation, gen), take command))
         },
         Some(_) => refuse(mut h, conn, BusyClass, "the group's serving place is starting"),
+        None if snapshot => refuse(mut h, conn, ConflictClass,
+            "the group has no serving place; snapshot its stopped store at \(g.store) offline"),
         None => say(mut h, conn, BackupOfflineAnswer(string.from(g.store)), true),
     }
 }
@@ -92,7 +104,12 @@ fn backup_placed(mut h: Host, name: String, incarnation: u64, gen: u64, reply: r
         return false
     }
     match reply {
-        PlaceBackedUp(hi, lo, head, export) => {
+        PlaceSnapshot(taken) if b.snapshot => {
+            set_backup(mut h, name, None)
+            say(mut h, b.conn, SnapshotAnswer(group_of(name, incarnation), clone(taken)), true)
+            true
+        },
+        PlaceBackedUp(hi, lo, head, export) if !b.snapshot => {
             set_backup(mut h, name, None)
             if export_name(export) {
                 say(mut h, b.conn, BackupAnswer(group_of(name, incarnation), hi, lo, head,

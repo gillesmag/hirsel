@@ -59,3 +59,33 @@ fn host_backup(head: Sender[HeadInput], scratch: Dir, attempt: Bytes) -> HostRep
         },
     }
 }
+
+// `hirsel store snapshot --state DIR --group NAME` (STORE-SPEC §1.2 "The catalog
+// snapshot"): the head takes the catalog snapshot of its Store, a read at its
+// head, and the place answers its codec bytes. Writes go on around it.
+fn host_snapshot(head: Sender[HeadInput]) -> HostReply waits {
+    let response = host_head(head, scoped fn(take answer: Sender[Result[Bytes, store.Error]]) ->
+        Result[HeadInput, Capacity] {
+        Ok(SnapshotCommand(take answer))
+    })
+    match take response {
+        Some(Ok(take taken)) => PlaceSnapshot(take taken),
+        Some(Error(why)) => {
+            let mut line = string.new()
+            push_store_error(mut line, why)
+            PlaceRefused(take line)
+        },
+        None => PlaceRefused("Busy"),
+    }
+}
+
+// The codec bytes of the head's catalog snapshot, with the Describe layout
+// version of the Store's activation.
+fn head_snapshot(db: store.Db) -> Result[Bytes, store.Error] waits {
+    let layout = store_describe_version(db)?
+    let taken = store.catalog_snapshot(db, layout)?
+    let snapshot_codec: std.codec.Codec[store.CatalogSnapshot] = std.codec.of()
+    let mut out: Bytes = list.new()
+    std.codec.encode(snapshot_codec, mut out, taken) ?=> |_| Missing("catalog snapshot output")
+    Ok(take out)
+}

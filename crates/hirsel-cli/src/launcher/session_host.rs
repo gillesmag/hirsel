@@ -53,6 +53,7 @@ impl Wire for HostCommand {
                 w.u64(*max_pause_ms);
             }
             Self::Published => w.u32(7),
+            Self::Snapshot => w.u32(8),
         }
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -73,6 +74,7 @@ impl Wire for HostCommand {
                 max_pause_ms: r.u64()?,
             },
             7 => Self::Published,
+            8 => Self::Snapshot,
             _ => return Err(malformed("host command tag")),
         })
     }
@@ -144,6 +146,7 @@ impl Wire for HostReply {
                 w.u64(*epoch);
                 w.bytes(holder);
             }
+            Self::Snapshot(bytes) => (w.u32(15), w.bytes(bytes)).1,
         }
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -173,6 +176,7 @@ impl Wire for HostReply {
             12 => Self::BackedUp(r.u64()?, r.u64()?, r.u64()?, r.string()?),
             13 => Self::Deposed(r.u64()?, r.bytes()?),
             14 => Self::WakeReport(r.option(Reader::u64)?),
+            15 => Self::Snapshot(r.bytes()?),
             _ => return Err(malformed("host reply tag")),
         })
     }

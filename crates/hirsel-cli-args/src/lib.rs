@@ -281,8 +281,8 @@ commands! {
         [PreviewStatus] Store(StoreOption), One: HELP, Json as Once;
     "store rehearse", "store rehearse DIR|--snapshot FILE --release EXE [-- arguments...]", "Preview a candidate’s migration against a store or its catalog snapshot.";
         [Rehearsal] Store(StoreOption), Tail: HELP, StoreRelease, StoreSnapshot as Once, Json;
-    "store snapshot", "store snapshot [DIR] --release EXE -o FILE", "Write the catalog snapshot of a copy of the store at DIR, or with no DIR of the release's own schema, to FILE.";
-        Store(StoreOption), One: HELP, StoreRelease as Once, Output as Once;
+    "store snapshot", "store snapshot [DIR] --release EXE -o FILE | store snapshot --state DIR --group NAME -o FILE", "Write the catalog snapshot of a copy of the store at DIR, of the release's own schema, or of a served group's store taken by its running host, to FILE.";
+        Store(StoreOption), One: HELP, StoreRelease as Once, Output as Once, HostState as Once, GroupName as Once;
     "store", "store <inspect|stats|verify|repair|backup|restore|rehearse|snapshot|archive>", "Inspect, verify, repair, back up or restore a store.";
         Simple(NoOption), Namespace: HELP;
     "store inspect", "store inspect DIR", "List the store's tables, indexes (kind, state, revision), cells and logs, beside a live writer.";

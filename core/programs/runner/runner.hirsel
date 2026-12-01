@@ -1450,7 +1450,7 @@ pub type HeadInput: send = RunRequest(Req) | RunRequests(List[Req]) | RetireCall
     | CheckHeadIdle | SyncWake | ParkWake | RecoveryTick | StoreUnhealthy | InboxEnded
     | ReadStreamTime(Sender[StreamTime]) | BackupCommand(Box[BackupCommand]) | ReleaseExport(Bytes,
     Sender[()]) | OpenSession(Box[SessionOpen]) | CloseSession(Box[SessionClose]) | StageGeneration
-    | ClockWake(u64)
+    | ClockWake(u64) | SnapshotCommand(Sender[Result[Bytes, store.Error]])
 
 pub type StreamTime: send {
     now_ms: u64,
@@ -1486,7 +1486,7 @@ pub type KeepImport: send {
 pub type HostCommand: codec + send = HostExport(Bytes, bool) | HostImport(Bytes, Bytes, Bytes,
     Bytes) | HostCutover(Bytes, Bytes, u64, bool) | HostAbort(Bytes, Option[Bytes])
     | HostStoreAccepted | HostBackup(Bytes) | HostStage(Bytes, Bytes, String, u64, u64, u64, Bytes,
-    u64) | HostPublished
+    u64) | HostPublished | HostSnapshot
 
 pub type PlaceReady: codec + send {
     version: u64,
@@ -1501,7 +1501,8 @@ pub type HostReply: codec + send = PlaceOpened(PlaceReady) | PlaceCurrent(u64, B
     | PlaceRefused(String) | PlaceExported(u64, String) | PlaceImported(Bytes, ImportedMigration)
     | PlaceInstalled(u64, bool) | PlaceDrift | PlaceAborted | PlaceUncertain | PlaceWriteAck(u64)
     | PlaceStoreMismatch(u64, u64, u64, u64) | PlaceInstallRefused(InstallRefusal) | PlaceBackedUp(
-    u64, u64, u64, String) | PlaceDeposed(u64, Bytes) | WakeReport(Option[u64])
+    u64, u64, u64, String) | PlaceDeposed(u64, Bytes) | WakeReport(Option[u64]) | PlaceSnapshot(
+    Bytes)
 
 pub type InstallRefusal: codec + send = InstallHeld | InstallStore | InstallPlace | InstallMigration
     | InstallCurrent | InstallIdentity | InstallCapacity | InstallConfig | InstallWrongVersion(u64)
@@ -1571,6 +1572,7 @@ fn host_reader(take reader: HostReader) -> () waits {
                 continue
             },
             HostBackup(attempt) => host_backup(head, scratch, attempt),
+            HostSnapshot => host_snapshot(head),
             HostStage(revision, digest, target, store_hi, store_lo, activation, predecessor,
                 pause_ms) => {
                 let (publish_to, published): (Sender[()], Receiver[()]) = channel.new(1u64)
@@ -1718,10 +1720,6 @@ fn closing_at(drain: Latest[Option[DrainWindow]], clock: Clock) -> bool {
         Some(window) => host.mono_ns(clock) >= window.admission,
         None => false
     }
-}
-
-fn drain_window(window: Option[DrainWindow]) -> Option[DrainWindow] {
-    window
 }
 
 fn head_next(inbox: Receiver[HeadInput], waiting: bool) -> Option[HeadInput] waits {

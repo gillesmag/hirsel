@@ -150,7 +150,8 @@ pub type DeployPlan: codec + send {
 }
 
 // One operator request. Tags: 0 Begin, 1 Data, 2 EndInput, 3 Confirm, 4 Status,
-// 5 ResolvePin, 6 LookupGroup, 7 Register, 8 Decide, 9 Backup (operator.sock only).
+// 5 ResolvePin, 6 LookupGroup, 7 Register, 8 Decide, 9 Backup (operator.sock only), …,
+// 22 Snapshot.
 pub type Ask: codec + send =
 // Begin pins the observed group and input. Foreign and Exec lines name the requested
 // bindings. A nonempty display still needs a decision and byte-exact confirmation.
@@ -193,6 +194,9 @@ BeginAsk(Bytes, Precondition, BeginInput, List[String], List[String], bool)
 // (RUNNER-SPEC §14.12.2), relayed by the host's Fleet link endpoint. The host verifies it
 // under its pinned Fleet key, wakes the group, and answers as Node.
     | AssignAsk(String, u64, u64, u64, Bytes)
+// Snapshot(group): the catalog snapshot of the named group's store, taken by its running
+// serving place at its Store's head while it serves (STORE-SPEC §1.2 "The catalog snapshot").
+    | SnapshotAsk(String)
 
 // Place slots a move of `group` holds on this node at `generation` (§14.12.3).
 pub type NodeReservation: codec + send {
@@ -417,7 +421,7 @@ pub type Phase: codec + send = AwaitInput(launcher.Attempt) | AdmittingPhase(lau
     | AwaitDecision(Decision) | RetiringPhase | RetiredPhase | AwaitStorePhase(Report)
 
 // One host reply. Tags: 0 State, 1 Need, 2 Display, 3 Pin, 4 Error, 5 GroupInfo, 6 Part,
-// 7 Backup, 8 BackupOffline.
+// 7 Backup, 8 BackupOffline, …, 17 Snapshot.
 pub type Answer: codec + send =
 // State(D, group, input, phase): a committed snapshot.
 StateAnswer(Bytes, launcher.Group, Input, Phase)
@@ -437,6 +441,8 @@ StateAnswer(Bytes, launcher.Group, Input, Phase)
     | PlanAnswer(DeployPlan, Bytes) | WorkloadsAnswer(List[Workload], Option[String])
     | WorkloadAnswer(Workload) | EventsAnswer(EventPage) | HistoricalAnswer(Precondition, Bytes)
     | NodeAnswer(Node)
+// Snapshot(group, bytes): the codec bytes of the group's `store.CatalogSnapshot`.
+    | SnapshotAnswer(launcher.Group, Bytes)
 
 pub fn terminal(p: Phase) -> bool {
     match p {

@@ -1,0 +1,129 @@
+// Live catalog snapshot law (STORE-SPEC §1.2 "The catalog snapshot"): `host_snapshot`
+// asks a live `serve_head` that is taking writes for its Store's catalog snapshot. The
+// oracle is `catalog_snapshot` at a quiescent point: the head is stopped and the store
+// closed to writes. A snapshot taken after every write equals it byte for byte. One taken
+// between the writes differs only in the table's row count, which is exactly the writes
+// the head had committed when it read its head.
+fn snapshot_law_write(mut tx: store.Tx, rows: store.Table[u64, u64], _author: Caller,
+    take key: u64) -> Result[(), u64] {
+    result.unwrap(store.put(mut tx, rows, key, key + 1))
+    Ok(())
+}
+
+type SnapshotLawDrive: send {
+    to_head: Sender[HeadInput],
+    requests: List[Req],
+    half: u64,
+}
+
+// Sends the first half of the writes, takes a snapshot, sends the rest, takes another,
+// then stops the head.
+fn snapshot_law_drive(take drive: SnapshotLawDrive) -> (HostReply, HostReply) waits {
+    let SnapshotLawDrive(to_head: take to_head, requests: take requests, half: half) = take drive
+    let mut at = 0u64
+    let mut middle: Option[HostReply] = None
+    for take req in take requests {
+        if at == half {
+            middle = Some(host_snapshot(to_head))
+        }
+        result.unwrap(channel.send(to_head, RunRequest(take req)))
+        at += 1u64
+    }
+    let last = host_snapshot(to_head)
+    result.unwrap(channel.send(to_head, HeadFinish))
+    let Some(take first) = take middle else {
+        fail("the drive took no snapshot between the writes")
+    }
+    (take first, take last)
+}
+
+fn snapshot_law_decode(take reply: HostReply, what: String) -> store.CatalogSnapshot {
+    let PlaceSnapshot(take taken) = take reply else {
+        fail("a live snapshot was refused: \(what)")
+    }
+    let snapshot_codec: std.codec.Codec[store.CatalogSnapshot] = std.codec.of()
+    let Ok(decoded) = std.codec.decode(snapshot_codec, taken) else {
+        fail("a live snapshot's bytes are not a CatalogSnapshot: \(what)")
+    }
+    take decoded
+}
+
+@test
+fn runner_live_snapshot_matches_quiescent_catalog(random: Random, tasks: Tasks) -> Result[(),
+    store.Error] waits {
+    let (time, take _clock_handle) = provide.clock(0, 100)
+    let mut db = result.unwrap(store.memory(time, random, store.writer_opening(Memory,
+        1073741824u64, store.default_settings())))
+    let mut d = store.declare(db, Migrate)?
+    let rows_def = store.declare_table(mut d, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let rows = store.finish(mut d, take rows_def)?
+    let _ = store.seal(mut db, take d)?
+    let definition = code.describe(snapshot_law_write)
+    let result_codec: std.codec.Codec[Result[(), u64]] = std.codec.of()
+    let entry = result.unwrap(transact_key(definition, Recovered, std.codec.of_u64(), result_codec))
+    let mut entries: Registry[(), store.Table[u64, u64]] = registry()
+    result.unwrap(transact_recovered(mut entries, definition, 131072, 65536))
+    let (half, total) = (5u64, 12u64)
+    let (reply_to, _replies): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(total)
+    let mut requests: List[Req] = list.new()
+    for key in 0u64 .. total {
+        let author = store.Caller(issuer: 1u8, subject: list.new())
+        let mut arg: Bytes = list.new()
+        std.codec.put_u64(mut arg, key)
+        list.push(mut requests, head_request(take author, store.StreamId(t: 100, n: key + 1), 0,
+            clone(entry), take arg, wire_port(channel.sender(reply_to))))
+    }
+    let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
+    let (out, _published): (PublisherPost, PublisherInbox) = publisher_channel(128, RowsOnly)
+    let mut head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
+        publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(
+        store.copy_env(rows)), out: take out, busy: map.new(), waiting: list.new(),
+        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64, cut: false,
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
+        operator.upkeep_defaults()))
+    let driving = task.spawn(tasks, bytes 16777216u64, SnapshotLawDrive(to_head: take to_head,
+        requests: take requests, half: half), snapshot_law_drive)
+    let mut no_triggers: Option[triggers.Tables] = None
+    let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
+    let _ = serve_head(mut head, take from_head, None, mut no_triggers, mut failed_cleanup)?
+    let (take middle, take last) = result.unwrap(task.join(take driving))
+    let Head(db: take kept, ..) = take head
+    let quiet = store.catalog_snapshot(kept, describe_version())?
+    let r = store.reader(kept, 0)?
+    if store.get(r, store.snapshot(kept), rows, total - 1)? != Some(total) {
+        fail("the head did not commit every write")
+    }
+    store.close(take kept)?
+    let after = snapshot_law_decode(take last, "after every write")
+    let snapshot_codec: std.codec.Codec[store.CatalogSnapshot] = std.codec.of()
+    let mut quiet_bytes: Bytes = list.new()
+    let mut after_bytes: Bytes = list.new()
+    result.unwrap(std.codec.encode(snapshot_codec, mut quiet_bytes, quiet))
+    result.unwrap(std.codec.encode(snapshot_codec, mut after_bytes, after))
+    if after_bytes != quiet_bytes {
+        fail("the snapshot after every write differs from the quiescent catalog snapshot")
+    }
+    let store.CatalogSnapshot(format: format, describe: layout, next_table: next_table, disk: disk,
+        entries: take taken) = snapshot_law_decode(take middle, "between the writes")
+    let mut table_rows: Option[u64] = None
+    let mut counted: List[store.SnapshotEntry] = list.new()
+    for take held in take taken {
+        let mut counted_row = take held
+        if counted_row.rows != 0u64 {
+            table_rows = Some(counted_row.rows)
+            counted_row.rows = total
+        }
+        list.push(mut counted, take counted_row)
+    }
+    let during = store.CatalogSnapshot(format: format, describe: layout, next_table: next_table,
+        disk: disk, entries: take counted)
+    if table_rows != Some(half) {
+        fail("the snapshot between the writes did not count exactly the writes before it")
+    }
+    let mut during_bytes: Bytes = list.new()
+    result.unwrap(std.codec.encode(snapshot_codec, mut during_bytes, during))
+    if during_bytes != quiet_bytes {
+        fail("the snapshot between the writes differs from the quiescent one beyond its row count")
+    }
+    Ok(())
+}

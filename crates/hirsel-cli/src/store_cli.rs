@@ -101,11 +101,9 @@ fn materialize_backup(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn online_backup(state: &Path, group_name: &str, to: &Path) -> Result<i32, Error> {
-    if !ensure_empty_target(to)? {
-        eprintln!("hirsel store: refused: Exists");
-        return Ok(1);
-    }
+/// Sends `ask` on the host's operator socket and reads its answer: `Err(Ok(status))`
+/// when no host listens there.
+fn ask_host(state: &Path, ask: &Ask) -> Result<Result<Option<Answer>, i32>, Error> {
     let mut connection = match operator::connect(state) {
         Ok(conn) => conn,
         Err(error)
@@ -118,12 +116,67 @@ fn online_backup(state: &Path, group_name: &str, to: &Path) -> Result<i32, Error
                 "hirsel store: temporarily unavailable: no host is listening at {}: {error}",
                 state.display()
             );
-            return Ok(UNAVAILABLE);
+            return Ok(Err(UNAVAILABLE));
         }
         Err(error) => return Err(error.into()),
     };
-    connection.send(&Ask::Backup(group_name.to_owned()))?;
-    match connection.recv()? {
+    connection.send(ask)?;
+    Ok(Ok(connection.recv()?))
+}
+
+/// The refusal a host answers instead of a backup or a snapshot.
+fn host_refused(answer: Option<Answer>, verb: &str) -> Result<i32, Error> {
+    match answer {
+        Some(Answer::Error(Class::Busy, detail)) => {
+            if detail == "Busy" {
+                eprintln!("hirsel store: refused: AttemptBusy");
+            } else {
+                eprintln!("hirsel store: refused: Busy: {detail}");
+            }
+            Ok(1)
+        }
+        Some(Answer::Error(_, detail)) => {
+            eprintln!("hirsel store: refused: {detail}");
+            Ok(1)
+        }
+        Some(other) => Err(format!("hirsel store {verb}: unexpected reply {other:?}").into()),
+        None => {
+            eprintln!("hirsel store: temporarily unavailable: host closed the connection");
+            Ok(UNAVAILABLE)
+        }
+    }
+}
+
+/// `hirsel store snapshot --state DIR --group NAME -o FILE`: the catalog snapshot the
+/// group's serving place takes at its Store's head, written to `to` (STORE-SPEC §1.2).
+pub(in crate::request) fn online_snapshot(
+    state: &Path,
+    group_name: &str,
+    to: &Path,
+) -> Result<i32, Error> {
+    let answer = match ask_host(state, &Ask::Snapshot(group_name.to_owned()))? {
+        Ok(answer) => answer,
+        Err(status) => return Ok(status),
+    };
+    match answer {
+        Some(Answer::Snapshot(_, bytes)) => {
+            fs::write(to, bytes)?;
+            Ok(0)
+        }
+        other => host_refused(other, "snapshot"),
+    }
+}
+
+fn online_backup(state: &Path, group_name: &str, to: &Path) -> Result<i32, Error> {
+    if !ensure_empty_target(to)? {
+        eprintln!("hirsel store: refused: Exists");
+        return Ok(1);
+    }
+    let answer = match ask_host(state, &Ask::Backup(group_name.to_owned()))? {
+        Ok(answer) => answer,
+        Err(status) => return Ok(status),
+    };
+    match answer {
         Some(Answer::Backup(group, store_hi, store_lo, head, export_name)) => {
             if !valid_export_name(&export_name) {
                 eprintln!("hirsel store: refused: ExportMismatch");
@@ -139,23 +192,7 @@ fn online_backup(state: &Path, group_name: &str, to: &Path) -> Result<i32, Error
             let target = open_dir(to)?;
             store_tool("backup", source, target)
         }
-        Some(Answer::Error(Class::Busy, detail)) => {
-            if detail == "Busy" {
-                eprintln!("hirsel store: refused: AttemptBusy");
-            } else {
-                eprintln!("hirsel store: refused: Busy: {detail}");
-            }
-            Ok(1)
-        }
-        Some(Answer::Error(_, detail)) => {
-            eprintln!("hirsel store: refused: {detail}");
-            Ok(1)
-        }
-        Some(other) => Err(format!("hirsel store backup: unexpected reply {other:?}").into()),
-        None => {
-            eprintln!("hirsel store: temporarily unavailable: host closed the connection");
-            Ok(UNAVAILABLE)
-        }
+        other => host_refused(other, "backup"),
     }
 }
 

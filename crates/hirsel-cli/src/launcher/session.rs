@@ -101,6 +101,8 @@ pub(crate) enum HostCommand {
     },
     /// The host published the staged checkout and routes.
     Published,
+    /// Take the catalog snapshot of the serving Store at its head.
+    Snapshot,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -133,6 +135,8 @@ pub(crate) enum HostReply {
     BackedUp(u64, u64, u64, String),
     Deposed(u64, Vec<u8>),
     WakeReport(Option<u64>),
+    /// The codec bytes of the serving Store's catalog snapshot.
+    Snapshot(Vec<u8>),
 }
 
 pub(crate) use super::places::InstallRefusal;
