@@ -280,9 +280,9 @@ pub fn scaffold(directory: &Path, template: Scaffold) -> std::io::Result<()> {
     };
     let lib = "pub fn answer() -> u64 {\n    42\n}\n";
     let test = if library {
-        "@test\nfn test_answer() -> Result[(), ()] {\n    if lib.answer() == 42 {\n        Ok(())\n    } else {\n        Error(())\n    }\n}\n"
+        "@test\nfn test_answer() -> Result[(), ()] {\n    assert(lib.answer() == 42)\n    Ok(())\n}\n"
     } else {
-        "@test\nfn test_twice() -> Result[(), ()] {\n    if main.twice(21) == 42 {\n        Ok(())\n    } else {\n        Error(())\n    }\n}\n"
+        "@test\nfn test_twice() -> Result[(), ()] {\n    assert(main.twice(21) == 42)\n    Ok(())\n}\n"
     };
     let sources = ["main.hirsel"]
         .into_iter()

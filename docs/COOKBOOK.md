@@ -1,6 +1,6 @@
 # Hirsel cookbook
 
-Eight complete, checked recipes bridging the [Primer](PRIMER.md) and the
+Nine complete, checked recipes bridging the [Primer](PRIMER.md) and the
 [Specification](spec/index.md). Every Hirsel snippet below is checked against the
 compiler. Always run `hirsel explain primer` and `hirsel inspect --std --interface` from your
 installed binary as the exact authority for your installed version.
@@ -300,8 +300,8 @@ fn store_table_and_index(clock: Clock, random: Random) -> Result[(), store.Error
   let _ = store.seal(mut db, take d)?
 
   let saved = store.run(mut db, None, store.copy_env(accounts), fn(mut tx, tbl) -> Result[(), store.Error] {
-    store.put(mut tx, tbl, 1, Account(id: 1, owner: string.from("ada"), tier: 2))?
-    store.put(mut tx, tbl, 2, Account(id: 2, owner: string.from("grace"), tier: 1))
+    store.put(mut tx, tbl, 1, Account(id: 1, owner: "ada", tier: 2))?
+    store.put(mut tx, tbl, 2, Account(id: 2, owner: "grace", tier: 1))
   })?
   let Committed(_) = take saved else {
     fail("transaction did not commit")
@@ -531,9 +531,7 @@ fn simulated_network_round_trip(tasks: Tasks, env: Env) -> Result[(), ()] waits 
   send_all(mut wr, b"hello")
 
   let reply = recv_exact(mut rd, 5)
-  if reply != b"hello" {
-    fail("unexpected echo reply")
-  }
+  assert(reply == b"hello")
   let _ = task.join(take peer)
   let _ = task.cancel_join(take net_task)
   let _ = task.cancel_join(take clock_task)
@@ -551,17 +549,10 @@ fn law_addition_commutes() -> Result[(), ()] {
   let gen = std.prop.make(fn(mut s: std.prop.Source) -> (u64, u64) {
     (std.prop.below(mut s, 1000), std.prop.below(mut s, 1000))
   }, show_pair)
-  let outcome = std.prop.search(std.prop.config(), gen, fn(p: (u64, u64)) -> Result[(), String] {
-    if p.0 + p.1 == p.1 + p.0 {
-      Ok(())
-    } else {
-      Error(string.from("addition did not commute"))
-    }
+  std.prop.check(std.prop.config(), gen, fn(p: (u64, u64)) -> Result[(), String] {
+    assert(p.0 + p.1 == p.1 + p.0)
+    Ok(())
   })
-  match outcome {
-    Passed(_) => Ok(()),
-    _ => Error(()),
-  }
 }
 ```
 
@@ -891,3 +882,127 @@ fn can_edit(p: Principal, d: u64) -> OnDoc { OnDoc(id: d) } // refused: OWN-20, 
 scoped type OnDoc { id: u64 }
 type Cache { g: Option[OnDoc] }                        // refused: OWN-19, a proof in a field
 ```
+
+## 9. Testing
+
+A test is a `@test` function that returns `Result[(), E]` ([Primer §9](PRIMER.md#9-tests-and-packages)).
+Check a value with core `assert(cond)`: it returns when `cond` holds and otherwise fails the
+test with `Fail("assert")` at its site. Compare whole values with `==` instead of writing a
+`check`/`expect` helper or `if a != b { fail("label") }`. `==` is structural on every `key`
+type ([SEM-7](spec/semantics.md#sem-7-equality-and-order)): `String`, `Bytes`, `List`,
+`Inline`, tuples, `Option`, `Result`, and your own types once they declare `key`. Write
+`assert(wire == b"hi")`, not `list.compare_bytes(wire, b"hi") == Equal`.
+
+```hirsel
+type RowError: key = Empty | Corrupt(u64)
+type SetupError = Rows(RowError) | Parse(ParseError)
+
+fn total(rows: List[u64]) -> Result[u64, RowError] {
+  if list.len(rows) == 0 {
+    return Error(Empty)
+  }
+  let mut sum: u64 = 0
+  let mut at: u64 = 0
+  for r in rows {
+    if r == 0 {
+      return Error(Corrupt(at))
+    }
+    sum += r
+    at += 1
+  }
+  Ok(sum)
+}
+
+fn find(names: List[String], name: String) -> Option[u64] {
+  let mut at: u64 = 0
+  for n in names {
+    if n == name {
+      return Some(at)
+    }
+    at += 1
+  }
+  None
+}
+
+// A literal is already an own, static String: push it as is, with no string.from.
+fn pushed() -> List[String] {
+  let mut names: List[String] = list.new()
+  list.push(mut names, "ada")
+  list.push(mut names, "grace")
+  names
+}
+
+// Any number of elements: iterate an Inline literal of views and clone each into the List.
+fn listed() -> List[String] {
+  let mut names: List[String] = list.new()
+  for s in ["ada", "grace", "edsger"] {
+    list.push(mut names, clone(s))
+  }
+  names
+}
+
+// A builder that takes its parameters moves them into the List without a copy.
+fn pair_of(take a: String, take b: String) -> List[String] {
+  let mut names: List[String] = list.with_capacity(2)
+  list.push(mut names, take a)
+  list.push(mut names, take b)
+  names
+}
+
+@test
+fn compares_whole_values() -> Result[(), SetupError] {
+  let names = listed()
+  assert(find(names, "grace") == Some(1))
+  assert(find(names, "alan") == None)
+  assert(pushed() == pair_of("ada", "grace"))
+  let mut rows: List[u64] = list.new()
+  for r in [4u64, 9u64, 0u64, 7u64] {
+    list.push(mut rows, r)
+  }
+  assert(total(rows) == Error(Corrupt(2)))
+  let mut wire: Bytes = list.new()
+  list.push(mut wire, 104u8)
+  list.push(mut wire, 105u8)
+  assert(wire == b"hi")
+  Ok(())
+}
+
+@test
+fn binds_the_error_payload() -> Result[(), SetupError] {
+  let mut rows: List[u64] = list.new()
+  for r in [3u64, 0u64] {
+    list.push(mut rows, r)
+  }
+  let Error(Corrupt(at)) = total(rows) else {
+    fail("a zero row was accepted")
+  }
+  assert(at == 1)
+  // Keep the real error: `?=> Parse` wraps the ParseError, and `?=> Rows` the RowError.
+  let n: u64 = int.parse("12") ?=> Parse
+  let mut good: List[u64] = list.new()
+  list.push(mut good, 3u64)
+  list.push(mut good, n)
+  let sum = total(good) ?=> Rows
+  assert(sum == 15)
+  Ok(())
+}
+```
+
+`let Error(Corrupt(at)) = r else { … }` tests the shape and binds the payload in one step.
+When a test returns `Error(e)`, `hirsel test` prints `error: ` and `e` as Hirsel source, so
+give a test the error type of what it calls and propagate with `?`, or wrap with a variant
+such as `?=> Parse` when two error types meet. `?=> |_| "open failed"` replaces the cause with
+a label, and `Error(())` reports nothing.
+
+There is no `List` literal: `[a, b, c]` builds an `Inline[T, 3]`. The three builders above are
+the ways to fill a `List` today, and none needs one helper per length.
+
+For a law over many inputs, use `std.prop.check(config, gen, law)` as in §6: an `assert` that
+fails inside the law fails that case, and the case is shrunk and reported. For time and the
+network, run the test against `std.sim.world` and `provide.net` (§6) and sweep seeds with
+`hirsel test --sim --seeds 100`.
+
+When a test fails, `hirsel test` prints a `repro:` line under the row, one command that reruns
+that test alone at its seed with the same settings. `hirsel test --failed` reruns what failed
+last time, and `hirsel test --list` prints the selection without running it
+([test selection](spec/cli.md#test-selection-and-scheduling)).

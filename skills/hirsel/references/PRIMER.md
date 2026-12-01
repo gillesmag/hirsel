@@ -423,10 +423,12 @@ A `@test` function takes only capabilities and returns `Result[(), E]`. Each tes
 ```hirsel
 fn twice(n: u64) -> u64 { n + n }
 @test
-fn doubles() -> Result[(), ()] { if twice(21) == 42 { Ok(()) } else { Error(()) } }
+fn doubles() -> Result[(), ()] { assert(twice(21) == 42); Ok(()) }
 @test
 fn greets(out: Stdout) -> Result[(), WriteError] waits { stdout.write(out, "hi\n") }
 ```
+
+`assert(cond)` fails the test with `Fail("assert")` at its site. `==` compares any `key` value structurally, including `Bytes`, `List`, `Option` and `Result`, so write `assert(r == Error(NotFound))`. Return the callee's real error with `?`: the runner prints it, where `Error(())` prints nothing. [Cookbook §9](https://github.com/hirsel-lang/hirsel/blob/main/docs/COOKBOOK.md#9-testing) has the testing idioms.
 
 The package manifest is [`hirsel.hcfg`](https://github.com/hirsel-lang/hirsel/blob/main/docs/spec/hcfg.md#project-and-workspace-manifests).
 `hirsel new app` writes this one:
