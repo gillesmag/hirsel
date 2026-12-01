@@ -20,6 +20,9 @@ pub struct SchedulerWake {
     pub(crate) phase: crate::unit::atomics::AtomicU8,
     /// Law 1: never two workers inside one Unit.
     pub(crate) inside: crate::unit::atomics::AtomicBool,
+    /// The kind of dispatch its Unit's claim owner left (units_directory.rs).
+    /// Only that owner reads or writes it, so it is not a checked atomic.
+    pub(crate) dispatch: std::sync::atomic::AtomicU8,
     /// Null until a provider token, an outside job, a thread waiter or its
     /// Unit opens it. Replaced only under this port's Place lock (posted.rs).
     /// Its low bits name the kind of the allocation this wake's port begins.
@@ -104,6 +107,7 @@ impl SchedulerWake {
             quiet: quiescence::Quiet::default(),
             phase: crate::unit::atomics::AtomicU8::new(0),
             inside: crate::unit::atomics::AtomicBool::new(false),
+            dispatch: std::sync::atomic::AtomicU8::new(0),
             queue: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
             unit: std::sync::atomic::AtomicU64::new(crate::unit::UnitKey::NONE.0),
             run: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),

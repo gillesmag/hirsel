@@ -89,12 +89,22 @@ pub enum HelperJob {
     Running(HelperRecord),
 }
 
+/// A launch waits in the record it will run until its first claim, so a
+/// parked helper's dispatch is its own record and needs no owner word.
+#[derive(Default)]
+enum HelperState {
+    #[default]
+    Idle,
+    Launch(Box<Launch>),
+    Running(Helper),
+}
+
 /// The dispatcher's language pointer and the ABI's file slot remain valid
 /// across claims. The current worker may borrow the run without reborrowing either.
 struct HelperAllocation {
     // Settle an abandoned context before retiring its code and grants.
     abi: crate::HelperAbi,
-    state: std::cell::UnsafeCell<Option<Helper>>,
+    state: std::cell::UnsafeCell<HelperState>,
     language: std::cell::UnsafeCell<Option<LangUnit>>,
     directory: tasks::Continuations,
     _pinned: std::marker::PhantomPinned,
@@ -144,7 +154,7 @@ pub(crate) struct HelperRecord(crate::unit::ledger::PortRecord<SchedulerHeader, 
 impl HelperRecord {
     pub(super) fn new(layout: &SpawnLayout) -> Self {
         let slot = HelperAllocation {
-            state: std::cell::UnsafeCell::new(None),
+            state: std::cell::UnsafeCell::new(HelperState::Idle),
             language: std::cell::UnsafeCell::new(None),
             directory: tasks::Continuations::default(),
             abi: crate::HelperAbi::new(layout.bindings.clone()),
@@ -170,12 +180,14 @@ impl HelperRecord {
             let unit = (*self.0.language.get())
                 .as_mut()
                 .expect("launched language Unit");
-            let helper = (*self.0.state.get()).as_mut().expect("launched helper");
+            let HelperState::Running(helper) = &mut *self.0.state.get() else {
+                unreachable!("launched helper")
+            };
             (helper, tasks::RootBindings::new(directory, Some(unit)))
         }
     }
 
-    fn state(&mut self) -> &mut Option<Helper> {
+    fn state(&mut self) -> &mut HelperState {
         // SAFETY: the worker claim grants exclusive access to this field.
         unsafe { &mut *self.0.state.get() }
     }
@@ -227,30 +239,41 @@ pub fn helper_job(
 }
 
 impl HelperJob {
-    /// The owner and whether it is an unstarted launch.
-    pub(crate) fn into_raw(self) -> (usize, bool) {
+    /// Leave this job in its own record, which keeps its pin until unpark:
+    /// a launch waits in the record's state. Returns the record's port and
+    /// whether the job is an unstarted launch.
+    pub(crate) fn park(self) -> (*const crate::unit::ledger::Port, bool) {
         match self {
-            Self::Launch(launch) => (Box::into_raw(launch).expose_provenance(), true),
+            Self::Launch(launch) => {
+                let port = launch.record.0.port_address();
+                let state = launch.record.0.state.get();
+                // SAFETY: the claim owner has the record's state to itself.
+                unsafe { *state = HelperState::Launch(launch) };
+                (port, true)
+            }
             Self::Running(record) => {
                 let record = std::mem::ManuallyDrop::new(record);
                 // SAFETY: the suppressed destructor is the only other reader.
                 let owner = unsafe { std::ptr::read(&record.0) };
-                (owner.into_raw().expose_provenance(), false)
+                (owner.into_raw(), false)
             }
         }
     }
 
     /// # Safety
-    /// The pair came from into_raw and this is its only owner.
-    pub(crate) unsafe fn from_raw(owner: usize, launch: bool) -> Self {
-        unsafe {
-            if launch {
-                Self::Launch(Box::from_raw(std::ptr::with_exposed_provenance_mut(owner)))
-            } else {
-                Self::Running(HelperRecord(crate::unit::ledger::PortRecord::from_raw(
-                    std::ptr::with_exposed_provenance(owner),
-                )))
-            }
+    /// park left this job on `port`, and this is its only claim owner.
+    pub(crate) unsafe fn unpark(port: *const crate::unit::ledger::Port, launch: bool) -> Self {
+        // SAFETY: park transferred the record's pin to the record itself.
+        let record = HelperRecord(unsafe { crate::unit::ledger::PortRecord::from_raw(port) });
+        if !launch {
+            return Self::Running(record);
+        }
+        // The launch holds the parked pin; this one was never counted.
+        let record = std::mem::ManuallyDrop::new(record);
+        // SAFETY: the claim owner has the record's state to itself.
+        match std::mem::take(unsafe { &mut *record.0.state.get() }) {
+            HelperState::Launch(launch) => Self::Launch(launch),
+            _ => unreachable!("parked launch"),
         }
     }
 
@@ -446,7 +469,7 @@ fn helper_begin(
         let member = bindings.member.take().expect("launched helper member");
         drop(bindings);
         registration.hand_over(&mut lu.ctx, member);
-        *record.state() = Some(Helper { run, homes, tape });
+        *record.state() = HelperState::Running(Helper { run, homes, tape });
         Some((record, context, Some(first)))
     }
 }
@@ -456,7 +479,9 @@ fn helper_end(
     mut context: Context,
     outcome: Result<u8, crate::run_stop::EndReason>,
 ) {
-    let Helper { run, homes, tape } = record.state().take().unwrap();
+    let HelperState::Running(Helper { run, homes, tape }) = std::mem::take(record.state()) else {
+        unreachable!("ended helper ran")
+    };
     // SAFETY: the run's last turn ended; this Unit still owns its context.
     unsafe {
         // FAIL-17: the root task's stack is gone; code the run's teardown runs

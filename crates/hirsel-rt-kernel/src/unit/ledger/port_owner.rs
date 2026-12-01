@@ -249,6 +249,10 @@ impl<H: PortHeader, T: PooledPort<H>> PortRecord<H, T> {
     pub fn port(&self) -> PortRef {
         self.header.port()
     }
+    /// The port this record begins with, uncounted.
+    pub fn port_address(&self) -> *const Port {
+        self.header.port.0.as_ptr()
+    }
 }
 
 impl<H, T> Deref for PortRecord<H, T> {

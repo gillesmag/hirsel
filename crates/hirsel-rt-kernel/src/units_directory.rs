@@ -189,7 +189,7 @@ impl UnitDirectory {
         // The retiring dispatch still owns the occupant through the index.
         let unit = unsafe { &*up.0 };
         let key = unit.key();
-        let abandoned = unit.dispatch.take();
+        let abandoned = unit.take_dispatch();
         let chunk = self.chunk(key.slot()).expect("retiring Unit");
         let occupant = chunk.0.lock().unwrap()[key.slot() as usize % CHUNK].take();
         if let Some(next) = key.generation().checked_add(1) {
@@ -216,65 +216,84 @@ pub(super) enum Dispatch {
     Suspended(UnitStack),
 }
 
-/// The same owners in one word. Each is a pointer aligned to at least eight
-/// bytes, so its low bits name the variant.
-#[derive(Default)]
-pub(super) struct DispatchSlot(Cell<usize>);
-
-const HOST: usize = 1;
-const LAUNCH: usize = 2;
-const RUNNING: usize = 3;
-const SUSPENDED: usize = 4;
+/// The kind of a dispatch, in its port's wake. A helper's job is its own
+/// record, so the kind alone names it; the rarer owners wait in the Unit's
+/// extensions.
+const HOST: u8 = 1;
+const LAUNCH: u8 = 2;
+const RUNNING: u8 = 3;
+const SUSPENDED: u8 = 4;
 #[cfg(feature = "unit-check")]
-const TURNS: usize = 5;
-const OWNER: usize = !7;
+const TURNS: u8 = 5;
 
-impl DispatchSlot {
-    pub(super) fn set(&self, dispatch: Dispatch) {
-        let word = match dispatch {
-            Dispatch::Root => 0,
-            Dispatch::Job(Job::Host(body)) => Box::into_raw(body).addr() | HOST,
+impl Unit {
+    /// The claim owner leaves its dispatch for the next claim.
+    pub(super) fn set_dispatch(&self, dispatch: Dispatch) {
+        let (kind, owner) = match dispatch {
+            Dispatch::Root => (0, 0),
+            Dispatch::Job(Job::Host(body)) => (HOST, Box::into_raw(body).expose_provenance()),
             Dispatch::Job(Job::Helper(helper)) => {
-                let (owner, launch) = helper.into_raw();
-                owner | if launch { LAUNCH } else { RUNNING }
+                let (port, launch) = helper.park();
+                // SAFETY: every Unit sits behind its port in one allocation.
+                debug_assert!(ptr::eq(port, unsafe { UnitPin::port_of(self) }));
+                (if launch { LAUNCH } else { RUNNING }, 0)
             }
             #[cfg(feature = "unit-check")]
-            Dispatch::Job(Job::Turns(body)) => Box::into_raw(body).addr() | TURNS,
-            Dispatch::Suspended(stack) => stack.into_raw() | SUSPENDED,
+            Dispatch::Job(Job::Turns(body)) => (TURNS, Box::into_raw(body).expose_provenance()),
+            Dispatch::Suspended(stack) => (SUSPENDED, stack.into_raw()),
         };
-        let previous = self.0.replace(word);
-        debug_assert_eq!(previous, 0, "replaced an owned dispatch");
+        if owner != 0 {
+            let parked = &self.extensions().parked;
+            debug_assert_eq!(parked.load(Ordering::Relaxed), 0, "replaced a parked owner");
+            parked.store(owner, Ordering::Relaxed);
+        }
+        let wake = self.wake();
+        debug_assert_eq!(
+            wake.dispatch.load(Ordering::Relaxed),
+            0,
+            "replaced an owned dispatch"
+        );
+        wake.dispatch.store(kind, Ordering::Relaxed);
     }
 
-    pub(super) fn take(&self) -> Dispatch {
-        let word = self.0.take();
-        let owner = word & OWNER;
-        // SAFETY: set stored exactly one owner of the tagged kind.
-        unsafe {
-            match word & !OWNER {
-                HOST => Dispatch::Job(Job::Host(Box::from_raw(ptr::with_exposed_provenance_mut(
-                    owner,
-                )))),
-                LAUNCH => Dispatch::Job(Job::Helper(crate::units_lang::HelperJob::from_raw(
-                    owner, true,
-                ))),
-                RUNNING => Dispatch::Job(Job::Helper(crate::units_lang::HelperJob::from_raw(
-                    owner, false,
-                ))),
-                SUSPENDED => Dispatch::Suspended(UnitStack::from_raw(owner)),
-                #[cfg(feature = "unit-check")]
-                TURNS => Dispatch::Job(Job::Turns(Box::from_raw(
-                    ptr::with_exposed_provenance_mut(owner),
-                ))),
-                _ => Dispatch::Root,
+    /// The claim owner takes the dispatch the last one left.
+    pub(super) fn take_dispatch(&self) -> Dispatch {
+        let wake = self.wake();
+        let kind = wake.dispatch.load(Ordering::Relaxed);
+        wake.dispatch.store(0, Ordering::Relaxed);
+        match kind {
+            0 => Dispatch::Root,
+            // SAFETY: set_dispatch parked this Unit's own record.
+            LAUNCH | RUNNING => Dispatch::Job(Job::Helper(unsafe {
+                crate::units_lang::HelperJob::unpark(UnitPin::port_of(self), kind == LAUNCH)
+            })),
+            _ => {
+                let parked = &self.installed_extensions().expect("parked owner").parked;
+                let owner = parked.load(Ordering::Relaxed);
+                parked.store(0, Ordering::Relaxed);
+                // SAFETY: set_dispatch stored exactly one owner of this kind.
+                unsafe { parked_owner(kind, owner) }
             }
         }
     }
 }
 
-impl Drop for DispatchSlot {
-    fn drop(&mut self) {
-        drop(self.take());
+/// # Safety
+/// `owner` is the one owner set_dispatch parked for `kind`.
+pub(super) unsafe fn parked_owner(kind: u8, owner: usize) -> Dispatch {
+    // SAFETY: the caller transfers the owner.
+    unsafe {
+        match kind {
+            HOST => Dispatch::Job(Job::Host(Box::from_raw(ptr::with_exposed_provenance_mut(
+                owner,
+            )))),
+            SUSPENDED => Dispatch::Suspended(UnitStack::from_raw(owner)),
+            #[cfg(feature = "unit-check")]
+            TURNS => Dispatch::Job(Job::Turns(Box::from_raw(ptr::with_exposed_provenance_mut(
+                owner,
+            )))),
+            _ => unreachable!("parked dispatch kind {kind}"),
+        }
     }
 }
 
@@ -444,7 +463,6 @@ impl Unit {
             observed_queue_cpu: AtomicU32::new(u32::MAX),
             #[cfg(any(feature = "unit-check", feature = "charge-observation"))]
             observations: Default::default(),
-            dispatch: DispatchSlot::default(),
             sanitizer: hirsel_stack::sanitizer::FiberState::new(),
         }
     }
@@ -463,7 +481,7 @@ fn publish_unit(
     view.adopt(ptr::from_ref(execution).expose_provenance());
     unit.port().publish_unit(key, view);
     unit.state().store(QUEUED, Ordering::Relaxed);
-    unit.dispatch.set(dispatch);
+    unit.set_dispatch(dispatch);
     if xstats_enabled() {
         // SAFETY: this fresh Unit is unpublished.
         unsafe { unit.local() }.created_ns.set(Some(now()));

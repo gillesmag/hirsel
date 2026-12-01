@@ -134,7 +134,7 @@ use crate::unit::atomics::{AtomicBool, AtomicU32, AtomicUsize};
 use std::cell::UnsafeCell;
 
 use crate::unit::{NONE, UnitKey};
-use directory::{Dispatch, DispatchSlot, OnceBox};
+use directory::{Dispatch, OnceBox};
 pub(crate) use directory::{Job, UnitPin};
 const WAKE_TAG: u64 = u64::MAX;
 const CONNECTION_SPINS: u64 = 16;
@@ -192,6 +192,9 @@ pub struct UnitExtensions {
     pub arrivals: Mutex<SocketArrivals>,
     pending: AtomicBool,
     timer_slot: AtomicU32,
+    /// A host body, suspended stack or test turns its dispatch left, whose
+    /// kind is in the port's wake. Only the claim owner touches it.
+    parked: std::sync::atomic::AtomicUsize,
 }
 
 impl Default for UnitExtensions {
@@ -201,6 +204,7 @@ impl Default for UnitExtensions {
             arrivals: Mutex::new(SocketArrivals::default()),
             pending: AtomicBool::new(false),
             timer_slot: AtomicU32::new(NONE),
+            parked: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 }
@@ -212,7 +216,6 @@ pub struct Unit {
     observed_queue_cpu: AtomicU32,
     #[cfg(any(feature = "unit-check", feature = "charge-observation"))]
     pub(crate) observations: crate::peak::Stack,
-    dispatch: DispatchSlot,
     pub(super) sanitizer: hirsel_stack::sanitizer::FiberState,
 }
 // PACK-18: the plan charges every Unit this record, parked or not. Test,
@@ -292,7 +295,14 @@ unsafe impl Send for Unit {}
 impl crate::unit::ledger::PortHeader for Unit {
     const KIND: usize = 1;
     fn release(wake: &mut crate::readiness::SchedulerWake) {
-        drop(wake.take_unit());
+        let Some(mut extensions) = wake.take_unit() else {
+            return;
+        };
+        let owner = std::mem::take(extensions.parked.get_mut());
+        if owner != 0 {
+            // SAFETY: the last pin owns what the last dispatch left.
+            drop(unsafe { directory::parked_owner(*wake.dispatch.get_mut(), owner) });
+        }
     }
 }
 
@@ -421,7 +431,7 @@ pub(super) unsafe extern "C" fn unit_entry(a: *mut u8, _b: *mut u8) -> ! {
                 if let Some((job, deadline)) = job.turn() {
                     // The run holds nothing on this stack: the worker takes
                     // it back and the next entry calls the job again.
-                    u.dispatch.set(Dispatch::Job(job));
+                    u.set_dispatch(Dispatch::Job(job));
                     u.note_park();
                     crate::tasks::check_idle_tls();
                     u.active_turn().after.set(After::Vacate(deadline));
@@ -799,7 +809,7 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
             eprintln!("untied: law 1 violated: unit {} entered twice", u.id());
             std::process::abort();
         }
-        let (stack, job, stackful) = match u.dispatch.take() {
+        let (stack, job, stackful) = match u.take_dispatch() {
             Dispatch::Root => (start_turn(p, ix, u), None, false),
             Dispatch::Job(job) => (start_turn(p, ix, u), Some(job), false),
             Dispatch::Suspended(stack) => (stack, None, true),
@@ -851,7 +861,7 @@ unsafe fn run_unit(p: &'static Pool, ix: usize, up: UnitPointer<Unit>, host: &mu
             p.memory.put_turn_stack(ix, stack);
         } else {
             debug_assert!(turn.stackful.get());
-            u.dispatch.set(Dispatch::Suspended(stack));
+            u.set_dispatch(Dispatch::Suspended(stack));
         }
         u.wake().inside.store(false, Ordering::Release);
         // The next worker may finish this execution as soon as we requeue it.
