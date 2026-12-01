@@ -62,6 +62,8 @@ pub fn main(out: Stdout) -> Result[(), WriteError] waits {
 
 Host access enters only through explicit capability parameters (`Stdout`, `Dir`, `Clock`, `Net`, `Secret`, `Tasks`). Logical byte and step budgets turn runaway inputs into catchable `Capacity` or `OutOfTime` failures. Type checking is strictly local to each function body, with no imports, no methods, no garbage collector, and no lifetimes. Checked Hirsel code and contained WebAssembly `Foreign` modules stay isolated and replayable; uncontained native `Foreign` code runs outside the checker.
 
+One Place serves its own UI: server-rendered HTML with Datastar SSE, or React and Svelte over generated TypeScript and Swift SDKs. Across machines, [Fleet](docs/spec/fleet.md) runs Places on many hosts with the same launcher and platform host — no Kubernetes, no second daemon — and [`compute`](docs/spec/compute.md) dispatches elastic remote work to admitting workers.
+
 ## Install
 
 ```sh
@@ -75,7 +77,14 @@ hirsel new app && cd app
 hirsel check && hirsel test && hirsel run
 ```
 
-For a Place starter, run `hirsel new app --place` (see [docs/PRIMER.md](docs/PRIMER.md), [docs/COOKBOOK.md](docs/COOKBOOK.md), [docs/building.md](docs/building.md), and [docs/spec/launch.md](docs/spec/launch.md)).
+```sh
+hirsel new app --place && cd app
+hirsel sdk ts . --output web/sdk/main   # or hirsel sdk swift for Apple clients
+hirsel dev                              # serve, rebuild on edit, restore subscriptions
+hirsel dev token                        # paste into the local page
+```
+
+`hirsel new --lib` creates a library. See [docs/PRIMER.md](docs/PRIMER.md), [docs/COOKBOOK.md](docs/COOKBOOK.md), [docs/building.md](docs/building.md), and [docs/spec/launch.md](docs/spec/launch.md). Deploy with `hirsel deploy`, or across a Fleet with `hirsel fleet invite` / `join` / `deploy` ([CLI spec](docs/spec/cli.md)).
 
 ## What's included
 
@@ -83,9 +92,17 @@ For a Place starter, run `hirsel new app --place` (see [docs/PRIMER.md](docs/PRI
 - **[store](core/programs/store/)** — durable copy-on-write B+tree with typed tables, indexes, TTLs, snapshots, tiered pages, and S3 archival/restore.
 - **[runner](core/programs/runner/)** — durable calls, live diff subscriptions, Rooms, and generated TypeScript/Swift SDKs ([SDK docs](sdk/client/README.md)).
 - **[platform](core/programs/platform/)** — Place hosting, cutovers, and recovery.
-- **[search](core/programs/search/)** & **[registry](core/programs/registry/)** — transactional BM25 search and the signed package registry server.
+- **[fleet](core/programs/fleet/)** & **[compute](core/programs/compute/)** — multi-host controller, host links and seeded simulator; elastic remote compute.
+- **[search](core/programs/search/)**, **[vector](core/programs/vector/)** & **[auth](core/programs/auth/)** — transactional BM25 and nearest-neighbour search over Store tables, and scoped bearer credentials.
+- **[mcp](core/programs/mcp/)**, **[quic](core/programs/quic/)**, **[webtransport](core/programs/webtransport/)** & **[webrtc_sfu](core/programs/webrtc_sfu/)** — MCP over Streamable HTTP, and a realtime media stack from RTP/DTLS/ICE to a WebRTC SFU.
 
-Browse public libraries (HTTP/2, realtime media, Datastar, codecs, NATS, Redis, math, and more) at **[pkg.hirsel.ai](https://pkg.hirsel.ai)** or under [github.com/hirsel-lang](https://github.com/hirsel-lang), and showcase apps at [hirsel.ai/gallery](https://hirsel.ai/gallery/). `pkg.hirsel.ai` is currently an unwitnessed preview registry — trust its pinned route once in `~/.config/hirsel/config.hcfg` (shown on each package page), then run `hirsel add <scope>/<pkg>@1` and `hirsel audit`.
+Highlights from [github.com/hirsel-lang](https://github.com/hirsel-lang):
+
+- **Web and UI** — [`@hirsel/react`](https://github.com/hirsel-lang/react) and [`@hirsel/svelte`](https://github.com/hirsel-lang/svelte) over the generated SDK; HTML-first with [html](https://github.com/hirsel-lang/html) and [datastar](https://github.com/hirsel-lang/datastar) SSE.
+- **Libraries** — [h2](https://github.com/hirsel-lang/h2), [grpc](https://github.com/hirsel-lang/grpc), [llm](https://github.com/hirsel-lang/llm), [codecs](https://github.com/hirsel-lang/codecs) (AV1, Opus, H.264, images), [math](https://github.com/hirsel-lang/math), [regex](https://github.com/hirsel-lang/regex), [markdown](https://github.com/hirsel-lang/markdown).
+- **Apps** — [lash](https://github.com/hirsel-lang/lash) (durable LLM agent harness), [js](https://github.com/hirsel-lang/js) (JavaScript/TypeScript VM), [fank](https://github.com/hirsel-lang/fank) (Fleet-native CI/CD), [checkboxes](https://github.com/hirsel-lang/checkboxes) (One Million Checkboxes), [brownout](https://github.com/hirsel-lang/brownout) (3D robot arena).
+
+Browse the full catalog at **[pkg.hirsel.ai](https://pkg.hirsel.ai)** and [github.com/hirsel-lang](https://github.com/hirsel-lang), and showcase apps at [hirsel.ai/gallery](https://hirsel.ai/gallery/). `pkg.hirsel.ai` is currently an unwitnessed preview registry — trust its pinned route once in `~/.config/hirsel/config.hcfg` (shown on each package page), then run `hirsel add <scope>/<pkg>@1` and `hirsel audit`.
 
 ## For agents
 
@@ -93,7 +110,9 @@ Always run `hirsel explain primer` from your installed binary as the authority f
 
 - `hirsel explain primer` / `hirsel explain RULE` — language primer and compiler rules.
 - `hirsel inspect --core --interface` / `hirsel inspect --std --interface` — exact public signatures and parameter modes.
-- `hirsel check --json` / `hirsel fix` / `hirsel audit --json` / `hirsel fmt .` — machine-readable diagnostics, applying their safe fixes, authority graph, and formatting.
+- `hirsel check --json` / `hirsel fix` / `hirsel fmt .` — machine-readable diagnostics, applying their safe fixes, and formatting.
+- `hirsel audit --json` / `hirsel audit --since REV` — authority reached by dependencies with witness paths, and the authority your own packages gained since a revision (exits 2 on a gain).
+- `hirsel help COMMAND --json` — the exact schema of any command.
 - [hirsel.ai/llms.txt](https://hirsel.ai/llms.txt) · [hirsel.ai/llms-full.txt](https://hirsel.ai/llms-full.txt) · [skills/hirsel/SKILL.md](skills/hirsel/SKILL.md)
 
 ## Benchmarks
