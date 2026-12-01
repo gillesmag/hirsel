@@ -17,16 +17,37 @@ type IncomingStop: send {
     to: Sender[LifeEvent]
 }
 
+// Only a `()` sent is a stop, `StopRequested(true)`; a channel whose last sender dropped
+// unsent is a lost stop, `StopRequested(false)`, which the Place drains and then ends as the
+// failure StopLost (RUNNER-SPEC "The stop input").
 fn watch_stop(take seed: IncomingStop) -> () waits {
-    match seed.from {
-        InUnit(from) => {
-            let _ = channel.receive(from)
+    let requested = match seed.from {
+        InUnit(from) => match channel.receive(from) {
+            Ok(()) => true,
+            Error(_) => false,
         },
-        FromUnit(from) => {
-            let _ = conn.receive(from)
+        FromUnit(from) => match conn.receive(from) {
+            Ok(()) => true,
+            Error(_) => false,
         },
     }
-    let _ = channel.send(seed.to, StopRequested)
+    let _ = channel.send(seed.to, StopRequested(requested))
+}
+
+// A stop already waiting when the Place starts: a `()` is a stop, a closed channel a lost stop.
+fn pending_stop(stop: StopInput) -> Option[LifeEvent] {
+    match stop {
+        InUnit(from) => match channel.try_receive(from) {
+            Ok(()) => Some(StopRequested(true)),
+            Error(Empty) => None,
+            Error(_) => Some(StopRequested(false)),
+        },
+        FromUnit(from) => match conn.try_receive(from) {
+            Ok(()) => Some(StopRequested(true)),
+            Error(Empty) => None,
+            Error(_) => Some(StopRequested(false)),
+        },
+    }
 }
 
 fn publish_phase(status: Latest[Status], watch: Option[Sender[Phase]], observer: Option[
@@ -128,7 +149,7 @@ type OpenImage: shareable + cross = Store(store.Error) | Place(RegisterError) | 
 
 type StartImage: shareable + cross = Open(OpenImage) | Listen(NetError) | Missing(String)
     | DuplicateSetting(String) | InapplicableSetting(String) | Exceeds(Bound) | Full(StartCapacity)
-    | Route(BindError)
+    | Route(BindError) | StopLost
 
 pub opaque type EndImage: shareable + cross {
     result: Result[Ended, StartImage]
@@ -219,6 +240,7 @@ pub fn end_image(take ended: Result[Ended, StartError]) -> Shared[EndImage] {
         Error(Exceeds(take b)) => Error(Exceeds(take b)),
         Error(Full(c)) => Error(Full(c)),
         Error(Route(take refused)) => Error(Route(take refused)),
+        Error(StopLost) => Error(StopLost),
     }
     shared.new(EndImage(result: take result))
 }
@@ -234,6 +256,14 @@ pub fn end_of_image(image: Shared[EndImage]) -> Result[Ended, StartError] {
         Error(Exceeds(b)) => Error(Exceeds(clone(b))),
         Error(Full(c)) => Error(Full(c)),
         Error(Route(refused)) => Error(Route(clone(refused))),
+        Error(StopLost) => Error(StopLost),
+    }
+}
+
+fn none[T](x: Option[T]) -> bool {
+    match x {
+        Some(_) => false,
+        None => true,
     }
 }
 

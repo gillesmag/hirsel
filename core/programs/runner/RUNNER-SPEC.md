@@ -1065,7 +1065,7 @@ A failure after the activation commit and before `Ready` leaves the new activati
 - A step still running at D (a long recovery) is not waited for: at `Expired`, `operate` cancels H and joins it. H is cancelled at its next cancellation point inside the step, and the `Db`, if it exists, is dropped without `close` (§1.10, §3.7). `operate` returns `Ok(Forced(0))`.
 - `Ready` is never published after a stop is taken. If S has already prepared, its intake is withdrawn without accepting and S is joined.
 
-**The stop input.** `stop` is an ordinary channel. W takes the first `()` on it, or its `Closed`, as the stop request. Who sends it is the caller's choice: `runner.main` connects it to the host stop source (below), and the fixture sends it at its end (§12.3).
+**The stop input.** `stop` is an ordinary channel. W takes the first `()` on it as the stop request, and only that is an orderly stop. A `Closed` with no `()` before it means the stop source died: W drains as for a stop and then ends with `StartError.StopLost`, whose text is `stop channel closed without a stop`, so the process exits 1 like any other start or run failure. Who sends it is the caller's choice: `runner.main` connects it to the host stop source (below), and the fixture sends it at its end (§12.3).
 
 **Draining.** `operate` takes `StopRequested` at t₀ (`host.mono_ns`). The drain deadline is D = t₀ + `grace_ms`, absolute, and it is the only deadline of the drain.
 1. **Withdraw readiness.** `operate` publishes `Draining` and spawns T. Until admission closes, sessions and connections continue to receive service, so a proxy that polls readiness stops routing before anything is refused. An idle stop (§14.4) has no such interval: its acceptor has stayed parked since S confirmed, and `operate` sends `Close(D)` to H at the stop, so admission is closed from the confirmation on; the lag does not apply, and D still bounds the drain.
@@ -1108,8 +1108,8 @@ A failure after the activation commit and before `Ready` leaves the new activati
 - It is a cancellation point at its entry and while it waits. Its completion passes the replay point at issue and at delivery (CAP-8).
 - Before entering a program that holds `Process`, the runtime installs the handler. A program without that grant keeps the default action, which ends the process as a crash cut. A replay tool supplies the recorded stop and installs no handler (docs/recording.md).
 - A second SIGTERM or SIGINT after the first ends the process at once, also as a crash cut.
-- `runner.main` spawns one task that calls `host.stopped` and then drops the stop `Sender`, so W reads `Closed`.
-- `main` returns `Ok(())` for `Stopped(_)` and `Unstarted`. For `Forced(n)` and for a `StartError` it writes one stderr line and returns `Error(Exit(status: 1u8))`. The line is `place: forced at the drain deadline, n sends abandoned`, or the error.
+- `runner.main` spawns one task that calls `host.stopped` and then sends `()` on the stop channel.
+- `main` returns `Ok(())` for `Stopped(_)` and `Unstarted`. For `Forced(n)` and for a `StartError` (including `StopLost`) it writes one stderr line and returns `Error(Exit(status: 1u8))`. The line is `place: forced at the drain deadline, n sends abandoned`, or the error.
 
 **Readiness.** The same listener serves GET /hirsel/status and GET /hirsel (HTTP-11, http.md §6). The status handler takes the latest snapshot. Its JSON fields, in wire order, are phase (ready, paused or draining), digest (lowercase hex or empty if unavailable), target, n_place and release (lowercase hex). O30 defines the status codes. The handler takes no ingress token and writes no recording.
 

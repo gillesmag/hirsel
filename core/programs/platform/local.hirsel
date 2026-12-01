@@ -338,7 +338,10 @@ fn group_has_kid(a: Actor, name: String) -> bool {
 
 fn stop_kid(mut k: Kid) {
     k.stopping = true
-    let _ = replace(mut k.stop, None)
+    // The stop is the `()` sent; a closed connection alone ends the Place as a failure.
+    if let Some(take stopping) = replace(mut k.stop, None) {
+        let _ = conn.try_send(stopping, ())
+    }
 }
 
 // Carries out a Start of a serving child: the group's store at root/<workdir>, the
@@ -773,6 +776,7 @@ fn start_refused(e: runner.StartError) -> Refused {
         DuplicateSetting(_) => Failed(runner.start_text(e)),
         InapplicableSetting(_) => Failed(runner.start_text(e)),
         Route(_) => Failed(runner.start_text(e)),
+        StopLost => Failed(runner.start_text(e)),
         Missing(what) => Failed(string.from(what)),
         Exceeds(b) => Failed(string.from(b.name)),
         Full(_) => Full,

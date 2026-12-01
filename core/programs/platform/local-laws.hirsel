@@ -854,7 +854,7 @@ fn serve_share(take config: runner.PlaceConfig[(), (), ()]) -> u64 {
 fn serve_shortfall(take config: runner.PlaceConfig[(), (), ()]) -> Result[runner.Ended,
     runner.StartError] waits {
     let (stopping, stop): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let _ = take stopping
+    result.unwrap(channel.try_send(stopping, ()))
     platform.serve(take config, take stop, result.unwrap(runner.status_root()), None)
 }
 

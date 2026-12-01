@@ -336,18 +336,8 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
     let initial: Option[DrainWindow] = None
     let root = arc.new(initial)
     let drain = latest.new(take root)
-    let pending_stop = match stop {
-        InUnit(from) => match channel.try_receive(from) {
-            Error(Empty) => false,
-            _ => true
-        },
-        FromUnit(from) => match conn.try_receive(from) {
-            Error(Empty) => false,
-            _ => true
-        },
-    }
-    let stopping: Option[Task[()]] = if pending_stop {
-        let _ = channel.try_send(to, StopRequested)
+    let stopping: Option[Task[()]] = if let Some(take waiting) = pending_stop(stop) {
+        let _ = channel.try_send(to, take waiting)
         None
     } else {
         let incoming = IncomingStop(from: take stop, to: channel.sender(to))
@@ -447,6 +437,9 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
                 task.cancel(mut active_head)
                 let _ = task.join(take active_head)
             }
+            if let Some(StopLost) = start_failure {
+                return Error(StopLost)
+            }
             return Ok(Forced(match serve_done {
                 Some(count) => count,
                 None => 0u64
@@ -526,8 +519,8 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
         }
         let (life_input, hold_head) = match take received_event {
             HeadIdleChecked(Some(take held)) if !place_stopping(phase) && !place_retiring(
-                finishing) && head_idle && serve_idle && idle_pending(idle_state) => (StopRequested,
-                Some(take held)),
+                finishing) && head_idle && serve_idle && idle_pending(idle_state) => (StopRequested(
+                true), Some(take held)),
             take other => (take other, None),
         }
         let accepted_input = match take life_input {
@@ -549,7 +542,11 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
             take other => take other,
         }
         match take accepted_input {
-            StopRequested => {
+            StopRequested(sent) => {
+                // A stop channel closed with no stop sent drains as a stop, then ends StopLost.
+                if !sent && none(start_failure) {
+                    start_failure = Some(StopLost)
+                }
                 if place_stopping(phase) {
                     continue
                 }
@@ -762,7 +759,7 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
                     } else {
                         OpeningPlace
                     }
-                    let _ = channel.try_send(to, StopRequested)
+                    let _ = channel.try_send(to, StopRequested(true))
                 },
                 DrainingPlace(_) => (),
                 ExpiredPlace(_) => (),
@@ -1416,7 +1413,7 @@ type DrainWindow: shareable + send {
     deadline: u64
 }
 
-type LifeEvent: send = StopRequested | Recovered | Activated(Bytes, u64, (u64, u64), Bytes)
+type LifeEvent: send = StopRequested(bool) | Recovered | Activated(Bytes, u64, (u64, u64), Bytes)
     | StoreAttention(store.Attention, UpkeepCounts) | Published(PublisherPost) | ServePrepared
     | StoreAccepted | Settled | HeadEnded(Result[Option[u64], StartError]) | AdmissionClose
     | DrainExpired | ServeEnded(Result[u64, StartError]) | WritesPaused | WritesResumed
@@ -2794,11 +2791,4 @@ fn step[G: send, H: shareable + inert + send](mut b: Board[G, H], db: store.Db) 
     b.newest = Some(store.snapshot(db))
     let mut fenced = Fenced(sessions: map.new())
     round(mut b, mut fenced)
-}
-
-fn none[T](x: Option[T]) -> bool {
-    match x {
-        Some(_) => false,
-        None => true,
-    }
 }

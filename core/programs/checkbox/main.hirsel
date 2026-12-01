@@ -158,8 +158,8 @@ fn settings(a: Args) -> Result[Settings, Exit] {
 // A stop admits for no extra time, then gives admitted work and open sessions this long.
 const STOP_GRACE_MS: u64 = 5000u64
 
-// runner.operate owns the place from store open to store close; a SIGINT or SIGTERM closes
-// `stop` (runner.main), which drains and closes the store.
+// runner.operate owns the place from store open to store close; a SIGINT or SIGTERM sends
+// on `stop` (runner.main), which drains and closes the store.
 // This domain and issuer keep existing Checkbox caller-scoped replies reachable.
 fn checkbox_caller(_seed: (), supplied: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
     if list.len(supplied) != 16u64 {

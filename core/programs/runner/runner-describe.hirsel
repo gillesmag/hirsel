@@ -299,7 +299,7 @@ type HostStop: send {
 fn wait_for_host_stop(take stop: HostStop) -> () waits {
     let HostStop(process: process, to: take to) = take stop
     host.stopped(process)
-    let _ = take to
+    let _ = channel.send(to, ())
 }
 
 pub fn serve_main(process: Process, errors: Stderr, tasks: Tasks, start_server: scoped fn(

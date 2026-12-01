@@ -28,7 +28,7 @@ fn refused_budget(take input: (PlaceConfig[(), (), ()], u64)) -> Result[Ended, S
         fail("L60: scoped child read lost the task's root limit")
     }
     let (stopping, stop): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let _ = take stopping
+    result.unwrap(channel.try_send(stopping, ()))
     operate(take p, take stop, result.unwrap(status_root()), None)
 }
 

@@ -226,6 +226,7 @@ pub fn start_text(problem: StartError) -> String {
                 },
             }
         },
+        StopLost => string.push(mut line, "stop channel closed without a stop"),
         Missing(name) => {
             string.push(mut line, "missing or invalid ");
             string.push(mut line, name)
@@ -372,6 +373,7 @@ pub type Bound: shareable + cross {
 
 pub type StartError: send = Open(OpenError) | Listen(NetError) | Missing(String) | DuplicateSetting(
     String) | InapplicableSetting(String) | Exceeds(Bound) | Full(StartCapacity) | Route(BindError)
+    | StopLost
 
 // A code identity (PROG-5) is a version byte and its UTF-8 text.
 fn push_identity(mut line: String, identity: Bytes) {

@@ -145,3 +145,33 @@ fn opened_text(e: runner.OpenError) -> String {
         NewStore(_) => "calls: place_head: this release needs a new Store",
     })
 }
+
+// RUNNER-SPEC "The stop input": only a sent `()` is an orderly stop. A helper that
+// holds the only stop Sender and dies closes the channel without a stop. Wrong
+// implementation: the Place reads that `Closed` as a stop and ends Ok, so the process
+// exits 0 after its stop source crashed. A sent stop still ends Ok (test_stop_unstarted).
+@test
+fn test_stop_channel_lost(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) ->
+    Result[(), ()] waits {
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let dir = result.unwrap(host.mkdtemp(parent, mut name))
+    let listen = std.net.localhost(0u16)
+    let stop = runner.Stop(lag_ms: 0u64, grace_ms: 1000u64)
+    let config = managed_settings(dir, clock, random, tasks, net, listen, stop)
+    let (running, stop_to, _phases, _) = start_managed(tasks, take config, false)
+    let helper = task.spawn(tasks, bytes 65536u64, take stop_to, fn(take held: Sender[()]) -> () {
+        fail("stop helper died")
+    })
+    if let Ok(_) = task.join(take helper) {
+        fail("stop: the helper must fail")
+    }
+    match task.join(take running) {
+        Ok(Error(take why)) => if runner.start_text(take why) !=
+            "place: stop channel closed without a stop" {
+            fail("stop: a lost stop channel must report it")
+        },
+        _ => fail("stop: a stop channel closed without a stop ended the Place cleanly"),
+    }
+    result.unwrap(std.dir.remove_all(parent, name))
+    Ok(())
+}
