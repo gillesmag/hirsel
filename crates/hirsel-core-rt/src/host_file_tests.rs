@@ -197,6 +197,7 @@ fn native_host_file_child() {
         cred_ops: std::ptr::null(),
         loaders: std::ptr::null(),
         places_ops: std::ptr::null(),
+        place_ops: std::ptr::null(),
         cred_grants: std::ptr::null(),
         cred_grants_len: 0,
         target: hirsel_rt_kernel::process::View {

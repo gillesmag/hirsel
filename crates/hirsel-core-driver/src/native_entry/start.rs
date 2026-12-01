@@ -242,6 +242,15 @@ pub(super) fn emit(
     let revision = f.address(revision);
     let launch_word = f.address(launch);
     let place = f.load(I64, launch_word, 0);
+    let place_ops = if plan.place {
+        let operations = f
+            .object
+            .declare_data("hirsel_core_os_place_ops", Linkage::Import, false, false)
+            .map_err(error)?;
+        f.address(operations)
+    } else {
+        f.constant(0)
+    };
     let loaders = match data.loaders {
         Some(table) => f.address(table),
         None => f.constant(0),
@@ -272,6 +281,7 @@ pub(super) fn emit(
         (abi::OS_CONFIG_SECRET_OPS, secret_ops),
         (abi::OS_CONFIG_CRED_OPS, cred_ops),
         (abi::OS_CONFIG_PLACES_OPS, places_ops),
+        (abi::OS_CONFIG_PLACE_OPS, place_ops),
         (abi::OS_CONFIG_CRED_GRANTS, f.address(data.cred_grants)),
         (
             abi::OS_CONFIG_CRED_GRANTS_LEN,

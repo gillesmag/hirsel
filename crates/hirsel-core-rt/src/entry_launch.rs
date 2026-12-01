@@ -115,13 +115,76 @@ pub(super) struct LaunchOptions<'a> {
 
 pub(super) struct StoreOp<'a> {
     kind: u8,
-    pub(super) directory: &'a Path,
+    directory: &'a Path,
 }
 
-impl StoreOp<'_> {
-    pub(super) fn configure(self, launch: Metadata) -> Metadata {
-        launch.with_store_op(self.kind)
+/// A `place` program's leading launch words: `--hirsel-prepare DIR ...` or a
+/// store operation, either naming the store directory the run uses instead of
+/// its granted one.
+#[derive(Default)]
+pub(super) struct PlaceWords<'a> {
+    prepare: Option<&'a Path>,
+    store_op: Option<StoreOp<'a>>,
+}
+
+impl PlaceWords<'_> {
+    pub(super) fn isolated_store(&self) -> Option<&Path> {
+        self.prepare
+            .or(self.store_op.as_ref().map(|op| op.directory))
     }
+
+    pub(super) fn preparing(&self) -> bool {
+        self.prepare.is_some()
+    }
+
+    pub(super) fn store_op(&self) -> bool {
+        self.store_op.is_some()
+    }
+}
+
+/// Reads a `place` program's leading launch words. The driver links these
+/// operations only into a `place` program; any other takes the words in `Args`.
+pub struct PlaceOperations {
+    pub(super) words: for<'b> fn(
+        &LaunchOptions<'_>,
+        &'b [Vec<u8>],
+        usize,
+    ) -> Result<PlaceWords<'b>, StartupError>,
+    pub(super) configure: fn(Metadata, &PlaceWords<'_>, &[Vec<u8>]) -> io::Result<Metadata>,
+}
+
+#[unsafe(no_mangle)]
+pub static hirsel_core_os_place_ops: PlaceOperations = PlaceOperations {
+    words: place_words,
+    configure: configure_place,
+};
+
+fn place_words<'b>(
+    options: &LaunchOptions<'_>,
+    args: &'b [Vec<u8>],
+    directories: usize,
+) -> Result<PlaceWords<'b>, StartupError> {
+    Ok(PlaceWords {
+        prepare: options.prepare_path(args, directories)?,
+        store_op: options.store_op_path(args, directories)?,
+    })
+}
+
+/// `--hirsel-prepare DIR ATTEMPT IMAGE FATES` gives the attempt, the image
+/// digest and the fates; a store operation gives its launch word 20 value.
+fn configure_place(
+    mut launch: Metadata,
+    words: &PlaceWords<'_>,
+    args: &[Vec<u8>],
+) -> io::Result<Metadata> {
+    if words.prepare.is_some() {
+        let fates = prepare_hex_bytes(&args[4])?;
+        launch = launch.with_prepare(prepare_hex(&args[2])?, prepare_hex(&args[3])?, fates);
+    }
+    if let Some(op) = &words.store_op {
+        launch = launch.with_store_op(op.kind);
+    }
+    Ok(launch)
 }
 
 pub(super) fn parse<'a>(
@@ -344,15 +407,11 @@ impl LaunchOptions<'_> {
     /// directory the run uses instead of its granted one. Only a `place`
     /// program (one reaching the runner) reads them; any other takes them in
     /// `Args` as written.
-    pub(super) fn store_op_path<'b>(
+    fn store_op_path<'b>(
         &self,
         args: &'b [Vec<u8>],
         directories: usize,
-        place: bool,
     ) -> Result<Option<StoreOp<'b>>, StartupError> {
-        if !place {
-            return Ok(None);
-        }
         let kind = match args.first().map(Vec::as_slice) {
             Some(b"--hirsel-dry-run") => 1,
             Some(b"--hirsel-store-verify") => 2,
@@ -381,39 +440,41 @@ impl LaunchOptions<'_> {
         }
     }
 
-    /// `--hirsel-prepare DIR ...` for a `place` program; any other takes the
-    /// words in `Args`. Checks the private options' combinations either way.
-    pub(super) fn prepare_path<'b>(
+    /// `--hirsel-prepare DIR ...` for a `place` program.
+    fn prepare_path<'b>(
         &self,
         args: &'b [Vec<u8>],
         directories: usize,
-        place: bool,
     ) -> Result<Option<&'b Path>, StartupError> {
-        let prepare_path = if place && args.first().is_some_and(|arg| arg == b"--hirsel-prepare") {
-            if self.describe_mode || args.len() != 5 || directories == 0 {
-                return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
-            }
-            let dir = Path::new(OsStr::from_bytes(&args[1]));
-            if !dir.is_absolute() {
-                return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
-            }
-            Some(dir)
-        } else {
-            None
-        };
+        if !args.first().is_some_and(|arg| arg == b"--hirsel-prepare") {
+            return Ok(None);
+        }
+        if self.describe_mode || args.len() != 5 || directories == 0 {
+            return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
+        }
+        let dir = Path::new(OsStr::from_bytes(&args[1]));
+        if !dir.is_absolute() {
+            return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
+        }
+        Ok(Some(dir))
+    }
+
+    /// Checks the private options' combinations, `preparing` for a
+    /// `--hirsel-prepare` launch.
+    pub(super) fn check(&self, preparing: bool, directories: usize) -> Result<(), StartupError> {
         let installing = self.installing();
-        if (self.wake && (self.describe_mode || prepare_path.is_some() || installing))
-            || (installing && (self.describe_mode || prepare_path.is_some()))
+        if (self.wake && (self.describe_mode || preparing || installing))
+            || (installing && (self.describe_mode || preparing))
             || (!self.wake && (self.idle_ms.is_some() || self.witness.is_some()))
-            || (self.store_id.is_some() && (self.describe_mode || prepare_path.is_some()))
+            || (self.store_id.is_some() && (self.describe_mode || preparing))
             || (self.install_predecessor.is_some()
                 && (self.store_id.is_none() || !self.dev_store || self.install_child.is_some()))
             || (self.dev_store
-                && (self.wake || self.describe_mode || prepare_path.is_some() || directories == 0))
+                && (self.wake || self.describe_mode || preparing || directories == 0))
         {
             return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
         }
-        Ok(prepare_path)
+        Ok(())
     }
 }
 
@@ -498,12 +559,6 @@ fn connected_stream(slot: i32) -> io::Result<OwnedFd> {
         }
     }
     Ok(fd)
-}
-
-/// `--hirsel-prepare DIR ATTEMPT IMAGE FATES`: the attempt, the image digest and the fates.
-pub(super) fn with_prepare(launch: Metadata, args: &[Vec<u8>]) -> io::Result<Metadata> {
-    let fates = prepare_hex_bytes(&args[4])?;
-    Ok(launch.with_prepare(prepare_hex(&args[2])?, prepare_hex(&args[3])?, fates))
 }
 
 /// Hex of any even length, as the prepare launch passes its fates.

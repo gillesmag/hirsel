@@ -1,7 +1,8 @@
 //! Frozen memory ABI shared by the runtime and native emitters.
 pub const CONTEXT_CURRENT_LIMIT: usize = 0;
 // The process C ABI is identical on the two supported 64-bit targets.
-pub const OS_CONFIG_BYTES: u32 = 272;
+pub const OS_CONFIG_BYTES: u32 = 280;
+pub const OS_CONFIG_PLACE_OPS: i32 = 272;
 pub const OS_CONFIG_PLACES_OPS: i32 = 264;
 pub const OS_CONFIG_LOADERS: i32 = 256;
 pub const OS_CONFIG_CRED_OPS: i32 = 248;

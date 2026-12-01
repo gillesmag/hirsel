@@ -72,13 +72,13 @@ impl OsProcess {
             }
             let options = launch_options::parse(argv.clone(), input)?;
             let args: Vec<_> = argv.skip(options.prefix).map(<[u8]>::to_vec).collect();
-            let place = input.place != 0;
-            let prepare_path = options.prepare_path(&args, input.directories_len, place)?;
-            let store_op = options.store_op_path(&args, input.directories_len, place)?;
-            let isolated_store = prepare_path
-                .or(store_op.as_ref().map(|op| op.directory))
-                .map(Path::to_owned);
-            let dry_run = store_op.is_some();
+            let place = match input.place_ops.as_ref() {
+                Some(ops) => (ops.words)(&options, &args, input.directories_len)?,
+                None => launch_options::PlaceWords::default(),
+            };
+            options.check(place.preparing(), input.directories_len)?;
+            let isolated_store = place.isolated_store().map(Path::to_owned);
+            let dry_run = place.store_op();
             let installing = options.installing();
             let launch_options::LaunchOptions {
                 compiler_worker,
@@ -136,11 +136,8 @@ impl OsProcess {
                     .with_wake(idle_ms.unwrap_or_default())
                     .with_witness(witness);
             }
-            if prepare_path.is_some() {
-                launch = launch_options::with_prepare(launch, &args)?;
-            }
-            if let Some(op) = store_op {
-                launch = op.configure(launch);
+            if let Some(ops) = input.place_ops.as_ref() {
+                launch = (ops.configure)(launch, &place, &args)?;
             }
             if let Some(predecessor) = install_predecessor {
                 launch = launch.with_install_predecessor(predecessor);

@@ -102,6 +102,8 @@ pub struct OsConfig {
     pub loaders: *const LoaderGrants,
     /// Installed by the native linker for a launch with a Places or Seed grant.
     pub places_ops: *const super::startup::PlacesOperations,
+    /// Installed by the native linker exactly when `place` is nonzero.
+    pub place_ops: *const super::launch_options::PlaceOperations,
 }
 impl OsConfig {
     pub(crate) fn with_default_operations(&self) -> Self {
@@ -115,6 +117,11 @@ impl OsConfig {
             stdin_secret_ops: &crate::stdin_secret::hirsel_core_os_stdin_secret_ops,
             cred_ops: &crate::cred::hirsel_core_os_cred_ops,
             places_ops: &super::startup::hirsel_core_os_places_ops,
+            place_ops: if self.place != 0 {
+                &super::launch_options::hirsel_core_os_place_ops
+            } else {
+                std::ptr::null()
+            },
             ..*self
         }
     }

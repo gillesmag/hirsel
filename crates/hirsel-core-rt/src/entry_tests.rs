@@ -284,6 +284,7 @@ fn describe_launch_skips_directory_grants_and_owns_only_transport_fds() {
         cred_ops: std::ptr::null(),
         loaders: std::ptr::null(),
         places_ops: std::ptr::null(),
+        place_ops: std::ptr::null(),
         cred_grants: std::ptr::null(),
         cred_grants_len: 0,
         target: View {
@@ -398,6 +399,7 @@ fn c_entry_constructor_fills_main_order_with_u64_handles_and_copies_argv() {
         cred_ops: std::ptr::null(),
         loaders: std::ptr::null(),
         places_ops: std::ptr::null(),
+        place_ops: std::ptr::null(),
         cred_grants: std::ptr::null(),
         cred_grants_len: 0,
         target: hirsel_rt_kernel::process::View {
@@ -545,6 +547,7 @@ fn c_constructor_refuses_missing_grants_bad_descriptors_and_invalid_argv_before_
         cred_ops: std::ptr::null(),
         loaders: std::ptr::null(),
         places_ops: std::ptr::null(),
+        place_ops: std::ptr::null(),
         cred_grants: std::ptr::null(),
         cred_grants_len: 0,
         target: hirsel_rt_kernel::process::View {
@@ -657,6 +660,7 @@ fn c_u64_capability_operands_feed_host_requests_and_ok_is_initialized() {
         cred_ops: std::ptr::null(),
         loaders: std::ptr::null(),
         places_ops: std::ptr::null(),
+        place_ops: std::ptr::null(),
         cred_grants: std::ptr::null(),
         cred_grants_len: 0,
         target: hirsel_rt_kernel::process::View {
@@ -866,6 +870,7 @@ fn broken_pipe_child() {
             cred_ops: std::ptr::null(),
             loaders: std::ptr::null(),
             places_ops: std::ptr::null(),
+            place_ops: std::ptr::null(),
             cred_grants: std::ptr::null(),
             cred_grants_len: 0,
             target: hirsel_rt_kernel::process::View {
