@@ -17,6 +17,7 @@ docs/examples.md fences
 docs/coverage.md fences
 docs/internal/containment-generator.md fences
 core/std/API.md fences-std
+core/programs/acme/README.md fences
 core/programs/auth/README.md fences
 core/programs/ffi_laws/VERIFICATION.md fences
 core/programs/rtp_jitter/README.md fences

@@ -124,13 +124,13 @@ TEST_DATA = {
         "docs/gated-documents.txt", "skills/hirsel/SKILL.md", "crates/hirsel-cli/src/scaffold/AGENTS.md", "docs/building.md",
         "README.md", "docs/COOKBOOK.md", "docs/PRIMER.md", "docs/spec/**", "docs/examples.md",
         "docs/coverage.md", "docs/internal/containment-generator.md",
-        "crates/hirsel-cli/src/package_add/VERIFICATION.md", "core/programs/auth/README.md",
+        "crates/hirsel-cli/src/package_add/VERIFICATION.md", "core/programs/acme/README.md", "core/programs/auth/README.md",
         "core/programs/ffi_laws/VERIFICATION.md", "core/programs/rtp_jitter/README.md",
         "core/programs/runner/RUNNER-SPEC.md", "core/programs/search/README.md",
         "core/programs/store/MODULES.md", "core/programs/store/STORE-SPEC.md",
         "core/programs/toml/README.md", "core/programs/yaml/README.md",
         *[f"core/programs/{package}/{pattern}"
-          for package in ("auth", "dtls", "effect", "lease_directory", "media_bits", "moq", "platform", "quic", "replay",
+          for package in ("acme", "auth", "dtls", "effect", "lease_directory", "media_bits", "moq", "platform", "quic", "replay",
                           "rtp", "rtp_jitter", "runner", "search", "sframe", "sqlite", "srtp", "store", "stun_ice", "toml", "turn",
                           "webrtc_sfu", "webtransport", "yaml")
           for pattern in ("*.hirsel", "hirsel.hcfg")],

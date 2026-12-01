@@ -11,7 +11,7 @@ An `Order` is a plain value that holds everything about one certificate order: t
 account, the names, the challenge type, the CSR, where the order stands and what the CA
 has said so far. Two functions work on it.
 
-```hirsel
+```hirsel signatures acme/acme
 pub fn request(o: Order, k: Key, r: Random) -> Result[Request, Error]
 pub fn step(take o: Order, k: Key, r: Random, take reply: Response) -> Result[(Order, Next), Error]
 ```
