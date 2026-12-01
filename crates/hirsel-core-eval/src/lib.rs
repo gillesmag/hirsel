@@ -52,6 +52,7 @@ mod pure;
 mod scram;
 mod secret_kdf;
 mod secret_key;
+mod secret_redact;
 mod sha1;
 mod sha256;
 use chan::{Chan, End};
@@ -247,6 +248,7 @@ struct World {
     hello_names: BTreeMap<usize, Vec<u8>>,
     next_scram: u64,
     scrams: BTreeMap<u64, ([u8; 32], Limit)>,
+    redactors: BTreeMap<u64, secret_redact::EvalRedactor>,
     /// `provide` cells: cell `i`'s capability and its hand or trigger are both
     /// `CELL_BASE + i` (native hirsel-core-rt `provide`).
     cells: Vec<VirtualCell>,
@@ -3308,75 +3310,6 @@ impl Machine<'_> {
         self.host.world.network.grants.insert(key, intersections);
         self.host.world.grant_charges.push((payer.clone(), charge));
         vec![key, 0, 0, 0]
-    }
-
-    fn send_secret(&mut self, t: &Task, a: &[u64]) -> X<Vec<u64>> {
-        let key = a[0];
-        let words = |this: &Self, carrier: u64| -> Vec<u64> {
-            let (data, len) = (this.load(carrier, 8), this.load(carrier + 8, 8));
-            (0..len).map(|i| this.load(data + 8 * i, 8)).collect()
-        };
-        let wire = self.carrier_bytes(a[1]).to_vec();
-        let (handles, marks) = (words(self, a[2]), words(self, a[3]));
-        // A fault of the program, as an out-of-bounds index (TLS-5).
-        if !hirsel_core_net::marks::well_formed(&marks, wire.len(), handles.len()) {
-            return Err(Stop::Cause("Bounds"));
-        }
-        // A server half has no verified name (TLS-9), with or without a secret.
-        let Some((Some(name), spent, _)) = self.host.world.tls_writes.get(&(key & !3)) else {
-            return Ok(vec![0, 1, 0, 0]);
-        };
-        if *spent {
-            return Ok(vec![0, 5, 0, 0]);
-        }
-        // Every secret is checked before any byte is sent; every evaluator
-        // Secret is sealed, with no entry grants (TLS-5).
-        let mut narrowed = Vec::with_capacity(handles.len());
-        for &handle in &handles {
-            let Some(secret) = self.secret(handle) else {
-                return Ok(vec![0, 1, 0, 0]);
-            };
-            if !secret
-                .policy
-                .send()
-                .iter()
-                .any(|pattern| pattern.covers(name))
-            {
-                return Ok(vec![0, 1, 0, 0]);
-            }
-            narrowed.push(EvalSecret {
-                opaque: secret.opaque,
-                policy: SecretPolicy::exactly(name),
-                bytes: secret.bytes.clone(),
-                seal: secret.seal.clone(),
-                import: secret.import.clone(),
-            });
-        }
-        if let Some((c, id, live)) = self.port_socket(key, 3) {
-            // Its server receives the Secrets, never their bytes (NOTES 6).
-            if key & 3 != 2 {
-                return Ok(vec![0, 1, 0, 0]);
-            }
-            let mut w = [0; 9];
-            w[..5].copy_from_slice(&[
-                7,
-                id,
-                wire.len() as u64,
-                handles.len() as u64,
-                marks.len() as u64,
-            ]);
-            let marks = marks.iter().flat_map(|word| word.to_le_bytes()).collect();
-            let fields = vec![vec![], wire, marks];
-            self.check_cancel(t)?;
-            let deadline = self.until(a, 4);
-            let mut secret = Some(narrowed);
-            let row = self.port_call_with(t, c, w, fields, None, live, &mut secret, deadline);
-            if secret.is_none() && !matches!(&row, Ok(row) if row[1] == 0) {
-                self.host.world.tls_writes.get_mut(&(key & !3)).unwrap().1 = true;
-            }
-            return row;
-        }
-        Ok(vec![0, 1, 0, 0])
     }
 }
 

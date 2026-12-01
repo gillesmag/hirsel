@@ -801,6 +801,10 @@ unsafe fn close(context: *mut Context, file: File) {
             crate::scram::drop_state(file.handle);
             return;
         }
+        if file.close_op == crate::secret::redact::CLOSE_REDACTOR {
+            crate::secret::redact::drop_state(file.handle);
+            return;
+        }
         (*context).cancel_shield += 1;
         let _ = drive(context, &file.provider, &mut close_request(file, 0), None);
         (*context).cancel_shield -= 1;

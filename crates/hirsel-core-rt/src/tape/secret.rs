@@ -75,6 +75,22 @@ pub(super) unsafe fn key_args(r: &Request) -> Args {
     Args::of_parts(&parts)
 }
 
+/// A redaction's canonical arguments: the stream's public counts, then the
+/// added Secret's origin and policy or the chunk.
+pub(super) unsafe fn redact_args(r: &Request) -> Args {
+    // SAFETY: the redaction adapter pins its request for the issue.
+    let redact = unsafe { &*r.path.cast::<crate::secret::redact::RedactRequest<'_>>() };
+    let mut head = vec![r.mode];
+    put_varint(&mut head, redact.secrets);
+    put_varint(&mut head, redact.fed);
+    let policy = redact.secret.map(|s| {
+        s.origin.put(&mut head);
+        s.policy.text().into_bytes()
+    });
+    put_varint(&mut head, redact.chunk.len() as u64);
+    Args::of_parts(&[&head, policy.as_deref().unwrap_or_default(), redact.chunk])
+}
+
 /// A derivation records designations and public inputs only.
 pub(super) unsafe fn kdf_args(r: &Request) -> Args {
     // SAFETY: the derivation adapter pins its request for issue.
@@ -93,7 +109,7 @@ pub(super) unsafe fn kdf_args(r: &Request) -> Args {
     put_varint(&mut head, child.len() as u64);
     put_varint(&mut head, kdf.salt_or_prefix.len() as u64);
     match kdf.derivation.as_ref().unwrap() {
-        Derivation::Hmac => {}
+        Derivation::Hmac | Derivation::Base64 => {}
         Derivation::Digest { alg, inner } => head.extend([*alg as u8, *inner as u8]),
         Derivation::Hkdf { len } => put_varint(&mut head, *len as u64),
         Derivation::Argon2id { len, cost, .. } => {

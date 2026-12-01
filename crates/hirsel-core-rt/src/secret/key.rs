@@ -20,7 +20,7 @@ pub(crate) fn is_key_mode(mode: u8) -> bool {
 }
 
 /// `KeyError` as an outcome's error tag: the case index plus one.
-const KEY_DENIED: u8 = 1;
+pub(super) const KEY_DENIED: u8 = 1;
 pub(super) const KEY_INVALID: u8 = 2;
 const KEY_TAMPERED: u8 = 3;
 const KEY_CAPACITY: u8 = 4;

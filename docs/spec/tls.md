@@ -319,6 +319,7 @@ most once:
 | `aead(<alg>)` | `secret.aead_seal` and `secret.aead_open` with `<alg>`, one of `chacha20-poly1305`, `aes128-gcm` and `aes256-gcm` (the AEAD sink, below) |
 | `open(<alg>)` | `secret.aead_open` only, with `<alg>` |
 | `wrap` | `secret.wrap` and `secret.unwrap` with the secret as the key-encryption key (KEK) |
+| `redact` | `secret.redactor` and `secret.redactor_add` with the secret as the bytes to hide (redaction, below) |
 | `srtp_import(<dir>)` | `schedule.import_srtp`, with the secret as SRTP master key and salt, making a schedule of direction `<dir>`, `send` or `receive` ([TLS-8](#tls-8-packet-ciphers-and-key-agreement)) |
 | `traffic_import(<dir>)` | `schedule.import_traffic`, with the secret as a TLS 1.3 or QUIC traffic secret, making a schedule of direction `<dir>` (TLS-8) |
 | `sframe_import(<dir>)` | `schedule.import_sframe`, with the secret as an RFC 9605 base key. `<dir>` is `receive`, or `send,<kid>,<bits>`, which names the KIDs the holder may seal (TLS-8, SFrame schedules) |
@@ -346,7 +347,7 @@ only inside `tls_send(...)` and a use word only outside it, so `tls_send(mac)` s
 the host `mac` and permits no MAC. A policy with no use, a word given twice, an unknown
 word or a malformed pattern list is `Invalid`. The canonical text, which recordings and
 diagnostics print, writes `tls_send` first, then `tls_serve`, then `mac` or `verify`, `kdf`, `digest`, the `sign` uses in the
-order above, the `aead` and `open` uses with their algorithms in the order above, `wrap`, `srtp_import(<dir>)`,
+order above, the `aead` and `open` uses with their algorithms in the order above, `wrap`, `redact`, `srtp_import(<dir>)`,
 `traffic_import(<dir>)`, `sframe_import(<dir>)` and `mtls_client_id`, with each pattern as TLS-3 prints it.
 `mtls_client_id` participates in policy intersection and authorizes no built operation.
 
@@ -450,9 +451,12 @@ stay with the helper's owner, as the charges of its open connections do
 **No cleartext accessor.** No operation returns a secret's bytes, their length, any
 unkeyed digest of them, or the result of comparing them. The MAC sink's keyed tag and
 verdict or JWS key-size refusal, the SCRAM sink's verdict, `wrap`'s blob (ciphertext under the KEK), `sign`'s
-signature, the AEAD sink's sealed and opened bytes, `tls.accept`'s `Tls(Key)` verdict, and the CertificateVerify that
+signature, the AEAD sink's sealed and opened bytes, a redactor's output, `tls.accept`'s `Tls(Key)` verdict, and the CertificateVerify that
 `tls.accept` sends to its client ([TLS-9](#tls-9-server-handshake)) are the only values
-computed from them that reach the program. A derivation
+computed from them that reach the program. A redactor's output is the one comparison
+among them, and it holds only for a secret that permits `redact`: it shows where a whole
+needle of the secret occurred in text the program chose, and nothing about a text that
+holds less than a whole needle (redaction, below). A derivation
 returns an opaque designation. The SCRAM proof goes only onto an authorized stream (TLS-6). Because `Secret` is not `codec`, no
 store or JSON codec encodes one. `secret.render` returns the fixed marker
 `[secret]` for every secret. Every std function that renders, logs or describes a value
@@ -665,6 +669,36 @@ The runtime zeroes derived bytes when their last designation is released.
 below, with `digest` on the parent, and its charges, frames and replay are
 `derive_hmac_sha256`'s.
 
+**The Base64 derivation sink.**
+
+```hirsel core
+pub fn derive_base64(s: Secret, prefix: Bytes, suffix: Bytes, uses: String) -> Result[Secret, SecretError]
+```
+
+`derive_base64` keeps the padded Base64 ([RFC 4648 §4](https://www.rfc-editor.org/rfc/rfc4648#section-4))
+of `prefix ‖ bytes of s ‖ suffix` as a new sealed secret. With `prefix` a user name and a
+colon and `suffix` empty, the child is the credentials of HTTP Basic authentication
+([RFC 7617 §2](https://www.rfc-editor.org/rfc/rfc7617#section-2)), which `tls.send_secret`
+writes after `Authorization: Basic `. The child is the parent in another spelling, which
+whoever reads it decodes, so the derivation rule below does not govern it. The child
+goes where the parent may and no further. The results, in this order:
+
+- `Invalid` before issue, with no effect: `prefix` and `suffix` together are over 1024
+  bytes; `uses` is not a policy, holds a use other than `tls_send` and `redact`, or is not
+  within the parent's policy, as `narrow` requires.
+- `Capacity(c)` before issue: the caller's current limit refuses the child's storage. Every
+  child is charged as the longest one, 4096 bytes, so the charge tells nothing about the
+  parent's length.
+- `Invalid` as a delivery when the parent's bytes are longer than 2048. This tells the
+  holder that the secret is longer than 2048 bytes and nothing else about it.
+- The new designation, with one holder and policy `uses`.
+
+The parent needs no use of its own: a holder that may send the parent to a host may send
+that host any spelling of it, and one that may redact it may redact any spelling. The call
+takes one step and never waits. Its frames, replay and opacity are `derive_hmac_sha256`'s:
+a recording holds the parent designation, the child policy, `prefix` and `suffix`, and
+never the bytes of either secret.
+
 **The long-key rules.** HMAC-SHA256 ([RFC 2104](https://www.rfc-editor.org/rfc/rfc2104)
 §2) replaces a key longer than its 64-byte block with the key's SHA-256, so `SHA-256(P ‖ s)`
 is the key `derive_hmac_sha256(s, P, …)` uses when `P ‖ s` is over 64 bytes. Two rules
@@ -691,7 +725,8 @@ with SHA-256, `salt`, the bytes of `s` as input keying material, `info` and outp
 output as a new sealed secret.
 
 **The derivation rule.** It governs `derive_hmac_sha256`, `derive_digest`,
-`derive_hkdf_sha256` and `derive_argon2id` alike. The results, in this order:
+`derive_hkdf_sha256` and `derive_argon2id` alike, and not `derive_base64`, whose rule is
+its own (above). The results, in this order:
 
 - `Invalid` before issue, with no effect: the parent does not permit `kdf` (`digest` for
   `derive_digest`); `uses` is not a policy, or holds a use outside `mac`, `verify`, `kdf`,
@@ -803,6 +838,96 @@ the combined length of `aad` and `plain` or `sealed`. Key state is run-owned.
 Timing and memory addresses are independent of key and plaintext values. Time may
 depend on public input lengths. Every CPU gives the same result.
 [MEM-30](budgets.md#mem-30-step-bounds).
+
+**Redaction.**
+
+```hirsel core
+pub opaque resource type Redactor
+pub fn redactor(s: Secret) -> Result[Redactor, KeyError]
+pub fn redactor_add(mut r: Redactor, s: Secret) -> Result[u64, KeyError]
+pub fn redact(mut r: Redactor, chunk: Bytes, mut out: Bytes) -> Result[u64, KeyError]
+pub fn redact_finish(mut r: Redactor, mut out: Bytes) -> Result[u64, KeyError]
+```
+
+A `Redactor` copies a stream of bytes and writes `***` in place of every occurrence of a
+**needle** of the secrets it holds. The runtime builds the needles and the matcher from the
+sealed bytes; the program never gets a needle, a needle's length or the count of needles.
+A program scrubs with it what it relays from a process that was given the secret, such as
+the output of a build step.
+
+*Needles.* A secret's bytes are split into lines at each `\n` and `\r`. A line shorter
+than 6 bytes is dropped, since it would match ordinary text. Each line that is left gives
+these needles, and any of them shorter than 6 bytes is dropped too:
+
+| Needle | Bytes |
+| --- | --- |
+| raw | the line |
+| quote-trimmed | the line without its first and last byte, when both are `"` or both are `'` |
+| Base64 | for each of the three positions a line can take in a three-byte group, the standard Base64 characters that the line alone decides, without padding |
+| JSON | the line with `"` and `\` behind a `\`, bytes 8, 9 and 12 as `\b`, `\t` and `\f`, and every other byte below 32 as `\u00xx` in lower-case hex. `\n` and `\r` end a line, so they have no spelling here |
+| URI | the line with every byte outside `A-Z a-z 0-9 - . _ ~` as `%XX` in upper-case hex |
+| XML | the line with `&`, `<`, `>`, `"` and `'` as `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&apos;` |
+| shell | the line with each `'` as `'\''`, as inside a single-quoted word |
+
+A redactor takes a secret of at most 4096 bytes with at least one line of 6 bytes. The
+longest needle is therefore 6 × 4096 = 24576 bytes: JSON writes a control byte and XML a
+quote as six bytes, and no encoder writes more for one byte.
+
+*Output.* Every byte of the stream that lies inside an occurrence of a needle is hidden.
+Occurrences that overlap become one `***`; occurrences that only touch become one `***`
+each. Every other byte is copied unchanged and in order. The output of a stream is
+therefore the same however the stream is cut into `redact` calls.
+
+*The release schedule.* A needle that ends at a later byte starts at most 24575 bytes
+before the last byte read, so a byte is settled once 24575 bytes have been read after it.
+The redactor holds back exactly the last 24575 bytes read, matched or not. A `redact` that
+reads bytes `fed..end` of a stream settles bytes `max(0, fed − 24575)..max(0, end − 24575)`
+and appends them to `out`, three bytes shorter or more for each occurrence among them.
+`redact_finish` appends the held `min(end, 24575)` bytes likewise and ends the stream; the
+next `redact` starts a new one with the same secrets. So the count a call returns differs
+from the count for a stream with no secret in it only when a whole needle has occurred,
+and the room a call needs is known from byte counts alone. A hold-back sized by the
+longest needle actually held, or one that released early while no match was in
+progress, would tell the caller a needle's length or a prefix of the secret one byte at a
+time.
+
+*The oracle.* A holder of a `redact` secret can test a guess of a whole needle: it feeds the
+guess and sees whether `***` comes back. That is the stated limit of redaction, and it is
+why `redact` is a use that a grant or a seal must name. It confirms a whole line of the
+secret in one of the spellings above and nothing shorter, so a secret made of several
+short lines is confirmed line by line, and a secret with one line of high entropy is not
+found this way. Redaction is not constant-time: a call's duration can depend on how far
+the stream matches a needle. Its steps and its bytes do not.
+
+*Results.* For `redactor` and `redactor_add`, in this order:
+
+- `Denied` before issue, with no effect: the secret does not permit `redact`.
+- `Invalid` before issue, for `redactor_add`: the redactor is inside a stream, having read
+  bytes since its last finish. The held bytes were scanned without the new secret.
+- The call's work steps ([MEM-30](budgets.md#mem-30-step-bounds)) for 25 × 4096 bytes, the
+  most needle bytes one secret has.
+- `Capacity(c)` before issue: the caller's current limit refuses the secret's charge,
+  17 × 25 × 4096 = 1740800 bytes for the largest matcher of one secret, and for
+  `redactor` the 24576 bytes of the hold-back as well. Every secret is charged this much.
+- `Invalid` as a delivery, with the charge refunded: the secret is longer than 4096 bytes
+  or has no line of 6 bytes. This tells the holder that much about the secret; a redactor
+  that took such a secret would pass it unredacted.
+- The new `Redactor`, or for `redactor_add` the count of secrets the redactor now holds.
+
+For `redact` and `redact_finish`:
+
+- `Capacity(c)` before issue, with no effect: the spare capacity of `out` is below the
+  bytes the call settles, counted as if no needle occurred.
+- The call's work steps for the longer of `chunk` and the bytes it settles.
+- The count of bytes appended to `out`.
+
+No call waits. Each is a provider operation ([CAP-5](capabilities.md#cap-5-provider-operations)),
+as the MAC sink is. A recording holds each secret's designation and policy, `chunk` and
+the appended bytes, and never a secret's bytes; a replay, whose secrets have no bytes
+behind them, builds no matcher and delivers the recorded output. A recording of a
+redacted stream holds the stream before redaction, so it is as sensitive as that stream.
+The redactor's charges are paid by the limit current at each call and are refunded when
+the `Redactor` is dropped, which zeroes the matcher and the held bytes.
 
 ### TLS-6: SCRAM-SHA-256
 

@@ -681,6 +681,11 @@ tags!(HostOp {
     199 => SharedRemove,
     200 => SharedTake,
     201 => AdmitModule,
+    202 => SecretDeriveBase64,
+    203 => SecretRedactor,
+    204 => SecretRedactorAdd,
+    205 => SecretRedact,
+    206 => SecretRedactFinish,
 });
 
 tags!(RaiseCause {

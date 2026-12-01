@@ -116,6 +116,9 @@ impl SecretUse {
     pub const DIGEST: Self = Self(1 << 18);
     /// `tls.accept` with the secret as the server's private key (TLS-9).
     pub const TLS_SERVE: Self = Self(1 << 19);
+    /// `secret.redactor` over the secret: an equality oracle for each of its
+    /// lines (TLS-5, redaction).
+    pub const REDACT: Self = Self(1 << 20);
 
     pub const fn aead(alg: AeadAlg, mode: AeadMode) -> Self {
         let open = 1 << (8 + 2 * alg as u32);
@@ -132,7 +135,7 @@ impl SecretUse {
     );
 
     /// Each use word in canonical order, with a use ahead of any it implies.
-    const WORDS: [(&str, Self); 16] = [
+    const WORDS: [(&str, Self); 17] = [
         ("tls_serve", Self::TLS_SERVE),
         ("mac", Self::MAC),
         ("verify", Self::VERIFY),
@@ -166,6 +169,7 @@ impl SecretUse {
             Self::aead(AeadAlg::Aes256Gcm, AeadMode::Open),
         ),
         ("wrap", Self::WRAP),
+        ("redact", Self::REDACT),
         ("mtls_client_id", Self::MTLS_CLIENT_ID),
     ];
 
@@ -298,6 +302,16 @@ impl SecretPolicy {
             SecretUse::MAC.0 | SecretUse::KDF.0 | SecretUse::DIGEST.0 | SecretUse::AEAD.0,
         );
         (send.is_empty() && allowed.permits(*uses)).then_some(child)
+    }
+
+    /// The requested policy of `secret.derive_base64`'s child: no wider than
+    /// this one, and only `tls_send` and `redact`. The child is this secret in
+    /// another spelling, so it goes where this one may and no further.
+    pub fn encoded(&self, requested: &str) -> Option<Self> {
+        let child = Self::parse(requested)?;
+        (matches!(child, Self::Uses { uses, .. } if SecretUse::REDACT.permits(uses))
+            && child.within(self))
+        .then_some(child)
     }
 
     /// `secret.p256_key`'s policy (TLS-8): its uses are exactly
@@ -483,7 +497,7 @@ impl<'a> SecretSource<'a> {
 }
 
 impl SecretGrant {
-    pub const SYNTAX: &str = "expected --grant 'Secret:<parameter>=env:VAR|file:PATH|dotenv:PATH#NAME <uses>', <uses> being tls_send(<patterns>), tls_serve, mac, verify, kdf, digest, sign(<alg>), aead(<alg>), open(<alg>), wrap, srtp_import(<dir>), traffic_import(<dir>), sframe_import(receive|send,<kid>,<bits>) or mtls_client_id separated by spaces, with 'to <patterns>' for tls_send(<patterns>)";
+    pub const SYNTAX: &str = "expected --grant 'Secret:<parameter>=env:VAR|file:PATH|dotenv:PATH#NAME <uses>', <uses> being tls_send(<patterns>), tls_serve, mac, verify, kdf, digest, sign(<alg>), aead(<alg>), open(<alg>), wrap, redact, srtp_import(<dir>), traffic_import(<dir>), sframe_import(receive|send,<kid>,<bits>) or mtls_client_id separated by spaces, with 'to <patterns>' for tls_send(<patterns>)";
 
     pub fn logical_size(patterns: &[Pattern], len: u64) -> Option<u64> {
         Pattern::list_bytes(patterns)

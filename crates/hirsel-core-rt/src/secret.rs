@@ -28,6 +28,7 @@ mod mac;
 pub(crate) mod sink;
 pub use mac::*;
 pub(crate) mod p256_generation;
+pub(crate) mod redact;
 use hirsel_core_net::{
     Name, Pattern, SecretGrant, SecretGrantError, SecretPolicy, SecretSource, SecretUse,
     secret_aead::SecretBytes,

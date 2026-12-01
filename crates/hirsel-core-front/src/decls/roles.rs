@@ -63,7 +63,10 @@ impl Role {
         {
             return Some(Role::Media);
         }
-        if path.package_is("core", "1") && path.0.modules == ["secret"] && path.0.name == "Scram" {
+        if path.package_is("core", "1")
+            && path.0.modules == ["secret"]
+            && matches!(path.0.name.as_str(), "Scram" | "Redactor")
+        {
             return Some(Role::HostFile);
         }
         // TLS-9: a Hello holds its accepted socket; its drop declines it.

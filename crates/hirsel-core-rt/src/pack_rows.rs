@@ -39,6 +39,7 @@ mod functions {
     pub(super) use crate::secret::key::*;
     pub(super) use crate::secret::key_share::*;
     pub(super) use crate::secret::p256_generation::*;
+    pub(super) use crate::secret::redact::*;
     pub(super) use crate::secret::*;
     pub(super) use crate::sha1::*;
     pub(super) use crate::sha256::*;

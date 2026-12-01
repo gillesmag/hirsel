@@ -92,6 +92,9 @@ unsafe fn operands(r: &Request) -> Args {
         if r.operation == SECRET_MAC && crate::secret::key::is_key_mode(r.mode) {
             return secret::key_args(r);
         }
+        if r.operation == SECRET_MAC && crate::secret::redact::is_redact_mode(r.mode) {
+            return secret::redact_args(r);
+        }
         if r.operation == SECRET_MAC {
             let mac = &*r.path.cast::<crate::secret::MacRequest<'_>>();
             let policy = mac.secret.policy.text();
@@ -153,6 +156,8 @@ pub(super) unsafe fn canonical(r: &Request) -> Args {
                     | crate::secret::key::KEY_SIGN
                     | crate::secret::key::KEY_AEAD_SEAL
                     | crate::secret::key::KEY_AEAD_OPEN
+                    | crate::secret::redact::REDACT_FEED
+                    | crate::secret::redact::REDACT_FINISH
             ) =>
         {
             arguments.buffered([r.buffer.capacity.saturating_sub(r.buffer.len) as u64, 0])

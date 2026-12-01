@@ -86,6 +86,7 @@ impl Machine<'_> {
             HostOp::SecretNarrow => return Ok(self.secret_policy(t, op, a)),
             HostOp::SecretDeriveHmac
             | HostOp::SecretDeriveDigest
+            | HostOp::SecretDeriveBase64
             | HostOp::SecretDeriveHkdf
             | HostOp::SecretDeriveArgon2id => {
                 return self.secret_derive(t, op, a);
@@ -97,6 +98,10 @@ impl Machine<'_> {
                 return self.secret_key(t, op, a);
             }
             HostOp::SecretAeadSeal | HostOp::SecretAeadOpen => return self.secret_aead(t, op, a),
+            HostOp::SecretRedactor
+            | HostOp::SecretRedactorAdd
+            | HostOp::SecretRedact
+            | HostOp::SecretRedactFinish => return self.secret_redact(t, op, a),
             HostOp::EnvGet | HostOp::EnvLen | HostOp::EnvName | HostOp::EnvNarrow => {
                 return Ok(self.env(t, op, a));
             }
@@ -162,6 +167,7 @@ impl Machine<'_> {
             | HostOp::SecretNarrow
             | HostOp::SecretDeriveHmac
             | HostOp::SecretDeriveDigest
+            | HostOp::SecretDeriveBase64
             | HostOp::SecretDeriveHkdf
             | HostOp::SecretDeriveArgon2id
             | HostOp::SecretHmac
@@ -208,6 +214,10 @@ impl Machine<'_> {
             | HostOp::PacketMask
             | HostOp::SecretAeadSeal
             | HostOp::SecretAeadOpen
+            | HostOp::SecretRedactor
+            | HostOp::SecretRedactorAdd
+            | HostOp::SecretRedact
+            | HostOp::SecretRedactFinish
             | HostOp::EnvGet
             | HostOp::EnvLen
             | HostOp::EnvName

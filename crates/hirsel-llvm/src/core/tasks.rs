@@ -169,6 +169,7 @@ impl FunctionEmitter<'_> {
             | HostOp::SecretVerifyHmacSha1
             | HostOp::SecretDeriveHmac
             | HostOp::SecretDeriveDigest
+            | HostOp::SecretDeriveBase64
             | HostOp::SecretDeriveHkdf
             | HostOp::SecretDeriveArgon2id
             | HostOp::SecretVerifyHmac
@@ -212,6 +213,10 @@ impl FunctionEmitter<'_> {
             | HostOp::PacketMask
             | HostOp::SecretAeadSeal
             | HostOp::SecretAeadOpen
+            | HostOp::SecretRedactor
+            | HostOp::SecretRedactorAdd
+            | HostOp::SecretRedact
+            | HostOp::SecretRedactFinish
             | HostOp::StdinRead
             | HostOp::StdinSecret
             | HostOp::StdinTerminal

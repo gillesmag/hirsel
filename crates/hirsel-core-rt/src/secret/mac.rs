@@ -68,6 +68,13 @@ unsafe extern "C" fn mac_issue(_: *mut u8, request: *mut Request, _: u64) -> Ste
                 deadline_ns: 0,
             };
         }
+        if super::redact::is_redact_mode(request.mode) {
+            return Step {
+                kind: STEP_DONE,
+                outcome: super::redact::issue(request),
+                deadline_ns: 0,
+            };
+        }
         let args = &*request.path.cast::<MacRequest<'_>>();
         let key = args.secret.bytes.as_deref().unwrap();
         let mut outcome = Outcome::default();

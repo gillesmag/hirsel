@@ -115,6 +115,10 @@ impl HostOp {
             | Self::SecretUnwrap
             | Self::SecretAeadSeal
             | Self::SecretAeadOpen
+            | Self::SecretRedactor
+            | Self::SecretRedactorAdd
+            | Self::SecretRedact
+            | Self::SecretRedactFinish
             | Self::SecretDeriveHkdf
             | Self::SecretDeriveArgon2id
             | Self::SecretHmacSha384
@@ -126,6 +130,7 @@ impl HostOp {
             | Self::SecretHmacSha1
             | Self::SecretVerifyHmacSha1
             | Self::SecretDeriveDigest
+            | Self::SecretDeriveBase64
             | Self::ScramVerify
             | Self::ScheduleImportTraffic
             | Self::ScheduleImportSrtp

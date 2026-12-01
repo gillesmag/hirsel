@@ -22,7 +22,12 @@ impl Cx<'_, '_, '_> {
         ];
         match op {
             HostOp::SecretWrap => operands.extend([self.runtime_key(vals[1]?, n), vals[2]?]),
-            HostOp::SecretUnwrap | HostOp::SecretP256Key => operands.extend([vals[1]?, vals[2]?]),
+            HostOp::SecretUnwrap | HostOp::SecretP256Key | HostOp::SecretRedact => {
+                operands.extend([vals[1]?, vals[2]?])
+            }
+            HostOp::SecretRedactor => {}
+            HostOp::SecretRedactorAdd => operands.push(self.runtime_key(vals[1]?, n)),
+            HostOp::SecretRedactFinish => operands.push(vals[1]?),
             HostOp::SecretSign
             | HostOp::SecretAeadSeal
             | HostOp::SecretAeadOpen

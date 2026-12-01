@@ -13,6 +13,9 @@ impl Machine<'_> {
                     .all(|ptr| self.load(ptr + 8, 8) == 0);
                 Derivation::digest(a[1] as u32, a[3] as u32, empty_affixes)
             }
+            HostOp::SecretDeriveBase64 => {
+                Derivation::base64(self.load(a[1] + 8, 8), self.load(a[2] + 8, 8))
+            }
             HostOp::SecretDeriveHkdf => Derivation::hkdf(a[3]),
             HostOp::SecretDeriveArgon2id => Derivation::argon2id(
                 [a[2] as u32, a[3] as u32, a[4] as u32],
@@ -27,7 +30,7 @@ impl Machine<'_> {
         let parent = self.secret(a[0]).unwrap();
         let Some(policy) = std::str::from_utf8(self.carrier_bytes(*a.last().unwrap()))
             .ok()
-            .and_then(|uses| parent.policy.derived(derivation.parent_use(), uses))
+            .and_then(|uses| derivation.child(&parent.policy, uses))
         else {
             return invalid();
         };

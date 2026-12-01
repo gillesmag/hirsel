@@ -1,7 +1,7 @@
 //! TLS-5 derivations shared by the native provider and the evaluator.
-use crate::SecretUse;
 use crate::argon2id::{self, Error, Plan};
 use crate::tls_kdf::{self, TlsHash};
+use crate::{SecretPolicy, SecretUse};
 use base64ct::{Base64, Encoding as _};
 use md5::{Digest as _, Md5};
 use ring::digest;
@@ -34,7 +34,17 @@ pub enum Derivation {
         cost: [u32; 3],
         plan: Plan,
     },
+    /// `base64(prefix ++ parent ++ suffix)`, with padding.
+    Base64,
 }
+
+/// The longest parent `derive_base64` encodes.
+pub const BASE64_PARENT_MAX: usize = 2048;
+/// The longest prefix and suffix together.
+pub const BASE64_AFFIX_MAX: usize = 1024;
+/// The longest child, which every child is charged as: a charge by the real
+/// length would tell the parent's. It fits a redactor's longest secret.
+pub const BASE64_CHILD_MAX: usize = (BASE64_AFFIX_MAX + BASE64_PARENT_MAX) / 3 * 4;
 
 impl Derivation {
     pub fn digest(alg: u32, inner: u32, empty_affixes: bool) -> Option<Self> {
@@ -54,11 +64,17 @@ impl Derivation {
         Some(Self::Digest { alg, inner })
     }
 
-    pub fn parent_use(&self) -> SecretUse {
+    /// The requested policy of the child, if the parent's allows it.
+    pub fn child(&self, parent: &SecretPolicy, requested: &str) -> Option<SecretPolicy> {
         match self {
-            Self::Digest { .. } => SecretUse::DIGEST,
-            _ => SecretUse::KDF,
+            Self::Base64 => parent.encoded(requested),
+            Self::Digest { .. } => parent.derived(SecretUse::DIGEST, requested),
+            _ => parent.derived(SecretUse::KDF, requested),
         }
+    }
+
+    pub fn base64(prefix_len: u64, suffix_len: u64) -> Option<Self> {
+        (prefix_len.checked_add(suffix_len)? <= BASE64_AFFIX_MAX as u64).then_some(Self::Base64)
     }
 
     /// HKDF output of `n` bytes is a prefix of `n + 1`'s and the MAC sinks take any key
@@ -93,6 +109,7 @@ impl Derivation {
             },
             Self::Hkdf { len } => (*len as u64, 0, 0),
             Self::Argon2id { len, plan, .. } => (*len as u64, plan.steps(), plan.memory_bytes()),
+            Self::Base64 => (BASE64_CHILD_MAX as u64, 0, 0),
         }
     }
 
@@ -141,6 +158,19 @@ impl Derivation {
                 out.try_reserve_exact(len).map_err(|_| Error::HostMemory)?;
                 out.resize(len, 0);
                 plan.hash(parent, salt_or_prefix, &[], &[], &mut out)?;
+                Ok(out)
+            }
+            Self::Base64 => {
+                if parent.len() > BASE64_PARENT_MAX {
+                    return Err(Error::Params);
+                }
+                let mut plain =
+                    Zeroizing::new(Vec::with_capacity(BASE64_AFFIX_MAX + BASE64_PARENT_MAX));
+                plain.extend_from_slice(salt_or_prefix);
+                plain.extend_from_slice(parent);
+                plain.extend_from_slice(info_or_data);
+                let mut out = Zeroizing::new(vec![0; Base64::encoded_len(&plain)]);
+                Base64::encode(&plain, &mut out).expect("an exact Base64 buffer");
                 Ok(out)
             }
         }

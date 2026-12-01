@@ -416,8 +416,10 @@ pub(super) unsafe fn replay_out(
             if out.value != live.schedule.events {
                 return Err(Fault::Corrupt);
             }
-        } else if r.mode != crate::secret::kdf::ARGON2ID_MODE
-            || out.error != (1, 0)
+        } else if !matches!(
+            r.mode,
+            crate::secret::kdf::ARGON2ID_MODE | crate::secret::kdf::BASE64_MODE
+        ) || out.error != (1, 0)
             || out.value != 0
         {
             return Err(Fault::Corrupt);
@@ -449,9 +451,16 @@ pub(super) unsafe fn replay_out(
             secret: None,
             expires_ns,
         });
-    } else if op == SECRET_MAC && crate::secret::key::is_key_mode(r.mode) {
-        // Key operations record appended bytes, or just an outcome for unwrap.
-        let produced = r.mode != crate::secret::key::KEY_UNWRAP;
+    } else if op == SECRET_MAC
+        && (crate::secret::key::is_key_mode(r.mode)
+            || crate::secret::redact::is_redact_mode(r.mode))
+    {
+        // Key operations and redactions record appended bytes, or just an
+        // outcome for unwrap and for a redactor's added secret.
+        let produced = !matches!(
+            r.mode,
+            crate::secret::key::KEY_UNWRAP | crate::secret::redact::REDACT_ADD
+        );
         if if ok {
             !produced && (out.value != 0 || !out.payload.is_empty())
                 || produced && out.value != out.payload.len() as u64

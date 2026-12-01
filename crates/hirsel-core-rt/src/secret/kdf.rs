@@ -4,6 +4,7 @@ use hirsel_core_net::{argon2id::Error as Argon2Error, secret_kdf::Derivation};
 pub(crate) const HKDF_MODE: u8 = 0x80;
 pub(crate) const ARGON2ID_MODE: u8 = 0x81;
 const DIGEST_MODE: u8 = 0x82;
+pub(crate) const BASE64_MODE: u8 = 0x83;
 
 pub(crate) struct KdfRequest<'a> {
     pub(crate) secret: &'a Secret,
@@ -116,6 +117,25 @@ pub unsafe extern "C" fn hirsel_core_secret_derive_hkdf_sha256(
 }
 
 /// # Safety
+/// The Secret is live and all three input carriers stay pinned through delivery.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_secret_derive_base64(
+    context: *mut Context,
+    s: u64,
+    prefix: *const Buffer,
+    suffix: *const Buffer,
+    uses: *const Buffer,
+    site: u64,
+) -> Outcome {
+    unsafe {
+        let prefix = crate::tls::bytes(&*prefix);
+        let suffix = crate::tls::bytes(&*suffix);
+        let derivation = Derivation::base64(prefix.len() as u64, suffix.len() as u64);
+        derive(context, s, derivation, prefix, suffix, uses, site)
+    }
+}
+
+/// # Safety
 /// The Secret is live and both input carriers stay pinned through delivery.
 #[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]
@@ -155,7 +175,7 @@ unsafe fn derive(
         let uses = crate::tls::bytes(&*uses);
         let Some(child) = std::str::from_utf8(uses)
             .ok()
-            .and_then(|uses| secret.policy.derived(derivation.parent_use(), uses))
+            .and_then(|uses| derivation.child(&secret.policy, uses))
         else {
             return INVALID;
         };
@@ -174,6 +194,7 @@ unsafe fn derive(
             Derivation::Hkdf { .. } => HKDF_MODE,
             Derivation::Argon2id { .. } => ARGON2ID_MODE,
             Derivation::Digest { .. } => DIGEST_MODE,
+            Derivation::Base64 => BASE64_MODE,
         };
         let mut args = KdfRequest {
             secret: &secret,

@@ -154,6 +154,12 @@ pub enum HostOp {
     PacketOpenInto = hirsel_core_ids::host_op::PACKET_OPEN_INTO as isize,
     PacketMask = hirsel_core_ids::host_op::PACKET_MASK as isize,
     SecretDeriveDigest = 166,
+    SecretDeriveBase64 = 95,
+    /// TLS-5 redaction: a stream scrubber over sealed secrets.
+    SecretRedactor = 102,
+    SecretRedactorAdd = 103,
+    SecretRedact = 104,
+    SecretRedactFinish = 105,
     NetClass = 168,
     NetDenials = 169,
     NetNarrowBegin = 170,
@@ -300,6 +306,7 @@ impl HostOp {
         HostOp::SecretJwsHmacVerify,
         HostOp::SecretDeriveHmac,
         HostOp::SecretDeriveDigest,
+        HostOp::SecretDeriveBase64,
         HostOp::SecretDeriveHkdf,
         HostOp::SecretDeriveArgon2id,
         HostOp::SecretWrap,
@@ -335,6 +342,10 @@ impl HostOp {
         HostOp::PacketMask,
         HostOp::SecretAeadSeal,
         HostOp::SecretAeadOpen,
+        HostOp::SecretRedactor,
+        HostOp::SecretRedactorAdd,
+        HostOp::SecretRedact,
+        HostOp::SecretRedactFinish,
         HostOp::RecvBounded,
         HostOp::RecvReady,
         HostOp::SendPair,
@@ -556,10 +567,16 @@ impl HostOp {
                 ],
                 outcome,
             ),
-            HostOp::ScramVerify | HostOp::SecretNarrow => (vec![V(u64_), V(p)], outcome),
+            HostOp::ScramVerify | HostOp::SecretNarrow | HostOp::SecretRedactFinish => {
+                (vec![V(u64_), V(p)], outcome)
+            }
+            HostOp::SecretRedactor => (vec![V(u64_)], outcome),
+            HostOp::SecretRedactorAdd => (vec![V(u64_), V(u64_)], outcome),
             // The caller retains the carrier, whose owned bytes are wiped on success.
             HostOp::SecretSeal => (vec![V(p), V(p)], outcome),
-            HostOp::SecretDeriveHmac => (vec![V(u64_), V(p), V(p), V(p)], outcome),
+            HostOp::SecretDeriveHmac | HostOp::SecretDeriveBase64 => {
+                (vec![V(u64_), V(p), V(p), V(p)], outcome)
+            }
             HostOp::SecretDeriveDigest => (
                 vec![
                     V(u64_),
@@ -589,6 +606,7 @@ impl HostOp {
             | HostOp::DatagramBind
             | HostOp::DatagramConnect
             | HostOp::ScramFinalLen
+            | HostOp::SecretRedact
             | HostOp::Rename => (vec![V(u64_), V(p), V(p)], outcome),
             HostOp::SecretJwsHmacSign | HostOp::SecretJwsHmacVerify => {
                 (vec![V(u64_), V(p), V(p), V(u64_)], outcome)
@@ -828,6 +846,10 @@ impl HostOp {
                 | Self::SecretKeyShare
                 | Self::SecretAeadSeal
                 | Self::SecretAeadOpen
+                | Self::SecretRedactor
+                | Self::SecretRedactorAdd
+                | Self::SecretRedact
+                | Self::SecretRedactFinish
         )
     }
 
@@ -836,6 +858,7 @@ impl HostOp {
             self,
             Self::SecretDeriveHmac
                 | Self::SecretDeriveDigest
+                | Self::SecretDeriveBase64
                 | Self::SecretDeriveHkdf
                 | Self::SecretDeriveArgon2id
         )
@@ -904,6 +927,10 @@ impl HostOp {
                     | HostOp::SecretKeyShare
                     | HostOp::SecretAeadSeal
                     | HostOp::SecretAeadOpen
+                    | HostOp::SecretRedactor
+                    | HostOp::SecretRedactorAdd
+                    | HostOp::SecretRedact
+                    | HostOp::SecretRedactFinish
                     | HostOp::NetSplit
                     | HostOp::NetJoin
                     | HostOp::ScramFinalLen
