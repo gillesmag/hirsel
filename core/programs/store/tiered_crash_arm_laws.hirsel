@@ -535,7 +535,25 @@ fn residency_check_recovered_sequence(db: Db, rows: SeqTable[Bytes], by_size: In
     Ok(())
 }
 
+// One case's grant. Each case starts two simulated buckets and two simulated
+// disks, whose provider ports are charged to the limit current where they are
+// made and refunded only when that limit ends (MEM-24). The case's own bound
+// ends with the case, so its ports do not pile up in the law's root.
+const RESIDENCY_CASE_BYTES: u64 = 268435456
+
 fn residency_crash_case(c: Clock, tasks: Tasks, promote: bool, after: u64, take cut_holds: List[
+    std.sim.s3.Hold], overtake: Option[u64], attached: bool, local_boundary: Option[bool]) ->
+    Result[std.sim.s3.Report, Error] waits {
+    match (bound bytes RESIDENCY_CASE_BYTES {
+        residency_crash_run(c, tasks, promote, after, take cut_holds, overtake, attached,
+            local_boundary)
+    }) {
+        Ok(take outcome) => take outcome,
+        Error(problem) => Error(Full(Allocation(problem))),
+    }
+}
+
+fn residency_crash_run(c: Clock, tasks: Tasks, promote: bool, after: u64, take cut_holds: List[
     std.sim.s3.Hold], overtake: Option[u64], attached: bool, local_boundary: Option[bool]) ->
     Result[std.sim.s3.Report, Error] waits {
     let seed = 3758u64
