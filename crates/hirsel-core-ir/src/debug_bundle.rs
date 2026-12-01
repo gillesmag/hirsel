@@ -346,28 +346,43 @@ pub fn sections(bytes: &[u8]) -> Result<Vec<(&str, &[u8])>, BundleError> {
 }
 
 impl DebugBundle {
-    pub fn encode(&self) -> std::io::Result<Vec<u8>> {
-        let sections: [(&str, Vec<u8>); 7] = [
-            (COMPILER, self.compiler.0.to_vec()),
-            (REVISION, self.revision.0.to_vec()),
-            (TARGET, self.target.clone().into_bytes()),
-            (ENTRY, fixed(&self.entry)?),
-            (COREIR, fixed(&(&self.module, self.function))?),
-            (DEBUG_MAP, fixed(&self.map)?),
-            (SOURCE, fixed(&self.sources)?),
+    /// The bundle's bytes, written to `out` section by section: the writer
+    /// holds no section and no second copy of the bundle. Each section's
+    /// length is counted first, for the table that precedes them.
+    pub fn write_to(&self, out: &mut impl std::io::Write) -> std::io::Result<()> {
+        let coreir = (&self.module, self.function);
+        let raw = [
+            (COMPILER, &self.compiler.0[..]),
+            (REVISION, &self.revision.0[..]),
+            (TARGET, self.target.as_bytes()),
         ];
+        let encoded = [
+            (ENTRY, encoding::fixed_size(&self.entry)?),
+            (COREIR, encoding::fixed_size(&coreir)?),
+            (DEBUG_MAP, encoding::fixed_size(&self.map)?),
+            (SOURCE, encoding::fixed_size(&self.sources)?),
+        ];
+        out.write_all(MAGIC)?;
+        out.write_all(&FORMAT.to_le_bytes())?;
+        out.write_all(&((raw.len() + encoded.len()) as u32).to_le_bytes())?;
+        let lengths = raw.iter().map(|(name, bytes)| (*name, bytes.len() as u64));
+        for (name, length) in lengths.chain(encoded) {
+            out.write_all(&[name.len() as u8])?;
+            out.write_all(name.as_bytes())?;
+            out.write_all(&length.to_le_bytes())?;
+        }
+        for (_, bytes) in raw {
+            out.write_all(bytes)?;
+        }
+        encoding::write_fixed(out, &self.entry)?;
+        encoding::write_fixed(out, &coreir)?;
+        encoding::write_fixed(out, &self.map)?;
+        encoding::write_fixed(out, &self.sources)
+    }
+
+    pub fn encode(&self) -> std::io::Result<Vec<u8>> {
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(MAGIC);
-        bytes.extend_from_slice(&FORMAT.to_le_bytes());
-        bytes.extend_from_slice(&(sections.len() as u32).to_le_bytes());
-        for (name, section) in &sections {
-            bytes.push(name.len() as u8);
-            bytes.extend_from_slice(name.as_bytes());
-            bytes.extend_from_slice(&(section.len() as u64).to_le_bytes());
-        }
-        for (_, section) in &sections {
-            bytes.extend_from_slice(section);
-        }
+        self.write_to(&mut bytes)?;
         Ok(bytes)
     }
 
@@ -419,11 +434,4 @@ fn read<T: serde::de::DeserializeOwned>(
 ) -> Result<T, BundleError> {
     encoding::read_fixed(section(sections, name)?)
         .map_err(|_| BundleError::Malformed("a section does not decode"))
-}
-
-/// A value in the compiler's fixed encoding.
-fn fixed(value: &impl serde::Serialize) -> std::io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    encoding::write_fixed(&mut bytes, value)?;
-    Ok(bytes)
 }

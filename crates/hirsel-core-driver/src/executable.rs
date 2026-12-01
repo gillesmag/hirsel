@@ -37,6 +37,16 @@ pub(crate) fn write_from(
     source: Option<&File>,
     mode: u32,
 ) -> io::Result<()> {
+    write_with(path, mode, |file| fill(file, bytes, source))
+}
+
+/// Publish at `path` with `mode` the file `fill` writes, as `write` does: a
+/// writer that produces its bytes as it goes holds no copy of them.
+pub(crate) fn write_with(
+    path: &Path,
+    mode: u32,
+    fill: impl FnOnce(&mut File) -> io::Result<()> + Send,
+) -> io::Result<()> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -46,7 +56,7 @@ pub(crate) fn write_from(
             .spawn(|| {
                 hirsel_host_tools::private_descriptors()?;
                 let mut file = tempfile::NamedTempFile::new_in(parent)?;
-                fill(file.as_file_mut(), bytes, source)?;
+                fill(file.as_file_mut())?;
                 file.as_file()
                     .set_permissions(std::fs::Permissions::from_mode(mode))?;
                 file.persist(path).map_err(|e| e.error)?;
