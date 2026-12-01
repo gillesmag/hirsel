@@ -270,6 +270,13 @@ covers() }`; a list query returns `Answer { value: (), covers }`, whose value co
 Caller and `descriptor` at every run. An application's access module uses it so query
 bodies take a `Principal` it mints from the Caller, never a raw Caller.
 
+The client names a via entry by `definition` and `run` alone: `client.query_as_via_entry(definition,
+run, slots)` for a `query_as_via` view, and `client.transact_via_entry(definition, run)`,
+`client.unrecovered_via_entry` and `client.participating_via_entry` for the `transact_via_*`
+forms (`fixture.query_as_via_entry` and `fixture.transact_via_entry` in the fixture). The key
+is `definition`'s identity with the fingerprints of `A` and the result that `run` fixes. The
+descriptor and its type `Env` are not part of the key, so the client never holds either.
+
 Subscriptions with the same key and argument bytes share one **view**, and for
 `query_as` and `query_as_via` only when the Callers' bytes are equal too. A view runs once per round,
 encodes its group once and splices it into every subscriber's frame; each subscriber

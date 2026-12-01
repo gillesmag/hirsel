@@ -114,6 +114,12 @@ pub fn transact_entry[H, A: codec, R: codec, E: codec](f: StaticFn[fn(mut store.
     callee(f, Transact, std.codec.of(), std.codec.of())
 }
 
+// A `transact_via_recovered` entry, named by `definition`; `run` fixes A, R and E.
+pub fn transact_via_entry[F, H, Env, A: codec, R: codec, E: codec](definition: StaticFn[F], run: fn(
+    mut store.Tx, H, runner.Caller, take A, Env) -> Result[R, E]) -> Callee[A, Result[R, E]] {
+    callee(definition, Transact, std.codec.of(), std.codec.of())
+}
+
 pub fn granted_entry[G, A: codec, R: codec](f: StaticFn[fn(G, runner.Caller, take A) -> Result[R,
     Capacity] waits]) -> Callee[A, R] {
     callee(f, Granted, std.codec.of(), std.codec.of())
@@ -145,6 +151,13 @@ pub fn query_entry[H: send, A: codec, R: codec](f: StaticFn[fn(store.Tx, H, take
 pub fn query_as_entry[H: send, A: codec, R: codec](f: StaticFn[fn(store.Tx, H, runner.Caller,
     take A) -> Result[runner.Answer[R], Capacity]], declared: runner.Slots[H]) -> ViewEntry[A, R] {
     view_entry(f, declared)
+}
+
+// A `query_as_via` entry, named by `definition`; `run` fixes A and R.
+pub fn query_as_via_entry[H: send, F, Env, A: codec, R: codec](definition: StaticFn[F], run: fn(
+    store.Tx, H, runner.Caller, take A, Env) -> Result[runner.Answer[R], Capacity],
+    declared: runner.Slots[H]) -> ViewEntry[A, R] {
+    view_entry(definition, declared)
 }
 
 // The place's entry keys in registration order, as its Hello lists them.

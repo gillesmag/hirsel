@@ -244,6 +244,26 @@ pub fn unrecovered_entry[H, A: codec, R: codec, E: codec](f: StaticFn[fn(mut sto
     recovery_callee(f, Transact, Unrecovered, std.codec.of(), std.codec.of())
 }
 
+// A `transact_via_*` or `query_as_via` registration is named by its `definition`, whose type
+// says nothing of A or R, so each via form also takes the registration's `run`, which fixes them.
+// The descriptor and `Env` do not enter the key.
+pub fn transact_via_entry[F, H, Env, A: codec, R: codec, E: codec](definition: StaticFn[F], run: fn(
+    mut store.Tx, H, runner.Caller, take A, Env) -> Result[R, E]) -> Callee[A, Result[R, E]] {
+    callee(definition, Transact, std.codec.of(), std.codec.of())
+}
+
+pub fn unrecovered_via_entry[F, H, Env, A: codec, R: codec, E: codec](definition: StaticFn[F],
+    run: fn(mut store.Tx, H, runner.Caller, take A, Env) -> Result[R, E]) -> Callee[A, Result[R,
+    E]] {
+    recovery_callee(definition, Transact, Unrecovered, std.codec.of(), std.codec.of())
+}
+
+pub fn participating_via_entry[F, H, S, Env, A: codec, R: codec, E: codec](definition: StaticFn[F],
+    run: fn(mut store.Tx, H, runner.Caller, u64, S, take A, Env) -> Result[R, E]) -> Callee[A,
+    Result[R, E]] {
+    recovery_callee(definition, Transact, Participating, std.codec.of(), std.codec.of())
+}
+
 // The head supplies the boot stamp and the session; the caller sends only A (H6).
 pub fn participating_entry[H, S, A: codec, R: codec, E: codec](f: StaticFn[fn(mut store.Tx, H,
     runner.Caller, u64, S, take A) -> Result[R, E]]) -> Callee[A, Result[R, E]] {
@@ -279,6 +299,12 @@ pub fn query_entry[H: send, A: codec, R: codec](f: StaticFn[fn(store.Tx, H, take
 pub fn query_as_entry[H: send, A: codec, R: codec](f: StaticFn[fn(store.Tx, H, runner.Caller,
     take A) -> Result[runner.Answer[R], Capacity]], declared: runner.Slots[H]) -> ViewEntry[A, R] {
     view_entry(f, declared)
+}
+
+pub fn query_as_via_entry[H: send, F, Env, A: codec, R: codec](definition: StaticFn[F], run: fn(
+    store.Tx, H, runner.Caller, take A, Env) -> Result[runner.Answer[R], Capacity],
+    declared: runner.Slots[H]) -> ViewEntry[A, R] {
+    view_entry(definition, declared)
 }
 
 // The place's entry keys in registration order, as its Hello lists them.

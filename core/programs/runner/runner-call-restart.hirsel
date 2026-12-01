@@ -318,6 +318,96 @@ fn test_client_live_stream(clock: Clock, random: Random, tasks: Tasks, net: Net)
     }
 }
 
+// via_entries: an access-module place. Each entry's adapter hands its body a value derived
+// from the descriptor, never the Caller's own key range, and the registration names the entry
+// by the body's `definition`.
+type ViaPut: shareable + send {
+    body: StaticFn[fn(mut store.Tx, Hd, u64, take u64) -> Result[u64, u32]],
+    base: u64
+}
+
+type ViaFrom: shareable + send {
+    body: StaticFn[fn(store.Tx, Hd, u64, take u32) -> Result[runner.Answer[()], Capacity]],
+    from: u64
+}
+
+fn via_put(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64, d: ViaPut) -> Result[u64,
+    u32] {
+    (code.callable(d.body))(mut tx, h, d.base, take k)
+}
+
+// Writes k with value base + k and returns that value.
+fn via_put_body(mut tx: store.Tx, h: Hd, base: u64, take k: u64) -> Result[u64, u32] {
+    match store.put(mut tx, h.t, k, base + k) {
+        Ok(()) => Ok(base + k),
+        Error(_) => Error(1u32),
+    }
+}
+
+fn via_from(tx: store.Tx, h: Hd, caller: runner.Caller, take arg: u32, d: ViaFrom) -> Result[
+    runner.Answer[()], Capacity] {
+    (code.callable(d.body))(tx, h, d.from, take arg)
+}
+
+fn via_from_body(tx: store.Tx, h: Hd, from: u64, take _arg: u32) -> Result[runner.Answer[()],
+    Capacity] {
+    runner.table_answer("data", h.t, Included(from), Included(1000u64))
+}
+
+const VIA_BASE: u64 = 100u64
+
+const VIA_FROM: u64 = 7u64
+
+fn via_place(mut r: Calls) -> Result[(), runner.RegisterError] {
+    runner.transact_via_recovered(mut r, code.describe(via_put_body), ViaPut(body: code.describe(
+        via_put_body), base: VIA_BASE), via_put, 65536u64, runner.DEFAULT_STEPS)?
+    runner.query_as_via(mut r, code.describe(via_from_body), ViaFrom(body: code.describe(
+        via_from_body), from: VIA_FROM), via_from, query_slots()?, 65536u64, runner.DEFAULT_STEPS)
+}
+
+fn via_value(k: u64) -> Bytes {
+    let mut out: Bytes = list.new()
+    std.codec.put_u64(mut out, VIA_BASE + k)
+    out
+}
+
+/// bug: the typed client names a `transact_via_recovered` or `query_as_via` entry by a key the place's Hello does not list (the call or subscribe is refused), or the named entry reaches another body.
+/// oracle: the Hello's keys (`client.entry_keys`) for the key case; hand-derived from the bodies for the answers: writes 3 and 7 return 103 and 107, and the view from 7 holds the one row 7 = 107.
+@test
+fn client_via_entries(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
+    ()] waits {
+    let put = client.transact_via_entry(code.describe(via_put_body), via_put)
+    let from = client.query_as_via_entry(code.describe(via_from_body), via_from, result.unwrap(
+        query_slots()))
+    let hello = result.unwrap(client.entry_keys(code.describe(via_place)))
+    want(list.contains(hello, client.entry_key(put)),
+        "via_entries: the transact's client key is not in the Hello")
+    want(list.contains(hello, client.view_entry_key(from)),
+        "via_entries: the view's client key is not in the Hello")
+    let mut settings = fixture_settings(clock, random, tasks, net, false, false)
+    settings.place = code.describe(via_place)
+    let socket: std.wsock.Config = clone(settings.session.socket)
+    let f = result.unwrap(fixture.start(take settings, 5000u64))
+    let Some(address) = fixture.status(f).addr else {
+        fail("via_entries: the place has no address")
+    }
+    let mut c = result.unwrap(client.client_at(tasks, client.worker_cost(SocketWorkers), net, clock,
+        random, hello, socket, address, b"127.0.0.1", Anonymous, None, 5000u64))
+    for (k, wanted) in[(3u64, 103u64), (7u64, 107u64)] {
+        match result.unwrap(client.call(mut c, put, k, 2000u32)).answer {
+            Returned(Ok(got)) => want(got == wanted,
+                "via_entries: the transact reached another body"),
+            _ => fail("via_entries: the transact did not return"),
+        }
+    }
+    let seen = result.unwrap(client.fence(mut c, from, 0u32, tasks, 2000u64))
+    want(list.len(seen.rows) == 1u64, "via_entries: the view does not hold exactly row 7")
+    want(seen.rows[0].value == Some(via_value(7u64)), "via_entries: the view's row is not 7 = 107")
+    client.close(take c)
+    let _ = fixture.end(take f, 5000u64)
+    Ok(())
+}
+
 // STORE-SPEC §1.8 P1 and RUNNER-SPEC §1.3 Positions: a stream position is a call the head
 // admits. Bug law: a client that moves its position on an answer the store did not record
 // strands the stream's next stored call. On one connection, in order: stored, compute,

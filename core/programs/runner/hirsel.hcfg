@@ -260,6 +260,7 @@ pkg_v1.Package(
             ("runner@1/runner/http_stream_route_round_trip", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/webhook_executes_trigger_on_http_head", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/test_client_live_stream", TestRun(root_limit: Some(1342177280))),
+            ("runner@1/runner_calls/client_via_entries", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/test_client_positions_stored", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/lifecycle_deny_before_service", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/lifecycle_force_and_reopen", TestRun(root_limit: Some(1342177280))),
