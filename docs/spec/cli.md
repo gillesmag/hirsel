@@ -543,32 +543,53 @@ fields:
 | `stopped` | The reason the request stopped after checking, or null. |
 | `reachable` | Null. `check` does not walk a program from an entry. |
 
-`hirsel check [package-dir] --against REV` also plans the package's schema
-against a Store written by the package at the Git revision REV of the
-repository that holds it. The package must be a Place at both. The command
-builds the release at REV from a copy of that revision's tree, has it declare
-its schema on an empty store and write that store's
-[catalog snapshot](#store-commands), and has the release built from the
-working tree plan against the snapshot, as `hirsel store rehearse --snapshot`
-does. It runs the planner `Migrate` runs and writes no store.
+`hirsel check [package-dir] --against REV|live[:GROUP]` also plans the
+package's schema against a [catalog snapshot](#store-commands) of a Store, as
+`hirsel store rehearse --snapshot` does: the release built from the working
+tree runs the planner `Migrate` runs on the snapshot and writes no store. The
+package must be a Place. `--against` refuses `--metrics`, `--profile-front`,
+`--inputs` and `--image`.
 
-It prints one line naming the reference, `schema: against a Store written at
-REV (OBJECT); exact only for a Store whose rows were all written there`, where
-OBJECT is the first 12 characters of the object name REV resolved to, then the
-plan as `store rehearse --snapshot` prints it. The snapshot has no rows, so a
-Store that holds rows written by earlier releases can be refused where this
-plan is accepted, and the plan reports no SE301 and reads and writes 0. It
-exits 0 when the plan has no refusal and as the release does when it has one
-(nonzero); 1 when either build has diagnostics, which are printed; 104 when
-the package is not a Place at both; and 2 when REV cannot be read. `--against`
-refuses `--metrics`, `--profile-front`, `--inputs` and `--image`.
+- **`REV`**: a Store written by the package at the Git revision REV of the
+  repository that holds it; the package must be a Place there too. The command
+  builds the release at REV from a copy of that revision's tree and has it
+  declare its schema on an empty store and write that store's snapshot. It
+  prints `schema: against a Store written at REV (OBJECT); exact only for a
+  Store whose rows were all written there`, where OBJECT is the first 12
+  characters of the object name REV resolved to. That snapshot has no rows, so
+  a Store that holds rows written by earlier releases can be refused where
+  this plan is accepted, and the plan reports no SE301 and reads and writes 0.
+  A revision whose name is `live` or starts with `live:` is written by its
+  full ref or object name.
+- **`live[:GROUP]`**: the Store a served group writes, and the authority. The
+  command asks the host of the workstation's default context (as `hirsel
+  deploy` picks it) over its operator socket for the group's snapshot, which
+  its serving place takes at its Store's head while it serves (`hirsel store
+  snapshot --state DIR --group NAME`), before it builds anything. GROUP is a
+  name, or `NAME@INCARNATION` to require the serving incarnation; with no
+  GROUP, the group the context pins. It prints `schema: against the live
+  Store of GROUP (incarnation N), taken at its head while it serves; this is
+  the authority`. The snapshot holds each collection's row count, not its
+  rows, so the plan still reports no SE301 and reads and writes 0. A host
+  that does not answer the snapshot ends the check with the operator refusal
+  (a cold group is `Conflict`, exit 2, naming its store directory; a deploy
+  or backup in flight is `Busy`, exit 75; no listening host is
+  `Unavailable`, exit 75).
+
+It then prints the plan as `store rehearse --snapshot` prints it. It exits 0
+when the plan has no refusal and as the release does when it has one
+(nonzero); 1 when a build has diagnostics, which are printed; 104 when the
+package is not a Place; and 2 when REV cannot be read, or when no context is
+configured or GROUP contradicts it.
 
 With `--json` and `--against` the document's `result` has `against`, with the
-`revision` as given and the `object` name it resolved to, and `report`, the
-plan's text. `error.code` is `SchemaRefused` when the plan has a refusal,
+`revision` as given and the `object` name it resolved to, or, for `live`, the
+`group` and the `incarnation` the host answered for; and `report`, the plan's
+text. `error.code` is `SchemaRefused` when the plan has a refusal,
 `CheckRefused` when the working tree's package has diagnostics,
 `ReferenceRefused` when the package at REV has diagnostics or its release
-writes no snapshot, and `NotAPlace` when the package is not a Place at both.
+writes no snapshot, `NotAPlace` when the package is not a Place, and the
+operator refusal's class when the host does not answer the snapshot.
 
 `hirsel fix [package-dir] [--maybe] [--placeholder]` applies the fixes of a
 package's diagnostics to its files and checks it again, as

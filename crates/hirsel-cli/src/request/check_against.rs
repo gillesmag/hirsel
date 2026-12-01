@@ -1,8 +1,11 @@
-//! `hirsel check --against REV`: plan the package's schema against a Store
-//! written by the package at a Git revision (STORE-SPEC §1.2 "The catalog
-//! snapshot"). The release built at REV declares its schema on an empty store
-//! and writes that store's catalog snapshot; the release built from the
-//! caller's sources plans against it, through the planner `Migrate` runs.
+//! `hirsel check --against REV|live[:GROUP]`: plan the package's schema against
+//! a catalog snapshot (STORE-SPEC §1.2 "The catalog snapshot"). For REV, the
+//! release built at that Git revision declares its schema on an empty store
+//! and writes that store's snapshot. For `live`, the group's serving place
+//! takes its Store's snapshot at its head and its host answers it over the
+//! operator socket (operator Ask 22). Either way the release built from the
+//! caller's sources plans against the snapshot, through the planner `Migrate`
+//! runs.
 
 use super::launch::dry_run;
 use super::{
@@ -12,37 +15,48 @@ use crate::operator_cli::finite::{Envelope, Failure};
 use hirsel_pkg::package_lock::Mode;
 use hirsel_pkg::package_store::PackageStore;
 use std::error::Error;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// Takes `--against REV` out of a check request.
-pub(super) fn reference(invocation: &mut Request<Opt>) -> Option<String> {
+/// What `--against` names: a Git revision, or the served group's live Store.
+pub(super) enum Reference {
+    Revision(String),
+    Live(Option<String>),
+}
+
+/// Takes `--against REV|live[:GROUP]` out of a check request.
+pub(super) fn reference(invocation: &mut Request<Opt>) -> Option<Reference> {
     invocation
         .options
         .extract_if(.., |option| matches!(option, Opt::CheckAgainst(_)))
         .filter_map(|option| match option {
-            Opt::CheckAgainst(revision) => Some(revision),
+            Opt::CheckAgainst(written) => Some(written),
             _ => None,
         })
         .last()
+        .map(|written| match written.split_once(':') {
+            _ if written == "live" => Reference::Live(None),
+            Some(("live", group)) => Reference::Live(Some(group.to_owned())),
+            _ => Reference::Revision(written),
+        })
 }
 
 pub(super) fn run(
     invocation: Request<Opt>,
-    revision: String,
+    reference: Reference,
     mode: Mode,
     stores: impl Fn() -> Result<PackageStore, &'static str>,
     remote: Option<Arc<Remote>>,
 ) -> Result<Outcome, Box<dyn Error>> {
-    let outcome = plan(invocation, revision, mode, stores, remote.clone())?;
+    let outcome = plan(invocation, reference, mode, stores, remote.clone())?;
     super::launch::conclude_with_remote(outcome, remote.as_deref())
 }
 
 fn plan(
     mut invocation: Request<Opt>,
-    revision: String,
+    reference: Reference,
     mode: Mode,
     stores: impl Fn() -> Result<PackageStore, &'static str>,
     remote: Option<Arc<Remote>>,
@@ -113,70 +127,127 @@ fn plan(
             },
         )
     };
-    let mut before = Request {
-        command: invocation.command,
-        positional: invocation.positional.clone(),
-        options: invocation.options.clone(),
-        arguments: Vec::new(),
-    };
-    before
-        .options
-        .retain(|option| !matches!(option, Opt::Store(_)));
-    let captured = test_revision::captured(&revision, &mut before)
-        .map_err(|error| format!("cannot read revision {revision}: {error}"))?;
-    let object = captured.object().to_owned();
-    invocation.arguments.clear();
-    let new = match side(invocation, "new", PackageInput::Discover(mode, stores()))? {
-        Ok(path) => path,
-        Err(Outcome::Exit(exit)) => {
-            return Ok(refused("CheckRefused", "the package did not build", exit));
-        }
-        Err(other) => return Ok(other),
-    };
-    let old = match side(
-        before,
-        "old",
-        PackageInput::Discover(Mode::Update, stores()),
-    )? {
-        Ok(path) => path,
-        Err(Outcome::Exit(exit)) => {
-            return Ok(refused(
-                "ReferenceRefused",
-                &format!("the package at {revision} did not build"),
-                exit,
-            ));
-        }
-        Err(other) => return Ok(other),
-    };
-    drop(captured);
-    let (Some(new_file), Some(old_file)) = (dry_run::place(&new)?, dry_run::place(&old)?) else {
-        return Ok(refused(
-            "NotAPlace",
-            &format!("the package is not a Place here and at {revision}"),
-            dry_run::NOT_A_PLACE,
-        ));
-    };
-    let empty = tempfile::tempdir()?;
-    let (status, snapshot) = dry_run::operate(
-        &old_file,
-        &old,
-        "--hirsel-release-snapshot",
-        b"hirsel store snapshot\n",
-        empty.path(),
-        Vec::new(),
-    )?;
-    let Some(mut snapshot) = snapshot.filter(|_| status.success()) else {
-        return Ok(refused(
-            "ReferenceRefused",
-            &format!("the release built at {revision} did not write its catalog snapshot"),
-            status.code().unwrap_or(1),
-        ));
-    };
     let image = tempfile::tempdir()?;
-    io::copy(
-        &mut snapshot,
-        &mut File::create(image.path().join("catalog.snapshot"))?,
-    )?;
+    let snapshot = image.path().join("catalog.snapshot");
+    invocation.arguments.clear();
+    // The release built from the caller's sources, and its Place file.
+    let build_new =
+        |invocation: Request<Opt>| -> Result<Result<(PathBuf, File), Outcome>, Box<dyn Error>> {
+            let new = match side(invocation, "new", PackageInput::Discover(mode, stores()))? {
+                Ok(path) => path,
+                Err(Outcome::Exit(exit)) => {
+                    return Ok(Err(refused(
+                        "CheckRefused",
+                        "the package did not build",
+                        exit,
+                    )));
+                }
+                Err(other) => return Ok(Err(other)),
+            };
+            Ok(match dry_run::place(&new)? {
+                Some(file) => Ok((new, file)),
+                None => Err(refused(
+                    "NotAPlace",
+                    "the package is not a Place",
+                    dry_run::NOT_A_PLACE,
+                )),
+            })
+        };
+    let ((new, new_file), against, line) = match reference {
+        Reference::Live(group) => {
+            // Asked before any build: a host that cannot answer ends the check at once.
+            let (group, bytes) = match crate::operator_cli::observe::live_snapshot(group.as_deref())
+            {
+                Ok(taken) => taken,
+                Err(failure) => {
+                    let mut env = Envelope::read("check");
+                    env.fail(failure);
+                    return Ok(Outcome::Exit(env.render(json)));
+                }
+            };
+            fs::write(&snapshot, bytes)?;
+            let built = match build_new(invocation)? {
+                Ok(built) => built,
+                Err(outcome) => return Ok(outcome),
+            };
+            let line = format!(
+                "schema: against the live Store of {} (incarnation {}), taken at its head while it serves; this is the authority",
+                group.name, group.incarnation
+            );
+            (
+                built,
+                serde_json::json!({"group": group.name, "incarnation": group.incarnation}),
+                line,
+            )
+        }
+        Reference::Revision(revision) => {
+            let mut before = Request {
+                command: invocation.command,
+                positional: invocation.positional.clone(),
+                options: invocation.options.clone(),
+                arguments: Vec::new(),
+            };
+            before
+                .options
+                .retain(|option| !matches!(option, Opt::Store(_)));
+            let captured = test_revision::captured(&revision, &mut before)
+                .map_err(|error| format!("cannot read revision {revision}: {error}"))?;
+            let object = captured.object().to_owned();
+            let built = match build_new(invocation)? {
+                Ok(built) => built,
+                Err(outcome) => return Ok(outcome),
+            };
+            let old = match side(
+                before,
+                "old",
+                PackageInput::Discover(Mode::Update, stores()),
+            )? {
+                Ok(path) => path,
+                Err(Outcome::Exit(exit)) => {
+                    return Ok(refused(
+                        "ReferenceRefused",
+                        &format!("the package at {revision} did not build"),
+                        exit,
+                    ));
+                }
+                Err(other) => return Ok(other),
+            };
+            drop(captured);
+            let Some(old_file) = dry_run::place(&old)? else {
+                return Ok(refused(
+                    "NotAPlace",
+                    &format!("the package is not a Place at {revision}"),
+                    dry_run::NOT_A_PLACE,
+                ));
+            };
+            let empty = tempfile::tempdir()?;
+            let (status, taken) = dry_run::operate(
+                &old_file,
+                &old,
+                "--hirsel-release-snapshot",
+                b"hirsel store snapshot\n",
+                empty.path(),
+                Vec::new(),
+            )?;
+            let Some(mut taken) = taken.filter(|_| status.success()) else {
+                return Ok(refused(
+                    "ReferenceRefused",
+                    &format!("the release built at {revision} did not write its catalog snapshot"),
+                    status.code().unwrap_or(1),
+                ));
+            };
+            io::copy(&mut taken, &mut File::create(&snapshot)?)?;
+            let line = format!(
+                "schema: against a Store written at {revision} ({}); exact only for a Store whose rows were all written there",
+                object.get(..12).unwrap_or(&object),
+            );
+            (
+                built,
+                serde_json::json!({"revision": revision, "object": object}),
+                line,
+            )
+        }
+    };
     let (status, report) = dry_run::operate(
         &new_file,
         &new,
@@ -196,24 +267,17 @@ fn plan(
     let exit = status.code().unwrap_or(1);
     if json {
         let mut env = Envelope::read("check");
-        env.result = serde_json::json!({
-            "against": {"revision": revision, "object": object},
-            "report": text,
-        });
+        env.result = serde_json::json!({"against": against, "report": text});
         if !status.success() {
             env.fail(Failure::negative(
                 "SchemaRefused",
-                "the schema cannot be applied to a Store written at the revision",
+                "the schema cannot be applied to the Store it was planned against",
             ));
         }
         return Ok(Outcome::Exit(env.render(true)));
     }
     let mut out = io::stdout().lock();
-    writeln!(
-        out,
-        "schema: against a Store written at {revision} ({}); exact only for a Store whose rows were all written there",
-        object.get(..12).unwrap_or(&object),
-    )?;
+    writeln!(out, "{line}")?;
     out.write_all(text.as_bytes())?;
     Ok(Outcome::Exit(exit))
 }

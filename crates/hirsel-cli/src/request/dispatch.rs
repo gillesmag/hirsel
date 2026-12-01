@@ -812,13 +812,13 @@ fn run_compiler(
                 break outcome;
             }
         }
-    } else if let Some(revision) = (name == "check")
+    } else if let Some(reference) = (name == "check")
         .then(|| super::check_against::reference(&mut invocation))
         .flatten()
     {
         super::check_against::run(
             invocation,
-            revision,
+            reference,
             package_mode,
             || store(package_store.clone(), transport.clone()),
             remote,

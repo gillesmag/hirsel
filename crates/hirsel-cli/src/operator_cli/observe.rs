@@ -470,3 +470,33 @@ fn logs(
         }
     }
 }
+
+/// The catalog snapshot of a served group's store, taken by its serving place at its
+/// Store's head (operator Ask 22), from the workstation's default host context, as
+/// `hirsel check --against live[:GROUP]` plans against it. `written` names the group,
+/// or the context's pinned group when absent. Returns the group the host answered for
+/// and the snapshot's codec bytes.
+pub(crate) fn live_snapshot(written: Option<&str>) -> Result<(Group, Vec<u8>), Failure> {
+    let target = Target::resolve(None)?;
+    let authority = target.authority()?;
+    let (name, incarnation) = selection(&target, written)?
+        .ok_or_else(|| Failure::input("against", "name the group: live:GROUP"))?;
+    match answer(&target, authority, &Ask::Snapshot(name.into()), None)? {
+        Answer::Snapshot(group, bytes) => {
+            target.check_group(&group)?;
+            if incarnation.is_some_and(|wanted| wanted != group.incarnation) {
+                return Err(Failure::input(
+                    "against",
+                    format!(
+                        "{name} serves incarnation {}, not the one named",
+                        group.incarnation
+                    ),
+                ));
+            }
+            Ok((group, bytes))
+        }
+        other => Err(Failure::damaged(format!(
+            "unexpected snapshot reply {other:?}"
+        ))),
+    }
+}
