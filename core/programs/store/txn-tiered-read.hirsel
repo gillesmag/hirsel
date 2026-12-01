@@ -275,7 +275,9 @@ pub fn next_index_tiered_row(tree: pages.PageTree, context: IndexTiered, id: u32
 }
 
 // An index row's primary when its table is Tiered: the staged op, else the
-// replay overlay, else the Cold row through the attempt.
+// replay overlay, else the Cold row through the attempt. The Cold read is a
+// point read, so it keeps resolving in an index walk's batch (§13.3
+// "Batched index primaries").
 pub fn tx_tiered_index_row[K, V, R: shareable + send](tiered: IndexTieredView, r: read.RowDecoder[K,
     R], data: pages.PageTree, row_key: Bytes, raw: Bytes, decode: fn(R, u32, Bytes) -> Result[V,
     types.Failure], seen: scoped[view] fn(Bytes) -> Result[(), types.Failure]) -> Result[Option[((K,
@@ -303,9 +305,109 @@ pub fn tx_tiered_index_row[K, V, R: shareable + send](tiered: IndexTieredView, r
     let Some(attempt) = tiered.attempt else {
         fail("store: a Tiered Tx read without an attempt record")
     }
-    read.tx_tiered_stopped(attempt)?
-    let value = pager.tiered_snapshot_primary(attempt, tiered.pins, data, edge, primary, r.table)?
+    if pager.tiered_blocked(attempt) {
+        return Error(Missed)
+    }
+    if let Some(row) = pager.tiered_replayed_row(data, primary) {
+        let ReplayPut(value) = view row.now else {
+            return Error(Stale(r.table))
+        }
+        return read.finish_row(r, take k, primary, value, None, decode, seen)
+    }
+    let key = list.slice(primary, 4, list.len(primary))
+    pager.tiered_seek(attempt, SeekKey(types.copied(key)?))
+    pager.tiered_reading(attempt, ValuesAt)
+    let backing = pager.TieredBorrowedRoot(edge: edge, pins: tiered.pins)
+    let found = pager.tiered_point_bytes(attempt, backing, key)?
+    pager.tiered_seek(attempt, SeekOperation)
+    let Some(value) = found else {
+        return Error(Stale(r.table))
+    }
     read.finish_row(r, take k, primary, value, None, decode, seen)
+}
+
+// Opens an index walk's batch (§13.3 "Batched index primaries") after a
+// primary read returned `Missed`: true when the attempt latched a miss and
+// the batch may resolve more primaries.
+fn index_gather_open(attempt: core.Cell[pager.TieredTouchSet]) -> bool {
+    if !pager.tiered_stopped(attempt) {
+        return false
+    }
+    pager.tiered_gather(attempt, true)
+    if pager.tiered_blocked(attempt) {
+        pager.tiered_gather(attempt, false)
+        return false
+    }
+    true
+}
+
+fn ignore_seen(observed: Bytes) -> Result[(), types.Failure] {
+    Ok(())
+}
+
+// After a Hot index's walk misses a Cold primary, resolves the primaries of
+// the entries left in the index leaf and the attempt's sibling window of
+// leaves beyond it, so each later miss joins the latched one's demand. The
+// walk's rows are discarded with the attempt.
+pub fn gather_index_page[K, V, R: shareable + send](mut walk: page_layout.Cursor, leading: Bytes,
+    decoder: read.RowDecoder[K, R], data: pages.PageTree, tiered: IndexTieredView, decode: fn(R,
+    u32, Bytes) -> Result[V, types.Failure]) {
+    let Some(attempt) = tiered.attempt else {
+        return
+    }
+    if !index_gather_open(attempt) {
+        return
+    }
+    let window = pager.tiered_sibling_window(attempt)
+    let mut leaves = 0u64
+    // Unbounded: walks the leaf and its window until the batch ends.
+    while !pager.tiered_blocked(attempt) forever {
+        if page_layout.cursor_leaf_spent(walk) {
+            if leaves == window {
+                break
+            }
+            leaves += 1
+        }
+        let stepped = page_layout.cursor_read(mut walk, scoped fn(suffix: Bytes, raw: Bytes) {
+            let key = pages.collection_row_key(leading, suffix)
+            let _ = tx_tiered_index_row(tiered, decoder, data, key, raw, decode, ignore_seen)
+        })
+        if let None = stepped {
+            break
+        }
+    }
+    pager.tiered_gather(attempt, false)
+}
+
+// After a Tiered index's walk misses a Cold primary, resolves the primaries
+// of the index rows after `low` that the attempt already holds: the batch
+// ends at the first index page it has not pinned, whose miss joins the
+// demand too.
+pub fn gather_index_tiered[K, V, R: shareable + send](tree: pages.PageTree, context: IndexTiered,
+    id: u32, key: Bytes, high: Bytes, decoder: read.RowDecoder[K, R], decode: fn(R, u32, Bytes) ->
+    Result[V, types.Failure]) -> Result[(), types.Failure] {
+    let Some(attempt) = context.attempt else {
+        return Ok(())
+    }
+    if !index_gather_open(attempt) {
+        return Ok(())
+    }
+    let tiered = index_tiered_view(context)
+    let mut low = types.copied(key)?
+    list.push(mut low, 0u8)
+    // Unbounded: walks the pinned index rows until the batch ends.
+    while !pager.tiered_blocked(attempt) forever {
+        let (take found, take raw) = match next_index_tiered_row(tree, context, id, low, high) {
+            Ok(Some(take row)) => take row,
+            _ => break,
+        }
+        let _ = tx_tiered_index_row(tiered, decoder, tree, found, raw, decode, ignore_seen)
+        let mut after = take found
+        list.push(mut after, 0u8)
+        low = take after
+    }
+    pager.tiered_gather(attempt, false)
+    Ok(())
 }
 
 pub scoped type IndexTieredView {

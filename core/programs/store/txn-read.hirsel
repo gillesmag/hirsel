@@ -48,8 +48,8 @@ pub fn next_index_page[K, V, R: shareable + send](mut walk: page_layout.Cursor, 
     low: Bytes, high: Bytes, decode: fn(R, u32, Bytes) -> Result[V, types.Failure],
     record_span: scoped[view] fn(take Bytes, take Bytes), record_point: scoped[view] fn(
     take Bytes)) -> Option[Result[(Bytes, Result[Option[(K, V)], types.Failure]), types.Failure]] {
-    page_layout.cursor_read(mut walk, scoped fn(suffix: Bytes, raw: Bytes) -> Result[(Bytes, Result[
-        Option[(K, V)], types.Failure]), types.Failure] {
+    let stepped = page_layout.cursor_read(mut walk, scoped fn(suffix: Bytes, raw: Bytes) -> Result[(
+        Bytes, Result[Option[(K, V)], types.Failure]), types.Failure] {
         let key = pages.collection_row_key(leading, suffix)
         let mut boundary: Bytes = clone(low)
         read.note_index_step(record_span, mut boundary, high, Some(view key))?
@@ -69,6 +69,14 @@ pub fn next_index_page[K, V, R: shareable + send](mut walk: page_layout.Cursor, 
         }
         Ok((take boundary, take value))
     })
+    // A missed Cold primary demands the rest of the leaf's and its window's
+    // primaries with it (§13.3 "Batched index primaries").
+    if let Some(Ok((_, Error(Missed)))) = view stepped {
+        if let Some(attempt) = tiered {
+            gather_index_page(mut walk, leading, decoder, data, attempt, decode)
+        }
+    }
+    stepped
 }
 
 pub fn publish_row[V](id: u32, codec: std.codec.Codec[V], current: u16, older: List[Option[

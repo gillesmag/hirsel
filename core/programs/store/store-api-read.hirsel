@@ -722,8 +722,16 @@ pub fn next_indexed[K, V](mut r: IndexRows[K, V]) -> Result[Option[(K, V)], Erro
                     }
                     Ok(())
                 }
-                let row = failure_result_from_rep(txn.tx_tiered_index_row(txn.index_tiered_view(
-                    context.inner), r.rows.decoder, r.rows.data, key, raw, read_row_value, seen))
+                let resolved = txn.tx_tiered_index_row(txn.index_tiered_view(context.inner),
+                    r.rows.decoder, r.rows.data, key, raw, read_row_value, seen)
+                // A missed Cold primary demands the primaries of the index
+                // rows the attempt holds with it (§13.3 "Batched index
+                // primaries").
+                if let Error(Missed) = view resolved {
+                    failure_result_from_rep(txn.gather_index_tiered(r.rows.data, context.inner,
+                        index_id, key, r.high, r.rows.decoder, read_row_value))?
+                }
+                let row = failure_result_from_rep(take resolved)
                 Some((take boundary, take row))
             } else {
                 None

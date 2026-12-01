@@ -266,7 +266,16 @@ pub fn tiered_source(attempt: core.Cell[TieredTouchSet], source: u64) {
     cell.with(attempt, source, tiered_source_entry)
 }
 
-// Starts or ends `fetch_many`'s batch.
+fn tiered_window_entry(mut a: TieredTouchSet, take nothing: ()) -> u64 {
+    a.sibling_window
+}
+
+// The leaves beyond the one a scan reads next that a delivery brings.
+pub fn tiered_sibling_window(attempt: core.Cell[TieredTouchSet]) -> u64 {
+    cell.with(attempt, (), tiered_window_entry)
+}
+
+// Starts or ends a batch: `fetch_many`'s, or an index walk's.
 pub fn tiered_gather(attempt: core.Cell[TieredTouchSet], on: bool) {
     cell.with(attempt, on, tiered_gather_entry)
 }
@@ -418,8 +427,8 @@ pub fn tiered_resolve_cold(attempt: core.Cell[TieredTouchSet], visible: Map[Tier
     Ok(Some(frame))
 }
 
-fn tiered_touch_hot_page(attempt: core.Cell[TieredTouchSet], page: Arc[page_layout.Page]) -> Result[(),
-    types.Failure] {
+fn tiered_touch_hot_page(attempt: core.Cell[TieredTouchSet], page: Arc[page_layout.Page]) -> Result[
+    (), types.Failure] {
     let image = page_layout.image_of(page)
     let id = page_layout.stamp(image)
     if id != 0 && !tiered_touch(attempt, id, list.len(page_layout.payload(image)), None) {
@@ -517,7 +526,8 @@ pub fn tiered_point_path(attempt: core.Cell[TieredTouchSet], visible: Map[Tiered
         let Some(child_edge) = page_layout.child_slot(page, slot) else {
             fail("store: missing attached PAGE")
         }
-        return tiered_point_path(attempt, visible, child_edge, Some(page_layout.level(image) - 1), key)
+        return tiered_point_path(attempt, visible, child_edge, Some(page_layout.level(image) - 1),
+            key)
     }
     let (slot, hit) = page_layout.search(image, key)
     if !hit {
@@ -587,8 +597,8 @@ pub fn tiered_plan_prior(attempt: core.Cell[TieredTouchSet], visible: Map[Tiered
 }
 
 fn tiered_edit_page(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
-    format.TieredFrame]], ptr: page_layout.PagePtr, mut failure: Option[types.Failure]) -> Result[Arc[
-    page_layout.Page], page_layout.Error] {
+    format.TieredFrame]], ptr: page_layout.PagePtr, mut failure: Option[types.Failure]) -> Result[
+    Arc[page_layout.Page], page_layout.Error] {
     match tiered_point_page(attempt, visible, ColdPage(ptr), None) {
         Ok(take loaded) => Ok(take loaded),
         Error(take problem) => {
@@ -608,13 +618,15 @@ pub fn stage_tiered_row(attempt: core.Cell[TieredTouchSet], visible: Map[TieredC
     // Pages made by this plan are paid for as dirty images. Only pages
     // inherited from its deciding root spend the attempt's pin partition.
     let mut working = match base {
-        HotPage(page) if page_layout.stamp(page_layout.image_of(page)) >= private_from => arc.share(page),
+        HotPage(page) if page_layout.stamp(page_layout.image_of(page)) >= private_from => arc.share(
+            page),
         _ => tiered_point_page(attempt, visible, base, None)?,
     }
     let mut following_stamp = next_stamp
     let mut failure: Option[types.Failure] = None
     let edited: Result[(), page_layout.Error] = {
-        let load = scoped fn(ptr: page_layout.PagePtr) -> Result[Arc[page_layout.Page], page_layout.Error] {
+        let load = scoped fn(ptr: page_layout.PagePtr) -> Result[Arc[page_layout.Page],
+            page_layout.Error] {
             tiered_edit_page(attempt, visible, ptr, mut failure)
         }
         match value {
@@ -655,8 +667,9 @@ pub fn stage_tiered_trim(attempt: core.Cell[TieredTouchSet], visible: Map[Tiered
     let working = tiered_point_page(attempt, visible, base, None)?
     let mut following_stamp = next_stamp
     let mut failure: Option[types.Failure] = None
-    let clipped = page_layout.cut_before_resolved(working, types.key_word(floor), mut following_stamp,
-        scoped fn(ptr: page_layout.PagePtr) -> Result[Arc[page_layout.Page], page_layout.Error] {
+    let clipped = page_layout.cut_before_resolved(working, types.key_word(floor),
+        mut following_stamp, scoped fn(ptr: page_layout.PagePtr) -> Result[Arc[page_layout.Page],
+        page_layout.Error] {
         tiered_edit_page(attempt, visible, ptr, mut failure)
     })
     if let Some(take problem) = take failure {

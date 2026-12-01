@@ -419,6 +419,66 @@ fn test_fetch_many_blob_values_rerun_once(d: Dir, c: Clock, r: Random, tasks: Ta
     Ok(())
 }
 
+// Bucket 3 of the 600-row Tx read fixture: every key ≡ 3 (mod 4), value =
+// key, so its 150 primaries lie in every leaf of the Tiered table.
+fn bucket_rows_body(tx: Tx, env: (TxReadHandles, bool)) -> Result[List[(u64, u64)], Error] {
+    let mut found: List[(u64, u64)] = list.new()
+    if env.1 {
+        let mut rows = lookup(tx, env.0 .ix, Included(3u64), Included(3u64))?
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some(row) = next_indexed(mut rows)? forever {
+            list.push(mut found, row)
+        }
+        return Ok(take found)
+    }
+    for key in 0u64 .. TX_READ_ROWS {
+        if key % 4 == 3 {
+            let Some(value) = fetch(tx, env.0 .rows, key)? else {
+                return Error(Stale(env.0 .rows.id))
+            }
+            list.push(mut found, (key, value))
+        }
+    }
+    Ok(take found)
+}
+
+/// bug: an index walk over a Tiered table demands each Cold primary as it meets it, so k Cold primary leaves cost k reruns and reach held mode at attempt 3.
+/// oracle: hand-derived rows (key ≡ 3 mod 4, value = key); §13.3 "Batched index primaries": the walk's first miss demands every primary of its Hot index leaf and window, so the body runs twice; the same keys read one `fetch` at a time take more than three attempts, so k ≥ 3 Cold leaves.
+@test
+fn test_index_walk_cold_primaries_rerun_once(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
+    (), Error] waits {
+    let floor = 182375272u64
+    let dir = disk_test_directory(d)
+    tx_read_fixture(dir, c, r, tasks, floor, true, false)?
+    let mut db = open_funded(tasks, dir, c, r, l70_open_options(floor)?)?
+    let handles = tx_read_handles(mut db, Open)?
+    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let s = snapshot(db)
+    let (single, _, take one_by_one) = cold_look(read_handle, s, (copy_env(handles), false),
+        bucket_rows_body, true)?
+    let (walked, _, take indexed) = cold_look(read_handle, s, (copy_env(handles), true),
+        bucket_rows_body, true)?
+    drop(take s)
+    drop(take read_handle)
+    close(take db)?
+    let mut expected: List[(u64, u64)] = list.new()
+    for key in 0u64 .. TX_READ_ROWS {
+        if key % 4 == 3 {
+            list.push(mut expected, (key, key))
+        }
+    }
+    if one_by_one? != expected || indexed? != expected {
+        fail("index batch: the walk returns bucket 3's rows")
+    }
+    if single <= 3 {
+        fail("index batch: the bucket's primaries lie in at least three Cold leaves")
+    }
+    if walked != 2 {
+        fail("index batch: an index walk's Cold primaries cost one rerun")
+    }
+    Ok(())
+}
+
 fn seq_group(_key: u64, value: u64) -> Result[List[(u64, u64)], Capacity] {
     let mut groups: List[(u64, u64)] = list.new()
     list.push(mut groups, (0u64, value))

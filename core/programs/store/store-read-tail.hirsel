@@ -97,7 +97,10 @@ pub fn next_tiered_in(tree: pages.PageTree, attempt_record: Option[core.Cell[pag
     let Some(attempt) = view attempt_record else {
         fail("store: a Tiered Tx read without an attempt record")
     }
-    tx_tiered_stopped(attempt)?
+    // An index walk's batch reads on through the index pages it holds.
+    if pager.tiered_blocked(attempt) {
+        return Error(Missed)
+    }
     let overlay = match tree.replay {
         Some(replay) => std.omap.get(replay.collections, collection),
         None => None,
