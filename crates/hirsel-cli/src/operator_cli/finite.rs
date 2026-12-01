@@ -170,6 +170,9 @@ pub(crate) struct Envelope<'a> {
     pub(crate) result: Value,
     pub(crate) error: Option<Failure>,
     pub(crate) next: Vec<Value>,
+    /// Text the human form prints after the result as is, such as a decision's grant diff.
+    #[serde(skip)]
+    pub(crate) text: Vec<String>,
 }
 
 impl<'a> Envelope<'a> {
@@ -185,6 +188,7 @@ impl<'a> Envelope<'a> {
             result: Value::Null,
             error: None,
             next: vec![],
+            text: vec![],
         }
     }
     pub(crate) fn fail(&mut self, failure: Failure) {
@@ -224,6 +228,9 @@ impl<'a> Envelope<'a> {
                 println!("target {}\noperation {}", self.target, self.operation);
             }
             println!("{}", serde_json::to_string_pretty(&self.result).unwrap());
+            for line in &self.text {
+                println!("{line}");
+            }
             for action in &self.next {
                 println!("next {action}");
             }

@@ -43,6 +43,15 @@ pub(super) fn decision_json(decision: &Decision) -> serde_json::Value {
     })
 }
 
+/// A grant diff in the decision's text form (launch.md "Deploy preview"): each line as the
+/// host wrote it, a class line with its whole preview beneath it.
+pub(super) fn grants_text(grants: &Grants) -> Vec<String> {
+    let added = grants.added.iter().map(|l| format!("+ {l}"));
+    added
+        .chain(grants.removed.iter().map(|l| format!("- {l}")))
+        .collect()
+}
+
 pub(super) fn grants_json(grants: &Grants) -> serde_json::Value {
     serde_json::json!({"added": grants.added, "removed": grants.removed})
 }

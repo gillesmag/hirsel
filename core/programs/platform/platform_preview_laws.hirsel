@@ -589,8 +589,9 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let Some(AwaitDecision(shown)) = status_of(mut r, refused_d) else {
         fail("L2: a registration with a Place class did not hold for a decision")
     }
+    // The spec's preview of the class (launch.md "The class line"), written out by hand.
     let line =
-        "Places:repos=0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d children=5000 memory=67108864 retire=Keep grants=[Clock, Tasks]"
+        "Places `repos`: up to 5000 Places of 0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, charged to tenant `t`\n    each child holds: Clock, Tasks, Dir(own store)\n    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader\n    store: hub/<PlaceKey>/      memory: 67108864      retire: Keep"
     expect(list.len(shown.grants.added) == 1u64 && shown.grants.added[0u64] == line && list.len(
         shown.grants.dropped) == 0u64, "L2: the decision did not show the class line in full")
     expect(is_none(must(group_row(r.h, "hub"), "row")) && admits(r) == 0u64,
@@ -670,15 +671,18 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let Some(AwaitDecision(moved)) = status_of(mut r, moved_d) else {
         fail("L2: a redeploy that changes a class line did not hold for a decision")
     }
+    // The Hub's store is empty in this rig, so the line it adds has an empty prefix.
     let wider_line =
-        "Places:repos=0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d children=6000 memory=67108864 retire=Keep grants=[Clock, Tasks]"
+        "Places `repos`: up to 6000 Places of 0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, charged to tenant `t`\n    each child holds: Clock, Tasks, Dir(own store)\n    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader\n    store: /<PlaceKey>/      memory: 67108864      retire: Keep"
+    let moved_line =
+        "Places `repos`: up to 5000 Places of 0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, charged to tenant `t`\n    each child holds: Clock, Tasks, Dir(own store)\n    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader\n    store: moved/<PlaceKey>/      memory: 67108864      retire: Keep"
     let class_stage = match moved.stage {
         ClassStage => true,
         _ => false,
     }
     expect(class_stage && list.len(moved.grants.added) == 1u64 && moved.grants.added[0u64] ==
         wider_line && list.len(moved.grants.dropped) == 1u64 && moved.grants.dropped[0u64] ==
-        line && list.len(moved.classes) == 0u64,
+        moved_line && list.len(moved.classes) == 0u64,
         "L2: the class decision did not show the changed line")
     let unmoved = class_rows(r, "moved")
     expect(admits(r) == held_before && unmoved[0u64].1 .children == 5000u32,

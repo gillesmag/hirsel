@@ -77,6 +77,9 @@ pub(super) fn interactive(
         serde_json::to_string_pretty(&plan_json(p, h)).unwrap()
     )
     .map_err(Failure::io)?;
+    for line in super::grants_text(&p.facts.grants) {
+        writeln!(writer, "{line}").map_err(Failure::io)?;
+    }
     let verdict = read_verdict(reader, writer)?;
     let paths = paths(p);
     let mut all = None;

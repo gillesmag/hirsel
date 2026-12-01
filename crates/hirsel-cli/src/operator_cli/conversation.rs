@@ -224,6 +224,7 @@ impl Exchange<'_> {
                         Phase::AwaitDecision(_) => {
                             let (p, h) = current(self.target, self.authority, &id, self.wait)?;
                             env.result = plan_json(&p, &h);
+                            env.text = super::grants_text(&p.facts.grants);
                             env.next.push(
                                 json!({"method":"op decide","operation":env.operation["id"]}),
                             );

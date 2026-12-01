@@ -144,25 +144,59 @@ fn expire_registering(mut h: Host, name: String, now: Now) waits {
         "the admission deadline passed before its input arrived")
 }
 
-// One Place class as a grant-diff line (launch.md "Place classes"): the class is authority,
-// so the decision that approves the Hub's bindings shows every fact of it.
-fn class_line(c: operator.ClassLine) -> String {
+// One Place class as a grant-diff line, in the preview's text (launch.md "The class line"):
+// the class is authority, so the decision that approves the Hub's bindings shows every fact
+// of it. `tenant` is the Hub's tenant and `prefix` the host's store prefix of its children.
+fn class_line(c: operator.ClassLine, tenant: String, prefix: String) -> String {
+    let mut template = string.new()
+    std.hex.encode(mut template, c.template)
+    let mut holds = string.new()
+    for g in c.grants {
+        string.push(mut holds, g)
+        string.push(mut holds, ", ")
+    }
+    string.push(mut holds, "Dir(own store)")
+    let mut withheld = string.new()
+    for kind in authority_kinds() {
+        if list.any(c.grants, fn(g: String) -> bool {
+            g == kind || string.starts_with(g, "\(kind)(")
+        }) {
+            continue
+        }
+        if withheld != "" {
+            string.push(mut withheld, ", ")
+        }
+        string.push(mut withheld, kind)
+    }
+    if withheld == "" {
+        withheld = string.from("nothing")
+    }
     let memory: String = match c.memory {
         Some(m) => "\(m:d)",
         None => string.from("none"),
     }
-    let mut template = string.new()
-    std.hex.encode(mut template, c.template)
-    let mut grants = string.new()
-    string.join(mut grants, c.grants, ", ")
-    "Places:\(c.param)=\(template) children=\(c.children:d) memory=\(memory) retire=Keep grants=[\(grants)]"
+    "Places `\(c.param)`: up to \(c.children:d) Places of \(template), charged to tenant `\(tenant)`\n    each child holds: \(holds)\n    each child holds no: \(withheld)\n    store: \(prefix)/<PlaceKey>/      memory: \(memory)      retire: Keep"
+}
+
+// The grant kinds the preview names as withheld from a class child when its grants lack them.
+fn authority_kinds() -> List[String] {
+    let mut kinds: List[String] = list.new()
+    list.push(mut kinds, "Secret")
+    list.push(mut kinds, "Cred")
+    list.push(mut kinds, "Exec")
+    list.push(mut kinds, "Foreign")
+    list.push(mut kinds, "Net")
+    list.push(mut kinds, "Compiler")
+    list.push(mut kinds, "Loader")
+    kinds
 }
 
 // The grant diff a registration's classes add to its empty authority, sorted.
-fn class_grants(classes: List[operator.ClassLine]) -> launcher.Grants {
+fn class_grants(classes: List[operator.ClassLine], tenant: String, prefix: String) ->
+    launcher.Grants {
     let mut g = launcher.no_grants()
     for c in classes {
-        list.push(mut g.added, class_line(c))
+        list.push(mut g.added, class_line(c, tenant, prefix))
     }
     list.sort(mut g.added, fn(a: String, b: String) -> Order {
         order.compare(a, b)
@@ -268,8 +302,8 @@ fn register(mut h: Host, conn: u64, ask: operator.Ask, d: Bytes, spec: operator.
         refuse(mut h, conn, ConflictClass, "another group owns this store")
         return
     }
-    let facts = decision_of(requested, None, CreationStage, class_grants(spec.classes),
-        operator.no_triggers())
+    let facts = decision_of(requested, None, CreationStage, class_grants(spec.classes, spec.tenant,
+        spec.store), operator.no_triggers())
     let proposal = RequestRow(begin: take canonical, group: group_of(spec.name, 0u64), input: clone(
         requested), attempt: launcher.Attempt(hi: 0u64, lo: 0u64), deadline_ms: 0u64, status: Held(
         take facts), approved: launcher.no_grants(), admission_plan: None, prepared_plan: None,

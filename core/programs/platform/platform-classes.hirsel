@@ -293,9 +293,10 @@ fn row_line(param: String, c: ClassRow) -> operator.ClassLine {
 
 // What a deploy's group document does to the Hub's live classes (launch.md "The class line"):
 // each added or changed line in full, the line each change or drop replaces, and the classes
-// it drops with their registered children. An unchanged line adds nothing.
-fn class_changes(h: Host, hub: String, lines: List[operator.ClassLine]) -> Result[(launcher.Grants,
-    List[operator.ClassCount]), Refused] waits {
+// it drops with their registered children. An unchanged line adds nothing. `tenant` and
+// `prefix` are the Hub's, for the lines the document adds.
+fn class_changes(h: Host, hub: String, tenant: String, prefix: String, lines: List[
+    operator.ClassLine]) -> Result[(launcher.Grants, List[operator.ClassCount]), Refused] waits {
     let reader = st(store.reader(h.db, 0u64))?
     let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.classes, Included(ClassId(
         hub: string.from(hub), param: string.new())), Unbounded))?
@@ -317,7 +318,7 @@ fn class_changes(h: Host, hub: String, lines: List[operator.ClassLine]) -> Resul
         }) {
             continue
         }
-        list.push(mut g.dropped, class_line(old))
+        list.push(mut g.dropped, class_line(old, tenant, c.prefix))
         if !list.any(lines, fn(line: operator.ClassLine) -> bool {
             line.param == param
         }) {
@@ -330,7 +331,7 @@ fn class_changes(h: Host, hub: String, lines: List[operator.ClassLine]) -> Resul
             plan_bytes(row_line(entry.0, entry.1)) == plan_bytes(line)
         })
         if !same {
-            list.push(mut g.added, class_line(line))
+            list.push(mut g.added, class_line(line, tenant, prefix))
         }
     }
     Ok((take g, take dropped))
@@ -349,7 +350,11 @@ fn class_hold(mut h: Host, conn: u64, d: Bytes, g: launcher.Group, spec: operato
         refuse(mut h, conn, InvalidClass, why)
         return true
     }
-    let (grants, dropped) = match class_changes(h, g.name, spec.classes) {
+    let Ok(Some(row)) = group_row(h, g.name) else {
+        refuse(mut h, conn, StoreClass, "the catalog could not be read")
+        return true
+    }
+    let (grants, dropped) = match class_changes(h, g.name, row.tenant, row.store, spec.classes) {
         Ok(found) => found,
         Error(_) => {
             refuse(mut h, conn, StoreClass, "the catalog could not be read")

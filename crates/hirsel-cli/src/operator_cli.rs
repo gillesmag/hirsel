@@ -57,7 +57,7 @@ pub(crate) mod upgrade;
 pub(crate) mod wait;
 pub(crate) use wait::Observer;
 
-use preview::{decision_json, preview_json};
+use preview::{decision_json, grants_text, preview_json};
 use pump::Pump;
 use source::{Source, submission};
 

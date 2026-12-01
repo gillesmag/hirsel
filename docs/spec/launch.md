@@ -2398,7 +2398,7 @@ grant set beneath it:
 + Places `repos`: up to 5000 Places of <template>, charged to tenant `ci`
     each child holds: Clock, Random, Tasks, Dir(own store)        (packed)
     each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader
-    store: <host prefix>/<PlaceKey>/      retire: Keep
+    store: <host prefix>/<PlaceKey>/      memory: <bytes>      retire: Keep
 ```
 
 - **The line is authority.** It is one line of the grant diff ("Deploy preview"), so the
