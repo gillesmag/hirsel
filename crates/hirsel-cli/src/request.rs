@@ -68,6 +68,7 @@ fn run_compiler_request(
     let inspect_foreign = inspection
         .as_ref()
         .and_then(crate::inspect::Inspection::foreign_module);
+    let test_repro = test_command::repro(&invocation);
     let dir = invocation
         .positional
         .map(PathBuf::from)
@@ -130,6 +131,7 @@ fn run_compiler_request(
         test_replay,
         test_laws,
         test_rerun,
+        test_schedule,
         test_explain,
         test_since,
         test_cache,
@@ -143,12 +145,6 @@ fn run_compiler_request(
     let diagnostic_paths = DiagnosticPaths::from_env(json)?;
     use hirsel_core_driver::installation::Flavour;
     let test_coverage = coverage.on();
-    if expect_verdict.is_some() && !test_replay {
-        return Err("--expect-verdict requires --replay".into());
-    }
-    if corpus_path.is_some() && (test_replay || test_seeds.is_some()) {
-        return Err("--property-corpus requires ordinary tests or a single simulation seed".into());
-    }
     let (test_sim, seed_base) =
         test_command::rounds(test_sim, test_seed, test_seeds, seed_base, test_replay)?;
     let archive = dir.as_deref().filter(|path| {
@@ -758,7 +754,10 @@ fn run_compiler_request(
         let product_root = use_product
             .then(|| environment::core_product(core_product))
             .transpose()?;
-        if test_command && !test_explain && !link_only && !refusal_cases.is_empty() {
+        if test_command
+            && !(test_explain || link_only || test_schedule.list)
+            && !refusal_cases.is_empty()
+        {
             case_base = Some((request.clone(), product_root.clone(), refusal_cases));
         }
         let request = if let Some(root) = product_root {
@@ -913,6 +912,7 @@ fn run_compiler_request(
             test_replay,
             test_laws,
             test_rerun,
+            schedule: test_schedule.with_repro(test_repro),
             test_coverage,
             coverage,
             test_jobs,

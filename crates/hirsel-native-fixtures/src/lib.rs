@@ -68,8 +68,13 @@ impl ClosedTestDriver {
     }
 
     pub fn run(&self, law: &PackageLaw, args: &[&str]) -> (Option<i32>, String, String) {
+        self.run_exact(law, &law.request_args(args, "packages"))
+    }
+
+    /// Run `args` as given, with no fixture settings added.
+    pub fn run_exact(&self, law: &PackageLaw, args: &[String]) -> (Option<i32>, String, String) {
         let output = Command::new(&self.0)
-            .args(law.request_args(args, "packages"))
+            .args(args)
             .current_dir(law.dir.path())
             .env("XDG_CACHE_HOME", law.path("cache"))
             .env_remove("LD_LIBRARY_PATH")

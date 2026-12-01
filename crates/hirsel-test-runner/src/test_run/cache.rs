@@ -66,6 +66,14 @@ enum Verdict {
     Disputed,
 }
 
+/// The test instances whose last run in one package directory failed.
+#[derive(Deserialize, Serialize)]
+struct Failures {
+    schema: u32,
+    scope: ContentHash,
+    failed: Vec<(String, Option<u64>)>,
+}
+
 #[derive(Deserialize, Serialize)]
 struct Record {
     schema: u32,
@@ -143,6 +151,46 @@ impl TestCache {
 
     pub(super) fn snapshot(&self, digest: ContentHash) -> Option<Vec<u8>> {
         self.store.get_bounded(digest, EVIDENCE_LIMIT).ok()?
+    }
+
+    fn failures_key(scope: &Path) -> ContentHash {
+        use std::os::unix::ffi::OsStrExt;
+        ContentHash::of_parts("hirsel.test-failures.v1", [scope.as_os_str().as_bytes()])
+    }
+
+    /// The test instances (definition and seed) whose last run under the
+    /// package directory `scope` failed, in the order they were reported.
+    pub fn failures(&self, scope: &Path) -> Vec<(String, Option<u64>)> {
+        let key = Self::failures_key(scope);
+        self.store
+            .get_bounded(key, EVIDENCE_LIMIT)
+            .ok()
+            .flatten()
+            .and_then(|bytes| hirsel_core_driver::decode::<Failures>(&bytes))
+            .filter(|record| record.schema == SCHEMA && record.scope == key)
+            .map_or_else(Vec::new, |record| record.failed)
+    }
+
+    /// Replace the record of every test that `ran` under `scope` with the
+    /// instances of them that `failed`; other tests keep their record.
+    pub(super) fn record_failures(
+        &self,
+        scope: &Path,
+        ran: &std::collections::BTreeSet<String>,
+        failed: Vec<(String, Option<u64>)>,
+    ) -> io::Result<()> {
+        let key = Self::failures_key(scope);
+        let mut record = self.failures(scope);
+        record.retain(|(test, _)| !ran.contains(test));
+        record.extend(failed);
+        self.store.put_keyed(
+            key,
+            &hirsel_core_driver::encode(&Failures {
+                schema: SCHEMA,
+                scope: key,
+                failed: record,
+            })?,
+        )
     }
 
     fn record(&self, key: ContentHash) -> Result<Verdict, Miss> {

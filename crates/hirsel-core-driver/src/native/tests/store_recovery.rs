@@ -150,7 +150,4 @@ static const char abi[sizeof(ABI) - 1] = ABI;
     assert_eq!(tests.len(), 1, "{stdout}");
     assert_eq!(tests[0]["definition"], SWEEP);
     print!("{}", tests[0]["stdout"].as_str().unwrap());
-    if std::env::var_os("HIRSEL_TEST_ADMISSION_TRACE").is_some() {
-        eprint!("{}", tests[0]["stderr"].as_str().unwrap());
-    }
 }

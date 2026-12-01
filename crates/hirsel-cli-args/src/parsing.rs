@@ -23,6 +23,7 @@ impl<T: Clone + std::fmt::Debug + Sync> CommandSchema for Schema<T> {
             options: Vec::new(),
             positional: None,
             arguments: Vec::new(),
+            typed: Vec::new(),
         };
         let mut arguments = arguments.peekable();
         let mut once_seen = std::collections::HashSet::new();
@@ -54,19 +55,23 @@ impl<T: Clone + std::fmt::Debug + Sync> CommandSchema for Schema<T> {
                     .ok_or_else(|| {
                         format!("unknown option `{argument}` for {name}; use help {name}")
                     })?;
+                let mut words = vec![option.flag.names[0].to_owned()];
                 let value = match &option.kind {
                     Kind::Switch(value) => value.clone(),
-                    Kind::Value(metavar, parse) => parse(
-                        arguments
+                    Kind::Value(metavar, parse) => {
+                        let value = arguments
                             .next()
                             .filter(|value| {
                                 !value.starts_with('-')
                                     || value == "-"
                                     || value.parse::<f64>().is_ok()
                             })
-                            .ok_or_else(|| format!("{argument} requires {metavar}"))?,
-                    ),
+                            .ok_or_else(|| format!("{argument} requires {metavar}"))?;
+                        words.push(value.clone());
+                        parse(value)
+                    }
                     Kind::OptionalWait(parse) => {
+                        words = vec![argument.clone()];
                         let limit = argument
                             .split_once('=')
                             .map(|(_, value)| crate::wait_duration(value))
@@ -91,6 +96,7 @@ impl<T: Clone + std::fmt::Debug + Sync> CommandSchema for Schema<T> {
                         } else {
                             "sampled".to_owned()
                         };
+                        words.push(value.clone());
                         parse(match value.as_str() {
                             "exact" => hirsel_core_ids::prof_settings::MemMode::Exact,
                             "sampled" => hirsel_core_ids::prof_settings::MemMode::Sampled,
@@ -112,6 +118,7 @@ impl<T: Clone + std::fmt::Debug + Sync> CommandSchema for Schema<T> {
                 }
                 // Consumers fold last-value options in order, which also validates
                 // overridden values and preserves precedence across related flags.
+                request.typed.push((value.clone(), words));
                 request.options.push(value);
             } else if request.positional.is_none()
                 && !matches!(self.positionals, Positionals::None | Positionals::Namespace)

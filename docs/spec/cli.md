@@ -1217,12 +1217,54 @@ keep their configured dispatcher.
 `--rerun` executes the selected tests. `--test-timeout` bounds child execution.
 
 The terminal report ends with one summary of the test run rows. Each row counts
-once as passed, failed, timed out, or cached. A stopped run counts as failed,
-and a reused pass counts as cached. Each unsuccessful run has a copyable
-`--exact DEFINITION` argument in the summary, with `--seed S` appended for a
-seeded run. Use those arguments with the original package and run settings.
-`--json` includes the same counts under `summary`, with keys `passed`,
-`failed`, `timed_out`, and `cached`.
+once as passed, failed, timed out, cached or not run. A stopped run counts as failed,
+and a reused pass counts as cached. The summary then repeats the repro line of each
+unsuccessful run ([test failures](#test-failures)). `--json` includes the same counts
+under `summary`, with keys `passed`, `failed`, `timed_out`, `cached` and `not_run`.
+
+### Test selection and scheduling
+
+- **`--list`** prints the selected test instances and exits 0. It honours every
+  selection, seed and round option, runs no test and no refusal case, and reads and
+  writes no pass. The terminal prints one `DEFINITION` or `DEFINITION (seed S)` line per
+  instance; `--json` prints `{"tests": [{"definition", "seed"}]}` with `seed` null for an
+  unseeded instance.
+- **`--failed`** runs each instance, with its seed, whose last run in this package
+  directory failed, timed out or stopped. The record lives in the `--test-cache` pass
+  store, keyed by the package directory's canonical path. Every run that executes a test
+  replaces that test's instances in the record. A test that no longer exists is
+  dropped. `--failed` cannot be combined with `--filter`, `--exact`, `--sim`, `--seed`,
+  `--seeds`, `--seed-base` or `--explain`. With no recorded failure it selects no test;
+  refusal cases still run, as under any selection.
+- **`--fail-fast`** starts no test after the first unsuccessful run. Tests already
+  running finish. Each test left unstarted prints `not run DEFINITION: --fail-fast after
+  an earlier failure` and, under `--json`, is a row `{"definition", "passed": false,
+  "not_run": true[, "seed"]}`. It cannot be combined with `--explain`.
+
+### Test failures
+
+Every unsuccessful run carries the same two facts on both outputs:
+
+- **Repro line.** One POSIX shell command, `hirsel test DIR --exact DEFINITION [--seed S]
+  SETTINGS…`, that run from the same directory selects only that test at that seed and
+  reproduces its run. DIR is the package operand as typed (`.` when omitted). SETTINGS are
+  every option of the original command as typed, in order, except selection (`--filter`,
+  `--exact`, `--entry`, `--failed`, `--list`), rounds (`--sim`, `--seed`, `--seeds`,
+  `--seed-base`), scheduling (`-j`, `--fail-fast`) and `--json`. A word with a shell
+  metacharacter is single-quoted. The terminal prints it as `  repro: LINE` under the
+  failure row and again in the summary.
+- **`failure`.** Under `--json` the row has `failure: {kind, site, detail}` and
+  `repro`. `kind` is the [FAIL-2](failure.md) primary cause (`Overflow`, `Bounds`,
+  `Division`, `Unwrap`, `Fail`, `Cancelled`, `Capacity`, `OutOfTime`, `Stack`) with its
+  `site` and `detail` (the `fail` text, the unwrap detail or the capacity request), and
+  `causes` lists any further causes in the same shape. Otherwise `kind` is `error`
+  (the program's `error: TEXT`, TEXT in `detail`), `exit` (another status, `status N`),
+  `run_stop` (the stop's name), `not_started` (the reason), `signal` (`signal N`),
+  `timed_out`, `stopped` (the runner stopped the run; `site` names a recording refusal
+  site) or `failure` (a failure with no cause line; its last stderr line). `site` and
+  `detail` are null when absent.
+
+A test's stderr never enters the JSON report; the terminal row still shows it.
 
 The package's [refusal cases](programs.md#refusal-cases) run before its tests.
 They run in every round and are not affected by test selection. `--explain` and

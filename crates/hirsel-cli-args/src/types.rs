@@ -49,6 +49,9 @@ pub struct Request<T> {
     pub options: Vec<T>,
     pub positional: Option<String>,
     pub arguments: Vec<String>,
+    /// Each option as the caller typed it, in order: its canonical spelling and
+    /// value. A request built in code has none.
+    pub typed: Vec<(T, Vec<String>)>,
 }
 
 #[derive(Clone, Debug)]

@@ -581,6 +581,7 @@ fn check_registry_member(
             .into_iter()
             .collect(),
         arguments: Vec::new(),
+        typed: Vec::new(),
     };
     let app = resolution.package_dir(
         id,
@@ -793,6 +794,7 @@ fn run_compiler(
                 options: invocation.options.clone(),
                 positional: invocation.positional.clone(),
                 arguments: Vec::new(),
+                typed: Vec::new(),
             };
             let store = store(package_store.clone(), transport.clone());
             let outcome = run_compiler_request(

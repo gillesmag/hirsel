@@ -107,6 +107,7 @@ pub(super) fn run(
                     options: invocation.options.clone(),
                     positional: Some(manifest.parent().unwrap().to_str().unwrap().to_owned()),
                     arguments: Vec::new(),
+                    typed: Vec::new(),
                 };
                 run_compiler_request(
                     invocation,

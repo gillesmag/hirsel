@@ -1,9 +1,11 @@
 use super::{Meter, NativeOptions, Outcome, PathBuf, test_revision};
+use hirsel_cli_args::{CompilerOption as Opt, Request as Invocation};
 use hirsel_core_driver::CheckProduct;
 use hirsel_core_driver::installation::{Flavour, Installed};
 use hirsel_core_ids::{DefPath, PackageId};
 use hirsel_pkg::package_dir::{Grants, TestRuns};
 use hirsel_pkg::package_workspace::RefusalCase;
+use hirsel_test_runner::test_run::{Repro, TestCache};
 use hirsel_test_runner::{test_run, test_run::Runner};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -27,6 +29,7 @@ pub(super) struct Request<'a> {
     pub test_replay: bool,
     pub test_laws: bool,
     pub test_rerun: bool,
+    pub schedule: Schedule,
     pub test_coverage: bool,
     pub coverage: test_run::Flags,
     pub test_jobs: Option<NonZeroUsize>,
@@ -67,6 +70,13 @@ impl Request<'_> {
             test_replay,
             test_laws,
             test_rerun,
+            schedule:
+                Schedule {
+                    failed: test_failed,
+                    fail_fast,
+                    list: test_list,
+                    repro,
+                },
             test_coverage,
             coverage,
             test_jobs,
@@ -85,8 +95,44 @@ impl Request<'_> {
             temporary_output,
             capture,
         } = self;
-        let tests =
-            test_run::select_tests(&product, &runs, owner.as_ref(), filter.as_deref(), &exact)?;
+        // Failures are recorded per package directory.
+        let scope =
+            std::fs::canonicalize(&repro.dir).or_else(|_| std::path::absolute(&repro.dir))?;
+        let (tests, instances) = if test_failed {
+            let tests = test_run::select_tests(&product, &runs, owner.as_ref(), None, &[])?;
+            let instances: Vec<_> = TestCache::read_only(&test_cache)
+                .map(|cache| cache.failures(&scope))
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|(failed, seed)| {
+                    let test = tests.iter().find(|test| test.to_string() == failed)?;
+                    Some((test.clone(), seed))
+                })
+                .collect();
+            let mut selected: Vec<DefPath> = Vec::new();
+            for (test, _) in &instances {
+                if !selected.contains(test) {
+                    selected.push(test.clone());
+                }
+            }
+            (selected, instances)
+        } else {
+            let tests =
+                test_run::select_tests(&product, &runs, owner.as_ref(), filter.as_deref(), &exact)?;
+            let instances = test_run::instances(
+                &tests,
+                test_sim,
+                test_seeds.unwrap_or(1),
+                test_seed,
+                seed_base,
+            );
+            (tests, instances)
+        };
+        if test_list {
+            list(&instances, json)?;
+            return Ok(Outcome::Exit(0));
+        }
+        let test_sim = test_sim || instances.iter().any(|(_, seed)| seed.is_some());
         if link_only {
             return Ok(Outcome::Exit(crate::link_only::link_only(
                 product, &options, &runs, &tests, json,
@@ -103,9 +149,16 @@ impl Request<'_> {
                 options,
                 runs,
                 tests,
+                instances,
+                repro,
+                fail_fast,
+                failures: (!test_explain)
+                    .then(|| TestCache::open(&test_cache))
+                    .flatten()
+                    .map(|cache| (cache, scope)),
                 refusals,
                 owner,
-                narrowed: filter.is_some() || !exact.is_empty(),
+                narrowed: test_failed || filter.is_some() || !exact.is_empty(),
                 explain: test_explain,
                 // The server reads the pass cache; the process that runs a test writes it.
                 cache: if test_explain {
@@ -166,6 +219,80 @@ impl Request<'_> {
         }
         Ok(Outcome::Test(Box::new(session)))
     }
+}
+
+/// Which instances a test request runs, how it stops, and how it reproduces a failure.
+#[derive(Default)]
+pub(super) struct Schedule {
+    /// `--failed`: the instances that failed last in this package directory.
+    pub failed: bool,
+    pub fail_fast: bool,
+    /// `--list`: print the selection and run nothing.
+    pub list: bool,
+    pub repro: Repro,
+}
+
+impl Schedule {
+    pub(super) fn with_repro(self, repro: Repro) -> Self {
+        Self { repro, ..self }
+    }
+}
+
+/// What a failure's reproduction command keeps of `invocation`: every option
+/// the caller typed except selection, rounds, scheduling and report format,
+/// which the command line of each failed run replaces.
+pub(super) fn repro(invocation: &Invocation<Opt>) -> Repro {
+    let settings = invocation
+        .typed
+        .iter()
+        .filter(|(option, _)| {
+            !matches!(
+                option,
+                Opt::Filter(_)
+                    | Opt::TestExact(_)
+                    | Opt::Entry(_)
+                    | Opt::TestFailed
+                    | Opt::ListTests
+                    | Opt::Sim
+                    | Opt::SimSeed(_)
+                    | Opt::SimSeeds(_)
+                    | Opt::SeedBase(_)
+                    | Opt::TestJobs(_)
+                    | Opt::FailFast
+                    | Opt::Json
+            )
+        })
+        .flat_map(|(_, words)| words.iter().cloned())
+        .collect();
+    Repro {
+        dir: invocation
+            .positional
+            .clone()
+            .unwrap_or_else(|| ".".to_owned()),
+        settings,
+    }
+}
+
+/// `--list`: each selected test run, in run order.
+fn list(
+    instances: &[(DefPath, Option<u64>)],
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if json {
+        let tests: Vec<_> = instances
+            .iter()
+            .map(|(test, seed)| serde_json::json!({"definition": test.to_string(), "seed": seed}))
+            .collect();
+        hirsel_core_driver::meter::law_report::finish(&serde_json::json!({"tests": tests}))?;
+    } else {
+        for (test, seed) in instances {
+            match seed {
+                Some(seed) => println!("{test} (seed {seed})"),
+                None => println!("{test}"),
+            }
+        }
+    }
+    Ok(())
 }
 
 /// PROG-4: check each refusal case as a dependent of the package under test and decide it

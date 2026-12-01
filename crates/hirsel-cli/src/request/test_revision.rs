@@ -31,6 +31,7 @@ impl Inputs {
                 positional: request.positional.clone(),
                 options: request.options.clone(),
                 arguments: request.arguments.clone(),
+                typed: Vec::new(),
             },
             store: match input {
                 PackageInput::Discover(_, store) => Some(store.clone()),

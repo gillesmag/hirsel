@@ -47,7 +47,7 @@ else:
     assert os.path.isfile(os.environ["HIRSEL_CORE_RT_SCRIPTED_ARCHIVE"])
     assert os.path.isfile(os.environ["HIRSEL_CORE_RT_SCRIPTED_RECORD_ARCHIVE"])
     if case == os.environ.get("CLI_SUMMARY_CASE"):
-        print("test result: 1 passed, 0 failed, 0 timed out, 0 cached")
+        print("test result: 1 passed, 0 failed, 0 timed out, 0 cached, 0 not run")
     passed = int(case != os.environ.get("SKIP_CASE"))
     print(f"test result: ok. {passed} passed; 0 failed; {1 - passed} ignored; "
           "0 measured; 2 filtered out; finished in 0.00s")

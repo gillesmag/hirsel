@@ -110,6 +110,7 @@ pub(crate) fn host(invocation: Request<HostOption>) -> Result<std::convert::Infa
         options,
         positional: None,
         arguments: Vec::new(),
+        typed: Vec::new(),
     })
 }
 

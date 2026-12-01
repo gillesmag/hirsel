@@ -332,8 +332,11 @@ fn verdict((bytes, report): (u64, serde_json::Result<serde_json::Value>), stderr
             let test = row["definition"].as_str().unwrap_or("a test");
             let outcome = if row["timed_out"] == true {
                 "stopped at its deadline".to_owned()
-            } else if let Some(stopped) = row["stopped"].as_str() {
-                format!("did not start: {stopped}")
+            } else if row["failure"]["kind"] == "stopped" {
+                format!(
+                    "did not start: {}",
+                    row["failure"]["detail"].as_str().unwrap_or("stopped")
+                )
             } else {
                 match &row["status"] {
                     serde_json::Value::Number(status) => format!("failed with status {status}"),

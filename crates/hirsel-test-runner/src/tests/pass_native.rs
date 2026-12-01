@@ -67,13 +67,8 @@ fn seeded(e: Env) -> Result[(), ()] {
     assert!(row["seed"].is_null());
     assert_eq!(row["source"], "executed");
     assert_eq!(row["status"], 101);
-    assert!(
-        row["stderr"]
-            .as_str()
-            .unwrap()
-            .contains("absent simulation seed"),
-        "{row}"
-    );
+    assert_eq!(row["failure"]["kind"], "Fail", "{row}");
+    assert_eq!(row["failure"]["detail"], "absent simulation seed", "{row}");
     let deadline = result(
         &other,
         &[
@@ -98,7 +93,57 @@ fn seeded(e: Env) -> Result[(), ()] {
         ),
         "{stdout}"
     );
-    assert_eq!(stdout.lines().count(), 3, "{stdout}");
+    let summary = stdout.split_once("test result: ").unwrap().1;
+    let (counts, repro) = summary.split_once('\n').unwrap();
+    assert_eq!(
+        counts,
+        "0 passed, 1 failed, 0 timed out, 0 cached, 0 not run"
+    );
+    assert_eq!(
+        repro_selections(repro),
+        [("local/app@1/main/seeded".to_owned(), Some(1))],
+        "{stdout}"
+    );
+}
+
+/// What each printed repro line selects: its `--exact` test and `--seed`.
+fn repro_selections(lines: &str) -> Vec<(String, Option<u64>)> {
+    lines
+        .lines()
+        .map(|line| {
+            let words = shell_words(line.trim_start_matches("  repro: ").trim_start());
+            assert_eq!(words[..3], ["hirsel", "test", "app"], "{line}");
+            let after = |flag: &str| {
+                let at = words.iter().position(|word| word == flag)?;
+                Some(words[at + 1].clone())
+            };
+            (
+                after("--exact").unwrap(),
+                after("--seed").map(|seed| seed.parse().unwrap()),
+            )
+        })
+        .collect()
+}
+
+/// A POSIX shell line's words: plain, single-quoted and backslash-escaped.
+fn shell_words(line: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut quoted = false;
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                quoted = !quoted;
+                word.get_or_insert_default();
+            }
+            '\\' if !quoted => word.get_or_insert_default().extend(chars.next()),
+            ' ' if !quoted => words.extend(word.take()),
+            c => word.get_or_insert_default().push(c),
+        }
+    }
+    words.extend(word);
+    words
 }
 
 #[test]
@@ -211,14 +256,21 @@ fn slow(c: Clock) -> Result[(), ()] waits {
     };
     let stdout = sweep("terminal-passes", &[]);
     assert_eq!(
-        stdout.split_once("test result: ").map(|(_, tail)| tail),
-        Some(concat!(
-            "1 passed, 2 failed, 2 timed out, 1 cached\n",
-            "  --exact local/app@1/main/rejected --seed 8\n",
-            "  --exact local/app@1/main/slow --seed 8\n",
-            "  --exact local/app@1/main/rejected --seed 9\n",
-            "  --exact local/app@1/main/slow --seed 9\n",
-        )),
+        stdout
+            .split_once("test result: ")
+            .and_then(|(_, tail)| tail.lines().next()),
+        Some("1 passed, 2 failed, 2 timed out, 1 cached, 0 not run"),
+        "{stdout}"
+    );
+    let failed = |test: &str, seed| (format!("local/app@1/main/{test}"), seed);
+    assert_eq!(
+        repro_selections(stdout.split_once("not run\n").unwrap().1),
+        [
+            failed("rejected", Some(8)),
+            failed("slow", Some(8)),
+            failed("rejected", Some(9)),
+            failed("slow", Some(9)),
+        ],
         "{stdout}"
     );
 
@@ -226,7 +278,7 @@ fn slow(c: Clock) -> Result[(), ()] waits {
     let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(
         report["summary"],
-        serde_json::json!({"passed": 1, "failed": 2, "timed_out": 2, "cached": 1})
+        serde_json::json!({"passed": 1, "failed": 2, "timed_out": 2, "cached": 1, "not_run": 0})
     );
 
     let stdout = run(
@@ -234,14 +286,143 @@ fn slow(c: Clock) -> Result[(), ()] waits {
         &["--exact", "local/app@1/main/rejected"],
         1,
     );
+    let (counts, repro) = stdout
+        .split_once("test result: ")
+        .and_then(|(_, tail)| tail.split_once('\n'))
+        .unwrap();
     assert_eq!(
-        stdout.split_once("test result: ").map(|(_, tail)| tail),
-        Some(concat!(
-            "0 passed, 1 failed, 0 timed out, 0 cached\n",
-            "  --exact local/app@1/main/rejected\n",
-        )),
+        counts,
+        "0 passed, 1 failed, 0 timed out, 0 cached, 0 not run"
+    );
+    assert_eq!(
+        repro_selections(repro),
+        [failed("rejected", None)],
         "{stdout}"
     );
+}
+
+/// Law (cli.md, "Test failures"): a failure's printed repro line, run as a
+/// command, selects that one test at its seed and fails the same way;
+/// `--failed` runs exactly the instances that failed last; `--fail-fast` starts
+/// nothing after the first failure; `--list` runs nothing.
+#[test]
+fn test_cli_repro_failed_fail_fast_and_list() {
+    let law = PackageLaw::new();
+    let driver = hirsel_native_fixtures::ClosedTestDriver::install(&law);
+    law.manifest("app", "local/app", "1.0.0",
+        "sources: [(\"main.hirsel\", \"main\")], dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [Clock, Env([\"HIRSEL_TEST_SIM_SEED\"])], runs: [])),",
+    );
+    law.write(
+        "app/main.hirsel",
+        r#"
+@test
+fn a_good() -> Result[(), ()] { Ok(()) }
+@test
+fn seeded(e: Env) -> Result[(), ()] {
+    match std.sim.world.test_seed(e) {
+        Some(1) => fail("seed one"),
+        _ => Ok(())
+    }
+}
+@test
+fn z_slow(c: Clock) -> Result[(), ()] waits {
+    host.sleep_until(c, host.mono_ns(c) + 60000000000u64)
+    Ok(())
+}
+"#,
+    );
+    let cache = law.path("passes");
+    let cache = cache.to_str().unwrap();
+    let rows = |(status, stdout, stderr): (Option<i32>, String, String), expected| {
+        assert_eq!(status, Some(expected), "{stdout}\n{stderr}");
+        let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        report["tests"].as_array().unwrap().clone()
+    };
+    let run = |args: &[&str], expected| {
+        let mut args = args.to_vec();
+        args.extend(["--test-cache", cache, "--test-timeout", "1", "--json"]);
+        rows(driver.run(&law, &args), expected)
+    };
+    let seeded = "local/app@1/main/seeded";
+
+    // Bug: the repro line drops the seed or a setting, or selects more than one test.
+    let sweep = run(
+        &["test", "app", "--sim", "--seeds", "3", "--exact", seeded],
+        1,
+    );
+    let failed = &sweep[1];
+    assert_eq!(failed["seed"], 1, "{failed}");
+    assert_eq!(failed["failure"]["kind"], "Fail", "{failed}");
+    assert_eq!(failed["failure"]["detail"], "seed one", "{failed}");
+    let repro = shell_words(failed["repro"].as_str().unwrap());
+    assert_eq!(repro[0], "hirsel");
+    let mut argv = repro[1..].to_vec();
+    argv.push("--json".to_owned());
+    let again = rows(driver.run_exact(&law, &argv), 1);
+    assert_eq!(again.len(), 1, "{again:?}");
+    assert_eq!(again[0]["definition"], seeded);
+    assert_eq!(again[0]["seed"], 1);
+    assert_eq!(again[0]["failure"], failed["failure"]);
+
+    // Bug: --failed loses the failing seed or reruns passing instances.
+    let instance = |row: &serde_json::Value| (row["definition"].clone(), row["seed"].clone());
+    let rerun = run(&["test", "app", "--failed"], 1);
+    assert_eq!(
+        rerun.iter().map(instance).collect::<Vec<_>>(),
+        [(seeded.into(), 1.into())],
+        "{rerun:?}"
+    );
+
+    // Bug: --fail-fast still starts a test after a failure. z_slow would time out.
+    let fast = run(&["test", "app", "--seed", "1", "-j", "1", "--fail-fast"], 1);
+    assert_eq!(fast[0]["passed"], true, "{fast:?}");
+    assert_eq!(fast[1]["failure"]["detail"], "seed one", "{fast:?}");
+    assert_eq!(
+        fast[2],
+        serde_json::json!({
+            "definition": "local/app@1/main/z_slow",
+            "passed": false,
+            "not_run": true,
+            "seed": 1
+        })
+    );
+
+    // Bug: --list executes what it lists. A listed pass would be cached.
+    let fresh = law.path("listed-passes");
+    let fresh = fresh.to_str().unwrap();
+    let list = |args: &[&str]| {
+        let mut args = args.to_vec();
+        args.extend(["--test-cache", fresh, "--json"]);
+        let (status, stdout, stderr) = driver.run(&law, &args);
+        assert_eq!(status, Some(0), "{stdout}\n{stderr}");
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()
+    };
+    let listed = list(&["test", "app", "--list", "--sim", "--seeds", "2"]);
+    let test = |name: &str, seed: u64| {
+        let definition = format!("local/app@1/main/{name}");
+        serde_json::json!({"definition": definition, "seed": seed})
+    };
+    assert_eq!(
+        listed["tests"],
+        serde_json::json!([
+            test("a_good", 0),
+            test("seeded", 0),
+            test("z_slow", 0),
+            test("a_good", 1),
+            test("seeded", 1),
+            test("z_slow", 1),
+        ])
+    );
+    let good = [
+        "test",
+        "app",
+        "--exact",
+        "local/app@1/main/a_good",
+        "--seed",
+        "0",
+    ];
+    assert_eq!(list(&good)["tests"][0]["source"], "executed");
+    assert_eq!(list(&good)["tests"][0]["source"], "cached");
 }
 
 #[test]

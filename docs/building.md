@@ -322,10 +322,13 @@ parameters take.
 `--exact DEFINITION` matches a full path such as `local/app@1/tests/test_twice`. Repeat
 `--exact` to select multiple paths. The two selectors are mutually exclusive.
 `--test-timeout SECONDS` bounds each test's execution. An earlier failure does
-not stop later tests, and no matching test exits 2.
+not stop later tests unless `--fail-fast` is given, and no matching test exits 2.
 A failing row names the outcome (`returned an error, exit status N`, `failed`,
 `stopped`, `did not start` or the terminating signal), then the test's stderr, and
-the lines below it repeat the test's stdout.
+the lines below it repeat the test's stdout and give a `repro:` command that reruns
+that test alone at its seed with the same settings. `--failed` reruns what failed last
+time and `--list` prints the selection without running it
+([selection and scheduling](spec/cli.md#test-selection-and-scheduling)).
 Each row says `cached` or `executed`. See [test rounds and explanation](spec/cli.md#test-rounds-and-explanation)
 for pass lookup, forced execution and seed options. Use `-j N` to run tests in parallel.
 

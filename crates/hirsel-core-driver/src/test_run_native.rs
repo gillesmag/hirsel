@@ -116,7 +116,7 @@ fn g_second_writer(dir: Dir, clock: Clock) -> Result[(), ()] waits { write_share
                 assert_eq!(row["timed_out"], timed_out, "{row}");
                 assert!(wall_ms.as_f64().unwrap() >= if timed_out { 1000.0 } else { 0.0 });
             } else {
-                assert!(row["stopped"].is_string(), "{row}");
+                assert_eq!(row["failure"]["kind"], "stopped", "{row}");
                 assert!(wall_ms.is_null(), "{row}");
             }
         }
@@ -824,7 +824,7 @@ fn same_site() -> Result[(), ()] {
     let warm = package_test_row(test(&law), 1);
     assert_eq!(warm["source"], "executed");
     assert_eq!(warm["passed"], false);
-    assert!(warm["stopped"].is_null(), "{warm}");
+    assert_ne!(warm["failure"]["kind"], "stopped", "{warm}");
     assert_eq!(address(), a_address);
 
     let cold = PackageLaw::new();
@@ -832,7 +832,7 @@ fn same_site() -> Result[(), ()] {
     let cold = package_test_row(test(&cold), 1);
     assert_eq!(cold["source"], "executed");
     assert_eq!(cold["passed"], false);
-    assert!(cold["stopped"].is_null(), "{cold}");
+    assert_ne!(cold["failure"]["kind"], "stopped", "{cold}");
 }
 
 #[test]

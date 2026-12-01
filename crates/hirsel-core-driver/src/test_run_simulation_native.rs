@@ -240,7 +240,7 @@ fn property(e: Env, tasks: Tasks) -> Result[(), ()] waits {
     let replayed = run("1", 1);
     assert_eq!(replayed["property_corpus"], "confirmed");
     assert!(
-        replayed["stderr"]
+        replayed["failure"]["detail"]
             .as_str()
             .unwrap()
             .contains("0 shrinks: 3; law: original assertion")
@@ -257,7 +257,12 @@ fn property(e: Env, tasks: Tasks) -> Result[(), ()] waits {
     );
     let changed = run("1", 1);
     assert_eq!(changed["property_corpus"], "changed-failure");
-    assert!(changed["stderr"].as_str().unwrap().contains("returned-82"));
+    assert!(
+        changed["failure"]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("returned-82")
+    );
 
     // Same identity and a bound that would otherwise replace saved 3 by zero.
     // The old world still fails if the law sees that coerced value.

@@ -20,6 +20,7 @@ impl Reporter for Output {
         label: &str,
         corpus_note: &str,
         laws_note: &str,
+        repro: &str,
     ) {
         let Some(wall_ms) = wall_ms else {
             println!("pass {source} {label}{laws_note}");
@@ -47,15 +48,21 @@ impl Reporter for Output {
         for line in String::from_utf8_lossy(&outcome.output.stdout).lines() {
             println!("  stdout: {line}");
         }
+        println!("  repro: {repro}");
     }
 
-    fn stopped(&self, label: &str, error: &NativeStop) {
+    fn stopped(&self, label: &str, error: &NativeStop, repro: &str) {
         if let NativeStop::ForeignRecording { site, .. } = error {
             eprintln!("{site}: recording refusal site");
             println!("fail executed {label}: {error}");
         } else {
             println!("fail executed {label}: {error} (time unavailable)");
         }
+        println!("  repro: {repro}");
+    }
+
+    fn not_run(&self, label: &str) {
+        println!("not run {label}: --fail-fast after an earlier failure");
     }
 
     fn finish(
@@ -98,20 +105,16 @@ fn write_terminal(
 ) -> io::Result<()> {
     writeln!(
         out,
-        "test result: {} passed, {} failed, {} timed out, {} cached",
-        summary.passed, summary.failed, summary.timed_out, summary.cached
+        "test result: {} passed, {} failed, {} timed out, {} cached, {} not run",
+        summary.passed, summary.failed, summary.timed_out, summary.cached, summary.not_run
     )?;
     for row in rows.iter().filter(|row| row["passed"] == false) {
         let definition = row["definition"].as_str().unwrap();
         if row["refusal"] == true {
             writeln!(out, "  refusal case {definition}")?;
-            continue;
+        } else if let Some(repro) = row["repro"].as_str() {
+            writeln!(out, "  {repro}")?;
         }
-        write!(out, "  --exact {definition}")?;
-        if let Some(seed) = row["seed"].as_u64() {
-            write!(out, " --seed {seed}")?;
-        }
-        writeln!(out)?;
     }
     Ok(())
 }

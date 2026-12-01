@@ -61,6 +61,7 @@ pub(super) struct CompilerFlags {
     pub(super) test_replay: bool,
     pub(super) test_laws: bool,
     pub(super) test_rerun: bool,
+    pub(super) test_schedule: super::test_command::Schedule,
     pub(super) test_explain: bool,
     pub(super) test_since: Option<String>,
     pub(super) test_cache: Option<PathBuf>,
@@ -153,6 +154,9 @@ impl CompilerFlags {
                 Opt::Replay => flags.test_replay = true,
                 Opt::Laws => flags.test_laws = true,
                 Opt::Rerun => flags.test_rerun = true,
+                Opt::TestFailed => flags.test_schedule.failed = true,
+                Opt::FailFast => flags.test_schedule.fail_fast = true,
+                Opt::ListTests => flags.test_schedule.list = true,
                 Opt::LinkOnly => {}
                 Opt::CheckAgainst(_) => {}
                 Opt::ExplainTests => flags.test_explain = true,
@@ -303,6 +307,33 @@ impl CompilerFlags {
         }
         if flags.test_filter.is_some() && !flags.test_exact.is_empty() {
             return Err("test: --filter and --exact cannot be combined".into());
+        }
+        if flags.expect_verdict.is_some() && !flags.test_replay {
+            return Err("--expect-verdict requires --replay".into());
+        }
+        if flags.corpus_path.is_some() && (flags.test_replay || flags.test_seeds.is_some()) {
+            return Err(
+                "--property-corpus requires ordinary tests or a single simulation seed".into(),
+            );
+        }
+        if flags.test_schedule.failed {
+            let conflict = [
+                (flags.test_filter.is_some(), "--filter"),
+                (!flags.test_exact.is_empty(), "--exact"),
+                (flags.test_sim, "--sim"),
+                (flags.test_seed.is_some(), "--seed"),
+                (flags.test_seeds.is_some(), "--seeds"),
+                (flags.seed_base.is_some(), "--seed-base"),
+                (flags.test_explain, "--explain"),
+            ]
+            .into_iter()
+            .find_map(|(given, flag)| given.then_some(flag));
+            if let Some(flag) = conflict {
+                return Err(format!("test: --failed cannot be combined with {flag}").into());
+            }
+        }
+        if flags.test_explain && (flags.test_schedule.list || flags.test_schedule.fail_fast) {
+            return Err("test: --explain cannot take --list or --fail-fast".into());
         }
         if matches!(command, "check" | "build" | "run") {
             let nodes = settings.number(settings::SCHEMA_NODES)?;

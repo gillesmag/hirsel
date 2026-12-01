@@ -122,21 +122,50 @@ fn rejected() -> Result[(), ()] { Error(()) }
             .collect::<String>()
     };
 
-    let executed = concat!(
-        "pass executed local/app@1/main/good\n",
-        "fail executed local/app@1/main/rejected: returned an error, exit status 1: error: ()\n",
-        "test result: 1 passed, 1 failed, 0 timed out, 0 cached\n",
-        "  --exact local/app@1/main/rejected\n",
+    // The repro keeps every setting but selection, scheduling and report format.
+    let repro = |extra: &str| {
+        format!(
+            "hirsel {} --exact local/app@1/main/rejected {}{extra}",
+            base[..2].join(" "),
+            base[2..].join(" ")
+        )
+    };
+    let report = |good: &str, counts: &str, extra: &str| {
+        let repro = repro(extra);
+        format!(
+            "{good}\n\
+             fail executed local/app@1/main/rejected: returned an error, exit status 1: error: ()\n  \
+             repro: {repro}\n\
+             test result: {counts}\n  \
+             {repro}\n"
+        )
+    };
+    let executed = "pass executed local/app@1/main/good";
+    let cached = "pass cached local/app@1/main/good";
+    assert_eq!(
+        run(&["-j", "1"], 1),
+        report(
+            executed,
+            "1 passed, 1 failed, 0 timed out, 0 cached, 0 not run",
+            ""
+        )
     );
-    let cached = concat!(
-        "pass cached local/app@1/main/good\n",
-        "fail executed local/app@1/main/rejected: returned an error, exit status 1: error: ()\n",
-        "test result: 0 passed, 1 failed, 0 timed out, 1 cached\n",
-        "  --exact local/app@1/main/rejected\n",
+    assert_eq!(
+        run(&["-j", "2"], 1),
+        report(
+            cached,
+            "0 passed, 1 failed, 0 timed out, 1 cached, 0 not run",
+            ""
+        )
     );
-    assert_eq!(run(&["-j", "1"], 1), executed);
-    assert_eq!(run(&["-j", "2"], 1), cached);
-    assert_eq!(run(&["--rerun"], 1), executed);
+    assert_eq!(
+        run(&["--rerun"], 1),
+        report(
+            executed,
+            "1 passed, 1 failed, 0 timed out, 0 cached, 0 not run",
+            " --rerun"
+        )
+    );
     let mut rows: serde_json::Value = serde_json::from_str(&run(&["--json"], 1)).unwrap();
     let executed_time = rows["tests"][1]
         .as_object_mut()
@@ -148,10 +177,11 @@ fn rejected() -> Result[(), ()] { Error(()) }
         rows,
         serde_json::json!({
             "passed": false,
-            "summary": {"passed": 0, "failed": 1, "timed_out": 0, "cached": 1},
+            "summary": {"passed": 0, "failed": 1, "timed_out": 0, "cached": 1, "not_run": 0},
             "tests": [
-                {"definition":"local/app@1/main/good","passed":true,"source":"cached","status":0,"stdout":"","stderr":"","timed_out":false,"wall_ms":null},
-                {"definition":"local/app@1/main/rejected","passed":false,"source":"executed","status":1,"stdout":"","stderr":"error: ()\n","timed_out":false}
+                {"definition":"local/app@1/main/good","passed":true,"source":"cached","status":0,"stdout":"","timed_out":false,"wall_ms":null},
+                {"definition":"local/app@1/main/rejected","passed":false,"source":"executed","status":1,"stdout":"","timed_out":false,
+                 "failure":{"kind":"error","site":null,"detail":"()"},"repro":repro("")}
             ]
         })
     );
@@ -159,12 +189,12 @@ fn rejected() -> Result[(), ()] { Error(()) }
     let good = ["--filter", "/good"];
     let cached_good = concat!(
         "pass cached local/app@1/main/good\n",
-        "test result: 0 passed, 0 failed, 0 timed out, 1 cached\n",
+        "test result: 0 passed, 0 failed, 0 timed out, 1 cached, 0 not run\n",
     );
     assert_eq!(run(&good, 0), cached_good);
     assert_eq!(
         run(&["--filter", "/absent"], 2),
-        "test result: 0 passed, 0 failed, 0 timed out, 0 cached\n"
+        "test result: 0 passed, 0 failed, 0 timed out, 0 cached, 0 not run\n"
     );
     let with_grant = ["--filter", "/good", "--grant", "Stdout"];
     assert_eq!(run(&with_grant, 0), cached_good);
@@ -177,7 +207,7 @@ fn rejected() -> Result[(), ()] { Error(()) }
         run(&rerun_with_dir, 0),
         concat!(
             "pass executed local/app@1/main/good\n",
-            "test result: 1 passed, 0 failed, 0 timed out, 0 cached\n",
+            "test result: 1 passed, 0 failed, 0 timed out, 0 cached, 0 not run\n",
         )
     );
     assert_eq!(run(&with_dir, 0), cached_good);
