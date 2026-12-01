@@ -42,9 +42,9 @@ fn df_client_host(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, host
     }
 }
 
-fn df_start_service_host(s: BucketSim, tasks: Tasks, r: Random, host_name: String, seed: u64,
-    sid: HostStreamId, max_slots: u32, max_wait_ms: u64, op_ms: u64) -> Result[JournalService,
-    Error] waits {
+fn df_start_service_host(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random, host_name: String,
+    seed: u64, sid: HostStreamId, max_slots: u32, max_wait_ms: u64, op_ms: u64) -> Result[
+    JournalService, Error] waits {
     let plan = df_plan(sid, max_slots, max_wait_ms, op_ms)
     let client = df_client_host(s.endpoint, s.time, tasks, host_name, seed, "", 2)?
     let authority = object_authority(take client, "bucket", op_ms)
@@ -59,7 +59,7 @@ fn df_options(create: bool) -> OpenPlan {
     o
 }
 
-fn df_open_attached_host(s: BucketSim, tasks: Tasks, r: Random, mut svc: JournalService,
+fn df_open_attached_host(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random, mut svc: JournalService,
     host_name: String, seed: u64, place_prefix: String, create: bool) -> Result[Db, Error] waits {
     let slot = journal_slot(mut svc)?
     let client = df_client_host(s.endpoint, s.time, tasks, host_name, seed, place_prefix, 2)?
@@ -70,8 +70,8 @@ fn df_open_attached_host(s: BucketSim, tasks: Tasks, r: Random, mut svc: Journal
     }
 }
 
-fn df_marker(s: BucketSim, tasks: Tasks, host_name: String, take key: String) -> Result[(),
-    Error] waits {
+fn df_marker(s: std.sim.bucket.Bucket, tasks: Tasks, host_name: String, take key: String) -> Result[
+    (), Error] waits {
     let mut client = df_client_host(s.endpoint, s.time, tasks, host_name, 99, "", 1)?
     let deadline = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
     let _ = std.object.fetch(mut client, key, list.new(), deadline)
@@ -91,9 +91,9 @@ fn df_commit_ticket(mut db: Db, k: u64) -> Result[Ticket, Error] waits {
     Ok(take receipt.ticket)
 }
 
-fn df_open_follower(s: BucketSim, tasks: Tasks, mut ids: Followers, owner: FollowerOwner,
-    plan: FollowerPlan, host_name: String, seed: u64, place_prefix: String) -> Result[Follower,
-    Error] waits {
+fn df_open_follower(s: std.sim.bucket.Bucket, tasks: Tasks, mut ids: Followers,
+    owner: FollowerOwner, plan: FollowerPlan, host_name: String, seed: u64, place_prefix: String) ->
+    Result[Follower, Error] waits {
     let client = df_client_host(s.endpoint, s.time, tasks, host_name, seed, place_prefix, 2)?
     let read_auth = stream_reader(object_authority(take client, "bucket", DF_OP_MS), StreamRoot(
         prefix: string.from(STREAM_SERVICE_ROOT)))?
@@ -122,7 +122,7 @@ fn df_follower_rows(f: Follower, rows_tbl: Table[u64, Bytes]) -> Result[u64, Err
     }
 }
 
-fn df_head_attach_live(s: BucketSim, tasks: Tasks, host_name: String, seed: u64,
+fn df_head_attach_live(s: std.sim.bucket.Bucket, tasks: Tasks, host_name: String, seed: u64,
     place_prefix: String) -> Result[(history.HistoryHead, Option[format.Attach]), Error] waits {
     let mut client = df_client_host(s.endpoint, s.time, tasks, host_name, seed, place_prefix, 1)?
     let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
@@ -133,14 +133,14 @@ fn df_head_attach_live(s: BucketSim, tasks: Tasks, host_name: String, seed: u64,
     Ok((cap.head, take attach))
 }
 
-fn df_complete_expired_sim(tasks: Tasks, c: Clock, seed: u64) -> BucketSim {
+fn df_complete_expired_sim(tasks: Tasks, c: Clock, seed: u64) -> std.sim.bucket.Bucket {
     let mut faults: List[std.sim.s3.Fault] = list.with_capacity(1)
     list.push(mut faults, CompleteExpired)
     let uncut = bucket_law_wire_cut(0xffffffffffffffffu64, false)
-    let mut spec = bucket_sim_spec(seed)
+    let mut spec = std.sim.bucket.spec(seed)
     spec.cut = Some(uncut)
     spec.faults = take faults
-    bucket_sim(tasks, c, take spec)
+    std.sim.bucket.start(tasks, c, take spec)
 }
 
 // L90-8 (direct service, A3):
@@ -164,7 +164,7 @@ fn df_l90_8_direct_and_missed(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     let fsvc = bucket_law_start_followers(tasks, fplan, 1, "L90-8 followers")
     let outcome = df_l90_8_run(s, tasks, r, fsvc, fplan)
     let _ = close_follower_service(take fsvc)
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     outcome?
     // VP1 over every attached publication: ORIGIN copied at each same-epoch head.
     bucket_law_head_history(report)?
@@ -181,7 +181,7 @@ fn df_l90_8_direct_and_missed(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     Ok(())
 }
 
-fn df_l90_8_run(s: BucketSim, tasks: Tasks, r: Random, fsvc: FollowerService,
+fn df_l90_8_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random, fsvc: FollowerService,
     fplan: FollowerPlan) -> Result[(), Error] waits {
     // `svc_clean` uses "spare.test" (clean, for table creation and final open-time cut).
     // `svc_a` and `svc_b` use "s3.test" (where `CompleteExpired` refuses multipart
@@ -310,15 +310,16 @@ fn df_l90_8_cut_away_cutoff(c: Clock, r: Random, tasks: Tasks) -> Result[(), Err
     // p3/head PUTs: #1 genesis, #2 law_table cut, #3 B's H, #4 B's forced open-time cut!
     list.push(mut holds, std.sim.s3.Hold(method: "GET", key: clone(reg_a), from: 4, count: 1,
         until: Applied("PUT", string.from("p3/head"), 4), then: Apply))
-    let mut s_spec = bucket_sim_spec(9082)
+    let mut s_spec = std.sim.bucket.spec(9082)
     s_spec.holds = take holds
-    let s = bucket_sim(tasks, c, take s_spec)
+    let s = std.sim.bucket.start(tasks, c, take s_spec)
     let outcome = df_l90_8_cut_away_run(s, tasks, r)
-    let _ = bucket_sim_report(take s)
+    let _ = std.sim.bucket.finish(take s)
     outcome
 }
 
-fn df_l90_8_cut_away_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+fn df_l90_8_cut_away_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
+    Error] waits {
     let mut svc_a = df_start_service_host(s, tasks, r, "s3.test", 141, df_sid_a(), 4, 0, 2000)?
     let mut svc_b = df_start_service_host(s, tasks, r, "s3.test", 142, df_sid_b(), 4, 0, 2000)?
     let mut db_a = df_open_attached_host(s, tasks, r, mut svc_a, "s3.test", 143, string.from("p3/"),
@@ -356,7 +357,7 @@ fn bucket_stream_follower_round(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     let fsvc = bucket_law_start_followers(tasks, fplan, 1, "L90-F followers")
     let outcome = df_l90_f_run(s, tasks, r, fsvc, fplan)
     let _ = close_follower_service(take fsvc)
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     outcome?
     // VP1 over every attached publication: ORIGIN copied at each same-epoch head.
     bucket_law_head_history(report)?
@@ -388,7 +389,7 @@ fn bucket_stream_follower_round(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Ok(())
 }
 
-fn df_l90_f_run(s: BucketSim, tasks: Tasks, r: Random, fsvc: FollowerService,
+fn df_l90_f_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random, fsvc: FollowerService,
     fplan: FollowerPlan) -> Result[(), Error] waits {
     let mut svc_a = df_start_service_host(s, tasks, r, "spare.test", 201, df_sid_a(), 6, 0,
         DF_OP_MS)?
@@ -516,11 +517,11 @@ fn bucket_stream_blast_radius(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(drop_key), from: 1, count: 4,
         until: At(0), then: Drop))
-    let mut s_spec = bucket_sim_spec(9095)
+    let mut s_spec = std.sim.bucket.spec(9095)
     s_spec.holds = take holds
-    let s = bucket_sim(tasks, c, take s_spec)
+    let s = std.sim.bucket.start(tasks, c, take s_spec)
     let outcome = df_l90_n_run(s, tasks, r)
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     outcome?
     // VP1 over every attached publication: ORIGIN copied at each same-epoch head.
     bucket_law_head_history(report)?
@@ -550,7 +551,7 @@ fn bucket_stream_blast_radius(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     Ok(())
 }
 
-fn df_l90_n_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+fn df_l90_n_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Error] waits {
     let n = 32u64
     let mut svc1 = df_start_service_host(s, tasks, r, "s3.test", 301, df_sid_a(), 36, 0, 50)?
     let mut dbs: List[Db] = list.with_capacity(n)

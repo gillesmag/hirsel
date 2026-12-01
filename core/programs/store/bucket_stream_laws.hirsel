@@ -294,8 +294,8 @@ fn stream_law_holder(take actor: StreamHolder) -> Result[u64, Error] waits {
     }
 }
 
-fn stream_law_holder_task(s: BucketSim, tasks: Tasks, seed: u64, token: StoreId, store: StoreId,
-    epoch: u64, take after: Option[String]) -> Task[Result[u64, Error]] {
+fn stream_law_holder_task(s: std.sim.bucket.Bucket, tasks: Tasks, seed: u64, token: StoreId,
+    store: StoreId, epoch: u64, take after: Option[String]) -> Task[Result[u64, Error]] {
     task.spawn(tasks, bytes 16777216, StreamHolder(endpoint: s.endpoint, clock: s.time, tasks, seed,
         token, store, epoch, after: take after), stream_law_holder)
 }
@@ -328,9 +328,9 @@ fn bucket_stream_register_q5(c: Clock, r: Random, tasks: Tasks) -> Result[(), Er
     // with its reply lost once PUT 4, the second hold from the same rev, arrives.
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(reg), from: 3, count: 1,
         until: Requested("PUT", clone(reg), 4), then: ApplyLoseReply))
-    let mut s_spec = bucket_sim_spec(41)
+    let mut s_spec = std.sim.bucket.spec(41)
     s_spec.holds = take holds
-    let s = bucket_sim(tasks, c, take s_spec)
+    let s = std.sim.bucket.start(tasks, c, take s_spec)
     let (take made_client, take made_lane) = stream_law_lane(s.endpoint, s.time, tasks, 41, StoreId(
         hi: 50, lo: 1))?
     let mut client = take made_client
@@ -346,7 +346,7 @@ fn bucket_stream_register_q5(c: Clock, r: Random, tasks: Tasks) -> Result[(), Er
         stream_law_due(client)))
     let host_stream.StreamLane(reg: take final_reg, ..) = take service
     let _ = take client
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     seen?
     let (b_rev, c_rev) = (rev_b?, rev_c?)
     if !((b_rev == 3 && c_rev == 4) || (b_rev == 4 && c_rev == 3)) {
@@ -378,9 +378,9 @@ fn bucket_stream_ack_after_create(c: Clock, r: Random, tasks: Tasks) -> Result[(
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(batch), from: 1, count: 1,
         until: Applied("PUT", clone(reg), 3), then: Apply))
-    let mut s_spec = bucket_sim_spec(51)
+    let mut s_spec = std.sim.bucket.spec(51)
     s_spec.holds = take holds
-    let s = bucket_sim(tasks, c, take s_spec)
+    let s = std.sim.bucket.start(tasks, c, take s_spec)
     let (take made_client, take made_lane) = stream_law_lane(s.endpoint, s.time, tasks, 51, StoreId(
         hi: 50, lo: 1))?
     let mut client = take made_client
@@ -397,7 +397,7 @@ fn bucket_stream_ack_after_create(c: Clock, r: Random, tasks: Tasks) -> Result[(
     let held = result.unwrap(task.join(take claimant))
     let _ = take service
     let _ = take client
-    let _ = bucket_sim_report(take s)
+    let _ = std.sim.bucket.finish(take s)
     held?
     let acked = decided?
     if list.len(acked) != 2 || acked[0].acked || !acked[1].acked {
@@ -419,9 +419,9 @@ fn bucket_stream_ack_after_lost_read(c: Clock, r: Random, tasks: Tasks) -> Resul
     // GET 1 is the start's; GETs 2–6 are the cycle's read and its resends.
     list.push(mut holds, std.sim.s3.Hold(method: "GET", key: clone(reg), from: 2, count: 5,
         until: At(0), then: Drop))
-    let mut s_spec = bucket_sim_spec(61)
+    let mut s_spec = std.sim.bucket.spec(61)
     s_spec.holds = take holds
-    let s = bucket_sim(tasks, c, take s_spec)
+    let s = std.sim.bucket.start(tasks, c, take s_spec)
     let (take made_client, take made_lane) = stream_law_lane(s.endpoint, s.time, tasks, 61, StoreId(
         hi: 50, lo: 1))?
     let mut client = take made_client
@@ -436,7 +436,7 @@ fn bucket_stream_ack_after_lost_read(c: Clock, r: Random, tasks: Tasks) -> Resul
         stream_law_due(client)))
     let _ = take service
     let _ = take client
-    let _ = bucket_sim_report(take s)
+    let _ = std.sim.bucket.finish(take s)
     if let Ok(_) = lost {
         fail("a cycle decided a batch with every register read dropped")
     }
@@ -467,18 +467,18 @@ fn z0_step(take method: String, take lead: String, status: u16, done: bool) -> Z
 // the default path.
 @test
 fn bucket_stream_zero_cost(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let s = bucket_sim(tasks, c, bucket_sim_spec(71))
+    let s = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(71))
     let opened = bucket_order_open(tasks, r, s.time, s.endpoint, 71, true)
     let mut db = match take opened {
         Ok(take found) => take found,
         Error(take problem) => {
-            let _ = bucket_sim_report(take s)
+            let _ = std.sim.bucket.finish(take s)
             return Error(take problem)
         },
     }
     let committed = bucket_order_commit(mut db)
     let closed = close(take db)
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     let _ = committed?
     closed?
     let mut expected: List[Z0Step] = list.new()

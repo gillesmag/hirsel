@@ -112,9 +112,9 @@ fn bucket_order_fresh_case(tasks: Tasks, c: Clock, r: Random, seed: u64, orderin
     }
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     list.push(mut holds, take hold)
-    let mut sim_spec = bucket_sim_spec(seed)
+    let mut sim_spec = std.sim.bucket.spec(seed)
     sim_spec.holds = take holds
-    let sim = bucket_sim(tasks, c, take sim_spec)
+    let sim = std.sim.bucket.start(tasks, c, take sim_spec)
     let (first_done, complete): (Sender[()], Receiver[()]) = channel.new(1)
     let (go, retry): (Sender[()], Receiver[()]) = channel.new(1)
     let writer = OrderedWriter(tasks, r, clock: sim.time, endpoint: sim.endpoint, ordering,
@@ -167,7 +167,7 @@ fn bucket_order_fresh_case(tasks: Tasks, c: Clock, r: Random, seed: u64, orderin
     Ok(())
 }
 
-fn bucket_ack_fixture(tasks: Tasks, c: Clock, seed: u64) -> BucketSim {
+fn bucket_ack_fixture(tasks: Tasks, c: Clock, seed: u64) -> std.sim.bucket.Bucket {
     let mut faults: List[std.sim.s3.Fault] = list.with_capacity(4)
     list.push(mut faults, Clean)
     list.push(mut faults, ResetAfterBody)
@@ -189,10 +189,10 @@ fn bucket_ack_fixture(tasks: Tasks, c: Clock, seed: u64) -> BucketSim {
     let mut streams: List[List[u64]] = list.with_capacity(1)
     list.push(mut streams, take words)
     let tape = std.sim.world.Script(tail_seed: seed, streams: take streams)
-    let mut spec = bucket_sim_spec(seed)
+    let mut spec = std.sim.bucket.spec(seed)
     spec.faults = take faults
     spec.plan = std.sim.world.plan_from(tape, 0)
-    bucket_sim(tasks, c, take spec)
+    std.sim.bucket.start(tasks, c, take spec)
 }
 
 fn bucket_ack_marker(i: u64) -> String {
@@ -201,8 +201,8 @@ fn bucket_ack_marker(i: u64) -> String {
     take marker
 }
 
-fn bucket_ack_commits(tasks: Tasks, r: Random, sim: BucketSim, replaced: bool) -> Result[(),
-    Error] waits {
+fn bucket_ack_commits(tasks: Tasks, r: Random, sim: std.sim.bucket.Bucket, replaced: bool) ->
+    Result[(), Error] waits {
     let mut primary = bucket_order_open(tasks, r, sim.time, sim.endpoint, 1, true)?
     let mut marker_client = bucket_law_client_with(sim, tasks, "s3.test", 3, true)?
     for i in 1u64 .. 9 {
@@ -505,9 +505,9 @@ fn witness_case(tasks: Tasks, c: Clock, r: Random, seed: u64, lost_marker: bool)
         list.push(mut holds, std.sim.s3.Hold(method: "GET", key: clone(entry_key), from: 1,
             count: 1, until: Applied("DELETE", clone(entry_key), 1), then: Apply))
     }
-    let mut sim_spec = bucket_sim_spec(seed)
+    let mut sim_spec = std.sim.bucket.spec(seed)
     sim_spec.holds = take holds
-    let sim = bucket_sim(tasks, c, take sim_spec)
+    let sim = std.sim.bucket.start(tasks, c, take sim_spec)
     let mut publisher = bucket_law_client_with(sim, tasks, "s3.test", 19, true)?
     let metadata = failure_result_from_rep(history.history_config_bytes(
         history.object_history_config(std.object.bucket_config(publisher), "bucket")))?
@@ -542,7 +542,7 @@ fn witness_case(tasks: Tasks, c: Clock, r: Random, seed: u64, lost_marker: bool)
     durable(mut successor, successor_ticket)?
     close(take successor)?
     let _ = take publisher
-    let report = bucket_sim_report(take sim)
+    let report = std.sim.bucket.finish(take sim)
     let final_write = report.head_writes[list.len(report.head_writes) - 1]
     if !history_claim_matches_pair(deposer, failure_result_from_rep(history.history_decode_head(
         final_write.data))?.head.pair) {
@@ -564,8 +564,8 @@ fn witness_case(tasks: Tasks, c: Clock, r: Random, seed: u64, lost_marker: bool)
     trust_bucket_report(report)
 }
 
-fn bucket_m2_law_follow(tasks: Tasks, r: Random, sim: BucketSim, seed: u64) -> Result[(),
-    Error] waits {
+fn bucket_m2_law_follow(tasks: Tasks, r: Random, sim: std.sim.bucket.Bucket, seed: u64) -> Result[
+    (), Error] waits {
     let mut model_history = std.sim.history.new(seed)
     // The witness commits below carry no operations, so each model projection is empty.
     std.sim.history.model(mut model_history, 0, b"")
@@ -642,7 +642,7 @@ fn bucket_m2_law_follow(tasks: Tasks, r: Random, sim: BucketSim, seed: u64) -> R
 fn bucket_test_m2_follower(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(),
     Error] waits {
     let seed = bucket_law_seed(seed_grant, 773)
-    let sim = bucket_sim(tasks, c, bucket_sim_spec(seed))
+    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(seed))
     let checked = trust_bucket_then(tasks, sim, "s3.test", bucket_m2_law_follow(tasks, r, sim,
         seed))
     let _ = bucket_law_finish(take sim)
@@ -655,7 +655,7 @@ fn bucket_test_m2_follower(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -
 // the skip-time conditional head GET).
 @test
 fn bucket_test_empty_commit_fenced(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = bucket_sim(tasks, c, bucket_sim_spec(9101))
+    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(9101))
     let mut history = std.sim.history.new(9101)
     let mut a = bucket_order_open(tasks, r, sim.time, sim.endpoint, 1, true)?
     let _ = law_table(mut a, "rows", std.codec.key_u64(), std.codec.of_u64())?

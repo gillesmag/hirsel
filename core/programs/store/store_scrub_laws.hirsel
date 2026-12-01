@@ -1195,7 +1195,7 @@ fn disk_test_scrub_repair_budget(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
 @test
 fn bucket_test_scrub_repair(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     for lost in[false, true] {
-        let sim = bucket_sim(tasks, c, bucket_sim_spec(3937))
+        let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(3937))
         let outcome = bucket_scrub_repair_case(c, r, tasks, sim, lost)
         let _ = bucket_law_finish(take sim)
         outcome?
@@ -1203,8 +1203,8 @@ fn bucket_test_scrub_repair(c: Clock, r: Random, tasks: Tasks) -> Result[(), Err
     Ok(())
 }
 
-fn bucket_scrub_repair_case(c: Clock, r: Random, tasks: Tasks, sim: BucketSim, lost: bool) ->
-    Result[(), Error] waits {
+fn bucket_scrub_repair_case(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket,
+    lost: bool) -> Result[(), Error] waits {
     let mut options = result.unwrap(bind_settings(Bucket(bucket_law_lanes(1)), 2147483648u64,
         default_settings()))
     options.pack_bytes = 512
@@ -1446,7 +1446,7 @@ fn disk_test_scrub_repair_tiered_from_archive(d: Dir, c: Clock, r: Random, tasks
         seed += 1
         let sim = df_complete_expired_sim(tasks, c, seed)
         let outcome = archive_repair_case(d, sim, tasks, r, case)
-        let _ = bucket_sim_report(take sim)
+        let _ = std.sim.bucket.finish(take sim)
         outcome?
     }
     Ok(())
@@ -1457,7 +1457,7 @@ fn archive_repair_settings() -> ArchiveSettings {
         tick_ms: Some(60000u64), hold_bytes: Some(67108864u64), task_bytes: None)
 }
 
-fn archive_repair_open(path: Dir, sim: BucketSim, tasks: Tasks, r: Random, seed: u64,
+fn archive_repair_open(path: Dir, sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, seed: u64,
     take plan: OpenPlan) -> Result[Db, Error] waits {
     let sink = arch_law_sink_client(sim, tasks, seed, "repair-arch/")?
     let auth = archived(log_authority(path), take sink, 1)?
@@ -1465,8 +1465,8 @@ fn archive_repair_open(path: Dir, sim: BucketSim, tasks: Tasks, r: Random, seed:
         archive_repair_settings())) ?=> |Refusal(error: take e, ..)| take e)
 }
 
-fn archive_repair_case(d: Dir, sim: BucketSim, tasks: Tasks, r: Random, case: u8) -> Result[(),
-    Error] waits {
+fn archive_repair_case(d: Dir, sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, case: u8) ->
+    Result[(), Error] waits {
     let path = disk_test_directory(d)
     let mut db = archive_repair_open(path, sim, tasks, r, 201, tiered_repair_plan()?)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?

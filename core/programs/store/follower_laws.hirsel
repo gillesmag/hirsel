@@ -90,14 +90,14 @@ fn follower_steps_group(mut writer: history.ObjectPackRead, mut held: history.Hi
 }
 
 fn follower_steps_open(mut ids: Followers, owner: FollowerOwner, plan: FollowerPlan, tasks: Tasks,
-    sim: BucketSim, seed: u64) -> Result[Follower, Error] waits {
+    sim: std.sim.bucket.Bucket, seed: u64) -> Result[Follower, Error] waits {
     let cold = bucket_law_client_lanes(sim, tasks, "s3.test", seed, true, 1)?
     follower(mut ids, follower_slot(owner, plan)?, object_authority(take cold, "bucket",
         BUCKET_LAW_OP_MS), sim.time, None)
 }
 
-fn object_follower_steps_law(r: Random, tasks: Tasks, sim: BucketSim, plan: FollowerPlan) -> Result[
-    u64, Error] waits {
+fn object_follower_steps_law(r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket,
+    plan: FollowerPlan) -> Result[u64, Error] waits {
     let connected = bucket_law_client_lanes(sim, tasks, "s3.test", 901, true, 1)?
     let mut source = history.history_reader(take connected, 0)
     let mut scratch = failure_result_from_rep(history.history_buffers(1024))?
@@ -244,7 +244,8 @@ fn bucket_test_m2_follower_steps(d: Dir, c: Clock, r: Random, tasks: Tasks, seed
     Result[(), Error] waits {
     let plan = follower_law_plan(Bucket(bucket_law_lanes(1)), bucket_law_options(true))
     let outcome = bucket_law_admitted(bound bytes bucket_law_fixture_bytes(plan, 2) {
-        let sim = bucket_sim(tasks, c, bucket_sim_spec(bucket_law_seed(seed_grant, 258)))
+        let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(bucket_law_seed(seed_grant,
+            258)))
         let observed = trust_bucket_then(tasks, sim, "s3.test", object_follower_steps_law(r, tasks,
             sim, plan))
         let _ = bucket_law_finish(take sim)
@@ -253,7 +254,8 @@ fn bucket_test_m2_follower_steps(d: Dir, c: Clock, r: Random, tasks: Tasks, seed
     trust_seed_gate("bucket_test_m2_follower_steps", take outcome)
 }
 
-fn follower_destination_admission(tasks: Tasks, sim: BucketSim) -> Result[(), Error] waits {
+fn follower_destination_admission(tasks: Tasks, sim: std.sim.bucket.Bucket) -> Result[(),
+    Error] waits {
     let mut client = bucket_law_client_lanes(sim, tasks, "s3.test", 1010, true, 1)?
     let due = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
     let mut content = string.into_bytes(string.from("payload"))
@@ -329,7 +331,7 @@ fn bucket_test_m2_follower_read_admission(c: Clock, tasks: Tasks, seed_grant: En
         c, tasks, seed_grant))
 }
 
-fn follower_overlap_law(c: Clock, r: Random, tasks: Tasks, sim: BucketSim) -> Result[(),
+fn follower_overlap_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket) -> Result[(),
     Error] waits {
     let mut options = bucket_law_options(true)
     options.group_bytes = 65536
@@ -739,7 +741,8 @@ fn follower_retained_bytes(tasks: Tasks) -> Result[(), Error] waits {
     Ok(())
 }
 
-fn follower_refusal_retry(r: Random, tasks: Tasks, sim: BucketSim) -> Result[(), Error] waits {
+fn follower_refusal_retry(r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket) -> Result[(),
+    Error] waits {
     let mut options = bucket_law_options(true)
     options.group_bytes = 65536
     options.head_poll_ms = 10000
@@ -794,7 +797,7 @@ fn follower_refusal_retry(r: Random, tasks: Tasks, sim: BucketSim) -> Result[(),
 @test
 fn bucket_test_m2_follower_retry(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(),
     Error] waits {
-    let sim = bucket_sim(tasks, c, bucket_sim_spec(bucket_law_seed(seed_grant, 1201)))
+    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(bucket_law_seed(seed_grant, 1201)))
     let checked = trust_bucket_then(tasks, sim, "s3.test", follower_refusal_retry(r, tasks, sim))
     let _ = bucket_law_finish(take sim)
     trust_seed_gate("bucket_test_m2_follower_retry", take checked)
@@ -1012,8 +1015,9 @@ fn witness_law_put(mut client: std.object.Client, key: String, take raw: Bytes) 
     Ok(())
 }
 
-fn restored_witness_faults(sim: BucketSim, tasks: Tasks, mut client: std.object.Client, f: Follower,
-    at: Snapshot, rows: Table[u64, Bytes], path: String, offset: u64) -> Result[(), Error] waits {
+fn restored_witness_faults(sim: std.sim.bucket.Bucket, tasks: Tasks, mut client: std.object.Client,
+    f: Follower, at: Snapshot, rows: Table[u64, Bytes], path: String, offset: u64) -> Result[(),
+    Error] waits {
     let mut head_wire: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
     let due = std.object.deadline_after_ms(client, DF_OP_MS)
     let _ = failure_result_from_rep(history.history_fetch(mut client, "head", mut head_wire, due))?

@@ -18,7 +18,7 @@ fn stream_gc_plan(max_slots: u32, max_pins: u32, index_every: u64) -> StreamPlan
         max_wait_ms: Some(0), max_batch_bytes: Some(FRAME_LIMIT + 4096)), stream: take limits)
 }
 
-fn stream_gc_service(s: BucketSim, tasks: Tasks, r: Random, seed: u64, max_slots: u32,
+fn stream_gc_service(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random, seed: u64, max_slots: u32,
     max_pins: u32, index_every: u64) -> Result[JournalService, Error] waits {
     let plan = stream_gc_plan(max_slots, max_pins, index_every)
     let client = stream_service_client(s, tasks, seed, "", "us-east-1")?
@@ -27,8 +27,8 @@ fn stream_gc_service(s: BucketSim, tasks: Tasks, r: Random, seed: u64, max_slots
         r) ?=> |Refusal(error: take problem, ..)| take problem)
 }
 
-fn stream_gc_make_place(s: BucketSim, tasks: Tasks, r: Random, seed: u64, place_prefix: String) ->
-    Result[(), Error] waits {
+fn stream_gc_make_place(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random, seed: u64,
+    place_prefix: String) -> Result[(), Error] waits {
     let client = stream_service_client(s, tasks, seed, place_prefix, "us-east-1")?
     let mut made = open_authority_funded(tasks, object_authority(take client, "bucket", GC_OP_MS),
         s.time, r, stream_unhold_options(true)) ?=> |Refusal(error: take problem, ..)| take problem
@@ -36,8 +36,8 @@ fn stream_gc_make_place(s: BucketSim, tasks: Tasks, r: Random, seed: u64, place_
     close(take made)
 }
 
-fn stream_gc_open_attached(s: BucketSim, tasks: Tasks, r: Random, mut service: JournalService,
-    seed: u64, place_prefix: String) -> Result[Db, Error] waits {
+fn stream_gc_open_attached(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random,
+    mut service: JournalService, seed: u64, place_prefix: String) -> Result[Db, Error] waits {
     let slot = journal_slot(mut service)?
     let client = stream_service_client(s, tasks, seed, place_prefix, "us-east-1")?
     let attached = streamed(object_authority(take client, "bucket", GC_OP_MS), take slot)?
@@ -106,11 +106,11 @@ fn stream_b4_retired_unchanged(c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     // Hold B's GET of batch 10 until A raises low to 11 and deletes batch 10.
     list.push(mut holds, std.sim.s3.Hold(method: "GET", key: clone(b10), from: 1, count: 1,
         until: Applied("DELETE", clone(b10), 1), then: Apply))
-    let mut s_spec = bucket_sim_spec(131)
+    let mut s_spec = std.sim.bucket.spec(131)
     s_spec.holds = take holds
-    let s = bucket_sim(tasks, c, take s_spec)
+    let s = std.sim.bucket.start(tasks, c, take s_spec)
     let outcome = stream_b4_retired_unchanged_run(s, tasks, r)
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     outcome?
     if stream_gc_count_req(report, "GET", clone(b10), 404) == 0 {
         fail("L90-B4(1): B did not encounter 404 on retired batch 10")
@@ -121,7 +121,7 @@ fn stream_b4_retired_unchanged(c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     Ok(())
 }
 
-fn stream_b4_retired_unchanged_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(),
+fn stream_b4_retired_unchanged_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
     Error] waits {
     let mut svc = stream_gc_service(s, tasks, r, 81, 6, 16, 12)?
     stream_gc_make_place(s, tasks, r, 82, string.from("pY/"))?
@@ -161,11 +161,11 @@ fn stream_b4_head_moved(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] 
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     list.push(mut holds, std.sim.s3.Hold(method: "GET", key: clone(b10), from: 1, count: 1,
         until: Applied("DELETE", clone(b10), 1), then: Apply))
-    let mut s_spec = bucket_sim_spec(132)
+    let mut s_spec = std.sim.bucket.spec(132)
     s_spec.holds = take holds
-    let s = bucket_sim(tasks, c, take s_spec)
+    let s = std.sim.bucket.start(tasks, c, take s_spec)
     let outcome = stream_b4_head_moved_run(s, tasks, r)
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     outcome?
     if stream_gc_count_req(report, "GET", clone(b10), 404) == 0 {
         fail("L90-B4(2): B did not encounter 404 on retired batch 10")
@@ -176,7 +176,8 @@ fn stream_b4_head_moved(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] 
     Ok(())
 }
 
-fn stream_b4_head_moved_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+fn stream_b4_head_moved_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
+    Error] waits {
     let mut svc = stream_gc_service(s, tasks, r, 81, 6, 16, 12)?
     stream_gc_make_place(s, tasks, r, 82, string.from("pY/"))?
     stream_gc_make_place(s, tasks, r, 83, string.from("pX/"))?
@@ -215,9 +216,9 @@ fn stream_b4_head_moved_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(),
 fn stream_b4_sealed_range(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let b10 = stream_service_key(string.from("b-00000000000000000001-00000000000000000010"))
     let reg = stream_service_key(string.from("reg"))
-    let s = bucket_sim(tasks, c, bucket_sim_spec(133))
+    let s = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(133))
     let outcome = stream_b4_sealed_range_run(s, tasks, r)
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     outcome?
     if !map.contains(report.objects, b10) {
         fail("L90-B4(3): batch 10 inside X's sealed range was deleted")
@@ -236,7 +237,8 @@ fn stream_b4_sealed_range(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error
     Ok(())
 }
 
-fn stream_b4_sealed_range_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+fn stream_b4_sealed_range_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
+    Error] waits {
     let mut svc = stream_gc_service(s, tasks, r, 81, 6, 16, 1)?
     stream_gc_make_place(s, tasks, r, 82, string.from("pY/"))?
     stream_gc_make_place(s, tasks, r, 83, string.from("pX/"))?
@@ -282,11 +284,11 @@ fn stream_b4_racing_create(c: Clock, r: Random, tasks: Tasks) -> Result[(), Erro
         until: Requested("GET", clone(reg), 5), then: Apply))
     list.push(mut holds, std.sim.s3.Hold(method: "GET", key: clone(reg), from: 5, count: 1,
         until: Applied("PUT", clone(reg), 5), then: Apply))
-    let mut s_spec = bucket_sim_spec(134)
+    let mut s_spec = std.sim.bucket.spec(134)
     s_spec.holds = take holds
-    let s = bucket_sim(tasks, c, take s_spec)
+    let s = std.sim.bucket.start(tasks, c, take s_spec)
     let outcome = stream_b4_racing_create_run(s, tasks, r)
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     outcome?
     if stream_gc_count_req(report, "GET", clone(b3), 404) == 0 {
         fail("L90-B4(4): reader did not see initial 404 on racing batch 3")
@@ -297,7 +299,8 @@ fn stream_b4_racing_create(c: Clock, r: Random, tasks: Tasks) -> Result[(), Erro
     Ok(())
 }
 
-fn stream_b4_racing_create_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+fn stream_b4_racing_create_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
+    Error] waits {
     let mut svc = stream_gc_service(s, tasks, r, 81, 6, 16, 1)?
     stream_gc_make_place(s, tasks, r, 82, string.from("pX/"))?
     let mut x = stream_gc_open_attached(s, tasks, r, mut svc, 83, string.from("pX/"))? // batch 1
@@ -324,13 +327,14 @@ fn stream_b4_racing_create_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[
 // the pin so journal_slot succeeds again.
 @test
 fn bucket_stream_pin_limit(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let s = bucket_sim(tasks, c, bucket_sim_spec(135))
+    let s = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(135))
     let outcome = stream_pin_limit_run(s, tasks, r)
-    let _ = bucket_sim_report(take s)
+    let _ = std.sim.bucket.finish(take s)
     outcome
 }
 
-fn stream_pin_limit_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+fn stream_pin_limit_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
+    Error] waits {
     let mut svc = stream_gc_service(s, tasks, r, 81, 4, 2, 1)?
     stream_gc_make_place(s, tasks, r, 82, string.from("p1/"))?
     let mut p1 = stream_gc_open_attached(s, tasks, r, mut svc, 83, string.from("p1/"))?

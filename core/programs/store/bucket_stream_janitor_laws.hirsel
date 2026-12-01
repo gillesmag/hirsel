@@ -24,8 +24,9 @@ fn stream_janitor_plan(sid: HostStreamId, max_slots: u32, max_pins: u32, pin_ttl
         0), max_batch_bytes: Some(FRAME_LIMIT + 4096)), stream: take limits)
 }
 
-fn stream_janitor_service(s: BucketSim, tasks: Tasks, r: Random, seed: u64, sid: HostStreamId,
-    max_slots: u32, max_pins: u32, pin_ttl_s: u64) -> Result[JournalService, Error] waits {
+fn stream_janitor_service(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random, seed: u64,
+    sid: HostStreamId, max_slots: u32, max_pins: u32, pin_ttl_s: u64) -> Result[JournalService,
+    Error] waits {
     let plan = stream_janitor_plan(sid, max_slots, max_pins, pin_ttl_s)
     let client = stream_service_client(s, tasks, seed, "", "us-east-1")?
     let authority = object_authority(take client, "bucket", JANITOR_OP_MS)
@@ -54,8 +55,8 @@ fn stream_janitor_close_unless_stale(tasks: Tasks, mut service: JournalService,
     }
 }
 
-fn stream_janitor_open_attached(s: BucketSim, tasks: Tasks, r: Random, mut service: JournalService,
-    seed: u64, place_prefix: String) -> Result[Db, Error] waits {
+fn stream_janitor_open_attached(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random,
+    mut service: JournalService, seed: u64, place_prefix: String) -> Result[Db, Error] waits {
     let slot = journal_slot(mut service)?
     let client = stream_service_client(s, tasks, seed, place_prefix, "us-east-1")?
     let attached = streamed(object_authority(take client, "bucket", JANITOR_OP_MS), take slot)?
@@ -73,9 +74,9 @@ fn stream_janitor_open_attached(s: BucketSim, tasks: Tasks, r: Random, mut servi
 fn bucket_stream_orphan_hold_no_head_task(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let reg_a = stream_service_key(string.from("reg"))
-    let s = bucket_sim(tasks, c, bucket_sim_spec(141))
+    let s = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(141))
     let outcome = stream_orphan_no_head_run(s, tasks, r)
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     outcome?
     let Some(final_obj) = map.get(report.objects, reg_a) else {
         fail("L90-O(2): S_A reg missing")
@@ -91,7 +92,8 @@ fn bucket_stream_orphan_hold_no_head_task(c: Clock, r: Random, tasks: Tasks) -> 
     Ok(())
 }
 
-fn stream_orphan_no_head_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+fn stream_orphan_no_head_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
+    Error] waits {
     // max_slots = 3 (2 ordinary + 1 reserved janitor), normal pin headroom so
     // the trigger tested here is specifically the orphan Held row at `hold_ms`.
     let mut svc_a = stream_janitor_service(s, tasks, r, 81, stream_law_sid(), 3, 8, 86400)?
@@ -199,9 +201,9 @@ fn bucket_stream_capacity_and_janitor(c: Clock, r: Random, tasks: Tasks) -> Resu
 
 fn stream_l90c_register_full(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let reg = stream_service_key(string.from("reg"))
-    let s = bucket_sim(tasks, c, bucket_sim_spec(142))
+    let s = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(142))
     let outcome = stream_l90c_register_full_run(s, tasks, r)
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     outcome?
     let Some(final_obj) = map.get(report.objects, reg) else {
         fail("L90-C(1): reg missing")
@@ -226,7 +228,8 @@ fn stream_l90c_register_full(c: Clock, r: Random, tasks: Tasks) -> Result[(), Er
     Ok(())
 }
 
-fn stream_l90c_register_full_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+fn stream_l90c_register_full_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
+    Error] waits {
     // max_slots = 2 -> max_rows = 4.
     let mut svc_a = stream_janitor_service(s, tasks, r, 81, stream_law_sid(), 2, 8, 86400)?
     let mut svc_b = stream_janitor_service(s, tasks, r, 82, stream_janitor_sid_b(), 2, 8, 86400)?
@@ -268,11 +271,11 @@ fn stream_l90c_dead_collecting(c: Clock, r: Random, tasks: Tasks, deny: bool) ->
         list.push(mut holds, std.sim.s3.Hold(method: "DELETE", key: clone(b1_2), from: 1, count: 1,
             until: At(0), then: DenyAccess))
     }
-    let mut s_spec = bucket_sim_spec(143)
+    let mut s_spec = std.sim.bucket.spec(143)
     s_spec.holds = take holds
-    let s = bucket_sim(tasks, c, take s_spec)
+    let s = std.sim.bucket.start(tasks, c, take s_spec)
     let outcome = stream_l90c_dead_collecting_run(s, tasks, r, deny)
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     outcome?
     let Some(final_obj) = map.get(report.objects, reg_a) else {
         fail("L90-C(2): S_A reg missing")
@@ -294,8 +297,8 @@ fn stream_l90c_dead_collecting(c: Clock, r: Random, tasks: Tasks, deny: bool) ->
     Ok(())
 }
 
-fn stream_l90c_dead_collecting_run(s: BucketSim, tasks: Tasks, r: Random, deny: bool) -> Result[(),
-    Error] waits {
+fn stream_l90c_dead_collecting_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random, deny: bool) ->
+    Result[(), Error] waits {
     let mut svc_a = stream_janitor_service(s, tasks, r, 81, stream_law_sid(), 4, 8, 86400)?
     let mut svc_c = stream_janitor_service(s, tasks, r, 82, stream_janitor_sid_b(), 4, 8, 86400)?
     stream_gc_make_place(s, tasks, r, 83, string.from("p1/"))?
@@ -406,16 +409,16 @@ fn stream_l90c_paused_superseded(c: Clock, r: Random, tasks: Tasks) -> Result[()
     // until PUT reg #4 applies so the Held row persists across 4 * hold_ms.
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: string.from("p1/head"), from: 5,
         count: 1000, until: Applied("PUT", clone(reg_a), 4), then: Apply))
-    let mut s_spec = bucket_sim_spec(144)
+    let mut s_spec = std.sim.bucket.spec(144)
     s_spec.holds = take holds
-    let s = bucket_sim(tasks, c, take s_spec)
+    let s = std.sim.bucket.start(tasks, c, take s_spec)
     let outcome = stream_l90c_paused_superseded_run(s, tasks, r)
-    let _ = bucket_sim_report(take s)
+    let _ = std.sim.bucket.finish(take s)
     outcome
 }
 
-fn stream_l90c_paused_superseded_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(),
-    Error] waits {
+fn stream_l90c_paused_superseded_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[
+    (), Error] waits {
     let mut plan_a = stream_janitor_plan(stream_law_sid(), 4, 8, 86400)
     plan_a.stream.index_every = Some(512)
     let client_a = stream_service_client(s, tasks, 81, "", "us-east-1")?
@@ -519,11 +522,11 @@ fn stream_l90c_racing_janitors(c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     // Hold #4 until #5 is requested so both race at the exact same ETag.
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(reg), from: 4, count: 1,
         until: Requested("PUT", clone(reg), 5), then: Apply))
-    let mut s_spec = bucket_sim_spec(145)
+    let mut s_spec = std.sim.bucket.spec(145)
     s_spec.holds = take holds
-    let s = bucket_sim(tasks, c, take s_spec)
+    let s = std.sim.bucket.start(tasks, c, take s_spec)
     let outcome = stream_l90c_racing_janitors_run(s, tasks, r)
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     outcome?
     let Some(final_obj) = map.get(report.objects, reg) else {
         fail("L90-C(4): reg missing")
@@ -540,7 +543,7 @@ fn stream_l90c_racing_janitors(c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     Ok(())
 }
 
-fn stream_l90c_racing_janitors_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(),
+fn stream_l90c_racing_janitors_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
     Error] waits {
     let mut svc_a = stream_janitor_service(s, tasks, r, 81, stream_law_sid(), 4, 8, 86400)?
     close_journal_service(take svc_a)?
@@ -567,13 +570,14 @@ fn stream_l90c_racing_janitors_run(s: BucketSim, tasks: Tasks, r: Random) -> Res
 @test
 fn bucket_stream_janitor_straggler_pin(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let s = bucket_sim(tasks, c, bucket_sim_spec(146))
+    let s = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(146))
     let outcome = stream_straggler_pin_run(s, tasks, r)
-    let _ = bucket_sim_report(take s)
+    let _ = std.sim.bucket.finish(take s)
     outcome
 }
 
-fn stream_straggler_pin_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+fn stream_straggler_pin_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
+    Error] waits {
     let mut svc = stream_janitor_service(s, tasks, r, 81, stream_law_sid(), 2, 2, 1)?
     stream_gc_make_place(s, tasks, r, 82, string.from("p1/"))?
     let mut p1 = stream_janitor_open_attached(s, tasks, r, mut svc, 83, string.from("p1/"))?

@@ -17,7 +17,7 @@ fn test_la8_attached_place_settle_then_archive(d: Dir, c: Clock, r: Random, task
     let _ = stdout.write(out, message)
     let sim = df_complete_expired_sim(tasks, c, 33278)
     let outcome = la8_run(d, sim, tasks, c, r)
-    let report = bucket_sim_report(take sim)
+    let report = std.sim.bucket.finish(take sim)
     outcome?
     // Verify ZERO `b-` batch keys were ever written under the archive prefix.
     for req in report.requests {
@@ -28,7 +28,8 @@ fn test_la8_attached_place_settle_then_archive(d: Dir, c: Clock, r: Random, task
     Ok(())
 }
 
-fn la8_run(d: Dir, sim: BucketSim, tasks: Tasks, c: Clock, r: Random) -> Result[(), Error] waits {
+fn la8_run(d: Dir, sim: std.sim.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> Result[(),
+    Error] waits {
     let sid = HostStreamId(hi: 0x5152535455565758, lo: 0x595a5b5c5d5e5f60)
     let mut svc = df_start_service_host(sim, tasks, r, "spare.test", 801, sid, 10, 0, DF_OP_MS)?
     // Verify archive sink overlapping host stream root is refused with Stream(Overlap).
@@ -334,10 +335,10 @@ fn residency_hold_case(d: Dir, c: Clock, tasks: Tasks, budget: u64, short: bool,
         list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(lose_key), from: lose_at,
             count: 1, until: At(0), then: ApplyLoseReply))
     }
-    let mut sim_spec = bucket_sim_spec(seed)
+    let mut sim_spec = std.sim.bucket.spec(seed)
     sim_spec.cut = Some(bucket_law_wire_cut(0xffffffffffffffffu64, false))
     sim_spec.holds = take holds
-    let sim = bucket_sim(tasks, c, take sim_spec)
+    let sim = std.sim.bucket.start(tasks, c, take sim_spec)
     let r = provide.random(seed)
     let source = arch_law_sink_client(sim, tasks, 41, "hold-place/")?
     let sink = df_client_host(sim.endpoint, sim.time, tasks, "s3.test", 42, "hold-sink/", 2)?

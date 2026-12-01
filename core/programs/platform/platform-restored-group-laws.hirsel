@@ -4,7 +4,7 @@ fn restore_law_dir(d: Dir) -> Dir waits {
     result.unwrap(host.mkdtemp(d, mut name))
 }
 
-fn restored_setup(d: Dir, c: Clock, rnd: Random, tasks: Tasks, sim: RecoveryBucket,
+fn restored_setup(d: Dir, c: Clock, rnd: Random, tasks: Tasks, sim: std.sim.bucket.Bucket,
     desc: runner.Describe) -> store.Restored waits {
     let source = restore_law_dir(d)
     let captured = restore_law_dir(d)
@@ -103,11 +103,7 @@ fn test_la11_host_adopts_restored_child(d: Dir, c: Clock, rnd: Random, tasks: Ta
     let sim = recovery_bucket_with(tasks, c, 33471, take holds)
     let desc = describe_of(image())
     let restored = restored_setup(d, c, rnd, tasks, sim, desc)
-    let RecoveryBucket(server: take server, clock_task: take ticking, stopping: take stopping, ..) =
-        take sim
-    result.unwrap(channel.send(stopping, ()))
-    let events = result.unwrap(task.join(take server))
-    result.unwrap(task.join(take ticking))
+    let events = std.sim.bucket.finish(take sim)
     let mut applied_genesis = false
     let mut readback = false
     for req in events.requests {

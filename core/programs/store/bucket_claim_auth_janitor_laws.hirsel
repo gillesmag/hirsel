@@ -5,7 +5,7 @@
 // distinct outcomes, each with zero writes to the Place's head.
 // Sets up X on S_A with no head task and B's Held row for (X, e), and returns
 // the orphan ask Host A's service raises at `hold_ms`.
-fn janitor_bind_orphan(s: BucketSim, tasks: Tasks, r: Random, mut svc_a: JournalService,
+fn janitor_bind_orphan(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random, mut svc_a: JournalService,
     token: StoreId) -> Result[(StoreId, history.HistoryPair), Error] waits {
     stream_gc_make_place(s, tasks, r, 83, string.from("pX/"))?
     let mut x_a = stream_janitor_open_attached(s, tasks, r, mut svc_a, 87, string.from("pX/"))?
@@ -51,9 +51,9 @@ fn janitor_bind_head_puts(report: std.sim.s3.Report, start: String, end: String)
 @test
 fn bucket_claim_auth_janitor_cleanup_done(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let s = bucket_sim(tasks, c, bucket_sim_spec(151))
+    let s = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(151))
     let outcome = janitor_cleanup_done_run(s, tasks, r)
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     outcome?
     if janitor_bind_head_puts(report, string.from("a2-cleaned-start"), string.from(
         "a2-cleaned-end")) != 0 {
@@ -62,7 +62,8 @@ fn bucket_claim_auth_janitor_cleanup_done(c: Clock, r: Random, tasks: Tasks) -> 
     Ok(())
 }
 
-fn janitor_cleanup_done_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+fn janitor_cleanup_done_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
+    Error] waits {
     let mut svc_a = stream_janitor_service(s, tasks, r, 81, stream_law_sid(), 3, 8, 86400)?
     let token = StoreId(hi: 99, lo: 1)
     let (store, pair) = janitor_bind_orphan(s, tasks, r, mut svc_a, token)?
@@ -99,9 +100,9 @@ fn janitor_cleanup_done_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(),
 @test
 fn bucket_claim_auth_janitor_wrong_store(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let s = bucket_sim(tasks, c, bucket_sim_spec(152))
+    let s = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(152))
     let outcome = janitor_wrong_store_run(s, tasks, r)
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     outcome?
     if janitor_bind_head_puts(report, string.from("a2-foreign-start"), string.from(
         "a2-foreign-end")) != 0 {
@@ -110,7 +111,8 @@ fn bucket_claim_auth_janitor_wrong_store(c: Clock, r: Random, tasks: Tasks) -> R
     Ok(())
 }
 
-fn janitor_wrong_store_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+fn janitor_wrong_store_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
+    Error] waits {
     let mut svc_a = stream_janitor_service(s, tasks, r, 81, stream_law_sid(), 3, 8, 86400)?
     let token = StoreId(hi: 99, lo: 1)
     let (store, pair) = janitor_bind_orphan(s, tasks, r, mut svc_a, token)?

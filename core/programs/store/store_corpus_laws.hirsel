@@ -316,7 +316,7 @@ fn corpus_freeze_directory(dir_out: Dir, meta_out: Dir, c: Clock, r: Random, tas
 
 fn corpus_freeze_bucket(bucket_out: Dir, meta_out: Dir, c: Clock, r: Random, tasks: Tasks) ->
     Result[(), Error] waits {
-    let sim = bucket_sim(tasks, c, bucket_sim_spec(10u64))
+    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(10u64))
     let authority = bucket_law_authority(sim, tasks, "s3.test", 1u64)?
     let mut db = match open_authority_funded(tasks, take authority, sim.time, r, bucket_law_options(
         true)) {
@@ -327,7 +327,7 @@ fn corpus_freeze_bucket(bucket_out: Dir, meta_out: Dir, c: Clock, r: Random, tas
     trust_store(mut db)?
     let dump = corpus_canonical_dump(mut db, schema)?
     close(take db)?
-    let report = bucket_sim_report(take sim)
+    let report = std.sim.bucket.finish(take sim)
     failure_result_from_rep(manifest.disk_write_synced(meta_out, "bucket.dump", string.into_bytes(
         take dump)))?
     let mut keys: List[String] = list.new()
@@ -398,8 +398,8 @@ fn corpus_advance_and_recheck(mut db: Db, schema: CorpusSchema) -> Result[(), Er
     Ok(())
 }
 
-fn corpus_open_bucket(sim: BucketSim, r: Random, tasks: Tasks, bucket_objects: List[(String,
-    Bytes)]) -> Result[Db, Error] waits {
+fn corpus_open_bucket(sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks, bucket_objects: List[(
+    String, Bytes)]) -> Result[Db, Error] waits {
     let mut loader = bucket_law_client_with(sim, tasks, "s3.test", 1u64, true)?
     let deadline = std.clock.deadline_after_ms(host.mono_ns(sim.time), BUCKET_LAW_OP_MS)
     for (key, body) in bucket_objects {
@@ -416,8 +416,8 @@ fn corpus_open_bucket(sim: BucketSim, r: Random, tasks: Tasks, bucket_objects: L
     Ok(take db)
 }
 
-fn corpus_verify_bucket(sim: BucketSim, r: Random, tasks: Tasks, bucket_objects: List[(String,
-    Bytes)]) -> Result[(), Error] waits {
+fn corpus_verify_bucket(sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks, bucket_objects: List[(
+    String, Bytes)]) -> Result[(), Error] waits {
     let mut bucket_db = corpus_open_bucket(sim, r, tasks, bucket_objects)?
     let bucket_schema = corpus_schema(mut bucket_db, Open)?
     trust_store(mut bucket_db)?
@@ -489,13 +489,13 @@ fn test_frozen_format_corpus(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     // 2. Load frozen Bucket prefix objects into a fresh simulated S3 bucket,
     // open, verify walker + indexes + exact canonical dump, then write,
     // checkpoint, reopen.
-    let sim = bucket_sim(tasks, c, bucket_sim_spec(20u64))
+    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(20u64))
     let verified = corpus_verify_bucket(sim, r, tasks, bucket_objects)
-    let _ = bucket_sim_report(take sim)
+    let _ = std.sim.bucket.finish(take sim)
     verified
 }
 
-fn law_seq_claim(sim: BucketSim, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn law_seq_claim(sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let first = bucket_law_authority(sim, tasks, "s3.test", 1)?
     let mut db = open_authority_funded(tasks, take first, sim.time, r, bucket_law_options(
         true)) ?=> |Refusal(error: take problem, ..)| take problem
@@ -519,7 +519,7 @@ fn law_seq_claim(sim: BucketSim, r: Random, tasks: Tasks) -> Result[(), Error] w
 
 @test
 fn test_seq_format18_claim(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = bucket_sim(tasks, c, bucket_sim_spec(3726))
+    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(3726))
     let claimed = law_seq_claim(sim, r, tasks)
     let _ = bucket_law_finish(take sim)
     take claimed
@@ -542,11 +542,11 @@ fn test_seq_format18_before_opt_in(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     Error] waits {
     law_read_unfenced_corpus(corpus_open_directory(disk_test_directory(d), c, r, tasks,
         corpus_directory_files())?)?
-    let sim = bucket_sim(tasks, c, bucket_sim_spec(20))
+    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(20))
     let checked = match corpus_open_bucket(sim, r, tasks, corpus_bucket_objects()) {
         Ok(take db) => law_read_unfenced_corpus(take db),
         Error(take problem) => Error(take problem),
     }
-    let _ = bucket_sim_report(take sim)
+    let _ = std.sim.bucket.finish(take sim)
     take checked
 }

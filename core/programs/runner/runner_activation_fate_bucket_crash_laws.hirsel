@@ -6,58 +6,6 @@
 // r2 with all six settled as (a) states and the held release applied. The
 // sweep must see both, so cuts land on both sides of the head replace that
 // publishes the activation commit.
-type FateBucketSim {
-    endpoint: std.sim.s3.Endpoint,
-    time: Clock,
-    server: Task[std.sim.s3.Report],
-    driver: Task[()],
-    stop: Sender[()]
-}
-
-fn fate_bucket_sim(tasks: Tasks, real: Clock, cut: std.sim.s3.Cut) -> FateBucketSim {
-    fate_bucket_sim_link(tasks, real, cut, 0u64)
-}
-
-// `latency_ns` is the propagation time of every request on the simulated link.
-fn fate_bucket_sim_link(tasks: Tasks, real: Clock, cut: std.sim.s3.Cut, latency_ns: u64) ->
-    FateBucketSim {
-    let address = std.net.localhost(8080u16)
-    let mut link = std.sim.net.defaults()
-    link.latency_ns = latency_ns
-    let mut network = std.sim.net.new(take link)
-    let mut primary: List[Ip] = list.with_capacity(1u64)
-    list.push(mut primary, address.ip)
-    std.sim.net.resolve_as(mut network, "bucket.s3.test", take primary)
-    let mut spare: List[Ip] = list.with_capacity(1u64)
-    list.push(mut spare, cut.spare.ip)
-    std.sim.net.resolve_as(mut network, "bucket.spare.test", take spare)
-    let key_bytes: Inline[u8, 32] =[219, 184, 147, 172, 192, 16, 150, 73, 24, 241, 253, 67, 58, 221,
-        135, 199, 14, 139, 13, 182, 190, 48, 193, 251, 234, 254, 250, 94, 198, 186, 131, 120]
-    let mut signing: Bytes = list.with_capacity(32u64)
-    let _ = bytebuf.append_inline(mut signing, key_bytes, 0u64, 32u64)
-    // AWS's documentation example key, derived for 20130524/us-east-1/s3.
-    let mac = result.unwrap(secret.seal(take signing, "mac"))
-    let verify = result.unwrap(secret.narrow(mac, "verify"))
-    let config = std.sim.s3.Config(address, cut: Some(cut), network: take network,
-        after_resolve: None, credential: "AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request",
-        signing_key: take verify, faults: list.new(), holds: list.new(), exists_status: 412,
-        fragment_bytes: 4096, max_body: 16777216)
-    let (take virtual, time) = std.sim.world.new(70u64, 0u64, 1369353600000u64)
-    let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let driver = task.spawn(tasks, bytes 65536u64, SimReleaseClock(world: take virtual,
-        stop: take stopping, real), run_sim_release_clock)
-    let (endpoint, take server) = std.sim.s3.start_service(tasks, take config, std.sim.world.plan(
-        70u64), time, 1048576u64, 33554432u64)
-    FateBucketSim(endpoint, time, server: take server, driver: take driver, stop: take stop)
-}
-
-fn fate_bucket_finish(take s: FateBucketSim) waits {
-    let FateBucketSim(server: take server, driver: take driver, stop: take stop, ..) = take s
-    result.unwrap(channel.send(stop, ()))
-    let _ = result.unwrap(task.join(take server))
-    result.unwrap(task.join(take driver))
-}
-
 fn fate_bucket_options(create: bool) -> store.Opening {
     let mut options = store.writer_opening(Bucket(std.object.LaneConfig(requested_lanes: 1u64,
         lane_bytes: 1048576u64)), 2147483648u64, store.default_settings())
@@ -78,8 +26,8 @@ fn fate_bucket_client(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, 
     let mut address = string.from("http://")
     string.push(mut address, host_name)
     string.push(mut address, ":8080")
-    let place = std.object.Bucket(endpoint: take address, aws_region: "us-east-1",
-        bucket: "bucket", prefix: "", style: Virtual)
+    let place = std.object.Bucket(endpoint: take address, aws_region: "us-east-1", bucket: "bucket",
+        prefix: "", style: Virtual)
     let lane = std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
     let due = clock.deadline_after_ms(host.mono_ns(time), 30000u64)
     match std.object.start_simulated(endpoint, tasks, take place, take credentials, time, r, lane,
@@ -90,8 +38,8 @@ fn fate_bucket_client(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, 
 }
 
 // Opens the Place through `host_name`.
-fn fate_bucket_open(s: FateBucketSim, tasks: Tasks, r: Random, host_name: String, create: bool) ->
-    Result[store.Db, store.Error] waits {
+fn fate_bucket_open(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random, host_name: String,
+    create: bool) -> Result[store.Db, store.Error] waits {
     let client = fate_bucket_client(s.endpoint, s.time, tasks, r, host_name)?
     let authority = store.object_authority(take client, "bucket", 30000u64)
     Ok(store.open_authority(tasks, take authority, s.time, r, fate_bucket_options(
@@ -104,8 +52,10 @@ fn fate_bucket_open(s: FateBucketSim, tasks: Tasks, r: Random, host_name: String
 fn fate_bucket_case(c: Clock, r: Random, tasks: Tasks, after: u64, applied: bool) ->
     FateCrashCut waits {
     let n_place = 1048576u64
-    let s = fate_bucket_sim(tasks, c, std.sim.s3.Cut(after, apply: applied, spare: Addr(ip: V4(127,
-        0, 0, 2), port: 8080u16)))
+    let mut spec = std.sim.bucket.spec(70u64)
+    spec.cut = Some(std.sim.s3.Cut(after, apply: applied, spare: Addr(ip: V4(127, 0, 0, 2),
+        port: 8080u16)))
+    let s = std.sim.bucket.start(tasks, c, take spec)
     let mut db = result.unwrap(fate_bucket_open(s, tasks, r, "spare.test", true))
     let (take reg1, take h, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), false,
         code.describe(fate_law_r1), code.describe(trigger_law_schema), n_place, tasks))
@@ -171,7 +121,7 @@ fn fate_bucket_case(c: Clock, r: Random, tasks: Tasks, after: u64, applied: bool
         CutAtR2
     }
     result.unwrap(store.close(take db3))
-    fate_bucket_finish(take s)
+    let _ = std.sim.bucket.finish(take s)
     if beyond {
         return CutBeyond
     }

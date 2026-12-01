@@ -48,12 +48,12 @@ fn test_la13_direct_journal_consumers(d: Dir, c: Clock, r: Random, tasks: Tasks)
     Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 3469)
     let checked = direct_directory_law(d, c, r, tasks, sim)
-    let _ = bucket_sim_report(take sim)
+    let _ = std.sim.bucket.finish(take sim)
     checked
 }
 
-fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: BucketSim) -> Result[(),
-    Error] waits {
+fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket) ->
+    Result[(), Error] waits {
     let src = disk_test_directory(d)
     let opts = archive_hold_options(true)
     let mut db = open_funded(tasks, src, c, r, opts)?
@@ -273,12 +273,13 @@ fn test_la13_bucket_stamp_rebase(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     bucket_law_admitted(bound bytes bucket_law_fixture_bytes(plan, 1) {
         let sim = df_complete_expired_sim(tasks, c, 3471)
         let checked = direct_bucket_law(d, sim, r, tasks)
-        let _ = bucket_sim_report(take sim)
+        let _ = std.sim.bucket.finish(take sim)
         checked
     }, "direct pack fixture")
 }
 
-fn direct_bucket_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn direct_bucket_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let client = bucket_law_client_lanes(sim, tasks, "spare.test", 402, true, 1)?
     let auth = object_authority(take client, "bucket", BUCKET_LAW_OP_MS)
     let mut db = match open_authority_funded(tasks, take auth, sim.time, r, bucket_law_options(
@@ -395,7 +396,7 @@ fn direct_law_fetcher(take input: (std.sim.s3.Endpoint, Clock, Tasks, Receiver[
     Ok(())
 }
 
-fn direct_bucket_archive_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks,
+fn direct_bucket_archive_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks,
     mut writer: ReplicationWriter, blobs: Blobs[u64], source: Sender[history.ArchiveFetchReq],
     ver: u64, wall: u64) -> Result[(), Error] waits {
     let start = history.register_head(writer.register)
@@ -519,11 +520,12 @@ fn direct_bucket_archive_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks,
 fn test_la13_attached_direct(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 3472)
     let checked = direct_attached_law(sim, r, tasks)
-    let _ = bucket_sim_report(take sim)
+    let _ = std.sim.bucket.finish(take sim)
     checked
 }
 
-fn direct_attached_law(sim: BucketSim, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn direct_attached_law(sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let prefix = "direct-place/"
     let mut svc = df_start_service_host(sim, tasks, r, "spare.test", 501, df_sid_a(), 2, 0,
         DF_OP_MS)?
@@ -636,7 +638,7 @@ fn test_la13_backup_pack_window(d: Dir) -> Result[(), Error] waits {
 @test
 fn test_la13_claim_adopts_journal_packs(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let sim = bucket_sim(tasks, c, bucket_sim_spec(346905))
+    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(346905))
     let mut db = open_authority_funded(tasks, bucket_law_authority(sim, tasks, "s3.test", 551)?,
         sim.time, r, bucket_law_options(true)) ?=> |denied| clone(denied.error)
     let mut schema = declare(db, Migrate)?
@@ -699,6 +701,6 @@ fn test_la13_claim_adopts_journal_packs(c: Clock, r: Random, tasks: Tasks) -> Re
     blob_law_reads(reader(reopened, 0)?, snapshot(reopened), files, value, blob_law_widths(1, 1024,
         0))?
     close(take reopened)?
-    let _ = bucket_sim_report(take sim)
+    let _ = std.sim.bucket.finish(take sim)
     Ok(())
 }

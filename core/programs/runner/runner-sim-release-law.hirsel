@@ -1,23 +1,3 @@
-type SimReleaseClock: send {
-    world: std.sim.world.World,
-    stop: Receiver[()],
-    real: Clock
-}
-
-fn run_sim_release_clock(take input: SimReleaseClock) waits {
-    let SimReleaseClock(world: take initial, stop: take stop, real) = take input
-    let mut virtual = take initial
-    loop {
-        if std.sim.world.step(mut virtual) {
-            continue
-        }
-        if let Ok(()) = channel.try_receive(stop) {
-            return
-        }
-        host.sleep_until(real, clock.deadline_after_ms(host.mono_ns(real), 1))
-    }
-}
-
 fn sim_release_client(endpoint: std.sim.s3.Endpoint, c: Clock, tasks: Tasks, rnd: Random) ->
     std.object.Client waits {
     let raw = string.into_bytes(string.from("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"))
@@ -259,35 +239,17 @@ fn test_sim_release_uses_strongest(real: Clock, rnd: Random, tasks: Tasks, seed_
         Some(value) => value,
         None => 56u64
     }
-    let address = std.net.localhost(8080)
-    let mut network = std.sim.net.new(std.sim.net.defaults())
-    let mut peers: List[Ip] = list.with_capacity(1)
-    list.push(mut peers, address.ip)
-    std.sim.net.resolve_as(mut network, "bucket.s3.test", take peers)
-    let key_bytes: Inline[u8, 32] =[219, 184, 147, 172, 192, 16, 150, 73, 24, 241, 253, 67, 58, 221,
-        135, 199, 14, 139, 13, 182, 190, 48, 193, 251, 234, 254, 250, 94, 198, 186, 131, 120]
-    let mut signing: Bytes = list.with_capacity(32)
-    let _ = bytebuf.append_inline(mut signing, key_bytes, 0, 32)
-    let verify = result.unwrap(secret.seal(take signing, "verify"))
-    let mut head_holds: List[std.sim.s3.Hold] = list.with_capacity(1)
-    list.push(mut head_holds, std.sim.s3.Hold(method: "PUT", key: "head", from: 8, count: 1,
+    let mut spec = std.sim.bucket.spec(seed)
+    list.push(mut spec.holds, std.sim.s3.Hold(method: "PUT", key: "head", from: 8, count: 1,
         until: Requested("GET", "mark-1", 1), then: Apply))
-    let config = std.sim.s3.Config(address, cut: None, network: take network, after_resolve: None,
-        credential: "AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request",
-        signing_key: take verify, faults: list.new(), holds: take head_holds, exists_status: 412,
-        fragment_bytes: 4096, max_body: 1048576)
-    let (take virtual, time) = std.sim.world.new(seed, 0, 1369353600000)
-    let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1)
-    let driver = task.spawn(tasks, bytes 65536, SimReleaseClock(world: take virtual,
-        stop: take stopping, real), run_sim_release_clock)
-    let (endpoint, take sim) = std.sim.s3.start_service(tasks, take config, std.sim.world.plan(
-        seed), time, 1048576, 33554432)
+    spec.max_body = 1048576
+    let bucket = std.sim.bucket.start(tasks, real, take spec)
+    let endpoint = bucket.endpoint
+    let time = bucket.time
     let mut world = store.level_world(tasks, time, list.new(), 1048576)?
     sim_release_round(endpoint, time, tasks, rnd, mut world, seed, trace_sink)?
     let events = store.level_log(take world)?
-    result.unwrap(channel.send(stop, ()))
-    let report = result.unwrap(task.join(take sim))
-    result.unwrap(task.join(take driver))
+    let report = std.sim.bucket.finish(take bucket)
     let mut weak = false
     let mut checked_at: Option[u64] = None
     let mut received_at: Option[u64] = None

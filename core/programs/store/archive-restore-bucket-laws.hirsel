@@ -3,11 +3,11 @@ fn test_la11_bucket_genesis(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
     DeployError] waits {
     let sim = df_complete_expired_sim(tasks, c, 334711)
     let checked = restore_bucket_law(d, sim, r, tasks)
-    let _ = bucket_sim_report(take sim)
+    let _ = std.sim.bucket.finish(take sim)
     checked
 }
 
-fn restore_bucket_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[(),
+fn restore_bucket_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
     DeployError] waits {
     let source = disk_test_directory(d)
     let backup_dir = disk_test_directory(d)
@@ -244,12 +244,12 @@ fn test_la11_tiered_bucket_restore(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
     DeployError] waits {
     let sim = df_complete_expired_sim(tasks, c, 334712)
     let checked = restore_tiered_bucket_law(d, sim, r, tasks)
-    let _ = bucket_sim_report(take sim)
+    let _ = std.sim.bucket.finish(take sim)
     checked
 }
 
-fn restore_tiered_bucket_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[(),
-    DeployError] waits {
+fn restore_tiered_bucket_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[
+    (), DeployError] waits {
     let source = disk_test_directory(d)
     let backup_dir = disk_test_directory(d)
     let work = disk_test_directory(d)
@@ -367,13 +367,13 @@ fn restore_tiered_bucket_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) ->
 
 @test
 fn test_bucket_cut_preserves_listed_cold_pack(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = bucket_sim(tasks, c, bucket_sim_spec(3450))
+    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(3450))
     let checked = bucket_cut_locator_law(sim, tasks)
     let _ = bucket_law_finish(take sim)
     checked
 }
 
-fn bucket_cut_locator_law(sim: BucketSim, tasks: Tasks) -> Result[(), Error] waits {
+fn bucket_cut_locator_law(sim: std.sim.bucket.Bucket, tasks: Tasks) -> Result[(), Error] waits {
     let mut client = bucket_law_client(sim, tasks, "s3.test", 3450)?
     let owner = StoreId(hi: 73, lo: 9)
     let (kept, take listed, _) = l84_write_blob_pack(mut client, owner, 1, 40, 1, 1025)?
@@ -421,17 +421,17 @@ fn bucket_cut_locator_law(sim: BucketSim, tasks: Tasks) -> Result[(), Error] wai
 fn test_la11_tiered_bucket_above_resident_limit(d: Dir, real: Clock, r: Random, tasks: Tasks) ->
     Result[(), DeployError] waits {
     let seed = 345011u64
-    let mut sim_spec = bucket_sim_spec(seed)
+    let mut sim_spec = std.sim.bucket.spec(seed)
     sim_spec.cut = Some(bucket_law_wire_cut(0xffffffffffffffffu64, false))
     sim_spec.server_bytes = 536870912
-    let sim = bucket_sim(tasks, real, take sim_spec)
+    let sim = std.sim.bucket.start(tasks, real, take sim_spec)
     let checked = restore_large_tiered_bucket(d, sim, r, tasks)
-    let _ = bucket_sim_report(take sim)
+    let _ = std.sim.bucket.finish(take sim)
     checked
 }
 
-fn restore_large_tiered_bucket(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[(),
-    DeployError] waits {
+fn restore_large_tiered_bucket(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) ->
+    Result[(), DeployError] waits {
     let row_count = 6144u64
     let width = 32768u64
     let source = disk_test_directory(d)
@@ -551,7 +551,7 @@ fn test_restored_bucket_follower(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
         },
         Error(take e) => Error(take e),
     }
-    let objects = bucket_sim_report(take sim)
+    let objects = std.sim.bucket.finish(take sim)
     let (take data, take frame_key) = fixture?
     let mut key = string.from("first-cold/")
     string.push(mut key, frame_key)
@@ -560,12 +560,12 @@ fn test_restored_bucket_follower(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
         until: Applied("PUT", "first-cold/release", 1), then: Apply))
     list.push(mut holds, std.sim.s3.Hold(method: "GET", key: clone(key), from: 2, count: 1,
         until: At(0), then: DenyAccess))
-    let mut parked_spec = bucket_sim_spec(37312)
+    let mut parked_spec = std.sim.bucket.spec(37312)
     parked_spec.cut = Some(bucket_law_wire_cut(0xffffffffffffffffu64, false))
     parked_spec.holds = take holds
-    let parked = bucket_sim(tasks, c, take parked_spec)
+    let parked = std.sim.bucket.start(tasks, c, take parked_spec)
     let result = restored_bucket_delivery(d, parked, r, tasks, data, key, take objects)
-    let report = bucket_sim_report(take parked)
+    let report = std.sim.bucket.finish(take parked)
     (take result)?
     let mut gets = 0u64
     for request in report.requests {
@@ -582,8 +582,8 @@ fn test_restored_bucket_follower(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     Ok(())
 }
 
-fn restored_bucket_follower(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[(),
-    DeployError] waits {
+fn restored_bucket_follower(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[
+    (), DeployError] waits {
     let source = disk_test_directory(d)
     let backup = disk_test_directory(d)
     let work = disk_test_directory(d)
@@ -853,7 +853,7 @@ fn restored_bucket_follower(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> 
     deploy_result(close(take successor_db))
 }
 
-fn restored_bucket_image(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[(),
+fn restored_bucket_image(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
     DeployError] waits {
     let source = disk_test_directory(d)
     let backup = disk_test_directory(d)
@@ -920,8 +920,8 @@ fn restored_bucket_image(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Res
     deploy_result(close(take db))
 }
 
-fn restored_bucket_first_cold(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[(Table[u64,
-    Bytes], String), DeployError] waits {
+fn restored_bucket_first_cold(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) ->
+    Result[(Table[u64, Bytes], String), DeployError] waits {
     let backup = disk_test_directory(d)
     let options = deploy_result(directory_cold_follower_options())?
     let mut parent = deploy_result(open_funded(tasks, disk_test_directory(d), sim.time, r,

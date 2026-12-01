@@ -1131,7 +1131,7 @@ fn follow_churn(mut db: Db, rows: Table[u64, Bytes], round: u64) -> Result[(), E
     bucket_law_commit(mut db, 200 + round)
 }
 
-fn follow_next(mut replica: Follower, sim: BucketSim) -> Result[Snapshot, Error] waits {
+fn follow_next(mut replica: Follower, sim: std.sim.bucket.Bucket) -> Result[Snapshot, Error] waits {
     fresh(mut replica, clock.deadline_after_ms(host.mono_ns(sim.time), BUCKET_LAW_OP_MS))
 }
 
@@ -1141,7 +1141,8 @@ fn follow_next(mut replica: Follower, sim: BucketSim) -> Result[Snapshot, Error]
 // Wrong implementations: diff a replayed GROUP suffix by stamps from another domain; keep
 // the old domain across an installed checkpoint whose packs carry fresh stamps; lose the
 // domain on a GROUP-only catch-up.
-fn law_changes_follower(tasks: Tasks, r: Random, sim: BucketSim) -> Result[(), Error] waits {
+fn law_changes_follower(tasks: Tasks, r: Random, sim: std.sim.bucket.Bucket) -> Result[(),
+    Error] waits {
     let first = bucket_law_authority(sim, tasks, "s3.test", 3979)?
     let mut writer = open_authority_funded(tasks, take first, sim.time, r, bucket_law_options(
         true)) ?=> |Refusal(error: take problem, ..)| take problem
@@ -1201,7 +1202,7 @@ fn law_changes_follower(tasks: Tasks, r: Random, sim: BucketSim) -> Result[(), E
 
 @test
 fn test_changes_follower(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = bucket_sim(tasks, c, bucket_sim_spec(3979))
+    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(3979))
     let observed = law_changes_follower(tasks, r, sim)
     let _ = bucket_law_finish(take sim)
     observed

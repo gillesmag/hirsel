@@ -2,11 +2,12 @@
 fn test_la7_expiry_fences(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 33477)
     let answer = expiry_law_run(d, sim, r, tasks)
-    let _ = bucket_sim_report(take sim)
+    let _ = std.sim.bucket.finish(take sim)
     answer
 }
 
-fn expiry_law_run(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn expiry_law_run(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let src = disk_test_directory(d)
     let work = disk_test_directory(d)
     let sink = arch_law_sink_client(sim, tasks, 907, "expiry-run/")?
@@ -130,11 +131,12 @@ fn test_la12_preview_floor_and_stamp(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 345012)
     let answer = preview_floor_law(d, sim, r, tasks)
-    let _ = bucket_sim_report(take sim)
+    let _ = std.sim.bucket.finish(take sim)
     answer
 }
 
-fn preview_floor_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn preview_floor_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let src = disk_test_directory(d)
     let work = disk_test_directory(d)
     let sink = arch_law_sink_client(sim, tasks, 907, "preview-holds/")?
@@ -242,11 +244,11 @@ fn test_la12_archive_recreation(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 345013)
     let checked = preview_recreation_law(d, sim, r, tasks)
-    let _ = bucket_sim_report(take sim)
+    let _ = std.sim.bucket.finish(take sim)
     checked
 }
 
-fn preview_recreation_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[(),
+fn preview_recreation_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     let src = disk_test_directory(d)
     let mut db = open_funded(tasks, src, sim.time, r, archive_hold_options(true))?
@@ -327,11 +329,12 @@ fn test_la12_recreated_archive_survives_old_eraser(d: Dir, c: Clock, r: Random, 
     Result[(), Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 345014)
     let checked = preview_eraser_law(d, sim, r, tasks)
-    let _ = bucket_sim_report(take sim)
+    let _ = std.sim.bucket.finish(take sim)
     checked
 }
 
-fn preview_eraser_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn preview_eraser_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let src = disk_test_directory(d)
     let work = disk_test_directory(d)
     let sink = arch_law_sink_client(sim, tasks, 907, "preview-holds/")?

@@ -538,8 +538,9 @@ fn parked_bucket_read(take job: (Reader, Snapshot, Table[u64, Bytes])) -> Result
     get(handle, at, rows, 7)
 }
 
-fn restored_bucket_delivery(d: Dir, sim: BucketSim, r: Random, tasks: Tasks, rows: Table[u64,
-    Bytes], key: String, take objects: std.sim.s3.Report) -> Result[(), DeployError] waits {
+fn restored_bucket_delivery(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks,
+    rows: Table[u64, Bytes], key: String, take objects: std.sim.s3.Report) -> Result[(),
+    DeployError] waits {
     let mut seed = deploy_result(arch_law_sink_client(sim, tasks, 37313, ""))?
     deploy_result(restore_parallel_seed(take objects, mut seed, ""))?
     let (time, take controller) = provide.clock(0, 1369353600000)
@@ -686,9 +687,9 @@ fn l70_collection_ids() -> Result[(), Error] {
     failure_result_from_rep(types.capacity(checked))
 }
 
-fn l70_bucket_open(sim: BucketSim, tasks: Tasks, r: Random, mode: u64, mut world: LevelWorld,
-    mut service: JournalService, create: bool) -> Result[(Db, std.object.RequestMonitor),
-    Error] waits {
+fn l70_bucket_open(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, mode: u64,
+    mut world: LevelWorld, mut service: JournalService, create: bool) -> Result[(Db,
+    std.object.RequestMonitor), Error] waits {
     let client = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 73, "residency/", 2)?
     let monitor = std.object.request_monitor(client)
     let auth = if mode >= 2 {
@@ -729,8 +730,8 @@ fn l70_request_jobs(monitor: std.object.RequestMonitor) -> u64 {
         monitor, ValidateCredentials).jobs
 }
 
-fn l70_bucket_cycle(sim: BucketSim, tasks: Tasks, r: Random, mode: u64, mut world: LevelWorld,
-    mut service: JournalService) -> Result[(), Error] waits {
+fn l70_bucket_cycle(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, mode: u64,
+    mut world: LevelWorld, mut service: JournalService) -> Result[(), Error] waits {
     let (take opened, take writer_monitor) = l70_bucket_open(sim, tasks, r, mode, mut world,
         mut service, true)?
     let mut db = take opened
@@ -994,7 +995,7 @@ fn l70_sequence_cycle(mut db: Db) -> Result[(), Error] waits {
     seq_check_residency(r, promoted, sequence, ResidentTiered, 3)
 }
 
-fn l70_plain_bucket_commit(sim: BucketSim, tasks: Tasks, r: Random, prefix: String,
+fn l70_plain_bucket_commit(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, prefix: String,
     sequence: bool) -> Result[(u64, Bytes), Error] waits {
     let client = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 75, prefix, 2)?
     let opts = exit_open_opts(true, 1)
@@ -1126,8 +1127,8 @@ fn l70_bucket_collections(mut db: Db) -> Result[(), Error] waits {
     Ok(())
 }
 
-fn l70_direct_cycle(sim: BucketSim, tasks: Tasks, r: Random, checkpointed: bool) -> Result[(),
-    Error] waits {
+fn l70_direct_cycle(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, checkpointed: bool) ->
+    Result[(), Error] waits {
     let client = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 76, "chunks/", 2)?
     let mut db = open_authority_funded(tasks, object_authority(take client, "bucket", DF_OP_MS),
         sim.time, r, df_options(true)) ?=> |Refusal(error: take e, ..)| take e
@@ -1340,7 +1341,7 @@ fn l70_direct_cycle(sim: BucketSim, tasks: Tasks, r: Random, checkpointed: bool)
     close(take reopened)
 }
 
-fn l70_bucket_funding(sim: BucketSim, tasks: Tasks, r: Random, mode: u64) -> Result[(),
+fn l70_bucket_funding(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, mode: u64) -> Result[(),
     Error] waits {
     let keyed = mode >= 2
     let short = mode % 2 == 1
@@ -1543,7 +1544,7 @@ fn l70_bucket_funding(sim: BucketSim, tasks: Tasks, r: Random, mode: u64) -> Res
     close(take db)
 }
 
-fn residency_cache_open(model: BucketSim, tasks: Tasks, r: Random, cache: Option[Dir],
+fn residency_cache_open(model: std.sim.bucket.Bucket, tasks: Tasks, r: Random, cache: Option[Dir],
     create: bool) -> Result[Db, Error] waits {
     let client = df_client_host(model.endpoint, model.time, tasks, "spare.test", 37581,
         "cache-place/", 2)?

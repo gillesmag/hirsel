@@ -1011,7 +1011,7 @@ fn journal_test_empty_commit_at_limit_and_due_cut(d: Dir, c: Clock, r: Random, t
     close(take db)?
     // Part (b): F3 — cut is due and previously refused Full, then a skipped run
     // writes 0 bytes and takes no cut, and the next write performs the cut.
-    let sim = bucket_sim(tasks, c, bucket_sim_spec(9103))
+    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(9103))
     let client = bucket_endpoint_client(sim.endpoint, std.sim.s3.endpoint_network(sim.endpoint),
         sim.time, tasks, "s3.test", 1, true, 0)?
     let mut b_opts = bucket_order_options(true)

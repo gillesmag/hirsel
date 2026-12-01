@@ -126,11 +126,11 @@ fn stream_q4_case(c: Clock, r: Random, tasks: Tasks, attempt: Q4Attempt) -> Resu
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(reg), from: 3, count: 1,
         until: Requested("GET", "q4-release", 1), then: Apply))
-    let mut s_spec = bucket_sim_spec(89)
+    let mut s_spec = std.sim.bucket.spec(89)
     s_spec.holds = take holds
-    let s = bucket_sim(tasks, c, take s_spec)
+    let s = std.sim.bucket.start(tasks, c, take s_spec)
     let outcome = stream_q4_run(s, tasks, r, reg, attempt)
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     match take outcome {
         Error(Full(Resident(_))) => fail("L90-Q4: takeover refused already admitted rows"),
         take other => other?,
@@ -160,8 +160,8 @@ fn stream_q4_case(c: Clock, r: Random, tasks: Tasks, attempt: Q4Attempt) -> Resu
 }
 
 // The rows of `reg` as the service holds them now.
-fn stream_q4_rows(s: BucketSim, tasks: Tasks, reg: String) -> Result[List[format.RegRow],
-    Error] waits {
+fn stream_q4_rows(s: std.sim.bucket.Bucket, tasks: Tasks, reg: String) -> Result[List[
+    format.RegRow], Error] waits {
     let mut client = stream_service_client(s, tasks, 98, "", "us-east-1")?
     let mut raw: Bytes = list.with_capacity(256)
     let _ = failure_result_from_rep(history.history_fetch(mut client, reg, mut raw,
@@ -181,8 +181,8 @@ fn stream_q4_one(rows: List[format.RegRow], abandoned: bool, take why: String) -
     Ok(store_key_from_rep(row.token))
 }
 
-fn stream_q4_run(s: BucketSim, tasks: Tasks, r: Random, reg: String, attempt: Q4Attempt) -> Result[
-    (), Error] waits {
+fn stream_q4_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random, reg: String,
+    attempt: Q4Attempt) -> Result[(), Error] waits {
     let plan = stream_service_plan(4)
     let mut service = stream_service_start(s, tasks, s.time, r, plan)?
     // Declare the table before attaching, since a schema seal is a cut.
@@ -262,7 +262,7 @@ fn stream_q4_run(s: BucketSim, tasks: Tasks, r: Random, reg: String, attempt: Q4
 // the prefix the client started with ("p1/" gives "one").
 @test
 fn bucket_stream_set_prefix_listing(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let s = bucket_sim(tasks, c, bucket_sim_spec(93))
+    let s = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(93))
     let mut client = stream_service_client(s, tasks, 93, "p1/", "us-east-1")?
     let due = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
     let (stored, _) = std.object.store(mut client, "one", string.into_bytes(string.from("payload")),
@@ -272,7 +272,7 @@ fn bucket_stream_set_prefix_listing(c: Clock, r: Random, tasks: Tasks) -> Result
     let mut found: List[std.object.Entry] = list.with_capacity(2)
     let listed = std.object.list(mut client, mut found, "", "", due)
     let _ = take client
-    let _ = bucket_sim_report(take s)
+    let _ = std.sim.bucket.finish(take s)
     let _ = listed ?=> |problem| Remote(problem)
     let mut name = string.new()
     if list.len(found) == 1 {
@@ -293,9 +293,9 @@ fn bucket_stream_claim_reuses_grant_after_conflict(c: Clock, r: Random, tasks: T
         count: 1, until: Requested("GET", "conflict-release", 1), then: Apply))
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: string.from(reg_key), from: 5,
         count: 1, until: Requested("GET", "retry-release", 1), then: Apply))
-    let mut sim_spec = bucket_sim_spec(3267)
+    let mut sim_spec = std.sim.bucket.spec(3267)
     sim_spec.holds = take holds
-    let sim = bucket_sim(tasks, c, take sim_spec)
+    let sim = std.sim.bucket.start(tasks, c, take sim_spec)
     stream_q4_tail_grant(sim, tasks)?
     let mut service = stream_unhold_service(sim, tasks, r, 4)?
     stream_unhold_make_place(sim, tasks, r)?
@@ -325,7 +325,7 @@ fn bucket_stream_claim_reuses_grant_after_conflict(c: Clock, r: Random, tasks: T
     result.unwrap(task.join(take challenger))?
     let _ = close(take incumbent)
     close_journal_service(take service)?
-    let report = bucket_sim_report(take sim)
+    let report = std.sim.bucket.finish(take sim)
     let mut conflicts = 0u64
     for request in report.requests {
         if request.method == "PUT" && request.key == "p1/head" && request.status == 412 {
@@ -338,7 +338,7 @@ fn bucket_stream_claim_reuses_grant_after_conflict(c: Clock, r: Random, tasks: T
     Ok(())
 }
 
-fn stream_q4_tail_grant(sim: BucketSim, tasks: Tasks) -> Result[(), Error] waits {
+fn stream_q4_tail_grant(sim: std.sim.bucket.Bucket, tasks: Tasks) -> Result[(), Error] waits {
     let mut client = stream_service_client(sim, tasks, 243, "", "us-east-1")?
     let deadline = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
     let id = StoreId(hi: 1, lo: 1)
@@ -363,7 +363,8 @@ fn stream_q4_tail_grant(sim: BucketSim, tasks: Tasks) -> Result[(), Error] waits
 }
 
 // Publish a valid same-pair settle while the claimant waits on its old tag.
-fn stream_claim_advance_same_pair(sim: BucketSim, tasks: Tasks) -> Result[(), Error] waits {
+fn stream_claim_advance_same_pair(sim: std.sim.bucket.Bucket, tasks: Tasks) -> Result[(),
+    Error] waits {
     let mut client = stream_service_client(sim, tasks, 242, "p1/", "us-east-1")?
     let due = std.object.deadline_after_ms(client, UNHOLD_OP_MS)
     let mut witness: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)

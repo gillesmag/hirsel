@@ -30,8 +30,8 @@ fn l84_write_blob_pack(mut client: std.object.Client, owner: StoreId, pack_seq: 
     Ok((object_ref, pack, take written))
 }
 
-fn l84_bucket_pager_batch(model: BucketSim, tasks: Tasks, cache: Option[pager.ObjectsCache]) ->
-    Result[(), Error] waits {
+fn l84_bucket_pager_batch(model: std.sim.bucket.Bucket, tasks: Tasks, cache: Option[
+    pager.ObjectsCache]) -> Result[(), Error] waits {
     let owner = StoreId(hi: 1, lo: 2)
     let mut client = bucket_law_client_lanes(model, tasks, "s3.test", 802, true, 2)?
     let (first, first_pack, take first_blobs) = l84_write_blob_pack(mut client, owner, 8, 40, 2,
@@ -91,7 +91,7 @@ fn l84_bucket_pager_batch(model: BucketSim, tasks: Tasks, cache: Option[pager.Ob
 // A demand with several key paths (§13.3 "Batched point misses") delivers
 // each path's frames in path order, a frame two paths share once per path,
 // and reads the paths' frames as one batch: one GET per pack.
-fn l84_bucket_pager_paths(model: BucketSim, tasks: Tasks) -> Result[(), Error] waits {
+fn l84_bucket_pager_paths(model: std.sim.bucket.Bucket, tasks: Tasks) -> Result[(), Error] waits {
     let owner = StoreId(hi: 1, lo: 2)
     let mut client = bucket_law_client_lanes(model, tasks, "s3.test", 802, true, 2)?
     let (first, first_pack, take first_blobs) = l84_write_blob_pack(mut client, owner, 8, 40, 2,
@@ -134,7 +134,7 @@ fn l84_bucket_pager_paths(model: BucketSim, tasks: Tasks) -> Result[(), Error] w
 // A demand that reads values (§13.3 "Values") delivers, after the leaf, the
 // BLOB of the row at its key, then a forward scan's later values in key
 // order while their charges (16 + 8 + 1,025 = 1,049 bytes each) fit its room.
-fn l84_bucket_pager_values(model: BucketSim, tasks: Tasks) -> Result[(), Error] waits {
+fn l84_bucket_pager_values(model: std.sim.bucket.Bucket, tasks: Tasks) -> Result[(), Error] waits {
     let owner = StoreId(hi: 1, lo: 2)
     let mut client = bucket_law_client_lanes(model, tasks, "s3.test", 802, true, 2)?
     let (blobs, blob_pack, take refs) = l84_write_blob_pack(mut client, owner, 8, 40, 3, 1025)?
@@ -271,27 +271,27 @@ fn l84_branch_scan_demands(reverse: bool) -> Result[(), Error] {
 fn test_l84_pager_coalesces_sibling_demands(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     l84_branch_scan_demands(false)?
     l84_branch_scan_demands(true)?
-    let model = bucket_sim(tasks, c, bucket_sim_spec(8464))
+    let model = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(8464))
     let result = l84_bucket_pager_batch(model, tasks, None)
-    let report = bucket_sim_report(take model)
+    let report = std.sim.bucket.finish(take model)
     result?
     // Three PUTs and one cold GET per pack, including the shared 262,168-byte
     // frame. The second demand is fully cached.
     if report.attempts != 6 {
         fail("L84: nearby frames and duplicate oversized ranges share a GET")
     }
-    let paths_model = bucket_sim(tasks, c, bucket_sim_spec(8465))
+    let paths_model = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(8465))
     let paths_result = l84_bucket_pager_paths(paths_model, tasks)
-    let paths_report = bucket_sim_report(take paths_model)
+    let paths_report = std.sim.bucket.finish(take paths_model)
     paths_result?
     // Two PUTs and one GET per pack: the three distinct frames of four paths
     // are read as one batch.
     if paths_report.attempts != 4 {
         fail("L84: the frames of a demand's paths share a GET per pack")
     }
-    let values_model = bucket_sim(tasks, c, bucket_sim_spec(8466))
+    let values_model = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(8466))
     let values_result = l84_bucket_pager_values(values_model, tasks)
-    let _ = bucket_sim_report(take values_model)
+    let _ = std.sim.bucket.finish(take values_model)
     values_result?
     Ok(())
 }

@@ -139,7 +139,8 @@ fn log_follower_refuses_expired_catch_up(d: Dir, c: Clock, r: Random, tasks: Tas
     Ok(())
 }
 
-fn object_branch_position_law(r: Random, tasks: Tasks, sim: BucketSim) -> Result[(), Error] waits {
+fn object_branch_position_law(r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket) -> Result[(),
+    Error] waits {
     let primary = bucket_law_client_lanes(sim, tasks, "s3.test", 701, true, 1)?
     let mut options = bucket_law_options(true)
     options.group_bytes = 65536
@@ -204,7 +205,7 @@ fn object_branch_position_law(r: Random, tasks: Tasks, sim: BucketSim) -> Result
 @test
 fn bucket_test_m2_branch_position(c: Clock, r: Random, tasks: Tasks, seed_grant: Env) -> Result[(),
     Error] waits {
-    let sim = bucket_sim(tasks, c, bucket_sim_spec(bucket_law_seed(seed_grant, 253)))
+    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(bucket_law_seed(seed_grant, 253)))
     let observed = object_branch_position_law(r, tasks, sim)
     let checked = match take observed {
         Ok(()) => trust_bucket_sim(tasks, sim, "s3.test"),
@@ -223,16 +224,17 @@ fn sim_law_declared(first: String, other: Option[String]) -> SimLevels {
     SimLevels(weak: take weak, strongest: "durable")
 }
 
-fn sim_law_open(tasks: Tasks, r: Random, sim: BucketSim, seed: u64, declare_levels: SimLevels,
-    take sync: LevelSync, create: bool) -> Result[Db, Error] waits {
+fn sim_law_open(tasks: Tasks, r: Random, sim: std.sim.bucket.Bucket, seed: u64,
+    declare_levels: SimLevels, take sync: LevelSync, create: bool) -> Result[Db, Error] waits {
     let client = bucket_law_client_with(sim, tasks, "s3.test", seed, true)?
     let opened = open_authority_funded(tasks, sim_authority(take client, declare_levels, take sync,
         BUCKET_LAW_OP_MS), sim.time, r, bucket_order_options(create))
     Ok(opened ?=> |Refusal(error: take problem, ..)| take problem)
 }
 
-fn sim_law_follower(mut writer: Db, wanted: Position, receipt: Ticket, tasks: Tasks, sim: BucketSim,
-    mut world: LevelWorld, plan: FollowerPlan) -> Result[(), Error] waits {
+fn sim_law_follower(mut writer: Db, wanted: Position, receipt: Ticket, tasks: Tasks,
+    sim: std.sim.bucket.Bucket, mut world: LevelWorld, plan: FollowerPlan) -> Result[(),
+    Error] waits {
     let service = follower_law_service(tasks, plan, 1)?
     let client = bucket_law_client_with(sim, tasks, "s3.test", 605, true)?
     let no_declared_levels = SimLevels(weak: list.new(), strongest: "reader")
@@ -263,7 +265,7 @@ fn sim_law_follower(mut writer: Db, wanted: Position, receipt: Ticket, tasks: Ta
     close_follower_service(take service)
 }
 
-fn sim_law_get_mark(tasks: Tasks, sim: BucketSim) -> Result[(), Error] waits {
+fn sim_law_get_mark(tasks: Tasks, sim: std.sim.bucket.Bucket) -> Result[(), Error] waits {
     let mut inspector = bucket_law_client_with(sim, tasks, "s3.test", 604, true)?
     let due = std.object.deadline_after_ms(inspector, BUCKET_LAW_OP_MS)
     let (observed, _) = std.object.fetch(mut inspector, "mark-1", list.new(), due)
@@ -273,8 +275,8 @@ fn sim_law_get_mark(tasks: Tasks, sim: BucketSim) -> Result[(), Error] waits {
     fail("L55-1: the independent GET did not reach the simulator")
 }
 
-fn sim_law_reopen_refusal(tasks: Tasks, r: Random, sim: BucketSim, mut world: LevelWorld,
-    declare_levels: SimLevels, expected: String) -> Result[(), Error] waits {
+fn sim_law_reopen_refusal(tasks: Tasks, r: Random, sim: std.sim.bucket.Bucket,
+    mut world: LevelWorld, declare_levels: SimLevels, expected: String) -> Result[(), Error] waits {
     let opened = sim_law_open(tasks, r, sim, 603, declare_levels, level_sync(mut world)?, false)
     if let Error(Declared(rejected)) = opened {
         if rejected == expected {
@@ -284,8 +286,8 @@ fn sim_law_reopen_refusal(tasks: Tasks, r: Random, sim: BucketSim, mut world: Le
     fail("L55-2: the open did not name the first differing recorded level")
 }
 
-fn sim_law_invalid_declarations(tasks: Tasks, r: Random, sim: BucketSim, mut world: LevelWorld) ->
-    Result[(), Error] waits {
+fn sim_law_invalid_declarations(tasks: Tasks, r: Random, sim: std.sim.bucket.Bucket,
+    mut world: LevelWorld) -> Result[(), Error] waits {
     let mut more: List[String] = list.with_capacity(16)
     for ordinal in 0u64 .. 16 {
         let mut name = string.with_capacity(2)
@@ -306,8 +308,8 @@ fn sim_law_invalid_declarations(tasks: Tasks, r: Random, sim: BucketSim, mut wor
     Ok(())
 }
 
-fn sim_law_bad_header(tasks: Tasks, r: Random, sim: BucketSim, mut world: LevelWorld) -> Result[(),
-    Error] waits {
+fn sim_law_bad_header(tasks: Tasks, r: Random, sim: std.sim.bucket.Bucket, mut world: LevelWorld) ->
+    Result[(), Error] waits {
     let mut client = bucket_law_client_with(sim, tasks, "s3.test", 606, true)?
     let due = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
     let mut wire: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
@@ -335,8 +337,8 @@ fn sim_law_bad_header(tasks: Tasks, r: Random, sim: BucketSim, mut world: LevelW
     fail("L55-2: a recorded weak level claimed host-crash survival")
 }
 
-fn sim_law_declarations(tasks: Tasks, r: Random, sim: BucketSim, mut world: LevelWorld) -> Result[
-    (), Error] waits {
+fn sim_law_declarations(tasks: Tasks, r: Random, sim: std.sim.bucket.Bucket,
+    mut world: LevelWorld) -> Result[(), Error] waits {
     let absent = SimLevels(weak: list.new(), strongest: "durable")
     sim_law_reopen_refusal(tasks, r, sim, mut world, absent, "volatile")?
     sim_law_reopen_refusal(tasks, r, sim, mut world, sim_law_declared("fast", None), "volatile")?
@@ -355,9 +357,9 @@ fn sim_law_weak_ahead(tasks: Tasks, real: Clock, r: Random, seed: u64, apply_las
         std.sim.s3.Hold(method: "PUT", key: "head", from: 9, count: 1, until: Never, then: Drop)
     }
     list.push(mut holds, take head_hold)
-    let mut sim_spec = bucket_sim_spec(seed)
+    let mut sim_spec = std.sim.bucket.spec(seed)
     sim_spec.holds = take holds
-    let sim = bucket_sim(tasks, real, take sim_spec)
+    let sim = std.sim.bucket.start(tasks, real, take sim_spec)
     let mut world = level_world(tasks, sim.time, list.new(), 1048576)?
     let declare_levels = sim_law_declared("volatile", None)
     let mut writer = sim_law_open(tasks, r, sim, 601, declare_levels, level_sync(mut world)?, true)?
@@ -390,7 +392,7 @@ fn sim_law_weak_ahead(tasks: Tasks, real: Clock, r: Random, seed: u64, apply_las
         sim_law_declarations(tasks, r, sim, mut world)?
     }
     let events = level_log(take world)?
-    let report = bucket_sim_report(take sim)
+    let report = std.sim.bucket.finish(take sim)
     if apply_last {
         bucket_law_head_history(report)?
         follower_heal_reads(report, "L56-W watch")
@@ -470,9 +472,9 @@ fn sim_law_ordered_levels(tasks: Tasks, real: Clock, r: Random, seed: u64, hold_
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: "head", from: 3, count: 1, until: At(
         20000000), then: Apply))
-    let mut sim_spec = bucket_sim_spec(seed)
+    let mut sim_spec = std.sim.bucket.spec(seed)
     sim_spec.holds = take holds
-    let sim = bucket_sim(tasks, real, take sim_spec)
+    let sim = std.sim.bucket.start(tasks, real, take sim_spec)
     let mut weak_holds: List[LevelHold] = list.with_capacity(2)
     if hold_first {
         list.push(mut weak_holds, LevelHold(level: "a", until: Never))
@@ -751,9 +753,9 @@ fn test_empty_commit_follower_and_weak_level(real: Clock, r: Random, tasks: Task
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: "head", from: 5, count: 1,
         until: Requested("GET", "mark-e5", 1), then: Apply))
-    let mut sim_spec = bucket_sim_spec(seed)
+    let mut sim_spec = std.sim.bucket.spec(seed)
     sim_spec.holds = take holds
-    let sim = bucket_sim(tasks, real, take sim_spec)
+    let sim = std.sim.bucket.start(tasks, real, take sim_spec)
     let mut world = level_world(tasks, sim.time, list.new(), 1048576)?
     let declare_levels = sim_law_declared("volatile", None)
     let mut writer = sim_law_open(tasks, r, sim, 691, declare_levels, level_sync(mut world)?, true)?

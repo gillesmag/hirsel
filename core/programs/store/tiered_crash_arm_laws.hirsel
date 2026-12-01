@@ -403,8 +403,8 @@ fn residency_cut_error(point: String, after: u64, e: Error) -> Error {
     fail(take message)
 }
 
-fn residency_crash_open(sim: BucketSim, tasks: Tasks, r: Random, dir: Dir, host_name: String,
-    create: bool, take slot: Option[JournalSlot]) -> Result[Db, Error] waits {
+fn residency_crash_open(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, dir: Dir,
+    host_name: String, create: bool, take slot: Option[JournalSlot]) -> Result[Db, Error] waits {
     let prefix = match slot {
         Some(_) => "place/",
         None => ""
@@ -427,7 +427,7 @@ fn residency_crash_open(sim: BucketSim, tasks: Tasks, r: Random, dir: Dir, host_
         ..)| take e)
 }
 
-fn residency_crash_service(sim: BucketSim, tasks: Tasks, r: Random, host_name: String,
+fn residency_crash_service(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, host_name: String,
     attached: bool) -> Result[(Option[JournalService], Option[JournalSlot]), Error] waits {
     if !attached {
         return Ok((None, None))
@@ -539,10 +539,10 @@ fn residency_crash_case(c: Clock, tasks: Tasks, promote: bool, after: u64, take 
     std.sim.s3.Hold], overtake: Option[u64], attached: bool, local_boundary: Option[bool]) ->
     Result[std.sim.s3.Report, Error] waits {
     let seed = 3758u64
-    let mut sim_spec = bucket_sim_spec(seed)
+    let mut sim_spec = std.sim.bucket.spec(seed)
     sim_spec.cut = Some(bucket_law_wire_cut(0xffffffffffffffffu64, false))
     sim_spec.holds = take cut_holds
-    let sim = bucket_sim(tasks, c, take sim_spec)
+    let sim = std.sim.bucket.start(tasks, c, take sim_spec)
     let r = provide.random(seed)
     let (cache, server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(seed),
         4194304)
@@ -703,7 +703,7 @@ fn residency_crash_case(c: Clock, tasks: Tasks, promote: bool, after: u64, take 
         close_journal_service(take service_handle)?
     }
     let _ = sim_disk_unmount(take next_cache, take next_server)
-    let _ = bucket_sim_report(take restart)
+    let _ = std.sim.bucket.finish(take restart)
     let mut seen = false
     let head_name = if attached {
         "place/head"

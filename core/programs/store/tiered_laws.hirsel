@@ -227,7 +227,7 @@ fn l84_page(offset: u64, direction: pager.TieredDirection) -> pager.TieredDemand
         checksum: 1, stamp: 2)), direction: direction)
 }
 
-fn l84_fetch_window(tasks: Tasks, model: BucketSim, item: pages.HistoryRef,
+fn l84_fetch_window(tasks: Tasks, model: std.sim.bucket.Bucket, item: pages.HistoryRef,
     window: pager.TieredRange) -> Result[(), Error] waits {
     let mut source = bucket_law_client_lanes(model, tasks, "s3.test", 9, true, 1)?
     let mut data: Bytes = list.with_capacity(500000)
@@ -273,7 +273,7 @@ fn test_l84_bucket_window(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
         lo: 720, hi: 300744) {
         fail("L84: boundary, small pack or large frame range")
     }
-    let model = bucket_sim(tasks, c, bucket_sim_spec(8420))
+    let model = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(8420))
     let got = l84_fetch_window(tasks, model, item, windows[0u64].range)
     let report = bucket_law_finish(take model)
     if report.writes != 1 {
@@ -489,7 +489,7 @@ fn test_l65_pager_directory(d: Dir, tasks: Tasks) -> Result[(), Error] waits {
     verified
 }
 
-fn l84_parallel_read(tasks: Tasks, model: BucketSim) -> Result[(), Error] waits {
+fn l84_parallel_read(tasks: Tasks, model: std.sim.bucket.Bucket) -> Result[(), Error] waits {
     let mut source = bucket_law_client_lanes(model, tasks, "s3.test", 9, true, 2)?
     let item = pages.HistoryRef(seq: 7, epoch: 1, len: 500000, digest: 23)
     let missing_pack = pages.HistoryRef(seq: 8, epoch: 1, len: 500000, digest: 24)
@@ -533,7 +533,7 @@ fn l84_parallel_read(tasks: Tasks, model: BucketSim) -> Result[(), Error] waits 
 
 @test
 fn test_l84_parallel_bucket_windows(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
-    let model = bucket_sim(tasks, c, bucket_sim_spec(6282))
+    let model = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(6282))
     let status = l84_parallel_read(tasks, model)
     let _ = bucket_law_finish(take model)
     status
@@ -896,7 +896,7 @@ fn l68_object_pack(mut source: history.ObjectPackRead, owner: StoreId, seq: u64,
     Ok(ptr)
 }
 
-fn l68_bucket_restore(tasks: Tasks, model: BucketSim) -> Result[(), Error] waits {
+fn l68_bucket_restore(tasks: Tasks, model: std.sim.bucket.Bucket) -> Result[(), Error] waits {
     let client = bucket_law_client(model, tasks, "s3.test", 68)?
     let until = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
     let mut source = history.history_reader(take client, until)
@@ -962,7 +962,7 @@ fn l68_bucket_restore(tasks: Tasks, model: BucketSim) -> Result[(), Error] waits
 
 @test
 fn test_l68_lazy_bucket_inventory(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
-    let model = bucket_sim(tasks, c, bucket_sim_spec(6811))
+    let model = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(6811))
     let checked = l68_bucket_restore(tasks, model)
     let report = bucket_law_finish(take model)
     if report.writes != 2 {

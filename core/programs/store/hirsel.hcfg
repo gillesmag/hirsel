@@ -384,7 +384,6 @@ pkg_v1.Package(
             ("bucket_claim_auth_laws.hirsel", "store"),
             ("bucket_claim_auth_janitor_laws.hirsel", "store"),
             ("bucket_claim_auth_entry_laws.hirsel", "store"),
-            ("bucket_sim_fixture.hirsel", "store"),
             ("bucket_laws.hirsel", "store"),
             ("bucket_head_vector_laws.hirsel", "store"),
             ("bucket_order_laws.hirsel", "store"),

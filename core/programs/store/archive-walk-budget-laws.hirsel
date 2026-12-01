@@ -12,13 +12,13 @@ const WALK_LAW_LATENCY_NS: u64 = 80000000
 const WALK_LAW_PLAN_OP_MS: u64 = 250
 
 fn walk_budget_sim(tasks: Tasks, c: Clock, seed: u64, take holds: List[std.sim.s3.Hold],
-    latency_ns: u64, original: std.sim.s3.Report) -> Result[BucketSim, Error] waits {
+    latency_ns: u64, original: std.sim.s3.Report) -> Result[std.sim.bucket.Bucket, Error] waits {
     let uncut = bucket_law_wire_cut(0xffffffffffffffffu64, false)
-    let mut sim_spec = bucket_sim_spec(seed)
+    let mut sim_spec = std.sim.bucket.spec(seed)
     sim_spec.cut = Some(uncut)
     sim_spec.holds = take holds
     sim_spec.latency_ns = latency_ns
-    let sim = bucket_sim(tasks, c, take sim_spec)
+    let sim = std.sim.bucket.start(tasks, c, take sim_spec)
     let mut writer = arch_law_sink_client(sim, tasks, seed + 1, "")?
     for (key, obj) in original.objects {
         let due = std.object.deadline_after_ms(writer, DF_OP_MS)
@@ -33,7 +33,7 @@ fn test_archive_walk_outlasts_op_ms(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     DeployError] waits {
     let setup = df_complete_expired_sim(tasks, c, 39721)
     let (point, opts, take keys) = deploy_result(restore_parallel_fixture(d, setup, r, tasks))?
-    let original = bucket_sim_report(take setup)
+    let original = std.sim.bucket.finish(take setup)
     let parent = point.token.parent
     let budget_ns = WALK_LAW_OP_MS * 1000000
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
@@ -56,7 +56,7 @@ fn test_archive_walk_outlasts_op_ms(d: Dir, c: Clock, r: Random, tasks: Tasks) -
             fail("a request that never answers outlived its op_ms")
         }
     }
-    let _ = bucket_sim_report(take stalled)
+    let _ = std.sim.bucket.finish(take stalled)
     let slow = deploy_result(walk_budget_sim(tasks, c, 39726, list.new(), WALK_LAW_LATENCY_NS,
         original))?
     let mut failed = string.new()
@@ -90,7 +90,7 @@ fn test_archive_walk_outlasts_op_ms(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     let restored = restore_from_archive_funded(tasks, take client, parent, dest, slow.time, r, opts,
         Boundary(point.token),[83; 16], WALK_LAW_OP_MS)
     let restore_took = host.mono_ns(slow.time) - restore_from
-    let report = bucket_sim_report(take slow)
+    let report = std.sim.bucket.finish(take slow)
     let child = match take restored {
         Ok(done) => Some(done.child),
         Error(_) => {

@@ -62,7 +62,8 @@ fn claim_law_count_gets_between(report: std.sim.s3.Report, start_marker: String,
     seen
 }
 
-fn claim_law_marker(s: BucketSim, tasks: Tasks, seed: u64, key: String) -> Result[(), Error] waits {
+fn claim_law_marker(s: std.sim.bucket.Bucket, tasks: Tasks, seed: u64, key: String) -> Result[(),
+    Error] waits {
     let mut client = bucket_law_client_with(s, tasks, "s3.test", seed, true)?
     let due = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
     let _ = std.object.fetch(mut client, key, list.new(), due)
@@ -78,9 +79,9 @@ fn claim_law_marker(s: BucketSim, tasks: Tasks, seed: u64, key: String) -> Resul
 @test
 fn bucket_claim_auth_race_a_delayed_move(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
-    let s = bucket_sim(tasks, c, bucket_sim_spec(30481))
+    let s = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(30481))
     let outcome = race_a_delayed_move_run(s, tasks, r)
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     outcome?
     if claim_law_count_puts(report, string.from("race-a-before-b"), None, None) != 0 {
         fail("race (a): delayed B performed a PUT after C won")
@@ -88,7 +89,8 @@ fn bucket_claim_auth_race_a_delayed_move(c: Clock, r: Random, tasks: Tasks) -> R
     Ok(())
 }
 
-fn race_a_delayed_move_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+fn race_a_delayed_move_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
+    Error] waits {
     let mut opts_a = bucket_order_options(true)
     opts_a.claim_auth = None
     let mut a = open_authority_funded(tasks, bucket_law_authority(s, tasks, "s3.test", 1)?, s.time,
@@ -158,9 +160,9 @@ fn race_a_delayed_move_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), 
 @test
 fn bucket_claim_auth_race_b_local_restart_after_deposed(c: Clock, r: Random, tasks: Tasks) ->
     Result[(), Error] waits {
-    let s = bucket_sim(tasks, c, bucket_sim_spec(30482))
+    let s = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(30482))
     let outcome = race_b_local_restart_run(s, tasks, r)
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     outcome?
     if claim_law_count_puts(report, string.from("race-b-before-retries"), None, None) != 0 {
         fail("race (b): deposed local restart or missing ClaimAuth performed a PUT")
@@ -168,7 +170,8 @@ fn bucket_claim_auth_race_b_local_restart_after_deposed(c: Clock, r: Random, tas
     Ok(())
 }
 
-fn race_b_local_restart_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+fn race_b_local_restart_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
+    Error] waits {
     let mut opts_a = bucket_order_options(true)
     opts_a.claim_auth = None
     let mut a = open_authority_funded(tasks, bucket_law_authority(s, tasks, "s3.test", 1)?, s.time,
@@ -233,9 +236,9 @@ fn race_b_local_restart_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(),
 @test
 fn bucket_claim_auth_race_c_stream_janitor_after_move(c: Clock, r: Random, tasks: Tasks) -> Result[
     (), Error] waits {
-    let s = bucket_sim(tasks, c, bucket_sim_spec(30483))
+    let s = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(30483))
     let outcome = race_c_janitor_run(s, tasks, r)
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     outcome?
     if claim_law_count_puts(report, string.from("race-c-before-janitor"), Some(string.from(
         "race-c-after-janitor")), Some(string.from("pX/head"))) != 0 {
@@ -251,7 +254,8 @@ fn bucket_claim_auth_race_c_stream_janitor_after_move(c: Clock, r: Random, tasks
     Ok(())
 }
 
-fn race_c_janitor_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+fn race_c_janitor_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
+    Error] waits {
     let mut svc_a = stream_janitor_service(s, tasks, r, 31, stream_law_sid(), 3, 8, 86400)?
     let mut svc_b = stream_janitor_service(s, tasks, r, 32, stream_janitor_sid_b(), 3, 8, 86400)?
     stream_gc_make_place(s, tasks, r, 33, string.from("pX/"))?
@@ -359,14 +363,14 @@ fn bucket_claim_auth_attempt_as_holder_negative(c: Clock, r: Random, tasks: Task
 
 fn two_claimants_same_attempt(c: Clock, r: Random, tasks: Tasks, seed: u64, holder1: StoreId,
     holder2: StoreId, att: Bytes) -> Result[u64, Error] waits {
-    let s = bucket_sim(tasks, c, bucket_sim_spec(seed))
+    let s = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(seed))
     let outcome = two_claimants_run(s, tasks, holder1, holder2, att)
-    let _ = bucket_sim_report(take s)
+    let _ = std.sim.bucket.finish(take s)
     outcome
 }
 
-fn two_claimants_run(s: BucketSim, tasks: Tasks, holder1: StoreId, holder2: StoreId, att: Bytes) ->
-    Result[u64, Error] waits {
+fn two_claimants_run(s: std.sim.bucket.Bucket, tasks: Tasks, holder1: StoreId, holder2: StoreId,
+    att: Bytes) -> Result[u64, Error] waits {
     let mut c0 = bucket_law_client_with(s, tasks, "s3.test", 1, true)?
     let mut c1 = bucket_law_client_with(s, tasks, "s3.test", 2, true)?
     let mut c2 = bucket_law_client_with(s, tasks, "s3.test", 3, true)?
@@ -417,9 +421,9 @@ fn two_claimants_run(s: BucketSim, tasks: Tasks, holder1: StoreId, holder2: Stor
 @test
 fn bucket_origin_survives_advance_cut_settle_and_head_view(c: Clock, r: Random, tasks: Tasks) ->
     Result[(), Error] waits {
-    let s = bucket_sim(tasks, c, bucket_sim_spec(30486))
+    let s = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(30486))
     let outcome = origin_and_head_view_run(s, tasks, r)
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     let expected_origin = outcome?
     // Every 1-GET settlement window issued exactly 1 GET (and zero PUTs).
     if claim_law_count_gets_between(report, string.from("hv-open-start"), string.from(
@@ -464,7 +468,8 @@ fn bucket_origin_survives_advance_cut_settle_and_head_view(c: Clock, r: Random, 
     Ok(())
 }
 
-fn origin_and_head_view_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[Bytes, Error] waits {
+fn origin_and_head_view_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[Bytes,
+    Error] waits {
     let mut opts_a = bucket_order_options(true)
     opts_a.claim_auth = None
     let mut a = open_authority_funded(tasks, bucket_law_authority(s, tasks, "s3.test", 1)?, s.time,
@@ -566,7 +571,7 @@ fn origin_and_head_view_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[Byt
 
 // B's half of a Permit claim up to and including H, then a crash: no reply
 // is read back and no CLAIM entry follows.
-fn permit_h_then_crash(s: BucketSim, tasks: Tasks, r: Random, take expect: Claim,
+fn permit_h_then_crash(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random, take expect: Claim,
     take attempt: Bytes) -> Result[(), Error] waits {
     let mut client = bucket_law_client_with(s, tasks, "s3.test", 70, true)?
     let mut buffers = failure_result_from_rep(history.history_buffers(1024))?

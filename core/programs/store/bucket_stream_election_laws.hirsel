@@ -15,8 +15,8 @@ fn stream_elect_plan(max_slots: u32) -> StreamPlan {
         max_wait_ms: Some(0), max_batch_bytes: Some(FRAME_LIMIT + 4096)), stream: take limits)
 }
 
-fn stream_elect_service(s: BucketSim, tasks: Tasks, r: Random, seed: u64, max_slots: u32) -> Result[
-    JournalService, Error] waits {
+fn stream_elect_service(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random, seed: u64,
+    max_slots: u32) -> Result[JournalService, Error] waits {
     let plan = stream_elect_plan(max_slots)
     let client = stream_service_client(s, tasks, seed, "", "us-east-1")?
     let authority = object_authority(take client, "bucket", ELECT_OP_MS)
@@ -68,11 +68,11 @@ fn stream_terminal_fence_order1(c: Clock, r: Random, tasks: Tasks) -> Result[(),
         until: Requested("PUT", clone(b3), 2), then: Apply))
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(b3), from: 2, count: 1,
         until: Applied("PUT", clone(b3), 1), then: Apply))
-    let mut s_spec = bucket_sim_spec(121)
+    let mut s_spec = std.sim.bucket.spec(121)
     s_spec.holds = take holds
-    let s = bucket_sim(tasks, c, take s_spec)
+    let s = std.sim.bucket.start(tasks, c, take s_spec)
     let outcome = stream_terminal_fence_order1_run(s, tasks, r)
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     outcome?
     let Rows(_) = stream_elect_batch_body(report, clone(b3), 1, 3)? else {
         fail("L90-T order 1: expected late batch Rows at b-1-3")
@@ -92,7 +92,7 @@ fn stream_terminal_fence_order1(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Ok(())
 }
 
-fn stream_terminal_fence_order1_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(),
+fn stream_terminal_fence_order1_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
     Error] waits {
     let mut svc_a = stream_elect_service(s, tasks, r, 81, 4)?
     stream_unhold_make_place(s, tasks, r)?
@@ -133,11 +133,11 @@ fn stream_terminal_fence_order2(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     // A's batch 3 PUT (#1) waits until A''s TERM PUT (#2) at b-1-3 has applied.
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: clone(b3), from: 1, count: 1,
         until: Applied("PUT", clone(b3), 2), then: Apply))
-    let mut s_spec = bucket_sim_spec(122)
+    let mut s_spec = std.sim.bucket.spec(122)
     s_spec.holds = take holds
-    let s = bucket_sim(tasks, c, take s_spec)
+    let s = std.sim.bucket.start(tasks, c, take s_spec)
     let outcome = stream_terminal_fence_order2_run(s, tasks, r)
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     outcome?
     let Term(1, 3) = stream_elect_batch_body(report, clone(b3), 1, 3)? else {
         fail("L90-T order 2: expected TERM(1, 3) at b-1-3")
@@ -154,7 +154,7 @@ fn stream_terminal_fence_order2(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Ok(())
 }
 
-fn stream_terminal_fence_order2_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(),
+fn stream_terminal_fence_order2_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
     Error] waits {
     let mut svc_a = stream_elect_service(s, tasks, r, 81, 4)?
     stream_unhold_make_place(s, tasks, r)?
@@ -199,11 +199,11 @@ fn bucket_stream_zombie_election(c: Clock, r: Random, tasks: Tasks) -> Result[()
     // Hold #4 until A''s election (PUT reg #3) has applied.
     list.push(mut holds, std.sim.s3.Hold(method: "GET", key: clone(reg), from: 4, count: 1,
         until: Applied("PUT", clone(reg), 3), then: Apply))
-    let mut s_spec = bucket_sim_spec(123)
+    let mut s_spec = std.sim.bucket.spec(123)
     s_spec.holds = take holds
-    let s = bucket_sim(tasks, c, take s_spec)
+    let s = std.sim.bucket.start(tasks, c, take s_spec)
     let outcome = stream_zombie_election_run(s, tasks, r)
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     outcome?
     let (reg_puts, reg_applied) = stream_law_puts(report, reg)
     if reg_puts != 3 || reg_applied != 3 {
@@ -212,7 +212,8 @@ fn bucket_stream_zombie_election(c: Clock, r: Random, tasks: Tasks) -> Result[()
     Ok(())
 }
 
-fn stream_zombie_election_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+fn stream_zombie_election_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
+    Error] waits {
     let mut svc_a = stream_elect_service(s, tasks, r, 81, 4)?
     stream_unhold_make_place(s, tasks, r)?
     let mut a = stream_unhold_open_attached(s, tasks, r, mut svc_a, 85)?

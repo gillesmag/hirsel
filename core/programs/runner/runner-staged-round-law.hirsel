@@ -492,30 +492,17 @@ fn staged_socket_trial(take opened: store.Db, random: Random, tasks: Tasks, tria
 fn staged_latched_trial(real: Clock, random: Random, tasks: Tasks, staged: bool,
     trace_sink: Telemetry) -> Result[Bytes, String] waits {
     let seed = 61u64
-    let address = std.net.localhost(8080u16)
-    let mut network = std.sim.net.new(std.sim.net.defaults())
-    let mut peers: List[Ip] = list.with_capacity(1u64)
-    list.push(mut peers, address.ip)
-    std.sim.net.resolve_as(mut network, "bucket.s3.test", take peers)
-    let key_bytes: Inline[u8, 32] =[219, 184, 147, 172, 192, 16, 150, 73, 24, 241, 253, 67, 58, 221,
-        135, 199, 14, 139, 13, 182, 190, 48, 193, 251, 234, 254, 250, 94, 198, 186, 131, 120]
-    let mut signing: Bytes = list.with_capacity(32u64)
-    let _ = bytebuf.append_inline(mut signing, key_bytes, 0u64, 32u64)
-    let verify = result.unwrap(secret.seal(take signing, "verify"))
-    let mut head_holds: List[std.sim.s3.Hold] = list.with_capacity(1u64)
-    list.push(mut head_holds, std.sim.s3.Hold(method: "PUT", key: "head", from: 7u64, count: 1u64,
+    let mut spec = std.sim.bucket.spec(seed)
+    list.push(mut spec.holds, std.sim.s3.Hold(method: "PUT", key: "head", from: 7u64, count: 1u64,
         until: Requested("GET", "release-l61", 1u64), then: Apply))
-    let config = std.sim.s3.Config(address, cut: None, network: take network, after_resolve: None,
-        credential: "AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request",
-        signing_key: take verify, faults: list.new(), holds: take head_holds, exists_status: 412,
-        fragment_bytes: 4096, max_body: 1048576)
+    spec.max_body = 1048576u64
+    spec.server_bytes = 16777216u64
     let (take virtual, time) = std.sim.world.new(seed, 0u64, 1369353600000u64)
     let (control, commands): (Sender[StagedClockCommand], Receiver[StagedClockCommand]) =
         channel.new(1u64)
     let driver = task.spawn(tasks, bytes 65536u64, StagedClock(world: take virtual,
         commands: take commands, real), staged_clock)
-    let (endpoint, take sim) = std.sim.s3.start_service(tasks, take config, std.sim.world.plan(
-        seed), time, 1048576u64, 16777216u64)
+    let (endpoint, take sim) = std.sim.bucket.serve(tasks, time, take spec)
     let mut world = result.unwrap(store.level_world(tasks, time, list.new(), 1048576u64))
     let authority = store.sim_authority(sim_release_client(endpoint, time, tasks, random),
         sim_release_levels(), result.unwrap(store.level_sync(mut world)), 30000u64)
@@ -568,30 +555,17 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     trace_sink: Telemetry) -> Result[(), String] waits {
     // --- Arm 1: sim@1 bucket with S3 PUT head #7 latch (E1 + F5) ---
     let seed = 9161u64
-    let address = std.net.localhost(8080u16)
-    let mut network = std.sim.net.new(std.sim.net.defaults())
-    let mut peers: List[Ip] = list.with_capacity(1u64)
-    list.push(mut peers, address.ip)
-    std.sim.net.resolve_as(mut network, "bucket.s3.test", take peers)
-    let key_bytes: Inline[u8, 32] =[219, 184, 147, 172, 192, 16, 150, 73, 24, 241, 253, 67, 58, 221,
-        135, 199, 14, 139, 13, 182, 190, 48, 193, 251, 234, 254, 250, 94, 198, 186, 131, 120]
-    let mut signing: Bytes = list.with_capacity(32u64)
-    let _ = bytebuf.append_inline(mut signing, key_bytes, 0u64, 32u64)
-    let verify = result.unwrap(secret.seal(take signing, "verify"))
-    let mut head_holds: List[std.sim.s3.Hold] = list.with_capacity(1u64)
-    list.push(mut head_holds, std.sim.s3.Hold(method: "PUT", key: "head", from: 7u64, count: 1u64,
+    let mut spec = std.sim.bucket.spec(seed)
+    list.push(mut spec.holds, std.sim.s3.Hold(method: "PUT", key: "head", from: 7u64, count: 1u64,
         until: Requested("GET", "release-l91", 1u64), then: Apply))
-    let config = std.sim.s3.Config(address, cut: None, network: take network, after_resolve: None,
-        credential: "AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request",
-        signing_key: take verify, faults: list.new(), holds: take head_holds, exists_status: 412,
-        fragment_bytes: 4096, max_body: 1048576)
+    spec.max_body = 1048576u64
+    spec.server_bytes = 16777216u64
     let (take virtual, sim_time) = std.sim.world.new(seed, 0u64, 1369353600000u64)
     let (control, clock_cmds): (Sender[StagedClockCommand], Receiver[StagedClockCommand]) =
         channel.new(1u64)
     let driver = task.spawn(tasks, bytes 65536u64, StagedClock(world: take virtual,
         commands: take clock_cmds, real), staged_clock)
-    let (endpoint, take sim) = std.sim.s3.start_service(tasks, take config, std.sim.world.plan(
-        seed), sim_time, 1048576u64, 16777216u64)
+    let (endpoint, take sim) = std.sim.bucket.serve(tasks, sim_time, take spec)
     let mut world = result.unwrap(store.level_world(tasks, sim_time, list.new(), 1048576u64))
     let authority = store.sim_authority(sim_release_client(endpoint, sim_time, tasks, random),
         sim_release_levels(), result.unwrap(store.level_sync(mut world)), 30000u64)

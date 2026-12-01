@@ -13,7 +13,7 @@ fn exit_open_opts(create: bool, group_commits: u32) -> OpenPlan {
     o
 }
 
-fn exit_open_attached_op(s: BucketSim, tasks: Tasks, r: Random, mut svc: JournalService,
+fn exit_open_attached_op(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random, mut svc: JournalService,
     host_name: String, seed: u64, place_prefix: String, create: bool, group_commits: u32,
     op_ms: u64) -> Result[Db, Error] waits {
     let slot = journal_slot(mut svc)?
@@ -26,7 +26,7 @@ fn exit_open_attached_op(s: BucketSim, tasks: Tasks, r: Random, mut svc: Journal
     }
 }
 
-fn exit_open_attached(s: BucketSim, tasks: Tasks, r: Random, mut svc: JournalService,
+fn exit_open_attached(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random, mut svc: JournalService,
     host_name: String, seed: u64, place_prefix: String, create: bool, group_commits: u32) -> Result[
     Db, Error] waits {
     exit_open_attached_op(s, tasks, r, mut svc, host_name, seed, place_prefix, create,
@@ -60,14 +60,14 @@ fn bucket_stream_exits_and_sealed_cursor(d: Dir, c: Clock, r: Random, tasks: Tas
     Error] waits {
     let s = df_complete_expired_sim(tasks, c, 9098)
     let outcome = exit_l90_e_export_run(d, s, tasks, c, r)
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     outcome?
     bucket_law_head_history(report)?
     exit_l90_e_sealed_cursor_crash(c, r, tasks)
 }
 
-fn exit_l90_e_export_run(d: Dir, s: BucketSim, tasks: Tasks, c: Clock, r: Random) -> Result[(),
-    Error] waits {
+fn exit_l90_e_export_run(d: Dir, s: std.sim.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) ->
+    Result[(), Error] waits {
     let sid_clean = HostStreamId(hi: 0x4142434445464748, lo: 0x494a4b4c4d4e4f50)
     let mut svc_clean = df_start_service_host(s, tasks, r, "spare.test", 601, sid_clean, 10, 0,
         DF_OP_MS)?
@@ -178,11 +178,11 @@ fn exit_l90_e_sealed_cursor_crash(c: Clock, r: Random, tasks: Tasks) -> Result[(
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: string.from("p4/head"), from: 6,
         count: 4, until: At(0), then: Drop))
-    let mut s_spec = bucket_sim_spec(9099)
+    let mut s_spec = std.sim.bucket.spec(9099)
     s_spec.holds = take holds
-    let s = bucket_sim(tasks, c, take s_spec)
+    let s = std.sim.bucket.start(tasks, c, take s_spec)
     let outcome = exit_l90_e_crash_run(s, tasks, r)
-    let report = bucket_sim_report(take s)
+    let report = std.sim.bucket.finish(take s)
     outcome?
     bucket_law_head_history(report)
 }
@@ -194,7 +194,8 @@ fn exit_settle_sealed(mut db: Db) -> Result[host_stream.SettleOutcome, Error] wa
     failure_result_from_rep(take outcome)
 }
 
-fn exit_l90_e_crash_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+fn exit_l90_e_crash_run(s: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
+    Error] waits {
     let mut svc = df_start_service_host(s, tasks, r, "s3.test", 701, df_sid_a(), 10, 0, DF_OP_MS)?
     // Epoch 1: create table and commit rows 1 & 2 (will need 2 GROUP entries under group_commits=1).
     let mut e1 = exit_open_attached(s, tasks, r, mut svc, "s3.test", 702, string.from("p4/"), true,
@@ -285,9 +286,9 @@ fn bucket_stream_cancelled_settle_joins_worker(c: Clock, tasks: Tasks, r: Random
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     list.push(mut holds, std.sim.s3.Hold(method: "GET", key: string.from(batch_key), from: 1,
         count: 1, until: Requested("GET", "settle-cancel-release", 1), then: Apply))
-    let mut sim_spec = bucket_sim_spec(3267)
+    let mut sim_spec = std.sim.bucket.spec(3267)
     sim_spec.holds = take holds
-    let sim = bucket_sim(tasks, c, take sim_spec)
+    let sim = std.sim.bucket.start(tasks, c, take sim_spec)
     let mut service = stream_unhold_service(sim, tasks, r, 4)?
     stream_unhold_make_place(sim, tasks, r)?
     let mut place = stream_unhold_open_attached(sim, tasks, r, mut service, 85)?
@@ -308,6 +309,6 @@ fn bucket_stream_cancelled_settle_joins_worker(c: Clock, tasks: Tasks, r: Random
     }
     failure_result_from_rep(object_writer.join_worker_law(take worker))?
     close_journal_service(take service)?
-    let _ = bucket_sim_report(take sim)
+    let _ = std.sim.bucket.finish(take sim)
     Ok(())
 }

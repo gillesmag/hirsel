@@ -116,7 +116,7 @@ fn csim_pack_barrier_refusal(tasks: Tasks, c: Clock, site: u64, op: String) -> R
 fn test_direct_blob_bucket_idle_retirement(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     let mut keys: List[String] = list.with_capacity(2)
     for round in 0u64 .. 2 {
-        let sim = bucket_sim(tasks, c, bucket_sim_spec(2357))
+        let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(2357))
         let r = provide.random(1339)
         let mut db = open_authority_funded(tasks, bucket_law_authority(sim, tasks, "s3.test", 241)?,
             sim.time, r, bucket_law_options(true)) ?=> |denied| clone(denied.error)
@@ -164,7 +164,7 @@ fn test_direct_blob_bucket_idle_retirement(c: Clock, tasks: Tasks) -> Result[(),
         }
         close(take db)?
         drop(take client)
-        let report = bucket_sim_report(take sim)
+        let report = std.sim.bucket.finish(take sim)
         if round == 1 {
             let mut removed = false
             for request in report.requests {

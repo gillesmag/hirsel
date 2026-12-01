@@ -264,8 +264,8 @@ fn journal_test_backup_restore(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
     deploy_result(close(take db))
 }
 
-fn bucket_backup_restore_body(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: BucketSim) -> Result[
-    (), DeployError] waits {
+fn bucket_backup_restore_body(d: Dir, c: Clock, r: Random, tasks: Tasks,
+    sim: std.sim.bucket.Bucket) -> Result[(), DeployError] waits {
     let target = disk_test_directory(d)
     let restored = disk_test_directory(d)
     let mut bucket_options = bucket_law_options(true)
@@ -328,7 +328,7 @@ fn bucket_backup_restore_body(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: Bu
 @test
 fn bucket_test_backup_restore_full_scan(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     DeployError] waits {
-    let sim = bucket_sim(tasks, c, bucket_sim_spec(20263))
+    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(20263))
     let outcome = bucket_backup_restore_body(d, c, r, tasks, sim)
     let _ = bucket_law_finish(take sim)
     outcome

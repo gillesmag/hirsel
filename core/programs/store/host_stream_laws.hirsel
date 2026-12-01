@@ -67,9 +67,9 @@ fn report_law_open(endpoint: std.sim.s3.Endpoint, c: Clock, tasks: Tasks, r: Ran
 
 fn report_law_client(c: Clock, tasks: Tasks, r: Random) -> Result[(std.object.Client, Task[
     std.sim.s3.Report]), types.Failure] waits {
-    let mut spec = store.bucket_sim_spec(3134)
+    let mut spec = std.sim.bucket.spec(3134)
     spec.server_bytes = 4194304
-    let (endpoint, take server) = store.bucket_sim_server(tasks, c, take spec)
+    let (endpoint, take server) = std.sim.bucket.serve(tasks, c, take spec)
     let client = report_law_open(endpoint, c, tasks, r, "")?
     Ok((take client, take server))
 }
@@ -264,10 +264,10 @@ fn hold_law_cancellation(real: Clock, tasks: Tasks, r: Random, point: HoldCancel
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     list.push(mut holds, std.sim.s3.Hold(method: string.from(method), key: string.from(key_held),
         from: request, count: 1, until: Requested("GET", "release", 1), then))
-    let mut sim_spec = store.bucket_sim_spec(3134)
+    let mut sim_spec = std.sim.bucket.spec(3134)
     sim_spec.holds = take holds
     sim_spec.server_bytes = 4194304
-    let sim = store.bucket_sim(tasks, real, take sim_spec)
+    let sim = std.sim.bucket.start(tasks, real, take sim_spec)
     let c = sim.time
     let endpoint = sim.endpoint
     let mut observer = report_law_open(endpoint, c, tasks, r, "")?
@@ -308,7 +308,7 @@ fn hold_law_cancellation(real: Clock, tasks: Tasks, r: Random, point: HoldCancel
         fail("cancellation disposed of the wrong register token")
     }
     let _ = take observer
-    let report = store.bucket_sim_report(take sim)
+    let report = std.sim.bucket.finish(take sim)
     if point != HIssued {
         let mut attempted = 0u64
         for request_seen in report.requests {
@@ -359,9 +359,9 @@ fn bucket_stream_hold_cleanup_admission(c: Clock, tasks: Tasks, r: Random) -> Re
 @test
 fn bucket_stream_hold_requires_evidence(real: Clock, tasks: Tasks, r: Random) -> Result[(),
     types.Failure] waits {
-    let mut sim_spec = store.bucket_sim_spec(3134)
+    let mut sim_spec = std.sim.bucket.spec(3134)
     sim_spec.server_bytes = 4194304
-    let sim = store.bucket_sim(tasks, real, take sim_spec)
+    let sim = std.sim.bucket.start(tasks, real, take sim_spec)
     let c = sim.time
     let endpoint = sim.endpoint
     let mut observer = report_law_open(endpoint, c, tasks, r, "")?
@@ -383,7 +383,7 @@ fn bucket_stream_hold_requires_evidence(real: Clock, tasks: Tasks, r: Random) ->
     }
     let (take returned, _, _) = hold_release(take claimant, ReleaseRefused)
     let _ = take returned
-    let report = store.bucket_sim_report(take sim)
+    let report = std.sim.bucket.finish(take sim)
     for request in report.requests {
         if request.method == "PUT" && request.key != key {
             fail("a full register let the claimant attempt TERM or H")
@@ -411,10 +411,10 @@ fn bucket_stream_ambiguous_hold_is_abandoned(real: Clock, tasks: Tasks, r: Rando
         until: At(1000000), then: ApplyLoseReply))
     list.push(mut holds, std.sim.s3.Hold(method: "GET", key: string.from(key), from: 2, count: 8,
         until: At(2500000000), then: Apply))
-    let mut sim_spec = store.bucket_sim_spec(3134)
+    let mut sim_spec = std.sim.bucket.spec(3134)
     sim_spec.holds = take holds
     sim_spec.server_bytes = 4194304
-    let sim = store.bucket_sim(tasks, real, take sim_spec)
+    let sim = std.sim.bucket.start(tasks, real, take sim_spec)
     let c = sim.time
     let endpoint = sim.endpoint
     let mut initial = report_law_open(endpoint, c, tasks, r, "")?
@@ -432,7 +432,7 @@ fn bucket_stream_ambiguous_hold_is_abandoned(real: Clock, tasks: Tasks, r: Rando
         fail("the ambiguous Hold escaped into the claim path")
     }
     let _ = take fresh
-    let report = store.bucket_sim_report(take sim)
+    let report = std.sim.bucket.finish(take sim)
     let Some(register) = map.get(report.objects, key) else {
         fail("the fixture register disappeared")
     }
@@ -452,10 +452,10 @@ fn bucket_stream_delayed_hold_stays_unknown(real: Clock, tasks: Tasks, r: Random
     let mut holds: List[std.sim.s3.Hold] = list.with_capacity(1)
     list.push(mut holds, std.sim.s3.Hold(method: "PUT", key: string.from(key), from: 2, count: 1,
         until: Requested("GET", "late-hold", 1), then: Apply))
-    let mut sim_spec = store.bucket_sim_spec(3134)
+    let mut sim_spec = std.sim.bucket.spec(3134)
     sim_spec.holds = take holds
     sim_spec.server_bytes = 4194304
-    let sim = store.bucket_sim(tasks, real, take sim_spec)
+    let sim = std.sim.bucket.start(tasks, real, take sim_spec)
     let c = sim.time
     let endpoint = sim.endpoint
     let mut witness = report_law_open(endpoint, c, tasks, r, "")?
@@ -493,7 +493,7 @@ fn bucket_stream_delayed_hold_stays_unknown(real: Clock, tasks: Tasks, r: Random
         fail("the delayed Hold did not apply")
     }
     let _ = (take dispatched, take release)
-    let report = store.bucket_sim_report(take sim)
+    let report = std.sim.bucket.finish(take sim)
     let Some(register) = map.get(report.objects, key) else {
         fail("the fixture register disappeared")
     }

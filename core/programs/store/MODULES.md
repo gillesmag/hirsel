@@ -819,7 +819,7 @@ Notes:
 ### 9.1 Placement (`PROG-4`)
 
 - A test assigned to module `M` sees only `M`'s private members.
-- Mixed and end-to-end laws (`store_format14_laws`, `bucket_stream_claim_laws`, `BucketSim`/`Db` fixtures) stay in `"store"`.
+- Mixed and end-to-end laws (`store_format14_laws`, `bucket_stream_claim_laws`, `std.sim.bucket.Bucket`/`Db` fixtures) stay in `"store"`.
 - A pure single-module white-box assertion splits by declaration into a test file of the owning module, and its `[tests.runs]` key is updated.
 - Literal corpus bytes stay literal.
 - Exact admission numbers (`L90-Q4`, `L70`, `L85`, `L92`/`L93`) stay exact.

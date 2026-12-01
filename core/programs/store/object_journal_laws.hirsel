@@ -1,12 +1,12 @@
 @test
 fn bucket_fetch_parts_uses_spare_capacity(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = bucket_sim(tasks, c, bucket_sim_spec(123))
+    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(123))
     let checked = check_fetch_parts(sim, tasks)
     let _ = bucket_law_finish(take sim)
     checked
 }
 
-fn check_fetch_parts(sim: BucketSim, tasks: Tasks) -> Result[(), Error] waits {
+fn check_fetch_parts(sim: std.sim.bucket.Bucket, tasks: Tasks) -> Result[(), Error] waits {
     let mut client = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 2)?
     let due = std.object.deadline_after_ms(client, BUCKET_LAW_OP_MS)
     let (saved, _) = std.object.store(mut client, "parts", clone(b"abcdefg"), due)
@@ -27,7 +27,8 @@ fn check_fetch_parts(sim: BucketSim, tasks: Tasks) -> Result[(), Error] waits {
     Ok(())
 }
 
-fn object_group_law(tasks: Tasks, r: Random, sim: BucketSim) -> Result[(), Error] waits {
+fn object_group_law(tasks: Tasks, r: Random, sim: std.sim.bucket.Bucket) -> Result[(),
+    Error] waits {
     let first_client = bucket_law_client_with(sim, tasks, "s3.test", 1, true)?
     let mut source = history.history_reader(take first_client, 0)
     let mut workspace = failure_result_from_rep(history.history_buffers(1024))?
@@ -79,13 +80,14 @@ fn object_group_law(tasks: Tasks, r: Random, sim: BucketSim) -> Result[(), Error
 
 @test
 fn bucket_test_m2_object_journal(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = bucket_sim(tasks, c, bucket_sim_spec(123))
+    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(123))
     let grouped = object_group_law(tasks, r, sim)
     let _ = bucket_law_finish(take sim)
     grouped
 }
 
-fn object_writer_law(c: Clock, r: Random, tasks: Tasks, sim: BucketSim) -> Result[(), Error] waits {
+fn object_writer_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket) -> Result[(),
+    Error] waits {
     let first = bucket_law_https_client(sim, tasks, "s3.test", 1)?
     let mut options = object_law_options(0)
     options.group_bytes = 65536
@@ -152,14 +154,14 @@ fn object_writer_law(c: Clock, r: Random, tasks: Tasks, sim: BucketSim) -> Resul
 
 @test
 fn bucket_test_m2_object_writer(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = bucket_sim(tasks, c, bucket_sim_spec(422))
+    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(422))
     let outcome = object_writer_law(c, r, tasks, sim)
     let _ = bucket_law_finish(take sim)
     outcome
 }
 
-fn object_fresh_holder_law(c: Clock, r: Random, tasks: Tasks, sim: BucketSim) -> Result[(),
-    Error] waits {
+fn object_fresh_holder_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket) -> Result[
+    (), Error] waits {
     let first = bucket_law_client_with(sim, tasks, "s3.test", 1, true)?
     let mut options = object_law_options(0)
     options.group_bytes = 65536
@@ -206,7 +208,7 @@ fn object_fresh_holder_law(c: Clock, r: Random, tasks: Tasks, sim: BucketSim) ->
 
 @test
 fn bucket_test_m2_fresh_holder(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = bucket_sim(tasks, c, bucket_sim_spec(77))
+    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(77))
     let outcome = object_fresh_holder_law(c, r, tasks, sim)
     let _ = bucket_law_finish(take sim)
     outcome
@@ -226,7 +228,7 @@ fn reclaim_barrier(db: Db) -> Result[(), Error] waits {
     execution
 }
 
-fn object_reclaim_law(c: Clock, r: Random, tasks: Tasks, sim: BucketSim) -> Result[(),
+fn object_reclaim_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket) -> Result[(),
     Error] waits {
     let client = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 1)?
     let mut witness = bucket_law_client_lanes(sim, tasks, "s3.test", 2, true, 1)?
@@ -280,7 +282,7 @@ fn object_reclaim_law(c: Clock, r: Random, tasks: Tasks, sim: BucketSim) -> Resu
 
 @test
 fn bucket_test_m2_reclaim_execution(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = bucket_sim(tasks, c, bucket_sim_spec(534))
+    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(534))
     let reclaimed = object_reclaim_law(c, r, tasks, sim)
     let _ = bucket_law_finish(take sim)
     reclaimed
@@ -304,8 +306,8 @@ fn journal_turn(db: Db) -> Result[bool, Error] waits {
 // The bucket drops every attempt of the first DELETE of a dead entry, so
 // the first reclaim pass fails. The pass must stay pending and run again on
 // the journal's next turn, without another cut.
-fn object_reclaim_retry_law(c: Clock, r: Random, tasks: Tasks, sim: BucketSim, orphan: String) ->
-    Result[(String, String), Error] waits {
+fn object_reclaim_retry_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket,
+    orphan: String) -> Result[(String, String), Error] waits {
     let client = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 1)?
     let mut witness = bucket_law_client_lanes(sim, tasks, "s3.test", 2, true, 1)?
     let mut options = object_law_options(1)
@@ -368,9 +370,9 @@ fn bucket_test_m2_reclaim_retry(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     let mut holds: List[std.sim.s3.Hold] = list.new()
     list.push(mut holds, std.sim.s3.Hold(method: "DELETE", key: clone(orphan), from: 1,
         count: RECLAIM_DELETE_ATTEMPTS, until: At(0), then: Drop))
-    let mut sim_spec = bucket_sim_spec(535)
+    let mut sim_spec = std.sim.bucket.spec(535)
     sim_spec.holds = take holds
-    let sim = bucket_sim(tasks, c, take sim_spec)
+    let sim = std.sim.bucket.start(tasks, c, take sim_spec)
     let outcome = object_reclaim_retry_law(c, r, tasks, sim, orphan)
     let report = bucket_law_finish(take sim)
     let (dead_checkpoint, dead_manifest) = outcome?
@@ -393,8 +395,8 @@ fn sweep_fixture_name(epoch: u64, digest: u64) -> String {
     history.history_key("e-", pages.HistoryRef(seq: 1, epoch, len: 1, digest))
 }
 
-fn object_sweep_cursor_law(c: Clock, r: Random, tasks: Tasks, sim: BucketSim) -> Result[(),
-    Error] waits {
+fn object_sweep_cursor_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket) -> Result[
+    (), Error] waits {
     let mut options = object_law_options(1)
     options.group_bytes = 65536
     options.head_poll_ms = 10000
@@ -460,7 +462,7 @@ fn object_sweep_cursor_law(c: Clock, r: Random, tasks: Tasks, sim: BucketSim) ->
 
 @test
 fn bucket_test_m2_sweep_cursor(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = bucket_sim(tasks, c, bucket_sim_spec(589))
+    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(589))
     let outcome = object_sweep_cursor_law(c, r, tasks, sim)
     let _ = bucket_law_finish(take sim)
     outcome
@@ -470,8 +472,8 @@ fn pending_pack_name(seq: u64, epoch: u64) -> String {
     history.history_key("p-", pages.HistoryRef(seq, epoch, len: 0, digest: seq))
 }
 
-fn object_reclaim_upload_law(c: Clock, r: Random, tasks: Tasks, sim: BucketSim) -> Result[(),
-    Error] waits {
+fn object_reclaim_upload_law(c: Clock, r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket) ->
+    Result[(), Error] waits {
     let client = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 1)?
     let mut options = object_law_options(1)
     options.group_bytes = 65536
@@ -501,7 +503,7 @@ fn object_reclaim_upload_law(c: Clock, r: Random, tasks: Tasks, sim: BucketSim) 
 
 @test
 fn bucket_test_m2_reclaim_uploads(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let sim = bucket_sim(tasks, c, bucket_sim_spec(2009))
+    let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(2009))
     let outcome = object_reclaim_upload_law(c, r, tasks, sim)
     let report = bucket_law_finish(take sim)
     outcome?
@@ -519,8 +521,8 @@ fn retention_witness_options() -> OpenPlan {
     take options
 }
 
-fn object_retention_witness_law(r: Random, tasks: Tasks, sim: BucketSim, options: OpenPlan,
-    plan: FollowerPlan) -> Result[(), Error] waits {
+fn object_retention_witness_law(r: Random, tasks: Tasks, sim: std.sim.bucket.Bucket,
+    options: OpenPlan, plan: FollowerPlan) -> Result[(), Error] waits {
     let connected = bucket_law_client_lanes(sim, tasks, "s3.test", 811, true, 1)?
     let mut writer = open_authority_funded(tasks, object_authority(take connected, "bucket",
         BUCKET_LAW_OP_MS), sim.time, r, options) ?=> |Refusal(error: take problem, ..)| take problem
@@ -598,7 +600,7 @@ fn bucket_test_m2_retention_witness(d: Dir, c: Clock, r: Random, tasks: Tasks, s
     let fixture_bytes = order.max(bucket_law_fixture_bytes(witness_plan, 1),
         bucket_law_fixture_bytes(case_plan, 1))
     let outcome = bucket_law_admitted(bound bytes fixture_bytes {
-        let sim = bucket_sim(tasks, c, bucket_sim_spec(seed))
+        let sim = std.sim.bucket.start(tasks, c, std.sim.bucket.spec(seed))
         let observed = object_retention_witness_law(r, tasks, sim, witness_options, witness_plan)
         let report = bucket_law_finish(take sim)
         observed?
@@ -864,8 +866,8 @@ fn retention_writes(mut client: std.object.Client, fixture: RetentionFixture, de
     witness_publish(mut client, old.head, declaration, Match(tag), due)
 }
 
-fn retention_writer(sim: BucketSim, tasks: Tasks, r: Random, case: RetentionCase, pack_name: String,
-    mut witness: std.object.Client, until: u64) -> Result[(), Error] waits {
+fn retention_writer(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, case: RetentionCase,
+    pack_name: String, mut witness: std.object.Client, until: u64) -> Result[(), Error] waits {
     let client = bucket_law_client_with(sim, tasks, "s3.test", 93, true)?
     let mut opts = bucket_order_options(false)
     opts.retain = match case {
@@ -928,9 +930,9 @@ fn retention_case_run(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, case
     let base = retention_base(id)?
     let fixture = retention_fixture(d, base.head)?
     let holds = retention_case_holds(case, fixture)
-    let mut sim_spec = bucket_sim_spec(seed)
+    let mut sim_spec = std.sim.bucket.spec(seed)
     sim_spec.holds = take holds
-    let sim = bucket_sim(tasks, c, take sim_spec)
+    let sim = std.sim.bucket.start(tasks, c, take sim_spec)
     let mut inspector = bucket_law_client_with(sim, tasks, "s3.test", 90, true)?
     let due = std.object.deadline_after_ms(inspector, BUCKET_LAW_OP_MS)
     let metadata = failure_result_from_rep(history.history_config_bytes(

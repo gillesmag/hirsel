@@ -15,7 +15,7 @@ fn la14_observe(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, existing
     let sim = df_complete_expired_sim(tasks, c, 346801)
     let mut cold_keys: Map[String, u8] = map.new()
     let checked = la14_directory(d, c, sim, r, tasks, out, mut cold_keys, existing)
-    let report = bucket_sim_report(take sim)
+    let report = std.sim.bucket.finish(take sim)
     checked?
     let mut mounting = false
     let mut reading = false
@@ -92,8 +92,8 @@ fn la14_observe(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, existing
     Ok(())
 }
 
-fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out: Stdout,
-    mut cold_keys: Map[String, u8], existing: bool) -> Result[(), DeployError] waits {
+fn la14_directory(d: Dir, c: Clock, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks,
+    out: Stdout, mut cold_keys: Map[String, u8], existing: bool) -> Result[(), DeployError] waits {
     let src = disk_test_directory(d)
     let dst = disk_test_directory(d)
     let opts = deploy_result(l96_tiered_options(182375272, 65536, 500))?

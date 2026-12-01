@@ -4,8 +4,8 @@
 //   L-A6 (stale archiver fenced on holder/binding change, no overwrite/splice/receipt unlink)
 //   L-A1 unit order (a step inside a cut still publishes that cut's base)
 //   Real TLA+ archive/gap trace emitter for proofs/store/check_proofs.py --trace-only.
-fn arch_law_sink_client(s: BucketSim, tasks: Tasks, seed: u64, prefix: String) -> Result[
-    std.object.Client, Error] waits {
+fn arch_law_sink_client(s: std.sim.bucket.Bucket, tasks: Tasks, seed: u64, prefix: String) ->
+    Result[std.object.Client, Error] waits {
     df_client_host(s.endpoint, s.time, tasks, "spare.test", seed, prefix, 2)
 }
 
@@ -95,13 +95,13 @@ fn test_la1_named_after_stored_and_no_relisting(d: Dir, c: Clock, r: Random, tas
     // Separate request logs let us check that the sink never receives a LIST.
     let sink_sim = df_complete_expired_sim(tasks, c, 33271)
     let uncut = bucket_law_wire_cut(0xffffffffffffffffu64, false)
-    let mut bucket_spec = bucket_sim_spec(33272)
+    let mut bucket_spec = std.sim.bucket.spec(33272)
     bucket_spec.cut = Some(uncut)
-    let (place_endpoint, take place_server) = bucket_sim_server(tasks, sink_sim.time,
+    let (place_endpoint, take place_server) = std.sim.bucket.serve(tasks, sink_sim.time,
         take bucket_spec)
     let outcome = la1_run(d, sink_sim, place_endpoint, tasks, r)
     let _ = result.unwrap(task.join(take place_server))
-    let sink_report = bucket_sim_report(take sink_sim)
+    let sink_report = std.sim.bucket.finish(take sink_sim)
     outcome?
     // Verify zero LIST requests were issued against the archive sink simulator.
     if arch_law_count_sink_lists(sink_report) != 0 {
@@ -110,8 +110,8 @@ fn test_la1_named_after_stored_and_no_relisting(d: Dir, c: Clock, r: Random, tas
     Ok(())
 }
 
-fn la1_run(d: Dir, sim: BucketSim, place_endpoint: std.sim.s3.Endpoint, tasks: Tasks, r: Random) ->
-    Result[(), Error] waits {
+fn la1_run(d: Dir, sim: std.sim.bucket.Bucket, place_endpoint: std.sim.s3.Endpoint, tasks: Tasks,
+    r: Random) -> Result[(), Error] waits {
     // --- Part 1: log@1 (Directory) A1, A2, A3, and j-<seq>-<from> conflict rules ---
     let dir1 = disk_test_directory(d)
     let opts = archive_hold_options(true)
@@ -339,11 +339,12 @@ fn test_la3_typed_gap_mandatory_and_attention(d: Dir, c: Clock, r: Random, tasks
     (), Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 33273)
     let outcome = la3_run(d, sim, tasks, c, r)
-    let _ = bucket_sim_report(take sim)
+    let _ = std.sim.bucket.finish(take sim)
     outcome
 }
 
-fn la3_run(d: Dir, sim: BucketSim, tasks: Tasks, c: Clock, r: Random) -> Result[(), Error] waits {
+fn la3_run(d: Dir, sim: std.sim.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> Result[(),
+    Error] waits {
     let dir1 = disk_test_directory(d)
     let opts = archive_hold_options(true)
     let sink1 = arch_law_sink_client(sim, tasks, 301, string.from("la3-dir/"))?
@@ -517,11 +518,12 @@ fn test_la6_stale_archiver_fenced(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 33276)
     let outcome = la6_run(d, sim, tasks, c, r)
-    let _ = bucket_sim_report(take sim)
+    let _ = std.sim.bucket.finish(take sim)
     outcome
 }
 
-fn la6_run(d: Dir, sim: BucketSim, tasks: Tasks, c: Clock, r: Random) -> Result[(), Error] waits {
+fn la6_run(d: Dir, sim: std.sim.bucket.Bucket, tasks: Tasks, c: Clock, r: Random) -> Result[(),
+    Error] waits {
     // --- Part 1: Directory detach/rebind fences stale binding 1 and preserves binding 2's receipts ---
     let dir1 = disk_test_directory(d)
     let opts = archive_hold_options(true)
@@ -657,12 +659,12 @@ fn test_archive_retention_trace(d: Dir, c: Clock, r: Random, tasks: Tasks, out: 
     (), Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 33279)
     let outcome = archive_trace_run(d, sim, tasks, c, r, out)
-    let _ = bucket_sim_report(take sim)
+    let _ = std.sim.bucket.finish(take sim)
     outcome
 }
 
-fn archive_trace_run(d: Dir, sim: BucketSim, tasks: Tasks, c: Clock, r: Random, out: Stdout) ->
-    Result[(), Error] waits {
+fn archive_trace_run(d: Dir, sim: std.sim.bucket.Bucket, tasks: Tasks, c: Clock, r: Random,
+    out: Stdout) -> Result[(), Error] waits {
     let dir1 = disk_test_directory(d)
     let opts = archive_hold_options(true)
     let sink1 = arch_law_sink_client(sim, tasks, 901, string.from("trace-sink/"))?
@@ -765,7 +767,7 @@ fn test_la1_step_inside_cut_publishes_base(d: Dir, c: Clock, r: Random, tasks: T
     Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 30018)
     let outcome = la1_inside_cut_run(d, sim, tasks, r)
-    let _ = bucket_sim_report(take sim)
+    let _ = std.sim.bucket.finish(take sim)
     outcome
 }
 
@@ -784,7 +786,8 @@ fn la1_inside_cut_settle(r: Random, src: Dir, id: StoreId, mut sink: std.object.
     fail("L-A1 unit order: the archive did not settle")
 }
 
-fn la1_inside_cut_run(d: Dir, sim: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+fn la1_inside_cut_run(d: Dir, sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
+    Error] waits {
     let src = disk_test_directory(d)
     let mut db = open_funded(tasks, src, sim.time, r, archive_hold_options(true))?
     let rows = archive_hold_table(mut db)?

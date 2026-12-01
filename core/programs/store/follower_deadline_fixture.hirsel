@@ -359,7 +359,7 @@ fn follower_deadline_trial(r: Random, tasks: Tasks, on_read: bool) -> Result[(),
 // two head GETs.
 // The bound's source: STORE §12.10 names no follower poll interval, so the
 // interval is `at_least`'s object poll, 10 ms (store-followers.hirsel), and the
-// heal model is bucket_sim's: `std.sim.net` latency 0 and an empty fault
+// heal model is std.sim.bucket's: `std.sim.net` latency 0 and an empty fault
 // list, so a request sent after the heal is answered at the virtual instant it
 // is sent. The first wait after the heal reads the head (§12.5 "Fresh": one
 // head GET plus the entries the follower lacks). If that read raced the heal,
