@@ -1,5 +1,8 @@
+#[path = "recording_build_native/record_only.rs"]
+mod record_only;
 #[path = "recording_build_native/network_settings.rs"]
 mod replay_network_settings;
+use record_only::{assert_record_archive_defines_record_only_symbols, record_only_symbol};
 
 // REPLAY-SPEC v2.3 R10: every executable carries its entry's code revision as
 // the 32-byte symbol `hirsel_code_revision`, which a Run tape's header records
@@ -133,6 +136,7 @@ pub fn main(a: Args, out: Stdout) -> Result[(), Exit] waits {
         .canonicalize()
         .unwrap();
     let recording = env_record_runtime();
+    assert_record_archive_defines_record_only_symbols(&recording);
     let profiling = root.join(std::env::var_os("HIRSEL_CORE_RT_PROF_ARCHIVE").unwrap());
     let observe = root.join(std::env::var_os("HIRSEL_CORE_RT_PROF_RECORD_ARCHIVE").unwrap());
     for (archive, prof, record) in [
@@ -236,13 +240,7 @@ pub fn main(a: Args, out: Stdout) -> Result[(), Exit] waits {
                     "RL1 recording entry: {tag}, recipe={use_recipe}"
                 );
                 if !recording_on {
-                    let leaked: Vec<_> = definitions()
-                        .filter(|name| {
-                            *name == "hirsel_core_os_replay"
-                                || name.contains("14hirsel_core_rt4tape")
-                                || name.contains("18hirsel_tape_format")
-                        })
-                        .collect();
+                    let leaked: Vec<_> = definitions().filter(|n| record_only_symbol(n)).collect();
                     assert!(
                         leaked.is_empty(),
                         "RL1 no recording runtime symbols: {tag}: {leaked:?}"
@@ -663,7 +661,7 @@ include!("recording_build_native/resolver_laws.rs");
 /// Step 8.1 (RL1): recording changes nothing. Across release, recording-off,
 /// and recording-on builds on both engines, stdout, exit status, cause sites,
 /// Capacity refusals, and Env visibility match. The release executable defines
-/// no `tape::` symbol and ignores `HIRSEL_RECORD`, the recording executable
+/// no record-only runtime symbol and ignores `HIRSEL_RECORD`, the recording executable
 /// does not embed any recording path, and `build --set build.recording=true` with a release
 /// runtime archive is refused before native emission.
 #[test]
@@ -681,6 +679,7 @@ fn rl1_recording_changes_nothing() {
         .canonicalize()
         .unwrap();
     let record_rt = PathBuf::from(env_record_runtime()).canonicalize().unwrap();
+    assert_record_archive_defines_record_only_symbols(&record_rt);
     let llvm = PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap());
 
     let cases: &[(&str, &str, u64, &[&str], bool)] = &[
@@ -763,17 +762,17 @@ pub fn main(out: Stdout) -> Result[(), Exit] {
             rel_opts.output = dir.path().join(format!("rl1-{name}-{backend:?}-rel"));
             let rel = product.build(&entry, &rel_opts).unwrap();
 
-            // Release executable must contain zero `tape::` symbols.
+            // Release executable must contain zero record-only runtime symbols.
             let rel_bytes = std::fs::read(&rel.executable).unwrap();
             let obj = object::File::parse(&*rel_bytes).unwrap();
-            let tape_syms: Vec<_> = obj
+            let record_syms: Vec<_> = obj
                 .symbols()
                 .filter_map(|s| s.name().ok().map(str::to_owned))
-                .filter(|n| n.contains("hirsel_core_rt4tape") || n.contains("tape::"))
+                .filter(|n| record_only_symbol(n))
                 .collect();
             assert!(
-                tape_syms.is_empty(),
-                "release binary has tape symbols: {tape_syms:?}"
+                record_syms.is_empty(),
+                "release binary has record-only symbols: {record_syms:?}"
             );
 
             // Release executable must ignore HIRSEL_RECORD.
