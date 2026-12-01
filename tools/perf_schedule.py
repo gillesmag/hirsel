@@ -191,12 +191,15 @@ class Schedule:
                     ORDER BY slot DESC, number DESC LIMIT 1
                 """, (job.suite, job.shard, job.host)).fetchone()
                 if previous and previous["state"] == "queued":
-                    # A waiting selection keeps its place. While the build of its SHA has not
-                    # started it follows the build SHA, so every waiting suite shares one build.
-                    waiting = json.loads(previous["payload"])
+                    # A waiting selection keeps its place and takes its job's current registration.
+                    # While the build of its SHA has not started it follows the build SHA, so
+                    # every waiting suite shares one build.
+                    waiting = asdict(job)
+                    self.db.execute("UPDATE dispatch_selection SET payload = ? WHERE number = ? AND payload != ?",
+                                    (json.dumps(waiting), previous["number"], json.dumps(waiting)))
                     address = build_address(previous["sha"], waiting["platform"], waiting["configuration"])
                     if (previous["sha"] != sha
-                            and set(waiting["targets"] + waiting["prepare"]) - self.artifacts(address).keys()
+                            and {*waiting["targets"], *waiting["prepare"]} - self.artifacts(address).keys()
                             and not self.db.execute("""
                                 SELECT 1 FROM dispatch_selection WHERE phase IN ('build', 'prepare')
                                 AND sha = ? AND state IN ('leased', 'running')

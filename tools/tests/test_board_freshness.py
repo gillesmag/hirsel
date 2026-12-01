@@ -206,7 +206,9 @@ class PerfScheduleLaw(unittest.TestCase):
 
         A selection refused for day starts runs on the job's fallback class at once; a job
         with no fallback, and a refusal that passes within the hour, wait on Boat. Boat is
-        asked again at the next slot."""
+        asked again at the next slot. A selection already waiting when its fallback is
+        registered takes it, as #1463 had to."""
+        from dataclasses import replace
         sys.path.insert(0, str(TOOLS))
         from perf_schedule import BACKOFF_SECONDS, Job, Schedule
 
@@ -255,6 +257,17 @@ class PerfScheduleLaw(unittest.TestCase):
             self.assertTrue(schedule.finish(resumed["awfy", "boat-zen5"]["id"], "deferred-capacity", now + 3601, busy))
             retried, _ = claimed(now + 3601 + BACKOFF_SECONDS)
             self.assertEqual(set(retried), {("awfy", "boat-zen5")})
+
+            structures = resumed["structures", "boat-zen5"]
+            self.assertTrue(schedule.finish(structures["id"], "deferred-capacity", now + 3700, out_of_starts))
+            registered = (jobs[0], replace(jobs[1], fallback=kiln))
+            schedule.select(sha, registered, now + 3701, {sha: 0}, canonical=())
+            again, _ = claimed(now + 3700 + BACKOFF_SECONDS)
+            self.assertEqual(set(again), {("structures", "boat-zen5")})
+            self.assertTrue(schedule.finish(again["structures", "boat-zen5"]["id"], "deferred-capacity",
+                                            now + 3800, out_of_starts))
+            late, _ = claimed(now + 3801)
+            self.assertEqual(set(late), {("structures", "i9-p-core")})
 
 
 class PerfBoardPageTest(unittest.TestCase):
