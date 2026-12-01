@@ -22,7 +22,9 @@ pub opaque type Declare {
     // The hops `evolve` stated, each until its table's declaration takes it.
     hops: List[DeclaredHop],
     // The tables `compact` named, each until its declaration takes it.
-    compacts: List[String]
+    compacts: List[String],
+    // The tables `seed_target` stated, in order; a seed's `owns` points into it.
+    targets: List[SeedTarget]
 }
 
 // One `evolve` hop (§1.2 "Evolving rows"), type-erased: `input` and `output`
@@ -65,7 +67,7 @@ fn new_declaration(mode: Mode, base: catalog.DeclarationBase, take plan: SchemaP
     Declare(mode: mode, inner: catalog.declaration_state(base), plan: take plan, tables: map.new(),
         indexes: map.new(), failed: false, conflict: None, versioned: versioned, verifying: None,
         projector_names: map.new(), projectors: list.new(), gone: list.new(), hops: list.new(),
-        compacts: list.new())
+        compacts: list.new(), targets: list.new())
 }
 
 fn declare_projector_name(mut d: Declare, name: String) -> Result[(), Error] {
@@ -746,6 +748,9 @@ fn complete_declaration(d: Declare) -> Result[(), Error] {
     for name in d.compacts {
         return Error(Undeclared(clone(name)))
     }
+    if let Some(name) = unowned_target(d) {
+        return Error(Undeclared(name))
+    }
     Ok(())
 }
 
@@ -780,6 +785,10 @@ pub fn refuse_undeclared(mut d: Declare) -> Result[(), Error] {
     }
     if list.len(stated) != 0 {
         return Error(Undeclared(clone(stated[0])))
+    }
+    if let Some(name) = unowned_target(d) {
+        refuse_statement(mut d.plan, TargetUnowned, name, None)
+        return Error(Undeclared(name))
     }
     Ok(())
 }
@@ -1004,7 +1013,7 @@ pub fn evolve[O: codec, N: codec, A](mut d: Declare, name: String, hop: StaticFn
     if d.failed {
         return Error(MigrationFault)
     }
-    stated_early(mut d, name)?
+    stated_early(mut d, name, HopLate)?
     let input_codec: std.codec.Codec[O] = std.codec.of()
     let output_codec: std.codec.Codec[N] = std.codec.of()
     let mut input: Bytes = list.new()
@@ -1053,7 +1062,7 @@ pub fn compact(mut d: Declare, name: String) -> Result[(), Error] {
     if d.failed {
         return Error(MigrationFault)
     }
-    stated_early(mut d, name)?
+    stated_early(mut d, name, HopLate)?
     for held in d.compacts {
         if held == name {
             return Ok(())
@@ -1063,8 +1072,9 @@ pub fn compact(mut d: Declare, name: String) -> Result[(), Error] {
     Ok(())
 }
 
-// An `evolve` or `compact` line below the declaration of its table (SE206).
-fn stated_early(mut d: Declare, name: String) -> Result[(), Error] {
+// An `evolve`, `compact`, `former_table` or `seed_target` line below the
+// declaration of its table (SE206, SE210).
+fn stated_early(mut d: Declare, name: String, take reason: RefusalReason) -> Result[(), Error] {
     let Some((_, id)) = stored_collection(d, name)? else {
         return Ok(())
     }
@@ -1072,7 +1082,7 @@ fn stated_early(mut d: Declare, name: String) -> Result[(), Error] {
         return Ok(())
     }
     d.failed = true
-    refuse_statement(mut d.plan, HopLate, name, Some(id))
+    refuse_statement(mut d.plan, take reason, name, Some(id))
     Error(Exists(failure_result_from_rep(catalog.named(name))?))
 }
 

@@ -1358,3 +1358,267 @@ fn test_evolve_build_boundaries(c: Clock, tasks: Tasks) -> Result[(), Error] wai
     }
     Ok(())
 }
+
+// EV-4 and EV-5 for seeds. `grants` maps a grant to its user; a seed fills
+// `owners`, one row per user, from it.
+fn sd_owner(mut out: Seed, owners: Target[u64, u64], _grant: u64, take user: u64) -> Result[(),
+    Error] {
+    emit(mut out, owners, user, user * 10)
+}
+
+// Emits the grant as the owner's value, so two grants of one user disagree.
+fn sd_clash(mut out: Seed, owners: Target[u64, u64], grant: u64, take user: u64) -> Result[(),
+    Error] {
+    emit(mut out, owners, user, grant)
+}
+
+fn sd_grants(mut d: Declare) -> Result[Table[u64, u64], Error] {
+    ev4_named(mut d, "grants")
+}
+
+fn sd_seeded(mut d: Declare, fold: StaticFn[fn(mut Seed, Target[u64, u64], u64, take u64) -> Result[
+    (), Error]]) -> Result[Table[u64, u64], Error] {
+    let grants = ev4_named(mut d, "grants")?
+    let owners = seed_target(mut d, "owners", std.codec.key_u64(), std.codec.of_u64())?
+    let mut filled: List[Owned] = list.new()
+    list.push(mut filled, owns(owners))
+    seed_from(mut d, "owners-from-grants", grants, filled, owners, fold)?
+    ev4_named(mut d, "owners")
+}
+
+fn sd_release(mut d: Declare) -> Result[Table[u64, u64], Error] {
+    sd_seeded(mut d, code.describe(sd_owner))
+}
+
+fn sd_conflicting(mut d: Declare) -> Result[Table[u64, u64], Error] {
+    sd_seeded(mut d, code.describe(sd_clash))
+}
+
+// The release before a second target was added: `owners` alone is stored.
+fn sd_owners_only(mut d: Declare) -> Result[(Table[u64, u64], Table[u64, u64]), Error] {
+    Ok((ev4_named(mut d, "grants")?, ev4_named(mut d, "owners")?))
+}
+
+fn sd_both(mut out: Seed, targets: (Target[u64, u64], Target[u64, u64]), _grant: u64,
+    take user: u64) -> Result[(), Error] {
+    emit(mut out, targets.0, user, user * 10)?
+    emit(mut out, targets.1, user, 1)
+}
+
+fn sd_two_targets(mut d: Declare) -> Result[Table[u64, u64], Error] {
+    let grants = ev4_named(mut d, "grants")?
+    let owners = seed_target(mut d, "owners", std.codec.key_u64(), std.codec.of_u64())?
+    let users = seed_target(mut d, "users", std.codec.key_u64(), std.codec.of_u64())?
+    let mut filled: List[Owned] = list.new()
+    list.push(mut filled, owns(owners))
+    list.push(mut filled, owns(users))
+    seed_from(mut d, "owners-from-grants", grants, filled, (owners, users), code.describe(sd_both))?
+    let _ = ev4_named(mut d, "users")?
+    ev4_named(mut d, "owners")
+}
+
+// `pairs` rekeyed from u64 to u32 through a former table.
+fn sd_rekey_row(mut out: Seed, pairs: Target[u32, u64], key: u64, take value: u64) -> Result[(),
+    Error] {
+    emit(mut out, pairs, int.truncate(key), value * 2)
+}
+
+fn sd_rekeyed(mut d: Declare) -> Result[Table[u32, u64], Error] {
+    let old = former_table(mut d, "pairs", std.codec.key_u64(), std.codec.of_u64())?
+    let pairs = seed_target(mut d, "pairs", std.codec.key_u32(), std.codec.of_u64())?
+    let mut filled: List[Owned] = list.new()
+    list.push(mut filled, owns(pairs))
+    seed_from_former(mut d, "pairs-by-u32", old, filled, pairs, code.describe(sd_rekey_row))?
+    let declared = declare_table(mut d, "pairs", std.codec.key_u32(), std.codec.of_u64())?
+    finish(mut d, take declared)
+}
+
+// The one seed build a plan holds, with its rows written, and no refusal.
+fn sd_one_build(plan: EvolutionPlan, cause: String, written: u64) -> bool {
+    let mut builds = 0u64
+    for each in plan.steps {
+        if let Builds(b) = each {
+            if b.cause != Some(clone(cause)) || b.written != written {
+                return false
+            }
+            builds += 1
+        }
+    }
+    builds == 1 && list.len(plan.refusals) == 0
+}
+
+// EV-4, `seed_from` and `former_table`: a seed builds its targets on a store
+// that holds its source rows and none of its targets, and nowhere else. The
+// rows after it are literal: three grants of two users give two owners, the
+// two grants of user 7 writing one equal value. A second run plans nothing.
+// Two rows that emit one owner with different values are refused with both
+// grants and the owner's key (SE303); a store that holds one of two targets
+// is refused (SE211). A former table rekeys `pairs`. Mutants, each red here:
+// co-writers kept without comparing their values (the conflict is not
+// refused); the check that a store holds all targets or none removed (SE211
+// is not reported).
+@test
+fn test_seed_stored_shape(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    // A blank store: the seed's source holds no rows, so nothing is built.
+    let mut blank = test_db(c, 1073741824)
+    let blank_plan = plan_evolution(blank, tasks, None, code.describe(sd_release))?
+    for each in blank_plan.steps {
+        let Creates(_) = each else {
+            fail("EV-4: a blank store plans more than creating its tables")
+        }
+    }
+    if list.len(blank_plan.steps) != 2 || list.len(blank_plan.refusals) != 0 {
+        fail("EV-4: a blank store does not plan creating `grants` and `owners`")
+    }
+    // Three grants of two users.
+    let mut db = test_db(c, 1073741824)
+    let grants = bind_declaration(mut db, Migrate, sd_grants)?
+    ev_put(mut db, grants, 1, 7)?
+    ev_put(mut db, grants, 2, 7)?
+    ev_put(mut db, grants, 3, 9)?
+    let head = version(snapshot(db))
+    if !sd_one_build(plan_evolution(db, tasks, None, code.describe(sd_release))?,
+        "seed owners-from-grants", 2) || version(snapshot(db)) != head {
+        fail("EV-4: the store with grants does not plan one seed build of 2 rows")
+    }
+    let clash = plan_evolution(db, tasks, None, code.describe(sd_conflicting))?
+    let mut grant_one: Bytes = list.new()
+    std.codec.encode_key(std.codec.key_u64(), mut grant_one, 1)
+    let mut grant_two: Bytes = list.new()
+    std.codec.encode_key(std.codec.key_u64(), mut grant_two, 2)
+    let mut user_seven: Bytes = list.new()
+    std.codec.encode_key(std.codec.key_u64(), mut user_seven, 7)
+    if list.len(clash.refusals) != 1 || refusal_code(clash.refusals[0].reason) != "SE303" ||
+        clash.refusals[0].collection != "owners" {
+        fail("EV-5: two grants that give user 7 different owners are not refused")
+    }
+    let SeedConflict(keys) = clash.refusals[0].reason else {
+        fail("EV-5: the seed conflict carries no keys")
+    }
+    if keys.first != grant_one || keys.second != grant_two || keys.target != user_seven {
+        fail("EV-5: the seed conflict does not name grants 1 and 2 and user 7")
+    }
+    let mut refused = declare(db, Migrate)?
+    let Error(Conflict(_)) = sd_conflicting(mut refused) else {
+        fail("EV-5: the conflicting seed was not refused")
+    }
+    if version(snapshot(db)) != head {
+        fail("EV-5: the refused seed committed")
+    }
+    let owners = bind_declaration(mut db, Migrate, sd_release)?
+    if version(snapshot(db)) != head + 1 || ev_get(db, owners, 7)? != Some(70) || ev_get(db, owners,
+        9)? != Some(90) || ev_get(db, owners, 1)? != None || ev_get(db, owners, 8)? != None ||
+        ev_numbers(db, owners)? != 1 {
+        fail("EV-4: `owners` does not hold the literal rows 7 -> 70 and 9 -> 90")
+    }
+    if !ev_plans_nothing(plan_evolution(db, tasks, None, code.describe(sd_release))?) {
+        fail("EV-4: the second run plans a step")
+    }
+    let _ = bind_declaration(mut db, Migrate, sd_release)?
+    if version(snapshot(db)) != head + 1 {
+        fail("EV-4: the second run changed the store")
+    }
+    // One target of two stored.
+    let mut partial = test_db(c, 1073741824)
+    let (partial_grants, _) = bind_declaration(mut partial, Migrate, sd_owners_only)?
+    ev_put(mut partial, partial_grants, 1, 7)?
+    if !ev4_refused(mut partial, tasks, code.describe(sd_two_targets), "SE211",
+        "owners-from-grants", 0)? {
+        fail("EV-4: a store that holds one of two targets is not refused")
+    }
+    // A former table: `pairs` under a u64 key becomes `pairs` under a u32 key.
+    let mut rekey = test_db(c, 1073741824)
+    let before = bind_declaration(mut rekey, Migrate, ev4_named_pairs)?
+    ev_put(mut rekey, before, 1, 5)?
+    ev_put(mut rekey, before, 2, 6)?
+    let after = bind_declaration(mut rekey, Migrate, sd_rekeyed)?
+    let rekey_head = version(snapshot(rekey))
+    let rekey_reader = result.unwrap(reader(rekey, 0u64))
+    let rekey_rows = snapshot(rekey)
+    if get(rekey_reader, rekey_rows, after, 1u32)? != Some(10u64) || get(rekey_reader, rekey_rows,
+        after, 2u32)? != Some(12u64) || get(rekey_reader, rekey_rows, after, 3u32)? != None {
+        fail("EV-4: the rekeyed `pairs` does not hold 1 -> 10 and 2 -> 12")
+    }
+    if !ev_plans_nothing(plan_evolution(rekey, tasks, None, code.describe(sd_rekeyed))?) {
+        fail("EV-4: the rekeyed store plans a step on the second run")
+    }
+    let _ = bind_declaration(mut rekey, Migrate, sd_rekeyed)?
+    if version(snapshot(rekey)) != rekey_head {
+        fail("EV-4: the second rekey run changed the store")
+    }
+    let blank_rekey = plan_evolution(blank, tasks, None, code.describe(sd_rekeyed))?
+    if list.len(blank_rekey.steps) != 1 || list.len(blank_rekey.refusals) != 0 {
+        fail("EV-4: a store that never held `pairs` plans more than creating it")
+    }
+    Ok(())
+}
+
+fn ev4_named_pairs(mut d: Declare) -> Result[Table[u64, u64], Error] {
+    ev4_named(mut d, "pairs")
+}
+
+fn sd_halves(mut out: Seed, targets: (Target[u64, u64], Target[u64, u64]), key: u64,
+    take value: u64) -> Result[(), Error] {
+    emit(mut out, targets.0, key / 2, key / 2 * 3)?
+    emit(mut out, targets.1, key, value + 1)
+}
+
+fn sd_halved(mut d: Declare) -> Result[(Table[u64, u64], Table[u64, u64]), Error] {
+    let source = ev4_named(mut d, "source")?
+    let halves = seed_target(mut d, "halves", std.codec.key_u64(), std.codec.of_u64())?
+    let copies = seed_target(mut d, "copies", std.codec.key_u64(), std.codec.of_u64())?
+    let mut filled: List[Owned] = list.new()
+    list.push(mut filled, owns(halves))
+    list.push(mut filled, owns(copies))
+    seed_from(mut d, "split", source, filled, (halves, copies), code.describe(sd_halves))?
+    Ok((ev4_named(mut d, "halves")?, ev4_named(mut d, "copies")?))
+}
+
+fn sd_source(mut d: Declare) -> Result[Table[u64, u64], Error] {
+    ev4_named(mut d, "source")
+}
+
+// EV-5 for a seed on the standalone install: for n source rows at L75's
+// boundaries, `copies` holds the literal row k -> 7k + 1 for every k and
+// `halves` holds j -> 3j for every j < ceil(n / 2), each written by the two
+// source rows 2j and 2j + 1 with equal values. Mutant, red from n = 1: the
+// rows of the second target are bulk-stored under the first target's id.
+@test
+fn test_seed_build_boundaries(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    let sizes: Inline[u64, 6] =[0, 1, 4095, 4096, 4097, 3 * 4096 + 1]
+    for n in sizes {
+        let mut db = test_db(c, 1073741824)
+        let source = bind_declaration(mut db, Migrate, sd_source)?
+        let mut start = 0u64
+        while start < n limit n + 1 {
+            let end = order.min(n, start + 4096)
+            for k in start .. end {
+                ev_put(mut db, source, k, k * 7)?
+            }
+            start = end
+        }
+        let head = version(snapshot(db))
+        let _ = plan_evolution(db, tasks, None, code.describe(sd_halved))?
+        if version(snapshot(db)) != head {
+            fail("EV-5: planning the seed committed")
+        }
+        let (halves, copies) = bind_declaration(mut db, Migrate, sd_halved)?
+        let r = result.unwrap(reader(db, 0u64))
+        let s = snapshot(db)
+        for k in 0u64 .. n {
+            if get(r, s, copies, k)? != Some(k * 7 + 1) {
+                fail("EV-5: a copied row is not the literal fold")
+            }
+        }
+        let half = (n + 1) / 2
+        for j in 0u64 .. half {
+            if get(r, s, halves, j)? != Some(j * 3) {
+                fail("EV-5: a co-written row is not the literal fold")
+            }
+        }
+        if get(r, s, copies, n)? != None || get(r, s, halves, half)? != None {
+            fail("EV-5: a row was added")
+        }
+    }
+    Ok(())
+}

@@ -173,6 +173,14 @@ pub type ConflictKeys: codec + shareable + cross {
     second: Bytes
 }
 
+// A seed conflict: the encoded keys of the two source rows that emitted the
+// encoded `target` key with different values.
+pub type SeedKeys: codec + shareable + cross {
+    first: Bytes,
+    second: Bytes,
+    target: Bytes
+}
+
 // One build of an evolution plan. `index` None: a `migrate_table` target.
 // `cause`, an index build's reason: "new index", "unfinished build", or the
 // changed inputs ("row codec", "extractor code", ...). `deferred`: a hot
@@ -198,7 +206,8 @@ pub type EvolutionStep: send = Resolves(String, u16, u64) | Creates(DeclaredColl
 pub type RefusalReason: codec + shareable + cross = FieldNotDeclared | FieldNotStored
     | VariantNotDeclared | VariantMoved | TypeChanged | KeyChanged | KindChanged
     | CollectionNotDeclared | UniqueConflict(ConflictKeys) | FormerDeclared | RenamedBoth
-    | RenamedLate | AmbiguousRename | HopLate | HopFork | HopLine | HopUndeclared
+    | RenamedLate | AmbiguousRename | HopLate | HopFork | HopLine | HopUndeclared | SeedLate
+    | SeedStored | TargetUnowned | SeedConflict(SeedKeys)
 
 // Why the declaration cannot activate on the stored data. `path` is the
 // field path of `std.codec.Mismatch`, empty for a refusal of the whole
@@ -235,6 +244,10 @@ pub fn refusal_code(reason: RefusalReason) -> String {
         HopFork => "SE207",
         HopLine => "SE208",
         HopUndeclared => "SE209",
+        SeedLate => "SE210",
+        SeedStored => "SE211",
+        TargetUnowned => "SE212",
+        SeedConflict(_) => "SE303",
     }
 }
 
@@ -261,6 +274,11 @@ pub fn refusal_cause(reason: RefusalReason) -> String {
             "a hop's output is neither the declared type nor the input of another hop of the table",
         HopUndeclared =>
             "a `store.evolve` or `store.compact` line names a table that is not declared",
+        SeedLate =>
+            "the table is declared above the `store.former_table` or `store.seed_target` line that names it",
+        SeedStored => "the store holds some of the seed's targets and not the others",
+        TargetUnowned => "no seed owns the `store.seed_target`",
+        SeedConflict(_) => "two source rows emit one target key with different values",
     }
 }
 
@@ -295,6 +313,11 @@ pub fn refusal_remedy(reason: RefusalReason) -> String {
         HopLine =>
             "make the last hop of the line return the declared type, or add the hop from its output",
         HopUndeclared => "declare the table, or remove the line",
+        SeedLate => "move the line above the declaration of the table",
+        SeedStored =>
+            "write `store.former(mut d, NAME)` for each stored target, or remove the seed",
+        TargetUnowned => "name the target in one seed's `filled` list, or remove the line",
+        SeedConflict(_) => "make the fold emit one value for the key, or key the target apart",
     }
 }
 
@@ -342,6 +365,14 @@ pub fn refusal_line(r: EvolutionRefusal) -> String {
         std.hex.encode(mut text, keys.first)
         string.push(mut text, " and ")
         std.hex.encode(mut text, keys.second)
+    }
+    if let SeedConflict(keys) = r.reason {
+        string.push(mut text, ", source keys ")
+        std.hex.encode(mut text, keys.first)
+        string.push(mut text, " and ")
+        std.hex.encode(mut text, keys.second)
+        string.push(mut text, ", target key ")
+        std.hex.encode(mut text, keys.target)
     }
     string.push(mut text, "); remedy: ")
     string.push(mut text, refusal_remedy(r.reason))

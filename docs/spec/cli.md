@@ -1138,7 +1138,7 @@ again. The `--release` forms exit as the release does when it refuses to start (
 
 `store rehearse` prints one line for each step of the plan: `resolve T: value schema N
 appended, R rows keep their stored schemas`, `add table T`, `backfill T.IX (CAUSE): read
-N, wrote M` (`backfill T (evolve)` or `(compact)` for a table rewritten as a new incarnation), `drop table T: R rows deleted` and `rename table T to U`. Each refusal is
+N, wrote M` (`backfill T (evolve)` or `(compact)` for a table rewritten as a new incarnation, `backfill T (seed NAME)` for a table the seed NAME built), `drop table T: R rows deleted` and `rename table T to U`. Each refusal is
 `refuse CODE COLLECTION PATH: CAUSE (stored schema N, R rows, stored T, declared U);
 remedy: REMEDY`. The codes are SE101 (a stored field is not declared), SE102 (a declared
 field is not stored and has no default), SE103 (a stored variant is not declared), SE104
@@ -1149,7 +1149,11 @@ renamed collection are both stored), SE205 (a collection is declared above the
 `store.renamed` line that names it), SE206 (a table is declared above the `store.evolve` or
 `store.compact` line that names it), SE207 (two hops of a table read its stored shape), SE208
 (a hop's output is neither the declared type nor another hop's input), SE209 (a `store.evolve`
-or `store.compact` line names a table that is not declared) and SE301 (two rows give one Unique key). A `drop
+or `store.compact` line names a table that is not declared), SE210 (a table is declared above the
+`store.former_table` or `store.seed_target` line that names it), SE211 (the store holds some of a
+seed's targets and not the others), SE212 (no seed owns a `store.seed_target`), SE301 (two rows
+give one Unique key) and SE303 (two source rows of a seed emit one target key with different
+values). A `drop
 table` or `rename table` line comes only from a `store.former` or `store.renamed` line in
 `schema` that found its collection in this store; one that finds nothing prints nothing. The last line is the rollback verdict: `rollback: the previous release
 opens this store after activation`, the same with `only if it declares a default for

@@ -368,6 +368,24 @@ store.evolve(mut d, "accounts", account_v1)?
 
 A store whose `accounts` rows are `AccountV1` has every row carried through the hop and written once, in the release's schema commit, as one schema number. A store already at `Account`, or a fresh one, is left alone, so the line stays for as long as any store may still hold the old shape. Hops chain: a third release adds `store.evolve(mut d, "accounts", account_v2)?` from `AccountV2 was app.Account`, and a store at either earlier shape reaches the newest. `store.compact(mut d, "accounts")?` rewrites a table that holds several schema numbers into one with no hop. The rehearsal prints `backfill accounts (evolve): read 41, wrote 41`. Two hops that read the stored shape are SE207, and a line that never reaches the declared type is SE208.
 
+A table filled from another one, or a table under a new key, is a seed. State each table it fills with `store.seed_target` and the seed with `store.seed_from`, above their declarations; the fold runs once for each source row and emits target rows:
+
+```hirsel
+fn owner_of(mut out: store.Seed, owners: store.Target[String, u64], grant: u64, take g: Grant) ->
+    Result[(), store.Error] {
+    store.emit(mut out, owners, clone(g.user), grant)
+}
+
+// in the schema callback, below the declaration of "grants" (its handle `grants`)
+// and above the declaration of "owners":
+let owners = store.seed_target(mut d, "owners", std.codec.key_string(), std.codec.of_u64())?
+let mut filled: List[store.Owned] = list.new()
+list.push(mut filled, store.owns(owners))
+store.seed_from(mut d, "owners-from-grants", grants, filled, owners, code.describe(owner_of))?
+```
+
+A store that holds `grants` rows and no `owners` table gets `owners` built from them in the release's schema commit; a store that already holds `owners`, or no grants, is left alone. Two grants may write one owner only with equal values: different values refuse the release as SE303 with both grant keys and the owner key. To change a table's key, state the old shape with `store.former_table(mut d, "pairs", old_key, old_value)` and seed the new `pairs` from it with `store.seed_from_former`; the seed drops the old table in the same commit. The rehearsal prints `backfill owners (seed owners-from-grants): read 41, wrote 40`.
+
 A Runner call's reply is bounded by its entry's `reply_max`, 8,192 B by default. A call whose reply can be larger is registered inside `runner.with_reply_max(mut r, 40960u64, register)` (at most `runner.REPLY_CEILING`); a reply over the bound answers `Failed(OutOfBytes(Room{requested: reply size, available: reply_max − 32}))`. Keep views outside that scope, because each view's bound is reserved in every session that subscribes to it (RUNNER-SPEC §1.1).
 
 ## 5. Task fan-out over channels and isolated units
