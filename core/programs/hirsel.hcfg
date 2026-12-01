@@ -9,6 +9,8 @@ pkg_v1.Workspace(
         "compute",
         "certs",
         "coordination",
+        "dns_cloudflare",
+        "dns_route53",
         "doc",
         "dtls",
         "effect",

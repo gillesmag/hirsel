@@ -17,7 +17,7 @@ edges = ["effect@1", "runner@1", "std@1", "store@1"]
 id = "certs@1"
 version = "1.0.0"
 source = "member:certs"
-edges = ["acme@1", "runner@1", "std@1", "store@1"]
+edges = ["acme@1", "dns_cloudflare@1", "dns_route53@1", "runner@1", "std@1", "store@1"]
 
 [[package]]
 id = "cli@1"
@@ -30,6 +30,18 @@ id = "coordination@1"
 version = "1.0.0"
 source = "member:coordination"
 edges = ["effect@1", "inbox@1", "jwtbind@1", "reservation@1", "runner@1", "std@1", "store@1"]
+
+[[package]]
+id = "dns_cloudflare@1"
+version = "1.0.0"
+source = "member:dns_cloudflare"
+edges = ["std@1"]
+
+[[package]]
+id = "dns_route53@1"
+version = "1.0.0"
+source = "member:dns_route53"
+edges = ["std@1"]
 
 [[package]]
 id = "doc@1"

@@ -1,0 +1,455 @@
+// The provider wire law of the DNS-01 seam (CERT-4): one harness drives `present`,
+// `clear` and `lookup` for each provider against a script of the vendor's documented
+// exchanges. Every expected request is written here from the vendor's API reference, not
+// from the provider packages, and every reply is the documented response shape.
+// Route 53: API Reference 2013-04-01, ListResourceRecordSets, ChangeResourceRecordSets and
+// GetChange. Its Authorization values were computed apart from std.sigv4, with Python's
+// hmac and hashlib over the AWS documentation's example key AKIDEXAMPLE at
+// 20150830T123600Z, following "Create a signed AWS API request".
+// Cloudflare: API v4, DNS Records for a Zone (list, create, delete), with the reference's
+// example zone and record identifiers.
+const NAME: String = "_acme-challenge.www.example.org"
+
+// RFC 8555 section 8.1's example key authorization digest.
+const VALUE: String = "LoqXcYV8q5ONbJQxbmR7SCTNo3tiAXDfowyjxAjEuX0"
+
+// Another authorisation's value at the same name, as a wildcard and its base name share
+// one `_acme-challenge` name (RFC 8555 section 8.4).
+const OTHER: String = "xNwy7hBJ3bTHBuCFmbOXT0kFOD4Tm-bt3lZWzW41oCs"
+
+const SIGNED_AT: u64 = 1440938160000
+
+// ---- the scripted provider ----
+// One documented exchange: the request the provider must receive, and its reply. A
+// header with `bearer` set is the token header, whose secret the script cannot read.
+type Field {
+    name: String,
+    value: String,
+    bearer: bool
+}
+
+type Exchange {
+    method: String,
+    url: String,
+    fields: List[Field],
+    body: String,
+    status: u16,
+    reply: String
+}
+
+fn field(name: String, value: String) -> Field {
+    Field(name: string.from(name), value: string.from(value), bearer: false)
+}
+
+fn exchange(method: String, url: String, take fields: List[Field], body: String, status: u16,
+    reply: String) -> Exchange {
+    Exchange(method: string.from(method), url: string.from(url), fields: take fields,
+        body: string.from(body), status: status, reply: string.from(reply))
+}
+
+type Act: key + send = Present | Clear | Lookup
+
+type Outcome: send = Done(bool) | Failed(certs.DnsError)
+
+type Job: send {
+    provider: certs.DnsProvider,
+    act: Act
+}
+
+fn act(take job: Job) -> Outcome waits {
+    let Job(provider: take provider, act: take what) = take job
+    let done = match what {
+        Present => match certs.present(provider, NAME, VALUE, Never) {
+            Ok(()) => Ok(true),
+            Error(take e) => Error(take e),
+        },
+        Clear => match certs.clear(provider, NAME, VALUE, Never) {
+            Ok(()) => Ok(false),
+            Error(take e) => Error(take e),
+        },
+        Lookup => certs.lookup(provider, NAME, VALUE, Never),
+    }
+    match take done {
+        Ok(found) => Done(found),
+        Error(take e) => Failed(take e),
+    }
+}
+
+// What differs between the request received and the one the script expects, or "".
+fn differs(x: certs.DnsExchange, want: Exchange) -> String {
+    let got = view x.request
+    if got.method != want.method {
+        return "method"
+    }
+    if got.url != want.url {
+        let mut out = string.from("url ")
+        string.push(mut out, got.url)
+        return out
+    }
+    if list.len(got.headers) != list.len(want.fields) {
+        return "header count"
+    }
+    for i in 0u64 .. list.len(want.fields) {
+        let f = want.fields[i]
+        let h = got.headers[i]
+        if h.name != f.name {
+            return "header name"
+        }
+        let same = match view h.value {
+            Public(text) => !f.bearer && text == string.as_bytes(f.value),
+            Protected(prefix, _) => f.bearer && prefix == string.as_bytes(f.value),
+        }
+        if !same {
+            let mut out = string.from("header ")
+            string.push(mut out, f.name)
+            return out
+        }
+    }
+    let mut body: Bytes = list.new()
+    for segment in got.body {
+        match view segment {
+            Plain(part) => list.append(mut body, part),
+            Sealed(_, _) => return "a sealed body segment",
+        }
+    }
+    if body != string.as_bytes(want.body) {
+        return "body"
+    }
+    ""
+}
+
+// Runs one call against the script: each request must be the next exchange, and the call
+// must end once the script is spent.
+fn play(tasks: Tasks, c: Clock, take api: certs.DnsApi, what: Act, take script: List[Exchange],
+    case: String) -> Outcome waits {
+    let (carrier, inbox): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(
+        1u64)
+    let provider = certs.DnsProvider(api: take api, carrier: take carrier, clock: c)
+    let running = task.spawn(tasks, bytes 1048576, Job(provider: take provider, act: what), act)
+    for want in script {
+        let Ok(take x) = channel.receive(inbox) else {
+            let mut out = string.from("dns law: the call stopped short in ")
+            string.push(mut out, case)
+            fail(take out)
+        }
+        let wrong = differs(x, want)
+        if wrong != "" {
+            let mut out = string.from("dns law: ")
+            string.push(mut out, case)
+            string.push(mut out, ": ")
+            string.push(mut out, wrong)
+            fail(take out)
+        }
+        let reply = certs.Reply(status: want.status, nonce: None, location: None,
+            retry_after_ms: None, body: string.into_bytes(clone(want.reply)))
+        let _ = channel.send(x.reply, Some(take reply))
+    }
+    let outcome = result.unwrap(task.join(take running))
+    if let Ok(_) = channel.try_receive(inbox) {
+        let mut out = string.from("dns law: a request past the script in ")
+        string.push(mut out, case)
+        fail(take out)
+    }
+    outcome
+}
+
+fn alike(take got: Outcome, take want: Outcome) -> bool {
+    match (take got, take want) {
+        (Done(a), Done(b)) => a == b,
+        (Failed(Declined(s, c)), Failed(Declined(t, d))) => s == t && c == d,
+        _ => false,
+    }
+}
+
+fn expect(got: Outcome, want: Outcome, case: String) {
+    if !alike(clone(got), clone(want)) {
+        let mut out = string.from("dns law: ")
+        string.push(mut out, case)
+        string.push(mut out, " ended otherwise")
+        fail(take out)
+    }
+}
+
+// ---- Route 53 ----
+const ZONE_PATH: String = "https://route53.amazonaws.com/2013-04-01/hostedzone/Z1D633PJN98FT9/rrset"
+
+const ZONE_POST: String =
+    "https://route53.amazonaws.com/2013-04-01/hostedzone/Z1D633PJN98FT9/rrset/"
+
+const LIST_URL: String =
+    "https://route53.amazonaws.com/2013-04-01/hostedzone/Z1D633PJN98FT9/rrset?maxitems=1&name=_acme-challenge.www.example.org.&type=TXT"
+
+const CHANGE_URL: String = "https://route53.amazonaws.com/2013-04-01/change/C2682N5HXP0BZ4"
+
+const CREDENTIAL: String =
+    "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/route53/aws4_request, SignedHeaders=host;x-amz-date, Signature="
+
+const XMLNS: String = "xmlns=\"https://route53.amazonaws.com/doc/2013-04-01/\""
+
+fn signed(signature: String, xml: bool) -> List[Field] {
+    let mut authorization = string.from(CREDENTIAL)
+    string.push(mut authorization, signature)
+    let mut out: List[Field] = list.new()
+    list.push(mut out, field("authorization", authorization))
+    if xml {
+        list.push(mut out, field("content-type", "text/xml"))
+    }
+    list.push(mut out, field("x-amz-date", "20150830T123600Z"))
+    out
+}
+
+fn change(action: String) -> String {
+    let mut out = string.from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ChangeResourceRecordSetsRequest ")
+    string.push(mut out, XMLNS)
+    string.push(mut out, "><ChangeBatch><Changes><Change><Action>")
+    string.push(mut out, action)
+    string.push(mut out,
+        "</Action><ResourceRecordSet><Name>_acme-challenge.www.example.org.</Name><Type>TXT</Type><TTL>60</TTL><ResourceRecords><ResourceRecord><Value>\"")
+    string.push(mut out, VALUE)
+    string.push(mut out,
+        "\"</Value></ResourceRecord></ResourceRecords></ResourceRecordSet></Change></Changes></ChangeBatch></ChangeResourceRecordSetsRequest>")
+    out
+}
+
+// A listing from the name: `held` puts the TXT set first; otherwise the next set in the
+// zone's order comes first, as ListResourceRecordSets returns it.
+fn listing(held: bool) -> String {
+    listing_of(if held {
+        VALUE
+    } else {
+        ""
+    })
+}
+
+// A listing whose first set is the name's TXT set holding `value`, or, for "", the next
+// set in the zone's order.
+fn listing_of(value: String) -> String {
+    let held = value != ""
+    let mut out = string.from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListResourceRecordSetsResponse ")
+    string.push(mut out, XMLNS)
+    string.push(mut out, "><ResourceRecordSets><ResourceRecordSet>")
+    if held {
+        string.push(mut out,
+            "<Name>_acme-challenge.www.example.org.</Name><Type>TXT</Type><TTL>60</TTL><ResourceRecords><ResourceRecord><Value>\"")
+        string.push(mut out, value)
+        string.push(mut out, "\"</Value></ResourceRecord></ResourceRecords>")
+    } else {
+        string.push(mut out,
+            "<Name>www.example.org.</Name><Type>A</Type><TTL>300</TTL><ResourceRecords><ResourceRecord><Value>192.0.2.1</Value></ResourceRecord></ResourceRecords>")
+    }
+    string.push(mut out,
+        "</ResourceRecordSet></ResourceRecordSets><IsTruncated>true</IsTruncated><MaxItems>1</MaxItems></ListResourceRecordSetsResponse>")
+    out
+}
+
+fn change_info(status: String) -> String {
+    let mut out = string.from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ChangeResourceRecordSetsResponse ")
+    string.push(mut out, XMLNS)
+    string.push(mut out, "><ChangeInfo><Id>/change/C2682N5HXP0BZ4</Id><Status>")
+    string.push(mut out, status)
+    string.push(mut out,
+        "</Status><SubmittedAt>2015-08-30T12:36:00.000Z</SubmittedAt></ChangeInfo></ChangeResourceRecordSetsResponse>")
+    out
+}
+
+fn get_change(status: String) -> String {
+    let mut out = string.from("<?xml version=\"1.0\" encoding=\"UTF-8\"?><GetChangeResponse ")
+    string.push(mut out, XMLNS)
+    string.push(mut out, "><ChangeInfo><Id>/change/C2682N5HXP0BZ4</Id><Status>")
+    string.push(mut out, status)
+    string.push(mut out,
+        "</Status><SubmittedAt>2015-08-30T12:36:00.000Z</SubmittedAt></ChangeInfo></GetChangeResponse>")
+    out
+}
+
+const LIST_SIG: String = "6be0d308d59e75b2399d0815ae1d56b0ffc54cd6f01ecb94f3dfc9607fa8d68e"
+
+const UPSERT_SIG: String = "3b117c34be4a334a32710fd94cb746cc26d98f2526f2080e6c52e5389d737eaf"
+
+const DELETE_SIG: String = "ad3f9b98172e86e7adfbe59e59c9cecc3e7dc5f81a00d8c8452421242dca4d8c"
+
+const CHANGE_SIG: String = "af84eece3c09ff2d3caadc2a6939474a2cc49d92110ed0357a1c9f427748090f"
+
+fn list_route53(held: bool) -> Exchange {
+    exchange("GET", LIST_URL, signed(LIST_SIG, false), "", 200u16, listing(held))
+}
+
+fn route53(c: Clock) -> certs.DnsApi {
+    let root = result.unwrap(secret.seal(string.into_bytes(
+        "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"), "kdf"))
+    Route53(dns_route53.Provider(hosted_zone: "Z1D633PJN98FT9", credentials: std.cred.Credentials(
+        access_key_id: "AKIDEXAMPLE", secret: take root, session_token: "",
+        expires_ns: 18446744073709551615u64), ttl: 60u32, poll_ms: 0u64))
+}
+
+// ---- Cloudflare ----
+const RECORDS: String =
+    "https://api.cloudflare.com/client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records"
+
+const RECORD_ID: String = "372e67954025e0ba6aaa6d586b9e0b59"
+
+fn bearer(json: bool) -> List[Field] {
+    let mut out: List[Field] = list.new()
+    list.push(mut out, Field(name: "authorization", value: "Bearer ", bearer: true))
+    if json {
+        list.push(mut out, field("content-type", "application/json"))
+    }
+    out
+}
+
+fn record() -> String {
+    record_of(VALUE)
+}
+
+fn record_of(value: String) -> String {
+    let mut out = string.from("{\"id\":\"")
+    string.push(mut out, RECORD_ID)
+    string.push(mut out,
+        "\",\"name\":\"_acme-challenge.www.example.org\",\"type\":\"TXT\",\"content\":\"\\\"")
+    string.push(mut out, value)
+    string.push(mut out,
+        "\\\"\",\"proxiable\":false,\"proxied\":false,\"ttl\":60,\"settings\":{},\"meta\":{},\"comment\":null,\"tags\":[],\"created_on\":\"2014-01-01T05:20:00.12345Z\",\"modified_on\":\"2014-01-01T05:20:00.12345Z\"}")
+    out
+}
+
+fn list_cloudflare(held: bool) -> Exchange {
+    list_cloudflare_of(if held {
+        VALUE
+    } else {
+        ""
+    })
+}
+
+fn list_cloudflare_of(value: String) -> Exchange {
+    let held = value != ""
+    let mut url = string.from(RECORDS)
+    string.push(mut url, "?type=TXT&name=_acme-challenge.www.example.org&per_page=5000000")
+    let mut reply = string.from("{\"errors\":[],\"messages\":[],\"success\":true,\"result\":[")
+    if held {
+        string.push(mut reply, record_of(value))
+    }
+    string.push(mut reply, "],\"result_info\":{\"count\":")
+    string.push(mut reply, if held {
+        "1"
+    } else {
+        "0"
+    })
+    string.push(mut reply, ",\"page\":1,\"per_page\":5000000,\"total_count\":")
+    string.push(mut reply, if held {
+        "1"
+    } else {
+        "0"
+    })
+    string.push(mut reply, ",\"total_pages\":1}}")
+    exchange("GET", url, bearer(false), "", 200u16, reply)
+}
+
+fn create_body() -> String {
+    let mut out = string.from(
+        "{\"type\":\"TXT\",\"name\":\"_acme-challenge.www.example.org\",\"content\":\"")
+    string.push(mut out, VALUE)
+    string.push(mut out, "\",\"ttl\":60}")
+    out
+}
+
+fn cloudflare() -> certs.DnsApi {
+    let token = result.unwrap(secret.seal(string.into_bytes("cloudflare-law-token"), "redact"))
+    Cloudflare(dns_cloudflare.Provider(zone_id: "023e105f4ecef8ad9ca31a8372d0c353",
+        token: take token, ttl: 60u32))
+}
+
+// CERT-4 on the wire: present then lookup finds the record, clear then lookup finds none,
+// a provider's refusal is a DnsError after which the record is not there, and Route 53's
+// present returns only once its change is INSYNC.
+@test
+fn dns_provider_wire(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    let (fixed, _) = provide.clock(0, SIGNED_AT)
+    // Route 53: present reads, upserts, and polls GetChange through PENDING to INSYNC.
+    let mut present: List[Exchange] = list.new()
+    list.push(mut present, list_route53(false))
+    list.push(mut present, exchange("POST", ZONE_POST, signed(UPSERT_SIG, true), change("UPSERT"),
+        200u16, change_info("PENDING")))
+    list.push(mut present, exchange("GET", CHANGE_URL, signed(CHANGE_SIG, false), "", 200u16,
+        get_change("PENDING")))
+    list.push(mut present, exchange("GET", CHANGE_URL, signed(CHANGE_SIG, false), "", 200u16,
+        get_change("INSYNC")))
+    expect(play(tasks, fixed, route53(fixed), Present, take present, "route53 present"), Done(true),
+        "route53 present")
+    let mut found: List[Exchange] = list.new()
+    list.push(mut found, list_route53(true))
+    expect(play(tasks, fixed, route53(fixed), Lookup, take found, "route53 lookup"), Done(true),
+        "route53 lookup after present")
+    let mut cleared: List[Exchange] = list.new()
+    list.push(mut cleared, list_route53(true))
+    list.push(mut cleared, exchange("POST", ZONE_POST, signed(DELETE_SIG, true), change("DELETE"),
+        200u16, change_info("PENDING")))
+    expect(play(tasks, fixed, route53(fixed), Clear, take cleared, "route53 clear"), Done(false),
+        "route53 clear")
+    let mut gone: List[Exchange] = list.new()
+    list.push(mut gone, list_route53(false))
+    expect(play(tasks, fixed, route53(fixed), Lookup, take gone, "route53 lookup"), Done(false),
+        "route53 lookup after clear")
+    let mut refused: List[Exchange] = list.new()
+    list.push(mut refused, list_route53(false))
+    list.push(mut refused, exchange("POST", ZONE_POST, signed(UPSERT_SIG, true), change("UPSERT"),
+        400u16,
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ErrorResponse xmlns=\"https://route53.amazonaws.com/doc/2013-04-01/\"><Error><Type>Sender</Type><Code>InvalidChangeBatch</Code><Message>model</Message></Error><RequestId>b25f48e8-84fd-11e6-80d9-574e0c4664cb</RequestId></ErrorResponse>"))
+    expect(play(tasks, fixed, route53(fixed), Present, take refused, "route53 refused"), Failed(
+        Declined(400u16, "InvalidChangeBatch")), "route53 refused present")
+    let mut after: List[Exchange] = list.new()
+    list.push(mut after, list_route53(false))
+    expect(play(tasks, fixed, route53(fixed), Lookup, take after, "route53 lookup"), Done(false),
+        "route53 lookup after a refusal")
+    let mut shared: List[Exchange] = list.new()
+    list.push(mut shared, exchange("GET", LIST_URL, signed(LIST_SIG, false), "", 200u16, listing_of(
+        OTHER)))
+    expect(play(tasks, fixed, route53(fixed), Lookup, take shared, "route53 lookup"), Done(false),
+        "route53 lookup of a name holding another value")
+    // Cloudflare: present lists, creates; clear lists, deletes by the listed id, lists again.
+    let mut made: List[Exchange] = list.new()
+    list.push(mut made, list_cloudflare(false))
+    let mut created = string.from("{\"errors\":[],\"messages\":[],\"success\":true,\"result\":")
+    string.push(mut created, record())
+    string.push(mut created, "}")
+    list.push(mut made, exchange("POST", RECORDS, bearer(true), create_body(), 200u16, created))
+    expect(play(tasks, c, cloudflare(), Present, take made, "cloudflare present"), Done(true),
+        "cloudflare present")
+    let mut seen: List[Exchange] = list.new()
+    list.push(mut seen, list_cloudflare(true))
+    expect(play(tasks, c, cloudflare(), Lookup, take seen, "cloudflare lookup"), Done(true),
+        "cloudflare lookup after present")
+    let mut removed: List[Exchange] = list.new()
+    list.push(mut removed, list_cloudflare(true))
+    let mut one = string.from(RECORDS)
+    string.push(mut one, "/")
+    string.push(mut one, RECORD_ID)
+    let mut deleted = string.from("{\"result\":{\"id\":\"")
+    string.push(mut deleted, RECORD_ID)
+    string.push(mut deleted, "\"}}")
+    list.push(mut removed, exchange("DELETE", one, bearer(false), "", 200u16, deleted))
+    list.push(mut removed, list_cloudflare(false))
+    expect(play(tasks, c, cloudflare(), Clear, take removed, "cloudflare clear"), Done(false),
+        "cloudflare clear")
+    let mut empty: List[Exchange] = list.new()
+    list.push(mut empty, list_cloudflare(false))
+    expect(play(tasks, c, cloudflare(), Lookup, take empty, "cloudflare lookup"), Done(false),
+        "cloudflare lookup after clear")
+    let mut denied: List[Exchange] = list.new()
+    list.push(mut denied, list_cloudflare(false))
+    list.push(mut denied, exchange("POST", RECORDS, bearer(true), create_body(), 403u16,
+        "{\"result\":null,\"success\":false,\"errors\":[{\"code\":10000,\"message\":\"Authentication error\"}],\"messages\":[]}"))
+    expect(play(tasks, c, cloudflare(), Present, take denied, "cloudflare refused"), Failed(
+        Declined(403u16, "10000")), "cloudflare refused present")
+    let mut none: List[Exchange] = list.new()
+    list.push(mut none, list_cloudflare(false))
+    expect(play(tasks, c, cloudflare(), Lookup, take none, "cloudflare lookup"), Done(false),
+        "cloudflare lookup after a refusal")
+    let mut others: List[Exchange] = list.new()
+    list.push(mut others, list_cloudflare_of(OTHER))
+    expect(play(tasks, c, cloudflare(), Lookup, take others, "cloudflare lookup"), Done(false),
+        "cloudflare lookup of a name holding another value")
+    Ok(())
+}

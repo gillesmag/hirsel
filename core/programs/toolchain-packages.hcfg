@@ -32,6 +32,8 @@ toolchain_v1.Packages(
         "mcp",
         "cli",
         "acme",
+        "dns_route53",
+        "dns_cloudflare",
         "certs",
         "tenants",
     ],

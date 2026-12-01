@@ -3,6 +3,8 @@
 // model CA written from RFC 8555's message flow answers it. The model keeps what a CA
 // keeps (accounts, orders, authorisations) and refuses what the RFC does not allow at that
 // point, so its own counts are the oracle. The JWS itself is the acme library's law.
+// Over DNS-01 the harness also carries the Place's DNS provider, a model of Cloudflare's
+// DNS records API that refuses what CERT-2 does not allow.
 const NAME: String = "www.example.org"
 
 const BASE: String = "https://ca.test"
@@ -26,6 +28,9 @@ type Ca {
     sent: List[Bytes],
     // What the ingress serves; the CA validates when the challenge is marked ready.
     proved: bool,
+    // The challenge is dns-01, and whether the DNS model holds its TXT record now.
+    dns01: bool,
+    published: bool,
     // The Retry-After of the rateLimited refusal the first new order gets.
     limit_ms: Option[u64],
     // When that refusal was sent, and whether a request arrived before it allowed one.
@@ -48,9 +53,9 @@ fn ca(r: Random, proved: bool, limit_ms: Option[u64]) -> Ca {
         Error(_) => fail("certs law: no CA key"),
     }
     Ca(counter: 0u64, accounts: 0u64, orders: list.new(), authz: list.new(), chains: list.new(),
-        sent: list.new(), proved: proved, limit_ms: limit_ms, limited_at: None, early: false,
-        order_times: list.new(), violation: None, last: string.new(), key: take key,
-        public: take public)
+        sent: list.new(), proved: proved, dns01: false, published: false, limit_ms: limit_ms,
+        limited_at: None, early: false, order_times: list.new(), violation: None,
+        last: string.new(), key: take key, public: take public)
 }
 
 fn answer(mut c: Ca, status: u16, body: String, take location: Option[String]) -> certs.Reply {
@@ -158,7 +163,11 @@ fn order_body(c: Ca, n: u64) -> String {
 
 fn challenge_body(c: Ca, n: u64) -> String {
     let state = c.authz[n - 1u64]
-    let mut out = string.from("{\"type\":\"http-01\",\"url\":\"")
+    let mut out = string.from(if c.dns01 {
+        "{\"type\":\"dns-01\",\"url\":\""
+    } else {
+        "{\"type\":\"http-01\",\"url\":\""
+    })
     string.push(mut out, numbered("/chall/", n))
     string.push(mut out, "\",\"token\":\"")
     string.push(mut out, TOKEN)
@@ -321,6 +330,9 @@ fn serve(mut c: Ca, x: certs.Exchange, r: Random, now: u64) -> certs.Reply {
             if x.lookup || payload != "{}" || c.authz[n - 1u64] != Waiting {
                 return violate(mut c, "a challenge was marked ready twice, or by a lookup")
             }
+            if c.dns01 && !c.published {
+                return violate(mut c, "a dns-01 challenge was marked ready before its record")
+            }
             c.authz[n - 1u64] = Checking
             let body = challenge_body(c, n)
             return answer(mut c, 200u16, body, None)
@@ -356,6 +368,164 @@ fn serve(mut c: Ca, x: certs.Exchange, r: Random, now: u64) -> certs.Reply {
     violate(mut c, "no such resource, or POST-as-GET with a body")
 }
 
+// ---- the model DNS provider: Cloudflare's v4 DNS records API ----
+const ZONE_ID: String = "023e105f4ecef8ad9ca31a8372d0c353"
+
+const RECORDS: String =
+    "https://api.cloudflare.com/client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records"
+
+const CHALLENGE: String = "_acme-challenge.www.example.org"
+
+type Txt {
+    id: String,
+    name: String,
+    content: String
+}
+
+type Dns {
+    made: u64,
+    records: List[Txt],
+    violation: Option[String]
+}
+
+type Created {
+    name: String,
+    content: String
+}
+
+fn read_created(s: String, mut cur: std.json.Cursor) -> Result[Created, std.json.Error] {
+    std.json.record_of(s, mut cur, Created(name: string.new(), content: string.new()), fn(
+        key: String, input: String, mut v: std.json.Cursor, mut r: Created) -> Result[(),
+        std.json.Error] {
+        if key == "name" {
+            std.json.read_string(mut r.name, input, mut v)?
+        } else if key == "content" {
+            std.json.read_string(mut r.content, input, mut v)?
+        } else {
+            std.json.skip_value(input, mut v)?
+        }
+        Ok(())
+    })
+}
+
+fn record_json(mut out: String, r: Txt) {
+    string.push(mut out, "{\"id\":")
+    std.json.push_quoted(mut out, r.id)
+    string.push(mut out, ",\"type\":\"TXT\",\"name\":")
+    std.json.push_quoted(mut out, r.name)
+    string.push(mut out, ",\"content\":")
+    std.json.push_quoted(mut out, r.content)
+    string.push(mut out, ",\"ttl\":60}")
+}
+
+fn dns_reply(status: u16, body: String) -> certs.Reply {
+    certs.Reply(status: status, nonce: None, location: None, retry_after_ms: None,
+        body: string.into_bytes(string.from(body)))
+}
+
+fn dns_violate(mut d: Dns, what: String) -> certs.Reply {
+    if d.violation == None {
+        d.violation = Some(string.from(what))
+    }
+    dns_reply(400u16, "{\"success\":false,\"errors\":[{\"code\":1004,\"message\":\"model\"}]}")
+}
+
+// CERT-2 at the provider: a record of a value is created only where none is, and a
+// record is deleted only while it is there. A resend the Place did not look up first
+// breaks one or the other.
+fn dns_serve(mut d: Dns, x: certs.DnsExchange) -> certs.Reply {
+    let f = view x.request
+    let mut body: Bytes = list.new()
+    for segment in f.body {
+        if let Plain(part) = view segment {
+            list.append(mut body, part)
+        }
+    }
+    let mut query = string.from(RECORDS)
+    string.push(mut query, "?type=TXT&name=")
+    if f.method == "GET" && std.string.starts_with(f.url, query) {
+        let rest = string.slice(f.url, string.byte_len(query), string.byte_len(f.url))
+        let name = match std.string.split_once(rest, "&") {
+            Some((head, _)) => string.from(head),
+            None => string.from(rest),
+        }
+        let mut out = string.from("{\"errors\":[],\"messages\":[],\"success\":true,\"result\":[")
+        let mut count = 0u64
+        for r in d.records {
+            if r.name == name {
+                if count > 0u64 {
+                    string.push(mut out, ",")
+                }
+                record_json(mut out, r)
+                count += 1u64
+            }
+        }
+        string.push(mut out, "],\"result_info\":{\"page\":1,\"total_pages\":1,\"count\":")
+        string.push_u64(mut out, count)
+        string.push(mut out, "}}")
+        return dns_reply(200u16, out)
+    }
+    if f.method == "POST" && f.url == RECORDS {
+        let Ok(take text) = string.from_utf8(take body) else {
+            return dns_violate(mut d, "a create body that is not UTF-8")
+        }
+        let Ok(take made) = std.json.decode(text, read_created) else {
+            return dns_violate(mut d, "a create body that is not a record")
+        }
+        let mut twice = false
+        for r in d.records {
+            if r.name == made.name && r.content == made.content {
+                twice = true
+            }
+        }
+        if twice {
+            return dns_violate(mut d, "one TXT record was created twice")
+        }
+        d.made += 1u64
+        let mut id = string.from("rec-")
+        string.push_u64(mut id, d.made)
+        let created = Txt(id: take id, name: clone(made.name), content: clone(made.content))
+        let mut out = string.from("{\"errors\":[],\"messages\":[],\"success\":true,\"result\":")
+        record_json(mut out, created)
+        string.push(mut out, "}")
+        list.push(mut d.records, take created)
+        return dns_reply(200u16, out)
+    }
+    let mut one = string.from(RECORDS)
+    string.push(mut one, "/")
+    if f.method == "DELETE" && std.string.starts_with(f.url, one) {
+        let id = string.slice(f.url, string.byte_len(one), string.byte_len(f.url))
+        let mut kept: List[Txt] = list.new()
+        let mut gone = false
+        for r in d.records {
+            if r.id == id {
+                gone = true
+            } else {
+                list.push(mut kept, Txt(id: clone(r.id), name: clone(r.name), content: clone(
+                    r.content)))
+            }
+        }
+        if !gone {
+            return dns_violate(mut d, "a TXT record was deleted that was not there")
+        }
+        d.records = take kept
+        let mut out = string.from("{\"result\":{\"id\":")
+        std.json.push_quoted(mut out, id)
+        string.push(mut out, "}}")
+        return dns_reply(200u16, out)
+    }
+    dns_violate(mut d, "a request the DNS records API does not have")
+}
+
+fn holds_challenge(d: Dns) -> bool {
+    for r in d.records {
+        if r.name == CHALLENGE {
+            return true
+        }
+    }
+    false
+}
+
 // ---- the Place under the harness ----
 type Demo: send {
     config: runner.PlaceConfig[certs.Grants, certs.Tables, certs.Seed],
@@ -376,8 +546,8 @@ type Running {
 }
 
 fn settings_for(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, carrier: Sender[
-    certs.Exchange], config: certs.Config) -> runner.PlaceConfig[certs.Grants, certs.Tables,
-    certs.Seed] {
+    certs.Exchange], dns: Sender[certs.DnsExchange], config: certs.Config) -> runner.PlaceConfig[
+    certs.Grants, certs.Tables, certs.Seed] {
     let kek = match secret.seal(string.into_bytes("0123456789abcdef0123456789abcdef"), "wrap") {
         Ok(take sealed) => take sealed,
         Error(_) => fail("certs law: no KEK"),
@@ -385,8 +555,13 @@ fn settings_for(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, carrier: Se
     // A program-sealed KEK is not opaque, so it wraps only keys that are not opaque either
     // (TLS-5): the Place draws its keys from a virtual stream here. The host's edge KEK is
     // an entry grant and wraps keys drawn from the host.
-    let seed = certs.Seed(carrier: channel.sender(carrier), kek: take kek, kek_gen: 1u32,
-        random: provide.random(7u64), clock: c, config: clone(config))
+    let token = result.unwrap(secret.seal(string.into_bytes("certs-law-token"), "redact"))
+    let mut grants: List[certs.DnsGrant] = list.new()
+    list.push(mut grants, certs.DnsGrant(entry: "cf", provider: certs.DnsProvider(api: Cloudflare(
+        dns_cloudflare.Provider(zone_id: ZONE_ID, token: take token, ttl: 60u32)),
+        carrier: channel.sender(dns), clock: c)))
+    let seed = certs.Seed(carrier: channel.sender(carrier), dns: take grants, kek: take kek,
+        kek_gen: 1u32, random: provide.random(7u64), clock: c, config: clone(config))
     let options = runner.triggers.law_options()
     let mut settings = certs.place_config(runner.disk_backing(dir), options.settings, take seed, c,
         r, tasks, n)
@@ -463,15 +638,20 @@ fn commit[R, E](mut db: store.Db, take attempted: Result[store.Outcome[R, E], st
     }
 }
 
-// The catalog's write of the front group's names: NAME, answered over HTTP-01.
-fn name_it(dir: Dir, c: Clock, r: Random, tasks: Tasks) -> () waits {
+// The catalog's write of the front group's names: NAME, answered over HTTP-01, or over
+// DNS-01 with example.org's zone row naming the granted entry "cf".
+fn name_it(dir: Dir, c: Clock, r: Random, tasks: Tasks, challenge: acme.Challenge) -> () waits {
     let mut db = result.unwrap(store.open(tasks, dir, c, r, runner.triggers.law_options()))
     let h = result.unwrap(store.bind_declaration(mut db, Migrate, certs.schema))
     let mut names: List[certs.Named] = list.new()
-    list.push(mut names, certs.Named(name: string.from(NAME), challenge: Some(Http01)))
+    list.push(mut names, certs.Named(name: string.from(NAME), challenge: Some(challenge)))
     let arg = certs.SetNames(group: "front", names: take names)
-    let made = store.run(mut db, None, (store.copy_env(h), store.copy_env(arg)), fn(mut tx,
-        call_env) -> Result[(), certs.NameError] {
+    let zone = certs.SetDns(zone: "example.org", entry: Some("cf"))
+    let made = store.run(mut db, None, (store.copy_env(h), store.copy_env(arg), store.copy_env(
+        zone)), fn(mut tx, call_env) -> Result[(), certs.NameError] {
+        if let Error(_) = certs.write_dns(mut tx, call_env.0, call_env.2) {
+            return Error(NoDnsProvider("example.org"))
+        }
         certs.write_names(mut tx, call_env.0, call_env.1)
     })
     commit(mut db, take made)
@@ -530,6 +710,7 @@ fn law_config() -> certs.Config {
     config.terms_agreed = true
     config.retry_initial_ms = 20u64
     config.retry_max_ms = 40u64
+    config.dns_wait_ms = 20000u64
     config
 }
 
@@ -549,23 +730,47 @@ type Cut {
     loss: Loss
 }
 
+// A request from the Place: to the CA, or to the DNS provider.
+type Arrival = ToCa(certs.Exchange) | ToDns(certs.DnsExchange)
+
+fn arrival_within(ca_inbox: Receiver[certs.Exchange], dns_inbox: Receiver[certs.DnsExchange],
+    c: Clock, within_ms: u64) -> Option[Arrival] waits {
+    let deadline = int.saturating_add(host.mono_ns(c), within_ms * 1000000u64)
+    loop {
+        if let Ok(take x) = channel.try_receive(ca_inbox) {
+            return Some(ToCa(take x))
+        }
+        if let Ok(take x) = channel.try_receive(dns_inbox) {
+            return Some(ToDns(take x))
+        }
+        if host.mono_ns(c) >= deadline {
+            return None
+        }
+        host.sleep_until(c, int.saturating_add(host.mono_ns(c), 5000000u64))
+    }
+}
+
 // One issuance of NAME from an empty Store. At the cut, the Place is stopped while the
 // request numbered `at` is outside it: `Started` is durable and no result is. A new
-// Place over the same Store then runs to issuance. Returns how many requests the CA's
-// carrier saw.
-fn issuance(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, take cut: Option[Cut]) ->
-    u64 waits {
+// Place over the same Store then runs to issuance. Over DNS-01 the requests to the DNS
+// provider are numbered and cut alike. Returns how many requests the carriers saw.
+fn issuance(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, challenge: acme.Challenge,
+    take cut: Option[Cut]) -> u64 waits {
     let dir = fresh_dir(parent)
-    name_it(dir, c, r, tasks)
+    name_it(dir, c, r, tasks, challenge)
     let (carrier, inbox): (Sender[certs.Exchange], Receiver[certs.Exchange]) = channel.new(4u64)
+    let (dns, dns_inbox): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(
+        4u64)
     let config = law_config()
     let mut model = ca(r, true, None)
-    let mut place = start_place(tasks, settings_for(dir, c, r, tasks, n, carrier, config))
+    model.dns01 = challenge == Dns01
+    let mut zone = Dns(made: 0u64, records: list.new(), violation: None)
+    let mut place = start_place(tasks, settings_for(dir, c, r, tasks, n, carrier, dns, config))
     let mut pending = take cut
     let mut seen = 0u64
     let mut within = 20000u64
     loop {
-        let Some(take x) = receive_within(inbox, c, within) else {
+        let Some(take arrived) = arrival_within(inbox, dns_inbox, c, within) else {
             break
         }
         within = 500u64
@@ -581,21 +786,44 @@ fn issuance(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, take cut: Op
         if let Some(loss) = lost {
             pending = None
             if loss == Reply {
-                let _ = serve(mut model, x, r, host.mono_ns(c))
+                match view arrived {
+                    ToCa(x) => {
+                        model.published = holds_challenge(zone)
+                        let _ = serve(mut model, x, r, host.mono_ns(c))
+                    },
+                    ToDns(x) => {
+                        let _ = dns_serve(mut zone, x)
+                    },
+                }
             }
             stop_place(take place)
-            let _ = take x
-            let again = start_place(tasks, settings_for(dir, c, r, tasks, n, carrier, config))
+            let _ = take arrived
+            let again = start_place(tasks, settings_for(dir, c, r, tasks, n, carrier, dns, config))
             place = take again
             within = 20000u64
             continue
         }
-        let replied = serve(mut model, x, r, host.mono_ns(c))
-        let _ = channel.send(x.reply, Some(take replied))
+        match take arrived {
+            ToCa(take x) => {
+                model.published = holds_challenge(zone)
+                let replied = serve(mut model, x, r, host.mono_ns(c))
+                let _ = channel.send(x.reply, Some(take replied))
+            },
+            ToDns(take x) => {
+                let replied = dns_serve(mut zone, x)
+                let _ = channel.send(x.reply, Some(take replied))
+            },
+        }
     }
     stop_place(take place)
     if let Some(what) = view model.violation {
         fail(clone(what))
+    }
+    if let Some(what) = view zone.violation {
+        fail(clone(what))
+    }
+    if list.len(zone.records) != 0u64 {
+        fail("certs law: a TXT record is left after its authorisation settled")
     }
     let orders = list.len(model.orders)
     if orders == 0u64 || model.orders[orders - 1u64] != Valid {
@@ -624,13 +852,21 @@ fn issuance(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, take cut: Op
 
 // CERT-2 on one host: over a crash at every request of an issuance, with the request
 // lost and with its reply lost, the CA receives each step at most once, no lookup
-// changes the CA, and the order issues exactly the chain that is served.
+// changes the CA, and the order issues exactly the chain that is served. Over DNS-01 the
+// cuts fall on present and clear too, with the record there or not: the challenge is
+// marked ready only while its record is at the provider, no record is created twice or
+// deleted when absent, and none is left once the authorisation settles.
 @test
 fn certs_one_sender(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
-    let requests = issuance(d, c, r, tasks, n, None)
-    for at in 0u64 .. requests {
-        let _ = issuance(d, c, r, tasks, n, Some(Cut(at: at, loss: Request)))
-        let _ = issuance(d, c, r, tasks, n, Some(Cut(at: at, loss: Reply)))
+    let mut kinds: List[acme.Challenge] = list.new()
+    list.push(mut kinds, Http01)
+    list.push(mut kinds, Dns01)
+    for challenge in kinds {
+        let requests = issuance(d, c, r, tasks, n, challenge, None)
+        for at in 0u64 .. requests {
+            let _ = issuance(d, c, r, tasks, n, challenge, Some(Cut(at: at, loss: Request)))
+            let _ = issuance(d, c, r, tasks, n, challenge, Some(Cut(at: at, loss: Reply)))
+        }
     }
     Ok(())
 }
@@ -651,14 +887,15 @@ const ORDERS: u64 = 5u64
 @test
 fn renew_budget(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     let dir = fresh_dir(d)
-    name_it(dir, c, r, tasks)
+    name_it(dir, c, r, tasks, Http01)
     let (carrier, inbox): (Sender[certs.Exchange], Receiver[certs.Exchange]) = channel.new(4u64)
+    let (dns, _unused): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(1u64)
     let mut config = law_config()
     config.name_set = certs.Limit(count: PER_WINDOW, window_ms: WINDOW_MS)
     config.failures = certs.Limit(count: 1000u64, window_ms: 3600000u64)
     let mut model = ca(r, false, Some(RETRY_AFTER_MS))
     let started = host.mono_ns(c)
-    let place = start_place(tasks, settings_for(dir, c, r, tasks, n, carrier, config))
+    let place = start_place(tasks, settings_for(dir, c, r, tasks, n, carrier, dns, config))
     while list.len(model.order_times) < ORDERS {
         let Some(take x) = receive_within(inbox, c, 20000u64) else {
             fail("certs law: the Place stopped ordering")

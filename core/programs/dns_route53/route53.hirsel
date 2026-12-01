@@ -1,0 +1,361 @@
+// Amazon Route 53 as a DNS-01 provider of certs@1 (docs/spec/certs.md, CERT-4): one TXT
+// record set per name, written with ChangeResourceRecordSets and read with
+// ListResourceRecordSets, signed with std.sigv4. Like `acme`, this is a pure step
+// function over a call value: it sends nothing and holds no state, and the caller carries
+// each request. README.md states the contract.
+/// What the call does. Present leaves the value in the name's TXT set and returns once
+/// Route 53 reports the change INSYNC. Clear removes the value and keeps any other value
+/// of the set. Lookup only reads.
+pub type Op: codec + key + send = Present | Clear | Lookup
+
+/// A Route 53 refusal: the HTTP status and the error document's Code, or "" when the body
+/// has none. Unreadable is a reply that is not the documented shape.
+pub type Error: codec + send = Refused(u16, String) | Unreadable | Signing
+
+/// The granted provider entry. The credential is the operator's grant: an access key id
+/// with its secret access key as a Secret sealed for "kdf" and the session token, or "".
+pub type Provider: send {
+    hosted_zone: String,
+    credentials: std.cred.Credentials,
+    ttl: u32,
+    poll_ms: u64
+}
+
+/// Route 53 is a global service: every request is signed for us-east-1 (AWS General
+/// Reference, Route 53 endpoints).
+const HOST: String = "route53.amazonaws.com"
+
+const REGION: String = "us-east-1"
+
+const SERVICE: String = "route53"
+
+const API: String = "/2013-04-01"
+
+const XMLNS: String = "https://route53.amazonaws.com/doc/2013-04-01/"
+
+pub fn share(p: Provider) -> Provider {
+    Provider(hosted_zone: clone(p.hosted_zone), credentials: std.cred.Credentials(
+        access_key_id: clone(p.credentials.access_key_id), secret: secret.share(
+        p.credentials.secret), session_token: clone(p.credentials.session_token),
+        expires_ns: p.credentials.expires_ns), ttl: p.ttl, poll_ms: p.poll_ms)
+}
+
+type Action: codec + key + send = Upsert | Delete
+
+type Phase: codec + send = Read | Write(Action, List[String], u32) | Sync(String, u64) | Finished(
+    bool) | Broken(Error)
+
+/// One call in progress. `name` is the record's absolute name with its final dot, and
+/// `value` the TXT character-string as Route 53 writes it, in quotes.
+pub type Call: codec + send {
+    op: Op,
+    name: String,
+    value: String,
+    ttl: u32,
+    poll_ms: u64,
+    phase: Phase
+}
+
+/// What the caller does next: send the request after `wait_ms`, or stop. Done carries
+/// whether the value is in the name's TXT set.
+pub type Next: send = Send(std.http_client.Fetch, u64) | Done(bool) | Failed(Error)
+
+pub fn call(p: Provider, op: Op, name: String, value: String) -> Call {
+    let mut absolute = string.from(name)
+    if !std.string.ends_with(name, ".") {
+        string.push(mut absolute, ".")
+    }
+    let mut quoted = string.from("\"")
+    string.push(mut quoted, value)
+    string.push(mut quoted, "\"")
+    Call(op: op, name: take absolute, value: take quoted, ttl: p.ttl, poll_ms: p.poll_ms,
+        phase: Read)
+}
+
+// ---- requests ----
+fn field(name: String, value: String) -> std.http_client.Header {
+    std.http_client.Header(name: string.from(name), value: Public(string.into_bytes(string.from(
+        value))))
+}
+
+fn escaped(mut out: String, text: String) {
+    let mut amp = string.new()
+    std.string.push_replaced(mut amp, text, "&", "&amp;")
+    let mut lt = string.new()
+    std.string.push_replaced(mut lt, amp, "<", "&lt;")
+    std.string.push_replaced(mut out, lt, ">", "&gt;")
+}
+
+fn change_body(c: Call, action: Action, values: List[String], ttl: u32) -> String {
+    let mut out = string.from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
+    string.push(mut out, "<ChangeResourceRecordSetsRequest xmlns=\"")
+    string.push(mut out, XMLNS)
+    string.push(mut out, "\"><ChangeBatch><Changes><Change><Action>")
+    string.push(mut out, match action {
+        Upsert => "UPSERT",
+        Delete => "DELETE",
+    })
+    string.push(mut out, "</Action><ResourceRecordSet><Name>")
+    escaped(mut out, c.name)
+    string.push(mut out, "</Name><Type>TXT</Type><TTL>")
+    string.push_u64(mut out, int.widen(ttl))
+    string.push(mut out, "</TTL><ResourceRecords>")
+    for v in values {
+        string.push(mut out, "<ResourceRecord><Value>")
+        escaped(mut out, v)
+        string.push(mut out, "</Value></ResourceRecord>")
+    }
+    string.push(mut out, "</ResourceRecords></ResourceRecordSet></Change></Changes></ChangeBatch>")
+    string.push(mut out, "</ChangeResourceRecordSetsRequest>")
+    out
+}
+
+// Signs one request (SigV4 with host, x-amz-date and any session token) and returns it
+// as the fetch the caller carries.
+fn signed(p: Provider, clock: Clock, method: String, path: String, query: String, body: String) ->
+    Result[std.http_client.Fetch, Error] {
+    let now = host.wall_ms(clock)
+    let root = secret.share(p.credentials.secret)
+    let signer = std.sigv4.open(clock, take root, string.from(REGION), string.from(
+        SERVICE)) ?=> |_| Signing
+    let keys = std.sigv4.share_keys(signer)
+    let mut date: Bytes = list.with_capacity(16u64)
+    std.sigv4.write_date(mut date, now) ?=> |_| Signing
+    let mut headers: List[std.http_client.Header] = list.new()
+    list.push(mut headers, field("host", HOST))
+    list.push(mut headers, std.http_client.Header(name: "x-amz-date", value: Public(clone(date))))
+    let token = p.credentials.session_token != ""
+    if token {
+        list.push(mut headers, field("x-amz-security-token", p.credentials.session_token))
+    }
+    let request = std.sigv4.Request(method: string.from(method), uri: string.from(path),
+        query: string.from(query), headers: take headers, payload: Sha256(std.sha256.hash(
+        string.as_bytes(body))))
+    let mut scratch: Bytes = list.with_capacity(4096u64)
+    let mut authorization: Bytes = list.with_capacity(512u64)
+    std.sigv4.authorize(keys, mut authorization, mut scratch, now, now, p.credentials.access_key_id,
+        request) ?=> |_| Signing
+    let mut sent: List[std.http_client.Header] = list.new()
+    list.push(mut sent, std.http_client.Header(name: "authorization", value: Public(
+        take authorization)))
+    if body != "" {
+        list.push(mut sent, field("content-type", "text/xml"))
+    }
+    list.push(mut sent, std.http_client.Header(name: "x-amz-date", value: Public(take date)))
+    if token {
+        list.push(mut sent, field("x-amz-security-token", p.credentials.session_token))
+    }
+    let mut url = string.from("https://")
+    string.push(mut url, HOST)
+    string.push(mut url, path)
+    if query != "" {
+        string.push(mut url, "?")
+        string.push(mut url, query)
+    }
+    let mut segments: List[std.http_client.Segment] = list.new()
+    if body != "" {
+        list.push(mut segments, Plain(string.into_bytes(string.from(body))))
+    }
+    Ok(std.http_client.Fetch(method: string.from(method), url: take url, headers: take sent,
+        body: take segments))
+}
+
+fn zone_path(p: Provider, rest: String) -> String {
+    let mut out = string.from(API)
+    string.push(mut out, "/hostedzone/")
+    string.push(mut out, p.hosted_zone)
+    string.push(mut out, rest)
+    out
+}
+
+/// The request the call needs sent now, or where it ended. A fresh call first reads the
+/// name's TXT set; every change is built from that read.
+pub fn next(p: Provider, c: Call, clock: Clock) -> Next {
+    let made = match view c.phase {
+        Finished(present) => return Done(present),
+        Broken(e) => return Failed(clone(e)),
+        Read => {
+            // ListResourceRecordSets from (name, TXT): the first set returned is this one
+            // exactly when it exists. Parameters sorted for the canonical query.
+            let mut query = string.from("maxitems=1&name=")
+            std.uri.encode(mut query, string.as_bytes(c.name), QueryPart)
+            string.push(mut query, "&type=TXT")
+            signed(p, clock, "GET", zone_path(p, "/rrset"), query, "")
+        },
+        Write(action, values, ttl) => signed(p, clock, "POST", zone_path(p, "/rrset/"), "",
+            change_body(c, action, values, ttl)),
+        Sync(id, _) => {
+            let mut path = string.from(API)
+            string.push(mut path, id)
+            signed(p, clock, "GET", path, "", "")
+        },
+    }
+    let wait = match view c.phase {
+        Sync(_, ms) => ms,
+        _ => 0u64,
+    }
+    match take made {
+        Ok(take fetch) => Send(take fetch, wait),
+        Error(take e) => Failed(take e),
+    }
+}
+
+// ---- replies ----
+fn unescaped(text: String) -> String {
+    let mut out = string.new()
+    std.string.push_replaced(mut out, text, "&quot;", "\"")
+    let mut b = string.new()
+    std.string.push_replaced(mut b, out, "&lt;", "<")
+    let mut c = string.new()
+    std.string.push_replaced(mut c, b, "&gt;", ">")
+    let mut d = string.new()
+    std.string.push_replaced(mut d, c, "&apos;", "'")
+    let mut e = string.new()
+    std.string.push_replaced(mut e, d, "&amp;", "&")
+    e
+}
+
+// The text of the first <tag> element at or after `from` and before `end`, with the
+// offset after its close tag.
+fn element(s: String, tag: String, from: u64, end: u64) -> Option[(String, u64)] {
+    let mut open = string.from("<")
+    string.push(mut open, tag)
+    string.push(mut open, ">")
+    let mut close = string.from("</")
+    string.push(mut close, tag)
+    string.push(mut close, ">")
+    let start = std.string.find(s, from, open)?
+    let body = start + string.byte_len(open)
+    let stop = std.string.find(s, body, close)?
+    if stop + string.byte_len(close) > end {
+        return None
+    }
+    Some((unescaped(string.from(string.slice(s, body, stop))), stop + string.byte_len(close)))
+}
+
+fn text_of(take body: Bytes) -> Option[String] {
+    match string.from_utf8(take body) {
+        Ok(take s) => Some(take s),
+        Error(_) => None,
+    }
+}
+
+fn refusal(status: u16, take body: Bytes) -> Phase {
+    let code = match text_of(take body) {
+        Some(take s) => match element(s, "Code", 0u64, string.byte_len(s)) {
+            Some((take found, _)) => take found,
+            None => string.new(),
+        },
+        None => string.new(),
+    }
+    Broken(Refused(status, take code))
+}
+
+fn same_name(a: String, b: String) -> bool {
+    std.string.eq_ignore_case(a, b)
+}
+
+type Set {
+    values: List[String],
+    ttl: Option[u32]
+}
+
+// The name's TXT set from a ListResourceRecordSets reply: empty when the first set
+// returned is another name or type.
+fn read_set(c: Call, s: String) -> Option[Set] {
+    let end = string.byte_len(s)
+    let _ = std.string.find(s, 0u64, "<ListResourceRecordSetsResponse")?
+    let mut out = Set(values: list.new(), ttl: None)
+    let Some(start) = std.string.find(s, 0u64, "<ResourceRecordSet>") else {
+        return Some(take out)
+    }
+    let stop = std.string.find(s, start, "</ResourceRecordSet>")?
+    let (name, _) = element(s, "Name", start, stop)?
+    let (kind, _) = element(s, "Type", start, stop)?
+    if !same_name(name, c.name) || kind != "TXT" {
+        return Some(take out)
+    }
+    if let Some((ttl, _)) = element(s, "TTL", start, stop) {
+        if let Ok(n) = int.parse_uint(ttl, 10u32) {
+            out.ttl = int.try_narrow(n)
+        }
+    }
+    let mut at = start
+    while let Some((value, after)) = element(s, "Value", at, stop) {
+        list.push(mut out.values, take value)
+        at = after
+    }
+    Some(take out)
+}
+
+/// Reads Route 53's reply to the request `next` returned and returns the call's next
+/// value.
+pub fn step(take c: Call, status: u16, take body: Bytes) -> Call {
+    let mut out = take c
+    if status < 200u16 || status > 299u16 {
+        out.phase = refusal(status, take body)
+        return out
+    }
+    let Some(take s) = text_of(take body) else {
+        out.phase = Broken(Unreadable)
+        return out
+    }
+    out.phase = match view out.phase {
+        Read => match read_set(out, s) {
+            None => Broken(Unreadable),
+            Some(take set) => {
+                let has = std.list.contains(set.values, out.value)
+                let ttl = match set.ttl {
+                    Some(n) => n,
+                    None => out.ttl,
+                }
+                match out.op {
+                    Lookup => Finished(has),
+                    Present => if has {
+                        Finished(true)
+                    } else {
+                        let mut values: List[String] = clone(set.values)
+                        list.push(mut values, clone(out.value))
+                        Write(Upsert, take values, ttl)
+                    },
+                    Clear => if !has {
+                        Finished(false)
+                    } else if list.len(set.values) == 1u64 {
+                        // A DELETE names the set exactly as it stands.
+                        let values: List[String] = clone(set.values)
+                        Write(Delete, take values, ttl)
+                    } else {
+                        let mut rest: List[String] = list.new()
+                        for v in set.values {
+                            if v != out.value {
+                                list.push(mut rest, clone(v))
+                            }
+                        }
+                        Write(Upsert, take rest, ttl)
+                    },
+                }
+            },
+        },
+        Write(_, _, _) => match element(s, "Id", 0u64, string.byte_len(s)) {
+            None => Broken(Unreadable),
+            Some((take id, _)) => if out.op == Present {
+                Sync(take id, 0u64)
+            } else {
+                Finished(false)
+            },
+        },
+        Sync(id, _) => match element(s, "Status", 0u64, string.byte_len(s)) {
+            Some((status_text, _)) => if status_text == "INSYNC" {
+                Finished(true)
+            } else if status_text == "PENDING" {
+                Sync(clone(id), out.poll_ms)
+            } else {
+                Broken(Unreadable)
+            },
+            None => Broken(Unreadable),
+        },
+        Finished(x) => Finished(x),
+        Broken(e) => Broken(clone(e)),
+    }
+    out
+}

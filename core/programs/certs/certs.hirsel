@@ -29,7 +29,8 @@ pub type Config: codec + send {
     orders: Limit,
     domain: Limit,
     name_set: Limit,
-    failures: Limit
+    failures: Limit,
+    dns_wait_ms: u64
 }
 
 pub fn defaults() -> Config {
@@ -37,7 +38,176 @@ pub fn defaults() -> Config {
         terms_agreed: false, retry_initial_ms: 60000u64, retry_max_ms: 21600000u64, orders: Limit(
         count: 150u64, window_ms: 10800000u64), domain: Limit(count: 25u64,
         window_ms: 604800000u64), name_set: Limit(count: 2u64, window_ms: 604800000u64),
-        failures: Limit(count: 3u64, window_ms: 3600000u64))
+        failures: Limit(count: 3u64, window_ms: 3600000u64), dns_wait_ms: 600000u64)
+}
+
+// ---- the DNS-01 seam (CERT-4) ----
+/// The HTTP API of one DNS provider, with the operator's credential for it.
+pub type DnsApi: send = Route53(dns_route53.Provider) | Cloudflare(dns_cloudflare.Provider)
+
+/// One request to a DNS provider, handed to the carrier as a fetch. The carrier answers
+/// None when it cannot say whether the provider received the request.
+pub type DnsExchange: send {
+    request: std.http_client.Fetch,
+    reply: Sender[Option[Reply]]
+}
+
+/// A granted DNS provider: its API and the carrier its requests leave by.
+pub type DnsProvider: send {
+    api: DnsApi,
+    carrier: Sender[DnsExchange],
+    clock: Clock
+}
+
+/// A provider refused (its status and error code), its reply was not its documented
+/// shape, the name has more TXT records than one listing returns, the request could not
+/// be signed, the carrier could not say whether the provider received it, `until` passed
+/// first, or the zone's row names an entry the Place was not granted.
+pub type DnsError: codec + send = Declined(u16, String) | Garbled | Crowded | Unsigned | Unanswered
+    | Overdue | Ungranted
+
+/// The provider entry the `dns` table names: an entry granted to the Place under `entry`.
+pub type DnsGrant: send {
+    entry: String,
+    provider: DnsProvider
+}
+
+fn share_provider(p: DnsProvider) -> DnsProvider {
+    let api = match view p.api {
+        Route53(r) => Route53(dns_route53.share(r)),
+        Cloudflare(c) => Cloudflare(dns_cloudflare.share(c)),
+    }
+    DnsProvider(api: take api, carrier: channel.sender(p.carrier), clock: p.clock)
+}
+
+type TxtOp: codec + key + send = Publish | Withdraw | Inspect
+
+fn route53_op(op: TxtOp) -> dns_route53.Op {
+    match op {
+        Publish => Present,
+        Withdraw => Clear,
+        Inspect => Lookup,
+    }
+}
+
+fn cloudflare_op(op: TxtOp) -> dns_cloudflare.Op {
+    match op {
+        Publish => Present,
+        Withdraw => Clear,
+        Inspect => Lookup,
+    }
+}
+
+fn route53_error(e: dns_route53.Error) -> DnsError {
+    match e {
+        Refused(status, code) => Declined(status, clone(code)),
+        Unreadable => Garbled,
+        Signing => Unsigned,
+    }
+}
+
+fn cloudflare_error(e: dns_cloudflare.Error) -> DnsError {
+    match e {
+        Refused(status, code) => Declined(status, clone(code)),
+        Unreadable => Garbled,
+        Crowded => Crowded,
+    }
+}
+
+fn overdue(until: Until) -> bool {
+    match until {
+        Never => false,
+        At(c, deadline) => host.mono_ns(c) >= deadline,
+    }
+}
+
+fn carry_dns(p: DnsProvider, take request: std.http_client.Fetch) -> Result[(u16, Bytes),
+    DnsError] waits {
+    let (to, from): (Sender[Option[Reply]], Receiver[Option[Reply]]) = channel.new(1u64)
+    if let Error(_) = channel.send(p.carrier, DnsExchange(request: take request, reply: take to)) {
+        return Error(Unanswered)
+    }
+    match channel.receive(from) {
+        Ok(Some(take answered)) => {
+            let Reply(status: status, body: take body, ..) = take answered
+            Ok((status, take body))
+        },
+        _ => Error(Unanswered),
+    }
+}
+
+// Drives one provider call to its end: whether the value is at the name afterwards.
+fn drive(p: DnsProvider, op: TxtOp, name: String, value: String, until: Until) -> Result[bool,
+    DnsError] waits {
+    match view p.api {
+        Route53(r) => {
+            let mut c = dns_route53.call(r, route53_op(op), name, value)
+            loop {
+                match dns_route53.next(r, c, p.clock) {
+                    Done(found) => return Ok(found),
+                    Failed(e) => return Error(route53_error(e)),
+                    Send(take request, wait_ms) => {
+                        if wait_ms > 0u64 {
+                            host.sleep_until(p.clock, int.saturating_add(host.mono_ns(p.clock),
+                                int.saturating_mul(wait_ms, 1000000u64)))
+                        }
+                        if overdue(until) {
+                            return Error(Overdue)
+                        }
+                        let (status, take body) = carry_dns(p, take request)?
+                        let stepped = dns_route53.step(take c, status, take body)
+                        c = take stepped
+                    },
+                }
+            }
+        },
+        Cloudflare(f) => {
+            let mut c = dns_cloudflare.call(f, cloudflare_op(op), name, value)
+            loop {
+                match dns_cloudflare.next(f, c) {
+                    Done(found) => return Ok(found),
+                    Failed(e) => return Error(cloudflare_error(e)),
+                    Send(take request) => {
+                        if overdue(until) {
+                            return Error(Overdue)
+                        }
+                        let (status, take body) = carry_dns(p, take request)?
+                        let stepped = dns_cloudflare.step(take c, status, take body)
+                        c = take stepped
+                    },
+                }
+            }
+        },
+    }
+}
+
+/// Leaves the TXT record `value` at `name` with the provider, and returns once the
+/// provider has applied it (Route 53: the change is INSYNC). It reads the name first and
+/// writes only what is missing, so the record is never written twice.
+pub fn present(p: DnsProvider, name: String, value: String, until: Until) -> Result[(),
+    DnsError] waits {
+    if drive(p, Publish, name, value, until)? {
+        Ok(())
+    } else {
+        Error(Garbled)
+    }
+}
+
+/// Removes the TXT record `value` at `name` and keeps every other value there.
+pub fn clear(p: DnsProvider, name: String, value: String, until: Until) -> Result[(),
+    DnsError] waits {
+    if drive(p, Withdraw, name, value, until)? {
+        Error(Garbled)
+    } else {
+        Ok(())
+    }
+}
+
+/// Whether the TXT record `value` is at `name`: the read that resolves a doubtful
+/// `present` or `clear` (CERT-2).
+pub fn lookup(p: DnsProvider, name: String, value: String, until: Until) -> Result[bool,
+    DnsError] waits {
+    drive(p, Inspect, name, value, until)
 }
 
 pub type Fault: codec + send = Store | Trigger | Kek | Key | Csr
@@ -95,6 +265,7 @@ pub opaque type Tables: shareable + send {
     challenges: store.Table[String, Bytes],
     budget: store.Table[String, List[u64]],
     armed: store.Table[String, u64],
+    dns: store.Table[String, String],
     triggers: runner.triggers.Tables,
     steps: runner.steps.Tables
 }
@@ -130,9 +301,10 @@ pub fn schema(mut d: store.Declare) -> Result[Tables, store.Error] {
     let challenges: store.Table[String, Bytes] = table(mut d, "certs.challenges")?
     let budget: store.Table[String, List[u64]] = table(mut d, "certs.budget")?
     let armed: store.Table[String, u64] = table(mut d, "certs.armed")?
+    let dns: store.Table[String, String] = table(mut d, "certs.dns")?
     Ok(Tables(account: take account, names: take names, groups: take groups, certs: take certs,
         orders: take orders, challenges: take challenges, budget: take budget, armed: take armed,
-        triggers: take waiting, steps: take step_handles))
+        dns: take dns, triggers: take waiting, steps: take step_handles))
 }
 
 fn trigger_tables(h: Tables) -> runner.triggers.Tables {
@@ -285,8 +457,7 @@ pub fn write_names(mut tx: store.Tx, h: Tables, arg: SetNames) -> Result[(), Nam
         if wildcard && answered != Dns01 {
             return Error(ChallengeForWildcard(clone(wanted.name)))
         }
-        // The `dns` table and its providers are slice A6: no zone has a provider yet.
-        if answered == Dns01 {
+        if answered == Dns01 && kept(zone_entry(tx, h, wanted.name))? == None {
             return Error(NoDnsProvider(clone(wanted.name)))
         }
         match kept(store.fetch(tx, h.names, wanted.name))? {
@@ -315,6 +486,54 @@ pub fn write_names(mut tx: store.Tx, h: Tables, arg: SetNames) -> Result[(), Nam
         }
     }
     kept(store.put(mut tx, h.groups, arg.group, after))
+}
+
+// ---- the `dns` table: zone -> granted provider entry (CERT-1) ----
+/// The provider entry that answers DNS-01 for `name`: the `dns` row of the longest zone
+/// the name ends in. A wildcard's record is at its base name (RFC 8555 section 8.4).
+pub fn zone_entry(tx: store.Tx, h: Tables, name: String) -> Result[Option[String], store.Error] {
+    let mut zone = match std.string.strip_prefix(name, "*.") {
+        Some(base) => string.from(base),
+        None => string.from(name),
+    }
+    loop {
+        if let Some(entry) = store.fetch(tx, h.dns, zone)? {
+            return Ok(Some(entry))
+        }
+        let parent: Option[String] = match std.string.split_once(zone, ".") {
+            Some((_, rest)) => if rest == "" {
+                None
+            } else {
+                Some(string.from(rest))
+            },
+            None => None,
+        }
+        let Some(take up) = take parent else {
+            return Ok(None)
+        }
+        zone = take up
+    }
+}
+
+pub type SetDns: codec + send {
+    zone: String,
+    entry: Option[String]
+}
+
+/// The operator's write of one zone's provider entry; None removes the zone.
+pub fn write_dns(mut tx: store.Tx, h: Tables, arg: SetDns) -> Result[(), store.Error] {
+    match view arg.entry {
+        Some(entry) => store.put(mut tx, h.dns, arg.zone, clone(entry)),
+        None => {
+            let _ = store.delete(mut tx, h.dns, arg.zone)?
+            Ok(())
+        },
+    }
+}
+
+fn set_dns(mut tx: store.Tx, h: Tables, caller: store.Caller, take arg: SetDns) -> Result[(),
+    Fault] {
+    stored(write_dns(mut tx, h, arg))
 }
 
 fn set_names(mut tx: store.Tx, h: Tables, caller: store.Caller, take arg: SetNames) -> Result[(),
@@ -348,10 +567,11 @@ pub type Exchange: send {
     reply: Sender[Option[Reply]]
 }
 
-/// What a renewal run is granted: the carrier, the edge KEK (`host.edge.kek`) with its
-/// generation, and the settings.
+/// What a renewal run is granted: the carrier, the DNS provider entries, the edge KEK
+/// (`host.edge.kek`) with its generation, and the settings.
 pub type Seed: send {
     carrier: Sender[Exchange],
+    dns: List[DnsGrant],
     kek: Secret,
     kek_gen: u32,
     random: Random,
@@ -360,8 +580,12 @@ pub type Seed: send {
 }
 
 fn seed_copy(s: Seed) -> Seed {
-    Seed(carrier: channel.sender(s.carrier), kek: secret.share(s.kek), kek_gen: s.kek_gen,
-        random: s.random, clock: s.clock, config: clone(s.config))
+    let mut dns: List[DnsGrant] = list.new()
+    for g in s.dns {
+        list.push(mut dns, DnsGrant(entry: clone(g.entry), provider: share_provider(g.provider)))
+    }
+    Seed(carrier: channel.sender(s.carrier), dns: take dns, kek: secret.share(s.kek),
+        kek_gen: s.kek_gen, random: s.random, clock: s.clock, config: clone(s.config))
 }
 
 pub opaque type Grants: send {
@@ -374,7 +598,7 @@ fn make_grants(seed: Seed, unused_handles: Tables, ctx: runner.TriggerContext) -
     Ok(Grants(context: runner.share_trigger_context(ctx), seed: seed_copy(seed)))
 }
 
-fn carry(p: Seed, step: Option[acme.Step], id: Bytes, lookup: bool, request: acme.Request) ->
+fn carry(p: Seed, step: Option[acme.Step], id: Bytes, looking: bool, request: acme.Request) ->
     Option[acme.Response] waits {
     let verb: Verb = match request.method {
         Get => Fetch,
@@ -382,7 +606,7 @@ fn carry(p: Seed, step: Option[acme.Step], id: Bytes, lookup: bool, request: acm
         Post => Submit,
     }
     let (to, from): (Sender[Option[Reply]], Receiver[Option[Reply]]) = channel.new(1u64)
-    let handed = channel.send(p.carrier, Exchange(step: step, id: clone(id), lookup: lookup,
+    let handed = channel.send(p.carrier, Exchange(step: step, id: clone(id), lookup: looking,
         verb: verb, url: clone(request.url), body: clone(request.body), reply: take to))
     if let Error(_) = handed {
         return None
@@ -447,7 +671,7 @@ type Stepped: codec + send {
     next: Onward
 }
 
-fn exchange(p: Seed, id: Bytes, take o: acme.Order, a: Outbound, lookup: bool) -> Result[Stepped,
+fn exchange(p: Seed, id: Bytes, take o: acme.Order, a: Outbound, looking: bool) -> Result[Stepped,
     Fault] waits {
     if a.wait_ms > 0u64 {
         host.sleep_until(p.clock, int.saturating_add(host.mono_ns(p.clock), int.saturating_mul(
@@ -459,7 +683,7 @@ fn exchange(p: Seed, id: Bytes, take o: acme.Order, a: Outbound, lookup: bool) -
         Ok(take made) => take made,
         Error(_) => return Ok(Stepped(order: take o, next: Unreadable)),
     }
-    let Some(take answered) = carry(p, Some(acme.at(o)), id, lookup, request) else {
+    let Some(take answered) = carry(p, Some(acme.at(o)), id, looking, request) else {
         return Ok(Stepped(order: acme.doubt(take o), next: Lost))
     }
     let before: acme.Order = clone(o)
@@ -490,6 +714,151 @@ fn find(p: Seed, id: Bytes, take a: Outbound) -> Result[Stepped, Fault] waits {
         return Ok(Stepped(order: take o, next: Lost))
     }
     exchange(p, id, take o, a, true)
+}
+
+// ---- DNS-01: present and clear as outside steps (CERT-2, CERT-4) ----
+type Txt: codec + send {
+    entry: String,
+    name: String,
+    value: String,
+    op: TxtOp
+}
+
+// How a DNS step ended. Settled: the record is as the step wanted. Unsettled: the lookup
+// of a doubtful step found it otherwise, so the step is sent as the next attempt.
+type TxtDone: codec + send = Settled | Unsettled | Broke(DnsError)
+
+fn settled(d: TxtDone) -> bool {
+    match d {
+        Settled => true,
+        _ => false,
+    }
+}
+
+fn provider_of(p: Seed, entry: String) -> Option[DnsProvider] {
+    for g in p.dns {
+        if g.entry == entry {
+            return Some(share_provider(g.provider))
+        }
+    }
+    None
+}
+
+fn txt_until(p: Seed) -> Until {
+    At(p.clock, int.saturating_add(host.mono_ns(p.clock), int.saturating_mul(p.config.dns_wait_ms,
+        1000000u64)))
+}
+
+fn txt_send(p: Seed, id: Bytes, take a: Txt) -> Result[TxtDone, Fault] waits {
+    let Some(provider) = provider_of(p, a.entry) else {
+        return Ok(Broke(Ungranted))
+    }
+    let done = if a.op == Publish {
+        present(provider, a.name, a.value, txt_until(p))
+    } else {
+        clear(provider, a.name, a.value, txt_until(p))
+    }
+    match take done {
+        Ok(()) => Ok(Settled),
+        Error(take e) => Ok(Broke(take e)),
+    }
+}
+
+// The lookup of CERT-2: a read of the record at the provider. As the step wanted: done.
+fn txt_find(p: Seed, id: Bytes, take a: Txt) -> Result[TxtDone, Fault] waits {
+    let Some(provider) = provider_of(p, a.entry) else {
+        return Ok(Broke(Ungranted))
+    }
+    match lookup(provider, a.name, a.value, txt_until(p)) {
+        Ok(found) => Ok(if found == (a.op == Publish) {
+            Settled
+        } else {
+            Unsettled
+        }),
+        Error(take e) => Ok(Broke(take e)),
+    }
+}
+
+type Zone: codec + send {
+    name: String
+}
+
+fn entry_for(mut tx: store.Tx, h: Tables, a: Zone) -> Result[Option[String], Fault] {
+    stored(zone_entry(tx, h, a.name))
+}
+
+// One DNS step: commit Started, then send; a doubtful one is looked up, never resent
+// blind, and an unsettled lookup sends as the next attempt.
+fn txt_step(mut ctx: runner.steps.Ctx[Seed], name: String, take a: Txt) -> Result[TxtDone,
+    runner.steps.StepError[Fault]] waits {
+    let entry: Option[String] = runner.steps.transaction(mut ctx, Zone(name: clone(name)),
+        code.describe(entry_for))?
+    let Some(take found) = take entry else {
+        return Ok(Broke(Ungranted))
+    }
+    let mut txt = take a
+    txt.entry = take found
+    loop {
+        let attempted = runner.steps.keyed(mut ctx, (clone(txt) : Txt), code.describe(txt_send))
+        let done: TxtDone = match take attempted {
+            Ok(take d) => take d,
+            Error(InDoubt(doubt)) => runner.steps.resolve_keyed(mut ctx, doubt, clone(txt),
+                code.describe(txt_send), code.describe(txt_find))?,
+            Error(Callback(_)) => Broke(Unanswered),
+            Error(take other) => return Error(take other),
+        }
+        if let Unsettled = view done {
+            continue
+        }
+        return Ok(take done)
+    }
+}
+
+// The TXT record to present before the challenge is marked ready, unless this run has.
+fn to_present(o: acme.Order, presented: Option[String]) -> Option[(String, String)] {
+    if o.step != MarkReady {
+        return None
+    }
+    let Some(answer) = view o.answer else {
+        return None
+    }
+    if answer.marked {
+        return None
+    }
+    match view answer.proof {
+        DnsRecord(name: name, value: value) => if presented == Some(clone(value)) {
+            None
+        } else {
+            Some((clone(name), clone(value)))
+        },
+        _ => None,
+    }
+}
+
+// The TXT record to clear once its authorisation settles: the step moved past it, or the
+// order ended. A request whose fate is unknown leaves the authorisation pending.
+fn to_clear(before: acme.Order, stepped: Stepped) -> Option[(String, String)] {
+    let Some(answer) = view before.answer else {
+        return None
+    }
+    let DnsRecord(name: name, value: value) = view answer.proof else {
+        return None
+    }
+    match view stepped.next {
+        Lost => return None,
+        Unreadable => return None,
+        More(_) => {
+            if let Some(now) = view stepped.order.answer {
+                if let DnsRecord(value: still, ..) = view now.proof {
+                    if still == value {
+                        return None
+                    }
+                }
+            }
+        },
+        _ => (),
+    }
+    Some((clone(name), clone(value)))
 }
 
 type AriAsk: codec + send {
@@ -1105,12 +1474,24 @@ fn process(mut ctx: runner.steps.Ctx[Seed], take run: Run) -> Result[Outcome,
     let mut order: acme.Order = take first
     let mut wait_ms = 0u64
     let mut used = 2u64
+    let mut presented: Option[String] = None
     loop {
-        if used + 6u64 > STEP_CAP {
+        if used + 16u64 > STEP_CAP {
             return runner.steps.transaction(mut ctx, GiveUp(name: clone(run.name), config: clone(
                 run.config), cause: "steps"), code.describe(give_up))
         }
         used += 2u64
+        if let Some((take record, take value)) = to_present(order, presented) {
+            used += 4u64
+            let done = txt_step(mut ctx, run.name, Txt(entry: string.new(), name: take record,
+                value: clone(value), op: Publish))?
+            if !settled(done) {
+                // Not presented: the challenge is not marked ready, and the attempt fails.
+                return runner.steps.transaction(mut ctx, GiveUp(name: clone(run.name),
+                    config: clone(run.config), cause: "dns"), code.describe(give_up))
+            }
+            presented = Some(take value)
+        }
         let out = Outbound(order: clone(order), account_wrap: clone(account_wrap),
             account_public: clone(account_public), wait_ms: wait_ms)
         let attempted = runner.steps.keyed(mut ctx, (clone(out) : Outbound), code.describe(send))
@@ -1126,6 +1507,13 @@ fn process(mut ctx: runner.steps.Ctx[Seed], take run: Run) -> Result[Outcome,
         let verdict: Verdict = runner.steps.transaction(mut ctx, Advance(name: clone(run.name),
             config: clone(run.config), jitter: minted.jitter, stepped: clone(stepped)),
             code.describe(advance))?
+        if let Some((take record, take value)) = to_clear(order, stepped) {
+            used += 4u64
+            // A clear the provider refuses leaves a stale TXT record and changes no order.
+            let _ = txt_step(mut ctx, run.name, Txt(entry: string.new(), name: take record,
+                value: take value, op: Withdraw))?
+            presented = None
+        }
         match take verdict {
             Continue => {
                 wait_ms = match view stepped.next {
@@ -1178,6 +1566,8 @@ pub fn place(mut registry: runner.Registry[Grants, Tables]) -> Result[(), runner
     runner.use_trigger_tables(mut registry, trigger_tables)
     runner.transact_recovered(mut registry, code.describe(set_names), ENTRY_BYTES,
         runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut registry, code.describe(set_dns), ENTRY_BYTES,
+        runner.DEFAULT_STEPS)?
     runner.steps.register(mut registry, step_tables, ENTRY_BYTES, runner.DEFAULT_STEPS)?
     runner.steps.register_transaction(mut registry, code.describe(begin), step_tables, same_tables,
         ENTRY_BYTES, runner.DEFAULT_STEPS)?
@@ -1186,6 +1576,8 @@ pub fn place(mut registry: runner.Registry[Grants, Tables]) -> Result[(), runner
     runner.steps.register_transaction(mut registry, code.describe(settle), step_tables, same_tables,
         ENTRY_BYTES, runner.DEFAULT_STEPS)?
     runner.steps.register_transaction(mut registry, code.describe(give_up), step_tables,
+        same_tables, ENTRY_BYTES, runner.DEFAULT_STEPS)?
+    runner.steps.register_transaction(mut registry, code.describe(entry_for), step_tables,
         same_tables, ENTRY_BYTES, runner.DEFAULT_STEPS)?
     runner.granted(mut registry, code.describe(renew), ENTRY_BYTES, runner.DEFAULT_STEPS)
 }

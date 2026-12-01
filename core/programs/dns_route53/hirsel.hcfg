@@ -1,0 +1,7 @@
+pkg_v1.Package(
+    name: "dns_route53",
+    version: "1.0.0",
+    charge: ChargeV1,
+    sources: [("route53.hirsel", "dns_route53")],
+    dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+)

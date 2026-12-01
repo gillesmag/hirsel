@@ -28,8 +28,13 @@ pub type Deferred: codec + send { by: Budget, until_ms: u64 }
 pub type State: codec + send = Absent | Valid | Renewing(u32, u64) | Held(Deferred) | Expired
 
 // The DNS-01 seam, one implementation per provider.
+pub type DnsApi: send = Route53(dns_route53.Provider) | Cloudflare(dns_cloudflare.Provider)
+pub type DnsProvider: send { api: DnsApi, carrier: Sender[DnsExchange], clock: Clock }
+pub type DnsError: codec + send = Declined(u16, String) | Garbled | Crowded | Unsigned | Unanswered
+    | Overdue | Ungranted
 pub fn present(p: DnsProvider, name: String, value: String, until: Until) -> Result[(), DnsError] waits
 pub fn clear(p: DnsProvider, name: String, value: String, until: Until) -> Result[(), DnsError] waits
+pub fn lookup(p: DnsProvider, name: String, value: String, until: Until) -> Result[bool, DnsError] waits
 ```
 
 ### CERT-1: Tables
@@ -188,6 +193,23 @@ back to another, because each failed validation counts against the CA's failure 
   provider with the base64url SHA-256 of the key authorisation, and `clear(name, value)`
   when the authorisation settles. Each provider is one package: a credential and an HTTP
   API. Both calls are outside steps (CERT-2).
+  - The zone is the `dns` row of the longest zone suffix of the name (a wildcard's `*.`
+    dropped). The row names a provider entry granted to the Place. A row naming an entry
+    the Place was not granted fails the attempt with `Ungranted`.
+  - `present` runs before the challenge is marked ready. The challenge is not marked ready
+    if `present` fails, and the attempt fails with cause `dns`. `clear` runs once the order
+    moves past the authorisation or ends. A failed `clear` leaves the record and changes
+    no order.
+  - Each call reads the name's TXT records first and writes only what is missing, so a
+    call sent twice writes nothing twice. `lookup` is that read alone. It resolves a
+    doubtful `present` or `clear` (the CERT-2 table).
+  - `until` is `place.certs.dns_wait_s` from the call. Route 53's `present` returns only
+    once `GetChange` reports the change `INSYNC`.
+  - Providers: `dns_route53` (`ChangeResourceRecordSets`, `ListResourceRecordSets`,
+    SigV4) and `dns_cloudflare` (the v4 DNS records API with an API token). Each
+    package's README states its credential grant and what its lookup reads. A provider is
+    chosen only by the zone's row, never by falling back to another provider or
+    challenge.
 
 **Any host answers.** A CA validates from several vantage points, and with more than one
 host they reach different hosts. A challenge row therefore reaches every ingress by its
@@ -273,6 +295,7 @@ installed rows, each failed proof, and the KEK generations it holds.
 | `place.certs.budget.domain` | Place | 25 in 604,800 s |
 | `place.certs.budget.name_set` | Place | 2 in 604,800 s |
 | `place.certs.budget.failures` | Place | 3 in 3,600 s |
+| `place.certs.dns_wait_s` | Place | 600 |
 | `host.edge.kek` | Host | none; one source per generation |
 
 ## Build slices

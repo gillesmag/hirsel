@@ -6,7 +6,12 @@ pkg_v1.Package(
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),
         ("acme", Path(package: "acme", major: 1, path: "../acme", authority: [Random, Secret])),
-        ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random, Tasks])),
+        ("dns_route53", Path(package: "dns_route53", major: 1, path: "../dns_route53", authority: [
+            Clock, Secret])),
+        ("dns_cloudflare", Path(package: "dns_cloudflare", major: 1, path: "../dns_cloudflare",
+            authority: [Secret])),
+        ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random,
+            Tasks])),
         ("runner", Path(
             package: "runner",
             major: 1,
@@ -15,7 +20,7 @@ pkg_v1.Package(
         )),
     ],
     tests: Some(Tests(
-        sources: [("laws.hirsel", "laws")],
+        sources: [("laws.hirsel", "laws"), ("dns_laws.hirsel", "dns_laws")],
         root_limit: Some(268435456),
         grants: [
             Dir("."),
