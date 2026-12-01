@@ -31,5 +31,7 @@ toolchain_v1.Packages(
         "search",
         "mcp",
         "cli",
+        "acme",
+        "certs",
     ],
 )

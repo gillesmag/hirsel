@@ -2,10 +2,22 @@
 version = 2
 
 [[package]]
+id = "acme@1"
+version = "1.0.0"
+source = "member:acme"
+edges = ["std@1"]
+
+[[package]]
 id = "auth@1"
 version = "1.0.0"
 source = "member:auth"
 edges = ["effect@1", "runner@1", "std@1", "store@1"]
+
+[[package]]
+id = "certs@1"
+version = "1.0.0"
+source = "member:certs"
+edges = ["acme@1", "runner@1", "std@1", "store@1"]
 
 [[package]]
 id = "cli@1"
@@ -41,12 +53,6 @@ edges = ["runner@1", "std@1", "store@1"]
 id = "fleet_kernel@1"
 version = "1.0.0"
 source = "member:fleet_kernel"
-edges = ["std@1"]
-
-[[package]]
-id = "hirsel.ai/acme@1"
-version = "1.0.0"
-source = "member:acme"
 edges = ["std@1"]
 
 [[package]]

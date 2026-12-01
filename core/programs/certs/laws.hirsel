@@ -1,0 +1,678 @@
+// The laws of certs@1 on one host's own Store. The harness runs the real Place through
+// runner.operate and is its carrier: every request the Place sends arrives here, and a
+// model CA written from RFC 8555's message flow answers it. The model keeps what a CA
+// keeps (accounts, orders, authorisations) and refuses what the RFC does not allow at that
+// point, so its own counts are the oracle. The JWS itself is the acme library's law.
+const NAME: String = "www.example.org"
+
+const BASE: String = "https://ca.test"
+
+// RFC 8555 section 8.3's example token.
+const TOKEN: String = "evaGxfADs6pSRb2LAv9IZf17Dt3juxGJ-PCt92wr-oA"
+
+// ---- the model CA ----
+type OrderState: key = Pending | Ready | Processing | Valid | Invalid
+
+type AuthzState: key = Waiting | Checking | Proved | Refused
+
+type Ca {
+    counter: u64,
+    accounts: u64,
+    // One entry per accepted new order: order N is index N - 1.
+    orders: List[OrderState],
+    authz: List[AuthzState],
+    chains: List[Bytes],
+    // The step ids of the requests received that were not lookups.
+    sent: List[Bytes],
+    // What the ingress serves; the CA validates when the challenge is marked ready.
+    proved: bool,
+    // The Retry-After of the rateLimited refusal the first new order gets.
+    limit_ms: Option[u64],
+    // When that refusal was sent, and whether a request arrived before it allowed one.
+    limited_at: Option[u64],
+    early: bool,
+    // When each new-order request arrived.
+    order_times: List[u64],
+    // The first request the RFC, or CERT-2, does not allow.
+    violation: Option[String],
+    // The requests received, for a failure's message: a lookup ends in `?`.
+    last: String,
+    key: Secret,
+    public: Bytes
+}
+
+fn ca(r: Random, proved: bool, limit_ms: Option[u64]) -> Ca {
+    let mut public: Bytes = list.with_capacity(65u64)
+    let key = match secret.p256_key(r, "sign(p256)", mut public) {
+        Ok(take made) => take made,
+        Error(_) => fail("certs law: no CA key"),
+    }
+    Ca(counter: 0u64, accounts: 0u64, orders: list.new(), authz: list.new(), chains: list.new(),
+        sent: list.new(), proved: proved, limit_ms: limit_ms, limited_at: None, early: false,
+        order_times: list.new(), violation: None, last: string.new(), key: take key,
+        public: take public)
+}
+
+fn answer(mut c: Ca, status: u16, body: String, take location: Option[String]) -> certs.Reply {
+    c.counter += 1u64
+    let mut nonce = string.from("nonce-")
+    string.push_u64(mut nonce, c.counter)
+    let mut raw: Bytes = list.new()
+    list.append(mut raw, string.as_bytes(body))
+    certs.Reply(status: status, nonce: Some(take nonce), location: take location,
+        retry_after_ms: None, body: take raw)
+}
+
+fn refuse(mut c: Ca, status: u16, kind: String) -> certs.Reply {
+    let mut body = string.from("{\"type\":\"urn:ietf:params:acme:error:")
+    string.push(mut body, kind)
+    string.push(mut body, "\",\"detail\":\"model\"}")
+    answer(mut c, status, body, None)
+}
+
+fn violate(mut c: Ca, what: String) -> certs.Reply {
+    if c.violation == None {
+        c.violation = Some(string.from(what))
+    }
+    refuse(mut c, 400u16, "malformed")
+}
+
+type Envelope {
+    payload: Option[String]
+}
+
+fn read_envelope(s: String, mut cur: std.json.Cursor) -> Result[Envelope, std.json.Error] {
+    std.json.record_of(s, mut cur, Envelope(payload: None), fn(key: String, input: String,
+        mut v: std.json.Cursor, mut e: Envelope) -> Result[(), std.json.Error] {
+        let value = std.json.read_string(input, mut v)?
+        if key == "payload" {
+            e.payload = Some(take value)
+        }
+        Ok(())
+    })
+}
+
+// The payload of a flattened JWS (RFC 8555 section 6.2).
+fn payload_of(body: Bytes) -> Option[String] {
+    let Ok(take text) = string.from_utf8(clone(body)) else {
+        return None
+    }
+    let Ok(take envelope) = std.json.decode(text, read_envelope) else {
+        return None
+    }
+    let Envelope(payload: take payload) = take envelope
+    let encoded = (take payload)?
+    let raw = std.base64.decode_url(string.as_bytes(encoded), false)?
+    match string.from_utf8(take raw) {
+        Ok(take decoded) => Some(take decoded),
+        Error(_) => None,
+    }
+}
+
+fn numbered(prefix: String, n: u64) -> String {
+    let mut out = string.from(BASE)
+    string.push(mut out, prefix)
+    string.push_u64(mut out, n)
+    out
+}
+
+fn path(suffix: String) -> String {
+    let mut out = string.from(BASE)
+    string.push(mut out, suffix)
+    out
+}
+
+fn order_body(c: Ca, n: u64) -> String {
+    let state = c.orders[n - 1u64]
+    let mut out = string.from("{\"status\":\"")
+    string.push(mut out, match state {
+        Pending => "pending",
+        Ready => "ready",
+        Processing => "processing",
+        Valid => "valid",
+        Invalid => "invalid",
+    })
+    string.push(mut out, "\",\"identifiers\":[{\"type\":\"dns\",\"value\":\"")
+    string.push(mut out, NAME)
+    string.push(mut out, "\"}],\"authorizations\":[\"")
+    string.push(mut out, numbered("/authz/", n))
+    string.push(mut out, "\"],\"finalize\":\"")
+    string.push(mut out, numbered("/finalize/", n))
+    string.push(mut out, "\"")
+    if state == Valid {
+        string.push(mut out, ",\"certificate\":\"")
+        string.push(mut out, numbered("/cert/", n))
+        string.push(mut out, "\"")
+    }
+    if state == Invalid {
+        string.push(mut out,
+            ",\"error\":{\"type\":\"urn:ietf:params:acme:error:unauthorized\",\"detail\":\"model\"}")
+    }
+    string.push(mut out, "}")
+    out
+}
+
+fn challenge_body(c: Ca, n: u64) -> String {
+    let state = c.authz[n - 1u64]
+    let mut out = string.from("{\"type\":\"http-01\",\"url\":\"")
+    string.push(mut out, numbered("/chall/", n))
+    string.push(mut out, "\",\"token\":\"")
+    string.push(mut out, TOKEN)
+    string.push(mut out, "\",\"status\":\"")
+    string.push(mut out, match state {
+        Waiting => "pending",
+        Checking => "processing",
+        Proved => "valid",
+        Refused => "invalid",
+    })
+    string.push(mut out, "\"")
+    if state == Refused {
+        string.push(mut out,
+            ",\"error\":{\"type\":\"urn:ietf:params:acme:error:unauthorized\",\"detail\":\"model\"}")
+    }
+    string.push(mut out, "}")
+    out
+}
+
+fn authz_body(c: Ca, n: u64) -> String {
+    let mut out = string.from("{\"status\":\"")
+    string.push(mut out, match c.authz[n - 1u64] {
+        Waiting => "pending",
+        Checking => "pending",
+        Proved => "valid",
+        Refused => "invalid",
+    })
+    string.push(mut out, "\",\"identifier\":{\"type\":\"dns\",\"value\":\"")
+    string.push(mut out, NAME)
+    string.push(mut out, "\"},\"challenges\":[")
+    string.push(mut out, challenge_body(c, n))
+    string.push(mut out, "]}")
+    out
+}
+
+// The validation the CA started when the challenge was marked ready has finished by the
+// next read (section 7.5.1).
+fn settle(mut c: Ca, n: u64) {
+    if c.authz[n - 1u64] == Checking {
+        if c.proved {
+            c.authz[n - 1u64] = Proved
+            c.orders[n - 1u64] = Ready
+        } else {
+            c.authz[n - 1u64] = Refused
+            c.orders[n - 1u64] = Invalid
+        }
+    }
+}
+
+// A leaf for NAME, valid from 2026 to 2036, as the PEM the CA serves.
+fn issue(c: Ca, r: Random, serial: u64) -> Bytes {
+    let issuer = std.x509_build.Issuer(key: secret.share(c.key), public: clone(c.public),
+        common_name: "model CA")
+    let mut names: List[std.x509_build.San] = list.new()
+    list.push(mut names, Dns(string.from(NAME)))
+    let from = option.unwrap(std.time.from_unix_ms(1767225600000u64))
+    let until = option.unwrap(std.time.from_unix_ms(2082758400000u64))
+    let mut der: Bytes = list.new()
+    if let Error(_) = std.x509_build.leaf_p256(mut der, issuer, r, c.public, serial, NAME, names,
+        from, until) {
+        fail("certs law: the model CA could not issue")
+    }
+    let mut pem: Bytes = list.new()
+    if let Error(_) = std.pem.write(mut pem, Certificate, der, 65536u64) {
+        fail("certs law: the model CA could not write its chain")
+    }
+    pem
+}
+
+fn serve(mut c: Ca, x: certs.Exchange, r: Random, now: u64) -> certs.Reply {
+    if let (Some(at), Some(ms)) = (c.limited_at, c.limit_ms) {
+        // Ten milliseconds cover the store's wall clock against this monotonic one.
+        if now + 10000000u64 < at + ms * 1000000u64 {
+            c.early = true
+        }
+    }
+    string.push(mut c.last, " ")
+    string.push(mut c.last, string.slice(x.url, string.byte_len(BASE), string.byte_len(x.url)))
+    if x.lookup {
+        string.push(mut c.last, "?")
+    }
+    if !x.lookup {
+        let mut twice = false
+        for seen in c.sent {
+            if seen == x.id {
+                twice = true
+            }
+        }
+        if twice {
+            return violate(mut c, "one step reached the CA twice")
+        }
+        list.push(mut c.sent, clone(x.id))
+    }
+    if x.verb == Fetch {
+        if x.url != path("/dir") {
+            return violate(mut c, "GET of a resource that needs POST-as-GET")
+        }
+        let mut body: Bytes = list.new()
+        list.append(mut body,
+            b"{\"newNonce\":\"https://ca.test/nonce\",\"newAccount\":\"https://ca.test/acct\",\"newOrder\":\"https://ca.test/order\",\"meta\":{\"termsOfService\":\"https://ca.test/terms\"}}")
+        return certs.Reply(status: 200u16, nonce: None, location: None, retry_after_ms: None,
+            body: take body)
+    }
+    if x.verb == Probe {
+        if x.url != path("/nonce") {
+            return violate(mut c, "HEAD of a resource that is not newNonce")
+        }
+        return answer(mut c, 200u16, "", None)
+    }
+    let Some(take payload) = payload_of(x.body) else {
+        return violate(mut c, "the body is not a flattened JWS")
+    }
+    if x.url == path("/acct") {
+        if payload == "{\"onlyReturnExisting\":true}" {
+            if c.accounts == 0u64 {
+                return refuse(mut c, 400u16, "accountDoesNotExist")
+            }
+            return answer(mut c, 200u16, "{\"status\":\"valid\"}", Some(path("/acct/1")))
+        }
+        if x.lookup {
+            return violate(mut c, "a lookup asked for a new account")
+        }
+        c.accounts += 1u64
+        if c.accounts > 1u64 {
+            return violate(mut c, "a second account was created")
+        }
+        return answer(mut c, 201u16, "{\"status\":\"valid\"}", Some(path("/acct/1")))
+    }
+    if x.url == path("/order") {
+        if x.lookup {
+            return violate(mut c, "a lookup asked for a new order")
+        }
+        list.push(mut c.order_times, now)
+        if let Some(ms) = c.limit_ms {
+            if c.limited_at == None {
+                c.limited_at = Some(now)
+                let mut limited = refuse(mut c, 429u16, "rateLimited")
+                limited.retry_after_ms = Some(ms)
+                return limited
+            }
+        }
+        list.push(mut c.orders, Pending)
+        list.push(mut c.authz, Waiting)
+        list.push(mut c.chains, list.new())
+        let n = list.len(c.orders)
+        let body = order_body(c, n)
+        return answer(mut c, 201u16, body, Some(numbered("/order/", n)))
+    }
+    for n in 1u64 .. list.len(c.orders) + 1u64 {
+        if x.url == numbered("/authz/", n) && payload == "" {
+            settle(mut c, n)
+            let body = authz_body(c, n)
+            return answer(mut c, 200u16, body, None)
+        }
+        if x.url == numbered("/chall/", n) {
+            if payload == "" {
+                let body = challenge_body(c, n)
+                return answer(mut c, 200u16, body, None)
+            }
+            if x.lookup || payload != "{}" || c.authz[n - 1u64] != Waiting {
+                return violate(mut c, "a challenge was marked ready twice, or by a lookup")
+            }
+            c.authz[n - 1u64] = Checking
+            let body = challenge_body(c, n)
+            return answer(mut c, 200u16, body, None)
+        }
+        if x.url == numbered("/order/", n) && payload == "" {
+            settle(mut c, n)
+            if c.orders[n - 1u64] == Processing {
+                c.orders[n - 1u64] = Valid
+            }
+            let body = order_body(c, n)
+            return answer(mut c, 200u16, body, None)
+        }
+        if x.url == numbered("/finalize/", n) {
+            settle(mut c, n)
+            // Section 7.4: finalize is accepted only for a ready order, so only once.
+            if x.lookup || c.orders[n - 1u64] != Ready || !std.string.starts_with(payload,
+                "{\"csr\":\"") {
+                return violate(mut c, "finalize twice, by a lookup, or for an order not ready")
+            }
+            c.orders[n - 1u64] = Processing
+            c.chains[n - 1u64] = issue(c, r, n)
+            let body = order_body(c, n)
+            return answer(mut c, 200u16, body, None)
+        }
+        if x.url == numbered("/cert/", n) && payload == "" {
+            if c.orders[n - 1u64] != Valid {
+                return violate(mut c, "the certificate was read before the order was valid")
+            }
+            let chain = result.unwrap(string.from_utf8(clone(c.chains[n - 1u64])))
+            return answer(mut c, 200u16, chain, None)
+        }
+    }
+    violate(mut c, "no such resource, or POST-as-GET with a body")
+}
+
+// ---- the Place under the harness ----
+type Demo: send {
+    config: runner.PlaceConfig[certs.Grants, certs.Tables, certs.Seed],
+    stop: Receiver[()],
+    status: Latest[runner.Status],
+    watch: Sender[Receiver[runner.Phase]]
+}
+
+fn operate(take demo: Demo) -> Result[runner.Ended, runner.StartError] waits {
+    let Demo(config: take config, stop: take stop, status: take status, watch: take watch) =
+        take demo
+    runner.operate(take config, take stop, status, Some(take watch))
+}
+
+type Running {
+    handle: Task[Result[runner.Ended, runner.StartError]],
+    stop: Sender[()]
+}
+
+fn settings_for(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, carrier: Sender[
+    certs.Exchange], config: certs.Config) -> runner.PlaceConfig[certs.Grants, certs.Tables,
+    certs.Seed] {
+    let kek = match secret.seal(string.into_bytes("0123456789abcdef0123456789abcdef"), "wrap") {
+        Ok(take sealed) => take sealed,
+        Error(_) => fail("certs law: no KEK"),
+    }
+    // A program-sealed KEK is not opaque, so it wraps only keys that are not opaque either
+    // (TLS-5): the Place draws its keys from a virtual stream here. The host's edge KEK is
+    // an entry grant and wraps keys drawn from the host.
+    let seed = certs.Seed(carrier: channel.sender(carrier), kek: take kek, kek_gen: 1u32,
+        random: provide.random(7u64), clock: c, config: clone(config))
+    let options = runner.triggers.law_options()
+    let mut settings = certs.place_config(runner.disk_backing(dir), options.settings, take seed, c,
+        r, tasks, n)
+    settings.stop = runner.Stop(lag_ms: 0u64, grace_ms: 100u64)
+    settings
+}
+
+fn start_place(tasks: Tasks, take settings: runner.PlaceConfig[certs.Grants, certs.Tables,
+    certs.Seed]) -> Running waits {
+    let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let (watch, watching): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
+        channel.new(1u64)
+    let status = result.unwrap(runner.status_root())
+    let allowance = result.unwrap(runner.operate_task_bytes(settings))
+    let demo = Demo(config: take settings, stop: take stopping, status: latest.handle(status),
+        watch: take watch)
+    let running = task.spawn(tasks, bytes allowance, take demo, operate)
+    let phases = result.unwrap(channel.receive(watching))
+    loop {
+        match channel.receive(phases) {
+            Ok(Ready) => break,
+            Ok(Starting(_)) => (),
+            _ => {
+                match task.join(take running) {
+                    Ok(Error(Open(_))) => fail("certs law: place open failed"),
+                    Ok(Error(Listen(_))) => fail("certs law: place listen failed"),
+                    Ok(Error(Missing(_))) => fail("certs law: place config missing"),
+                    Ok(Error(DuplicateSetting(take name))) => fail(take name),
+                    Ok(Error(InapplicableSetting(take name))) => fail(take name),
+                    Ok(Error(Exceeds(_))) => fail("certs law: place exceeds bound"),
+                    Ok(Error(Full(_))) => fail("certs law: place capacity"),
+                    Ok(Ok(_)) => fail("certs law: place ended before ready"),
+                    Error(_) => fail("certs law: place task failed"),
+                }
+            },
+        }
+    }
+    Running(handle: take running, stop: take stop)
+}
+
+fn stop_place(take running: Running) -> () waits {
+    let Running(handle: take handle, stop: take stop) = take running
+    result.unwrap(channel.send(stop, ()))
+    match task.join(take handle) {
+        Ok(Ok(Stopped(_))) => (),
+        Ok(Ok(Forced(_))) => (),
+        _ => fail("certs law: place did not stop"),
+    }
+}
+
+fn receive_within[T: send](inbox: Receiver[T], c: Clock, within_ms: u64) -> Option[T] waits {
+    let deadline = int.saturating_add(host.mono_ns(c), within_ms * 1000000u64)
+    loop {
+        match channel.try_receive(inbox) {
+            Ok(take value) => return Some(take value),
+            Error(_) => (),
+        }
+        if host.mono_ns(c) >= deadline {
+            return None
+        }
+        host.sleep_until(c, int.saturating_add(host.mono_ns(c), 5000000u64))
+    }
+}
+
+fn commit[R, E](mut db: store.Db, take attempted: Result[store.Outcome[R, E], store.Error]) ->
+    R waits {
+    match take attempted {
+        Ok(Committed(store.Done(value: take value, ticket: ticket, ..))) => {
+            result.unwrap(store.durable(mut db, ticket))
+            take value
+        },
+        _ => fail("certs law: expected a commit"),
+    }
+}
+
+// The catalog's write of the front group's names: NAME, answered over HTTP-01.
+fn name_it(dir: Dir, c: Clock, r: Random, tasks: Tasks) -> () waits {
+    let mut db = result.unwrap(store.open(tasks, dir, c, r, runner.triggers.law_options()))
+    let h = result.unwrap(store.bind_declaration(mut db, Migrate, certs.schema))
+    let mut names: List[certs.Named] = list.new()
+    list.push(mut names, certs.Named(name: string.from(NAME), challenge: Some(Http01)))
+    let arg = certs.SetNames(group: "front", names: take names)
+    let made = store.run(mut db, None, (store.copy_env(h), store.copy_env(arg)), fn(mut tx,
+        call_env) -> Result[(), certs.NameError] {
+        certs.write_names(mut tx, call_env.0, call_env.1)
+    })
+    commit(mut db, take made)
+    result.unwrap(store.close(take db))
+}
+
+// The chain the stopped Place serves for NAME.
+fn served(dir: Dir, c: Clock, r: Random, tasks: Tasks) -> Option[Bytes] waits {
+    let mut options = runner.triggers.law_options()
+    options.settings.create = Some(false)
+    let mut db = result.unwrap(store.open(tasks, dir, c, r, options))
+    let h = result.unwrap(store.bind_declaration(mut db, Open, certs.schema))
+    let read = store.run(mut db, None, store.copy_env(h), fn(mut tx, call_env) -> Result[Option[
+        certs.CertRow], store.Error] {
+        certs.certificate(tx, call_env, NAME)
+    })
+    let row = commit(mut db, take read)
+    result.unwrap(store.close(take db))
+    match take row {
+        Some(take cert) => Some(clone(cert.chain)),
+        None => None,
+    }
+}
+
+// Why no certificate is served: the pending order's attempts and last cause.
+fn why(dir: Dir, c: Clock, r: Random, tasks: Tasks) -> String waits {
+    let mut options = runner.triggers.law_options()
+    options.settings.create = Some(false)
+    let mut db = result.unwrap(store.open(tasks, dir, c, r, options))
+    let h = result.unwrap(store.bind_declaration(mut db, Open, certs.schema))
+    let read = store.run(mut db, None, store.copy_env(h), fn(mut tx, call_env) -> Result[Option[
+        certs.Pending], store.Error] {
+        certs.pending(tx, call_env, NAME)
+    })
+    let row = commit(mut db, take read)
+    result.unwrap(store.close(take db))
+    let mut out = string.from("certs law: the last order did not issue; ")
+    match take row {
+        Some(take waiting) => {
+            string.push(mut out, "attempt ")
+            string.push_u64(mut out, int.widen(waiting.attempt))
+            string.push(mut out, ", cause ")
+            if let Some(cause) = view waiting.cause {
+                string.push(mut out, cause)
+            }
+        },
+        None => string.push(mut out, "no pending order"),
+    }
+    out
+}
+
+fn law_config() -> certs.Config {
+    let mut config = certs.defaults()
+    config.directory = path("/dir")
+    config.contact = Some("mailto:certs@example.org")
+    config.terms_agreed = true
+    config.retry_initial_ms = 20u64
+    config.retry_max_ms = 40u64
+    config
+}
+
+fn fresh_dir(parent: Dir) -> Dir waits {
+    let mut name = string.with_capacity(64u64)
+    string.push(mut name, "certs-law-")
+    result.unwrap(host.mkdtemp(parent, mut name))
+}
+
+// ---- A-L1: commit before send, one sender ----
+// What the cut does to the request in flight: the CA never receives it, or the CA
+// handles it and its reply never arrives.
+type Loss: key = Request | Reply
+
+type Cut {
+    at: u64,
+    loss: Loss
+}
+
+// One issuance of NAME from an empty Store. At the cut, the Place is stopped while the
+// request numbered `at` is outside it: `Started` is durable and no result is. A new
+// Place over the same Store then runs to issuance. Returns how many requests the CA's
+// carrier saw.
+fn issuance(parent: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, take cut: Option[Cut]) ->
+    u64 waits {
+    let dir = fresh_dir(parent)
+    name_it(dir, c, r, tasks)
+    let (carrier, inbox): (Sender[certs.Exchange], Receiver[certs.Exchange]) = channel.new(4u64)
+    let config = law_config()
+    let mut model = ca(r, true, None)
+    let mut place = start_place(tasks, settings_for(dir, c, r, tasks, n, carrier, config))
+    let mut pending = take cut
+    let mut seen = 0u64
+    let mut within = 20000u64
+    loop {
+        let Some(take x) = receive_within(inbox, c, within) else {
+            break
+        }
+        within = 500u64
+        let lost: Option[Loss] = match view pending {
+            Some(planned) => if planned.at == seen {
+                Some(planned.loss)
+            } else {
+                None
+            },
+            None => None,
+        }
+        seen += 1u64
+        if let Some(loss) = lost {
+            pending = None
+            if loss == Reply {
+                let _ = serve(mut model, x, r, host.mono_ns(c))
+            }
+            stop_place(take place)
+            let _ = take x
+            let again = start_place(tasks, settings_for(dir, c, r, tasks, n, carrier, config))
+            place = take again
+            within = 20000u64
+            continue
+        }
+        let replied = serve(mut model, x, r, host.mono_ns(c))
+        let _ = channel.send(x.reply, Some(take replied))
+    }
+    stop_place(take place)
+    if let Some(what) = view model.violation {
+        fail(clone(what))
+    }
+    let orders = list.len(model.orders)
+    if orders == 0u64 || model.orders[orders - 1u64] != Valid {
+        let mut out = why(dir, c, r, tasks)
+        string.push(mut out, "; requests ")
+        string.push_u64(mut out, seen)
+        string.push(mut out, ", orders ")
+        string.push_u64(mut out, orders)
+        string.push(mut out, ", received")
+        string.push(mut out, model.last)
+        fail(take out)
+    }
+    if model.accounts != 1u64 {
+        fail("certs law: the CA does not hold exactly one account")
+    }
+    match served(dir, c, r, tasks) {
+        Some(take chain) => {
+            if chain != model.chains[orders - 1u64] {
+                fail("certs law: the served chain is not the one the CA issued")
+            }
+        },
+        None => fail("certs law: no certificate is served"),
+    }
+    seen
+}
+
+// CERT-2 on one host: over a crash at every request of an issuance, with the request
+// lost and with its reply lost, the CA receives each step at most once, no lookup
+// changes the CA, and the order issues exactly the chain that is served.
+@test
+fn certs_one_sender(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
+    let requests = issuance(d, c, r, tasks, n, None)
+    for at in 0u64 .. requests {
+        let _ = issuance(d, c, r, tasks, n, Some(Cut(at: at, loss: Request)))
+        let _ = issuance(d, c, r, tasks, n, Some(Cut(at: at, loss: Reply)))
+    }
+    Ok(())
+}
+
+// ---- A-L4: the renewal budget ----
+const WINDOW_MS: u64 = 1500u64
+
+const PER_WINDOW: u64 = 2u64
+
+const RETRY_AFTER_MS: u64 = 800u64
+
+const ORDERS: u64 = 5u64
+
+// CERT-3: the CA refuses the first new order with Retry-After and fails every
+// validation, so the Place wants a new order every 40 ms. The model's own counter is the
+// oracle: nothing arrives before the Retry-After the CA gave, and the new orders it
+// counted fit the budget of PER_WINDOW per WINDOW_MS over the time the run took.
+@test
+fn renew_budget(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
+    let dir = fresh_dir(d)
+    name_it(dir, c, r, tasks)
+    let (carrier, inbox): (Sender[certs.Exchange], Receiver[certs.Exchange]) = channel.new(4u64)
+    let mut config = law_config()
+    config.name_set = certs.Limit(count: PER_WINDOW, window_ms: WINDOW_MS)
+    config.failures = certs.Limit(count: 1000u64, window_ms: 3600000u64)
+    let mut model = ca(r, false, Some(RETRY_AFTER_MS))
+    let started = host.mono_ns(c)
+    let place = start_place(tasks, settings_for(dir, c, r, tasks, n, carrier, config))
+    while list.len(model.order_times) < ORDERS {
+        let Some(take x) = receive_within(inbox, c, 20000u64) else {
+            fail("certs law: the Place stopped ordering")
+        }
+        let replied = serve(mut model, x, r, host.mono_ns(c))
+        let _ = channel.send(x.reply, Some(take replied))
+    }
+    stop_place(take place)
+    if let Some(what) = view model.violation {
+        fail(clone(what))
+    }
+    if model.early {
+        fail("certs law: a request arrived before the CA's Retry-After")
+    }
+    // Every new order was counted at a commit inside [started, its arrival], and that
+    // span holds at most span / WINDOW_MS + 1 windows.
+    let span_ms = (model.order_times[ORDERS - 1u64] - started) / 1000000u64
+    if ORDERS > PER_WINDOW * (span_ms / WINDOW_MS + 1u64) {
+        fail("certs law: more new orders than the budget allows")
+    }
+    Ok(())
+}
