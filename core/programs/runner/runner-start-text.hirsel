@@ -275,6 +275,12 @@ pub fn start_text(problem: StartError) -> String {
                 " cannot be served: its reply_max leaves \(u.available) B for a \(u.requested) B Complete in the largest frame; register it outside runner.with_reply_max or lower the bound (RUNNER-SPEC §1.1)")
         },
         Open(Place(_)) => string.push(mut line, "place registration failed"),
+        // STORE-SPEC §1.2 "The platform boundary": no upgrade exists, so this
+        // is not a migration that failed.
+        Open(NewStore(found)) => {
+            string.push(mut line, "this release needs a new Store: ")
+            string.push(mut line, store.new_store_text(found))
+        },
         Open(Migrate(e)) => {
             string.push(mut line, "migration failed: ");
             push_store_error(mut line, e)

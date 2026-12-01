@@ -33,8 +33,24 @@ def dry_run_conflict(cli):
             subprocess.run([cli['compiler'], *source, '--release', cli['server'], '-o', str(output)], check=True)
         planned = [subprocess.run([cli['compiler'], 'store', 'rehearse', '--snapshot', str(output), '--release',
                                    cli['server']], capture_output=True, text=True) for output in (taken, released)]
+        # The platform boundary (STORE-SPEC §15.6 "The dry-run's report"): a
+        # snapshot whose format word is not the release's prints one
+        # `new store: ` line and no plan, and exits nonzero. The snapshot's
+        # codec starts with its format word, eight little-endian bytes.
+        raw = taken.read_bytes()
+        release = int.from_bytes(raw[:8], 'little')
+        other = Path(tmp) / 'other.snapshot'
+        other.write_bytes((release - 1).to_bytes(8, 'little') + raw[8:])
+        foreign = subprocess.run([cli['compiler'], 'store', 'rehearse', '--snapshot', str(other), '--release',
+                                  cli['server']], capture_output=True, text=True)
     expected = [line.replace('read 3, wrote 2', 'read 0, wrote 0') for line in done.stdout.splitlines()
                 if not line.startswith(('store sizes ', 'refuse SE301 '))]
     assert planned[0].returncode == 0 and planned[0].stdout.splitlines() == expected, (planned[0], expected)
     assert planned[1].returncode == 0 and planned[1].stdout.splitlines() == expected[-1:], planned[1]
     assert {file.name: file.read_bytes() for file in store.iterdir()} == before
+    assert foreign.returncode == 1, (foreign.stdout, foreign.stderr)
+    assert foreign.stdout.splitlines() == [
+        f"new store: the store's format word is {release - 1} and this release's is {release}: "
+        'no upgrade exists; this release needs a new Store'], foreign
+    assert 'migration failed' not in foreign.stdout + foreign.stderr, foreign.stderr
+    assert 'this release needs a new Store: ' in foreign.stderr, foreign.stderr

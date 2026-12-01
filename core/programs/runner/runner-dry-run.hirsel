@@ -86,13 +86,28 @@ fn operate_dry_run[G: send, H: shareable + inert + send, S: send](p: PlaceConfig
     let mut text = dry_run_sizes(opening)
     let planned = store.plan_evolution(db, p.tasks, None, p.schema)
     store.close(take db) ?=> |problem| Open(Store(problem))
-    let plan = planned ?=> |problem| Open(Migrate(problem))
-    dry_run_report(mut text, plan)
+    dry_run_report(mut text, take planned)
 }
 
 // The dry-run report after its first lines: each step, each refusal, then
-// the rollback verdict. A refusal or a failure ends it with that error.
-fn dry_run_report(mut text: String, plan: store.EvolutionPlan) -> Result[Ended, StartError] {
+// the rollback verdict. A refusal or a failure ends it with that error. A
+// snapshot of another platform has no plan: its report is the one
+// `new store: ` line, and the run ends `NewStore`.
+fn dry_run_report(mut text: String, take planned: Result[store.EvolutionPlan, store.Error]) ->
+    Result[Ended, StartError] {
+    let plan = match take planned {
+        Ok(take plan) => take plan,
+        Error(NewStore(found)) => {
+            string.push(mut text, "new store: ")
+            string.push(mut text, store.new_store_text(found))
+            string.push(mut text, "\n")
+            if !launch_emit(string.as_bytes(text)) {
+                return Error(Missing("dry-run report output"))
+            }
+            return Error(Open(NewStore(found)))
+        },
+        Error(take problem) => return Error(Open(Migrate(take problem))),
+    }
     // STORE-SPEC §1.2 "The evolution plan": each step, each refusal, then the
     // rollback verdict.
     for each in plan.steps {
@@ -366,5 +381,5 @@ fn operate_snapshot_dry_run[G: send, H: shareable + inert + send, S: send](p: Pl
         p.schema)
     store.close(take scratch) ?=> |problem| Open(Store(problem))
     let mut text = string.new()
-    dry_run_report(mut text, planned ?=> |problem| Open(Migrate(problem)))
+    dry_run_report(mut text, take planned)
 }

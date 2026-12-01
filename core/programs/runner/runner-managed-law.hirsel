@@ -141,5 +141,6 @@ fn opened_text(e: runner.OpenError) -> String {
         TriggerNoGrant(_) => "calls: place_head: granted trigger entry needs an attempt mint",
         CallNotGranted(_) => "calls: place_head: call mint entry is not granted",
         Operator(_) => "calls: place_head: a store operator refused",
+        NewStore(_) => "calls: place_head: this release needs a new Store",
     })
 }
