@@ -48,9 +48,8 @@ fn save_reply(mut tx: Tx, complete: Completion, output: Bytes, credit: Option[fo
         failure_result_from_rep(txn.write_reserved_stream_changes(mut tx.inner, insert,
             streams_max))?
     }
-    let (take key, take value) = failure_result_from_rep(txn.reply_row(complete.stream, complete.p,
-        complete.request.b, complete.entry, complete.reply_max, output))?
-    failure_result_from_rep(txn.stream_write(mut tx.inner, take key, take value, 0))
+    failure_result_from_rep(txn.stage_reply(mut tx.inner, complete.stream, complete.p,
+        complete.request.b, complete.entry, complete.reply_max, output))
 }
 
 fn stage_reply(mut draft: BodyDraft, writes: WriteIndexes, complete: Completion, reply_max: u64,

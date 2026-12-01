@@ -156,22 +156,26 @@ pub fn stream_edit[Event: inert + shareable + send](mut tx: TxState[Event], take
     Ok(())
 }
 
-pub fn reply_row(stream: Bytes, p: u64, digest: Inline[u8, 32], entry_key: Bytes, reply_max: u64,
-    output: Bytes) -> Result[(Bytes, Bytes), types.Failure] {
+/// Stages a terminal stream row (AH3) with the body's rows, so the body's inline plan
+/// places it. The row is `p u64 LE ‖ digest 32 ‖ reply_max u64 LE ‖ entry length u32 LE ‖
+/// entry ‖ reply`; `stream_edit` fixes its resident charge and streams put here from S, K
+/// and R alone, before the resident bound (STORE-SPEC §1.11 "When a terminal stream row is
+/// charged").
+pub fn stage_reply[Event: inert + shareable + send](mut tx: TxState[Event], stream: Bytes, p: u64,
+    digest: Inline[u8, 32], entry_key: Bytes, reply_max: u64, output: Bytes) -> Result[(),
+    types.Failure] {
     if list.len(output) > reply_max || list.len(entry_key) > 0xffffffffu64 {
         return Error(Limit(Value))
     }
     let mut value: Bytes = list.with_capacity(format.STREAM_REPLY_HEADER + list.len(entry_key) +
         list.len(output))
     types.capacity(format.le(mut value, p, 8))?
-    for byte in digest {
-        list.push(mut value, byte)
-    }
+    let _ = bytebuf.append_inline(mut value, digest, 0, 32)
     list.put_word_le(mut value, reply_max)
     std.codec.put_u32(mut value, int.truncate(list.len(entry_key)))
     list.append(mut value, entry_key)
     list.append(mut value, output)
-    Ok((types.copied(stream)?, take value))
+    stream_edit(mut tx, types.copied(stream)?, Some(take value), 0u64)
 }
 
 // Codec-independent S1 law fixtures. Byte keys are fixed-width big endian.
@@ -194,20 +198,12 @@ fn stream_live(resident: u64, retained: bool, streams: pages.PageTree, ops: page
     Ok(live_bytes)
 }
 
-pub type StreamState {
-    p: u64,
-    digest: Inline[u8, 32]
-}
-
-pub fn stream_state(raw: Bytes) -> Result[StreamState, types.Failure] {
+/// The latest completed position of a stored stream row, after its AH3 check.
+pub fn stream_position(raw: Bytes) -> Result[u64, types.Failure] {
     if !format.valid_stream_reply(raw) {
         return Error(pages.malformed(0))
     }
-    let mut b: Inline[u8, 32] =[0u8; 32]
-    for i in 0u64 .. 32 {
-        b[i] = raw[8 + i]
-    }
-    Ok(StreamState(p: format.read_le(raw, 0, 8), digest: b))
+    Ok(format.read_le(raw, 0, 8))
 }
 
 pub type CallerStreams {
@@ -228,7 +224,7 @@ pub type StreamSweepEdit {
 }
 
 pub fn stored_reply(raw: Bytes) -> Result[Bytes, types.Failure] {
-    let _ = stream_state(raw)?
+    let _ = stream_position(raw)?
     types.copied(list.slice(raw, format.STREAM_REPLY_HEADER + format.read_le(raw, 48, 4), list.len(
         raw)))
 }

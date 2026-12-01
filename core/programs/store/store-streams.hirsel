@@ -36,11 +36,12 @@ fn admit_stream(mut db: Db, name: StreamKey, take key: Bytes, p: u64, digest: Re
         }
     }
     let existing = match pages.get_page_row(pages.holder_heads(db.holders)[0].roots.streams, key) {
-        Some(raw) => Some(failure_result_from_rep(txn.stream_state(raw))?),
+        Some(raw) => Some((failure_result_from_rep(txn.stream_position(raw))?, list.slice(raw, 8,
+            40) == bytebuf.view_inline(digest.b, 0, 32))),
         None => None,
     }
-    if let Some(state) = existing {
-        return admit_existing(mut db, take key, p, digest, state)
+    if let Some((latest, same_request)) = existing {
+        return admit_existing(mut db, take key, p, digest, latest, same_request)
     }
     if p != 0u64 {
         return Ok(HistoryUnavailable)
@@ -473,8 +474,12 @@ pub fn stream_latest(db: Db, stream: StreamKey) -> Result[Option[(u64, RequestDi
     let Some(raw) = pages.get_page_row(pages.holder_heads(db.holders)[0].roots.streams, key) else {
         return Ok(None)
     }
-    let state = failure_result_from_rep(txn.stream_state(raw))?
-    Ok(Some((state.p, RequestDigest(b: state.digest))))
+    let p = failure_result_from_rep(txn.stream_position(raw))?
+    let mut b: Inline[u8, 32] =[0u8; 32]
+    for i in 0u64 .. 32 {
+        b[i] = raw[8 + i]
+    }
+    Ok(Some((p, RequestDigest(b: b))))
 }
 
 pub fn admit(mut db: Db, stream: StreamKey, p: u64, d: RequestDigest) -> Result[Admission,
@@ -503,14 +508,13 @@ pub fn admit_while(mut db: Db, stream: StreamKey, p: u64, d: RequestDigest, entr
     }
 }
 
-fn admit_existing(mut db: Db, take stream: Bytes, p: u64, d: RequestDigest,
-    state: txn.StreamState) -> Result[Admission, Error] {
-    let latest = state.p
+fn admit_existing(mut db: Db, take stream: Bytes, p: u64, d: RequestDigest, latest: u64,
+    same_request: bool) -> Result[Admission, Error] {
     if p < latest {
         return Ok(HistoryUnavailable)
     }
     if p == latest {
-        if RequestDigest(b: state.digest) != d {
+        if !same_request {
             return Ok(RequestMismatch)
         }
         let Some(raw) = pages.get_page_row(pages.holder_heads(db.holders)[0].roots.streams,
