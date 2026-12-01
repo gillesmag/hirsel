@@ -2,7 +2,7 @@
 """The only sanctioned route to `gh workflow run` and to pushing a release tag.
 
     tools/ci-dispatch WORKFLOW REF [-f KEY=VALUE ...] [--no-sentinel REASON] [--dry-run]
-    tools/ci-dispatch release.yml vX.Y.Z --push-tag [--no-sentinel REASON] [--dry-run]
+    tools/ci-dispatch release.yml vX.Y.Z --push-tag [--move-tag] [--no-sentinel REASON] [--dry-run]
 
 Run it from a checkout whose HEAD is the commit the run will build (REF's commit
 on origin, or for --push-tag the commit the new tag names) with no tracked
@@ -117,6 +117,8 @@ def main(argv):
     parser.add_argument('-f', '--field', action='append', default=[], metavar='KEY=VALUE',
                         help='a workflow_dispatch input, passed to gh workflow run')
     parser.add_argument('--push-tag', action='store_true', help='create release tag REF at HEAD and push it')
+    parser.add_argument('--move-tag', action='store_true',
+                        help='with --push-tag, re-cut an existing -pre tag at HEAD (force-moves it)')
     parser.add_argument('--no-sentinel', metavar='REASON', help='dispatch without a green sentinel verdict, logged')
     parser.add_argument('--dry-run', action='store_true', help='run every gate, then stop before dispatching')
     args = parser.parse_args(argv)
@@ -125,14 +127,19 @@ def main(argv):
         return refuse(f'.github/workflows/{workflow} does not exist')
     if args.no_sentinel is not None and not args.no_sentinel.strip():
         return refuse('--no-sentinel needs a reason')
+    if args.move_tag and not args.push_tag:
+        return refuse('--move-tag goes with --push-tag')
     head = git('rev-parse', 'HEAD')
     if args.push_tag:
         if workflow != 'release.yml' or not RELEASE_TAG.match(args.ref):
             return refuse('--push-tag takes release.yml and a vX.Y.Z tag')
         if args.field:
             return refuse('a tag push takes no workflow inputs')
-        if remote_commit(args.ref) is not None:
-            return refuse(f'{args.ref} already exists on origin')
+        existing = remote_commit(args.ref)
+        if existing is not None and not args.move_tag:
+            return refuse(f'{args.ref} already exists on origin (re-cut a -pre tag with --move-tag)')
+        if args.move_tag and '-pre' not in args.ref:
+            return refuse('--move-tag re-cuts only a -pre tag; a final release tag never moves')
         commit = head
     else:
         commit = remote_commit(args.ref)
@@ -167,8 +174,9 @@ def main(argv):
         print('ci-dispatch: every gate passed; --dry-run, nothing dispatched', flush=True)
         return 0
     if args.push_tag:
-        subprocess.run(['git', 'tag', args.ref, commit], cwd=ROOT, check=True)
-        subprocess.run(['git', 'push', 'origin', f'refs/tags/{args.ref}'], cwd=ROOT, check=True)
+        force = ['-f'] if args.move_tag else []
+        subprocess.run(['git', 'tag', *force, '-a', args.ref, '-m', args.ref, commit], cwd=ROOT, check=True)
+        subprocess.run(['git', 'push', *force, 'origin', f'refs/tags/{args.ref}'], cwd=ROOT, check=True)
     else:
         fields = [token for field in args.field for token in ('-f', field)]
         subprocess.run(['gh', 'workflow', 'run', workflow, '--ref', args.ref, *fields], cwd=ROOT, check=True)
