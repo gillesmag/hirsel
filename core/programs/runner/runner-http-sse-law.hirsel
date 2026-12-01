@@ -476,7 +476,9 @@ fn sse_law_vectors() -> SseLawVectors {
 fn sse_law_vector(template: String, version: u64) -> Bytes {
     let mut at = string.new()
     string.push_u64(mut at, version)
-    string.into_bytes(string.replace(template, "@version@", at))
+    let mut text = string.new()
+    string.push_replaced(mut text, template, "@version@", at)
+    string.into_bytes(take text)
 }
 
 fn sse_law_check_read(n: Net, c: Clock, addr: Addr, completing: Bytes) waits {
@@ -742,16 +744,16 @@ fn sse_law_partial_reset(random: Random, tasks: Tasks, empty: String) waits {
     let index = owe(mut frames, 1u64, 1u64)
     owe_law_push_group(mut frames[index], OwedGroup(sub: 0u32, complete: true, payload: arc.new(
         std.http.copy_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00"))))
-    result.unwrap(port_send(events, wire_event(FromRunner(update(1u64, Some(list.remove(
-        mut frames, index)), list.new())))))
+    result.unwrap(port_send(events, wire_event(FromRunner(update(1u64, Some(list.remove(mut frames,
+        index)), list.new())))))
     result.unwrap(std.http_client.finish_request(mut client, 65536u64))
     if sse_law_event(mut client) != sse_law_vector(empty, 1u64) {
         fail("L16 slow client missed initial Batch")
     }
     let terminal = owe(mut frames, 1u64, 2u64)
     frames[terminal].body = Reset(OweReset(reasons: 0u8))
-    result.unwrap(port_send(events, wire_event(FromRunner(update(2u64, Some(list.remove(
-        mut frames, terminal)), list.new())))))
+    result.unwrap(port_send(events, wire_event(FromRunner(update(2u64, Some(list.remove(mut frames,
+        terminal)), list.new())))))
     let until = std.clock.deadline_after_ms(host.mono_ns(c), 1001u64)
     host.sleep_until(c, until)
     let mut partial: Bytes = list.with_capacity(4096u64)
@@ -939,8 +941,8 @@ fn test_sse_repair_batch(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[()
         payload: take delta))
     owe_law_push_group(mut frames[index], OwedGroup(sub: 0u32, complete: true,
         payload: take complete))
-    result.unwrap(port_send(events, wire_event(FromRunner(update(2u64, Some(list.remove(
-        mut frames, index)), list.new())))))
+    result.unwrap(port_send(events, wire_event(FromRunner(update(2u64, Some(list.remove(mut frames,
+        index)), list.new())))))
     if sse_law_event(mut client) != sse_law_vector(B9_REPAIR, 2u64) {
         fail("a repair in the same batch must follow the stale delta")
     }

@@ -686,7 +686,8 @@ fn tool_context_reads_fixture(n: Net, c: Clock, tasks: Tasks, directory: Dir) ->
     let live = LiveServer(listener: take listener, clock: c, tasks, registry: take registry,
         stop: take stopping)
     let running = task.spawn(tasks, bytes 16777216, (take live, directory), serve_fixture)
-    let request = std.string.replace(MODERN_WEATHER, "\"_meta\":{",
+    let mut request = string.new()
+    std.string.push_replaced(mut request, MODERN_WEATHER, "\"_meta\":{",
         "\"_meta\":{\"progressToken\":\"fixture\",")
     expect_tool_text(wire_request(peer, "POST", request, Some("2026-07-28"), None, true), true,
         expected, true)

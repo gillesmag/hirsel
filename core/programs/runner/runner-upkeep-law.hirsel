@@ -210,7 +210,11 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks) -> R
         "store.scrub.slice_bytes")] {
         match operator.read_store(template, store_limits, "orders") {
             Error(RequiredOwner(binding, key: field)) if binding == "orders" && field == key => (),
-            Error(StoreData(report)) => fail(std.data.format(report)),
+            Error(StoreData(report)) => {
+                let mut text = string.new()
+                std.data.push_report(mut text, report)
+                fail(take text)
+            },
             _ => fail("a host template supplied an owner-required pacing setting"),
         }
     }

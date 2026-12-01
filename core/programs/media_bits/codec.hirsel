@@ -41,7 +41,7 @@ fn avc_string(prefix: String, record: Bytes) -> Result[String, Error] {
 fn push_upper_hex(mut out: String, value: u64, width: u64) {
     let mut hex = string.with_capacity(8)
     string.push_uint(mut hex, value, 16, width, '0')
-    string.push(mut out, string.to_upper(hex))
+    string.push_upper(mut out, hex)
 }
 
 fn hevc_string(prefix: String, record: Bytes) -> Result[String, Error] {

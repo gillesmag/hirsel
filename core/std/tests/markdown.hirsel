@@ -254,7 +254,8 @@ fn refuses_limits() -> bool {
         Error(WorkItems) => true,
         _ => false,
     }
-    let run = string.repeat("*", 512)
+    let mut run = string.new()
+    string.push_repeat(mut run, "*", 512)
     let mut deeply_nested = string.from(run)
     string.push(mut deeply_nested, "text")
     string.push(mut deeply_nested, run)

@@ -221,8 +221,8 @@ appends without making an intermediate string. For buffered output, use
 everything after the marker without interpreting escapes; the empty final marker
 above gives the stylesheet a trailing newline.
 
-Use `std.string.join` for a list of strings, `std.string.join_into` to append
-that list to an existing buffer, or `std.string.join_with` to emit borrowed pieces
+Use `std.string.join(mut out, parts, sep)` to append a list of strings to a
+buffer, or `std.string.join_with` to emit borrowed pieces
 from a scoped producer without building a list. For reading, `std.string.contains`
 checks for a substring, `std.string.rsplit_once` borrows both sides of the last
 match, `std.string.trim` borrows text without outer Unicode whitespace, and

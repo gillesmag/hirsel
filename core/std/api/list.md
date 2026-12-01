@@ -25,10 +25,11 @@ leaves every original element in the list. Use core's `list.sort_ordered(mut xs)
 for the natural order. It sorts fixed-width integers without allocating and
 uses the stable comparison sort for other ordered types.
 
-`list.map` and `list.try_map` call their callbacks in list order and reserve
-exactly `len(xs)` output slots first. A refused reservation raises `Capacity`
-before the callback runs. `map` cannot collect views. `try_map` stops
-at the first `Error` and returns it. A `?` within the callback exits only that
+`list.map(mut out, xs, f)` and `list.try_map(mut out, xs, f)` call their
+callbacks in list order and append the results to `out`, reserving room for
+`len(xs)` more elements first, so an `out` sized for them does not grow. A refused reservation raises `Capacity` before the
+callback runs. `map` cannot collect views. `try_map` stops at the first
+`Error` and returns it, with `out` truncated back to its entry length. A `?` within the callback exits only that
 callback. Scoped callbacks cannot wait. Use a `for` loop for waiting
 calls.
 

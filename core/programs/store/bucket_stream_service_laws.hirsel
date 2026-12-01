@@ -296,7 +296,9 @@ fn bucket_stream_plan_refusals(c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     missing.batching.max_wait_ms = None
     list.push(mut cases, (take missing, fits, Missing("host.journal.batching.max_wait_ms")))
     let mut long_name: StreamPlan = clone(good)
-    long_name.prefix = string.repeat("n", 1025)
+    let mut prefix = string.new()
+    string.push_repeat(mut prefix, "n", 1025)
+    long_name.prefix = take prefix
     list.push(mut cases, (take long_name, fits, Limit(Name)))
     let mut failures = 0u64
     for case in cases {

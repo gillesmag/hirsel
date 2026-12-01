@@ -134,7 +134,7 @@ fn exponent_after_long_fraction() -> bool {
     let mut s = string.with_capacity(65600)
     string.push(mut s, "0.")
     let block = "0000000000000000000000000000000000000000000000000000000000000000"
-    string.push(mut s, string.repeat(block, 1023))
+    string.push_repeat(mut s, block, 1023)
     string.push(mut s, string.slice(block, 0, 63))
     string.push(mut s, "1e655360")
     if error64(float.parse64(s)) != 3 || error32(float.parse32(s)) != 3 {

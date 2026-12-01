@@ -23,8 +23,8 @@ fn digits(xs: List[u64]) -> u64 {
     v
 }
 
-// The nested lists have lengths 5, 4 and 2. Mapping keeps their order and
-// reserves three slots even though an initially empty list would grow to four.
+// The nested lists have lengths 5, 4 and 2. Mapping keeps their order, and an out
+// already sized for three results does not grow to four.
 // expect: run helpers_map_nested_lists() = true
 fn helpers_map_nested_lists() -> bool {
     let mut xs: List[List[u64]] = list.with_capacity(3)
@@ -35,7 +35,8 @@ fn helpers_map_nested_lists() -> bool {
     let mut two = five(1, 2, 3, 4, 5)
     list.truncate(mut two, 2)
     list.push(mut xs, take two)
-    let ys = list.map(xs, fn(row: List[u64]) -> u64 {
+    let mut ys: List[u64] = list.with_capacity(3)
+    list.map(mut ys, xs, fn(row: List[u64]) -> u64 {
         list.len(row)
     })
     list.len(xs) == 3 && list.len(ys) == 3 && list.capacity(ys) == 3 && digits(ys) == 542
@@ -47,7 +48,8 @@ fn helpers_try_map_success() -> bool {
     let mut xs: List[String] = list.new()
     list.push(mut xs, string.from("abc"))
     list.push(mut xs, string.from("de"))
-    let ys = result.unwrap(list.try_map(xs, fn(s: String) -> Result[String, u64] {
+    let mut ys: List[String] = list.with_capacity(2)
+    result.unwrap(list.try_map(mut ys, xs, fn(s: String) -> Result[String, u64] {
         let mut t = string.from(s)
         string.push(mut t, "!")
         Ok(take t)
@@ -56,11 +58,14 @@ fn helpers_try_map_success() -> bool {
 }
 
 // Two elements could return errors. The first of those is 2, after visiting 1.
+// The error leaves out at its entry length: the value mapped from 1 is gone, the prefix stays.
 // expect: run helpers_try_map_first_error() = true
 fn helpers_try_map_first_error() -> bool {
     let xs = five(1, 2, 3, 4, 5)
     let mut seen: u64 = 0
-    let r = list.try_map(xs, scoped fn(x: u64) -> Result[String, String] {
+    let mut ys: List[String] = list.new()
+    list.push(mut ys, string.from("prefix"))
+    let r = list.try_map(mut ys, xs, scoped fn(x: u64) -> Result[String, String] {
         seen = seen * 10 + x
         let candidate: Result[u64, String] = if x == 2 {
             Error(string.from("first"))
@@ -74,7 +79,7 @@ fn helpers_try_map_first_error() -> bool {
     })
     match r {
         Ok(_) => false,
-        Error(e) => e == "first" && seen == 12,
+        Error(e) => e == "first" && seen == 12 && list.len(ys) == 1 && ys[0] == "prefix",
     }
 }
 
@@ -83,7 +88,8 @@ fn helpers_try_map_first_error() -> bool {
 fn helpers_map_capacity_before_callback() -> bool {
     let xs = five(1, 2, 3, 4, 5)
     result.unwrap(bound bytes 0 {
-        let _ = list.map(xs, fn(x: u64) -> u64 {
+        let mut ys: List[u64] = list.new()
+        list.map(mut ys, xs, fn(x: u64) -> u64 {
             fail("list.map called before reserving")
         })
         false
@@ -94,7 +100,8 @@ fn helpers_map_capacity_before_callback() -> bool {
 fn helpers_try_map_capacity_before_callback() -> bool {
     let xs = five(1, 2, 3, 4, 5)
     result.unwrap(bound bytes 0 {
-        let _ = list.try_map(xs, fn(x: u64) -> Result[u64, u64] {
+        let mut ys: List[u64] = list.new()
+        let _ = list.try_map(mut ys, xs, fn(x: u64) -> Result[u64, u64] {
             fail("list.try_map called before reserving")
         })
         false
@@ -109,10 +116,12 @@ fn helpers_empty() -> bool {
         fail("predicate called on an empty list")
     }
     list.retain(mut xs, pred)
-    let ys = list.map(xs, fn(x: u64) -> u64 {
+    let mut ys: List[u64] = list.new()
+    list.map(mut ys, xs, fn(x: u64) -> u64 {
         fail("list.map called on an empty list")
     })
-    let zs = result.unwrap(list.try_map(xs, fn(x: u64) -> Result[u64, u64] {
+    let mut zs: List[u64] = list.new()
+    result.unwrap(list.try_map(mut zs, xs, fn(x: u64) -> Result[u64, u64] {
         fail("list.try_map called on an empty list")
     }))
     let empty_map = list.len(ys) == 0 && list.capacity(ys) == 0

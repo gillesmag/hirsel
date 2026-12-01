@@ -59,7 +59,8 @@ fn host_denied(d: Dir) -> bool waits {
             return false
         }
     }
-    let long = string.repeat("x", 255)
+    let mut long = string.new()
+    string.push_repeat(mut long, "x", 255)
     host_row(d, mut scratch, long, "", "")
 }
 

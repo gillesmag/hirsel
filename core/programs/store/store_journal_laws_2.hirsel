@@ -65,16 +65,21 @@ fn fork_limit_manifest() -> manifest.PageManifest {
     let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
     page_record.fence = 1
     let roots: pages.LocatedRoots = clone(page_record.branches[0].roots)
-    let padding = string.repeat("x", 249)
+    let mut padding = string.new()
+    string.push_repeat(mut padding, "x", 249)
     for i in 0u64 .. 43575 {
         let name = result.unwrap(manifest.disk_path("", 100000 + i, padding))
         list.push(mut page_record.pins, manifest.LocatedPin(owner: ApplicationPin, name: take name,
             branch: 0, version: 0, roots: clone(roots), watermark: 1))
     }
-    list.push(mut page_record.pins, manifest.LocatedPin(owner: ApplicationPin, name: string.repeat(
-        "b", 143), branch: 0, version: 0, roots: clone(roots), watermark: 1))
-    list.push(mut page_record.pins, manifest.LocatedPin(owner: ApplicationPin, name: string.repeat(
-        "c", 144), branch: 0, version: 0, roots: clone(roots), watermark: 1))
+    let mut b_name = string.new()
+    string.push_repeat(mut b_name, "b", 143)
+    list.push(mut page_record.pins, manifest.LocatedPin(owner: ApplicationPin, name: take b_name,
+        branch: 0, version: 0, roots: clone(roots), watermark: 1))
+    let mut c_name = string.new()
+    string.push_repeat(mut c_name, "c", 144)
+    list.push(mut page_record.pins, manifest.LocatedPin(owner: ApplicationPin, name: take c_name,
+        branch: 0, version: 0, roots: clone(roots), watermark: 1))
     take page_record
 }
 
@@ -144,12 +149,14 @@ fn journal_test_fork_meta_limit(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
         fail("cut encoded the wrong fork record total")
     }
     let _ = deploy_result(delete_branch(mut db, refork))?
-    let too_long = string.repeat("q", 18)
+    let mut too_long = string.new()
+    string.push_repeat(mut too_long, "q", 18)
     match pin(mut db, too_long, held) {
         Error(Limit(Manifest)) => (),
         _ => fail("over-limit pin was accepted"),
     }
-    let fitting = string.repeat("q", 17)
+    let mut fitting = string.new()
+    string.push_repeat(mut fitting, "q", 17)
     let _ = deploy_result(pin(mut db, fitting, held))?
     let pinned_manifest = deploy_result(failure_result_from_rep(manifest.disk_read_file(child,
         "MANIFEST", file_limit)))?
@@ -196,7 +203,8 @@ fn journal_test_fork_same_roots(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     let exported = export_copy(take captured)?
     deploy_result(failure_result_from_rep(manifest.disk_io(host.remove(exported.dir, "EXPORT"))))?
     let mut reopened = deploy_result(open_funded(tasks, exported.dir, c, r, options))?
-    let name = string.repeat("n", 100)
+    let mut name = string.new()
+    string.push_repeat(mut name, "n", 100)
     let live_bytes = snapshot(db)
     let loaded = snapshot(reopened)
     let (direct, _) = deploy_result(fork(mut db, name, live_bytes))?

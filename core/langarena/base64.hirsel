@@ -30,7 +30,8 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
     if size < 0 {
         return Error(Config)
     }
-    let data = std.string.repeat("a", int.narrow(size))
+    let mut data = string.new()
+    std.string.push_repeat(mut data, "a", int.narrow(size))
     let mut encoded = encode(data)?
     let mut decoded = if decoding {
         decode(encoded)?

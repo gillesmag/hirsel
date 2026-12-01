@@ -498,41 +498,41 @@ pub fn finish(take r: Reader) -> Result[(), List[ConfigError]] {
     }
 }
 
-/// Formats the errors in list order with a newline between entries.
-pub fn format_errors(errors: List[ConfigError]) -> String {
-    let mut text = string.new()
+/// Appends the errors in list order with a newline between entries. Fails: Capacity.
+/// Alloc: GROWTH as the text is appended.
+/// Ex: `config.push_errors(mut out, errors)`
+pub fn push_errors(mut out: String, errors: List[ConfigError]) {
     for i in 0 .. list.len(errors) {
         if i != 0 {
-            string.push(mut text, "\n")
+            string.push(mut out, "\n")
         }
         match errors[i] {
             KeyError(key, problem) => {
-                string.push(mut text, key)
-                string.push(mut text, ": ")
+                string.push(mut out, key)
+                string.push(mut out, ": ")
                 match problem {
-                    Missing => string.push(mut text, "missing"),
-                    Denied => string.push(mut text, "read denied"),
-                    NonUtf8 => string.push(mut text, "not UTF-8"),
-                    Invalid(reason) => string.push(mut text, reason),
-                    NoValue => string.push(mut text, "no value"),
-                    Repeated => string.push(mut text, "repeated flag"),
+                    Missing => string.push(mut out, "missing"),
+                    Denied => string.push(mut out, "read denied"),
+                    NonUtf8 => string.push(mut out, "not UTF-8"),
+                    Invalid(reason) => string.push(mut out, reason),
+                    NoValue => string.push(mut out, "no value"),
+                    Repeated => string.push(mut out, "repeated flag"),
                 }
             },
             Unknown(token) => {
-                string.push(mut text, token)
-                string.push(mut text, ": unknown flag")
+                string.push(mut out, token)
+                string.push(mut out, ": unknown flag")
             },
             Unexpected(token) => {
-                string.push(mut text, token)
-                string.push(mut text, ": unexpected argument")
+                string.push(mut out, token)
+                string.push(mut out, ": unexpected argument")
             },
-            Help(usage) => string.push(mut text, usage),
+            Help(usage) => string.push(mut out, usage),
             More(n) => {
-                string.push(mut text, "and ")
-                string.push_u64(mut text, n)
-                string.push(mut text, " more")
+                string.push(mut out, "and ")
+                string.push_u64(mut out, n)
+                string.push(mut out, " more")
             },
         }
     }
-    take text
 }

@@ -25,23 +25,24 @@ span left after removing Unicode White_Space scalars from both ends.
 line, a lone CR stays in its line, and a final line ending adds no empty line.
 `string.next_split` treats a trailing separator as a final empty piece.
 
-`string.push_upper`, `string.push_lower`, `string.to_upper` and `string.to_lower` apply full Unicode 18.0.0 case mappings to each scalar.
+`string.push_char_upper` and `string.push_char_lower` append one scalar's full Unicode 18.0.0
+case mapping; `string.push_upper(mut out, s)` and `string.push_lower(mut out, s)` append the
+mapping of each scalar of `s`.
 
-`string.case_fold` applies Unicode 18.0.0 default full case folding to each scalar.
+`string.push_case_fold(mut out, s)` appends Unicode 18.0.0 default full case folding of each scalar.
 `string.eq_ignore_case` compares the resulting UTF-8 bytes. For example, `"Straße"`
 and `"STRASSE"` compare equal, while `"I"` and `"ı"` compare unequal.
 [Unicode text specification](../../../docs/spec/unicode.md).
 
-`string.normalize(s, form)` returns a string in the chosen Unicode
+`string.push_normalized(mut out, s, form)` appends `s` in the chosen Unicode
 normalization form. `string.NormalizationForm` has variants `NFC`, `NFD`,
 `NFKC` and `NFKD`. The canonical forms can expand to three times the input's
 UTF-8 byte length, and the compatibility forms to eleven times. The operation
-can raise Capacity for the result or scratch storage used to order combining marks.
+can raise Capacity for the growth of `out` or scratch storage used to order combining marks.
 
-`string.join(parts, sep)` measures the total UTF-8 byte length with checked
-arithmetic and creates an owned string with that capacity. `string.join_into`
-reserves space for the measured suffix and appends it to the existing string.
-Both insert separators between adjacent parts, including empty parts. An empty
+`string.join(mut out, parts, sep)` measures the total UTF-8 byte length with
+checked arithmetic, reserves it in `out` and appends the joined parts. It inserts
+separators between adjacent parts, including empty parts. An empty
 separator concatenates the parts, and an empty list contributes no bytes.
 
 `string.join_with` calls a scoped producer once with a scoped consumer. Each
@@ -49,7 +50,7 @@ consumer call borrows the item for that call and inserts the separator after
 the first item. The destination grows as items arrive. A failure can leave an
 appended prefix.
 
-`string.replace(s, pat, replacement)` replaces every leftmost non-overlapping
-match of `pat`. An empty pattern inserts `replacement` at every UTF-8 scalar
-boundary, including the start and end. It returns an owned string and can
-raise Capacity.
+`string.push_replaced(mut out, s, pat, replacement)` appends `s` with every
+leftmost non-overlapping match of `pat` replaced. An empty pattern inserts
+`replacement` at every UTF-8 scalar boundary, including the start and end. It
+can raise Capacity.

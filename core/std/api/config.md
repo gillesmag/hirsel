@@ -14,7 +14,11 @@ let port = std.config.port(mut settings, "APP_PORT")
 let timeout = std.config.duration_ms_or(mut settings, "APP_TIMEOUT_MS", 5000)
 match std.config.finish(take settings) {
     Ok(()) => start(address, port, timeout),
-    Error(errors) => report(std.config.format_errors(errors)),
+    Error(errors) => {
+        let mut text = string.new()
+        std.config.push_errors(mut text, errors)
+        report(text)
+    },
 }
 ```
 
@@ -44,8 +48,8 @@ non-UTF-8 and invalid reads still record an error and return the placeholder.
 
 `KeyError(key, problem)` distinguishes `Missing`, `Denied`, `NonUtf8` and
 `Invalid(String)`. The invalid diagnostic describes the expected format.
-`format_errors` joins the key and diagnostic for each error with newlines in
-getter call order. It renders `More(n)` as `and N more` and includes no
+`push_errors(mut out, errors)` appends the key and diagnostic for each error to
+`out`, with newlines between them, in getter call order. It renders `More(n)` as `and N more` and includes no
 environment values.
 
 Keys are read directly through `Env`. Keep credentials in `Secret` grants,
@@ -68,7 +72,11 @@ fn main(e: Env, a: Args, err: Stderr) -> Result[(), String] waits {
     let inputs = std.config.positionals(mut settings, 1, 16)
     match std.config.finish(take settings) {
         Ok(()) => run(port, verbose, tags, level, inputs),
-        Error(errors) => Error(std.config.format_errors(errors)),
+        Error(errors) => {
+            let mut text = string.new()
+            std.config.push_errors(mut text, errors)
+            Error(take text)
+        },
     }
 }
 ```
@@ -80,7 +88,7 @@ Run as `app --app-port 9000 --app-verbose --app-tag=a --app-tag b in.csv`.
 Every getter key names one flag. The flag is `--` followed by the key with ASCII letters
 lowercased and each `_` written `-`: key `APP_PORT` is flag `--app-port`. No other name
 reaches the key, so the environment name and the flag name never drift apart, and
-`format_errors` names the key the program declared. A key must contain one or more ASCII
+`push_errors` names the key the program declared. A key must contain one or more ASCII
 letters, digits or underscores. An invalid key gives
 `KeyError(key, Invalid("a key is ASCII letters, digits and _"))` when it is read.
 
@@ -164,7 +172,7 @@ from the reads, one line per key in call order. Each line shows the flag, ` <val
 valued getter, two spaces, and the environment key. An `_or` getter appends
 ` (default: VALUE)`. `strings` appends ` (repeatable)`. `positionals` adds a final line,
 `ARGS: min..max arguments`. The reader records these lines only when `--help` is present, so a run without
-it pays nothing for them. `format_errors` renders `Help(text)` as `text`, `Unknown(t)` as
+it pays nothing for them. `push_errors` renders `Help(text)` as `text`, `Unknown(t)` as
 `t: unknown flag` and `Unexpected(t)` as `t: unexpected argument`. An error names the
 token the user typed but never a flag's value or an environment value. Descriptions, grouping, colour and subcommands are not generated. Those belong to a
 CLI framework package (API.md, "Keep modules in separate libraries").

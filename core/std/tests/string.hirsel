@@ -7,6 +7,36 @@ fn same(a: String, b: String) -> bool {
     a == b
 }
 
+fn repeated(s: String, n: u64) -> String {
+    let mut out = string.new()
+    string.push_repeat(mut out, s, n)
+    take out
+}
+
+fn upper(s: String) -> String {
+    let mut out = string.new()
+    string.push_upper(mut out, s)
+    take out
+}
+
+fn lower(s: String) -> String {
+    let mut out = string.new()
+    string.push_lower(mut out, s)
+    take out
+}
+
+fn joined(parts: List[String], sep: String) -> String {
+    let mut out = string.new()
+    string.join(mut out, parts, sep)
+    take out
+}
+
+fn replaced(s: String, pat: String, replacement: String) -> String {
+    let mut out = string.new()
+    string.push_replaced(mut out, s, pat, replacement)
+    take out
+}
+
 fn found(o: Option[u64]) -> u64 {
     match o {
         Some(i) => i,
@@ -137,7 +167,7 @@ fn clear_static_admits_nothing() -> bool {
 
 // expect: run repeat_three() = true
 fn repeat_three() -> bool {
-    let r = string.repeat("aé", 3)
+    let r = repeated("aé", 3)
     r == "aéaéaé" && string.byte_len(r) == 9 && list.capacity(string.as_bytes(r)) >= 9
 }
 
@@ -145,7 +175,7 @@ fn repeat_three() -> bool {
 // window is "aé", and the length is 600.
 // expect: run repeat_blocks() = 200
 fn repeat_blocks() -> u64 {
-    let r = string.repeat("aé", 200)
+    let r = repeated("aé", 200)
     let mut windows: u64 = 0
     for i in 0u64 .. 200 {
         if string.slice(r, i * 3, i * 3 + 3) == "aé" {
@@ -162,13 +192,13 @@ fn repeat_blocks() -> u64 {
 // Zero copies and the empty string both give "".
 // expect: run repeat_empty() = 0
 fn repeat_empty() -> u64 {
-    string.byte_len(string.repeat("abc", 0)) + string.byte_len(string.repeat("", 1000))
+    string.byte_len(repeated("abc", 0)) + string.byte_len(repeated("", 1000))
 }
 
 // 2 x 2^63 = 2^64 does not fit in u64.
 // expect: run repeat_overflow() = fail Fail
 fn repeat_overflow() -> u64 {
-    string.byte_len(string.repeat("ab", 9223372036854775808))
+    string.byte_len(repeated("ab", 9223372036854775808))
 }
 
 // expect: run find_first() = 2
@@ -391,7 +421,7 @@ fn find_binary_differential() -> bool {
                         "a"
                     })
                 }
-                let mut hay = string.repeat("a", 67)
+                let mut hay = repeated("a", 67)
                 if string.find(hay, 0, needle) != None || !reverse_split_matches(hay, needle) {
                     return false
                 }
@@ -399,7 +429,7 @@ fn find_binary_differential() -> bool {
                 if string.find(hay, 0, needle) != find_oracle(hay, 0, needle, false) {
                     return false
                 }
-                string.push(mut hay, string.repeat("a", 67))
+                string.push_repeat(mut hay, "a", 67)
                 if !reverse_split_matches(hay, needle) {
                     return false
                 }
@@ -408,7 +438,7 @@ fn find_binary_differential() -> bool {
     }
     // The right half matches at 60, while its left half first matches at 63.
     let periodic = "abaabaabaabaaba"
-    let mut hay = string.repeat("a", 62)
+    let mut hay = repeated("a", 62)
     string.push(mut hay, string.slice(periodic, 2, 15))
     string.push(mut hay, "aba")
     string.find(hay, 0, periodic) == find_oracle(hay, 0, periodic, false) && reverse_split_matches(
@@ -431,10 +461,10 @@ fn find_short_endpoint_groups() -> bool {
             }
             let mut hay = if shape == 0 {
                 let mut decoys = string.from("zbzb")
-                string.push(mut decoys, string.repeat("z", n - 4))
+                string.push_repeat(mut decoys, "z", n - 4)
                 take decoys
             } else {
-                string.repeat("a", n)
+                repeated("a", n)
             }
             for start in 0u64 .. 3 {
                 if string.find(hay, start, pat) != None {
@@ -443,7 +473,7 @@ fn find_short_endpoint_groups() -> bool {
             }
             string.push(mut hay, pat)
             if n % 2 == 0 {
-                string.push(mut hay, string.repeat("z", 128))
+                string.push_repeat(mut hay, "z", 128)
             }
             for start in 0u64 .. 3 {
                 if string.find(hay, start, pat) != find_oracle(hay, start, pat, false) {
@@ -1165,9 +1195,9 @@ fn push_u64_powers_of_ten() -> u64 {
     let mut p: u64 = 1
     for k in 1u64 .. 20 {
         p = p * 10
-        let nines = string.repeat("9", k)
+        let nines = repeated("9", k)
         let mut ten = string.from("1")
-        string.push(mut ten, string.repeat("0", k))
+        string.push_repeat(mut ten, "0", k)
         if decimal(p - 1) == nines && decimal(p) == ten {
             right += 1
         }
@@ -1184,7 +1214,7 @@ fn push_u64_repdigits() -> u64 {
         let mut n: u64 = 0
         for w in 1u64 .. 20 {
             n = n * 10 + d
-            if decimal(n) == string.repeat(string.slice("123456789", d - 1, d), w) {
+            if decimal(n) == repeated(string.slice("123456789", d - 1, d), w) {
                 right += 1
             }
         }
@@ -1475,13 +1505,13 @@ fn caught[R](r: Result[Result[R, Causes], Capacity]) -> Option[Capacity] {
 
 fn unicode_upper_scalar(c: char, expected: String) -> bool {
     let mut out = string.new()
-    string.push_upper(mut out, c)
+    string.push_char_upper(mut out, c)
     out == expected
 }
 
 fn unicode_lower_scalar(c: char, expected: String) -> bool {
     let mut out = string.new()
-    string.push_lower(mut out, c)
+    string.push_char_lower(mut out, c)
     out == expected
 }
 
@@ -1507,56 +1537,56 @@ fn unicode_scalar_cases() -> bool {
 // expect: run unicode_string_cases() = true
 fn unicode_string_cases() -> bool {
     let empty = result.unwrap(bound bytes 0 {
-        string.to_upper("") == "" && string.to_lower("") == ""
+        upper("") == "" && lower("") == ""
     })
-    string.to_upper("Straße") == "STRASSE" && string.to_lower("İ") == "i\u{307}" && string.to_upper(
-        "ΐ") == "\u{399}\u{308}\u{301}" && string.to_lower("ΣΑΣ") == "σασ" && string.to_lower(
-        "Ⅷ ǅ") == "ⅷ ǆ" && empty
+    upper("Straße") == "STRASSE" && lower("İ") == "i\u{307}" && upper("ΐ") ==
+        "\u{399}\u{308}\u{301}" && lower("ΣΑΣ") == "σασ" && lower("Ⅷ ǅ") == "ⅷ ǆ" && empty
 }
 
 fn lower_parts(a: String, b: String) -> String {
-    let mut out = string.to_lower(a)
-    string.push(mut out, string.to_lower(b))
+    let mut out = string.new()
+    string.push_lower(mut out, a)
+    string.push_lower(mut out, b)
     take out
 }
 
 // UNI-4. Joining across a word boundary must not introduce final sigma.
 // expect: run unicode_lower_concatenates() = true
 fn unicode_lower_concatenates() -> bool {
-    string.to_lower("ΑΣ ") == lower_parts("ΑΣ", " ") && string.to_lower("ΣΑ") == lower_parts("Σ",
-        "Α") && lower_parts("ΑΣ", " ") == "ασ " && lower_parts("Σ", "Α") == "σα"
+    lower("ΑΣ ") == lower_parts("ΑΣ", " ") && lower("ΣΑ") == lower_parts("Σ", "Α") && lower_parts(
+        "ΑΣ", " ") == "ασ " && lower_parts("Σ", "Α") == "σα"
 }
 
 // UNI-5. Compare both single-scalar appending and the whole-string ASCII path.
 // expect: run unicode_ascii_case_agreement() = true
 fn unicode_ascii_case_agreement() -> bool {
     let mut input = string.with_capacity(128)
-    let mut upper = string.with_capacity(128)
-    let mut lower = string.with_capacity(128)
+    let mut scalar_upper = string.with_capacity(128)
+    let mut scalar_lower = string.with_capacity(128)
     for code in 0u64 .. 128 {
         let c = option.unwrap(char.from_u32(int.narrow(code)))
         string.push_char(mut input, c)
-        string.push_upper(mut upper, c)
-        string.push_lower(mut lower, c)
+        string.push_char_upper(mut scalar_upper, c)
+        string.push_char_lower(mut scalar_lower, c)
     }
     let mut ascii_upper = string.from(input)
     let mut ascii_lower = string.from(input)
     string.make_ascii_upper(mut ascii_upper)
     string.make_ascii_lower(mut ascii_lower)
-    upper == ascii_upper && lower == ascii_lower && string.to_upper(input) == ascii_upper &&
-        string.to_lower(input) == ascii_lower
+    scalar_upper == ascii_upper && scalar_lower == ascii_lower && upper(input) == ascii_upper &&
+        lower(input) == ascii_lower
 }
 
 // U+0390 maps to three two-byte scalars. A six-byte result is charged as eight.
 // expect: run unicode_case_exact_charge() = true
 fn unicode_case_exact_charge() -> bool {
     let fits = result.unwrap(bound bytes 8 {
-        let s = string.to_upper("ΐ")
+        let s = upper("ΐ")
         s == "\u{399}\u{308}\u{301}" && list.capacity(string.as_bytes(s)) == 6
     })
     let refused = isolate(fn() -> Result[String, Capacity] {
         bound bytes 7 {
-            string.to_upper("ΐ")
+            upper("ΐ")
         }
     })
     fits && (match caught(take refused) {
@@ -1578,7 +1608,7 @@ fn unicode_push_refusal_is_atomic() -> bool {
     let attempt = result.unwrap(isolate(fn() {
         let mut audit = result.unwrap(CaseAppendAudit(out: "123456"))
         let _ = bound bytes 8 {
-            string.push_upper(mut audit.out, 'ΐ')
+            string.push_char_upper(mut audit.out, 'ΐ')
         }
     }))
     exact_append_refusal(take attempt)
@@ -1627,8 +1657,8 @@ fn micro_string() -> bool {
     list.push(mut parts, "é")
     let empty: List[String] = list.new()
     let mut appended = string.from("prefix:")
-    string.join_into(mut appended, empty, "§")
-    string.join_into(mut appended, parts, "§")
+    string.join(mut appended, empty, "§")
+    string.join(mut appended, parts, "§")
     let mut streamed = string.from("prefix:")
     let mut producer_state = "ready"
     let source = "xé"
@@ -1644,13 +1674,45 @@ fn micro_string() -> bool {
     list.push(mut measured, "é")
     list.push(mut measured, "🧪")
     let fits = result.unwrap(bound bytes 16 {
-        string.join(measured, "/") == "abc/é/🧪"
+        joined(measured, "/") == "abc/é/🧪"
     })
-    string.join(parts, "") == "abé" && string.join(parts, "/") == "ab//é" && string.join(empty,
-        "/") == "" && appended == "prefix:ab§§é" && streamed == "prefix:§é§" && fits &&
-        string.contains("aé🧪b", "é🧪") && string.contains("", "") && !string.contains("aé🧪b",
-        "🧪é") && string.replace("éa", "", "-") == "-é-a-" && string.replace("", "", "-") == "-" &&
-        string.replace("aaaaa", "aa", "b") == "bba" && string.replace("é", "a", "-") == "é"
+    joined(parts, "") == "abé" && joined(parts, "/") == "ab//é" && joined(empty, "/") == "" &&
+        appended == "prefix:ab§§é" && streamed == "prefix:§é§" && fits && string.contains("aé🧪b",
+        "é🧪") && string.contains("", "") && !string.contains("aé🧪b", "🧪é") && replaced("éa", "",
+        "-") == "-é-a-" && replaced("", "", "-") == "-" && replaced("aaaaa", "aa", "b") == "bba" &&
+        replaced("é", "a", "-") == "é"
+}
+
+fn after_prefix(text: String) -> String {
+    let mut out = string.from("aB")
+    string.push(mut out, text)
+    take out
+}
+
+fn case_sinks_keep_prefix(input: String) -> bool {
+    let mut up = string.from("aB")
+    string.push_upper(mut up, input)
+    let mut low = string.from("aB")
+    string.push_lower(mut low, input)
+    let mut fold = string.from("aB")
+    string.push_case_fold(mut fold, input)
+    let mut folded = string.new()
+    string.push_case_fold(mut folded, input)
+    up == after_prefix(upper(input)) && low == after_prefix(lower(input)) && fold == after_prefix(
+        folded)
+}
+
+// API.md "Output buffers": appending to a sink that holds "aB" leaves "aB" as it was, then
+// appends the same bytes as appending to an empty sink. Each case mapping would change a letter
+// of the prefix; the inputs take the all-ASCII path, the ASCII run before a non-ASCII scalar,
+// and the empty input. push_replaced copies runs between matches by position.
+// expect: run sink_prefix_law() = true
+fn sink_prefix_law() -> bool {
+    let mut r = string.from("aB")
+    string.push_replaced(mut r, "x-y--z", "-", "+=")
+    case_sinks_keep_prefix("Mixed Case 42") && case_sinks_keep_prefix("Straße ΣΑΣ") &&
+        case_sinks_keep_prefix("") && r == after_prefix(replaced("x-y--z", "-", "+=")) && r ==
+        "aBx+=y+=+=z"
 }
 
 // A String push call and two nonempty UTF-8 spans cost three steps. Spending
@@ -1671,8 +1733,8 @@ fn reserved_suffix_copy_debits() -> bool {
         string.push(mut out, "\(a)\(b)")
         take out
     }
-    let mut joined = string.from("old:")
-    measured_pair(mut joined, a, b)
+    let mut pair = string.from("old:")
+    measured_pair(mut pair, a, b)
     let refused = isolate(fn() -> Result[(), Capacity] {
         let mut grown = string.with_capacity(8)
         bound bytes 0 {
@@ -1681,8 +1743,8 @@ fn reserved_suffix_copy_debits() -> bool {
         }
     })
     match (take short, take exact) {
-        (Error(e), Ok(take out)) => e.steps == 2 && out == "é!" && joined == "old:é!" &&
-            match caught(take refused) {
+        (Error(e), Ok(take out)) => e.steps == 2 && out == "é!" && pair == "old:é!" && match caught(
+            take refused) {
             Some(c) => c.requested == 8 && c.available == 0,
             None => false,
         },

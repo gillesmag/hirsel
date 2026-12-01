@@ -107,7 +107,9 @@ fn begin_source_limits(c: Clock, rnd: Random) -> Result[(), ()] waits {
 // adds its four-byte length beside its bytes, so the pad is `bytes - 25`.
 fn padded_manifest(n: u64) -> operator.Input {
     let mut grants: List[String] = list.new()
-    list.push(mut grants, string.repeat("g", n - 25u64))
+    let mut grant = string.new()
+    string.push_repeat(mut grant, "g", n - 25u64)
+    list.push(mut grants, take grant)
     let m = launcher.Manifest(package: ".", grants: take grants, dirs: list.new(),
         required_entries: list.new(), files: list.new())
     let codec: std.codec.Codec[launcher.Manifest] = std.codec.of()

@@ -584,7 +584,8 @@ fn serde_json_numbers() -> bool {
 }
 
 fn nested_json_input(unit: String, count: u64, tail: String) -> String {
-    let mut input = string.repeat(unit, count)
+    let mut input = string.new()
+    string.push_repeat(mut input, unit, count)
     string.push(mut input, tail)
     take input
 }
@@ -613,7 +614,9 @@ fn json_test_suite_nesting() -> bool {
 
 // expect: run json_nesting_128() = true
 fn json_nesting_128() -> bool {
-    let input = nested_json_input("[", 128, string.repeat("]", 128))
+    let mut tail = string.new()
+    string.push_repeat(mut tail, "]", 128)
+    let input = nested_json_input("[", 128, tail)
     // The innermost empty array takes 9 bytes. Each of the other arrays
     // adds a 9-byte header and one 4-byte offset.
     let Ok(1660u64) = json.size(input) else {
@@ -629,7 +632,8 @@ fn json_nesting_128() -> bool {
 
 // expect: run json_nesting_129() = true
 fn json_nesting_129() -> bool {
-    let closing = string.repeat("]", 129)
+    let mut closing = string.new()
+    string.push_repeat(mut closing, "]", 129)
     refuses_depth_before_admission(nested_json_input("[", 129, closing))
 }
 
@@ -877,9 +881,10 @@ fn typed_json_profile_refusals() -> bool {
         _ => false,
     }
     let f_deep: json.Format[ProfileDepth] = result.unwrap(json.typed())
-    let mut deep = string.repeat("{\"Next\":[", 33)
+    let mut deep = string.new()
+    string.push_repeat(mut deep, "{\"Next\":[", 33)
     string.push(mut deep, "\"Stop\"")
-    string.push(mut deep, string.repeat("]}", 33))
+    string.push_repeat(mut deep, "]}", 33)
     let depth = match json.decode_typed(f_deep, typed_input(deep), 1048576) {
         Error(Input(288, _, DepthLimit)) => true,
         _ => false,
@@ -962,9 +967,9 @@ type InteropRecord: codec {
 
 fn ignored_arrays(count: u64) -> String {
     let mut s = string.from("{\"x\":")
-    string.push(mut s, string.repeat("[", count))
+    string.push_repeat(mut s, "[", count)
     string.push(mut s, "null")
-    string.push(mut s, string.repeat("]", count))
+    string.push_repeat(mut s, "]", count)
     string.push(mut s, "}")
     take s
 }

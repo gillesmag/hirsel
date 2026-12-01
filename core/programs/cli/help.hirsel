@@ -83,7 +83,7 @@ fn notes_of(s: Spec, slot: u64) -> String {
             string.push(mut out, " ")
         }
         string.push(mut out, "[possible values: ")
-        string.join_into(mut out, f.choices, ", ")
+        string.join(mut out, f.choices, ", ")
         string.push(mut out, "]")
     }
     take out
@@ -132,7 +132,7 @@ fn wrap_into(mut out: String, text: String, hard: u64, indent: u64) {
         if b[i] == b'\n' {
             trim_spaces(mut out)
             string.push(mut out, "\n")
-            string.push(mut out, string.repeat(" ", indent))
+            string.push_repeat(mut out, " ", indent)
             line_w = 0
             first_word = true
             i += 1
@@ -152,7 +152,7 @@ fn wrap_into(mut out: String, text: String, hard: u64, indent: u64) {
         } else if hard < line_w + w {
             trim_spaces(mut out)
             string.push(mut out, "\n")
-            string.push(mut out, string.repeat(" ", indent))
+            string.push_repeat(mut out, " ", indent)
             line_w = 0
         }
         string.push(mut out, string.slice(text, i, k))
@@ -218,9 +218,9 @@ fn section(mut out: String, heading: String, rows: List[Row], term_w: u64) {
         }
         if next_line {
             string.push(mut out, "\n")
-            string.push(mut out, string.repeat(" ", 10))
+            string.push_repeat(mut out, " ", 10)
         } else {
-            string.push(mut out, string.repeat(" ", longest + 2 - r.left_width))
+            string.push_repeat(mut out, " ", longest + 2 - r.left_width)
         }
         wrap_into(mut out, text, int.saturating_sub(term_w, spaces), spaces)
     }

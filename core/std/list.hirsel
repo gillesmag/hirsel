@@ -593,27 +593,35 @@ pub fn dedup[T: key](mut xs: List[T]) {
     list.truncate(mut xs, write)
 }
 
-/// Calls f on each element in order and collects the results. Reserves exactly
-/// len(xs) slots before calling f. A refused reservation raises Capacity.
+/// Calls f on each element in order and appends the results to out. Reserves room for
+/// len(xs) more elements before calling f. A refused reservation raises Capacity with out unchanged.
 /// U cannot be a view (OWN-19). A scoped fn cannot wait. Use a for loop for waiting calls.
-pub fn map[T, U](xs: List[T], f: scoped fn(T) -> U) -> List[U] {
-    let mut out: List[U] = list.with_capacity(list.len(xs))
+/// Ex: `list.map(mut lens, names, string.byte_len)`
+pub fn map[T, U](mut out: List[U], xs: List[T], f: scoped fn(T) -> U) {
+    list.reserve(mut out, list.len(xs))
     for x in xs {
         list.push(mut out, f(x))
     }
-    take out
 }
 
-/// Calls f in order and collects its Ok values or returns the first Error.
-/// Reserves exactly len(xs) slots before calling f. A refused reservation raises Capacity.
+/// Calls f in order and appends its Ok values to out, or returns the first Error with out
+/// truncated back to its entry length. Reserves room for len(xs) more elements before calling f.
+/// A refused reservation raises Capacity with out unchanged.
 /// A scoped fn cannot wait. A ? in f exits only f (LANG-18).
-pub fn try_map[T, U, E](xs: List[T], f: scoped fn(T) -> Result[U, E]) -> Result[List[U], E] {
-    let mut out: List[U] = list.with_capacity(list.len(xs))
+pub fn try_map[T, U, E](mut out: List[U], xs: List[T], f: scoped fn(T) -> Result[U, E]) -> Result[
+    (), E] {
+    let start = list.len(out)
+    list.reserve(mut out, list.len(xs))
     for x in xs {
-        let value = f(x)?
-        list.push(mut out, take value)
+        match f(x) {
+            Ok(value) => list.push(mut out, take value),
+            Error(e) => {
+                list.truncate(mut out, start)
+                return Error(take e)
+            },
+        }
     }
-    Ok(take out)
+    Ok(())
 }
 
 /// Keeps elements for which keep returns true, preserving their order.

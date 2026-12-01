@@ -452,7 +452,8 @@ fn parse_url(take text: String) -> Result[HopUrl, http_client.FetchError] {
             80u16
         },
     }
-    let host = string.to_lower(part(text, name))
+    let mut host = string.new()
+    string.push_lower(mut host, part(text, name))
     let authority_start = if ipv6 {
         name.start - 1
     } else {

@@ -445,12 +445,14 @@ fn strip_scheme(credential: Bytes) -> View[Bytes] in credential {
 // RFC 7515 §4.1.9: a typ with no "/" means "application/" followed by it; compared ASCII
 // case-insensitively.
 fn media_type(t: String) -> String {
+    let mut out = string.new()
     if let Some(_) = string.find(t, 0u64, "/") {
-        return string.to_lower(t)
+        string.push_lower(mut out, t)
+        return out
     }
-    let mut full = string.from("application/")
-    string.push(mut full, t)
-    string.to_lower(full)
+    string.push(mut out, "application/")
+    string.push_lower(mut out, t)
+    out
 }
 
 fn typ_matches(want: Option[String], got: Option[String]) -> bool {

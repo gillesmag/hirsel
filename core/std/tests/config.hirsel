@@ -21,7 +21,7 @@ fn read_errors(a: Args, e: Env) -> bool {
     let KeyError(c, NonUtf8) = errors[2] else {
         return false
     }
-    m == "MISSING" && b == "DENIED" && c == "RAW" && config.format_errors(errors) ==
+    m == "MISSING" && b == "DENIED" && c == "RAW" && error_text(errors) ==
         "MISSING: missing\nDENIED: read denied\nRAW: not UTF-8"
 }
 
@@ -69,8 +69,7 @@ fn invalid_values_and_ports(a: Args, e: Env) -> bool {
     let KeyError(key, Invalid(reason)) = errors[0] else {
         return false
     }
-    key == "BAD" && reason == "expected an unsigned 64-bit decimal integer" && config.format_errors(
-        errors) ==
+    key == "BAD" && reason == "expected an unsigned 64-bit decimal integer" && error_text(errors) ==
         "BAD: expected an unsigned 64-bit decimal integer\nUINT: expected a signed 64-bit decimal integer\nDURATION_SUFFIX: expected a decimal millisecond count\nPORT_ZERO: expected a decimal port in 1..65535\nPORT_OVER: expected a decimal port in 1..65535"
 }
 
@@ -98,8 +97,8 @@ fn bounded_errors(a: Args, e: Env) -> bool {
     let More(1) = omitted[0] else {
         return false
     }
-    config.format_errors(errors) == "PORT_ZERO: expected a decimal port in 1..65535\nand 2 more" &&
-        config.format_errors(omitted) == "and 1 more"
+    error_text(errors) == "PORT_ZERO: expected a decimal port in 1..65535\nand 2 more" &&
+        error_text(omitted) == "and 1 more"
 }
 
 // The flag token and ambiguity tables in api/config.md, followed by precedence,
@@ -157,7 +156,7 @@ fn errors_are(take r: config.Reader, expected: String) -> bool {
     let Error(errors) = config.finish(take r) else {
         return false
     }
-    config.format_errors(errors) == expected
+    error_text(errors) == expected
 }
 
 fn flag_case(a: Args, e: Env, row: u64) -> bool {
@@ -256,7 +255,7 @@ fn flag_case(a: Args, e: Env, row: u64) -> bool {
             }
             text ==
                 "--app-port <value>  APP_PORT (default: 8080)\n--app-verbose  APP_VERBOSE (default: false)\n--app-tag <value>  APP_TAG (repeatable)\n--app-log <value>  APP_LOG (default: info)\n--app-offset <value>  APP_OFFSET (default: -5)\n--needed <value>  NEEDED\nARGS: 2..4 arguments" &&
-                config.format_errors(errors) == text
+                error_text(errors) == text
         },
         13 => {
             let help = config.bool(mut r, "HELP")
@@ -311,4 +310,10 @@ fn flag_case(a: Args, e: Env, row: u64) -> bool {
         },
         _ => false,
     }
+}
+
+fn error_text(errors: List[config.ConfigError]) -> String {
+    let mut out = string.new()
+    config.push_errors(mut out, errors)
+    take out
 }

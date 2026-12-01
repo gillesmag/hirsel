@@ -298,7 +298,8 @@ fn zig_components() -> bool {
     let text = "foo://example.com:8042/over/there?name=ferret#nose"
     let u = result.unwrap(uri.parse(text))
     let user = result.unwrap(uri.parse("scheme://username::@a"))
-    let long_host = string.repeat("Z", 256)
+    let mut long_host = string.new()
+    string.push_repeat(mut long_host, "Z", 256)
     let mut long_uri = string.from("http://")
     string.push(mut long_uri, long_host)
     u.scheme == Some(span(0, 3)) && u.host == Some(Name(span(6, 17))) && u.port == Some(span(18,

@@ -533,7 +533,8 @@ fn listed_command(path: List[u64], cmd: u64) -> bool {
 
 // clap's BoolishValueParser.
 fn boolish(v: String) -> Option[bool] {
-    let t = string.to_lower(v)
+    let mut t = string.new()
+    string.push_lower(mut t, v)
     if t == "y" || t == "yes" || t == "t" || t == "true" || t == "on" || t == "1" {
         Some(true)
     } else if t == "n" || t == "no" || t == "f" || t == "false" || t == "off" || t == "0" {

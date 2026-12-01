@@ -80,30 +80,32 @@ pub opaque scoped type Place[T] {
     mark: Mark,
 }
 
-pub fn format(report: Report) -> String {
-    let mut text = string.from("")
+/// Appends the report as text: the outcome line, then one line per issue as `path: message`.
+/// Fails: Capacity. Alloc: GROWTH as the text is appended.
+/// Ex: `data.push_report(mut out, report)`
+pub fn push_report(mut out: String, report: Report) {
+    let start = string.byte_len(out)
     match report.outcome {
         Invalid => (),
         Limit(kind) => {
-            string.push(mut text, "limit: ")
-            string.push(mut text, kind)
+            string.push(mut out, "limit: ")
+            string.push(mut out, kind)
         },
-        ValidatorFault(_) => string.push(mut text, "validator fault"),
+        ValidatorFault(_) => string.push(mut out, "validator fault"),
     }
     for found in report.issues {
-        if string.byte_len(text) != 0 {
-            string.push(mut text, "\n")
+        if string.byte_len(out) != start {
+            string.push(mut out, "\n")
         }
         if list.len(found.path) != 0 {
-            string.join_into(mut text, found.path, ".")
-            string.push(mut text, ": ")
+            string.join(mut out, found.path, ".")
+            string.push(mut out, ": ")
         }
-        string.push(mut text, found.message)
+        string.push(mut out, found.message)
     }
     if report.truncated {
-        string.push(mut text, "\nadditional diagnostics omitted")
+        string.push(mut out, "\nadditional diagnostics omitted")
     }
-    take text
 }
 
 /// Bind T to the literal module alias used by its documents.
@@ -133,7 +135,8 @@ pub fn path_at[T](value: T, selector: String, ordinal: u64) -> Place[T] in value
 /// Reject the document with one issue at `primary`, optionally related to a
 /// second place. `code` and `message` are schema text.
 /// Fails: the issue past the document's diagnostic limit ends validation.
-pub fn issue[T](mut c: Check[T], code: String, message: String, primary: Place[T], related: Option[Place[T]]) {
+pub fn issue[T](mut c: Check[T], code: String, message: String, primary: Place[T], related: Option[
+    Place[T]]) {
     if c.room == 0 {
         c.truncated = true
         fail("data.issue: diagnostic limit")

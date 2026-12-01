@@ -86,8 +86,10 @@ pub fn ts_hirsel_differential() -> bool {
 
 // Bytes from hex digits; spaces are ignored.
 fn unhex(s: String) -> Bytes {
+    let mut digits = string.new()
+    string.push_replaced(mut digits, s, " ", "")
     let mut out: Bytes = list.new()
-    assert(hex.decode(mut out, string.as_bytes(string.replace(s, " ", ""))))
+    assert(hex.decode(mut out, string.as_bytes(digits)))
     out
 }
 
@@ -2884,6 +2886,7 @@ fn storage_fingerprints() -> bool {
     let arg: codec.Codec[StorageArg] = codec.of()
     let expr: codec.Codec[StorageExpr] = codec.of()
     let def: codec.Codec[StorageDefault] = codec.of()
+    let byte_list: codec.Codec[List[u8]] = codec.of_list()
     let desc: codec.Codec[codec.Desc[String]] = codec.of()
     let desc_key: codec.Key[codec.Desc[String]] = codec.key_of()
     let expected_bytes = unhex("94b65eb6b734757702eb7b7c708630df85875c694acf9c0fbf3806b3532e0949")
@@ -2904,7 +2907,7 @@ fn storage_fingerprints() -> bool {
         desc) == Some(unhex("f6b05ee3949ad54684cf58ffbb902dd7cc710117d66bd92d02a8ba69102b283d")) &&
         codec.key_fingerprint(desc_key) == Some(unhex(
         "d31f9de7053802d8822486f203185779993e1c86d6f5b6ff7479050e4e776833")) && codec.fingerprint(
-        codec.of_bytes()) == Some(clone(expected_bytes)) && list_u8_fingerprint() == Some(
+        codec.of_bytes()) == Some(clone(expected_bytes)) && codec.fingerprint(byte_list) == Some(
         take expected_bytes) && codec.key_fingerprint(codec.key_string()) == Some(take key_v1) &&
         codec.key_fingerprint(codec.key_string()) != Some(take key_v2) && codec.fingerprint(def) ==
         Some(take default_8) && codec.fingerprint(def) != Some(take default_7) &&
@@ -2923,9 +2926,4 @@ fn storage_via_vector() -> bool {
             Some(hash) => list.len(hash) == 32,
         },
     }
-}
-
-fn list_u8_fingerprint() -> Option[Bytes] {
-    let c: codec.Codec[List[u8]] = codec.of_list()
-    codec.fingerprint(c)
 }

@@ -30,7 +30,8 @@ fn protected(grant: jwtbind.Grant) -> Result[Protected, BearerError] {
     let Some(scheme_end) = string.find(identifier, 0u64, "://") else {
         return Error(Resource)
     }
-    let scheme = string.to_lower(string.slice(identifier, 0u64, scheme_end))
+    let mut scheme = string.new()
+    string.push_lower(mut scheme, string.slice(identifier, 0u64, scheme_end))
     if scheme != "https" && scheme != "http" {
         return Error(Resource)
     }

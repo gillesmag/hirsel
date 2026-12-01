@@ -2348,7 +2348,7 @@ fn fold_label(s: String) -> String {
         at = next
         let folded = special_fold(c)
         if folded == "" {
-            string.push_lower(mut out, c)
+            string.push_char_lower(mut out, c)
         } else {
             string.push(mut out, folded)
         }

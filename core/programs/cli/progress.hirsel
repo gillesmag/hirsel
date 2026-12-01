@@ -38,7 +38,10 @@ fn draw(err: Stderr, label: String, frame_index: u64) -> Result[(), WriteError] 
 
 /// Draw the first frame on a terminal, or write one label followed by "..." and LF to a pipe.
 pub fn start(err: Stderr, label: String) -> Result[Progress, WriteError] waits {
-    let safe = std.string.replace(std.string.replace(cli.sanitize(label), "\t", "\\t"), "\n", "\\n")
+    let mut tabs = string.new()
+    std.string.push_replaced(mut tabs, cli.sanitize(label), "\t", "\\t")
+    let mut safe = string.new()
+    std.string.push_replaced(mut safe, tabs, "\n", "\\n")
     if !stderr.is_terminal(err) {
         let mut line = take safe
         string.push(mut line, "...\n")

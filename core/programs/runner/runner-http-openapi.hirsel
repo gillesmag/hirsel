@@ -253,11 +253,13 @@ fn http_openapi(ops: List[HttpOperation], queries: List[HttpQueryPlan],
                 string.push(mut doc, ",")
             }
             first = false
-            std.json.push_quoted(mut doc, if op.alias {
-                "post"
+            let mut method = string.new()
+            if op.alias {
+                string.push(mut method, "post")
             } else {
-                string.to_lower(http_method(op.binding.method))
-            })
+                string.push_lower(mut method, http_method(op.binding.method))
+            }
+            std.json.push_quoted(mut doc, method)
             string.push(mut doc, ":")
             openapi_binding(mut doc, op, queries, index, policy)
         }

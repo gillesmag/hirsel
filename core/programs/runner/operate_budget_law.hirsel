@@ -535,7 +535,11 @@ fn managed_directory_binds_recorded_frame(d: Dir, c: Clock, r: Random, tasks: Ta
     cfg.sizes = match operator.read_store(data, input_limits, "orders") {
         Ok(take selected) => take selected,
         Error(RequiredOwner(key: take field, ..)) => fail(take field),
-        Error(StoreData(report)) => fail(std.data.format(report)),
+        Error(StoreData(report)) => {
+            let mut text = string.new()
+            std.data.push_report(mut text, report)
+            fail(take text)
+        },
     }
     let (take opening, _, _, _, _) = result.unwrap(reserve_place_store(placing_of(cfg), cfg,
         launch_n_place(cfg), true, true, scoped fn(short: store.Shortage, cap: Capacity) ->

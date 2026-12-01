@@ -90,9 +90,12 @@ fn remove_tree_keeps_completed_prefix(d: Dir) -> bool waits {
 fn list_small_batches(d: Dir) -> bool waits {
     result.unwrap(dir.create_dir(d, "scan"))
     let scan = result.unwrap(dir.narrow(d, "scan"))
-    let b = string.repeat("b", 255)
-    let a = string.repeat("a", 254)
-    let c = string.repeat("C", 253)
+    let mut b = string.new()
+    string.push_repeat(mut b, "b", 255)
+    let mut a = string.new()
+    string.push_repeat(mut a, "a", 254)
+    let mut c = string.new()
+    string.push_repeat(mut c, "C", 253)
     result.unwrap(dir.create_dir(scan, b))
     result.unwrap(file.write(scan, a, string.as_bytes("a")))
     result.unwrap(file.write(scan, c, string.as_bytes("C")))
@@ -287,7 +290,7 @@ fn glob_matches_walk(d: Dir) -> bool waits {
                     string.push(mut message, ". Walk matched ")
                     string.push(mut message, e.name)
                     string.push(mut message, ". Glob returned ")
-                    string.join_into(mut message, actual, ", ")
+                    string.join(mut message, actual, ", ")
                     fail(take message)
                 }
                 index += 1
@@ -297,7 +300,7 @@ fn glob_matches_walk(d: Dir) -> bool waits {
             let mut message = string.from("glob returned extra paths for ")
             string.push(mut message, pattern)
             string.push(mut message, ": ")
-            string.join_into(mut message, actual, ", ")
+            string.join(mut message, actual, ", ")
             fail(take message)
         }
     }

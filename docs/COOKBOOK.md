@@ -29,7 +29,11 @@ fn load_settings(env: Env, argv: Args) -> Result[Settings, String] {
   let inputs = std.config.positionals(mut r, 0, 8)
   match std.config.finish(take r) {
     Ok(()) => Ok(Settings(host: take host, port: port, verbose: verbose, inputs: take inputs)),
-    Error(errors) => Error(std.config.format_errors(errors)),
+    Error(errors) => {
+      let mut text = string.new()
+      std.config.push_errors(mut text, errors)
+      Error(take text)
+    },
   }
 }
 

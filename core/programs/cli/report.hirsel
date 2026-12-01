@@ -230,7 +230,7 @@ fn report_problem(mut out: String, s: Spec, cmd: u64, p: Problem) {
             string.push(mut out, " for ")
             quoted(mut out, f)
             string.push(mut out, "\n  [possible values: ")
-            string.join_into(mut out, choices, ", ")
+            string.join(mut out, choices, ", ")
             string.push(mut out, "]")
             if let Some(h) = suggested {
                 tip(mut out)

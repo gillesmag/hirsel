@@ -166,7 +166,8 @@ fn field_markers_cross_blocks() -> bool {
     let d = dialect(b';', true)
     let mut fields: List[csv.Field] = list.new()
     for n in 0u64 .. 80 {
-        let prefix = string.repeat("x", n)
+        let mut prefix = string.new()
+        string.push_repeat(mut prefix, "x", n)
         let mut input = string.from("\"")
         string.push(mut input, prefix)
         string.push(mut input, "\"\"a\";")

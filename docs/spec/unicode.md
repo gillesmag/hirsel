@@ -3,9 +3,11 @@
 This chapter specifies std's Unicode character classification, case conversion and normalization: the
 `std.char` members `UNICODE_VERSION`, `Category`, `category`, `is_alphabetic`, `is_letter`,
 `is_numeric`, `is_decimal`, `is_alphanumeric`, `is_whitespace`, `is_uppercase`,
-`is_lowercase`, and the `std.string` members `push_upper`, `push_lower`, `to_upper`, `to_lower`,
-`case_fold`, `eq_ignore_case` and `normalize`. `char` and `string` extend core, so their members are written
-bare everywhere (`char.is_letter(c)`, `string.to_lower(s)`), and the type is `char.Category`.
+`is_lowercase`, and the `std.string` members `push_char_upper`, `push_char_lower`, `push_upper`,
+`push_lower`, `push_case_fold`, `eq_ignore_case` and `push_normalized`. `char` and `string` extend
+core, so their members are written bare everywhere (`char.is_letter(c)`,
+`string.push_lower(mut out, s)`), and the type is `char.Category`. The `push` members append to a
+buffer the caller owns, as [std's output buffers](../../core/std/API.md#output-buffers) do.
 
 **Rule numbers.** UNI-n are std Unicode rules.
 
@@ -138,11 +140,11 @@ A scalar's uppercase and lowercase are full case mappings, possibly several scal
 string's is the concatenation of its scalars' mappings, in order.
 
 ```hirsel
-pub fn push_upper(mut out: String, c: char) { string.push_upper(mut out, c) }
-pub fn push_lower(mut out: String, c: char) { string.push_lower(mut out, c) }
-pub fn to_upper(s: String) -> String { string.to_upper(s) }
-pub fn to_lower(s: String) -> String { string.to_lower(s) }
-pub fn case_fold(s: String) -> String { string.case_fold(s) }
+pub fn push_char_upper(mut out: String, c: char) { string.push_char_upper(mut out, c) }
+pub fn push_char_lower(mut out: String, c: char) { string.push_char_lower(mut out, c) }
+pub fn push_upper(mut out: String, s: String) { string.push_upper(mut out, s) }
+pub fn push_lower(mut out: String, s: String) { string.push_lower(mut out, s) }
+pub fn push_case_fold(mut out: String, s: String) { string.push_case_fold(mut out, s) }
 pub fn eq_ignore_case(a: String, b: String) -> bool { string.eq_ignore_case(a, b) }
 ```
 
@@ -152,19 +154,21 @@ pub fn eq_ignore_case(a: String, b: String) -> bool { string.eq_ignore_case(a, b
   is the same with the `<lower>` field and field 13. A SpecialCasing entry overrides
   UnicodeData even where it maps `c` to itself. `upper(c)` has one to three scalars and
   `lower(c)` one or two; U+0130 is the only scalar whose lowercase has two.
-- **Appending.** `string.push_upper(mut out, c)` appends `upper(c)` to `out`, and
-  `string.push_lower` appends `lower(c)`, as `string.push_char(mut out, c)` appends `c`. `out`
+- **Appending.** `string.push_char_upper(mut out, c)` appends `upper(c)` to `out`, and
+  `string.push_char_lower` appends `lower(c)`, as `string.push_char(mut out, c)` appends `c`. `out`
   gains all of the mapping or, when its growth is refused, none of it. A scalar's mapping is
   text, so it lives with the other appenders, and the case tables belong to `string` alone.
-- **Strings.** `string.to_upper(s)` returns a new `String` holding `upper(c)` for each scalar `c` of `s`
-  in order, and `to_lower(s)` the same with `lower(c)`. `s` is only read.
-- **Concatenation law.** For all strings `a` and `b`, `to_lower(a + b)` is `to_lower(a) +
-  to_lower(b)`, and the same for `to_upper`. No scalar's mapping depends on its neighbours, so
-  `to_lower("ΣΑΣ")` is `"σασ"`: the final-sigma rule that would end it in `ς` is a context of
-  UNI-1's excluded set. Rust's `str::to_lowercase` applies that rule; std does not.
-- **Not round trips.** Neither conversion inverts the other: `to_lower(to_upper("ß"))` is
-  `"ss"`, and `to_upper(to_lower("İ"))` is `"I\u{307}"`.
-- **Default full case folding.** `string.case_fold(s)` concatenates the mappings with status C or F
+- **Strings.** `upper(s)` is `upper(c)` for each scalar `c` of `s` in order, and `lower(s)` the
+  same with `lower(c)`. `string.push_upper(mut out, s)` appends `upper(s)` to `out`, and
+  `string.push_lower(mut out, s)` appends `lower(s)`. `s` is only read, and what `out` already
+  holds is neither read nor changed.
+- **Concatenation law.** For all strings `a` and `b`, `lower(a + b)` is `lower(a) + lower(b)`,
+  and the same for `upper`. No scalar's mapping depends on its neighbours, so `lower("ΣΑΣ")` is
+  `"σασ"`: the final-sigma rule that would end it in `ς` is a context of UNI-1's excluded set.
+  Rust's `str::to_lowercase` applies that rule; std does not.
+- **Not round trips.** Neither conversion inverts the other: `lower(upper("ß"))` is `"ss"`, and
+  `upper(lower("İ"))` is `"I\u{307}"`.
+- **Default full case folding.** `string.push_case_fold(mut out, s)` appends the concatenation of the mappings with status C or F
   in `CaseFolding.txt`. Scalars without such a mapping pass through unchanged. The fold uses no
   locale or normalization. `string.eq_ignore_case(a, b)` tests byte equality of those folds.
   Regex `(?i)` uses its own Unicode simple folding ([RE-2](regex.md#re-2-syntax)).
@@ -172,7 +176,9 @@ pub fn eq_ignore_case(a: String, b: String) -> bool { string.eq_ignore_case(a, b
 
 ```hirsel
 fn key(word: String) -> String {
-    string.to_lower(word)   // "Straße" and "STRASSE" give "straße" and "strasse": different keys
+    let mut key = string.new()
+    string.push_lower(mut key, word)   // "Straße" and "STRASSE" give "straße" and "strasse": different keys
+    key
 }
 ```
 
@@ -186,7 +192,7 @@ whitespace.
   contracts. They read no table and change only ASCII.
 - For an ASCII `c`: `upper(c)` is `to_ascii_upper(c)` alone, `lower(c)` is `to_ascii_lower(c)`
   alone, `is_alphabetic(c)` and `is_letter(c)` are `is_ascii_alpha(c)`, and `is_decimal(c)` and
-  `is_numeric(c)` are `is_ascii_digit(c)`. So for an ASCII `s`, `to_upper(s)` has the bytes that
+  `is_numeric(c)` are `is_ascii_digit(c)`. So for an ASCII `s`, `upper(s)` has the bytes that
   `make_ascii_upper` gives a copy of `s`.
 - `is_whitespace(c)` is true for U+000B LINE TABULATION, which `is_ascii_whitespace` (the
   WhatWG set) leaves out. It is also true for U+0085 and U+00A0, which are not ASCII.
@@ -201,19 +207,19 @@ The operations are ordinary std code: their charges are the
 - **Tables.** The tables are std constants, never charged, and reading them admits nothing.
 - **Classifiers and `category`** admit nothing and cannot fail. Each takes a number of steps
   bounded by a constant that depends on the tables alone, not on `c`.
-- **`string.push_upper(mut out, c)` and `string.push_lower(mut out, c)`** reserve the mapping's UTF-8 length
+- **`string.push_char_upper(mut out, c)` and `string.push_char_lower(mut out, c)`** reserve the mapping's UTF-8 length
   in `out` once, as `string.reserve` does, and then admit nothing. A refused reservation raises
   `Capacity` with `out` unchanged. A static `out` is copied into new storage first, as by
   `string.push_char` ([core](core.md)). Each takes a constant number of steps.
-- **`string.to_upper(s)`, `string.to_lower(s)` and `string.case_fold(s)`** admit the result's storage once,
-  with capacity exactly
-  its byte length (charged rounded up to 8), and nothing else; an empty result admits nothing. A refusal raises
-  `Capacity` and admits nothing. The result has at most three bytes for each byte of `s` (U+0390,
-  two bytes, uppercases to six), so its length never overflows. Each takes
-  O(`string.byte_len(s)` + 1) steps.
-- **`string.eq_ignore_case(a, b)`** admits both folded strings under the same rules as `case_fold`
+- **`string.push_upper(mut out, s)`, `string.push_lower(mut out, s)` and
+  `string.push_case_fold(mut out, s)`** reserve the appended byte length in `out` once, as
+  `string.reserve` does, and then admit nothing; an empty `s` admits nothing. A refused
+  reservation raises `Capacity` with `out` unchanged. The appended text has at most three bytes
+  for each byte of `s` (U+0390, two bytes, uppercases to six), so its length never overflows.
+  Each takes O(`string.byte_len(s)` + 1) steps.
+- **`string.eq_ignore_case(a, b)`** admits both folded strings under the same rules as `push_case_fold` into new buffers
   and compares them in O(`string.byte_len(a) + string.byte_len(b) + 1`) steps.
-- **`string.normalize(s, form)`** admits the output and scratch storage for the longest run of
+- **`string.push_normalized(mut out, s, form)`** admits growth of `out` and scratch storage for the longest run of
   combining marks. Sorting a disordered run of `k` marks takes O(`k log k`) steps. The rest takes
   O(`string.byte_len(s) + 1`) steps.
 - **Failures.** The operations fail only with `Capacity`, for the admissions above, and
@@ -262,7 +268,7 @@ fails the last three, and one built from 16.0 data fails all five.
 
 ### UNI-8: Normalization
 
-`string.normalize(s, form)` returns the requested Unicode normalization form of the
+`string.push_normalized(mut out, s, form)` appends the requested Unicode normalization form of the
 UTF-8 string `s` according to [UAX #15](https://www.unicode.org/reports/tr15/)
 and the version in UNI-1.
 
@@ -281,7 +287,7 @@ exclusion set. Hangul decomposition and composition use the UAX #15 algorithms.
 Canonical decomposition produces at most three UTF-8 bytes per input byte,
 as bounded by UAX #15. The pinned compatibility mappings produce at most eleven.
 Canonical composition can only reduce or preserve the byte length. A caller's
-storage limit can raise `Capacity` for the output or combining-mark scratch.
+storage limit can raise `Capacity` for the growth of `out` or combining-mark scratch.
 Combining runs have no separate length limit. Normalization never inserts
 the Stream-Safe Text Format's combining grapheme joiner.
 
@@ -289,19 +295,19 @@ The conformance oracle applies each form to all five columns of every row of
 the pinned `NormalizationTest.txt`. It also checks the identity law for assigned
 scalars omitted from Part 1.
 
-| call | result |
+| call | appends |
 |---|---|
-| `string.to_upper("Straße")` | `"STRASSE"`, 7 bytes from 7 |
-| `string.to_lower("İ")` | `"i\u{307}"`, 3 bytes from 2 |
-| `string.to_upper("ΐ")` | `"\u{399}\u{308}\u{301}"`, 6 bytes from 2 |
-| `string.to_lower("ΣΑΣ")` | `"σασ"` |
-| `string.to_lower("Ⅷ ǅ")` | `"ⅷ ǆ"` |
-| `string.to_upper("")` | `""`, admitting nothing |
+| `string.push_upper(mut out, "Straße")` | `"STRASSE"`, 7 bytes from 7 |
+| `string.push_lower(mut out, "İ")` | `"i\u{307}"`, 3 bytes from 2 |
+| `string.push_upper(mut out, "ΐ")` | `"\u{399}\u{308}\u{301}"`, 6 bytes from 2 |
+| `string.push_lower(mut out, "ΣΑΣ")` | `"σασ"` |
+| `string.push_lower(mut out, "Ⅷ ǅ")` | `"ⅷ ǆ"` |
+| `string.push_upper(mut out, "")` | `""`, admitting nothing |
 
-| call | result |
+| call | appends or returns |
 |---|---|
-| `string.case_fold("Straße ẞ")` | `"strasse ss"` |
-| `string.case_fold("Σςσ")` | `"σσσ"` |
-| `string.case_fold("İIı")` | `"i\u{307}iı"` |
+| `string.push_case_fold(mut out, "Straße ẞ")` | `"strasse ss"` |
+| `string.push_case_fold(mut out, "Σςσ")` | `"σσσ"` |
+| `string.push_case_fold(mut out, "İIı")` | `"i\u{307}iı"` |
 | `string.eq_ignore_case("Straße", "STRASSE")` | true |
 | `string.eq_ignore_case("I", "ı")` | false |

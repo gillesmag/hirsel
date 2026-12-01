@@ -48,7 +48,9 @@ fn http_law_fold_spelling(key: HttpLawFolded) -> View[String] in key {
 }
 
 fn http_law_fold_key(take spelling: String) -> Result[HttpLawFolded, ()] {
-    Ok(HttpLawFolded(spelling: string.to_lower(spelling)))
+    let mut folded = string.new()
+    string.push_lower(mut folded, spelling)
+    Ok(HttpLawFolded(spelling: take folded))
 }
 
 type HttpLawError: codec {
@@ -567,8 +569,8 @@ fn http_law_pair(d: HttpLawDrive, keys: List[Bytes], take credential: Bytes, pla
     session_bytes: u64) -> Result[(wire_client.Conn, Task[Result[(), std.wsock.Error]]),
     wire_client.ConnectError] waits {
     let binds = ingress_fixture.bind_task(d.tasks)
-    let paired = wire_client.pair(d.tasks, d.net, HostSockets, d.clock, d.random, http_law_bind(binds), d.head,
-        d.publisher_out, place, keys, Some(take credential), 2u64, session_bytes)
+    let paired = wire_client.pair(d.tasks, d.net, HostSockets, d.clock, d.random, http_law_bind(
+        binds), d.head, d.publisher_out, place, keys, Some(take credential), 2u64, session_bytes)
     stop_grants(Some(take binds))
     paired
 }

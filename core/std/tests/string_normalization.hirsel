@@ -26,8 +26,16 @@ fn check_normalization_part(part: String) -> bool {
 
 fn check_normalization_forms(s: String, nfc: String, nfd: String, nfkc: String, nfkd: String) ->
     bool {
-    string.normalize(s, NFC) == nfc && string.normalize(s, NFD) == nfd && string.normalize(s,
-        NFKC) == nfkc && string.normalize(s, NFKD) == nfkd
+    let mut out = string.new()
+    normalizes_to(mut out, s, NFC, nfc) && normalizes_to(mut out, s, NFD, nfd) && normalizes_to(
+        mut out, s, NFKC, nfkc) && normalizes_to(mut out, s, NFKD, nfkd)
+}
+
+fn normalizes_to(mut out: String, s: String, form: string.NormalizationForm, expected: String) ->
+    bool {
+    string.clear(mut out)
+    string.push_normalized(mut out, s, form)
+    out == expected
 }
 
 fn check_omitted_scalars(first: u32, limit: u32) -> bool {

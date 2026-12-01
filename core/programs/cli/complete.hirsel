@@ -89,7 +89,7 @@ fn value_arms(mut out: String, s: Spec, cmd: u64) {
             string.push(mut out, ")\n                    COMPREPLY=($(compgen ")
             if list.len(f.choices) > 0 {
                 string.push(mut out, "-W \"")
-                string.join_into(mut out, f.choices, " ")
+                string.join(mut out, f.choices, " ")
                 string.push(mut out, "\"")
             } else {
                 string.push(mut out, "-f")
