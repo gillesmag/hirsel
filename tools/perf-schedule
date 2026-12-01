@@ -67,12 +67,19 @@ def registrations(path, catalog):
     return result
 
 
+def green_head(sentinel):
+    """The newest main head the sentinel built green, or None before its first green build."""
+    if not sentinel.is_file():
+        return None
+    return json.loads(sentinel.read_text())["last_green_sha"]
+
+
 def first_parent(repository):
     ref = "refs/hirsel-perf/main"
     control(["git", "-C", repository, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
              "origin", f"+refs/heads/main:{ref}"], check=True)
     shas = control(["git", "-C", repository, "rev-list", "--first-parent", ref], check=True).stdout.splitlines()
-    return shas[0], {sha: distance for distance, sha in enumerate(shas)}
+    return {sha: distance for distance, sha in enumerate(shas)}
 
 
 def attempt_dir(root, attempt):
@@ -156,11 +163,11 @@ class Controller:
                  *throttle, HERE, "--root", root, "--repository", self.repository,
                  "--catalog", self.receiver.catalog_path, "worker", request["id"]], check=True)
 
-    def tick(self, tip, jobs, distances, *, canary=True):
+    def tick(self, green, jobs, distances, *, canary=True):
         now = int(self.clock())
         self.reconcile(now)
-        self.schedule.select(tip, [job for job in jobs if job.suite != "row-bisect"], now,
-                             canary_target=CANARY_TARGET if canary else None, distance=distances)
+        self.schedule.select(green, [job for job in jobs if job.suite != "row-bisect"], now, distances,
+                             canary_target=CANARY_TARGET if canary else None)
         for job in jobs:
             if job.suite == "row-bisect":
                 from perf_board.remaining_jobs import bisect_candidates
@@ -322,6 +329,8 @@ def main():
     tick = commands.add_parser("tick")
     tick.add_argument("--registrations", type=Path, required=True)
     tick.add_argument("--no-canary-prebuild", action="store_true")
+    tick.add_argument("--sentinel", type=Path,
+                      default=Path.home() / ".local/share/hirsel-main-sentinel/state.json")
     work = commands.add_parser("worker")
     work.add_argument("attempt")
     args = parser.parse_args()
@@ -339,9 +348,9 @@ def main():
         except BlockingIOError:
             return
         with closing(Schedule(args.root)) as schedule:
-            tip, distances = first_parent(args.repository)
             Controller(schedule, args.repository, receiver).tick(
-                tip, registrations(args.registrations, receiver.catalog), distances, canary=not args.no_canary_prebuild)
+                green_head(args.sentinel), registrations(args.registrations, receiver.catalog),
+                first_parent(args.repository), canary=not args.no_canary_prebuild)
 
 
 if __name__ == "__main__":

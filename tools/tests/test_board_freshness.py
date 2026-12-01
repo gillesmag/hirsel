@@ -28,12 +28,12 @@ class PerfScheduleLaw(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "unsupported dispatch phase"):
                     work_attempt(request, None, None, None, None)
 
-    def test_pinned_jobs_share_ready_artifacts_and_recover_independently(self):
+    def test_jobs_share_the_green_build_and_recover_independently(self):
         sys.path.insert(0, str(TOOLS))
         from perf_schedule import Job, Schedule
 
         now = 1_796_000_400
-        sha, next_sha = "1" * 40, "2" * 40
+        sha, next_sha, red = "1" * 40, "2" * 40, "3" * 40
         common, awfy, arena = "//:common", "//:awfy", "//:arena"
         jobs = (
             Job("awfy", "main", "boat", 3600, 0, 10, targets=(common, awfy), freshness=21600),
@@ -45,7 +45,9 @@ class PerfScheduleLaw(unittest.TestCase):
             schedule = Schedule(root)
             self.addCleanup(schedule.close)
             now = now // 21600 * 21600
-            schedule.select(sha, jobs, now, canonical=())
+            schedule.select(None, jobs, now, {sha: 0}, canonical=())
+            self.assertEqual(schedule.claim(now), [], "nothing is green or built yet")
+            schedule.select(sha, jobs, now, {sha: 0}, canonical=())
             with ThreadPoolExecutor(max_workers=2) as workers:
                 def claim(_):
                     contender = Schedule(root)
@@ -81,51 +83,68 @@ class PerfScheduleLaw(unittest.TestCase):
             self.assertFalse(schedule.finish(awfy_id, "ok", now + 619, {"value": 99}))
             self.assertEqual(schedule.attempt(arena_id)["result"], {"value": 43})
 
+            # Main moves on to a head the sentinel has red: the green build keeps serving.
+            moved = {red: 0, sha: 1}
             for hours in range(1, 6):
                 tick = now + 3600 * hours
-                schedule.select(sha, jobs, tick, canonical=())
+                schedule.select(sha, jobs, tick, moved, canonical=())
                 self.assertEqual(schedule.claim(tick), [])
             tick = now + 21606
-            schedule.select(sha, jobs, tick, canonical=())
+            schedule.select(sha, jobs, tick, moved, canonical=())
             fresh = schedule.claim(tick)
-            self.assertEqual({run["suite"] for run in fresh}, {"awfy", "langarena", "r1"})
-            schedule.select(next_sha, jobs, tick + 3600, canonical=())
+            self.assertEqual({(run["suite"], run["phase"], run["sha"]) for run in fresh},
+                             {(suite, "measure", sha) for suite in ("awfy", "langarena", "r1")})
+            schedule.select(next_sha, jobs, tick + 3600, {next_sha: 0, red: 1, sha: 2}, canonical=())
             rebuild, = schedule.claim(tick + 3600)
             self.assertEqual((rebuild["phase"], rebuild["sha"]), ("build", next_sha))
             self.assertEqual(rebuild["checkout"], build["checkout"])
 
-    def test_hourly_jobs_are_measured_while_main_outruns_the_serial_build_pool(self):
-        """A new tip lands every five minutes and one release build takes forty, as on 11-30.
+    def test_suites_selected_across_a_moving_main_share_one_green_build(self):
+        """A head lands every five minutes, the sentinel passes every third one fifteen minutes
+        late, and one release build takes forty (11-30: 65 red builds, six suites on six SHAs).
 
-        Every hourly selection pins its own tip, so it needs a build of its own; a waiting
-        selection must keep its place instead of restarting behind newer work each slot."""
+        Every waiting suite follows the build SHA until that build starts, so one build serves
+        all of them, and only heads the sentinel built green are ever built."""
         sys.path.insert(0, str(TOOLS))
         from perf_schedule import Job, Schedule
 
-        jobs = (Job("awfy", "main", "boat", 3600, 0, 600, targets=("//:awfy",)),
-                Job("langarena", "main", "boat", 3600, 600, 600, targets=("//:arena",)))
+        suites = ("awfy", "langarena", "structures", "compile")
+        jobs = tuple(Job(suite, "main", "boat", 3600, 600 * index, 600, targets=(f"//:{suite}",))
+                     for index, suite in enumerate(suites))
         start = 1_796_000_400 // 3600 * 3600
-        building, measured = {}, []
+        heads = [f"{step + 1:040x}" for step in range(6 * 12)]
+        building, built, measured = {}, [], []
         with tempfile.TemporaryDirectory() as directory:
             schedule = Schedule(Path(directory))
             self.addCleanup(schedule.close)
-            for step in range(6 * 12):
+            for step in range(len(heads)):
                 now = start + 300 * step
                 for attempt, (done, targets) in list(building.items()):
                     if done <= now:
                         artifacts = {target: {"sha256": target} for target in targets}
                         self.assertTrue(schedule.finish(attempt, "ok", now, {"artifacts": artifacts}))
                         del building[attempt]
-                schedule.select(f"{step + 1:040x}", jobs, now, canonical=("//:common",))
+                checked = step - 3
+                green = heads[checked - checked % 3] if checked >= 0 else None
+                distance = {sha: age for age, sha in enumerate(reversed(heads[:step + 1]))}
+                schedule.select(green, jobs, now, distance, canonical=("//:common",))
                 for run in schedule.claim(now):
                     self.assertTrue(schedule.start(run["id"], now))
                     if run["phase"] == "measure":
-                        measured.append(run["suite"])
+                        measured.append((run["suite"], run["sha"]))
                         self.assertTrue(schedule.finish(run["id"], "ok", now, {"value": 1}))
                     else:
+                        self.assertEqual(run["sha"], green, "built a head the sentinel has not passed")
+                        built.append(run["sha"])
                         building[run["id"]] = (now + 2400, run["targets"])
-        self.assertGreaterEqual(measured.count("awfy"), 2, measured)
-        self.assertGreaterEqual(measured.count("langarena"), 2, measured)
+        self.assertEqual(len(built), len(set(built)), built)
+        self.assertLessEqual(len(built), 9, "one forty-minute build at a time over six hours")
+        for suite in suites:
+            runs = [sha for name, sha in measured if name == suite]
+            self.assertGreaterEqual(len(runs), 4, measured)
+            self.assertLessEqual(set(runs), set(built))
+        first = {sha for _, sha in measured[:len(suites)]}
+        self.assertEqual(len(first), 1, "suites selected at four slots waited for four builds")
 
     def test_infrastructure_retries_once_with_a_fresh_lease(self):
         sys.path.insert(0, str(TOOLS))
@@ -140,7 +159,7 @@ class PerfScheduleLaw(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             schedule = Schedule(Path(directory))
             self.addCleanup(schedule.close)
-            schedule.select("1" * 40, (job,), 3600, canonical=())
+            schedule.select("1" * 40, (job,), 3600, {"1" * 40: 0}, canonical=())
             first, = schedule.claim(3600)
             catalog = Path(directory) / "catalog.json"
             catalog.write_text(json.dumps({"hosts": {"04": {}}, "suites": {"checkbox": {"owner": "fixture",

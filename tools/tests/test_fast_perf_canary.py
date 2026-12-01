@@ -179,7 +179,7 @@ class CanaryLaw(CanaryFixture):
 
         schedule = Schedule(self.root)
         self.addCleanup(schedule.close)
-        schedule.select(SHA2, (), self.now, canonical=(), canary_target=TARGET)
+        schedule.select(SHA2, (), self.now, {SHA2: 0}, canonical=(), canary_target=TARGET)
         for tick, status in ((self.now, "infrastructure"), (self.now + 61, "ok")):
             request, = schedule.claim(tick)
             self.assertTrue(schedule.start(request["id"], tick))
@@ -200,7 +200,7 @@ class CanaryLaw(CanaryFixture):
                 self.assertEqual((options["materialize"], options["fast_class"]), (False, True))
             self.assertEqual(outcome, status)
             schedule.finish(request["id"], outcome, tick + 1, detail)
-            schedule.select(SHA2, (), tick + 2, canonical=(), canary_target=TARGET)
+            schedule.select(SHA2, (), tick + 2, {SHA2: 0}, canonical=(), canary_target=TARGET)
         self.assertEqual(schedule.claim(self.now + 122), [])
 
     def test_known_ten_percent_slowdown_queues_one_routed_alert(self):

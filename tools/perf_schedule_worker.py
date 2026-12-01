@@ -140,6 +140,12 @@ def run_logged(argv, work, deadline, *, cwd=None, env=None, stdin=subprocess.DEV
             return 124
 
 
+def refusal(work):
+    """The reason a dispatcher or guest printed last for not starting the measurement."""
+    lines = (work / "worker.log").read_text(errors="replace").splitlines()
+    return lines[-1] if lines else "the worker printed no reason"
+
+
 def relative(value):
     path = PurePosixPath(value)
     if not path.parts or path.is_absolute() or ".." in path.parts:
@@ -269,7 +275,7 @@ def measure_boat(request, repository, work, deadline, receiver):
         if data["boat"]:
             data["phase"] = data["boat"][-1]["phase"]
     if status == os.EX_TEMPFAIL:
-        return "deferred-capacity", data | {"reason": "shared Boat admission deferred the start", "phase": "admit"}
+        return "deferred-capacity", data | {"reason": refusal(work), "phase": "admit"}
     return MEASURE_OUTCOMES.get(status, "infrastructure"), data
 
 
@@ -319,6 +325,7 @@ def measure_kiln(request, repository, work, deadline, receiver):
     env = os.environ | {"HIRSEL_PERF_SUBMIT": json.dumps(receiver), "HIRSEL_PERF_ATTEMPT": request["id"]}
     status = run_logged([TOOLS / "perf_board_transport.py", *ssh, launch], work, deadline, env=env)
     returned = time.monotonic()
+    stated = refusal(work) if status in (os.EX_UNAVAILABLE, os.EX_TEMPFAIL) else None
     target = work / "returned"
     target.mkdir()
     copied = run_logged(["scp", *SSH_OPTIONS, "-r", f"{host}:{remote}/{EVENTS}",
@@ -328,10 +335,12 @@ def measure_kiln(request, repository, work, deadline, receiver):
     reproduce_events(work, receiver, request["id"])
     if status not in (124, 137, 255):
         run_logged([*ssh, f"rm -rf -- {remote}"], work, deadline)
-    return MEASURE_OUTCOMES.get(status, "infrastructure"), {
-        "phase": "measure", "status": status, "prepare_s": shipped - prepared,
-        "ship_s": command_started - shipped, "measure_s": returned - command_started,
-        "return_s": time.monotonic() - returned, "host": host}
+    data = {"phase": "measure", "status": status, "prepare_s": shipped - prepared,
+            "ship_s": command_started - shipped, "measure_s": returned - command_started,
+            "return_s": time.monotonic() - returned, "host": host}
+    if stated:
+        data |= {"reason": stated, "phase": "admit"}
+    return MEASURE_OUTCOMES.get(status, "infrastructure"), data
 
 
 def work_attempt(request, repository, work, deadline, receiver):

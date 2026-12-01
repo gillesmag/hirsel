@@ -141,49 +141,78 @@ class Schedule:
         with self.transaction():
             self.enqueue(job.suite, job.shard, job.host, "measure", job.pool, sha, incident, now, payload)
 
-    def select(self, sha, jobs, now, *, canonical=CANONICAL_TARGETS, canary_target=None, distance=None):
-        """Pin each due release selection to the one tip observed by this tick."""
-        if not re.fullmatch(r"[0-9a-f]{40}", sha):
-            raise ValueError("scheduler requires a full main SHA")
+    def build_sha(self, green, distance, canonical):
+        """The one SHA this tick measures: the sentinel's green head when it is newer than the
+        newest built SHA and its release build has not failed, else the newest built SHA."""
+        built = min(self.db.execute("""
+            SELECT sha, MAX(number) AS number FROM dispatch_selection
+            WHERE phase = 'build' AND suite = 'kiln' AND outcome = 'ok' GROUP BY sha
+        """), key=lambda row: (distance.get(row["sha"], len(distance)), -row["number"]), default=None)
+        if green not in distance:
+            return built and built["sha"]
+        age = distance.get(built["sha"], len(distance)) if built else len(distance)
+        failed = bool(self.db.execute("""
+            SELECT 1 FROM dispatch_selection WHERE phase = 'build' AND sha = ? AND outcome = 'build-error'
+        """, (green,)).fetchone()) and bool(set(canonical) - self.artifacts(
+            build_address(green, RELEASE_PLATFORM, "release")).keys())
+        if failed or age <= distance[green]:
+            return built and built["sha"]
+        return green
+
+    def select(self, green, jobs, now, distance, *, canonical=CANONICAL_TARGETS, canary_target=None):
+        """Snap each due release selection to the one build SHA of this tick.
+
+        `green` is the newest main head the sentinel built green and `distance` maps main's
+        first-parent SHAs to their distance from the tip. A red or unchecked head is never built."""
         with self.transaction():
+            sha = self.build_sha(green, distance, canonical)
+            if sha is None:
+                return
             self.db.execute("INSERT INTO dispatch_tip VALUES (?, ?) ON CONFLICT DO NOTHING", (sha, now))
             for job in jobs:
                 slot = now - (now - job.offset) % job.interval
                 previous = self.db.execute("""
-                    SELECT sha, slot, state, (SELECT MAX(started) FROM dispatch_attempt WHERE selection = number
-                                              AND outcome IS NOT 'deferred-capacity') AS last_start
+                    SELECT number, sha, slot, selected, state, payload,
+                        (SELECT MAX(started) FROM dispatch_attempt WHERE selection = number
+                         AND outcome IS NOT 'deferred-capacity') AS last_start
                     FROM dispatch_selection
                     WHERE phase = 'measure' AND suite = ? AND shard = ? AND host = ?
                     AND outcome IS NOT 'superseded'
                     ORDER BY slot DESC, number DESC LIMIT 1
                 """, (job.suite, job.shard, job.host)).fetchone()
                 if previous and previous["state"] == "queued":
-                    # A selection still waiting for its build or a reservation keeps its place;
-                    # replacing it each slot would restart its build behind newer work forever.
+                    # A waiting selection keeps its place. While the build of its SHA has not
+                    # started it follows the build SHA, so every waiting suite shares one build.
+                    waiting = json.loads(previous["payload"])
+                    address = build_address(previous["sha"], waiting["platform"], waiting["configuration"])
+                    if (previous["sha"] != sha
+                            and set(waiting["targets"] + waiting["prepare"]) - self.artifacts(address).keys()
+                            and not self.db.execute("""
+                                SELECT 1 FROM dispatch_selection WHERE phase IN ('build', 'prepare')
+                                AND sha = ? AND state IN ('leased', 'running')
+                            """, (previous["sha"],)).fetchone()):
+                        self.db.execute("""
+                            UPDATE dispatch_selection SET state = 'terminal', outcome = 'superseded' WHERE number = ?
+                        """, (previous["number"],))
+                        self.enqueue(job.suite, job.shard, job.host, "measure", job.pool, sha, previous["slot"],
+                                     now, waiting, selected=previous["selected"])
                     continue
                 if previous:
                     freshness_from = previous["last_start"] or previous["slot"]
-                    same_tip = job.freshness and previous["sha"] == sha
+                    same_sha = job.freshness and previous["sha"] == sha
                     same_build = job.on_build and previous["sha"] == sha
-                    if (same_build or previous["slot"] >= slot or same_tip and (
+                    if (same_build or previous["slot"] >= slot or same_sha and (
                             previous["state"] != "terminal" or now - freshness_from < job.freshness)):
                         continue
-                self.db.execute("""
-                    UPDATE dispatch_selection SET state = 'terminal', outcome = 'superseded'
-                    WHERE phase = 'measure' AND suite = ? AND shard = ? AND host = ? AND state = 'queued'
-                """, (job.suite, job.shard, job.host))
-                payload = asdict(job)
-                if previous and distance is not None:
-                    payload["first_parent_distance"] = distance.get(previous["sha"])
-                self.enqueue(job.suite, job.shard, job.host, "measure", job.pool, sha, slot, now, payload)
+                self.enqueue(job.suite, job.shard, job.host, "measure", job.pool, sha, slot, now, asdict(job))
             self.plan_builds(sha, now, canonical, canary_target)
 
     def artifacts(self, address):
         return {row["target"]: json.loads(row["artifact"]) for row in self.db.execute(
             "SELECT target, artifact FROM dispatch_artifact WHERE address = ?", (address,))}
 
-    def plan_builds(self, tip, now, canonical, canary_target):
-        observed = self.db.execute("SELECT observed FROM dispatch_tip WHERE sha = ?", (tip,)).fetchone()[0]
+    def plan_builds(self, head, now, canonical, canary_target):
+        observed = self.db.execute("SELECT observed FROM dispatch_tip WHERE sha = ?", (head,)).fetchone()[0]
         wanted = {}
         wanted_scopes = {}
         latest_consumer = {}
@@ -196,9 +225,9 @@ class Schedule:
                 scope = (build_address(*key[:3]), "canary" if phase == "canary-prebuild" else "materialized")
                 wanted_scopes.setdefault(scope, set()).update(targets)
 
-        require(tip, RELEASE_PLATFORM, "release", "build", canonical, observed)
+        require(head, RELEASE_PLATFORM, "release", "build", canonical, observed)
         if canary_target:
-            require(tip, RELEASE_PLATFORM, "release", "canary-prebuild", (canary_target,), observed)
+            require(head, RELEASE_PLATFORM, "release", "canary-prebuild", (canary_target,), observed)
         for row in self.db.execute("""
             SELECT sha, selected, payload FROM dispatch_selection WHERE phase = 'measure' AND state = 'queued'
         """):
