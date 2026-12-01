@@ -57,6 +57,9 @@ struct Session {
     local: BTreeSet<u64>,
     welcomes: usize,
     version: u64,
+    /// The unanswered Ping and Latest, which a restarted Place must answer.
+    ping: Option<Vec<u8>>,
+    latest: Option<Vec<u8>>,
 }
 
 fn number(value: &Value) -> Result<u32, Error> {
@@ -96,13 +99,16 @@ impl Session {
         let values = &frame["values"];
         match frame["tag"].as_str() {
             Some("Hello") if self.hello.is_none() => self.hello = Some(frame),
-            Some("Subscribe") if self.hello.is_some() => {
+            _ if self.hello.is_none() => {
+                return Err("a development client sent a frame before Hello".into());
+            }
+            Some("Subscribe") => {
                 self.subs.insert(number(&values[0])?, frame);
             }
-            Some("Unsubscribe") if self.hello.is_some() => {
+            Some("Unsubscribe") => {
                 self.subs.remove(&number(&frame["value"])?);
             }
-            Some("Call") if self.hello.is_some() => {
+            Some("Call") => {
                 let calls = values[0].as_array().ok_or("missing stored calls")?;
                 let local = values[1].as_array().ok_or("missing local calls")?;
                 if upstream.is_none() {
@@ -128,8 +134,10 @@ impl Session {
                         .insert(call["id"].as_u64().ok_or("missing local call id")?);
                 }
             }
-            Some("Window" | "Set" | "Send") if self.hello.is_some() => {}
-            _ => return Err("unexpected frame from a development client".into()),
+            Some("Ping") => self.ping = Some(raw.to_vec()),
+            Some("Latest") => self.latest = Some(raw.to_vec()),
+            // The Place judges every other frame, as it would without the proxy.
+            _ => {}
         }
         if let Some(upstream) = upstream {
             upstream.send(raw)?;
@@ -161,6 +169,8 @@ impl Session {
             Some("Welcome" | "Placed") => {
                 self.welcomes += 1;
             }
+            Some("Pong") => self.ping = None,
+            Some("LatestPosition") => self.latest = None,
             _ => {}
         }
         client.send(raw)
@@ -265,6 +275,9 @@ impl Session {
             // The server must send a complete group even if the old group was resumable.
             fresh["values"][3] = json!({"tag":"None"});
             send(upstream, codec, &fresh)?;
+        }
+        for raw in self.ping.iter().chain(&self.latest) {
+            upstream.send(raw)?;
         }
         Ok(())
     }

@@ -358,6 +358,98 @@ mod tests {
         assert!(trailing.is_empty(), "bytes after Close: {trailing:?}");
     }
 
+    /// Bug (6320): the dev session proxy refused every client frame outside a
+    /// hand-kept list, so the SDK's first `Ping` ended the session with
+    /// "unexpected frame from a development client" and the page's first call
+    /// came back `LocallyUnknown`. Every frame RUNNER-SPEC section 3 "Frames"
+    /// has a client send must reach the Place unchanged after Hello. The bytes
+    /// are the codec.md-derived vectors in core/programs/runner/frame-vectors.json.
+    #[test]
+    fn every_client_frame_reaches_the_place_after_hello() {
+        use super::super::session;
+        use hirsel_sdk::Schema;
+
+        const CLIENT_FRAMES: [(&str, &str); 10] = [
+            (
+                "hello_empty",
+                "00000000000000000000000000000000000000000000000000000000",
+            ),
+            (
+                "call_streamid",
+                "0100000001000000080706050403020128272625242322213837363534333231141312112423222102000000aabb00000000",
+            ),
+            (
+                "call_local",
+                "0100000000000000010000000700000000000000030000000a00000002000000aabb",
+            ),
+            (
+                "subscribe_none",
+                "02000000040302010700000002000000aabb00000000",
+            ),
+            ("unsubscribe", "0300000004030201"),
+            ("set_state", "09000000070000000100000002000000aabb"),
+            (
+                "send_direct",
+                "0a00000007000000010000000800000002000000aabb",
+            ),
+            (
+                "window",
+                "0c0000000900000000000000020000005a000000000000002600000003000000000000004200000000000000",
+            ),
+            ("ping", "110000000807060504030201"),
+            ("latest", "1300000008070605040302012827262524232221"),
+        ];
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (relay, _) = listener.accept().unwrap();
+        let backend = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = backend.local_addr().unwrap();
+        let codec = Arc::new(Schema::read(hirsel_bundled::FRAME_SCHEMA).unwrap());
+        let serving = thread::spawn(move || {
+            session::serve(relay, address, session::Current::default(), codec)
+                .map_err(|error| error.to_string())
+        });
+
+        let request = b"GET /hirsel HTTP/1.1\r\nUpgrade: websocket\r\n\r\n";
+        client.write_all(request).unwrap();
+        let (mut place, _) = backend.accept().unwrap();
+        for peer in [&client, &place] {
+            peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        }
+        place.read_exact(&mut vec![0; request.len()]).unwrap();
+        let switching = b"HTTP/1.1 101 Switching Protocols\r\n\r\n";
+        place.write_all(switching).unwrap();
+        client.read_exact(&mut vec![0; switching.len()]).unwrap();
+
+        for (name, hex) in CLIENT_FRAMES {
+            let payload = hirsel_core_ids::hex::decode(hex).unwrap();
+            let len = u8::try_from(payload.len()).unwrap();
+            assert!(len < 126);
+            // A binary frame from a client, masked with a zero key.
+            let mut frame = vec![0x82, 0x80 | len, 0, 0, 0, 0];
+            frame.extend(&payload);
+            client.write_all(&frame).unwrap();
+
+            let mut head = [0; 6];
+            place
+                .read_exact(&mut head)
+                .unwrap_or_else(|error| panic!("{name} did not reach the Place: {error}"));
+            assert_eq!(head[..2], [0x82, 0x80 | len], "{name}");
+            let mut forwarded = vec![0; payload.len()];
+            place.read_exact(&mut forwarded).unwrap();
+            for (i, byte) in forwarded.iter_mut().enumerate() {
+                *byte ^= head[2 + i % 4];
+            }
+            assert_eq!(forwarded, payload, "{name}");
+        }
+
+        client
+            .write_all(&[0x88, 0x82, 0, 0, 0, 0, 0x03, 0xe8])
+            .unwrap();
+        assert_eq!(serving.join().unwrap(), Ok(()));
+    }
+
     #[test]
     fn link_hold_open_and_cut_move_bytes_without_parsing() {
         let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
