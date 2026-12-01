@@ -65,8 +65,8 @@ fn serve_proxy(take job: ProxyJob) waits {
     result.unwrap(router.add(mut routes, "GET", "/relay", router.Route(handler: relay_route,
         body_max: None, upgrade_bytes: None, stream_bytes: Some(65536), steps: None)))
     let (err, _sink) = sim.io.capture_stderr(bytes 1024, None)
-    result.unwrap(http.serve(take listeners, c, tasks, err, take cfg, result.unwrap(router.build(
-        take routes)), take s))
+    result.unwrap(http.serve(Listeners(take listeners), c, tasks, err, take cfg, result.unwrap(
+        router.build(take routes)), take s))
 }
 
 // One scripted upstream exchange: read the request head, then run the steps.
@@ -308,8 +308,8 @@ fn http_relay_head(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let fields_ok = one_value(wire, head, b"Content-Type", b"application/json") && one_value(wire,
         head, b"Retry-After", b"7") && one_value(wire, head, b"Transfer-Encoding", b"chunked") &&
         one_value(wire, head, b"Connection", b"close") && one_value(wire, head, b"Via",
-        b"1.1 relay") && absent(wire, head, b"X-Hop") && absent(
-        wire, head, b"Keep-Alive") && absent(wire, head, b"Content-Length")
+        b"1.1 relay") && absent(wire, head, b"X-Hop") && absent(wire, head, b"Keep-Alive") &&
+        absent(wire, head, b"Content-Length")
     let dates = field_values(wire, head, b"Date")
     if !fields_ok || list.len(dates) != 1 || dates[0] == b"Tue, 01 Jan 2030 00:00:00 GMT" {
         return false

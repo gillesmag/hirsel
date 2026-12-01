@@ -30,7 +30,7 @@ pub fn main(net: Net, clock: Clock, tasks: Tasks, errors: Stderr, argv: Args) ->
     let mut routes: std.router.Builder[()] = std.router.builder()
     result.unwrap(std.router.add(mut routes, "GET", "/", std.router.raw(reply)))
     let routing = result.unwrap(std.router.build(take routes))
-    result.unwrap(std.http.serve(take listeners, clock, tasks, errors, std.http.defaults(), take routing, ()))
+    result.unwrap(std.http.serve(Listeners(take listeners), clock, tasks, errors, std.http.defaults(), take routing, ()))
     Ok(())
 }
 '''
@@ -95,7 +95,7 @@ pub fn main(net: Net, clock: Clock, tasks: Tasks, errors: Stderr, argv: Args) ->
     let mut cfg = std.http.defaults()
     cfg.upgrades_max = 4
     cfg.state_max = 64
-    result.unwrap(std.http.serve(take listeners, clock, tasks, errors, take cfg, result.unwrap(
+    result.unwrap(std.http.serve(Listeners(take listeners), clock, tasks, errors, take cfg, result.unwrap(
         std.router.build(take routes)), take origin))
     Ok(())
 }

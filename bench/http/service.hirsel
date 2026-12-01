@@ -280,7 +280,8 @@ pub fn main(net: Net, clock: Clock, tasks: Tasks, out: Stdout, err: Stderr, dir:
     result.unwrap(std.router.add(mut routes, "GET", "/json", std.router.raw(json)))
     result.unwrap(std.router.add(mut routes, "GET", "/store", std.router.raw(stored_counter)))
     let routing = result.unwrap(std.router.build(take routes))
-    let served = std.http.serve(take listeners, clock, tasks, err, take cfg, take routing, state)
+    let served = std.http.serve(Listeners(take listeners), clock, tasks, err, take cfg,
+        take routing, state)
     task.cancel(mut place)
     let _ = task.join(take place)
     match served {

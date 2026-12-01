@@ -99,7 +99,7 @@ fn request_refused(raw: Bytes, status: u16) -> bool {
 }
 
 // HTTP-4(8,10): missing or duplicate Host and bad authorities are 400.
-// CONNECT and authority-form are 501. Unsupported expectations are 417.
+// Authority-form outside CONNECT is 501. Unsupported expectations are 417.
 // expect: run http_request_policy_refusals() = true
 fn http_request_policy_refusals() -> bool {
     let mixed =
@@ -111,7 +111,6 @@ fn http_request_policy_refusals() -> bool {
         b"GET / HTTP/1.1\r\nHost: a\r\nhost: a\r\n\r\n", 400) && request_refused(
         b"GET http://other/ HTTP/1.1\r\nHost: a:65536\r\n\r\n", 400) && request_refused(
         b"GET http://[1::2::3]/ HTTP/1.1\r\nHost: a\r\n\r\n", 400) && request_refused(
-        b"CONNECT a:80 HTTP/1.1\r\nHost: a\r\n\r\n", 501) && request_refused(
         b"GET a:80 HTTP/1.1\r\nHost: a\r\n\r\n", 501) && request_refused(
         b"GET * HTTP/1.1\r\nHost: a\r\n\r\n", 400) && request_refused(
         b"POST / HTTP/1.1\r\nHost: a\r\nExpect: later\r\n\r\n", 417)

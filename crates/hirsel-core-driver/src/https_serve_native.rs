@@ -1,4 +1,4 @@
-/// HTTP-1's HTTPS laws: std.http.serve_https serving identities that a CA
+/// HTTP-1's HTTPS laws: std.http.serve_with_stop over TlsListeners serving identities that a CA
 /// minted inside the run issued (std.https.run_ca and issue), against the std
 /// client std.http_client.https verifying that CA as its only root. The
 /// fixture is core/front/fixtures/recording/https-serve.hirsel. `openssl
@@ -45,8 +45,8 @@ mod https_serve_laws {
         .map(|name| 1 << grant_kind(name).unwrap())
         .sum();
         options.instance_limit = crate::native::DEFAULT_INSTANCE_LIMIT;
-        options.directories =
-            vec![hirsel_core_ids::launch::read_only_dir_slot(files.to_str().unwrap()).unwrap()];
+        // Writable: the serving run creates ca.pem here.
+        options.directories = vec![files.display().to_string()];
         options.net_rules = rules
             .iter()
             .map(|rule| GrantRule::parse(rule).unwrap())
@@ -183,7 +183,7 @@ mod https_serve_laws {
     /// CA's and valid for other.test, so the refusal is the name check alone.
     #[test]
     #[ignore = "explicit native integration target"]
-    fn serve_https_verifies_the_run_ca_by_san() {
+    fn https_ingress_verifies_the_run_ca_by_san() {
         for backend in [Backend::Cranelift, Backend::Llvm] {
             let dir = tempfile::tempdir().unwrap();
             let files = dir.path().join("files");

@@ -63,8 +63,8 @@ fn origin_listener(take job: OriginListener) waits {
     cfg.upgrades_max = 1
     cfg.refuse_max = 0
     cfg.state_max = 64
-    result.unwrap(std.http.serve(take listeners, clock, tasks, budget_log, take cfg, result.unwrap(
-        std.router.build(take routes)), take policy))
+    result.unwrap(std.http.serve(Listeners(take listeners), clock, tasks, budget_log, take cfg,
+        result.unwrap(std.router.build(take routes)), take policy))
 }
 
 fn origin_request(origin: Option[String], repeated: bool) -> Bytes {

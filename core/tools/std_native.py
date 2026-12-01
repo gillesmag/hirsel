@@ -131,6 +131,9 @@ LIVE_TLS_CASES = {
     # The PEM of the CA websocket_over_tls draws from provide.random(6455).
     'websocket_upgrade:websocket_over_tls':
         'Tls ws.test 0-65535 Roots=sha256:53906a94010232965ca60d2a9d442f91dd1e70eab302bc5099f527e0db425d85',
+    # The same CA, built in the same order from the same seed.
+    'http_connection:http_connect_tls_lease':
+        'Tls ws.test 0-65535 Roots=sha256:53906a94010232965ca60d2a9d442f91dd1e70eab302bc5099f527e0db425d85',
 }
 
 

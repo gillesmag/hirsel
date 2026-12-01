@@ -1856,6 +1856,7 @@ type ConnectionStart[S: send]: send {
     tasks: Tasks,
     reports: Sender[http_diagnostics.Note],
     socket: Socket,
+    tls: Option[https.Server],
     c: Clock,
     cfg: Arc[Config],
     peer: Ip,
@@ -1915,39 +1916,27 @@ fn owned_connection[S: send](take opening: ConnectionStart[S], take state: Box[S
     plain_connection(take opening, take state, run, notify, finish_owned)
 }
 
+// Under a TLS ingress the handshake runs here, in the connection's own task,
+// under the first head's deadline and before any request.
 fn plain_connection[S: send, E: send](take opening: ConnectionStart[S], take state: E, run: fn(
     take Invocation[S], E) -> Result[Answer, HandlerError] waits, notify: fn(fn(S,
     RequestEnd) waits, E, RequestEnd) waits, finish_route: fn(fn(S), E)) waits {
-    let ConnectionStart(tasks, reports: take reports, socket: take socket, c, cfg: take cfg, peer,
-        at: accepted, target: take exchange_target, routes: take routes, inbox: take inbox, slot,
-        stop: take signal, completion: take notice, request_done) = take opening
+    let ConnectionStart(tasks, reports: take reports, socket: take socket, tls: take tls, c,
+        cfg: take cfg, peer, at: accepted, target: take exchange_target, routes: take routes,
+        inbox: take inbox, slot, stop: take signal, completion: take notice, request_done) =
+        take opening
     let mut completion = take notice
     completion.armed = true
-    let (r, w) = net.split(take socket)
+    let (take r, take w) = match take tls {
+        Some(take server) => match https.handshake(take socket, server, At(c,
+            clock.deadline_after_ms(accepted, cfg.first_head_ms))) {
+            Ok(take halves) => take halves,
+            Error(_) => return,
+        },
+        None => net.split(take socket),
+    }
     let _ = run_connection(take r, take w, c, cfg, peer, accepted, routes, take state, inbox, slot,
         signal, request_done, take exchange_target, tasks, reports, run, notify, finish_route)
-}
-
-type Secured[S: shareable + send]: send {
-    state: Arc[S],
-    tls: https.Server
-}
-
-// The TLS handshake runs under the first head's deadline, before any request.
-fn secured_connection[S: shareable + send](take opening: ConnectionStart[S], take secured: Secured[
-    S]) waits {
-    let ConnectionStart(tasks, reports: take reports, socket: take socket, c, cfg: take cfg, peer,
-        at: accepted, target: take exchange_target, routes: take routes, inbox: take inbox, slot,
-        stop: take signal, completion: take notice, request_done) = take opening
-    let mut completion = take notice
-    completion.armed = true
-    let Secured(state: take state, tls: take tls) = take secured
-    if let Ok((take r, take w)) = https.handshake(take socket, tls, At(c, clock.deadline_after_ms(
-        accepted, cfg.first_head_ms))) {
-        let _ = run_connection(take r, take w, c, cfg, peer, accepted, routes, take state, inbox,
-            slot, signal, request_done, take exchange_target, tasks, reports, invoke_shared,
-            notify_shared, finish_shared)
-    }
 }
 
 fn run_connection[S: send, E: send](take r: ReadHalf, take w: WriteHalf, c: Clock, cfg: Arc[Config],
@@ -2224,7 +2213,10 @@ pub fn front_request(data: Bytes, head: http1.Head, index: router.RouteIndex, bo
         can_upgrade: meta.upgrade_requested, close: meta.close))
 }
 
-pub type Ingress: send = Listeners(List[Listener]) | Sessions(http_front.Front)
+/// Where a server's connections come from. TlsListeners completes a TLS 1.3
+/// handshake (TLS-9) on each accepted socket before its first request.
+pub type Ingress: send = Listeners(List[Listener]) | TlsListeners(List[Listener], https.Server)
+    | Sessions(http_front.Front)
 
 type SessionsJob: send {
     exchanges: Receiver[http_front.Exchange],
@@ -2679,29 +2671,38 @@ fn has_sockets(group: ServerTasks) -> bool {
 
 fn discard_socket(take socket: Socket) {}
 
-/// Serves a group of listeners with an immutable router and shared handler state.
-pub fn serve[S: shareable + send](take listeners: List[Listener], c: Clock, tasks: Tasks,
-    err: Stderr, take cfg: Config, take routes: router.Router[S], take state: S) -> Result[(),
+fn accept_on(mut acceptors: List[Task[()]], take listeners: List[Listener], c: Clock, tasks: Tasks,
+    inbox: Sender[ConnectionSignal]) {
+    for take listener in take listeners {
+        let job = AcceptorJob(listener: take listener, c, inbox: channel.sender(inbox))
+        let child = task.spawn(tasks, bytes 64, take job, acceptor)
+        list.push(mut acceptors, take child)
+    }
+}
+
+/// Serves an ingress with an immutable router and shared handler state.
+pub fn serve[S: shareable + send](take ingress: Ingress, c: Clock, tasks: Tasks, err: Stderr,
+    take cfg: Config, take routes: router.Router[S], take state: S) -> Result[(),
     ServeError] waits {
-    serve_shared(take listeners, c, tasks, err, take cfg, take routes, take state, None)
+    serve_shared(take ingress, c, tasks, err, take cfg, take routes, take state, None)
 }
 
 /// The first deadline on stop closes admission and bounds the active exchanges.
-pub fn serve_with_stop[S: shareable + send](take listeners: List[Listener], c: Clock, tasks: Tasks,
+pub fn serve_with_stop[S: shareable + send](take ingress: Ingress, c: Clock, tasks: Tasks,
     err: Stderr, take cfg: Config, take routes: router.Router[S], take state: S,
     take stop: Receiver[u64]) -> Result[(), ServeError] waits {
-    serve_shared(take listeners, c, tasks, err, take cfg, take routes, take state, Some(take stop))
+    serve_shared(take ingress, c, tasks, err, take cfg, take routes, take state, Some(take stop))
 }
 
-fn serve_shared[S: shareable + send](take listeners: List[Listener], c: Clock, tasks: Tasks,
-    err: Stderr, take cfg: Config, take routes: router.Router[S], take state: S,
-    take incoming: Option[Receiver[u64]]) -> Result[(), ServeError] waits {
+fn serve_shared[S: shareable + send](take ingress: Ingress, c: Clock, tasks: Tasks, err: Stderr,
+    take cfg: Config, take routes: router.Router[S], take state: S, take incoming: Option[Receiver[
+    u64]]) -> Result[(), ServeError] waits {
     let shared = arc.new(take state)
     let make: scoped[view] fn() -> Result[Arc[S], Capacity] = fn() -> Result[Arc[S], Capacity] {
         Ok(arc.share(shared))
     }
     let run: fn(take ConnectionStart[S], take Arc[S]) waits = shared_connection
-    serve_without_managed(take listeners, c, tasks, err, take cfg, take routes, make, run,
+    serve_without_managed(take ingress, c, tasks, err, take cfg, take routes, make, run,
         take incoming)
 }
 
@@ -2720,35 +2721,15 @@ pub fn serve_with_factory[S: send](take listeners: List[Listener], c: Clock, tas
         }
     }
     let run: fn(take ConnectionStart[S], take Box[S]) waits = owned_connection
-    serve_without_managed(take listeners, c, tasks, err, take cfg, take routes, make, run,
-        take incoming)
-}
-
-/// Serves HTTPS with shared handler state. Each accepted socket completes a
-/// TLS 1.3 handshake (TLS-9) under the first head's deadline, with the
-/// identity its client names, before its first request. A socket over a cap
-/// is closed with no response, so refuse_max must be zero.
-pub fn serve_https[S: shareable + send](take listeners: List[Listener], c: Clock, tasks: Tasks,
-    err: Stderr, take cfg: Config, take routes: router.Router[S], take state: S,
-    take tls: https.Server, take incoming: Option[Receiver[u64]]) -> Result[(), ServeError] waits {
-    if cfg.refuse_max != 0 {
-        return Error(Configuration)
-    }
-    let shared = arc.new(take state)
-    let make: scoped[view] fn() -> Result[Secured[S], Capacity] = fn() -> Result[Secured[S],
-        Capacity] {
-        Ok(Secured(state: arc.share(shared), tls: https.share(tls)))
-    }
-    let run: fn(take ConnectionStart[S], take Secured[S]) waits = secured_connection
-    serve_without_managed(take listeners, c, tasks, err, take cfg, take routes, make, run,
-        take incoming)
+    serve_without_managed(Listeners(take listeners), c, tasks, err, take cfg, take routes, make,
+        run, take incoming)
 }
 
 fn unused_managed[Q: send](take job: stream.Work, take _context: Q) {
     fail("unregistered stream driver")
 }
 
-fn serve_without_managed[S: send, E: send](take listeners: List[Listener], c: Clock, tasks: Tasks,
+fn serve_without_managed[S: send, E: send](take ingress: Ingress, c: Clock, tasks: Tasks,
     err: Stderr, take cfg: Config, take routes: router.Router[S], make: scoped[view] fn() -> Result[
     E, Capacity], run: fn(take ConnectionStart[S], take E) waits, take incoming: Option[Receiver[
     u64]]) -> Result[(), ServeError] waits {
@@ -2763,8 +2744,8 @@ fn serve_without_managed[S: send, E: send](take listeners: List[Listener], c: Cl
         let state = make()?
         Ok(ConnectionPlan(state: take state, retire: None))
     }
-    serve_internal(Listeners(take listeners), c, tasks, err, take cfg, take routes, factory, run,
-        hooks, upgrade.no_session, None, no_connection_retirement, ignore_retirement, take incoming)
+    serve_internal(take ingress, c, tasks, err, take cfg, take routes, factory, run, hooks,
+        upgrade.no_session, None, no_connection_retirement, ignore_retirement, take incoming)
 }
 
 /// The supervisor retains retirement authority until the connection task ends.
@@ -2917,6 +2898,13 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
     }
     let sources = match ingress {
         Listeners(held) => list.len(held),
+        TlsListeners(held, _) => {
+            // A socket over a cap is closed with no response under TLS.
+            if cfg.refuse_max != 0 {
+                return Error(Configuration)
+            }
+            list.len(held)
+        },
         Sessions(_) => 1u64,
     }
     if sources == 0u64 {
@@ -2986,13 +2974,12 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
         let child = task.spawn(tasks, bytes 8256, take job, refusal_worker)
         list.push(mut group.refusals, RefusalSlot(child: take child, tx: take job_tx, busy: false))
     }
+    let mut tls: Option[https.Server] = None
     match take ingress {
-        Listeners(take listeners) => {
-            for take listener in take listeners {
-                let job = AcceptorJob(listener: take listener, c, inbox: channel.sender(tx))
-                let child = task.spawn(tasks, bytes 64, take job, acceptor)
-                list.push(mut group.acceptors, take child)
-            }
+        Listeners(take listeners) => accept_on(mut group.acceptors, take listeners, c, tasks, tx),
+        TlsListeners(take listeners, take server) => {
+            accept_on(mut group.acceptors, take listeners, c, tasks, tx)
+            tls = Some(take server)
         },
         Sessions(take front) => {
             let http_front.Front(routes: take publication, exchanges: take exchanges) = take front
@@ -3063,9 +3050,13 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send](take ingress: Ing
                     }
                     let ConnectionPlan(state: take connection_state, retire: take retirement) =
                         take owned_state
+                    let secure = match tls {
+                        Some(server) => Some(https.share(server)),
+                        None => None,
+                    }
                     let opening = ConnectionStart(tasks, reports: channel.sender(reports),
-                        socket: take socket, c, cfg: arc.share(settings), peer, at,
-                        target: take exchange_target, routes: arc.share(routing),
+                        socket: take socket, tls: take secure, c, cfg: arc.share(settings), peer,
+                        at, target: take exchange_target, routes: arc.share(routing),
                         inbox: channel.sender(tx), slot: vacant, stop: share_signal(signal),
                         completion: take completion, request_done)
                     let job = ConnectionJob(opening: take opening, state: take connection_state,

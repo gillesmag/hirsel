@@ -90,8 +90,8 @@ pub fn main(n: Net, c: Clock, tasks: Tasks, out: Stdout) -> Result[(), Exit] wai
     string.push_u64(mut line, int.widen(stop_addr.port))
     string.push_char(mut line, '\n')
     result.unwrap(stdout.write(out, line))
-    result.unwrap(std.http.serve_with_stop(take listeners, c, tasks, budget_log, take cfg,
-        take routes, (), take receive))
+    result.unwrap(std.http.serve_with_stop(Listeners(take listeners), c, tasks, budget_log,
+        take cfg, take routes, (), take receive))
     let _ = task.join(take stopper)
     Ok(())
 }

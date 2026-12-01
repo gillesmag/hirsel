@@ -1,4 +1,4 @@
-// HTTP-1's HTTPS laws: std.http.serve_https with identities issued by a CA
+// HTTP-1's HTTPS laws: std.http.serve_with_stop over TlsListeners with identities issued by a CA
 // minted in the run.
 // argv: serve | client <port> <name>
 //   serve   mints the CA, writes it to ca.pem, issues four identities, prints
@@ -87,8 +87,8 @@ fn serve(n: Net, c: Clock, tasks: Tasks, d: Dir, i: Stdin, r: Random, out: Stdou
     string.push_u64(mut line, int.widen(addr.port))
     string.push_char(mut line, '\n')
     result.unwrap(stdout.write(out, line))
-    result.unwrap(std.http.serve_https(take listeners, c, tasks, budget_log, take cfg, take routes,
-        (), take tls, Some(take receive)))
+    result.unwrap(std.http.serve_with_stop(TlsListeners(take listeners, take tls), c, tasks,
+        budget_log, take cfg, take routes, (), take receive))
     let _ = task.join(take stopper)
     Ok(())
 }

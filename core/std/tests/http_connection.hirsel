@@ -78,8 +78,8 @@ fn test_server(take server: TestServer) waits {
         take server
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take l)
-    result.unwrap(http.serve(take listeners, c, tasks, err, take cfg, take routes, EchoState(
-        clock: c)))
+    result.unwrap(http.serve(Listeners(take listeners), c, tasks, err, take cfg, take routes,
+        EchoState(clock: c)))
 }
 
 fn listen_for_law(n: Net, c: Clock, tasks: Tasks, take cfg: http.Config) -> (Task[()], Addr) waits {
@@ -674,6 +674,141 @@ fn http_connect_unrouted(n: Net, c: Clock, tasks: Tasks) -> bool waits {
         string.as_bytes(""))
 }
 
+// One connection's lease: it owns a channel end, so it is not shareable.
+type Lease: send {
+    ports: Sender[u16]
+}
+
+fn leased_connect(req: http.Request, scratch: Region, mut out: http.Responder, state: Lease) ->
+    Result[http.Outcome, http.HandlerError] {
+    let Some(target) = http.connect_target(req) else {
+        return http.empty_reply(500, true)
+    }
+    if let Error(_) = channel.try_send(state.ports, target.port) {
+        return http.empty_reply(503, true)
+    }
+    Ok(Upgrade(upgrade.tunnel(req, 4096, upgrade.encoded(req, 7u64, tunnel_echo)?)?))
+}
+
+type LeasedServer: send {
+    listener: Listener,
+    c: Clock,
+    tasks: Tasks,
+    tls: https.Server,
+    ports: Sender[u16]
+}
+
+fn leased_server(take job: LeasedServer) waits {
+    let LeasedServer(listener: take l, c, tasks, tls: take served, ports: take ports) = take job
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take l)
+    let mut routes: router.Builder[Lease] = router.builder()
+    result.unwrap(router.add(mut routes, "CONNECT", "*", router.Route(handler: leased_connect,
+        body_max: None, upgrade_bytes: Some(4096), stream_bytes: None, steps: None)))
+    let plan: scoped[view] fn() -> http.ConnectionPlan[Lease, ()] = fn() -> http.ConnectionPlan[
+        Lease, ()] {
+        http.ConnectionPlan(state: Lease(ports: channel.sender(ports)), retire: None)
+    }
+    let mut cfg = test_config()
+    cfg.refuse_max = 0
+    cfg.upgrades_max = 1
+    cfg.state_max = 64
+    cfg.first_head_ms = 5000
+    cfg.handler_ms = 5000
+    cfg.write_ms = 5000
+    result.unwrap(http.serve_connection_ingress(TlsListeners(take listeners, take served), c, tasks,
+        discard_diagnostics(), take cfg, result.unwrap(router.build(take routes)), 256, plan, fn(
+        _state: Lease, _end: http.RequestEnd) {}, fn(_held: ()) -> bool {
+        false
+    }, fn(take _held: ()) {}, upgrade.no_session, None))
+}
+
+// HTTP-1 and HTTP-10: TLS belongs to the ingress, so a per-connection state serves
+// HTTPS. Each connection's Lease owns a channel sender, which is never shareable. The
+// CONNECT route reports its target port on that sender and tunnels. Oracle: the client
+// reads back the four bytes it sent after the head, over TLS, and the law receives 443
+// from the handler. A nonzero refuse_max under TlsListeners is Configuration. The CA is
+// websocket_over_tls's, drawn from the same seeded Random, so the loopback Tls rule
+// pins the same PEM (std_native.py LIVE_TLS_CASES).
+// expect: run http_connect_tls_lease(network) = true
+fn http_connect_tls_lease(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let v = provide.random(6455)
+    let mut ca_public: Bytes = list.with_capacity(65)
+    let ca_key = result.unwrap(secret.sign_key(P256, v, "sign(p256)", mut ca_public))
+    let issuer = x509_build.Issuer(key: take ca_key, public: take ca_public,
+        common_name: string.from("wss law CA"))
+    let mut ca: Bytes = list.new()
+    result.unwrap(x509_build.ca_p256(mut ca, issuer, v, 1, option.unwrap(time.from_unix_ms(0)),
+        option.unwrap(time.from_unix_ms(4102444800000))))
+    let mut roots: Bytes = list.new()
+    result.unwrap(pem.write(mut roots, Certificate, ca, 65536))
+    let mut public: Bytes = list.with_capacity(65)
+    let key = result.unwrap(secret.sign_key(P256, v, "tls_serve sign(p256)", mut public))
+    let mut sans: List[x509_build.San] = list.new()
+    list.push(mut sans, Dns(string.from("ws.test")))
+    let mut leaf: Bytes = list.new()
+    result.unwrap(x509_build.leaf_p256(mut leaf, issuer, v, public, 2, string.from("ws.test"), sans,
+        option.unwrap(time.from_unix_ms(0)), option.unwrap(time.from_unix_ms(4102444800000))))
+    let mut chain: List[Bytes] = list.new()
+    list.push(mut chain, take leaf)
+    let mut names: List[String] = list.new()
+    list.push(mut names, string.from("ws.test"))
+    let mut identities: List[https.Identity] = list.new()
+    list.push(mut identities, https.Identity(names: take names, chain: take chain, key: take key))
+    let refused_tls = https.share(option.unwrap(https.server(take identities)))
+    let served = https.share(refused_tls)
+    let mut over_cap = test_config()
+    over_cap.refuse_max = 1
+    let empty: router.Builder[()] = router.builder()
+    let (closed, _) = result.unwrap(host.listen(n, net.localhost(0), 1))
+    let mut unserved: List[Listener] = list.with_capacity(1)
+    list.push(mut unserved, take closed)
+    match http.serve(TlsListeners(take unserved, take refused_tls), c, tasks, discard_diagnostics(),
+        take over_cap, result.unwrap(router.build(take empty)), ()) {
+        Error(Configuration) => {},
+        _ => return false,
+    }
+    let (ports, seen): (Sender[u16], Receiver[u16]) = channel.new(1)
+    let (listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 1))
+    let mut server = task.spawn(tasks, bytes 1048576, LeasedServer(listener: take listener, c,
+        tasks, tls: take served, ports: take ports), leased_server)
+    let deadline = after_ms(host.mono_ns(c), 5000)
+    let socket = result.unwrap(host.connect(n, addr, At(c, deadline)))
+    let none: List[String] = list.new()
+    let (take input, take output, _) = result.unwrap(tls.connect(n, take socket, "ws.test", Roots(
+        take roots), none, At(c, deadline)))
+    let mut reader = take input
+    let mut writer = take output
+    if !client_send(mut writer, string.as_bytes(
+        "CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\n\r\nXabc"), At(c,
+        deadline)) {
+        return false
+    }
+    let mut received: Bytes = list.with_capacity(512)
+    if client_head(mut reader, mut received, c, deadline) != 200 {
+        return false
+    }
+    let mut h = http1.head()
+    if http1.response(received, mut h) != Complete {
+        return false
+    }
+    while list.len(received) < h.end + 4 {
+        match host.recv_bounded(mut reader, mut received, 512, At(c, deadline)) {
+            Ok(0) => return false,
+            Ok(_) => {},
+            Error(_) => return false,
+        }
+    }
+    let reported = match channel.receive(seen) {
+        Ok(port) => port == 443u16,
+        Error(_) => false,
+    }
+    task.cancel(mut server)
+    let _ = task.join(take server)
+    framing_free(received, h) && list.slice(received, h.end, list.len(received)) == string.as_bytes(
+        "Xabc") && reported
+}
+
 fn next_stream_item(mut index: u64) -> Result[Option[Bytes], Capacity] {
     index += 1
     if index == 1 {
@@ -784,8 +919,8 @@ fn serve_asset_law(take job: AssetServer) waits {
         routes: take routes) = take job
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take l)
-    result.unwrap(http.serve(take listeners, c, tasks, discard_diagnostics(), take cfg, take routes,
-        take state))
+    result.unwrap(http.serve(Listeners(take listeners), c, tasks, discard_diagnostics(), take cfg,
+        take routes, take state))
 }
 
 fn listen_for_assets(n: Net, c: Clock, tasks: Tasks, take cfg: http.Config,
@@ -895,8 +1030,8 @@ fn stop_server(take job: StopServer) waits {
     cfg.state_max = 64
     cfg.heartbeat_ms = 80
     cfg.lease = result.unwrap(stream.lease(200))
-    result.unwrap(http.serve_with_stop(take listeners, c, tasks, discard_diagnostics(), take cfg,
-        take routing, EchoState(clock: c), take stop))
+    result.unwrap(http.serve_with_stop(Listeners(take listeners), c, tasks, discard_diagnostics(),
+        take cfg, take routing, EchoState(clock: c), take stop))
 }
 
 fn stop_fixture(n: Net, c: Clock, tasks: Tasks) -> (Task[()], Addr, Sender[u64]) waits {

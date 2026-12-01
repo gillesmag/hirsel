@@ -98,14 +98,15 @@ bounds or policies.
 
 ### HTTP-1: The server, its task group and its limits
 
-`http.serve[S: shareable + send](take listeners: List[Listener], c: Clock, tasks: Tasks,
+`http.serve[S: shareable + send](take ingress: Ingress, c: Clock, tasks: Tasks,
 err: Stderr, take cfg: Config, take routes: router.Router[S], take state: S) -> Result[(), ServeError] waits`
-owns the listeners and shares S with handlers. The runner makes one call per process.
+owns the ingress and shares S with handlers. `Ingress` is `Listeners(List[Listener])`,
+`TlsListeners(List[Listener], https.Server)` or `Sessions(http_front.Front)`. The runner makes one call per process.
 Independent calls have independent caps. `serve_with_stop` also takes a stop receiver
 carrying the deadline. `serve_with_factory[S: send]` gives each admitted connection an owned S. The factory runs under `state_bytes` in the supervisor.
 
-**Handler state.** Every handler receives a read-only view of S. `serve`, `serve_with_stop`
-and `serve_https` hold one S in one `Arc` ([MEM-15](memory.md#mem-15-arc)) for every
+**Handler state.** Every handler receives a read-only view of S. `serve` and `serve_with_stop`
+hold one S in one `Arc` ([MEM-15](memory.md#mem-15-arc)) for every
 connection, which is why S is `shareable` ([OWN-4](ownership.md#own-4-bounds)): it holds
 values and capabilities only, so concurrent handlers read it in place, with no owning
 task, channel or copy. State that changes has one owning task. A `Sender` to that task
@@ -132,7 +133,13 @@ and require no retirement. The connection and stream factories, driver, optional
 notification and upgrade factory are named fields. HTTP-15 accounts for the surviving state. A generated handler receives its relay endpoint
 in this state.
 
-`serve_https` uses TLS 1.3 and offers `http/1.1`. It selects the identity matching the
+TLS is a property of the ingress, not of the state mode. Every form that takes an
+`Ingress` serves HTTPS over `TlsListeners` with its own state: `serve`, `serve_with_stop`,
+`serve_connection_ingress` and `serve_ingress`. A CONNECT route with per-connection state
+therefore tunnels over TLS through `serve_connection_ingress`. There is no separate HTTPS
+entry point. A `TlsListeners` ingress uses TLS 1.3 and offers `http/1.1`. Each accepted
+socket completes the handshake in its own connection task before its first request. It
+selects the identity matching the
 client's SNI, ignoring ASCII case, or the first identity for an unmatched name, absent name
 or IP literal. The handshake shares the first-head deadline. Failure closes without a
 response. Each key stays in the provider, has `tls_serve` policy and has one shared holder

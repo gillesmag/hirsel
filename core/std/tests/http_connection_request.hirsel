@@ -42,8 +42,8 @@ fn serve_requests[S: shareable + send](take job: RequestServer[S]) waits {
         routes: take routes, state: take state) = take job
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take listener)
-    result.unwrap(http.serve(take listeners, clock, tasks, errors, take config, take routes,
-        take state))
+    result.unwrap(http.serve(Listeners(take listeners), clock, tasks, errors, take config,
+        take routes, take state))
 }
 
 fn request_config() -> http.Config {
@@ -470,8 +470,8 @@ fn serve_file(take job: (Listener, Clock, Tasks, Dir, Stderr)) waits {
     result.unwrap(router.add(mut routes, "GET", "/file", router.raw(file_reply)))
     let mut cfg = request_config()
     cfg.handler_bytes = 262144
-    result.unwrap(http.serve(take listeners, clock, tasks, errors, take cfg, result.unwrap(
-        router.build(take routes)), dir))
+    result.unwrap(http.serve(Listeners(take listeners), clock, tasks, errors, take cfg,
+        result.unwrap(router.build(take routes)), dir))
 }
 
 // expect: run http_file_reply_over_handler_budget(dir, tasks) = true
@@ -836,8 +836,8 @@ fn http_truncated_chunk(tasks: Tasks) -> bool waits {
 fn http_serving_grant(tasks: Tasks) -> bool waits {
     coalesced_wire(tasks, fn(_net: Net, clock: Clock, group: Tasks) -> bool waits {
         let routes: router.Builder[()] = router.builder()
-        if let Ok(()) = http.serve(list.new(), clock, group, discard_diagnostics(), http.defaults(),
-            result.unwrap(router.build(take routes)), ()) {
+        if let Ok(()) = http.serve(Listeners(list.new()), clock, group, discard_diagnostics(),
+            http.defaults(), result.unwrap(router.build(take routes)), ()) {
             true
         } else {
             false
@@ -935,8 +935,8 @@ fn trap_server(take job: TrapServer) waits {
     cfg.sockets_max = 5
     cfg.http_max = 5
     cfg.ip_sockets_max = 5
-    result.unwrap(http.serve(take listeners, clock, tasks, diagnostic, take cfg, result.unwrap(
-        router.build(take routes)), ()))
+    result.unwrap(http.serve(Listeners(take listeners), clock, tasks, diagnostic, take cfg,
+        result.unwrap(router.build(take routes)), ()))
 }
 
 // Withhold the body until the first read; withhold stderr service until socket EOF.
@@ -1059,8 +1059,8 @@ fn http_promoted_trap(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut log: Bytes = list.new()
     sim.io.collect(take capture, mut log)
     before == string.as_bytes(EMPTY_500) && http1.response(after, mut parser) == Complete &&
-        parser.status == 101 && list.slice(after, parser.end, list.len(after)) == b"!" &&
-        log == string.as_bytes(expected)
+        parser.status == 101 && list.slice(after, parser.end, list.len(after)) == b"!" && log ==
+        string.as_bytes(expected)
 }
 
 // expect: run http_preselection_refusal(tasks) = true

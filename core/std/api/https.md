@@ -7,7 +7,7 @@ An `Identity` is one certificate a TLS server presents: the DNS names it
 answers, its DER chain leaf first, and its private key, whose policy must
 hold `tls_serve`. `server(take identities)` gathers them, the first being the
 default, and gives `None` for no identities, an empty chain, or a name that is
-empty or ends with a dot. `http.serve_https` serves HTTP/1.1 with a `Server`.
+empty or ends with a dot. `http.TlsListeners(listeners, server)` is the ingress that serves HTTP/1.1 with a `Server`.
 
 `handshake(take socket, server, until)` runs the TLS 1.3 server handshake
 (TLS-9) offering `http/1.1`. It chooses the identity whose names hold the

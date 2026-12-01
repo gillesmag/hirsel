@@ -374,7 +374,7 @@ def native_compiler_contract(name, compiler, runtime, root, scratch, run, cc, en
     from contract_exec import source_manifest
     if name.endswith(':http_serving_grant'):
         stem = 'http_serve'
-        expected = [('LANG-11', 'http.serve(take listeners', 'expected 7 arguments')]
+        expected = [('LANG-11', 'http.serve(Listeners(take listeners)', 'expected 7 arguments')]
     elif name == 'json:json_compact_helpers':
         stem = 'json'
         expected = [('OWN-19', '    }', 'a scoped value cannot leave its region anchor')]
