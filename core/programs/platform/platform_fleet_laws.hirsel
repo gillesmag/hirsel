@@ -88,14 +88,16 @@ fn certs_host_start(c: Clock, rnd: Random) -> Result[(), ()] waits {
 }
 
 // The fleet's pinned key: RFC 8032 §7.1 TEST 1. The signatures below were made offline with
-// RFC 8032 §6's reference code over `assignment_message`'s bytes as §14.12.2 states them.
+// an RFC 8032 Ed25519 signer, checked against §7.1's TEST 1 vector, over
+// `assignment_message`'s bytes as §14.12.2 and fleet.md FLT-10 state them (context
+// "hirsel platform assignment v2").
 fn fleet_key() -> Bytes {
     b"\xd7\x5a\x98\x01\x82\xb1\x0a\xb7\xd5\x4b\xfe\xd3\xc9\x64\x07\x3a\x0e\xe1\x72\xf3\xda\xa6\x23\x25\xaf\x02\x1a\x68\xf7\x07\x51\x1a"
 }
 
-// Group "a" to node 7 at incarnation 1, generation 1.
+// Group "a" as Place 1 to node 7 at incarnation 1, generation 1.
 fn signed_a_7_1_1() -> Bytes {
-    b"\x40\xa4\xde\xe5\xb1\xbc\xe3\x48\xf1\x53\xdb\x6a\x29\x9e\x00\x61\x48\x3a\x2a\x01\x9e\x77\x73\x79\x64\xbc\x38\xde\x08\xf7\x6f\xaa\x29\x1a\xff\x0c\xcb\x65\xa8\x0f\xa5\x4d\xf8\x09\xc8\xca\x40\x12\x23\x6c\x9a\x6d\xdc\x21\x3e\x95\x0c\x95\xdb\x7e\x89\xd9\x19\x06"
+    b"\x2a\x23\x77\xa9\x72\xac\x60\x71\x3c\xf2\x95\xe3\x95\x26\x4e\x1c\x8c\x19\xf0\x64\xa1\xc9\x65\x6d\xf9\x02\x38\x86\xfc\x3b\xb6\xf2\xbb\x96\x20\x28\xd2\xd1\x9d\xdb\x06\x90\x97\x94\xaa\x56\x81\x35\x04\x5a\xcf\x27\xf6\xca\xe4\xe9\x7a\x13\xef\xec\x7b\x7c\xa0\x0f"
 }
 
 // Another fleet's key: RFC 8032 §7.1 TEST 2.
@@ -103,20 +105,36 @@ fn foreign_key() -> Bytes {
     b"\x3d\x40\x17\xc3\xe8\x43\x89\x5a\x92\xb7\x0a\xa7\x4d\x1b\x7e\xbc\x9c\x98\x2c\xcf\x2e\xc4\x96\x8c\xc0\xcd\x55\xf1\x2a\xf4\x66\x0c"
 }
 
-// Group "a" to node 7 at incarnation 1, generation 1, signed with TEST 2's key: a valid
-// signature over the right bytes, by a key this host did not pin.
+// Group "a" as Place 1 to node 7 at incarnation 1, generation 1, signed with TEST 2's key: a
+// valid signature over the right bytes, by a key this host did not pin.
 fn foreign_a_7_1_1() -> Bytes {
-    b"\xb2\xa0\xc0\x45\x94\x6e\xf1\x3e\x42\x2b\xc0\x3e\xe3\x30\xea\x9f\x4c\xa2\x7e\x9b\x2b\x08\x46\x93\x06\x40\xd7\x1c\xcf\x9a\xe7\x6a\x71\x2e\x0b\x4b\x93\x2f\x24\x1f\x4d\x9e\x92\x1f\xb7\x68\x5e\xca\xa3\x78\x2a\xf9\x9c\x39\x29\x77\x8f\x8b\xf0\x7f\x24\x39\x2a\x05"
+    b"\x45\x04\x5a\x2a\xfe\x5d\xe5\x28\x35\x1b\x8a\x61\x96\xb6\x9e\xd4\x29\x10\x15\x78\xfe\x72\xf3\x53\x81\xd4\x27\xcb\x06\x95\x1d\xca\x92\x9c\xfc\xbe\xab\x38\x1b\x05\x92\x83\x54\x9e\x03\x44\xf3\xd8\x57\x30\x74\x9a\x20\x86\x17\xdd\x97\xf4\x87\x89\x6a\xc5\x2f\x0c"
 }
 
-// Group "a" to node 7 at incarnation 2, generation 0.
+// Group "a" as Place 1 to node 7 at incarnation 2, generation 0.
 fn signed_a_7_2_0() -> Bytes {
-    b"\xeb\x0b\x41\xc2\xee\x56\x62\xc7\x90\x5c\x52\x30\x55\x5a\x07\x92\x71\xba\x2f\x54\x48\xce\xf5\x8d\x2a\xe5\x3c\x6c\x6d\x27\x35\xd8\x91\xa6\xa2\x88\x82\x8f\x6c\xac\xf9\xba\xcf\x87\xb5\x13\x21\x6f\x7e\x74\x1b\xea\x08\xdb\x85\x14\x68\xbe\x50\x2a\xe1\x59\xba\x09"
+    b"\x1c\xd5\xa7\xc5\x6e\x0b\xc6\xfb\x0e\x8b\x0c\x43\xd3\xaa\xaa\x5d\xd4\xcc\xd6\xa3\x5d\xc0\x48\x63\x10\x3e\x8a\x46\x76\x0d\x17\xe1\x35\x35\xaf\xc4\x81\xf4\x11\x66\x3d\x30\xf0\xba\x46\x73\xc6\x82\x3c\x51\xe2\xc8\xcf\xc2\xf1\xbf\xec\x5c\xf3\x58\x6f\x24\xdc\x0b"
 }
 
-// Group "a" to node 8 at incarnation 1, generation 1.
+// Group "a" as Place 1 to node 8 at incarnation 1, generation 1.
 fn signed_a_8_1_1() -> Bytes {
-    b"\x6e\xf3\xb4\x6e\xc1\x04\x22\x7d\xc2\xdb\xd2\x2f\x66\x87\x1c\x48\x2d\x3a\x63\xe2\x47\x98\x48\xa4\x8d\xf1\x49\x9d\xf9\x52\xd0\x87\xf1\x47\xf8\xf6\xf6\x04\x99\xf4\xcc\x00\x18\x45\x3e\x24\x6c\xc7\x52\x32\x58\x59\x9a\x86\x54\xb2\x74\x46\x20\xf4\xb8\x15\x7a\x0a"
+    b"\xc0\x5e\xe5\x00\x75\x03\xff\x53\x7c\x82\xc6\x6f\x6a\x32\x10\x15\x86\xd8\x79\x10\x0e\x6c\xcd\xd8\x9e\xac\x02\x86\x8b\x88\xc8\x9a\xae\x8f\xf5\x60\x0c\x94\x3c\x0d\x8f\x93\xcd\xf9\xd5\x01\x04\x81\xab\x00\xf6\x4c\xe0\x48\x3e\xd5\x32\x38\x9e\x81\x90\xd2\xa3\x05"
+}
+
+// Group "a" to node 7 at incarnation 1, generation 1 under the layout without `place`
+// (context "hirsel platform assignment v1"): the signature a host before FLT-10 took.
+fn unplaced_a_7_1_1() -> Bytes {
+    b"\x40\xa4\xde\xe5\xb1\xbc\xe3\x48\xf1\x53\xdb\x6a\x29\x9e\x00\x61\x48\x3a\x2a\x01\x9e\x77\x73\x79\x64\xbc\x38\xde\x08\xf7\x6f\xaa\x29\x1a\xff\x0c\xcb\x65\xa8\x0f\xa5\x4d\xf8\x09\xc8\xca\x40\x12\x23\x6c\x9a\x6d\xdc\x21\x3e\x95\x0c\x95\xdb\x7e\x89\xd9\x19\x06"
+}
+
+// Group "a" as Place 2 to node 7 at incarnation 1, generation 2.
+fn signed_a_place2_7_1_2() -> Bytes {
+    b"\xc3\x25\x45\x82\x5a\xed\x54\x56\x6b\xf1\xf2\x1e\xc6\x12\x65\x46\xb6\xa0\x27\x4e\x36\x12\x79\xa6\xf0\x24\xeb\x2e\xf5\x74\x05\xc4\xa2\xfc\x6e\x82\xa0\x33\x6c\x3f\x0a\x78\x87\x47\x4e\x36\x94\x36\x83\xa1\xb2\xe6\x8b\x8f\xbf\xf6\xf7\xce\xad\x6b\x82\xce\x29\x00"
+}
+
+// Group "b" as Place 1 to node 7 at incarnation 1, generation 1.
+fn signed_b_7_1_1() -> Bytes {
+    b"\x50\x9c\x1d\xb5\xc5\xba\xd5\x5d\xa3\xfb\xef\x3d\x62\x37\x50\x1a\x31\x30\xb9\xeb\xe3\xf8\x04\xe5\x44\xcf\x05\xb9\xc0\x7b\x2e\x86\x4d\x34\x1a\x42\xac\x1b\xbe\xd5\x89\xb5\x49\x5b\x66\xd4\xc8\x27\x1b\x0b\x5b\xd6\x42\xeb\x51\x3f\xb1\xf9\xf9\x6b\xba\x23\x1b\x0d"
 }
 
 fn assigned(r: Result[List[launcher.Request], Refused]) -> Refused {
@@ -135,12 +153,20 @@ fn assigned(r: Result[List[launcher.Request], Refused]) -> Refused {
 // refused `WrongIncarnation`. Catches a host that checks the signature but not the incarnation
 // it binds, so a replayed assignment from before a reboot wakes (or moves) a place on a host
 // fleet@1 has already reassigned; and a generation floor kept only in memory.
+// fleet.md FLT-10 "The signed order names the Place": a signature over the layout without
+// `place` is `Denied`, so no relay can bind the order to a Place the Fleet did not sign; and
+// once "a" holds Place 1, an order of "a" as Place 2 and an order of "b" as Place 1 are each
+// `Place(1)`, start nothing and leave "a"'s recorded generation at 1. Catches a host that
+// verifies the order without its Place, lets a group's Place change under it (its recorded
+// Store pair and move claim would then name another prefix), or lets two groups share one
+// Store's prefix.
 @test
 fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
     add(mut r, "a", "t")
+    add(mut r, "b", "t")
     let before = launches(r, "a")
-    let first = Assignment(group: "a", node: 7u64, incarnation: 1u64, generation: 1u64)
+    let first = Assignment(group: "a", place: 1u64, node: 7u64, incarnation: 1u64, generation: 1u64)
     let unpinned = match assign(mut r.h, first, signed_a_7_1_1()) {
         Error(Denied(_)) => true,
         _ => false
@@ -148,8 +174,8 @@ fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(unpinned && launches(r, "a") == before,
         "assignment: a host with no pinned fleet key accepted an assignment")
     must(enroll(mut r.h, 7u64, join_seed()), "enroll")
-    let forged = match assign(mut r.h, Assignment(group: "a", node: 7u64, incarnation: 1u64,
-        generation: 2u64), signed_a_7_1_1()) {
+    let forged = match assign(mut r.h, Assignment(group: "a", place: 1u64, node: 7u64,
+        incarnation: 1u64, generation: 2u64), signed_a_7_1_1()) {
         Error(Denied(_)) => true,
         _ => false
     }
@@ -165,8 +191,14 @@ fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
     }
     expect(foreign && repinned && launches(r, "a") == before,
         "assignment: another fleet's key signed for this host, or replaced its pinned key")
-    let other = match assign(mut r.h, Assignment(group: "a", node: 8u64, incarnation: 1u64,
-        generation: 1u64), signed_a_8_1_1()) {
+    let unplaced = match assign(mut r.h, first, unplaced_a_7_1_1()) {
+        Error(Denied(_)) => true,
+        _ => false
+    }
+    expect(unplaced && launches(r, "a") == before,
+        "assignment: a signature over the layout without its Place was accepted")
+    let other = match assign(mut r.h, Assignment(group: "a", place: 1u64, node: 8u64,
+        incarnation: 1u64, generation: 1u64), signed_a_8_1_1()) {
         Error(Denied(_)) => true,
         _ => false
     }
@@ -180,6 +212,26 @@ fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
     pump(mut r, take again)
     expect(launches(r, "a") == before + 1u64,
         "assignment: a replay of the same generation woke the group again")
+    let moved_place = match assigned(assign(mut r.h, Assignment(group: "a", place: 2u64, node: 7u64,
+        incarnation: 1u64, generation: 2u64), signed_a_place2_7_1_2())) {
+        Place(recorded) => recorded == 1u64,
+        _ => false
+    }
+    expect(moved_place, "assignment: a second Place for a group was not Place(1)")
+    let b_before = launches(r, "b")
+    let shared = match assigned(assign(mut r.h, Assignment(group: "b", place: 1u64, node: 7u64,
+        incarnation: 1u64, generation: 1u64), signed_b_7_1_1())) {
+        Place(recorded) => recorded == 1u64,
+        _ => false
+    }
+    expect(shared && launches(r, "b") == b_before,
+        "assignment: a second group for a Place was not Place(1)")
+    let NodeAnswer(ledger) = observe_answer(mut r, NodeAsk) else {
+        fail("assignment: no ledger")
+    }
+    expect(list.len(ledger.assignments) == 1u64 && ledger.assignments[0u64].group == "a" &&
+        ledger.assignments[0u64].place == 1u64 && ledger.assignments[0u64].generation == 1u64,
+        "assignment: a Place refusal moved the generation floor or recorded another Place")
     let mut r2 = restart(take r, 4u64)
     let stale_boot = match assigned(assign(mut r2.h, first, signed_a_7_1_1())) {
         WrongIncarnation(n) => n == 2u64,
@@ -187,7 +239,7 @@ fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
     }
     expect(stale_boot,
         "assignment: a restarted host accepted an assignment signed for its previous incarnation")
-    let below = match assigned(assign(mut r2.h, Assignment(group: "a", node: 7u64,
+    let below = match assigned(assign(mut r2.h, Assignment(group: "a", place: 1u64, node: 7u64,
         incarnation: 2u64, generation: 0u64), signed_a_7_2_0())) {
         Stale(n) => n == 1u64,
         _ => false
@@ -216,9 +268,9 @@ fn reserve_n_1_1() -> Bytes {
     b"\x9f\x76\xda\x6b\xf1\x3c\xec\x7c\x51\x1c\x6c\x93\x36\x0d\x60\x8d\x46\xb4\x29\x52\xc3\xd5\xee\x4d\x59\x38\x44\x63\x91\x50\x7d\x86\x98\xf8\x08\x1b\x26\x14\xfa\x02\xdf\xf6\x5e\x50\x46\xcb\xfa\x3f\xc9\xa3\x15\x21\x0f\x2c\x88\xa1\x43\x27\x13\x7c\x26\xec\xa1\x0a"
 }
 
-// Assign "m" to node 7 at incarnation 1, generation 2.
+// Assign "m" as Place 3 to node 7 at incarnation 1, generation 2.
 fn assign_m_2() -> Bytes {
-    b"\xcc\xfb\x85\x6c\xe6\x7e\x10\xed\x21\x78\x70\x66\xd7\x66\x34\x0a\xd7\x02\xe1\xc9\xf0\xe7\xc3\x91\x6e\x2b\x07\xe1\xa2\xc4\x25\xd5\x8c\x10\x47\x5b\xc5\x29\x98\x37\x5b\xe5\xc2\x85\xb2\xb7\x78\xd9\xac\x00\x92\xc5\x2f\x46\xd9\x98\x13\x57\xd0\x6f\x6f\x34\xa5\x0c"
+    b"\xcd\x1c\x61\xb3\x52\x6c\xd9\x54\xab\x22\x02\x21\x3f\x25\xf3\x6e\xbf\xb9\xe1\xd5\xaa\x7f\xa4\xef\x65\xe1\x78\xff\x97\x1d\x68\x90\xc9\x3f\xd7\x69\x62\x49\xea\xd1\x5e\xdb\xc3\xfe\x13\xf1\x5e\x4e\x93\xc8\x71\x91\x8d\x62\xa1\x5a\x80\x66\x6f\xe4\xb5\xe2\xed\x0c"
 }
 
 fn reserved(r: Result[(), Refused]) -> Option[Refused] {
@@ -273,8 +325,8 @@ fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
     // m's assignment consumes its reservation: m takes 1 slot, 2 are free.
     add(mut r, "m", "t")
     add(mut r, "a", "t")
-    let reqs = must(assign(mut r.h, Assignment(group: "m", node: 7u64, incarnation: 1u64,
-        generation: 2u64), assign_m_2()), "assign m")
+    let reqs = must(assign(mut r.h, Assignment(group: "m", place: 3u64, node: 7u64,
+        incarnation: 1u64, generation: 2u64), assign_m_2()), "assign m")
     pump(mut r, take reqs)
     op_wake(mut r, "a")
     let n1 = Reservation(group: "n", node: 7u64, incarnation: 1u64, generation: 1u64,
@@ -318,8 +370,8 @@ fn node_ledger_answer(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(accepted(reserved(reserve(mut r.h, reservation_slot(1u64, 2u64), reserve_m_1_2()))),
         "node: m gen 1 refused")
     add(mut r, "m", "t")
-    let reqs = must(assign(mut r.h, Assignment(group: "m", node: 7u64, incarnation: 1u64,
-        generation: 2u64), assign_m_2()), "assign m")
+    let reqs = must(assign(mut r.h, Assignment(group: "m", place: 3u64, node: 7u64,
+        incarnation: 1u64, generation: 2u64), assign_m_2()), "assign m")
     pump(mut r, take reqs)
     let n1 = Reservation(group: "n", node: 7u64, incarnation: 1u64, generation: 1u64,
         capacity: 1u64)
@@ -333,7 +385,8 @@ fn node_ledger_answer(c: Clock, rnd: Random) -> Result[(), ()] waits {
         ledger.reservations[0u64].generation == 1u64 && ledger.reservations[0u64].capacity == 1u64,
         "node: the ledger does not list n's reservation alone")
     expect(list.len(ledger.assignments) == 1u64 && ledger.assignments[0u64].group == "m" &&
-        ledger.assignments[0u64].incarnation == 1u64 && ledger.assignments[0u64].generation == 2u64,
+        ledger.assignments[0u64].place == 3u64 && ledger.assignments[0u64].incarnation == 1u64 &&
+        ledger.assignments[0u64].generation == 2u64,
         "node: the ledger does not list m's assignment")
     let mut r2 = restart(take r, 3u64)
     let NodeAnswer(reopened) = observe_answer(mut r2, NodeAsk) else {

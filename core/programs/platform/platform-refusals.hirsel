@@ -3,9 +3,11 @@ pub type Limit: send = Count(u64) | Live(String, u64) | Groups(String, u64)
 
 // `WrongIncarnation(current)`: a fleet message signed for another process of this node.
 // `Stale(recorded)`: an assignment generation below the one the catalog holds (§14.12.2).
+// `Place(recorded)`: an order naming another Place than the one the catalog holds for the
+// group, or a Place another group of this host holds (fleet.md FLT-10).
 pub type Refused: send = Full(Limit) | Busy(u64) | Unknown | Exists | Retiring | Missing(String)
     | Denied(String) | Store(store.Error) | FrontConfig(FrontError) | WrongIncarnation(u64) | Stale(
-    u64)
+    u64) | Place(u64)
 
 fn class_of(e: Refused) -> operator.Class {
     match e {
@@ -21,6 +23,7 @@ fn class_of(e: Refused) -> operator.Class {
         FrontConfig(_) => InvalidClass,
         WrongIncarnation(_) => DeniedClass,
         Stale(_) => ConflictClass,
+        Place(_) => ConflictClass,
     }
 }
 
@@ -41,5 +44,6 @@ fn refused_text(e: Refused) -> String {
         FrontConfig(_) => "invalid front configuration",
         WrongIncarnation(_) => "signed for another incarnation of this node",
         Stale(_) => "a stale assignment generation",
+        Place(recorded) => "the group or the Place is recorded under Place \(recorded)",
     }
 }

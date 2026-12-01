@@ -64,7 +64,7 @@ fn host_node(n: Net, c: Clock) -> Option[(Option[u64], u64, u64)] waits {
 // host that does not answer, is reconciling or cannot write its catalog is asked again
 // with the controller's next resend.
 fn relay(n: Net, c: Clock, order: live.Order, signature: Bytes) -> Option[live.Outcome] waits {
-    match ask_host(n, c, AssignAsk(clone(order.group), order.node, order.incarnation,
+    match ask_host(n, c, AssignAsk(clone(order.group), order.place, order.node, order.incarnation,
         order.generation, clone(signature)))? {
         NodeAnswer(_) => Some(Taken),
         ErrorAnswer(BusyClass, _) => None,
@@ -79,7 +79,7 @@ fn relay(n: Net, c: Clock, order: live.Order, signature: Bytes) -> Option[live.O
 // controller's next resend. The controller settles the move from the Place's head, so the
 // answer itself is not sent back.
 fn relay_move(n: Net, c: Clock, order: live.Order, claim: Bytes, signature: Bytes) -> bool waits {
-    match ask_host(n, c, MoveAsk(clone(order.group), order.node, order.incarnation,
+    match ask_host(n, c, MoveAsk(clone(order.group), order.place, order.node, order.incarnation,
         order.generation, clone(claim), clone(signature))) {
         Some(NodeAnswer(_)) => true,
         Some(ErrorAnswer(BusyClass, _)) => false,

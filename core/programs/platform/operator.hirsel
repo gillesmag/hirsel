@@ -201,17 +201,17 @@ BeginAsk(Bytes, Precondition, BeginInput, List[String], List[String], Registrati
 // Enroll(node, seed): record the `NodeId` fleet@1 enrolled this host as and the join seed
 // `hirsel fleet invite` printed for it (fleet.md FLT-10), then answer as Node.
     | EnrollAsk(u64, Seed)
-// Assign(group, node, incarnation, generation, signature): a signed assignment from fleet@1
-// (RUNNER-SPEC §14.12.2), relayed by the host's Fleet link endpoint. The host verifies it
-// under its pinned Fleet key, wakes the group, and answers as Node.
-    | AssignAsk(String, u64, u64, u64, Bytes)
+// Assign(group, place, node, incarnation, generation, signature): a signed assignment from
+// fleet@1 (RUNNER-SPEC §14.12.2), relayed by the host's Fleet link endpoint. The host verifies
+// it under its pinned Fleet key, wakes the group, and answers as Node.
+    | AssignAsk(String, u64, u64, u64, u64, Bytes)
 // Snapshot(group): the catalog snapshot of the named group's store, taken by its running
 // serving place at its Store's head while it serves (STORE-SPEC §1.2 "The catalog snapshot").
     | SnapshotAsk(String)
-// Move(group, node, incarnation, generation, claim, signature): a signed move from fleet@1
-// (RUNNER-SPEC §14.12.2), relayed as Assign is. The host verifies it, wakes the group under
-// the claim, and answers as Node.
-    | MoveAsk(String, u64, u64, u64, Bytes, Bytes)
+// Move(group, place, node, incarnation, generation, claim, signature): a signed move from
+// fleet@1 (RUNNER-SPEC §14.12.2), relayed as Assign is. The host verifies it, wakes the group
+// under the claim, and answers as Node.
+    | MoveAsk(String, u64, u64, u64, u64, Bytes, Bytes)
 // Desk(group, incarnation, pin, frame): one Store desk read frame for the group's served
 // store (RUNNER-SPEC §14.13), answered only on operator.sock. `incarnation` pins the
 // group's incarnation when present. `pin` is 0 for a new snapshot, else the pin an earlier
@@ -225,10 +225,11 @@ pub type NodeReservation: codec + send {
     capacity: u64
 }
 
-// The last assignment of `group` to this node, and the node incarnation that took it
-// (§14.12.2).
+// The last assignment of `group` to this node, the Fleet Place it names and the node
+// incarnation that took it (§14.12.2).
 pub type NodeAssignment: codec + send {
     group: String,
+    place: u64,
     incarnation: u64,
     generation: u64
 }

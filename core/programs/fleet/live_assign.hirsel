@@ -8,16 +8,19 @@ pub const GROUP_BYTES: u64 = 128
 
 const ASSIGN_RESEND_NS: u64 = 50000000
 
-const ASSIGNMENT_CONTEXT: String = "hirsel platform assignment v1"
+const ASSIGNMENT_CONTEXT: String = "hirsel platform assignment v2"
 
-const MOVE_CONTEXT: String = "hirsel platform move v1"
+const MOVE_CONTEXT: String = "hirsel platform move v2"
 
 const SIGNER_PROBE: String = "hirsel fleet assignment key"
 
-/// What the host is asked to run: `group` on `node` at its `incarnation`, at this
-/// `generation` of the group. These are the fields the signature covers.
+/// What the host is asked to run: `group` as Fleet Place `place` on `node` at its
+/// `incarnation`, at this `generation` of the group. These are the fields the signature
+/// covers, so a host takes its group's Place, and with it the Store's prefix, from the
+/// signed order alone (fleet.md FLT-10).
 pub type Order: codec + key + send {
     group: String,
+    place: u64,
     node: u64,
     incarnation: u64,
     generation: u64
@@ -40,13 +43,14 @@ pub type Signer {
     random: Random
 }
 
+/// Delivery rows keyed by Place number, as the controller's Place table is.
 pub type Deliveries {
     signer: Signer,
     table: store.Table[u64, Delivery],
-    rows: List[Option[Delivery]],
-    sent_at: List[u64],
+    rows: Map[u64, Delivery],
+    sent_at: Map[u64, u64],
     // When each Place's open move was last sent to its destination host.
-    moved_at: List[u64]
+    moved_at: Map[u64, u64]
 }
 
 fn push_u64_le(mut b: Bytes, v: u64) {
@@ -56,15 +60,16 @@ fn push_u64_le(mut b: Bytes, v: u64) {
 }
 
 /// The bytes the Fleet key signs for an order, exactly as the host rebuilds them
-/// (RUNNER-SPEC §14.12.2).
+/// (RUNNER-SPEC §14.12.2, fleet.md FLT-10).
 pub fn order_message(o: Order) -> Bytes {
     let name = string.as_bytes(o.group)
-    let mut b: Bytes = list.with_capacity(64u64 + list.len(name))
+    let mut b: Bytes = list.with_capacity(72u64 + list.len(name))
     list.append(mut b, string.as_bytes(ASSIGNMENT_CONTEXT))
     list.push(mut b, 0u8)
     push_u64_le(mut b, o.node)
     push_u64_le(mut b, o.incarnation)
     push_u64_le(mut b, o.generation)
+    push_u64_le(mut b, o.place)
     push_u64_le(mut b, list.len(name))
     list.append(mut b, name)
     b
@@ -75,12 +80,13 @@ pub fn order_message(o: Order) -> Bytes {
 /// context, then the claim's length and bytes.
 pub fn move_message(o: Order, claim: Bytes) -> Bytes {
     let name = string.as_bytes(o.group)
-    let mut b: Bytes = list.with_capacity(72u64 + list.len(name) + list.len(claim))
+    let mut b: Bytes = list.with_capacity(80u64 + list.len(name) + list.len(claim))
     list.append(mut b, string.as_bytes(MOVE_CONTEXT))
     list.push(mut b, 0u8)
     push_u64_le(mut b, o.node)
     push_u64_le(mut b, o.incarnation)
     push_u64_le(mut b, o.generation)
+    push_u64_le(mut b, o.place)
     push_u64_le(mut b, list.len(name))
     list.append(mut b, name)
     push_u64_le(mut b, list.len(claim))
@@ -125,28 +131,42 @@ pub fn delivery_open(db: store.Db, take table: store.Table[u64, Delivery], take 
     Result[Deliveries, MoveError] waits {
     let reader = store.reader(db, 1048576) ?=> |_| Storage
     let snap = store.snapshot(db)
-    let mut rows: List[Option[Delivery]] = list.new()
-    let mut sent_at: List[u64] = list.new()
-    let mut moved_at: List[u64] = list.new()
-    for i in 0u64 .. PLACES {
-        let row = store.get(reader, snap, table, i + 1) ?=> |_| Storage
-        list.push(mut rows, take row)
-        list.push(mut sent_at, 0)
-        list.push(mut moved_at, 0)
+    let mut rows: Map[u64, Delivery] = map.new()
+    let from: store.Bound[u64] = Unbounded
+    let mut stored = store.scan(reader, snap, table, take from, Unbounded) ?=> |_| Storage
+    while let Some((place, row)) = store.next(reader, mut stored) ?=> |_| Storage {
+        map.insert(mut rows, place, clone(row))
     }
-    Ok(Deliveries(signer: take signs, table: take table, rows: take rows, sent_at: take sent_at,
-        moved_at: take moved_at))
+    Ok(Deliveries(signer: take signs, table: take table, rows: take rows, sent_at: map.new(),
+        moved_at: map.new()))
 }
 
 /// The delivery of `place`, if it was ever deployed.
 pub fn delivery(d: Deliveries, place: u64) -> Option[Delivery] {
-    let i = slot(place)?
-    clone(d.rows[i])
+    match map.get(d.rows, place) {
+        Some(row) => Some(clone(row)),
+        None => None,
+    }
 }
 
-fn save_delivery(mut d: Deliveries, mut db: store.Db, i: u64, take row: Delivery) -> Result[(),
+fn delivery_places(d: Deliveries) -> List[u64] {
+    let mut out: List[u64] = list.new()
+    for (place, _) in d.rows {
+        list.push(mut out, place)
+    }
+    out
+}
+
+fn stamp(m: Map[u64, u64], place: u64) -> u64 {
+    match map.get(m, place) {
+        Some(n) => n,
+        None => 0,
+    }
+}
+
+fn save_delivery(mut d: Deliveries, mut db: store.Db, place: u64, take row: Delivery) -> Result[(),
     MoveError] waits {
-    let ran = store.run(mut db, None, (store.copy_env(d.table), i + 1, store.copy_env(row)), fn(
+    let ran = store.run(mut db, None, (store.copy_env(d.table), place, store.copy_env(row)), fn(
         mut tx, input) -> Result[(), store.Error] {
         store.put(mut tx, input.0, input.1, clone(input.2))
     }) ?=> |_| Storage
@@ -154,7 +174,7 @@ fn save_delivery(mut d: Deliveries, mut db: store.Db, i: u64, take row: Delivery
         return Error(Storage)
     }
     let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
-    d.rows[i] = Some(take row)
+    map.insert(mut d.rows, place, take row)
     Ok(())
 }
 
@@ -165,22 +185,23 @@ fn save_delivery(mut d: Deliveries, mut db: store.Db, i: u64, take row: Delivery
 /// Answers the host and the incarnation the order binds.
 pub fn deploy(mut c: Control, mut d: Deliveries, mut db: store.Db, hub: host_links.HostLinks,
     place: u64, named: Option[u64], group: String) -> Result[(u64, u64), MoveError] waits {
-    let Some(i) = slot(place) else {
+    if place == 0 {
         return Error(UnknownPlace)
     }
     let name_bytes = list.len(string.as_bytes(group))
     if name_bytes == 0 || name_bytes > GROUP_BYTES {
         return Error(GroupName)
     }
-    if let Some(_) = c.rows[i] {
+    if map.contains(c.rows, place) {
         return Error(Busy)
     }
     let (node, incarnation) = deploy_target(c, hub, named)?
-    let generation = match d.rows[i] {
+    let generation = match map.get(d.rows, place) {
         Some(earlier) => earlier.order.generation + 1,
         None => 1u64,
     }
-    let order = Order(group: clone(group), node, incarnation, generation)
+    attach_head(mut c, place)?
+    let order = Order(group: clone(group), place, node, incarnation, generation)
     let Some(take signature) = sign_bytes(d.signer, order_message(order)) else {
         return Error(Storage)
     }
@@ -189,7 +210,7 @@ pub fn deploy(mut c: Control, mut d: Deliveries, mut db: store.Db, hub: host_lin
     let row = PlaceRow(kernel: fleet_kernel.move_kernel.init_state(place, 1, node, incarnation,
         unread), head_store: None)
     let sent = Delivery(order: take order, signature: take signature, outcome: None)
-    let ran = store.run(mut db, None, (store.copy_env(c.table), i + 1, store.copy_env(row),
+    let ran = store.run(mut db, None, (store.copy_env(c.table), place, store.copy_env(row),
         store.copy_env(d.table), store.copy_env(sent)), fn(mut tx, input) -> Result[(),
         store.Error] {
         store.put(mut tx, input.0, input.1, clone(input.2))?
@@ -199,10 +220,10 @@ pub fn deploy(mut c: Control, mut d: Deliveries, mut db: store.Db, hub: host_lin
         return Error(Storage)
     }
     let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
-    c.rows[i] = Some(take row)
-    d.rows[i] = Some(take sent)
-    d.sent_at[i] = 0
-    observe(mut c, mut db, i)?
+    map.insert(mut c.rows, place, take row)
+    map.insert(mut d.rows, place, take sent)
+    map.insert(mut d.sent_at, place, 0)
+    observe(mut c, mut db, place)?
     Ok((node, incarnation))
 }
 
@@ -213,9 +234,8 @@ pub fn deploy(mut c: Control, mut d: Deliveries, mut db: store.Db, hub: host_lin
 pub fn delivery_pump(mut d: Deliveries, mut db: store.Db, mut hub: host_links.HostLinks,
     clock: Clock) -> Result[(), MoveError] waits {
     let now = host.mono_ns(clock)
-    for i in 0u64 .. PLACES {
-        let current: Option[Delivery] = clone(d.rows[i])
-        let Some(take stored) = take current else {
+    for place in delivery_places(d) {
+        let Some(take stored) = delivery(d, place) else {
             continue
         }
         let mut row = take stored
@@ -229,20 +249,21 @@ pub fn delivery_pump(mut d: Deliveries, mut db: store.Db, mut hub: host_links.Ho
             continue
         }
         if m.incarnation > row.order.incarnation {
-            let order = Order(group: clone(row.order.group), node: m.node,
+            let order = Order(group: clone(row.order.group), place, node: m.node,
                 incarnation: m.incarnation, generation: row.order.generation + 1)
             let Some(take signature) = sign_bytes(d.signer, order_message(order)) else {
                 return Error(Storage)
             }
             row = Delivery(order: take order, signature: take signature, outcome: None)
-            save_delivery(mut d, mut db, i, clone(row))?
-            d.sent_at[i] = 0
+            save_delivery(mut d, mut db, place, clone(row))?
+            map.insert(mut d.sent_at, place, 0)
         }
-        if m.incarnation != row.order.incarnation || now - d.sent_at[i] < ASSIGN_RESEND_NS {
+        if m.incarnation != row.order.incarnation || now - stamp(d.sent_at, place) <
+            ASSIGN_RESEND_NS {
             continue
         }
-        d.sent_at[i] = now
-        send(mut hub, m.node, 0, Assign(i + 1, clone(row.order), clone(row.signature)))
+        map.insert(mut d.sent_at, place, now)
+        send(mut hub, m.node, 0, Assign(place, clone(row.order), clone(row.signature)))
     }
     Ok(())
 }
@@ -256,17 +277,18 @@ pub fn delivery_pump(mut d: Deliveries, mut db: store.Db, mut hub: host_links.Ho
 pub fn move_pump(mut d: Deliveries, c: Control, mut hub: host_links.HostLinks, clock: Clock) ->
     Result[(), MoveError] {
     let now = host.mono_ns(clock)
-    for i in 0u64 .. PLACES {
-        let Some(deployed) = d.rows[i] else {
+    for place in delivery_places(d) {
+        let Some(deployed) = delivery(d, place) else {
             continue
         }
-        let Some(row) = c.rows[i] else {
+        let Some(row) = map.get(c.rows, place) else {
             continue
         }
-        if list.len(row.kernel.open_permits) == 0 || now - d.moved_at[i] < ASSIGN_RESEND_NS {
+        if list.len(row.kernel.open_permits) == 0 || now - stamp(d.moved_at, place) <
+            ASSIGN_RESEND_NS {
             continue
         }
-        d.moved_at[i] = now
+        map.insert(mut d.moved_at, place, now)
         for entry in row.kernel.outbox {
             let IssueClaim(target, inc, generation, auth) = entry.cmd else {
                 continue
@@ -277,13 +299,13 @@ pub fn move_pump(mut d: Deliveries, c: Control, mut hub: host_links.HostLinks, c
             if m.incarnation != inc || m.status != Serving {
                 continue
             }
-            let order = Order(group: clone(deployed.order.group), node: target, incarnation: inc,
-                generation)
+            let order = Order(group: clone(deployed.order.group), place, node: target,
+                incarnation: inc, generation)
             let claim = claim_envelope(auth)
             let Some(take signature) = sign_bytes(d.signer, move_message(order, claim)) else {
                 return Error(Storage)
             }
-            send(mut hub, target, 0, Move(i + 1, take order, take claim, take signature))
+            send(mut hub, target, 0, Move(place, take order, take claim, take signature))
         }
     }
     Ok(())
@@ -308,11 +330,7 @@ pub fn delivery_message(mut d: Deliveries, mut c: Control, mut db: store.Db, fro
     let Assigned(place, generation, take outcome) = take msg else {
         return Ok(())
     }
-    let Some(i) = slot(place) else {
-        return Ok(())
-    }
-    let current: Option[Delivery] = clone(d.rows[i])
-    let Some(take row) = take current else {
+    let Some(take row) = delivery(d, place) else {
         return Ok(())
     }
     if row.outcome != None || from != row.order.node || incarnation != row.order.incarnation ||
@@ -323,16 +341,16 @@ pub fn delivery_message(mut d: Deliveries, mut c: Control, mut db: store.Db, fro
         Refusal(_) => true,
         Taken => false,
     }
-    let frees = match c.rows[i] {
+    let frees = match map.get(c.rows, place) {
         Some(held) => refused && untouched(held, row.order),
         None => false,
     }
     let answered = Delivery(order: clone(row.order), signature: clone(row.signature), outcome: Some(
         take outcome))
     if !frees {
-        return save_delivery(mut d, mut db, i, take answered)
+        return save_delivery(mut d, mut db, place, take answered)
     }
-    let ran = store.run(mut db, None, (store.copy_env(c.table), i + 1, store.copy_env(d.table),
+    let ran = store.run(mut db, None, (store.copy_env(c.table), place, store.copy_env(d.table),
         store.copy_env(answered)), fn(mut tx, input) -> Result[(), store.Error] {
         let _ = store.delete(mut tx, input.0, input.1)?
         store.put(mut tx, input.2, input.1, clone(input.3))
@@ -341,8 +359,8 @@ pub fn delivery_message(mut d: Deliveries, mut c: Control, mut db: store.Db, fro
         return Error(Storage)
     }
     let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
-    c.rows[i] = None
-    d.rows[i] = Some(take answered)
+    let _ = map.remove(mut c.rows, place)
+    map.insert(mut d.rows, place, take answered)
     Ok(())
 }
 

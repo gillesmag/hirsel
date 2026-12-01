@@ -12,6 +12,7 @@ fn refused_of(r: platform.Refused) -> Refused {
         FrontConfig(_) => Failed("invalid front configuration"),
         WrongIncarnation(_) => Failed("signed for another incarnation of this node"),
         Stale(_) => Failed("a stale assignment generation"),
+        Place(_) => Failed("the group or the Place is recorded under another Place"),
     }
 }
 

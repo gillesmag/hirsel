@@ -5,8 +5,8 @@
 pub fn link_asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Request] waits {
     match operator.decode_ask(body) {
         Some(NodeAsk) => asked(mut h, conn, body, now),
-        Some(AssignAsk(_, _, _, _, _)) => asked(mut h, conn, body, now),
-        Some(MoveAsk(_, _, _, _, _, _)) => asked(mut h, conn, body, now),
+        Some(AssignAsk(..)) => asked(mut h, conn, body, now),
+        Some(MoveAsk(..)) => asked(mut h, conn, body, now),
         _ => {
             refuse(mut h, conn, DeniedClass, "the Fleet link listener answers only its relay")
             list.new()
@@ -151,10 +151,10 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
             answer_observation(mut h, conn, take observed)
         },
         // An assignment launches, so it waits for the reconciled inventory as a deploy does.
-        AssignAsk(_, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
+        AssignAsk(_, _, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
             "the host is reconciling with the launcher"),
-        AssignAsk(group, node, incarnation, generation, sig) => {
-            let observed = match assign_turn(mut h, Assignment(group: clone(group), node,
+        AssignAsk(group, place, node, incarnation, generation, sig) => {
+            let observed = match assign_turn(mut h, Assignment(group: clone(group), place, node,
                 incarnation, generation), sig) {
                 Ok(take assigned_launches) => {
                     for launch in assigned_launches {
@@ -166,11 +166,11 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
             }
             answer_observation(mut h, conn, take observed)
         },
-        MoveAsk(_, _, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
+        MoveAsk(_, _, _, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
             "the host is reconciling with the launcher"),
-        MoveAsk(group, node, incarnation, generation, claim, sig) => {
-            let observed = match move_turn(mut h, Assignment(group: clone(group), node, incarnation,
-                generation), claim, sig) {
+        MoveAsk(group, place, node, incarnation, generation, claim, sig) => {
+            let observed = match move_turn(mut h, Assignment(group: clone(group), place, node,
+                incarnation, generation), claim, sig) {
                 Ok(take moved_launches) => {
                     for launch in moved_launches {
                         list.push(mut out, clone(launch))

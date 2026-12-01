@@ -15,8 +15,9 @@
 //
 // Every verb is one authenticated roster datagram. Datagrams may be lost, repeated
 // or reordered, so each handler is idempotent by `(place, attempt)`.
-pub const PLACES: u64 = 2
-
+//
+// A Place is named by its Fleet Place number, a u64 above 0 that the controller never
+// reuses (fleet.md FLT-10). Nothing here holds a fixed table of Places.
 const RESEND_NS: u64 = 2000000
 
 // A worker repeats its report at this period, and at once after durable progress.
@@ -29,7 +30,8 @@ pub type Wire: codec + key + send = MoveClaim(u64, fleet_kernel.move_kernel.Clai
     | MoveOpened(u64, fleet_kernel.move_kernel.Id16) | MoveReport(u64, u64) | Assign(u64, Order,
     Bytes) | Assigned(u64, u64, Outcome) | Move(u64, Order, Bytes, Bytes)
 
-/// Where one Place's Store lives and how a host opens it.
+/// Where a host opens Places' Stores: `bucket` is the Fleet's bucket at its root prefix, and
+/// Place P's Store is `place_store(bucket, P)`.
 pub type PlaceBucket {
     net: Net,
     bucket: std.object.Bucket,
@@ -108,6 +110,13 @@ pub fn place_store(root: std.object.Bucket, place: u64) -> std.object.Bucket {
         bucket: clone(root.bucket), prefix: take prefix, style: root.style)
 }
 
+/// Place `place`'s Store in the Fleet bucket `at`, opened as `at` is.
+pub fn place_at(at: PlaceBucket, place: u64) -> PlaceBucket {
+    PlaceBucket(net: at.net, bucket: place_store(at.bucket, place), access: clone(at.access),
+        key: secret.share(at.key), lanes: at.lanes, op_ms: at.op_ms, share: at.share, sizes: clone(
+        at.sizes))
+}
+
 // A Place this host serves: the writer it opened and the head pair that open installed.
 type Held {
     db: store.Db,
@@ -123,10 +132,11 @@ type Held {
 pub type Worker {
     controller: u64,
     tasks: Tasks,
-    buckets: List[PlaceBucket],
-    held: List[Option[Held]],
-    // The last permit the head refused for each Place.
-    refused: List[Option[fleet_kernel.move_kernel.Id16]],
+    fleet: PlaceBucket,
+    // The Places this host serves, by Place number.
+    held: Map[u64, Held],
+    // The last permit the head refused, by Place number.
+    refused: Map[u64, fleet_kernel.move_kernel.Id16],
     // Period of this host's own head read for each Place it holds.
     check_ns: u64,
     // Place slots this host offers, and its durable commits in this incarnation.
@@ -134,13 +144,6 @@ pub type Worker {
     progress: u64,
     reported: Option[u64],
     reported_at: u64
-}
-
-pub fn slot(place: u64) -> Option[u64] {
-    if place == 0 || place > PLACES {
-        return None
-    }
-    Some(place - 1)
 }
 
 /// Best-effort send. The transport is lossy, so a failed send is one more loss.
@@ -169,39 +172,28 @@ pub fn place_client(at: PlaceBucket, tasks: Tasks, clock: Clock, random: Random)
         deadline) ?=> |take problem| Remote(take problem))
 }
 
-/// A worker that holds no Place. `buckets` names the Store of each Place slot,
-/// `slots` is the number of Places this host offers to hold (FLT-4 capacity), and
-/// `check_ns` is how often it reads the head of a Place it holds.
-pub fn open_worker(controller: u64, slots: u64, tasks: Tasks, take buckets: List[PlaceBucket],
-    check_ns: u64) -> Result[Worker, MoveError] {
-    if list.len(buckets) != PLACES {
-        return Error(UnknownPlace)
-    }
-    let mut held: List[Option[Held]] = list.new()
-    let mut refused: List[Option[fleet_kernel.move_kernel.Id16]] = list.new()
-    for _ in 0u64 .. PLACES {
-        list.push(mut held, None)
-        list.push(mut refused, None)
-    }
-    Ok(Worker(controller, tasks, buckets: take buckets, held: take held, refused: take refused,
-        check_ns, slots, progress: 0, reported: None, reported_at: 0))
+/// A worker that holds no Place. `fleet` is the Fleet's bucket, in which Place P's Store is
+/// the prefix `<prefix>place/<P>/`, `slots` is the number of Places this host offers to hold
+/// (FLT-4 capacity), and `check_ns` is how often it reads the head of a Place it holds.
+pub fn open_worker(controller: u64, slots: u64, tasks: Tasks, take fleet: PlaceBucket,
+    check_ns: u64) -> Worker {
+    Worker(controller, tasks, fleet: take fleet, held: map.new(), refused: map.new(), check_ns,
+        slots, progress: 0, reported: None, reported_at: 0)
 }
 
 /// The head pair under which this host serves `place`.
 pub fn holding(w: Worker, place: u64) -> Option[fleet_kernel.move_kernel.HeadPair] {
-    let i = slot(place)?
-    match w.held[i] {
+    match map.get(w.held, place) {
         Some(h) => Some(h.pair),
         None => None,
     }
 }
 
-fn open_place(w: Worker, i: u64, clock: Clock, random: Random, create: bool, take auth: Option[
+fn open_place(w: Worker, place: u64, clock: Clock, random: Random, create: bool, take auth: Option[
     store.ClaimAuth]) -> Result[store.Db, store.Error] waits {
-    let client = place_client(w.buckets[i], w.tasks, clock, random)?
-    let authority = store.object_authority(take client, "bucket", w.buckets[i].op_ms)
-    let mut opening = store.writer_opening(Bucket(w.buckets[i].lanes), w.buckets[i].share,
-        w.buckets[i].sizes)
+    let client = place_client(place_at(w.fleet, place), w.tasks, clock, random)?
+    let authority = store.object_authority(take client, "bucket", w.fleet.op_ms)
+    let mut opening = store.writer_opening(Bucket(w.fleet.lanes), w.fleet.share, w.fleet.sizes)
     opening.settings.create = Some(create)
     opening.claim_auth = take auth
     Ok(store.open_authority(w.tasks, take authority, clock, random, opening) ?=> |store.Refusal(
@@ -218,36 +210,30 @@ fn place_schema(mut db: store.Db) -> Result[lease_directory.DirectoryHandles[u64
 }
 
 // Record an opened writer as this host's tenure of the Place.
-fn hold(mut w: Worker, i: u64, take db: store.Db, take part: lease_directory.DirectoryHandles[u64],
-    session: lease_directory.DirSession, attempt: Option[fleet_kernel.move_kernel.Id16],
+fn hold(mut w: Worker, place: u64, take db: store.Db, take part: lease_directory.DirectoryHandles[
+    u64], session: lease_directory.DirSession, attempt: Option[fleet_kernel.move_kernel.Id16],
     clock: Clock, random: Random) -> Result[fleet_kernel.move_kernel.HeadPair, MoveError] waits {
     let claim = store.claim_of(db) ?=> |_| Storage
     let Some(pair) = claim_pair(claim) else {
         return Error(Storage)
     }
-    let head = place_client(w.buckets[i], w.tasks, clock, random) ?=> |_| Storage
-    w.held[i] = Some(Held(db: take db, head: take head, part: take part, session, pair, attempt,
-        checked_at: host.mono_ns(clock)))
+    let head = place_client(place_at(w.fleet, place), w.tasks, clock, random) ?=> |_| Storage
+    map.insert(mut w.held, place, Held(db: take db, head: take head, part: take part, session, pair,
+        attempt, checked_at: host.mono_ns(clock)))
     w.progress += 1
     Ok(pair)
 }
 
-fn held_count(w: Worker) -> u64 {
-    let mut count: u64 = 0
-    for h in w.held {
-        if let Some(_) = h {
-            count += 1
-        }
+// Stop serving a Place. The writer is closed without a claim on the head.
+fn drop_place(mut w: Worker, place: u64) waits {
+    if let Some(take old) = map.remove(mut w.held, place) {
+        close_held(take old)
     }
-    count
 }
 
-// Stop serving a Place. The writer is closed without a claim on the head.
-fn drop_place(mut w: Worker, i: u64) waits {
-    if let Some(take old) = replace(mut w.held[i], None) {
-        let Held(db: take db, ..) = take old
-        let _ = store.close(take db)
-    }
+fn close_held(take old: Held) waits {
+    let Held(db: take db, ..) = take old
+    let _ = store.close(take db)
 }
 
 /// Create a Place's Store from this host as its first holder. Answers the head
@@ -255,13 +241,13 @@ fn drop_place(mut w: Worker, i: u64) waits {
 pub fn worker_genesis(mut w: Worker, clock: Clock, random: Random, place: u64,
     cfg: lease_directory.DirectoryConfig, min_key: u64, max_key: u64) -> Result[
     fleet_kernel.move_kernel.HeadPair, MoveError] waits {
-    let Some(i) = slot(place) else {
+    if place == 0 {
         return Error(UnknownPlace)
     }
-    if let Some(_) = w.held[i] {
+    if map.contains(w.held, place) {
         return Error(Busy)
     }
-    let mut db = open_place(w, i, clock, random, true, None) ?=> |_| Storage
+    let mut db = open_place(w, place, clock, random, true, None) ?=> |_| Storage
     let part = place_schema(mut db)?
     let now = std.clock.boot_ns(clock)
     let ran = store.run(mut db, None, (store.copy_env(part), cfg, min_key, max_key, now), fn(mut tx,
@@ -272,7 +258,7 @@ pub fn worker_genesis(mut w: Worker, clock: Clock, random: Random, place: u64,
         return Error(Storage)
     }
     let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
-    hold(mut w, i, take db, take part, done.value, None, clock, random)
+    hold(mut w, place, take db, take part, done.value, None, clock, random)
 }
 
 // What one writer open under a claim came to.
@@ -281,12 +267,11 @@ type Takeover = Serving | Unopened | Refused(store.Claim, Option[store.Origin])
 // Open the Place's Store under `auth` and take it over. The open is the conditioned
 // claim: Store installs epoch + 1 only over the claim's expected pair. One transaction
 // then bumps the directory epoch, which starts the D4 quarantine.
-fn take_over(mut w: Worker, clock: Clock, random: Random, i: u64,
+fn take_over(mut w: Worker, clock: Clock, random: Random, place: u64,
     auth: fleet_kernel.move_kernel.ClaimAuth) -> Result[Takeover, MoveError] waits {
-    let mut db = match open_place(w, i, clock, random, false, Some(head_auth(auth))) {
+    let mut db = match open_place(w, place, clock, random, false, Some(head_auth(auth))) {
         Ok(take opened) => take opened,
-        Error(Superseded(take actual, take origin)) => return Ok(Refused(take actual,
-            take origin)),
+        Error(Superseded(take actual, take origin)) => return Ok(Refused(take actual, take origin)),
         Error(_) => return Ok(Unopened),
     }
     let part = place_schema(mut db)?
@@ -299,18 +284,18 @@ fn take_over(mut w: Worker, clock: Clock, random: Random, i: u64,
         return Error(Storage)
     }
     let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
-    let _ = hold(mut w, i, take db, take part, done.value, Some(auth.attempt), clock, random)?
+    let _ = hold(mut w, place, take db, take part, done.value, Some(auth.attempt), clock, random)?
     Ok(Serving)
 }
 
 // The destination becomes holder under the claim it was handed.
-fn claim_place(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, random: Random, i: u64,
-    auth: fleet_kernel.move_kernel.ClaimAuth) -> Result[Option[(store.Claim, Option[store.Origin])],
-    MoveError] waits {
+fn claim_place(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, random: Random,
+    place: u64, auth: fleet_kernel.move_kernel.ClaimAuth) -> Result[Option[(store.Claim, Option[
+    store.Origin])], MoveError] waits {
     let mut reopen = false
-    if let Some(h) = w.held[i] {
+    if let Some(h) = map.get(w.held, place) {
         if h.attempt == Some(auth.attempt) {
-            send(mut hub, w.controller, 0, MoveOpened(i + 1, auth.attempt))
+            send(mut hub, w.controller, 0, MoveOpened(place, auth.attempt))
             return Ok(None)
         }
         if Some(h.pair) != auth.expect {
@@ -318,16 +303,20 @@ fn claim_place(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, rando
         }
         reopen = true
     }
-    if w.refused[i] == Some(auth.attempt) || (!reopen && held_count(w) >= w.slots) {
+    let refused_before = match map.get(w.refused, place) {
+        Some(attempt) => attempt == auth.attempt,
+        None => false,
+    }
+    if refused_before || (!reopen && map.len(w.held) >= w.slots) {
         return Ok(None)
     }
     // A recovery permit names this host's own pair: it reopens under the permit.
-    drop_place(mut w, i)
-    match take_over(mut w, clock, random, i, auth)? {
-        Serving => send(mut hub, w.controller, 0, MoveOpened(i + 1, auth.attempt)),
+    drop_place(mut w, place)
+    match take_over(mut w, clock, random, place, auth)? {
+        Serving => send(mut hub, w.controller, 0, MoveOpened(place, auth.attempt)),
         Unopened => (),
         Refused(take actual, take origin) => {
-            w.refused[i] = Some(auth.attempt)
+            map.insert(mut w.refused, place, auth.attempt)
             return Ok(Some((take actual, take origin)))
         },
     }
@@ -339,21 +328,21 @@ fn claim_place(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, rando
 // names that attempt, continues the pair it read under the same attempt (FLT-2
 // "Takeover recovery"). `auth.expect` is only what the controller last read.
 fn continue_place(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, random: Random,
-    i: u64, auth: fleet_kernel.move_kernel.ClaimAuth) -> Result[(), MoveError] waits {
-    if let Some(h) = w.held[i] {
+    place: u64, auth: fleet_kernel.move_kernel.ClaimAuth) -> Result[(), MoveError] waits {
+    if let Some(h) = map.get(w.held, place) {
         if Some(h.pair) != auth.expect {
-            send(mut hub, w.controller, 0, MoveOpened(i + 1, auth.attempt))
+            send(mut hub, w.controller, 0, MoveOpened(place, auth.attempt))
         }
         return Ok(())
     }
-    if held_count(w) >= w.slots {
+    if map.len(w.held) >= w.slots {
         return Ok(())
     }
-    let Ok(take reader) = place_client(w.buckets[i], w.tasks, clock, random) else {
+    let Ok(take reader) = place_client(place_at(w.fleet, place), w.tasks, clock, random) else {
         return Ok(())
     }
     let mut client = take reader
-    let Ok((_, seen)) = place_head(mut client, None, w.buckets[i].op_ms) else {
+    let Ok((_, seen)) = place_head(mut client, None, w.fleet.op_ms) else {
         return Ok(())
     }
     let Some(origin) = seen.origin else {
@@ -364,13 +353,14 @@ fn continue_place(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, ra
     }
     let own = fleet_kernel.move_kernel.ClaimAuth(expect: Some(seen.pair), attempt: auth.attempt,
         class: Continue)
-    if let Serving = take_over(mut w, clock, random, i, own)? {
-        send(mut hub, w.controller, 0, MoveOpened(i + 1, auth.attempt))
+    if let Serving = take_over(mut w, clock, random, place, own)? {
+        send(mut hub, w.controller, 0, MoveOpened(place, auth.attempt))
     }
     Ok(())
 }
 
-/// Open `place` as a serving launch's move envelope allows (RUNNER-SPEC §14.6): under the
+/// Open `place`, the Place the host recorded from the group's signed order (fleet.md FLT-10),
+/// as a serving launch's move envelope allows (RUNNER-SPEC §14.6): under the
 /// `Permit` or `Continue` claim it carries and under nothing else. A launch with an empty
 /// envelope, or one that carries `Adopt`, opens nothing, so this host serves nothing of
 /// the Place. A refused open answers the head that refused it, the pair and ORIGIN the
@@ -378,7 +368,7 @@ fn continue_place(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, ra
 pub fn worker_launch(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, random: Random,
     place: u64, envelope: Bytes) -> Result[Option[(store.Claim, Option[store.Origin])],
     MoveError] waits {
-    let Some(i) = slot(place) else {
+    if place == 0 {
         return Error(UnknownPlace)
     }
     let Some(auth) = envelope_claim(envelope) else {
@@ -387,7 +377,7 @@ pub fn worker_launch(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock,
     if auth.class == Adopt {
         return Ok(None)
     }
-    claim_place(mut w, mut hub, clock, random, i, auth)
+    claim_place(mut w, mut hub, clock, random, place, auth)
 }
 
 fn lookup(db: store.Db, h: lease_directory.DirectoryHandles[u64], key: u64) -> Result[Option[
@@ -425,17 +415,14 @@ pub fn worker_message(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock
         return Ok(())
     }
     if let MoveClaim(place, auth, incarnation) = msg {
-        let Some(i) = slot(place) else {
-            return Ok(())
-        }
-        if from != w.controller || incarnation != host_links.local_incarnation(hub) {
+        if place == 0 || from != w.controller || incarnation != host_links.local_incarnation(hub) {
             return Ok(())
         }
         match auth.class {
             Permit => {
-                let _ = claim_place(mut w, mut hub, clock, random, i, auth)?
+                let _ = claim_place(mut w, mut hub, clock, random, place, auth)?
             },
-            Continue => continue_place(mut w, mut hub, clock, random, i, auth)?,
+            Continue => continue_place(mut w, mut hub, clock, random, place, auth)?,
             Adopt => (),
         }
     }
@@ -448,12 +435,10 @@ pub fn worker_message(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock
 pub fn worker_place(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, from: u64,
     incarnation: u64, nonce: u64, msg: host_links.PlaceWire) -> Result[(), MoveError] waits {
     if let PlaceOp(place, epoch, op) = msg {
-        let Some(i) = slot(place) else {
-            return Ok(())
-        }
         let mut reply: host_links.OpResult = NotHolder
-        let mut lost = false
-        if let Some(mut h) = w.held[i] {
+        if let Some(take held) = map.remove(mut w.held, place) {
+            let mut h = take held
+            let mut lost = false
             if h.pair.epoch == epoch {
                 match run_op(mut h.db, h.part, h.session, std.clock.boot_ns(clock), op) {
                     Ok(take answer) => {
@@ -464,10 +449,13 @@ pub fn worker_place(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, 
                     },
                 }
             }
+            if lost {
+                close_held(take h)
+            } else {
+                map.insert(mut w.held, place, take h)
+            }
         }
-        if lost {
-            drop_place(mut w, i)
-        } else if let Granted(_) = reply {
+        if let Granted(_) = reply {
             w.progress += 1
         }
         let _ = host_links.place_send_to(mut hub, from, incarnation, nonce, PlaceReply(place, epoch,
@@ -486,19 +474,27 @@ pub fn worker_poll(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock) -
         w.reported_at = now
         send(mut hub, w.controller, 0, MoveReport(w.slots, w.progress))
     }
-    for i in 0u64 .. PLACES {
+    let mut places: List[u64] = list.new()
+    for (place, _) in w.held {
+        list.push(mut places, place)
+    }
+    let op_ms = w.fleet.op_ms
+    for place in places {
+        let Some(take held) = map.remove(mut w.held, place) else {
+            continue
+        }
+        let mut h = take held
         let mut lost = false
-        let op_ms = w.buckets[i].op_ms
-        if let Some(mut h) = w.held[i] {
-            if now - h.checked_at >= w.check_ns {
-                h.checked_at = now
-                if let Ok((_, seen)) = place_head(mut h.head, None, op_ms) {
-                    lost = seen.pair != h.pair
-                }
+        if now - h.checked_at >= w.check_ns {
+            h.checked_at = now
+            if let Ok((_, seen)) = place_head(mut h.head, None, op_ms) {
+                lost = seen.pair != h.pair
             }
         }
         if lost {
-            drop_place(mut w, i)
+            close_held(take h)
+        } else {
+            map.insert(mut w.held, place, take h)
         }
     }
     Ok(())

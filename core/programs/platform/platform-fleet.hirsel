@@ -18,8 +18,10 @@ type NodeRow: codec + send {
 }
 
 // The last assignment fleet@1 made of a group to this node (§14.12.2): its generation is
-// the floor every later assignment of the group must pass.
+// the floor every later assignment of the group must pass, and its `place` is the Fleet
+// Place the group is for as long as the catalog holds the group (fleet.md FLT-10).
 type AssignmentRow: codec + send {
+    place: u64,
     incarnation: u64,
     generation: u64
 }
@@ -41,9 +43,11 @@ pub type Reservation: send {
     capacity: u64
 }
 
-// An assignment of `group` to this node, as fleet@1 signs it (§14.12.2).
+// An assignment of `group` as Fleet Place `place` to this node, as fleet@1 signs it
+// (§14.12.2, fleet.md FLT-10).
 pub type Assignment: send {
     group: String,
+    place: u64,
     node: u64,
     incarnation: u64,
     generation: u64
@@ -158,7 +162,7 @@ fn node_view(h: Host) -> Result[operator.Answer, Refused] waits {
     let first: store.Bound[String] = Unbounded
     let mut made = st(store.scan(reader, snap, h.t.assignments, take first, Unbounded))?
     while let Some((name, a)) = st(store.next(reader, mut made))? {
-        list.push(mut assignments, operator.NodeAssignment(group: string.from(name),
+        list.push(mut assignments, operator.NodeAssignment(group: string.from(name), place: a.place,
             incarnation: a.incarnation, generation: a.generation))
     }
     Ok(NodeAnswer(operator.Node(enrolled: enrolled(h), incarnation: h.node.incarnation,
@@ -166,7 +170,7 @@ fn node_view(h: Host) -> Result[operator.Answer, Refused] waits {
         reservations: take reservations, assignments: take assignments, seed: pinned_seed(h))))
 }
 
-const ASSIGNMENT_CONTEXT: String = "hirsel platform assignment v1"
+const ASSIGNMENT_CONTEXT: String = "hirsel platform assignment v2"
 
 fn push_u64_le(mut b: Bytes, v: u64) {
     for i in 0u64 .. 8u64 {
@@ -174,18 +178,20 @@ fn push_u64_le(mut b: Bytes, v: u64) {
     }
 }
 
-// The bytes fleet@1 signs for an assignment (§14.12.2): the context, a zero byte, then
-// node, incarnation and generation as u64 little-endian, the group name's length as u64
-// little-endian, and the name's UTF-8 bytes. The context keeps a signature over any other
-// fleet message from verifying as an assignment.
+// The bytes fleet@1 signs for an assignment (§14.12.2, fleet.md FLT-10): the context, a zero
+// byte, then node, incarnation, generation and place as u64 little-endian, the group name's
+// length as u64 little-endian, and the name's UTF-8 bytes. The context keeps a signature over
+// any other fleet message, or over the layout without `place`, from verifying as an
+// assignment.
 pub fn assignment_message(a: Assignment) -> Bytes {
     let name = string.as_bytes(a.group)
-    let mut b: Bytes = list.with_capacity(64u64 + list.len(name))
+    let mut b: Bytes = list.with_capacity(72u64 + list.len(name))
     list.append(mut b, string.as_bytes(ASSIGNMENT_CONTEXT))
     list.push(mut b, 0u8)
     push_u64_le(mut b, a.node)
     push_u64_le(mut b, a.incarnation)
     push_u64_le(mut b, a.generation)
+    push_u64_le(mut b, a.place)
     push_u64_le(mut b, list.len(name))
     list.append(mut b, name)
     b
@@ -210,19 +216,20 @@ fn assign_turn(mut h: Host, a: Assignment, sig: Bytes) -> Result[List[launcher.R
     accept(mut h, a, list.new())
 }
 
-const MOVE_CONTEXT: String = "hirsel platform move v1"
+const MOVE_CONTEXT: String = "hirsel platform move v2"
 
 // The bytes fleet@1 signs for a move of a group to this node (§14.12.2): as
 // `assignment_message`, under its own context, followed by the claim's length as u64
 // little-endian and the claim's bytes.
 pub fn move_message(a: Assignment, claim: Bytes) -> Bytes {
     let name = string.as_bytes(a.group)
-    let mut b: Bytes = list.with_capacity(72u64 + list.len(name) + list.len(claim))
+    let mut b: Bytes = list.with_capacity(80u64 + list.len(name) + list.len(claim))
     list.append(mut b, string.as_bytes(MOVE_CONTEXT))
     list.push(mut b, 0u8)
     push_u64_le(mut b, a.node)
     push_u64_le(mut b, a.incarnation)
     push_u64_le(mut b, a.generation)
+    push_u64_le(mut b, a.place)
     push_u64_le(mut b, list.len(name))
     list.append(mut b, name)
     push_u64_le(mut b, list.len(claim))
@@ -400,6 +407,29 @@ fn move_turn(mut h: Host, a: Assignment, claim: Bytes, sig: Bytes) -> Result[Lis
     accept(mut h, a, clone(claim))
 }
 
+// The Place another group of this host's catalog holds as `place`, which `group` then cannot
+// take (fleet.md FLT-10 "One Place per group, one group per Place").
+fn place_taken(tx: store.Tx, t: Tables, group: String, place: u64) -> Result[bool, Refused] {
+    let mut rows = store.range(tx, t.assignments, Unbounded, Unbounded) ?=> |e| Store(take e)
+    while let Some((k, a)) = st(store.next_in(tx, mut rows))? {
+        if a.place == place && k != group {
+            return Ok(true)
+        }
+    }
+    Ok(false)
+}
+
+// The Fleet Place the catalog recorded for `group` from its first accepted order, or None
+// when no order for it was accepted (fleet.md FLT-10). The group's Store is the prefix
+// `place/<P>/` of the Fleet's bucket.
+pub fn group_place(h: Host, group: String) -> Result[Option[u64], Refused] waits {
+    let reader = st(store.reader(h.db, 0u64))?
+    match st(store.get(reader, store.snapshot(h.db), h.t.assignments, group))? {
+        Some(a) => Ok(Some(a.place)),
+        None => Ok(None),
+    }
+}
+
 // A verified assignment. `claim` is the move's claim, or empty when the group was not
 // moved: the launch this assignment starts opens under exactly that.
 fn accept(mut h: Host, a: Assignment, claim: Bytes) -> Result[List[launcher.Request],
@@ -410,9 +440,12 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes) -> Result[List[launcher.Requ
     if a.incarnation != h.node.incarnation {
         return Error(WrongIncarnation(h.node.incarnation))
     }
+    if a.place == 0u64 {
+        return Error(Missing("place"))
+    }
     let mut out: List[launcher.Request] = list.new()
     let now_s = h.clock_s
-    let row = AssignmentRow(incarnation: a.incarnation, generation: a.generation)
+    let row = AssignmentRow(place: a.place, incarnation: a.incarnation, generation: a.generation)
     let made = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(a.group), store.copy_env(row), store.copy_env(
@@ -424,7 +457,18 @@ fn accept(mut h: Host, a: Assignment, claim: Bytes) -> Result[List[launcher.Requ
             if let Some(_) = found.retiring {
                 return Error(Retiring)
             }
-            if let Some(prior) = st(store.fetch(tx, call_env.3 .assignments, call_env.0))? {
+            // One Place per group, one group per Place: checked before the generation floor,
+            // so a refused order consumes no generation.
+            let recorded = st(store.fetch(tx, call_env.3 .assignments, call_env.0))?
+            if let Some(prior) = recorded {
+                if prior.place != call_env.1 .place {
+                    return Error(Place(prior.place))
+                }
+            }
+            if place_taken(tx, call_env.3, call_env.0, call_env.1 .place)? {
+                return Error(Place(call_env.1 .place))
+            }
+            if let Some(prior) = recorded {
                 if prior.generation > call_env.1 .generation {
                     return Error(Stale(prior.generation))
                 }
