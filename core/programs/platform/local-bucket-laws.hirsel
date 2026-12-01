@@ -244,6 +244,147 @@ fn test_local_bucket_streamed(parent: Dir, clock: Clock, random: Random, tasks: 
     run_local_bucket_law(parent, clock, random, tasks, net, true)
 }
 
+// A `platform.local` host over the catalog in `dir` whose sessions live in the loopback
+// bucket, signing with `key`.
+fn bucket_host(dir: Dir, endpoint: String, key: Secret, clock: Clock, random: Random, tasks: Tasks,
+    net: Net) -> Result[local.Local, local.Refused] waits {
+    let lanes = std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
+    let spot = std.object.Bucket(endpoint: string.from(endpoint), aws_region: "us-east-1",
+        bucket: "local-s1", prefix: "", style: Path)
+    let creds = std.cred.from_secret("AKIALOCALS1", secret.share(key), "")
+    let lb = local.local_bucket(spot, take creds, lanes, "bucket", 15000u64)
+    let settings = local.Settings(shards: None, backing: Some(BucketBacking(take lb)),
+        place_bytes: Some(33554432u64), units: Some(1u64), sessions: Some(2u64), journal: Some(
+        stream_binding(None)), host: platform.settings(Some(4u64), Some(60000u64)))
+    let cfg = local.Config(root: dir, options: bucket_law_options(lanes), factory: local.factory(
+        keeping_place), seed: (), tasks: tasks, clock: clock, random: random, net: net, watch: None)
+    local.local(local.doorway(), take settings, take cfg)
+}
+
+fn keys_under(keys: List[String], id: u64) -> List[String] {
+    let mut lead = local.name_of(id)
+    string.push(mut lead, "/")
+    let mut out: List[String] = list.new()
+    for k in keys {
+        if string.starts_with(k, lead) {
+            list.push(mut out, string.from(k))
+        }
+    }
+    out
+}
+
+const DELETE_LAW_SESSIONS: u64 = 3
+
+fn run_bucket_delete_law(dir: Dir, endpoint: String, key: Secret, clock: Clock, random: Random,
+    tasks: Tasks, net: Net) -> Result[(), String] waits {
+    // Three sessions with their stores in the bucket.
+    let take first = match bucket_host(dir, endpoint, key, clock, random, tasks, net) {
+        Ok(take l) => take l,
+        Error(Failed(take why)) => return Error("L4: the first host did not start: \(why)"),
+        Error(Full) => return Error("L4: the first host was refused Full"),
+        Error(_) => return Error("L4: the first host did not start"),
+    }
+    let mut ids: List[u64] = list.new()
+    for i in 0u64 .. DELETE_LAW_SESSIONS {
+        let unseeded: local.Seed = fn(mut _db: store.Db) -> Result[(), String] {
+            Ok(())
+        }
+        let mut name = string.from("delete-")
+        string.push_u64(mut name, i)
+        match local.create(local.door(first), string.into_bytes(take name), take unseeded) {
+            Ok(id) => list.push(mut ids, id),
+            Error(_) => {
+                let _ = local.stop(take first)
+                return Error("L4: create on the Bucket host failed")
+            },
+        }
+    }
+    let _ = local.stop(take first)
+    let before = list_bucket_keys(net, tasks, clock, random, endpoint, secret.share(key))
+    // A host the bucket refuses commits each removal and deletes nothing: the state of a
+    // host lost after the removal's commit and before its first erase.
+    let wrong = result.unwrap(secret.seal(string.into_bytes(string.from(
+        "local-s1-bucket-secret-key-111111")), "kdf"))
+    let Ok(take cut) = bucket_host(dir, endpoint, wrong, clock, random, tasks, net) else {
+        return Error("L4: the cut host did not start")
+    }
+    for id in ids {
+        if let Error(_) = local.delete(local.door(cut), id) {
+            let _ = local.stop(take cut)
+            return Error("L4: a delete whose store could not be reached was refused")
+        }
+    }
+    let _ = local.stop(take cut)
+    // Session i then loses its first i objects, as a host lost after i erases leaves it; the
+    // last loses every object, as a host lost before it reported the deletion done.
+    let spot = std.object.Bucket(endpoint: string.from(endpoint), aws_region: "us-east-1",
+        bucket: "local-s1", prefix: "", style: Path)
+    let creds = std.cred.from_secret("AKIALOCALS1", secret.share(key), "")
+    let mut client = result.unwrap(std.object.start(net, tasks, take spot, take creds, None, System,
+        clock, random, std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
+        std.clock.deadline_after_ms(host.mono_ns(clock), 15000u64)))
+    let mut partly = false
+    for i in 0u64 .. list.len(ids) {
+        let held = keys_under(before, ids[i])
+        let n = list.len(held)
+        if n < 2u64 {
+            return Error("L4: a session's store has fewer than two objects to cut between")
+        }
+        let cut_at = if i + 1u64 == list.len(ids) {
+            n
+        } else {
+            order.min(i, n - 1u64)
+        }
+        if cut_at > 0u64 && cut_at < n {
+            partly = true
+        }
+        for j in 0u64 .. cut_at {
+            result.unwrap(std.object.erase(mut client, held[j], std.clock.deadline_after_ms(
+                host.mono_ns(clock), 15000u64)))
+        }
+    }
+    let _ = take client
+    if !partly {
+        return Error("L4: no session was cut in the middle of its deletion")
+    }
+    // The next host finishes every deletion at its start.
+    let Ok(take resumed) = bucket_host(dir, endpoint, key, clock, random, tasks, net) else {
+        return Error("L4: the resuming host did not start")
+    }
+    let _ = local.stop(take resumed)
+    let after = list_bucket_keys(net, tasks, clock, random, endpoint, secret.share(key))
+    for id in ids {
+        if list.len(keys_under(after, id)) != 0u64 {
+            return Error("L4: a deleted session's prefix was not empty after the restart")
+        }
+    }
+    Ok(())
+}
+
+// L4, the Delete clause (RUNNER-SPEC §14.5 "Removing a group", step 3; launch.md
+// "`remove`"): a host lost at any point of a Bucket store's deletion (before its first
+// erase, after some of them, after all of them) leaves the deletion owed, and the next host
+// ends with nothing under the session's prefix.
+@test
+fn test_local_bucket_delete_resumes(parent: Dir, clock: Clock, random: Random, tasks: Tasks,
+    net: Net) -> Result[(), String] waits {
+    let (take listener, at) = result.unwrap(host.listen(net, std.net.localhost(0u16), 64u16))
+    let key = result.unwrap(secret.seal(string.into_bytes(string.from(
+        "local-s1-bucket-secret-key-000000")), "kdf"))
+    let service = std.sim.s3.Loopback(bucket: "local-s1", access_key: "AKIALOCALS1",
+        aws_region: "us-east-1", root: secret.share(key), exists_status: 412u16,
+        max_body: 16777216u64)
+    let s3_task = task.spawn(tasks, bytes 16777216u64, LocalS3Loopback(listener: take listener,
+        service: take service, clock: clock), serve_local_s3)
+    let mut dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let dir = result.unwrap(host.mkdtemp(parent, mut dir_name))
+    let outcome = run_bucket_delete_law(dir, loopback_endpoint(at.port), key, clock, random, tasks,
+        net)
+    let _ = task.cancel_join(take s3_task)
+    let _ = std.dir.remove_all(parent, dir_name)
+    outcome
+}
+
 fn fill(n: u64, v: u8) -> Bytes {
     let mut b: Bytes = list.with_capacity(n)
     for _ in 0u64 .. n {

@@ -250,6 +250,22 @@ Accepts a `u64` in seconds from 1 through 18446744073. Defaults to 86400 seconds
 
 Protects recently published code objects during collection. Reachable or reserved objects remain protected at any age.
 
+<a id="host-places-key-bytes"></a>
+
+## `host.places.key_bytes`
+
+Accepts a `u64` in bytes from 1 through 4294967295. Defaults to 256 bytes.
+
+Bounds the application key of `places.ensure`. A longer key is refused `Full(KeyBytes(n))` before the catalog is read.
+
+<a id="host-places-seed-bytes"></a>
+
+## `host.places.seed_bytes`
+
+Accepts a `u64` in bytes from 1 through 4294967295. Defaults to 65536 bytes.
+
+Bounds the seed of `places.ensure`. A longer seed is refused `Full(SeedBytes(n))` before the catalog is read.
+
 <a id="host-recording-retention-days"></a>
 
 ## `host.recording.retention_days`

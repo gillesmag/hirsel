@@ -168,12 +168,6 @@ type DueKey {
     name: String
 }
 
-// What a retirement left behind (§14.5 step 3).
-pub type Retired: codec + send {
-    workdir: String,
-    disposition: Disposition
-}
-
 // Wall time for the due index, monotonic time for backoff and the Ready reset.
 pub type Now: send {
     wall_ms: u64,
@@ -3057,6 +3051,11 @@ fn finish_retire(mut h: Host, grp: launcher.Group, now: Now, mut out: List[
     }
     let _ = map.remove(mut h.vol, name)
     list.push(mut out, Close(clone(grp)))
+    if let Some(class) = g.class {
+        if class_ending(h, class) {
+            let _ = class_drive(mut h, class, mut out)
+        }
+    }
     retry_queue(mut h, now, mut out)
 }
 
@@ -3144,14 +3143,6 @@ pub fn unload(mut h: Host, name: String) -> Result[List[launcher.Request], Refus
     let mut out: List[launcher.Request] = list.new()
     list.push(mut out, Stop(child_of(name, g.incarnation, r.gen)))
     Ok(take out)
-}
-
-pub fn retirement(h: Host, name: String) -> Option[Retired] waits {
-    match store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.retired,
-        name) {
-        Ok(Some(r)) => Some(r),
-        _ => None
-    }
 }
 
 pub fn status(h: Host) -> Status waits {

@@ -30,7 +30,7 @@ fn decide_on(mut r: Rig, d: Bytes, take diff: launcher.Grants, take verdict: ope
         Some(AwaitDecision(x)) => x,
         _ => operator.Decision(gate_toolchain: None, tree: None, root: None, stage: AdmissionStage,
             grants: launcher.no_grants(), approvals: None, migration: None,
-            triggers: operator.no_triggers()),
+            triggers: operator.no_triggers(), classes: list.new()),
     }
     shown.grants = take diff
     decide_with(mut r, d, take shown, take verdict)

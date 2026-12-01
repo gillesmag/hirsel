@@ -2349,7 +2349,10 @@ tables so the publisher can read and settle after activation.
 
 ### Place classes
 
-*Specified 2026-12-01. Nothing in this section is built.*
+*Specified 2026-12-01. The host catalog's part is built: `ensure`, `remove`, `list`, the
+drain of a live child, and the retirement of a class and of its Hub. Not built: the class
+line of a deploy, the `places` grant a Hub holds, the Front's Place route, and `retire:
+Delete` in a class line.*
 
 A **Place class** lets one group, the **Hub**, register Places from code. The operator
 approves the class once, in the Hub's deploy decision. Each Place of the class is a
@@ -2557,7 +2560,8 @@ removes a class without that decision. On approval the host:
    `Error(Gone)`;
 2. retires each child by the steps of `remove`, resuming after a restart, until the class
    index is empty;
-3. removes the class row, and for a Hub retirement then retires the Hub.
+3. once every retiring child's rows are gone, removes the class row, and for a Hub
+   retirement then retires the Hub.
 
 The children end before the Hub does. A refusal leaves the class, its children and the
 Hub as they were.

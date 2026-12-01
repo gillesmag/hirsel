@@ -15,7 +15,9 @@ pub opaque type Tables {
     usage: store.Table[String, Usage],
     config: store.Table[u64, LiveLimits],
     meta: store.Table[u64, Meta],
-    retired: store.Table[String, Retired],
+    // Stores whose deletion a `Delete` retirement owes, by group name, each with its workdir
+    // (§14.5 "Removing a group", step 3).
+    deleting: store.Table[String, String],
     // Source blobs by group incarnation and SHA-256 (launch.md "Source by content").
     blobs: store.Table[Bytes, Bytes],
     node: store.Table[u64, NodeRow],
@@ -53,7 +55,7 @@ pub fn declare_tables(mut d: store.Declare) -> Result[Tables, store.Error] {
         usage: declared(mut d, "platform.usage", std.codec.key_string(), std.codec.of())?,
         config: declared(mut d, "platform.config", std.codec.key_u64(), std.codec.of())?,
         meta: declared(mut d, "platform.meta", std.codec.key_u64(), std.codec.of())?,
-        retired: declared(mut d, "platform.retired", std.codec.key_string(), std.codec.of())?,
+        deleting: declared(mut d, "platform.deleting", std.codec.key_string(), std.codec.of())?,
         blobs: declared(mut d, "platform.blobs", std.codec.key_bytes(), std.codec.of_bytes())?,
         node: declared(mut d, "platform.node", std.codec.key_u64(), std.codec.of())?,
         assignments: declared(mut d, "platform.assignments", std.codec.key_string(),

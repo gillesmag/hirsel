@@ -28,3 +28,117 @@ fn test_la9_retire_exact_incarnation(c: Clock, rnd: Random, tasks: Tasks) -> Res
     }
     Ok(())
 }
+
+// The names whose store deletion the host owes, in its order, joined by commas.
+fn owed(r: Rig) -> String waits {
+    let mut out = string.new()
+    for d in must(deletions(r.h), "deletions") {
+        if out != "" {
+            string.push(mut out, ",")
+        }
+        string.push(mut out, d.name)
+    }
+    out
+}
+
+// L4, the Delete clause over the catalog (RUNNER-SPEC §14.5 "Removing a group", step 3): a
+// `Delete` retirement owes its store's deletion from the commit that removes the rows, and
+// not before the child has drained. The debt outlives every host restart until the deletion
+// is reported done, so a host lost at any point of the deletion deletes again. No group is
+// added under the name while its old store is owed, and `Keep` owes nothing.
+@test
+fn retire_delete_owed_until_done(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 3u64)
+    add(mut r, "g", "t")
+    add(mut r, "k", "t")
+    op_wake(mut r, "g")
+    let serving = last(r, "g")
+    let retiring = must(remove(mut r.h, "g", Delete), "retire g")
+    pump(mut r, take retiring)
+    expect(owed(r) == "", "L4: a store was owed its deletion while its child still ran")
+    finish(mut r, serving, Code(0i32), None)
+    expect(gone_row(r.h, "g") && owed(r) == "g", "L4: a drained Delete retirement owes no deletion")
+    let kept = must(remove(mut r.h, "k", Keep), "retire k")
+    pump(mut r, take kept)
+    expect(gone_row(r.h, "k") && owed(r) == "g", "L4: a Keep retirement owes a deletion")
+    let mut again = restart(take r, 3u64)
+    expect(owed(again) == "g", "L4: a restart forgot an unfinished deletion")
+    let spec = NewGroup(name: "g", tenant: "t", workdir: "g", author: Trusted,
+        listen: "127.0.0.1:0", front: None, store: string.new(), memory: None, assembly: image(),
+        activation: 1u64, args: list.new(), record: None)
+    match add_group(mut again.h, spec) {
+        Error(Retiring) => (),
+        _ => fail("L4: a group was added over a store still owed its deletion"),
+    }
+    let _ = must(store_deleted(mut again.h, "g"), "store_deleted")
+    let mut last_run = restart(take again, 3u64)
+    expect(owed(last_run) == "", "L4: a finished deletion was owed again after a restart")
+    add(mut last_run, "g", "t")
+    Ok(())
+}
+
+fn class_is_gone(mut r: Rig) -> bool waits {
+    match class_end(mut r.h, repos()) {
+        Error(Unknown) => true,
+        _ => false
+    }
+}
+
+// L4, the cascade (launch.md "Retiring the Hub or a class", RUNNER-SPEC §14.5 "Removing a
+// class"): a Hub's retirement holds for a decision that states its class and the class's
+// registered children. From the approval's commit every operation on the class answers
+// `Gone`, each child is retired by the steps of `remove`, and the class row and then the
+// Hub go only after the last child's rows, across host restarts. A host lost right after
+// a class was marked ending goes on from the class index at its start.
+@test
+fn retire_hub_ends_classes_first(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = class_rig(c, rnd, 3u32)
+    expect(is_created(ensure_of(mut r, "r-1", "seed-a"), PLACE_R1), "cascade: no cold child")
+    expect(is_created(ensure_of(mut r, "r-2", "seed-a"), PLACE_R2), "cascade: no live child")
+    let serving = start_child(mut r, PLACE_R2)
+    let hub = must(subject_of(r.h, "hub"), "hub subject")
+    let d = request_id(50)
+    send(mut r, 50, RetireAsk(clone(d), clone(hub)))
+    match status_of(mut r, d) {
+        Some(AwaitDecision(x)) => expect(list.len(x.classes) == 1u64 && x.classes[0u64].param ==
+            "repos" && x.classes[0u64].children == 2u32,
+            "cascade: the decision did not state the class and its two children"),
+        _ => fail("cascade: a Hub's retirement was not held for a decision"),
+    }
+    expect(listed(r, None, 10u32) == "r-2=\(PLACE_R2),r-1=\(PLACE_R1)",
+        "cascade: a held retirement changed the class")
+    let _ = decide_on(mut r, d, launcher.no_grants(), Approve(runner.fate.none()))
+    expect(is_gone(ensure_of(mut r, "r-3", "seed-a")) && listed(r, None, 10u32) == "refused",
+        "cascade: an ending class answered an operation")
+    expect(!has_group(r, PLACE_R1), "cascade: a cold child was not removed")
+    expect(has_group(r, PLACE_R2) && has_group(r, "hub"),
+        "cascade: the Hub or a live child went before the child drained")
+    let Some(RetiringPhase) = status_of(mut r, d) else {
+        fail("cascade: the approved retirement is not retiring")
+    }
+    let mut again = restart(take r, 4u64)
+    expect(has_group(again, PLACE_R2) && has_group(again, "hub"),
+        "cascade: a restart ended the Hub before its child drained")
+    finish(mut again, serving, Code(0i32), None)
+    expect(!has_group(again, PLACE_R2), "cascade: the drained child's rows remain")
+    expect(!has_group(again, "hub"), "cascade: the Hub did not go after its last child")
+    expect(class_is_gone(mut again), "cascade: the class row outlived its Hub")
+    let Some(RetiredPhase) = status_of(mut again, d) else {
+        fail("cascade: the retirement did not finish")
+    }
+    // A class marked ending and a host lost before any child was retired.
+    let mut s = class_rig(c, rnd, 3u32)
+    expect(is_created(ensure_of(mut s, "r-1", "seed-a"), PLACE_R1), "cascade: no child to drop")
+    let marked = {
+        let t = view s.h.t
+        store.run(mut s.h.db, None, store.copy_env(t), fn(mut tx, tables) -> Result[u64, Refused] {
+            end_classes(mut tx, tables, "hub", None, Dropped)
+        })
+    }
+    let _ = must(decided(mut s.h, take marked), "mark the class ending")
+    let mut resumed = restart(take s, 4u64)
+    expect(!has_group(resumed, PLACE_R1), "cascade: a restart did not retire an ending class's child")
+    expect(class_is_gone(mut resumed), "cascade: a dropped class's row stayed after its last child")
+    expect(has_group(resumed, "hub"), "cascade: a dropped class took its Hub with it")
+    Ok(())
+}

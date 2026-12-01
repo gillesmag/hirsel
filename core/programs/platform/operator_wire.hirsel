@@ -7,6 +7,10 @@ fn one[T](take x: T) -> List[T] {
     xs
 }
 
+fn one_class(param: String, children: u32) -> List[ClassCount] {
+    one(ClassCount(param: string.from(param), children: children))
+}
+
 fn attempt() -> launcher.Attempt {
     launcher.Attempt(hi: 0x0102030405060708u64, lo: 0x1112131415161718u64)
 }
@@ -153,8 +157,8 @@ fn operator_vectors() -> Result[(), ()] {
         hex_bytes(b"aa")), root: None, stage: PreparedStage, grants: launcher.Grants(added: one(
         "Clock"), dropped: one("Dir=a")), approvals: None, migration: Some(Migration(
         digest: hex_bytes(b"bb"), changes: one("t"))), triggers: runner.TriggerReport(
-        rows: list.new(), unmatched: one(hex_bytes(b"03")))))),
-        "0000000010000000212121212121212121212121212121210100000067030000000000000001000000010000000109000000000000000100000001000000aa00000000010000000100000005000000436c6f636b01000000050000004469723d61000000000100000001000000bb01000000010000007400000000010000000100000003") &&
+        rows: list.new(), unmatched: one(hex_bytes(b"03"))), classes: one_class("repos", 3u32)))),
+        "0000000010000000212121212121212121212121212121210100000067030000000000000001000000010000000109000000000000000100000001000000aa00000000010000000100000005000000436c6f636b01000000050000004469723d61000000000100000001000000bb0100000001000000740000000001000000010000000301000000050000007265706f7303000000") &&
         ok
     ok = vector_answer(NeedAnswer(hex_bytes(b"21212121212121212121212121212121"), attempt(), one(
         GroupKey(hex_bytes(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))),

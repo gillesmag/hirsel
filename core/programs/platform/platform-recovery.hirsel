@@ -868,6 +868,8 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
             let _ = launch_dirty(mut h, name, true, mut out)
         }
     }
+    // An ending class goes on from its index (launch.md "Retiring the Hub or a class").
+    let _ = classes_drive(mut h, None, mut out)
     for g in readable {
         let _ = wake_cause(mut h, g.name, Arrival, now, mut out)
     }

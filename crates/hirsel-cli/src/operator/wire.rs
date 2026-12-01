@@ -1,5 +1,5 @@
 //! Value codec field types used by the generated operator bindings.
-use super::{EntryLine, LifecycleEvent, NodeAssignment, NodeReservation, Workload};
+use super::{ClassCount, EntryLine, LifecycleEvent, NodeAssignment, NodeReservation, Workload};
 use crate::launcher::session::{Reader, Wire, Writer, get_roots, put_roots};
 use std::io;
 
@@ -83,6 +83,7 @@ macro_rules! list {
 list!(EntryLine);
 list!(NodeReservation);
 list!(NodeAssignment);
+list!(ClassCount);
 
 macro_rules! bounded_list {
     ($element:ty, $limit:expr) => {

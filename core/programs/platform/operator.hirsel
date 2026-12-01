@@ -343,9 +343,17 @@ pub type Migration: codec + send {
     changes: List[String]
 }
 
+// A Place class the decision ends, by the Hub's entry parameter, and its registered
+// children (launch.md "Retiring the Hub or a class").
+pub type ClassCount: codec + send {
+    param: String,
+    children: u32
+}
+
 // What a held request awaits the operator's decision on (launch.md "Self-editing"): the
 // source tree's digest (None for an attested or publication input), the H its law gate ran
 // against (None when ungated), the stage, and each fact, where an empty part is clear.
+// `classes` names each Place class that approving ends.
 pub type Decision: codec + send {
     gate_toolchain: Option[Bytes],
     tree: Option[Bytes],
@@ -354,7 +362,8 @@ pub type Decision: codec + send {
     grants: launcher.Grants,
     approvals: Option[Approvals],
     migration: Option[Migration],
-    triggers: runner.TriggerReport
+    triggers: runner.TriggerReport,
+    classes: List[ClassCount]
 }
 
 pub fn decision_bytes(d: Decision) -> Bytes {

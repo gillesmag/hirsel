@@ -29,6 +29,7 @@ pub(super) fn decision_json(decision: &Decision) -> serde_json::Value {
         "approvals": approvals,
         "migration": migration,
         "triggers": triggers,
+        "classes": decision.classes.iter().map(|c| serde_json::json!({"param": c.param, "children": c.children})).collect::<Vec<_>>(),
     })
 }
 

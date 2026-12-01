@@ -28,8 +28,16 @@ fn propose_retirement(mut h: Host, conn: u64, ask: operator.Ask, d: Bytes,
         return
     }
     let input: operator.Input = PublicationInput(clone(subject.assembly))
-    let facts = decision_of(input, None, RetirementStage, launcher.no_grants(),
+    let mut facts = decision_of(input, None, RetirementStage, launcher.no_grants(),
         operator.no_triggers())
+    // Retiring a Hub ends its classes: the decision states each and its children.
+    facts.classes = match class_counts(h, subject.name) {
+        Ok(take counts) => take counts,
+        Error(e) => {
+            refuse(mut h, conn, class_of(e), refused_text(e))
+            return
+        },
+    }
     let row = RequestRow(begin: take canonical, group: group_of(subject.name, subject.generation),
         input: take input, attempt: launcher.Attempt(hi: 0, lo: 0), deadline_ms: 0, status: Held(
         take facts), approved: launcher.no_grants(), admission_plan: None, prepared_plan: None,
@@ -64,14 +72,69 @@ fn approve_retirement(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, mu
     let mut row: RequestRow = clone(proposal)
     row.status = Done(RetiringPhase)
     let held = (store.copy_env(h.t), store.copy_env(d), take row)
-    match remove_turn(mut h, subject.name, Keep, held, fn(mut tx, env) -> Result[(), store.Error] {
-        store.put(mut tx, env.0 .requests, env.1, env.2)
-    }) {
-        Ok(take requests) => {
-            for req in requests {
-                list.push(mut out, clone(req))
+    // A Hub: the approval's commit marks its classes ending, and the Hub is retired after
+    // the last of their children (launch.md "Retiring the Hub or a class").
+    let marked = {
+        let hub = (store.copy_env(h.t), store.copy_env(d), store.copy_env(held.2), string.from(
+            subject.name))
+        store.run(mut h.db, None, hub, fn(mut tx, env) -> Result[u64, Refused] {
+            let classes = end_classes(mut tx, env.0, env.3, None, WithHub)?
+            if classes != 0u64 {
+                st(store.put(mut tx, env.0 .requests, env.1, env.2))?
             }
-        },
-        Error(e) => fail_request(mut h, d, class_of(e), refused_text(e)),
+            Ok(classes)
+        })
     }
+    let sent: Result[(), Refused] = match decided(mut h, take marked) {
+        Ok(0u64) => match remove_turn(mut h, subject.name, Keep, held, fn(mut tx, env) -> Result[(),
+            store.Error] {
+            store.put(mut tx, env.0 .requests, env.1, env.2)
+        }) {
+            Ok(take requests) => {
+                for req in requests {
+                    list.push(mut out, clone(req))
+                }
+                Ok(())
+            },
+            Error(take e) => Error(take e),
+        },
+        Ok(_) => classes_drive(mut h, Some(string.from(subject.name)), mut out),
+        Error(take e) => Error(take e),
+    }
+    if let Error(e) = sent {
+        fail_request(mut h, d, class_of(e), refused_text(e))
+    }
+}
+
+// A store a `Delete` retirement owes its deletion (§14.5 step 3).
+pub type Deletion: send {
+    name: String,
+    workdir: String
+}
+
+// The stores whose deletion is owed, in name order (§14.5 step 3). A `Delete` retirement
+// commits its entry with the removal of the group's rows, so a crash at any point of the
+// deletion leaves the entry for the next start, and deleting again is harmless.
+pub fn deletions(h: Host) -> Result[List[Deletion], Refused] waits {
+    let reader = result.unwrap(store.reader(h.db, 0u64))
+    let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.deleting, Unbounded,
+        Unbounded))?
+    let mut out: List[Deletion] = list.new()
+    while let Some((name, workdir)) = st(store.next(reader, mut rows))? {
+        list.push(mut out, Deletion(name: string.from(name), workdir: string.from(workdir)))
+    }
+    Ok(take out)
+}
+
+// The store of `name` is gone: nothing of it is left to delete, so its entry goes.
+pub fn store_deleted(mut h: Host, name: String) -> Result[(), Refused] waits {
+    let done = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(t), string.from(name)), fn(mut tx, env) ->
+            Result[(), Refused] {
+            let _ = st(store.delete(mut tx, env.0 .deleting, env.1))?
+            Ok(())
+        })
+    }
+    decided(mut h, take done)
 }

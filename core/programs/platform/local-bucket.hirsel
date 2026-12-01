@@ -75,6 +75,40 @@ fn share_bucket_with_prefix(b: LocalBucket, take prefix: String) -> LocalBucket 
         level: string.from(b.level), op_ms: b.op_ms)
 }
 
+// Erases every object under the session prefix of `b`, and says whether a listing came back
+// empty. Each round lists from the start and erases what it lists, so objects another run
+// already erased cost nothing and a run cut anywhere is finished by running again.
+fn erase_session_objects(tasks: Tasks, net: Net, clock: Clock, random: Random, b: LocalBucket) ->
+    bool waits {
+    let place = std.object.Bucket(endpoint: string.from(b.endpoint), aws_region: string.from(
+        b.aws_region), bucket: string.from(b.bucket), prefix: string.from(b.prefix),
+        style: bucket_style(b.path_style))
+    let credentials = std.cred.from_secret(string.from(b.access_key_id), secret.share(b.secret),
+        string.from(b.session_token))
+    let Ok(take started) = std.object.start(net, tasks, take place, take credentials, None, System,
+        clock, random, bucket_lane_config(b), std.clock.deadline_after_ms(host.mono_ns(clock),
+        b.op_ms)) else {
+        return false
+    }
+    let mut client = take started
+    loop {
+        let mut entries: List[std.object.Entry] = list.with_capacity(std.object.LIST_PAGE_MAX)
+        let Ok(_) = std.object.list(mut client, "", "", mut entries, std.clock.deadline_after_ms(
+            host.mono_ns(clock), b.op_ms)) else {
+            return false
+        }
+        if list.len(entries) == 0u64 {
+            return true
+        }
+        for e in entries {
+            let Ok(_) = std.object.erase(mut client, std.object.key_text(e.key),
+                std.clock.deadline_after_ms(host.mono_ns(clock), b.op_ms)) else {
+                return false
+            }
+        }
+    }
+}
+
 // platform.local is a local operator on a namespace no Fleet manages, so each
 // launch adopts the head it finds (STORE-SPEC §12.3 "ClaimAuth"): class Adopt,
 // no expected pair, and a fresh attempt per launch.

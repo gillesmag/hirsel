@@ -265,6 +265,24 @@ pub const PUBLICATION_GRACE: Number = Number {
     omitted: "",
     effect: "Protects recently published code objects during collection. Reachable or reserved objects remain protected at any age.",
 };
+pub const PLACE_KEY_BYTES: Number = Number {
+    key: "host.places.key_bytes",
+    unit: "bytes",
+    min: 1,
+    max: u32::MAX as u64,
+    default: Some(crate::host_v1::DEFAULT_PLACE_KEY_BYTES),
+    omitted: "",
+    effect: "Bounds the application key of `places.ensure`. A longer key is refused `Full(KeyBytes(n))` before the catalog is read.",
+};
+pub const PLACE_SEED_BYTES: Number = Number {
+    key: "host.places.seed_bytes",
+    unit: "bytes",
+    min: 1,
+    max: u32::MAX as u64,
+    default: Some(crate::host_v1::DEFAULT_PLACE_SEED_BYTES),
+    omitted: "",
+    effect: "Bounds the seed of `places.ensure`. A longer seed is refused `Full(SeedBytes(n))` before the catalog is read.",
+};
 pub const REMOTE_DOWN_S: Number = Number {
     key: "host.remote.down_s",
     unit: "seconds",
@@ -569,6 +587,8 @@ pub const NUMERIC: &[Number] = &[
     HEALTHY_RESET,
     INTERVAL,
     PUBLICATION_GRACE,
+    PLACE_KEY_BYTES,
+    PLACE_SEED_BYTES,
     RETENTION,
     REMOTE_DOWN_S,
     REMOTE_MISSING_S,

@@ -1428,10 +1428,7 @@ fn wake_probe_bound(c: Clock, rnd: Random) -> Result[(), ()] waits {
     pump(mut t, take out)
     expect(gone_row(t.h, "a"), "L45: the retired group's rows remain")
     expect(gens(t, "b") == two(1u64, 2u64), "L45: retiring the failing group did not free its slot")
-    match retirement(t.h, "a") {
-        Some(Retired(disposition: Delete, ..)) => (),
-        _ => fail("L45: the retirement's disposition was not recorded"),
-    }
+    expect(owed(t) == "a", "L45: the retirement's disposition was not recorded")
     Ok(())
 }
 

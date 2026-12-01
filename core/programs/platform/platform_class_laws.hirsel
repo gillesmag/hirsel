@@ -88,6 +88,20 @@ fn has_group(r: Rig, name: String) -> bool waits {
     }
 }
 
+// Starts the child `place` for real: the launcher takes a listener for it, as it holds one
+// for every group it starts, and an operator wake starts its first generation.
+fn start_child(mut r: Rig, place: String) -> launcher.Child waits {
+    let Ok(Some(g)) = group_row(r.h, place) else {
+        fail("class law: the child has no row")
+    }
+    let mut bind: List[launcher.Request] = list.new()
+    list.push(mut bind, Bind(group_of(place, g.incarnation), string.new()))
+    pump(mut r, take bind)
+    op_wake(mut r, place)
+    expect(is_dirty(r, place, 1u64), "class law: the child did not start")
+    last(r, place)
+}
+
 // `ensure` (launch.md "Identity", "`ensure`"): the child's name is the spec's HMAC of its
 // key, a second `ensure` answers `Exists` with the same PlaceKey and commits nothing, another
 // seed answers `Conflict`, a class at its bound answers `Full(Class(n))` and changes
@@ -132,8 +146,9 @@ fn class_ensure_one_child_per_key(c: Clock, rnd: Random) -> Result[(), ()] waits
 // `remove` (launch.md "`remove`", "A removed key is gone for good"): from the commit that
 // removes a cold child or marks a live one retiring, `ensure` of its key answers `Gone`, no
 // group is created under its name again, across a host restart, `list` no longer names it,
-// and its class and tenant charges are free for another key. A repeated `remove` and a
-// `remove` of a key never ensured answer Ok and commit nothing.
+// and its class and tenant charges are free for another key. A live child's rows wait for
+// its drain, which a host restart goes on with, and go at `Retired`. A repeated `remove`
+// and a `remove` of a key never ensured answer Ok and commit nothing.
 @test
 fn class_gone_is_final(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = class_rig(c, rnd, 1u32)
@@ -158,17 +173,12 @@ fn class_gone_is_final(c: Clock, rnd: Random) -> Result[(), ()] waits {
     // The class bound is 1 and the tenant's is the Hub and one child: both were released.
     expect(is_created(ensure_of(mut r, "r-2", "seed-a"), PLACE_R2),
         "remove: a cold child's charges were not released")
-    // A live child: its wake row is Dirty, so `remove` marks it retiring.
-    let live = {
-        let t = view r.h.t
-        store.run(mut r.h.db, None, store.copy_env(t), fn(mut tx, tables) -> Result[(), Refused] {
-            st(store.put(mut tx, tables.wake, PLACE_R2, WakeRow(wake: Dirty(1u64), gen: 1u64)))
-        })
-    }
-    let _ = must(decided(mut r.h, take live), "mark the child live")
-    let Ok(_) = place_remove(mut r.h, repos(), string.as_bytes("r-2")) else {
+    // A live child: `remove` marks it retiring and asks the launcher to drain it.
+    let serving = start_child(mut r, PLACE_R2)
+    let Ok(take draining) = place_remove(mut r.h, repos(), string.as_bytes("r-2")) else {
         fail("remove: a live child was not marked retiring")
     }
+    pump(mut r, take draining)
     expect(has_group(r, PLACE_R2), "remove: a live child's row did not wait for its drain")
     expect(is_gone(ensure_of(mut r, "r-2", "seed-a")), "remove: a retiring key was not Gone")
     expect(listed(r, None, 10u32) == "", "list: names a retiring child")
@@ -180,5 +190,11 @@ fn class_gone_is_final(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(is_gone(ensure_of(mut again, "r-2", "seed-a")),
         "remove: a retiring key came back after a restart")
     expect(listed(again, None, 10u32) == "r-3=\(PLACE_R3)", "list: not the one live child")
+    expect(has_group(again, PLACE_R2), "remove: a restart dropped a child that had not drained")
+    finish(mut again, serving, Code(0i32), None)
+    expect(!has_group(again, PLACE_R2), "remove: a drained child's rows remain")
+    expect(is_gone(ensure_of(mut again, "r-2", "seed-a")), "remove: a drained key came back")
+    expect(is_dirty(again, PLACE_R2, 1u64) == false && listed(again, None, 10u32) ==
+        "r-3=\(PLACE_R3)", "remove: the drain changed the class's other child")
     Ok(())
 }

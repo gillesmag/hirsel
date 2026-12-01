@@ -86,6 +86,7 @@ fn terminal_and_document_choose_identical_wire_bytes() {
                     earliest_due: 1,
                 }],
             },
+            classes: vec![],
         },
     };
     let hash = [0x56; 32];

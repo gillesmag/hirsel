@@ -116,6 +116,10 @@ fn retire_rows(mut tx: store.Tx, t: Tables, name: String, disposition: Dispositi
     if let Some(_) = g.retiring {
         return Error(Retiring)
     }
+    // A class ends before its Hub does (launch.md "Retiring the Hub or a class").
+    if list.len(hub_classes(tx, t, name)?) != 0u64 {
+        return Error(Denied("the group holds a Place class"))
+    }
     let Some(w) = st(store.fetch(tx, t.wake, name))? else {
         return Error(Unknown)
     }
@@ -163,6 +167,10 @@ fn add_group_rows(mut tx: store.Tx, t: Tables, spec: NewGroup, restore: Option[(
     RestoredLaunch)], class: Option[ClassId]) -> Result[GroupRow, Refused] {
     if let Some(_) = st(store.fetch(tx, t.groups, spec.name))? {
         return Error(Exists)
+    }
+    // A store still owed its deletion would lose the new group's writes to it.
+    if let Some(_) = st(store.fetch(tx, t.deleting, spec.name))? {
+        return Error(Retiring)
     }
     check_front_registration(tx, t, spec.listen, spec.front)?
     let mut u = usage_of(tx, t, spec.tenant)?
@@ -226,7 +234,7 @@ pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
         record: clone(spec.record), packages: list.new(), source: None, class: None)
     let groups: std.codec.Codec[GroupRow] = std.codec.of()
     let wakes: std.codec.Codec[WakeRow] = std.codec.of()
-    let retirements: std.codec.Codec[Retired] = std.codec.of()
+    let workdirs: std.codec.Codec[String] = std.codec.of()
     let dirty_wake = encoded_len(wakes, WakeRow(wake: Dirty(max), gen: max))?
     let clean_wake = encoded_len(wakes, WakeRow(wake: Clean(Some(max)), gen: max))?
     let mut total = store.resident_row_bytes(name_key, encoded_len(groups, g)?)
@@ -236,8 +244,8 @@ pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
         std.codec.of_u64(), max)?))?
     total = int.checked_add(total, store.resident_row_bytes(encoded_key_len(due_key(), DueKey(
         at: max, name: string.from(spec.name))), encoded_len(std.codec.of_u8(), 0u8)?))?
-    int.checked_add(total, store.resident_row_bytes(name_key, encoded_len(retirements, Retired(
-        workdir: string.from(spec.workdir), disposition: Delete))?))
+    int.checked_add(total, store.resident_row_bytes(name_key, encoded_len(workdirs,
+        string.from(spec.workdir))?))
 }
 
 fn st[T](take r: Result[T, store.Error]) -> Result[T, Refused] {
@@ -286,6 +294,9 @@ fn drop_rows(mut tx: store.Tx, t: Tables, name: String, g: GroupRow, due: Option
         u.groups -= 1u64
     }
     if dirty {
+        if let Some(class) = g.class {
+            child_drained(mut tx, t, class)?
+        }
         let _ = st(store.delete(mut tx, t.dirty, name))?
         let mut meta = meta_of(tx, t)?
         meta.dirty -= 1u64
@@ -293,8 +304,10 @@ fn drop_rows(mut tx: store.Tx, t: Tables, name: String, g: GroupRow, due: Option
         u.live -= 1u64
     }
     st(store.put(mut tx, t.usage, g.tenant, u))?
-    st(store.put(mut tx, t.retired, name, Retired(workdir: string.from(g.workdir),
-        disposition: disposition)))
+    match disposition {
+        Keep => Ok(()),
+        Delete => st(store.put(mut tx, t.deleting, name, string.from(g.workdir))),
+    }
 }
 
 fn restored_launch(assembly: Bytes, activation: u64, selected_activation: u64,

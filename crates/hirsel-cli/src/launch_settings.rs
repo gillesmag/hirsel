@@ -52,6 +52,8 @@ pub(crate) struct HostPolicy {
     pub healthy_reset: u64,
     pub interval: u64,
     pub publication_grace: u64,
+    pub place_key_bytes: u64,
+    pub place_seed_bytes: u64,
 }
 impl HostPolicy {
     pub fn resolve(
@@ -67,6 +69,7 @@ impl HostPolicy {
         let operator = file.and_then(|f| f.operator.as_ref());
         let restart = file.and_then(|f| f.restart.as_ref());
         let gc = file.and_then(|f| f.gc.as_ref());
+        let places = file.and_then(|f| f.places.as_ref());
         let policy = Self {
             admission_ms: number(ADMISSION_MS, operator.and_then(|s| s.admission_ms))?,
             cutover_pause_ms: number(CUTOVER_PAUSE_MS, operator.and_then(|s| s.cutover_pause_ms))?,
@@ -85,6 +88,8 @@ impl HostPolicy {
             healthy_reset: number(HEALTHY_RESET, restart.and_then(|s| s.healthy_reset))?,
             interval: number(INTERVAL, gc.and_then(|s| s.interval))?,
             publication_grace: number(PUBLICATION_GRACE, gc.and_then(|s| s.publication_grace))?,
+            place_key_bytes: number(PLACE_KEY_BYTES, places.and_then(|s| s.key_bytes))?,
+            place_seed_bytes: number(PLACE_SEED_BYTES, places.and_then(|s| s.seed_bytes))?,
         };
         if policy.backoff_first > policy.max {
             return Err("host.restart.backoff_first exceeds host.restart.max".into());
@@ -97,7 +102,7 @@ impl HostPolicy {
         Ok(policy)
     }
 
-    pub fn bootstrap_arguments(self) -> [u64; 14] {
+    pub fn bootstrap_arguments(self) -> [u64; 16] {
         [
             self.admission_ms,
             self.cutover_pause_ms,
@@ -113,6 +118,8 @@ impl HostPolicy {
             self.workload_page,
             self.event_retention,
             self.event_page,
+            self.place_key_bytes,
+            self.place_seed_bytes,
         ]
     }
 }

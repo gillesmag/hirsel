@@ -20,9 +20,13 @@ pub type ClassLine: send {
     prefix: String
 }
 
+// Why a class is ending: a deploy dropped it, or its Hub is retired after it.
+type ClassEnd: codec + send = Dropped | WithHub
+
 // `count` is the registered children, charged by the commit that creates one and released
-// by the commit that marks it retiring. `ending` is set by the class's own retirement, from
-// which every operation answers `PlaceGone`.
+// by the commit that marks it retiring. `draining` is the children marked retiring whose
+// rows have not gone yet. `ending` is set by the class's own retirement, from which every
+// operation answers `PlaceGone`; the row goes once `count` and `draining` are both 0.
 type ClassRow: codec + send {
     template: Bytes,
     grants: List[String],
@@ -32,7 +36,8 @@ type ClassRow: codec + send {
     retire: Disposition,
     prefix: String,
     secret: Bytes,
-    ending: bool
+    draining: u32,
+    ending: Option[ClassEnd]
 }
 
 type ChildKey {
@@ -214,7 +219,7 @@ fn live_class(tx: store.Tx, t: Tables, class: ClassId) -> Result[ClassRow, Place
     let Some(c) = place_store(store.fetch(tx, t.classes, class))? else {
         return Error(Declined(PlaceGone))
     }
-    if c.ending {
+    if let Some(_) = c.ending {
         return Error(Declined(PlaceGone))
     }
     Ok(c)
@@ -222,7 +227,7 @@ fn live_class(tx: store.Tx, t: Tables, class: ClassId) -> Result[ClassRow, Place
 
 // Records an approved class line (launch.md "The class line"). A new class takes `secret`,
 // 32 bytes the caller drew from the host's `Random`. A class that exists keeps its secret
-// and its children, and takes the line's other facts.
+// and its children, and takes the line's other facts. An ending class takes no line.
 pub fn class_approve(mut h: Host, class: ClassId, line: ClassLine, secret: Bytes) -> Result[(),
     Refused] waits {
     let r = class_approve_turn(mut h, class, line, secret)
@@ -253,11 +258,14 @@ fn class_approve_turn(mut h: Host, class: ClassId, line: ClassLine, secret: Byte
             let mut row = ClassRow(template: clone(env.1 .template), grants: clone(env.1 .grants),
                 children: env.1 .children, count: 0u32, memory: env.1 .memory,
                 retire: env.1 .retire, prefix: string.from(env.1 .prefix), secret: clone(env.2),
-                ending: false)
+                draining: 0u32, ending: None)
             if let Some(old) = st(store.fetch(tx, env.3 .classes, env.0))? {
+                if let Some(_) = old.ending {
+                    return Error(Retiring)
+                }
                 row.count = old.count
                 row.secret = clone(old.secret)
-                row.ending = old.ending
+                row.draining = old.draining
             }
             st(store.put(mut tx, env.3 .classes, env.0, row))
         })
@@ -356,6 +364,9 @@ fn place_remove_turn(mut h: Host, class: ClassId, key: Bytes) -> Result[List[lau
             let (g, gone) = place_refusal(retire_rows(mut tx, env.2, place, c.retire))?
             let _ = place_store(store.delete(mut tx, env.2 .class_children, at))?
             c.count -= 1u32
+            if !gone {
+                c.draining += 1u32
+            }
             place_store(store.put(mut tx, env.2 .classes, env.0, c))?
             Ok((take place, g, gone))
         })
@@ -376,7 +387,7 @@ pub fn place_list(h: Host, class: ClassId, after: Option[String], limit: u32) ->
     let Some(c) = st(store.get(reader, snap, h.t.classes, class)) ?=> PlaceUnavailable else {
         return Error(PlaceGone)
     }
-    if c.ending {
+    if let Some(_) = c.ending {
         return Error(PlaceGone)
     }
     let from: store.Bound[ChildKey] = match after {
@@ -395,5 +406,221 @@ pub fn place_list(h: Host, class: ClassId, after: Option[String], limit: u32) ->
         }
         list.push(mut out, PlaceChild(key: clone(row.key), place: string.from(k.place)))
     }
+    Ok(take out)
+}
+
+// The classes of `hub` in ascending parameter order, in the caller's transaction.
+fn hub_classes(tx: store.Tx, t: Tables, hub: String) -> Result[List[(ClassId, ClassRow)], Refused] {
+    let mut out: List[(ClassId, ClassRow)] = list.new()
+    let mut rows = store.range(tx, t.classes, Included(ClassId(hub: string.from(hub),
+        param: string.new())), Unbounded) ?=> |e| Store(take e)
+    while let Some((k, c)) = st(store.next_in(tx, mut rows))? {
+        if k.hub != hub {
+            break
+        }
+        list.push(mut out, (clone(k), clone(c)))
+    }
+    Ok(take out)
+}
+
+// Marks the classes of `hub` ending, or only the one bound to `only` (launch.md "Retiring
+// the Hub or a class", step 1). A dropped class whose Hub is then retired ends with its Hub.
+fn end_classes(mut tx: store.Tx, t: Tables, hub: String, only: Option[String], cause: ClassEnd) ->
+    Result[u64, Refused] {
+    let mut marked = 0u64
+    for (k, found) in hub_classes(tx, t, hub)? {
+        if let Some(param) = only {
+            if k.param != param {
+                continue
+            }
+        }
+        marked += 1u64
+        let newer = match (found.ending, cause) {
+            (None, _) => true,
+            (Some(Dropped), WithHub) => true,
+            _ => false,
+        }
+        if newer {
+            let mut c: ClassRow = clone(found)
+            c.ending = Some(cause)
+            st(store.put(mut tx, t.classes, k, c))?
+        }
+    }
+    Ok(marked)
+}
+
+// A retiring class child's rows went: its class no longer waits for it.
+fn child_drained(mut tx: store.Tx, t: Tables, class: ClassId) -> Result[(), Refused] {
+    let Some(found) = st(store.fetch(tx, t.classes, class))? else {
+        return Ok(())
+    }
+    let mut c = found
+    c.draining -= 1u32
+    st(store.put(mut tx, t.classes, class, c))
+}
+
+// The registered children of each class of `hub`, as a held decision states them.
+fn class_counts(h: Host, hub: String) -> Result[List[operator.ClassCount], Refused] waits {
+    let reader = st(store.reader(h.db, 0u64))?
+    let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.classes, Included(ClassId(
+        hub: string.from(hub), param: string.new())), Unbounded))?
+    let mut out: List[operator.ClassCount] = list.new()
+    while let Some((k, c)) = st(store.next(reader, mut rows))? {
+        if k.hub != hub {
+            break
+        }
+        list.push(mut out, operator.ClassCount(param: string.from(k.param), children: c.count))
+    }
+    Ok(take out)
+}
+
+fn class_ending(h: Host, class: ClassId) -> bool waits {
+    match store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.classes,
+        class) {
+        Ok(Some(c)) => !is_none(c.ending),
+        _ => false
+    }
+}
+
+// The ending classes, of `hub` or of every Hub.
+fn ending_classes(h: Host, hub: Option[String]) -> Result[List[ClassId], Refused] waits {
+    let reader = st(store.reader(h.db, 0u64))?
+    let from: store.Bound[ClassId] = match hub {
+        Some(name) => Included(ClassId(hub: string.from(name), param: string.new())),
+        None => Unbounded,
+    }
+    let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.classes, take from,
+        Unbounded))?
+    let mut out: List[ClassId] = list.new()
+    while let Some((k, c)) = st(store.next(reader, mut rows))? {
+        if let Some(name) = hub {
+            if k.hub != name {
+                break
+            }
+        }
+        if let Some(_) = c.ending {
+            list.push(mut out, clone(k))
+        }
+    }
+    Ok(take out)
+}
+
+// The children one transaction of an ending class retires.
+const CLASS_RETIRE_BATCH: u64 = 64
+
+// One transaction of an ending class (launch.md "Retiring the Hub or a class", steps 2 and
+// 3): it retires up to a batch of the class's registered children by the steps of `remove`.
+// With the index empty and every retiring child's rows gone it removes the class row, and
+// for a Hub retirement, once that was the Hub's last class, retires the Hub. It gives what
+// it removed or marked and whether children are left in the index.
+fn class_retire_batch(mut tx: store.Tx, t: Tables, class: ClassId) -> Result[(List[(String,
+    GroupRow, bool)], bool), Refused] {
+    let mut removed: List[(String, GroupRow, bool)] = list.new()
+    let Some(found) = st(store.fetch(tx, t.classes, class))? else {
+        return Ok((take removed, false))
+    }
+    let mut c = found
+    let Some(cause) = c.ending else {
+        return Ok((take removed, false))
+    }
+    let mut places: List[String] = list.new()
+    {
+        let mut rows = store.range(tx, t.class_children, Included(child_at(class, "")),
+            Unbounded) ?=> |e| Store(take e)
+        while list.len(places) < CLASS_RETIRE_BATCH {
+            let Some((k, _)) = st(store.next_in(tx, mut rows))? else {
+                break
+            }
+            if k.hub != class.hub || k.param != class.param {
+                break
+            }
+            list.push(mut places, string.from(k.place))
+        }
+    }
+    for place in places {
+        let (g, gone) = retire_rows(mut tx, t, place, c.retire)?
+        let _ = st(store.delete(mut tx, t.class_children, child_at(class, place)))?
+        c.count -= 1u32
+        if !gone {
+            c.draining += 1u32
+        }
+        list.push(mut removed, (string.from(place), g, gone))
+    }
+    if list.len(places) == CLASS_RETIRE_BATCH {
+        st(store.put(mut tx, t.classes, class, c))?
+        return Ok((take removed, true))
+    }
+    if c.draining != 0u32 {
+        st(store.put(mut tx, t.classes, class, c))?
+        return Ok((take removed, false))
+    }
+    let _ = st(store.delete(mut tx, t.classes, class))?
+    if let WithHub = cause {
+        if list.len(hub_classes(tx, t, class.hub)?) == 0u64 {
+            let (g, gone) = retire_rows(mut tx, t, class.hub, Keep)?
+            list.push(mut removed, (string.from(class.hub), g, gone))
+        }
+    }
+    Ok((take removed, false))
+}
+
+// Carries an ending class as far as it goes now: every registered child retired, and the
+// class row and a retiring Hub after them once no child is draining. A drained child's
+// `Retired` and a host start call it again, so a host lost anywhere resumes from the class
+// index.
+fn class_drive(mut h: Host, class: ClassId, mut out: List[launcher.Request]) -> Result[(),
+    Refused] waits {
+    loop {
+        let made = {
+            let t = view h.t
+            store.run(mut h.db, None, (store.copy_env(class), store.copy_env(t)), fn(mut tx, env) ->
+                Result[(List[(String, GroupRow, bool)], bool), Refused] {
+                class_retire_batch(mut tx, env.1, env.0)
+            })
+        }
+        let (removed, more) = decided(mut h, take made)?
+        for (name, g, gone) in removed {
+            for req in removed_requests(mut h, name, g, gone) {
+                list.push(mut out, clone(req))
+            }
+        }
+        if !more {
+            return Ok(())
+        }
+    }
+}
+
+// Carries every ending class of `hub`, or of every Hub, as far as it goes now.
+fn classes_drive(mut h: Host, hub: Option[String], mut out: List[launcher.Request]) -> Result[(),
+    Refused] waits {
+    for class in ending_classes(h, hub)? {
+        class_drive(mut h, class, mut out)?
+    }
+    Ok(())
+}
+
+// Ends the class a deploy of its Hub dropped (launch.md "Retiring the Hub or a class"): the
+// caller holds the operator's decision for it. From this commit every operation on the
+// class answers `Gone`, and its children are retired by the steps of `remove`.
+pub fn class_end(mut h: Host, class: ClassId) -> Result[List[launcher.Request], Refused] waits {
+    let r = class_end_turn(mut h, class)
+    turned_result(mut h, take r)
+}
+
+fn class_end_turn(mut h: Host, class: ClassId) -> Result[List[launcher.Request], Refused] waits {
+    let made = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(class), store.copy_env(t)), fn(mut tx, env) ->
+            Result[(), Refused] {
+            if end_classes(mut tx, env.1, env.0 .hub, Some(string.from(env.0 .param)), Dropped)? ==
+                0u64 {
+                return Error(Unknown)
+            }
+            Ok(())
+        })
+    }
+    decided(mut h, take made)?
+    let mut out: List[launcher.Request] = list.new()
+    class_drive(mut h, class, mut out)?
     Ok(take out)
 }

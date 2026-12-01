@@ -24,7 +24,8 @@ fn decision_of(input: operator.Input, gate: Option[launcher.Green], stage: opera
         None => None
     }
     operator.Decision(gate_toolchain: toolchain, tree: tree, root: root, stage: stage,
-        grants: clone(grants), approvals: None, migration: None, triggers: clone(triggers))
+        grants: clone(grants), approvals: None, migration: None, triggers: clone(triggers),
+        classes: list.new())
 }
 
 // Request d waits for the operator's decision on grant diff `diff`, durably and with no
