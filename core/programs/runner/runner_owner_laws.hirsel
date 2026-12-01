@@ -149,7 +149,6 @@ fn leaving_sub_does_not_block_successor(clock: Clock, random: Random, tasks: Tas
         return Error(10u64)
     }
     let _ = result.unwrap(wire_step(mut ctx, mut work, WClient(Set(7u32, None), 0u64)))
-    let _ = result.unwrap(wire_step(mut ctx, mut work, WClient(Send(6u32, None, b""), 0u64)))
     // With an idle writer there will be no Sent to push a lost unsubscribe.
     result.unwrap(try_input(wire_publisher(ctx), Drained))
     let _ = result.unwrap(wire_step(mut ctx, mut work, WClient(Unsubscribe(8u32), 0u64)))
