@@ -183,6 +183,22 @@ class Notices(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'libz.so.1: no notice covers'):
             self.generate()
 
+    def test_declared_helper_without_exactly_one_class_refuses_before_any_build(self):
+        # Release run 46690824715 built for 98 minutes before an unclassified libexec file stopped it.
+        product = dict(helpers={'host': dict(embedded=True), 'tool': {}, 'store_retain': {}})
+        files = {'libexec/hirsel/tool': {}, 'libexec/hirsel/store_retain': {},
+                 'libexec/hirsel/.hirsel-debug/*.debug': {}, 'libexec/hirsel/darwin-foreign/*': {}}
+        check = lambda: notices.check_declared(product, ['x86_64-unknown-linux-gnu'])
+        with patch.object(notices, 'notice_sources', lambda target: (dict(files=files), None)):
+            self.assertNotIn('libexec/hirsel/host', check())
+            del files['libexec/hirsel/tool']
+            with self.assertRaisesRegex(ValueError, 'libexec/hirsel/tool: no notice covers'):
+                check()
+            files['libexec/hirsel/tool'] = {}
+            files['libexec/hirsel/t*'] = {}
+            with self.assertRaisesRegex(ValueError, 'libexec/hirsel/tool: classified twice'):
+                check()
+
     def test_native_file_ships_its_pinned_source_texts_and_refuses_other_bytes(self):
         source = self.root / 'llvm.tar.xz'
         with tarfile.open(source, 'w:xz') as output:

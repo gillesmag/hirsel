@@ -472,6 +472,42 @@ def citations(text):
     return rows
 
 
+def classify(path, sources):
+    """The one `files` class that covers the shipped `path`."""
+    if PurePosixPath(path).name == '.budget':
+        raise ValueError(f'{path}: cache-size estimate is runtime state, not shipped content')
+    classes = [p for p in sources['files'] if fnmatch.fnmatchcase(path, p)]
+    if len(classes) != 1:
+        raise ValueError(f'{path}: {"no notice covers this shipped file" if not classes else "classified twice: " + str(classes)}')
+    return classes[0]
+
+
+def declared_files(product):
+    """The libexec/hirsel paths of a Linux installation, from the declarations that put
+    them there, without building it: the helpers product.hcfg names
+    (toolchain_programs.installed) and the Darwin foreign kit (darwin_foreign.installed)."""
+    import darwin_foreign
+    import importlib.util
+    import toolchain_programs
+    spec = importlib.util.spec_from_file_location('link_kit', ROOT / 'tools/buck2/native-toolchain/link_kit.py')
+    link_kit = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(link_kit)
+    libraries = [f'{library}.tbd' for library in link_kit.DARWIN_LIBRARIES]
+    return [*('libexec/hirsel/' + path for path in toolchain_programs.installed(product)),
+            *('libexec/hirsel/darwin-foreign/' + path for path in darwin_foreign.installed(libraries))]
+
+
+def check_declared(product=None, hosts=None):
+    """Each declared shipped file of every Linux host is in exactly one `files` class (check_bundle's rule)."""
+    product = product or hcfg.product(SOURCES.with_name('product.hcfg'))
+    files = declared_files(product)
+    for target in hosts or record_hosts():
+        sources, _ = notice_sources(target)
+        for path in files:
+            classify(path, sources)
+    return files
+
+
 def check_bundle(bundle, sources, inventory, llvm_tree=None, *, bootstrap_tree=None):
     """Every shipped file is in exactly one `files` class, and each native file is its pin."""
     allowed = set(sources['bundle_entries']) | OPTIONAL_ENTRIES | {'notices', 'hirsel-build.json', 'compute'}
@@ -482,11 +518,7 @@ def check_bundle(bundle, sources, inventory, llvm_tree=None, *, bootstrap_tree=N
         raise ValueError(f'missing bundle entries: {sorted(set(sources["bundle_entries"]) - present - OPTIONAL_ENTRIES)}')
     files = file_inventory(bundle)
     for path in files:
-        if PurePosixPath(path).name == '.budget':
-            raise ValueError(f'{path}: cache-size estimate is runtime state, not shipped content')
-        classes = [p for p in sources['files'] if fnmatch.fnmatchcase(path, p)]
-        if len(classes) != 1:
-            raise ValueError(f'{path}: {"no notice covers this shipped file" if not classes else "classified twice: " + str(classes)}')
+        classify(path, sources)
     for row in inventory['native']:
         # Compare members of a pinned tool archive with the verified unpacked tree.
         tree = llvm_tree

@@ -129,7 +129,7 @@ sys.exit(index.read_text() != 'current')
         self.git('update-ref', 'refs/remotes/origin/main', self.base)
         self.preflights = dict(check_file_lengths=lambda root: True, check_boundaries=lambda root: True,
                                check_target=lambda root: True, check_runners=lambda root: True,
-                               check_workflows=lambda root: True,
+                               check_workflows=lambda root: True, check_notices=lambda: True,
                                check_spec_narration=lambda root, *, blocking: True,
                                apple_check=SimpleNamespace(rust_changed=lambda: True, check=lambda: 0))
         for active in [patch.multiple(fmt, **self.preflights),

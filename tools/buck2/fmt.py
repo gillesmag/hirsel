@@ -298,12 +298,24 @@ def main():
     return status
 
 
+def check_notices():
+    """Every libexec/hirsel file the declarations ship has exactly one notice class.
+    The dist bundle's own check (//:gate-distribution-notices) needs the whole toolchain built."""
+    import notices
+    try:
+        notices.check_declared()
+    except ValueError as error:
+        print(f'fmt: notices: {error}', file=sys.stderr)
+        return False
+    return True
+
+
 def run(argv):
     if argv == ['--darwin-import-law']:
         return check_darwin_import_law()
     if (not check_file_lengths(ROOT) or not check_spec_narration(ROOT, blocking=True)
             or not check_boundaries(ROOT) or not check_target(ROOT) or not check_workflows(ROOT)
-            or not check_telemetry_records(ROOT)):
+            or not check_telemetry_records(ROOT) or not check_notices()):
         return 1
     flags = [arg for arg in argv if arg != '--full-tree']
     changed_only = '--check' in flags and '--full-tree' not in argv

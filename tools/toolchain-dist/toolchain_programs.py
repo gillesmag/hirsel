@@ -1,5 +1,6 @@
 """Pack toolchain packages and build the installed host helpers."""
 
+import fnmatch
 from pathlib import Path
 import platform
 import shutil
@@ -210,10 +211,33 @@ def helpers(product, root, source, work, host_image, retain_image):
             build.build(name, host_image if helper.get('embedded') else directory / name)
 
 
+def built(name, digest='0' * 64):
+    """What the build of helper `name` leaves in its directory: the image and the
+    detached DWARF `hirsel build -o` writes for an ELF image with no GNU build ID
+    (docs/spec/profiling.md). `digest` stands for the image's."""
+    return [f'.hirsel-debug/{digest}.debug', name]
+
+
+def installed(product):
+    """Every path the helpers put under an ELF installation's libexec/hirsel. The
+    embedded helper goes into `hirsel`; store_retain is linked, not built."""
+    paths = []
+    for name, helper in product['helpers'].items():
+        if name == 'store_retain':
+            paths.append(name)
+        elif not helper.get('embedded'):
+            paths += built(name)
+    return paths
+
+
 def helper(product, root, source, work, name, output):
     output.mkdir(parents=True, exist_ok=True)
     Helpers(product, root, source, work).build(name, output / name)
-
+    # notices.py classifies the shipped helpers from `installed` without building them.
+    left = sorted(p.relative_to(output).as_posix() for p in output.rglob('*') if not p.is_dir())
+    if platform.system() != 'Darwin' and not (
+            len(left) == 2 and all(fnmatch.fnmatchcase(*pair) for pair in zip(left, built(name, '[0-9a-f]' * 64)))):
+        raise ValueError(f'toolchain_programs.built does not name what the {name} build left: {left}')
 
 if __name__ == '__main__':
     command, *args = sys.argv[1:]

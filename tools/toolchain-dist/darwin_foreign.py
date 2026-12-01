@@ -6,6 +6,15 @@ import shlex
 import shutil
 import sys
 
+# The kit's files beside its `lib/` link stubs: copied from the sources, and written here.
+COPIED = ('foreign-env.sh', 'foreign-archive.sh', 'foreign-lto.cmake', 'foreign-alloc.h', 'prepare-inputs.py')
+WRITTEN = ('target.sh', 'darwin-cc', 'darwin-cxx', 'inputs.json')
+
+
+def installed(libraries):
+    """Every path `install` writes under its output, for the link kit's stub `libraries`."""
+    return sorted([*(f'lib/{name}' for name in libraries), *COPIED, *WRITTEN])
+
 
 def install(output, link_kit, llvm_lock, source, triple):
     row = json.loads((link_kit / 'manifest.json').read_bytes())['targets'][triple]
@@ -21,8 +30,7 @@ def install(output, link_kit, llvm_lock, source, triple):
         'darwin_floor': row['floor'],
     }
     (output / 'target.sh').write_text(''.join(f'{name}={shlex.quote(value)}\n' for name, value in target.items()))
-    for name in ('foreign-env.sh', 'foreign-archive.sh', 'foreign-lto.cmake',
-                 'foreign-alloc.h', 'prepare-inputs.py'):
+    for name in COPIED:
         shutil.copyfile(source / name, output / name)
     shutil.copyfile(source / 'foreign-cc.sh', output / 'darwin-cc')
     (output / 'darwin-cxx').symlink_to('darwin-cc')
@@ -52,6 +60,10 @@ def install(output, link_kit, llvm_lock, source, triple):
         'zig': json.loads((source / 'zig-headers.lock.json').read_bytes()),
     }
     (output / 'inputs.json').write_text(json.dumps(metadata, indent=2, sort_keys=True) + '\n')
+    # notices.py classifies the shipped kit from `installed` without building it.
+    written = sorted(p.relative_to(output).as_posix() for p in output.rglob('*') if not p.is_dir())
+    if written != installed(row['libraries']):
+        raise ValueError(f'darwin_foreign.installed does not name what install wrote: {written}')
 
 
 if __name__ == '__main__':
