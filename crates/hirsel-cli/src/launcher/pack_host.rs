@@ -244,7 +244,7 @@ impl Host<'_> {
         let image = PackedImage::open(self.installer, &recipe, &bytes, hirsel_mod::digest(&bytes))
             .map_err(|refusal| format!("install: {refusal:?}"))?;
         let loader = self.installer.loader();
-        let slot = PackedSlot::new(loader).map_err(|stop| format!("slot: {stop:?}"))?;
+        let slot = PackedSlot::new(loader);
         let place = slot
             .stage(runtime, 0, &image, plan.root_limit, start.n_place)
             .and_then(|staged| staged.publish(runtime))
