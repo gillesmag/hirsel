@@ -612,6 +612,20 @@ impl Driver {
             own,
             imports: Mutex::default(),
         });
+        // A definition's constant is a bare ordinal: the encoding relocates
+        // none, so its row is renumbered here.
+        let mut library = (*library).clone();
+        library.constant_ids = Arc::new(
+            library
+                .constant_ids
+                .iter()
+                .map(|row| {
+                    row.map(|constant| producing.ordinal(Kind::Constant, constant))
+                        .transpose()
+                })
+                .collect::<io::Result<Vec<Option<u32>>>>()?
+                .into(),
+        );
         let store = Store::new(&store_path)?;
         let namespace = product.snapshot;
         let indexed = Arc::new(crate::image_index::DiskIndex::new(&store_path)?);
