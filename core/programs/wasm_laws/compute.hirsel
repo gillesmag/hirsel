@@ -427,13 +427,14 @@ pub fn cell_box(n: u64, depth: u64) -> u64 {
     cell.into_inner(take meter).steps
 }
 
-pub fn regex_identity(wrong_cache: bool) -> bool {
-    let re = result.unwrap(std.regex.new("a+"))
-    let other = result.unwrap(std.regex.new("a+"))
-    let mut c = if wrong_cache {
-        std.regex.cache(other, 0)
+pub fn bitset_partner(wrong_set: bool) -> bool {
+    let mut wide = std.bitset.new(4)
+    let short = std.bitset.new(2)
+    std.bitset.set(mut wide, 3)
+    let s = if wrong_set {
+        short
     } else {
-        std.regex.cache(re, 0)
+        wide
     }
-    std.regex.find(re, mut c, "baab", 0) == Some(std.regex.Match(start: 1, end: 3))
+    std.bitset.get(s, 3)
 }

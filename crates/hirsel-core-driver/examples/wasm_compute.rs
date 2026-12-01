@@ -90,7 +90,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             ],
         ),
         ("captured closure", &["captured"]),
-        ("box and regex", &["cell_box", "regex_identity"]),
+        ("box and bitset", &["cell_box", "bitset_partner"]),
     ];
     let mut failures = Vec::new();
     for &(group, names) in groups {
@@ -202,7 +202,7 @@ fn exercise(
         .collect::<Vec<_>>();
     let pkg = roots[0].0.package.clone();
     request.entry = None;
-    let profile = if group == "box and regex" {
+    let profile = if group == "box and bitset" {
         ComputeProfile {
             memory_pages: 32,
             stack_bytes: 64 * 1024,
@@ -409,10 +409,10 @@ fn exercise(
             calls += 2005;
         }
         "captured closure" => run("captured", &[5], 100, (0, 12))?,
-        "box and regex" => {
+        "box and bitset" => {
             run("cell_box", &[41, 200], u64::MAX, (0, 42))?;
-            run("regex_identity", &[0], u64::MAX, (0, 1))?;
-            run("regex_identity", &[1], u64::MAX, (1, 4))?;
+            run("bitset_partner", &[0], u64::MAX, (0, 1))?;
+            run("bitset_partner", &[1], u64::MAX, (1, 4))?;
         }
         _ => unreachable!(),
     }
