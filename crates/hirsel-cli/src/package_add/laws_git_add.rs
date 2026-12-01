@@ -87,19 +87,30 @@ fn every_source_form_parses_and_a_refusal_lists_them() {
     type Form = (&'static str, fn(&Source) -> bool);
     let forms: [Form; 8] = [
         ("https://HOST/PATH", |s| matches!(s, Source::Url(_))),
-        ("git+https://HOST/PATH[?dir=DIR][#REF]", |s| matches!(s, Source::Git(_))),
-        ("github:OWNER/REPO[/DIR][@REF]", |s| matches!(s, Source::Git(_))),
+        ("git+https://HOST/PATH[?dir=DIR][#REF]", |s| {
+            matches!(s, Source::Git(_))
+        }),
+        ("github:OWNER/REPO[/DIR][@REF]", |s| {
+            matches!(s, Source::Git(_))
+        }),
         ("FILE.hpkg", |s| matches!(s, Source::Archive(_))),
         ("sha256:HEX", |s| matches!(s, Source::Store(_))),
         ("NAME@MAJOR", |s| matches!(s, Source::Toolchain(_))),
-        ("SCOPE/NAME[@MAJOR|@VERSION]", |s| matches!(s, Source::Registry(_))),
+        ("SCOPE/NAME[@MAJOR|@VERSION]", |s| {
+            matches!(s, Source::Registry(_))
+        }),
         ("MEMBER_DIR", |s| matches!(s, Source::Member(_))),
     ];
     let table = hirsel_cli_args::ADD_SOURCES;
     let rows: Vec<(&str, &str)> = table
         .lines()
         .skip(1)
-        .map(|row| row.trim().split_once("  ").map(|(f, e)| (f, e.trim())).unwrap())
+        .map(|row| {
+            row.trim()
+                .split_once("  ")
+                .map(|(f, e)| (f, e.trim()))
+                .unwrap()
+        })
         .collect();
     assert_eq!(
         rows.iter().map(|row| row.0).collect::<Vec<_>>(),
@@ -117,7 +128,11 @@ fn every_source_form_parses_and_a_refusal_lists_them() {
     assert_eq!(git(rows[1].1), git(rows[2].1));
     assert_eq!(
         git("git+https://alpha.test/r1?dir=wrap#v1"),
-        ("https://alpha.test/r1".into(), Some("wrap".into()), Some("v1".into()))
+        (
+            "https://alpha.test/r1".into(),
+            Some("wrap".into()),
+            Some("v1".into())
+        )
     );
 
     let law = PackageLaw::new();
@@ -126,15 +141,27 @@ fn every_source_form_parses_and_a_refusal_lists_them() {
     app_at(&law, "app");
     let before = manifest_text(&law, "app");
     for (text, first) in [
-        ("git:https://alpha.test/r1", "git:https://alpha.test/r1 is not a SOURCE form"),
-        ("ssh://alpha.test/r1", "ssh://alpha.test/r1 is not a SOURCE form"),
-        ("git:alpha.test/r1", "git:alpha.test/r1 is not a member of this workspace"),
+        (
+            "git:https://alpha.test/r1",
+            "git:https://alpha.test/r1 is not a SOURCE form",
+        ),
+        (
+            "ssh://alpha.test/r1",
+            "ssh://alpha.test/r1 is not a SOURCE form",
+        ),
+        (
+            "git:alpha.test/r1",
+            "git:alpha.test/r1 is not a member of this workspace",
+        ),
         (
             "sha256:00",
             "sha256:00: expected sha256: followed by 64 lowercase hex digits",
         ),
     ] {
-        PackageLaw::refuse(invoke(&law, "app", &[text]), &format!("{first}\n{}", table.trim_end()));
+        PackageLaw::refuse(
+            invoke(&law, "app", &[text]),
+            &format!("{first}\n{}", table.trim_end()),
+        );
     }
     assert_eq!(manifest_text(&law, "app"), before);
 }

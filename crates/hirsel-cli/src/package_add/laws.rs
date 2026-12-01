@@ -711,9 +711,12 @@ fn store_source_and_post_commit_failure() {
     );
     let manifest = fs::read_to_string(law.path("app/hirsel.hcfg")).unwrap();
     assert!(
-        holds(&manifest, &format!(
-            "(\"json\", Published(package: \"fixture.test/json\", major: 1, root: \"{PACKAGE_X}\", locator: Store, authority: []))"
-        )),
+        holds(
+            &manifest,
+            &format!(
+                "(\"json\", Published(package: \"fixture.test/json\", major: 1, root: \"{PACKAGE_X}\", locator: Store, authority: []))"
+            )
+        ),
         "{manifest}"
     );
     fs::remove_dir(law.path("app/hirsel.lock")).unwrap();
