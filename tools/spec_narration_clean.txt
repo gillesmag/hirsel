@@ -25,7 +25,6 @@ docs/spec/profiling.md
 docs/spec/programs.md
 docs/spec/provider-operations.md
 docs/spec/quic.md
-docs/spec/regex.md
 docs/spec/registry.md
 docs/spec/reserved.md
 docs/spec/rtp.md

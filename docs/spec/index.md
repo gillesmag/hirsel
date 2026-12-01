@@ -140,8 +140,6 @@ The [SFrame specification](sframe.md) defines the `sframe` package: RFC 9605 end
 The [packages specification](packages.md) defines `hirsel.lock`, local workspaces,
 library roots and package archives. The [HCFG specification](hcfg.md) defines the
 configuration language and `hirsel.hcfg` schemas.
-The [Regex specification](regex.md) defines std `regex`, regular expressions over
-`String` with the Rust `regex` crate's syntax and meaning.
 The [Unicode text specification](unicode.md) defines std's Unicode character classification,
 general category and case conversion in `char` and `string`, pinned to Unicode 18.0.0.
 The standard library contracts define [scripted simulation plans](../../core/std/api/sim/world.md#scripted-plans)

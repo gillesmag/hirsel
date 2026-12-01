@@ -44,5 +44,5 @@ pub opaque type CookieWriter { ... }
   grammar, not browser repair. Malformed pairs are offset errors; empty segments
   are skipped because they carry no pair.
 - **Spans rather than copies.** Pair and attribute slices borrow their meaning
-  from the input, matching `std.uri` and `std.csv`; only ownership of the output
+  from the input, matching `std.uri`; only ownership of the output
   list grows.

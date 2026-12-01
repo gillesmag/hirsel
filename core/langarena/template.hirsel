@@ -1,4 +1,4 @@
-// kostya/LangArena 3c9f84d benchmarks/template.rs:49-216.
+// kostya/LangArena 3c9f84d benchmarks/template.rs:49-216. Template::Regex moved to hirsel.ai/regex.
 fn numbered(prefix: String, i: u64) -> Result[String, helper.Error] {
     let mut key = string.from(prefix)
     string.push_u64(mut key, i)
@@ -41,46 +41,9 @@ fn render_parse(source: String, vars: Map[String, String]) -> Result[String, hel
     Ok(take out)
 }
 
-fn render_regex(source: String, vars: Map[String, String], re: std.regex.Regex,
-    mut cache: std.regex.Cache, mut groups: std.regex.Groups) -> Result[String, helper.Error] {
-    let n = string.byte_len(source)
-    let mut out = string.with_capacity(n + n / 2)
-    let mut cursor = std.regex.cursor(0)
-    let mut start: u64 = 0
-    while std.regex.next_captures(re, mut cache, source, mut cursor, mut groups) {
-        let whole = option.unwrap(std.regex.group(groups, 0))
-        let capture = option.unwrap(std.regex.group(groups, 1))
-        string.push(mut out, string.slice(source, start, whole.start))
-        let key = string.trim_ascii(string.slice(source, capture.start, capture.end))
-        if let Some(value) = map.get(vars, key) {
-            string.push(mut out, value)
-        }
-        start = whole.end
-    }
-    string.push(mut out, string.slice(source, start, n))
-    Ok(take out)
-}
-
-fn run_regex(source: String, vars: Map[String, String], runs: u64) -> Result[u32, helper.Error] {
-    let created = std.regex.new("\\{\\{(.*?)\\}\\}")
-    let re = match take created {
-        Ok(take re) => take re,
-        Error(_) => return Error(Config),
-    }
-    let mut cache = std.regex.cache(re, 16384)
-    let mut groups = std.regex.groups(re)
-    let mut rendered = string.new()
-    let mut checksum: u32 = 0
-    for _ in 0 .. runs {
-        rendered = render_regex(source, vars, re, mut cache, mut groups)?
-        checksum = int.wrapping_add(checksum, int.narrow(string.byte_len(rendered)))
-    }
-    Ok(int.wrapping_add(checksum, helper.checksum_str(rendered)))
-}
-
 pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: u64) -> Result[u32,
     helper.Error] {
-    if name != "Template::Parse" && name != "Template::Regex" {
+    if name != "Template::Parse" {
         return Error(UnknownTask)
     }
     let count = helper.config_i64(config, "count")?
@@ -119,9 +82,6 @@ pub fn dispatch(config: helper.Settings, name: String, warmup: u64, iterations: 
     let runs = warmup + iterations
     if runs == 0 {
         return Ok(helper.checksum_str(""))
-    }
-    if name == "Template::Regex" {
-        return run_regex(source, vars, runs)
     }
     let mut rendered = string.new()
     let mut checksum: u32 = 0

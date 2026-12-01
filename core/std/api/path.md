@@ -89,7 +89,7 @@ the path, as Go's `path.Match` also ensures (`match.go:78`). `matches` does not 
 not a valid path matches only as its bytes do.
 
 **Algorithm and cost.** Components are matched by a position-set simulation (Thompson's
-construction, as `std.regex` runs), with no backtracking. Within a component, the set of
+construction), with no backtracking. Within a component, the set of
 live pattern positions advances once per scalar of the path. Across components, the set of
 live pattern components advances once per path component, and `**` keeps its position
 live. Each byte of `p` is therefore met at most once per pattern position, and steps are

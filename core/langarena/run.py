@@ -145,10 +145,10 @@ def suite_source():
     groups = [
         ('Binarytrees::', 'binarytrees'), ('Brainfuck::', 'brainfuck'), ('Base64::', 'base64'),
         ('Hash::', 'hash'), ('Sort::', 'sort'), ('CLBG::', 'clbg'), ('Template::', 'template'),
-        ('Json::', 'json'), ('Distance::', 'distance'), ('CSV::', 'csv'), ('Calculator::', 'calculator'),
+        ('Json::', 'json'), ('Distance::', 'distance'), ('Calculator::', 'calculator'),
         ('Graph::', 'graph'), ('Maze::', 'maze'), ('Compress::', 'compress')]
     exact = [('Etc::CacheSimulation', 'cache_simulation'), ('Etc::Words', 'words'),
-             ('Etc::LogParser', 'log_parser'), ('Etc::GameOfLife', 'game_of_life'),
+             ('Etc::GameOfLife', 'game_of_life'),
              ('Etc::Sieve', 'sieve'), ('Etc::TextRaytracer', 'text_raytracer'), ('Etc::NeuralNet', 'neural_net')]
     lines = ['pub fn dispatch(tasks:Tasks,c:helper.Settings,n:String,w:u64,i:u64)->Result[u32,helper.Error] waits {']
     for prefix, module in groups:

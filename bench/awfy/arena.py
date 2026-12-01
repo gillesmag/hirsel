@@ -9,13 +9,14 @@ import subprocess
 from build import (
     ROOT, capped_env, inputs, llvm_path, native_provenance, release_input_flags, whole_std_image, write_native_report,
 )
+from langarena import MOVED
 
 
 def group(name):
     family, task = name.split("::")
     if family == "Etc":
         return re.sub(r"(?<!^)(?=[A-Z])", "_", task).lower()
-    return {"CSV": "csv", "CLBG": "clbg"}.get(family, family.lower())
+    return {"CLBG": "clbg"}.get(family, family.lower())
 
 
 def root_mib(name):
@@ -42,7 +43,8 @@ def build_hirsel(out, artifacts, rows, env=None, *, debug_lines=False, directory
     if env is None:
         env = capped_env(out)
     library_image = None
-    for module, mib in sorted({(group(row["name"]), root_mib(row["name"])) for row in rows}):
+    for module, mib in sorted({(group(row["name"]), root_mib(row["name"])) for row in rows
+                               if row["name"] not in MOVED}):
         print(f"building {module} at {mib} MiB", flush=True)
         binary = out / f"{module}-{mib}"
         manifest = out / f"{binary.name}-inputs.json"
@@ -102,7 +104,7 @@ def main():
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     rows = [dict(row, iterations=1, warmup_iterations=0, checksum=0)
-            for row in json.loads(args.config.read_text())]
+            for row in json.loads(args.config.read_text()) if row["name"] not in MOVED]
     if args.artifacts:
         build_hirsel(out, json.loads(args.artifacts.read_text()), rows,
                      debug_lines=args.debug_lines, whole_std=args.whole_std)

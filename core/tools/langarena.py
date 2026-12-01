@@ -12,6 +12,9 @@ import tempfile
 from std_native import library_sources, wait_load
 
 ROOT = Path(__file__).resolve().parents[2]
+# Upstream tasks whose port moved out with an external package: LangArena builds against
+# core and std only, so these rows of the unchanged upstream config have no Hirsel side.
+MOVED = frozenset({'CSV::Parse', 'Etc::LogParser', 'Template::Regex'})
 
 
 def inputs(root, module, source=None):

@@ -67,11 +67,6 @@ pub fn cell_meter(n: u64) -> u64 {
     cell.set(meter, s)
     cell.into_inner(take meter).steps
 }
-pub fn regex_match() -> bool {
-    let re = result.unwrap(std.regex.new("a+"))
-    let mut c = std.regex.cache(re, 0)
-    std.regex.is_match(re, mut c, "baab", 0)
-}
 type ColRow { label: String, n: u64 }
 pub fn columns_drop(n: u64) -> u64 {
     let mut c: Columns[ColRow] = columns.new()
@@ -150,7 +145,6 @@ fn only_selected_closed_compute_roots_are_admitted() {
         "token",
         "ledger",
         "cell_meter",
-        "regex_match",
         "columns_drop",
         "argon2_hash_len",
         "ed25519_bad",

@@ -32,12 +32,11 @@ and in replay ([SEM-8](semantics.md#sem-8-determinism)).
 
   The files are © Unicode, Inc. and licensed under the Unicode License v3
   (`https://www.unicode.org/license.txt`, SPDX `Unicode-3.0`). std's source states the notice
-  beside the tables, as it does beside the regex tables, so a distribution's notices can cite it.
+  beside the tables, so a distribution's notices can cite it.
   `core/tools/unicode_tables.py` pins the version and digests, and generates the tables and conformance vectors.
-- **One version for std.** std's regex tables are Unicode 18.0.0 too: the regex crate commit that
-  [regex](regex.md) pins generates its tables from the 18.0.0 database. So `\w`, `\d`, `\s` and `(?i)` in
-  std regex and the functions here read the same database, and the version moves for all of std
-  at once or not at all. `char.UNICODE_VERSION` is `(18, 0, 0)`.
+- **One version for std.** The version moves for all of std at once or not at all.
+  `char.UNICODE_VERSION` is `(18, 0, 0)`. The [regex package](https://github.com/hirsel-lang/regex/blob/main/SPEC.md) generates its tables
+  from the same 18.0.0 database, so its `\w`, `\d`, `\s` and `(?i)` read what the functions here read.
 - **std code, std constants.** The tables are std constants
   ([LANG-20](language.md#lang-20-constants)) and the functions are ordinary std bodies over
   them. They add no core function and no engine operation, and no engine, evaluator or
@@ -90,9 +89,9 @@ pub fn is_lowercase(c: char) -> bool { char.is_lowercase(c) }
   lowercase, and `Ⅷ` is uppercase.
 - **Unassigned scalars.** A scalar the database does not assign has category `Cn` and none of
   these properties.
-- **Regex agrees.** For every scalar `c`, std regex's Unicode `\w` matches `c` exactly when
+- **Regex agrees.** For every scalar `c`, the regex package's Unicode `\w` matches `c` exactly when
   `is_alphabetic(c)`, or `category(c)` is `Mn`, `Mc`, `Me`, `Nd` or `Pc`, or `c` is U+200C or
-  U+200D (the UTS #18 word class of [regex](regex.md)). `\d` matches exactly when
+  U+200D (the UTS #18 word class of the [regex specification](https://github.com/hirsel-lang/regex/blob/main/SPEC.md)). `\d` matches exactly when
   `is_decimal(c)`, and `\s` exactly when `is_whitespace(c)`.
 
 ```hirsel
@@ -171,7 +170,7 @@ pub fn eq_ignore_case(a: String, b: String) -> bool { string.eq_ignore_case(a, b
 - **Default full case folding.** `string.push_case_fold(mut out, s)` appends the concatenation of the mappings with status C or F
   in `CaseFolding.txt`. Scalars without such a mapping pass through unchanged. The fold uses no
   locale or normalization. `string.eq_ignore_case(a, b)` tests byte equality of those folds.
-  Regex `(?i)` uses its own Unicode simple folding ([RE-2](regex.md#re-2-syntax)).
+  The regex package's `(?i)` uses its own Unicode simple folding ([RE-2](https://github.com/hirsel-lang/regex/blob/main/SPEC.md#re-2-syntax)).
 - **Titlecase** is not provided.
 
 ```hirsel

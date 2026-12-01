@@ -1,5 +1,3 @@
-// test-of: std.regex
-// test-reason: The Unicode agreement law reads the private regex class ranges.
 // Contract tests for `char` (core/std/char.hirsel), written to run once an engine runs
 // library bodies. Each test returns a scalar; the line `// expect: run f() = R` above it
 // gives the result derived by hand from the contract, or `fail Cause` for the failure the
@@ -188,34 +186,3 @@ fn unicode_ascii_classification() -> bool {
     true
 }
 
-fn unicode_char_word(c: char) -> bool {
-    if char.is_alphabetic(c) || c == '\u{200c}' || c == '\u{200d}' {
-        return true
-    }
-    match char.category(c) {
-        Mn => true,
-        Mc => true,
-        Me => true,
-        Nd => true,
-        Pc => true,
-        _ => false,
-    }
-}
-
-// UNI-2. The Unicode Perl classes compile from these independent regex ranges.
-// Check each scalar against the ranges used by perl_ranges.
-// test-native-only: The exhaustive regex sweep exceeds the evaluator instruction budget.
-// expect: run unicode_regex_agreement() = 1114112
-fn unicode_regex_agreement() -> u64 {
-    for code in 0u64 .. 0x110000 {
-        let Some(c) = char.from_u32(int.narrow(code)) else {
-            continue
-        }
-        if table_contains(WORD_LO, WORD_HI, code) != unicode_char_word(c) || table_contains(
-            DECIMAL_LO, DECIMAL_HI, code) != char.is_decimal(c) || table_contains(SPACE_LO,
-            SPACE_HI, code) != char.is_whitespace(c) {
-            return code
-        }
-    }
-    0x110000
-}

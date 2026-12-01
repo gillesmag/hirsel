@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 
-from arena import group, root_mib
+from arena import MOVED, group, root_mib
 from build import ROOT, fixture, sha256
 from bench_cpus import add_cpu_sets, sibling_cpus, smt_activity, validate_cpu_sets
 from elf_census import STRIP_FLAGS, strip_image
@@ -36,9 +36,8 @@ EXPECTED = {
             "Matmul": "Single T4 T8 T16",
             "Base64": "Encode Decode",
             "Json": "Generate ParseDom ParseMapping",
-            "CSV": "Parse",
-            "Etc": "Sieve TextRaytracer NeuralNet CacheSimulation GameOfLife Words LogParser",
-            "Template": "Regex Parse",
+            "Etc": "Sieve TextRaytracer NeuralNet CacheSimulation GameOfLife Words",
+            "Template": "Parse",
             "Sort": "Quick Merge Self",
             "Graph": "BFS DFS AStar",
             "Hash": "SHA256 CRC32",
@@ -151,6 +150,8 @@ def runtime(command, marker, directory, exact_output=False):
 def arena_rows(root, config):
     for row in json.loads(config.read_text()):
         name = row["name"]
+        if name in MOVED:
+            continue
         prefix = re.escape(name).encode()
         native = root / f"{group(name)}-{root_mib(name)}"
         marker = prefix + f" checksum={row['checksum']} expected={row['checksum']} status=OK".encode()

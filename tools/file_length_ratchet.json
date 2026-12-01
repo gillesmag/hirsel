@@ -44,19 +44,9 @@
     "raise_revision": 6,
     "reason": "std-sink-cutover-4132"
   },
-  "core/std/markdown.hirsel": {
-    "lines": 3015,
-    "raise_revision": 1,
-    "reason": "hirsel-fmt-width-wrap-3525"
-  },
   "core/std/object.hirsel": {
     "lines": 3306,
     "raise_revision": 18,
-    "reason": "hirsel-fmt-width-wrap-3525"
-  },
-  "core/std/regex.hirsel": {
-    "lines": 14424,
-    "raise_revision": 2,
     "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/tests/codec.hirsel": {

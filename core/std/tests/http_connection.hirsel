@@ -675,47 +675,6 @@ fn asset_field(raw: Bytes, h: http1.Head, name: String, expected: String) -> boo
     expected == ""
 }
 
-fn asset_wire(n: Net, c: Clock, addr: Addr, request: String, status: u16, tag: String,
-    cache: String, coding: String, length: String, payload: Bytes) -> bool waits {
-    let (r, w) = net.split(result.unwrap(host.connect(n, addr, Never)))
-    let mut input = take r
-    let mut output = take w
-    let until = At(c, after_ms(host.mono_ns(c), 90))
-    let mut received: Bytes = list.with_capacity(768)
-    if !client_send(mut output, string.as_bytes(request), until) || !client_end(mut input,
-        mut received, until) {
-        return false
-    }
-    let mut h = http1.head()
-    http1.response(received, mut h) == Complete && h.status == status && asset_field(received, h,
-        "ETag", tag) && asset_field(received, h, "Cache-Control", cache) && asset_field(received, h,
-        "Content-Encoding", coding) && asset_field(received, h, "Content-Length", length) &&
-        asset_field(received, h, "Vary", "Accept-Encoding") && list.slice(received, h.end, list.len(
-        received)) == payload
-}
-
-// HTTP-14. RFC 9110 §14 counts both endpoints: bytes 0-1 of hello are he.
-// The gzip tag validates only gzip and the fingerprinted alias is immutable.
-// expect: run http_asset_validators(network) = true
-fn http_asset_validators(n: Net, c: Clock, tasks: Tasks) -> bool waits {
-    let mut routes: router.Builder[assets.Manifest] = router.builder()
-    result.unwrap(router.add(mut routes, "GET", "/{path...}", router.raw(asset_reply)))
-    let mut cfg = test_config()
-    cfg.out_cap = 512
-    let (server, addr) = listen_for_assets(n, c, tasks, take cfg, result.unwrap(router.build(
-        take routes)))
-    asset_wire(n, c, addr,
-        "GET /index.html HTTP/1.1\r\nHost: a\r\nConnection: close\r\nRange: bytes=0-1\r\n\r\n", 206,
-        IDENTITY_TAG, "no-cache", "", "2", b"he") && asset_wire(n, c, addr,
-        "GET /index-2cf24dba.html HTTP/1.1\r\nHost: a\r\nConnection: close\r\nAccept-Encoding: gzip\r\nIf-None-Match: \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"\r\n\r\n",
-        200, GZIP_TAG, "public, max-age=31536000, immutable", "gzip", "25", gzip_hello()) &&
-        asset_wire(n, c, addr,
-        "GET /index.html HTTP/1.1\r\nHost: a\r\nConnection: close\r\nAccept-Encoding: gzip\r\nIf-None-Match: W/\"3223ab15154bd181c783e5b434b108c68f5798bf10be7eb681faba9b6668bc65\"\r\n\r\n",
-        304, GZIP_TAG, "no-cache", "gzip", "", string.as_bytes("")) && asset_wire(n, c, addr,
-        "HEAD /index.html HTTP/1.1\r\nHost: a\r\nConnection: close\r\nAccept-Encoding: gzip;q=0\r\n\r\n",
-        200, IDENTITY_TAG, "no-cache", "", "5", string.as_bytes(""))
-}
-
 fn step_work(req: http.Request, scratch: Region, mut out: http.Responder, state: EchoState) ->
     Result[http.Outcome, http.HandlerError] {
     let mut sum: u64 = 0

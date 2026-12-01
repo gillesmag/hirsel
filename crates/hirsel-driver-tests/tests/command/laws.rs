@@ -417,11 +417,6 @@ fn run_std_contract(selector: &str, timeout: &str) {
 }
 
 #[test]
-fn http_asset_validators() {
-    run_std_contract("http_connection:http_asset_validators", "30");
-}
-
-#[test]
 fn http_stream_allowance_message() {
     run_std_contract(
         "http_connection_request:http_stream_allowance_message",

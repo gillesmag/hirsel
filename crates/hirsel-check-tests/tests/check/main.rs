@@ -5,7 +5,6 @@ mod instances;
 mod poison;
 mod reachability;
 
-mod regex;
 mod reuse;
 
 use hirsel_core_driver::{CheckRequest, LibraryInput};

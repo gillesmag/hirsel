@@ -1,5 +1,5 @@
 //! The comptime G1 probe (COMPTIME-DIRECTION 3.2): host instructions retired on
-//! the calling thread for crc, regex and three small loops on the flat executor, with
+//! the calling thread for crc and three small loops on the flat executor, with
 //! the module prepared once. It is a measurement, not a test, and builds only
 //! with the `comptime-g1` feature:
 //!
@@ -9,10 +9,9 @@
 //! ```
 //!
 //! `COMPTIME_G1_RUNS` (default 3) sets the runs per probe.
-//! `COMPTIME_G1_PROBE` selects one probe (e.g. `regex_probe`), `COMPTIME_G1_PREPARE_EACH` moves the
+//! `COMPTIME_G1_PROBE` selects one probe (e.g. `crc_probe`), `COMPTIME_G1_PREPARE_EACH` moves the
 //! module's preparation into the measured window, and `COMPTIME_G1=<file>`
-//! writes the rows as JSON. Native regex is 453,268 host instructions, so G1's
-//! 150x is 68.0M; crc's limit is 120 host instructions per executed IR.
+//! writes the rows as JSON. crc's limit is 120 host instructions per executed IR.
 use hirsel_core_driver::{CheckProduct, CheckRequest, Driver, Meter, package};
 use hirsel_core_ids::DefPath;
 use std::path::Path;
@@ -45,17 +44,6 @@ pub fn table() -> Inline[u32, 2048] {
 pub fn crc_probe() -> u32 {
     let t = table()
     t[257] ^ t[2047]
-}
-pub fn valid(p: String) {
-    let created = std.regex.new(p)
-    match take created {
-        Ok(_) => {},
-        Error(_) => core.fail("malformed regex"),
-    }
-}
-pub fn regex_probe() -> u64 {
-    valid("^(\\d{4})-(\\d{2})-(\\d{2})$")
-    1
 }
 pub fn empty_probe() -> u64 { 1 }
 fn inc(x: u64) -> u64 { x + 1 }
@@ -122,13 +110,7 @@ fn main() {
     let dir = tempfile::tempdir().unwrap();
     let product = product(dir.path());
     let mut rows = vec![];
-    for name in [
-        "empty_probe",
-        "loop_probe",
-        "calls_probe",
-        "crc_probe",
-        "regex_probe",
-    ] {
+    for name in ["empty_probe", "loop_probe", "calls_probe", "crc_probe"] {
         if probe.as_ref().is_some_and(|p| p != name) {
             continue;
         }

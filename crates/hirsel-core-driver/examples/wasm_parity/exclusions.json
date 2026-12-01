@@ -16,6 +16,9 @@
   "langarena": {
     "Matmul::T4": "requires Tasks capability (multi-threaded matmul worker pool via dispatch_wait)",
     "Matmul::T8": "requires Tasks capability (multi-threaded matmul worker pool via dispatch_wait)",
-    "Matmul::T16": "requires Tasks capability (multi-threaded matmul worker pool via dispatch_wait)"
+    "Matmul::T16": "requires Tasks capability (multi-threaded matmul worker pool via dispatch_wait)",
+    "CSV::Parse": "port moved to hirsel.ai/csv; toolchain-built LangArena takes no external package",
+    "Etc::LogParser": "port moved to hirsel.ai/regex; toolchain-built LangArena takes no external package",
+    "Template::Regex": "port moved to hirsel.ai/regex; toolchain-built LangArena takes no external package"
   }
 }
