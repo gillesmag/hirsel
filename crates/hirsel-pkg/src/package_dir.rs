@@ -472,6 +472,51 @@ impl PackageDir {
         Ok(dependencies)
     }
 
+    /// A toolchain package built as a program by name (`hirsel build telemetry@1`): the
+    /// installation's own archive, never a copy of its files, so what the toolchain alone
+    /// is admitted to supply stays admitted. `--entry` selects the definition.
+    pub fn toolchain_program(
+        name: &str,
+        installed: impl Fn() -> io::Result<Option<crate::installed::InstalledPackages>>,
+    ) -> io::Result<Option<Self>> {
+        let Some(id) = name.split_once('@').and_then(|(name, major)| {
+            let major = major.parse().ok()?;
+            let id = Id {
+                name: name.into(),
+                major,
+            };
+            crate::package_content::toolchain_bindings(&id).map(|_| id)
+        }) else {
+            return Ok(None);
+        };
+        let content = crate::installed::InstalledPackages::read(&id, &installed)?;
+        let mut package = Self::manifest_from_content(
+            &content,
+            Some(&id),
+            None,
+            content_bindings(&content),
+            None,
+        );
+        package.toolchain = true;
+        let bound: Vec<Id> = content
+            .edges()
+            .into_iter()
+            .filter_map(|(id, root)| root.is_none().then_some(id))
+            .collect();
+        let dependencies = Self::toolchain_dependencies(&bound, &installed)?;
+        Ok(Some(Self {
+            package,
+            dependencies,
+            entry: Self::archive_entry(&id),
+            manifest: None,
+            tests: None,
+            refusal_cases: Vec::new(),
+            program: None,
+            launch: Default::default(),
+            toolchain_members: Vec::new(),
+        }))
+    }
+
     /// Capture a host-supplied dependency with its package-relative source names.
     pub fn toolchain_dependency(
         id: &Id,

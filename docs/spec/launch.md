@@ -3238,10 +3238,12 @@ apply. Directory watches use `EVFILT_VNODE` on directory descriptors where Linux
 
 ### The Telemetry Unit
 
-**Status.** Ruled on 2026-12-01 and not built yet. Until it is, the read side is as
+**Status.** Ruled on 2026-12-01. The launcher's part is built: it derives the grants,
+builds and starts the Unit, makes every region and transfers it. The kernel does not yet
+write into a region and the Unit does not yet read one; until they do, the read side is as
 [CAP-11](capabilities.md#cap-11-the-telemetry-sink) states it: the Unit allocates the
-sinks of its own process and reads no other, and an operator starts it by hand. This
-section is the end state, and the build deletes what it replaces.
+sinks of its own process and reads no other. This section is the end state, and the build
+deletes what it replaces.
 
 A host whose `host.telemetry.endpoint` is assigned runs one Telemetry Unit: the
 toolchain's `telemetry` package, run by the launcher as a dedicated process and
@@ -3261,7 +3263,8 @@ is the host's: `unit_sinks`, `tied_sinks`, `ring_bytes`, `open_spans` and `cells
 `host.telemetry`. The same geometry serves every process of the host.
 
 The process inherits the region on one descriptor, named in
-`HIRSEL_TELEMETRY_SINK=PPID:FD`. Before any guest code runs, the runtime checks the
+`HIRSEL_TELEMETRY_SINK=PPID:FD`: descriptor 5, or 7 for the ingress, whose 5 and 6 hold
+the edge listeners. Before any guest code runs, the runtime checks the
 variable against its parent with its other rights, checks that the descriptor is a
 shared memory object of exactly the size its header states, maps it, marks it
 close-on-exec and removes the variable. A failed check ends the process. A process
@@ -3283,13 +3286,15 @@ does not fit what is left starts with no region, and the launcher counts it. A s
 never refused or delayed for telemetry.
 
 **Grants.** The Unit's grants are its recipe's grant bindings, as every program's are
-("Release recipe and host assembly"). The launcher derives them from `host.telemetry`,
-publishes the installation's own `telemetry` package with them and assembles the image.
-The build subject is the toolchain package by name, never a copy of its files, so
+("Release recipe and host assembly"). The launcher derives them from `host.telemetry` and
+builds the installation's own `telemetry` package with them in a compiler child,
+`hirsel build telemetry@1 --entry ENTRY --grant ...`. The build subject is the toolchain
+package by name, never a copy of its files, so
 [CAP-11](capabilities.md#cap-11-the-telemetry-sink)'s admission of `TelemetrySource` holds.
-Both steps are content-addressed: unchanged settings build nothing on a later start. The
-host serves while the first build runs, and the rings fill and drop until the Unit drains
-them.
+The image is content-addressed by the compiler identity and the build's arguments, under
+`STATE/telemetry/`: unchanged settings build nothing on a later start. The host serves
+while the first build runs, and the rings fill and drop until the Unit drains them. A
+build that fails is reported and the host serves without a Unit.
 
 For the endpoint `SCHEME://HOST[:PORT]`, with the port defaulting to 443 for `https` and
 80 for `http`, the derived grants are exactly these and no others, beside `Clock` and
@@ -3328,8 +3333,9 @@ One transfer is one datagram: version 1, kind 1, the receiver number and a 64-bi
 transfer number, with exactly one right, a duplicate of one process's region. The stream
 carries length-prefixed control records as the ingress stream does. After the datagram
 the launcher orders `Attach(1, transfer, geometry, kind, name)`: the region's six
-geometry words, the process kind (pack host, dedicated child, ingress or catalog host)
-and, for a dedicated child, its group name. When that process has ended it orders
+geometry words, the process kind (1 pack host, 2 dedicated child, 3 ingress, 4 catalog
+host) and, for a dedicated child, its group name. The words are little-endian, as in the
+ingress's orders, and the name runs to the record's end. When that process has ended it orders
 `Detach(2, transfer)`. The Unit answers `Attached(1, transfer)` or
 `Refused(2, transfer)`, and `Detached(3, transfer)` once it has drained what the region
 still held and unmapped it. The launcher releases the region's charge at `Detached` or

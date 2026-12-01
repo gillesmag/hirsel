@@ -14,6 +14,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use super::ready::{Readiness, Watch};
+use super::telemetry::{self, Kind, Lease, Sinks};
 use super::{above_launch_slots, spawn, wait_pid};
 use hirsel_core_net::ready::Event;
 
@@ -70,6 +71,7 @@ struct Running {
     process: spawn::Spawned,
     watch: Watch,
     since: Instant,
+    _telemetry: Option<Lease>,
 }
 
 /// The bootstrap child and its operator listener.
@@ -79,6 +81,7 @@ pub(super) struct Bootstrap {
     cwd: PathBuf,
     operator: UnixListener,
     uid: u32,
+    sinks: Option<Sinks>,
     schedule: Schedule,
     running: Option<Running>,
     due: Option<Instant>,
@@ -94,6 +97,7 @@ impl Bootstrap {
         cwd: PathBuf,
         operator: UnixListener,
         policy: HostPolicy,
+        sinks: Option<Sinks>,
     ) -> Self {
         // SAFETY: geteuid has no failure.
         let uid = unsafe { libc::geteuid() };
@@ -103,6 +107,7 @@ impl Bootstrap {
             cwd,
             operator,
             uid,
+            sinks,
             schedule: Schedule {
                 policy,
                 next_delay: Duration::ZERO,
@@ -143,12 +148,19 @@ impl Bootstrap {
         command.env(OPERATOR_ENV, format!("{parent}:{OPERATOR_FD}:{}", self.uid));
         spawn::clear_activation(&mut command);
         let null = File::options().read(true).open("/dev/null")?;
-        let slots = vec![
+        let mut slots = vec![
             (above_launch_slots(null.as_raw_fd())?, 0),
             (above_launch_slots(libc::STDOUT_FILENO)?, 1),
             (above_launch_slots(libc::STDERR_FILENO)?, 2),
             (above_launch_slots(self.operator.as_raw_fd())?, OPERATOR_FD),
         ];
+        let lease = telemetry::inherit(
+            self.sinks.as_ref(),
+            Kind::CatalogHost,
+            "",
+            &mut command,
+            &mut slots,
+        )?;
         let process = spawn::start(&command, &self.cwd, &slots, None, false)?;
         let watch = match poll.watch_exit(&process) {
             Ok(watch) => watch,
@@ -162,6 +174,7 @@ impl Bootstrap {
             process,
             watch,
             since: Instant::now(),
+            _telemetry: lease,
         });
         Ok(())
     }

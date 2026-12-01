@@ -19,6 +19,33 @@ pub type Host {
     gc: Option[GcSettings],
     places: Option[PlacesSettings],
     edge: Option[EdgeSettings],
+    telemetry: Option[TelemetrySettings],
+}
+
+/// The Telemetry Unit (launch.md "The Telemetry Unit"). Every default is policy.
+pub type TelemetrySettings {
+    /// The OTLP/HTTP base URL, `http://HOST[:PORT]` or `https://HOST[:PORT]`. No default. Unassigned means no Telemetry Unit and no sink region. The launcher derives the Unit's Net grant from it.
+    endpoint: Option[String],
+    /// Defaults to `authorization`. The request header that carries the credential.
+    header: Option[String],
+    /// Where the credential's bytes come from: `env:VAR`, `file:PATH` or `dotenv:PATH#NAME`. Unassigned means the Unit sends no credential header and holds no Secret. Refused with an `http` endpoint.
+    credential: Option[String],
+    /// Defaults to 64. The unit sinks of each region, by directory slot. A unit past them has no sink and is counted.
+    unit_sinks: Option[u32],
+    /// Defaults to 16. The tied sinks of each region. A tied thread past them has no sink and is counted.
+    tied_sinks: Option[u32],
+    /// Defaults to 65,536 bytes of ring for each sink. Refuses less than 4,096.
+    ring_bytes: Option[u32],
+    /// Defaults to 256 open spans for each sink. Refuses zero.
+    open_spans: Option[u32],
+    /// Defaults to 64 counters and 64 latency histograms for each sink. Refuses zero.
+    cells: Option[u32],
+    /// Defaults to 268,435,456 bytes. All the memory telemetry takes on the host: every live region and the Unit's batch. One region and the batch must fit or host start refuses. A process whose region does not fit what is left starts with no region and is counted.
+    memory_bytes: Option[u64],
+    /// Defaults to 1,048,576 bytes. Refuses less than 65,536. The Unit's one batch buffer.
+    batch_bytes: Option[u64],
+    /// Defaults to 10,000 milliseconds between metric requests. Refuses zero.
+    interval_ms: Option[u64],
 }
 
 /// What the launcher hands the host's certificate Place `certs@1` at each of its starts (certs.md CERT-9). A host without `edge` holds no such group.

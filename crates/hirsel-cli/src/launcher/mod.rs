@@ -38,6 +38,7 @@ mod stores;
 mod supervision;
 #[cfg(test)]
 mod supervision_laws;
+mod telemetry;
 
 pub(crate) use cgroup::Lifecycle;
 #[cfg(test)]
@@ -187,6 +188,8 @@ pub(crate) struct Launcher<I> {
     /// The platform host, when this launcher starts it; then only its process may hold the
     /// control session.
     pub(super) bootstrap: Option<bootstrap::Bootstrap>,
+    /// The Telemetry Unit, when `host.telemetry` assigns an endpoint.
+    telemetry: Option<telemetry::Unit>,
     _lock: File,
 }
 
@@ -296,6 +299,7 @@ impl<I: Images> Launcher<I> {
             admitting: None,
             cutovers: Cutovers::default(),
             bootstrap: None,
+            telemetry: None,
             _lock: lock,
         })
     }
@@ -665,6 +669,33 @@ impl<I: Images> Launcher<I> {
         self.emit(Event::Collected(removed));
     }
 
+    /// Run the Telemetry Unit that `settings` select, built by the compiler at
+    /// `compiler` and run in `cwd`, and give a sink region to every process started after
+    /// this. Settings the launcher refuses refuse the host start.
+    pub(super) fn supervise_telemetry(
+        &mut self,
+        settings: Option<&hirsel_config_schema::host_v1::TelemetrySettings>,
+        compiler: PathBuf,
+        cwd: PathBuf,
+    ) -> Result<(), String> {
+        let Some(plan) = settings
+            .map(telemetry::Plan::resolve)
+            .transpose()?
+            .flatten()
+        else {
+            return Ok(());
+        };
+        let unit = telemetry::Unit::new(plan, compiler, cwd);
+        self.supervisor.sinks = Some(unit.sinks());
+        self.telemetry = Some(unit);
+        Ok(())
+    }
+
+    /// The host's sink regions, for a process the launcher starts itself.
+    pub(super) fn sinks(&self) -> Option<telemetry::Sinks> {
+        self.supervisor.sinks.clone()
+    }
+
     /// Run the host-side Front in an ingress Execution of the platform host at `program`.
     /// With an `edge`, the ingress also holds the host's shared 443 and 80 listeners.
     pub(super) fn supervise_ingress(
@@ -673,8 +704,9 @@ impl<I: Images> Launcher<I> {
         cwd: PathBuf,
         edge: Option<ingress::Edge>,
     ) {
+        let sinks = self.sinks();
         self.supervisor
-            .supervise_ingress(ingress::Ingress::new(program, cwd, edge));
+            .supervise_ingress(ingress::Ingress::new(program, cwd, edge, sinks));
     }
 
     /// Serve packed Places in a pack host process of the executable at `program`.
@@ -694,6 +726,7 @@ impl<I: Images> Launcher<I> {
             timeout,
             self.bootstrap.as_ref().and_then(|b| b.timeout()),
             self.supervisor.ingress_timeout(),
+            self.telemetry.as_ref().and_then(telemetry::Unit::timeout),
         ]
         .into_iter()
         .flatten()
@@ -706,6 +739,9 @@ impl<I: Images> Launcher<I> {
         let mut notices = Vec::new();
         self.supervisor.step(&self.poll, events, &mut notices)?;
         self.apply_notices(notices);
+        if let Some(unit) = &mut self.telemetry {
+            unit.turn(&self.poll, events)?;
+        }
         let policy = self
             .bootstrap
             .as_ref()

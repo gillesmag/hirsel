@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use super::control_session::Conn;
 use super::ready::{NONE, READ, Readiness, ReadyEvent, Watch};
+use super::telemetry::{self, Kind, Lease, Sinks};
 use super::{above_launch_slots, spawn, wait_pid};
 use hirsel_core_net::ingress::{
     CONTROL_FD, EDGE_HTTP_FD, EDGE_HTTPS_FD, INGRESS_ENV, IngressStart, RIGHTS_FD,
@@ -49,6 +50,7 @@ struct Running {
     rights: Watch,
     confirmed: bool,
     control: Conn,
+    _telemetry: Option<Lease>,
 }
 
 /// The host's shared public listeners: 443 for TLS and 80 for HTTP.
@@ -61,6 +63,7 @@ pub(crate) struct Ingress {
     program: PathBuf,
     cwd: PathBuf,
     edge: Option<Edge>,
+    sinks: Option<Sinks>,
     running: Option<Running>,
     due: Option<Instant>,
     delay: Duration,
@@ -69,11 +72,17 @@ pub(crate) struct Ingress {
 
 impl Ingress {
     /// The platform host image at `program`, started on the launcher's next turn.
-    pub(crate) fn new(program: PathBuf, cwd: PathBuf, edge: Option<Edge>) -> Self {
+    pub(crate) fn new(
+        program: PathBuf,
+        cwd: PathBuf,
+        edge: Option<Edge>,
+        sinks: Option<Sinks>,
+    ) -> Self {
         Self {
             program,
             cwd,
             edge,
+            sinks,
             running: None,
             due: Some(Instant::now()),
             delay: Duration::ZERO,
@@ -116,6 +125,13 @@ impl Ingress {
             slots.push((above_launch_slots(edge.https.as_raw_fd())?, EDGE_HTTPS_FD));
             slots.push((above_launch_slots(edge.http.as_raw_fd())?, EDGE_HTTP_FD));
         }
+        let lease = telemetry::inherit(
+            self.sinks.as_ref(),
+            Kind::Ingress,
+            "",
+            &mut command,
+            &mut slots,
+        )?;
         let process = spawn::start(&command, &self.cwd, &slots, None, false)?;
         drop((slots, rights, theirs));
         let kill = |process: &spawn::Spawned| {
@@ -140,6 +156,7 @@ impl Ingress {
                     rights,
                     confirmed: false,
                     control,
+                    _telemetry: lease,
                 });
                 Ok(())
             }

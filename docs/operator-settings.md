@@ -2000,40 +2000,64 @@ Compute binds this `quic.Controller` when opening host links. Defaults to Cubic.
 
 ## `host.telemetry.endpoint`
 
-The Telemetry Unit binds this `String` at startup. Required OTLP/HTTP base URL beginning `http://` or `https://`. The Telemetry Unit posts binary protobuf to `/v1/traces`, `/v1/logs` and `/v1/metrics` beneath it. A host that leaves it unassigned starts no Telemetry Unit and no ring.
+The launcher binds this `String` at host start. The OTLP/HTTP base URL, `http://HOST[:PORT]` or `https://HOST[:PORT]`. No default. Unassigned means no Telemetry Unit and no sink region. The launcher derives the Unit's Net grant from it.
+
+<a id="host-telemetry-header"></a>
+
+## `host.telemetry.header`
+
+The launcher binds this `String` at host start. Defaults to `authorization`. The request header that carries the credential.
 
 <a id="host-telemetry-credential"></a>
 
 ## `host.telemetry.credential`
 
-The Telemetry Unit binds this `String` at startup. Defaults to `authorization`. Names the request header whose value is the Telemetry Unit's Secret grant. The value is written as a protected header and appears in no record.
+The launcher binds this `String` at host start. Where the credential's bytes come from: `env:VAR`, `file:PATH` or `dotenv:PATH#NAME`. Unassigned means the Unit sends no credential header and holds no Secret. Refused with an `http` endpoint.
+
+<a id="host-telemetry-unit-sinks"></a>
+
+## `host.telemetry.unit_sinks`
+
+The launcher binds this `u32` at host start. Defaults to 64. The unit sinks of each region, by directory slot. A unit past them has no sink and is counted.
+
+<a id="host-telemetry-tied-sinks"></a>
+
+## `host.telemetry.tied_sinks`
+
+The launcher binds this `u32` at host start. Defaults to 16. The tied sinks of each region. A tied thread past them has no sink and is counted.
 
 <a id="host-telemetry-ring-bytes"></a>
 
 ## `host.telemetry.ring_bytes`
 
-The Telemetry Unit binds this `u32` at startup. Defaults to 65,536 bytes of ring for each unit. Refuses less than 4,096. The host must fund this many bytes for every unit and tied thread, with the batch buffer, or the configuration refuses.
+The launcher binds this `u32` at host start. Defaults to 65,536 bytes of ring for each sink. Refuses less than 4,096.
 
 <a id="host-telemetry-open-spans"></a>
 
 ## `host.telemetry.open_spans`
 
-The Telemetry Unit binds this `u32` at startup. Defaults to 256 open spans for each unit. Refuses zero. A span opened past this bound is counted in `open_lost`.
+The launcher binds this `u32` at host start. Defaults to 256 open spans for each sink. Refuses zero.
 
 <a id="host-telemetry-cells"></a>
 
 ## `host.telemetry.cells`
 
-The Telemetry Unit binds this `u32` at startup. Defaults to 64 counters and 64 latency histograms for each unit. Refuses zero. An update past this bound is counted in `cell_lost`.
+The launcher binds this `u32` at host start. Defaults to 64 counters and 64 latency histograms for each sink. Refuses zero.
+
+<a id="host-telemetry-memory-bytes"></a>
+
+## `host.telemetry.memory_bytes`
+
+The launcher binds this `u64` at host start. Defaults to 268,435,456 bytes. All the memory telemetry takes on the host: every live region and the Unit's batch. One region and the batch must fit or host start refuses. A process whose region does not fit what is left starts with no region and is counted.
 
 <a id="host-telemetry-batch-bytes"></a>
 
 ## `host.telemetry.batch_bytes`
 
-The Telemetry Unit binds this `u64` at startup. Defaults to 1,048,576 bytes. Refuses less than 65,536. This is all the memory the Telemetry Unit holds for records: while a request waits, the rings fill and drop.
+The launcher binds this `u64` at host start. Defaults to 1,048,576 bytes. Refuses less than 65,536. The Unit's one batch buffer.
 
 <a id="host-telemetry-interval-ms"></a>
 
 ## `host.telemetry.interval_ms`
 
-The Telemetry Unit binds this `u64` at startup. Defaults to 10,000 milliseconds between metric requests. Refuses zero.
+The launcher binds this `u64` at host start. Defaults to 10,000 milliseconds between metric requests. Refuses zero.

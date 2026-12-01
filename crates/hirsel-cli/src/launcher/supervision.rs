@@ -102,6 +102,8 @@ struct Process {
     triggers: Option<(PathBuf, u64)>,
     /// A Hub's `places` stream (RUNNER-SPEC §14.5 "The places relay").
     places: Option<places::PlacesStream>,
+    /// A dedicated serving child's sink region, let go when the process is.
+    _telemetry: Option<super::telemetry::Lease>,
 }
 
 struct Kept {
@@ -141,6 +143,8 @@ pub(super) struct ChildSupervisor {
     already_exited: Vec<Child>,
     fronts: front::Fronts,
     pack: Option<packed::PackHost>,
+    /// The host's sink regions, when it runs a Telemetry Unit.
+    pub(super) sinks: Option<super::telemetry::Sinks>,
 }
 
 impl ChildSupervisor {
@@ -162,6 +166,7 @@ impl ChildSupervisor {
             already_exited: Vec::new(),
             fronts: front::Fronts::default(),
             pack: None,
+            sinks: None,
         }
     }
 
@@ -362,6 +367,7 @@ impl ChildSupervisor {
             &scratch,
             &launch,
             &image,
+            self.sinks.as_ref(),
             #[cfg(test)]
             self.stderr.as_ref(),
         ) {

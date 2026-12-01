@@ -52,6 +52,34 @@ pub(super) enum PackageInput {
     Captured(PackageDir),
 }
 
+/// `hirsel build NAME@MAJOR` builds the installation's own toolchain package, from `.`.
+pub(super) fn toolchain_subject(
+    dir: Option<PathBuf>,
+    command: &str,
+    input: PackageInput,
+) -> Result<(Option<PathBuf>, PackageInput), Box<dyn std::error::Error>> {
+    let name = dir
+        .as_deref()
+        .filter(|path| command == "build" && !path.exists())
+        .and_then(Path::to_str);
+    let Some(app) = name
+        .map(|name| {
+            PackageDir::toolchain_program(
+                name,
+                hirsel_core_driver::installation::installed_packages,
+            )
+        })
+        .transpose()?
+        .flatten()
+    else {
+        return Ok((dir, input));
+    };
+    if let PackageInput::Discover(mode, _) = &input {
+        mode.require_workspace("a toolchain package")?;
+    }
+    Ok((Some(PathBuf::from(".")), PackageInput::Captured(app)))
+}
+
 pub(super) fn options(
     invocation: &mut Request<Opt>,
     command: &str,

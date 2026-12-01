@@ -10,6 +10,7 @@
 //! release starts under the child's identity once the head has ended.
 use super::super::pack_host::{Notice, ORDER_FD, Order, Stage, Start, Unstaged, WORKER};
 use super::super::store_open::ServingOpen;
+use super::super::telemetry::{self, Kind, Lease, Sinks};
 use super::super::{above_launch_slots, wait_pid};
 use super::{
     Child, ChildNotice, ChildSupervisor, Conn, HostCommand, HostReply, Image, Launch, Mode,
@@ -30,12 +31,14 @@ struct Running {
     process: spawn::Spawned,
     exit: Watch,
     orders: Conn,
+    _telemetry: Option<Lease>,
 }
 
 /// The pack host process of this executable, started with the first packed child.
 pub(in crate::launcher) struct PackHost {
     program: PathBuf,
     cwd: PathBuf,
+    sinks: Option<Sinks>,
     running: Option<Running>,
     /// Starts the pack host has not answered.
     starting: FxHashMap<Child, PreparedChild>,
@@ -59,10 +62,11 @@ struct Relay {
 }
 
 impl PackHost {
-    pub(in crate::launcher) fn new(program: PathBuf, cwd: PathBuf) -> Self {
+    pub(in crate::launcher) fn new(program: PathBuf, cwd: PathBuf, sinks: Option<Sinks>) -> Self {
         Self {
             program,
             cwd,
+            sinks,
             running: None,
             starting: FxHashMap::default(),
             serving: FxHashSet::default(),
@@ -103,12 +107,19 @@ impl PackHost {
         command.env_remove(super::super::bootstrap::OPERATOR_ENV);
         spawn::clear_activation(&mut command);
         let null = File::options().read(true).open("/dev/null")?;
-        let slots = vec![
+        let mut slots = vec![
             (above_launch_slots(null.as_raw_fd())?, 0),
             (above_launch_slots(libc::STDOUT_FILENO)?, 1),
             (above_launch_slots(libc::STDERR_FILENO)?, 2),
             (above_launch_slots(theirs.as_raw_fd())?, ORDER_FD),
         ];
+        let lease = telemetry::inherit(
+            self.sinks.as_ref(),
+            Kind::PackHost,
+            "",
+            &mut command,
+            &mut slots,
+        )?;
         let process = spawn::start(&command, &self.cwd, &slots, None, false)?;
         let watched = (|| {
             let exit = poll.watch_exit(&process)?;
@@ -121,6 +132,7 @@ impl PackHost {
                 process,
                 exit,
                 orders,
+                _telemetry: lease,
             }),
             Err(error) => {
                 let _ = process.signal(libc::SIGKILL);
@@ -184,6 +196,7 @@ impl PackHost {
             triggers: None,
             cgroup: None,
             places,
+            telemetry: None,
         };
         let child = launch.child();
         let kept = launch.clone();
@@ -215,7 +228,7 @@ impl Drop for PackHost {
 impl ChildSupervisor {
     /// Serve packed Places in a pack host process of the executable at `program`.
     pub(in crate::launcher) fn supervise_pack_host(&mut self, program: PathBuf, cwd: PathBuf) {
-        self.pack = Some(PackHost::new(program, cwd));
+        self.pack = Some(PackHost::new(program, cwd, self.sinks.clone()));
     }
 
     /// Order a serving start from the pack host when the image has a Place

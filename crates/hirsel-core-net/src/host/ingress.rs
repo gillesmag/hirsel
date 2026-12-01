@@ -1,5 +1,6 @@
 //! The launcher's private descriptor transfer to the supervised ingress Execution
-//! (docs/spec/launch.md "Ingress rights"): the records both ends agree on and the
+//! (docs/spec/launch.md "Ingress rights") and to the Telemetry Unit ("The Telemetry
+//! Unit"), which starts with the same challenge: the records both ends agree on and the
 //! launcher's half. A fresh challenge is addressed to the process returned by the
 //! ingress spawn. Only that child inherits the peer endpoint through its explicit
 //! descriptor table.
@@ -8,7 +9,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use std::{
     io,
     net::TcpListener,
-    os::fd::{AsFd, AsRawFd, OwnedFd},
+    os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
     os::unix::net::{UnixDatagram, UnixStream},
 };
 
@@ -46,6 +47,8 @@ pub fn send_attachment(
 /// `PPID:RIGHTS_FD:CONTROL_FD`, followed by `:EDGE_HTTPS_FD:EDGE_HTTP_FD` when the host
 /// has public listeners, set only for the ingress child the launcher spawned.
 pub const INGRESS_ENV: &str = "HIRSEL_INGRESS";
+/// `PPID:RIGHTS_FD:CONTROL_FD`, set only for the Telemetry Unit the launcher spawned.
+pub const TELEMETRY_ENV: &str = "HIRSEL_TELEMETRY";
 pub const RIGHTS_FD: i32 = 3;
 pub const CONTROL_FD: i32 = 4;
 /// The shared 443 and 80 listeners (launch.md "The Front terminates public TLS").
@@ -133,6 +136,15 @@ impl IngressStart {
             return Err(refusal());
         }
         send_attachment(&self.socket, self.nonce, transfer, listener, stream)
+    }
+
+    /// Send one transfer: its record and `rights` in one datagram, after the challenge
+    /// was answered. The caller never reuses a transfer number.
+    pub fn transfer(&self, transfer: u64, rights: &[BorrowedFd<'_>]) -> io::Result<()> {
+        if !matches!(self.phase, Phase::Connected) {
+            return Err(refusal());
+        }
+        rights::send(&self.socket, &attach_record(self.nonce, transfer), rights)
     }
 }
 

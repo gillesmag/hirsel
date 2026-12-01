@@ -842,6 +842,7 @@ fn hosted(rig: &mut Rig, script: &str) -> PathBuf {
         state,
         operator,
         Default::default(),
+        None,
     ));
     work
 }

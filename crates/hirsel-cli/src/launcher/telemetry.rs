@@ -1,0 +1,735 @@
+//! The launcher's Telemetry Unit (docs/spec/launch.md "The Telemetry Unit"). The launcher
+//! derives the Unit's grants from `host.telemetry`, builds the installation's own
+//! `telemetry` package with them, makes a sink region for each process it starts that
+//! gets one, and transfers every live region to the Unit, which it starts and restarts
+//! as it does the ingress.
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io;
+use std::net::{Ipv4Addr, Ipv6Addr};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::ExitStatusExt;
+use std::path::PathBuf;
+use std::process::Command;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use super::control_session::Conn;
+use super::ready::{NONE, READ, Readiness, ReadyEvent, Watch};
+use super::{above_launch_slots, spawn, wait_pid};
+use hirsel_config_schema::host_v1::TelemetrySettings;
+use hirsel_core_ids::launch::{INGRESS_TELEMETRY_SINK_FD, TELEMETRY_SINK_ENV, TELEMETRY_SINK_FD};
+use hirsel_core_net::ingress::{
+    CONTROL_FD, IngressStart, RIGHTS_FD, TELEMETRY_ENV, ingress_designation,
+};
+use hirsel_rt_kernel::telemetry::Config;
+
+const ATTACH: u8 = 1;
+const DETACH: u8 = 2;
+/// The longest delay before a lost Unit is started again.
+const RESTART_MAX: Duration = Duration::from_secs(8);
+/// The Unit's exit status for settings it refuses: it is not started again.
+const REFUSED_SETTINGS: i32 = 64;
+
+/// The process a region belongs to, as `Attach` names it.
+#[derive(Clone, Copy)]
+pub(super) enum Kind {
+    PackHost = 1,
+    Dedicated = 2,
+    Ingress = 3,
+    CatalogHost = 4,
+}
+
+/// What the launcher derives from `host.telemetry` at host start.
+pub(super) struct Plan {
+    geometry: Config,
+    region_bytes: u64,
+    /// `memory_bytes` less the Unit's batch: what every live region may take.
+    allowance: u64,
+    /// The compiler's arguments, without the output.
+    build: Vec<String>,
+    /// The Unit's arguments: endpoint, header, `batch_bytes`, `interval_ms`.
+    args: Vec<String>,
+}
+
+/// The `Net` rules and the TLS peer name an endpoint `SCHEME://HOST[:PORT]` derives.
+fn endpoint_grant(endpoint: &str) -> Result<(String, bool, String), String> {
+    let refused = || {
+        format!(
+            "host.telemetry.endpoint {endpoint:?} is not http://HOST[:PORT] or https://HOST[:PORT]"
+        )
+    };
+    let (tls, rest) = match (
+        endpoint.strip_prefix("https://"),
+        endpoint.strip_prefix("http://"),
+    ) {
+        (Some(rest), _) => (true, rest),
+        (_, Some(rest)) => (false, rest),
+        _ => return Err(refused()),
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(literal) => {
+            let (host, after) = literal.split_once(']').ok_or_else(refused)?;
+            (host, Some(after).filter(|a| !a.is_empty()))
+        }
+        None => match authority.rsplit_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        },
+    };
+    let port = match port {
+        None => {
+            if tls {
+                443
+            } else {
+                80
+            }
+        }
+        Some(port) => port
+            .strip_prefix(':')
+            .unwrap_or(port)
+            .parse::<u16>()
+            .ok()
+            .filter(|&p| p != 0)
+            .ok_or_else(refused)?,
+    };
+    let connect = if authority.starts_with('[') {
+        host.parse::<Ipv6Addr>().map_err(|_| refused())?;
+        format!("Connect {host}/128 {port}-{port}")
+    } else if host.parse::<Ipv4Addr>().is_ok() {
+        format!("Connect {host}/32 {port}-{port}")
+    } else if !host.is_empty()
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+    {
+        format!("Resolve {host};Connect 0.0.0.0/0 {port}-{port};Connect ::/0 {port}-{port}")
+    } else {
+        return Err(refused());
+    };
+    let rules = if tls {
+        format!("{connect};Tls {host} {port}-{port} System")
+    } else {
+        connect
+    };
+    Ok((rules, tls, host.to_owned()))
+}
+
+impl Plan {
+    /// The plan of `settings`, or none when no endpoint is assigned. A refusal is the
+    /// host start's (SET-3).
+    pub(super) fn resolve(settings: &TelemetrySettings) -> Result<Option<Self>, String> {
+        let Some(endpoint) = &settings.endpoint else {
+            return Ok(None);
+        };
+        let (rules, tls, host) = endpoint_grant(endpoint)?;
+        let header = settings.header.as_deref().unwrap_or("authorization");
+        if header.is_empty() {
+            return Err("host.telemetry.header is empty".into());
+        }
+        let range = |name: &str| format!("host.telemetry.{name} is out of range");
+        let ring_bytes = settings.ring_bytes.unwrap_or(65_536);
+        if ring_bytes < 4096 {
+            return Err(range("ring_bytes"));
+        }
+        let open_spans = settings.open_spans.unwrap_or(256);
+        if open_spans == 0 {
+            return Err(range("open_spans"));
+        }
+        let cells = settings.cells.unwrap_or(64);
+        if cells == 0 {
+            return Err(range("cells"));
+        }
+        let batch_bytes = settings.batch_bytes.unwrap_or(1_048_576);
+        if batch_bytes < 65_536 {
+            return Err(range("batch_bytes"));
+        }
+        let interval_ms = settings.interval_ms.unwrap_or(10_000);
+        if interval_ms == 0 {
+            return Err(range("interval_ms"));
+        }
+        let geometry = Config {
+            units: settings.unit_sinks.unwrap_or(64),
+            tied: settings.tied_sinks.unwrap_or(16),
+            ring_bytes,
+            open_spans,
+            counters: cells,
+            histograms: cells,
+        };
+        let region_bytes = geometry.region_bytes().ok_or_else(|| range("ring_bytes"))?;
+        let memory_bytes = settings.memory_bytes.unwrap_or(268_435_456);
+        let allowance = memory_bytes
+            .checked_sub(batch_bytes)
+            .filter(|&left| left >= region_bytes)
+            .ok_or_else(|| {
+                format!(
+                    "host.telemetry.memory_bytes {memory_bytes} does not fund one region of \
+                     {region_bytes} bytes and the batch of {batch_bytes} bytes"
+                )
+            })?;
+        let mut grants = vec![
+            "Clock".to_owned(),
+            "Tasks".to_owned(),
+            format!("Net={rules}"),
+        ];
+        let entry = match &settings.credential {
+            Some(_) if !tls => {
+                return Err("host.telemetry.credential requires an https endpoint".into());
+            }
+            Some(source) => {
+                let known = ["env:", "file:", "dotenv:"]
+                    .iter()
+                    .any(|p| source.strip_prefix(p).is_some_and(|rest| !rest.is_empty()));
+                if !known {
+                    return Err(format!(
+                        "host.telemetry.credential {source:?} is not env:VAR, file:PATH or dotenv:PATH#NAME"
+                    ));
+                }
+                grants.push(format!("Secret:key={source} to {host}"));
+                "main_keyed"
+            }
+            None => "main",
+        };
+        let mut build = vec![
+            "build".to_owned(),
+            "telemetry@1".to_owned(),
+            "--entry".to_owned(),
+            format!("telemetry@1/exporter/{entry}"),
+        ];
+        for grant in grants {
+            build.extend(["--grant".to_owned(), grant]);
+        }
+        Ok(Some(Self {
+            geometry,
+            region_bytes,
+            allowance,
+            build,
+            args: vec![
+                endpoint.clone(),
+                header.to_owned(),
+                batch_bytes.to_string(),
+                interval_ms.to_string(),
+            ],
+        }))
+    }
+}
+
+struct Region {
+    fd: OwnedFd,
+    kind: Kind,
+    name: String,
+    /// Its process has not ended.
+    live: bool,
+    /// The transfer the running Unit holds it under.
+    transfer: Option<u64>,
+    refused: bool,
+    detaching: bool,
+}
+
+struct Regions {
+    words: [u64; 6],
+    bytes: u64,
+    allowance: u64,
+    charged: u64,
+    /// Processes started with no region.
+    unfunded: u64,
+    next: u64,
+    regions: BTreeMap<u64, Region>,
+}
+
+/// The host's sink regions, shared by every place that starts a process.
+#[derive(Clone)]
+pub(super) struct Sinks(Rc<RefCell<Regions>>);
+
+/// A process's hold on its region: dropped when the process has ended.
+pub(super) struct Lease {
+    sinks: Sinks,
+    id: u64,
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let mut regions = self.sinks.0.borrow_mut();
+        let Some(region) = regions.regions.get_mut(&self.id) else {
+            return;
+        };
+        region.live = false;
+        if region.transfer.is_none() {
+            regions.release(self.id);
+        }
+    }
+}
+
+impl Regions {
+    fn release(&mut self, id: u64) {
+        if self.regions.remove(&id).is_some() {
+            self.charged -= self.bytes;
+        }
+    }
+}
+
+/// A region of `bytes` whose header holds `words`.
+fn region(bytes: u64, words: &[u64; 6]) -> io::Result<OwnedFd> {
+    let fd = crate::host::shm::shared_memory(bytes)?;
+    let header = std::mem::size_of_val(words);
+    // SAFETY: a fresh shared mapping of the object's first bytes, unmapped below.
+    let map = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            header,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_SHARED,
+            fd.as_raw_fd(),
+            0,
+        )
+    };
+    if map == libc::MAP_FAILED {
+        return Err(io::Error::last_os_error());
+    }
+    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    // SAFETY: the mapping holds `header` writable bytes and is unmapped once.
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), map.cast::<u8>(), header);
+        libc::munmap(map, header);
+    }
+    Ok(fd)
+}
+
+impl Sinks {
+    fn new(plan: &Plan) -> Self {
+        Self(Rc::new(RefCell::new(Regions {
+            words: plan.geometry.words(),
+            bytes: plan.region_bytes,
+            allowance: plan.allowance,
+            charged: 0,
+            unfunded: 0,
+            next: 1,
+            regions: BTreeMap::new(),
+        })))
+    }
+
+    /// A charged region for a process of `kind`, or none when it does not fit.
+    fn make(&self, kind: Kind, name: &str) -> Option<(u64, RawFd)> {
+        let mut regions = self.0.borrow_mut();
+        let made = (regions.charged + regions.bytes <= regions.allowance)
+            .then(|| region(regions.bytes, &regions.words))
+            .and_then(|made| {
+                made.inspect_err(|error| {
+                    eprintln!("hirsel launcher: cannot make a telemetry sink region: {error}");
+                })
+                .ok()
+            });
+        let Some(fd) = made else {
+            regions.unfunded += 1;
+            eprintln!(
+                "hirsel launcher: a process starts with no telemetry sink region ({} so far)",
+                regions.unfunded
+            );
+            return None;
+        };
+        let id = regions.next;
+        regions.next += 1;
+        regions.charged += regions.bytes;
+        let raw = fd.as_raw_fd();
+        regions.regions.insert(
+            id,
+            Region {
+                fd,
+                kind,
+                name: name.to_owned(),
+                live: true,
+                transfer: None,
+                refused: false,
+                detaching: false,
+            },
+        );
+        Some((id, raw))
+    }
+}
+
+/// Give the process `command` starts its region on [`TELEMETRY_SINK_FD`] (the ingress on
+/// [`INGRESS_TELEMETRY_SINK_FD`]), when the host
+/// has telemetry and the region fits. Never refuses the start for telemetry.
+pub(super) fn inherit(
+    sinks: Option<&Sinks>,
+    kind: Kind,
+    name: &str,
+    command: &mut Command,
+    slots: &mut Vec<(OwnedFd, RawFd)>,
+) -> io::Result<Option<Lease>> {
+    command.env_remove(TELEMETRY_SINK_ENV);
+    let Some((id, fd)) = sinks.and_then(|sinks| sinks.make(kind, name)) else {
+        return Ok(None);
+    };
+    let lease = Lease {
+        sinks: sinks.expect("made above").clone(),
+        id,
+    };
+    let slot = match kind {
+        Kind::Ingress => INGRESS_TELEMETRY_SINK_FD,
+        _ => TELEMETRY_SINK_FD,
+    };
+    slots.push((above_launch_slots(fd)?, slot));
+    command.env(TELEMETRY_SINK_ENV, format!("{}:{slot}", std::process::id()));
+    Ok(Some(lease))
+}
+
+struct Building {
+    process: spawn::Spawned,
+    exit: Watch,
+    part: PathBuf,
+}
+
+struct Running {
+    process: spawn::Spawned,
+    exit: Watch,
+    start: IngressStart,
+    /// Readable until the Unit has answered its challenge.
+    rights: Watch,
+    confirmed: bool,
+    control: Conn,
+}
+
+pub(super) struct Unit {
+    plan: Plan,
+    compiler: PathBuf,
+    cwd: PathBuf,
+    /// The content-addressed image the build writes.
+    image: PathBuf,
+    sinks: Sinks,
+    building: Option<Building>,
+    running: Option<Running>,
+    due: Option<Instant>,
+    delay: Duration,
+    /// The build failed or the Unit refused its settings: it is not started again.
+    stopped: bool,
+    next_transfer: u64,
+}
+
+impl Unit {
+    /// The Unit of `plan`, built with `compiler` and run in `cwd` (the state directory)
+    /// from the launcher's next turn.
+    pub(super) fn new(plan: Plan, compiler: PathBuf, cwd: PathBuf) -> Self {
+        let mut key = ring::digest::Context::new(&ring::digest::SHA256);
+        key.update(&hirsel_compiler_id::IDENTITY.0.0);
+        for word in &plan.build {
+            key.update(&(word.len() as u64).to_le_bytes());
+            key.update(word.as_bytes());
+        }
+        let key = hirsel_core_ids::hex::encode(key.finish().as_ref());
+        let sinks = Sinks::new(&plan);
+        Self {
+            image: cwd.join("telemetry").join(key),
+            plan,
+            compiler,
+            cwd,
+            sinks,
+            building: None,
+            running: None,
+            due: Some(Instant::now()),
+            delay: Duration::ZERO,
+            stopped: false,
+            next_transfer: 1,
+        }
+    }
+
+    pub(super) fn sinks(&self) -> Sinks {
+        self.sinks.clone()
+    }
+
+    pub(super) fn timeout(&self) -> Option<Duration> {
+        self.due
+            .map(|at| at.saturating_duration_since(Instant::now()))
+    }
+
+    fn slots(extra: &[(RawFd, RawFd)]) -> io::Result<Vec<(OwnedFd, RawFd)>> {
+        let null = File::options().read(true).open("/dev/null")?;
+        let mut slots = vec![
+            (above_launch_slots(null.as_raw_fd())?, 0),
+            (above_launch_slots(libc::STDERR_FILENO)?, 1),
+            (above_launch_slots(libc::STDERR_FILENO)?, 2),
+        ];
+        for &(fd, slot) in extra {
+            slots.push((above_launch_slots(fd)?, slot));
+        }
+        Ok(slots)
+    }
+
+    fn clean(command: &mut Command) {
+        command
+            .env_remove(super::bootstrap::OPERATOR_ENV)
+            .env_remove(hirsel_core_net::ingress::INGRESS_ENV)
+            .env_remove(TELEMETRY_ENV)
+            .env_remove(TELEMETRY_SINK_ENV)
+            .env_remove(hirsel_core_ids::launch::LAUNCH_IMAGE_ENV);
+        spawn::clear_activation(command);
+    }
+
+    /// Build the image, unless an earlier start built it from the same settings.
+    fn build(&mut self, poll: &Readiness) -> io::Result<()> {
+        let directory = self.image.parent().expect("under the state directory");
+        std::fs::create_dir_all(directory)?;
+        let part = self.image.with_extension("part");
+        let mut command = Command::new(&self.compiler);
+        command.args(&self.plan.build).arg("-o").arg(&part);
+        Self::clean(&mut command);
+        let slots = Self::slots(&[])?;
+        let process = spawn::start(&command, &self.cwd, &slots, None, false)?;
+        match poll.watch_exit(&process) {
+            Ok(exit) => {
+                self.building = Some(Building {
+                    process,
+                    exit,
+                    part,
+                });
+                Ok(())
+            }
+            Err(error) => {
+                let _ = process.signal(libc::SIGKILL);
+                let _ = wait_pid(process.pid());
+                Err(error)
+            }
+        }
+    }
+
+    fn start(&mut self, poll: &Readiness) -> io::Result<()> {
+        let (mut start, rights) = IngressStart::pair()?;
+        let (ours, theirs) = UnixStream::pair()?;
+        let mut command = Command::new(&self.image);
+        command.args(&self.plan.args);
+        Self::clean(&mut command);
+        command.env(
+            TELEMETRY_ENV,
+            ingress_designation(std::process::id() as i32, false),
+        );
+        let slots = Self::slots(&[
+            (rights.as_raw_fd(), RIGHTS_FD),
+            (theirs.as_raw_fd(), CONTROL_FD),
+        ])?;
+        let process = spawn::start(&command, &self.cwd, &slots, None, false)?;
+        drop((slots, rights, theirs));
+        let prepared = (|| {
+            start.challenge(process.pid() as u32)?;
+            let exit = poll.watch_exit(&process)?;
+            let mut rights = poll.watch(start.as_raw_fd());
+            rights.set(READ)?;
+            let mut control = Conn::new(poll, ours)?;
+            control.watch()?;
+            Ok::<_, io::Error>((exit, rights, control))
+        })();
+        match prepared {
+            Ok((exit, rights, control)) => {
+                self.running = Some(Running {
+                    process,
+                    exit,
+                    start,
+                    rights,
+                    confirmed: false,
+                    control,
+                });
+                Ok(())
+            }
+            Err(error) => {
+                let _ = process.signal(libc::SIGKILL);
+                let _ = wait_pid(process.pid());
+                Err(error)
+            }
+        }
+    }
+
+    fn retry(&mut self) {
+        self.delay = (self.delay * 2).clamp(Duration::from_millis(250), RESTART_MAX);
+        self.due = Some(Instant::now() + self.delay);
+    }
+
+    /// One launcher turn: finish a build, read the Unit's answers, transfer every live
+    /// region it does not hold, detach every ended one, and start what is due.
+    pub(super) fn turn(&mut self, poll: &Readiness, events: &[ReadyEvent]) -> io::Result<()> {
+        if let Some(building) = self.building.as_ref()
+            && building.exit.fired(events)
+        {
+            let Building {
+                process,
+                exit,
+                part,
+            } = self.building.take().expect("checked above");
+            drop(exit);
+            let status = wait_pid(process.pid())?;
+            if status.success() && part.is_file() {
+                std::fs::rename(&part, &self.image)?;
+                self.due = Some(Instant::now());
+            } else {
+                eprintln!(
+                    "hirsel launcher: the Telemetry Unit did not build ({status}); \
+                     the host serves without it"
+                );
+                self.stopped = true;
+            }
+        }
+        let mut lost = false;
+        if let Some(running) = &mut self.running {
+            if !running.confirmed && running.rights.fired(events) {
+                match running.start.confirm() {
+                    Ok(()) => {
+                        running.confirmed = true;
+                        running.rights.set(NONE)?;
+                        self.delay = Duration::ZERO;
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                    Err(_) => lost = true,
+                }
+            }
+            running.control.flush();
+            running.control.fill();
+            let mut regions = self.sinks.0.borrow_mut();
+            while let Some(frame) = running.control.frame() {
+                let transfer = frame
+                    .get(1..9)
+                    .filter(|_| frame.len() == 9)
+                    .map(|word| u64::from_le_bytes(word.try_into().unwrap()));
+                let held = |regions: &Regions, transfer| {
+                    regions
+                        .regions
+                        .iter()
+                        .find(|(_, r)| r.transfer == Some(transfer))
+                        .map(|(&id, _)| id)
+                };
+                match (frame.first(), transfer.and_then(|t| held(&regions, t))) {
+                    (Some(1), Some(_)) => {}
+                    (Some(2), Some(id)) => {
+                        let region = regions.regions.get_mut(&id).expect("held");
+                        region.transfer = None;
+                        region.refused = true;
+                        if !region.live {
+                            regions.release(id);
+                        }
+                    }
+                    (Some(3), Some(id)) => regions.release(id),
+                    _ => lost = true,
+                }
+            }
+            lost |= running.control.closed || running.exit.fired(events);
+            if !lost && running.confirmed {
+                // An `Attach` names the host's geometry, never what a header holds now.
+                let words = self.plan.geometry.words();
+                for region in regions.regions.values_mut() {
+                    let order = match region.transfer {
+                        None if region.live && !region.refused => {
+                            let transfer = self.next_transfer;
+                            if running
+                                .start
+                                .transfer(transfer, &[region.fd.as_fd()])
+                                .is_err()
+                            {
+                                lost = true;
+                                break;
+                            }
+                            self.next_transfer += 1;
+                            region.transfer = Some(transfer);
+                            let mut order = vec![ATTACH];
+                            order.extend_from_slice(&transfer.to_le_bytes());
+                            for word in words {
+                                order.extend_from_slice(&word.to_le_bytes());
+                            }
+                            order.push(region.kind as u8);
+                            order.extend_from_slice(region.name.as_bytes());
+                            order
+                        }
+                        Some(transfer) if !region.live && !region.detaching => {
+                            region.detaching = true;
+                            let mut order = vec![DETACH];
+                            order.extend_from_slice(&transfer.to_le_bytes());
+                            order
+                        }
+                        _ => continue,
+                    };
+                    running
+                        .control
+                        .output
+                        .extend_from_slice(&(order.len() as u32).to_le_bytes());
+                    running.control.output.extend_from_slice(&order);
+                }
+                running.control.flush();
+            }
+            if !lost {
+                running.control.watch()?;
+            }
+        }
+        if lost {
+            let Running {
+                process,
+                exit,
+                rights,
+                control,
+                ..
+            } = self.running.take().expect("checked above");
+            drop((exit, rights, control));
+            let _ = process.signal(libc::SIGKILL);
+            let status = wait_pid(process.pid())?;
+            // Every region is let go; the live ones go to the next Unit.
+            {
+                let mut regions = self.sinks.0.borrow_mut();
+                let ended: Vec<u64> = regions
+                    .regions
+                    .iter_mut()
+                    .filter_map(|(&id, region)| {
+                        region.transfer = None;
+                        region.refused = false;
+                        region.detaching = false;
+                        (!region.live).then_some(id)
+                    })
+                    .collect();
+                for id in ended {
+                    regions.release(id);
+                }
+            }
+            if status.code() == Some(REFUSED_SETTINGS) {
+                eprintln!(
+                    "hirsel launcher: the Telemetry Unit refused its settings; \
+                     the host serves without it"
+                );
+                self.stopped = true;
+            } else {
+                if let Some(signal) = status.signal().filter(|&s| s != libc::SIGKILL) {
+                    eprintln!("hirsel launcher: the Telemetry Unit ended by signal {signal}");
+                }
+                self.retry();
+            }
+        }
+        if !self.stopped
+            && self.running.is_none()
+            && self.building.is_none()
+            && self.due.is_some_and(|at| at <= Instant::now())
+        {
+            self.due = None;
+            let started = if self.image.is_file() {
+                self.start(poll)
+            } else {
+                self.build(poll)
+            };
+            if let Err(error) = started {
+                eprintln!("hirsel launcher: cannot start the Telemetry Unit: {error}");
+                self.retry();
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Unit {
+    fn drop(&mut self) {
+        for process in [
+            self.running.take().map(|r| r.process),
+            self.building.take().map(|b| b.process),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let _ = process.signal(libc::SIGKILL);
+            let _ = wait_pid(process.pid());
+        }
+    }
+}

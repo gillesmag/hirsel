@@ -69,10 +69,9 @@ fn run_compiler_request(
         .as_ref()
         .and_then(crate::inspect::Inspection::foreign_module);
     let test_repro = test_command::repro(&invocation);
-    let dir = invocation
-        .positional
-        .map(PathBuf::from)
-        .or_else(|| inspect_foreign.map(|_| PathBuf::from(".")));
+    let positional = invocation.positional.map(PathBuf::from);
+    let dir = positional.or_else(|| inspect_foreign.map(|_| PathBuf::from(".")));
+    let (dir, package_input) = packages::toolchain_subject(dir, command, package_input)?;
     let test_command = command == "test";
     let recipe_command = command == "build";
     let native_command = recipe_command || command == "run" || replay_command || test_command;

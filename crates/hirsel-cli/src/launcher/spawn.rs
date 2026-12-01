@@ -214,6 +214,8 @@ pub(super) struct PreparedChild {
     pub(super) cgroup: Option<cgroup::Group>,
     /// A Hub's `places` stream, with each `Places` parameter's position and name.
     pub(super) places: Option<(Conn, Vec<(u64, String)>)>,
+    /// A dedicated serving child's sink region.
+    pub(super) telemetry: Option<super::telemetry::Lease>,
 }
 
 /// Build the mode-specific command, fd slots, and optional cgroup, then start the child
@@ -224,6 +226,7 @@ pub(super) fn spawn_child(
     scratch: &Path,
     launch: &Launch,
     image: &Image,
+    sinks: Option<&super::telemetry::Sinks>,
     #[cfg(test)] stderr: Option<&File>,
 ) -> io::Result<(StartOutcome, PreparedChild)> {
     let workdir = match &image.edge {
@@ -373,6 +376,13 @@ pub(super) fn spawn_child(
         slots.push((above_launch_slots(source.as_raw_fd())?, target));
     }
     let serving = matches!(launch.mode, Mode::Serving(..));
+    let telemetry = super::telemetry::inherit(
+        sinks.filter(|_| serving),
+        super::telemetry::Kind::Dedicated,
+        &launch.group.name,
+        &mut command,
+        &mut slots,
+    )?;
     if !serving {
         command
             .env_remove("HIRSEL_CONTROL_FD")
@@ -429,6 +439,7 @@ pub(super) fn spawn_child(
                 triggers,
                 cgroup: group,
                 places,
+                telemetry,
             },
         )),
         Err(error) => {

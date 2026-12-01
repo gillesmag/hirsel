@@ -150,3 +150,140 @@ fn a_group_with_no_listener_is_attached_by_its_key_alone() {
         assert!(Instant::now() < end, "the Front never reached the ingress");
     }
 }
+
+/// A stand-in Telemetry Unit (launch.md "The Telemetry Unit"): it answers the ingress
+/// challenge under `HIRSEL_TELEMETRY`, and for each transfer checks that the region's
+/// header is the `Attach` geometry, writes a word after the header, records the
+/// process kind and name, and answers `Attached`.
+const UNIT: &str = r#"#!/usr/bin/env python3
+import mmap, os, socket, struct
+_, rights, control = os.environ["HIRSEL_TELEMETRY"].split(":")
+rights = socket.socket(fileno=int(rights))
+control = socket.socket(fileno=int(control))
+challenge = rights.recv(64)
+assert challenge[:2] == b"\x01\x02" and len(challenge) == 22
+assert struct.unpack("<I", challenge[2:6])[0] == os.getpid()
+rights.send(b"\x01\x03" + challenge[2:])
+attached = []
+while True:
+    record, fds, _, _ = socket.recv_fds(rights, 64, 4)
+    assert record[:2] == b"\x01\x01" and record[2:18] == challenge[6:]
+    assert len(record) == 26 and len(fds) == 1
+    size = struct.unpack("<I", control.recv(4, socket.MSG_WAITALL))[0]
+    order = control.recv(size, socket.MSG_WAITALL)
+    assert order[:1] == b"\x01" and order[1:9] == record[18:]
+    region = mmap.mmap(fds[0], 0)
+    assert region[:48] == order[9:57]
+    region[48:56] = b"telemetr"
+    attached.append("%d %s" % (order[57], order[58:].decode()))
+    with open("attached", "w") as f:
+        f.write("\n".join(attached))
+    control.sendall(struct.pack("<IB", 9, 1) + order[1:9])
+"#;
+
+/// A serving child that reports whether it inherited a sink region from the launcher
+/// and, when it did, waits to read the Unit's word through it.
+const SINK_CHILD: &str = r#"import mmap, os, time
+sink = os.environ.get("HIRSEL_TELEMETRY_SINK")
+if sink is None:
+    seen = "none"
+else:
+    assert sink == "%d:5" % os.getppid(), sink
+    region = mmap.mmap(5, 0)
+    while region[48:56] != b"telemetr":
+        time.sleep(0.01)
+    seen = "read"
+with open("sink.part", "w") as f:
+    f.write(seen)
+os.rename("sink.part", "sink")
+"#;
+
+/// The launcher derives the Unit's grants from `host.telemetry` as the spec's table
+/// states them, builds the toolchain package's keyed entry with exactly those, starts the
+/// Unit, and hands it the region of a serving child started afterwards: the same memory
+/// the child reads. Without an endpoint no Unit is built and no child gets a region.
+#[test]
+fn telemetry_unit_gets_derived_grants_and_each_serving_childs_region() {
+    for endpoint in [Some("https://otel.example:4318"), None] {
+        let mut rig = rig(&["exec python3 child.py"]);
+        let work = rig.work();
+        rig.bind();
+        fs::write(work.join("child.py"), SINK_CHILD).unwrap();
+        let unit = work.join("unit");
+        fs::write(&unit, UNIT).unwrap();
+        fs::set_permissions(&unit, fs::Permissions::from_mode(0o755)).unwrap();
+        let compiler = work.join("compiler");
+        let stub = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{work}/build'\n\
+             while [ $# -gt 0 ]; do\n\
+             if [ \"$1\" = -o ]; then cp '{work}/unit' \"$2\"; fi\n\
+             shift\ndone\n",
+            work = work.display()
+        );
+        fs::write(&compiler, stub).unwrap();
+        fs::set_permissions(&compiler, fs::Permissions::from_mode(0o755)).unwrap();
+        let settings = endpoint.map(
+            |endpoint| hirsel_config_schema::host_v1::TelemetrySettings {
+                endpoint: Some(endpoint.into()),
+                header: None,
+                credential: Some("env:OTEL_KEY".into()),
+                unit_sinks: None,
+                tied_sinks: None,
+                ring_bytes: None,
+                open_spans: None,
+                cells: None,
+                memory_bytes: None,
+                batch_bytes: None,
+                interval_ms: None,
+            },
+        );
+        rig.launcher
+            .supervise_telemetry(settings.as_ref(), compiler, work.clone())
+            .unwrap();
+
+        rig.ask(launch(0, &work, Mode::Serving(3, serve(0, None))));
+        let end = Instant::now() + Duration::from_secs(20);
+        while !work.join("sink").exists() {
+            assert!(
+                Instant::now() < end,
+                "the serving child never read its region"
+            );
+            rig.launcher.turn(Duration::from_millis(20)).unwrap();
+        }
+        let seen = fs::read_to_string(work.join("sink")).unwrap();
+        let build = fs::read_to_string(work.join("build")).ok();
+        if endpoint.is_none() {
+            assert_eq!(seen, "none");
+            assert_eq!(build, None, "a Unit was built without an endpoint");
+            continue;
+        }
+        assert_eq!(seen, "read");
+        let build: Vec<&str> = build.as_deref().unwrap().lines().collect();
+        let after = |flag: &str| -> Vec<&str> {
+            build
+                .windows(2)
+                .filter(|pair| pair[0] == flag)
+                .map(|pair| pair[1])
+                .collect()
+        };
+        assert_eq!(&build[..2], ["build", "telemetry@1"]);
+        assert_eq!(after("--entry"), ["telemetry@1/exporter/main_keyed"]);
+        let mut grants = after("--grant");
+        grants.sort_unstable();
+        assert_eq!(
+            grants,
+            [
+                "Clock",
+                "Net=Resolve otel.example;Connect 0.0.0.0/0 4318-4318;Connect ::/0 4318-4318;\
+                 Tls otel.example 4318-4318 System",
+                "Secret:key=env:OTEL_KEY to otel.example",
+                "Tasks",
+            ]
+        );
+        for _ in 0..10 {
+            rig.launcher.turn(Duration::from_millis(20)).unwrap();
+        }
+        // One Attach, for a dedicated child (the second process kind) of group `g`.
+        assert_eq!(fs::read_to_string(work.join("attached")).unwrap(), "2 g");
+    }
+}

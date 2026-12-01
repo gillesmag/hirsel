@@ -77,7 +77,29 @@ impl Config {
         sink.checked_mul(8)?
             .checked_mul(u64::from(self.units) + u64::from(self.tied))
     }
+
+    /// The six geometry words a sink region's header and the launcher's `Attach` carry
+    /// (launch.md "The Telemetry Unit"), in field order.
+    pub fn words(&self) -> [u64; 6] {
+        [
+            self.units,
+            self.tied,
+            self.ring_bytes,
+            self.open_spans,
+            self.counters,
+            self.histograms,
+        ]
+        .map(u64::from)
+    }
+
+    /// A sink region's size: its header of geometry words, then every sink.
+    pub fn region_bytes(&self) -> Option<u64> {
+        self.bytes()?.checked_add(REGION_HEADER)
+    }
 }
+
+/// The bytes of a sink region's header: [`Config::words`] as little-endian words.
+pub const REGION_HEADER: u64 = 6 * 8;
 
 /// One drained record. A name keeps its [`FAILED`] bit.
 #[derive(Debug, Eq, PartialEq)]

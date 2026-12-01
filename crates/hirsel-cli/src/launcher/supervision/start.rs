@@ -140,6 +140,7 @@ impl ChildSupervisor {
             install_target: prepared.install_target.take(),
             triggers: prepared.triggers.take(),
             places,
+            _telemetry: prepared.telemetry.take(),
         };
         self.children.insert(
             child.clone(),

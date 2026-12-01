@@ -1,8 +1,8 @@
-//! The receiver: the runtime of the ingress child verifies its launcher and answers
-//! the challenge before any worker or guest code runs.
+//! The receiver: the runtime of the ingress child, or of the Telemetry Unit, verifies
+//! its launcher and answers the challenge before any worker or guest code runs.
 use hirsel_core_net::ingress::{
     CHALLENGE, CHALLENGE_LEN, CONFIRM, CONTROL_FD, EDGE_HTTP_FD, EDGE_HTTPS_FD, INGRESS_ENV,
-    RIGHTS_FD, VERSION, challenge, ingress_designation, refusal, rights,
+    RIGHTS_FD, TELEMETRY_ENV, VERSION, challenge, ingress_designation, refusal, rights,
 };
 use std::{
     io,
@@ -101,19 +101,27 @@ impl Receiver {
     }
 }
 
-/// Runs once before any worker or guest code. Without the launcher's designation this
-/// process is no ingress and every later right is absent.
+/// Runs once before any worker or guest code. Without the launcher's designation, as
+/// the ingress or as the Telemetry Unit, every later right is absent. Both
+/// designations at once refuse the start.
 /// # Safety
 /// No other thread exists, and the launcher transferred both designated descriptors.
 pub unsafe fn bootstrap() -> io::Result<()> {
-    let Some(value) = std::env::var_os(INGRESS_ENV) else {
-        return Ok(());
+    let designated = [INGRESS_ENV, TELEMETRY_ENV].map(std::env::var_os);
+    for name in [INGRESS_ENV, TELEMETRY_ENV] {
+        // SAFETY: the environment is read before any other thread starts.
+        unsafe { std::env::remove_var(name) };
+    }
+    let (value, unit) = match designated {
+        [None, None] => return Ok(()),
+        [Some(value), None] => (value, false),
+        [None, Some(value)] => (value, true),
+        [Some(_), Some(_)] => return Err(refusal()),
     };
-    // SAFETY: the environment is read before any other thread starts.
-    unsafe { std::env::remove_var(INGRESS_ENV) };
     // SAFETY: getppid has no failure.
     let parent = unsafe { libc::getppid() };
-    let edge = if value.to_str() == Some(&ingress_designation(parent, true)) {
+    // The Unit's designation has the ingress's form without the edge listeners.
+    let edge = if !unit && value.to_str() == Some(&ingress_designation(parent, true)) {
         true
     } else if value.to_str() == Some(&ingress_designation(parent, false)) {
         false
