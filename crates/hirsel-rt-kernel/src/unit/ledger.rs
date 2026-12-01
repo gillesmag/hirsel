@@ -24,13 +24,13 @@
 /// Name an arrival for a harness (test builds only; the names are never built otherwise).
 #[cfg(feature = "unit-check")]
 macro_rules! named {
-    ($a:expr, $src:expr, $id:expr) => {
-        crate::unit::ledger::name_it($a, || $src, || $id)
+    ($to:expr, $a:expr, $src:expr, $id:expr) => {
+        crate::unit::ledger::name_it(&$to, $a, || $src, || $id)
     };
 }
 #[cfg(not(feature = "unit-check"))]
 macro_rules! named {
-    ($a:expr, $src:expr, $id:expr) => {
+    ($to:expr, $a:expr, $src:expr, $id:expr) => {
         $a
     };
 }
@@ -267,6 +267,9 @@ pub struct Port {
     wake: SchedulerWake,
     /// The most recent publishing Unit, used only to bound a receiver's spin.
     last_waker: AtomicU64,
+    /// A model harness reads names on what reaches this port (test builds).
+    #[cfg(feature = "unit-check")]
+    naming: std::sync::atomic::AtomicBool,
 }
 
 static DROP_INBOX: std::sync::OnceLock<fn(&mut Port)> = std::sync::OnceLock::new();
@@ -338,7 +341,15 @@ impl Port {
             fwd: AtomicPtr::new(ptr::null_mut()),
             wake,
             last_waker: AtomicU64::new(crate::unit::UnitKey::NONE.0),
+            #[cfg(feature = "unit-check")]
+            naming: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// Name what is published here from now on (model harnesses).
+    #[cfg(feature = "unit-check")]
+    pub(crate) fn name_arrivals(&self) {
+        self.naming.store(true, Ordering::Relaxed);
     }
 
     pub(crate) fn install_inbox_drop() {
@@ -606,15 +617,6 @@ pub struct Names {
     pub content: String,
 }
 
-/// Name arrivals (test builds, when a harness asks for it).
-#[cfg(feature = "unit-check")]
-pub static NAMING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-#[cfg(feature = "unit-check")]
-fn naming() -> bool {
-    NAMING.load(Ordering::Relaxed)
-}
-
 pub(crate) enum Settle {
     Accepted(Vec<Credit>),
     Closed(Value),
@@ -815,11 +817,12 @@ pub type TakeInfo = ();
 
 #[cfg(feature = "unit-check")]
 pub(crate) fn name_it(
+    to: &Port,
     mut a: ArrivalRef,
     src: impl FnOnce() -> String,
     ident: impl FnOnce() -> String,
 ) -> ArrivalRef {
-    if naming() {
+    if to.naming.load(Ordering::Relaxed) {
         a.names = Some(Box::new(Names {
             src: src(),
             ident: ident(),

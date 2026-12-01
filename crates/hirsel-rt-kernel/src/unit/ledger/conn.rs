@@ -610,6 +610,7 @@ impl UnitCtx {
             },
         };
         let a = named!(
+            c.owner,
             // SAFETY: the connection admitted this item before choosing the slot.
             unsafe { ArrivalRef::item(node, c, v) },
             format!("conn:{}", c.label),
@@ -766,6 +767,7 @@ impl UnitCtx {
             };
             Self::publish_item(c, w, wt.item, bytes);
             let a = named!(
+                wt.sender,
                 ArrivalRef::boxed(Body::Settlement(wt.id, Settle::Accepted(credits))),
                 format!("conn:{}", c.label),
                 format!("settlement:{}:Accepted", wt.label)
@@ -789,6 +791,7 @@ impl UnitCtx {
         };
         let wt = waiters.remove(i).unwrap();
         let a = named!(
+            self.port,
             ArrivalRef::boxed(Body::Settlement(
                 wt.id,
                 Settle::Withdrawn(wt.item.rejected())
@@ -848,6 +851,7 @@ impl UnitCtx {
             .unwrap();
         for wt in s.waiters.take().into_iter().flat_map(|queue| *queue) {
             let a = named!(
+                wt.sender,
                 ArrivalRef::boxed(Body::Settlement(wt.id, Settle::Closed(wt.item.rejected()))),
                 format!("conn:{}", c.label),
                 format!("settlement:{}:Closed", wt.label)
@@ -864,6 +868,7 @@ impl UnitCtx {
 
     pub(super) fn seal_answer(&mut self, c: &ConnCore) {
         let a = named!(
+            self.port,
             ArrivalRef::boxed(Body::SealAnswer(c as *const ConnCore)),
             format!("conn:{}", c.label),
             format!("seal_answer:{}", c.label)
@@ -920,6 +925,7 @@ impl UnitCtx {
 
     fn last_release(c: &Arc<ConnCore>) {
         let a = named!(
+            c.owner,
             ArrivalRef::boxed(Body::LastRelease(c.retained_after_clean(), c.clone())),
             format!("retire:{}", c.label),
             format!("last_release:{}", c.label)
@@ -945,6 +951,7 @@ impl UnitCtx {
         };
         if close {
             let a = named!(
+                c.owner,
                 ArrivalRef::boxed(Body::Close(cl.0.clone())),
                 format!("conn:{}", c.label),
                 format!("close:{}", c.label)

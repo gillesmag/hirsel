@@ -11,14 +11,12 @@
 //! The trace is regenerated with `export.py` in the model directory.
 use hirsel_rt_kernel::unit::ledger::conn::{Client, Inbox, Received, Sent};
 use hirsel_rt_kernel::unit::ledger::model::BoardCore;
-use hirsel_rt_kernel::unit::ledger::{
-    Fin, LedgerTake, NAMING, Shared, TakeInfo, Took, UnitCtx, Value,
-};
+use hirsel_rt_kernel::unit::ledger::{Fin, LedgerTake, Shared, TakeInfo, Took, UnitCtx, Value};
 use std::{
     collections::{HashMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
     ptr::NonNull,
-    sync::{Arc, atomic::Ordering},
+    sync::Arc,
 };
 
 const TRACE: &str = include_str!("units_ledger_law.trace");
@@ -529,6 +527,7 @@ fn replay(sc: &Scenario) -> Option<String> {
                     hirsel_rt_kernel::limit::Scheduler::root(lim.parse().unwrap())
                 }));
                 r.hook();
+                r.name_arrivals();
                 run.by_label.insert("U0".into(), 0);
                 run.units.insert(0, Slot::Live(r));
             } else if l.starts_with("snap") {
@@ -579,7 +578,6 @@ fn replay(sc: &Scenario) -> Option<String> {
 
 #[test]
 fn ledger_law() {
-    NAMING.store(true, Ordering::Relaxed);
     let all = scenarios();
     assert!(!all.is_empty());
     let bad: Vec<String> = all.iter().filter_map(replay).collect();

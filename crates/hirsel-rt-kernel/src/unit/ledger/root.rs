@@ -23,4 +23,11 @@ impl UnitCtx {
         u.retention().funding = Some(f);
         u
     }
+
+    /// A model harness reads names on what reaches this unit and the model
+    /// helpers it spawns afterwards. Language units are never named.
+    #[cfg(feature = "unit-check")]
+    pub fn name_arrivals(&self) {
+        self.port.name_arrivals();
+    }
 }

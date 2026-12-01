@@ -201,7 +201,11 @@ impl UnitCtx {
             size,
             payer: Account::limit(payer),
         };
-        let (k, mut h) = self.new_helper(Some([charge(TASK_FIXED), charge(r)]), Port::new());
+        let port = Port::new();
+        if self.port.naming.load(Ordering::Relaxed) {
+            port.name_arrivals();
+        }
+        let (k, mut h) = self.new_helper(Some([charge(TASK_FIXED), charge(r)]), port);
         let root = payer.prepaid(n);
         let cell_res = payer.prepaid(CELL);
         let Ok(cell) = (unsafe { cell_res.unit_charge(CELL) }) else {
@@ -321,6 +325,7 @@ impl UnitCtx {
         self.drop_shared(s);
         let label = b.label.clone();
         let a = named!(
+            b.home,
             ArrivalRef::boxed(Body::Credits(vec![Credit {
                 amount: b.root.size,
                 to: b.root.payer,

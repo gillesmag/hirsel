@@ -289,6 +289,7 @@ impl UnitCtx {
         // SAFETY: the end owns the context through its take or discard.
         let context = unsafe { NonNull::new_unchecked(&raw mut (*p.as_ptr()).context) };
         let a = named!(
+            owner,
             ArrivalRef::boxed(Body::HelperEnd(HelperEnd(p))),
             format!("helper:{label}"),
             format!("helper_end:{label}")
@@ -456,6 +457,7 @@ impl UnitCtx {
         #[cfg(feature = "unit-check")]
         let label = n.label.clone();
         let a = named!(
+            n.home,
             ArrivalRef::boxed(Body::Credits(cs)),
             format!("shared:{label}"),
             format!("credits:{label}")

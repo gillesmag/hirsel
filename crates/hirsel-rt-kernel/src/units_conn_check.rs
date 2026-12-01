@@ -18,7 +18,7 @@
 use super::wake_id;
 use super::{FLAG, PARAM, compute_until, draw, now, param, served, wait_flag};
 use crate::unit::ledger::conn::{Client, Inbox, Received, Sent};
-use crate::unit::ledger::{LedgerTake, NAMING, Shared, TakeInfo, Took, UnitCtx, Value};
+use crate::unit::ledger::{LedgerTake, Shared, TakeInfo, Took, UnitCtx, Value};
 use crate::unit::packing::CrossSend;
 use std::sync::atomic::Ordering;
 
@@ -119,14 +119,12 @@ struct Cx {
 
 impl Cx {
     fn root(ix: usize, limit: u64) -> Cx {
-        NAMING.store(true, Ordering::Relaxed);
-        Self::on(
-            ix,
-            Box::new(UnitCtx::root_as(
-                || crate::limit::Scheduler::root(limit),
-                &format!("U{ix}"),
-            )),
-        )
+        let u = Box::new(UnitCtx::root_as(
+            || crate::limit::Scheduler::root(limit),
+            &format!("U{ix}"),
+        ));
+        u.name_arrivals();
+        Self::on(ix, u)
     }
     fn on(ix: usize, u: Box<UnitCtx>) -> Cx {
         u.bind(crate::unit::current_key());
