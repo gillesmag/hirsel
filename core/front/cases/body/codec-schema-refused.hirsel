@@ -30,3 +30,21 @@ fn bad(x: OldGeneric[HostFile]) -> u64 { needs(x) }
 
 // expect: refuse LANG-12 at 29:48
 // expect: compared LANG-12 at 29:48 | app@1/main/OldGeneric[core@1/core/HostFile] | codec
+
+type LiveName: codec { age: u32, removed age_raw: String was age }
+type OneAlias: codec { a: u32 was old, b: u32 was old }
+type VariantName: codec = On was Off | Off
+type NoCodecWas { a: u32 was b }
+type Own: codec was main.Own { n: u64 }
+type Stored: codec { n: u64 }
+type KeptStored: codec was main.Stored { n: u64 }
+type Together: codec { live: Stored, kept: KeptStored }
+
+// A SEM-10 alias is the name of nothing else in its declaration, a former path is not
+// the definition's own, and a kept type is not written beside the type at its path.
+// expect: refuse SEM-10 at 34:58
+// expect: refuse SEM-10 at 35:47
+// expect: refuse SEM-10 at 36:30
+// expect: refuse SEM-10 at 37:26
+// expect: refuse SEM-10 at 38:17
+// expect: refuse SEM-10 at 40:6

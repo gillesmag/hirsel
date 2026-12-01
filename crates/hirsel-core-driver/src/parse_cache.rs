@@ -48,7 +48,7 @@ pub(crate) fn key(
     mode: ParseMode,
     derive: Option<&Derive>,
 ) -> io::Result<ContentHash> {
-    let style = derive.map(|d| (&d.codec, &d.path));
+    let style = derive.map(|d| (&d.codec, &d.package, &d.path));
     crate::native::key("hirsel.parse-cache.v2", &(hash, mode, style))
 }
 
@@ -212,6 +212,7 @@ mod tests {
         let mut cache = ParseCache::new(128 << 20);
         let derive = Derive {
             codec: "std.codec".into(),
+            package: "app@1".into(),
             path: "app@1/main".into(),
         };
         let derived = "type Record: codec { value: u64 }";

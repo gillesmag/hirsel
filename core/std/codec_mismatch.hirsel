@@ -6,9 +6,11 @@
 /// `FieldNotStored`: the reader has a field the writer lacks, with no default.
 /// `VariantNotDeclared`: the writer has more variants than the reader.
 /// `VariantMoved`: the writer's and the reader's variants at one index differ in name.
+/// `AmbiguousRename`: the writer's field `stored` is an earlier name (`was`) of the reader's
+/// field `declared`, and the writer also has a field `declared` or another earlier name of it.
 /// `TypeChanged`: the types at the path differ. `Malformed`: the bytes are no schema.
 pub type MismatchKind: send = Malformed | TypeChanged | FieldNotDeclared | FieldNotStored
-    | VariantNotDeclared | VariantMoved
+    | VariantNotDeclared | VariantMoved | AmbiguousRename
 
 /// One part of a writer's schema that does not resolve. `at` is the byte offset into
 /// the writer's schema. `path` names the part from the root type: `Account.owner.zip`,

@@ -877,6 +877,11 @@ impl Program<'_> {
         for &c in item.tree.children(item.root) {
             let n = item.tree.node(c);
             match n.kind {
+                NodeKind::Was => {
+                    let path = &self.decls[d.index()].path.0;
+                    let old = format!("{}.{}", path.package.name, item.tree.was_path(item.text, c));
+                    self.decls[d.index()].codec_mut().was.push(old);
+                }
                 NodeKind::CodecVia => {
                     let children = item.tree.children(c);
                     let ty = self.lower_ty(at, children[0], &generics);
@@ -921,7 +926,15 @@ impl Program<'_> {
                         } else {
                             fields.push(field);
                         }
-                        if let Some(&default) = item.tree.children(f).get(1) {
+                        let rest = &item.tree.children(f)[1..];
+                        let aliases = rest
+                            .iter()
+                            .take_while(|&&n| item.tree.node(n).kind == NodeKind::Was)
+                            .count();
+                        if aliases != 0 {
+                            self.decls[d.index()].codec_mut().renamed = true;
+                        }
+                        if let Some(&default) = rest.get(aliases) {
                             if fnode.kind == NodeKind::RemovedField {
                                 self.refusals.push(refusal(
                                     "SEM-10",
@@ -954,6 +967,10 @@ impl Program<'_> {
                         let mut labelled = false;
                         for (k, &p) in item.tree.children(v).iter().enumerate() {
                             let pnode = item.tree.node(p);
+                            if pnode.kind == NodeKind::Was {
+                                self.decls[d.index()].codec_mut().renamed = true;
+                                continue;
+                            }
                             let label = pnode
                                 .token
                                 .map(|t| item.tree.token_text(item.text, t).to_owned());

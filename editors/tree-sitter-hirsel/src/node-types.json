@@ -2524,6 +2524,22 @@
     }
   },
   {
+    "type": "earlier_name",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "field_definition",
     "named": true,
     "fields": {
@@ -2593,6 +2609,16 @@
           }
         ]
       }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "earlier_name",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -3161,6 +3187,21 @@
         },
         {
           "type": "format_start",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "former_path",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "identifier",
           "named": true
         }
       ]
@@ -7138,6 +7179,10 @@
           "named": true
         },
         {
+          "type": "former_path",
+          "named": true
+        },
+        {
           "type": "generic_parameters",
           "named": true
         },
@@ -7369,9 +7414,13 @@
       }
     },
     "children": {
-      "multiple": false,
+      "multiple": true,
       "required": false,
       "types": [
+        {
+          "type": "earlier_name",
+          "named": true
+        },
         {
           "type": "payload",
           "named": true
@@ -8094,6 +8143,10 @@
   },
   {
     "type": "waits",
+    "named": false
+  },
+  {
+    "type": "was",
     "named": false
   },
   {

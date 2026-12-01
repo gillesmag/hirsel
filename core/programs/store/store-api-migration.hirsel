@@ -198,7 +198,7 @@ pub type EvolutionStep: send = Resolves(String, u16, u64) | Creates(DeclaredColl
 pub type RefusalReason: codec + shareable + cross = FieldNotDeclared | FieldNotStored
     | VariantNotDeclared | VariantMoved | TypeChanged | KeyChanged | KindChanged
     | CollectionNotDeclared | UniqueConflict(ConflictKeys) | FormerDeclared | RenamedBoth
-    | RenamedLate
+    | RenamedLate | AmbiguousRename
 
 // Why the declaration cannot activate on the stored data. `path` is the
 // field path of `std.codec.Mismatch`, empty for a refusal of the whole
@@ -230,6 +230,7 @@ pub fn refusal_code(reason: RefusalReason) -> String {
         RenamedBoth => "SE204",
         RenamedLate => "SE205",
         UniqueConflict(_) => "SE301",
+        AmbiguousRename => "SE107",
     }
 }
 
@@ -248,6 +249,7 @@ pub fn refusal_cause(reason: RefusalReason) -> String {
         RenamedBoth => "the old and the new name of a renamed collection are both stored",
         RenamedLate => "the collection is declared above the `store.renamed` line that names it",
         UniqueConflict(_) => "two rows give one Unique key",
+        AmbiguousRename => "a stored field is an earlier name of a field that is also stored",
     }
 }
 
@@ -274,6 +276,8 @@ pub fn refusal_remedy(reason: RefusalReason) -> String {
             "write `store.former(mut d, OLD)` in place of the `store.renamed` line to delete the old collection and its rows, or remove the line and declare both",
         RenamedLate => "move the `store.renamed` line above the declaration of the collection",
         UniqueConflict(_) => "change one of the two rows, or declare the index `Many`",
+        AmbiguousRename =>
+            "drop the `was NAME` that names the stored field and write `removed NAME: TYPE` for it",
     }
 }
 
@@ -432,6 +436,7 @@ fn mismatch_refusal(found: std.codec.Mismatch, collection: String, number: u16, 
         FieldNotStored => FieldNotStored,
         VariantNotDeclared => VariantNotDeclared,
         VariantMoved => VariantMoved,
+        AmbiguousRename => AmbiguousRename,
         _ => TypeChanged,
     }
     EvolutionRefusal(reason: take reason, collection: clone(collection), index: None, path: clone(

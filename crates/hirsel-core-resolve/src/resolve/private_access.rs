@@ -47,7 +47,12 @@ impl Resolver<'_, '_> {
             "decode" => matches!(path.0.name.as_str(), "invalid_at" | "duplicate_at"),
             "schema" => matches!(
                 path.0.name.as_str(),
-                "storage_mode" | "storage_via" | "storage_to" | "storage_field_end"
+                "storage_mode"
+                    | "storage_via"
+                    | "storage_via_was"
+                    | "storage_via_body"
+                    | "storage_to"
+                    | "storage_field_end"
             ),
             _ => false,
         }

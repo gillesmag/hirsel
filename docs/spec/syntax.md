@@ -39,7 +39,7 @@ pub opaque const where true false bytes
 A keyword cannot be declared or used as a name anywhere, after a `.` included. These names
 are contextual and ordinary elsewhere: `drop` after a resource declaration; `plain`, `shareable`, `send`, `cross`, `key`, `ordered`, `integer`, `float`, `packed`,
 `streamable`, `codec` and `inert` in a bound list; `via` after a bound list, and `to` and `from` in
-its parentheses; `removed` before a field or variant name; `own` before `fn` in a type; `waits` after a function or callable header; `noalloc` after a function, callable or closure header, after `waits`, and after a finalizer's parameter; `steps` after `bound`, as a parameter mark and as an argument mark; `clone` at the start of an item; `pkg` in the visibility position of a named declaration; `cold` before `fn` at the start of a function item; `limit` and `forever` after `loop` or a `while` condition, before the body; `grant` after a type's bounds. Library types and functions, including `Region`,
+its parentheses; `removed` before a field or variant name; `was` after a type's bounds, and after a field's type or a variant on the same line; `own` before `fn` in a type; `waits` after a function or callable header; `noalloc` after a function, callable or closure header, after `waits`, and after a finalizer's parameter; `steps` after `bound`, as a parameter mark and as an argument mark; `clone` at the start of an item; `pkg` in the visibility position of a named declaration; `cold` before `fn` at the start of a function item; `limit` and `forever` after `loop` or a `while` condition, before the body; `grant` after a type's bounds. Library types and functions, including `Region`,
 `View`, `Rc`, `Arc` and `Capacity`, are ordinary names. `_` is the discard pattern, and after `const` it names an assertion
 ([LANG-20](language.md#lang-20-constants)); it is not a name.
 
@@ -246,15 +246,17 @@ bound-name  = "plain" | "shareable" | "send" | "cross" | "key" | "ordered" | "in
             | "packed" | "streamable" | "codec" | "inert" ;
 outlives    = "where", place, ":", place, { ",", place, ":", place } ;
 type-def    = [ "resource" | "scoped" ], "type", name, [ generics ],
-              [ ":", bounds, [ via ] ], [ "grant", "bytes", integer ],
+              [ ":", bounds, { former }, [ via ] ], [ "grant", "bytes", integer ],
               ( fields | "=", type-rhs | empty ), [ drop ] ;
 fields      = "{", [ field, { entry-sep, field }, [ entry-sep ] ], "}" ;
 via         = "via", type, "(", "to", ":", name, ",", "from", ":", name, ")" ;
-field       = name, ":", type, [ "=", scalar ] | "removed", name, ":", type ;
+former      = "was", name, { ".", name } ;
+field       = name, ":", type, { was }, [ "=", scalar ] | "removed", name, ":", type, { was } ;
+was         = "was", name ;
 type-rhs    = variant, "|", variant, { "|", variant }
             | name, "(", list(payload), ")"
             | type ;
-variant     = [ "removed" ], name, [ "(", list(payload), ")" ] ;
+variant     = [ "removed" ], name, [ "(", list(payload), ")" ], { was } ;
 payload     = [ name, ":" ], type ;
 drop        = "drop", "(", name, ")", [ "noalloc" ], block ;
 
@@ -370,8 +372,8 @@ arguments, so postfix `[ ]` always indexes; a `?=>` ends its postfix chain, so a
 or `?` after its mapper is refused, at that token, and is written `(e ?=> m).f`; constructors, variants and calls share call
 syntax and are told apart by name resolution; braces after a condition begin a block,
 because records are built with parentheses. On the right of a type definition, two or more
-`|`-separated variants or one name followed by `(` declare variants; anything else is an
-alias. A `let` without `=` declares an uninitialized slot and must have a name pattern and
+`|`-separated variants or one name followed by `(` or by `was` and a name on its line declare
+variants; anything else is an alias. A `let` without `=` declares an uninitialized slot and must have a name pattern and
 a type ([OWN-5](ownership.md#own-5-availability)); `let x` alone is refused here, at
 `let`. A `let else` initializer and an `if`, `while`
 or `match` subject cannot end in an unparenthesized block. `for` patterns, `let` patterns

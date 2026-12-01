@@ -2034,6 +2034,89 @@ fn derived_sum() -> (bool, bool, u64, (u64, u64, u64, bool), u64, bool, (u64, u6
     (written, schema, codec.least(c), tags, old, cut_schema, (a, b, outcome(cut, rect)), gaps)
 }
 
+// SEM-10 `was`. WOld is the declaration the rows were written under; WRenamed is it after
+// the type moved, a field was renamed and the fields reordered; WPlain is WRenamed without
+// its aliases; WBoth is a writer that has the old and the new field name at once.
+type WOld: codec {
+    id: u64,
+    title: String,
+    score: i64
+}
+
+type WBoth: codec {
+    id: u64,
+    title: String,
+    name: String,
+    score: i64
+}
+
+type WPlain: codec {
+    score: i64,
+    id: u64,
+    name: String
+}
+
+type WRenamed: codec was tests.codec.WOld {
+    score: i64,
+    id: u64,
+    name: String was title
+}
+
+type WShapeOld: codec = Dot | Circle(u64)
+
+type WShape: codec was tests.codec.WShapeOld = Dot | Round(u64) was Circle
+
+// Whether the writer's schema is refused for c, its first mismatch at this path and of
+// this kind (TypeChanged 2, FieldNotDeclared 3, AmbiguousRename 5).
+fn refused_at[T](c: codec.Codec[T], writer: Bytes, path: String, kind: u64) -> bool {
+    match codec.resolve(c, writer) {
+        Ok(_) => false,
+        Error(found) => found[0].path == path && kind == match found[0].kind {
+            TypeChanged => 2,
+            FieldNotDeclared => 3,
+            AmbiguousRename => 5,
+            _ => 0,
+        },
+    }
+}
+
+// WOld(id: 5, title: "ab", score: 3) by hand, under WOld's own schema, reads as WRenamed
+// with title under its new name (5, 2, 3); the old Circle(7) reads as Round(7). An alias is
+// the reader's alone: WRenamed's schema bytes are WPlain's at its path. Without the
+// aliases the writer's path is TypeChanged at the root and, at the reader's path, its
+// `title` is FieldNotDeclared at that field; a writer with both `title` and `name` is
+// AmbiguousRename at `title`. A resolver that matches fields by position, lets an alias
+// shadow a live writer field, writes aliases into the schema, or reports a bare offset
+// fails it.
+// expect: run was_reads_earlier_names() = ((5, 2, 3), 7, true, (true, true, true))
+fn was_reads_earlier_names() -> ((u64, u64, i64), u64, bool, (bool, bool, bool)) {
+    let old: codec.Codec[WOld] = codec.of()
+    let renamed: codec.Codec[WRenamed] = codec.of()
+    let plain: codec.Codec[WPlain] = codec.of()
+    let both: codec.Codec[WBoth] = codec.of()
+    let shape_old: codec.Codec[WShapeOld] = codec.of()
+    let shape: codec.Codec[WShape] = codec.of()
+    let stored = codec_schema(old)
+    let a = match through(renamed, stored, unhex(
+        "0500000000000000 02000000 6162 0300000000000000")) {
+        Ok(x) => (x.id, string.byte_len(x.name), x.score),
+        Error(k) => (k, 0, 0)
+    }
+    let b = match through(shape, codec_schema(shape_old), unhex(
+        "01000000 0700000000000000")) {
+        Ok(Round(n)) => n,
+        Ok(Dot) => 0,
+        Error(k) => k
+    }
+    let same = codec_schema(renamed) == at_path(codec_schema(plain), "std.tests.codec.WRenamed")
+    let moved = refused_at(plain, stored, "std.tests.codec.WOld", 2)
+    let unnamed = refused_at(plain, at_path(stored, "std.tests.codec.WPlain"),
+        "std.tests.codec.WPlain.title", 3)
+    let twice = refused_at(renamed, at_path(codec_schema(both), "std.tests.codec.WOld"),
+        "std.tests.codec.WOld.title", 5)
+    (a, b, same, (moved, unnamed, twice))
+}
+
 // A generic type (EXPANSION 4): DPair[T] is a codec type when T is, and its derived items
 // take `T: codec`, so `codec.of[T]()` in them is T's own maker at each instance.
 type DPair[T]: codec {

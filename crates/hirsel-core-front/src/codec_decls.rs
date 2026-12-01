@@ -8,6 +8,10 @@ pub struct CodecDecl {
     pub via: Option<CodecVia>,
     pub removed: Vec<RemovedDecl>,
     pub defaulted_fields: bool,
+    /// A field or variant of the declaration carries a `was` alias.
+    pub renamed: bool,
+    /// The stored definition paths the declaration's `was` names, in source order.
+    pub was: Vec<String>,
     /// Parameters conditioning codec, including removed types or the via representation.
     pub params: Vec<u32>,
     /// The derived maker `D$codec` (EXPANSION section 0), the function `codec.of`
@@ -29,6 +33,17 @@ pub struct RemovedDecl {
     pub variant: bool,
     pub fields: Vec<FieldDecl>,
     pub site: Site,
+}
+/// The definition path SEM-10 stores for a declaration: its package name, module
+/// components and name.
+fn stored_path(decl: &TypeDecl) -> String {
+    let path = &decl.path.0;
+    let mut out = path.package.name.clone();
+    for part in path.modules.iter().chain([&path.name]) {
+        out.push('.');
+        out.push_str(part);
+    }
+    out
 }
 impl TypeDecl {
     /// SEM-10 wire tags count removed variants; runtime tags count only live cases.
@@ -139,6 +154,9 @@ impl Program<'_> {
                     }
                 }
             }
+            if codec.renamed || !codec.was.is_empty() {
+                self.check_aliases(d, &mut out);
+            }
             if !codec.removed.is_empty() {
                 let item = self.item(at);
                 for &group in item.tree.children(item.root) {
@@ -187,6 +205,155 @@ impl Program<'_> {
             }
             self.refusals.extend(out);
         }
+        self.check_shared_paths();
+    }
+
+    /// SEM-10: an alias is the name of nothing else in its declaration, and a
+    /// definition's former path is not its own.
+    fn check_aliases(&self, d: usize, out: &mut Vec<Refusal>) {
+        let decl = &self.decls[d];
+        let codec = decl.codec().unwrap();
+        let at = decl.at;
+        let item = self.item(at);
+        let own = stored_path(decl);
+        let mut paths = std::collections::HashSet::new();
+        for &group in item.tree.children(item.root) {
+            match item.tree.node(group).kind {
+                NodeKind::Was => {
+                    let site = self.site(at, group);
+                    let old = format!(
+                        "{}.{}",
+                        decl.path.0.package.name,
+                        item.tree.was_path(item.text, group)
+                    );
+                    if decl.declared & CODEC == 0 {
+                        out.push(refusal("SEM-10", site, "was requires a codec declaration"));
+                    } else if old == own {
+                        out.push(refusal(
+                            "SEM-10",
+                            site,
+                            "a definition's former path is not its own path",
+                        ));
+                    } else if !paths.insert(old) {
+                        out.push(refusal(
+                            "SEM-10",
+                            site,
+                            "a definition names a former path once",
+                        ));
+                    }
+                }
+                NodeKind::Fields | NodeKind::Variants => {
+                    let entries = item.tree.children(group);
+                    let mut names: std::collections::HashSet<_> = entries
+                        .iter()
+                        .map(|&e| item.symbol(item.tree.node(e).token.unwrap()))
+                        .collect();
+                    for &entry in entries {
+                        for &alias in item.tree.children(entry) {
+                            let n = item.tree.node(alias);
+                            if n.kind != NodeKind::Was {
+                                continue;
+                            }
+                            let site = self.site(at, alias);
+                            if decl.declared & CODEC == 0 || codec.via.is_some() {
+                                out.push(refusal(
+                                    "SEM-10",
+                                    site,
+                                    "was requires a codec declaration without via",
+                                ));
+                            } else if !names.insert(item.symbol(n.token.unwrap())) {
+                                out.push(refusal(
+                                    "SEM-10",
+                                    site,
+                                    "an alias is the name of no field, variant, tombstone or other alias of its declaration",
+                                ));
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// SEM-10: the definitions one codec type writes together have distinct paths,
+    /// counting each definition's own path and every path it `was`.
+    fn check_shared_paths(&mut self) {
+        let aliased = |decl: &TypeDecl| decl.codec().is_some_and(|c| !c.was.is_empty());
+        if !self.decls.iter().any(aliased) {
+            return;
+        }
+        let mut out = vec![];
+        let mut refused = std::collections::HashSet::new();
+        for root in self.decls.base_len()..self.decls.len() {
+            if self.decls[root].declared & CODEC == 0 {
+                continue;
+            }
+            let mut seen = std::collections::HashSet::from([root]);
+            let mut order = vec![root];
+            let mut next = 0;
+            while next < order.len() {
+                let decl = &self.decls[order[next]];
+                next += 1;
+                let mut types = vec![];
+                match &decl.body {
+                    DeclBody::Record(fields) => types.extend(fields.iter().map(|f| f.ty)),
+                    DeclBody::Variant(cases) => {
+                        types.extend(cases.iter().flat_map(|c| &c.fields).map(|f| f.ty))
+                    }
+                    DeclBody::Alias(ty) => types.push(*ty),
+                }
+                if let Some(codec) = decl.codec() {
+                    types.extend(codec.removed.iter().flat_map(|r| &r.fields).map(|f| f.ty));
+                    types.extend(codec.via.as_ref().map(|v| v.ty));
+                }
+                while let Some(ty) = types.pop() {
+                    match self.types.kind(ty) {
+                        TyKind::Adt(id, args) => {
+                            types.extend(args);
+                            if seen.insert(id.index()) {
+                                order.push(id.index());
+                            }
+                        }
+                        TyKind::Tuple(xs) => types.extend(xs),
+                        TyKind::Anchored(x, _) | TyKind::View(x) | TyKind::Array(x, _) => {
+                            types.push(*x)
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if !order.iter().any(|&d| aliased(&self.decls[d])) {
+                continue;
+            }
+            let mut paths = std::collections::HashMap::new();
+            for &d in &order {
+                paths.insert(stored_path(&self.decls[d]), d);
+            }
+            for &d in &order {
+                let decl = &self.decls[d];
+                let Some(codec) = decl.codec() else { continue };
+                for old in &codec.was {
+                    let other = paths.insert(old.clone(), d);
+                    if other.is_none_or(|other| other == d) {
+                        continue;
+                    }
+                    // The alias is refused where it is written when this program
+                    // declares it, and at the type that brings the two together otherwise.
+                    let at = if d >= self.decls.base_len() { d } else { root };
+                    if refused.insert((at, old.clone())) {
+                        out.push(refusal(
+                            "SEM-10",
+                            self.decls[at].site,
+                            format!(
+                                "two definitions written together share the stored path `{old}`"
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        self.refusals.extend(out);
     }
     fn codec_owner_shape(&self, f: &FnDecl, d: usize, r: TyId, params: &[u16], to: bool) -> bool {
         if f.at.module != self.decls[d].at.module

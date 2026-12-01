@@ -25,9 +25,9 @@
     "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/codec.hirsel": {
-    "lines": 3118,
-    "raise_revision": 6,
-    "reason": "std-sink-cutover-4160: codec schemas append to a caller buffer, identities return Inline digests"
+    "lines": 3299,
+    "raise_revision": 7,
+    "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
   "core/std/float.hirsel": {
     "lines": 3900,
@@ -50,9 +50,9 @@
     "reason": "hirsel-fmt-width-wrap-3525"
   },
   "core/std/tests/codec.hirsel": {
-    "lines": 3006,
-    "raise_revision": 7,
-    "reason": "store-desk-s1-6276: option_field_needs_writer contract case (SEM-10 Option has no implicit default)"
+    "lines": 3089,
+    "raise_revision": 8,
+    "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
   "core/std/tests/http_connection.hirsel": {
     "lines": 2076,
@@ -214,9 +214,9 @@
     "reason": "law-signature-scope-2443"
   },
   "crates/hirsel-core-front/src/decls.rs": {
-    "lines": 3079,
-    "raise_revision": 7,
-    "reason": "tigerstyle-n1-noalloc-6221"
+    "lines": 3096,
+    "raise_revision": 8,
+    "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
   "crates/hirsel-core-front/src/layout.rs": {
     "lines": 1011,
@@ -350,17 +350,19 @@
     "reason": "run-crate-split-r2-3769: kernel import line"
   },
   "crates/hirsel-core-syntax/src/derive.rs": {
-    "lines": 1694,
-    "raise_revision": 2,
-    "reason": "census-compiler-reds-2567"
+    "lines": 1742,
+    "raise_revision": 3,
+    "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
   "crates/hirsel-core-syntax/src/parser.rs": {
-    "lines": 1555,
-    "raise_revision": 4,
-    "reason": "comptime-phase2-2693"
+    "lines": 1411,
+    "raise_revision": 5,
+    "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
   "crates/hirsel-core-syntax/src/tests.rs": {
-    "lines": 1094
+    "lines": 1098,
+    "raise_revision": 1,
+    "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
   "crates/hirsel-cranelift/src/core/drop.rs": {
     "lines": 1110,

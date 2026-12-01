@@ -1008,6 +1008,7 @@ pub opaque type Schema: shareable + send {
     keys: List[Bytes],
     defs: List[Bytes],
     defaults: List[SchemaDefault],
+    aliases: List[SchemaAlias],
     storage: Option[codec_storage.Graph]
 }
 
@@ -1015,6 +1016,15 @@ pub type SchemaDefault: shareable + send {
     def: u64,
     field: String,
     value: Bytes
+}
+
+/// An earlier name the reader declares with `was` (SEM-10): of the field or variant
+/// `entry` of definition `def`, or of the definition's path when `entry` is empty.
+/// Like a default it is the reader's, never in the schema bytes.
+pub type SchemaAlias: shareable + send {
+    def: u64,
+    entry: String,
+    old: String
 }
 
 fn opcode(mut s: Schema, x: u8) {
@@ -1115,9 +1125,23 @@ fn storage_to[T](_owner: Codec[T], _to: fn(T)) -> StaticFn[fn(T)] {
 
 const VIA_RULE: u32 = 1
 
-fn storage_via[T, R, E](mut s: Schema, c: Codec[R], _owner: Codec[T], to: StaticFn[fn(T)],
+fn storage_via[T, R, E](mut s: Schema, c: Codec[R], owner: Codec[T], to: StaticFn[fn(T)],
     from: StaticFn[fn(take R) -> Result[T, E]]) -> Result[(), EncodeError] {
     storage_nominal(mut s, "via", VIA_RULE)
+    storage_via_body(mut s, c, owner, to, from)
+}
+
+const VIA_WAS_RULE: u32 = 1
+
+// A `via` type declared `was`: k earlier paths follow, each by `was_path`, then
+// `storage_via_body`.
+fn storage_via_was(mut s: Schema, k: u64) -> Result[(), EncodeError] {
+    storage_nominal(mut s, "via.was", VIA_WAS_RULE)
+    codec_sink.put_count(mut s.cur, k)
+}
+
+fn storage_via_body[T, R, E](mut s: Schema, c: Codec[R], _owner: Codec[T], to: StaticFn[fn(T)],
+    from: StaticFn[fn(take R) -> Result[T, E]]) -> Result[(), EncodeError] {
     schema_of(mut s, c)?
     let (Some(a), Some(b)) = (code.revision(to), code.revision(from)) else {
         if let Some(mut g) = s.storage {
@@ -1348,6 +1372,52 @@ pub fn sum(mut s: Schema, n: u64) -> Result[bool, EncodeError] {
     body(mut s, 1, n)
 }
 
+const RECORD_WAS_RULE: u32 = 1
+
+/// As `record`, for a type declared `was`: its k earlier definition paths follow, each
+/// by `was_path`, in ascending byte order, before the entries.
+pub fn record_was(mut s: Schema, n: u64, k: u64) -> Result[bool, EncodeError] {
+    if storage_mode(s) {
+        storage_nominal(mut s, "record.was", RECORD_WAS_RULE)
+        codec_sink.put_count(mut s.cur, n)?
+        codec_sink.put_count(mut s.cur, k)?
+        return Ok(false)
+    }
+    body(mut s, 0, n)
+}
+
+const SUM_WAS_RULE: u32 = 1
+
+/// As `sum`, for a type declared `was`; as `record_was`.
+pub fn sum_was(mut s: Schema, n: u64, k: u64) -> Result[bool, EncodeError] {
+    if storage_mode(s) {
+        storage_nominal(mut s, "sum.was", SUM_WAS_RULE)
+        codec_sink.put_count(mut s.cur, n)?
+        codec_sink.put_count(mut s.cur, k)?
+        return Ok(false)
+    }
+    body(mut s, 1, n)
+}
+
+/// An earlier definition path of the definition being defined (SEM-10 `was`): a writer's
+/// definition at that path resolves against this one.
+pub fn was_path(mut s: Schema, old: String) -> Result[(), EncodeError] {
+    was(mut s, "", old)
+}
+
+/// An earlier name of the field or variant `entry` just begun by `field_was` or
+/// `variant_was` (SEM-10 `was`), before its type or payload types.
+pub fn was(mut s: Schema, entry: String, old: String) -> Result[(), EncodeError] {
+    if storage_mode(s) {
+        return name(mut s, old)
+    }
+    let def = s.open[list.len(s.open) - 1]
+    let named = string.from(entry)
+    let copied = string.from(old)
+    list.push(mut s.aliases, SchemaAlias(def, entry: take named, old: take copied))
+    Ok(())
+}
+
 /// A `codec via R` type; schema_of R's codec follows, then `close`.
 pub fn via(mut s: Schema) -> Result[bool, EncodeError] {
     body(mut s, 2, 1)
@@ -1434,6 +1504,12 @@ pub fn field(mut s: Schema, path: String) -> Result[(), EncodeError] {
 pub fn field_default[F](mut s: Schema, path: String, c: Codec[F], v: F) -> Result[(), EncodeError] {
     field(mut s, path)?
     schema_of(mut s, c)?
+    default_value(mut s, path, c, v)
+}
+
+/// The default of the field `path`, after its type: the reader's value when the writer's
+/// schema lacks the field.
+pub fn default_value[F](mut s: Schema, path: String, c: Codec[F], v: F) -> Result[(), EncodeError] {
     if storage_mode(s) {
         let mut value: Bytes = list.new()
         encode(c, mut value, v)?
@@ -1455,6 +1531,46 @@ pub fn field_default[F](mut s: Schema, path: String, c: Codec[F], v: F) -> Resul
 pub fn removed_field(mut s: Schema, path: String) -> Result[(), EncodeError] {
     opcode(mut s, 1)
     name(mut s, path)
+}
+
+/// A field, or with `removed` a removed field, that has k earlier names: each follows by
+/// `was`, in ascending byte order, then its type as after `field`.
+pub fn field_was(mut s: Schema, path: String, removed: bool, k: u64) -> Result[(), EncodeError] {
+    if storage_mode(s) {
+        if removed {
+            opcode(mut s, 3)
+        } else {
+            opcode(mut s, 2)
+        }
+        name(mut s, path)?
+        return codec_sink.put_count(mut s.cur, k)
+    }
+    if removed {
+        removed_field(mut s, path)
+    } else {
+        field(mut s, path)
+    }
+}
+
+/// A variant with n fields, or with `removed` a removed one, that has k earlier names:
+/// each follows by `was`, in ascending byte order, then schema_of each field.
+pub fn variant_was(mut s: Schema, path: String, removed: bool, n: u64, k: u64) -> Result[(),
+    EncodeError] {
+    if storage_mode(s) {
+        if removed {
+            opcode(mut s, 3)
+        } else {
+            opcode(mut s, 2)
+        }
+        name(mut s, path)?
+        codec_sink.put_count(mut s.cur, n)?
+        return codec_sink.put_count(mut s.cur, k)
+    }
+    if removed {
+        removed_variant(mut s, path, n)
+    } else {
+        variant(mut s, path, n)
+    }
 }
 
 /// A removed variant of the sum being defined, with n fields; schema_of each follows.
@@ -1481,7 +1597,7 @@ fn push_plain(mut xs: List[u64], x: u64) {
 
 fn builder() -> Schema {
     Schema(cur: list.new(), saved: list.new(), open: list.new(), keys: list.new(), defs: list.new(),
-        defaults: list.new(), storage: None)
+        defaults: list.new(), aliases: list.new(), storage: None)
 }
 
 fn built[T](c: Codec[T]) -> Result[Schema, EncodeError] {
@@ -1592,7 +1708,7 @@ pub fn restore_schema(raw: Bytes, take defaults: List[SchemaDefault]) -> Result[
     let mut expression: Bytes = list.with_capacity(list.len(raw) - root)
     list.append(mut expression, list.slice(raw, root, list.len(raw)))
     Ok(Schema(cur: take expression, saved: list.new(), open: list.new(), keys: list.new(),
-        defs: take defs, defaults: take defaults, storage: None))
+        defs: take defs, defaults: take defaults, aliases: list.new(), storage: None))
 }
 
 /// The stable fingerprint of c's schema: CRC-64-AVRO (Rabin) of its bytes, so equal
@@ -1650,6 +1766,7 @@ type Plan {
     root: u64,
     faults: List[Mismatch],
     defaults: List[SchemaDefault],
+    aliases: List[SchemaAlias],
     has_never: bool
 }
 
@@ -1903,6 +2020,41 @@ fn task(mut p: Plan, w: u64, r: u64, slot: u64, step: u64, a: u64, b: u64) {
     list.push(mut p.steps, (p.at_task, step, a, b))
 }
 
+// Whether the reader's definition `def` declares the name at old_at as an earlier name of
+// its entry named at entry_at, or of its own path when entry_at is SKIP.
+fn aliased(p: Plan, def: u64, entry_at: u64, old_at: u64) -> bool {
+    let n = count_at(p.all, old_at)
+    let old = list.slice(p.all, old_at + 4, old_at + 4 + n)
+    for a in p.aliases {
+        if a.def != def || string.as_bytes(a.old) != old {
+            continue
+        }
+        if entry_at == SKIP {
+            if string.byte_len(a.entry) == 0 {
+                return true
+            }
+        } else {
+            let m = count_at(p.all, entry_at)
+            if string.as_bytes(a.entry) == list.slice(p.all, entry_at + 4, entry_at + 4 + m) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+// The reader's entry that declares the name at old_at as an earlier name, or SKIP.
+fn find_was(p: Plan, def: u64, es: List[(bool, u64, u64)], old_at: u64) -> u64 {
+    let mut i: u64 = 0
+    for (_, n, _) in es {
+        if aliased(p, def, n, old_at) {
+            return i
+        }
+        i += 1
+    }
+    SKIP
+}
+
 fn def_at(p: Plan, at: u64) -> u64 {
     let index = count_at(p.all, at + 1)
     if at < p.wlen {
@@ -2009,7 +2161,9 @@ fn kind_text(kind: u8) -> String {
 // The node of a pair of definitions, entered in the memo before its fields, so a
 // recursive type reaches it again as a reference.
 fn definition(mut p: Plan, wd: u64, rd: u64) -> u64 {
-    if !same_name(p.all, wd, rd) {
+    let reader_def = def_index(p.rdefs, rd)
+    // The writer's path is the reader's own or one the reader declares `was`.
+    if !same_name(p.all, wd, rd) && !aliased(p, reader_def, SKIP, wd) {
         let path = place(p, p.at_task)
         let stored = codec_mismatch.name_text(p.all, wd)
         let declared = codec_mismatch.name_text(p.all, rd)
@@ -2038,9 +2192,9 @@ fn definition(mut p: Plan, wd: u64, rd: u64) -> u64 {
     entries(p.all, wk, mut ws)
     entries(p.all, rk, mut rs)
     if kind == 0 {
-        record_node(mut p, wd, rd, ws, rs)
+        record_node(mut p, wd, reader_def, ws, rs)
     } else {
-        sum_node(mut p, wk, ws, rs)
+        sum_node(mut p, wk, reader_def, ws, rs)
     }
 }
 
@@ -2048,9 +2202,11 @@ fn definition(mut p: Plan, wd: u64, rd: u64) -> u64 {
 // reader removed, still checked and resolved against the tombstone's type); a writer's
 // tombstone is a field it lacks. Then the reader's fields from the writer or a default.
 // Identity (1): the same fields in the same order, copied as they come; otherwise (0)
-// the record's fields are relinked in the reader's order when it ends.
-fn record_node(mut p: Plan, wd: u64, rd: u64, ws: List[(bool, u64, u64)], rs: List[(bool, u64,
-    u64)]) -> u64 {
+// the record's fields are relinked in the reader's order when it ends. A writer's field
+// whose name the reader lacks matches the reader's entry that declares the name `was`,
+// when the writer has no live field of that entry's name and no other field claims it.
+fn record_node(mut p: Plan, wd: u64, reader_def: u64, ws: List[(bool, u64, u64)], rs: List[(bool,
+    u64, u64)]) -> u64 {
     let index = list.len(p.ops)
     let mut wn: u64 = 0
     for (live, _, _) in ws {
@@ -2068,18 +2224,35 @@ fn record_node(mut p: Plan, wd: u64, rd: u64, ws: List[(bool, u64, u64)], rs: Li
     emit(mut p, 1)
     emit(mut p, wn)
     let mut identity = wn == rn
+    // Per reader entry, the writer's live field that reaches it by an earlier name.
+    let mut claimed: List[u64] = list.with_capacity(list.len(rs))
+    for _ in rs {
+        push_plain(mut claimed, SKIP)
+    }
     let mut j: u64 = 0
     for (live, name_at, type_at) in ws {
         // A writer's tombstone writes nothing and is a field the writer lacks.
         if !live {
             continue
         }
-        let q = find(p.all, rs, name_at)
+        let mut q = find(p.all, rs, name_at)
         if q == SKIP {
-            let path = entry_place(p, name_at)
-            let stored = type_text(p, type_at)
-            fault(mut p, name_at - 1, take path, FieldNotDeclared, take stored, string.new())
-            continue
+            q = find_was(p, reader_def, rs, name_at)
+            if q == SKIP {
+                let path = entry_place(p, name_at)
+                let stored = type_text(p, type_at)
+                fault(mut p, name_at - 1, take path, FieldNotDeclared, take stored, string.new())
+                continue
+            }
+            let current = find(p.all, ws, rs[q].1)
+            if claimed[q] != SKIP || (current != SKIP && ws[current].0) {
+                let path = entry_place(p, name_at)
+                let stored = codec_mismatch.name_text(p.all, name_at)
+                let declared = codec_mismatch.name_text(p.all, rs[q].1)
+                fault(mut p, name_at - 1, take path, AmbiguousRename, take stored, take declared)
+                continue
+            }
+            let _ = list.set(mut claimed, q, j)
         }
         let slot = list.len(p.ops) + 1
         if rs[q].0 {
@@ -2099,14 +2272,17 @@ fn record_node(mut p: Plan, wd: u64, rd: u64, ws: List[(bool, u64, u64)], rs: Li
         j += 1
     }
     emit(mut p, rn)
-    let reader_def = def_index(p.rdefs, rd)
+    let mut i: u64 = 0
     for (live, name_at, type_at) in rs {
+        i += 1
         if !live {
             continue
         }
         let k = find(p.all, ws, name_at)
         if k != SKIP && ws[k].0 {
             emit(mut p, live_position(ws, k))
+        } else if claimed[i - 1] != SKIP {
+            emit(mut p, claimed[i - 1])
         } else {
             identity = false
             let d = default_of(p, reader_def, name_at)
@@ -2167,7 +2343,8 @@ fn default_of(p: Plan, def: u64, name_at: u64) -> u64 {
 // removed resolves, and a value holding it is Schema at the writer's entry for it; a
 // variant the writer removed resolves whatever the reader has, and a value holding it is
 // Invalid at its tag. The reader may append variants.
-fn sum_node(mut p: Plan, wk: u64, ws: List[(bool, u64, u64)], rs: List[(bool, u64, u64)]) -> u64 {
+fn sum_node(mut p: Plan, wk: u64, reader_def: u64, ws: List[(bool, u64, u64)], rs: List[(bool, u64,
+    u64)]) -> u64 {
     let wn = list.len(ws)
     let rn = list.len(rs)
     let mut extra = rn
@@ -2191,7 +2368,8 @@ fn sum_node(mut p: Plan, wk: u64, ws: List[(bool, u64, u64)], rs: List[(bool, u6
             break
         }
         let (rlive, rname, rfields) = rs[t]
-        if !same_name(p.all, name_at, rname) {
+        // The variant at a tag keeps its name or has the writer's as an earlier one.
+        if !same_name(p.all, name_at, rname) && !aliased(p, reader_def, rname, name_at) {
             let path = entry_place(p, name_at)
             let stored = codec_mismatch.name_text(p.all, name_at)
             let declared = codec_mismatch.name_text(p.all, rname)
@@ -2340,8 +2518,8 @@ fn malformed(at: u64) -> List[Mismatch] {
 }
 
 // The plan that reads the writer's schema as `mine`, or every part that does not resolve.
-fn planned(writer: Bytes, mine: Bytes, take defaults: List[SchemaDefault]) -> Result[Plan, List[
-    Mismatch]] {
+fn planned(writer: Bytes, mine: Bytes, take defaults: List[SchemaDefault], take aliases: List[
+    SchemaAlias]) -> Result[Plan, List[Mismatch]] {
     let wlen = list.len(writer)
     let mut all: Bytes = list.with_capacity(wlen + list.len(mine))
     list.append(mut all, writer)
@@ -2358,7 +2536,7 @@ fn planned(writer: Bytes, mine: Bytes, take defaults: List[SchemaDefault]) -> Re
     }
     let mut p = Plan(all: take all, wlen, wdefs: take wdefs, rdefs: take rdefs, ops: list.new(),
         memo: map.new(), tasks: list.new(), steps: list.new(), at_task: SKIP, root: wroot,
-        faults: list.new(), defaults: take defaults, has_never: false)
+        faults: list.new(), defaults: take defaults, aliases: take aliases, has_never: false)
     compile(mut p, wroot, rroot)
     if list.len(p.faults) != 0 {
         return Error(replace(mut p.faults, list.new()))
@@ -2370,11 +2548,13 @@ fn planned(writer: Bytes, mine: Bytes, take defaults: List[SchemaDefault]) -> Re
 /// (SEM-10), in the writer's order; empty when a reader of that schema reads the writer's
 /// values. Schema bytes carry no defaults, so a field only the reader has is always a
 /// `FieldNotStored`: it resolves only if the reader's declaration gives it a default.
+/// They carry no earlier names either, so a field, variant or type the reader declares
+/// `was` is reported under its stored name.
 pub fn schema_mismatches(writer: Bytes, reader: Bytes) -> List[Mismatch] {
     if writer == reader {
         return list.new()
     }
-    match planned(writer, reader, list.new()) {
+    match planned(writer, reader, list.new(), list.new()) {
         Ok(_) => list.new(),
         Error(found) => take found,
     }
@@ -2392,7 +2572,8 @@ pub fn resolve[T](c: Codec[T], writer: Bytes) -> Result[Reader[T], List[Mismatch
         return Ok(Reader(c, same: true, ops: list.new(), defaults: list.new()))
     }
     let defaults = replace(mut s.defaults, list.new())
-    let mut p = planned(writer, mine, take defaults)?
+    let aliases = replace(mut s.aliases, list.new())
+    let mut p = planned(writer, mine, take defaults, take aliases)?
     if p.has_never {
         mark_empty(mut p.ops)
     }

@@ -1085,10 +1085,14 @@ fn codec_override_and_tombstone_roundtrip() {
         "type Shape: codec = Circle(u64) | removed Square(u64) | Line(u64, u64)",
         "type First: codec = removed Old | New",
         "type Context { removed: u64, via: u64, from: bool, to: char }",
+        "type Moved: codec was old.Row was Line { name: String was title was label = \"\" }",
+        "type Kept: codec was Row via String (to: text, from: parse) { text: String }",
+        "type Cut: codec = Round(u64) was Circle | removed Box(u64) was Square | Dot was Point",
+        "type Words { id: u64, was: u64 }",
     ] {
         formatted(source, ParseMode::Source);
     }
-    for word in [sym::VIA, sym::TO, sym::FROM, sym::REMOVED] {
+    for word in [sym::VIA, sym::TO, sym::FROM, sym::REMOVED, sym::WAS] {
         assert!(!keyword_symbol(word));
     }
 }

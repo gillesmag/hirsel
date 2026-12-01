@@ -198,6 +198,7 @@ pub fn codec_derive(package: &PackageId, modules: &[String], has_std: bool) -> O
     }
     Some(Derive {
         codec: codec.into(),
+        package: package.name.clone(),
         path,
     })
 }

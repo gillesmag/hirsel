@@ -143,7 +143,7 @@ module.exports = (name, entry, data = false) => grammar({
     type_definition: $ => prec.right(seq(
       repeat($.attribute), optional(seq($.visibility, optional('opaque'))), optional(choice('resource', 'scoped')),
       'type', field('name', $.identifier), optional($.generic_parameters),
-      optional(seq(':', $.bounds, optional($.codec_via))), optional($.grant),
+      optional(seq(':', $.bounds, repeat($.former_path), optional($.codec_via))), optional($.grant),
       optional(choice($.fields, seq('=', choice($.variants, field('alias', $.type))))),
       optional($.drop_definition),
     )),
@@ -151,21 +151,26 @@ module.exports = (name, entry, data = false) => grammar({
       'via', field('type', $.type), '(', 'to', ':', field('to', $.identifier),
       ',', 'from', ':', field('from', $.identifier), ')',
     ),
+    former_path: $ => seq('was', $.identifier, repeat(seq('.', $.identifier))),
+    earlier_name: $ => seq('was', field('name', $.identifier)),
     grant: $ => seq('grant', 'bytes', $.integer_literal),
     fields: $ => seq('{', separated($.field_definition, choice(',', $._entry_newline)), '}'),
     field_definition: $ => seq(
       optional('removed'), field('name', $.identifier), ':', field('type', $.type),
-      optional(seq('=', field('default', $._scalar))),
+      repeat($.earlier_name), optional(seq('=', field('default', $._scalar))),
     ),
     variants: $ => choice(
       seq($.variant, repeat1(seq('|', $.variant))),
       alias($._single_variant, $.variant),
     ),
     _single_variant: $ => choice(
-      seq(field('name', $.identifier), $.payload),
-      seq('removed', field('name', $.identifier), optional($.payload)),
+      seq(field('name', $.identifier), $.payload, repeat($.earlier_name)),
+      seq(field('name', $.identifier), repeat1($.earlier_name)),
+      seq('removed', field('name', $.identifier), optional($.payload), repeat($.earlier_name)),
     ),
-    variant: $ => seq(optional('removed'), field('name', $.identifier), optional($.payload)),
+    variant: $ => seq(
+      optional('removed'), field('name', $.identifier), optional($.payload), repeat($.earlier_name),
+    ),
     payload: $ => seq('(', optional(choice(
       nonempty(alias($._positional_payload, $.payload_field)),
       nonempty(alias($._labelled_payload, $.payload_field)),

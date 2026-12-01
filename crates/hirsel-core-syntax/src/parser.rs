@@ -392,6 +392,17 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
         }
         if self.eat(sym::COLON) {
             c.push(self.bounds(false)?);
+            // SEM-10: a definition path this definition once had, written from its
+            // package: module components, then the name.
+            while self.at(sym::WAS) && self.continuing() {
+                let start = self.pos;
+                self.bump();
+                let old = self.name()?;
+                while self.eat(sym::DOT) {
+                    self.name()?;
+                }
+                c.push(self.node(start, NodeKind::Was, Some(old), &[])?);
+            }
             if self.eat(sym::VIA) {
                 let start = self.pos - 1;
                 let ty = self.ty()?;
@@ -440,6 +451,7 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
                 self.expect(sym::COLON)?;
                 let t = self.ty()?;
                 let mut children: Nodes = smallvec![t];
+                self.was(&mut children)?;
                 if self.eat(sym::EQ) {
                     children.push(self.field_default()?);
                 }
@@ -464,11 +476,16 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
                     "a variant list needs its first variant before `|`",
                 );
             }
-            // LANG-9: a single bare name aliases; payload parentheses or | makes a variant.
+            // LANG-9: a single bare name aliases; payload parentheses, | or an earlier
+            // name makes a variant.
             if (self.at(sym::REMOVED) && self.token(1).kind == TokenKind::Ident)
                 || (self.token(0).kind == TokenKind::Ident
                     && (self.word(1) == sym::PIPE
-                        || (self.word(1) == sym::LPAREN && !self.token(1).line_before)))
+                        || (self.word(1) == sym::LPAREN && !self.token(1).line_before)
+                        || (self.word(1) == sym::WAS
+                            && !self.token(1).line_before
+                            && self.token(2).kind == TokenKind::Ident
+                            && !self.token(2).line_before)))
             {
                 let mut vs: Nodes = smallvec![self.variant()?];
                 while self.eat(sym::PIPE) {
@@ -484,6 +501,17 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
         }
 
         self.node(s, kind, Some(name), &c)
+    }
+    /// SEM-10: `was old` after a field's type or a variant, once per earlier name.
+    /// `was` stays a name: a field `was: T` on the next line is a field.
+    fn was(&mut self, children: &mut Nodes) -> Parsed<()> {
+        while self.at(sym::WAS) && self.token(1).kind == TokenKind::Ident && self.continuing() {
+            let start = self.pos;
+            self.bump();
+            let old = self.name()?;
+            children.push(self.node(start, NodeKind::Was, Some(old), &[])?);
+        }
+        Ok(())
     }
     /// SEM-10 uses the scalar grammar, not a constant expression.
     fn field_default(&mut self) -> Parsed<NodeId> {
@@ -558,6 +586,7 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
                 p.node(st, NodeKind::Payload, label, &[ty])
             })?;
         }
+        self.was(&mut c)?;
         self.node(
             s,
             if removed {

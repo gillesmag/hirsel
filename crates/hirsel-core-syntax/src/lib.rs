@@ -192,6 +192,8 @@ pub enum NodeKind {
     CodecVia,
     RemovedField,
     RemovedVariant,
+    /// SEM-10 `was`: an earlier name of a field, variant or definition path.
+    Was,
     StepsParameter,
     StepsArgument,
     Ascription,
@@ -236,6 +238,15 @@ impl Tree {
     pub fn token_text<'a>(&self, text: &'a str, token: TokenId) -> &'a str {
         let s = self.tokens[token.0 as usize].span;
         &text[s.start as usize..s.end as usize]
+    }
+
+    /// The path a type-level SEM-10 `was` node names, as written after the word.
+    pub fn was_path(&self, text: &str, node: NodeId) -> String {
+        let tokens = self.node(node).origin.tokens.clone();
+        (tokens.start + 1..tokens.end)
+            .filter(|&t| !self.tokens[t as usize].kind.is_trivia())
+            .map(|t| self.token_text(text, TokenId(t)))
+            .collect()
     }
 
     /// Return the canonical semantic-token bytes for a token range, stopping

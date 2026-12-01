@@ -17,10 +17,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 /// The generated qualifier of std's codec module and the declaring module's
-/// PROG-1 path, which prefixes each definition's schema path.
+/// PROG-1 path, which prefixes each definition's schema path. A type-level `was`
+/// path is written from the package's name, which prefixes it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Derive {
     pub codec: String,
+    pub package: String,
     pub path: String,
 }
 
@@ -328,6 +330,8 @@ struct Decl<'a> {
     body: Body<'a>,
     /// `via R (to: .., from: ..)`: the codec is R's, through the two functions.
     via: Option<Via<'a>>,
+    /// SEM-10 `was` paths as written after the package's name, in ascending byte order.
+    was: Vec<String>,
     /// The bare names of this module's types its decode reads: its live fields' and
     /// variants' payload types (a removed one is never decoded), or a via type's R.
     mentions: BTreeSet<&'a str>,
@@ -350,12 +354,15 @@ struct Entry<'a> {
     ty: Ty<'a>,
     default: Option<&'a str>,
     removed: bool,
+    /// SEM-10 `was` names in ascending byte order.
+    was: Vec<&'a str>,
 }
 struct Variant<'a> {
     name: &'a str,
     source: &'a str,
     payload: Vec<Payload<'a>>,
     removed: bool,
+    was: Vec<&'a str>,
 }
 struct Payload<'a> {
     label: Option<&'a str>,
@@ -461,6 +468,17 @@ impl<'a> File<'a> {
         let mut generics = vec![];
         let mut body = None;
         let mut via = None;
+        let mut was = vec![];
+        let names = |n: NodeId| {
+            let mut names: Vec<_> = self
+                .children(n)
+                .iter()
+                .filter(|&&w| self.kind(w) == NodeKind::Was)
+                .map(|&w| self.name(w))
+                .collect();
+            names.sort_unstable();
+            names
+        };
         let mut mentions = BTreeSet::new();
         let mut wire = BTreeSet::new();
         for &c in children {
@@ -474,6 +492,7 @@ impl<'a> File<'a> {
                         generics.push((self.name(g), bounds));
                     }
                 }
+                NodeKind::Was => was.push(self.syntax.tree.was_path(&self.syntax.source, c)),
                 NodeKind::CodecVia => {
                     let v = self.children(c);
                     self.mentions(item, v[0], &mut wire);
@@ -494,8 +513,12 @@ impl<'a> File<'a> {
                             source: self.text(item, f),
                             text: self.text(item, fc[0]),
                             ty: self.ty(item, fc[0]),
-                            default: fc.get(1).map(|&d| self.text(item, d)),
+                            default: fc[1..]
+                                .iter()
+                                .find(|&&d| self.kind(d) != NodeKind::Was)
+                                .map(|&d| self.text(item, d)),
                             removed: self.kind(f) == NodeKind::RemovedField,
+                            was: names(f),
                         }
                     });
                     body = Some(Body::Record(entries.collect()));
@@ -507,6 +530,7 @@ impl<'a> File<'a> {
                         payload: self
                             .children(v)
                             .iter()
+                            .filter(|&&p| self.kind(p) == NodeKind::Payload)
                             .map(|&p| {
                                 let t = self.children(p)[0];
                                 if self.kind(v) != NodeKind::RemovedVariant {
@@ -521,6 +545,7 @@ impl<'a> File<'a> {
                             })
                             .collect(),
                         removed: self.kind(v) == NodeKind::RemovedVariant,
+                        was: names(v),
                     });
                     body = Some(Body::Sum(variants.collect()));
                 }
@@ -533,11 +558,13 @@ impl<'a> File<'a> {
         for (g, _) in &generics {
             mentions.remove(g);
         }
+        was.sort_unstable();
         Some(Decl {
             name: self.name(root),
             generics,
             body: body?,
             via,
+            was,
             mentions,
         })
     }
@@ -1185,6 +1212,7 @@ impl<'a> Machine<'a> {
 
 struct Gen<'a> {
     c: &'a str,
+    package: &'a str,
     mapped: &'a MappedText<'a>,
     path: String,
     decl: &'a Decl<'a>,
@@ -1219,6 +1247,7 @@ impl<'a> Gen<'a> {
         };
         Gen {
             c: &d.codec,
+            package: &d.package,
             mapped,
             path: format!("{}.{}", d.path, decl.name),
             decl,
@@ -1457,17 +1486,34 @@ impl<'a> Gen<'a> {
             let a = self.of(p);
             let _ = writeln!(s, "    {c}argument(mut s$, {a})?");
         }
+        let package = self.package;
+        let mut was = String::new();
+        for old in &decl.was {
+            let _ = writeln!(was, "    {c}was_path(mut s$, \"{package}.{old}\")?");
+        }
+        let aliases = decl.was.len();
         if let Some(v) = &decl.via {
             let r = self.of(v.wire);
             let to = v.to;
             let from = v.from;
+            let (open, call) = if aliases == 0 {
+                (String::new(), "storage_via")
+            } else {
+                (
+                    format!(
+                        "        {c}storage_via_was(mut s$, {aliases})?\n{}",
+                        indent(&was)
+                    ),
+                    "storage_via_body",
+                )
+            };
             let _ = writeln!(
                 s,
-                "    if {c}storage_mode(s$) {{\n        return {c}storage_via(mut s$, {r}, c$, {c}storage_to(c$, {to}), code.describe({from}))\n    }}"
+                "    if {c}storage_mode(s$) {{\n{open}        return {c}{call}(mut s$, {r}, c$, {c}storage_to(c$, {to}), code.describe({from}))\n    }}"
             );
             let _ = writeln!(
                 s,
-                "    if {c}via(mut s$)? {{\n        return Ok(())\n    }}\n    {c}schema_of(mut s$, {r})?"
+                "    if {c}via(mut s$)? {{\n        return Ok(())\n    }}\n{was}    {c}schema_of(mut s$, {r})?"
             );
             let _ = write!(s, "    {c}close(mut s$)\n    Ok(())\n");
             return s;
@@ -1476,14 +1522,50 @@ impl<'a> Gen<'a> {
             Body::Record(entries) => ("record", entries.len()),
             Body::Sum(variants) => ("sum", variants.len()),
         };
-        let _ = writeln!(
-            s,
-            "    if {c}{kind}(mut s$, {n})? {{\n        return Ok(())\n    }}"
-        );
+        let _ = if aliases == 0 {
+            writeln!(
+                s,
+                "    if {c}{kind}(mut s$, {n})? {{\n        return Ok(())\n    }}"
+            )
+        } else {
+            writeln!(
+                s,
+                "    if {c}{kind}_was(mut s$, {n}, {aliases})? {{\n        return Ok(())\n    }}\n{was}"
+            )
+        };
         match &decl.body {
             Body::Record(entries) => {
                 for e in entries {
                     let start = s.len();
+                    if !e.was.is_empty() {
+                        let _ = writeln!(
+                            s,
+                            "    {c}field_was(mut s$, \"{}\", {}, {})?",
+                            e.name,
+                            e.removed,
+                            e.was.len()
+                        );
+                        for old in &e.was {
+                            let _ = writeln!(s, "    {c}was(mut s$, \"{}\", \"{old}\")?", e.name);
+                        }
+                        match e.default {
+                            Some(v) if !e.removed => {
+                                let f = self.of(e.text);
+                                let _ = writeln!(
+                                    s,
+                                    "    {c}schema_of(mut s$, {f})?\n    {c}default_value(mut s$, \"{}\", {f}, {v})?",
+                                    e.name
+                                );
+                            }
+                            _ => {
+                                s += &self.schema(e.text);
+                                let _ = writeln!(s, "    {c}storage_field_end(mut s$)");
+                            }
+                        }
+                        let code = s.split_off(start);
+                        s += &self.mapped.mark(e.source, code);
+                        continue;
+                    }
                     match (e.removed, e.default) {
                         (true, _) => {
                             let _ = writeln!(s, "    {c}removed_field(mut s$, \"{}\")?", e.name);
@@ -1516,12 +1598,26 @@ impl<'a> Gen<'a> {
                     } else {
                         "variant"
                     };
-                    let _ = writeln!(
-                        s,
-                        "    {c}{call}(mut s$, \"{}\", {})?",
-                        v.name,
-                        v.payload.len()
-                    );
+                    let _ = if v.was.is_empty() {
+                        writeln!(
+                            s,
+                            "    {c}{call}(mut s$, \"{}\", {})?",
+                            v.name,
+                            v.payload.len()
+                        )
+                    } else {
+                        writeln!(
+                            s,
+                            "    {c}variant_was(mut s$, \"{}\", {}, {}, {})?",
+                            v.name,
+                            v.removed,
+                            v.payload.len(),
+                            v.was.len()
+                        )
+                    };
+                    for old in &v.was {
+                        let _ = writeln!(s, "    {c}was(mut s$, \"{}\", \"{old}\")?", v.name);
+                    }
                     for p in &v.payload {
                         let code = self.schema(p.text);
                         s += &self.mapped.mark(p.source, code);

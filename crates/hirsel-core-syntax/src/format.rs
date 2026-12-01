@@ -266,7 +266,22 @@ fn item_text(item: &Item, roles: &mut [Role]) -> String {
             }
             _ => continue,
         };
-        layout_list(tree, roles, range.start, range.end - 1, entries);
+        // SEM-10 `was` names follow a variant's payload list.
+        let payloads = entries
+            .iter()
+            .take_while(|&&entry| tree.node(entry).kind != NodeKind::Was)
+            .count();
+        let close = if payloads < entries.len() {
+            let Some(&last) = entries[..payloads].last() else {
+                continue;
+            };
+            (tree.node(last).origin.tokens.end as usize..range.end)
+                .find(|&t| tree.tokens[t].symbol == sym::RPAREN)
+                .unwrap()
+        } else {
+            range.end - 1
+        };
+        layout_list(tree, roles, range.start, close, &entries[..payloads]);
     }
     print(
         item.text,

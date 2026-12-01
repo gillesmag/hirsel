@@ -252,6 +252,7 @@ impl<'a, D: Copy> Lower<'a, '_, D> {
                 } else {
                     Fields::Positional(
                         case.kids()
+                            .filter(|f| f.kind() != NodeKind::Was)
                             .map(|f| {
                                 self.shape(owner, f.kids().next().unwrap(), &params, depth + 1)
                             })
@@ -277,7 +278,8 @@ impl<'a, D: Copy> Lower<'a, '_, D> {
     ) -> Result<Vec<Field>, ReadFault> {
         let mut fields = Vec::new();
         let mut seen = BTreeSet::new();
-        for field in node.kids() {
+        // A SEM-10 `was` alias names stored data only; a data value has none.
+        for field in node.kids().filter(|f| f.kind() != NodeKind::Was) {
             if !matches!(field.kind(), NodeKind::Field | NodeKind::Payload)
                 || !seen.insert(field.token())
             {
@@ -286,7 +288,7 @@ impl<'a, D: Copy> Lower<'a, '_, D> {
             let mut kids = field.kids();
             let shape = self.shape(owner, kids.next().unwrap(), params, depth)?;
             let default = kids
-                .next()
+                .find(|n| n.kind() != NodeKind::Was)
                 .map(|n| {
                     if !codec {
                         return Err(n.error("field default requires codec"));

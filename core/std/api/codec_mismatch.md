@@ -6,8 +6,10 @@ part of a writer's schema that does not resolve against a reader's (SEM-10) as a
 `kind` is `FieldNotDeclared` (the writer has a field the reader neither has nor
 removed), `FieldNotStored` (the reader has a field the writer lacks, with no default),
 `VariantNotDeclared` (the writer has more variants than the reader), `VariantMoved`
-(the variants at one index differ in name), `TypeChanged` (the types at the path
-differ) or `Malformed` (the bytes are no schema). `stored` and `declared` are the
+(the variants at one index differ in name), `AmbiguousRename` (the writer's field
+`stored` is an earlier name, `was`, of the reader's field `declared`, and the writer
+also has `declared` or another earlier name of it), `TypeChanged` (the types at the
+path differ) or `Malformed` (the bytes are no schema). `stored` and `declared` are the
 writer's and the reader's type, or variant name, at the path; a side that has none is
 empty.
 

@@ -34,12 +34,12 @@ Avro's 256-entry Rabin table and allocates nothing.
 `Option[Inline[u8, 32]]`.
 They include structural rule versions and their inputs, or the exact code revisions
 for opaque parts. They return None when a reached revision is unavailable. `resolve(c, writer)` resolves
-an older writer's schema against c (defaulted fields, tombstones and removed variants) into a `Reader[T]`,
+an older writer's schema against c (defaulted fields, tombstones, removed variants and `was` names and paths) into a `Reader[T]`,
 and `read` and `read_at` decode under it. Both reads return `DecodeError` for data
 errors. A schema that does not resolve returns every part that fails, each a
 [`codec_mismatch.Mismatch`](codec_mismatch.md) with its field path and both sides' types.
 `schema_mismatches(writer, reader)` gives the same list for two schemas' bytes. Schema
-bytes carry no defaults, so it lists a field only the reader has as `FieldNotStored`. `key_make`, `encode_key` and `decode_key`
+bytes carry no defaults, so it lists a field only the reader has as `FieldNotStored`, and no `was` names, so it lists a renamed field under its stored name. `key_make`, `encode_key` and `decode_key`
 are the hand-written key codec protocol. The encoder takes a borrowed `codec.KeySink`.
 Pass it to a `key_sink.write_*` operation or to `codec.emit_key_with` for a component.
 `encoded_key_len(k, x)` counts the emitted bytes without allocating.
@@ -138,6 +138,8 @@ Use `codec.emit_with` with a component codec, or `emit_list`, `emit_map`, `emit_
 and `emit_result` with their element codecs. Decode with `take_X`, `take_with` and
 `take_via`. The schema writer uses `define`, `record`, `sum`, `via`, `field`,
 `removed_field`, `variant`, `removed_variant` and `close`.
+`record_was`, `sum_was` and `was_path` declare a definition's former paths, and `field_was`,
+`variant_was` and `was` an entry's earlier names (SEM-10); they add nothing to the schema's bytes.
 `need` checks that bytes remain, `take_count` bounds a count by the bytes left, `room`
 returns an empty list with room for exactly n elements. Fixed-width scalar
 writers return unit. The encoder and schema-writer callbacks return

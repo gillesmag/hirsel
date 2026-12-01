@@ -388,7 +388,7 @@ PostgreSQL GIN keeps a short posting list with its term and moves larger lists t
 - `declare_table` computes the program's value schema (`codec.schema`) and finds it in the list (fingerprint, then bytes):
   - **found** as number n: n becomes the Table's current number, and new rows are written as n;
   - **not found:** in `Migrate`, it is appended as the next number and becomes current; in `Open` and `Follower` it is `Missing("schema")`.
-- Every other live number m is resolved once: `codec.resolve(value, schema_m)`, which applies SEM-10 (fields matched by name at every depth; a field the writer lacks takes its literal default; a removed field's tombstone checked).
+- Every other live number m is resolved once: `codec.resolve(value, schema_m)`, which applies SEM-10 (fields matched by name or by a `was` name at every depth; a definition matched by its path or a `was` path; a field the writer lacks takes its literal default; a removed field's tombstone checked).
   - A schema m that does not resolve makes `declare_table` return `Schema(i)`, `i` the offset into schema m of its first part that fails. The declaration records every part that fails as one `EvolutionRefusal` with its field path ("The evolution plan", below).
   - The Readers are shared by one `Arc`, so a copy of a Table or Index never resolves again.
 - **Reading a row:** tag = current number, then `codec.decode`. Tag = an older number, then `codec.read` with that number's Reader. A tag the Readers do not hold is `Stale(table id)`.
@@ -418,6 +418,7 @@ PostgreSQL GIN keeps a short posting list with its term and moves larger lists t
   | SE104 | `VariantMoved` | the variant at this index was stored under another name | restore the stored variant order: append new variants last and write `removed` in place of a deleted one |
   | SE105 | `TypeChanged` | the stored type differs from the declared type | keep the stored type and add a field for the new one |
   | SE106 | `KeyChanged` | the stored key schema differs from the declared key | keep the stored key, or declare a collection under another name with the new key |
+  | SE107 | `AmbiguousRename` | a stored field is an earlier name of a field that is also stored | drop the `was NAME` that names the stored field and write `removed NAME: TYPE` for it |
   | SE201 | `CollectionNotDeclared` | a stored collection is not declared | declare the collection, or write `store.former(mut d, NAME)` to delete it and its rows, or `store.renamed(mut d, NAME, NEW)` above the declaration of the collection it became |
   | SE202 | `KindChanged` | the stored collection is of another kind | declare the collection under its stored kind, or write `store.former(mut d, NAME)` and declare the new one under another name |
   | SE203 | `FormerDeclared` | a collection stated as former or renamed away is also declared | remove the `store.former` or `store.renamed` line, or declare the collection under another name |

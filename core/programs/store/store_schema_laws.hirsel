@@ -483,6 +483,112 @@ fn test_schema_numbers(c: Clock) -> Result[(), ()] waits {
     }
 }
 
+// EV-12's stored type, and the same rows read at another path: WasMoved, renamed with a
+// defaulted field, and WasKept, a kept type whose fields are the stored ones.
+type WasOld: codec {
+    balance: u64
+}
+
+type WasMoved: codec was store.WasOld {
+    balance: u64,
+    bonus: u64 = 7
+}
+
+type WasKept: codec was store.WasOld {
+    balance: u64
+}
+
+// WasKept and WasMoved as declared without `was`.
+type BareKept: codec {
+    balance: u64
+}
+
+type BareMoved: codec {
+    balance: u64,
+    bonus: u64 = 7
+}
+
+fn was_old_codec() -> std.codec.Codec[WasOld] {
+    std.codec.of()
+}
+
+fn was_moved_codec() -> std.codec.Codec[WasMoved] {
+    std.codec.of()
+}
+
+fn was_kept_codec() -> std.codec.Codec[WasKept] {
+    std.codec.of()
+}
+
+fn bare_kept_codec() -> std.codec.Codec[BareKept] {
+    std.codec.of()
+}
+
+fn bare_moved_codec() -> std.codec.Codec[BareMoved] {
+    std.codec.of()
+}
+
+// EV-12: a row written under the path store.store.WasOld is read by a type at another
+// path that declares `was store.WasOld`: the kept type WasKept, whose fields are the
+// stored ones, and WasMoved, which reads its added field's default. The same two
+// declarations without the alias are Schema, and commit nothing. The row is checked as
+// the literal schema-0 bytes, `00 00` then balance 10 as a u64. Wrong implementations:
+// match a definition by its fields alone, so the bare types read rows that are not
+// theirs; or by the reader's own path alone, so a moved or kept type never reads its rows.
+pub fn law_was_paths(c: Clock) -> bool waits {
+    let mut db = test_db(c, 1073741824)
+    result.unwrap(law_table(mut db, "accounts", std.codec.key_u64(), was_old_codec()))
+    let old = result.unwrap(table(mut db, "accounts", std.codec.key_u64(), was_old_codec()))
+    let first = run(mut db, None, old, fn(mut tx, call_env) -> Result[(), Error] {
+        put(mut tx, call_env, 1, WasOld(balance: 10))
+    })
+    match take first {
+        Ok(Committed(_)) => {},
+        _ => return false
+    }
+    let stored = snapshot(db)
+    let old_shape = view old
+    if !result.unwrap(schema_snapshot_bytes(law_reader(stored), stored, old_shape,
+        schema_zero_bytes(10))) {
+        return false
+    }
+    let before = version(snapshot(db))
+    let bare_kept = table(mut db, "accounts", std.codec.key_u64(), bare_kept_codec())
+    match take bare_kept {
+        Error(Schema(_)) => {},
+        _ => return false
+    }
+    let bare_moved = table(mut db, "accounts", std.codec.key_u64(), bare_moved_codec())
+    match take bare_moved {
+        Error(Schema(_)) => {},
+        _ => return false
+    }
+    if version(snapshot(db)) != before {
+        return false
+    }
+    let kept = result.unwrap(table(mut db, "accounts", std.codec.key_u64(), was_kept_codec()))
+    let kept_shape = view kept
+    let account = option.unwrap(result.unwrap(get(result.unwrap(reader(db, 0u64)), stored,
+        kept_shape, 1)))
+    if account.balance != 10 {
+        return false
+    }
+    let moved = result.unwrap(table(mut db, "accounts", std.codec.key_u64(), was_moved_codec()))
+    let moved_shape = view moved
+    let moved_row = option.unwrap(result.unwrap(get(result.unwrap(reader(db, 0u64)), stored,
+        moved_shape, 1)))
+    moved_row.balance == 10 && moved_row.bonus == 7
+}
+
+@test
+fn test_was_paths(c: Clock) -> Result[(), ()] waits {
+    if law_was_paths(c) {
+        Ok(())
+    } else {
+        Error(())
+    }
+}
+
 fn old_balance(_k: u64, v: OldAccount) -> Result[List[u64], Capacity] {
     let mut keys: List[u64] = list.new()
     list.push(mut keys, v.balance)

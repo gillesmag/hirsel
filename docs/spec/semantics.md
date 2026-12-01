@@ -437,9 +437,9 @@ This check reads the projection's own body and the type declaration that names i
 Decoding decodes an `R` under R's contract (below), then
 calls `from` once; on an `Error` it drops the error and returns `Value(i)`, `i` being where
 the `R` began. The schema is the type's definition path ([PROG-1](programs.md#prog-1-packages))
-over R's schema: resolution requires the writer's path to equal the reader's and then
-resolves R's, so a changed `R` is a schema change of `R`, and a changed path needs a
-migration program. No other codec form exists, and no owner writes bytes. A type that
+over R's schema: resolution requires the writer's path to be the reader's or one the reader
+declares `was` (**Earlier names** below) and then resolves R's, so a changed `R` is a schema
+change of `R`. No other codec form exists, and no owner writes bytes. A type that
 validates after a derived decode is written `via` a private record that derives its codec,
 as `Range` below.
 
@@ -524,6 +524,15 @@ newer major declares.
 | `record` | the definition path (PROG-1) as a text, the entry count, then each entry in declared order, tombstones included: `0` for a field or `1` for a tombstone, its name as a text, its type's reference, then `0`, or `1`, a `u32` byte count and the default's bytes: the literal encoded by the field type's codec |
 | `sum` | the definition path, the variant count, then each variant in declared order, so its tag is its position: `0` or `1` for removed, its name, the payload count and the payload references |
 | `via` | the definition path, then the reference of `R`, then the code revisions of `to` and of `from`, 32 bytes each |
+| `record.was`, `sum.was`, `via.was` | for a definition that declares a former path: as `record`, `sum` or `via`, with the former-path count `k` and then the `k` former paths as texts, in ascending byte order, written after the entry or variant count (after the definition path for `via.was`) |
+
+An entry that declares earlier names is written with `2` in place of `0`, or `3` in place of
+`1`, and after its name (for a variant, after its payload count) the count of its earlier
+names and then the names as texts in ascending byte order. A definition that declares no
+former path and no earlier name therefore has the node, and the fingerprint, it had before
+it could declare one, and adding, removing or changing one changes the fingerprint. These
+entry forms extend `record` and `sum` without a version increment (below): no node that
+could be written before changes its bytes or its resolution.
 
 `Desc` is the one `via` type std declares, and it takes the `desc` family, not a `via` node:
 its `to` and `from` are part of std's rule. A key codec's node uses the same items under key
@@ -612,7 +621,7 @@ so a rule change without its version increment shows up there.
 declaration that encoded them, which the library keeps with them. Decoding resolves the
 writer's schema against the reading declaration's, matching fields and variants by name,
 so the order of fields may differ, and resolving each matched type in the same way at every
-depth. Exactly three changes survive old data:
+depth. Exactly four changes survive old data:
 
 - a field added with a default: a field the writer's schema lacks, or records as removed,
   takes its default;
@@ -621,17 +630,56 @@ depth. Exactly three changes survive old data:
   field that matches a removed field is skipped, and a writer's variant that matches a
   removed variant resolves, while a value that actually holds it is `Schema`;
 - a variant appended after the last: old bytes carry only earlier tags, which are
-  unchanged.
+  unchanged;
+- a field, variant or definition renamed with `was`, which keeps its earlier name
+  (**Earlier names** below).
 
-Every other difference is `Schema`: a field without a default that the writer lacks, a
-writer's field or variant that the reader neither has nor removed, a matched variant at
-another position, and a matched type that does not resolve. So renaming or retyping a
-field, removing one without a tombstone, and reordering variants or inserting one before
-the last need an explicit migration program that decodes with the old declaration and
-builds values of the new one. An `Option` field has no implicit default, and `None` is not a
-literal, so it cannot be given one: an `Option[T]` field the writer lacks is `Schema`, as is
-a writer's `T` read as `Option[T]`. A reader that wants absent fields as `None` walks the
-writer's value with `std.codec_walk.walk` and builds the new value itself.
+Every other difference refuses the writer's schema: a field without a default that the
+writer lacks, a writer's field or variant that the reader neither has, removed nor names
+`was`, a matched variant at another position, a definition path the reader neither has nor
+names `was`, and a matched type that does not resolve. So retyping a field, renaming one
+without `was`, removing one without a tombstone, and reordering variants or inserting one
+before the last need an explicit migration program that decodes with the old declaration
+and builds values of the new one. An `Option` field has no implicit default, and `None` is
+not a literal, so it cannot be given one: an `Option[T]` field the writer lacks is `Schema`,
+as is a writer's `T` read as `Option[T]`. A reader that wants absent fields as `None` walks
+the writer's value with `std.codec_walk.walk` and builds the new value itself.
+
+**Earlier names.** `was` after a field's type or after a variant gives it a name it had
+before, `name: String was title` or `Round(u64) was Circle`, once for each earlier name, and
+a tombstone takes them the same way. A writer's field whose name the reader has no entry
+for matches the reader's entry that declares that name `was`; a writer's variant matches
+the reader's variant at its position by that variant's name or by one of its earlier names.
+A writer's schema that has a live field under an entry's current name and another under one
+of its earlier names, or two fields under earlier names of one entry, does not resolve: one
+entry would have two values. A retyped field of the same name is a matched type that does
+not resolve, not an earlier name.
+
+`was` after a definition's bounds, before `via`, gives a **former path**, a definition path a
+stored schema may carry for it: `pub type User: codec was accounts.Person { … }`. The path
+is written from the declaring package, its module path components and then the type's name
+joined by `.`, and stands for the definition path (below) that the package's name and it
+make. A definition may declare several. A writer's definition resolves against a reader's
+when its path is the reader's own or one of the reader's former paths, so a type that was
+renamed or moved to another module of its package reads what it wrote before, and a type
+that keeps a stored shape under a new name, `type User1: codec was User { id: u64 }`, reads
+the rows stored at that path. A move to another package, or a package's own rename, has no
+former path.
+
+Earlier names and former paths belong to the reading declaration. A schema's bytes hold
+neither, so a declaration writes the same schema with them as without, and the storage
+fingerprint, which names what a codec reads, holds both (above).
+
+At the declaration the checker verifies that `was` appears only in a definition that
+declares `codec`, and on a field or variant only without `via`; that an earlier name is the
+name of no field, variant, tombstone or other earlier name of the declaration, so
+`age: u32 was age` and `removed age_raw: String was age` beside a live `age` are refused;
+that a former path is not the definition's own path and is declared once; and that the
+definitions one codec type reaches, through its fields, payloads, tombstones, type
+arguments and `via` types, have distinct paths, counting each definition's own path and
+each of its former paths, so a type that keeps a stored shape is never written beside the
+type now at that path. Which collections of a store hold a type is not a fact of a
+declaration, so a store checks the same distinctness across its collections.
 
 A removed field or variant is not a field or variant of the type: construction, patterns,
 field access and layout never see it, and it keeps its name taken. At the declaration the
@@ -641,8 +689,8 @@ declaration, so a field of that name is refused there, that a removed field has 
 default, and that a tombstone's types are `codec`. The checker sees one declaration, so a
 tombstone stays for as long as old data may hold what it removed; deleting it frees the
 name. At resolution the reader verifies what the writer's schema shows: each writer's field
-and variant matches a field, variant or tombstone of the reader by name, the writer's types
-resolve against the matched ones, a tombstone's included, each matched variant has the
+and variant matches a field, variant or tombstone of the reader by name or by an earlier
+name, the writer's types resolve against the matched ones, a tombstone's included, each matched variant has the
 writer's tag, and each field the writer lacks or removed has a default. A schema records its
 tombstones, so data whose writer removed a variant resolves against a reader that still has
 it.
@@ -651,6 +699,19 @@ it.
 `Error(CountOverflow(count))` before writing the count. Refused admission raises
 `Capacity` ([MEM-21](budgets.md#mem-21-admission)). Allocation refusal on append
 leaves the prefix whose writes completed.
+
+**Resolution.** `codec.resolve(c, writer)` returns `Result[Reader[T], List[Mismatch]]`: on
+`Error`, every part of the writer's schema that does not resolve, at least one, in the
+writer's order. `Mismatch { at, path, kind, stored, declared }` is `std.codec_mismatch`'s:
+`at` is the byte offset of the part in the writer's schema, `path` names it from the
+writer's root type, and `stored` and `declared` are the two sides' types or names there.
+A writer's definition whose path is neither the reader's own nor one it names `was` is
+`TypeChanged` at the definition. A writer's field that the reader neither has, removed nor
+names `was` is `FieldNotDeclared`; `path` ends in its name. A writer's field that reaches a
+reader's field by an earlier name, when another of the writer's fields already does or has
+that field's current name, is `AmbiguousRename`: `path` ends in the writer's name, `stored`
+is that name and `declared` is the reader's. A writer's variant whose name the reader's
+variant at its index neither has nor names `was` is `VariantMoved`.
 
 **Decoding.** A decode returns `Result[T, DecodeError]`, where
 `DecodeError = Truncated(u64) | Invalid(u64) | Utf8(u64) | Duplicate(u64) | Trailing(u64) |
@@ -665,8 +726,8 @@ the decoded bytes otherwise:
   scalar;
 - `Duplicate(i)`: the `Map` key that starts at `i` equals an earlier key of the same map;
 - `Trailing(i)`: the value ends at `i`, before the bytes do;
-- `Schema(i)`: the part of the writer's schema at `i` does not resolve, or is a removed
-  variant that the value holds, as above;
+- `Schema(i)`: the value holds the variant whose entry is at `i` in the writer's schema,
+  which the reader removed, as above;
 - `Value(i)`: the owner's `from` refused the `R` that starts at `i`, as above.
 
 Decoding accepts exactly the bytes that encoding produces: against one schema, bytes that
@@ -720,6 +781,14 @@ pub type Shape: codec = Circle(u64) | removed Square(u64) | Line(u64, u64)   // 
 ```
 ```hirsel
 pub type Tag: codec { id: u64, removed note: String, note: u64 }   // refused: SEM-10, note is removed
+```
+```hirsel
+pub type User: codec was accounts.Person { id: u64, name: String was title }   // reads rows stored as accounts.Person with `title`
+pub type Shape: codec = Round(u64) was Circle | Line(u64, u64)                // tag 0 was written as Circle
+type User1: codec was User { id: u64, full_name: String }                      // the shape stored at the path User had
+```
+```hirsel
+pub type Age: codec { age: u32, removed age_raw: String was age }   // refused: SEM-10, age is a field
 ```
 
 ### SEM-11: Vectors

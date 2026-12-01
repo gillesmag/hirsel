@@ -26,6 +26,7 @@
   "steps"
   "via"
   "waits"
+  "was"
   (steps_mode)
 ] @keyword
 
