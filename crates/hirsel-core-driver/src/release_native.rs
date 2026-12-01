@@ -440,13 +440,11 @@ fn emit_release_image(
             message,
         }
     })?;
-    if closed_executable {
-        let recipes = hirsel_core_layout::compute(&joined.types).map_err(|e| NativeStop::Emit {
-            definition: entry.clone(),
-            message: format!("{e:?}"),
-        })?;
-        hirsel_core_ir::extent::specialize_view_results(&mut joined, &recipes);
-    }
+    let recipes = hirsel_core_layout::compute(&joined.types).map_err(|e| NativeStop::Emit {
+        definition: entry.clone(),
+        message: format!("{e:?}"),
+    })?;
+    hirsel_core_ir::extent::specialize_view_results(&mut joined, &recipes);
     if closed_executable && !joined.external_call_sites && joined.coverage.is_none() {
         hirsel_core_ir::called::retain(&mut joined, vec![entry_function]);
     }
