@@ -43,7 +43,8 @@ fn loader(directory: Dir, marker: String) -> List[server.Tool[()]] waits {
         list.new(), Streamed(echo))))
     list.push(mut tools, result.unwrap(server.tool("progress", "Report progress",
         take progress_format, list.new(), Streamed(progress))))
-    if let Ok(_) = std.file.read_string(directory, marker) {
+    let mut seen = string.new()
+    if let Ok(()) = std.file.read_string(directory, mut seen, marker) {
         let added_format: std.json.Format[EmptyInput] = result.unwrap(std.json.interop())
         list.push(mut tools, result.unwrap(server.tool("added", "Added by the test",
             take added_format, list.new(), Streamed(added))))

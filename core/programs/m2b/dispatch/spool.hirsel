@@ -238,8 +238,9 @@ pub fn take_file(d: Dir, c: Clock, kind: String, seq: u64, period_ns: u64, budge
     loop {
         s.opens += 1
         n += 1
-        match std.file.read(d, final) {
-            Ok(take b) => {
+        let mut b: Bytes = list.new()
+        match std.file.read(d, mut b, final) {
+            Ok(()) => {
                 io(std.file.remove(d, final))?
                 return Ok(take b)
             },

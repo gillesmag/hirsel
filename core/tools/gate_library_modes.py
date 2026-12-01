@@ -253,7 +253,8 @@ def main():
                 app.mkdir()
                 (app / 'main.hirsel').write_text(
                     'pub fn main(d: Dir) -> Result[(), Exit] waits {\n'
-                    '    match std.file.read_string(d, "input.txt") {\n'
+                    '    let mut text = string.new()\n'
+                    '    match std.file.read_string(d, mut text, "input.txt") {\n'
                     '        Ok(_) => Ok(()),\n'
                     '        Error(_) => Error(Exit(status: 3)),\n'
                     '    }\n'

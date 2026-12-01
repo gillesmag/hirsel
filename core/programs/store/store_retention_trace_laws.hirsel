@@ -105,7 +105,8 @@ fn rt_queue(db: Db) -> Result[List[u64], String] {
 // The class-3/4 pack files in the store directory on the simulated disk.
 fn rt_files(root: Dir, tiered: Map[u64, ()]) -> Result[List[u64], String] waits {
     let d = host.open_dir(root, "s") ?=> |_| "retention trace: open_dir of the store failed"
-    let listing = std.dir.list(d, None) ?=> |_| "retention trace: listing the store failed"
+    let mut listing: List[std.dir.Entry] = list.new()
+    std.dir.list(d, mut listing, None) ?=> |_| "retention trace: listing the store failed"
     let mut xs: List[u64] = list.new()
     for e in listing {
         if let Some(rest) = string.strip_prefix(e.name, "p-") {

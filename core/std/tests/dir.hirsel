@@ -77,7 +77,8 @@ fn remove_tree_keeps_completed_prefix(d: Dir) -> bool waits {
         Error(NotFound) => {},
         _ => return false
     }
-    let b = result.unwrap(file.read(d, "tree/b"))
+    let mut b: Bytes = list.new()
+    result.unwrap(file.read(d, mut b, "tree/b"))
     let kept = list.len(b) == 1 && b[0] == b'b'
     result.unwrap(dir.remove_all(d, "tree"))
     kept
@@ -123,7 +124,8 @@ fn list_small_batches(d: Dir) -> bool waits {
         list.clear(mut buf)
     }
     assert(seen == 7)
-    let sorted = result.unwrap(dir.list(scan, None))
+    let mut sorted: List[dir.Entry] = list.new()
+    result.unwrap(dir.list(scan, mut sorted, None))
     list.len(sorted) == 3 && sorted[0].name == c && sorted[1].name == a && sorted[2].name == b
 }
 
@@ -273,7 +275,8 @@ fn glob_matches_walk(d: Dir) -> bool waits {
     walk_tree(d)
     for pattern in["**", "a/**", "a/**/q", "a/x", "**/q", "*/*.txt", "**/.*", "?/x/*", "a\\.txt",
         "missing/*"] {
-        let actual = result.unwrap(dir.glob(d, pattern))
+        let mut actual: List[String] = list.new()
+        result.unwrap(dir.glob(d, mut actual, pattern))
         let mut index: u64 = 0
         let mut w = dir.walk(d, None)
         while let Some(e) = result.unwrap(dir.next(mut w)) {
@@ -311,12 +314,15 @@ fn glob_prunes_and_accepts_missing_base(d: Dir) -> bool waits {
     for p in["base/good/x", "base/good/deep/x", "base/bad/x", "outside/x"] {
         result.unwrap(file.write(d, p, string.as_bytes("")))
     }
-    let Error(Pattern(Syntax(8))) = dir.glob(d, "outside/[") else {
+    let mut hits: List[String] = list.new()
+    let Error(Pattern(Syntax(8))) = dir.glob(d, mut hits, "outside/[") else {
         return false
     }
-    let hits = result.unwrap(dir.glob(d, "base/g*/**/x"))
+    result.unwrap(dir.glob(d, mut hits, "base/g*/**/x"))
     if list.len(hits) != 2 || hits[0] != "base/good/deep/x" || hits[1] != "base/good/x" {
         return false
     }
-    list.len(result.unwrap(dir.glob(d, "missing/*"))) == 0
+    list.clear(mut hits)
+    result.unwrap(dir.glob(d, mut hits, "missing/*"))
+    list.len(hits) == 0
 }

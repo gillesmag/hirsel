@@ -73,8 +73,9 @@ fn read_data(g: PlaceGrant, _caller: store.Caller, take _arg: ()) -> Result[Byte
     let Call(data_dir, _) = view g else {
         return Ok(list.new())
     }
-    match std.file.read(data_dir, "state.bin") {
-        Ok(take raw) => Ok(take raw),
+    let mut raw: Bytes = list.new()
+    match std.file.read(data_dir, mut raw, "state.bin") {
+        Ok(()) => Ok(take raw),
         Error(_) => Ok(list.new()),
     }
 }

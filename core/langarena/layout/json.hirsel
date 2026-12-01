@@ -12,9 +12,9 @@ fn show(out: Stdout, n: u64) -> Result[(), Exit] waits {
 }
 
 pub fn json_parse_main(out: Stdout, d: Dir) -> Result[(), Exit] waits {
-    let input = match std.file.read_string(d, "documents.json") {
-        Ok(take s) => take s,
-        Error(_) => return Error(Exit(status: 2))
+    let mut input = string.new()
+    if let Error(_) = std.file.read_string(d, mut input, "documents.json") {
+        return Error(Exit(status: 2))
     }
     let mut sum: u64 = 0
     for _ in 0u64 .. 32 {
@@ -33,9 +33,9 @@ pub fn json_parse_main(out: Stdout, d: Dir) -> Result[(), Exit] waits {
 }
 
 pub fn json_print_main(out: Stdout, d: Dir) -> Result[(), Exit] waits {
-    let input = match std.file.read_string(d, "documents.json") {
-        Ok(take s) => take s,
-        Error(_) => return Error(Exit(status: 2))
+    let mut input = string.new()
+    if let Error(_) = std.file.read_string(d, mut input, "documents.json") {
+        return Error(Exit(status: 2))
     }
     region r {
         let doc = match std.json.parse(r, input) {
@@ -53,9 +53,9 @@ pub fn json_print_main(out: Stdout, d: Dir) -> Result[(), Exit] waits {
 }
 
 pub fn json_reject_main(out: Stdout, d: Dir) -> Result[(), Exit] waits {
-    let input = match std.file.read_string(d, "malformed.json") {
-        Ok(take s) => take s,
-        Error(_) => return Error(Exit(status: 2))
+    let mut input = string.new()
+    if let Error(_) = std.file.read_string(d, mut input, "malformed.json") {
+        return Error(Exit(status: 2))
     }
     region r {
         match std.json.parse(r, input) {
@@ -66,9 +66,9 @@ pub fn json_reject_main(out: Stdout, d: Dir) -> Result[(), Exit] waits {
 }
 
 pub fn json_capacity_main(out: Stdout, d: Dir) -> Result[(), Exit] waits {
-    let input = match std.file.read_string(d, "documents.json") {
-        Ok(take s) => take s,
-        Error(_) => return Error(Exit(status: 2))
+    let mut input = string.new()
+    if let Error(_) = std.file.read_string(d, mut input, "documents.json") {
+        return Error(Exit(status: 2))
     }
     let caught = isolate(fn() -> Result[u64, Capacity] {
         bound bytes 0 {
@@ -94,7 +94,8 @@ pub fn json_capacity_main(out: Stdout, d: Dir) -> Result[(), Exit] waits {
 
 // The byte input is rejected by UTF-8 admission before any JSON view is constructed.
 pub fn json_utf8_main(out: Stdout, d: Dir) -> Result[(), Exit] waits {
-    match std.file.read_string(d, "malformed-utf8.bin") {
+    let mut input = string.new()
+    match std.file.read_string(d, mut input, "malformed-utf8.bin") {
         Error(NotUtf8) => show(out, 1),
         _ => Error(Exit(status: 1)),
     }

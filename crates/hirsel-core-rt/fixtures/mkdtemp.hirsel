@@ -39,7 +39,8 @@ fn file_prefix(d: Dir, room: u64) -> bool waits {
     let mut f = result.unwrap(file.create_temp(d, mut name))
     result.unwrap(host.write(mut f, string.as_bytes("test")))
     result.unwrap(host.close(take f))
-    let data = result.unwrap(file.read(d, name))
+    let mut data: Bytes = list.new()
+    result.unwrap(file.read(d, mut data, name))
     result.unwrap(host.remove(d, name))
     string.starts_with(name, "f-") && data == string.as_bytes("test")
 }

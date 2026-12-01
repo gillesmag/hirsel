@@ -60,9 +60,9 @@ fn archive_hold_put(mut db: Db, t: Table[u64, Bytes], key: u64, fill: u8, width:
 }
 
 fn archive_hold_copy_dir(src: Dir, dst: Dir) -> Result[(), Error] waits {
-    let items = match std.dir.list(src, None) {
-        Ok(take xs) => take xs,
-        Error(_) => fail("archive_hold_copy_dir: list failed"),
+    let mut items: List[std.dir.Entry] = list.new()
+    if let Error(_) = std.dir.list(src, mut items, None) {
+        fail("archive_hold_copy_dir: list failed")
     }
     for e in items {
         if e.name == "LOCK" {
@@ -112,9 +112,9 @@ fn archive_hold_check_all_present(d: Dir, id: StoreId) -> Result[(manifest.PageM
     }
     let cur_packs = failure_result_from_rep(manifest.validate_receipt_packs(d, store_key_to_rep(id),
         "MANIFEST", cur))?
-    let items = match std.dir.list(d, None) {
-        Ok(take xs) => take xs,
-        Error(_) => fail("archive_hold_check_all_present: list failed"),
+    let mut items: List[std.dir.Entry] = list.new()
+    if let Error(_) = std.dir.list(d, mut items, None) {
+        fail("archive_hold_check_all_present: list failed")
     }
     for e in items {
         if let Some(rest) = string.strip_prefix(e.name, "m-") {

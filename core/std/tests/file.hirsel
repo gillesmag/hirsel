@@ -32,7 +32,8 @@ fn read_code(e: file.Error) -> u64 {
 // expect: run write_then_read(dir) = 532
 fn write_then_read(d: Dir) -> u64 waits {
     result.unwrap(file.write(d, "a.txt", string.as_bytes("hello")))
-    let b = result.unwrap(file.read(d, "a.txt"))
+    let mut b: Bytes = list.new()
+    result.unwrap(file.read(d, mut b, "a.txt"))
     list.sum_bytes(b)
 }
 
@@ -41,7 +42,8 @@ fn write_then_read(d: Dir) -> u64 waits {
 fn write_empties_first(d: Dir) -> u64 waits {
     result.unwrap(file.write(d, "a.txt", string.as_bytes("hello")))
     result.unwrap(file.write(d, "a.txt", string.as_bytes("hi")))
-    let b = result.unwrap(file.read(d, "a.txt"))
+    let mut b: Bytes = list.new()
+    result.unwrap(file.read(d, mut b, "a.txt"))
     list.len(b)
 }
 
@@ -51,7 +53,8 @@ fn read_grows(d: Dir) -> u64 waits {
     let mut data: Bytes = list.new()
     list.fill(mut data, 10000, 7)
     result.unwrap(file.write(d, "big", data))
-    let b = result.unwrap(file.read(d, "big"))
+    let mut b: Bytes = list.new()
+    result.unwrap(file.read(d, mut b, "big"))
     list.len(b)
 }
 
@@ -62,14 +65,43 @@ fn bounded_read_boundary(d: Dir) -> bool waits {
     list.fill(mut data, limit - 2, b'a')
     list.append(mut data, b"\x00\xff")
     result.unwrap(file.write(d, "exact", data))
-    let exact = result.unwrap(file.read_bounded(d, "exact", limit))
+    let mut exact: Bytes = list.new()
+    result.unwrap(file.read_bounded(d, mut exact, "exact", limit))
     if exact != data {
         return false
     }
     list.push(mut data, b'b')
     result.unwrap(file.write(d, "over", data))
-    if let Error(TooLarge(n)) = file.read_bounded(d, "over", limit) {
+    let mut over: Bytes = list.new()
+    if let Error(TooLarge(n)) = file.read_bounded(d, mut over, "over", limit) {
         n == limit
+    } else {
+        false
+    }
+}
+
+// Sink law: the limit counts appended bytes, and TooLarge leaves out at its entry length.
+// expect: run bounded_read_into_nonempty(dir) = true
+fn bounded_read_into_nonempty(d: Dir) -> bool waits {
+    let limit = 4097u64
+    let mut data: Bytes = list.new()
+    list.fill(mut data, limit, b'a')
+    result.unwrap(file.write(d, "exact", data))
+    let mut out: Bytes = list.new()
+    list.append(mut out, b"pre")
+    result.unwrap(file.read_bounded(d, mut out, "exact", limit))
+    let mut expected: Bytes = list.new()
+    list.append(mut expected, b"pre")
+    list.append(mut expected, data)
+    if out != expected {
+        return false
+    }
+    list.push(mut data, b'b')
+    result.unwrap(file.write(d, "over", data))
+    let mut over: Bytes = list.new()
+    list.append(mut over, b"pre")
+    if let Error(TooLarge(n)) = file.read_bounded(d, mut over, "over", limit) {
+        n == limit && over == b"pre"
     } else {
         false
     }
@@ -80,17 +112,23 @@ fn bounded_read_string_boundary(d: Dir) -> bool waits {
     result.unwrap(file.write(d, "empty", b""))
     result.unwrap(file.write(d, "text", b"\xc3\xa9"))
     result.unwrap(file.write(d, "bad", b"\xff"))
-    if result.unwrap(file.read_bounded(d, "empty", 0)) != b"" || result.unwrap(
-        file.read_string_bounded(d, "text", 2)) != "é" {
+    let mut empty: Bytes = list.new()
+    result.unwrap(file.read_bounded(d, mut empty, "empty", 0))
+    let mut text = string.new()
+    result.unwrap(file.read_string_bounded(d, mut text, "text", 2))
+    if empty != b"" || text != "é" {
         return false
     }
-    if result.unwrap(file.read_string_bounded(d, "text", 18446744073709551615u64)) != "é" {
+    let mut unbounded = string.new()
+    result.unwrap(file.read_string_bounded(d, mut unbounded, "text", 18446744073709551615u64))
+    if unbounded != "é" {
         return false
     }
-    if let Error(TooLarge(0)) = file.read_string_bounded(d, "bad", 0) {} else {
+    let mut bad = string.new()
+    if let Error(TooLarge(0)) = file.read_string_bounded(d, mut bad, "bad", 0) {} else {
         return false
     }
-    if let Error(ReadError(NotUtf8)) = file.read_string_bounded(d, "bad", 1) {
+    if let Error(ReadError(NotUtf8)) = file.read_string_bounded(d, mut bad, "bad", 1) {
         true
     } else {
         false
@@ -99,7 +137,8 @@ fn bounded_read_string_boundary(d: Dir) -> bool waits {
 
 // expect: run read_missing(dir) = 1
 fn read_missing(d: Dir) -> u64 waits {
-    match file.read(d, "absent") {
+    let mut b: Bytes = list.new()
+    match file.read(d, mut b, "absent") {
         Ok(_) => 0,
         Error(e) => read_code(e),
     }
@@ -108,7 +147,8 @@ fn read_missing(d: Dir) -> u64 waits {
 // expect: run read_string_text(dir) = true
 fn read_string_text(d: Dir) -> bool waits {
     result.unwrap(file.write(d, "t", string.as_bytes("héllo")))
-    let s = result.unwrap(file.read_string(d, "t"))
+    let mut s = string.new()
+    result.unwrap(file.read_string(d, mut s, "t"))
     s == "héllo"
 }
 
@@ -118,7 +158,8 @@ fn read_string_not_utf8(d: Dir) -> u64 waits {
     let mut data: Bytes = list.new()
     list.fill(mut data, 1, 255)
     result.unwrap(file.write(d, "bad", data))
-    match file.read_string(d, "bad") {
+    let mut s = string.new()
+    match file.read_string(d, mut s, "bad") {
         Ok(_) => 0,
         Error(e) => read_code(e),
     }
@@ -180,7 +221,9 @@ fn append_adds(d: Dir) -> u64 waits {
     let mut f = result.unwrap(file.open(d, "log", Append))
     result.unwrap(file.write_all(mut f, string.as_bytes("de")))
     result.unwrap(file.close(take f))
-    list.len(result.unwrap(file.read(d, "log")))
+    let mut b: Bytes = list.new()
+    result.unwrap(file.read(d, mut b, "log"))
+    list.len(b)
 }
 
 // expect: run create_new_existing(dir) = 3
@@ -259,7 +302,8 @@ fn write_all_keeps_committed_prefix(d: Dir) -> bool waits {
         _ => return false,
     }
     result.unwrap(file.close(take f))
-    let b = result.unwrap(file.read(d, "partial"))
+    let mut b: Bytes = list.new()
+    result.unwrap(file.read(d, mut b, "partial"))
     list.len(b) == 2 && b[0] == b'a' && b[1] == b'b'
 }
 
@@ -271,7 +315,8 @@ fn write_keeps_committed_prefix(d: Dir) -> bool waits {
         Error(Other(5)) => {},
         _ => return false
     }
-    let b = result.unwrap(file.read(d, "partial"))
+    let mut b: Bytes = list.new()
+    result.unwrap(file.read(d, mut b, "partial"))
     list.len(b) == 2 && b[0] == b'a' && b[1] == b'b'
 }
 
@@ -376,7 +421,8 @@ fn replace_faults_preserve_complete_target(d: Dir) -> bool waits {
             },
             _ => return false,
         }
-        let visible = result.unwrap(file.read_string(d, "target"))
+        let mut visible = string.new()
+        result.unwrap(file.read_string(d, mut visible, "target"))
         let expected = if published {
             "new payload"
         } else {
@@ -385,13 +431,15 @@ fn replace_faults_preserve_complete_target(d: Dir) -> bool waits {
         if visible != expected {
             return false
         }
-        let entries = result.unwrap(dir.list(d, None))
+        let mut entries: List[dir.Entry] = list.new()
+        result.unwrap(dir.list(d, mut entries, None))
         if attempt == 6 {
             if list.len(entries) != 2 || !string.starts_with(entries[0].name, ".hirsel-tmp-") ||
                 entries[1].name != "target" {
                 return false
             }
-            let stranded = result.unwrap(file.read_string(d, entries[0].name))
+            let mut stranded = string.new()
+            result.unwrap(file.read_string(d, mut stranded, entries[0].name))
             if stranded != "new payload" {
                 return false
             }
@@ -414,5 +462,7 @@ fn replace_faults_preserve_complete_target(d: Dir) -> bool waits {
         }
     }
     result.unwrap(file.replace(d, tagged_collision, string.as_bytes("new payload")))
-    result.unwrap(file.read_string(d, tagged_collision)) == "new payload"
+    let mut visible = string.new()
+    result.unwrap(file.read_string(d, mut visible, tagged_collision))
+    visible == "new payload"
 }

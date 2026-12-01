@@ -500,7 +500,9 @@ fn bucket_reopens_without_objects_cache(d: Dir, c: Clock, r: Random, tasks: Task
     let id = seed_budget_bucket(restart_cache_config(c, r, tasks, n, endpoint, key, dir))?
     let cache = result.unwrap(std.dir.narrow(dir, "objects-cache"))
     let mut pack_found = false
-    for entry in result.unwrap(std.dir.list(cache, None)) {
+    let mut listing: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(cache, mut listing, None))
+    for entry in listing {
         pack_found = pack_found || string.starts_with(entry.name, "p-")
     }
     if !pack_found {

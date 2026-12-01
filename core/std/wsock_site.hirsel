@@ -126,8 +126,9 @@ fn sdk_asset(dir: Dir, path: Bytes) -> Result[Option[wsock.Asset], ()] waits {
     string.push(mut base, "/")
     let mut inventory = string.from(base)
     string.push(mut inventory, "modules.json")
-    let text = match file.read_string_bounded(dir, inventory, 65536u64) {
-        Ok(take text) => take text,
+    let mut text = string.new()
+    match file.read_string_bounded(dir, mut text, inventory, 65536u64) {
+        Ok(()) => {},
         Error(ReadError(Io(NotFound))) => return Ok(None),
         Error(_) => return Error(()),
     }

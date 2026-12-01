@@ -12,7 +12,9 @@ from store_tests import ROOT, inputs, place_fixture
 
 
 PROBE = """pub fn main(input: Stdin, out: Stdout, tasks: Tasks) -> Result[(), Exit] waits {
-    room_client.replay_room(result.unwrap(std.io.read_all(input)))
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.io.read_all(input, mut raw))
+    room_client.replay_room(take raw)
     match stdout.write(out, CORPUS_OUTPUT) {
         Ok(()) => Ok(()),
         Error(_) => Error(Exit(status: 1u8)),

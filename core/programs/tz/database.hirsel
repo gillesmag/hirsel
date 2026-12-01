@@ -51,7 +51,11 @@ pub fn version() -> String {
 /// size is bounded at 1 MiB.
 pub fn embedded() -> Result[Database, Error] {
     let decoded: Result[Result[Bytes, std.flate.Error], Capacity] = bound bytes (5 * MAX_DATABASE) {
-        std.flate.decode(Zlib, compressed_data(), MAX_DATABASE)
+        let mut raw: Bytes = list.new()
+        match std.flate.decode(mut raw, Zlib, compressed_data(), MAX_DATABASE) {
+            Ok(()) => Ok(take raw),
+            Error(e) => Error(e),
+        }
     }
     match take decoded {
         Ok(Ok(take raw)) => Ok(Database(raw: take raw)),

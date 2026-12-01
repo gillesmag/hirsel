@@ -193,7 +193,8 @@ fn preview_origin(hold: PreviewHold, point: RestorePoint, attempt: Inline[u8, 16
 }
 
 fn preview_publish_files(to: Dir, work: String, foundation: Dir) -> Result[(), Error] waits {
-    let names = std.dir.list(foundation, None) ?=> |problem| match problem {
+    let mut names: List[std.dir.Entry] = list.new()
+    std.dir.list(foundation, mut names, None) ?=> |problem| match problem {
         Io(e) => Io(e),
         NotUtf8 => Lost,
     }

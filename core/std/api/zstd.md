@@ -13,15 +13,15 @@ content size and checksum.
 pub type ZstdError = Truncated | BadMagic | ReservedBit | Corrupt | BlockOversize | Checksum | ContentSize | WindowTooLarge(u64) | TooLarge | TrailingData(u64)
 pub type Error = Data(ZstdError)
 pub fn zstd.dictionary(data: Bytes) -> Result[Dictionary, Error]
-pub fn zstd.decode(data: Bytes, max_output: u64, max_window: u64) -> Result[Bytes, Error]
-pub fn zstd.decode_with(d: Dictionary, data: Bytes, max_output: u64, max_window: u64) -> Result[Bytes, Error]
+pub fn zstd.decode(mut out: Bytes, data: Bytes, max_output: u64, max_window: u64) -> Result[(), Error]
+pub fn zstd.decode_with(d: Dictionary, mut out: Bytes, data: Bytes, max_output: u64, max_window: u64) -> Result[(), Error]
 pub fn zstd.decoder(max_window: u64) -> Decoder
-pub fn zstd.decode_step(mut d: Decoder, input: Bytes, lo: u64, hi: u64, mut out: Bytes) -> Result[flate.Step, ZstdError]
-pub fn zstd.encode(data: Bytes, level: u8) -> Bytes
+pub fn zstd.decode_step(mut d: Decoder, mut out: Bytes, input: Bytes, lo: u64, hi: u64) -> Result[flate.Step, ZstdError]
+pub fn zstd.encode(mut out: Bytes, data: Bytes, level: u8)
 ```
 
-**Decoding.** `decode` reads one or more concatenated frames, and skips skippable frames,
-as `zstd -d` does. `max_output` bounds the total output (`TooLarge`). `max_window` bounds
+**Decoding.** `decode` appends to `out` and reads one or more concatenated frames, and skips skippable frames,
+as `zstd -d` does. `max_output` bounds the total output (`TooLarge`). Any error leaves `out` at its entry length. `max_window` bounds
 the window a frame may demand (`WindowTooLarge(asked)`), because the window is memory the
 decoder must hold. RFC 8878 recommends that decoders support 8 MiB, which suits
 `max_window`. A frame whose header states a content size must produce exactly that many
@@ -32,8 +32,8 @@ reused across frames. Its frames must name its ID. `decode_step` is `flate.decod
 push protocol, with the same [`Step` and stop reasons](flate.md#streaming), and it reports
 `Done` after each frame.
 
-**Encoding.** `encode` writes one frame at `level` 1 to 19, with the content size and an
-XXH64 checksum, and no dictionary. Its contract is that `decode` returns `data` and that
+**Encoding.** `encode` appends one frame at `level` 1 to 19, with the content size and an
+XXH64 checksum, and no dictionary. Its contract is that `decode` appends `data` and that
 `zstd -d` accepts the frame. The compression ratio and the exact bytes are not part of the
 contract, so the first implementation may emit raw and RLE blocks and add compressed blocks
 later without changing callers. Levels follow libzstd's ordering: a higher level is never

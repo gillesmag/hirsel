@@ -33,7 +33,7 @@ fn stream_matches(format: flate.Format, input: Bytes, expected: Bytes, single: b
         } else {
             piece = list.with_capacity((seed / 19) % 23 + 1)
         }
-        let step = result.unwrap(flate.decode_step(mut d, input, at, hi, mut piece))
+        let step = result.unwrap(flate.decode_step(mut d, mut piece, input, at, hi))
         at += step.consumed
         if step.produced != list.len(piece) || step.produced > list.capacity(piece) {
             return false
@@ -59,7 +59,7 @@ fn starved_matches(format: flate.Format, input: Bytes, expected: Bytes) -> bool 
     let mut at: u64 = 0
     while true {
         let mut full: Bytes = list.with_capacity(0)
-        let starved = result.unwrap(flate.decode_step(mut d, input, at, n, mut full))
+        let starved = result.unwrap(flate.decode_step(mut d, mut full, input, at, n))
         at += starved.consumed
         if starved.produced != 0 || list.len(full) != 0 {
             return false
@@ -70,7 +70,7 @@ fn starved_matches(format: flate.Format, input: Bytes, expected: Bytes) -> bool 
             NeedOutput => (),
         }
         let mut piece: Bytes = list.with_capacity(1)
-        let step = result.unwrap(flate.decode_step(mut d, input, at, n, mut piece))
+        let step = result.unwrap(flate.decode_step(mut d, mut piece, input, at, n))
         at += step.consumed
         list.append(mut out, piece)
         if step.stop == Done {
@@ -80,7 +80,9 @@ fn starved_matches(format: flate.Format, input: Bytes, expected: Bytes) -> bool 
     false
 }
 
-// GNU gzip and Python zlib corpus with the original input bytes as oracle.
+// GNU gzip and Python zlib corpus with the original input bytes as oracle. Each stream is
+// decoded after a prefix already in the sink: max_output counts appended bytes, and the
+// prefix stays as it was.
 // expect: run differential_decode() = true
 fn differential_decode() -> bool {
     let plain = originals()
@@ -88,8 +90,13 @@ fn differential_decode() -> bool {
     for row in wires {
         let (id, original, wire) = row
         let expected = plain[original]
-        let actual = result.unwrap(flate.decode(framing(id), wire, list.len(expected)))
-        if actual != expected {
+        let mut actual: Bytes = list.new()
+        list.append(mut actual, b"pre")
+        result.unwrap(flate.decode(mut actual, framing(id), wire, list.len(expected)))
+        let mut want: Bytes = list.new()
+        list.append(mut want, b"pre")
+        list.append(mut want, expected)
+        if actual != want {
             return false
         }
     }
@@ -113,18 +120,30 @@ fn split_decode() -> bool {
     true
 }
 
+// A failed decode leaves the sink at its entry length, though it decoded bytes first.
 fn truncated(format: flate.Format, data: Bytes, max: u64) -> bool {
     for at in 0u64 .. list.len(data) {
-        match flate.decode(format, list.slice(data, 0, at), max) {
-            Error(Data(_)) => (),
+        let mut out: Bytes = list.new()
+        list.append(mut out, b"pre")
+        match flate.decode(mut out, format, list.slice(data, 0, at), max) {
+            Error(Data(_)) => {
+                if out != b"pre" {
+                    return false
+                }
+            },
             _ => return false,
         }
     }
     true
 }
 
+fn decode_fresh(format: flate.Format, data: Bytes, max: u64) -> Result[(), flate.Error] {
+    let mut out: Bytes = list.new()
+    flate.decode(mut out, format, data, max)
+}
+
 fn malformed(data: Bytes) -> bool {
-    match flate.decode(Raw(), data, 640) {
+    match decode_fresh(Raw(), data, 640) {
         Error(Data(Corrupt(_))) => true,
         _ => false,
     }
@@ -142,15 +161,15 @@ fn refunds(bad_sum: Bytes, too_large: Bytes) -> bool {
             Error(_) => true,
             _ => false,
         }
-        let failed = flate.decode_step(mut d, bad_sum, 0, list.len(bad_sum), mut output)
+        let failed = flate.decode_step(mut d, mut output, bad_sum, 0, list.len(bad_sum))
         let recover = match (bound bytes 65536 {
             true
         }) {
             Ok(true) => true,
             _ => false,
         }
-        let sticky = flate.decode_step(mut d, bad_sum, 0, 0, mut output)
-        let whole = flate.decode(Zlib(), too_large, 99)
+        let sticky = flate.decode_step(mut d, mut output, bad_sum, 0, 0)
+        let whole = decode_fresh(Zlib(), too_large, 99)
         let full = match (bound bytes 65536 {
             true
         }) {
@@ -171,10 +190,10 @@ fn gzip_boundary(member: Bytes) -> bool {
     let mut d = flate.decoder(Gzip())
     let mut out: Bytes = list.new()
     let n = list.len(member)
-    let first = result.unwrap(flate.decode_step(mut d, two, 0, n * 2, mut out))
-    let ended = result.unwrap(flate.decode_step(mut d, two, n, n * 2, mut out))
+    let first = result.unwrap(flate.decode_step(mut d, mut out, two, 0, n * 2))
+    let ended = result.unwrap(flate.decode_step(mut d, mut out, two, n, n * 2))
     first.stop == Done && first.consumed == n && ended.stop == Done && ended.consumed == 0 &&
-        match flate.decode(Gzip(), two, 0) {
+        match decode_fresh(Gzip(), two, 0) {
         Error(Data(TrailingData(at))) => at == n,
         _ => false,
     }
@@ -193,28 +212,30 @@ fn hostile_decode() -> bool {
     let bad_sum = b"\x78\x9c\x03\x00\x00\x00\x00\x00"
     let too_large = b"\x78\xda\x63\x60\xa0\x3d\x00\x00\x00\x64\x00\x01"
     let trailing = b"\x03\x00\xff"
-    let limited = match flate.decode(Zlib(), too_large, 99) {
-        Error(Data(TooLarge())) => true,
+    let mut over: Bytes = list.new()
+    list.append(mut over, b"pre")
+    let limited = match flate.decode(mut over, Zlib(), too_large, 99) {
+        Error(Data(TooLarge())) => over == b"pre",
         _ => false,
     }
-    let header = match flate.decode(Zlib(), bad_header, 0) {
+    let header = match decode_fresh(Zlib(), bad_header, 0) {
         Error(Data(Header())) => true,
         _ => false,
     }
-    let tail = match flate.decode(Raw(), trailing, 0) {
+    let tail = match decode_fresh(Raw(), trailing, 0) {
         Error(Data(TrailingData(2))) => true,
         _ => false,
     }
     let mut d = flate.decoder(Zlib())
     let mut out: Bytes = list.new()
-    let first = flate.decode_step(mut d, bad_sum, 0, 8, mut out)
-    let sticky = flate.decode_step(mut d, bad_sum, 0, 0, mut out)
+    let first = flate.decode_step(mut d, mut out, bad_sum, 0, 8)
+    let sticky = flate.decode_step(mut d, mut out, bad_sum, 0, 0)
     let checksums = match (first, sticky) {
         (Error(Checksum()), Error(Checksum())) => true,
         _ => false,
     }
     let budget_result = result.unwrap(bound bytes 0 {
-        flate.decode_step(mut d, bad_sum, 0, 8, mut out)
+        flate.decode_step(mut d, mut out, bad_sum, 0, 8)
     })
     limited && header && tail && checksums && gzip_boundary(gzip) && refunds(bad_sum, too_large) &&
         (match budget_result {
@@ -233,7 +254,7 @@ fn split_encode(mut e: flate.Encoder, format: flate.Format, data: Bytes, level: 
     let mut at: u64 = 0
     while at < end {
         list.clear(mut piece)
-        let step = flate.encode_step(mut e, data, at, at + 1, mut piece)
+        let step = flate.encode_step(mut e, mut piece, data, at, at + 1)
         at += step.consumed
         list.append(mut out, piece)
     }
@@ -260,9 +281,11 @@ fn encode_roundtrip() -> bool {
         for id in 0u8 .. 3 {
             let format = framing(id)
             for level in 0u8 .. 10 {
-                let output = flate.encode(format, input, level)
-                if output != split_encode(mut reused, format, input, level) || result.unwrap(flate.decode(
-                    format, output, list.len(input))) != input {
+                let mut output: Bytes = list.new()
+                flate.encode(mut output, format, input, level)
+                let mut decoded: Bytes = list.new()
+                result.unwrap(flate.decode(mut decoded, format, output, list.len(input)))
+                if output != split_encode(mut reused, format, input, level) || decoded != input {
                     return false
                 }
             }

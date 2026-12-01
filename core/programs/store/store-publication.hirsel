@@ -274,15 +274,18 @@ pub fn export_publication(db: Db, held: PublicationHold) -> Result[Bytes, Public
         let mut out: Bytes = clone(b"HIRSCLOS\x01")
         append_publication_key(mut out, root)
         append_publication_length(mut out, list.len(members))
+        let mut packed: Bytes = list.new()
         for member in members {
             append_publication_key(mut out, member.key)
-            let payload = if member.key.kind == 6 {
-                std.zstd.encode(member.canonical, 1)
+            if member.key.kind == 6 {
+                list.clear(mut packed)
+                std.zstd.encode(mut packed, member.canonical, 1)
+                append_publication_length(mut out, list.len(packed))
+                list.append(mut out, packed)
             } else {
-                clone(member.canonical)
+                append_publication_length(mut out, list.len(member.canonical))
+                list.append(mut out, member.canonical)
             }
-            append_publication_length(mut out, list.len(payload))
-            list.append(mut out, payload)
         }
         Ok(take out)
     }) ?=> Store

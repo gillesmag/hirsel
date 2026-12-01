@@ -588,7 +588,8 @@ fn check_publish_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
         return Error(Foreign)
     }
     durable(mut db, done.ticket)?
-    let listed_entries = result.unwrap(std.dir.list(directory, None))
+    let mut listed_entries: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(directory, mut listed_entries, None))
     let mut original: List[Bytes] = list.with_capacity(list.len(listed_entries))
     for file in listed_entries {
         list.push(mut original, failure_result_from_rep(manifest.disk_read_paged_file(directory,
@@ -604,7 +605,8 @@ fn check_publish_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
             pack_size - 1 => (),
         _ => return Error(Foreign),
     }
-    let after = result.unwrap(std.dir.list(directory, None))
+    let mut after: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(directory, mut after, None))
     if list.len(after) != list.len(listed_entries) {
         return Error(Foreign)
     }

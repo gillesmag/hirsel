@@ -17,12 +17,13 @@ push calls. Gzip header fields and header CRCs are included in the framing check
 ```
 pub type FlateError = Truncated | Corrupt(u64) | Header | Checksum | TooLarge | TrailingData(u64)
 pub type Error = Data(FlateError)
-pub fn flate.decode(format: Format, data: Bytes, max_output: u64) -> Result[Bytes, Error]
-pub fn flate.encode(format: Format, data: Bytes, level: u8) -> Bytes
+pub fn flate.decode(mut out: Bytes, format: Format, data: Bytes, max_output: u64) -> Result[(), Error]
+pub fn flate.encode(mut out: Bytes, format: Format, data: Bytes, level: u8)
 ```
 
-`decode` reads exactly one stream: one gzip member, one zlib stream, or one raw stream up
-to its final block. `max_output` bounds the decoded size, and passing it gives `TooLarge`.
+Both append to `out`. `decode` reads exactly one stream: one gzip member, one zlib stream, or one raw stream up
+to its final block. `max_output` bounds the decoded size, and passing it gives `TooLarge`. Any error leaves `out`
+at its entry length.
 That bound is the defence against decompression bombs, and a caller states it. Bytes after
 the stream give `TrailingData(offset)`, where Go would ignore them. A gzip file of several
 members is decoded one member at a time with the streaming decoder. `Corrupt(offset)`
@@ -32,7 +33,7 @@ mismatch, and `Header` is an invalid header or reserved flag.
 `encode` writes one stream at `level` 0 to 9. Level 0 writes stored blocks, 1 is the
 fastest, 6 is the usual default, and 9 is the smallest, as in zlib and Go. A gzip header has
 no name, comment or modification time (MTIME 0) and OS 255, so the output depends only on
-`data` and `level`. The contract is that `decode` returns `data`. The exact bytes are this
+`data` and `level`. The contract is that `decode` appends `data`. The exact bytes are this
 implementation's and may change between releases. They are not a format to compare
 against.
 
@@ -42,10 +43,10 @@ against.
 pub type Stop = NeedInput | NeedOutput | Done
 pub type Step { consumed: u64, produced: u64, stop: Stop }
 pub fn flate.decoder(format: Format) -> Decoder
-pub fn flate.decode_step(mut d: Decoder, input: Bytes, lo: u64, hi: u64, mut out: Bytes) -> Result[Step, FlateError]
+pub fn flate.decode_step(mut d: Decoder, mut out: Bytes, input: Bytes, lo: u64, hi: u64) -> Result[Step, FlateError]
 pub fn flate.encoder(format: Format, level: u8) -> Encoder
 pub fn flate.reset(mut e: Encoder, format: Format, level: u8)
-pub fn flate.encode_step(mut e: Encoder, input: Bytes, lo: u64, hi: u64, mut out: Bytes) -> Step
+pub fn flate.encode_step(mut e: Encoder, mut out: Bytes, input: Bytes, lo: u64, hi: u64) -> Step
 pub fn flate.finish_step(mut e: Encoder, mut out: Bytes) -> Step
 ```
 

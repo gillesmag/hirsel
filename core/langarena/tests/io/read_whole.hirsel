@@ -5,7 +5,9 @@ pub fn main(out: Stdout, d: Dir, argv: Args) -> Result[(), Exit] waits {
         return Error(Exit(status: 1))
     }
     let value = if mode == "growth" {
-        result.unwrap(std.file.read_string(d, "input"))
+        let mut s = string.new()
+        result.unwrap(std.file.read_string(d, mut s, "input"))
+        take s
     } else {
         let mut f = result.unwrap(std.file.open(d, "input", Read))
         let mut b: Bytes = list.with_capacity(4194304)

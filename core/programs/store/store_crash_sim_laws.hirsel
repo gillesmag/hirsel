@@ -1340,7 +1340,8 @@ fn twin_disk(root: Dir) -> Result[Map[String, Bytes], String] waits {
 }
 
 fn twin_files(dir: Dir) -> Result[Map[String, Bytes], String] waits {
-    let listed = std.dir.list(dir, None) ?=> |_| "sharing twin: the store directory did not list"
+    let mut listed: List[std.dir.Entry] = list.new()
+    std.dir.list(dir, mut listed, None) ?=> |_| "sharing twin: the store directory did not list"
     let mut files: Map[String, Bytes] = map.new()
     for entry in listed {
         if let File = entry.kind {

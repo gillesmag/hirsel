@@ -2,7 +2,8 @@
 // The host sends the export ID, wire cap, byte and step limits, then the
 // unchanged argument frame. Only this entry owns the transport capabilities.
 pub fn main(source: Stdin, sink: Stdout) -> Result[(), Exit] waits {
-    let input = result.unwrap(std.io.read_all(source))
+    let mut input: Bytes = list.new()
+    result.unwrap(std.io.read_all(source, mut input))
     let mut at = 0u64
     let id = result.unwrap(std.codec.take_u32(input, mut at))
     let max = result.unwrap(std.codec.take_u64(input, mut at))

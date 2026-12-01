@@ -270,8 +270,9 @@ fn reserve_restore_child(to: Dir, work: String, point: RestorePoint, origin: man
     restore_check_initial_files(to, work)?
     let private_dir = scratch_result(failure_result_from_rep(manifest.disk_io(host.open_dir(to,
         work))))?
-    let contents = match std.dir.list(private_dir, None) {
-        Ok(take children) => take children,
+    let mut contents: List[std.dir.Entry] = list.new()
+    match std.dir.list(private_dir, mut contents, None) {
+        Ok(()) => {},
         Error(Io(err)) => return Error(Scratch(Io(err))),
         Error(NotUtf8) => return Error(Scratch(Exists("restore target"))),
     }

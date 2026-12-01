@@ -166,9 +166,10 @@ fn run(out: Stdout, parent: Dir, input: String, variant: String, take tx: Sender
         Error(Capacity(c, take returned)) => return lock_capacity(c, take returned),
         Error(_) => false
     }
-    let data = match std.file.read(directory, "destination.txt") {
-        Ok(take b) => b,
-        Error(Io(NotFound)) => list.new(),
+    let mut data: Bytes = list.new()
+    match std.file.read(directory, mut data, "destination.txt") {
+        Ok(()) => {},
+        Error(Io(NotFound)) => {},
         Error(_) => return Error(m1.support.error("Io@read-destination"))
     }
     {

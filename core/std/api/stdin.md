@@ -64,7 +64,7 @@ recorded bytes without reading the host
 default.
 
 **Std.** [Io](io.md) reads the stream through its `Input` source:
-`io.lines(Stdin(i), cap)` reads lines and `io.read_all(i)` reads to end of input.
+`io.lines(Stdin(i), cap)` reads lines and `io.read_all(i, mut output)` appends to end of input.
 
 ## Terminals
 

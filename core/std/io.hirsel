@@ -17,23 +17,28 @@ fn read_input(mut src: Input, mut buf: Bytes) -> Result[u64, Error] waits {
     }
 }
 
-/// Reads to EOF, growing by GROWTH from 4096 bytes under the current limit.
-/// On error, the accumulated bytes are cleaned and refunded.
-pub fn read_all(i: Stdin) -> Result[Bytes, Error] waits {
-    let mut buf: Bytes = list.new()
+/// Reads to EOF and appends to output, growing output by GROWTH from 4096 spare bytes under the
+/// current limit. An Error leaves output at its entry length; the bytes already consumed
+/// from stdin are gone. Ex: `let mut b: Bytes = list.new(); std.io.read_all(i, mut b)?`
+pub fn read_all(i: Stdin, mut output: Bytes) -> Result[(), Error] waits {
+    let entry = list.len(output)
     loop {
-        if list.len(buf) == list.capacity(buf) {
-            let want: u64 = if list.capacity(buf) == 0 {
+        if list.len(output) == list.capacity(output) {
+            let got = list.len(output) - entry
+            let want: u64 = if got == 0 {
                 4096
             } else {
-                list.capacity(buf)
+                got
             }
-            list.reserve(mut buf, want)
+            list.reserve(mut output, want)
         }
-        match stdin.read(i, mut buf, Never) {
-            Ok(0) => return Ok(take buf),
+        match stdin.read(i, mut output, Never) {
+            Ok(0) => return Ok(()),
             Ok(_) => {},
-            Error(e) => return Error(Stdin(e)),
+            Error(e) => {
+                list.truncate(mut output, entry)
+                return Error(Stdin(e))
+            }
         }
     }
 }

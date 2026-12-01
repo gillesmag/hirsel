@@ -78,7 +78,9 @@ fn http_dir_asset_ranges(d: Dir) -> bool waits {
     let mut text: Bytes = list.new()
     list.fill(mut text, 512, b'x')
     result.unwrap(file.write(d, "style.css", text))
-    result.unwrap(file.write(d, "style.css.gz", flate.encode(Gzip, text, 6)))
+    let mut zipped_text: Bytes = list.new()
+    flate.encode(mut zipped_text, Gzip, text, 6)
+    result.unwrap(file.write(d, "style.css.gz", zipped_text))
     let files = result.unwrap(assets.from_dir(d, list.new()))
     let song = b"/music/demo.MP3"
     let zipped = dir_asset(files, b"/style.css", b"Accept-Encoding: gzip\r\n")
@@ -87,7 +89,9 @@ fn http_dir_asset_ranges(d: Dir) -> bool waits {
         return false
     }
     if let FileBody(span) = zipped.body {
-        if result.unwrap(flate.decode(Gzip, disk_bytes(span), 512)) != text {
+        let mut unzipped: Bytes = list.new()
+        result.unwrap(flate.decode(mut unzipped, Gzip, disk_bytes(span), 512))
+        if unzipped != text {
             return false
         }
     } else {

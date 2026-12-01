@@ -65,54 +65,90 @@ pub fn close(take f: HostFile) -> Result[(), IoError] waits {
     host.close(take f)
 }
 
-/// Reads the whole file p: opens it Read, then `list.reserve` and `host.read` until
-/// Ok(0), then closes it. Grows by GROWTH from 4096 bytes.
-/// Returns Error(Io(_)) on a host error. Refused growth raises Capacity and
-/// cleanup closes the file and refunds the buffer (FAIL-5).
-/// Alloc: the Bytes, current limit.
+/// Reads the whole file p and appends it to out: opens it Read, then `list.reserve` and
+/// `host.read` until Ok(0), then closes it. Grows out by GROWTH from 4096 spare bytes.
+/// Fails: Error(Io(_)) on a host error, with out at its entry length. Refused growth
+/// raises Capacity and cleanup closes the file (FAIL-5).
+/// Alloc: growth of out, current limit.
 /// Prefix: nothing on the host changes. Cost: O(size).
-/// Ex: `let raw = std.file.read(d, "input.txt")?`
-pub fn read(d: Dir, p: String) -> Result[Bytes, Error] waits {
+/// Ex: `let mut raw: Bytes = list.new(); std.file.read(d, mut raw, "input.txt")?`
+pub fn read(d: Dir, mut out: Bytes, p: String) -> Result[(), Error] waits {
+    let entry = list.len(out)
     let mut f = match host.open(d, p, Read) {
         Ok(take h) => take h,
         Error(e) => return Error(Io(e)),
     }
-    let mut buf: Bytes = list.new()
     loop {
-        if list.len(buf) == list.capacity(buf) {
-            let want: u64 = if list.capacity(buf) == 0 {
+        if list.len(out) == list.capacity(out) {
+            let got = list.len(out) - entry
+            let want: u64 = if got == 0 {
                 4096
             } else {
-                list.capacity(buf)
+                got
             }
-            list.reserve(mut buf, want)
+            list.reserve(mut out, want)
         }
-        match host.read(mut f, mut buf) {
+        match host.read(mut f, mut out) {
             Ok(0) => break,
             Ok(_) => {}
-            Error(e) => return Error(Io(e)),
+            Error(e) => {
+                list.truncate(mut out, entry)
+                return Error(Io(e))
+            }
         }
     }
     match host.close(take f) {
-        Ok(()) => Ok(take buf),
-        Error(e) => Error(Io(e)),
+        Ok(()) => Ok(()),
+        Error(e) => {
+            list.truncate(mut out, entry)
+            Error(Io(e))
+        }
     }
 }
 
-/// As read, then `string.from_utf8`; Error(NotUtf8) when it is not UTF-8 (the bytes
-/// are cleaned). Ex: `let s = std.file.read_string(d, input)?`
-pub fn read_string(d: Dir, p: String) -> Result[String, Error] waits {
-    let b = read(d, p)?
+/// As read, then appends the text to out; Error(NotUtf8) when the file is not UTF-8.
+/// Either failure leaves out at its entry length. The file is read into out's own
+/// storage. Alloc: growth of out. Ex: `let mut s = string.new(); std.file.read_string(d,
+/// mut s, input)?`
+pub fn read_string(d: Dir, mut out: String, p: String) -> Result[(), Error] waits {
+    let entry = string.byte_len(out)
+    let mut b = string.into_bytes(core.replace(mut out, string.new()))
+    let outcome = read(d, mut b, p)
+    if text(mut out, take b, entry) {
+        outcome
+    } else {
+        Error(NotUtf8)
+    }
+}
+
+// Moves b back into out as text and returns true, or, when b is not UTF-8, keeps its
+// first entry bytes in out and returns false. The prefix was a String, so only the
+// bytes after it can be invalid.
+fn text(mut out: String, take b: Bytes, entry: u64) -> bool {
     match string.from_utf8(take b) {
-        Ok(take s) => Ok(take s),
-        Error(_) => Error(NotUtf8),
+        Ok(take s) => {
+            out = take s
+            true
+        },
+        Error(take bad) => {
+            let mut kept = take bad
+            list.truncate(mut kept, entry)
+            if let Ok(take s) = string.from_utf8(take kept) {
+                out = take s
+            }
+            false
+        },
     }
 }
 
-/// Reads p to EOF or returns Error(TooLarge(max_bytes)) after one excess byte.
-/// Grows the buffer as needed, up to max_bytes + 1. A refused allocation raises
-/// Capacity. Cleanup closes the file and refunds the buffer on failure.
-pub fn read_bounded(d: Dir, p: String, max_bytes: u64) -> Result[Bytes, BoundedReadError] waits {
+/// Reads p to EOF and appends it to out, or returns Error(TooLarge(max_bytes)) once more
+/// than max_bytes have been read; max_bytes counts appended bytes. Reserves the file's
+/// size, then grows out by doubling, never past max_bytes + 1 appended bytes. A refused
+/// allocation raises Capacity and cleanup closes the file. Any Error leaves out at its
+/// entry length.
+pub fn read_bounded(d: Dir, mut out: Bytes, p: String, max_bytes: u64) -> Result[(),
+    BoundedReadError] waits {
+    let entry = list.len(out)
     let mut f = host.open(d, p, Read) ?=> |e| ReadError(Io(e))
     let ceiling = int.saturating_add(max_bytes, 1)
     // A regular file supplies the first allocation size. EOF still decides the
@@ -121,42 +157,66 @@ pub fn read_bounded(d: Dir, p: String, max_bytes: u64) -> Result[Bytes, BoundedR
         Ok(Stat(kind: File, size, ..)) if size > 0 && size <= max_bytes => size,
         _ => order.min(4096, ceiling),
     }
-    let mut buf: Bytes = list.with_capacity(initial)
+    list.reserve(mut out, initial)
     loop {
-        if list.len(buf) == list.capacity(buf) {
+        let got = list.len(out) - entry
+        if list.len(out) == list.capacity(out) {
+            // Probe one byte before growing, so a file that fills its stat size exactly
+            // is not copied into a doubled buffer only to read EOF.
             let mut extra: Bytes = list.with_capacity(1)
-            if host.read(mut f, mut extra) ?=> |e| ReadError(Io(e)) == 0 {
+            let probed = match host.read(mut f, mut extra) {
+                Ok(n) => n,
+                Error(e) => {
+                    list.truncate(mut out, entry)
+                    return Error(ReadError(Io(e)))
+                }
+            }
+            if probed == 0 {
                 break
             }
-            if list.len(buf) == max_bytes {
+            if got == max_bytes {
+                list.truncate(mut out, entry)
                 return Error(TooLarge(max_bytes))
             }
-            let capacity = order.min(int.saturating_mul(list.capacity(buf), 2), ceiling)
-            let mut next: Bytes = list.with_capacity(capacity)
-            list.append(mut next, buf)
-            list.append(mut next, extra)
-            buf = take next
+            list.reserve(mut out, order.min(got, ceiling - got))
+            list.append(mut out, extra)
             continue
         }
-        let n = host.read(mut f, mut buf) ?=> |e| ReadError(Io(e))
+        let n = match host.read(mut f, mut out) {
+            Ok(n) => n,
+            Error(e) => {
+                list.truncate(mut out, entry)
+                return Error(ReadError(Io(e)))
+            }
+        }
         if n == 0 {
             break
         }
-        if list.len(buf) > max_bytes {
+        if list.len(out) - entry > max_bytes {
+            list.truncate(mut out, entry)
             return Error(TooLarge(max_bytes))
         }
     }
-    host.close(take f) ?=> |e| ReadError(Io(e))
-    Ok(take buf)
+    match host.close(take f) {
+        Ok(()) => Ok(()),
+        Error(e) => {
+            list.truncate(mut out, entry)
+            Error(ReadError(Io(e)))
+        }
+    }
 }
 
-/// Reads at most max_bytes of UTF-8. The byte limit is checked before decoding.
-pub fn read_string_bounded(d: Dir, p: String, max_bytes: u64) -> Result[String,
+/// Reads at most max_bytes of UTF-8 and appends the text to out. The byte limit is
+/// checked before decoding. Any Error leaves out at its entry length.
+pub fn read_string_bounded(d: Dir, mut out: String, p: String, max_bytes: u64) -> Result[(),
     BoundedReadError] waits {
-    let b = read_bounded(d, p, max_bytes)?
-    match string.from_utf8(take b) {
-        Ok(take s) => Ok(take s),
-        Error(_) => Error(ReadError(NotUtf8)),
+    let entry = string.byte_len(out)
+    let mut b = string.into_bytes(core.replace(mut out, string.new()))
+    let outcome = read_bounded(d, mut b, p, max_bytes)
+    if text(mut out, take b, entry) {
+        outcome
+    } else {
+        Error(ReadError(NotUtf8))
     }
 }
 

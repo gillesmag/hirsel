@@ -674,14 +674,16 @@ fn trigger_scan_path(name: String) -> Bytes {
 }
 
 fn trigger_scan_report(d: Dir) -> TriggerReport waits {
-    let raw = result.unwrap(std.file.read(d, "TRIGGERS"))
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.file.read(d, mut raw, "TRIGGERS"))
     let codec: std.codec.Codec[TriggerReport] = std.codec.of()
     result.unwrap(std.codec.decode(codec, raw))
 }
 
 // The activation rewrites PREPARED carries, or None when prepare wrote none.
 fn trigger_scan_prepared(d: Dir) -> Option[u64] waits {
-    if let Error(_) = std.file.read(d, "PREPARED") {
+    let mut prepared: Bytes = list.new()
+    if let Error(_) = std.file.read(d, mut prepared, "PREPARED") {
         return None
     }
     Some(store.prepared_rewrites(result.unwrap(store.validate_prepared(d))))

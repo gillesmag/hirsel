@@ -1583,7 +1583,9 @@ fn residency_cache_case(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: u64) ->
         if mode == 3 {
             let folder = result.unwrap(std.dir.narrow(local, history.OBJECTS_CACHE_DIR))
             let mut damaged = 0u64
-            for entry in result.unwrap(std.dir.list(folder, None)) {
+            let mut listing: List[std.dir.Entry] = list.new()
+            result.unwrap(std.dir.list(folder, mut listing, None))
+            for entry in listing {
                 if string.starts_with(entry.name, key) {
                     let mut file = result.unwrap(host.open(folder, entry.name, ReadWrite))
                     let offset = if entry.name == key {

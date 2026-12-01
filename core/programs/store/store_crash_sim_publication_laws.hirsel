@@ -61,7 +61,8 @@ fn csim_publication_library(mut db: Db) -> Result[(), Error] waits {
         44) != b"\x01\x06" || list.slice(bundle, 44, 76) != root.digest {
         return Error(Missing("library export did not preserve P and charge expanded C"))
     }
-    let decoded = std.zstd.decode(list.slice(bundle, 77, list.len(bundle)), list.len(content),
+    let mut decoded: Bytes = list.new()
+    std.zstd.decode(mut decoded, list.slice(bundle, 77, list.len(bundle)), list.len(content),
         8388608) ?=> |_| Missing("library export Zstandard frame")
     if decoded != content {
         return Error(Missing("library export did not reproduce canonical C"))

@@ -391,7 +391,9 @@ fn copy_file_small_scratch(d: Dir) -> bool waits {
     let mut output: io.Output = OutFile(take dst)
     let mut scratch: Bytes = list.with_capacity(3)
     let copied = result.unwrap(io.copy_all(mut source, mut output, mut scratch))
-    copied == 10 && result.unwrap(file.read_string(d, "copy-dst")) == "0123456789"
+    let mut text = string.new()
+    result.unwrap(file.read_string(d, mut text, "copy-dst"))
+    copied == 10 && text == "0123456789"
 }
 
 // copy_n copies exactly n even when the source is longer and the final read is
@@ -408,8 +410,11 @@ fn copy_n_exact_prefix(d: Dir) -> bool waits {
     let rest_file = result.unwrap(file.open(d, "copyn-rest", Write))
     let mut rest_out: io.Output = OutFile(take rest_file)
     let rest = result.unwrap(io.copy_all(mut source, mut rest_out, mut scratch))
-    copied == 6 && result.unwrap(file.read_string(d, "copyn-dst")) == "012345" && rest == 4 &&
-        result.unwrap(file.read_string(d, "copyn-rest")) == "6789"
+    let mut head = string.new()
+    result.unwrap(file.read_string(d, mut head, "copyn-dst"))
+    let mut tail = string.new()
+    result.unwrap(file.read_string(d, mut tail, "copyn-rest"))
+    copied == 6 && head == "012345" && rest == 4 && tail == "6789"
 }
 
 fn copy_to_served_stdout(take handles: (Dir, Stdout)) -> bool waits {

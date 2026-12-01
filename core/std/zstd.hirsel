@@ -1303,7 +1303,7 @@ fn run(mut d: Decoder, input: Bytes, mut at: u64, limit: u64, mut out: Bytes, di
 
 /// Append decoded chunk to out and stop after one frame. Supply the next
 /// frame at the returned boundary. Alloc: none.
-pub fn decode_step(mut d: Decoder, input: Bytes, lo: u64, hi: u64, mut out: Bytes) -> Result[
+pub fn decode_step(mut d: Decoder, mut out: Bytes, input: Bytes, lo: u64, hi: u64) -> Result[
     flate.Step, ZstdError] {
     if let Some(error) = d.fault {
         return Error(error)
@@ -1333,42 +1333,50 @@ fn frame_prefix(data: Bytes, at: u64) -> bool {
     standard || skippable
 }
 
-fn decode_frames(data: Bytes, max_output: u64, max_window: u64, dict: Option[View[Dictionary]]) ->
-    Result[Bytes, Error] {
+fn decode_frames(mut out: Bytes, data: Bytes, max_output: u64, max_window: u64, dict: Option[
+    View[Dictionary]]) -> Result[(), Error] {
     if list.len(data) == 0 {
         return Error(Data(Truncated()))
     }
+    let entry = list.len(out)
     let mut d = decoder_bounded(max_window, max_output)
-    let mut out: Bytes = list.new()
     let mut at: u64 = 0
     while true {
         let limit = list.capacity(out)
-        match run(mut d, data, mut at, limit, mut out, dict) {
+        let failure = match run(mut d, data, mut at, limit, mut out, dict) {
             Ok(Done()) => {
                 if at == list.len(data) {
-                    return Ok(take out)
+                    return Ok(())
                 }
-                if !frame_prefix(data, at) {
-                    return Error(Data(TrailingData(at)))
+                if frame_prefix(data, at) {
+                    continue
                 }
+                Data(TrailingData(at))
             },
-            Ok(NeedInput()) => return Error(Data(Truncated())),
-            Ok(NeedOutput()) => list.reserve(mut out, 1),
-            Error(error) => return Error(data_error(error)),
+            Ok(NeedInput()) => Data(Truncated()),
+            Ok(NeedOutput()) => {
+                list.reserve(mut out, 1)
+                continue
+            },
+            Error(error) => data_error(error),
         }
+        list.truncate(mut out, entry)
+        return Error(failure)
     }
+    list.truncate(mut out, entry)
     Error(Data(Truncated()))
 }
 
-/// Decode every frame, skipping skippable frames and bounding total output.
-pub fn decode(data: Bytes, max_output: u64, max_window: u64) -> Result[Bytes, Error] {
-    decode_frames(data, max_output, max_window, None())
+/// Decode every frame and append the content to out, skipping skippable frames and
+/// bounding the appended output by max_output. Any Error leaves out at its entry length.
+pub fn decode(mut out: Bytes, data: Bytes, max_output: u64, max_window: u64) -> Result[(), Error] {
+    decode_frames(mut out, data, max_output, max_window, None())
 }
 
-/// Decode frames using a reusable validated dictionary.
-pub fn decode_with(d: Dictionary, data: Bytes, max_output: u64, max_window: u64) -> Result[Bytes,
-    Error] {
-    decode_frames(data, max_output, max_window, Some(view d))
+/// As decode, with a reusable validated dictionary.
+pub fn decode_with(d: Dictionary, mut out: Bytes, data: Bytes, max_output: u64, max_window: u64) ->
+    Result[(), Error] {
+    decode_frames(mut out, data, max_output, max_window, Some(view d))
 }
 
 fn block_header(mut out: Bytes, n: u64, kind: u64, last: bool) {
@@ -1398,15 +1406,15 @@ fn same_byte(data: Bytes, at: u64, n: u64) -> bool {
 }
 
 /// Encode an RFC 8878 frame with content size and an XXH64 checksum.
-/// Levels 1 through 19 use the same raw and run-length block writer.
-pub fn encode(data: Bytes, level: u8) -> Bytes {
+/// Levels 1 through 19 use the same raw and run-length block writer. Appends the frame
+/// to out.
+pub fn encode(mut out: Bytes, data: Bytes, level: u8) {
     // The API's level domain is 1..19. All supported levels have the
     // same block limit because this writer has no match search.
     let levels: Inline[u64, 19] =[131072; 19]
     let level_index: u64 = int.widen(level)
     let block_size = levels[level_index - 1]
     let n = list.len(data)
-    let mut out: Bytes = list.new()
     list.put_word_le(mut out, 0xfd2fb528u32)
     let flag: u8 = if n <= 255 {
         0
@@ -1457,5 +1465,4 @@ pub fn encode(data: Bytes, level: u8) -> Bytes {
     let mut hash = xxh_start()
     xxh_add(mut hash, data)
     list.put_word_le(mut out, xxh_finish(hash))
-    take out
 }

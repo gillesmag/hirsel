@@ -589,14 +589,14 @@ fn run(mut d: Decoder, input: Bytes, limit: u64, mut out: Bytes) -> Result[Stop,
 
 /// Append decoded bytes into the spare capacity of out. Reports the end of
 /// one stream, leaving any following bytes unconsumed. Alloc: none.
-pub fn decode_step(mut d: Decoder, input: Bytes, lo: u64, hi: u64, mut out: Bytes) -> Result[Step,
+pub fn decode_step(mut d: Decoder, mut out: Bytes, input: Bytes, lo: u64, hi: u64) -> Result[Step,
     FlateError] {
-    decode_step_bounded(mut d, input, lo, hi, mut out, 0xffffffffffffffff)
+    decode_step_bounded(mut d, mut out, input, lo, hi, 0xffffffffffffffff)
 }
 
 /// Append at most max bytes. TooLarge means the stream needs another output
 /// byte at that bound, even if the caller's physical capacity is also full.
-pub fn decode_step_bounded(mut d: Decoder, input: Bytes, lo: u64, hi: u64, mut out: Bytes,
+pub fn decode_step_bounded(mut d: Decoder, mut out: Bytes, input: Bytes, lo: u64, hi: u64,
     max: u64) -> Result[Step, FlateError] {
     if let Some(error) = d.fault {
         return Error(error)
@@ -632,36 +632,37 @@ pub fn next_member(mut d: Decoder) {
     }
 }
 
-/// Decode one stream with a checked output bound. A following byte is
-/// TrailingData at its input offset. Work and allocation are linear.
-pub fn decode(format: Format, data: Bytes, max_output: u64) -> Result[Bytes, Error] {
+/// Decode one stream and append it to out, with a checked bound of max_output appended
+/// bytes. A following byte is TrailingData at its input offset. Any Error leaves out at
+/// its entry length. Work and allocation are linear.
+pub fn decode(mut out: Bytes, format: Format, data: Bytes, max_output: u64) -> Result[(), Error] {
+    let entry = list.len(out)
     let mut d = decoder(format)
-    let mut out: Bytes = list.new()
     while true {
-        let capacity = list.capacity(out)
-        let limit = if capacity < max_output {
-            capacity
-        } else {
-            max_output
-        }
-        match run(mut d, data, limit, mut out) {
+        let room = list.capacity(out) - entry
+        let limit = entry + order.min(room, max_output)
+        let failure = match run(mut d, data, limit, mut out) {
             Ok(Done()) => {
                 let end = position(d.bits)
-                if end != list.len(data) {
-                    return Error(Data(TrailingData(end)))
+                if end == list.len(data) {
+                    return Ok(())
                 }
-                return Ok(take out)
+                TrailingData(end)
             },
-            Ok(NeedInput()) => return Error(Data(Truncated())),
+            Ok(NeedInput()) => Truncated(),
             Ok(NeedOutput()) => {
-                if limit == max_output {
-                    return Error(Data(TooLarge()))
+                if room < max_output {
+                    list.reserve(mut out, 1)
+                    continue
                 }
-                list.reserve(mut out, 1)
+                TooLarge()
             },
-            Error(error) => return Error(Data(error)),
+            Error(error) => error,
         }
+        list.truncate(mut out, entry)
+        return Error(Data(failure))
     }
+    list.truncate(mut out, entry)
     Error(Data(Truncated()))
 }
 
@@ -1383,7 +1384,7 @@ fn drain(mut e: Encoder, mut out: Bytes) -> bool {
 
 /// Consume bytes into the encoder and append as much pending output as fits
 /// in out. Alloc: none. Call finish_step after submitting all input.
-pub fn encode_step(mut e: Encoder, input: Bytes, lo: u64, hi: u64, mut out: Bytes) -> Step {
+pub fn encode_step(mut e: Encoder, mut out: Bytes, input: Bytes, lo: u64, hi: u64) -> Step {
     let source = list.slice(input, lo, hi)
     let start = list.len(out)
     let end = list.len(source)
@@ -1447,23 +1448,21 @@ pub fn finish_step(mut e: Encoder, mut out: Bytes) -> Step {
     })
 }
 
-/// Encode exactly one stream at level 0 through 9.
-pub fn encode(format: Format, data: Bytes, level: u8) -> Bytes {
+/// Encode exactly one stream at level 0 through 9 and append it to out.
+pub fn encode(mut out: Bytes, format: Format, data: Bytes, level: u8) {
     let mut e = encoder(format, level)
-    let mut out: Bytes = list.new()
     let n = list.len(data)
     let mut at: u64 = 0
     while at < n {
         list.reserve(mut out, 1)
-        let step = encode_step(mut e, data, at, n, mut out)
+        let step = encode_step(mut e, mut out, data, at, n)
         at += step.consumed
     }
     while true {
         list.reserve(mut out, 1)
         let step = finish_step(mut e, mut out)
         if let Done() = step.stop {
-            return take out
+            return
         }
     }
-    take out
 }

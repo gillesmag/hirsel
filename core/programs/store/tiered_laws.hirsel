@@ -81,11 +81,13 @@ type RefusalFile {
 }
 
 fn refusal_directory(d: Dir) -> List[RefusalFile] waits {
-    let listed_entries = result.unwrap(std.dir.list(d, None))
+    let mut listed_entries: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(d, mut listed_entries, None))
     let mut files: List[RefusalFile] = list.with_capacity(list.len(listed_entries))
     for listed in listed_entries {
         if let File = listed.kind {
-            let body = result.unwrap(std.file.read(d, listed.name))
+            let mut body: Bytes = list.new()
+            result.unwrap(std.file.read(d, mut body, listed.name))
             list.push(mut files, RefusalFile(name: clone(listed.name), body: take body))
         } else {
             fail("L70(c): unexpected directory entry")

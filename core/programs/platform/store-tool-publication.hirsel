@@ -11,7 +11,8 @@ fn publication_action(verb: String, from: Dir, input: Dir, c: Clock, r: Random, 
     let room = int.parse_uint(operand(argv, 1u64)?, 10u32) ?=> |_| usage()
     let input_bytes = int.parse_uint(operand(argv, 2u64)?, 10u32) ?=> |_| usage()
     let options = store.writer_opening(Directory, room, store.default_settings())
-    let wire = std.file.read_bounded(input, "input", input_bytes) ?=> |_| Exit(status: 74u8)
+    let mut wire: Bytes = list.new()
+    std.file.read_bounded(input, mut wire, "input", input_bytes) ?=> |_| Exit(status: 74u8)
     let mut db = match store.open(tasks, from, c, r, options) {
         Ok(take opened) => take opened,
         Error(Held) => return held_writer(err),

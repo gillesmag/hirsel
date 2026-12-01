@@ -99,10 +99,12 @@ fn refuse(err: Stderr, command: String, text: String, status: u8) -> Exit waits 
 }
 
 fn read_identity(d: Dir) -> Option[quic.handshake.Identity] waits {
-    let Ok(take raw) = std.file.read(d, "key.der") else {
+    let mut raw: Bytes = list.new()
+    if let Error(_) = std.file.read(d, mut raw, "key.der") {
         return None
     }
-    let Ok(take cert) = std.file.read(d, "cert.der") else {
+    let mut cert: Bytes = list.new()
+    if let Error(_) = std.file.read(d, mut cert, "cert.der") {
         return None
     }
     let Ok(take key) = secret.seal(take raw, "sign(p256)") else {
@@ -116,10 +118,12 @@ fn read_identity(d: Dir) -> Option[quic.handshake.Identity] waits {
 // The Fleet's assignment key: `assign.der` is the PKCS#8 Ed25519 private key and
 // `assign.pub` its 32 raw public bytes, the value hosts pin at enrollment.
 fn read_signer(d: Dir, r: Random) -> Option[live.Signer] waits {
-    let Ok(take raw) = std.file.read(d, "assign.der") else {
+    let mut raw: Bytes = list.new()
+    if let Error(_) = std.file.read(d, mut raw, "assign.der") {
         return None
     }
-    let Ok(take public) = std.file.read(d, "assign.pub") else {
+    let mut public: Bytes = list.new()
+    if let Error(_) = std.file.read(d, mut public, "assign.pub") {
         return None
     }
     let Ok(take key) = secret.seal(take raw, "sign(ed25519)") else {

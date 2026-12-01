@@ -21,12 +21,13 @@ Clear the buffer before reading the next chunk, or reserve space to keep the pre
 
 ```
 pub type BoundedReadError = ReadError(Error) | TooLarge(u64)
-pub fn file.read_bounded(d: Dir, p: String, max_bytes: u64) -> Result[Bytes, BoundedReadError] waits
-pub fn file.read_string_bounded(d: Dir, p: String, max_bytes: u64) -> Result[String, BoundedReadError] waits
+pub fn file.read_bounded(d: Dir, mut out: Bytes, p: String, max_bytes: u64) -> Result[(), BoundedReadError] waits
+pub fn file.read_string_bounded(d: Dir, mut out: String, p: String, max_bytes: u64) -> Result[(), BoundedReadError] waits
 ```
 
-The readers use the open regular file’s reported size for the first allocation when it fits the limit. They read to EOF and grow the buffer if the file grows. They return the whole file through
-`max_bytes` bytes, inclusive. The first excess byte causes
+The readers append to `out` and reserve the open regular file’s reported size first when it
+fits the limit. They read to EOF and grow `out` if the file grows. They append the whole file
+through `max_bytes` bytes, inclusive, and any error leaves `out` at its entry length. The first excess byte causes
 `Error(TooLarge(max_bytes))`. Other errors wrap the existing `file.Error` in
 `ReadError`. The string reader checks the byte limit before decoding. Invalid
 text within the limit gives `ReadError(NotUtf8)`. A refused allocation raises

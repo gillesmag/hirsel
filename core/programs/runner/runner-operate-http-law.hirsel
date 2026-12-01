@@ -262,7 +262,9 @@ fn operate_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Task
     } else {
         fail("Store, server and publisher must fit together before opening the Place")
     }
-    if list.len(result.unwrap(std.dir.list(dir, None))) != 0u64 {
+    let mut created: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(dir, mut created, None))
+    if list.len(created) != 0u64 {
         fail("host admission must refuse before Store creates any files")
     }
     result.unwrap(std.dir.remove_all(parent, name))

@@ -16,9 +16,9 @@ If buffer allocation raises `Capacity`, cleanup closes the source. A `File` sour
 through `host.read`. A `Stdin` source reads through `stdin.read` with deadline `Never`, so it
 is a cancellation point while it waits. `io.Error` is
 `Io(IoError) | Stdin(StdinError) | Capacity(Capacity) | NotUtf8`, and each arm comes
-from the source that produced it. `read_all(i: Stdin) -> Result[Bytes, Error] waits`
-reads to end of input. It grows by GROWTH from 4096 bytes under the current limit, as
-`file.read` does, and on failure the bytes read so far are cleaned and refunded.
+from the source that produced it. `read_all(i: Stdin, mut output: Bytes) -> Result[(), Error] waits`
+appends to end of input. It grows `output` from 4096 bytes, doubling what it has read, as
+`file.read` does, and an error leaves `output` at its entry length.
 
 **Copying.** `copy_all` copies to EOF and `copy_n` copies up to a requested
 number of bytes. Hirsel reserves the name `copy`. Both operations accept an

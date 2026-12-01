@@ -44,7 +44,7 @@ pub fn host.next_entries(mut h: HostEntries, mut buf: Bytes) -> Result[u64, IoEr
 pub type Entry: send { name: String, kind: Kind }
 pub fn dir.entries(d: Dir, at: Option[String]) -> Result[HostEntries, IoError] waits
 pub fn dir.next_entries(mut h: HostEntries, mut buf: Bytes) -> Result[u64, IoError] waits
-pub fn dir.list(d: Dir, at: Option[String]) -> Result[List[Entry], file.Error] waits
+pub fn dir.list(d: Dir, mut out: List[Entry], at: Option[String]) -> Result[(), file.Error] waits
 ```
 
 A listing reads the selected directory. `None` lists the root of `d` and `Some(p)`
@@ -64,10 +64,10 @@ followed, as Go's `DirEntry.Type` does. The provider asks for a kind only when t
 reports it unknown. Entries are in host order. An entry created or removed during the
 listing may or may not appear, as POSIX `readdir` allows.
 
-`dir.list` reads every record and returns the entries sorted bytewise by name, as Go's
-`os.ReadDir` does, so the result does not depend on the host's order. A name that is not
+`dir.list` reads every record and appends the entries to `out` sorted bytewise by name, as
+Go's `os.ReadDir` does, so the result does not depend on the host's order. A name that is not
 UTF-8 gives `Error(NotUtf8)`, because no `String` path can name it. The listing is not
-silently shortened.
+silently shortened: any error leaves `out` at its entry length.
 
 - **Authority.** `d` alone. A listing reveals the names directly in the selected directory.
 - **Failures.** `host.entries`: `Denied` when the root can no longer be read, and
@@ -75,8 +75,9 @@ silently shortened.
   `dir.list` also returns `NotUtf8` for an invalid name. A refused allocation
   raises `Capacity`. Cleanup closes the listing and refunds its allocations.
 - **Charging.** The host operations admit nothing. Their bytes land in capacity the caller
-  already holds. `dir.list` admits its record buffer (4096 bytes), the list and each name
-  under the current limit, and refunds the buffer before it returns.
+  already holds. `dir.list` admits its record buffer (4096 bytes), its sorting list, the
+  growth of `out` and each name under the current limit, and refunds the buffer and the
+  sorting list before it returns.
 - **Replay.** `host.entries` passes the replay point at issue (`d`'s ordinal and the optional path) and at
   delivery (the handle's ordinal). Each `host.next_entries` passes it at issue (the handle's
   ordinal and the spare capacity) and at delivery (the appended records). A replay
@@ -200,27 +201,28 @@ directory itself is not returned.
 
 ```
 pub type GlobError = Pattern(path.PatternError) | Walk(WalkError)
-pub fn dir.glob(d: Dir, pattern: String) -> Result[List[String], GlobError] waits
+pub fn dir.glob(d: Dir, mut out: List[String], pattern: String) -> Result[(), GlobError] waits
 ```
 
-`dir.glob(d, pattern)` returns the paths below `d` that `path.matches(pattern, p)` accepts
+`dir.glob(d, mut out, pattern)` appends the paths below `d` that `path.matches(pattern, p)` accepts
 ([Path, Patterns](path.md#patterns)), in walk order. It matches files, directories and
 symbolic links alike, as Go's `filepath.Glob` does.
 
 - **Pattern first.** The pattern is checked whole before any host call, and a bad one is
   `Pattern(e)`.
 - **Where it walks.** The leading components with no metacharacter form the base. A
-  pattern with no metacharacter at all is a `dir.stat` of that path, giving `[pattern]`
-  or `[]`. Otherwise glob walks from the base and skips (with `skip`) every directory
+  pattern with no metacharacter at all is a `dir.stat` of that path, appending `pattern`
+  or nothing. Otherwise glob walks from the base and skips (with `skip`) every directory
   below which no path can match. Without `**`, that is any directory as deep as the
   pattern has components. With `**`, it is any directory whose path cannot match a prefix
   of the pattern's components. So `src/*.rs` lists one directory, and `**/x` walks the
   whole tree.
-- **Errors.** A base that does not exist gives `Ok([])`. Any other walk error ends the
-  glob with `Walk(e)`. A partial list is never returned as if complete.
+- **Errors.** A base that does not exist gives `Ok(())` and appends nothing. Any other walk
+  error ends the glob with `Walk(e)` and leaves `out` at its entry length, so a partial
+  list is never returned as if complete.
 
 - **Authority.** `d` alone.
-- **Charging.** The result list and its paths are admitted under the current limit,
+- **Charging.** The growth of `out` and its paths are admitted under the current limit,
   plus the walk's own storage. Steps: the walk's, plus one `path.matches` per entry
   visited, which takes O(len(pattern) × len(entry path)) (Path, Patterns).
 - **Replay.** The walk's.

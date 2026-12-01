@@ -10,7 +10,8 @@ type HandInstall: codec {
 pub fn hand_install_catalog(dir: Dir, c: Clock, rnd: Random, tasks: Tasks, argv: Args,
     input: Stdin) -> Result[(), Exit] waits {
     let mode = option.unwrap(args.get(argv, 0u64))
-    let raw = result.unwrap(std.io.read_all(input))
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.io.read_all(input, mut raw))
     let codec: std.codec.Codec[HandInstall] = std.codec.of()
     let fixture = result.unwrap(std.codec.decode(codec, raw))
     let db = result.unwrap(store.open(tasks, dir, c, rnd, store.writer_opening(Directory,
@@ -81,7 +82,8 @@ pub fn hand_install_catalog(dir: Dir, c: Clock, rnd: Random, tasks: Tasks, argv:
 
 pub fn inspect_hand_install(root: Dir, c: Clock, argv: Args, input: Stdin) -> Result[(),
     Exit] waits {
-    let expected = result.unwrap(std.io.read_all(input))
+    let mut expected: Bytes = list.new()
+    result.unwrap(std.io.read_all(input, mut expected))
     let path = option.unwrap(args.get(argv, 0u64))
     let dir = result.unwrap(host.open_dir(root, path))
     let opts = store.writer_opening(Directory, 134217728u64, store.default_settings())
@@ -421,7 +423,8 @@ fn deposed_cut_fails(c: Clock, rnd: Random, candidate: bool) waits {
 pub fn arm_reported_wake(c: Clock, rnd: Random, tasks: Tasks, input: Stdin) -> Result[(),
     Exit] waits {
     let codec: std.codec.Codec[runner.HostReply] = std.codec.of()
-    let raw = result.unwrap(std.io.read_all(input))
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.io.read_all(input, mut raw))
     let WakeReport(due) = result.unwrap(std.codec.decode(codec, raw)) else {
         return Error(Exit(status: 1u8))
     }

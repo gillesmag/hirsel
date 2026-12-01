@@ -23,7 +23,7 @@ fn same_outputs(input: Bytes, expected: Bytes, max_window: u64, single: bool) ->
         } else {
             piece = list.with_capacity((seed / 23) % 29 + 1)
         }
-        let step = result.unwrap(zstd.decode_step(mut d, input, at, hi, mut piece))
+        let step = result.unwrap(zstd.decode_step(mut d, mut piece, input, at, hi))
         at += step.consumed
         if step.produced != list.len(piece) || step.produced > list.capacity(piece) {
             return false
@@ -49,7 +49,7 @@ fn starved_outputs(input: Bytes, expected: Bytes, max_window: u64) -> bool {
     let mut at: u64 = 0
     while true {
         let mut full: Bytes = list.with_capacity(0)
-        let starved = result.unwrap(zstd.decode_step(mut d, input, at, n, mut full))
+        let starved = result.unwrap(zstd.decode_step(mut d, mut full, input, at, n))
         at += starved.consumed
         if starved.produced != 0 || list.len(full) != 0 {
             return false
@@ -63,7 +63,7 @@ fn starved_outputs(input: Bytes, expected: Bytes, max_window: u64) -> bool {
             NeedInput => return false,
             NeedOutput => {
                 let mut piece: Bytes = list.with_capacity(1)
-                let step = result.unwrap(zstd.decode_step(mut d, input, at, n, mut piece))
+                let step = result.unwrap(zstd.decode_step(mut d, mut piece, input, at, n))
                 at += step.consumed
                 list.append(mut out, piece)
                 if step.stop == Done && at == n {
@@ -75,7 +75,8 @@ fn starved_outputs(input: Bytes, expected: Bytes, max_window: u64) -> bool {
     false
 }
 
-// zstd CLI levels 1 through 19, long window, checksums, and dictionaries.
+// zstd CLI levels 1 through 19, long window, checksums, and dictionaries. Each frame is
+// decoded after a prefix already in the sink, which stays as it was.
 // expect: run differential_decode() = true
 fn differential_decode() -> bool {
     let plain = inputs()
@@ -85,13 +86,18 @@ fn differential_decode() -> bool {
         let (original, dictionary, wire) = row
         let expected = plain[original]
         let n = list.len(expected)
-        let decoded = if dictionary == 0 {
-            result.unwrap(zstd.decode(wire, n, 8388608))
+        let mut decoded: Bytes = list.new()
+        list.append(mut decoded, b"pre")
+        if dictionary == 0 {
+            result.unwrap(zstd.decode(mut decoded, wire, n, 8388608))
         } else {
             let d = result.unwrap(zstd.dictionary(dicts[dictionary - 1]))
-            result.unwrap(zstd.decode_with(d, wire, n, 8388608))
+            result.unwrap(zstd.decode_with(d, mut decoded, wire, n, 8388608))
         }
-        if decoded != expected {
+        let mut want: Bytes = list.new()
+        list.append(mut want, b"pre")
+        list.append(mut want, expected)
+        if decoded != want {
             return false
         }
     }
@@ -115,9 +121,12 @@ fn split_decode() -> bool {
     true
 }
 
+// A failed decode leaves the sink at its entry length, though it decoded bytes first.
 fn is_error(wire: Bytes, max_output: u64, max_window: u64, expected: zstd.ZstdError) -> bool {
-    match zstd.decode(wire, max_output, max_window) {
-        Error(Data(error)) => error == expected,
+    let mut out: Bytes = list.new()
+    list.append(mut out, b"pre")
+    match zstd.decode(mut out, wire, max_output, max_window) {
+        Error(Data(error)) => error == expected && out == b"pre",
         _ => false,
     }
 }
@@ -132,14 +141,14 @@ fn refunds(input: Bytes) -> bool {
             Error(_) => true,
             _ => false,
         }
-        let malformed = zstd.decode_step(mut d, input, 0, list.len(input), mut output)
+        let malformed = zstd.decode_step(mut d, mut output, input, 0, list.len(input))
         let recovered = match (bound bytes 65536 {
             true
         }) {
             Ok(true) => true,
             _ => false,
         }
-        let sticky = zstd.decode_step(mut d, input, 0, 0, mut output)
+        let sticky = zstd.decode_step(mut d, mut output, input, 0, 0)
         occupied && recovered && match (malformed, sticky) {
             (Error(BadMagic()), Error(BadMagic())) => true,
             _ => false,
@@ -156,7 +165,8 @@ fn entropy_edges() -> bool {
         b"\x28\xb5\x2f\xfd\x00\x00\x5d\x00\x00\x12\xc0\x01\x05\x10\xf8\x01\x00\x04\x02\x00"
     let single_symbol =
         b"\x28\xb5\x2f\xfd\x00\x00\x6d\x00\x00\x08\x61\x01\xa8\x10\xf8\x01\xf0\x03\xf0\x03\x00\x80"
-    let actual = result.unwrap(zstd.decode(single_symbol, 4, 1024))
+    let mut actual: Bytes = list.new()
+    result.unwrap(zstd.decode(mut actual, single_symbol, 4, 1024))
     let original = string.as_bytes("aaaa")
     actual == original && same_outputs(single_symbol, original, 1024, true) && is_error(off0, 1024,
         1024, Corrupt()) && is_error(huff, 1024, 1024, Corrupt()) && is_error(extra, 1024, 1024,
@@ -175,8 +185,8 @@ fn hostile_decode() -> bool {
     }
     let mut d = zstd.decoder(5)
     let mut out: Bytes = list.with_capacity(5)
-    let first = zstd.decode_step(mut d, bad_sum, 0, list.len(bad_sum), mut out)
-    let sticky = zstd.decode_step(mut d, frame, 0, list.len(frame), mut out)
+    let first = zstd.decode_step(mut d, mut out, bad_sum, 0, list.len(bad_sum))
+    let sticky = zstd.decode_step(mut d, mut out, frame, 0, list.len(frame))
     let checksums = match (first, sticky) {
         (Error(Checksum()), Error(Checksum())) => true,
         _ => false,
@@ -203,14 +213,20 @@ fn encode_roundtrip() -> bool {
     for input in items {
         let n = list.len(input)
         for level in 1u8 .. 20 {
-            let output = zstd.encode(input, level)
-            if result.unwrap(zstd.decode(output, n, 8388608)) != input {
+            let mut output: Bytes = list.new()
+            zstd.encode(mut output, input, level)
+            let mut decoded: Bytes = list.new()
+            result.unwrap(zstd.decode(mut decoded, output, n, 8388608))
+            if decoded != input {
                 return false
             }
         }
     }
     let mut rle: Bytes = list.new()
     list.fill(mut rle, 131073, b'Z')
-    let multiple = zstd.encode(rle, 19)
-    result.unwrap(zstd.decode(multiple, 131073, 131072)) == rle
+    let mut multiple: Bytes = list.new()
+    zstd.encode(mut multiple, rle, 19)
+    let mut decoded: Bytes = list.new()
+    result.unwrap(zstd.decode(mut decoded, multiple, 131073, 131072))
+    decoded == rle
 }

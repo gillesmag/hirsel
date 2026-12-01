@@ -1076,7 +1076,9 @@ fn check_cached_reopen(tasks: Tasks, sim: BucketSim, head: history.HistoryHead, 
 
 fn corrupt_one_cached_pack(d: Dir, partial: bool) waits {
     let dir = result.unwrap(std.dir.narrow(d, history.OBJECTS_CACHE_DIR))
-    for member in result.unwrap(std.dir.list(dir, None)) {
+    let mut listing: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(dir, mut listing, None))
+    for member in listing {
         if string.starts_with(member.name, "p-") && (string.byte_len(member.name) > 60) == partial {
             let mut file = result.unwrap(host.open(dir, member.name, ReadWrite))
             let mut damage: Bytes = list.with_capacity(1)

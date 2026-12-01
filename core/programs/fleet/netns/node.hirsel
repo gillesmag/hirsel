@@ -11,7 +11,8 @@ fn address(node: u64) -> Addr {
 fn read_pin(dir: Dir, n: u64) -> fleet_kernel.roster.Pin waits {
     let mut name = string.from("pin")
     string.push_u64(mut name, n)
-    let raw = result.unwrap(std.file.read(dir, name))
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.file.read(dir, mut raw, name))
     if list.len(raw) != 32 {
         fail("wrong SPKI digest length")
     }
@@ -181,9 +182,13 @@ pub fn isolated_node(a: Args, dir: Dir, net: Net, clock: Clock, random: Random, 
     let scenario = number_arg(a, 1, 0)
     let concurrency = number_arg(a, 2, 16)
     let creates = number_arg(a, 3, 100000)
-    let key = result.unwrap(secret.seal(result.unwrap(std.file.read(dir, "key.der")), "sign(p256)"))
+    let mut key_der: Bytes = list.new()
+    result.unwrap(std.file.read(dir, mut key_der, "key.der"))
+    let key = result.unwrap(secret.seal(take key_der, "sign(p256)"))
+    let mut cert: Bytes = list.new()
+    result.unwrap(std.file.read(dir, mut cert, "cert.der"))
     let mut chain: List[Bytes] = list.new()
-    list.push(mut chain, result.unwrap(std.file.read(dir, "cert.der")))
+    list.push(mut chain, take cert)
     let identity: quic.handshake.Identity = Identity(chain: take chain, key: take key, alg: P256)
     let (take sock, _) = result.unwrap(host.udp_bind(net, address(node), UdpOptions(slots: 64,
         slot_bytes: 1536)))
@@ -208,7 +213,9 @@ pub fn isolated_node(a: Args, dir: Dir, net: Net, clock: Clock, random: Random, 
         }
     } else {
         let co: std.codec.Codec[fleet_kernel.roster.Member] = std.codec.of()
-        let seed = result.unwrap(std.codec.decode(co, result.unwrap(std.file.read(dir, "seed"))))
+        let mut seed_bytes: Bytes = list.new()
+        result.unwrap(std.file.read(dir, mut seed_bytes, "seed"))
+        let seed = result.unwrap(std.codec.decode(co, seed_bytes))
         let mut initial = fleet_kernel.roster.empty()
         result.unwrap(fleet_kernel.roster.apply(mut initial, seed))
         let mut h = test_host(clock, random, node, 5 + node, take identity, take sock, take initial)

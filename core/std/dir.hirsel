@@ -31,14 +31,18 @@ pub fn stat(d: Dir, p: String) -> Result[Stat, IoError] waits {
     host.stat(d, p)
 }
 
-/// Lists the selected directory's direct entries in bytewise name order. Names must be valid UTF-8.
-pub fn list(d: Dir, at: Option[String]) -> Result[List[Entry], file.Error] waits {
+/// Appends the selected directory's direct entries to out in bytewise name order. Names
+/// must be valid UTF-8. Any Error leaves out at its entry length.
+/// Ex: `let mut entries: List[Entry] = list.new(); std.dir.list(d, mut entries, None)?`
+pub fn list(d: Dir, mut out: List[Entry], at: Option[String]) -> Result[(), file.Error] waits {
     let mut handle = match entries(d, at) {
         Ok(take h) => take h,
         Error(e) => return Error(Io(e)),
     }
     let mut buf: Bytes = list.with_capacity(4096)
-    let mut result: List[Entry] = list.new()
+    // Sorted apart from out so the caller's entries keep their order and a failure leaves
+    // out untouched.
+    let mut found: List[Entry] = list.new()
     loop {
         match next_entries(mut handle, mut buf) {
             Ok(0) => break,
@@ -56,20 +60,23 @@ pub fn list(d: Dir, at: Option[String]) -> Result[List[Entry], file.Error] waits
             let size: u16 = list.word_le(buf, offset + 1)
             let from = offset + 3
             offset = from + int.widen(size)
-            let mut name_bytes: Bytes = list.with_capacity(int.widen(size))
-            list.append(mut name_bytes, list.slice(buf, from, offset))
-            let name = match string.from_utf8(take name_bytes) {
-                Ok(take name) => take name,
-                Error(_) => return Error(NotUtf8),
+            let name = match string.view_utf8(list.slice(buf, from, offset)) {
+                Some(name) => string.from(name),
+                None => return Error(NotUtf8),
             }
-            list.push(mut result, Entry(name: take name, kind: kind))
+            list.push(mut found, Entry(name: take name, kind: kind))
         }
         list.clear(mut buf)
     }
-    list.sort(mut result, fn(a: Entry, b: Entry) -> Order {
-        order.compare(a.name, b.name)
+    // Descending, so popping moves the entries into out in ascending order.
+    list.sort(mut found, fn(a: Entry, b: Entry) -> Order {
+        order.compare(b.name, a.name)
     })
-    Ok(take result)
+    list.reserve(mut out, list.len(found))
+    while let Some(take entry) = list.pop(mut found) {
+        list.push(mut out, take entry)
+    }
+    Ok(())
 }
 
 /// Creates the directory p; its parent must exist. `host.mkdir`.
@@ -140,9 +147,9 @@ pub fn next(mut w: Walker) -> Result[Option[Entry], WalkError] waits {
             Some(string.from(w.path))
         }
         w.root = false
-        let children = match list(w.dir, at) {
-            Ok(take children) => take children,
-            Error(e) => return Error(WalkError(path: string.from(w.path), error: e)),
+        let mut children: List[Entry] = list.new()
+        if let Error(e) = list(w.dir, mut children, at) {
+            return Error(WalkError(path: string.from(w.path), error: e))
         }
         if list.len(children) > 0 {
             list.push(mut w.frames, WalkFrame(base: string.byte_len(w.path), entries: take children,
@@ -184,22 +191,23 @@ pub fn skip(mut w: Walker) {
 /// A bad pattern or a directory that could not be listed.
 pub type GlobError = Pattern(path.PatternError) | Walk(WalkError)
 
-/// Returns matching paths in preorder. Validates before any host call and lists
-/// only the literal base and directories whose descendants could match.
-pub fn glob(d: Dir, pattern: String) -> Result[List[String], GlobError] waits {
+/// Appends matching paths to out in preorder. Validates before any host call and lists
+/// only the literal base and directories whose descendants could match. Any Error leaves
+/// out at its entry length.
+pub fn glob(d: Dir, mut out: List[String], pattern: String) -> Result[(), GlobError] waits {
     let compiled = match path_pattern.compile(pattern) {
         Ok(take compiled) => take compiled,
         Error(e) => return Error(Pattern(e)),
     }
+    let entry = list.len(out)
     let base = path_pattern.base(compiled)
-    let mut paths: List[String] = list.new()
     if base == string.byte_len(pattern) {
         match stat(d, pattern) {
-            Ok(_) => list.push(mut paths, string.from(pattern)),
+            Ok(_) => list.push(mut out, string.from(pattern)),
             Error(NotFound) => {},
             Error(e) => return Error(Walk(WalkError(path: string.from(pattern), error: Io(e)))),
         }
-        return Ok(take paths)
+        return Ok(())
     }
     let at: Option[String] = if base == 0 {
         None
@@ -211,13 +219,13 @@ pub fn glob(d: Dir, pattern: String) -> Result[List[String], GlobError] waits {
         if matched {
             match stat(d, p) {
                 Ok(s) => {
-                    list.push(mut paths, string.from(p))
+                    list.push(mut out, string.from(p))
                     match s.kind {
                         Directory => {},
-                        _ => return Ok(take paths)
+                        _ => return Ok(())
                     }
                 }
-                Error(NotFound) => return Ok(take paths),
+                Error(NotFound) => return Ok(()),
                 Error(e) => return Error(Walk(WalkError(path: string.from(p), error: Io(e)))),
             }
         }
@@ -226,23 +234,24 @@ pub fn glob(d: Dir, pattern: String) -> Result[List[String], GlobError] waits {
     let mut first = true
     loop {
         match next(mut w) {
-            Ok(Some(take entry)) => {
-                let (matched, descend) = path_pattern.test(compiled, entry.name)
+            Ok(Some(take found)) => {
+                let (matched, descend) = path_pattern.test(compiled, found.name)
                 if !descend {
                     skip(mut w)
                 }
                 if matched {
-                    let Entry(name: take p, kind: _) = take entry
-                    list.push(mut paths, take p)
+                    let Entry(name: take p, kind: _) = take found
+                    list.push(mut out, take p)
                 }
             }
-            Ok(None) => return Ok(take paths),
+            Ok(None) => return Ok(()),
             Error(take problem) => {
                 if first {
                     if let Io(NotFound) = problem.error {
-                        return Ok(take paths)
+                        return Ok(())
                     }
                 }
+                list.truncate(mut out, entry)
                 return Error(Walk(take problem))
             }
         }

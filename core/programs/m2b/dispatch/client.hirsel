@@ -137,8 +137,9 @@ pub fn case_replace(d: Dir) -> u64 waits {
     if let Error(_) = host.rename(d, "a", "b") {
         return 0
     }
-    match std.file.read(d, "b") {
-        Ok(b) => if b == one {
+    let mut b: Bytes = list.new()
+    match std.file.read(d, mut b, "b") {
+        Ok(()) => if b == one {
             1
         } else {
             3
@@ -174,15 +175,17 @@ pub fn case_rename_refusals(d: Dir) -> u64 waits {
     let from_dir = io(host.rename(d, "m", "c"))
     let to_dir = io(host.rename(d, "a", "m"))
     let same = io(host.rename(d, "a", "a"))
-    let kept: u64 = match std.file.read(d, "a") {
-        Ok(b) => if b == one {
+    let mut a: Bytes = list.new()
+    let kept: u64 = match std.file.read(d, mut a, "a") {
+        Ok(()) => if a == one {
             1
         } else {
             3
         },
         Error(_) => 4,
     }
-    let moved: u64 = match std.file.read(d, "c") {
+    let mut c: Bytes = list.new()
+    let moved: u64 = match std.file.read(d, mut c, "c") {
         Ok(_) => 0,
         Error(_) => 1,
     }

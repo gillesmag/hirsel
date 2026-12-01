@@ -86,9 +86,13 @@ fn identity(hq: Dir, count: u64) -> quic.handshake.Identity waits {
     for i in 0u64 .. count {
         let mut name = string.from("cert-")
         string.push(mut name, "\(i).der")
-        list.push(mut chain, result.unwrap(std.file.read(hq, name)))
+        let mut cert: Bytes = list.new()
+        result.unwrap(std.file.read(hq, mut cert, name))
+        list.push(mut chain, take cert)
     }
-    let key = result.unwrap(secret.seal(result.unwrap(std.file.read(hq, "key.der")), "sign(p256)"))
+    let mut key_der: Bytes = list.new()
+    result.unwrap(std.file.read(hq, mut key_der, "key.der"))
+    let key = result.unwrap(secret.seal(take key_der, "sign(p256)"))
     Identity(chain: take chain, key: take key, alg: P256)
 }
 
@@ -248,10 +252,8 @@ fn serve(n: Net, clock: Clock, r: Random, out: Stdout, www: Dir, hq: Dir, testca
                     if let Ok(true) = read_all(mut e, c, s, mut buf, mut exchanges[i].request) {
                         match requested(exchanges[i].request) {
                             Some(name) => {
-                                match std.file.read(www, name) {
-                                    Ok(body) => {
-                                        exchanges[i].body = take body
-                                    },
+                                match std.file.read(www, mut exchanges[i].body, name) {
+                                    Ok(()) => {},
                                     Error(_) => say(out, "no such file"),
                                 }
                             },

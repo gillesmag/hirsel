@@ -109,7 +109,9 @@ fn l87_options(floor: u64, budget: u64) -> Result[OpenPlan, Error] {
 
 fn drain_pack_sizes(d: Dir) -> Result[List[u64], Error] waits {
     let mut sizes: List[u64] = list.new()
-    for listed in result.unwrap(std.dir.list(d, None)) {
+    let mut listing: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(d, mut listing, None))
+    for listed in listing {
         if std.string.starts_with(listed.name, "p-") {
             let file = failure_result_from_rep(manifest.disk_io(host.stat(d, listed.name)))?
             list.push(mut sizes, file.size)

@@ -410,7 +410,9 @@ fn test_l96_c_export_restore_crash_table(d: Dir, c: Clock, r: Random, tasks: Tas
     release_export(mut after_e1, attempt)
     close(take after_e1)?
     // E2: copy files without EXPORT -> image unusable (restore refuses NotFound).
-    for listed in result.unwrap(std.dir.list(target, None)) {
+    let mut exported: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(target, mut exported, None))
+    for listed in exported {
         if listed.name != "EXPORT" {
             failure_result_from_rep(transfer.copy_export_file(target, partial_copy, listed.name,
                 None))?
@@ -422,7 +424,9 @@ fn test_l96_c_export_restore_crash_table(d: Dir, c: Clock, r: Random, tasks: Tas
         _ => fail("L96 (c) E2: restore accepted an image without EXPORT"),
     }
     // R3: EXPORT present in restore target -> ordinary open refuses ExportDirectory.
-    for listed in result.unwrap(std.dir.list(target, None)) {
+    let mut restored: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(target, mut restored, None))
+    for listed in restored {
         failure_result_from_rep(transfer.copy_export_file(target, partial_restore, listed.name,
             None))?
     }
@@ -773,7 +777,9 @@ fn test_l100_c_backup_restore_zero_live_pin_and_idle(d: Dir, c: Clock, r: Random
     close(take twin_b)?
     // Subcase 3: image of (b) with P's file removed -> R4 refuses Unsupported(0x0023).
     let p_name = failure_result_from_rep(manifest.paged_pack_path(pack_b))?
-    for listed in result.unwrap(std.dir.list(bak_b, None)) {
+    let mut backed: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(bak_b, mut backed, None))
+    for listed in backed {
         if listed.name != p_name {
             failure_result_from_rep(transfer.copy_export_file(bak_b, missing_p, listed.name, None))?
         }

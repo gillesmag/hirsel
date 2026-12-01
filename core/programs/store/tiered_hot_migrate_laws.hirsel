@@ -516,7 +516,8 @@ fn l102_packs(d: Dir, db: Db) -> Result[(), Error] waits {
     while let Some((seq, _)) = std.omap.next(mut inventory) {
         list.push(mut names, failure_result_from_rep(manifest.paged_pack_path(seq))?)
     }
-    let present = result.unwrap(std.dir.list(d, None))
+    let mut present: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(d, mut present, None))
     for name in names {
         let mut found = false
         for listed in present {

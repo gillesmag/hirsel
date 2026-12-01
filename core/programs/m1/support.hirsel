@@ -134,8 +134,9 @@ pub fn input(d: Dir, argv: Args) -> Result[String, Error] waits {
     let Some(path) = args.get(argv, 0) else {
         return Error(error("Parse@arguments"))
     }
-    match std.file.read_string(d, path) {
-        Ok(take s) => Ok(take s),
+    let mut s = string.new()
+    match std.file.read_string(d, mut s, path) {
+        Ok(()) => Ok(take s),
         Error(_) => Error(error("Io@input"))
     }
 }

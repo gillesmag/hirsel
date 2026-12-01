@@ -181,7 +181,9 @@ pub fn main(i: Stdin, e: Env, out: Stdout) -> Result[(), Exit] waits {
     }
     result.unwrap(stdout.write(out, value))
     result.unwrap(stdout.write_bytes(out, prefix))
-    result.unwrap(stdout.write_bytes(out, result.unwrap(std.io.read_all(i))))
+    let mut rest: Bytes = list.new()
+    result.unwrap(std.io.read_all(i, mut rest))
+    result.unwrap(stdout.write_bytes(out, rest))
     Ok(())
 }
 "#;

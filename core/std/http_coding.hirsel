@@ -117,10 +117,10 @@ fn next_frame(mut b: Body, kind: http_client.ContentCoding, mut conn: http_clien
 
 fn step(mut b: Body, mut into: Bytes) -> Result[flate.Step, http_client.FetchError] {
     match b.decoder {
-        Flate(mut d) => result.map_err(flate.decode_step_bounded(mut d, b.input, b.cursor, list.len(
-            b.input), mut into, b.remaining), flate_error),
-        Zstd(mut d) => result.map_err(zstd.decode_step(mut d, b.input, b.cursor, list.len(b.input),
-            mut into), zstd_error),
+        Flate(mut d) => result.map_err(flate.decode_step_bounded(mut d, mut into, b.input, b.cursor,
+            list.len(b.input), b.remaining), flate_error),
+        Zstd(mut d) => result.map_err(zstd.decode_step(mut d, mut into, b.input, b.cursor, list.len(
+            b.input)), zstd_error),
     }
 }
 

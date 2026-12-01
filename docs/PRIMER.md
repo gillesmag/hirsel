@@ -480,7 +480,8 @@ pub fn main(argv: Args, files: Dir, out: Stdout) -> Result[(), Exit] waits {
     let Some(path) = args.get(argv, 0) else {
         fail("give a file name after --")
     }
-    let text = result.unwrap(std.file.read_string(files, path))
+    let mut text = string.new()
+    result.unwrap(std.file.read_string(files, mut text, path))
     result.unwrap(stdout.write(out, text))
     Ok(())
 }
@@ -488,7 +489,8 @@ pub fn main(argv: Args, files: Dir, out: Stdout) -> Result[(), Exit] waits {
 @test
 fn reads_utf8(files: Dir, out: Stdout) -> Result[(), ()] waits {
     result.unwrap(std.file.write(files, "note.txt", b"hello\n"))
-    let text = result.unwrap(std.file.read_string(files, "note.txt"))
+    let mut text = string.new()
+    result.unwrap(std.file.read_string(files, mut text, "note.txt"))
     if text != "hello\n" {
         fail("wrong file contents")
     }

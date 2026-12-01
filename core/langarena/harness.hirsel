@@ -22,9 +22,9 @@ fn execute(out: Stdout, d: Dir, argv: Args, dispatch: scoped fn(helper.Settings,
     let Some(name) = args.get(argv, 1) else {
         return Error(Config)
     }
-    let config = match std.file.read_string(d, path) {
-        Ok(take s) => take s,
-        Error(_) => return Error(Config)
+    let mut config = string.new()
+    if let Error(_) = std.file.read_string(d, mut config, path) {
+        return Error(Config)
     }
     let settings = helper.read_settings(config, name)?
     let count = helper.config_i64(settings, "iterations")?

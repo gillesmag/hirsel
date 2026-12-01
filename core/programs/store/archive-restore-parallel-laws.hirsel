@@ -185,7 +185,9 @@ fn restore_parallel_hold(key: String, take until: std.sim.s3.Until) -> std.sim.s
 }
 
 fn restore_parallel_clean(dest: Dir) waits {
-    for entry in result.unwrap(std.dir.list(dest, None)) {
+    let mut listing: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(dest, mut listing, None))
+    for entry in listing {
         if entry.name != "EXPORT" && entry.name != "LOCK" {
             fail("failed archive restore left private staging or published files")
         }

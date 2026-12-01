@@ -457,7 +457,8 @@ fn http_disk_asset_budget(d: Dir, tasks: Tasks) -> bool waits {
 
 fn file_reply(_req: http.Request, _scratch: Region, mut _body: http.Responder, dir: Dir) -> Result[
     http.Outcome, http.HandlerError] waits {
-    let data = result.unwrap(file.read_bounded(dir, "large", 4194304))
+    let mut data: Bytes = list.new()
+    result.unwrap(file.read_bounded(dir, mut data, "large", 4194304))
     Ok(Reply(http.response(200, take data, false)?))
 }
 

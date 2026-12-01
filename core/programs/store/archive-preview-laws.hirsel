@@ -163,7 +163,8 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
         opener, DF_OP_MS))?
     let opened_ns = host.mono_ns(c)
     let _ = std.object.stat(opener, "mount-end", due)
-    let directory_files = result.unwrap(std.dir.list(dst, None))
+    let mut directory_files: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(dst, mut directory_files, None))
     let mut dir_bytes = 0u64
     for item in directory_files {
         dir_bytes += deploy_result(archive_hold_file_size(dst, item.name))?
@@ -396,7 +397,8 @@ fn la14_directory(d: Dir, c: Clock, sim: BucketSim, r: Random, tasks: Tasks, out
         Error(Store(PreviewSource)) => (),
         _ => fail("offline backup admitted Preview"),
     }
-    let files = result.unwrap(std.dir.list(forbidden, None))
+    let mut files: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(forbidden, mut files, None))
     if list.len(files) != 0 {
         fail("refused export modified its destination")
     }

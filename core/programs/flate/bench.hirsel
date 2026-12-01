@@ -160,7 +160,7 @@ fn stream(mut e: std.flate.Encoder, data: Bytes, mut out: Bytes) {
     let mut at: u64 = 0
     while at < end {
         list.reserve(mut out, 1)
-        let step = std.flate.encode_step(mut e, data, at, end, mut out)
+        let step = std.flate.encode_step(mut e, mut out, data, at, end)
         at += step.consumed
     }
     while true {
@@ -178,6 +178,8 @@ fn stream(mut e: std.flate.Encoder, data: Bytes, mut out: Bytes) {
 fn pass(frame: Bytes, chunk: u64, reuse: bool, mut all: Bytes, mut hash: u64) {
     let end = list.len(frame)
     let mut e = std.flate.encoder(Raw(), 1)
+    let mut packed: Bytes = list.new()
+    let mut unpacked: Bytes = list.new()
     let mut at: u64 = 0
     hash = 0xcbf29ce484222325
     while at < end {
@@ -186,8 +188,11 @@ fn pass(frame: Bytes, chunk: u64, reuse: bool, mut all: Bytes, mut hash: u64) {
         } else {
             at + chunk
         }
-        let packed = std.flate.encode(Raw(), list.slice(frame, at, hi), 1)
-        if result.unwrap(std.flate.decode(Raw(), packed, hi - at)) != list.slice(frame, at, hi) {
+        list.clear(mut packed)
+        std.flate.encode(mut packed, Raw(), list.slice(frame, at, hi), 1)
+        list.clear(mut unpacked)
+        result.unwrap(std.flate.decode(mut unpacked, Raw(), packed, hi - at))
+        if unpacked != list.slice(frame, at, hi) {
             fail("level 1 stream does not decode to its input")
         }
         if reuse {
@@ -219,7 +224,9 @@ fn timed(frame: Bytes, chunk: u64, reuse: bool, mut e: std.flate.Encoder, mut ou
             stream(mut e, list.slice(frame, at, hi), mut out)
             size += list.len(out)
         } else {
-            size += list.len(std.flate.encode(Raw(), list.slice(frame, at, hi), 1))
+            list.clear(mut out)
+            std.flate.encode(mut out, Raw(), list.slice(frame, at, hi), 1)
+            size += list.len(out)
         }
         at = hi
     }

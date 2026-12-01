@@ -217,7 +217,9 @@ fn journal_test_backup_restore(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Res
     }
     let copied_backup = export_copy(take job)?
     let mut segments = 0u64
-    for listed in result.unwrap(std.dir.list(target, None)) {
+    let mut listing: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(target, mut listing, None))
+    for listed in listing {
         if string.starts_with(listed.name, "j-") {
             segments = segments + 1
         }

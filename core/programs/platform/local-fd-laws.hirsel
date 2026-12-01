@@ -4,7 +4,8 @@
 fn fd_inode(proc: Dir, fd: String) -> Option[String] waits {
     let mut path = string.from("self/fdinfo/")
     string.push(mut path, fd)
-    let Ok(text) = std.file.read_string(proc, path) else {
+    let mut text = string.new()
+    let Ok(()) = std.file.read_string(proc, mut text, path) else {
         return None
     }
     let mut at = 0u64
@@ -19,7 +20,9 @@ fn fd_inode(proc: Dir, fd: String) -> Option[String] waits {
 
 fn open_fds(proc: Dir) -> List[String] waits {
     let mut out: List[String] = list.new()
-    for e in result.unwrap(std.dir.list(proc, Some(string.from("self/fdinfo")))) {
+    let mut entries: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(proc, mut entries, Some(string.from("self/fdinfo"))))
+    for e in entries {
         list.push(mut out, string.from(e.name))
     }
     out

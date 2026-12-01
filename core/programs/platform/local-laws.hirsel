@@ -348,18 +348,26 @@ fn copy_tree(d: Dir, from: String, to: String) waits {
     let _ = std.dir.create_dir(d, to)
     let src = result.unwrap(std.dir.narrow(d, from))
     let dst = result.unwrap(std.dir.narrow(d, to))
-    for e in result.unwrap(std.dir.list(src, None)) {
+    let mut entries: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(src, mut entries, None))
+    let mut data: Bytes = list.new()
+    for e in entries {
         match e.kind {
             Directory => copy_tree(d, path_in(from, e.name), path_in(to, e.name)),
-            _ => result.unwrap(std.file.write(dst, e.name, result.unwrap(std.file.read(src,
-                e.name)))),
+            _ => {
+                list.clear(mut data)
+                result.unwrap(std.file.read(src, mut data, e.name))
+                result.unwrap(std.file.write(dst, e.name, data))
+            },
         }
     }
 }
 
 fn empty_tree(d: Dir, name: String) waits {
     let sub = result.unwrap(std.dir.narrow(d, name))
-    for e in result.unwrap(std.dir.list(sub, None)) {
+    let mut entries: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(sub, mut entries, None))
+    for e in entries {
         match e.kind {
             Directory => result.unwrap(std.dir.remove_all(sub, e.name)),
             _ => result.unwrap(std.file.remove(sub, e.name)),

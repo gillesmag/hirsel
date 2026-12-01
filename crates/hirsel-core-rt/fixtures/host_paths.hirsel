@@ -19,8 +19,10 @@ fn refused(d: Dir, path: String) -> bool waits {
         Error(Denied) => true,
         _ => false
     }
-    let root = result.unwrap(file.read_string(d, "keep"))
-    let child = result.unwrap(file.read_string(d, "a/keep"))
+    let mut root = string.new()
+    result.unwrap(file.read_string(d, mut root, "keep"))
+    let mut child = string.new()
+    result.unwrap(file.read_string(d, mut child, "a/keep"))
     result.unwrap(host.remove_tree(d, "a"))
     result.unwrap(host.remove(d, "keep"))
     open_denied && mkdir_denied && remove_denied && tree_denied && root == "root" && child ==

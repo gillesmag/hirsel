@@ -16,7 +16,8 @@ fn archive_no_events(dir: Dir) -> Result[(), String] waits {
             continue
         }
         files += 1u64
-        let raw = result.unwrap(std.file.read(dir, entry.name))
+        let mut raw: Bytes = list.new()
+        result.unwrap(std.file.read(dir, mut raw, entry.name))
         let mut at = 0u64
         while let Some(pos) = std.list.find_byte(raw, at, list.len(raw), marker[0u64]) {
             if pos + list.len(marker) <= list.len(raw) && list.slice(raw, pos, pos + list.len(

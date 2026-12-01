@@ -56,7 +56,7 @@ fn run(out: Stdout, clock: Clock, rand: Random, d: Dir, argv: Args) -> Result[()
         return Error(Usage)
     }
     let Some(path) = args.get(argv, 0) else { return Error(Usage) }
-    let text = match std.file.read_string(d, path) { Ok(take s) => s, Error(_) => return Error(Unreadable) }
+    let mut text = string.new(); if let Error(_) = std.file.read_string(d, mut text, path) { return Error(Unreadable) }
     let mut db = result.unwrap(store.memory(clock, rand, store.writer_opening(Memory, 1074790400u64, store.default_settings())))
     let t = match store.bind_declaration(mut db, Migrate, fn(mut d) -> Result[store.Table[u64, u64], store.Error] {
         let declared = store.declare_table(mut d, "kv", std.codec.key_u64(), std.codec.of_u64())?

@@ -64,7 +64,7 @@ fn run(out: Stdout, d: Dir, argv: Args) -> Result[(), Fail] waits {
         return Error(Usage)
     }
     let Some(path) = args.get(argv, 0) else { return Error(Usage) }
-    let text = match std.file.read_string(d, path) { Ok(take s) => s, Error(_) => return Error(Unreadable) }
+    let mut text = string.new(); if let Error(_) = std.file.read_string(d, mut text, path) { return Error(Unreadable) }
     let mut ps: List[Parcel] = list.new()
     let mut at: u64 = 0
     let mut n: u64 = 0

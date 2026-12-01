@@ -180,10 +180,12 @@ fn test_upkeep_rest_at_max_store_time(d: Dir, random: Random, tasks: Tasks) -> R
     }
     let _ = store.checkpoint(mut db)?
     let mut damaged: Option[String] = None
-    for entry in result.unwrap(std.dir.list(dir, None)) {
+    let mut listing: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(dir, mut listing, None))
+    for entry in listing {
         if string.starts_with(entry.name, "p-") {
-            let raw = result.unwrap(std.file.read_bounded(dir, entry.name, 1048576))
-            let mut damaged_bytes: Bytes = take raw
+            let mut damaged_bytes: Bytes = list.new()
+            result.unwrap(std.file.read_bounded(dir, mut damaged_bytes, entry.name, 1048576))
             damaged_bytes[80] = damaged_bytes[80] ^ 1u8
             result.unwrap(std.file.write(dir, entry.name, damaged_bytes))
             damaged = Some(clone(entry.name))
