@@ -168,6 +168,20 @@ pub(super) fn sha(name: &str) -> Option<RtOp> {
     })
 }
 
+pub(super) fn verify(name: &str) -> Option<RtOp> {
+    Some(match name {
+        "ed25519_verify" => RtOp::Ed25519Verify,
+        "p256_verify" => RtOp::P256Verify,
+        "p256_verify_der" => RtOp::P256VerifyDer,
+        "p384_verify" => RtOp::P384Verify,
+        "p384_verify_der" => RtOp::P384VerifyDer,
+        "mldsa65_verify" => RtOp::Mldsa65Verify,
+        "rsa_verify_pkcs1_sha256" => RtOp::RsaVerifyPkcs1Sha256,
+        "rsa_verify_pss_sha256" => RtOp::RsaVerifyPssSha256,
+        _ => return None,
+    })
+}
+
 pub(super) fn rt(op: RtOp) -> String {
     match op {
         RtOp::Spawn { x, r } => format!("rt.spawn[t{}, t{}]", x.0, r.0),
@@ -251,6 +265,7 @@ pub(super) fn rt(op: RtOp) -> String {
         RtOp::P256Verify => "rt.p256_verify".into(),
         RtOp::P256VerifyDer => "rt.p256_verify_der".into(),
         RtOp::P384Verify => "rt.p384_verify".into(),
+        RtOp::Mldsa65Verify => "rt.mldsa65_verify".into(),
         RtOp::P384VerifyDer => "rt.p384_verify_der".into(),
         RtOp::RsaVerifyPkcs1Sha256 => "rt.rsa_verify_pkcs1_sha256".into(),
         RtOp::RsaVerifyPssSha256 => "rt.rsa_verify_pss_sha256".into(),

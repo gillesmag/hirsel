@@ -1,0 +1,98 @@
+// test-vectors
+// ML1 to ML5 walk mldsa_65_verify_test.json once between them: each case
+// carries the law that names it, and each law checks its own cases. The oracle
+// is the case's Wycheproof result, true only for a valid case with an empty or
+// absent ctx; the generator also checks ML2 to ML5's cases against the
+// verdicts the spec derives from FIPS 204. A nonzero return is the first
+// mismatched tcId.
+// ML1. The cases no other law names, among them the SampleInBall, ExpandA,
+// Decompose and UseHint edges and the c̃ comparison.
+// expect: run ml1_wycheproof() = 0
+fn ml1_wycheproof() -> u64 {
+    check_mldsa65(1)
+}
+
+// ML2. ‖z‖∞ < γ1 − β, strict and after centring mod q.
+// expect: run ml2_norm_bound() = 0
+fn ml2_norm_bound() -> u64 {
+    check_mldsa65(2)
+}
+
+// ML3. HintBitUnpack's strict encoding.
+// expect: run ml3_hint_encoding() = 0
+fn ml3_hint_encoding() -> u64 {
+    check_mldsa65(3)
+}
+
+// ML4. M′ is 00 00 ‖ msg: no context is read from anywhere.
+// expect: run ml4_empty_context() = 0
+fn ml4_empty_context() -> u64 {
+    check_mldsa65(4)
+}
+
+// ML5. Keys and signatures one byte short or long.
+// expect: run ml5_lengths() = 0
+fn ml5_lengths() -> u64 {
+    check_mldsa65(5)
+}
+
+fn check_mldsa65(law: u64) -> u64 {
+    let keys = wycheproof_keys()
+    let records = wycheproof_cases()
+    let len = list.len(records)
+    let mut at = 0u64
+    while at < len {
+        let id: u64 = list.word_le(records, at)
+        let verdict: u64 = list.word_le(records, at + 8)
+        let case_law: u64 = list.word_le(records, at + 16)
+        let key_at: u64 = list.word_le(records, at + 24)
+        let key_len: u64 = list.word_le(records, at + 32)
+        let msg_at = at + 56
+        let sig_at = msg_at + list.word_le(records, at + 40)
+        let end = sig_at + list.word_le(records, at + 48)
+        if case_law == law {
+            let key = list.slice(keys, key_at, key_at + key_len)
+            let msg = list.slice(records, msg_at, sig_at)
+            let sig = list.slice(records, sig_at, end)
+            if mldsa65.verify(key, msg, sig) != (verdict == 1) {
+                return id
+            }
+        }
+        at = end
+    }
+    0
+}
+
+// ML5. An empty signature or an empty key gives false and does not fail the call.
+// expect: run ml5_empty_carriers() = true
+fn ml5_empty_carriers() -> bool {
+    let (key, msg, sig) = tc1()
+    !mldsa65.verify(key, msg, b"") && !mldsa65.verify(b"", msg, sig)
+}
+
+// ML6. ACVP sigVer tgId 3's one empty-context case, tcId 39 (modified
+// message), has testPassed false. The rest of ML6 is in hirsel-core-net.
+// expect: run ml6_acvp_sigver() = false
+fn ml6_acvp_sigver() -> bool {
+    let (key, msg, sig) = acvp_sigver_39()
+    mldsa65.verify(key, msg, sig)
+}
+
+// ML7. MEM-30's row is weight 1024 and quantum 32, so tcId 1's 11-byte
+// message takes n = 1024 + ceil(11 / 32) = 1025 steps and admits nothing.
+// expect: reference run ml7_charge() = true
+fn ml7_charge() -> bool {
+    let (key, msg, sig) = tc1()
+    let work = bound bytes 0 {
+        bound steps 1025 {
+            mldsa65.verify(key, msg, sig)
+        }
+    }
+    let short = bound steps 1024 {
+        mldsa65.verify(key, msg, sig)
+    }
+    match (work, short) {
+        (Ok(Ok(true)), Error(OutOfTime(steps: 1024))) => true,
+        _ => false,
+    }
+}

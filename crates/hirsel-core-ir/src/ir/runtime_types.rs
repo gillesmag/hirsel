@@ -272,6 +272,8 @@ pub enum RtOp {
     P384Verify,
     /// Verify a DER P-384 ECDSA signature over a message with SHA-384.
     P384VerifyDer,
+    /// Verify an ML-DSA-65 (FIPS 204) signature over a message with an empty context.
+    Mldsa65Verify,
     /// Verify an RSA PKCS#1 v1.5 signature over a message with SHA-256.
     RsaVerifyPkcs1Sha256,
     /// Verify an RSA-PSS signature with SHA-256 and a 32-byte salt.
@@ -503,7 +505,7 @@ impl RtOp {
     /// | `telemetry_attach` | `units`, `tied`, `ring_bytes`, `open_spans`, `counters`, `histograms`: `u32` | `u64`: 0 attached, 1 already attached, 2 refused memory |
     /// | `telemetry_drain` | `sink: u64`, `data: ptr`, `cap: u64` | `u64`: bytes written |
     /// | `telemetry_cell` | `sink: u64`, `cell: u64` | `u64`: the word, 0 when absent |
-    /// | `ed25519_verify`, `p256_verify`, `p256_verify_der`, `p384_verify`, `p384_verify_der` | key, message and signature pointer/length pairs (lengths `u64`) | `u64`: 1 if valid, 0 otherwise |
+    /// | `ed25519_verify`, `p256_verify`, `p256_verify_der`, `p384_verify`, `p384_verify_der`, `mldsa65_verify` | key, message and signature pointer/length pairs (lengths `u64`) | `u64`: 1 if valid, 0 otherwise |
     /// | `rsa_verify_pkcs1_sha256`, `rsa_verify_pss_sha256` | modulus, exponent, message and signature pointer/length pairs (lengths `u64`) | `u64`: 1 if valid, 0 otherwise |
     /// | `cause_next` | cell `ptr` | `ptr`: the next cell, null after the last |
     /// | `cause_value` | cell `ptr` | `ptr`: the cell's `Cause` |
@@ -644,7 +646,8 @@ impl RtOp {
             | RtOp::P256Verify
             | RtOp::P256VerifyDer
             | RtOp::P384Verify
-            | RtOp::P384VerifyDer => (
+            | RtOp::P384VerifyDer
+            | RtOp::Mldsa65Verify => (
                 vec![V(p), V(u64_), V(p), V(u64_), V(p), V(u64_)],
                 vec![u64_],
             ),
@@ -933,6 +936,7 @@ impl RtOp {
             | RtOp::P256VerifyDer
             | RtOp::P384Verify
             | RtOp::P384VerifyDer
+            | RtOp::Mldsa65Verify
             | RtOp::RsaVerifyPkcs1Sha256
             | RtOp::RsaVerifyPssSha256
             | RtOp::Argon2id

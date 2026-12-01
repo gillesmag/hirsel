@@ -161,6 +161,7 @@ fn runtime_probes() -> Module {
         RtOp::SharedRelease { item: ITEM },
         RtOp::P384Verify,
         RtOp::P384VerifyDer,
+        RtOp::Mldsa65Verify,
         RtOp::RsaVerifyPkcs1Sha256,
         RtOp::RsaVerifyPssSha256,
         RtOp::CodeBind,

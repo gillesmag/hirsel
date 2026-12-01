@@ -340,6 +340,7 @@ operations! {
     ("p256", "verify_der", Lane::Value, "A", "crypto-verify-impl-1595", false),
     ("p384", "verify", Lane::Value, "A", "crypto-sr-2122", false),
     ("p384", "verify_der", Lane::Value, "A", "crypto-sr-2122", false),
+    ("mldsa65", "verify", Lane::Value, "A", "crypto-mldsa65-6329", false),
     ("rsa", "verify_pkcs1_sha256", Lane::Value, "A", "crypto-sr-2122", false),
     ("rsa", "verify_pss_sha256", Lane::Value, "A", "crypto-sr-2122", false),
     ("map", "push_entry", Lane::Value, "A", "core-check-callables-913", true),

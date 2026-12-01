@@ -166,7 +166,8 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::HeldTake { .. }
         | RtOp::DataDecode { .. }
         | RtOp::CodeIdentity
-        | RtOp::CodeRevision => Err(format!("unavailable runtime operation {op:?}")),
+        | RtOp::CodeRevision
+        | RtOp::Mldsa65Verify => Err(format!("unavailable runtime operation {op:?}")),
     }
 }
 

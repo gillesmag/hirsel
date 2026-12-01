@@ -1,6 +1,6 @@
 use hirsel_core_net::{
-    verify_ed25519, verify_p256_asn1, verify_p256_fixed, verify_p384_asn1, verify_p384_fixed,
-    verify_rsa_pkcs1_sha256, verify_rsa_pss_sha256,
+    verify_ed25519, verify_mldsa65, verify_p256_asn1, verify_p256_fixed, verify_p384_asn1,
+    verify_p384_fixed, verify_rsa_pkcs1_sha256, verify_rsa_pss_sha256,
 };
 
 macro_rules! verifier {
@@ -44,6 +44,7 @@ verifier!(
     [key, key_len]
 );
 verifier!(hirsel_core_p384_verify, verify_p384_fixed, [key, key_len]);
+verifier!(hirsel_core_mldsa65_verify, verify_mldsa65, [key, key_len]);
 verifier!(
     hirsel_core_p384_verify_der,
     verify_p384_asn1,

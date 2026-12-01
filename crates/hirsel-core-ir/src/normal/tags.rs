@@ -507,6 +507,7 @@ tags!(RtOp {
     135 => TelemetryAttach,
     136 => TelemetryDrain,
     137 => TelemetryCell,
+    138 => Mldsa65Verify,
 });
 
 tags!(Wait {

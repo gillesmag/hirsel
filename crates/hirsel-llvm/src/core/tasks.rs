@@ -645,13 +645,15 @@ impl FunctionEmitter<'_> {
             | RtOp::P256Verify
             | RtOp::P256VerifyDer
             | RtOp::P384Verify
-            | RtOp::P384VerifyDer => {
+            | RtOp::P384VerifyDer
+            | RtOp::Mldsa65Verify => {
                 let name = match op {
                     RtOp::Ed25519Verify => hirsel_core_ed25519_verify,
                     RtOp::P256Verify => hirsel_core_p256_verify,
                     RtOp::P256VerifyDer => hirsel_core_p256_verify_der,
                     RtOp::P384Verify => hirsel_core_p384_verify,
                     RtOp::P384VerifyDer => hirsel_core_p384_verify_der,
+                    RtOp::Mldsa65Verify => hirsel_core_mldsa65_verify,
                     _ => unreachable!(),
                 };
                 self.native_call(

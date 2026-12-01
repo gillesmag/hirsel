@@ -28,6 +28,7 @@ impl Function<'_, '_, '_> {
             RtOp::P256VerifyDer => (hirsel_core_p256_verify_der, &[P, U, P, U, P, U]),
             RtOp::P384Verify => (hirsel_core_p384_verify, &[P, U, P, U, P, U]),
             RtOp::P384VerifyDer => (hirsel_core_p384_verify_der, &[P, U, P, U, P, U]),
+            RtOp::Mldsa65Verify => (hirsel_core_mldsa65_verify, &[P, U, P, U, P, U]),
             RtOp::RsaVerifyPkcs1Sha256 => (
                 hirsel_core_rsa_verify_pkcs1_sha256,
                 &[P, U, P, U, P, U, P, U],

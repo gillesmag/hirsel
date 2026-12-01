@@ -52,6 +52,11 @@ skip = [
     "cpufeatures@=0.2.17",
     "crypto-common@=0.1.7",
     "digest@=0.10.7",
+    # ML-DSA-65 (6329): libcrux's cfg(hax) proof dependencies, which no target builds, pin
+    # hax-lib 0.3 through core-models and 0.4 directly.
+    "hax-lib@=0.3.7",
+    "hax-lib-macros@=0.3.7",
+    "hax-lib-macros-types@=0.3.7",
 ]
 
 [sources]

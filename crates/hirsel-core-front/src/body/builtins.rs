@@ -88,7 +88,9 @@ fn builtin_arity(module: &str, name: &str) -> Option<(usize, usize)> {
         ("sha1", "blocks") | ("sha1" | "sha256" | "sha512", "block") => (0, 2),
         ("sha256" | "sha512", "blocks") | ("sha1" | "sha256" | "sha512", "compress") => (0, 4),
         ("argon2", "id") => (0, 7),
-        ("ed25519" | "p256" | "p384", "verify") | ("p256" | "p384", "verify_der") => (0, 3),
+        ("ed25519" | "p256" | "p384" | "mldsa65", "verify") | ("p256" | "p384", "verify_der") => {
+            (0, 3)
+        }
         ("rsa", "verify_pkcs1_sha256" | "verify_pss_sha256") => (0, 4),
         ("core", "replace") => (1, 2),
         ("core", "site_word") => (0, 1),
@@ -342,6 +344,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             ([m], "verify_der") if m == "p256" => Some(hirsel_core_ir::RtOp::P256VerifyDer),
             ([m], "verify") if m == "p384" => Some(hirsel_core_ir::RtOp::P384Verify),
             ([m], "verify_der") if m == "p384" => Some(hirsel_core_ir::RtOp::P384VerifyDer),
+            ([m], "verify") if m == "mldsa65" => Some(hirsel_core_ir::RtOp::Mldsa65Verify),
             _ => None,
         };
         if let Some(op) = verifier {
@@ -418,6 +421,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             RtOp::Ed25519Verify => table::ED25519_VERIFY,
             RtOp::P256Verify | RtOp::P256VerifyDer => table::P256_VERIFY,
             RtOp::P384Verify | RtOp::P384VerifyDer => table::P384_VERIFY,
+            RtOp::Mldsa65Verify => table::MLDSA65_VERIFY,
             RtOp::RsaVerifyPkcs1Sha256 | RtOp::RsaVerifyPssSha256 => table::RSA_VERIFY,
             _ => unreachable!(),
         };

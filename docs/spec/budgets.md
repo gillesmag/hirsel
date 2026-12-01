@@ -463,12 +463,8 @@ is core's plain record `{ steps: u64 }`. A loop limit
   | `p384.verify`, `verify_der` | `msg` | 64 | 8192 |
   | `rsa.verify_pkcs1_sha256`, `verify_pss_sha256` (to an 8192-bit modulus) | `msg` | 256 | 2048 |
   | `secret.sign` with `Rs256` (to a 4096-bit modulus) | `msg` | 256 | 32768 |
-  | `mldsa65.verify` | `msg` | open | open |
-  | `secret.sign` with `MlDsa65` | `msg` | open | open |
-
-  The two ML-DSA-65 rows take their quantum and weight from the backend's measurement under
-  the rule above, an [open item](core-crypto.md#ml-dsa-65-open-items). Until both are set,
-  a build with either operation does not conform.
+  | `mldsa65.verify` | `msg` | 32 | 1024 |
+  | `secret.sign` with `MlDsa65` | `msg` | 32 | 4096 |
 
   A runtime repeat evaluates its element once, even at count zero. Before the first store
   it takes the copy row's work steps for `count × logical size of the element`. A zero count

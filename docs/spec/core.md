@@ -32,6 +32,7 @@ fn unknown() -> u64 { missing() }                       // refused: LANG-7, miss
 | `ed25519`, `p256` | [ed25519](../../core/core/ed25519.hirsel), [p256](../../core/core/p256.hirsel) | SEM-8, MEM-30; [Signature verification](core-crypto.md#signature-verification) |
 | `sha512` | [sha512](../../core/core/sha512.hirsel) | SEM-8, MEM-30; [SHA-512 laws](core-crypto.md#sha-512-laws) |
 | `rsa`, `p384` | [rsa](../../core/core/rsa.hirsel), [p384](../../core/core/p384.hirsel) | SEM-8, MEM-30; [Signature verification](core-crypto.md#signature-verification) |
+| `mldsa65` | [mldsa65](../../core/core/mldsa65.hirsel) | SEM-8, MEM-30; [ML-DSA-65](core-crypto.md#ml-dsa-65) |
 | `argon2` | [argon2](../../core/core/argon2.hirsel) | SEM-8, MEM-30; [Argon2id](core-crypto.md#argon2id) |
 | `box`, `rc`, `arc`, `unique` | [box](../../core/core/box.hirsel), [rc](../../core/core/rc.hirsel), [arc](../../core/core/arc.hirsel), [unique](../../core/core/unique.hirsel) | MEM-13 to MEM-18 |
 | `list`, `string`, `text`, `map`, `span`, `dest` | [list](../../core/core/list.hirsel), [string](../../core/core/string.hirsel), [text](../../core/core/text.hirsel), [map](../../core/core/map.hirsel), [span](../../core/core/span.hirsel), [dest](../../core/core/dest.hirsel) | SEM-3 to SEM-6, MEM-3, MEM-4, MEM-12 |

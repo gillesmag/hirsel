@@ -39,6 +39,7 @@ pub(super) fn neutral_runtime(op: RtOp) -> bool {
             | RtOp::P256VerifyDer
             | RtOp::P384Verify
             | RtOp::P384VerifyDer
+            | RtOp::Mldsa65Verify
             | RtOp::RsaVerifyPkcs1Sha256
             | RtOp::RsaVerifyPssSha256
             | RtOp::CauseNext

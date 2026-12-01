@@ -1,0 +1,4 @@
+# The build script only adds the simd256 cfg on x86_64 and simd128 on aarch64.
+# hirsel-core-net calls the portable instantiation alone (SEM-8), so the
+# vector code is not compiled.
+buildscript.run = false

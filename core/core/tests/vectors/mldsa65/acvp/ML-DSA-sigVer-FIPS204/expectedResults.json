@@ -1,0 +1,139 @@
+{
+  "vsId": 42,
+  "algorithm": "ML-DSA",
+  "mode": "sigVer",
+  "revision": "FIPS204",
+  "isSample": false,
+  "testGroups": [
+    {
+      "tgId": 3,
+      "tests": [
+        {
+          "tcId": 31,
+          "testPassed": false
+        },
+        {
+          "tcId": 32,
+          "testPassed": false
+        },
+        {
+          "tcId": 33,
+          "testPassed": true
+        },
+        {
+          "tcId": 34,
+          "testPassed": false
+        },
+        {
+          "tcId": 35,
+          "testPassed": false
+        },
+        {
+          "tcId": 36,
+          "testPassed": false
+        },
+        {
+          "tcId": 37,
+          "testPassed": false
+        },
+        {
+          "tcId": 38,
+          "testPassed": false
+        },
+        {
+          "tcId": 39,
+          "testPassed": false
+        },
+        {
+          "tcId": 40,
+          "testPassed": false
+        },
+        {
+          "tcId": 41,
+          "testPassed": false
+        },
+        {
+          "tcId": 42,
+          "testPassed": false
+        },
+        {
+          "tcId": 43,
+          "testPassed": true
+        },
+        {
+          "tcId": 44,
+          "testPassed": true
+        },
+        {
+          "tcId": 45,
+          "testPassed": false
+        }
+      ]
+    },
+    {
+      "tgId": 10,
+      "tests": [
+        {
+          "tcId": 136,
+          "testPassed": false
+        },
+        {
+          "tcId": 137,
+          "testPassed": false
+        },
+        {
+          "tcId": 138,
+          "testPassed": false
+        },
+        {
+          "tcId": 139,
+          "testPassed": false
+        },
+        {
+          "tcId": 140,
+          "testPassed": false
+        },
+        {
+          "tcId": 141,
+          "testPassed": false
+        },
+        {
+          "tcId": 142,
+          "testPassed": false
+        },
+        {
+          "tcId": 143,
+          "testPassed": true
+        },
+        {
+          "tcId": 144,
+          "testPassed": false
+        },
+        {
+          "tcId": 145,
+          "testPassed": false
+        },
+        {
+          "tcId": 146,
+          "testPassed": true
+        },
+        {
+          "tcId": 147,
+          "testPassed": false
+        },
+        {
+          "tcId": 148,
+          "testPassed": false
+        },
+        {
+          "tcId": 149,
+          "testPassed": false
+        },
+        {
+          "tcId": 150,
+          "testPassed": true
+        }
+      ]
+    }
+  ]
+}

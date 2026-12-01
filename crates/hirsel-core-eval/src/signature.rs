@@ -2,24 +2,38 @@ use super::Host;
 use super::{Machine, RtOp};
 
 impl<'m, H: Host<'m>> Machine<'m, H> {
-    pub(super) fn verify_signature(&self, op: RtOp, a: &[u64]) -> bool {
+    /// A signature verifier's result, or `None` when `op` verifies nothing.
+    pub(super) fn verify_signature(&self, op: RtOp, a: &[u64]) -> Option<bool> {
         use hirsel_core_net as net;
         let range = |index: usize| {
             let (data, len) = (a[index], a[index + 1] as usize);
             if len == 0 { &[] } else { self.get(data, len) }
         };
-        let (first, second, third) = (range(0), range(2), range(4));
-        match op {
-            RtOp::Ed25519Verify => net::verify_ed25519(first, second, third),
-            RtOp::P256Verify => net::verify_p256_fixed(first, second, third),
-            RtOp::P256VerifyDer => net::verify_p256_asn1(first, second, third),
-            RtOp::P384Verify => net::verify_p384_fixed(first, second, third),
-            RtOp::P384VerifyDer => net::verify_p384_asn1(first, second, third),
+        let verify: fn(&[u8], &[u8], &[u8]) -> bool = match op {
+            RtOp::Ed25519Verify => net::verify_ed25519,
+            RtOp::P256Verify => net::verify_p256_fixed,
+            RtOp::P256VerifyDer => net::verify_p256_asn1,
+            RtOp::P384Verify => net::verify_p384_fixed,
+            RtOp::P384VerifyDer => net::verify_p384_asn1,
+            RtOp::Mldsa65Verify => net::verify_mldsa65,
             RtOp::RsaVerifyPkcs1Sha256 => {
-                net::verify_rsa_pkcs1_sha256(first, second, third, range(6))
+                return Some(net::verify_rsa_pkcs1_sha256(
+                    range(0),
+                    range(2),
+                    range(4),
+                    range(6),
+                ));
             }
-            RtOp::RsaVerifyPssSha256 => net::verify_rsa_pss_sha256(first, second, third, range(6)),
-            _ => unreachable!(),
-        }
+            RtOp::RsaVerifyPssSha256 => {
+                return Some(net::verify_rsa_pss_sha256(
+                    range(0),
+                    range(2),
+                    range(4),
+                    range(6),
+                ));
+            }
+            _ => return None,
+        };
+        Some(verify(range(0), range(2), range(4)))
     }
 }

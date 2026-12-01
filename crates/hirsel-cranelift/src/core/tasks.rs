@@ -669,6 +669,7 @@ impl Function<'_, '_, '_> {
             | RtOp::P256VerifyDer
             | RtOp::P384Verify
             | RtOp::P384VerifyDer
+            | RtOp::Mldsa65Verify
             | RtOp::RsaVerifyPkcs1Sha256
             | RtOp::RsaVerifyPssSha256 => {
                 outputs[0] = self.signature_call(op, &args)?;

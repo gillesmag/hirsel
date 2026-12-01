@@ -231,9 +231,13 @@ The result is `false` unless all of these hold:
 **Backend.** The kernel is one Rust module in `hirsel-core-net`, the crate that holds the
 other signature kernels. `secret`'s ML-DSA-65 signing, generation and public-key derivation
 call the same module ([TLS-5](tls.md#tls-5-secrets)), and so does the driver's command-line
-signer, so a signer and a verifier built by one toolchain share one encoder. This rule does
-not name the implementation the module wraps: any that passes ML1 to ML8 on every engine
-meets it, and the choice is an open item (below). ring 0.17.14 has no ML-DSA.
+signer, so a signer and a verifier built by one toolchain share one encoder. The module
+wraps the portable instantiation of `libcrux-ml-dsa` 0.0.12, and only that one: the crate's
+build scripts, which would compile vector code beside it, do not run. It was chosen over
+RustCrypto `ml-dsa` 0.1.2, which passes the same vectors, because it verifies in about 37%
+fewer instructions, signs in about half, and needs less stack (128 KiB to verify, 192 KiB
+to sign). ring 0.17.14 has no ML-DSA. The freestanding Wasm32 compute runtime has no
+ML-DSA-65 kernel, so that target refuses `mldsa65.verify` at compile time.
 
 **Charge.** `mldsa65.verify` is `noalloc` and takes one step plus its work steps
 ([MEM-30](budgets.md#mem-30-step-bounds)): the weight of its row and one step for each
@@ -241,7 +245,7 @@ quantum, or part, of `msg`. The weight covers the work no argument length change
 `ExpandA` from `ρ`, `tr` over the 1952-byte key, the transforms, `SampleInBall` and
 `w1Encode`. The quantum covers absorbing `msg` into `μ`. Both are chosen by MEM-30's rule,
 against the same per-step time target as the Ed25519 row and on the same engines, and rounded
-to a power of two.
+to a power of two: weight 1024 and quantum 32.
 
 **Determinism.** The answer is a function of the three byte strings alone. Verification is
 not a host or provider operation, nothing about it is recorded, and replay computes it again.
@@ -259,8 +263,10 @@ files are `prompt.json` and `expectedResults.json` of `ML-DSA-keyGen-FIPS204`,
 [usnistgov/ACVP-Server](https://github.com/usnistgov/ACVP-Server), cited by `tgId` and
 `tcId`. Their ML-DSA-65 groups are keyGen tgId 2, sigGen tgIds 3, 10, 15 and 22, and sigVer
 tgIds 3 and 10; the other ML-DSA-65 groups are HashML-DSA and external-`μ` groups, which
-nothing here offers. The files are checked in under `core/core/tests/vectors/` byte for byte
-from their sources.
+nothing here offers. The Wycheproof files are checked in under `core/core/tests/vectors/mldsa65/`
+byte for byte. The ACVP files, about 11 MB whole, are checked in under its `acvp/` as
+extractions: each is its source with every group but those above removed, by
+`acvp/extract.py`, and nothing else changed.
 
 | law | bug | oracle and setup |
 |---|---|---|
@@ -273,25 +279,13 @@ from their sources.
 | **ML7** reference charge | a kernel lowered as library code that loops, a charge per byte of the key, or a missing weight | With `W` and `Q` the weight and quantum of `mldsa65.verify`'s MEM-30 row and `n = W + ceil(11 / Q)`, in a core test body, whose calls of core functions take no call step, on the reference evaluator `bound bytes 0 { bound steps n { mldsa65.verify(k, m, s) } }` gives `Ok(Ok(true))` for tcId 1, whose message is 11 bytes, and `bound steps n − 1` gives `Error(OutOfTime(steps: n − 1))`. The arguments are locals bound outside the scopes. By hand from MEM-30's table: the weight, one step per quantum or part of the message, and nothing admitted. |
 | **ML8** seed round trip | a generation that derives another key than `ML-DSA.KeyGen_internal` from the same `ξ`, a seed-form document `sign` reads otherwise, a signature over another `M′` than the verifier's, or `rnd` not taken from the `Random` | ACVP keyGen tgId 2 tcId 26's `seed`, sealed under `seed(mldsa65)`, through `secret.sign_key_from_seed(MlDsa65, seed, "sign(mldsa65)", mut public)` appends exactly that case's `pk` to `public`. `secret.sign` with that key, `MlDsa65`, a `provide.random_tape` of 32 bytes and a message appends 3309 bytes, which `mldsa65.verify` with that `pk` accepts. For each `valid` case of `mldsa_65_sign_seed_test.json` with a `msg`, no `rnd` and no `ctx` or an empty one, the same steps from `privateSeed` give `publicKey`, and a tape of 32 zero bytes gives `sig` byte for byte; tcId 109, with its `rnd` on the tape, gives its `sig`. The seeds of tcIds 91 to 93, of 0, 31 and 33 bytes, give `Invalid`. |
 
-ML1 to ML7 are cases in `core/core/tests/mldsa65.hirsel`<!-- doc-ref: planned -->, except ML6's ACVP walk, which is in
+ML1 to ML7 are cases in `core/core/tests/mldsa65.hirsel`, except ML6's ACVP walk, which is in
 the Rust tests of the backend module in `hirsel-core-net`. ML1 walks the whole Wycheproof file
 once, and ML2 to ML5 name cases of that walk: a red there names the law its case belongs to,
 and they add no case of their own beyond ML5's two empty carriers. ML8 is in
 `core/std/tests/secret_agree.hirsel`. The core cases take no capability, so the shared walker's
 `--backend all` runs each on the evaluator, Cranelift dev and LLVM release
 ([README](../../core/std/tests/README.md)).
-
-### ML-DSA-65 open items
-
-These values are left open by this rule and fixed by the means each names. Until each is
-fixed, the parts of the laws that depend on it name it symbolically.
-
-- **Backend.** The implementation the kernel module wraps, and its pinned version. The
-  candidates are `libcrux-ml-dsa` and RustCrypto `ml-dsa`; the choice is the one that passes
-  ML1 to ML8 on every engine, ML2 and ML3 first.
-- **Work rows.** The quantum and weight of the `mldsa65.verify` row and of the `secret.sign`
-  with `MlDsa65` row in MEM-30's table, chosen by MEM-30's rule as above. ML7 and the
-  `secret.sign` charge ([TLS-5](tls.md#tls-5-secrets)) take their numbers from them.
 
 ## Argon2id
 
