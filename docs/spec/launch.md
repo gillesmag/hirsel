@@ -2214,7 +2214,8 @@ approval with the executor note and the nesting refusal, and the open line of a 
 allow list, its preview line, its hold on change and the refusal of a change between a recipe
 and `Open`). Of "Open classes", the program side is also built: `places.publish`, `on` and
 `upgrade` and their types over the `places` stream, with the host and the harness answering
-them as for a fixed class. Not built: the template's describe check, the seed of a class
+them as for a fixed class, and `tenants@1`'s part (TEN-2's template on each directory row and
+TEN-8's rollout). Not built: the template's describe check, the seed of a class
 child, the Front's Place route, `retire: Delete` in a class line, and every host part of
 "Open classes".*
 
@@ -2635,6 +2636,11 @@ Every refusal leaves OLD serving on its store, unchanged, with the child on the 
 it had. There is no rollback operation: moving back is an `upgrade` to the earlier
 template, with that template's own migration. Each `upgrade` counts against the
 tenant's deploy rate and answers `Error(Full(Rate))` over it.
+
+A Hub that keeps its children with `tenants@1` records on each directory row the template
+its child was ensured or last moved on, and moves a class's children from one template to
+another with that package's rollout steps
+([TEN-2](tenants.md#ten-2-directories), [TEN-8](tenants.md#ten-8-rollout)).
 
 **A line that narrows.** When an approved deploy leaves an open line with fewer `grants`
 or `package_roots`, the host drops every template that binds a grant or links a root the

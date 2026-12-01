@@ -14,9 +14,10 @@ under which keys, in which state, and how a child proves itself to the Hub.
 | calling `places.ensure` and `places.remove` durably | `tenants@1` (TEN-4) |
 | drift between the directory and the class | `tenants@1` (TEN-5) |
 | a child's credential for calling the Hub | `tenants@1` (TEN-6) |
+| which template each child of an open class runs, and moving it | `tenants@1` (TEN-2, TEN-8) |
 
 The package is pure Hirsel. Its modules are `keys`, `lifecycle`, `directory`, `effects`,
-`reconcile` and `child`. `keys`, `lifecycle` and `child` take no capability but a `Secret`
+`reconcile`, `rollout` and `child`. `keys`, `lifecycle` and `child` take no capability but a `Secret`
 and use no Store. Billing, plans, onboarding flows and the Hub's own credential for calling a
 child are the application's.
 
@@ -59,7 +60,13 @@ share no row.
 pub opaque type Directory: shareable + send
 pub type Row: codec + send {
     entry: lifecycle.Entry,
-    seed: Bytes
+    seed: Bytes,
+    template: Option[places.Template],
+    unmoved: Option[Unmoved]
+}
+pub type Unmoved: codec + send {
+    template: places.Template,
+    refused: places.MoveRefused
 }
 pub type Error: send = Name | SlugTaken | Lifecycle(lifecycle.Invalid) | Store(store.Error)
     | Trigger(runner.triggers.Error)
@@ -69,12 +76,12 @@ pub fn name(dir: Directory) -> String
 pub fn key(id: Bytes, epoch: u32) -> Bytes
 pub fn entry_of(class_key: Bytes) -> Option[(Bytes, u32)]
 pub fn row(tx: store.Tx, dir: Directory, id: Bytes) -> Result[Option[Row], Error]
-pub fn add(mut tx: store.Tx, dir: Directory, id: Bytes, seed: Bytes) -> Result[lifecycle.Effect,
-    Error]
+pub fn add(mut tx: store.Tx, dir: Directory, id: Bytes, seed: Bytes, template: Option[
+    places.Template]) -> Result[lifecycle.Effect, Error]
 pub fn apply(mut tx: store.Tx, dir: Directory, id: Bytes, event: lifecycle.Event) -> Result[
     lifecycle.Effect, Error]
 pub fn reach(tx: store.Tx, dir: Directory, id: Bytes) -> Result[Option[places.Reach], Error]
-pub fn entries(tx: store.Tx, dir: Directory) -> Result[List[(Bytes, lifecycle.Entry)], Error]
+pub fn entries(tx: store.Tx, dir: Directory) -> Result[List[(Bytes, Row)], Error]
 pub fn alias(mut tx: store.Tx, dir: Directory, slug: String, id: Bytes) -> Result[(), Error]
 pub fn unalias(mut tx: store.Tx, dir: Directory, slug: String) -> Result[(), Error]
 pub fn resolve(tx: store.Tx, dir: Directory, slug: String) -> Result[Option[Bytes], Error]
@@ -97,12 +104,20 @@ pub fn resolve(tx: store.Tx, dir: Directory, slug: String) -> Result[Option[Byte
 - **Seed.** `add` records the application's seed bytes. They are part of what the child is
   created with (TEN-6) and are the same bytes on every later `ensure` of that epoch, which
   the platform requires ([Launch, "The seed"](launch.md#place-classes)).
+- **Template.** The row is the only record of which template an entry's child runs. In a
+  directory of an open class ([Launch, "Open classes"](launch.md#open-classes)), `add`
+  takes the template its child is ensured on, and the row names it until a move of the
+  child to another template answers `Ok` (TEN-8). In a directory of a fixed class,
+  whose children all run the class line's template, every row's `template` is `None`.
+  `unmoved` holds the refusal of the last move the child was asked to make, with the
+  template it was asked to move to, until a move answers `Ok`. An entry added again
+  after its removal takes the template `add` names and no refusal.
 - **Slugs.** A slug is a mutable name for an id. `alias` points a slug at an id and answers
   `Error(SlugTaken)` when the slug names another id. A rename is `alias` of the new slug
   and `unalias` of the old one in one transaction. No class key contains a slug, so a
   rename moves no child.
 - `reach` answers the entry's `Reach` only while the entry is `Active`. `entries` answers
-  every entry by id, in ascending order of id.
+  every row by id, in ascending order of id.
 
 ### TEN-3: Lifecycle
 
@@ -173,13 +188,15 @@ pub type Grant: send {
     classes: Map[String, places.Places],
     hub: Secret
 }
-pub type Call: codec + key + send = Ensure(Bytes) | Remove
-pub type Job: codec + key + send {
+pub type Call: codec + send = Ensure(Bytes, Option[places.Template]) | Remove | Upgrade(
+    places.Template, places.Fates)
+pub type Job: codec + send {
     directory: String,
     key: Bytes,
     call: Call
 }
-pub type Answer: codec + send = Reached(places.Reach) | Refused(places.Refused) | Removed
+pub type Answer: codec + send = Reached(places.Reach) | Refused(places.Refused) | Removed | Moved(
+    places.Moved) | Unmoved(places.MoveRefused)
 pub type Ack: codec + send {
     job: Job,
     answer: Answer
@@ -205,7 +222,7 @@ pub fn settle(mut tx: store.Tx, dir: directory.Directory, ack: Ack) -> Result[()
 ```
 
 - **A job names a class key.** `stage` writes `Job(directory, key(id, e), call)`: `Ensure`
-  with the entry's seed bytes for the effect `Ensure(e)`, `Remove` for `Remove(e)`, and
+  with the entry's seed bytes and template for the effect `Ensure(e)`, `Remove` for `Remove(e)`, and
   nothing for `Nothing`. `worker` names the Hub's granted entry that the jobs run on, and
   that entry calls `run` with a body that calls `drive`. The Hub hosts its place with
   `register` in its registration and `allow` on its trigger entries.
@@ -218,16 +235,22 @@ pub fn settle(mut tx: store.Tx, dir: directory.Directory, ack: Ack) -> Result[()
   and `drive` and `census` run there. A transact or query entry never holds `Places`:
   `stage` and `repair` only write jobs, and a Hub that wants a `census` before `repair`
   runs it in a granted entry and passes the keys on.
-- **`Ensure`** calls `places.ensure(p, key, seed)` with the seed of TEN-6. `Created` and
-  `Exists` both answer `Reached(reach)`. **`Remove`** calls `places.remove(p, key)` and
-  answers `Removed`. A refusal answers `Refused(r)`.
+- **`Ensure`** calls `places.ensure(p, key, seed)` with the seed of TEN-6, through
+  `places.on(p, template)` when the row names a template. `Created` and `Exists` both
+  answer `Reached(reach)`. **`Remove`** calls `places.remove(p, key)` and answers
+  `Removed`. A refusal answers `Refused(r)`. **`Upgrade(template, fates)`** calls
+  `places.upgrade(places.on(p, template), key, fates)` and answers `Moved(m)` or
+  `Unmoved(r)` (TEN-8).
 - **The answer is recorded by the fold.** `drive` runs the call as one keyed step and then
   the application's `fold` as one fenced transaction. The fold calls `settle`, which
   applies `Ensured(e, reach)` or `Refused(e, r)` through TEN-3 to the entry
-  `entry_of(key)` names. `Removed`, and any answer to a `Remove`, changes no row.
+  `entry_of(key)` names. `Removed`, and any answer to a `Remove`, changes no row. An
+  answer to an `Upgrade` is recorded as TEN-8 states.
 - **A lost answer is safe.** Both calls change the catalog or do not, and calling again
   with the same arguments is safe ([CAP-5](capabilities.md#cap-5-provider-operations)).
-  A step left in doubt is resolved by making the same call again. `Unavailable` is
+  A step left in doubt is resolved by making the same call again, and an `upgrade` made
+  again joins the same move or answers `Current`
+  ([Launch, "`upgrade`"](launch.md#open-classes)). `Unavailable` is
   recorded as the entry's refusal and the job ends: TEN-5 stages it again.
 - The package keeps no retry timer of its own.
 
@@ -344,3 +367,60 @@ let reach = places.ensure(scoped, directory.key(keys.join([tenant, session]), 1)
 The narrowing is the fence, not the Hub's own argument checking: a session key of another
 tenant answers `Error(Denied)` before any host effect (TEN-1). One approval line per class
 and one directory per class stay the only places where a child is created.
+
+### TEN-8: Rollout
+
+A Hub moves the children of an open class from template `old` to template `new` with a
+**rollout**: steps it calls, each over one page of the children that run `old`. The
+platform has no rollout of an open class ([Launch, "`upgrade`"](launch.md#open-classes)),
+so the Hub decides when each step runs, the fates of each move and what to do with a
+refusal.
+
+```hirsel signatures tenants/rollout
+// package tenants, module rollout
+pub type Page: codec + send {
+    children: List[Bytes],
+    next: Option[places.PlaceKey]
+}
+pub type Step: codec + send {
+    staged: List[Bytes],
+    refused: List[(Bytes, places.MoveRefused)]
+}
+
+pub fn page(grant: effects.Grant, take directory: String, old: places.Template, after: Option[
+    places.PlaceKey]) -> Result[Page, places.Refused] waits
+pub fn step(mut tx: store.Tx, w: effects.Worker, dir: directory.Directory, children: List[Bytes],
+    template: places.Template, fates: places.Fates) -> Result[Step, directory.Error]
+pub fn upgrade(mut tx: store.Tx, w: effects.Worker, dir: directory.Directory, id: Bytes,
+    template: places.Template, fates: places.Fates) -> Result[(), directory.Error]
+```
+
+- **`page`** runs in the granted entry (TEN-4). It reads one page of
+  `places.list(places.on(p, old), after, n)` and answers its class keys, and in `next`
+  where the following page starts, or `None` after the last page.
+- **`step`** is one transaction over a page. For each key whose entry is wanted at the
+  key's epoch and whose row names a template other than `template`, it stages the job
+  `Upgrade(template, fates)` (TEN-4) and answers the key in `staged`. A key no row
+  accounts for is TEN-5's and is skipped.
+- **The answer is settled with the row.** The fold applies the answer to the entry the
+  job's key names, at that epoch, in the transaction that records the step. `Moved` and
+  `Current` make the row name the template and clear its refusal. `Gone` is TEN-3's
+  `Gone`: the entry becomes `Removed`. Any other refusal leaves the row's template and
+  records the refusal with the template in `unmoved`. A move cut between `upgrade` and
+  the fold is made again by the step's retry (TEN-4), and the fold records it once.
+- **A refusal is returned, never retried.** A refusal never holds, and the package never
+  asks a child again by itself. `step` does not stage a child whose row records a
+  refusal of a move to `template`: it answers that entry and its refusal in `refused`.
+  The Hub settles the cause, for example by naming a fate for an `Unsettled` report, and
+  asks again with `upgrade`.
+- **`upgrade`** stages the move of one entry's child to `template`, whatever its row
+  records: a retry after a refusal, or a lazy move of a child the Hub is about to use. It
+  answers `Error(Lifecycle(Unknown))` for an id with no row and
+  `Error(Lifecycle(NotActive))` for an entry that is `Removed`.
+- **Quiescence.** A rollout is done when a pass over every page stages nothing. Then every
+  row of an entry whose child the platform moved names `new`, and `places.list` through
+  `on(p, old)` names only children whose rows hold a refusal, each of which the last pass
+  returned.
+- Steps are bounded by the page, and a rollout resumes from any page: a child moved
+  between two pages is no longer listed on `old`, and a child listed twice is staged
+  twice, which answers `Current`.

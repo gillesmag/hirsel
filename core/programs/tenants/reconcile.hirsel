@@ -71,7 +71,11 @@ pub fn census(grant: effects.Grant, take directory: String) -> Result[List[Bytes
 /// Reads every row, plans against `children` and stages the repair of each drift.
 pub fn repair(mut tx: store.Tx, w: effects.Worker, dir: directory.Directory, children: List[
     Bytes]) -> Result[List[Drift], directory.Error] {
-    let drift = plan(directory.entries(tx, dir)?, children)
+    let mut rows: List[(Bytes, lifecycle.Entry)] = list.new()
+    for (id, saved) in directory.entries(tx, dir)? {
+        list.push(mut rows, (clone(id), clone(saved.entry)))
+    }
+    let drift = plan(rows, children)
     for d in drift {
         match d {
             Missing(id, epoch) => effects.stage(mut tx, w, dir, id, Ensure(epoch))?,

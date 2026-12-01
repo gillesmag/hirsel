@@ -6,16 +6,19 @@ pub type Grant: send {
     hub: Secret
 }
 
-pub type Call: codec + key + send = Ensure(Bytes) | Remove
+pub type Call: codec + send = Ensure(Bytes, Option[places.Template]) | Remove | Upgrade(
+    places.Template, places.Fates)
 
-/// `key` is the class key the call names. `Ensure` carries the application's seed bytes.
-pub type Job: codec + key + send {
+/// `key` is the class key the call names. `Ensure` carries the application's seed bytes and
+/// the entry's template, and `Upgrade` the template to move to and the fates of the move.
+pub type Job: codec + send {
     directory: String,
     key: Bytes,
     call: Call
 }
 
-pub type Answer: codec + send = Reached(places.Reach) | Refused(places.Refused) | Removed
+pub type Answer: codec + send = Reached(places.Reach) | Refused(places.Refused) | Removed | Moved(
+    places.Moved) | Unmoved(places.MoveRefused)
 
 pub type Ack: codec + send {
     job: Job,
@@ -72,7 +75,7 @@ pub fn stage(mut tx: store.Tx, w: Worker, dir: directory.Directory, id: Bytes,
                 return Error(Lifecycle(Unknown))
             }
             schedule(mut tx, w, Job(directory: directory.name(dir), key: directory.key(id, epoch),
-                call: Ensure(clone(saved.seed))))
+                call: Ensure(clone(saved.seed), clone(saved.template))))
         },
         Remove(epoch) => stage_removal(mut tx, w, dir, directory.key(id, epoch)),
     }
@@ -83,16 +86,26 @@ pkg fn stage_removal(mut tx: store.Tx, w: Worker, dir: directory.Directory, key:
     schedule(mut tx, w, Job(directory: directory.name(dir), key: clone(key), call: Remove))
 }
 
+pkg fn stage_move(mut tx: store.Tx, w: Worker, dir: directory.Directory, key: Bytes,
+    template: places.Template, fates: places.Fates) -> Result[(), directory.Error] {
+    schedule(mut tx, w, Job(directory: directory.name(dir), key: clone(key), call: Upgrade(clone(
+        template), clone(fates))))
+}
+
 fn send(grant: Grant, _step: Bytes, take job: Job) -> Result[Answer, ()] waits {
     let Some(class) = map.get(grant.classes, job.directory) else {
         return Ok(Refused(Denied))
     }
     match job.call {
-        Ensure(body) => {
+        Ensure(body, template) => {
             let Ok(seed) = child.seed(grant.hub, job.directory, job.key, body) else {
                 return Ok(Refused(Denied))
             }
-            match places.ensure(class, job.key, seed) {
+            let ensured = match template {
+                Some(t) => places.ensure(places.on(class, t), job.key, seed),
+                None => places.ensure(class, job.key, seed),
+            }
+            match ensured {
                 Ok(Created(reach)) => Ok(Reached(clone(reach))),
                 Ok(Exists(reach)) => Ok(Reached(clone(reach))),
                 Error(why) => Ok(Refused(clone(why))),
@@ -101,6 +114,11 @@ fn send(grant: Grant, _step: Bytes, take job: Job) -> Result[Answer, ()] waits {
         Remove => match places.remove(class, job.key) {
             Ok(()) => Ok(Removed),
             Error(why) => Ok(Refused(clone(why))),
+        },
+        Upgrade(template, fates) => match places.upgrade(places.on(class, template), job.key,
+            fates) {
+            Ok(how) => Ok(Moved(clone(how))),
+            Error(why) => Ok(Unmoved(clone(why))),
         },
     }
 }
@@ -131,16 +149,23 @@ pub fn settle(mut tx: store.Tx, dir: directory.Directory, ack: Ack) -> Result[()
     let Some((id, epoch)) = directory.entry_of(ack.job.key) else {
         return Ok(())
     }
+    if let Upgrade(template, _) = ack.job.call {
+        return match ack.answer {
+            Moved(_) => directory.moved(mut tx, dir, id, epoch, template, None),
+            Unmoved(why) => directory.moved(mut tx, dir, id, epoch, template, Some(clone(why))),
+            _ => Ok(()),
+        }
+    }
     let event: lifecycle.Event = match ack.answer {
         Reached(reach) => match ack.job.call {
-            Ensure(_) => Ensured(epoch, clone(reach)),
-            Remove => return Ok(()),
+            Ensure(_, _) => Ensured(epoch, clone(reach)),
+            _ => return Ok(()),
         },
         Refused(why) => match ack.job.call {
-            Ensure(_) => Refused(epoch, clone(why)),
-            Remove => return Ok(()),
+            Ensure(_, _) => Refused(epoch, clone(why)),
+            _ => return Ok(()),
         },
-        Removed => return Ok(()),
+        _ => return Ok(()),
     }
     match directory.apply(mut tx, dir, id, event) {
         Ok(_) => Ok(()),

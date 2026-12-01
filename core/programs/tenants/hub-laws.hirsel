@@ -297,8 +297,8 @@ fn one_repair_round_through_the_steps_registers_exactly_the_wanted_children(p: p
     let mut db = store.open(tasks, dir, c, r, hub_settings())?
     let h = store.bind_declaration(mut db, Migrate, hub_schema)?
     let added = store.run(mut db, None, h, fn(mut tx, t) -> Result[(), directory.Error] {
-        let _ = directory.add(mut tx, t.sessions, session_id(b"ab", b"s"), b"seed")?
-        let _ = directory.add(mut tx, t.sessions, session_id(b"abc", b"s"), b"seed")?
+        let _ = directory.add(mut tx, t.sessions, session_id(b"ab", b"s"), b"seed", None)?
+        let _ = directory.add(mut tx, t.sessions, session_id(b"abc", b"s"), b"seed", None)?
         Ok(())
     })
     hub_committed(mut db, take added)
@@ -386,4 +386,277 @@ fn one_repair_round_through_the_steps_registers_exactly_the_wanted_children(p: p
     }
     store.close(take inspected)?
     Ok(())
+}
+
+// A template named by its 32 hash bytes, each `tag`.
+fn template_named(tag: u8) -> places.Template {
+    let mut hash: Bytes = list.with_capacity(32)
+    for _ in 0u64 .. 32u64 {
+        list.push(mut hash, tag)
+    }
+    let mut image: Bytes = list.new()
+    let shape: std.codec.Codec[Hash] = std.codec.of()
+    let _ = std.codec.encode(shape, mut image, Hash(hash: take hash))
+    let as_template: std.codec.Codec[places.Template] = std.codec.of()
+    let Ok(template) = std.codec.decode(as_template, image) else {
+        fail("a template could not be named")
+    }
+    take template
+}
+
+// The open class by hand (launch.md "Open classes"): each registered key and the tag of
+// the template its child runs, and the one key whose held runs have no fate.
+type Running {
+    key: Bytes,
+    on: u8
+}
+
+type OpenClass {
+    children: List[Running],
+    held: Bytes
+}
+
+// `list(on(p, template), after, limit)`: the keys on `template` after `after`, ascending.
+fn listed_on(class: OpenClass, template: u8, after: Option[Bytes], limit: u64) -> (List[Bytes],
+    Option[Bytes]) {
+    let mut keys_on: List[Bytes] = list.new()
+    for c in class.children {
+        if c.on == template {
+            let later = match after {
+                Some(a) => list.compare_bytes(c.key, a) == Greater,
+                None => true,
+            }
+            if later {
+                list.push(mut keys_on, clone(c.key))
+            }
+        }
+    }
+    std.list.sort(mut keys_on, fn(x: Bytes, y: Bytes) -> Order {
+        list.compare_bytes(x, y)
+    })
+    if list.len(keys_on) <= limit {
+        return (take keys_on, None)
+    }
+    let mut page: List[Bytes] = list.new()
+    for i in 0u64 .. limit {
+        list.push(mut page, clone(keys_on[i]))
+    }
+    let next: Option[Bytes] = Some(clone(page[limit - 1]))
+    (take page, take next)
+}
+
+// `upgrade(on(p, to), key, fates)` by the table of "`upgrade`": `Current` when the child
+// already runs `to`, `Unsettled` for the held child, and otherwise the move.
+fn moved_on(mut class: OpenClass, key: Bytes, to: u8) -> effects.Answer {
+    if key == class.held {
+        return Unmoved(Unsettled(b"held report"))
+    }
+    let mut out: List[Running] = list.new()
+    let mut answer: effects.Answer = Unmoved(Gone)
+    for c in class.children {
+        if c.key == key {
+            answer = if c.on == to {
+                Moved(Current)
+            } else {
+                Moved(Moved)
+            }
+            list.push(mut out, Running(key: clone(c.key), on: to))
+        } else {
+            list.push(mut out, Running(key: clone(c.key), on: c.on))
+        }
+    }
+    class.children = take out
+    take answer
+}
+
+fn release() -> places.Fates {
+    places.Fates(all: Some(Release), entries: list.new())
+}
+
+fn move_job(key: Bytes, to: places.Template) -> effects.Job {
+    effects.Job(directory: "sessions", key: clone(key), call: Upgrade(clone(to), release()))
+}
+
+fn settle_in(mut db: store.Db, h: Hub, ack: effects.Ack) waits {
+    let inputs: (Hub, effects.Ack) = (clone(h), clone(ack))
+    let settled = store.run(mut db, None, inputs, fn(mut tx, t) -> Result[(), directory.Error] {
+        effects.settle(mut tx, t.0 .sessions, t.1)
+    })
+    hub_committed(mut db, take settled)
+}
+
+fn row_in(mut db: store.Db, h: Hub, id: Bytes) -> directory.Row waits {
+    let inputs: (Hub, Bytes) = (clone(h), clone(id))
+    let read = store.run(mut db, None, inputs, fn(mut tx, t) -> Result[directory.Row,
+        directory.Error] {
+        Ok(option.unwrap(directory.row(tx, t.0 .sessions, t.1)?))
+    })
+    hub_committed(mut db, take read)
+}
+
+fn step_in(mut db: store.Db, h: Hub, page: List[Bytes], to: places.Template) -> rollout.Step waits {
+    let inputs: (Hub, List[Bytes], places.Template) = (clone(h), clone(page), clone(to))
+    let stepped = store.run(mut db, None, inputs, fn(mut tx, t) -> Result[rollout.Step,
+        directory.Error] {
+        rollout.step(mut tx, hub_jobs(t.0 .steps), t.0 .sessions, t.1, t.2, release())
+    })
+    hub_committed(mut db, take stepped)
+}
+
+fn memory_db(r: Random) -> store.Db {
+    let (time, _) = provide.clock(0u64, 0u64)
+    result.unwrap(store.memory(time, r, store.writer_opening(Memory, 268435456,
+        store.default_settings())))
+}
+
+// Binds the Hub's schema and adds each of `ids` on `on`.
+fn hub_with(mut db: store.Db, ids: List[Bytes], on: places.Template) -> Hub waits {
+    let Ok(h) = store.bind_declaration(mut db, Migrate, hub_schema) else {
+        fail("the Hub's schema was refused")
+    }
+    let inputs: (Hub, List[Bytes], places.Template) = (clone(h), clone(ids), clone(on))
+    let added = store.run(mut db, None, inputs, fn(mut tx, t) -> Result[(), directory.Error] {
+        for id in t.1 {
+            let _ = directory.add(mut tx, t.0 .sessions, id, b"seed", Some(clone(t.2)))?
+        }
+        Ok(())
+    })
+    hub_committed(mut db, take added)
+    take h
+}
+
+fn unrefused(row: directory.Row) -> bool {
+    match row.unmoved {
+        None => true,
+        Some(_) => false,
+    }
+}
+
+fn on_template(row: directory.Row, t: places.Template) -> bool {
+    row.template == Some(clone(t))
+}
+
+fn unsettled(why: places.MoveRefused) -> bool {
+    match why {
+        Unsettled(report) => report == b"held report",
+        _ => false,
+    }
+}
+
+/// bug: A rollout leaves a moved child's row naming the template it left, so the Hub ensures or moves it on the wrong template, or it records a refused child as moved, or asks the refused child again on every step without returning why.
+/// oracle: launch.md "Open classes" (`upgrade`'s table) and TEN-8, on a hand-built class: A, B and C run `old`, C's held runs have no fate. After steps until one stages nothing, A's and B's rows name `new`, `list(on(p, old))` holds only C, C's row names `old` with the `Unsettled` refusal, and the last step returns it.
+@test
+fn a_rollout_moves_every_child_but_a_refused_one_and_returns_its_refusal(r: Random) -> Result[(),
+    String] waits {
+    let old = template_named(1u8)
+    let new = template_named(2u8)
+    let a = session_id(b"t", b"a")
+    let b = session_id(b"t", b"b")
+    let c = session_id(b"t", b"c")
+    let mut ids: List[Bytes] = list.new()
+    list.push(mut ids, clone(a))
+    list.push(mut ids, clone(b))
+    list.push(mut ids, clone(c))
+    let mut db = memory_db(r)
+    let h = hub_with(mut db, ids, old)
+    let mut class = OpenClass(children: list.new(), held: directory.key(c, 1))
+    for id in ids {
+        list.push(mut class.children, Running(key: directory.key(id, 1), on: 1u8))
+    }
+    let mut last: List[(Bytes, places.MoveRefused)] = list.new()
+    let mut rounds = 0u64
+    loop {
+        rounds += 1u64
+        require(rounds <= 4u64, "the rollout did not reach quiescence")?
+        let mut staged = 0u64
+        let mut after: Option[Bytes] = None
+        last = list.new()
+        loop {
+            // A page of two, so a round takes two pages.
+            let (page, next) = listed_on(class, 1u8, after, 2u64)
+            let stepped = step_in(mut db, h, page, new)
+            for key in stepped.staged {
+                staged += 1u64
+                let answer = moved_on(mut class, key, 2u8)
+                settle_in(mut db, h, effects.Ack(job: move_job(key, new), answer: take answer))
+            }
+            for refusal in stepped.refused {
+                list.push(mut last, (clone(refusal.0), clone(refusal.1)))
+            }
+            let Some(more) = next else {
+                break
+            }
+            after = Some(clone(more))
+        }
+        if staged == 0u64 {
+            break
+        }
+    }
+    require(on_template(row_in(mut db, h, a), new) && on_template(row_in(mut db, h, b), new),
+        "a moved child's row does not name the new template")?
+    require(unrefused(row_in(mut db, h, a)) && unrefused(row_in(mut db, h, b)),
+        "a moved child's row holds a refusal")?
+    let held = row_in(mut db, h, c)
+    require(on_template(held, old), "the refused child's row does not keep the old template")?
+    let recorded = match held.unmoved {
+        Some(u) => u.template == new && unsettled(u.refused),
+        None => false,
+    }
+    require(recorded, "the refused child's row does not hold its Unsettled refusal")?
+    let (remaining, _) = listed_on(class, 1u8, None, 64u64)
+    let mut only_c: List[Bytes] = list.new()
+    list.push(mut only_c, directory.key(c, 1))
+    require(remaining == only_c, "list(on(p, old)) holds a child other than the refused one")?
+    require(list.len(last) == 1 && last[0].0 == c && unsettled(last[0].1),
+        "the last step did not return the refused child's Unsettled refusal")
+}
+
+/// bug: A move whose answer is lost between `upgrade` and the fold's row write is never recorded, is recorded twice with a different result, or is staged again after it settled, so the Hub sees the child on the template it left.
+/// oracle: launch.md "`upgrade`" (a retried call joins the move or answers `Current`) and TEN-4's fold, by hand: the cut fold leaves the row on `old`; the retry's `Current`, then the first answer replayed, leave it on `new` with no refusal, and no later step stages it.
+@test
+fn a_move_cut_before_its_row_write_settles_once_on_retry(r: Random) -> Result[(), String] waits {
+    let old = template_named(1u8)
+    let new = template_named(2u8)
+    let a = session_id(b"t", b"a")
+    let mut ids: List[Bytes] = list.new()
+    list.push(mut ids, clone(a))
+    let mut db = memory_db(r)
+    let h = hub_with(mut db, ids, old)
+    let key = directory.key(a, 1)
+    let mut class = OpenClass(children: list.new(), held: b"")
+    list.push(mut class.children, Running(key: clone(key), on: 1u8))
+    let (page, _) = listed_on(class, 1u8, None, 64u64)
+    let stepped = step_in(mut db, h, page, new)
+    require(list.len(stepped.staged) == 1 && stepped.staged[0] == key,
+        "the step did not stage the child's move")?
+    let first = moved_on(mut class, key, 2u8)
+    // The cut: the fold's transaction writes the row and never commits.
+    let inputs: (Hub, effects.Ack) = (clone(h), effects.Ack(job: move_job(key, new), answer: clone(
+        first)))
+    let cut = store.run(mut db, None, inputs, fn(mut tx, t) -> Result[(), ()] {
+        let _ = effects.settle(mut tx, t.0 .sessions, t.1)
+        Error(())
+    })
+    let Ok(Aborted(_)) = take cut else {
+        fail("the cut fold committed")
+    }
+    require(on_template(row_in(mut db, h, a), old), "a fold that never committed moved the row")?
+    let again = moved_on(mut class, key, 2u8)
+    let current = match again {
+        Moved(Current) => true,
+        _ => false,
+    }
+    require(current, "the retried move did not answer Current")?
+    settle_in(mut db, h, effects.Ack(job: move_job(key, new), answer: take again))
+    let once = row_in(mut db, h, a)
+    settle_in(mut db, h, effects.Ack(job: move_job(key, new), answer: take first))
+    let twice = row_in(mut db, h, a)
+    require(on_template(once, new) && unrefused(once),
+        "the retried fold did not leave the row on the new template")?
+    require(on_template(twice, new) && unrefused(twice) && twice.entry.epoch == once.entry.epoch &&
+        twice.entry.state == once.entry.state, "the replayed answer changed the settled row")?
+    let later = step_in(mut db, h, page, new)
+    let (left, _) = listed_on(class, 1u8, None, 64u64)
+    require(list.len(later.staged) == 0 && list.len(left) == 0,
+        "the settled child was staged again or still runs the old template")
 }

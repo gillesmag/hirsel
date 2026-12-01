@@ -80,7 +80,7 @@ These goals decide between designs. A rule that would break one of them is wrong
 | [Registry](registry.md) | |
 | [Fleet](fleet.md) | FLT-1 to FLT-10 |
 | [Certs](certs.md) | CERT-1 to CERT-7 |
-| [Tenants](tenants.md) | TEN-1 to TEN-7 |
+| [Tenants](tenants.md) | TEN-1 to TEN-8 |
 | [Compute](compute.md) | COMP-1 to COMP-10 |
 | [Embedding](embed.md) | EMB-1 to EMB-9 |
 | [Core library](core.md) | |
@@ -133,7 +133,7 @@ The [MoQ specification](moq.md) defines the Media over QUIC endpoint and relay o
 The [SFU cascade specification](sfu_cascade.md) defines rooms that span SFU nodes over QUIC links, with a cross-node revocation fence that fails closed under partition (specified, not built; its room directory is a contract with an in-memory fake, and the Store adapter comes later).
 The [Fleet specification](fleet.md) defines single-binary multi-machine orchestration over `objects@1`: the three workload archetypes, `ClaimAuth` + `ORIGIN` move fencing, controller takeover and scoped barriers, dedicated `Directory[K]` Places, proof-ready kernel rules K1–K13, and verification tiers T0–T3.
 The [Certs specification](certs.md) defines `certs@1`, the durable Place that issues and renews the ingress's certificates over ACME: its tables, commit-before-send fencing under the `objects@1` claim, the renewal budget, the three challenges, proof before install and keys at rest under the edge KEK (specified, not built).
-The [Tenants specification](tenants.md) defines the `tenants` package, the toolchain package a Hub keeps its Place-class children with: prefix-free composite keys, one named directory per class, the lifecycle function, the durable `ensure` and `remove` steps, reconciliation over `places.list`, and the credential a child calls its Hub with (built; `tenants@1`, TEN-1 to TEN-7).
+The [Tenants specification](tenants.md) defines the `tenants` package, the toolchain package a Hub keeps its Place-class children with: prefix-free composite keys, one named directory per class, the lifecycle function, the durable `ensure` and `remove` steps, reconciliation over `places.list`, the rollout of an open class's children to a new template, and the credential a child calls its Hub with (built; `tenants@1`, TEN-1 to TEN-8).
 The [Embedding specification](embed.md) defines static libraries, the embedded C ABI, Swift bindings, Apple target records and iOS target availability.
 The [in-process code loading specification](packing.md) defines how a pack host installs compiled Hirsel code while it runs: the `.hirsel-mod` v1 artifact, the out-of-process capped `Compiler` service, the write-xor-execute code slab, the counted `Code[F]` handle with `activate`, the closed import mask, the PC table, the hot context line and fused scope rows (PACK-1 to PACK-17).
 The [Compute specification](compute.md) defines the `compute@1` worker, credit desk and dispatcher reducers for Archetype C.

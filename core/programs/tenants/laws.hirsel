@@ -373,8 +373,8 @@ fn sessions(mut d: store.Declare) -> Result[directory.Directory, store.Error] {
 }
 
 fn refused_gone(key: Bytes) -> effects.Ack {
-    effects.Ack(job: effects.Job(directory: "sessions", key: clone(key), call: Ensure(b"seed")),
-        answer: Refused(Gone))
+    effects.Ack(job: effects.Job(directory: "sessions", key: clone(key), call: Ensure(b"seed",
+        None)), answer: Refused(Gone))
 }
 
 fn state_of(tx: store.Tx, dir: directory.Directory, id: Bytes) -> Result[(u32, lifecycle.State),
@@ -394,8 +394,8 @@ fn an_answer_settles_the_entry_and_epoch_its_key_names(r: Random) -> Result[(), 
     let done = store.run(mut db, None, dir, fn(mut tx, d) -> Result[(), directory.Error] {
         let a = tenant(0)
         let b = tenant(1)
-        if directory.add(mut tx, d, a, b"seed")? != (Ensure(1) : lifecycle.Effect) || directory.add(
-            mut tx, d, b, b"seed")? != (Ensure(1) : lifecycle.Effect) {
+        if directory.add(mut tx, d, a, b"seed", None)? != (Ensure(1) : lifecycle.Effect) ||
+            directory.add(mut tx, d, b, b"seed", None)? != (Ensure(1) : lifecycle.Effect) {
             fail("a new entry does not ask for its first child")
         }
         let first = directory.key(a, 1)
@@ -404,8 +404,8 @@ fn an_answer_settles_the_entry_and_epoch_its_key_names(r: Random) -> Result[(), 
             1u32, (Creating : lifecycle.State)) {
             fail("Gone for A's key did not remove A alone")
         }
-        if directory.add(mut tx, d, a, b"seed")? != (Ensure(2) : lifecycle.Effect) || directory.key(
-            a, 2) == first {
+        if directory.add(mut tx, d, a, b"seed", None)? != (Ensure(2) : lifecycle.Effect) ||
+            directory.key(a, 2) == first {
             fail("A added again does not take a new epoch and key")
         }
         effects.settle(mut tx, d, refused_gone(first))?

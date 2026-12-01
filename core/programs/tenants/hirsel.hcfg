@@ -9,6 +9,7 @@ pkg_v1.Package(
         ("directory.hirsel", "directory"),
         ("effects.hirsel", "effects"),
         ("reconcile.hirsel", "reconcile"),
+        ("rollout.hirsel", "rollout"),
     ],
     dependencies: [
         ("std", Toolchain(package: "std", major: 1, authority: [])),

@@ -6,9 +6,20 @@ pub opaque type Directory: shareable + send {
     slugs: store.Table[String, Bytes]
 }
 
+/// `template` is the template the child was ensured or last moved on, and `None` only in
+/// a directory of a fixed class, whose children run the class line's template. `unmoved`
+/// is the refusal of the last move the entry's child was asked to make (TEN-8).
 pub type Row: codec + send {
     entry: lifecycle.Entry,
-    seed: Bytes
+    seed: Bytes,
+    template: Option[places.Template],
+    unmoved: Option[Unmoved]
+}
+
+/// A refused move: the template the child was asked to move to and the platform's answer.
+pub type Unmoved: codec + send {
+    template: places.Template,
+    refused: places.MoveRefused
 }
 
 pub type Error: send = Name | SlugTaken | Lifecycle(lifecycle.Invalid) | Store(store.Error)
@@ -74,21 +85,24 @@ pub fn row(tx: store.Tx, dir: Directory, id: Bytes) -> Result[Option[Row], Error
 }
 
 fn write(mut tx: store.Tx, dir: Directory, id: Bytes, take prior: Option[lifecycle.Entry],
-    event: lifecycle.Event, seed: Bytes) -> Result[lifecycle.Effect, Error] {
+    event: lifecycle.Event, seed: Bytes, template: Option[places.Template], unmoved: Option[
+    Unmoved]) -> Result[lifecycle.Effect, Error] {
     let next = lifecycle.step(take prior, event) ?=> Lifecycle
-    store.put(mut tx, dir.rows, id, Row(entry: clone(next.entry), seed: clone(seed))) ?=> Store
+    store.put(mut tx, dir.rows, id, Row(entry: clone(next.entry), seed: clone(seed),
+        template: clone(template), unmoved: clone(unmoved))) ?=> Store
     Ok(clone(next.effect))
 }
 
 /// Adds entry `id`, or adds it again after its removal at the next epoch. `seed` is the
-/// application's part of the child's seed (TEN-6).
-pub fn add(mut tx: store.Tx, dir: Directory, id: Bytes, seed: Bytes) -> Result[lifecycle.Effect,
-    Error] {
+/// application's part of the child's seed (TEN-6), and `template` the template of an open
+/// class its child is ensured on, `None` in a directory of a fixed class.
+pub fn add(mut tx: store.Tx, dir: Directory, id: Bytes, seed: Bytes, template: Option[
+    places.Template]) -> Result[lifecycle.Effect, Error] {
     let prior: Option[lifecycle.Entry] = match row(tx, dir, id)? {
         Some(saved) => Some(clone(saved.entry)),
         None => None,
     }
-    write(mut tx, dir, id, take prior, Add, seed)
+    write(mut tx, dir, id, take prior, Add, seed, template, None)
 }
 
 /// Applies any other event to entry `id`. The caller schedules the effect (TEN-4).
@@ -100,7 +114,34 @@ pub fn apply(mut tx: store.Tx, dir: Directory, id: Bytes, event: lifecycle.Event
     let Some(saved) = row(tx, dir, id)? else {
         return Error(Lifecycle(Unknown))
     }
-    write(mut tx, dir, id, Some(clone(saved.entry)), event, saved.seed)
+    write(mut tx, dir, id, Some(clone(saved.entry)), event, saved.seed, saved.template,
+        saved.unmoved)
+}
+
+/// Records the answer to a move of entry `id`'s child at `epoch` to `template` (TEN-8): the
+/// row names `template` after `Ok`, keeps its template and holds the refusal after any
+/// other, and `Gone` is TEN-3's `Gone`. An answer for another epoch, or for an entry that
+/// is `Removed`, changes nothing.
+pkg fn moved(mut tx: store.Tx, dir: Directory, id: Bytes, epoch: u32, template: places.Template,
+    answer: Option[places.MoveRefused]) -> Result[(), Error] {
+    let Some(saved) = row(tx, dir, id)? else {
+        return Ok(())
+    }
+    if saved.entry.epoch != epoch || !lifecycle.wanted(saved.entry) {
+        return Ok(())
+    }
+    let (held, unmoved): (Option[places.Template], Option[Unmoved]) = match answer {
+        None => (Some(clone(template)), None),
+        Some(Gone) => {
+            let _ = apply(mut tx, dir, id, Refused(epoch, Gone))?
+            return Ok(())
+        },
+        Some(why) => (clone(saved.template), Some(Unmoved(template: clone(template), refused: clone(
+            why)))),
+    }
+    store.put(mut tx, dir.rows, id, Row(entry: clone(saved.entry), seed: clone(saved.seed),
+        template: take held, unmoved: take unmoved)) ?=> Store
+    Ok(())
 }
 
 /// The entry's `Reach`, only while it is `Active`.
@@ -114,12 +155,12 @@ pub fn reach(tx: store.Tx, dir: Directory, id: Bytes) -> Result[Option[places.Re
     Ok(clone(saved.entry.reach))
 }
 
-/// Every entry of the directory by id, in ascending id order.
-pub fn entries(tx: store.Tx, dir: Directory) -> Result[List[(Bytes, lifecycle.Entry)], Error] {
-    let mut out: List[(Bytes, lifecycle.Entry)] = list.new()
+/// Every row of the directory by id, in ascending id order.
+pub fn entries(tx: store.Tx, dir: Directory) -> Result[List[(Bytes, Row)], Error] {
+    let mut out: List[(Bytes, Row)] = list.new()
     let mut rows = store.range(tx, dir.rows, Unbounded, Unbounded) ?=> Store
     while let Some((id, saved)) = store.next_in(tx, mut rows) ?=> Store {
-        list.push(mut out, (clone(id), clone(saved.entry)))
+        list.push(mut out, (clone(id), clone(saved)))
     }
     Ok(take out)
 }
