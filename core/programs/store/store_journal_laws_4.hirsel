@@ -1239,3 +1239,54 @@ fn seq_journal_boundary(tasks: Tasks, root: Dir, c: Clock, r: Random) -> Result[
     }
     Ok(())
 }
+
+// A body that puts one `size`-byte value, built inside the body's byte bound.
+fn sized_put(db: Db, complete: Completion, t: Table[u64, Bytes], size: u64, n: u64) -> bool {
+    let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
+    let drafted = draft_call(db, complete, next_call_info(db), Plan(n_e: n, s_e: 1073741824,
+        reply_max: 64), None, no_pins, scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
+        let mut value: Bytes = list.with_capacity(size)
+        for _ in 0u64 .. size {
+            list.push(mut value, 7u8)
+        }
+        match put(mut tx, t, 1u64, value) {
+            Ok(()) => Ok(types.key_word(0)),
+            Error(_) => Error(types.key_word(1)),
+        }
+    })
+    match drafted.stage {
+        Ran(tx) => match tx.value {
+            Ok(_) => true,
+            _ => false
+        },
+        _ => false,
+    }
+}
+
+// STORE "A put's bytes": a put of a v-byte value encodes its row into one
+// buffer of the row's exact length, so the body peaks near 2·v: the value and
+// its row. At n = 5·v/2 the put returns; a row grown by doubling peaks near
+// 3.25·v and is refused there. At n = 2·v the value and its v + 6-byte row
+// cannot both fit, so the encoding is charged to the body's bound.
+pub fn law_put_row_presized(c: Clock) -> bool waits {
+    let mut db = test_db(c, 1073741824)
+    result.unwrap(law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes()))
+    let t = result.unwrap(table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes()))
+    let key = types.key_word(31)
+    let stream = law_stream_name(key, keyed_time(db))
+    let Admitted(take complete) = result.unwrap(admit(mut db, stream, 0, request_digest(key,
+        key))) else {
+        return false
+    }
+    let v = 262144u64
+    sized_put(db, complete, t, v, v * 5 / 2) && !sized_put(db, complete, t, v, v * 2)
+}
+
+@test
+fn test_put_row_presized(c: Clock) -> Result[(), ()] waits {
+    if law_put_row_presized(c) {
+        Ok(())
+    } else {
+        Error(())
+    }
+}

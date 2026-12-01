@@ -174,15 +174,12 @@ fn apply_edits[Event: inert + shareable + send](mut tx: TxState[Event],
 // A returned Error leaves all roots, accounting and issued IDs untouched.
 pub fn encoded_row[V](schema: u16, codec: std.codec.Codec[V], v: V) -> Result[Bytes,
     types.Failure] {
-    // The schema tag and the codec's least length, so a fixed-width value encodes without growing.
+    // The schema tag and the value's exact encoded length, counted without
+    // allocating, so the row is one buffer and a put peaks at the value plus
+    // its encoding (about 2·v) rather than a growing buffer's copies.
+    let size = 2 + (std.codec.encoded_len(codec, v) ?=> |_| Limit(Value))
     let mut raw: Bytes = list.new()
-    let least = 2 + std.codec.least(codec)
-    let hint = if least <= 32 {
-        least * 2
-    } else {
-        least
-    }
-    types.capacity(bytebuf.try_reserve_hint(mut raw, least, hint))?
+    types.capacity(list.try_reserve(mut raw, size))?
     types.capacity(format.le(mut raw, int.widen(schema), 2))?
     std.codec.encode(codec, mut raw, v) ?=> |_| Limit(Value)
     Ok(take raw)
