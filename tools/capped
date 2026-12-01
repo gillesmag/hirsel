@@ -13,7 +13,8 @@ report names the mechanism that applied. The command sees the same
 HIRSEL_MEMORY_LIMIT and HIRSEL_JOBS, so a hirsel binary's own guard (crates/hirsel-guard) caps itself identically.
 Runs share numbered slots: available memory divided by the command's cap at
 startup, clamped to 1..8, or HIRSEL_CAPPED_SLOTS. Available memory is the
-tightest visible cgroup memory.max minus memory.current, or MemAvailable when
+tightest visible cgroup memory.max minus memory.current plus its reclaimable
+file page cache (memory.stat inactive_file + active_file), or MemAvailable when
 no finite cgroup limit is visible. --long uses a separate single slot. Waiters are
 served in arrival order, and a checkout holding 3 slots is passed over while
 another checkout waits. Queued runs report holders and their wait. At exit it prints the scope's peak memory, wall time and exit status to stderr. A run that reaches
@@ -94,13 +95,19 @@ def mib(count: int) -> str:
 
 
 def available_memory() -> int:
+    """The tightest cgroup headroom: memory.max minus memory.current plus the
+    file page cache (inactive_file + active_file in memory.stat), which the
+    kernel reclaims on demand. Shmem and tmpfs stay counted as used (they are
+    swap-backed, on the anon LRU), and slab_reclaimable stays out."""
     headroom = []
     for group in cgroup_ancestors():
         try:
             maximum = (group / 'memory.max').read_text().strip()
             if maximum != 'max':
-                headroom.append(int(maximum) - int((group / 'memory.current').read_text()))
-        except (OSError, ValueError):
+                stat = dict(line.split() for line in (group / 'memory.stat').read_text().splitlines())
+                headroom.append(int(maximum) - int((group / 'memory.current').read_text())
+                                + int(stat['inactive_file']) + int(stat['active_file']))
+        except (OSError, ValueError, KeyError):
             continue
     if headroom:
         return min(headroom)

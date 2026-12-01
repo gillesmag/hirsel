@@ -339,6 +339,18 @@ with slot(Path(sys.argv[2]), 1, ['crashed']):
             with patch.object(Path, 'read_text', side_effect=OSError):
                 self.assertEqual(capped.slot_count(1 << 30, {}), 1)
 
+    def test_cgroup_headroom_counts_the_file_page_cache_as_free(self):
+        group = self.root / 'cgroup'
+        group.mkdir()
+        (group / 'memory.max').write_text(f'{120 << 30}\n')
+        (group / 'memory.current').write_text(f'{114 << 30}\n')
+        (group / 'memory.stat').write_text(
+            f'anon {80 << 30}\nfile {30 << 30}\nshmem {5 << 30}\ninactive_file {20 << 30}\n'
+            f'active_file {1 << 30}\nslab_reclaimable {9 << 30}\n')
+        # 120 - 114 + 20 + 1 GiB: shmem stays used, slab_reclaimable stays out.
+        with patch.object(capped, 'cgroup_ancestors', return_value=[group]):
+            self.assertEqual(capped.available_memory(), 27 << 30)
+
     def test_slot_override_is_not_clamped_or_dependent_on_meminfo(self):
         with patch.object(Path, 'read_text', side_effect=AssertionError('must not read meminfo')):
             for count in ('1', '12'):
