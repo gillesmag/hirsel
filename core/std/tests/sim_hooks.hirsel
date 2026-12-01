@@ -59,3 +59,113 @@ fn message_hold_and_clock_pause(tasks: Tasks) -> bool waits {
     }
     repro == "sim seed 34; pause clock 0 [10, 30); hold \"move\" 1->0 until \"takeover\""
 }
+
+// Rates per seed, in Fault order (eio, sync_unknown, corrupt, misdirect,
+// lost_write, rot), computed by a separate SplitMix64 reference of the
+// documented draw. Over these seeds each kind is both on and off.
+const SWARM_RATES: Inline[Inline[u64, 6], 16] =[[500, 0, 0, 0, 0, 0],[750, 500, 0, 4, 0, 0],[750,
+    1000, 0, 4, 0, 0],[0, 250, 0, 0, 0, 4],[0, 500, 0, 2, 0, 4],[0, 0, 0, 4, 0, 0],[500, 0, 8, 0, 0,
+    0],[0, 750, 0, 0, 0, 0],[750, 750, 0, 2, 0, 4],[1000, 0, 0, 8, 0, 1],[0, 0, 8, 8, 2, 0],[0, 750,
+    0, 0, 0, 0],[1000, 0, 2, 0, 0, 4],[500, 500, 2, 2, 0, 4],[0, 0, 2, 0, 4, 0],[1000, 250, 0, 8, 0,
+    0]]
+
+fn swarm_rates(s: sim.world.Swarm) -> Inline[u64, 6] {
+    [s.eio, s.sync_unknown, s.writes.corrupt, s.writes.misdirect, s.writes.lost_write, s.rest.rot]
+}
+
+fn all_faults() -> List[sim.world.Fault] {
+    let mut kinds: List[sim.world.Fault] = list.new()
+    list.push(mut kinds, Eio)
+    list.push(mut kinds, SyncUnknown)
+    list.push(mut kinds, Corrupt)
+    list.push(mut kinds, Misdirect)
+    list.push(mut kinds, LostWrite)
+    list.push(mut kinds, Rot)
+    take kinds
+}
+
+// The bug: a swarm config not reproducible from its seed, a fault kind the
+// swarm never turns off (or never on), or a kind a harness excluded that
+// still turns on.
+// expect: run sim_swarm_from_seed() = true
+fn sim_swarm_from_seed() -> bool {
+    let mut on: Inline[bool, 6] =[false, false, false, false, false, false]
+    let mut off: Inline[bool, 6] =[false, false, false, false, false, false]
+    let mut writes_only: List[sim.world.Fault] = list.new()
+    list.push(mut writes_only, Corrupt)
+    for seed in 0u64 .. 16 {
+        let want = SWARM_RATES[seed]
+        let got = swarm_rates(sim.world.swarm(seed, all_faults()))
+        let again = swarm_rates(sim.world.swarm(seed, all_faults()))
+        let narrow = swarm_rates(sim.world.swarm(seed, writes_only))
+        for i in 0u64 .. 6 {
+            if got[i] != want[i] || again[i] != want[i] {
+                return false
+            }
+            let kept = if i == 2 {
+                want[i]
+            } else {
+                0
+            }
+            if narrow[i] != kept {
+                return false
+            }
+            on[i] = on[i] || want[i] != 0
+            off[i] = off[i] || want[i] == 0
+        }
+    }
+    for i in 0u64 .. 6 {
+        if !on[i] || !off[i] {
+            return false
+        }
+    }
+    true
+}
+
+// A client retries one request until it succeeds. During the fault phase a
+// drawn fault sets its fault flag and the request fails while the flag is
+// set. A correct client clears the flag on a fault-free attempt; the broken
+// one never does, which the fault phase cannot tell from a fault that keeps
+// coming.
+fn retry_liveness(clears: bool) -> Result[(), String] {
+    let mut p = sim.world.plan(5)
+    let mut faulting = false
+    for _ in 0u64 .. 16 {
+        if sim.world.pick(mut p, 2) == 0 {
+            faulting = true
+        } else if clears {
+            faulting = false
+        }
+    }
+    if !faulting {
+        faulting = true
+    }
+    let mut l = sim.world.liveness(8)
+    for _ in 0u64 .. 64 {
+        sim.world.tick(mut l)?
+        if !faulting {
+            return Ok(())
+        }
+        if clears {
+            faulting = false
+            sim.world.progress(mut l, "a fault-free attempt cleared the fault flag")
+        }
+    }
+    Error("unreachable: the budget ends the loop first")
+}
+
+// The bug: a retry loop that never stops once faults stop, hidden by the
+// fault phase. The liveness phase fails it, naming the budget.
+// expect: run sim_liveness_catches_stuck_retry() = true
+fn sim_liveness_catches_stuck_retry() -> bool {
+    let fixed = match retry_liveness(true) {
+        Ok(()) => true,
+        Error(_) => false
+    }
+    let stuck = match retry_liveness(false) {
+        Error(text) => string.starts_with(text,
+            "liveness: not converged within 8 fault-free steps; last progress at step 0: start"),
+        Ok(()) => false
+    }
+    fixed && stuck
+}

@@ -783,21 +783,7 @@ fn csim_backup(mut db: Db, tasks: Tasks, c: Clock, r: Random, root: Dir, options
 }
 
 fn csim_mount_plan(plan: CsimPlan, world_seed: u64, epoch: u64) -> std.sim.world.Plan {
-    let seed = std.prop.world_seed(world_seed, 100 + epoch)
-    let mut p = std.sim.world.plan(seed)
-    std.sim.world.set_write_faults(mut p, plan.faults)
-    std.sim.world.set_rest_faults(mut p, plan.rest)
-    let mut g = std.rand.new(seed, 0x9e3779b97f4a7c15)
-    if plan.script_permille > 0 && std.rand.below(mut g, 1000) < plan.script_permille {
-        let site = std.rand.below(mut g, 400)
-        let fault: std.sim.world.Fault = if std.rand.below(mut g, 2) == 0 {
-            Eio
-        } else {
-            SyncUnknown
-        }
-        std.sim.world.script(mut p, site, fault)
-    }
-    take p
+    std.sim.world.swarm_plan(plan.swarm, std.prop.world_seed(world_seed, 100 + epoch), 400)
 }
 
 fn csim_case(take case: std.prop.Case[CsimPlan]) -> Result[(), String] waits {
@@ -818,8 +804,9 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTr
     let std.prop.Case(value: take plan, world_seed, tasks, ..) = take case
     let (c, _hand) = provide.clock(0, 0)
     let r = provide.random(world_seed)
-    let write_faults = plan.faults.corrupt + plan.faults.misdirect + plan.faults.lost_write +
-        plan.rest.rot > 0
+    let s = plan.swarm
+    let write_faults = std.sim.world.swarm_on(s, Corrupt) || std.sim.world.swarm_on(s, Misdirect) ||
+        std.sim.world.swarm_on(s, LostWrite) || std.sim.world.swarm_on(s, Rot)
     let mut st = CsimState(history: list.new(), held: list.new(), tiered: 0, write_faults,
         damage_seen: false, tap: None, ev: csim_evidence(int.widen(plan.options.group_commits)),
         floor: 0, tiered_names: map.new(), faulted: false, stats: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -850,7 +837,11 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTr
     while !done forever {
         epoch += 1
         if epoch > CSIM_STEPS + 16 {
-            return Error(csim_fail(st, "the store never reopened"))
+            // The swarm's faults can keep every mount from reopening. The
+            // fault phase ends here and the liveness phase, with faults off,
+            // must converge.
+            let _ = std.prop.sometimes("crash sim fault phase ran out of mounts", true)
+            break
         }
         let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) =
             channel.new(CSIM_TAP)
@@ -954,10 +945,13 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTr
                             csim_ack(mut st)
                             st.note = string.from("final reopen")
                             let final_mark = list.len(st.ev.journal)
-                            let final_dir = host.open_dir(root, "s") ?=> |_| csim_fail(st,
-                                "open_dir failed")
-                            let final_open = open_funded(tasks, final_dir, c, r, clone(
-                                plan.options))
+                            // A delivered EIO can reach open_dir too; the
+                            // open's excuses below cover it.
+                            let final_open = match host.open_dir(root, "s") {
+                                Ok(final_dir) => open_funded(tasks, final_dir, c, r, clone(
+                                    plan.options)),
+                                Error(e) => Error(Io(e)),
+                            }
                             csim_drain(mut st)
                             match take final_open {
                                 Ok(take reopened) => {
@@ -1035,6 +1029,8 @@ fn csim_run_outcomes(take case: std.prop.Case[CsimPlan], take trace: Option[RtTr
     }
     if terminal {
         let _ = std.prop.sometimes("crash sim damage ended the run", true)
+    } else {
+        csim_liveness(tasks, c, r, take image, world_seed, plan.options, rows, mut st)?
     }
     Ok((replace(mut st.trace, None), st.outcomes))
 }
@@ -1893,11 +1889,9 @@ fn csim_seed(tasks: Tasks, seed_grant: Env, seed: u64) -> Result[(), ()] waits {
 }
 
 // The quick tier: every corpus seed (store_crash_sim_corpus.hirsel), then
-// the fixed seeds below. They are the seeds of 0..199 that pass on main at
-// 9bb3746a; the rest hit the open failures listed in the store-swarm-sim
-// report (a Cold edge with no pack inventory, restore Unsupported(0x0023)
-// after Tiered and back, Io(Closed) after a reopen). Add those seeds back
-// when their fixes land. With --seed (nightly-vopr.sh, the soak tier) the
+// the fixed seeds below. They were the seeds of 0..199 that passed on main at
+// 9bb3746a, and all of them pass with the per-seed swarm draw; the seeds left
+// out may pass now too. With --seed (nightly-vopr.sh, the soak tier) the
 // test runs that one seed.
 const CSIM_QUICK: Inline[u64, 166] =[0, 1, 2, 3, 4, 5, 8, 9, 10, 12, 13, 14, 15, 16, 17, 18, 19, 21,
     22, 23, 24, 25, 27, 29, 30, 32, 33, 34, 35, 36, 38, 39, 40, 41, 42, 43, 44, 45, 46, 48, 50, 51,

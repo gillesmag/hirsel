@@ -254,6 +254,127 @@ pub fn rest_fault(mut p: Plan) -> bool {
     p.rest.rot != 0 && pick(mut p, 10000) < p.rest.rot
 }
 
+/// One seed's fault mix (swarm testing, Groce et al. 2012): which fault kinds
+/// are on and how often. `swarm` makes it as a pure function of its seed, so
+/// the seed reproduces it. `eio` and `sync_unknown` are chances per 1,000
+/// mounts that a plan from `swarm_plan` holds that one-shot fault at a
+/// drawn site; `writes` and `rest` are the plan's rates. A zero is off.
+pub type Swarm: send {
+    seed: u64,
+    eio: u64,
+    sync_unknown: u64,
+    writes: WriteFaults,
+    rest: RestFaults
+}
+
+fn kind_index(f: Fault) -> u64 {
+    match f {
+        Eio => 0,
+        SyncUnknown => 1,
+        Corrupt => 2,
+        Misdirect => 3,
+        LostWrite => 4,
+        Rot => 5
+    }
+}
+
+/// Draws the swarm for `seed` over the kinds a harness's oracles can excuse.
+/// Each of the six kinds, in `Fault` order, is on with chance 1/2 and then
+/// takes one of four rates; a kind outside `kinds` stays off but still
+/// consumes its draws, so a kind's setting depends only on the seed.
+pub fn swarm(seed: u64, kinds: List[Fault]) -> Swarm {
+    let mut wanted: Inline[bool, 6] =[false, false, false, false, false, false]
+    for f in kinds {
+        wanted[kind_index(f)] = true
+    }
+    let mut p = plan(seed)
+    let mut rates: Inline[u64, 6] =[0, 0, 0, 0, 0, 0]
+    for i in 0u64 .. 6 {
+        let on = pick(mut p, 2) == 1
+        let level = pick(mut p, 4)
+        if on && wanted[i] {
+            // Per 1,000 mounts for the one-shot kinds, per 10,000 for rates.
+            rates[i] = if i < 2 {
+                250 * (level + 1)
+            } else {
+                1u64 << level
+            }
+        }
+    }
+    Swarm(seed, eio: rates[0], sync_unknown: rates[1], writes: WriteFaults(corrupt: rates[2],
+        misdirect: rates[3], lost_write: rates[4]), rest: RestFaults(rot: rates[5]))
+}
+
+/// Whether the swarm turns `f` on.
+pub fn swarm_on(s: Swarm, f: Fault) -> bool {
+    let rate = match f {
+        Eio => s.eio,
+        SyncUnknown => s.sync_unknown,
+        Corrupt => s.writes.corrupt,
+        Misdirect => s.writes.misdirect,
+        LostWrite => s.writes.lost_write,
+        Rot => s.rest.rot
+    }
+    rate != 0
+}
+
+/// Appends `swarm <seed> eio=.. sync_unknown=.. corrupt=.. misdirect=..
+/// lost_write=.. rot=..`.
+pub fn show_swarm(s: Swarm, mut out: String) {
+    string.push(mut out,
+        "swarm \(s.seed) eio=\(s.eio) sync_unknown=\(s.sync_unknown) corrupt=\(s.writes.corrupt) misdirect=\(s.writes.misdirect) lost_write=\(s.writes.lost_write) rot=\(s.rest.rot)")
+}
+
+/// A plan from `seed` with the swarm's rates. With chance `eio` (then
+/// `sync_unknown`) per 1,000 it also holds that one-shot fault at a site in
+/// [0, sites), drawn from a stream apart from the plan's own.
+pub fn swarm_plan(s: Swarm, seed: u64, sites: u64) -> Plan {
+    let mut p = plan(seed)
+    set_write_faults(mut p, s.writes)
+    set_rest_faults(mut p, s.rest)
+    let mut g = plan(mix(seed ^ 0x737761726d))
+    let oneshots: Inline[(u64, Fault), 2] =[(s.eio, Eio), (s.sync_unknown, SyncUnknown)]
+    for (chance, f) in oneshots {
+        if chance != 0 && pick(mut g, 1000) < chance {
+            assert(sites != 0)
+            script(mut p, pick(mut g, sites), f)
+        }
+    }
+    take p
+}
+
+/// The fault-free convergence phase that follows a fault phase. The harness
+/// turns every fault off, then calls `tick` before each step and `progress`
+/// at each point the system moves forward, until it reaches its converged
+/// condition.
+pub type Liveness: send {
+    budget: u64,
+    steps: u64,
+    // The step and name of the last progress point.
+    at: u64,
+    point: String
+}
+
+pub fn liveness(budget: u64) -> Liveness {
+    Liveness(budget, steps: 0, at: 0, point: string.from("start"))
+}
+
+pub fn progress(mut l: Liveness, point: String) {
+    l.at = l.steps
+    l.point = string.from(point)
+}
+
+/// Takes one step of the budget, or fails with `liveness:` naming the budget
+/// and the last progress point once it is spent.
+pub fn tick(mut l: Liveness) -> Result[(), String] {
+    if l.steps >= l.budget {
+        return Error(
+            "liveness: not converged within \(l.budget) fault-free steps; last progress at step \(l.at): \(l.point)")
+    }
+    l.steps += 1
+    Ok(())
+}
+
 /// Moves the decision stream and its faults to a server. Future world draws
 /// start from a new stream derived from the current one.
 pub fn detach(mut w: World) -> Plan {

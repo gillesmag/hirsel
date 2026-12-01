@@ -74,10 +74,10 @@ fn csim_config(seed: u64) -> std.prop.Config {
 // A passing run that never reached its outcome is red here. Each row replays
 // one seed through csim_draw and the ordinary oracles, then requires the
 // outcomes in its mask.
-// Production rows: a seed whose plan has no write fault, no rot and no
-// scripted fault, then the CO_* bits it reaches. Each replays with --seed on
+// Production rows: a seed's drawn plan with its swarm off, then the CO_*
+// bits it reaches. Each replays with --seed on
 // test_store_crash_sim.
-const CSIM_GATES: Inline[(u64, u64), 5] =[(24, 2), (20, 8), (78, 10), (145, 11), (127, 27)]
+const CSIM_GATES: Inline[(u64, u64), 5] =[(5, 2), (6, 8), (78, 10), (127, 11), (151, 27)]
 
 // A historic failure or a rare outcome as a skeleton: the steps it needs, in
 // order, with drawn steps around them that keep its preconditions.
@@ -97,12 +97,10 @@ const CSIM_SHAPE_SEEDS: Inline[u64, 3] =[7, 96, 145]
 // D6SuffixLoss seeds whose damage lands in an acknowledged frame. A
 // corrupted group write restarts at the tail's 4096-byte block, so it can
 // damage an older acknowledged frame than the ones it appends.
-const CSIM_D6_SEEDS: Inline[u64, 6] =[6, 9, 15, 16, 22, 28]
+const CSIM_D6_SEEDS: Inline[u64, 6] =[0, 2, 6, 15, 22, 28]
 
 // ScrubRepair seeds whose rot lands in a listed pack before the scrub step.
-// In 17 and 25 the reopen then reads that pack, so a cut that left it listed
-// fails clause (d)'s Corrupt excuse even without the second tour.
-const CSIM_REPAIR_SEEDS: Inline[u64, 3] =[17, 25, 3]
+const CSIM_REPAIR_SEEDS: Inline[u64, 3] =[17, 20, 3]
 
 fn csim_skeleton(shape: CsimShape) -> List[CsimSlot] {
     let mut slots: List[CsimSlot] = list.new()
@@ -129,7 +127,7 @@ fn csim_skeleton(shape: CsimShape) -> List[CsimSlot] {
         },
         // D6 (STORE-SPEC 3.4): acknowledged commits, one frame each, on a disk
         // that corrupts one write in ten or more, then a power cut. csim_draw's
-        // own rates are at most 7 in 10,000 writes, too few to pin a D6 seed.
+        // swarm rates are at most 8 in 10,000 writes, too few to pin a D6 seed.
         D6SuffixLoss => {
             list.push(mut slots, Around(0, 5))
             list.push(mut slots, Needs(CS_DURABLE, 0, 0))
@@ -156,23 +154,22 @@ fn csim_skeleton(shape: CsimShape) -> List[CsimSlot] {
     take slots
 }
 
-// The drawn plan with a skeleton's steps in place of its own. The disk has no
-// faults, so each needed step runs, except for the damage D6 needs.
+// The drawn plan with its swarm off and a skeleton's steps in place of its
+// own. The disk has no faults, so each needed step runs, except for the
+// damage D6 and ScrubRepair need.
 fn csim_shaped(mut src: std.prop.Source, take drawn: CsimPlan, shape: CsimShape) -> CsimPlan {
+    let mut plan = take drawn
+    plan.swarm = csim_calm()
     let slots = csim_skeleton(shape)
     if list.len(slots) == 0 {
-        return take drawn
+        return take plan
     }
-    let mut plan = take drawn
-    plan.faults = std.sim.world.WriteFaults(corrupt: 0, misdirect: 0, lost_write: 0)
-    plan.rest = std.sim.world.RestFaults(rot: 0)
-    plan.script_permille = 0
     if let D6SuffixLoss = shape {
-        plan.faults.corrupt = 1000 + 500 * std.prop.below(mut src, 5)
+        plan.swarm.writes.corrupt = 1000 + 500 * std.prop.below(mut src, 5)
         plan.options.group_commits = 1
     }
     if let ScrubRepair = shape {
-        plan.rest.rot = 1000 + 500 * std.prop.below(mut src, 5)
+        plan.swarm.rest.rot = 1000 + 500 * std.prop.below(mut src, 5)
     }
     let mut steps: List[CsimStep] = list.new()
     for slot in slots {
@@ -200,8 +197,9 @@ fn csim_disabled(take given: CsimPlan, off: u64) -> CsimPlan {
         return take plan
     }
     if off == CO_POWER || off == CO_D6 {
-        plan.faults = std.sim.world.WriteFaults(corrupt: 0, misdirect: 0, lost_write: 0)
-        plan.script_permille = 0
+        plan.swarm.writes = std.sim.world.WriteFaults(corrupt: 0, misdirect: 0, lost_write: 0)
+        plan.swarm.eio = 0
+        plan.swarm.sync_unknown = 0
     }
     if off == CO_ABOVE_FLOOR {
         list.clear(mut plan.steps)

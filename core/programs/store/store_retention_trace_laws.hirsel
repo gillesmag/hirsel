@@ -307,9 +307,7 @@ fn rt_plan() -> CsimPlan {
     list.push(mut steps, CsimStep(op: CS_CRASH, a: 0, b: 0))
     list.push(mut steps, CsimStep(op: CS_CUT, a: 0, b: 0))
     let weights: Inline[u64, 17] =[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    CsimPlan(options: take options, weights, faults: std.sim.world.WriteFaults(corrupt: 0,
-        misdirect: 0, lost_write: 0), rest: std.sim.world.RestFaults(rot: 0), script_permille: 0,
-        steps: take steps)
+    CsimPlan(options: take options, weights, swarm: csim_calm(), steps: take steps)
 }
 
 // The crash sim's oracles (a)-(d) hold over the plan, and its trace goes to

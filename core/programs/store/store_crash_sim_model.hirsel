@@ -15,10 +15,9 @@ type CsimStep: send {
 type CsimPlan: send {
     options: OpenPlan,
     weights: Inline[u64, 17],
-    faults: std.sim.world.WriteFaults,
-    // At-rest damage: bit rot in durable file bytes (§11.17).
-    rest: std.sim.world.RestFaults,
-    script_permille: u64,
+    // The seed's fault mix: scripted Eio and SyncUnknown per mount, write
+    // faults, and bit rot in durable file bytes at rest (§11.17).
+    swarm: std.sim.world.Swarm,
     steps: List[CsimStep]
 }
 
@@ -155,23 +154,6 @@ fn csim_draw(mut src: std.prop.Source) -> CsimPlan {
     }
     // A step list that shrinks to cuts still runs and checks every view.
     weights[CS_CUT] += 1
-    let mode = std.prop.below(mut src, 4)
-    let faults = if mode == 2 {
-        std.sim.world.WriteFaults(corrupt: std.prop.below(mut src, 8), misdirect: std.prop.below(
-            mut src, 8), lost_write: std.prop.below(mut src, 8))
-    } else {
-        std.sim.world.WriteFaults(corrupt: 0, misdirect: 0, lost_write: 0)
-    }
-    let script_permille = if mode == 1 {
-        250 + 250 * std.prop.below(mut src, 4)
-    } else {
-        0
-    }
-    let rest = std.sim.world.RestFaults(rot: if mode == 3 {
-        1 + std.prop.below(mut src, 8)
-    } else {
-        0
-    })
     let mut total = 0u64
     for i in 0u64 .. 17 {
         total += weights[i]
@@ -190,26 +172,42 @@ fn csim_draw(mut src: std.prop.Source) -> CsimPlan {
             None => break,
         }
     }
-    CsimPlan(options: take options, weights, faults, rest, script_permille, steps: take steps)
+    // Drawn last, so a seed's options, weights and steps do not depend on it.
+    let swarm = std.sim.world.swarm(std.prop.word(mut src), csim_kinds())
+    CsimPlan(options: take options, weights, swarm, steps: take steps)
+}
+
+// Every fault kind: the oracles excuse each one by its receipts.
+fn csim_kinds() -> List[std.sim.world.Fault] {
+    let mut kinds: List[std.sim.world.Fault] = list.new()
+    list.push(mut kinds, Eio)
+    list.push(mut kinds, SyncUnknown)
+    list.push(mut kinds, Corrupt)
+    list.push(mut kinds, Misdirect)
+    list.push(mut kinds, LostWrite)
+    list.push(mut kinds, Rot)
+    take kinds
+}
+
+// The plan's swarm with every fault off.
+fn csim_calm() -> std.sim.world.Swarm {
+    std.sim.world.swarm(0, list.new())
 }
 
 fn csim_show(p: CsimPlan, mut out: String) {
     let o = view p.options
-    let settings: Inline[(String, u64), 10] =[
+    let settings: Inline[(String, u64), 5] =[
         ("group_commits", int.widen(o.group_commits)),
         ("pack_bytes", o.pack_bytes),
         ("checkpoint_bytes", o.checkpoint_bytes),
         ("probe_budget", o.probe_budget),
         ("compact_permille", o.compact_permille),
-        ("corrupt", p.faults.corrupt),
-        ("misdirect", p.faults.misdirect),
-        ("lost_write", p.faults.lost_write),
-        ("rot", p.rest.rot),
-        ("script_permille", p.script_permille),
     ]
     for (name, value) in settings {
         string.push(mut out, "\(name)=\(value) ")
     }
+    std.sim.world.show_swarm(p.swarm, mut out)
+    string.push(mut out, " ")
     string.push(mut out, "steps[")
     let mut first = true
     for s in p.steps {

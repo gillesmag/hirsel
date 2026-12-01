@@ -701,7 +701,8 @@ fn random_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, take tables:
     let (take rows, take marks) = take tables
     let options = view swarm.options
     let mut db = open_funded(tasks, d, c, r, clone(options))?
-    if swarm.faults.corrupt != 0 || swarm.faults.misdirect != 0 || swarm.faults.lost_write != 0 {
+    let w = swarm.faults.writes
+    if w.corrupt != 0 || w.misdirect != 0 || w.lost_write != 0 {
         trust_opt_out("L69/seeded-write", mut db)
     }
     let mut g = std.rand.new(seed, 2397)
@@ -1107,7 +1108,7 @@ type StoreSwarm: send {
     options: OpenPlan,
     weights: Inline[u64, 16],
     ttl_every: u64,
-    faults: std.sim.world.WriteFaults
+    faults: std.sim.world.Swarm
 }
 
 // L69's operation numbers. Put and delete have their own mask entries.
@@ -1178,17 +1179,18 @@ fn swarm_draw(mut src: std.prop.Source) -> StoreSwarm {
     // away. A clean end and both recovery paths also check it.
     weights[SWARM_CUT] += 1
     let ttl_every = 1u64 << std.prop.below(mut src, 4)
-    let faults = std.sim.world.WriteFaults(
-        corrupt: std.prop.below(mut src, 4),
-        misdirect: std.prop.below(mut src, 4),
-        lost_write: std.prop.below(mut src, 4),
-    )
+    // The write faults the arm's verdict excuses by receipt.
+    let mut kinds: List[std.sim.world.Fault] = list.new()
+    list.push(mut kinds, Corrupt)
+    list.push(mut kinds, Misdirect)
+    list.push(mut kinds, LostWrite)
+    let faults = std.sim.world.swarm(std.prop.word(mut src), kinds)
     StoreSwarm(options: take options, weights, ttl_every, faults)
 }
 
 fn swarm_show(s: StoreSwarm, mut out: String) {
     let o = view s.options
-    let settings: Inline[(String, u64), 14] =[
+    let settings: Inline[(String, u64), 11] =[
         ("group_commits", int.widen(o.group_commits)),
         ("group_bytes", int.widen(o.group_bytes)),
         ("pack_bytes", o.pack_bytes),
@@ -1199,9 +1201,6 @@ fn swarm_show(s: StoreSwarm, mut out: String) {
         ("dirty_bytes", o.dirty_bytes),
         ("pager_task_bytes", o.pager_task_bytes),
         ("ttl_every", s.ttl_every),
-        ("corrupt_per_10000", s.faults.corrupt),
-        ("misdirect_per_10000", s.faults.misdirect),
-        ("lost_write_per_10000", s.faults.lost_write),
         ("journal_limit", o.journal_limit),
     ]
     for (name, value) in settings {
@@ -1212,7 +1211,8 @@ fn swarm_show(s: StoreSwarm, mut out: String) {
     }
     let names: Inline[String, 16] =["put", "delete", "fork", "pin", "history", "unpin", "drop",
         "cut", "crash_before", "crash_after", "residency", "tx", "diff", "span", "scan", "marks"]
-    string.push(mut out, "weights[")
+    std.sim.world.show_swarm(s.faults, mut out)
+    string.push(mut out, " weights[")
     for i in 0u64 .. 16 {
         if i != 0 {
             string.push(mut out, ",")
@@ -1290,8 +1290,7 @@ fn swarm_case(take case: std.prop.Case[StoreSwarm]) -> Result[(), String] waits 
     let fixture = random_tables(clean, c, r, tasks,
         swarm.options) ?=> |_| "L69 swarm: clean setup failed"
     let image = sim_disk_unmount(take clean, take init_server)
-    let mut faults = std.sim.world.plan(std.prop.world_seed(world_seed, 1))
-    std.sim.world.set_write_faults(mut faults, swarm.faults)
+    let faults = std.sim.world.swarm_plan(swarm.faults, std.prop.world_seed(world_seed, 1), 0)
     let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(
         SWARM_TAP)
     let (disk, fault_server) = sim_disk_mount_tapped(tasks, c, take image, take faults, 33554432,

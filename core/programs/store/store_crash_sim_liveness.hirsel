@@ -1,0 +1,112 @@
+// Store crash simulation: the fault-free liveness phase that follows the
+// fault phase of csim_run_outcomes (store_crash_sim_laws.hirsel).
+// Fault-free attempts the liveness phase may take.
+const CSIM_LIVENESS: u64 = 4
+
+// The liveness phase: the fault phase's last image on a disk with every
+// fault off. Within CSIM_LIVENESS attempts the store opens, commits to main,
+// closes with Ok and reopens with that commit, or refuses with damage that
+// the disk's receipts show it read. A failure names the budget and the last
+// progress point.
+fn csim_liveness(tasks: Tasks, c: Clock, r: Random, take image: std.sim.fs.Fs, world_seed: u64,
+    options: OpenPlan, rows: Table[u64, Bytes], mut st: CsimState) -> Result[(), String] waits {
+    st.note = string.from("liveness")
+    let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(
+        CSIM_TAP)
+    st.tap = Some(take rx)
+    list.clear(mut st.ev.seen)
+    let (root, server) = sim_disk_mount_tapped(tasks, c, take image, std.sim.world.plan(
+        std.prop.world_seed(world_seed, 9000)), CSIM_ROOM, Some(take tx))
+    let mut l = std.sim.world.liveness(CSIM_LIVENESS)
+    let opt_out = st.write_faults || st.faulted
+    let key = 0u64
+    let edit: u8 = 0xa5
+    let mut edits: List[(u64, Option[u8])] = list.new()
+    list.push(mut edits, (key, Some(edit)))
+    // Bounded by the liveness budget, which `tick` spends once per attempt.
+    loop forever {
+        std.sim.world.tick(mut l) ?=> |text| csim_fail(st, text)
+        csim_drain(mut st)
+        let opened = match host.open_dir(root, "s") {
+            Ok(dir) => open_funded(tasks, dir, c, r, clone(options)),
+            Error(e) => Error(Io(e)),
+        }
+        csim_drain(mut st)
+        let mut db = match opened {
+            Ok(take opened_db) => take opened_db,
+            Error(e) if csim_damage_excused(st.ev, e) => break,
+            Error(_) => continue,
+        }
+        if opt_out {
+            trust_opt_out("crash-sim/fault", mut db)
+        }
+        std.sim.world.progress(mut l, "opened")
+        let main = main_branch(db)
+        let committed = csim_commit(mut db, main, rows, edits)
+        csim_drain(mut st)
+        let tk = match committed {
+            Ok(Some(t)) => t,
+            Ok(None) => {
+                drop(take db)
+                continue
+            },
+            Error(e) if csim_damage_excused(st.ev, e) => {
+                drop(take db)
+                break
+            },
+            Error(_) => {
+                drop(take db)
+                continue
+            },
+        }
+        if let Error(_) = durable(mut db, tk) {
+            drop(take db)
+            continue
+        }
+        std.sim.world.progress(mut l, "committed")
+        if let Error(_) = close(take db) {
+            continue
+        }
+        std.sim.world.progress(mut l, "closed")
+        let dir = host.open_dir(root, "s") ?=> |_| csim_fail(st, "liveness: open_dir failed")
+        let reopened = open_funded(tasks, dir, c, r, clone(options))
+        csim_drain(mut st)
+        let mut again = match reopened {
+            Ok(take reopened_db) => take reopened_db,
+            Error(e) if csim_damage_excused(st.ev, e) => break,
+            Error(_) => continue,
+        }
+        if opt_out {
+            trust_opt_out("crash-sim/fault", mut again)
+        }
+        let s = snapshot_of(again, main_branch(again)) ?=> |_| csim_fail(st,
+            "liveness: snapshot_of refused main")
+        let found = csim_read(again, rows, s)
+        csim_drain(mut st)
+        match found {
+            Ok(rows_now) => match map.get(rows_now, key) {
+                Some(got) if got == edit => (),
+                _ => return Error(csim_fail(st,
+                    "liveness: a commit made durable and closed with Ok is missing after reopen")),
+            },
+            Error(Unreadable(e)) if csim_damage_excused(st.ev, e) => (),
+            Error(_) => return Error(csim_fail(st, "liveness: main is unreadable after reopen")),
+        }
+        let closed = close(take again)
+        csim_drain(mut st)
+        match closed {
+            Ok(()) => (),
+            Error(e) if csim_damage_excused(st.ev, e) => (),
+            Error(_) => return Error(csim_fail(st, "liveness: the last close failed")),
+        }
+        break
+    }
+    let calm = sim_disk_unmount(take root, take server)
+    csim_drain(mut st)
+    st.tap = None
+    if std.sim.fs.receipts_dropped(calm) != 0 {
+        return Error(csim_fail(st,
+            "unresolved: the disk's receipt tap overflowed, so the fault evidence is incomplete"))
+    }
+    Ok(())
+}

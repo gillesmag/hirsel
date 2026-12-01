@@ -92,6 +92,43 @@ request is served. It must be at most 10,000. `rest_fault(mut plan)` draws
 it; with a zero chance it consumes no draws. `Rot` can also be scripted at a
 site, where it rots once without a draw.
 
+## Swarm faults and liveness
+
+```hirsel
+pub type Swarm: send { seed: u64, eio: u64, sync_unknown: u64, writes: WriteFaults, rest: RestFaults }
+pub fn swarm(seed: u64, kinds: List[Fault]) -> Swarm
+pub fn swarm_on(s: Swarm, f: Fault) -> bool
+pub fn show_swarm(s: Swarm, mut out: String)
+pub fn swarm_plan(s: Swarm, seed: u64, sites: u64) -> Plan
+pub type Liveness: send
+pub fn liveness(budget: u64) -> Liveness
+pub fn tick(mut l: Liveness) -> Result[(), String]
+pub fn progress(mut l: Liveness, point: String)
+```
+
+A uniform fault rate hides bugs that need one fault kind on and another off.
+`swarm` draws a fault mix as a pure function of its seed, from `plan(seed)`:
+for each kind in `Fault` order it picks on or off (`pick(2) == 1` is on),
+then a level `k = pick(4)`. An enabled `Eio` or `SyncUnknown` gets the chance
+`250 * (k + 1)` per 1,000 mounts; an enabled `Corrupt`, `Misdirect`,
+`LostWrite` or `Rot` gets the rate `2^k` per 10,000. Kinds outside `kinds`
+stay off, but their draws are still consumed, so each kind's setting depends
+only on the seed. `swarm(seed, [])` turns every fault off. `show_swarm`
+appends `swarm <seed> eio=.. sync_unknown=.. corrupt=.. misdirect=..
+lost_write=.. rot=..` for a failure's repro line.
+
+`swarm_plan(s, seed, sites)` returns `plan(seed)` with the swarm's write and
+rest rates. With chance `eio`, then `sync_unknown`, per 1,000, it also
+scripts that one-shot fault at a site in `[0, sites)`, drawing from a
+stream apart from the plan's own. `sites` must be positive when either
+chance is.
+
+After the fault phase, a harness runs a fault-free convergence phase with a
+step budget. `liveness(budget)` starts it, `tick` takes one step and
+`progress` records the last point the system moved forward. Once the budget
+is spent, `tick` returns `liveness: not converged within <budget> fault-free
+steps; last progress at step <n>: <point>`.
+
 ## Script campaigns
 
 `campaign` accepts a seed-to-`Script` function and a law that consumes a

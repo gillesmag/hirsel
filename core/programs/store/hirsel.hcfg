@@ -486,6 +486,7 @@ pkg_v1.Package(
             ("store_crash_sim_publication_laws.hirsel", "store"),
             ("store_crash_sim_index_laws.hirsel", "store"),
             ("store_crash_sim_corpus.hirsel", "store"),
+            ("store_crash_sim_liveness.hirsel", "store"),
             ("store_crash_sim_oracle.hirsel", "store"),
             ("store_crash_sim_oracle_laws.hirsel", "store"),
             ("store_sector_tear_laws.hirsel", "store"),
