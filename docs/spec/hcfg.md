@@ -70,8 +70,13 @@ selector with no `[]` step and `path_at` one with exactly one.
 checks the declaration. The graph is the hook and every function a member calls
 or names as a value: a function or closure reference, or a `code.describe`
 descriptor. It refuses a hook whose graph reaches a closed-list function
-(LANG-20), a function with no body here, a host operation, a granted authority,
-a wait or task channel, `isolate`, a `bound` scope or a pack export. A call
+(LANG-20) other than `code.revision`, a function with no body here, a host
+operation, a granted authority, a wait or task channel, `isolate`, a `bound`
+scope or a pack export. `code.revision` is admitted: the hook's code is
+assembled without revisions (PROG-9), so a read returns `None` for every
+revision root except a core function the compiler implements, whose revision
+it returns. The value depends only on the hook's code address, which the
+artifact identity covers. A call
 through a function value is admitted, because nothing outside the graph can
 produce one. A function value is made only by a reference in a member's body,
 no static holds one (LANG-20 refuses a computed constant whose type holds a

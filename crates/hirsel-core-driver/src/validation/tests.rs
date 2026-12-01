@@ -78,25 +78,58 @@ fn helper_code_changes_the_artifact_and_a_comment_changes_only_the_source_map() 
 /// The closed call graph takes in every function a member names, so a hook
 /// may call through the std codec, whose encoder and decoder are described
 /// functions called by value. A walk that refused every call through a value
-/// refuses this hook.
+/// refuses this hook. The codecs are derived, a record's and a sum's, and a
+/// derived codec's describer reaches `code.revision` through
+/// `std.codec.schema_of`: a walk that refused every closed-list function
+/// refuses this hook too (6316).
 #[test]
 fn a_hook_that_round_trips_its_value_through_the_std_codec_is_admitted() {
     artifact(
-        "@validate(check_coded)\n\
-         type Coded { n: u64 }\n\
+        "type Shade: codec = Dark | Light(u64)\n\
+         fn same_shade(a: Shade, b: Shade) -> bool {\n\
+         \x20   match a {\n\
+         \x20       Dark => match b { Dark => true, Light(_) => false },\n\
+         \x20       Light(x) => match b { Dark => false, Light(y) => x == y },\n\
+         \x20   }\n}\n\
+         @validate(check_coded)\n\
+         type Coded: codec { n: u64, shade: Shade }\n\
          fn check_coded(p: Coded, mut c: std.data.Check[Coded]) -> () {\n\
-         \x20   let rows: std.codec.Codec[u64] = std.codec.of()\n\
+         \x20   let rows: std.codec.Codec[Coded] = std.codec.of()\n\
          \x20   let mut out: Bytes = list.new()\n\
-         \x20   let same = match std.codec.encode(rows, mut out, p.n) {\n\
+         \x20   let same = match std.codec.encode(rows, mut out, p) {\n\
          \x20       Ok(_) => match std.codec.decode(rows, out) {\n\
-         \x20           Ok(back) => back == p.n,\n\
+         \x20           Ok(back) => back.n == p.n && same_shade(back.shade, p.shade),\n\
          \x20           Error(_) => false,\n\
          \x20       },\n\
          \x20       Error(_) => false,\n\
          \x20   }\n\
          \x20   if !same {\n\
-         \x20       std.data.issue(mut c, \"coded.trip\", \"n does not round-trip\", std.data.path(p, \"n\"), None)\n\
+         \x20       std.data.issue(mut c, \"coded.trip\", \"the value does not round-trip\", std.data.path(p, \"n\"), None)\n\
          \x20   }\n}\n",
+    );
+}
+
+/// HCFG-VALIDATE-1 admits `code.revision` and no other closed-list function.
+/// `check_read` reads a revision and then draws a process-unique identity in
+/// the same body. A walk that stopped looking at a function once it admitted
+/// the revision read would admit the hook.
+#[test]
+fn a_hook_reading_a_revision_is_still_refused_for_a_later_closed_call() {
+    let (refused, _) = check(
+        "fn own(n: u64) -> u64 { n }\n\
+         @validate(check_read)\n\
+         type Read { n: u64 }\n\
+         fn check_read(p: Read, mut c: std.data.Check[Read]) -> () {\n\
+         \x20   let d = code.describe(own)\n\
+         \x20   let _ = code.revision(d)\n\
+         \x20   let _ = unique.new()\n}\n",
+    );
+    let [refusal] = refused.as_slice() else {
+        panic!("one refusal, found {refused:?}");
+    };
+    assert!(
+        refusal.contains("it reaches unique.new, on the closed list, in "),
+        "{refusal}"
     );
 }
 
@@ -181,6 +214,66 @@ fn an_evaluate_adapter_is_admitted_and_its_step_limit_is_exact() {
     let (module, entry) = product.evaluate_code(&adapter, target).unwrap();
     let (short, _) = evaluate(module, entry, vec![1, 2, 3], 1 << 30, 1 << 20);
     assert!(matches!(short, Evaluated::Failed(_)), "{short:?}");
+}
+
+/// HCFG-VALIDATE-1 and PACK-3 `evaluate` admit `code.revision`, and the hook
+/// executor assembles code without revisions (PROG-9): a read gives `None`
+/// for the guest's own function and, for `float.widen`, which the compiler
+/// implements, the builtin revision from the compiler's table. The guest's
+/// argument is a derived record and its result a derived sum, so both derived
+/// codecs run through the adapter. `Span`'s storage fingerprint needs its
+/// `via` functions' revisions, so it is `None`: `schema_of` takes its
+/// unavailable branch and the guest goes on. Encodings by SEM-10: the record
+/// is its fields in order (`Inline[u8, 32]` is its 32 bytes, a u64 its
+/// little-endian word), and a sum is its tag as a little-endian u32 and then
+/// the payload. Before 6316 every derived codec was refused with
+/// `it reaches code.revision, on the closed list`.
+#[test]
+fn an_evaluated_guest_reads_revisions_without_a_revision_table() {
+    use hirsel_core_eval::validate::{Evaluated, evaluate};
+    let (_store, product) = product(
+        "type Probe: codec { widen: Inline[u8, 32], n: u64 }\n\
+         type Seen: codec = Matched(u64) | Own | Widen | Stored\n\
+         type Span: codec via Probe(to: span_to, from: span_from) { p: Probe }\n\
+         fn span_to(s: Span) -> View[Probe] in s { view s.p }\n\
+         fn span_from(take p: Probe) -> Result[Span, ()] { Ok(Span(p)) }\n\
+         fn own(n: u64) -> u64 { n }\n\
+         fn probe(p: Probe) -> Seen {\n\
+         \x20   let mine = code.describe(own)\n\
+         \x20   if let Some(_) = code.revision(mine) {\n\
+         \x20       return Own\n\
+         \x20   }\n\
+         \x20   let widen = code.describe(float.widen)\n\
+         \x20   let Some(r) = code.revision(widen) else {\n\
+         \x20       return Widen\n\
+         \x20   }\n\
+         \x20   if list.len(r) != 32 {\n\
+         \x20       return Widen\n\
+         \x20   }\n\
+         \x20   for i in 0u64 .. 32 {\n\
+         \x20       if r[i] != p.widen[i] {\n\
+         \x20           return Widen\n\
+         \x20       }\n\
+         \x20   }\n\
+         \x20   let spans: std.codec.Codec[Span] = std.codec.of()\n\
+         \x20   if let Some(_) = std.codec.fingerprint(spans) {\n\
+         \x20       return Stored\n\
+         \x20   }\n\
+         \x20   Matched(p.n + 1)\n}\n\
+         pub fn run(input: Bytes) -> Bytes { std.guest.adapt(probe, input) }\n",
+    );
+    assert!(product.diagnostics.is_empty(), "{:?}", product.diagnostics);
+    let target = hirsel_core_layout::BuildTarget::Native(crate::host::HOST_TARGET);
+    let adapter = hirsel_core_ids::DefPath::from_full("app@1/main/run").unwrap();
+    let widen = hirsel_core_ir::Identity::plain(hirsel_core_ids::DefPath::core("float.widen"));
+    let widen = hirsel_core_ir::code_revision(hirsel_core_ir::builtin_address(&widen).unwrap());
+    let mut input = widen.0.to_vec();
+    input.extend_from_slice(&41u64.to_le_bytes());
+    let (module, entry) = product.evaluate_code(&adapter, target).unwrap();
+    let (value, _) = evaluate(module, entry, input, 1 << 30, 1 << 20);
+    let mut matched = 0u32.to_le_bytes().to_vec();
+    matched.extend_from_slice(&42u64.to_le_bytes());
+    assert_eq!(value, Evaluated::Returned(matched));
 }
 
 /// The host leg of the `core/std/tests/data_validate.hirsel` report corpus:

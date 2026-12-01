@@ -341,7 +341,8 @@ enum Refused {
 /// The closed call graph of a hook or an evaluated guest: `entry` and every
 /// function a member calls directly or names as a value (a function or closure
 /// reference, or a `code.describe` descriptor). Each member has a body here and
-/// reaches no closed-list function, host operation, granted authority, wait, or
+/// reaches no closed-list function other than `code.revision`, host operation,
+/// granted authority, wait, or
 /// scope that catches a failure or rebinds a budget. A call through a function
 /// value is admitted because nothing outside the graph can produce one: a
 /// function value is made only by a reference in a member's body, statics hold
@@ -413,6 +414,12 @@ pub(crate) fn admit(m: &Module, entry: FuncId) -> Result<(), String> {
                         .get(usize::from(i))
                         .copied()
                         .unwrap_or("a closed function");
+                    // HCFG-VALIDATE-1: a hook's code is assembled without
+                    // revisions (PROG-9), so the read is fixed by its code
+                    // address, which the artifact identity covers.
+                    if entry == "code.revision" {
+                        continue;
+                    }
                     return Err(refuse(
                         &parent,
                         format!("it reaches {entry}, on the closed list"),

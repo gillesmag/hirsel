@@ -362,8 +362,8 @@ calls `std.guest.adapt` with the export; a guest that submits that path is refus
 with a `PACK-3` diagnostic. The worker checks the guest and admits the
 adapter's whole call graph, the export, its codecs and everything they reach, under the
 [closed call graph rule](hcfg.md#hcfg-validate-1-witnessed-document-validation)
-of validation hooks: an entry that reaches a closed-list function, a function with
-no body, a host operation, a granted authority, a wait or task channel, `isolate`,
+of validation hooks: an entry that reaches a closed-list function other than
+`code.revision`, a function with no body, a host operation, a granted authority, a wait or task channel, `isolate`,
 a `bound` scope, or a call through a function value whose target is not named in
 the calling function is refused with a `PACK-3` diagnostic at the export that
 names the offending function and the calls that reach it. Nothing of a refused

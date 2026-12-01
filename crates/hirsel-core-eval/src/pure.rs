@@ -265,6 +265,7 @@ pub(super) fn frame_prices(prepared: &PureModule<'_>) -> Vec<Option<u64>> {
         pending: None,
         budget: false,
         unit_work: false,
+        embedded: true,
         reached: None,
         foreign: None,
         calls: Vec::new(),
@@ -350,6 +351,7 @@ fn pure_root<'m>(
         pending,
         budget: input.steps.is_some(),
         unit_work: input.unit_work,
+        embedded: embed.is_some(),
         reached: None,
         foreign: None,
         calls: Vec::new(),
@@ -473,6 +475,10 @@ pub(super) struct Pure<'m> {
     budget: bool,
     /// Work takes one step per unit (`PureInput::unit_work`).
     unit_work: bool,
+    /// The run is a validation hook's or an evaluated guest's: `code.revision`
+    /// reads its descriptor (HCFG-VALIDATE-1), where a constant's run stops at
+    /// it as at every closed-list function (LANG-20).
+    embedded: bool,
     /// The closed-list function that stopped the run.
     reached: Option<u8>,
     /// The foreign function that stopped the run.
@@ -586,6 +592,9 @@ impl<'m> Host<'m> for Pure<'m> {
         Ok(())
     }
     fn closed(m: &mut Machine<'m, Self>, i: u8) -> X<()> {
+        if m.host.embedded && hirsel_core_ir::CLOSED.get(usize::from(i)) == Some(&"code.revision") {
+            return Ok(());
+        }
         m.host.reached = Some(i);
         Err(Stop::Run(PureStop::Closed))
     }
