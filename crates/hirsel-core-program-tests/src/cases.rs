@@ -1197,10 +1197,8 @@ fn recovered_header_cases() -> Vec<String> {
             std::fs::read_to_string(root().join(format!("fixtures/ice-places-358-{name}.hirsel")))
                 .unwrap();
         if repaired {
-            source = source
-                .replace("let mut bytes:", "let mut enc:")
-                .replace("mut bytes)", "mut enc)")
-                .replace("decode(c, bytes)", "decode(c, enc)");
+            // The reserved local, wherever it sits in a call (`as_bytes` stays).
+            source = source.replace(" bytes", " enc");
         }
         std::fs::write(&path, source).unwrap();
         let mut packages = vec![

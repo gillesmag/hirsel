@@ -52,6 +52,12 @@ uint8_t hirsel_core_try_receive(HirselCoreChannel *, void *destination);
 void hirsel_core_sender_drop(HirselCoreChannel *);
 uint8_t hirsel_core_receiver_drop(HirselCoreContext *, HirselCoreChannel *);
 bool hirsel_core_receiver_release(HirselCoreContext *, HirselCoreChannel *, HirselCoreWorklist *, uint64_t point);
+/* Shared sets: receive from a channel into a set, add or remove a named
+   half, and take the next ready member into operand. */
+HirselCoreHostOutcome hirsel_core_host_shared_receive(HirselCoreContext *, HirselCoreChannel *, uint64_t note, uint64_t site);
+HirselCoreHostOutcome hirsel_core_host_shared_add(HirselCoreContext *, uint64_t shared, uint64_t half, uint64_t name, uint64_t site);
+HirselCoreHostOutcome hirsel_core_host_shared_remove(HirselCoreContext *, uint64_t shared, uint64_t name, uint64_t site);
+HirselCoreHostOutcome hirsel_core_host_shared_take(HirselCoreContext *, uint64_t shared, HirselCoreBuffer *operand, uint64_t site);
 /* CONC-13 Latest[T]: one swappable Arc holder. new admits the root (null keeps
    node with the caller); read returns a new share of the root's Arc.
    publish installs node and releases the old holder. The Arc event immediately

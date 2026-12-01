@@ -63,6 +63,9 @@ bool hirsel_core_step_enter_at(HirselCoreContext *, uint64_t steps, uint64_t sit
 void hirsel_core_step_leave(HirselCoreContext *);
 bool hirsel_core_step_catch(HirselCoreContext *);
 uint8_t hirsel_core_step_out(HirselCoreContext *, uint64_t site);
+/* Charges units of one counted work kind (shift, weight); returns 1 when the
+   step bound stops it. */
+uint8_t hirsel_core_work_steps(HirselCoreContext *, uint64_t units, uint64_t shift, uint64_t weight, uint64_t site);
 typedef struct HirselCoreLimitRecord HirselCoreLimitRecord;
 typedef struct { uint64_t requested, available; } HirselCoreCapacity;
 typedef struct { void *pointer; HirselCoreCapacity capacity; } HirselCoreAllocation;
