@@ -788,40 +788,54 @@ Returned and 1 for any other Fate. A call Fate from Batch or Reset carries
 The command never retries `InDoubt` or `LocallyUnknown`. Errors before sending
 exit 2 with a message on stderr.
 
-## Compute call ABI v1
+## Compute call ABI v2
 
-An import-free compute module has a fixed memory32 and five function exports.
+An import-free compute module has a fixed memory32 and six function exports.
 Offsets and lengths are unsigned. The ABI reserves offset zero and uses little-endian records.
+One instance holds at most one **state**: a value of the artifact's
+[state type](cli.md#compute-export-roles) that stays in linear memory between
+calls. An instance that holds a state is a **machine**.
 
 | Export | Type | Operation |
 | --- | --- | --- |
 | `memory` | memory32 | Fixed linear memory for this instance. |
-| `hc_control` | `() -> i32` | Returns the stable offset of the 32-byte control record. |
-| `hc_begin` | `(i32, i32, i64, i64, i64, i64) -> i32` | Takes entry ID, input length, guest byte budget, step budget and two seed words. It reserves the input span in idle state. Transport staging uses physical memory and does not debit the guest byte budget. |
+| `hc_control` | `() -> i32` | Returns the stable offset of the 40-byte control record. |
+| `hc_begin` | `(i32, i32, i64, i64, i64, i64) -> i32` | Takes entry ID, input length, guest byte budget, step budget and two seed words. It reserves the input span at rest. Transport staging uses physical memory and does not debit the guest byte budget. |
 | `hc_run` | `() -> i32` | Uses the staged frame under the root budgets and publishes the result span on success. |
 | `hc_detail` | `(i32) -> i32` | Projects a retained diagnostic by zero-based index. The primary cause comes first. |
-| `hc_release` | `() -> i32` | Clears the staged, returned or ordinarily failed invocation. This operation allocates nothing and uses no guest steps. |
+| `hc_release` | `() -> i32` | Ends the staged, returned or ordinarily failed invocation. It frees the input span, the result span and the diagnostics, and keeps the state. This operation allocates nothing and uses no guest steps. |
+| `hc_close` <!-- doc-ref: planned --> | `() -> i32` | Discards the state of a held instance and returns the instance to idle. It runs no guest code, so no finalizer of a value in the state runs. It allocates nothing and uses no guest steps. |
 
-The control record holds eight u32 words in order. They are version (1), phase,
-input offset and length, result offset and length, detail kind and site.
+The control record holds ten u32 words in order. They are version (2), phase,
+input offset and length, result offset and length, detail kind and site, and the
+low and high halves of **held bytes**.
 The guest keeps its span lengths and state separately from those bytes.
 Input is available only in the staged phase. Successful results and diagnostic
 projections use the result fields and expire at release. A failed call has no
 result span until a successful detail query. The raw caller owns the instance
 and can invalidate it by writing outside the staged span.
 
+Held bytes are the charges ([MEM-24](budgets.md#mem-24-logical-charges),
+[MEM-28](budgets.md#mem-28-charges-are-an-upper-bound)) of the blocks the state
+owns. The words are written when an instance comes to rest. They are zero in the
+idle and retired phases, and between a begin and its release they keep the value
+of the rest the call began from. No allocator constant, alignment, block header
+or free-list layout enters them.
+
 | Status | Value | Phase |
 | --- | --- | --- |
-| OK | 0 | Staged after begin, returned after run, idle after release, or failed after detail. |
+| OK | 0 | Staged after begin, returned after run, at rest after release or close, or failed after detail. |
 | Bad frame | 1 | Failed. |
 | Guest failure | 2 | Failed. |
 | Run stop | 3 | Retired. |
-| Bad state or argument | 4 | The live invocation keeps its phase. |
-| Wire size limit | 5 | Idle for input refusal, failed for output refusal. |
+| Bad state or argument | 4 | The instance keeps its phase. |
+| Wire size limit | 5 | At rest for input refusal, failed for output refusal. |
 | End of details | 6 | Failed, with the detail span cleared. |
 
-Phase codes are idle 0, staged 1, returned 2, failed 3 and retired 4. Retired
-instances accept no new invocation. A run stop publishes its kind in the
+Phase codes are idle 0, staged 1, returned 2, failed 3, retired 4 and held 5.
+An instance is **at rest** when it is idle or held: idle holds no state, and
+held holds one. Retired instances refuse every export except `hc_control` with
+status 4. A run stop publishes its kind in the
 control record even when the guest heap has no room. Site zero means no source
 site. A detail projection holds `kind:u32, site:u32, a:u64, b:u64,
 messageOffset:u32, messageBytes:u32` in that order. Unused words are zero.
@@ -838,12 +852,118 @@ messageOffset:u32, messageBytes:u32` in that order. Unused words are zero.
 | CountOverflow | 23 | Unrepresentable count in a. |
 | HostMemory | 32 | Run stop in the control record. |
 
+### Transitions
+
+Each entry has a [role](cli.md#compute-export-roles): call, open, step or view.
+`hc_begin` checks the role against the phase at rest, and the role and the
+call's outcome decide the phase its release reaches. In this table, *failed*
+is a run that ends in the failed phase (status 1, 2 or an output refusal with
+status 5), and *returned* is a run that ends in the returned phase.
+
+| At rest | Call | Outcome | After release |
+| --- | --- | --- | --- |
+| idle | call entry | returned or failed | idle |
+| idle | open entry | returned with a state | held |
+| idle | open entry | failed, or returned the `Error` of a `Result[S, E]` | idle |
+| idle | step or view entry | `hc_begin` answers status 4 | idle |
+| held | call entry | returned or failed | held |
+| held | view entry | returned or failed | held |
+| held | step entry | returned, a returned `Error` value included | held |
+| held | step entry | failed | retired |
+| held | open entry | `hc_begin` answers status 4 | held |
+| held | `hc_close` | OK | idle |
+| idle or held | any entry | run stop (status 3) | retired, with no release |
+
+`hc_close` answers status 4 in every phase except held. An artifact with no
+state type never leaves the idle, staged, returned, failed and retired phases,
+and its `hc_close` always answers status 4.
+
+**Stateless compute is a full surface of this ABI.** An artifact with no
+state type, and a call entry of an artifact that has one, are ordinary uses
+of it. A stateless artifact differs from a machine artifact in three things
+only: each descriptor entry carries the role `call`, the module exports an
+`hc_close` that answers status 4, and the two held-bytes words of its control
+record are always zero. Its calls take the same exports, statuses, phases and
+budgets as a machine's, and nothing else is added to them. A release that
+reaches idle leaves no live block, so an implementation may reclaim the whole
+heap in one operation there and need not free a call's blocks one by one. A
+call entry never reads or writes a state: on a held machine it returns the
+bytes it returns on an idle instance.
+
+- **A failed step retires the machine.** The step failed while it held the
+  state through a `mut` parameter, so the state can be torn, and no later call
+  may observe it. Its diagnostics stay readable through `hc_detail` until the
+  release. A step that returns an `Error` value is an ordinary return: the
+  state stays held with whatever the step wrote. A caller recovers from a
+  retire by opening a fresh instance from its last snapshot and repeating the
+  step frames it sent since.
+- **A failed view keeps the machine,** because a view's state parameter cannot
+  be written through ([OWN-7](ownership.md#own-7-parameter-modes)). The rule
+  rests on failure cleanup returning every transient block, which is law
+  [M3](#machine-laws). If an implementation cannot meet M3, the rule becomes:
+  any failure on a held machine retires it.
+- **An open that does not return a state leaves nothing behind.** Every block
+  it made is freed by the release, and held bytes are zero.
+- **Bytes.** The byte budget of `hc_begin` is the ceiling on charged bytes
+  during the call, the held state included. The root limit's room for the call
+  is the budget less held bytes. If held bytes exceed the budget, `hc_begin`
+  answers status 4 and the machine stays held. The physical ceiling is
+  `compute.memory_pages`, which never grows. The step budget is per call.
+- **Map key.** An open reads the two seed words, and the state keeps them for
+  its life, because a retained `Map` must be probed with the key it was built
+  with. A begin on a held machine supplies zero for both words. Any other
+  value answers status 4. A call entry on an idle instance reads its own seed
+  words, and on a held machine it uses the state's. The key is engine state
+  and affects neither a result nor byte or step accounting.
+- **No borrowed views.** Every result is copied out of the instance. No span
+  the ABI publishes outlives its release, and none points into the state.
+- **Fragmentation.** The heap of a long-lived machine can fragment until an
+  allocation the byte budget admits finds no block, which is the HostMemory
+  run stop and retires the machine. Opening a fresh instance from a snapshot
+  compacts the state. The runtime moves no live block.
+- **Snapshots.** The ABI persists no memory image. A snapshot is a view that
+  returns bytes, and a restore is an open that takes them. Both are ordinary
+  exports, so a snapshot depends on the author's encoding and never on the
+  allocator's layout or the artifact's digest.
+
+### Machine laws
+
+The laws below hold for every compute artifact. A trace may consist of call
+entries only, on an artifact with or without a state type, so one artifact
+can be exercised and measured both through its machine and through its call
+entries. Their cases live in
+the `matrix` and `abi` selectors of the `wasm_compute` example of
+`crates/hirsel-core-driver`. A *twin* is a second instance of the same module
+opened by a restore from a snapshot of the machine under test.
+
+| Law | Statement | Bug it catches | Oracle |
+| --- | --- | --- | --- |
+| **M1** `trace_parity` | One opening frame followed by a list of step, view and call frames gives the same outcome and result bytes for every frame on the host native target and on Wasm32, and on Wasm32 under two distinct map keys. The same holds for a trace of call frames with no opening frame, run on one idle instance. A call frame gives the same bytes on a held machine as on an idle instance. | A step whose effect differs between targets or depends on the map key, and a call entry that depends on an earlier call or on the state. | The native run, through the [trace form](cli.md#checking-compute-parity) of the parity command. |
+| **M2** `no_leak` | After a returned view or call entry, held bytes equal their value before the call, which is zero on an idle instance. After a returned step, held bytes equal the twin's at each capacity point, and the hand-derived value elsewhere. | A trampoline that fails to drop a decoded argument or an encoded result. | The value at the previous rest, and the twin. |
+| **M3** `failed_view_is_clean` | After a failed view, held bytes equal their value before the view, and the next view's result bytes equal those of a twin that never ran the failed view. The law covers each failure kind a view can end in: a guest failure with cleanup causes, `Capacity`, `OutOfTime`, a bad frame and an output wire refusal. | Failure cleanup that leaves a transient block or a torn state. | The twin. |
+| **M4** `failed_step_retires` | After a failed step and its release, the phase is retired and `hc_begin`, `hc_run`, `hc_detail`, `hc_release` and `hc_close` each answer status 4. | A torn state observed by a later call. | The transition table. |
+| **M5** `restore_replays` | For a snapshot view and a restore open of one artifact, a twin followed by a list of steps gives the same view bytes as the original machine followed by the same steps. | A snapshot that loses state the steps depend on. | The machine that was never snapshotted. |
+
+M4 is driven through the raw exports by `abi.mjs`. M5 runs on the document
+machine in `docs.hirsel`.
+
+**The tolerance of M2 is zero.** Held bytes are charges, and no allocator
+rounding enters a charge, so every comparison in M2 and M3 is equality of two
+u64 values. Two equal states can still hold different bytes, for one reason: a
+collection keeps the capacity its history gave it, and nothing shrinks storage
+(MEM-24). The twin comparison of M2 is therefore made only at **capacity
+points**: rests at which every collection in the state has the capacity its
+restore gives it. Each M2 case names its capacity points. Between them, a case
+checks a returned step against a hand-derived value: held bytes after the step
+equal held bytes before it plus the MEM-24 charge of the storage the step
+added, less that of the storage it freed.
+
 ## Freestanding compute bindings
 
 `hirsel sdk ts DIR --target wasm32-unknown-unknown --entry DEFINITION --output OUT`
 writes an ESM package and `compute.wasm`. The build and SDK commands use the same
 checked exports, including the package's `compute_exports` when no `--entry`
-options are given, codecs, fixed memory profile and linker inputs. The generator
+options are given, state type, codecs, fixed memory profile and linker inputs. The generator
 publishes the directory after all files have been produced.
 The directory contains `compute.wasm`, `index.js`, `codec.js`,
 `index.d.ts`, `codec.d.ts`, `modules.json` and `package.json`. The compiler generates the entry-specific
@@ -855,14 +975,29 @@ prefix. Unnamed arguments use `$arg` followed by their zero-based position.
 `load(source)` accepts a byte array, array buffer or successful Response and
 returns a promise for one binding. It verifies the complete module's SHA-256
 digest and the canonical JSON descriptor digest before instantiation. The
-`hirsel.compute.v1` custom section maps each dense entry ID to its path, code
-revision, parameter and result schemas, SEM-10 storage and schema fingerprints.
+`hirsel.compute.v2` <!-- doc-ref: planned --> custom section maps each dense entry ID to its path, code
+revision, role, parameter and result schemas, SEM-10 storage and schema fingerprints.
 It records the physical profile and wire and traversal limits. The
 `definitions` array stores qualified definition paths. A nonzero diagnostic
 site ID indexes `sites` starting at one. Each site gives the zero-based
-definition index and its source byte offset. An artifact that reaches Map hashing
-sets `mapKey`. Before each invocation of that artifact, the binding obtains a
-fresh 128-bit key from Web Crypto and supplies it to `hc_begin`. The key is
+definition index and its source byte offset. The descriptor's `state` field
+holds the qualified path of the artifact's state type, or `null` for an
+artifact with none. Each entry's `role` is `call`, `open`, `step` or `view`
+([export roles](cli.md#compute-export-roles)). The state never crosses the
+boundary. A step's or view's `parameters` leave out its state parameter. An
+open's `result` puts `()` where its signature has the state type: an open that
+returns `S` returns the empty frame, and one that returns `Result[S, E]`
+returns the SEM-10 encoding of a `Result[(), E]`.
+
+`load` refuses a module whose exports are not exactly the seven of
+[compute call ABI v2](#compute-call-abi-v2), a module with an import, and a
+module with no `hirsel.compute.v2` section or more than one. An artifact of
+any other compute ABI is refused in the same way, with no conversion.
+
+An artifact that reaches Map hashing
+sets `mapKey`. Before each call entry of that artifact, and before each open,
+the binding obtains a fresh 128-bit key from Web Crypto and supplies it to
+`hc_begin`. A step or view supplies zero and runs under its machine's key. The key is
 engine state and affects neither the result nor the language's byte or step
 accounting. An embedder can pass its own Web Crypto provider to
 `load(source, {crypto})`.
@@ -882,8 +1017,8 @@ start of `dest` and returns its byte length as a number. It leaves the rest of
 `{tag: 'Refused', error: {kind: 'Destination', required}}`. In that case `dest`
 is unchanged, and `required` gives the result length. The tuple and `dest` may
 share a buffer. The binding builds its control row, memory view and per-entry
-functions once. After warm-up, an encoded call that returns allocates nothing
-on the JavaScript heap. The exception is an artifact that sets `mapKey`: its
+functions once per instance. After warm-up, an encoded call that returns allocates nothing
+on the JavaScript heap. The exception is a call entry or open of an artifact that sets `mapKey`: its
 fresh key reaches `hc_begin` as two 64-bit bigints. Reentry on a live call is
 refused.
 Run [`hirsel compute parity`](cli.md#checking-compute-parity) to compare
@@ -893,4 +1028,65 @@ The outcome tags are `Returned`, `Failed`, `Refused` and `Stopped`. Details
 preserve the primary cause and its cleanup causes in order. Ordinary release
 clears the invocation even when a caller conversion throws. HostMemory retires
 the instance. A trap or invalid ABI projection raises `EngineFault` and retires
-the instance. The next call on that binding creates a fresh instance.
+the instance. `binding.call` and `binding.rawInto` hold call entries only and
+run on an instance the binding owns. The next call on that binding after a
+retire creates a fresh instance. These two members are the whole binding of
+an artifact with no state type, and they behave the same in an artifact that
+has one: a call entry creates no machine, and its instance is never held.
+
+### Machines
+
+`binding.open` <!-- doc-ref: planned --> holds the open entries of an artifact with a state type.
+`binding.open.<module>.<name>(...arguments, {bytes, steps})` instantiates the
+compiled module, runs the open on that instance and returns an outcome. An
+open that returns `S` gives `Outcome<Machine>`, and one that returns
+`Result[S, E]` gives `Outcome<Result<Machine, E>>`. An open has no encoded
+form. Each machine has its own instance and its own fixed memory. An open that
+does not produce a machine leaves its instance idle, and the binding may use
+that instance for a later open.
+
+```ts
+import {load} from './index.js';
+const compute = await load(fetch('/compute.wasm'));          // compiles once
+
+const opened = compute.open.doc.restore(image, limits);      // Outcome<Result<Machine, Corrupt>>
+const doc = opened.value.value;                              // a Machine: its own instance
+
+const receipt = doc.step.doc.apply(edit, limits);            // Outcome<Result<Receipt, Refusal>>
+const win     = doc.view.doc.window({from: 0n, to: 4096n}, limits);
+const n       = doc.rawInto.view.doc.snapshot(dest, frame, limits);   // bytes written
+doc.held;        // bigint: held bytes at rest
+doc.retired;     // true after a failed step, a run stop or an engine fault
+doc.close();     // discards the state
+
+compute.call.doc.digest(bytes, limits);                      // a call entry
+```
+
+| Member | Meaning |
+| --- | --- |
+| `machine.step.<module>.<name>(...arguments, limits)` | Runs a step. The arguments are the export's parameters after the state. |
+| `machine.view.<module>.<name>(...arguments, limits)` | Runs a view, with the same argument rule. |
+| `machine.rawInto.step.<module>.<name>(dest, encodedTuple, limits)` and `machine.rawInto.view.<module>.<name>(dest, encodedTuple, limits)` | The encoded forms. They follow the rules of `binding.rawInto`, and the tuple leaves out the state. |
+| `machine.held` | Held bytes as a bigint, read from the control record at rest. `0n` once the machine is closed or retired. |
+| `machine.retired` | `true` once a step has failed, a run stop has ended a call or an `EngineFault` was raised. It never returns to `false`. |
+| `machine.close()` | Calls `hc_close` on a held machine and returns nothing. On a closed or retired machine it does nothing. The binding may use a closed machine's instance for a later open. |
+
+A machine is synchronous and single-threaded, and refuses reentry on a live
+call as a binding does. `step`, `view` and `rawInto` on a retired or closed
+machine throw. The outcome of the failed step that retired a machine is the
+ordinary `Failed` or `Refused` object, with its causes.
+
+A `Destination` refusal of an encoded step arrives after the step returned.
+The state holds what the step wrote, and the result is released.
+
+A step or view whose byte budget is below the machine's held bytes is
+refused with `{tag: 'Refused', error: {kind: 'Held', required}}`, where
+`required` is the held bytes as a bigint. The machine stays held and nothing
+ran.
+
+Nothing has to be freed. A machine that becomes unreachable is collected with
+its instance and memory, and `close()` only makes that release prompt. The
+binding keeps no table of machines and registers no finalizer.
+
+A machine keeps no borrowed view of guest memory: a typed result owns its
+bytes, and an encoded result is copied into `dest`.

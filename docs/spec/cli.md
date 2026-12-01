@@ -395,17 +395,70 @@ public definition with the package manifest field `compute_exports`, for
 example `compute_exports: Some(["ledger.read", "ledger.write"])`. Each name is
 the dotted module and function path within the package. Repeated `--entry`
 options with full definition paths select a different set for that invocation.
+`--state DEFINITION` <!-- doc-ref: planned --> names the artifact's
+[state type](#compute-export-roles) for that invocation.
 Repeated definitions and colliding JavaScript paths fail validation. Native
 output kinds, Cranelift, native runtime and linker overrides, recording and
 launch grants are refused. With the same target and entries, `sdk ts` writes
 the module and its typed companion to the output directory. Both commands
-derive entry IDs from sorted qualified definition identities.
+derive entry IDs from sorted qualified definition identities and give each
+entry the same [role](#compute-export-roles).
 The package manifest's [`compute`](hcfg.md#compute) field declares the
 module's memory, stack and cleanup extents.
 The installed toolchain supplies the LLVM frontend, WebAssembly linker,
 freestanding runtime bitcode and feature policy. The build invokes those tools
 by installation-relative paths. It refuses a missing kit or a kit file that
 resolves outside the kit.
+
+## Compute export roles
+
+A Wasm32 compute artifact may name one **state type** `S`: a value of `S`
+stays in the instance between calls
+([compute call ABI v2](sdk.md#compute-call-abi-v2)). The package manifest
+field `compute_state` <!-- doc-ref: planned --> names it, for example `compute_state: Some("doc.Doc")`,
+as the dotted module and type path within the package. `--state DEFINITION` <!-- doc-ref: planned -->
+with a full definition path names a different type for that invocation of
+`build`, `sdk ts` or `compute parity`, beside `--entry`. With neither, the
+artifact has no state type and every export is a call. Such an artifact, and
+the call exports of an artifact that names a state type, are a full surface
+and not a reduced mode: a pure function over values that cross the boundary
+on every call needs no state type.
+
+The role of each selected export follows from its signature and from nothing
+else. No keyword or annotation marks a role.
+
+| Signature | Role | Example |
+| --- | --- | --- |
+| No parameter of type `S`, result `S` or `Result[S, E]` | **open** | `pub fn open(peer: u64) -> Doc`, `pub fn restore(image: Bytes) -> Result[Doc, Corrupt]` |
+| First parameter `mut s: S` | **step** | `pub fn apply(mut d: Doc, op: Edit) -> Result[Receipt, Refusal]` |
+| First parameter `s: S`, unmarked | **view** | `pub fn window(d: Doc, range: Range) -> Window`, `pub fn snapshot(d: Doc) -> Bytes` |
+| `S` nowhere in the signature | **call** | `pub fn digest(b: Bytes) -> Hash` |
+
+An open makes the state. A step holds it through its `mut` parameter and may
+change it. A view reads it and cannot write through it
+([OWN-7](ownership.md#own-7-parameter-modes)). A call never sees it. There is
+no export that ends a state: a machine ends when its host closes it, which
+runs no guest code. A snapshot is any view that returns bytes, and a restore
+is any open that takes them.
+
+Admission checks the state type and each export. Each refusal names the
+manifest field or the export's definition path, then the reason.
+
+| Refused | Reason text |
+| --- | --- |
+| `compute_state` or `--state` names no type of the selected package, or a generic, resource, scoped or region type | `compute_state: expected a closed owned type` |
+| `S` holds a capability | `compute_state: state carries a capability in NAME` |
+| `S` holds a callable | `compute_state: state carries a callable in NAME` |
+| `S` holds a task, channel, socket, file, secret, code or other runtime handle, or a shared task-owned value | `compute_state: state carries` followed by the handle check's own text |
+| `S` in a position other than the whole result of an open, the success type of an open's `Result[S, E]`, or the first parameter of a step or view. This covers `S` as a later parameter, inside another parameter or result type, as the error type of a result, and as both a parameter and the result | `state type outside the state position` |
+| `take s: S` | `take state parameter` |
+| A `mut` parameter that is not the first parameter of type `S` | `mutable export parameter` |
+| A state type with no open among the selected exports | `compute_state: no open export` |
+
+`S` never crosses the boundary, so it does not have to be `codec`. Every
+other parameter and every result follows the rules of a call: codec, owned,
+synchronous, closed and free of generics. In an open's `Result[S, E]`, `E`
+is such a result type.
 
 ## Checking compute parity
 
@@ -422,11 +475,39 @@ and a hex-encoded input for that export. If `--export` is also present, each
 selected export must have at least one input and every row must name a
 selected export. The current directory is the default for `DIR`.
 
-Each pair gets the same SEM-10 argument frame, 32 MiB of logical byte credit
-and 20 million steps. The command accepts at most 1 MiB per frame. It reports
-the first differing byte or the differing outcome for each pair on stderr.
+An object of the `--inputs` array may be a **trace** <!-- doc-ref: planned --> in place of a single
+pair. A trace has a `frames` array and, for a machine, an `open` object. `open` and each
+element of `frames` hold the same `export` and `input` string fields as a
+pair. `open` names an open export. Each frame names a step, a view or a call,
+and its input is the argument frame without the state. A trace with an open
+in `frames`, or with a step or view of an artifact that has no state type, is
+an invalid request, and so is a step or view in a trace with no `open`.
+
+```json
+[{"open": {"export": "app.doc.restore", "input": "00"},
+  "frames": [{"export": "app.doc.apply", "input": "0a01"},
+             {"export": "app.doc.window", "input": "0000"}]}]
+```
+
+A trace may leave out `open`. Its frames are then calls only, and each
+target runs them in order on one instance that holds no state. Such a trace
+is valid for an artifact with or without a state type.
+
+Each target runs a trace against one machine, in order, and the command
+compares the open and every frame as it compares a pair. The Wasm32 side runs
+each trace twice, under two distinct map keys, and both runs must agree with
+the native run. If the open gives no machine on a target, every frame has the
+outcome `NoMachine` on that target. After a failed step, every later frame
+has the outcome `Retired` on that target. Frame zero is the open, and frame
+numbers after it start at one.
+
+Each pair, open and frame gets the same SEM-10 argument frame, 32 MiB of logical byte credit
+and 20 million steps. On both targets the credit of a frame covers the state
+its machine holds. The command accepts at most 1 MiB per frame. It reports
+the first differing byte or the differing outcome for each pair and each
+trace frame on stderr.
 Input numbers start at one and byte offsets start at zero. It exits 0 when
-all pairs agree and 1 when any pair diverges. See
+all pairs and traces agree and 1 when any diverges. See
 [freestanding compute parity](compute.md#freestanding-compute-parity) for the
 outcome comparison.
 

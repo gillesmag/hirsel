@@ -1515,7 +1515,7 @@ The [slot activation law](../../crates/hirsel-code/src/tests.rs) checks
 | G12 | a million load and unload rounds return resident memory to within 2% |
 
 The freestanding compute product binds its SEM-10 value schemas, storage
-fingerprints and code revisions in the `hirsel.compute.v1` custom section.
+fingerprints, code revisions, state type and entry roles in the `hirsel.compute.v2` <!-- doc-ref: planned --> custom section.
 The artifact digest and the descriptor digest bind the generated SDK to its
 module ([compute bindings](sdk.md#freestanding-compute-bindings)).
 The installed compiler compiles the reached bodies and runtime bitcode with
@@ -1524,6 +1524,6 @@ collection. The module contains the compute ABI exports and its descriptor.
 Debug, name and producers sections are omitted.
 
 The product key covers the canonical roots, reached code and codec revisions,
-target layout, feature policy, code generation preset, memory profile, compute
-ABI and content identities of the installed kit. A cached module passes the
+target layout, feature policy, code generation preset, memory profile, state
+type, compute ABI and content identities of the installed kit. A cached module passes the
 same import, export and feature checks and carries the checked descriptor.

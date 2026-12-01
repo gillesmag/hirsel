@@ -26,6 +26,17 @@ target-specific source site IDs. A Wasm32 engine trap or instance stop
 differs from any native language outcome. A build or launch failure ends
 the command with an error.
 
+A trace runs against one [machine](sdk.md#compute-call-abi-v2) per target.
+The native executable keeps the state in one owner for the whole trace and
+passes it to each step as a `mut` argument and to each view as a view. It
+runs every frame under a root limit of the frame's byte credit less the
+charge of the state, as `hc_begin` does, and it ends the state after a failed
+step, so both targets answer `Retired` from then on. A state whose charge
+exceeds the credit gives the outcome `Held` on that target. The command
+compares outcomes and returned bytes frame by frame. It does not compare held
+bytes across targets, because a build may charge less than the logical charge
+([MEM-28](budgets.md#mem-28-charges-are-an-upper-bound)).
+
 ## COMP-1: Separation from Archetypes A and B
 
 Compute admission is separate from durable `Place` and ephemeral `Directory[K]`
