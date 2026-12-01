@@ -51,6 +51,12 @@
     "libexec/hirsel/fleet_ask": {
       "contents": "the Hirsel Fleet operator client, linked with the shipped runtime archive"
     },
+    "libexec/hirsel/fleet_join": {
+      "contents": "the Hirsel Fleet host join client, linked with the shipped runtime archive"
+    },
+    "libexec/hirsel/places_harness": {
+      "contents": "the Hirsel places stream harness for hirsel test and hirsel dev, linked with the shipped runtime archive"
+    },
     "libexec/hirsel/bucket_tool": {
       "contents": "the Hirsel Bucket restore tool, linked with the shipped runtime archive"
     },
