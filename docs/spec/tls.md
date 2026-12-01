@@ -419,7 +419,8 @@ parent's class and `cred.fetch` against the fetched key (TLS-7), each below.
     with `EnvSecretOverlap`, naming the variable.
   - A Dir grant (`--dir` or `ReadOnlyDir=`) whose root is the file of a `file:` or
     `dotenv:` source, or a directory above that file, refuses startup with
-    `DirSecretOverlap`, naming the Dir. The check compares the root's file identity
+    `DirSecretOverlap`, naming the Dir and the source file. Native and embedded
+    startup both run this check. The check compares the root's file identity
     (device and inode) with the identities of the file and of each directory above it,
     so a symlink or another spelling of the path does not escape it.
 
