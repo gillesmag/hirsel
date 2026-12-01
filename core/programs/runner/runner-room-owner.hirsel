@@ -649,7 +649,7 @@ fn wire_room_sent[C: send](mut st: WireLoop[C], take buffer: Box[RoomLiveBuffer]
     }
 }
 
-fn wire_room_pass[C: send](mut st: WireLoop[C], mut service: Box[Service[C]]) -> Option[WireEvent] {
+fn wire_room_pass[C: send](mut st: WireLoop[C]) -> Option[WireEvent] {
     let left = st.room_pass?
     if left == 0u64 {
         return None
@@ -658,7 +658,7 @@ fn wire_room_pass[C: send](mut st: WireLoop[C], mut service: Box[Service[C]]) ->
         Some(take received_event) => {
             st.room_pass = Some(left - 1u64)
             if wire_taken(mut st.run, WIRE_OWNER_INBOX) {
-                let _ = (st.apply_input)(mut service.context, mut st.work, WDrained)
+                let _ = wire_owner_step(mut st, WDrained)
             }
             Some(take received_event)
         },

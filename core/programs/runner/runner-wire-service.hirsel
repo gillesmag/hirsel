@@ -16,12 +16,31 @@ type WireOwed: send {
 // v2.19: `fence` is the session's fence root, made at join, and `round` the place's round
 // register, from the join's answer. `check` and `sending_done` are the unit handed out last:
 // its version, and a copy of its Outcome rows, which a Dropped Reset carries (§3).
+//
+// A step runs in an isolate, which no task handle can enter (CONC-1), so the session's
+// tasks are its owner's (WireTasks). The step sees only whether a Latest read is out and
+// which granted calls are live, by generation, and leaves the tasks it spawns in `spawned`
+// for the owner to take.
 pub opaque type WireWork {
     state: WireState,
+    reading: bool,
+    granted: Map[u64, ()],
+    spawned: WireTasks,
+}
+
+// A session's tasks: its Hello bind, its one outstanding Latest read until LatestRead
+// arrives, and its granted calls by generation.
+type WireTasks {
     asking: Option[Task[()]],
-    // The one outstanding Latest read: its task, until LatestRead arrives.
     reading: Option[Task[()]],
     granted: Map[u64, Task[Outcome]],
+}
+
+// What of a session's work crosses into its step's isolate.
+type WireCarried: send {
+    state: WireState,
+    reading: bool,
+    granted: Map[u64, ()],
 }
 
 type WireState: send {
@@ -58,7 +77,22 @@ type WireState: send {
 }
 
 fn wire_work() -> WireWork {
-    WireWork(state: wire_state(), asking: None, reading: None, granted: map.new())
+    wire_work_of(WireCarried(state: wire_state(), reading: false, granted: map.new()))
+}
+
+fn wire_tasks() -> WireTasks {
+    WireTasks(asking: None, reading: None, granted: map.new())
+}
+
+fn wire_work_of(take carried: WireCarried) -> WireWork {
+    let WireCarried(state: take state, reading, granted: take live) = take carried
+    WireWork(state: take state, reading, granted: take live, spawned: wire_tasks())
+}
+
+// Splits the work after a step into what crosses into the next and the tasks it spawned.
+fn wire_work_parts(take work: WireWork) -> (WireCarried, WireTasks) {
+    let WireWork(state: take state, reading, granted: take live, spawned: take spawned) = take work
+    (WireCarried(state: take state, reading, granted: take live), take spawned)
 }
 
 fn wire_state() -> WireState {
@@ -420,7 +454,7 @@ fn wire_begin_hello[G: send](s: WireSession[G], mut work: WireWork, take credent
         to: take to, head: copy_wire_head(s.head))
     let run: fn(take WireHello[G]) -> () waits = wire_bind_hello
     let h = task.spawn(s.tasks, bytes allowance, take job, run)
-    work.asking = Some(take h)
+    work.spawned.asking = Some(take h)
     Ok(())
 }
 
@@ -684,6 +718,7 @@ fn wire_start_granted[G: send](mut s: WireSession[G], mut work: WireWork, take c
     }
     map.reserve(mut work.state.timers, 1u64)
     map.reserve(mut work.granted, 1u64)
+    map.reserve(mut work.spawned.granted, 1u64)
     map.reserve(mut s.held, 1u64)
     let mut fresh: List[WireOwed] = list.new()
     let reserved: Result[(), Capacity] = match map.update(mut s.held, key, scoped fn(
@@ -732,7 +767,8 @@ fn wire_start_granted[G: send](mut s: WireSession[G], mut work: WireWork, take c
         credit: take credit))
     map.insert(mut s.held, take key, take held)
     wire_set_deadline(mut work, until, take time_tick)
-    map.insert(mut work.granted, generation, take job)
+    map.insert(mut work.granted, generation, ())
+    map.insert(mut work.spawned.granted, generation, take job)
     Ok(())
 }
 
@@ -1167,7 +1203,7 @@ fn wire_owned_input[G: send](mut s: WireSession[G], mut work: WireWork, take inp
                 let Open(caller, entries: _) = view s.handshake else {
                     return Error(1008u16)
                 }
-                if !none(work.reading) {
+                if work.reading {
                     return Error(1008u16)
                 }
                 let to = match s.me {
@@ -1177,7 +1213,8 @@ fn wire_owned_input[G: send](mut s: WireSession[G], mut work: WireWork, take inp
                 let job = WireLatest(name: store.StreamKey(caller: clone(caller), id: id),
                     to: take to, head: copy_wire_head(s.head))
                 let run: fn(take WireLatest) -> () waits = wire_read_latest
-                work.reading = Some(task.spawn(s.tasks, bytes 4096u64, take job, run))
+                work.spawned.reading = Some(task.spawn(s.tasks, bytes 4096u64, take job, run))
+                work.reading = true
             },
             Set(sub, state) => wire_room_state(s, mut work, sub, state)?,
             Send(sub, to, payload) => wire_room_message(s, mut work, sub, to, payload)?,

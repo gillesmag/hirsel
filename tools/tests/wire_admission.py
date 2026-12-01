@@ -447,31 +447,29 @@ def welcome_samples_store_stream_time():
 
 
 def faulted_owner_releases_slot():
-    def next_owner():
-        for _ in range(100):
-            s = connect(PORT)
-            try:
-                s.sendall(REQUEST)
-                response = head(s)
-                if response.startswith(b'HTTP/1.1 101 '):
-                    return s
-                assert response.startswith(b'HTTP/1.1 503 '), response
-            except BaseException:
-                s.close()
-                raise
+    """A step that fails closes only its session, 1011 (RUNNER-SPEC §3): a concurrent
+    session keeps being served, and so is the next connect, by the same session task."""
+    def owner():
+        s = connect(PORT)
+        try:
+            s.sendall(REQUEST)
+            response = head(s)
+            assert response.startswith(b'HTTP/1.1 101 '), response
+        except BaseException:
             s.close()
-            time.sleep(.02)
-        raise AssertionError('the listener never released its single owner slot')
+            raise
+        return s
 
-    with next_owner() as s:
+    with owner() as faulted, owner() as other:
+        other.sendall(frame(2, u32(3) + u32(2)))
+        assert receive(other) == ('reset', 0, [])
+        faulted.sendall(frame(2, u32(3) + u32(1)))
+        assert receive(faulted)[:2] == ('close', 1011)
+        other.sendall(frame(2, u32(3) + u32(2)))
+        assert receive(other) == ('reset', 0, [])
+    with owner() as s:
         s.sendall(frame(2, u32(3) + u32(2)))
         assert receive(s) == ('reset', 0, [])
-        s.sendall(frame(2, u32(3) + u32(1)))
-        assert s.recv(1) == b''
-    with next_owner() as s:
-        s.sendall(frame(2, u32(3) + u32(2)))
-        assert receive(s) == ('reset', 0, [])
-
 
 
 @contextmanager

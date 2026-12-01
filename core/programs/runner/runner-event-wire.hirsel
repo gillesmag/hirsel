@@ -123,11 +123,11 @@ fn allocate_event_wire[G: send, H: shareable + inert + send](take installed: Reg
 // Both Batch and Reset start with the same FIN/binary octet, and the Front holds
 // only that public octet. Once the transport accepted it, the owner chooses which
 // frame to finish.
-fn finish_event_prefix[C: send](mut st: WireLoop[C], mut service: Box[Service[C]],
-    shared: WireShared[C], take held: Box[EventFrame], take report: Option[Sender[u64]]) -> Result[
-    (), std.wsock.Error] waits {
-    let (take original, take selected) = decide_event_suffix(box.unbox(take held), mut service,
-        mut st.work)?
+fn finish_event_prefix[C: send](mut st: WireLoop[C], shared: WireShared[C], take held: Box[
+    EventFrame], take report: Option[Sender[u64]]) -> Result[(), std.wsock.Error] waits {
+    let (take original, take input) = event_prefix_input(box.unbox(take held))
+    // A failed step leaves the original frame: its first octet is already written.
+    let selected = wire_owner_step(mut st, take input) ?=> Protocol
     let packet = match take selected {
         None => take original,
         Some(take reset) => {
@@ -146,12 +146,9 @@ fn finish_event_prefix[C: send](mut st: WireLoop[C], mut service: Box[Service[C]
     Ok(())
 }
 
-fn decide_event_suffix[C: send](take starting: EventFrame, mut service: Box[Service[C]],
-    mut work: WireWork) -> Result[(Bytes, Option[Frame]), std.wsock.Error] {
+// The frame held behind the written octet, and the step that rechecks it.
+fn event_prefix_input(take starting: EventFrame) -> (Bytes, ServiceInput) {
     let EventFrame(packet: take original, instances: take stamps, check: take check) = take starting
     let permitted = release_load(check.round, check.fence, check.version)
-    let advance_wire = service.step
-    let selected = advance_wire(mut service.context, mut work, WEventPrefix(permitted,
-        take stamps)) ?=> Protocol
-    Ok((take original, take selected))
+    (take original, WEventPrefix(permitted, take stamps))
 }

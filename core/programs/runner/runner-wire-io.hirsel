@@ -249,24 +249,23 @@ type WireCallInput: send = BatchInput(Frame, u64, Deque[CreditParts]) | BatchPla
 
 type WireCallJob[C: send]: send {
     service: Box[Service[C]],
-    state: WireState,
+    work: WireCarried,
     input: WireCallInput,
 }
 
-type AppliedCall[C: send]: send {
+type AppliedCall[C: send] {
     service: Box[Service[C]],
-    state: WireState,
+    work: WireWork,
     status: Result[(Option[Frame], Deque[ServicePlan]), u16],
 }
 
 fn wire_apply_call[C: send](take job: WireCallJob[C], allocate: own[send] fn(mut C,
     take ServiceAllocation) -> Result[ServicePlan, u16]) -> AppliedCall[C] {
-    let WireCallJob(service: take initial, state: take prior, input: take input) = take job
+    let WireCallJob(service: take initial, work: take carried, input: take input) = take job
     let mut service = take initial
-    let mut work = WireWork(state: take prior, asking: None, reading: None, granted: map.new())
+    let mut work = wire_work_of(take carried)
     let status = wire_apply_call_input(mut service, mut work, take input, allocate)
-    let WireWork(state: take state, ..) = take work
-    AppliedCall(service: take service, state: take state, status: take status)
+    AppliedCall(service: take service, work: take work, status: take status)
 }
 
 fn wire_apply_call_input[C: send](mut service: Box[Service[C]], mut work: WireWork,
@@ -502,6 +501,27 @@ fn shared_allocate[C: send](shared: WireShared[C], take owned: Box[Service[C]],
         isolate(scoped fn() -> Option[AllocatedState[C]] {
             match channel.try_receive(job) {
                 Ok(take next) => Some(wire_allocate_job(take next, shared.allocate)),
+                _ => None
+            }
+        })
+    }
+    match take ran {
+        Ok(Ok(Ok(take completed))) => take completed,
+        _ => None
+    }
+}
+
+// A call's application in its bounded isolate, as shared_allocate: None when it failed and
+// took the service.
+fn shared_apply_call[C: send](shared: WireShared[C], take job: WireCallJob[C]) -> Option[
+    AppliedCall[C]] {
+    let ran = bound bytes shared.service_bytes {
+        let (wire_slot, held): (Sender[WireCallJob[C]], Receiver[WireCallJob[C]]) = channel.new(
+            1u64)
+        let _ = channel.try_send(wire_slot, take job)
+        isolate(scoped fn() -> Option[AppliedCall[C]] {
+            match channel.try_receive(held) {
+                Ok(take next) => Some(wire_apply_call(take next, shared.allocate)),
                 _ => None
             }
         })

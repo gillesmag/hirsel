@@ -201,7 +201,7 @@ fn server(take seed: Server) -> () waits {
     runner.stop_grants(Some(take binds))
 }
 
-// A callback fault ends the owner task under FAIL-14.
+// A step that fails closes its session 1011, and the session task serves on (RUNNER-SPEC §3).
 fn fault_step(mut context: (), mut work: runner.WireWork, take input: runner.ServiceInput) ->
     Result[Option[runner.Frame], u16] {
     match take input {
@@ -238,7 +238,7 @@ fn fault_listener(n: Net, c: Clock, tasks: Tasks, out: Stdout, reject: bool) -> 
     if reject {
         config.budget = 100u64
     }
-    match runner.serve_wire(take listener, tasks, c, runner.post(mail), config, 1u64, list.new(),
+    match runner.serve_wire(take listener, tasks, c, runner.post(mail), config, 2u64, list.new(),
         0u64, fault_service, fn(mut context: (), take plan: runner.ServiceAllocation) -> Result[
         runner.ServicePlan, u16] {
         Error(1013u16)

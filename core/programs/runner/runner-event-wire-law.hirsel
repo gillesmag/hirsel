@@ -21,9 +21,9 @@ fn decide_held_packet(config: WireConfig, take check: WireCheck, take generation
     revoked: bool) -> Result[Frame, String] {
     let out = result.unwrap(std.wsock.outbound(Server, config.socket, None))
     let original = result.unwrap(encode_published_frame(out, private_frame, list.new()))
-    let (take saved, take replacement) = result.unwrap(decide_event_suffix(EventFrame(
-        packet: take original, instances: take generations, check: take check), mut service,
-        mut work))
+    let (take saved, take input) = event_prefix_input(EventFrame(packet: take original,
+        instances: take generations, check: take check))
+    let replacement = result.unwrap((service.step)(mut service.context, mut work, take input))
     let packet = match take replacement {
         None if !revoked => take saved,
         Some(take reset) if revoked => result.unwrap(encode_published_frame(out, reset,
