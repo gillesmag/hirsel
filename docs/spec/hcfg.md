@@ -501,12 +501,19 @@ The launch setting links give the accepted ranges and defaults.
 |---|---|---|
 | `Build.root_limit` | `Option[u64]` | [Executable root allowance](../launch-settings.md#build-root-limit). |
 | `Build.recording` | `Option[bool]` | [Recording build](../launch-settings.md#build-recording). |
+| `Build.workers` | `Option[u32]` | [Worker count](tasks.md#conc-15-units), 1 to 1024. |
 | `Place.n_place` | `Option[u64]` | [Place registration allowance](../launch-settings.md#place-n-place). |
 
 Build, run and dev use the selected package's `Build.root_limit` when set.
 The CLI can supply `--set build.root_limit=BYTES` when the manifest omits it.
 Supplying both is refused. A release requires an explicit root allowance.
 Assembly from `--recipe` reads the allowance from the recipe.
+
+`Build.workers` is the only source of a standalone executable's worker count.
+The CLI can supply `--set build.workers=N` when the manifest omits it, and supplying both is refused.
+A value outside 1 to 1024 is refused and never clamped.
+The count is absent from the executable's identity, the recipe and every pass key, so two builds that differ only in it share their compiled content.
+A build of an embedded image or a Place refuses the setting, because neither starts workers of its own.
 
 ### Compute
 

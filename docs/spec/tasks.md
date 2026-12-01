@@ -559,6 +559,33 @@ and refunded to the limit that paid for it ([MEM-20](budgets.md#mem-20-limit-rec
 where an engine places that storage, and whether a waiting task keeps its stack, are not
 observable.
 
+**Workers.** A standalone executable runs its units on a pool of **workers** when it can
+reach `task.spawn_unit` or when its reach holds a function of a foreign module that
+declares `thread: Initial` ([FFI-7](foreign.md#ffi-7-host-stack-and-waits)). A worker is an OS thread that the
+run creates before `main` runs and joins after its last unit ends. Any worker may run any
+unit, a unit moves between workers whole, and at most one worker is inside a unit at a time.
+No unit has an OS thread of its own. [`build.workers`](hcfg.md#build-and-place) gives the
+number of workers and is its only source: no environment variable, argument or host file
+changes it. When the setting is omitted the count is `max(1, C − P)`. `C` is the number of
+CPUs the process may run on when it starts, and `P` is the number of pinned foreign
+interfaces that have a function in the executable's reach. An assigned count is used as given, including one
+above `C`. When the host refuses a worker's thread the run does not start, and it reports
+`workers (W requested): R` ([PROG-3](programs.md#prog-3-entry)). Every other standalone
+executable has one unit and runs it on the initial thread.
+
+**Lanes and the initial thread.** A pinned foreign interface has a lane
+([FFI-7](foreign.md#ffi-7-host-stack-and-waits)): one OS thread that carries out every call
+and release of that interface for the whole run. A lane is not a worker and runs no Hirsel
+code. A task that calls a pinned interface parks as it does for any `waits` call, so its
+worker runs other tasks and other units while the lane is inside C. A lane with no call
+sleeps until the next call or the end of the run.
+
+In a pool run the process's initial thread creates the workers and runs no Hirsel code.
+When the reach holds a function of an `Initial` module, the initial thread is that
+module's lane until run-end release has finished ([FFI-6](foreign.md#ffi-6-handles)).
+Otherwise it waits for the workers. So a foreign call that holds the initial thread holds
+no worker, and the root unit of such a program always runs on a worker.
+
 The untied engine uses `k + root_limit/288`, with `k` initial units, as a sizing hint for its lazy directory. Only the physical and 24-bit ID ceilings bound engine admission, including replay.
 
 This clause fixes no order between the actions of different units, and does not say when an

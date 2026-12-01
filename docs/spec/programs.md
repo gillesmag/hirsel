@@ -221,6 +221,12 @@ seed-only environment supplies the runner's seed or its absence. Native foreign 
 a native foreign grant requires execution ([FFI-8](foreign.md#ffi-8-a-program-that-reaches-foreign-code-is-never-recorded-replayed-or-reused)).
 Live or unsupported launches execute.
 
+A test whose reach holds a function of a foreign module that declares `thread: Initial`
+executes in a process of its own, and that process's initial thread is the module's lane
+([FFI-7](foreign.md#ffi-7-host-stack-and-waits)). The runner decides this from the test's
+target-retained reach before it starts the test, so a process that runs several tests
+never runs such a test.
+
 An unseeded determined run dispatches ready tasks in queue order. A seeded
 determined run visits each ready round in an order chosen by the runner's
 versioned schedule stream, separate from the program's seed draws. The ready

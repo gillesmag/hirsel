@@ -1226,15 +1226,16 @@ last. `--unit` skips the missing-stream check. Each unit replays against its own
 
 So no unit's replay depends on how the others are scheduled or on how many workers run
 them. A replay at any worker count of a recording made at any other worker count makes the
-same observations in every unit. A program that can spawn helper units uses the
-worker count in `HIRSEL_UNTIED` in ordinary runs, recording and replay. With the
-variable unset it uses the tied scheduler. An invalid or zero count exits with
-status 2 and names `HIRSEL_UNTIED`. Each unit waits for the others' verdicts
+same observations in every unit. A program that can spawn helper units runs on
+[`build.workers`](spec/tasks.md#conc-15-units) workers in ordinary runs, recording and
+replay, and nothing else sets the count. The count is absent from the tape and from the
+replaying build's identity, so a build that differs from the recording build only in
+`build.workers` replays its tape. Each unit waits for the others' verdicts
 off its worker. `hirsel tape replay app --tape PATH --unit NAME` replays one
 unit's stream alone and leaves the other streams unread.
 
 **What this build replays.** Every stream replays as above, each helper as a unit of its
-own from its stream's entry, on the pool beside the root or else on a thread of its own, when its entry's value, its helper ends' results, and its items hold plain bytes, lists (including lists whose elements hold handles or functions),
+own from its stream's entry, on the pool beside the root, when its entry's value, its helper ends' results, and its items hold plain bytes, lists (including lists whose elements hold handles or functions),
 functions, granted capabilities, `Secret`s (other than derived or unwrapped), `KeyShare`s, `Client`s, `Shared` holders (plain payloads and locally known nested payloads), and TCP `Socket`s or `Listener`s. A helper's entry capability becomes an object of the helper's stream, by the
 ordinal the entry gives it. Helper-end survivors are kept by their owner under their `SurvivorName` and released at the recorded `LastRelease`, `SharedRelease`, foreign `RETIRED`, or tag-9 `Refund` take (during replay, the limit forest holds real foreign refund posts and credits each refund at its take). Waiting sends (`CONN_SEND` `ISSUE`) enter a pending-send ledger resolved by their tag-3 settlement take (`Accepted`, `Closed`, or `Withdrawn`), returning detached crossing sockets on refusal. When every started stream has its verdict, the replay writes the
 lines that are not `Sealed`, as below, and exits 1 if it wrote any, else 0.
@@ -1704,7 +1705,7 @@ take order, and `hirsel test --replay` for whole programs.
 | **Per-unit standalone replay** | a helper's input missing from its stream (an unrecorded take path, or an entry stored only as a digest) | A program whose root spawns two helpers exchanging items over connections (with host randomness and crossed virtual capabilities) is recorded and each unit is replayed alone with `--unit` and every other helper stream removed. Each replay ends `Sealed` with zero host provider calls and matching outputs. |
 | **Exact take positions** | a take applied at another point in the unit's order than recorded | Scripted delivery positions verify that recorded `TAKE` gaps, point kinds (in-operation vs scheduler pump), and counts match hand-counted positions across `try_receive`, parked `receive`, `release_take`, `Shared` snapshots, and `shared release` takes on both Cranelift and LLVM. |
 | **Cross-stream agreement** | a recorder writing a sent item differently from what the receiver took, or a helper entry unlike its spawn | A test reader pairs every `CONN_SEND` with the `TAKE` it reached and every `UNIT_SPAWN` with its child's entry, checking that canonical arguments, `Shared` snapshots, survivor lists, settlements, and crossed capabilities (including granted and narrowed `Net` and `Env`, and `Cred`) agree across streams, and that a `Cred` moved into a helper is fetched there on the helper's own ordinal. |
-| **Worker-count independence** | a replay depending on scheduling across units | Recording at `HIRSEL_UNTIED=1` and `HIRSEL_UNTIED=8` and replaying each tape at both worker counts yields `Sealed` with identical outputs. |
+| **Worker-count independence** | a replay depending on scheduling across units | Building the program with `build.workers=1` and with `build.workers=8`, recording with each build and replaying each tape with both builds yields `Sealed` with identical outputs. The two builds have one identity. |
 | **Per-helper divergence reporting** | a divergence stopping other units, going unreported, or printing in timing-dependent order | Replaying with edited helper code verifies that each diverged helper reports `Diverged(Arg)` or `Diverged(Take)` at its exact position in deterministic unit-name order while other streams still finish `Sealed`, and a missing helper stream reports `Truncated at 0 in UNIT`. |
 | **Zero overhead on observations** | unit recording adding a charge, step, poll, or event | Running a multi-unit program across an uninstrumented build, a recording build with recording off, and a recording build with recording on produces identical outputs, `Capacity` refusals, step counts per unit, and provider call logs. |
 
