@@ -478,7 +478,7 @@ pub(super) fn debug_plan(
 /// partition. The native and printed sinks resolve the same deferred nodes.
 #[cfg(hirsel_lazy_core)]
 pub(crate) struct ReleaseDebug {
-    items: std::rc::Rc<[hirsel_core_ids::DefPath]>,
+    items: std::sync::Arc<[hirsel_core_ids::DefPath]>,
     partition: Option<u32>,
     pending: std::collections::HashMap<usize, (u32, u32, usize)>,
     ordinals: std::collections::HashMap<(u32, u32), u32>,
@@ -489,7 +489,7 @@ pub(crate) struct ReleaseDebug {
 #[cfg(hirsel_lazy_core)]
 impl ReleaseDebug {
     pub(super) fn new(
-        items: std::rc::Rc<[hirsel_core_ids::DefPath]>,
+        items: std::sync::Arc<[hirsel_core_ids::DefPath]>,
         partition: Option<u32>,
     ) -> Self {
         Self {
