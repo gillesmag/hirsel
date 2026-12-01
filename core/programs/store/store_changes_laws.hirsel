@@ -1021,3 +1021,175 @@ fn test_tail(c: Clock) -> Result[(), Error] waits {
     let fixture = projector_fixture(mut db, Migrate, Own, cadence())?
     law_tail(mut db, fixture, false)
 }
+
+fn follow_image(r: Reader, s: Snapshot, rows: Table[u64, Bytes]) -> Result[List[(u64, Bytes)],
+    Error] waits {
+    let mut image: List[(u64, Bytes)] = list.new()
+    let mut cursor = scan(r, s, rows, Unbounded, Unbounded)?
+    while let Some((k, value)) = next(r, mut cursor)? {
+        list.push(mut image, (k, take value))
+    }
+    Ok(take image)
+}
+
+fn follow_row(delta: Changes, at: u64, id: u32, k: u64, take want: Option[Bytes]) -> Result[bool,
+    Error] {
+    if at >= list.len(delta.rows) {
+        return Ok(false)
+    }
+    if delta.rows[at].tree_key != failure_result_from_rep(catalog.logical_key(id, types.key_word(
+        k)))? {
+        return Ok(false)
+    }
+    Ok(match (delta.rows[at].value, take want) {
+        (None, None) => true,
+        (Some(raw), Some(value)) => list.len(raw) >= list.len(value) && list.slice(raw, list.len(
+            raw) - list.len(value), list.len(raw)) == value,
+        _ => false
+    })
+}
+
+// One direction of a pair: `changes(a, b)` against the merge of the two full scans.
+// True when it answered and matched; false when the pair is `Foreign` (re-based).
+fn follow_delta(r: Reader, a: Snapshot, b: Snapshot, rows: Table[u64, Bytes]) -> Result[bool, Error] waits {
+    let delta = match changes(r, a, b) {
+        Error(Foreign) => return Ok(false),
+        other => other?,
+    }
+    if list.len(delta.trimmed) != 0 {
+        fail("B-L6: an untrimmed follower pair reported a trimmed span")
+    }
+    let before = follow_image(r, a, rows)?
+    let after = follow_image(r, b, rows)?
+    let mut i: u64 = 0
+    let mut j: u64 = 0
+    let mut at: u64 = 0
+    while i < list.len(before) || j < list.len(after) {
+        let left = i < list.len(before) && (j == list.len(after) || before[i].0 <= after[j].0)
+        let right = j < list.len(after) && (i == list.len(before) || after[j].0 <= before[i].0)
+        if left && right {
+            if before[i].1 != after[j].1 {
+                if !follow_row(delta, at, rows.id, after[j].0, Some(clone(after[j].1)))? {
+                    fail("B-L6: changes misses or misreports a key both scans hold")
+                }
+                at += 1
+            }
+            i += 1
+            j += 1
+        } else if left {
+            if !follow_row(delta, at, rows.id, before[i].0, None)? {
+                fail("B-L6: changes misses a key the later scan no longer holds")
+            }
+            at += 1
+            i += 1
+        } else {
+            if !follow_row(delta, at, rows.id, after[j].0, Some(clone(after[j].1)))? {
+                fail("B-L6: changes misses a key only the later scan holds")
+            }
+            at += 1
+            j += 1
+        }
+    }
+    if at != list.len(delta.rows) {
+        fail("B-L6: changes reports a key the scans agree on")
+    }
+    Ok(true)
+}
+
+fn follow_pair(r: Reader, a: Snapshot, b: Snapshot, rows: Table[u64, Bytes]) -> Result[bool, Error] waits {
+    let forward = follow_delta(r, a, b, rows)?
+    let backward = follow_delta(r, b, a, rows)?
+    if forward != backward {
+        fail("B-L6: one direction of a follower pair is Foreign and the other is not")
+    }
+    Ok(forward)
+}
+
+// Forty-eight single-key commits over 160 slots: overwrites, deletes and new keys.
+fn follow_churn(mut db: Db, rows: Table[u64, Bytes], round: u64) -> Result[(), Error] waits {
+    for operation in 0u64 .. 48 {
+        let k = (operation * 37 + round * 11) % 160
+        if (operation + round) % 3 == 0 {
+            l96_delete_bytes(mut db, rows, k)?
+        } else {
+            l96_put_bytes(mut db, rows, k, bucket_law_value(k + round * 7 + 1))?
+        }
+    }
+    bucket_law_commit(mut db, 200 + round)
+}
+
+fn follow_next(mut replica: Follower, sim: BucketSim) -> Result[Snapshot, Error] waits {
+    fresh(mut replica, clock.deadline_after_ms(host.mono_ns(sim.time), BUCKET_LAW_OP_MS))
+}
+
+// B-L6 (L23 over one follower open): `changes` between two Snapshots of one follower equals
+// the difference of their full scans whenever it answers, and it answers exactly when no
+// installed CHECKPOINT lies between them (§13.5: a re-base starts a new stamp domain).
+// Wrong implementations: diff a replayed GROUP suffix by stamps from another domain; keep
+// the old domain across an installed checkpoint whose packs carry fresh stamps; lose the
+// domain on a GROUP-only catch-up.
+fn law_changes_follower(tasks: Tasks, r: Random, sim: BucketSim) -> Result[(), Error] waits {
+    let first = bucket_law_authority(sim, tasks, "s3.test", 3979)?
+    let mut writer = open_authority_funded(tasks, take first, sim.time, r, bucket_law_options(
+        true)) ?=> |Refusal(error: take problem, ..)| take problem
+    let rows = bucket_law_rows_table(mut writer)?
+    for k in 0u64 .. 96 {
+        l96_put_bytes(mut writer, rows, k, bucket_law_value(k))?
+    }
+    bucket_law_commit(mut writer, 199)?
+    let plan = seq_follower_plan(Bucket(bucket_law_lanes(0)))?
+    let service = follower_law_service(tasks, plan, 1)?
+    let mut family = followers()
+    let source = bucket_law_authority(sim, tasks, "s3.test", 3980)?
+    let mut replica = follower(mut family, follower_slot(follower_owner(service)?, plan)?,
+        take source, sim.time, None)?
+    let reading = follower_reader(replica, 0)?
+    let s0 = snapshot_follower(replica, follower_main(replica))?
+    let opened = follow_image(reading, s0, rows)?
+    // GROUP-only catch-up: the suffix replays into the opening capture's domain.
+    follow_churn(mut writer, rows, 1)?
+    let s1 = follow_next(mut replica, sim)?
+    if !follow_pair(reading, s0, s1, rows)? {
+        fail("B-L6: a GROUP-only catch-up left the follower's stamp domain")
+    }
+    // A catch-up that installs a CHECKPOINT and loads its packs, with commits on both sides.
+    follow_churn(mut writer, rows, 2)?
+    bucket_law_checkpoint(mut writer)?
+    follow_churn(mut writer, rows, 3)?
+    let s2 = follow_next(mut replica, sim)?
+    if follow_pair(reading, s1, s2, rows)? || follow_pair(reading, s0, s2, rows)? {
+        fail("B-L6: changes answered across an installed checkpoint")
+    }
+    // GROUP replay on top of the installed checkpoint.
+    follow_churn(mut writer, rows, 4)?
+    let s3 = follow_next(mut replica, sim)?
+    if !follow_pair(reading, s2, s3, rows)? {
+        fail("B-L6: replay over an installed checkpoint left its stamp domain")
+    }
+    // A checkpoint seen by a follower already at the head, then one more suffix.
+    bucket_law_checkpoint(mut writer)?
+    let s4 = follow_next(mut replica, sim)?
+    follow_churn(mut writer, rows, 5)?
+    let s5 = follow_next(mut replica, sim)?
+    if !follow_pair(reading, s4, s5, rows)? {
+        fail("B-L6: replay over a second installed checkpoint left its stamp domain")
+    }
+    if follow_pair(reading, s3, s5, rows)? {
+        fail("B-L6: changes answered across a second installed checkpoint")
+    }
+    let _ = follow_pair(reading, s3, s4, rows)?
+    if follow_image(reading, s0, rows)? != opened {
+        fail("B-L6: later catch-ups changed the opening Snapshot's scan")
+    }
+    drop(take replica)
+    close_follower_service(take service)?
+    close(take writer)
+}
+
+@test
+fn test_changes_follower(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let sim = bucket_law_sim(tasks, c, 3979, None, list.new())
+    let observed = law_changes_follower(tasks, r, sim)
+    let _ = bucket_law_finish(take sim)
+    observed
+}

@@ -823,6 +823,7 @@ pkg_v1.Package(
             ("store@1/store/test_la12_recreated_archive_survives_old_eraser", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_la12_preview_floor_and_stamp", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_la7_expiry_fences", TestRun(root_limit: Some(536870912))),
+            ("store@1/store/test_changes_follower", TestRun(root_limit: Some(536870912))),
         ],
     )),
 )
