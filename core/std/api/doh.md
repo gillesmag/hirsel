@@ -32,6 +32,8 @@ pub fn query(c: http_client.Client, resolver: String, name: dns.Name, kind: dns.
    - `ContentType` unless the media type is `application/dns-message`, compared without
      regard to ASCII case and with parameters ignored
      ([media type](media_type.md));
+     `query` passes `None`, so `ContentType`, when the response has no `Content-Type`
+     field or more than one;
    - `TooLarge` past `MAX_RESPONSE`;
    - `Dns(e)` when `dns.decode` refuses the body;
    - `Mismatch` when the answer's ID is not 0, or its question's name or type is not the

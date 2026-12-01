@@ -1,0 +1,120 @@
+// RFC 8484 DNS over HTTPS: one GET per question, ID 0, through the pooled fetch.
+// Resolver choice, quorum, retry and caching are the caller's policy.
+pub type DohError: send = Resolver | Fetch(http_client.FetchError) | Status(u16) | ContentType
+    | TooLarge | Dns(dns.DnsError) | Mismatch
+
+pub const MAX_RESPONSE: u64 = 65535
+
+fn resolver_ok(resolver: String) -> bool {
+    let Ok(u) = uri.parse(resolver) else {
+        return false
+    }
+    let data = string.as_bytes(resolver)
+    let Some(scheme) = u.scheme else {
+        return false
+    }
+    http1.equal_ascii(list.slice(data, scheme.start, scheme.end), b"https") && u.host != None &&
+        u.userinfo == None && u.query == None && u.fragment == None
+}
+
+/// Appends resolver, "?dns=" and the unpadded base64url of the ID-0 query.
+/// Returns the bytes appended. Fails: Resolver unless resolver is an absolute
+/// https URI without query, fragment or userinfo, with out unchanged.
+/// Alloc: GROWTH of out. Cost: O(resolver + name).
+pub fn request_url(resolver: String, n: dns.Name, kind: dns.RrType, mut out: String) -> Result[u64,
+    DohError] {
+    if !resolver_ok(resolver) {
+        return Error(Resolver)
+    }
+    let mut wire: Bytes = list.new()
+    let _ = dns.encode_query(n, kind, 0u16, mut wire)
+    let before = string.byte_len(out)
+    string.push(mut out, resolver)
+    string.push(mut out, "?dns=")
+    base64.encode_url(mut out, wire, false)
+    Ok(string.byte_len(out) - before)
+}
+
+/// Gates a DoH response: Status, ContentType, TooLarge, Dns, then Mismatch
+/// unless the answer has ID 0 and the asked name and type. Any rcode passes.
+/// Alloc: the decoded answer. Cost: O(len(body)).
+pub fn check(status: u16, content_type: Option[Bytes], body: Bytes, n: dns.Name,
+    kind: dns.RrType) -> Result[dns.Answer, DohError] {
+    if status != 200 {
+        return Error(Status(status))
+    }
+    let Some(text) = view content_type else {
+        return Error(ContentType)
+    }
+    let Ok(media) = media_type.parse(text) else {
+        return Error(ContentType)
+    }
+    if media.kind != b"application" || media.subtype != b"dns-message" {
+        return Error(ContentType)
+    }
+    if list.len(body) > MAX_RESPONSE {
+        return Error(TooLarge)
+    }
+    let answer = match dns.decode(body) {
+        Ok(take a) => take a,
+        Error(e) => return Error(Dns(e)),
+    }
+    if answer.id != 0 || answer.name != n || answer.kind != kind {
+        return Error(Mismatch)
+    }
+    Ok(take answer)
+}
+
+// The single Content-Type field's value; None when absent or repeated.
+fn content_type_field(r: http_client.Response) -> Option[Bytes] {
+    let head = http_client.fetch_head(r)
+    let mut found: Option[Bytes] = None
+    for i in 0u64 .. http_client.field_count(head) {
+        let Some((key, value)) = http_client.field_at(head, i) else {
+            continue
+        }
+        if !http1.equal_ascii(key, b"content-type") {
+            continue
+        }
+        if found != None {
+            return None
+        }
+        let mut owned: Bytes = list.with_capacity(list.len(value))
+        list.append(mut owned, value)
+        found = Some(take owned)
+    }
+    take found
+}
+
+/// Asks one resolver once with GET and Accept: application/dns-message, reads
+/// at most MAX_RESPONSE + 1 body bytes, then applies check. A fetch failure is
+/// Fetch(e) unchanged. Alloc: the URL and a MAX_RESPONSE + 1 buffer before the
+/// request is sent. Authority: c's Net and trust.
+pub fn query(c: http_client.Client, resolver: String, name: dns.Name, kind: dns.RrType,
+    deadline_ns: u64) -> Result[dns.Answer, DohError] waits {
+    let mut url = string.new()
+    let _ = request_url(resolver, name, kind, mut url)?
+    let mut body: Bytes = list.with_capacity(MAX_RESPONSE + 1)
+    let mut headers: List[http_client.Header] = list.new()
+    list.push(mut headers, http_client.Header(name: "accept", value: Public(
+        b"application/dns-message")))
+    let req = http_client.Fetch(method: "GET", url: take url, headers: take headers,
+        body: list.new())
+    let mut r = match http_client.fetch(c, req, deadline_ns) {
+        Ok(take r) => take r,
+        Error(take e) => return Error(Fetch(take e)),
+    }
+    let status = http_client.status(http_client.fetch_head(r))
+    let kind_field = content_type_field(r)
+    loop {
+        if list.len(body) > MAX_RESPONSE {
+            return Error(TooLarge)
+        }
+        match http_client.fetch_read(mut r, mut body) {
+            Ok(0) => break,
+            Ok(_) => (),
+            Error(take e) => return Error(Fetch(take e)),
+        }
+    }
+    check(status, take kind_field, body, name, kind)
+}

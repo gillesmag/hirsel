@@ -1,0 +1,344 @@
+fn unhex(text: Bytes) -> Bytes {
+    let mut out: Bytes = list.new()
+    assert(hex.decode(mut out, text))
+    take out
+}
+
+fn text_of(n: dns.Name) -> String {
+    let mut out = string.new()
+    let _ = dns.name_text(n, mut out)
+    take out
+}
+
+fn refuses(message: Bytes, expected: dns.DnsError) -> bool {
+    match dns.decode(message) {
+        Error(e) => e == expected,
+        Ok(_) => false,
+    }
+}
+
+fn decodes(message: Bytes) -> bool {
+    match dns.decode(message) {
+        Ok(_) => true,
+        Error(_) => false,
+    }
+}
+
+fn push_length(mut out: Bytes, n: u64) {
+    list.push(mut out, int.truncate(n >> 8))
+    list.push(mut out, int.truncate(n))
+}
+
+// Header ID 0, flags 81 80 (QR, RD, RA), one question, `answers` answer
+// records and no others, then the question name hex `qname`, type `qtype` and
+// class IN, then `rest`.
+fn response(answers: u64, qname: Bytes, qtype: Bytes, rest: Bytes) -> Bytes {
+    let mut m = unhex(b"000081800001")
+    push_length(mut m, answers)
+    list.append(mut m, unhex(b"00000000"))
+    list.append(mut m, unhex(qname))
+    list.append(mut m, unhex(qtype))
+    list.append(mut m, unhex(b"0001"))
+    list.append(mut m, rest)
+    take m
+}
+
+// One TXT answer after a root TXT question: owner the root, class IN, TTL 0.
+fn txt_answer(rdata: Bytes) -> Bytes {
+    let mut rr = unhex(b"000010000100000000")
+    push_length(mut rr, list.len(rdata))
+    list.append(mut rr, rdata)
+    response(1, b"00", b"0010", rr)
+}
+
+fn txt_strings(message: Bytes, expected: List[Bytes]) -> bool {
+    let Ok(a) = dns.decode(message) else {
+        return false
+    }
+    if list.len(a.records) != 1 {
+        return false
+    }
+    match a.records[0].data {
+        Txt(strings) => strings == expected,
+        _ => false,
+    }
+}
+
+// DN1. The RFC 1035 section 4.1.4 names, each the owner of a CNAME answer
+// whose RDATA is the root, after a root CNAME question at 12..17. F.ISI.ARPA
+// sits in full at 17, its ARPA label at 23. FOO then points to 17 (c011), the
+// third owner points to 23 (c017), and the fourth is the root. Hand-read from
+// the figure: f.isi.arpa, foo.f.isi.arpa, arpa and the root.
+// expect: run compression_example() = true
+fn compression_example() -> bool {
+    let tail = b"0005000100000000000100"
+    let mut rest = unhex(b"014603495349044152504100")
+    list.append(mut rest, unhex(tail))
+    list.append(mut rest, unhex(b"03464f4fc011"))
+    list.append(mut rest, unhex(tail))
+    list.append(mut rest, unhex(b"c017"))
+    list.append(mut rest, unhex(tail))
+    list.append(mut rest, unhex(b"00"))
+    list.append(mut rest, unhex(tail))
+    let Ok(a) = dns.decode(response(4, b"00", b"0005", rest)) else {
+        return false
+    }
+    list.len(a.records) == 4 && text_of(a.records[0].owner) == "f.isi.arpa" && text_of(
+        a.records[1].owner) == "foo.f.isi.arpa" && text_of(a.records[2].owner) == "arpa" && text_of(
+        a.records[3].owner) == "." && a.records[1].owner == result.unwrap(dns.name(
+        "FOO.F.ISI.ARPA."))
+}
+
+// DN1 and DN2 on captured resolver bytes, decoded through doh.check. Captured
+// 2026-12-01 with
+//   curl -H 'accept: application/dns-message' \
+//     'https://cloudflare-dns.com/dns-query?dns=<RFC 8484 GET of the question>'
+// for www.github.com A and example.com TXT (content-type application/dns-message);
+//   dig +noall +answer @1.1.1.1 www.github.com A
+//   dig +noall +answer @1.1.1.1 example.com TXT
+// name the same records: www.github.com CNAME github.com, github.com A, and the
+// TXT strings "v=spf1 -all" and "_k2n1y4vw3qtb4skdx9e7dxt97qrmmq9". TTLs and the
+// address are hand-read from the bytes: 0d9a = 3482, 00000003 = 3,
+// 8c527904 = 140.82.121.4, 010b = 267.
+// expect: run captured_resolver_answers() = true
+fn captured_resolver_answers() -> bool {
+    let github = unhex(
+        b"000081800001000200000000037777770667697468756203636f6d0000010001c00c0005000100000d9a0002c010c010000100010000000300048c527904")
+    let Ok(a) = doh.check(200, Some(b"application/dns-message"), github, result.unwrap(dns.name(
+        "www.github.com")), A) else {
+        return false
+    }
+    if list.len(a.records) != 2 || a.rcode != NoError || a.authenticated || a.truncated {
+        return false
+    }
+    let cname = match a.records[0].data {
+        Cname(target) => text_of(target) == "github.com",
+        _ => false,
+    }
+    let address = match a.records[1].data {
+        A(v) => v == 0x8c527904u32,
+        _ => false,
+    }
+    if !cname || !address || a.records[0].ttl != 3482 || a.records[1].ttl != 3 || text_of(
+        a.records[1].owner) != "github.com" {
+        return false
+    }
+    let example = unhex(
+        b"000081800001000200000000076578616d706c6503636f6d0000100001c00c001000010000010b000c0b763d73706631202d616c6cc00c001000010000010b0021205f6b326e31793476773371746234736b6478396537647874393771726d6d7139")
+    let Ok(t) = doh.check(200, Some(b"application/dns-message"), example, result.unwrap(dns.name(
+        "example.com")), Txt) else {
+        return false
+    }
+    if list.len(t.records) != 2 || t.records[0].ttl != 267 {
+        return false
+    }
+    let first = match t.records[0].data {
+        Txt(s) => list.len(s) == 1 && s[0] == b"v=spf1 -all",
+        _ => false,
+    }
+    let second = match t.records[1].data {
+        Txt(s) => list.len(s) == 1 && s[0] == b"_k2n1y4vw3qtb4skdx9e7dxt97qrmmq9",
+        _ => false,
+    }
+    first && second
+}
+
+// DN2. Character-strings come back exactly; a length past RDATA, or a byte
+// left after the last string (02 then reads as a length past the end), is
+// RecordLength.
+// expect: run txt_strings_exact() = true
+fn txt_strings_exact() -> bool {
+    let mut one: List[Bytes] = list.new()
+    list.push(mut one, b"abc")
+    let mut three: List[Bytes] = list.new()
+    list.push(mut three, b"a")
+    list.push(mut three, b"")
+    list.push(mut three, b"bc")
+    let mut long = unhex(b"ff")
+    let mut long_text: Bytes = list.new()
+    for i in 0u64 .. 255 {
+        list.push(mut long_text, int.truncate(0x41 + i % 26))
+    }
+    list.append(mut long, long_text)
+    let mut full: List[Bytes] = list.new()
+    list.push(mut full, take long_text)
+    txt_strings(txt_answer(unhex(b"03616263")), one) && txt_strings(txt_answer(unhex(
+        b"016100026263")), three) && txt_strings(txt_answer(long), full) && refuses(txt_answer(
+        unhex(b"056162")), RecordLength) && refuses(txt_answer(unhex(b"016102")), RecordLength)
+}
+
+// A root CNAME question, then a skipped type-99 answer at 17 whose RDATA
+// starts at 28, then a second type-99 answer whose owner is `owner`.
+fn two_records(rdata: Bytes, owner: Bytes) -> Bytes {
+    let mut rest = unhex(b"000063000100000000")
+    push_length(mut rest, list.len(rdata))
+    list.append(mut rest, rdata)
+    list.append(mut rest, owner)
+    list.append(mut rest, unhex(b"00630001000000000000"))
+    response(2, b"00", b"0005", rest)
+}
+
+// DN3. Pointers never loop or run forward. The question name sits at 12: a
+// pointer to itself, two pointers to each other (12 to 14, 14 to 12), and one
+// to 0xff past an 18-byte message are Pointer. For the chain, pointer i sits at
+// 28 + 2i and points to pointer i - 1, pointer 0 to the root question at 12.
+// An owner pointing to pointer 126 at 0x118 makes 1 + 127 = 128 jumps,
+// PointerLimit; one pointing to pointer 125 at 0x116 makes 127, the most
+// allowed.
+// expect: run pointer_safety() = true
+fn pointer_safety() -> bool {
+    let mut chain = unhex(b"c00c")
+    for i in 1u64 .. 127 {
+        let target = 28 + 2 * (i - 1)
+        list.push(mut chain, int.truncate(0xc0 | (target >> 8)))
+        list.push(mut chain, int.truncate(target))
+    }
+    refuses(response(0, b"c00c", b"0005", list.new()), Pointer) && refuses(response(0, b"c00ec00c",
+        b"0005", list.new()), Pointer) && refuses(response(0, b"c0ff", b"0005", list.new()),
+        Pointer) && refuses(two_records(chain, unhex(b"c118")), PointerLimit) && decodes(
+        two_records(chain, unhex(b"c116")))
+}
+
+fn labels(count: u64, size: u64) -> Bytes {
+    let mut out: Bytes = list.new()
+    for _ in 0u64 .. count {
+        list.push(mut out, int.truncate(size))
+        for _ in 0u64 .. size {
+            list.push(mut out, b'x')
+        }
+    }
+    take out
+}
+
+// DN4. Three 63-byte labels and the root in a skipped RDATA at 28, then an
+// owner of one more label and a pointer to 28 (c01c): a 63-byte label gives
+// 64 + 193 = 257 wire bytes, NameLength; a 61-byte label gives 62 + 193 = 255,
+// accepted. A question name starting with length byte 64 or 128 is Label.
+// expect: run size_limits() = true
+fn size_limits() -> bool {
+    let mut three = labels(3, 63)
+    list.push(mut three, 0u8)
+    let mut over = labels(1, 63)
+    list.append(mut over, unhex(b"c01c"))
+    let mut exact = labels(1, 61)
+    list.append(mut exact, unhex(b"c01c"))
+    refuses(two_records(three, over), NameLength) && decodes(two_records(three, exact)) && refuses(
+        response(0, b"40", b"", list.new()), Label) && refuses(response(0, b"80", b"", list.new()),
+        Label)
+}
+
+// DN5. The RFC 8484 section 4.1.1 example query, appended after a byte
+// already in out.
+// expect: run query_bytes() = true
+fn query_bytes() -> bool {
+    let mut out = b"\x07"
+    let n = dns.encode_query(result.unwrap(dns.name("www.example.com")), A, 0u16, mut out)
+    n == 33 && out[0] == 7 && list.slice(out, 1, list.len(out)) == unhex(
+        b"00000100000100000000000003777777076578616d706c6503636f6d0000010001")
+}
+
+fn only(high: Bytes, low: Bytes, ad: bool, tc: bool, code: dns.Rcode) -> bool {
+    let mut m = unhex(b"0000")
+    list.append(mut m, unhex(high))
+    list.append(mut m, unhex(low))
+    list.append(mut m, unhex(b"0001000000000000"))
+    list.append(mut m, unhex(b"0000050001"))
+    match dns.decode(m) {
+        Ok(a) => a.authenticated == ad && a.truncated == tc && a.rcode == code,
+        Error(_) => false,
+    }
+}
+
+// DN6. Header byte 2 is QR, opcode, AA, TC, RD and byte 3 RA, Z, AD, CD,
+// rcode (RFC 1035 section 4.1.1, RFC 4035 section 3.2), so TC is 02 and AD
+// is 20. The last case sets AA, RD, RA and CD beside rcode 15, none of which
+// is read as AD or TC.
+// expect: run flags_and_codes() = true
+fn flags_and_codes() -> bool {
+    only(b"80", b"00", false, false, NoError) && only(b"82", b"00", false, true, NoError) && only(
+        b"80", b"20", true, false, NoError) && only(b"80", b"01", false, false, FormErr) && only(
+        b"80", b"02", false, false, ServFail) && only(b"80", b"03", false, false, NxDomain) && only(
+        b"80", b"04", false, false, NotImp) && only(b"80", b"05", false, false, Refused) && only(
+        b"80", b"09", false, false, Other(9u8)) && only(b"85", b"9f", false, false, Other(15u8))
+}
+
+// DH1. The RFC 8484 section 4.1.1 GET URL; a resolver with userinfo is
+// Resolver and leaves out unchanged.
+// expect: run request_url_example() = true
+fn request_url_example() -> bool {
+    let mut out = string.new()
+    let Ok(n) = doh.request_url("https://dnsserver.example.net/dns-query", result.unwrap(dns.name(
+        "www.example.com")), A, mut out) else {
+        return false
+    }
+    let mut refused = string.new()
+    let userinfo = match doh.request_url("https://u@dnsserver.example.net/dns-query", result.unwrap(
+        dns.name("www.example.com")), A, mut refused) {
+        Error(Resolver) => string.byte_len(refused) == 0,
+        _ => false,
+    }
+    out ==
+        "https://dnsserver.example.net/dns-query?dns=AAABAAABAAAAAAAAA3d3dwdleGFtcGxlA2NvbQAAAQAB" &&
+        n == string.byte_len(out) && userinfo
+}
+
+fn www() -> Bytes {
+    b"03777777076578616d706c6503636f6d00"
+}
+
+// The DN5 question answered with no records: flags 81 80, ID `id`.
+fn example_answer(id: Bytes, qname: Bytes, qtype: Bytes) -> Bytes {
+    let mut m = unhex(id)
+    list.append(mut m, unhex(b"81800001000000000000"))
+    list.append(mut m, unhex(qname))
+    list.append(mut m, unhex(qtype))
+    list.append(mut m, unhex(b"0001"))
+    take m
+}
+
+fn gate(status: u16, kind: Bytes, body: Bytes) -> Result[dns.Answer, doh.DohError] {
+    doh.check(status, Some(clone(kind)), body, result.unwrap(dns.name("www.example.com")), A)
+}
+
+// DH2. Status, then media type (case-insensitive, parameters ignored), then size.
+// expect: run response_gate() = true
+fn response_gate() -> bool {
+    let body = example_answer(b"0000", www(), b"0001")
+    let mut big: Bytes = clone(body)
+    while list.len(big) < 65536 {
+        list.push(mut big, 0u8)
+    }
+    let status = match gate(404, b"application/dns-message", body) {
+        Error(Status(404)) => true,
+        _ => false,
+    }
+    let html = match gate(200, b"text/html", body) {
+        Error(ContentType) => true,
+        _ => false,
+    }
+    let mixed = match gate(200, b"Application/DNS-Message; charset=x", body) {
+        Ok(a) => a.kind == A && list.len(a.records) == 0,
+        _ => false,
+    }
+    let large = match gate(200, b"application/dns-message", big) {
+        Error(TooLarge) => true,
+        _ => false,
+    }
+    status && html && mixed && large
+}
+
+fn mismatch(body: Bytes) -> bool {
+    match gate(200, b"application/dns-message", body) {
+        Error(Mismatch) => true,
+        _ => false,
+    }
+}
+
+// DH3. ID 1, another name (www.example.net), or AAAA (001c) for an A query is
+// Mismatch.
+// expect: run answer_bound_to_question() = true
+fn answer_bound_to_question() -> bool {
+    mismatch(example_answer(b"0001", www(), b"0001")) && mismatch(example_answer(b"0000",
+        b"03777777076578616d706c65036e657400", b"0001")) && mismatch(example_answer(b"0000", www(),
+        b"001c"))
+}

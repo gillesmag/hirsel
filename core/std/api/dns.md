@@ -34,7 +34,8 @@ is name equality.
 
 - `name(text)` reads dotted text with an optional final dot. Each label is 1 to 63 bytes
   of ASCII letters, digits, `-` and `_`, so `_acme-challenge.example.com` and its kin
-  parse. The wire form is at most 255 bytes. Anything else is `NameText`. Use A-labels for
+  parse. The wire form is at most 255 bytes. `.` alone is the root. Anything else is
+  `NameText`. Use A-labels for
   internationalized names; the module does no IDNA mapping.
 - `name_text(n, mut out)` appends the labels joined by `.`, without the final dot, the root
   as `.`. A label byte outside letters, digits, `-` and `_` is written `\DDD`, three decimal

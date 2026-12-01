@@ -1,0 +1,392 @@
+// RFC 1035 section 4 messages: one-question queries out, their responses in.
+// Compression pointers must point strictly backward, so no chain loops.
+pub type RrType: key + send = A | Aaaa | Cname | Txt
+
+/// The uncompressed wire form with ASCII letters folded to lower case.
+pub type Name: key + send {
+    wire: Bytes
+}
+
+pub type Rdata: send = A(u32) | Aaaa(u64, u64) | Cname(Name) | Txt(List[Bytes])
+
+pub type Record: send {
+    owner: Name,
+    ttl: u32,
+    data: Rdata
+}
+
+pub type Rcode: key + send = NoError | FormErr | ServFail | NxDomain | NotImp | Refused | Other(u8)
+
+pub type Answer: send {
+    id: u16,
+    rcode: Rcode,
+    authenticated: bool,
+    truncated: bool,
+    name: Name,
+    kind: RrType,
+    records: List[Record]
+}
+
+pub type DnsError: key + send = NameText | Short | TooLarge | Counts | Label | NameLength | Pointer
+    | PointerLimit | RecordLength | Trailing | NotResponse | Question
+
+pub const MAX_MESSAGE: u64 = 65535
+
+pub const MAX_POINTERS: u64 = 127
+
+const MAX_NAME: u64 = 255
+
+const MAX_LABEL: u64 = 63
+
+fn label_byte(b: u8) -> bool {
+    int.is_ascii_alpha(b) || int.is_ascii_digit(b) || b == b'-' || b == b'_'
+}
+
+fn type_code(kind: RrType) -> u16 {
+    match kind {
+        A => 1u16,
+        Aaaa => 28u16,
+        Cname => 5u16,
+        Txt => 16u16,
+    }
+}
+
+fn code_type(code: u16) -> Option[RrType] {
+    if code == 1 {
+        Some(A)
+    } else if code == 28 {
+        Some(Aaaa)
+    } else if code == 5 {
+        Some(Cname)
+    } else if code == 16 {
+        Some(Txt)
+    } else {
+        None
+    }
+}
+
+fn push_u16(mut out: Bytes, v: u16) {
+    list.push(mut out, int.truncate(v >> 8))
+    list.push(mut out, int.truncate(v))
+}
+
+fn u16_at(m: Bytes, at: u64) -> u16 {
+    let hi: u16 = int.widen(m[at])
+    let lo: u16 = int.widen(m[at + 1])
+    (hi << 8) | lo
+}
+
+fn u32_at(m: Bytes, at: u64) -> u32 {
+    let mut v: u32 = 0
+    for i in at .. at + 4 {
+        let b: u32 = int.widen(m[i])
+        v = (v << 8) | b
+    }
+    v
+}
+
+fn u64_at(m: Bytes, at: u64) -> u64 {
+    let mut v: u64 = 0
+    for i in at .. at + 8 {
+        v = (v << 8) | int.widen(m[i])
+    }
+    v
+}
+
+/// Reads dotted text with an optional final dot; "." is the root. Labels are
+/// 1 to 63 bytes of ASCII letters, digits, '-' and '_', and the wire form is at
+/// most 255 bytes. Fails: NameText. Alloc: the wire form. Cost: O(len).
+pub fn name(text: String) -> Result[Name, DnsError] {
+    let data = string.as_bytes(text)
+    let n = list.len(data)
+    if n == 1 && data[0] == b'.' {
+        let mut root: Bytes = list.with_capacity(1)
+        list.push(mut root, 0u8)
+        return Ok(Name(wire: take root))
+    }
+    let end = if n > 0 && data[n - 1] == b'.' {
+        n - 1
+    } else {
+        n
+    }
+    if end == 0 || end + 2 > MAX_NAME {
+        return Error(NameText)
+    }
+    let mut wire: Bytes = list.with_capacity(end + 2)
+    let mut start = 0u64
+    for i in 0u64 .. end + 1 {
+        if i < end && data[i] != b'.' {
+            if !label_byte(data[i]) {
+                return Error(NameText)
+            }
+            continue
+        }
+        let len = i - start
+        if len == 0 || len > MAX_LABEL {
+            return Error(NameText)
+        }
+        list.push(mut wire, int.truncate(len))
+        for j in start .. i {
+            list.push(mut wire, int.to_ascii_lower(data[j]))
+        }
+        start = i + 1
+    }
+    list.push(mut wire, 0u8)
+    Ok(Name(wire: take wire))
+}
+
+/// Appends the labels joined by '.', without the final dot, the root as ".".
+/// A byte outside letters, digits, '-' and '_' is written \DDD. Returns the
+/// bytes appended. Alloc: GROWTH of out. Cost: O(wire length).
+pub fn name_text(n: Name, mut out: String) -> u64 {
+    let before = string.byte_len(out)
+    if list.len(n.wire) <= 1 {
+        string.push(mut out, ".")
+        return string.byte_len(out) - before
+    }
+    let mut at = 0u64
+    while at < list.len(n.wire) && n.wire[at] != 0 {
+        if at != 0 {
+            string.push(mut out, ".")
+        }
+        let len: u64 = int.widen(n.wire[at])
+        for i in at + 1 .. at + 1 + len {
+            let b = n.wire[i]
+            if label_byte(b) {
+                if let Some(c) = char.from_u32(int.widen(b)) {
+                    string.push_char(mut out, c)
+                }
+            } else {
+                string.push(mut out, "\\")
+                string.push_uint(mut out, int.widen(b), 10, 3, '0')
+            }
+        }
+        at += 1 + len
+    }
+    string.byte_len(out) - before
+}
+
+/// Appends a query with only RD set, one question and no other records,
+/// uncompressed and without EDNS. Returns the bytes appended.
+/// Alloc: GROWTH of out by 16 + the wire form. Cost: O(wire length).
+pub fn encode_query(n: Name, kind: RrType, id: u16, mut out: Bytes) -> u64 {
+    let before = list.len(out)
+    list.reserve(mut out, 16 + list.len(n.wire))
+    push_u16(mut out, id)
+    push_u16(mut out, 0x0100u16)
+    push_u16(mut out, 1u16)
+    push_u16(mut out, 0u16)
+    push_u16(mut out, 0u16)
+    push_u16(mut out, 0u16)
+    list.append(mut out, n.wire)
+    push_u16(mut out, type_code(kind))
+    push_u16(mut out, 1u16)
+    list.len(out) - before
+}
+
+// Reads the name at `at` and moves `at` past its in-place bytes. In place,
+// before the first pointer, the name must end before `end`, else `over`.
+fn read_name(m: Bytes, mut at: u64, end: u64, over: DnsError) -> Result[Name, DnsError] {
+    let n = list.len(m)
+    let mut wire: Bytes = list.new()
+    let mut pos = at
+    let mut jumped = false
+    let mut pointers = 0u64
+    loop {
+        let limit = if jumped {
+            n
+        } else {
+            end
+        }
+        if pos >= limit {
+            return Error(if jumped {
+                Short
+            } else {
+                over
+            })
+        }
+        let len = m[pos]
+        if len & 0xC0 == 0xC0 {
+            if pos + 2 > limit {
+                return Error(if jumped {
+                    Short
+                } else {
+                    over
+                })
+            }
+            let high: u64 = int.widen(len & 0x3F)
+            let target = (high << 8) | int.widen(m[pos + 1])
+            if target >= pos {
+                return Error(Pointer)
+            }
+            pointers += 1
+            if pointers > MAX_POINTERS {
+                return Error(PointerLimit)
+            }
+            if !jumped {
+                at = pos + 2
+                jumped = true
+            }
+            pos = target
+        } else if len & 0xC0 != 0 {
+            return Error(Label)
+        } else if len == 0 {
+            list.push(mut wire, 0u8)
+            if !jumped {
+                at = pos + 1
+            }
+            return Ok(Name(wire: take wire))
+        } else {
+            let size: u64 = int.widen(len)
+            if size + 1 > limit - pos {
+                return Error(if jumped {
+                    Short
+                } else {
+                    over
+                })
+            }
+            if list.len(wire) + size + 2 > MAX_NAME {
+                return Error(NameLength)
+            }
+            list.push(mut wire, len)
+            for i in pos + 1 .. pos + 1 + size {
+                list.push(mut wire, int.to_ascii_lower(m[i]))
+            }
+            pos += 1 + size
+        }
+    }
+}
+
+fn rcode(v: u8) -> Rcode {
+    if v == 0 {
+        NoError
+    } else if v == 1 {
+        FormErr
+    } else if v == 2 {
+        ServFail
+    } else if v == 3 {
+        NxDomain
+    } else if v == 4 {
+        NotImp
+    } else if v == 5 {
+        Refused
+    } else {
+        Other(v)
+    }
+}
+
+fn rdata(m: Bytes, kind: RrType, start: u64, end: u64) -> Result[Rdata, DnsError] {
+    match kind {
+        A => {
+            if end - start != 4 {
+                return Error(RecordLength)
+            }
+            Ok(A(u32_at(m, start)))
+        },
+        Aaaa => {
+            if end - start != 16 {
+                return Error(RecordLength)
+            }
+            Ok(Aaaa(u64_at(m, start), u64_at(m, start + 8)))
+        },
+        Cname => {
+            let mut at = start
+            let target = read_name(m, mut at, end, RecordLength)?
+            if at != end {
+                return Error(RecordLength)
+            }
+            Ok(Cname(take target))
+        },
+        Txt => {
+            if start == end {
+                return Error(RecordLength)
+            }
+            let mut strings: List[Bytes] = list.new()
+            let mut at = start
+            while at < end {
+                let len: u64 = int.widen(m[at])
+                if len + 1 > end - at {
+                    return Error(RecordLength)
+                }
+                let mut s: Bytes = list.with_capacity(len)
+                list.append(mut s, list.slice(m, at + 1, at + 1 + len))
+                list.push(mut strings, take s)
+                at += 1 + len
+            }
+            Ok(Txt(take strings))
+        },
+    }
+}
+
+/// Reads one response to a one-question query. Answer records of class IN
+/// and an RrType are typed; other records are framed and skipped. A non-zero
+/// rcode is an answer. Fails: the DnsError cases in dns.md, in that order.
+/// Alloc: bounded by the message. Cost: O(len), each name at most
+/// MAX_POINTERS jumps and 255 bytes.
+pub fn decode(message: Bytes) -> Result[Answer, DnsError] {
+    decode_message(message)
+}
+
+fn decode_message(m: Bytes) -> Result[Answer, DnsError] {
+    let n = list.len(m)
+    if n > MAX_MESSAGE {
+        return Error(TooLarge)
+    }
+    if n < 12 {
+        return Error(Short)
+    }
+    let id = u16_at(m, 0)
+    let high = m[2]
+    let low = m[3]
+    if high & 0x80 == 0 || high & 0x78 != 0 {
+        return Error(NotResponse)
+    }
+    if u16_at(m, 4) != 1 {
+        return Error(Question)
+    }
+    let answers: u64 = int.widen(u16_at(m, 6))
+    let total = answers + int.widen(u16_at(m, 8)) + int.widen(u16_at(m, 10))
+    let mut at = 12u64
+    let question = read_name(m, mut at, n, Short)?
+    if n - at < 4 {
+        return Error(Short)
+    }
+    let Some(kind) = code_type(u16_at(m, at)) else {
+        return Error(Question)
+    }
+    if u16_at(m, at + 2) != 1 {
+        return Error(Question)
+    }
+    at += 4
+    if total * 11 > n - at {
+        return Error(Counts)
+    }
+    let mut records: List[Record] = list.new()
+    for i in 0u64 .. total {
+        let owner = read_name(m, mut at, n, Short)?
+        if n - at < 10 {
+            return Error(Short)
+        }
+        let code = u16_at(m, at)
+        let class = u16_at(m, at + 2)
+        let ttl = u32_at(m, at + 4)
+        let length: u64 = int.widen(u16_at(m, at + 8))
+        at += 10
+        if length > n - at {
+            return Error(RecordLength)
+        }
+        let end = at + length
+        if i < answers && class == 1 {
+            if let Some(typed) = code_type(code) {
+                let data = rdata(m, typed, at, end)?
+                list.push(mut records, Record(owner: take owner, ttl: ttl, data: take data))
+            }
+        }
+        at = end
+    }
+    if at != n {
+        return Error(Trailing)
+    }
+    Ok(Answer(id: id, rcode: rcode(low & 0x0F), authenticated: low & 0x20 != 0, truncated: high &
+        0x02 != 0, name: take question, kind: kind, records: take records))
+}
