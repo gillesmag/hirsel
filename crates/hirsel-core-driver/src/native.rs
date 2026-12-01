@@ -737,8 +737,8 @@ impl CheckProduct {
             } else {
                 vec![]
             };
-        let runtime = inputs.toolchain.runtime;
-        let link = link_archives.link_recipe(&inputs.recipe, runtime, options.output_kind);
+        let (runtime, kind) = (inputs.toolchain.runtime, options.output_kind);
+        let link = link_archives.link_recipe(options.compiler, &inputs.recipe, runtime, kind);
         link_objects(
             &entry_plan,
             &module_exports,

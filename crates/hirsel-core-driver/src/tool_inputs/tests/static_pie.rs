@@ -127,7 +127,12 @@ fn foreign_link(
     archives.contain(ContentHash::default(), Vec::new());
     assert_eq!(
         archives
-            .link_recipe(recipe, runtime_hash, OutputKind::Executable)
+            .link_recipe(
+                hirsel_compiler_id::IDENTITY,
+                recipe,
+                runtime_hash,
+                OutputKind::Executable,
+            )
             .identity,
         recipe.identity
     );
@@ -167,14 +172,19 @@ fn foreign_link(
         )
         .unwrap();
     let refused = archives
-        .require_place_p3(recipe, runtime_hash)
+        .require_place_p3(hirsel_compiler_id::IDENTITY, recipe, runtime_hash)
         .unwrap_err()
         .to_string();
     assert!(
         refused.contains("no qualified late-load closure audit")
             && refused.contains(&pin.hash.to_string())
     );
-    let dynamic = archives.link_recipe(recipe, runtime_hash, OutputKind::Executable);
+    let dynamic = archives.link_recipe(
+        hirsel_compiler_id::IDENTITY,
+        recipe,
+        runtime_hash,
+        OutputKind::Executable,
+    );
     assert_ne!(dynamic.identity, recipe.identity);
     let c = prefix.join("foreign.c");
     std::fs::write(

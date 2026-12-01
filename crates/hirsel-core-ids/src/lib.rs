@@ -536,25 +536,37 @@ mod tests {
 }
 
 /// Identity of the compiler source closure, toolchain pins and bundled inputs,
-/// beside the identity its checked images record. The executable supplies both.
+/// beside the identity its checked images record. The executable supplies both,
+/// with the x86_64 Linux link closure its FFI-3 reviews qualify: the shipped kit
+/// over its runtime archive, absent from a build without that staged evidence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CompilerIdentity(pub ContentHash, ContentHash);
+pub struct CompilerIdentity(pub ContentHash, ContentHash, Option<ContentHash>);
 
 impl CompilerIdentity {
     /// A compiler whose checked images record `checker`: the same closure over
     /// the bundle every host shares, without a host's code generator library,
     /// so one image key names the same bytes on every host (PKG §10).
     pub const fn checked_as(compiler: ContentHash, checker: ContentHash) -> Self {
-        Self(compiler, checker)
+        Self(compiler, checker, None)
     }
 
     /// A compiler whose checked images record its own identity.
     pub const fn new(compiler: ContentHash) -> Self {
-        Self(compiler, compiler)
+        Self(compiler, compiler, None)
+    }
+
+    /// This compiler, shipped with the reviewed x86_64 Linux link closure.
+    pub const fn reviewing(self, x86_closure: Option<ContentHash>) -> Self {
+        Self(self.0, self.1, x86_closure)
     }
 
     /// The identity this compiler's checked images record.
     pub const fn checker(self) -> Self {
-        Self::new(self.1)
+        Self(self.1, self.1, self.2)
+    }
+
+    /// The x86_64 Linux link closure this compiler's FFI-3 reviews qualify.
+    pub const fn reviewed_x86_closure(self) -> Option<ContentHash> {
+        self.2
     }
 }

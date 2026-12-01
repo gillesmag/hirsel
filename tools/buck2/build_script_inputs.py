@@ -17,13 +17,15 @@ def workspace_inputs(reads, root, name, member, nodes, packages, members):
     if name == "hirsel-core-driver":
         return [], [], {
             ".hirsel-native-inputs/baseline-fma.o": "toolchains//:baseline-fma",
-            ".hirsel-native-inputs/foreign-x86-closure": "//:foreign-x86-closure",
         }
     if name == "hirsel-cli":
         return [compiler_source.OPERATOR], [], None
     if name == "hirsel-compiler-id":
         cli = next(m for m in members if packages[m]["name"] == "hirsel-cli")
-        return compiler_source.identity_inputs(reads, root, cli, nodes, packages, members)
+        globs, exclude, paths = compiler_source.identity_inputs(
+            reads, root, cli, nodes, packages, members)
+        paths[".hirsel-native-inputs/foreign-x86-closure"] = "//:foreign-x86-closure"
+        return globs, exclude, paths
     if name == "hirsel-bundled":
         return compiler_source.bundle_inputs(reads, root)
     return BUILD_SCRIPT_INPUTS[name], [], None

@@ -114,12 +114,13 @@ struct StagedArchive {
 impl LinkArchives {
     pub(crate) fn link_recipe<'a>(
         &self,
+        compiler: hirsel_core_ids::CompilerIdentity,
         recipe: &'a crate::tool_inputs::LinkRecipe,
         runtime: ContentHash,
         output: hirsel_core_layout::OutputKind,
     ) -> &'a crate::tool_inputs::LinkRecipe {
         if output == hirsel_core_layout::OutputKind::StaticLibrary
-            || self.require_place_p3(recipe, runtime).is_err()
+            || self.require_place_p3(compiler, recipe, runtime).is_err()
         {
             recipe.native_foreign.as_deref().unwrap_or(recipe)
         } else {

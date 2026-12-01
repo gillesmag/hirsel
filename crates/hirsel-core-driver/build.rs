@@ -153,16 +153,5 @@ fn baseline_fma(root: &Path, out: &Path) {
 fn main() {
     let repository = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../..");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let evidence = repository.join(".hirsel-native-inputs/foreign-x86-closure");
-    println!("cargo:rerun-if-changed={}", evidence.display());
-    let closure = match fs::read_to_string(&evidence) {
-        Ok(hash) => {
-            assert!(hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()));
-            hash
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => panic!("read shipped Foreign closure: {error}"),
-    };
-    fs::write(out.join("foreign-x86-closure"), closure).unwrap();
     baseline_fma(&repository, &out);
 }

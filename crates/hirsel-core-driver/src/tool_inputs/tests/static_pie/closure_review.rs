@@ -94,10 +94,10 @@ fn audited_closures_match_traced_launch() {
         let requirements = &row["review"];
         assert_eq!(requirements["archive"], review);
         assert_eq!(requirements["target"], target.triple());
+        let shipped = crate::foreign_archive::late_load::link_closure(recipe.identity, runtime_key);
         assert_eq!(
-            requirements["link_closure"],
-            crate::foreign_archive::late_load::link_closure(recipe.identity, runtime_key)
-                .to_string()
+            hirsel_compiler_id::IDENTITY.reviewed_x86_closure(),
+            Some(shipped)
         );
         for category in [
             "direct_loads",
@@ -110,7 +110,12 @@ fn audited_closures_match_traced_launch() {
                 "{category}"
             );
         }
-        let selected = archives.link_recipe(&recipe, runtime_key, OutputKind::Executable);
+        let selected = archives.link_recipe(
+            hirsel_compiler_id::IDENTITY,
+            &recipe,
+            runtime_key,
+            OutputKind::Executable,
+        );
         assert_eq!(
             selected.identity,
             recipe.identity,
@@ -119,7 +124,12 @@ fn audited_closures_match_traced_launch() {
         );
         assert_ne!(
             archives
-                .link_recipe(&recipe, ContentHash::default(), OutputKind::Executable)
+                .link_recipe(
+                    hirsel_compiler_id::IDENTITY,
+                    &recipe,
+                    ContentHash::default(),
+                    OutputKind::Executable,
+                )
                 .identity,
             recipe.identity
         );

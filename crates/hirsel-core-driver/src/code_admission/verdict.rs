@@ -244,11 +244,12 @@ impl AdmissionStore {
             foreign,
             exec,
             attested,
-            |recipe| match retained_link {
-                Some(closure) => {
-                    crate::foreign_archive::late_load::require_stored_p3(recipe, closure)
+            |recipe| {
+                use crate::foreign_archive::late_load::{require_installed_p3, require_stored_p3};
+                match retained_link {
+                    Some(closure) => require_stored_p3(compiler, recipe, closure),
+                    None => require_installed_p3(compiler, recipe, recording),
                 }
-                None => crate::foreign_archive::late_load::require_installed_p3(recipe, recording),
             },
             |root, recipe_bytes, recipe, reservation, held| {
                 let hit = passes

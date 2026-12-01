@@ -2,7 +2,7 @@
 //! bytes and declarations, never its own P3 verdict.
 use crate::code_admission::AdmissionError;
 use crate::installation::{Flavour, Installed};
-use hirsel_core_ids::ContentHash;
+use hirsel_core_ids::{CompilerIdentity, ContentHash};
 use hirsel_core_ir::release_recipe::Recipe;
 use hirsel_core_layout::{Os, Target};
 
@@ -17,15 +17,12 @@ pub struct ArchiveAudit {
 struct Review {
     archive: &'static str,
     target: &'static str,
-    link_closure: &'static str,
     direct_loads: &'static [&'static str],
     transitive_loads: &'static [&'static str],
     indirect_loads: &'static [&'static str],
     executable_allocations: &'static [&'static str],
 }
 
-// A build without the distribution's staged kit evidence has no trusted native closure.
-const X86_CLOSURE: &str = include_str!(concat!(env!("OUT_DIR"), "/foreign-x86-closure"));
 const REVIEWS: &[Review] = &[
     // laws.c uses a private normal mutex, an unnamed semaphore and write(2).
     // Its only indirect callback is initialize_semaphore. The static pthread
@@ -34,7 +31,6 @@ const REVIEWS: &[Review] = &[
     Review {
         archive: "8cf28137f7cca16f2d5dd8f1dec8b08b0690cce125e8b5891cb64029c20eef04",
         target: "x86_64-unknown-linux-gnu",
-        link_closure: X86_CLOSURE,
         direct_loads: &[],
         transitive_loads: &[],
         indirect_loads: &[],
@@ -48,7 +44,6 @@ const REVIEWS: &[Review] = &[
     Review {
         archive: "80f9e1f8c16c39dcca9fc65fae993adf0c8999d0b14e26f6a3e299d3800ea383",
         target: "x86_64-unknown-linux-gnu",
-        link_closure: X86_CLOSURE,
         direct_loads: &[],
         transitive_loads: &[],
         indirect_loads: &[],
@@ -64,7 +59,7 @@ impl ArchiveAudit {
         Self {
             review: REVIEWS
                 .iter()
-                .find(|r| r.target == target && r.archive == pin && !r.link_closure.is_empty()),
+                .find(|r| r.target == target && r.archive == pin),
             target: target.to_owned(),
             archive,
         }
@@ -82,9 +77,20 @@ impl ArchiveAudit {
         ))
     }
 
-    pub fn require_p3(&self, closure: ContentHash) -> Result<(), AdmissionError> {
+    /// An x86_64 Linux review covers the closure `compiler` ships reviewed; a
+    /// build without that staged evidence qualifies none.
+    pub fn require_p3(
+        &self,
+        compiler: CompilerIdentity,
+        closure: ContentHash,
+    ) -> Result<(), AdmissionError> {
         let review = self.review()?;
-        if review.link_closure != closure.to_string() {
+        let qualified = match Target::from_triple(review.target) {
+            Some(Target::X86_64Linux) => compiler.reviewed_x86_closure(),
+            Some(Target::Aarch64Linux | Target::Aarch64Darwin) => None,
+            Some(Target::Aarch64Ios | Target::Aarch64IosSim) | None => None,
+        };
+        if qualified != Some(closure) {
             return Err(self.refused("the selected link closure is unqualified"));
         }
         if !(review.direct_loads.is_empty()
@@ -148,6 +154,7 @@ pub fn selected(recipe: &Recipe) -> Result<Option<ArchiveAudit>, AdmissionError>
 impl super::LinkArchives {
     pub(crate) fn require_place_p3(
         &self,
+        compiler: CompilerIdentity,
         recipe: &crate::tool_inputs::LinkRecipe,
         runtime: ContentHash,
     ) -> Result<(), AdmissionError> {
@@ -159,13 +166,17 @@ impl super::LinkArchives {
             one_review(&mut selected, archive)?;
         }
         if let Some(audit) = selected {
-            audit.require_p3(link_closure(recipe.identity, runtime))?;
+            audit.require_p3(compiler, link_closure(recipe.identity, runtime))?;
         }
         Ok(())
     }
 }
 
-pub(crate) fn require_installed_p3(recipe: &Recipe, recording: bool) -> Result<(), AdmissionError> {
+pub(crate) fn require_installed_p3(
+    compiler: CompilerIdentity,
+    recipe: &Recipe,
+    recording: bool,
+) -> Result<(), AdmissionError> {
     let Some(audit) = selected(recipe)? else {
         return Ok(());
     };
@@ -184,14 +195,18 @@ pub(crate) fn require_installed_p3(recipe: &Recipe, recording: bool) -> Result<(
     let link = installed.link(&audit.target).ok_or_else(missing)?;
     let (tools, recipe) =
         crate::tool_inputs::toolchain(&crate::Link::Installed(link), &audit.target, &runtime)?;
-    audit.require_p3(link_closure(recipe.identity, tools.runtime))
+    audit.require_p3(compiler, link_closure(recipe.identity, tools.runtime))
 }
 
 /// A retained image is bound to the closure actually linked, even if its
 /// launcher's current installation has changed.
-pub fn require_stored_p3(recipe: &Recipe, closure: ContentHash) -> Result<(), AdmissionError> {
+pub fn require_stored_p3(
+    compiler: CompilerIdentity,
+    recipe: &Recipe,
+    closure: ContentHash,
+) -> Result<(), AdmissionError> {
     if let Some(audit) = selected(recipe)? {
-        audit.require_p3(closure)?;
+        audit.require_p3(compiler, closure)?;
     }
     Ok(())
 }

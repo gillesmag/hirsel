@@ -47,7 +47,7 @@ impl CheckProduct {
         let link = (native_link.as_ref())
             .map(|(runtime, link, cache)| (options.runtime.as_path(), *runtime, link, cache));
         let (reached_archives, link_archives) =
-            self.check_foreign_archives(&modules, target, link)?;
+            self.check_foreign_archives(&modules, options.compiler, target, link)?;
         selected.extend(reached_archives);
         let grants = bindings(entry, decl, options, |interface| {
             let mut functions = self
@@ -160,6 +160,7 @@ impl CheckProduct {
     fn check_foreign_archives<'a>(
         &'a self,
         modules: &BTreeMap<String, ForeignLeaf>,
+        compiler: hirsel_core_ids::CompilerIdentity,
         target: &str,
         link: Option<contained::Link<'_>>,
     ) -> Result<(Selected<'a>, LinkArchives), NativeStop> {
@@ -192,7 +193,12 @@ impl CheckProduct {
         if let Some((runtime, identity, link, _)) = link {
             symbols.check_tool_inputs(
                 runtime,
-                sealed.link_recipe(link, identity, hirsel_core_layout::OutputKind::Executable),
+                sealed.link_recipe(
+                    compiler,
+                    link,
+                    identity,
+                    hirsel_core_layout::OutputKind::Executable,
+                ),
             )?;
         }
         Ok((selected, sealed))
@@ -214,6 +220,7 @@ impl CheckProduct {
         let cache = contained::PartCache::new(options, inputs.toolchain.image)?;
         let (_, sealed) = self.check_foreign_archives(
             &self.reached_foreign_modules(reached)?,
+            options.compiler,
             &options.target,
             Some((
                 &options.runtime,
@@ -225,7 +232,7 @@ impl CheckProduct {
         if options.output_kind == hirsel_core_layout::OutputKind::Executable
             && self.reaches_place(instances)
         {
-            sealed.require_place_p3(&inputs.recipe, inputs.toolchain.runtime)?;
+            sealed.require_place_p3(options.compiler, &inputs.recipe, inputs.toolchain.runtime)?;
         }
         Ok(sealed)
     }

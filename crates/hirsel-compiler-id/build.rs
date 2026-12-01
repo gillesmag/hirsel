@@ -20,14 +20,31 @@ fn main() {
         identity.update(bundle);
         identity.finalize().into()
     };
+    // A build without the distribution's staged kit evidence has no trusted native closure.
+    let evidence = repository.join(".hirsel-native-inputs/foreign-x86-closure");
+    println!("cargo:rerun-if-changed={}", evidence.display());
+    let x86_closure = match fs::read_to_string(&evidence) {
+        Ok(hash) => {
+            assert!(hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()));
+            let byte = |i: usize| u8::from_str_radix(&hash[2 * i..2 * i + 2], 16).unwrap();
+            format!(
+                "Some(ContentHash({:?}))",
+                std::array::from_fn::<u8, 32, _>(byte)
+            )
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => "None".to_owned(),
+        Err(error) => panic!("read shipped Foreign closure: {error}"),
+    };
     let target = env::var("TARGET").expect("Cargo target triple");
     let target_os = env::var("CARGO_CFG_TARGET_OS").expect("Cargo target OS");
     fs::write(
         out.join("compiler.rs"),
         format!(
-            "const COMPILER: [u8; 32] = {:?};\nconst CHECKER_BYTES: [u8; 32] = {:?};\n",
+            "const COMPILER: [u8; 32] = {:?};\nconst CHECKER_BYTES: [u8; 32] = {:?};\n\
+             const X86_CLOSURE: Option<ContentHash> = {};\n",
             identity(hirsel_bundled::digest(&target, &target_os)),
             identity(hirsel_bundled::CHECKER_DIGEST),
+            x86_closure,
         ),
     )
     .unwrap();

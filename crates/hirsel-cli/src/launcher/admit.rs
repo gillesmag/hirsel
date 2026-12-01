@@ -933,7 +933,7 @@ fn assemble<'a>(
         .transpose()?;
     let record = product.assembly.ok_or("assembly returned no record")?;
     if let Some(audit) = audit {
-        audit.require_p3(record.link_closure)?;
+        audit.require_p3(hirsel_compiler_id::IDENTITY, record.link_closure)?;
     }
     let image = fs::read(product.executable)?;
     let guard = ad.publish.lock().unwrap_or_else(|e| e.into_inner());
