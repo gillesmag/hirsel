@@ -37,5 +37,5 @@ for Hello, or to `runner.bind_credential` when an app-owned front opens a privat
 session. Both pass the credential and the per-bind grant to the same function.
 The verifier checks the signature, scope and exclusive expiry. A failed check
 returns `Rejected`, which the Runner sends as J5 (WebSocket Close 1008) before
-Welcome. A bound session carries the token's expiry, even when the source session
-lasts longer.
+Welcome. The token's end (`auth.scoped_expiry`) bounds only when the token is accepted.
+The returned Session keeps its own expiry, so a bound wire lives until the source session ends.

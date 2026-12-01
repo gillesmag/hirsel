@@ -431,7 +431,9 @@ await place.whenReady();
 The Place configures `auth.scoped_credential` with its verification key, the
 signer's algorithm and the exact issuer, audience and action for this endpoint.
 Its `bind_app` uses the returned `Session` to choose the Caller and forwards the
-Session's expiry to the Runner. Invalid credentials produce J5 (Close 1008).
+Session's expiry to the Runner. The token's end bounds only when the token is accepted at Hello.
+The Session's expiry bounds how long the bound wire lives.
+Invalid credentials produce J5 (Close 1008).
 See the [Place binder example](../../core/programs/auth/README.md#scoped-bearer-credentials).
 
 ## Schema manifest

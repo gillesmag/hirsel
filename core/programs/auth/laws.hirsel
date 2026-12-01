@@ -150,17 +150,21 @@ fn scoped_bind_schema(mut _d: store.Declare) -> Result[(), store.Error] {
     Ok(())
 }
 
-/// bug: A Place binder can accept a scoped grant after expiry or under a different scope or key.
+/// bug: A Place binder can accept a scoped grant after expiry or under a different scope or key,
+/// or hand back a Session whose expiry is the token's end, so the bound wire dies with the token.
 /// oracle: A token minted at 1000 for 1000 ms refuses at 2000. A token signed for another action
-/// or under another key also refuses. J5 sends Close 1008 before Welcome for each refusal.
+/// or under another key also refuses. J5 sends Close 1008 before Welcome for each refusal. A token
+/// minted at 1000 for 2000 ms for a Session that ends at 9000 binds a wire that stays open past
+/// the token's end at 3000 and closes with 4401 AuthExpired at 9000.
 @test
 fn scoped_credential_binding(r: Random, tasks: Tasks, net: Net) -> Result[(), ()] waits {
-    let (clock, take hand) = provide.clock(0u64, 2000u64)
+    let (time, take h) = provide.clock(0u64, 2000u64)
+    let mut hand = take h
     let raw = b"0123456789abcdef0123456789abcdef"
     let signer = std.jwt.signer(Hs256, r, result.unwrap(secret.seal(clone(raw), "mac")))
     let other_signer = std.jwt.signer(Hs256, r, result.unwrap(secret.seal(
         b"fedcba9876543210fedcba9876543210", "mac")))
-    let seed = ScopedBindSeed(key: result.unwrap(secret.seal(clone(raw), "verify")), clock: clock)
+    let seed = ScopedBindSeed(key: result.unwrap(secret.seal(clone(raw), "verify")), clock: time)
     let principal = auth.Session(origin: store.StoreId(hi: 11u64, lo: 22u64), id: "session",
         subject: b"actor", expires_at_ms: 9000u64)
     let scope = read_scope()
@@ -175,16 +179,16 @@ fn scoped_credential_binding(r: Random, tasks: Tasks, net: Net) -> Result[(), ()
     let session = result.unwrap((code.callable(grant.token.bind))(grant.token.verifier,
         string.as_bytes(valid), 2000u64))
     if session.origin != principal.origin || session.id != "session" || session.subject !=
-        b"actor" || session.expires_at_ms != 3000u64 {
+        b"actor" || session.expires_at_ms != 9000u64 {
         fail("verified scoped Session")
     }
     let bind_bytes = 262144u64
     let bind_steps = 1048576u64
-    let identity = result.unwrap(runner.bind_credential(tasks, clock, result.unwrap(
+    let identity = result.unwrap(runner.bind_credential(tasks, time, result.unwrap(
         scoped_bind_mint(seed, (), ())), code.describe(scoped_bind_app), clone(string.as_bytes(
         valid)), bind_bytes, bind_steps))
     if identity.caller.issuer != 7u8 || identity.caller.subject != b"actor" ||
-        identity.expires_at_ms != Some(3000u64) {
+        identity.expires_at_ms != Some(9000u64) {
         fail("static Place bind did not carry the scoped Session's identity and expiry")
     }
     let bind = runner.Mint(seed: take seed, mint: scoped_bind_mint, mint_bytes: 4096u64,
@@ -198,7 +202,7 @@ fn scoped_credential_binding(r: Random, tasks: Tasks, net: Net) -> Result[(), ()
         scoped_bind_entries), n_place: 1048576u64, on_migrate: None, schema: code.describe(
         scoped_bind_schema), session: limits, max_sessions: 4u64, proxies: list.new(),
         publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(0u16)), net: net,
-        tasks: tasks, clock: clock, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+        tasks: tasks, clock: time, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
         wire: Some(runner.wire(code.describe(scoped_bind_app), bind_bytes, bind_steps)),
         grants: Some(take grants), triggers: None, idle: None)
     let place = result.unwrap(runner.fixture.start(take config, 5000u64))
@@ -215,13 +219,25 @@ fn scoped_credential_binding(r: Random, tasks: Tasks, net: Net) -> Result[(), ()
             fail(clone(failure))
         }
     }
-    let client = result.unwrap(runner.fixture.client(place, client_budget, Some(clone(
+    let wire = result.unwrap(runner.fixture.connect(place, client_budget, Some(clone(
         string.as_bytes(valid))), 5000u64))
-    let caller = runner.fixture.bound_caller(client)
-    if caller.issuer != 7u8 || caller.subject != b"actor" {
+    if wire.caller.issuer != 7u8 || wire.caller.subject != b"actor" {
         fail("valid scoped token did not bind its caller on Hello")
     }
-    runner.fixture.close(take client)
+    clock.set_wall(mut hand, 3000u64)
+    if let Error(Closed) = runner.wire_client.try_next(wire) {
+        fail("scoped wire closed at the token's end while its Session lives")
+    }
+    clock.set_wall(mut hand, 9000u64)
+    loop {
+        if let Gone = runner.wire_client.wait(wire) {
+            break
+        }
+    }
+    if runner.wire_client.shut_code(wire) != Some(4401u16) {
+        fail("scoped wire did not close with 4401 when its Session ended")
+    }
+    let _ = runner.wire_client.close(take wire)
     let _ = result.unwrap(runner.fixture.end(take place, 5000u64))
     let _ = take hand
     Ok(())
