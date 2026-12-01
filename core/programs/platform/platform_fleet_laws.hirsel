@@ -61,7 +61,8 @@ fn join_seed_under(key: Bytes, prefix: String) -> operator.Seed {
 @test
 fn certs_host_start(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let keyed = Settings(max_places: Some(2u64), idle_ms: Some(1000u64), operator: None,
-        restart: None, gc: None, places: None, edge_keks: Some(1u64))
+        restart: None, gc: None, places: None, edge_keks: Some(1u64),
+        fleet: None)
     let bare = rig(c, rnd, 2u64)
     expect(launches(bare, "certs@1") == 0u64 && is_none(wake_row(bare.h, "certs@1")),
         "certs: a host with no edge KEK holds or starts certs@1")

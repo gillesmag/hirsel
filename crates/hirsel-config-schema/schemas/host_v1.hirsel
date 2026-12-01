@@ -20,6 +20,7 @@ pub type Host {
     places: Option[PlacesSettings],
     edge: Option[EdgeSettings],
     telemetry: Option[TelemetrySettings],
+    fleet: Option[FleetSettings],
 }
 
 /// The Telemetry Unit (launch.md "The Telemetry Unit"). Every default is policy.

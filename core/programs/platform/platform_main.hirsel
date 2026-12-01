@@ -3,7 +3,7 @@
 // store as the granted Dir and the launcher's control socket as its one Unix endpoint.
 //
 // The launcher passes the control root and path, max_places, idle_ms, the operator socket,
-// and the resolved operator, restart and GC settings.
+// the resolved operator, restart and GC settings, and `host.fleet.listen` or `-`.
 // The host opens its catalog, connects, sends `Hello`, and then runs one loop: a reader
 // task posts each launcher event into the driver's queue, beside the driver's due-time and
 // backoff alarms, an accept task posts each operator connection on operator.sock (beside
@@ -237,6 +237,14 @@ fn answer(mut h: platform.Host, mut conns: Map[u64, Conn], mono_ns: u64, reply_b
     out
 }
 
+// `host.fleet.listen` as the launcher passes it: the address, or `-` for none.
+fn fleet_listen(argv: Args, i: u64) -> Option[String] {
+    match args.get(argv, i) {
+        Some(s) if s != "-" => Some(string.from(s)),
+        _ => None,
+    }
+}
+
 fn number(argv: Args, i: u64) -> Result[u64, Exit] {
     let Some(s) = args.get(argv, i) else {
         return Error(Exit(status: 64u8))
@@ -307,7 +315,8 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
         number(argv, 12)?), healthy_reset: Some(number(argv, 13)?))), gc: Some(platform.GcSettings(
         interval: Some(number(argv, 14)?), publication_grace: Some(number(argv, 15)?))),
         places: Some(platform.PlacesSettings(key_bytes: Some(number(argv, 19)?), seed_bytes: Some(
-        number(argv, 20)?))), edge_keks: Some(number(argv, 21)?))
+        number(argv, 20)?))), edge_keks: Some(number(argv, 21)?), fleet: Some(
+        platform.FleetSettings(listen: fleet_listen(argv, 22))))
     let policy = platform.resolve(config) ?=> |_| Exit(status: 64u8)
     let db = match store.open(tasks, d, c, r, store.writer_opening(Directory, 2147483648u64,
         store.default_settings())) {

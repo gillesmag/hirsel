@@ -326,6 +326,10 @@ pub type Request: codec + send = Hello
     | PlacesAnswered(Child, u64, Bytes)
 // The answer to `PlaceSought` for this key.
     | PlaceFound(String, Finding)
+// Run the Fleet link helper `fleet_link` on this listen address for this node and
+// incarnation, with the enrolled seed's roster row (fleet.md FLT-10). The launcher ends a
+// helper of another incarnation first and leaves one of this incarnation running.
+    | StartLink(String, u64, u64, Bytes)
 
 // What the host says of a key under which no Place is live (launch.md "Place routes"): no
 // Place is registered under it (never registered, or removed), the Place is registered and
@@ -390,6 +394,9 @@ Inventory(List[ChildState], List[Group], List[CutoverKey])
     | PlacesAsked(Child, u64, String, Bytes)
 // No Place is live under this key while a Front exchange waits on it.
     | PlaceSought(String)
+// The link helper started for this incarnation ended; a helper that could not start ends
+// with status 127.
+    | LinkEnded(u64, End)
 
 pub fn role_of(m: Mode) -> Role {
     match m {
@@ -812,6 +819,8 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         PlacesAnswered(_, _, _) => (),
         // A test reads the host's answer from the requests it returned.
         PlaceFound(_, _) => (),
+        // A test reads the start from the requests it returned and answers `LinkEnded`.
+        StartLink(_, _, _, _) => (),
     }
     take out
 }

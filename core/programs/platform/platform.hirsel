@@ -380,6 +380,7 @@ pub opaque type Host {
     next_desk: u64,
     // This open's node row: its incarnation is fixed for the life of the process.
     node: NodeRow,
+    link: LinkState,
 }
 
 fn put_due(k: DueKey, out: std.codec.KeySink) {
@@ -469,12 +470,13 @@ fn open_reserved(take opened: store.Db, random: Random, take t: Tables, first: P
         st(store.put(mut tx, call_env.1 .config, 0u64, call_env.0))?
         Ok(next_node(mut tx, call_env.1)?)
     })
-    let mut h = Host(db: take db, random: random, policy: first, t: take t, vol: map.new(),
+    let mut h = Host(db: take db, random: random, policy: clone(first), t: take t, vol: map.new(),
         queue: list.new(), probes: 0u64, due_wakes: 0u64, arrival_wakes: 0u64, binds_sent: false,
         clock_s: 0u64, observed_ms: 0u64, observed_mono_ns: 0u64, event_sequence: 0u64,
         events: take events, collecting: Unfenced, owners: map.new(), shown: map.new(),
         outbox: list.new(), later: list.new(), unsynced: None, failed: false, next_backup: 1u64,
-        desks: map.new(), next_desk: 1u64, node: NodeRow(enrolled: None, incarnation: 0u64))
+        desks: map.new(), next_desk: 1u64, node: NodeRow(enrolled: None, incarnation: 0u64),
+        link: link_idle())
     let node = decided(mut h, take made)?
     h.node = node
     synced(mut h)?
@@ -1608,16 +1610,11 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
                 h.collecting = Unfenced
             }
         },
+        LinkEnded(incarnation, fin) => link_ended(mut h, incarnation, fin, now.mono_ns),
     }
     notify(mut h)
     drain_later(mut h, mut out)
     turned(mut h, take out)
-}
-
-fn drain_later(mut h: Host, mut out: List[launcher.Request]) {
-    for take q in replace(mut h.later, list.new()) {
-        list.push(mut out, take q)
-    }
 }
 
 // Due times and backoff retries that have come.
@@ -1637,6 +1634,7 @@ pub fn tick(mut h: Host, now: Now) -> List[launcher.Request] waits {
     for name in retry {
         let _ = launch_dirty(mut h, name, false, mut out)
     }
+    link_due(mut h, now.mono_ns, mut out)
     expire_source_uploads(mut h, now.wall_ms)
     due_wakes(mut h, now, mut out)
     drain_later(mut h, mut out)
@@ -1678,7 +1676,7 @@ pub fn timers(h: Host) -> Timers waits {
             }
         }
     }
-    Timers(wall_ms: wall, mono_ns: mono)
+    Timers(wall_ms: wall, mono_ns: link_timer(h, mono))
 }
 
 // An operator request to a group: wake it first (§14.3); a full host answers `Full`.

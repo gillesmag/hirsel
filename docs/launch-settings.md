@@ -541,3 +541,9 @@ Accepts a boolean and defaults to false. Binds when building an executable from 
 ## `host.lifecycle`
 
 Accepts `managed` or `leader` at launcher startup. An explicit choice is required. Platforms without cgroups require leader. Managed requires delegated cgroup v2.
+
+<a id="host-fleet-listen"></a>
+
+## `host.fleet.listen`
+
+Accepts an `IP:PORT` at launcher startup and has no default. Binds only with an operator socket. On an enrolled host the launcher runs the Fleet link helper `fleet_link` on this UDP address; without it the host runs no link endpoint.

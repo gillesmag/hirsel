@@ -17,6 +17,18 @@ type NodeRow: codec + send {
     incarnation: u64
 }
 
+// The `fleet_link` helper this host runs (fleet.md FLT-10 "The link endpoint is a helper
+// the host starts"): whether one runs for this incarnation, how many ended in a row, when
+// the running one started, when the next starts, and whether the last one ended for want
+// of a link identity (`LinkIdentityMissing`). It lives only as long as the process.
+type LinkState: send {
+    running: bool,
+    ends: u64,
+    started_ns: u64,
+    retry_at: Option[u64],
+    missing: bool
+}
+
 // The last assignment fleet@1 made of a group to this node (§14.12.2): its generation is
 // the floor every later assignment of the group must pass, and its `place` is the Fleet
 // Place the group is for as long as the catalog holds the group (fleet.md FLT-10).
@@ -129,6 +141,67 @@ fn enroll_turn(mut h: Host, node: u64, seed: operator.Seed) -> Result[(), Refuse
     done
 }
 
+// Asks the launcher to run the `fleet_link` helper for this incarnation, when the host is
+// reconciled, enrolled and has `host.fleet.listen` set and none runs. Its launch words are
+// the node, the incarnation and the seed's roster row.
+fn start_link(mut h: Host, now_ns: u64, mut out: List[launcher.Request]) {
+    if h.link.running || !h.binds_sent {
+        return
+    }
+    let listen = match h.policy.fleet_listen {
+        Some(l) => string.from(l),
+        None => return,
+    }
+    let (node, roster): (u64, Bytes) = match h.node.enrolled {
+        Some(e) => (e.node, clone(e.seed.controller)),
+        None => return,
+    }
+    h.link.running = true
+    h.link.retry_at = None
+    h.link.started_ns = now_ns
+    list.push(mut out, StartLink(take listen, node, h.node.incarnation, take roster))
+}
+
+fn link_idle() -> LinkState {
+    LinkState(running: false, ends: 0u64, started_ns: 0u64, retry_at: None, missing: false)
+}
+
+// Starts the helper again once its backoff has passed.
+fn link_due(mut h: Host, now_ns: u64, mut out: List[launcher.Request]) {
+    if let Some(at) = h.link.retry_at {
+        if at <= now_ns {
+            start_link(mut h, now_ns, mut out)
+        }
+    }
+}
+
+// The earlier of `mono` and the helper's restart time.
+fn link_timer(h: Host, mono: Option[u64]) -> Option[u64] {
+    match (mono, h.link.retry_at) {
+        (Some(m), Some(at)) => Some(order.min(m, at)),
+        (None, at) => at,
+        (m, None) => m,
+    }
+}
+
+// The helper ended: the host starts it again under its usual backoff. An end for an
+// earlier incarnation, or one the host no longer runs, changes nothing.
+fn link_ended(mut h: Host, incarnation: u64, fin: launcher.End, now_ns: u64) {
+    if incarnation != h.node.incarnation || !h.link.running {
+        return
+    }
+    h.link.running = false
+    if now_ns >= h.link.started_ns && now_ns - h.link.started_ns >= h.policy.healthy_reset_ns {
+        h.link.ends = 0u64
+    }
+    h.link.ends = h.link.ends + 1u64
+    h.link.missing = match fin.status {
+        Code(66i32) => true,
+        _ => false,
+    }
+    h.link.retry_at = Some(now_ns + backoff_ns(h.policy, h.link.ends))
+}
+
 // True when `sig` is the Fleet's signature over `message` under the key this host pinned.
 // An unenrolled host has no key, so nothing verifies.
 fn fleet_signed(h: Host, message: Bytes, sig: Bytes) -> bool {
@@ -167,7 +240,8 @@ fn node_view(h: Host) -> Result[operator.Answer, Refused] waits {
     }
     Ok(NodeAnswer(operator.Node(enrolled: enrolled(h), incarnation: h.node.incarnation,
         max_places: c.max_places, places: meta.dirty, reserved: slots,
-        reservations: take reservations, assignments: take assignments, seed: pinned_seed(h))))
+        reservations: take reservations, assignments: take assignments, seed: pinned_seed(h),
+        link_identity_missing: h.link.missing && !h.link.running)))
 }
 
 const ASSIGNMENT_CONTEXT: String = "hirsel platform assignment v2"

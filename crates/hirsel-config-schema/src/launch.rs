@@ -670,6 +670,7 @@ pub const NUMERIC: &[Number] = &[
 ];
 pub const RECORDING: &str = "build.recording";
 pub const LIFECYCLE: &str = "host.lifecycle";
+pub const FLEET_LISTEN: &str = "host.fleet.listen";
 
 pub enum RootLimit {
     Development,
@@ -731,5 +732,6 @@ pub fn reference() -> String {
     }
     writeln!(out, "\n<a id=\"build-recording\"></a>\n\n## `{RECORDING}`\n\nAccepts a boolean and defaults to false. Binds when building an executable from source or from a recipe. True requires a recording runtime and does not activate a tape. Emitting a recipe or static library refuses true.").unwrap();
     writeln!(out, "\n<a id=\"host-lifecycle\"></a>\n\n## `{LIFECYCLE}`\n\nAccepts `managed` or `leader` at launcher startup. An explicit choice is required. Platforms without cgroups require leader. Managed requires delegated cgroup v2.").unwrap();
+    writeln!(out, "\n<a id=\"host-fleet-listen\"></a>\n\n## `{FLEET_LISTEN}`\n\nAccepts an `IP:PORT` at launcher startup and has no default. Binds only with an operator socket. On an enrolled host the launcher runs the Fleet link helper `fleet_link` on this UDP address; without it the host runs no link endpoint.").unwrap();
     out
 }

@@ -97,7 +97,7 @@ pub(crate) fn prepare(
     Ok(None)
 }
 
-/// `fleet control`, `status`, `drain`, `invite`, `deploy` and `join`: enter the state
+/// `fleet control`, `status`, `drain`, `invite` and `deploy`: enter the state
 /// directory, which the installed helpers' grants name as their working directory, and
 /// run the helper.
 pub(crate) fn controller(
@@ -108,7 +108,7 @@ pub(crate) fn controller(
     }
     let name = invocation.command.name;
     let (mut state, mut node, mut listen, mut wait, mut json) = (None, None, None, None, false);
-    let (mut place, mut host, mut pin, mut seed) = (None, None, None, None);
+    let (mut place, mut host, mut pin) = (None, None, None);
     for option in invocation.options {
         match option {
             FleetOption::FleetState(dir) => state = Some(dir),
@@ -117,7 +117,6 @@ pub(crate) fn controller(
             FleetOption::FleetPlace(p) => place = Some(p),
             FleetOption::FleetHost(n) => host = Some(n),
             FleetOption::FleetPin(hex) => pin = Some(hex),
-            FleetOption::FleetController(text) => seed = Some(text),
             FleetOption::Wait(limit) => wait = Some(limit),
             FleetOption::Json => json = true,
         }
@@ -161,14 +160,6 @@ pub(crate) fn controller(
                 "fleet operator client",
                 vec!["invite".to_owned(), format.to_owned(), target, pin, listen],
             )
-        }
-        "fleet join" => {
-            let listen = listen.ok_or("fleet join requires --listen IP:PORT")?;
-            listen
-                .parse::<std::net::SocketAddr>()
-                .map_err(|_| "--listen expects IP:PORT")?;
-            let seed = seed.ok_or("fleet join requires --controller SEED")?;
-            ("fleet_join", "fleet link endpoint", vec![listen, seed])
         }
         "fleet deploy" => {
             let group = invocation.positional.ok_or("fleet deploy requires GROUP")?;

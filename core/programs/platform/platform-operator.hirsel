@@ -145,7 +145,10 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
         },
         EnrollAsk(node, seed) => {
             let observed = match enroll_turn(mut h, node, seed) {
-                Ok(()) => node_view(h),
+                Ok(()) => {
+                    start_link(mut h, now.mono_ns, mut out)
+                    node_view(h)
+                },
                 Error(e) => Error(clone(e)),
             }
             answer_observation(mut h, conn, take observed)
@@ -199,6 +202,13 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
     notify(mut h)
     drain_later(mut h, mut out)
     turned(mut h, take out)
+}
+
+// Sends the requests decided where no request list was at hand.
+fn drain_later(mut h: Host, mut out: List[launcher.Request]) {
+    for take q in replace(mut h.later, list.new()) {
+        list.push(mut out, take q)
+    }
 }
 
 fn say(mut h: Host, conn: u64, take a: operator.Answer, is_last: bool) {

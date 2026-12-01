@@ -146,9 +146,9 @@ product_v1.Product(
             source_workspace: Some(["fleet", "fleet_kernel", "compute", "lease_directory", "quic",
                 "store", "runner", "platform"]),
         )),
-        ("fleet_join", Helper(
+        ("fleet_link", Helper(
             package: Some("fleet"),
-            entry: "fleet_join/main",
+            entry: "fleet_link/main",
             grants: [
                 Clock,
                 Random,
@@ -159,7 +159,7 @@ product_v1.Product(
                 Net(UdpSend(cidr: "::/0", first_port: 1, last_port: 65535)),
                 Net(UnixRoot(label: "host", path: "{cwd}")),
                 Net(UnixConnect(label: "host", path: "fleet-link.sock")),
-                Dir("{cwd}/fleet"),
+                ReadOnlyDir("{cwd}/fleet"),
             ],
             source_workspace: Some(["fleet", "fleet_kernel", "compute", "lease_directory", "quic",
                 "store", "runner", "platform"]),

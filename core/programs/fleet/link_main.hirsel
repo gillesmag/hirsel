@@ -1,12 +1,14 @@
-// Module fleet_join (package fleet): a host's Fleet link endpoint as a process
-// (docs/spec/fleet.md FLT-4 "The host's link endpoint").
+// Module fleet_link (package fleet): a host's Fleet link endpoint, the helper the catalog
+// host starts through its launcher (docs/spec/fleet.md FLT-10 "The link endpoint is a
+// helper the host starts").
 //
-// `main` is `hirsel fleet join`. Its working directory is the platform host's state
-// directory: `fleet` holds the host's link identity `key.der` and `cert.der`, and
-// `fleet-link.sock` is the host's Fleet link listener. The endpoint reads the node number and
-// incarnation the host runs as, joins the roster under them, and relays each signed order
-// from the controller to the host and the host's answer back. It holds no Fleet key and
-// decides nothing: the host verifies every order under the key it pinned at enrollment.
+// The launcher runs it in the host's state directory: `fleet` holds the host's link
+// identity `key.der` and `cert.der`, and `fleet-link.sock` is the host's Fleet link listener.
+// Its launch words are the listen address, the node number and incarnation the host runs as,
+// and the enrolled seed's roster row as hex. It joins the roster under that node and
+// incarnation and relays each signed order from the controller to the host and the host's
+// answer back. It holds no Fleet key and decides nothing: the host verifies every order
+// under the key it pinned at enrollment. When it ends, the host starts it again.
 const TURN_NS: u64 = 5000000u64
 
 const HOST_MS: u64 = 2000u64
@@ -15,13 +17,10 @@ const NODE_POLL_NS: u64 = 1000000000u64
 
 const REPORT_NS: u64 = 100000000u64
 
-// The endpoint ends after this many node reads in a row found no host.
-const HOST_MISSES: u64 = 5u64
-
 const REPLY: u64 = 1048576u64
 
 fn refuse(err: Stderr, text: String, status: u8) -> Exit waits {
-    let mut line = string.from("hirsel fleet join: ")
+    let mut line = string.from("hirsel fleet_link: ")
     string.push(mut line, text)
     string.push(mut line, "\n")
     let _ = stderr.write(err, line)
@@ -51,12 +50,19 @@ fn ask_host(n: Net, c: Clock, ask: platform.operator.Ask) -> Option[
         std.clock.deadline_after_ms(host.mono_ns(c), HOST_MS)))
 }
 
-// The node number and incarnation the host runs as and the place slots it offers. None
-// when no host answers.
-fn host_node(n: Net, c: Clock) -> Option[(Option[u64], u64, u64)] waits {
+// The place slots the host offers, or None when no host answers.
+fn host_slots(n: Net, c: Clock) -> Option[u64] waits {
     match ask_host(n, c, NodeAsk)? {
-        NodeAnswer(node) => Some((node.enrolled, node.incarnation, node.max_places)),
+        NodeAnswer(node) => Some(node.max_places),
         _ => None,
+    }
+}
+
+fn word(argv: Args, i: u64) -> Option[u64] {
+    let text = args.get(argv, i)?
+    match int.parse_uint(text, 10u32) {
+        Ok(n) => Some(n),
+        Error(_) => None,
     }
 }
 
@@ -91,30 +97,23 @@ fn relay_move(n: Net, c: Clock, order: live.Order, claim: Bytes, signature: Byte
 
 pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> Result[(),
     Exit] waits {
-    let (Some(listen_text), Some(seed_text)) = (args.get(argv, 0u64), args.get(argv, 1u64)) else {
-        return Error(refuse(err, "expected LISTEN and the controller seed", 64u8))
+    let (Some(listen_text), Some(node), Some(incarnation), Some(row_text)) = (args.get(argv, 0u64),
+        word(argv, 1u64), word(argv, 2u64), args.get(argv, 3u64)) else {
+        return Error(refuse(err, "expected LISTEN NODE INCARNATION ROSTER-ROW", 64u8))
     }
     let Ok(listen) = std.net.parse_addr(listen_text) else {
-        return Error(refuse(err, "--listen expects IP:PORT", 64u8))
+        return Error(refuse(err, "LISTEN expects IP:PORT", 64u8))
     }
-    let mut seed_raw: Bytes = list.new()
-    if !std.hex.decode(mut seed_raw, string.as_bytes(seed_text)) {
-        return Error(refuse(err, "--controller expects the seed `hirsel fleet invite` printed",
-            64u8))
+    let mut row: Bytes = list.new()
+    if !std.hex.decode(mut row, string.as_bytes(row_text)) {
+        return Error(refuse(err, "ROSTER-ROW expects a roster row as hex", 64u8))
     }
-    let Some((controller, take initial)) = live.seed_roster(seed_raw) else {
-        return Error(refuse(err, "--controller expects the seed `hirsel fleet invite` printed",
-            64u8))
+    let Some((controller, take initial)) = live.controller_roster(row) else {
+        return Error(refuse(err, "ROSTER-ROW expects a roster row as hex", 64u8))
     }
+    // The host shows this end as `LinkIdentityMissing`.
     let Some(take identity) = read_identity(keys) else {
         return Error(refuse(err, "STATE/fleet needs key.der (PKCS#8 P-256) and cert.der", 66u8))
-    }
-    let Some((enrolled, incarnation, offered)) = host_node(n, c) else {
-        return Error(refuse(err, "no host answers on STATE/fleet-link.sock", 75u8))
-    }
-    let Some(node) = enrolled else {
-        return Error(refuse(err,
-            "the host is not enrolled; run `hirsel host enroll NODE --seed SEED` first", 65u8))
     }
     let Ok(take links) = host_links.open_links(c, r, node, incarnation, controller, take identity,
         take initial, host_links.transport_defaults(),
@@ -123,7 +122,7 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
     }
     let mut hub = take links
     let Ok((take udp, _)) = host.udp_bind(n, listen, UdpOptions(slots: 64, slot_bytes: 1536)) else {
-        return Error(refuse(err, "cannot bind --listen", 75u8))
+        return Error(refuse(err, "cannot bind LISTEN", 71u8))
     }
     let mut socket = take udp
     let mut incoming: List[host_links.Incoming] = list.new()
@@ -131,15 +130,20 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
     let mut settled: Option[(u64, u64, live.Outcome)] = None
     // The last move the host answered, by Place and generation.
     let mut moved: Option[(u64, u64)] = None
-    let mut checked = host.mono_ns(c)
-    let mut misses = 0u64
     // The controller places only on a host whose slots it heard lately (FLT-4 capacity).
-    let mut slots = offered
+    let mut slots = 0u64
+    let mut checked = 0u64
     let mut reported = 0u64
     loop {
+        if checked == 0u64 || host.mono_ns(c) - checked >= NODE_POLL_NS {
+            checked = host.mono_ns(c)
+            if let Some(now_slots) = host_slots(n, c) {
+                slots = now_slots
+            }
+        }
         if let Error(_) = host_links.drive(mut hub, mut socket, c, host.mono_ns(c) + TURN_NS,
             mut incoming) {
-            return Error(refuse(err, "the Fleet links failed", 75u8))
+            return Error(refuse(err, "the Fleet links failed", 70u8))
         }
         for e in incoming {
             let Message(node: from, data: data, ..) = e else {
@@ -172,28 +176,6 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
             reported = host.mono_ns(c)
             let report: live.Wire = MoveReport(slots, 0u64)
             live.send(mut hub, controller, 0u64, report)
-        }
-        if host.mono_ns(c) - checked < NODE_POLL_NS {
-            continue
-        }
-        checked = host.mono_ns(c)
-        // A link speaks for one host process: it ends with that process's incarnation.
-        match host_node(n, c) {
-            Some((now_node, now_incarnation, now_slots)) => {
-                misses = 0u64
-                slots = now_slots
-                if now_node != Some(node) || now_incarnation != incarnation {
-                    return Error(refuse(err,
-                        "the host runs as another node or incarnation now; join again", 75u8))
-                }
-            },
-            None => {
-                misses += 1u64
-                if misses == HOST_MISSES {
-                    return Error(refuse(err, "the host stopped answering on STATE/fleet-link.sock",
-                        75u8))
-                }
-            },
         }
     }
 }

@@ -24,6 +24,7 @@ mod ingress;
 #[cfg(test)]
 mod laws;
 mod lifecycle;
+mod link;
 pub(crate) mod objects;
 pub(crate) mod pack_host;
 mod places;
@@ -233,6 +234,8 @@ pub(crate) struct Launcher<I> {
     admitting: Option<Admissions>,
     cutovers: Cutovers,
     deleting: deleting::Deletions,
+    /// The Fleet link helper the host starts (fleet.md FLT-10).
+    link: link::Link,
     /// The platform host, when this launcher starts it; then only its process may hold the
     /// control session.
     pub(super) bootstrap: Option<bootstrap::Bootstrap>,
@@ -346,6 +349,7 @@ impl<I: Images> Launcher<I> {
             session: ControlSession::default(),
             admitting: None,
             cutovers: Cutovers::default(),
+            link: link::Link::new(None, state.to_path_buf()),
             bootstrap: None,
             telemetry: None,
             _lock: lock,
@@ -538,6 +542,12 @@ impl<I: Images> Launcher<I> {
                 self.apply_notices(notices);
             }
             Request::PlaceFound(key, finding) => self.supervisor.found_place(&key, finding.word()),
+            Request::StartLink(listen, node, incarnation, roster) => {
+                let failed = self
+                    .link
+                    .start(&self.poll, &listen, node, incarnation, &roster);
+                self.session.extend(failed);
+            }
         }
     }
 
@@ -757,6 +767,11 @@ impl<I: Images> Launcher<I> {
             .supervise_ingress(ingress::Ingress::new(program, cwd, edge, sinks));
     }
 
+    /// Run the Fleet link helper at `program` when the host asks for it.
+    pub(super) fn supervise_link(&mut self, program: PathBuf, cwd: PathBuf) {
+        self.link = link::Link::new(Some(program), cwd);
+    }
+
     /// Serve packed Places in a pack host process of the executable at `program`.
     pub(super) fn supervise_pack_host(&mut self, program: PathBuf, cwd: PathBuf) {
         self.supervisor.supervise_pack_host(program, cwd);
@@ -790,6 +805,8 @@ impl<I: Images> Launcher<I> {
         if let Some(unit) = &mut self.telemetry {
             unit.turn(&self.poll, events)?;
         }
+        let ended = self.link.turn(events);
+        self.session.extend(ended);
         let policy = self
             .bootstrap
             .as_ref()

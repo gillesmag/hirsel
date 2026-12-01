@@ -924,4 +924,8 @@ fn reconcile(mut h: Host, children: List[launcher.ChildState], readable: List[la
     if h.policy.certs {
         let _ = wake_cause(mut h, CERTS_GROUP, Arrival, now, mut out)
     }
+    // The launcher's inventory names no helper, so the host asks again: a helper already
+    // running for this incarnation is left as it is.
+    h.link.running = false
+    start_link(mut h, now.mono_ns, mut out)
 }

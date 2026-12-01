@@ -54,8 +54,8 @@
     "libexec/hirsel/certs_host": {
       "contents": "the host of the Hirsel certificate Place certs@1, linked with the shipped runtime archive"
     },
-    "libexec/hirsel/fleet_join": {
-      "contents": "the Hirsel Fleet host join client, linked with the shipped runtime archive"
+    "libexec/hirsel/fleet_link": {
+      "contents": "the Hirsel Fleet host link helper, linked with the shipped runtime archive"
     },
     "libexec/hirsel/places_harness": {
       "contents": "the Hirsel places stream harness for hirsel test and hirsel dev, linked with the shipped runtime archive"

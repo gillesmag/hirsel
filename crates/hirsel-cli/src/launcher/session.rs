@@ -211,6 +211,10 @@ pub(crate) enum Request {
     PlacesAnswered(Child, u64, Vec<u8>),
     /// The host's answer about a key the ingress sought.
     PlaceFound(String, Finding),
+    /// Run the Fleet link helper on this listen address for this node and incarnation,
+    /// with this roster row (fleet.md FLT-10). A helper of another incarnation is ended
+    /// first; one of this incarnation is left running.
+    StartLink(String, u64, u64, Vec<u8>),
 }
 
 /// What the host says of a key under which no Place is live.
@@ -308,6 +312,8 @@ pub(crate) enum Event {
     PlacesAsked(Child, u64, String, Vec<u8>),
     /// No Place is live under this key while a Front exchange waits on it.
     PlaceSought(String),
+    /// The link helper started for this incarnation ended.
+    LinkEnded(u64, End),
 }
 
 pub(crate) fn malformed(what: &'static str) -> io::Error {
@@ -670,6 +676,12 @@ session_wire!(Request, "request tag", w, r;
         2 => Finding::Waking,
         _ => return Err(malformed("finding tag")),
     }),
+    22 => StartLink(listen, node, incarnation, roster) {
+        w.bytes(listen.as_bytes());
+        w.u64(*node);
+        w.u64(*incarnation);
+        w.bytes(roster);
+    } => Self::StartLink(r.string()?, r.u64()?, r.u64()?, r.bytes()?),
 );
 
 impl Wire for End {
@@ -906,6 +918,10 @@ session_wire!(Event, "event tag", w, r;
         w.bytes(frame);
     } => Self::PlacesAsked(Child::get(r)?, r.u64()?, r.string()?, r.bytes()?),
     21 => PlaceSought(key) { w.bytes(key.as_bytes()); } => Self::PlaceSought(r.string()?),
+    22 => LinkEnded(incarnation, end) {
+        w.u64(*incarnation);
+        end.put(w);
+    } => Self::LinkEnded(r.u64()?, End::get(r)?),
 );
 
 #[path = "session_mode.rs"]

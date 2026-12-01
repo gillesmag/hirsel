@@ -16,11 +16,13 @@ pub opaque type Policy: cross {
     place_key_bytes: u64,
     place_seed_bytes: u64,
     certs: bool,
+    // `host.fleet.listen`: where the Fleet link helper listens, or None for no helper.
+    fleet_listen: Option[String],
 }
 
 pub fn settings(max_places: Option[u64], idle_ms: Option[u64]) -> Settings {
     Settings(max_places: max_places, idle_ms: idle_ms, operator: None, restart: None, gc: None,
-        places: None, edge_keks: None)
+        places: None, edge_keks: None, fleet: None)
 }
 
 fn policy_number(field: Option[u64], default_value: u64, maximum: u64, take name: String) -> Result[
@@ -103,6 +105,9 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
         place_key_bytes, place_seed_bytes, certs: match input.edge_keks {
             Some(n) => n != 0,
             None => false,
+        }, fleet_listen: match input.fleet {
+            Some(f) => clone(f.listen),
+            None => None,
         }))
 }
 

@@ -322,6 +322,7 @@ fn node(
             "prefix":b.prefix
         })),
         "incarnation":node.incarnation.to_string(),
+        "link":node.link_identity_missing.then_some("LinkIdentityMissing"),
         "max_places":node.max_places,
         "places":node.places,
         "reserved":node.reserved,

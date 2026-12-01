@@ -643,6 +643,8 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
         PlacesAnswered(_, _, _) => (),
         // No Front here shares a directory, so no key is ever sought.
         PlaceFound(_, _) => (),
+        // An in-process host has no `host.fleet.listen`, so it asks for no link helper.
+        StartLink(_, _, _, _) => (),
     }
 }
 

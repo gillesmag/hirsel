@@ -433,15 +433,11 @@ pub fn seed_hex(seed: platform.operator.Seed) -> String {
     text
 }
 
-/// The roster a joining host starts from: the seed's controller row alone. None when the
-/// bytes are not one join seed whose controller is one roster row.
-pub fn seed_roster(body: Bytes) -> Option[(u64, fleet_kernel.roster.Roster)] {
-    let seeds: std.codec.Codec[platform.operator.Seed] = std.codec.of()
-    let Ok(seed) = std.codec.decode(seeds, body) else {
-        return None
-    }
+/// The roster a host's link endpoint starts from: the enrolled seed's controller row alone.
+/// None when the bytes are not one roster row.
+pub fn controller_roster(controller: Bytes) -> Option[(u64, fleet_kernel.roster.Roster)] {
     let co: std.codec.Codec[fleet_kernel.roster.Member] = std.codec.of()
-    let Ok(row) = std.codec.decode(co, seed.controller) else {
+    let Ok(row) = std.codec.decode(co, controller) else {
         return None
     }
     let mut initial = fleet_kernel.roster.empty()

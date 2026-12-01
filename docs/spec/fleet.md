@@ -561,29 +561,24 @@ window:
   taken under another pin or address is refused and nothing changes. A host whose pin the
   roster does not hold fails the link handshake and gains no row. Law
   `fleet_invite_admits_only_the_invited_pin`.
-- **The host's link endpoint.** [FLT-10](#flt-10-a-host-runs-a-bucket-backed-place) specifies the
-  helper that takes this endpoint's place. `hirsel fleet join --state HOSTSTATE --listen IP:PORT
-  --controller SEED` runs beside a platform host (`fleet_join/main`, installed as
-  `libexec/hirsel/fleet_join`). SEED is the join seed an invitation printed.
-  `HOSTSTATE/fleet` holds the host's link identity `key.der` (PKCS#8 P-256) and
-  `cert.der`, whose SPKI pin the invitation named. The endpoint asks the host on
-  `HOSTSTATE/fleet-link.sock` for its node number and incarnation (`NodeAsk`) and joins
-  the roster under them. A host that is not enrolled is refused. Every 100 ms it reports
-  the host's `max_places` to the controller as the slots the host offers, with progress 0,
-  and it rereads that number with the node number. The endpoint holds no
-  Fleet key and decides nothing: it passes each order and its signature to the host as
-  `AssignAsk` (RUNNER-SPEC §14.12) and returns the host's answer. The host's ledger
-  answers `Taken`. A host that is busy or whose Store failed gets no answer sent, so the
-  controller's next resend asks again. Every other refusal travels back in the host's
-  words. The endpoint repeats its last answer to a resent order without asking the host.
-  It passes each move and its signature to the host as `MoveAsk` the same way and sends
-  no answer back: the controller settles a move from the Place's head.
-  It rereads the host's node number and incarnation every second and exits 75 when either
-  changed or the host stopped answering five times in a row, so a link never outlives the
-  host process it speaks for. Law `fleet-deploy-delivery`
-  (`tools/tests/fleet_deploy_delivery.py`): a controller process, a host process and its
-  link endpoint share no state directory, and a deploy starts a registered group that
-  had idled out.
+- **The host's link endpoint.** The `fleet_link` helper
+  ([FLT-10](#flt-10-a-host-runs-a-bucket-backed-place)) is a host's endpoint. The host's
+  launcher runs it in the host state directory while the host is enrolled and has
+  `host.fleet.listen` set. `STATE/fleet` holds the host's link identity `key.der`
+  (PKCS#8 P-256) and `cert.der`, whose SPKI pin the invitation named. The endpoint joins
+  the roster under the node number and incarnation the host started it with and asks
+  the host on `STATE/fleet-link.sock`. Every 100 ms it reports the host's `max_places`, which it rereads with `NodeAsk` once a
+  second, to the controller as the slots the host offers, with progress 0. The endpoint
+  holds no Fleet key and decides nothing: it passes each order and its signature to the
+  host as `AssignAsk` (RUNNER-SPEC §14.12) and returns the host's answer. The host's
+  ledger answers `Taken`. A host that is busy or whose Store failed gets no answer sent,
+  so the controller's next resend asks again. Every other refusal travels back in the
+  host's words. The endpoint repeats its last answer to a resent order without asking the
+  host. It passes each move and its signature to the host as `MoveAsk` the same way and
+  sends no answer back: the controller settles a move from the Place's head. Law
+  `fleet-deploy-delivery` (`tools/tests/fleet_deploy_delivery.py`): a controller process
+  and a host process share no state directory, no operator command runs beside the host,
+  and a deploy starts a registered group that had idled out.
 - **Deploy and invite commands.** `hirsel fleet invite NODE --pin HEX --listen IP:PORT
   --state DIR [--json]` sends the invitation and prints the node and the join seed
   ([FLT-10](#flt-10-a-host-runs-a-bucket-backed-place)), which the host operator passes
@@ -1182,15 +1177,15 @@ The catalog host starts the link endpoint through the launcher, as it starts `ce
 - **When it runs.** On an enrolled host with `host.fleet.listen` set, from the end of
   the host's reconciliation with its launcher until the host stops. The host passes the
   node number, its incarnation and the enrolled seed's roster row as launch words. When
-  the helper ends, the host starts it again under its usual backoff. A host that restarts
-  finds the earlier incarnation's helper in the launcher's `Inventory`, ends it, and
-  starts one under the new incarnation.
+  the helper ends, the host starts it again under its usual backoff. The launcher runs one
+  helper at a time: a host that restarts asks for one under the new incarnation, and the
+  launcher ends the earlier incarnation's helper before it starts it.
 - **Its grants.** A clock and randomness; UDP bind on `host.fleet.listen` and UDP send;
   connect to `fleet-link.sock`, the host's Fleet link listener (launch.md "The Fleet link
-  listener"), and no grant on `operator.sock`; and a read-only view of `STATE/fleet`, which holds the link
-  identity `key.der` and `cert.der`. It holds no Fleet key and no bucket right.
-- **What it does.** What `fleet_join/main` does: it joins the roster under the node and
-  incarnation it was started with, passes each order to the host as `AssignAsk`,
+  listener"), and no grant on `operator.sock`; and a read-only view of `STATE/fleet`,
+  which holds the link identity `key.der` and `cert.der`. It holds no Fleet key and no
+  bucket right.
+- **What it does.** It joins the roster under the node and incarnation it was started with, passes each order to the host as `AssignAsk`,
   `MoveAsk` or `RemoveAsk` and returns the host's answer to an assignment, repeats its
   last answer to a resent order, and reports the host's `max_places`, which it reads with
   `NodeAsk` once a second, every 100 ms. The host verifies every order, and its
@@ -1199,7 +1194,7 @@ The catalog host starts the link endpoint through the launcher, as it starts `ce
 - **Failures.** With no link identity in `STATE/fleet` the helper ends and `hirsel host
   show` says `LinkIdentityMissing`. A helper crash changes no host state: the node's
   incarnation is the catalog's, so every assignment and reservation stands.
-- **Deleted.** `hirsel fleet join`, `fleet_join/main`, `libexec/hirsel/fleet_join`, the
+- **Deleted.** The fleet `join` command, `fleet_join/main`, `libexec/hirsel/fleet_join`, the
   identity poll and the exit-75 rule.
 
 Rejected: moving the host's entry into package `fleet` (the one platform host image

@@ -265,7 +265,10 @@ pub type Node: codec + send {
     reserved: u64,
     reservations: List[NodeReservation],
     assignments: List[NodeAssignment],
-    seed: Option[Seed]
+    seed: Option[Seed],
+    // True while the host's `fleet_link` helper waits to start again because it found no
+    // link identity in `STATE/fleet`: `LinkIdentityMissing` (fleet.md FLT-10).
+    link_identity_missing: bool
 }
 
 pub type Health: codec + send = ServingHealth | StartingHealth | ColdHealth | FailedHealth

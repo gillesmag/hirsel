@@ -19,7 +19,7 @@ pkg_v1.Package(
         ("placement_sim.hirsel", "placement_sim"),
         ("fleet_sim_main.hirsel", "fleet_sim"),
         ("control_main.hirsel", "fleet_control"),
-        ("join_main.hirsel", "fleet_join"),
+        ("link_main.hirsel", "fleet_link"),
     ],
     dependencies: [
         ("fleet_kernel", Path(package: "fleet_kernel", major: 1, path: "../fleet_kernel",

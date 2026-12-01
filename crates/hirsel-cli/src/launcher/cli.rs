@@ -94,6 +94,22 @@ pub(crate) fn run(
         }),
         _ => return Err("--edge-https and --edge-http go together".into()),
     };
+    // The Fleet link helper's UDP address (fleet.md FLT-10); the host runs the helper.
+    let fleet_listen = settings::merge(
+        settings::FLEET_LISTEN,
+        settings.take(settings::FLEET_LISTEN),
+        file.as_mut()
+            .and_then(|host| host.fleet.as_mut())
+            .and_then(|fleet| fleet.listen.take()),
+    )?;
+    if let Some(listen) = &fleet_listen {
+        if bootstrap_spec.is_none() {
+            return Err(format!("{} requires --operator-listen", settings::FLEET_LISTEN).into());
+        }
+        listen
+            .parse::<std::net::SocketAddr>()
+            .map_err(|_| format!("{}: expects IP:PORT", settings::FLEET_LISTEN))?;
+    }
     settings.finish()?;
     let state = private_dir(state_arg)?;
     // A host with an edge KEK runs `certs@1` from this installation's helper, on a Store
@@ -189,6 +205,20 @@ pub(crate) fn run(
                 .bootstrap_arguments()
                 .map(|n| OsString::from(n.to_string())),
         );
+        // The host asks for the link helper only when it has an address to run it on.
+        args.push(OsString::from(fleet_listen.as_deref().unwrap_or("-")));
+        if fleet_listen.is_some() {
+            let link = crate::operator_cli::installed("fleet_link")?;
+            if !link.is_file() {
+                return Err(format!(
+                    "{}: the installation has no fleet_link at {}",
+                    settings::FLEET_LISTEN,
+                    link.display()
+                )
+                .into());
+            }
+            launcher.supervise_link(link, state.clone());
+        }
         // The host's one Dir is STATE/catalog; it creates the catalog store inside it.
         std::fs::create_dir_all(state.join("catalog"))?;
         launcher.bootstrap = Some(bootstrap::Bootstrap::new(

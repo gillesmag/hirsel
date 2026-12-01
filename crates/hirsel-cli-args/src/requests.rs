@@ -174,7 +174,6 @@ pub enum FleetOption {
     FleetPlace(String),
     FleetHost(String),
     FleetPin(String),
-    FleetController(String),
     Wait(Option<std::time::Duration>),
     Json,
 }

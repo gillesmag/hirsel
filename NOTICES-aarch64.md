@@ -22,7 +22,7 @@ Code Hirsel adapts into its own sources is listed in [third-party/NOTICES.md](th
 | `libexec/hirsel/fleet_control` | the Hirsel Fleet controller, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/fleet_ask` | the Hirsel Fleet operator client, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/certs_host` | the host of the Hirsel certificate Place certs@1, linked with the shipped runtime archive | Hirsel |
-| `libexec/hirsel/fleet_join` | the Hirsel Fleet host join client, linked with the shipped runtime archive | Hirsel |
+| `libexec/hirsel/fleet_link` | the Hirsel Fleet host link helper, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/places_harness` | the Hirsel places stream harness for hirsel test and hirsel dev, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/bucket_tool` | the Hirsel Bucket restore tool, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/archive_tool` | the Hirsel archive inspection and recovery tool, linked with the shipped runtime archive | Hirsel |
@@ -2907,8 +2907,8 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
    "path": "libexec/hirsel/certs_host"
   },
   {
-   "contents": "the Hirsel Fleet host join client, linked with the shipped runtime archive",
-   "path": "libexec/hirsel/fleet_join"
+   "contents": "the Hirsel Fleet host link helper, linked with the shipped runtime archive",
+   "path": "libexec/hirsel/fleet_link"
   },
   {
    "contents": "the Hirsel places stream harness for hirsel test and hirsel dev, linked with the shipped runtime archive",
