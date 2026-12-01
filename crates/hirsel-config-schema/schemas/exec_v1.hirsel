@@ -1,4 +1,5 @@
 pub type Policy {
+    /// Named execution profiles available to an Exec grant.
     profiles: Map[String, Profile],
 }
 
@@ -6,6 +7,7 @@ pub type Profile {
     image: String,
     sha256: String,
     argv0: String,
+    /// Accepted argument forms for calls to this profile.
     args: List[List[Arg]],
     env: Map[String, EnvValue],
     dirs: Map[String, String],

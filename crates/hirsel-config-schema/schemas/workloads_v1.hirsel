@@ -1,4 +1,5 @@
 pub type Config {
+    /// Named runs selected by the workload tool.
     runs: Map[String, Run],
 }
 

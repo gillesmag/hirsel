@@ -160,6 +160,9 @@ pub struct Package {
     pub program: Option<cfg::Program>,
     pub launch: ManifestLaunch,
     pub foreign: BTreeMap<Vec<String>, Foreign>,
+    /// Registered document roots (`alias.Type`) and the public witness
+    /// function of this package each one names (HCFG-VALIDATE-1 tooling).
+    pub schemas: BTreeMap<String, DefPath>,
 }
 
 pub struct Workspace {
@@ -490,6 +493,41 @@ impl Manifest {
                 .iter()
                 .map(|p| (p.as_str(), "tests.refusals".to_owned())),
         );
+        let mut schemas = BTreeMap::new();
+        for (root, binding) in package.schemas.unwrap_or_default() {
+            let parts = module_path(&root);
+            let Some([alias, _]) = parts.as_deref() else {
+                return Err(format!(
+                    "schemas: {root:?} is not a qualified document root `alias.Type`"
+                ));
+            };
+            // A document header never shadows a built-in schema.
+            if hirsel_config_schema::catalog()
+                .iter()
+                .any(|schema| schema.module() == alias.as_str())
+            {
+                return Err(format!(
+                    "schemas.{root}: {alias} is a built-in schema module"
+                ));
+            }
+            let parts = module_path(&binding)
+                .filter(|parts| parts.len() >= 2)
+                .ok_or_else(|| {
+                    format!("schemas.{root}: {binding:?} must name a module and function")
+                })?;
+            let module = &parts[..parts.len() - 1];
+            if !sources.values().any(|path| path.as_slice() == module) {
+                return Err(format!(
+                    "schemas.{root}: module {} is not a source module of this package",
+                    module.join(".")
+                ));
+            }
+            // The reader refuses a duplicate map key, so each root is new.
+            schemas.insert(
+                root,
+                DefPath::from_full(&format!("{id}/{}", parts.join("/"))).unwrap(),
+            );
+        }
         let mut guest_archives = BTreeMap::new();
         for (module, alias) in package.guest_archives.unwrap_or_default() {
             if !names::identifier(&module)
@@ -621,6 +659,7 @@ impl Manifest {
             launch,
             exports,
             foreign,
+            schemas,
         })
     }
 }

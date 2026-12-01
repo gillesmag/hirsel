@@ -37,18 +37,25 @@ impl Diagnostic {
         }
     }
 
-    pub(super) fn data(path: &Path, span: Span, message: String, related: Option<Span>) -> Self {
-        let location = |span| Location {
-            path: path.to_owned(),
-            span,
-        };
+    /// A data document diagnostic: its primary site and each related site
+    /// with its role, which may lie in a schema file.
+    pub(super) fn document(
+        path: &Path,
+        span: Span,
+        code: Option<String>,
+        message: String,
+        causes: Vec<(PathBuf, Span, &'static str)>,
+    ) -> Self {
         Self {
-            primary: location(span),
-            code: None,
+            primary: Location {
+                path: path.to_owned(),
+                span,
+            },
+            code,
             message,
-            causes: related
+            causes: causes
                 .into_iter()
-                .map(|span| (location(span), "first occurrence"))
+                .map(|(path, span, role)| (Location { path, span }, role))
                 .collect(),
         }
     }

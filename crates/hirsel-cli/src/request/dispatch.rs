@@ -387,6 +387,26 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
             )?;
             conclude(Outcome::Exit(0))
         }
+        Invocation::DataCheck(request) => {
+            use hirsel_cli_args::DataCheckOption;
+            let path = request.positional.ok_or("data check requires FILE")?;
+            let (mut schema, mut package, mut json) = (None, None, false);
+            for option in request.options {
+                match option {
+                    DataCheckOption::DataSchema(value) => schema = Some(value),
+                    DataCheckOption::DataPackage(value) => package = Some(value),
+                    DataCheckOption::Json => json = true,
+                }
+            }
+            let checked =
+                crate::data_check::run(Path::new(&path), schema.as_deref(), package.as_deref())?;
+            if json {
+                println!("{}", checked.json());
+            } else {
+                print!("{}", checked.text());
+            }
+            conclude(Outcome::Exit(checked.verdict.exit()))
+        }
         Invocation::ConfigVectorPackage(request) => {
             let (Some(package), [vector, directory]) =
                 (request.positional.as_deref(), request.arguments.as_slice())

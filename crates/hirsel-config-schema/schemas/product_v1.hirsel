@@ -1,5 +1,6 @@
 pub type Product {
     build: Build,
+    /// Host targets supported by this distribution.
     hosts: Map[String, Host],
     runtime_targets: Map[String, Target],
     runtime_slots: Map[String, Slot],

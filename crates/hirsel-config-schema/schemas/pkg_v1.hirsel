@@ -6,14 +6,19 @@ pub type ToolchainPin: codec {
 
 pub type Package: codec {
     toolchain: Option[ToolchainPin],
+    /// The package identity, including its scope.
     name: String,
+    /// The package version in major.minor.patch form.
     version: String,
     /// The least Hirsel release that can build this package, `MAJOR.MINOR.PATCH`. Required for a scoped or local name and omitted by a toolchain package; the empty default is no declaration. Every later package schema keeps this field, name and spelling at the top level of its package record.
     min_hirsel: String = "",
     description: Option[String],
     stated_loops: Option[bool],
+    /// Selects the charge policy for the package.
     charge: Charge,
+    /// Maps package-relative source paths to module names.
     sources: Map[String, String],
+    /// Maps import aliases to dependency bindings.
     dependencies: Map[String, Dependency],
     program: Option[Program],
     compute_exports: Option[List[String]],
@@ -25,6 +30,8 @@ pub type Package: codec {
     tests: Option[Tests],
     foreign: Option[Map[String, ForeignModule]],
     selections: Option[Map[String, Selection]],
+    /// Registers document roots for `hirsel data check` and the editor. Each key is a qualified root `alias.Type`; its value names this package's public function `module.function` whose whole body is `data.witness("alias")` and whose result is `data.Witness[Type]`.
+    schemas: Option[Map[String, String]],
 }
 
 pub type DevSdk: codec = Ts(String) | Swift(String)
@@ -41,9 +48,11 @@ pub type Workspace: codec {
     toolchain: Option[ToolchainPin],
     dev: Option[Map[String, DevPlace]],
     dev_edges: Option[Map[String, Map[String, String]]],
+    /// Package directories relative to the workspace root.
     members: List[String],
     charge: Option[Charge],
     dependencies: Option[Map[String, Dependency]],
+    /// A package defined in the workspace root directory.
     root_package: Option[Package],
     selections: Option[Map[String, Selection]],
 }

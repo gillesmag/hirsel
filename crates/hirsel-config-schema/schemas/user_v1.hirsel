@@ -1,8 +1,11 @@
 pub type Config {
     host: Option[ClientHost],
+    /// Named operator contexts for selecting a host and principal.
     contexts: Map[String, Context],
     default_context: Option[String],
+    /// Registry routes for matching package name prefixes.
     routes: List[Route],
+    /// Settings for the remote artifact cache.
     cache: Option[Remote],
     foreign: Option[ForeignSettings],
 }

@@ -228,6 +228,42 @@ allowance. An outer task failure or host failure keeps its existing channel.
 A validator-local resource stop returns `Limit(validation_steps)`,
 `Limit(validation_bytes)` or `Limit(activations)`.
 
+## Checking documents
+
+`hirsel data check FILE` and the editor read a document through one check.
+A fixed-role file (`hirsel.hcfg`, `config.hcfg`, `product.hcfg`,
+`toolchain-packages.hcfg`, `workloads.hcfg`) is read with its built-in roots.
+Any other document is read with the built-in module its `alias.Type` head
+names. A head never shadows a built-in module, and a package cannot register
+a built-in module's alias.
+
+Otherwise the enclosing workspace names the schema. Each member's `schemas`
+maps a root to a public function of no arguments whose whole body is
+`data.witness("alias")` and whose result is `data.Witness[Type]` for that
+root's alias and type. The check reads this declaration without running it.
+It builds the witness from the member checked against the frozen lock, with
+the editor's unsaved sources when in the editor.
+`--schema module.function` binds the root to a function of the document's
+own package, and `--package NAME` selects among the members that register
+it. Both tools read with the same limits, with `diagnostics` raised to
+`collection`.
+
+| Exit | Verdict | Meaning |
+|---|---|---|
+| 0 | `valid` | The document decodes and every rule accepts it. |
+| 1 | `invalid` | A structural or rule issue. |
+| 3 | `incomplete` | A limit, validator fault, host memory or capacity stop. |
+| 4 | `unresolved` | `data.root.unknown`, `.ambiguous`, `.inaccessible`, `.mismatched` or `.no_workspace`. |
+| 5 | `unavailable` | The schema package does not check, or its lock or resolution fails. |
+
+`--json` prints the verdict, the schema binding, each issue's code, path,
+byte span, one-based line and character column and role, its related site,
+and a fault's rule site. The editor shows the same issues with their related
+sites, a fault's rule in the schema file, hover from the schema's `///`
+documentation and definition on fields, cases, types and the document head.
+A document never keeps a previous version's verdict: a schema that cannot
+be read gives `data.unavailable`.
+
 ## Editing
 
 A command that edits a manifest (`hirsel add`, `hirsel update`) changes only the edited
@@ -281,6 +317,7 @@ First-party libraries outside the toolchain inventory use the `hirsel.ai/` scope
 | `compute_state` | `Option[String]` | Dotted module and type name of the [state type](cli.md#compute-export-roles) of this package's Wasm32 builds and SDKs when no `--state` is supplied. The name selects one closed type in this package. Each selected export takes its role from where that type stands in its signature. With `None`, the artifact holds no state and every export is a call. This field is outside canonical library content. |
 | `compute` | `Option[Compute]` | [Wasm32 compute profile](#compute). |
 | `guest_archives` | `Option[Map[String, String]]` | Generated module identifier to dependency alias. The dependency must resolve to a scoped package. The generated module must have a free logical source path. See [guest compilation](packages.md#preparing-an-archive-for-guest-compilation). |
+| `schemas` | `Option[Map[String, String]]` | Document root `alias.Type` to the witness function `module.function` that builds its schema. See [checking documents](#checking-documents). |
 | `build` | `Option[Build]` | [Build settings](#build-and-place). |
 | `place` | `Option[Place]` | [Place settings](#build-and-place). |
 | `tests` | `Option[Tests]` | [Test configuration](#tests). |

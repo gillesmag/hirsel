@@ -1,9 +1,11 @@
 pub type Admission {
     host: Option[Host],
+    /// Maximum encoded size of an admitted recipe.
     recipe_bytes: u64,
     closure_objects: u64,
     object_bytes: u64,
     decoded_bytes: u64,
+    /// Maximum number of members in an admitted closure.
     members: u64,
     edges: u64,
 }
@@ -73,6 +75,7 @@ pub type Group {
     workdir: String,
     trusted: bool,
     memory_bytes: Option[u64],
+    /// Capabilities granted to the running group.
     grants: List[Grant],
     package_roots: List[String],
     args: List[String],

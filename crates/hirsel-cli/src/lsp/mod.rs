@@ -548,27 +548,40 @@ impl State {
             .as_ref()
             .filter(|snapshot| snapshot.inputs.generation == generation);
         if config::is_config(&path) {
-            let answer = snapshot
-                .and_then(|snapshot| snapshot.origins.get(&path))
-                .map_or_else(
-                    || empty_query(&kind),
-                    |text| match kind {
-                        QueryKind::Hover(position) => {
-                            config_query::hover(&path, text, position, self.encoding)
-                                .unwrap_or_default()
-                        }
-                        QueryKind::Completion(position) => {
-                            config_query::complete(&path, text, position, self.encoding)
-                                .unwrap_or_else(|| json!([]))
-                        }
-                        QueryKind::Format => formatting::edits(
-                            text,
-                            hirsel_core_syntax::ParseMode::Data,
-                            self.encoding,
-                        ),
-                        _ => empty_query(&kind),
-                    },
-                );
+            let answer = match snapshot
+                .and_then(|snapshot| Some((snapshot, snapshot.origins.get(&path)?)))
+            {
+                None => empty_query(&kind),
+                Some((snapshot, text)) => match (kind, snapshot.configs.get(&path)) {
+                    (QueryKind::Hover(position), Some(schema)) => {
+                        config_query::hover(text, schema, position, self.encoding)
+                            .unwrap_or_default()
+                    }
+                    (QueryKind::Completion(position), Some(schema)) => {
+                        config_query::complete(text, schema, position, self.encoding)
+                            .unwrap_or_else(|| json!([]))
+                    }
+                    (QueryKind::Definition(position), Some(schema)) => {
+                        config_query::definition(text, schema, position, self.encoding)
+                            .and_then(|(span, target)| {
+                                navigation::definition(
+                                    text,
+                                    span,
+                                    &target,
+                                    &snapshot.origins,
+                                    &snapshot.immutable,
+                                    self.definition_links,
+                                    self.encoding,
+                                )
+                            })
+                            .unwrap_or_default()
+                    }
+                    (QueryKind::Format, _) => {
+                        formatting::edits(text, hirsel_core_syntax::ParseMode::Data, self.encoding)
+                    }
+                    (kind, _) => empty_query(&kind),
+                },
+            };
             return protocol::result(&id, answer);
         }
         let span = |range: QueryRange| {

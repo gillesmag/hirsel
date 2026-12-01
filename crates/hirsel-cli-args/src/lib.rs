@@ -151,6 +151,10 @@ commands! {
         ConfigExport(ConfigExportOption), One: HELP, Json;
     "config vector-package", "config vector-package PACKAGE.hcfg VECTOR.hcfg ABSOLUTE_FIXTURE_DIR", "Compose a checked package manifest for a vector suite and write it to stdout.";
         ConfigVectorPackage(NoOption), Many: HELP;
+    "data", "data <check>", "Check typed data documents.";
+        Simple(NoOption), Namespace: HELP;
+    "data check", "data check FILE [--schema MODULE.FUNCTION] [--package NAME] [--json]", "Check a data document against its built-in or package-registered schema.";
+        DataCheck(DataCheckOption), One: HELP, DataSchema as Once, DataPackage as Once, Json as Once;
     "check", "check [package-dir] [options]", "Check a package or an explicit input manifest.";
         [Check] Compiler(CompilerOption), One: Setting as Repeatable,
             PackageStore, Locked, Frozen, HELP, Json, SourceCore, SourceStd, CoreProduct, Entry, Libraries,

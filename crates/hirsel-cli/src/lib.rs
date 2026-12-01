@@ -3,6 +3,7 @@ mod cache_cli;
 pub mod call;
 pub mod cli_tools;
 mod coverage;
+mod data_check;
 mod definition_path;
 pub mod describe;
 mod host;

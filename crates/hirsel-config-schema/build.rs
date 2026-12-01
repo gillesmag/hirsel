@@ -38,10 +38,9 @@ fn main() {
     let grants = fs::read_to_string(base.join("grants.hirsel")).unwrap();
     let platform_schema = base.join("../../../core/programs/platform/host-settings.hirsel");
     println!("cargo:rerun-if-changed={}", platform_schema.display());
-    let platform_source = fs::read_to_string(platform_schema).unwrap();
+    let platform_source = fs::read_to_string(&platform_schema).unwrap();
     let registry_schema = base.join("../../../core/programs/registry/policy-schema.hirsel");
     println!("cargo:rerun-if-changed={}", registry_schema.display());
-    let registry_source = fs::read_to_string(registry_schema).unwrap();
     let mut out = String::new();
     let mut entries = String::new();
     let mut catalog = Vec::new();
@@ -50,18 +49,38 @@ fn main() {
         .flatten()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
+    let mut sources = String::new();
     for &(module, roots, with_grants) in MODULES {
-        let mut source = if module == "registry" {
-            registry_source.clone()
+        let own = if module == "registry" {
+            registry_schema.clone()
         } else {
-            fs::read_to_string(base.join(format!("{module}.hirsel"))).unwrap()
+            base.join(format!("{module}.hirsel"))
         };
+        let mut source = fs::read_to_string(&own).unwrap();
+        let mut files = vec![own];
         if module == "host_v1" {
             source.push_str(&platform_source);
+            files.push(platform_schema.clone());
         }
         if with_grants {
-            source.push_str(&grants)
+            source.push_str(&grants);
+            files.push(base.join("grants.hirsel"));
         }
+        // The original files the joined source is made of, so tools show
+        // and locate each declaration where it is written.
+        let rows: Vec<_> = files
+            .iter()
+            .enumerate()
+            .map(|(i, file)| {
+                let copy = format!("{module}.{i}.hirsel");
+                fs::copy(file, dir.join(&copy)).unwrap();
+                format!(
+                    "({:?},include_str!(concat!(env!(\"OUT_DIR\"),\"/{copy}\")))",
+                    file.file_name().unwrap().to_str().unwrap(),
+                )
+            })
+            .collect();
+        writeln!(sources, "{module:?}=>Some(&[{}]),", rows.join(",")).unwrap();
         writeln!(out, "pub mod {module} {{use super::*;").unwrap();
         if matches!(module, "host_v1" | "registry") {
             for decl in source
@@ -198,6 +217,11 @@ fn main() {
         out,
         "pub fn catalog() -> Vec<&'static Descriptor> {{ vec![{}] }}",
         catalog.join(",")
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "/// The schema files built-in `module` is joined from: each file's name and text.\npub fn schema_sources(module:&str)->Option<&'static [(&'static str,&'static str)]>{{match module{{{sources}_=>None}}}}"
     )
     .unwrap();
     if let Some(orphan) = shipped.first() {

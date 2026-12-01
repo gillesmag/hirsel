@@ -1,9 +1,10 @@
-use super::config;
+use super::config::{self, ConfigSchema, Schemas};
 use super::diagnostics::{self, Diagnostic, InputOrigins, Origin};
 use super::documents::{Document, SourceOverlay, Text};
 use super::snapshot::{EditorSnapshot, immutable_path};
+use crate::data_check::{self, Binding, DocumentRoot, Selection, Sites, Unresolved};
 use hirsel_core_driver::editor_cache::{Cache, Check};
-use hirsel_core_driver::{CheckRequest, CoreImage, Driver, Meter, PackageProduct};
+use hirsel_core_driver::{CheckProduct, CheckRequest, CoreImage, Driver, Meter, PackageProduct};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::{CapturedSource, ModuleSource, NameIndex, PackageManifest};
@@ -142,6 +143,18 @@ pub(super) struct EditorSession {
     cache: Cache,
     std_image: Option<Arc<CoreImage>>,
     scratch: BTreeMap<PathBuf, tempfile::TempDir>,
+    /// The shipped built-in schema sources, placed read-only for hover and
+    /// definition, by module.
+    built_in: Option<tempfile::TempDir>,
+    built_in_sites: BTreeMap<String, BuiltIn>,
+}
+
+type BuiltIn = (Arc<Sites>, Vec<(PathBuf, &'static str)>);
+
+/// A config document whose root a workspace package registers.
+struct Registered {
+    path: PathBuf,
+    root: DocumentRoot,
 }
 
 impl Default for EditorSession {
@@ -151,6 +164,8 @@ impl Default for EditorSession {
             cache: Cache::default(),
             std_image: None,
             scratch: BTreeMap::new(),
+            built_in: None,
+            built_in_sites: BTreeMap::new(),
         }
     }
 }
@@ -162,21 +177,63 @@ impl EditorSession {
     ) -> EditorSnapshot {
         let mut snapshot = EditorSnapshot::new(inputs);
         let mut groups = BTreeMap::<Option<PathBuf>, BTreeSet<PathBuf>>::new();
-        for (path, text) in &snapshot.origins {
-            if config::is_config(path) {
-                if obsolete() {
-                    return snapshot;
+        let mut registered = BTreeMap::<PathBuf, Vec<Registered>>::new();
+        let configs: Vec<(PathBuf, Text)> = snapshot
+            .origins
+            .iter()
+            .filter(|(path, _)| config::is_config(path))
+            .map(|(path, text)| (path.clone(), text.clone()))
+            .collect();
+        for (path, text) in configs {
+            if obsolete() {
+                return snapshot;
+            }
+            let root = data_check::document_root(&text.bytes);
+            match data_check::select(&path, root.as_ref()) {
+                Selection::BuiltIn(schemas) => {
+                    let sites = root
+                        .as_ref()
+                        .and_then(|root| self.built_in_sites(&mut snapshot, &path, &root.alias));
+                    snapshot.diagnostics.extend(config::check(
+                        &path,
+                        &text,
+                        &schemas,
+                        sites.as_deref(),
+                    ));
+                    snapshot.configs.insert(
+                        path.clone(),
+                        ConfigSchema {
+                            schemas: Schemas::BuiltIn(schemas),
+                            sites,
+                        },
+                    );
                 }
-                snapshot.diagnostics.extend(config::check(path, text));
-                if path.file_name().is_some_and(|name| name == MANIFEST)
-                    && !snapshot.inputs.detached.contains(path)
-                    && let Some(directory) = path.parent()
-                {
-                    groups.entry(Some(directory.to_owned())).or_default();
-                }
-            } else {
+                Selection::Registered(root) => match snapshot.inputs.manifest_directory(&path) {
+                    Some(directory) => {
+                        groups.entry(Some(directory.clone())).or_default();
+                        registered.entry(directory).or_default().push(Registered {
+                            path: path.clone(),
+                            root,
+                        });
+                    }
+                    None => snapshot.diagnostics.push(config::unresolved(
+                        &path,
+                        &root,
+                        &Unresolved::NoWorkspace(root.to_string()),
+                    )),
+                },
+            }
+            if path.file_name().is_some_and(|name| name == MANIFEST)
+                && !snapshot.inputs.detached.contains(&path)
+                && let Some(directory) = path.parent()
+            {
+                groups.entry(Some(directory.to_owned())).or_default();
+            }
+        }
+        for (path, _) in snapshot.origins.clone() {
+            if !config::is_config(&path) {
                 groups
-                    .entry(snapshot.inputs.manifest_directory(path))
+                    .entry(snapshot.inputs.manifest_directory(&path))
                     .or_default()
                     .insert(path.clone());
             }
@@ -198,6 +255,7 @@ impl EditorSession {
             }
             let directory = directory.expect("standalone paths were handled");
             let manifest = directory.join(MANIFEST);
+            let pending = registered.remove(&directory).unwrap_or_default();
             let workspace =
                 match Workspace::discover_for_editor(&directory, &snapshot.manifest_overlays) {
                     Ok(Some(workspace)) => workspace,
@@ -205,9 +263,17 @@ impl EditorSession {
                         for path in &paths {
                             snapshot.syntax(path);
                         }
+                        for config in &pending {
+                            snapshot.diagnostics.push(config::unresolved(
+                                &config.path,
+                                &config.root,
+                                &Unresolved::NoWorkspace(config.root.to_string()),
+                            ));
+                        }
                         continue;
                     }
                     Err(error) => {
+                        snapshot.unavailable(&pending, &error.to_string());
                         snapshot.project_problem(&manifest, error, &paths);
                         continue;
                     }
@@ -247,7 +313,7 @@ impl EditorSession {
             for path in &paths {
                 snapshot.syntax(path);
             }
-            if by_member.is_empty() {
+            if by_member.is_empty() && pending.is_empty() {
                 continue;
             }
             let root = workspace.directory.clone();
@@ -263,11 +329,13 @@ impl EditorSession {
                 Ok(Some(lock)) => lock,
                 Ok(None) => {
                     let message = format!("hirsel.lock is missing. {remedy}");
+                    snapshot.unavailable(&pending, &message);
                     snapshot.project_problem(&lock_path, message, by_member.values().flatten());
                     continue;
                 }
                 Err(error) => {
                     let message = format!("{error}\n{remedy}");
+                    snapshot.unavailable(&pending, &message);
                     snapshot.project_problem(&lock_path, message, by_member.values().flatten());
                     continue;
                 }
@@ -282,6 +350,7 @@ impl EditorSession {
                         "{error}\nAfter fixing the dependency error, run hirsel lock in {}.",
                         root.display()
                     );
+                    snapshot.unavailable(&pending, &message);
                     snapshot.project_problem(
                         &root.join(MANIFEST),
                         message,
@@ -292,19 +361,49 @@ impl EditorSession {
             };
             if let Err(error) = Lock::compare_captured(&resolved, mode, Some(&lock)) {
                 let message = format!("{error}\n{remedy}");
+                snapshot.unavailable(&pending, &message);
                 snapshot.project_problem(&lock_path, message, by_member.values().flatten());
                 continue;
+            }
+            let mut bound = BTreeMap::<Id, Vec<(Registered, DefPath)>>::new();
+            for config in pending {
+                match registered_binding(&resolved.workspace, &snapshot, &config) {
+                    Ok(binding) => {
+                        by_member.entry(binding.member.clone()).or_default();
+                        bound
+                            .entry(binding.member)
+                            .or_default()
+                            .push((config, binding.function));
+                    }
+                    Err(unresolved) => snapshot.diagnostics.push(config::unresolved(
+                        &config.path,
+                        &config.root,
+                        &unresolved,
+                    )),
+                }
             }
             for (member, paths) in by_member {
                 if obsolete() {
                     return snapshot;
                 }
-                if let Err(error) = self.check_member(&resolved, &member, &paths, &mut snapshot) {
-                    snapshot.project_problem(
-                        &resolved.workspace.members[&member].manifest_path,
-                        error,
-                        &paths,
-                    );
+                let configs = bound.remove(&member).unwrap_or_default();
+                match self.check_member(&resolved, &member, &paths, &mut snapshot) {
+                    Ok(product) => {
+                        for (config, function) in configs {
+                            snapshot
+                                .read_registered(&resolved, &member, &product, config, &function);
+                        }
+                    }
+                    Err(error) => {
+                        let configs: Vec<_> =
+                            configs.into_iter().map(|(config, _)| config).collect();
+                        snapshot.unavailable(&configs, &error.to_string());
+                        snapshot.project_problem(
+                            &resolved.workspace.members[&member].manifest_path,
+                            error,
+                            &paths,
+                        );
+                    }
                 }
             }
         }
@@ -361,7 +460,7 @@ impl EditorSession {
                 text,
             },
         )]);
-        let refusal = self.check_request(
+        let product = self.check_request(
             request,
             origins,
             &BTreeSet::from([path.to_owned()]),
@@ -369,7 +468,7 @@ impl EditorSession {
             &sources,
             snapshot,
         )?;
-        if let Some(refusal) = refusal {
+        if let Some(refusal) = product.authority_refusal() {
             snapshot.configuration(path, refusal);
         }
         Ok(())
@@ -391,7 +490,7 @@ impl EditorSession {
         member: &Id,
         wanted: &BTreeSet<PathBuf>,
         snapshot: &mut EditorSnapshot,
-    ) -> io::Result<()> {
+    ) -> io::Result<Arc<CheckProduct>> {
         let app = resolved.package_dir(
             member,
             true,
@@ -444,7 +543,7 @@ impl EditorSession {
                 );
             }
         }
-        let refusal = self.check_request(
+        let product = self.check_request(
             request,
             origins,
             wanted,
@@ -452,10 +551,10 @@ impl EditorSession {
             &sources,
             snapshot,
         )?;
-        if let Some(refusal) = refusal {
+        if let Some(refusal) = product.authority_refusal() {
             snapshot.configuration(&workspace.members[member].manifest_path, refusal);
         }
-        Ok(())
+        Ok(product)
     }
 
     fn check_request(
@@ -466,7 +565,7 @@ impl EditorSession {
         project: Project<'_>,
         sources: &Path,
         snapshot: &mut EditorSnapshot,
-    ) -> io::Result<Option<String>> {
+    ) -> io::Result<Arc<CheckProduct>> {
         let mut check = Check::default();
         check.rename_base = self.bundled_headers(&mut request, sources)?;
         for package in &mut request.inputs.packages {
@@ -533,7 +632,36 @@ impl EditorSession {
                 .map(|origin| (origin.path.clone(), origin.text.clone())),
         );
         snapshot.retain(&product, &check, &origins, wanted, project, sources);
-        Ok(product.authority_refusal().map(str::to_owned))
+        Ok(product)
+    }
+
+    /// The built-in module's schema sources, placed once per session outside
+    /// every workspace, and entered read-only in this snapshot.
+    fn built_in_sites(
+        &mut self,
+        snapshot: &mut EditorSnapshot,
+        near: &Path,
+        module: &str,
+    ) -> Option<Arc<Sites>> {
+        if !self.built_in_sites.contains_key(module) {
+            if self.built_in.is_none() {
+                self.built_in = private_store(&snapshot.inputs, near.parent()?).ok();
+            }
+            let directory = self.built_in.as_ref()?.path().join("schemas");
+            let (sites, placed) = Sites::built_in(module, &directory)?;
+            self.built_in_sites
+                .insert(module.to_owned(), (Arc::new(sites), placed));
+        }
+        let (sites, placed) = &self.built_in_sites[module];
+        for (path, text) in placed {
+            snapshot.immutable.insert(path.clone());
+            snapshot.modes.insert(path.clone(), ParseMode::Source);
+            snapshot
+                .origins
+                .entry(path.clone())
+                .or_insert_with(|| Text::new(text.as_bytes().into()));
+        }
+        Some(Arc::clone(sites))
     }
 
     fn bundled_headers(
@@ -571,6 +699,98 @@ impl EditorSession {
         let index = image.overlay_index(&request.inputs)?;
         Ok(Some(Arc::new(index)))
     }
+}
+
+impl EditorSnapshot {
+    /// Registered documents whose schema package cannot be read: each gets
+    /// its own diagnostic, never a previous generation's verdict.
+    fn unavailable(&mut self, configs: &[Registered], why: &str) {
+        for config in configs {
+            self.diagnostics
+                .push(config::unavailable(&config.path, &config.root, why));
+        }
+    }
+
+    /// Read a registered document with the witness its member's checked
+    /// product builds, over the editor's unsaved schema sources.
+    fn read_registered(
+        &mut self,
+        resolved: &Resolution,
+        member: &Id,
+        product: &CheckProduct,
+        config: Registered,
+        function: &DefPath,
+    ) {
+        let descriptor = match data_check::witness(product, function) {
+            Ok(descriptor) => descriptor,
+            Err(why) => {
+                self.unavailable(std::slice::from_ref(&config), &why);
+                return;
+            }
+        };
+        let local = &resolved.workspace.members[member];
+        let package = member.compiler_id();
+        let mut sites = Sites::default();
+        for (name, source) in &local.content.files {
+            let path = member_directory(local).join(name);
+            let mut modules = vec![format!(
+                "{}@{}/{}",
+                package.name,
+                package.version,
+                source.module.join(".")
+            )];
+            if source.module == function.0.modules {
+                modules.push(config.root.alias.clone());
+            }
+            let text = self
+                .origins
+                .get(&path)
+                .map_or_else(|| source.bytes.to_vec(), |text| text.bytes.to_vec());
+            if let Ok(text) = std::str::from_utf8(&text) {
+                sites.add(path, text, &modules);
+            }
+        }
+        let sites = Arc::new(sites);
+        let text = self.origins[&config.path].clone();
+        self.diagnostics.extend(config::check(
+            &config.path,
+            &text,
+            &[&descriptor],
+            Some(&sites),
+        ));
+        self.configs.insert(
+            config.path,
+            ConfigSchema {
+                schemas: Schemas::Registered(Arc::new(descriptor)),
+                sites: Some(sites),
+            },
+        );
+    }
+}
+
+/// The witness function a workspace registers for a document's root, read
+/// from the editor's text of its source when unsaved.
+fn registered_binding(
+    workspace: &Workspace,
+    snapshot: &EditorSnapshot,
+    config: &Registered,
+) -> Result<Binding, Unresolved> {
+    let binding = data_check::registration(workspace, &config.root, None, None, &config.path)?;
+    let member = &workspace.members[&binding.member];
+    let (name, source) = data_check::binding_source(member, &binding.function)?;
+    let path = member_directory(member).join(name);
+    let bytes = match snapshot.inputs.overlay.get(&path) {
+        Some(document) if snapshot.inputs.owns(&path) => document.text.bytes.to_vec(),
+        _ => source.bytes.to_vec(),
+    };
+    let text = std::str::from_utf8(&bytes).map_err(|_| {
+        Unresolved::Inaccessible(
+            binding.function.to_string(),
+            "its source is not UTF-8".into(),
+        )
+    })?;
+    data_check::check_binding(text, &binding.function, &config.root)?;
+    Ok(binding)
 }
 
 fn member_directory(member: &Member) -> &Path {

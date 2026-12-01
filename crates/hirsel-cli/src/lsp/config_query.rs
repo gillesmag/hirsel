@@ -1,51 +1,191 @@
-use super::config::schemas;
+use super::config::ConfigSchema;
 use super::documents::{Encoding, Position, Text};
+use super::navigation::Location;
 use hirsel_core_syntax::{
     Item, NodeId, NodeKind, Span, Symbols, SyntaxFile, TokenId, TokenKind, lex, parse_data_file,
 };
-use hirsel_data::{Body, Descriptor, Field, Fields, Limits, Scalar, Shape};
+use hirsel_data::{Body, Descriptor, Field, Fields, Limits, Nominal, Scalar, Shape};
 use serde_json::{Value, json};
-use std::path::Path;
+
+/// What the cursor names in a config document: a field label, a type or
+/// case head, or the document root.
+enum Occurrence<'s> {
+    Field {
+        nominal: &'s Nominal,
+        case: Option<&'s str>,
+        field: &'s Field,
+        span: Span,
+    },
+    Head {
+        nominal: &'s Nominal,
+        case: Option<&'s str>,
+        span: Span,
+    },
+}
+
+fn occurrence<'s>(
+    text: &Text,
+    schema: &'s ConfigSchema,
+    offset: u32,
+) -> Option<(Occurrence<'s>, &'s Descriptor)> {
+    let syntax = parse(&text.bytes)?;
+    let (root, descriptor) = document(&syntax, &schema.schemas.list())?;
+    let head = root.children().next()?;
+    if head.contains(offset) {
+        return Some((
+            Occurrence::Head {
+                nominal: &descriptor.types()[0],
+                case: None,
+                span: head.span(),
+            },
+            descriptor,
+        ));
+    }
+    let found = match root.record(
+        Owner::of(descriptor, 0, None),
+        root.args(),
+        root_fields(descriptor),
+        descriptor,
+        offset,
+    )? {
+        Context::Fields {
+            owner,
+            fields,
+            label: Some((name, span)),
+            ..
+        } if span.start <= offset && offset < span.end => Occurrence::Field {
+            nominal: owner.nominal,
+            case: owner.case,
+            field: fields.iter().find(|field| field.name == name)?,
+            span,
+        },
+        Context::Value(Shape::Named(index), Some((name, span))) => {
+            let nominal = &descriptor.types()[*index];
+            let case = match &nominal.body {
+                Body::Sum(cases) => {
+                    Some(cases.iter().find(|case| case.name == name)?.name.as_str())
+                }
+                _ if name == nominal.name => None,
+                _ => return None,
+            };
+            Occurrence::Head {
+                nominal,
+                case,
+                span,
+            }
+        }
+        _ => return None,
+    };
+    Some((found, descriptor))
+}
 
 pub(super) fn hover(
-    path: &Path,
     text: &Text,
+    schema: &ConfigSchema,
     position: Position,
     encoding: Encoding,
 ) -> Option<Value> {
     let offset = text.offset(position, encoding)? as u32;
-    let syntax = parse(&text.bytes)?;
-    let (root, schema) = document(path, &syntax)?;
-    let Context::Fields {
-        owner,
-        fields,
-        label: Some((name, span)),
-        ..
-    } = root.record(
-        schema.root(),
-        root.args(),
-        root_fields(schema),
-        schema,
-        offset,
-    )?
-    else {
-        return None;
+    let (found, descriptor) = occurrence(text, schema, offset)?;
+    let sites = schema.sites.as_deref();
+    let (value, span) = match found {
+        Occurrence::Field {
+            nominal,
+            case,
+            field,
+            span,
+        } => {
+            let detail = type_name(&field.shape, descriptor);
+            let mut value = format!(
+                "`{}: {detail}`\n\n{}",
+                field.name,
+                description(nominal, case, field, descriptor)
+            );
+            if let Some(doc) = sites
+                .and_then(|sites| {
+                    sites.member(&nominal.module, &nominal.name, case, Some(&field.name))
+                })
+                .and_then(|site| site.doc.as_deref())
+            {
+                value.push_str("\n\n");
+                value.push_str(doc);
+            }
+            (value, span)
+        }
+        Occurrence::Head {
+            nominal,
+            case,
+            span,
+        } => {
+            let mut value = match case {
+                Some(case) => format!("`{}.{}.{case}`", nominal.module, nominal.name),
+                None => format!("`{}.{}`", nominal.module, nominal.name),
+            };
+            let site = sites.and_then(|sites| match case {
+                Some(case) => sites.member(&nominal.module, &nominal.name, Some(case), None),
+                None => sites.declaration(&nominal.module, &nominal.name),
+            });
+            if let Some(doc) = site.and_then(|site| site.doc.as_deref()) {
+                value.push_str("\n\n");
+                value.push_str(doc);
+            }
+            (value, span)
+        }
     };
-    let field = fields.iter().find(|field| field.name == name)?;
-    let detail = type_name(&field.shape, schema);
-    let description = description(owner, field, schema);
     Some(json!({
-        "contents": {
-            "kind": "markdown",
-            "value": format!("`{name}: {detail}`\n\n{description}")
-        },
+        "contents": {"kind": "markdown", "value": value},
         "range": range(text, span, encoding)?,
     }))
 }
 
-pub(super) fn complete(
-    path: &Path,
+/// The schema declaration a config occurrence names: the cursor's span and
+/// the target's file, name and declaration spans.
+pub(super) fn definition(
     text: &Text,
+    schema: &ConfigSchema,
+    position: Position,
+    encoding: Encoding,
+) -> Option<(Span, Location)> {
+    let offset = text.offset(position, encoding)? as u32;
+    let (found, _) = occurrence(text, schema, offset)?;
+    let sites = schema.sites.as_deref()?;
+    let (site, span) = match found {
+        Occurrence::Field {
+            nominal,
+            case,
+            field,
+            span,
+        } => (
+            sites.member(&nominal.module, &nominal.name, case, Some(&field.name))?,
+            span,
+        ),
+        Occurrence::Head {
+            nominal,
+            case: Some(case),
+            span,
+        } => (
+            sites.member(&nominal.module, &nominal.name, Some(case), None)?,
+            span,
+        ),
+        Occurrence::Head {
+            nominal,
+            case: None,
+            span,
+        } => (sites.declaration(&nominal.module, &nominal.name)?, span),
+    };
+    Some((
+        span,
+        Location {
+            path: sites.files[site.file].clone(),
+            selection: site.name,
+            declaration: site.span,
+        },
+    ))
+}
+
+pub(super) fn complete(
+    text: &Text,
+    schema: &ConfigSchema,
     position: Position,
     encoding: Encoding,
 ) -> Option<Value> {
@@ -106,9 +246,9 @@ pub(super) fn complete(
         repaired.extend(closing.into_iter().rev());
         parse(repaired.as_bytes())
     })?;
-    let (root, schema) = document(path, &syntax)?;
+    let (root, schema) = document(&syntax, &schema.schemas.list())?;
     let context = root.record(
-        schema.root(),
+        Owner::of(schema, 0, None),
         root.args(),
         root_fields(schema),
         schema,
@@ -141,11 +281,11 @@ pub(super) fn complete(
                 }
             }
         }
-        Context::Value(Shape::Option(_)) => {
+        Context::Value(Shape::Option(_), _) => {
             item("None", 20, "", "Option");
             item("Some", 20, "", "Option");
         }
-        Context::Value(Shape::Named(index)) => {
+        Context::Value(Shape::Named(index), _) => {
             let nominal = &schema.types()[*index];
             if let Body::Sum(cases) = &nominal.body {
                 for case in cases {
@@ -153,11 +293,11 @@ pub(super) fn complete(
                 }
             }
         }
-        Context::Value(Shape::Scalar(Scalar::Bool)) => {
+        Context::Value(Shape::Scalar(Scalar::Bool), _) => {
             item("false", 12, "", "bool");
             item("true", 12, "", "bool");
         }
-        Context::Value(_) => {}
+        Context::Value(..) => {}
     }
     Some(json!(items))
 }
@@ -168,7 +308,10 @@ fn parse(bytes: &[u8]) -> Option<SyntaxFile> {
         .flatten()
 }
 
-fn document<'a>(path: &Path, syntax: &'a SyntaxFile) -> Option<(Site<'a>, &'static Descriptor)> {
+fn document<'a, 's>(
+    syntax: &'a SyntaxFile,
+    schemas: &[&'s Descriptor],
+) -> Option<(Site<'a>, &'s Descriptor)> {
     let item = syntax.item(0);
     let root = Site(item, item.root);
     let head = root.children().next()?;
@@ -184,8 +327,9 @@ fn document<'a>(path: &Path, syntax: &'a SyntaxFile) -> Option<(Site<'a>, &'stat
     let [module, ".", name] = tokens.as_slice() else {
         return None;
     };
-    let schema = schemas(path)
-        .into_iter()
+    let schema = schemas
+        .iter()
+        .copied()
         .find(|schema| schema.module() == *module && schema.root() == *name)?;
     Some((root, schema))
 }
@@ -223,13 +367,22 @@ fn type_name(shape: &Shape, schema: &Descriptor) -> String {
     }
 }
 
-fn description(owner: &str, field: &Field, schema: &Descriptor) -> String {
+fn description(
+    nominal: &Nominal,
+    case: Option<&str>,
+    field: &Field,
+    schema: &Descriptor,
+) -> String {
     let mut description = match (&field.default, &field.shape) {
         (Some(default), _) => format!("Optional. Defaults to `{default}`."),
         (_, Shape::Option(_)) => "Optional. Omission uses `None`.".to_owned(),
         _ => "Required.".to_owned(),
     };
-    description.push_str(&format!(" Field of `{}.{owner}`.", schema.module()));
+    let owner = match case {
+        Some(case) => format!("{}.{}.{case}", nominal.module, nominal.name),
+        None => format!("{}.{}", nominal.module, nominal.name),
+    };
+    description.push_str(&format!(" Field of `{owner}`."));
     match &field.shape {
         Shape::Map(_) => description
             .push_str(" Write a list of `(\"key\", value)` pairs with unique string keys."),
@@ -244,51 +397,34 @@ fn description(owner: &str, field: &Field, schema: &Descriptor) -> String {
         }
         _ => {}
     }
-    if let Some(purpose) = field_purpose(schema.module(), owner, &field.name) {
-        description.push_str("\n\n");
-        description.push_str(purpose);
-    }
     description
 }
 
-fn field_purpose(module: &str, owner: &str, field: &str) -> Option<&'static str> {
-    Some(match (module, owner, field) {
-        ("pkg_v1", "Package", "name") => "The package identity, including its scope.",
-        ("pkg_v1", "Package", "version") => "The package version in major.minor.patch form.",
-        ("pkg_v1", "Package", "sources") => "Maps package-relative source paths to module names.",
-        ("pkg_v1", "Package", "dependencies") => "Maps import aliases to dependency bindings.",
-        ("pkg_v1", "Package", "charge") => "Selects the charge policy for the package.",
-        ("pkg_v1", "Workspace", "members") => "Package directories relative to the workspace root.",
-        ("pkg_v1", "Workspace", "root_package") => {
-            "A package defined in the workspace root directory."
+/// The record or labelled case whose fields an argument list writes.
+#[derive(Clone, Copy)]
+struct Owner<'s> {
+    nominal: &'s Nominal,
+    case: Option<&'s str>,
+}
+
+impl<'s> Owner<'s> {
+    fn of(schema: &'s Descriptor, index: usize, case: Option<&'s str>) -> Self {
+        Self {
+            nominal: &schema.types()[index],
+            case,
         }
-        ("user_v1", "Config", "contexts") => {
-            "Named operator contexts for selecting a host and principal."
-        }
-        ("user_v1", "Config", "routes") => "Registry routes for matching package name prefixes.",
-        ("user_v1", "Config", "cache") => "Settings for the remote artifact cache.",
-        ("host_v1", "Admission", "recipe_bytes") => "Maximum encoded size of an admitted recipe.",
-        ("host_v1", "Admission", "members") => "Maximum number of members in an admitted closure.",
-        ("host_v1", "Group", "grants") => "Capabilities granted to the running group.",
-        ("exec_v1", "Policy", "profiles") => "Named execution profiles available to an Exec grant.",
-        ("exec_v1", "Profile", "args") => "Accepted argument forms for calls to this profile.",
-        ("toolchain_v1", "Packages", "packages") => {
-            "Ordered package inventory for the installed toolchain."
-        }
-        ("product_v1", "Product", "hosts") => "Host targets supported by this distribution.",
-        ("workloads_v1", "Config", "runs") => "Named runs selected by the workload tool.",
-        _ => return None,
-    })
+    }
 }
 
 enum Context<'a, 's> {
     Fields {
-        owner: &'s str,
+        owner: Owner<'s>,
         fields: &'s [Field],
         args: Vec<Site<'a>>,
         label: Option<(&'a str, Span)>,
     },
-    Value(&'s Shape),
+    /// A value slot, with the type or case head the cursor is on.
+    Value(&'s Shape, Option<(&'a str, Span)>),
 }
 
 #[derive(Clone, Copy)]
@@ -329,6 +465,23 @@ impl<'a> Site<'a> {
         Some(self.0.tree.token_text(self.0.text, token))
     }
 
+    /// The last name of a path and its span.
+    fn head(self) -> Option<(&'a str, Span)> {
+        let item = self.0;
+        let token = self
+            .node()
+            .origin
+            .tokens
+            .clone()
+            .map(TokenId)
+            .filter(|token| item.tree.tokens[token.0 as usize].kind == TokenKind::Ident)
+            .last()?;
+        Some((
+            item.tree.token_text(item.text, token),
+            item.tree.tokens[token.0 as usize].span,
+        ))
+    }
+
     fn label(self) -> Option<(&'a str, Span)> {
         if self.node().kind != NodeKind::LabelledArgument {
             return None;
@@ -339,7 +492,7 @@ impl<'a> Site<'a> {
 
     fn record<'s>(
         self,
-        owner: &'s str,
+        owner: Owner<'s>,
         args: impl Iterator<Item = Self>,
         fields: &'s [Field],
         schema: &'s Descriptor,
@@ -379,25 +532,34 @@ impl<'a> Site<'a> {
         if kind == NodeKind::Group {
             return child()?.expected(shape, schema, offset);
         }
-        if kind == NodeKind::Path
-            || kind == NodeKind::Call && self.children().next()?.contains(offset)
-        {
-            return Some(Context::Value(shape));
+        if kind == NodeKind::Path {
+            return Some(Context::Value(shape, self.head()));
+        }
+        if kind == NodeKind::Call && self.children().next()?.contains(offset) {
+            return Some(Context::Value(shape, self.children().next()?.head()));
         }
         match shape {
             Shape::Named(index) if kind == NodeKind::Call => {
                 let name = self.children().next()?.name()?;
                 let nominal = &schema.types()[*index];
                 match &nominal.body {
-                    Body::Record(fields) if name == nominal.name => {
-                        self.record(&nominal.name, self.args(), fields, schema, offset)
-                    }
+                    Body::Record(fields) if name == nominal.name => self.record(
+                        Owner::of(schema, *index, None),
+                        self.args(),
+                        fields,
+                        schema,
+                        offset,
+                    ),
                     Body::Sum(cases) => {
                         let case = cases.iter().find(|case| case.name == name)?;
                         match &case.fields {
-                            Fields::Labelled(fields) => {
-                                self.record(&case.name, self.args(), fields, schema, offset)
-                            }
+                            Fields::Labelled(fields) => self.record(
+                                Owner::of(schema, *index, Some(&case.name)),
+                                self.args(),
+                                fields,
+                                schema,
+                                offset,
+                            ),
                             Fields::Positional(types) => {
                                 let (arg, ty) = self
                                     .args()

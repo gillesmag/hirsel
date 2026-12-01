@@ -64,6 +64,7 @@ pub enum Invocation {
     Upgrade(Request<UpgradeOption>),
     Toolchain(Request<ToolchainOption>),
     ConfigExport(Request<ConfigExportOption>),
+    DataCheck(Request<DataCheckOption>),
     ConfigVectorPackage(Request<NoOption>),
     ComputeParity(Request<ComputeParityOption>),
     Compiler(Request<CompilerOption>),

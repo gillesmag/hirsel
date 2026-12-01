@@ -1,38 +1,51 @@
 use super::diagnostics::{self, Diagnostic};
 use super::documents::Text;
-use hirsel_config_schema::{
-    Config, Descriptor, pkg_v1, product_v1, toolchain_v1, user_v1, workloads_v1,
-};
-use hirsel_core_syntax::ParseMode;
-use hirsel_data::{Limits, Outcome};
-use std::path::Path;
+use crate::data_check::{self, Sites, Verdict};
+use hirsel_core_syntax::{ParseMode, Span};
+use hirsel_data::{Descriptor, Outcome, Report};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub(super) fn is_config(path: &Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension == "hcfg")
 }
 
-pub(super) fn schemas(path: &Path) -> Vec<&'static Descriptor> {
-    match path.file_name().and_then(|name| name.to_str()) {
-        Some(hirsel_pkg::package_dir::MANIFEST) => {
-            vec![pkg_v1::Package::schema(), pkg_v1::Workspace::schema()]
+/// The schema an open document was last read with, for its queries.
+pub(super) struct ConfigSchema {
+    pub(super) schemas: Schemas,
+    pub(super) sites: Option<Arc<Sites>>,
+}
+
+pub(super) enum Schemas {
+    BuiltIn(Vec<&'static Descriptor>),
+    Registered(Arc<Descriptor>),
+}
+
+impl Schemas {
+    pub(super) fn list(&self) -> Vec<&Descriptor> {
+        match self {
+            Self::BuiltIn(schemas) => schemas.clone(),
+            Self::Registered(schema) => vec![schema],
         }
-        Some("config.hcfg") => vec![user_v1::Config::schema()],
-        Some("product.hcfg") => vec![product_v1::Product::schema()],
-        Some("toolchain-packages.hcfg") => vec![toolchain_v1::Packages::schema()],
-        Some("workloads.hcfg") => vec![workloads_v1::Config::schema()],
-        _ => hirsel_config_schema::catalog(),
     }
 }
 
-pub(super) fn check(path: &Path, text: &Text) -> Vec<Diagnostic> {
-    let limits = Limits {
-        diagnostics: Limits::default().collection,
-        ..Limits::default()
-    };
-    let Err(error) = hirsel_data::decode(&text.bytes, &schemas(path), limits) else {
-        return Vec::new();
-    };
+/// The diagnostics of reading `text` with `schemas`. A rule site resolves in
+/// `sites`.
+pub(super) fn check(
+    path: &Path,
+    text: &Text,
+    schemas: &[&Descriptor],
+    sites: Option<&Sites>,
+) -> Vec<Diagnostic> {
+    match data_check::read(&text.bytes, schemas) {
+        Verdict::Report(report) => self::report(path, text, &report, sites),
+        _ => Vec::new(),
+    }
+}
+
+fn report(path: &Path, text: &Text, error: &Report, sites: Option<&Sites>) -> Vec<Diagnostic> {
     if error
         .issues
         .first()
@@ -47,27 +60,64 @@ pub(super) fn check(path: &Path, text: &Text) -> Vec<Diagnostic> {
         .issues
         .iter()
         .map(|issue| {
-            let message = if issue.path.is_empty() {
-                issue.message.clone()
-            } else {
-                format!("{}: {}", issue.path.join("."), issue.message)
-            };
-            Diagnostic::data(
+            Diagnostic::document(
                 path,
                 issue.primary.span,
-                message,
-                issue.related.map(|origin| origin.span),
+                Some(issue.code.clone()),
+                data_check::message(issue),
+                issue
+                    .related
+                    .iter()
+                    .map(|origin| (path.to_owned(), origin.span, data_check::role(origin.role)))
+                    .collect(),
             )
         })
         .collect();
-    let status = match error.outcome {
-        Outcome::Invalid if error.truncated => Some("Additional diagnostics omitted".into()),
-        Outcome::Invalid => None,
-        Outcome::Limit(kind) => Some(format!("Configuration exceeded the {kind} limit")),
-        kind => Some(format!("Configuration resource refusal: {kind:?}")),
-    };
-    if let Some(message) = status {
-        diagnostics.push(Diagnostic::data(path, Default::default(), message, None));
+    if let Some(message) = data_check::status(error) {
+        let rule: Vec<(PathBuf, Span, &'static str)> = match &error.outcome {
+            Outcome::ValidatorFault(site) => sites
+                .and_then(|sites| {
+                    let rule = sites.rule(&site.source)?;
+                    Some((sites.files[rule.file].clone(), rule.name, "rule"))
+                })
+                .into_iter()
+                .collect(),
+            _ => Vec::new(),
+        };
+        diagnostics.push(Diagnostic::document(
+            path,
+            Span::default(),
+            None,
+            message,
+            rule,
+        ));
     }
     diagnostics
+}
+
+/// A registered root whose schema the workspace cannot name.
+pub(super) fn unresolved(
+    path: &Path,
+    root: &data_check::DocumentRoot,
+    unresolved: &data_check::Unresolved,
+) -> Diagnostic {
+    Diagnostic::document(
+        path,
+        root.span,
+        Some(unresolved.code().into()),
+        unresolved.to_string(),
+        Vec::new(),
+    )
+}
+
+/// A registered root whose schema package cannot build its witness: never a
+/// previous verdict.
+pub(super) fn unavailable(path: &Path, root: &data_check::DocumentRoot, why: &str) -> Diagnostic {
+    Diagnostic::document(
+        path,
+        root.span,
+        Some("data.unavailable".into()),
+        format!("validation unavailable: {why}"),
+        Vec::new(),
+    )
 }

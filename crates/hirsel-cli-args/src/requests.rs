@@ -498,3 +498,10 @@ pub enum CompilerOption {
 pub enum ConfigExportOption {
     Json,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DataCheckOption {
+    DataSchema(String),
+    DataPackage(String),
+    Json,
+}
