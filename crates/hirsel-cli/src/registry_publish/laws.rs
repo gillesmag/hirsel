@@ -11,11 +11,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
+
+mod signers;
 
 const ORDER: [&str; 4] = ["base", "left", "right", "root"];
 const SOURCE: &str = "0123456789012345678901234567890123456789";
@@ -227,189 +228,76 @@ fn single_publish_and_recipe_publish_use_distinct_commands() {
     check_registry_dependency(&fixture, &peer);
 }
 
-#[test]
-fn rebind_rotates_the_scope_authority() {
-    let fixture = Fixture::new();
-    let peer = Peer::start();
-    fixture.configure(&peer);
-    let dir = fixture.dir.path();
-    let current = key_subject(
-        Ed25519KeyPair::from_pkcs8(&fs::read(dir.join("signing.pk8")).unwrap())
-            .unwrap()
-            .public_key()
-            .as_ref(),
-    );
-    let next_key = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).unwrap();
-    fs::write(dir.join("next.pk8"), next_key.as_ref()).unwrap();
-    let next = key_subject(
-        Ed25519KeyPair::from_pkcs8(next_key.as_ref())
-            .unwrap()
-            .public_key()
-            .as_ref(),
-    );
-    let new_subjects = dir.join("subjects.json");
-    let rebind = |key: &str, generation: Option<&str>| {
-        let key_path = dir.join(key);
-        let mut args = vec![
-            "registry",
-            "rebind",
-            "fixture.test",
-            "--subjects",
-            new_subjects.to_str().unwrap(),
-            "--key",
-            key_path.to_str().unwrap(),
-        ];
-        if let Some(generation) = generation {
-            args.extend(["--generation", generation]);
+fn percent_decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'%' {
+            out.push(u8::from_str_radix(&text[at + 1..at + 3], 16).unwrap());
+            at += 3;
+        } else {
+            out.push(bytes[at]);
+            at += 1;
         }
-        fixture.run("workspace", &args)
-    };
-    let connections = peer.state.lock().unwrap().connections;
-    for (bytes, reason) in [
-        (b"[]".to_vec(), "nonempty"),
-        (serde_json::to_vec(&[&next, &next]).unwrap(), "distinct"),
-        (
-            serde_json::to_vec_pretty(&[&next]).unwrap(),
-            "canonical JSON",
-        ),
-    ] {
-        fs::write(&new_subjects, bytes).unwrap();
-        let result = rebind("missing.pk8", Some("1"));
-        assert!(
-            result.0 != Some(0) && result.2.contains(reason),
-            "{result:?}"
-        );
-        assert_eq!(peer.state.lock().unwrap().connections, connections);
     }
-    fs::write(&new_subjects, serde_json::to_vec(&[&next]).unwrap()).unwrap();
-    let refused_without_public_change = |attempt: &dyn Fn() -> (Option<i32>, String, String)| {
-        let public = || {
-            let state = peer.state.lock().unwrap();
-            (
-                state.rows.clone(),
-                state.frames.clone(),
-                state.committed.clone(),
-            )
-        };
-        let before = public();
-        let result = attempt();
-        assert!(
-            result.0 != Some(0) && result.2.contains("unauthorized (HTTP 403)"),
-            "{result:?}"
-        );
-        assert_eq!(public(), before);
-    };
-    refused_without_public_change(&|| rebind("next.pk8", Some("1")));
-
-    let result = rebind("signing.pk8", Some("1"));
-    assert_eq!(result.0, Some(0), "{result:?}");
-    assert_eq!(
-        serde_json::from_str::<Value>(&result.1).unwrap(),
-        json!([format!("{}/log", peer.authority), "1", "2", null])
-    );
-    assert_eq!(
-        peer.state.lock().unwrap().scope().unwrap(),
-        (2, vec![next.clone()])
-    );
-
-    fs::write(&new_subjects, serde_json::to_vec(&[&current]).unwrap()).unwrap();
-    refused_without_public_change(&|| rebind("signing.pk8", None));
-
-    let workload = dir.join("workload.json");
-    fs::write(
-        &workload,
-        serde_json::to_vec(&json!([
-            "oidc",
-            "https://issuer.example",
-            "repo/123",
-            "123/.github/workflows/publish.yml@refs/heads/main"
-        ]))
-        .unwrap(),
-    )
-    .unwrap();
-    let marker = dir.join("token-invoked");
-    let token_command = dir.join("token-command");
-    let quoted_marker = marker.to_str().unwrap().replace('\'', "'\\''");
-    fs::write(
-        &token_command,
-        format!("#!/bin/sh\nprintf invoked > '{quoted_marker}'\nprintf bad\n"),
-    )
-    .unwrap();
-    fs::set_permissions(&token_command, fs::Permissions::from_mode(0o755)).unwrap();
-    let package_store = dir.join("store");
-    let pinned = fixture.run(
-        "workspace/base",
-        &[
-            "registry",
-            "publish",
-            "--workload",
-            workload.to_str().unwrap(),
-            "--token-command",
-            token_command.to_str().unwrap(),
-            "--source-commit",
-            SOURCE,
-            "--package-store",
-            package_store.to_str().unwrap(),
-            "--libraries",
-            fixture.libraries.to_str().unwrap(),
-            "--generation",
-            "1",
-        ],
-    );
-    assert!(
-        pinned.0 != Some(0)
-            && pinned
-                .2
-                .contains("--generation 1 does not match the verified current generation 2"),
-        "{pinned:?}"
-    );
-    assert!(!marker.exists(), "{pinned:?}");
-    assert!(
-        peer.state.lock().unwrap().committed.is_empty(),
-        "{pinned:?}"
-    );
-
-    refused_without_public_change(&|| fixture.publish("workspace/base", &[]));
-    let accepted = fixture.publish_with_key("workspace/base", "next.pk8", &[]);
-    assert_eq!(accepted.0, Some(0), "{accepted:?}");
-    {
-        let state = peer.state.lock().unwrap();
-        let intent: Value = serde_json::from_slice(&state.intent["base"]).unwrap();
-        assert_eq!(intent[4], "2");
-    }
-
-    let result = rebind("next.pk8", None);
-    assert_eq!(result.0, Some(0), "{result:?}");
-    assert_eq!(
-        serde_json::from_str::<Value>(&result.1).unwrap(),
-        json!([format!("{}/log", peer.authority), "3", "4", null])
-    );
-    let state = peer.state.lock().unwrap();
-    let row: Value = serde_json::from_slice(&state.rows[3]).unwrap();
-    assert_eq!(row[0], "scope-rebind");
-    assert_eq!(row[2], "2");
-    assert_eq!(state.scope().unwrap(), (3, vec![current]));
+    String::from_utf8(out).unwrap()
 }
 
 fn key_subject(public_key: &[u8]) -> Value {
     json!(["ed25519", BASE64.encode(public_key)])
 }
 
-fn scope_bind(subject: &Value) -> Vec<u8> {
+fn scope_bind(grants: &[Value]) -> Vec<u8> {
+    let owner = grants
+        .iter()
+        .find(|grant| grant[0] == "owner")
+        .expect("an owner grant");
     serde_json::to_vec(&json!([
         "scope-bind",
         "fixture.test",
-        [subject],
+        grants,
         "ab".repeat(32),
         "100",
-        [subject, "cd".repeat(32), null, BASE64.encode(&[0; 64])]
+        [owner[1], "cd".repeat(32), null, BASE64.encode([0; 64])]
     ]))
     .unwrap()
+}
+
+fn pem(label: &str, der: &[u8]) -> String {
+    let body = BASE64.encode(der);
+    let lines: Vec<&str> = body
+        .as_bytes()
+        .chunks(64)
+        .map(|line| std::str::from_utf8(line).unwrap())
+        .collect();
+    format!(
+        "-----BEGIN {label}-----\n{}\n-----END {label}-----\n",
+        lines.join("\n")
+    )
+}
+
+fn put(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend((bytes.len() as u32).to_be_bytes());
+    out.extend(bytes);
+}
+
+/// A compact JWS carrying `claims`, as a CI job's token reads to its holder.
+fn jws(claims: &Value) -> String {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    [
+        URL_SAFE_NO_PAD.encode(br#"{"alg":"RS256","typ":"JWT"}"#),
+        URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims).unwrap()),
+        URL_SAFE_NO_PAD.encode(b"signature"),
+    ]
+    .join(".")
 }
 
 struct Fixture {
     dir: tempfile::TempDir,
     libraries: std::path::PathBuf,
+    /// The subject of `signing.pem`, the scope's owner.
+    owner: Value,
 }
 
 impl Fixture {
@@ -456,49 +344,64 @@ impl Fixture {
         .unwrap();
         fs::write(root.join("ca.pem"), CA).unwrap();
         let pkcs8 = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).unwrap();
-        fs::write(root.join("signing.pk8"), pkcs8.as_ref()).unwrap();
+        fs::write(root.join("signing.pem"), pem("PRIVATE KEY", pkcs8.as_ref())).unwrap();
+        let owner = key_subject(
+            Ed25519KeyPair::from_pkcs8(pkcs8.as_ref())
+                .unwrap()
+                .public_key()
+                .as_ref(),
+        );
         Self {
             dir,
             libraries: Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../core")
                 .canonicalize()
                 .unwrap(),
+            owner,
         }
     }
 
+    fn subject(&self) -> Value {
+        self.owner.clone()
+    }
+
     fn configure(&self, peer: &Peer) {
-        let dir = self.dir.path();
-        let conf = dir.join("config/hirsel");
+        self.configure_grants(peer, Vec::new());
+    }
+
+    /// Routes the scope to `peer` and binds it to `signing.pem` as owner and `grants`, in
+    /// registry.md's grant-set order.
+    fn configure_grants(&self, peer: &Peer, mut grants: Vec<Value>) {
+        let conf = self.dir.path().join("config/hirsel");
         fs::create_dir_all(&conf).unwrap();
         fs::write(
             conf.join("config.hcfg"),
             route("fixture.test/*", &peer.authority, true, 42),
         )
         .unwrap();
-        let key = Ed25519KeyPair::from_pkcs8(&fs::read(dir.join("signing.pk8")).unwrap()).unwrap();
-        let subject = key_subject(key.public_key().as_ref());
-        let mut state = peer.state.lock().unwrap();
-        state.public_key = key.public_key().as_ref().to_vec();
-        state.rows.push(scope_bind(&subject));
+        grants.push(json!(["owner", self.owner]));
+        grants.sort_by_key(|grant| serde_json::to_vec(&grant[1]).unwrap());
+        peer.state.lock().unwrap().rows.push(scope_bind(&grants));
     }
 
     fn publish(&self, dir: &str, extra: &[&str]) -> (Option<i32>, String, String) {
-        self.publish_with_key(dir, "signing.pk8", extra)
+        let key = self.dir.path().join("signing.pem");
+        let mut args = vec!["--key", key.to_str().unwrap()];
+        args.extend_from_slice(extra);
+        self.publish_as(dir, &args, &[])
     }
 
-    fn publish_with_key(
+    /// `registry publish` with `extra` and only the signer sources `env` adds.
+    fn publish_as(
         &self,
         dir: &str,
-        key: &str,
         extra: &[&str],
+        env: &[(&str, String)],
     ) -> (Option<i32>, String, String) {
-        let key = self.dir.path().join(key);
         let store = self.dir.path().join("store");
         let mut args = vec![
             "registry",
             "publish",
-            "--signing-key",
-            key.to_str().unwrap(),
             "--source-commit",
             SOURCE,
             "--package-store",
@@ -507,31 +410,51 @@ impl Fixture {
             self.libraries.to_str().unwrap(),
         ];
         args.extend_from_slice(extra);
-        self.run(dir, &args)
+        self.run_env(dir, &args, env)
     }
 
     fn run(&self, dir: &str, args: &[&str]) -> (Option<i32>, String, String) {
+        self.run_env(dir, args, &[])
+    }
+
+    /// Runs the CLI with no signer source but those in `env`.
+    fn run_env(
+        &self,
+        dir: &str,
+        args: &[&str],
+        env: &[(&str, String)],
+    ) -> (Option<i32>, String, String) {
         let root = self.dir.path();
         let args: Vec<_> = args.iter().map(|arg| (*arg).to_owned()).collect();
         let mut command =
             request_command_at(&std::env::current_exe().unwrap(), &args, &root.join(dir));
-        for proxy in [
+        for inherited in [
             "HTTPS_PROXY",
             "https_proxy",
             "ALL_PROXY",
             "all_proxy",
             "HTTP_PROXY",
             "http_proxy",
+            "SSH_AUTH_SOCK",
+            "HIRSEL_OWNER_KEY",
+            "HIRSEL_SIGNING_KEY",
+            "HIRSEL_ID_TOKEN",
+            "ACTIONS_ID_TOKEN_REQUEST_URL",
+            "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
         ] {
-            command.env_remove(proxy);
+            command.env_remove(inherited);
         }
-        let output = command
+        command
             .env("SSL_CERT_FILE", root.join("ca.pem"))
             .env_remove("SSL_CERT_DIR")
             .env("XDG_CONFIG_HOME", root.join("config"))
             .env("XDG_CACHE_HOME", root.join("cache"))
-            .output()
-            .unwrap();
+            .env("XDG_DATA_HOME", root.join("data"))
+            .env("HOME", root.join("home"));
+        for (name, value) in env {
+            command.env(name, value);
+        }
+        let output = command.output().unwrap();
         let after = |bytes: &[u8]| {
             let text = String::from_utf8_lossy(bytes);
             text.split_once(CHILD_MARK)
@@ -552,8 +475,11 @@ type Committed = BTreeMap<String, (u64, Root)>;
 #[derive(Default)]
 struct State {
     connections: usize,
-    public_key: Vec<u8>,
     posts: Vec<String>,
+    /// Each authorized submission's subject, intent bytes and proof.
+    signed: Vec<(Value, Vec<u8>, String)>,
+    /// Each GitHub token request's audience and authorization, and the token minted.
+    tokens: Vec<(String, String, String)>,
     committed: Committed,
     intent: BTreeMap<String, Vec<u8>>,
     rows: Vec<Vec<u8>>,
@@ -567,17 +493,13 @@ impl State {
         (self.posts.clone(), self.committed.clone())
     }
 
+    /// The scope's generation and grants.
     fn scope(&self) -> Option<(u64, Vec<Value>)> {
         let mut state = None;
         for row in &self.rows {
             let row: Value = serde_json::from_slice(row).unwrap();
             match row[0].as_str().unwrap() {
                 "scope-bind" => state = Some((1, row[2].as_array().unwrap().clone())),
-                "scope-rebind" => {
-                    let (generation, _) = state.expect("rebind before scope bind");
-                    assert_eq!(row[2], generation.to_string());
-                    state = Some((generation + 1, row[3].as_array().unwrap().clone()));
-                }
                 "release" => {}
                 tag => panic!("unexpected release-log entry {tag}"),
             }
@@ -585,61 +507,33 @@ impl State {
         state
     }
 
+    /// A GitHub Actions token for the requested audience, claiming registry.md's example job.
+    fn token(&mut self, query: &str, authorization: String) -> (u16, Vec<u8>) {
+        let audience = query
+            .strip_prefix("api-version=2.0&audience=")
+            .map(percent_decoded)
+            .unwrap_or_else(|| panic!("unexpected token request {query}"));
+        let token = jws(&json!({
+            "iss": "https://token.actions.githubusercontent.com",
+            "aud": audience,
+            "repository": "acme/build",
+            "repository_id": "123",
+            "workflow_ref": "acme/build/.github/workflows/publish.yml@refs/tags/release-12",
+            "environment": "release",
+        }));
+        self.tokens.push((audience, authorization, token.clone()));
+        (
+            200,
+            serde_json::to_vec(&json!({"count": 1, "value": token})).unwrap(),
+        )
+    }
+
     fn post(&mut self, authority: &str, mut body: &[u8]) -> (u16, Vec<u8>) {
         let metadata = item(&mut body);
         let parsed: [Value; 5] = serde_json::from_slice(metadata).unwrap();
         assert_eq!(metadata, serde_json::to_vec(&parsed).unwrap());
         let [intent, subject, proof, frame_roots, children] = parsed;
-        assert_eq!(subject[0], "ed25519");
-        let key = hirsel_pkg::registry_verify::decode_base64(subject[1].as_str().unwrap()).unwrap();
         let signed = serde_json::to_vec(&intent).unwrap();
-        let signature =
-            hirsel_pkg::registry_verify::decode_base64(proof.as_str().unwrap()).unwrap();
-        UnparsedPublicKey::new(&ED25519, &key)
-            .verify(&signed, &signature)
-            .unwrap();
-        let Some((generation, allowed)) = self.scope() else {
-            return (403, b"[\"unauthorized\"]".to_vec());
-        };
-        if intent[4] != generation.to_string() || !allowed.contains(&subject) {
-            return (403, b"[\"unauthorized\"]".to_vec());
-        }
-        if intent[2] == "scope-rebind" {
-            assert_eq!(intent[0], "hirsel-intent-v1");
-            assert_eq!(intent[1], format!("https://{authority}"));
-            assert_eq!(intent[3], "fixture.test");
-            assert_eq!(intent[5], Value::Null);
-            assert_eq!(frame_roots, json!([]));
-            assert_eq!(children, json!([]));
-            assert!(body.is_empty());
-            let index = self.rows.len();
-            self.rows.push(
-                serde_json::to_vec(&json!([
-                    "scope-rebind",
-                    intent[3],
-                    intent[4],
-                    intent[6],
-                    "101",
-                    [
-                        subject,
-                        hirsel_core_ids::hex::encode(&Sha256::digest(signed)),
-                        null,
-                        proof
-                    ],
-                ]))
-                .unwrap(),
-            );
-            return (
-                200,
-                serde_json::to_vec(&json!([
-                    format!("{authority}/log"),
-                    index.to_string(),
-                    (index + 1).to_string(),
-                    null,
-                ]))
-                .unwrap(),
-            );
-        }
         assert_eq!(intent[6][0], "publish-v3");
         let member = intent[6][1]
             .as_str()
@@ -647,7 +541,35 @@ impl State {
             .strip_prefix("fixture.test/")
             .unwrap()
             .strip_suffix("@1")
-            .unwrap();
+            .unwrap()
+            .to_owned();
+        let Some((generation, grants)) = self.scope() else {
+            return (403, b"[\"unauthorized\"]".to_vec());
+        };
+        // registry.md §1's publish row: an owner, or a publisher for every package or this one.
+        let permitted = grants.iter().any(|grant| {
+            grant[1] == subject
+                && (grant[0] == "owner"
+                    || grant[2].is_null()
+                    || grant[2].as_array().unwrap().contains(&json!(member)))
+        });
+        if intent[4] != generation.to_string() || !permitted {
+            return (403, b"[\"unauthorized\"]".to_vec());
+        }
+        let proof = proof.as_str().unwrap().to_owned();
+        if subject[0] == "ed25519"
+            && let Some(signature) = hirsel_pkg::registry_verify::decode_base64(&proof)
+            && signature.len() == 64
+        {
+            let key =
+                hirsel_pkg::registry_verify::decode_base64(subject[1].as_str().unwrap()).unwrap();
+            UnparsedPublicKey::new(&ED25519, &key)
+                .verify(&signed, &signature)
+                .unwrap();
+        }
+        self.signed
+            .push((subject.clone(), signed.clone(), proof.clone()));
+        let member = member.as_str();
         let frame = item(&mut body);
         assert!(
             body.is_empty(),
@@ -762,12 +684,21 @@ impl State {
                     generation.to_string(),
                     "aa".repeat(32),
                     "bb".repeat(32),
-                    [
-                        subject,
-                        hirsel_core_ids::hex::encode(&Sha256::digest(&intent)),
-                        null,
-                        proof
-                    ],
+                    if subject[0] == "oidc" {
+                        json!([
+                            subject,
+                            hirsel_core_ids::hex::encode(&Sha256::digest(&intent)),
+                            hirsel_core_ids::hex::encode(&Sha256::digest(&proof)),
+                            null
+                        ])
+                    } else {
+                        json!([
+                            subject,
+                            hirsel_core_ids::hex::encode(&Sha256::digest(&intent)),
+                            null,
+                            proof
+                        ])
+                    },
                 ]))
                 .unwrap(),
             );
@@ -949,6 +880,7 @@ fn serve(
     let request = line.clone();
     let mut size = 0;
     let mut content_type = String::new();
+    let mut authorization = String::new();
     loop {
         line.clear();
         if stream.read_line(&mut line)? == 0 || line == "\r\n" {
@@ -958,6 +890,7 @@ fn serve(
         match name.to_ascii_lowercase().as_str() {
             "content-length" => size = value.trim().parse().unwrap(),
             "content-type" => content_type = value.trim().to_owned(),
+            "authorization" => authorization = value.trim().to_owned(),
             _ => {}
         }
     }
@@ -973,7 +906,10 @@ fn serve(
             .split_once(' ')
             .unwrap()
             .0;
-        state.get(authority, path)
+        match path.strip_prefix("/token?") {
+            Some(query) => state.token(query, authorization),
+            None => state.get(authority, path),
+        }
     };
     let stream = stream.get_mut();
     write!(

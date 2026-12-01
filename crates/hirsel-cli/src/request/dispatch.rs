@@ -224,10 +224,6 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
             crate::registry_publish::run(request, check_registry_member)?;
             conclude(Outcome::Exit(0))
         }
-        Invocation::RegistryRebind(request) => {
-            crate::registry_publish::rebind(request)?;
-            conclude(Outcome::Exit(0))
-        }
         Invocation::Add(request) => conclude(Outcome::Exit(crate::package_add::run(request)?)),
         Invocation::Update(request) => {
             conclude(Outcome::Exit(crate::package_update::run(request)?))

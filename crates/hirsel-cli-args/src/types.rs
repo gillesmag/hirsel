@@ -74,7 +74,6 @@ pub enum Invocation {
     Simple(Request<NoOption>),
     Lsp(Request<NoOption>),
     RegistryPublish(Request<RegistryPublishOption>),
-    RegistryRebind(Request<RegistryRebindOption>),
     Add(Request<AddOption>),
     Update(Request<UpdateOption>),
     Audit(Request<AuditOption>),

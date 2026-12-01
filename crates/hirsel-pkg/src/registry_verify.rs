@@ -11,7 +11,7 @@ mod tiles;
 mod laws;
 
 use crate::package_content::{Id, Root, parse_digest};
-use crate::package_manifest::name::{Version, registry_scope, scoped};
+use crate::package_manifest::name::{Version, identifier, registry_scope, scoped};
 use notes::{Checkpoint, Log};
 use serde_json::Value;
 use std::fmt;
@@ -347,37 +347,137 @@ fn entry_json(bytes: &[u8]) -> Result<Value, Error> {
     Ok(entry)
 }
 
-/// A scope's committed generation and its sorted subject set, as the log row states them.
+/// A scope's committed generation and its grant set, as the log row states them.
 #[derive(Clone, Debug)]
 pub struct ScopeBinding {
     pub generation: u64,
-    pub subjects: Vec<Value>,
+    pub grants: Vec<Grant>,
+}
+
+/// One grant of a committed grant set (registry.md §1): a subject and its role.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Grant {
+    pub subject: Value,
+    pub role: Role,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Role {
+    Owner,
+    /// `packages` is `None` for every package of the scope; `advise` is whether `actions`
+    /// holds `advise` beside `publish`.
+    Publisher {
+        packages: Option<Vec<String>>,
+        advise: bool,
+    },
+}
+
+/// An intent action a grant may authorize, with the package `NAME` it touches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action<'a> {
+    Publish(&'a str),
+    Advise(&'a str),
+    Rebind,
+    Retire,
+    Reinstate,
+}
+
+impl Grant {
+    /// registry.md §1's role table: an owner may do every action but takedown; a publisher
+    /// publishes only inside its `packages`, advises only with `advise`, and never rebinds,
+    /// retires or reinstates.
+    pub fn permits(&self, action: Action<'_>) -> bool {
+        match (&self.role, action) {
+            (Role::Owner, _) => true,
+            (Role::Publisher { packages, .. }, Action::Publish(name)) => packages
+                .as_ref()
+                .is_none_or(|list| list.iter().any(|p| p == name)),
+            (Role::Publisher { packages, advise }, Action::Advise(name)) => {
+                *advise
+                    && packages
+                        .as_ref()
+                        .is_none_or(|list| list.iter().any(|p| p == name))
+            }
+            (Role::Publisher { .. }, Action::Rebind | Action::Retire | Action::Reinstate) => false,
+        }
+    }
+}
+
+/// A grant set as registry.md §1 commits it: nonempty, sorted by each subject's canonical
+/// bytes with no subject twice, at least one owner, and no `oidc` owner.
+fn grant_set(value: &Value) -> Option<Vec<Grant>> {
+    let grants = value
+        .as_array()?
+        .iter()
+        .map(grant)
+        .collect::<Option<Vec<_>>>()?;
+    let keys = grants
+        .iter()
+        .map(|g| serde_json::to_vec(&g.subject))
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    let mut owners = grants.iter().filter(|g| g.role == Role::Owner).peekable();
+    (keys.windows(2).all(|pair| pair[0] < pair[1])
+        && owners.peek().is_some()
+        && owners.all(|g| g.subject[0] != "oidc"))
+    .then_some(grants)
+}
+
+fn grant(value: &Value) -> Option<Grant> {
+    let (subject, role) = match value.as_array()?.as_slice() {
+        [tag, subject] if tag == "owner" => (subject, Role::Owner),
+        [tag, subject, packages, actions] if tag == "publisher" => {
+            let packages = match packages {
+                Value::Null => None,
+                packages => {
+                    let names = packages
+                        .as_array()?
+                        .iter()
+                        .map(|name| name.as_str().filter(|n| identifier(n)).map(str::to_owned))
+                        .collect::<Option<Vec<_>>>()?;
+                    if names.is_empty() || !names.windows(2).all(|pair| pair[0] < pair[1]) {
+                        return None;
+                    }
+                    Some(names)
+                }
+            };
+            let advise = match actions.as_array()?.as_slice() {
+                [only] if only == "publish" => false,
+                [first, second] if first == "advise" && second == "publish" => true,
+                _ => return None,
+            };
+            (subject, Role::Publisher { packages, advise })
+        }
+        _ => return None,
+    };
+    valid_subject(subject).then(|| Grant {
+        subject: subject.clone(),
+        role,
+    })
 }
 
 fn scope_binding_row(row: &Value, scope: &str) -> Result<Option<ScopeBinding>, Error> {
     let fields = row.as_array().map(Vec::as_slice).ok_or(Error::Entry)?;
-    let valid_row = |subjects: &Value, time: &Value, auth: &Value| {
-        valid_scope_subjects(subjects)
-            && time.as_str().and_then(decimal).is_some()
-            && valid_auth(auth)
+    let valid_row = |time: &Value, auth: &Value| {
+        registry_scope(scope) && time.as_str().and_then(decimal).is_some() && valid_auth(auth)
     };
     match fields {
-        [tag, row_scope, subjects, enrollment_digest, time, auth]
+        [tag, row_scope, grants, enrollment_digest, time, auth]
             if tag == "scope-bind" && row_scope == scope =>
         {
-            if row_scope.as_str().is_some_and(registry_scope)
-                && valid_row(subjects, time, auth)
-                && json_digest(enrollment_digest).is_some()
-            {
-                Ok(Some(ScopeBinding {
-                    generation: 1,
-                    subjects: subjects.as_array().cloned().unwrap_or_default(),
-                }))
-            } else {
-                Err(Error::Entry)
+            match grant_set(grants) {
+                Some(grants)
+                    if valid_row(time, auth) && json_digest(enrollment_digest).is_some() =>
+                {
+                    Ok(Some(ScopeBinding {
+                        generation: 1,
+                        grants,
+                    }))
+                }
+                _ => Err(Error::Entry),
             }
         }
-        [tag, row_scope, old_generation, subjects, time, auth]
+        [tag, row_scope, old_generation, grants, time, auth]
             if tag == "scope-rebind" && row_scope == scope =>
         {
             let old = old_generation
@@ -385,33 +485,20 @@ fn scope_binding_row(row: &Value, scope: &str) -> Result<Option<ScopeBinding>, E
                 .and_then(decimal)
                 .filter(|generation| *generation > 0)
                 .ok_or(Error::Entry)?;
-            if row_scope.as_str().is_some_and(registry_scope) && valid_row(subjects, time, auth) {
-                let generation = old.checked_add(1).ok_or(Error::Entry)?;
-                Ok(Some(ScopeBinding {
-                    generation,
-                    subjects: subjects.as_array().cloned().unwrap_or_default(),
-                }))
-            } else {
-                Err(Error::Entry)
+            match grant_set(grants) {
+                Some(grants) if valid_row(time, auth) => Ok(Some(ScopeBinding {
+                    generation: old.checked_add(1).ok_or(Error::Entry)?,
+                    grants,
+                })),
+                _ => Err(Error::Entry),
             }
         }
         _ => Ok(None),
     }
 }
 
-fn valid_scope_subjects(subjects: &Value) -> bool {
-    let Some(subjects) = subjects.as_array() else {
-        return false;
-    };
-    let encoded = subjects
-        .iter()
-        .map(serde_json::to_vec)
-        .collect::<Result<Vec<_>, _>>();
-    !subjects.is_empty()
-        && subjects.iter().all(valid_subject)
-        && encoded.is_ok_and(|rows| rows.windows(2).all(|pair| pair[0] < pair[1]))
-}
-
+/// A subject's wire value (registry.md §1): `["ml-dsa-65",key]`, `["ed25519",key]`,
+/// `["sk-ed25519",key,application]` or `["oidc",issuer,repo_id,workflow,environment]`.
 pub fn valid_subject(subject: &Value) -> bool {
     let Some(fields) = subject.as_array().map(Vec::as_slice) else {
         return false;
@@ -419,26 +506,24 @@ pub fn valid_subject(subject: &Value) -> bool {
     let positive =
         |s: &str| !s.is_empty() && !s.starts_with('0') && s.bytes().all(|b| b.is_ascii_digit());
     match fields {
+        [tag, key] if tag == "ml-dsa-65" => canonical_base64(key, 1952),
         [tag, key] if tag == "ed25519" => canonical_base64(key, 32),
-        [tag, issuer, id, workflow] if tag == "oidc" => {
+        [tag, key, application] if tag == "sk-ed25519" => {
+            canonical_base64(key, 32) && application.as_str().is_some_and(|a| !a.is_empty())
+        }
+        [tag, issuer, repo_id, workflow, environment] if tag == "oidc" => {
             let uri = issuer
                 .as_str()
                 .filter(|s| s.starts_with("https://") && !s.contains('#'))
                 .and_then(|s| s.parse::<Uri>().ok());
-            let id = id.as_str().and_then(|value| value.split_once('/'));
-            let workflow = workflow.as_str().and_then(|value| value.split_once('/'));
             uri.is_some_and(|uri| {
                 uri.scheme_str() == Some("https")
                     && uri.authority().is_some_and(|a| !a.as_str().contains('@'))
-            }) && id.is_some_and(|(kind, n)| matches!(kind, "owner" | "repo") && positive(n))
-                && workflow.is_some_and(|(repo, selector)| {
-                    positive(repo)
-                        && selector
-                            .split_once("@refs/")
-                            .is_some_and(|(path, git_ref)| {
-                                !path.is_empty() && !path.starts_with('/') && !git_ref.is_empty()
-                            })
-                })
+            }) && repo_id.as_str().is_some_and(positive)
+                && workflow
+                    .as_str()
+                    .is_some_and(|path| !path.is_empty() && !path.starts_with('/'))
+                && (environment.is_null() || environment.as_str().is_some_and(|e| !e.is_empty()))
         }
         _ => false,
     }
@@ -451,11 +536,14 @@ fn valid_auth(auth: &Value) -> bool {
     if !valid_subject(subject) || json_digest(intent).is_none() {
         return false;
     }
-    match subject.as_array().map(Vec::as_slice) {
-        Some([kind, _]) if kind == "ed25519" => token.is_null() && canonical_base64(signature, 64),
-        Some([kind, _, _, _]) if kind == "oidc" => {
-            json_digest(token).is_some() && signature.is_null()
-        }
+    // A key proof of exactly 64 bytes is a raw Ed25519 signature; any other is an SSHSIG blob.
+    let proof = || signature.as_str().and_then(decode_base64);
+    let sshsig = |bytes: &[u8]| bytes.len() != 64 && bytes.starts_with(b"SSHSIG");
+    match subject[0].as_str() {
+        Some("ml-dsa-65") => token.is_null() && proof().is_some_and(|p| p.len() == 3309),
+        Some("ed25519") => token.is_null() && proof().is_some_and(|p| p.len() == 64 || sshsig(&p)),
+        Some("sk-ed25519") => token.is_null() && proof().is_some_and(|p| sshsig(&p)),
+        Some("oidc") => json_digest(token).is_some() && signature.is_null(),
         _ => false,
     }
 }

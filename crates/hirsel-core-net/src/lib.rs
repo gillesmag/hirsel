@@ -447,7 +447,7 @@ fn note_poll_wait() {
 }
 
 mod mldsa65;
-pub use mldsa65::verify_mldsa65;
+pub use mldsa65::{mldsa65_public, sign_mldsa65, verify_mldsa65};
 mod signature;
 pub use signature::{
     SignatureAlgorithm, verify_ed25519, verify_p256_asn1, verify_p256_fixed, verify_p384_asn1,

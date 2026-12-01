@@ -1,0 +1,439 @@
+//! Signer discovery and least-privileged choice (cli.md, Signers).
+//!
+//! Candidates come in discovery order: an explicit `--key` or `--agent-key` alone; otherwise
+//! `HIRSEL_OWNER_KEY`, `HIRSEL_SIGNING_KEY`, a GitHub Actions job and a GitLab token, then the
+//! key store's file for the intent's scope, the ssh-agent's Ed25519-family keys and
+//! `~/.ssh/id_ed25519`. Each intent is signed by the candidate whose grant permits its action
+//! with the least privilege, ties going to discovery order.
+
+pub(super) mod agent;
+pub(super) mod ci;
+pub(super) mod keys;
+pub(super) mod ssh;
+
+use super::{Failure, hex};
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use hirsel_pkg::registry_verify::{Action, Grant, Role};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{self, Read};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+const KEY_LIMIT: usize = 64 * 1024;
+
+pub(super) struct Intent<'a> {
+    pub(super) origin: &'a str,
+    pub(super) action: &'a str,
+    pub(super) scope: &'a str,
+    pub(super) generation: u64,
+    pub(super) root: Option<&'a str>,
+    pub(super) body: Value,
+}
+
+impl Intent<'_> {
+    pub(super) fn value(&self) -> Value {
+        json!([
+            "hirsel-intent-v1",
+            self.origin,
+            self.action,
+            self.scope,
+            self.generation.to_string(),
+            self.root,
+            self.body,
+        ])
+    }
+
+    /// The PerIntent audience (registry.md §1).
+    pub(super) fn audience(&self, bytes: &[u8]) -> String {
+        format!(
+            "{}/intent/{}/{}/{}",
+            self.origin,
+            self.action,
+            self.root.unwrap_or("-"),
+            hex(&Sha256::digest(bytes))
+        )
+    }
+}
+
+enum Signer {
+    Key(keys::Key),
+    Agent(agent::AgentKey),
+    /// The job's identity is learned from its first token.
+    GitHub {
+        endpoint: ci::GitHub,
+        workload: Option<ci::Workload>,
+    },
+    /// A fixed-audience token, spent on the first intent it signs.
+    GitLab {
+        token: String,
+        workload: ci::Workload,
+        spent: Option<Vec<u8>>,
+    },
+}
+
+struct Candidate {
+    source: String,
+    signer: Signer,
+}
+
+impl Candidate {
+    fn key(source: String, key: keys::Key) -> Self {
+        Self {
+            source,
+            signer: Signer::Key(key),
+        }
+    }
+
+    /// The grants this candidate can sign as for `intent`, whose SHA-256 is `digest`: its
+    /// key's own, or each grant naming its job. A fixed-audience token signs only a publish,
+    /// and only the one intent it first signed.
+    fn grants<'g>(&self, grants: &'g [Grant], action: Action<'_>, digest: &[u8]) -> Vec<&'g Grant> {
+        let subject = match &self.signer {
+            Signer::Key(key) => key.subject(),
+            Signer::Agent(key) => key.subject.clone(),
+            Signer::GitHub { workload, .. } => {
+                let Some(workload) = workload else {
+                    return Vec::new();
+                };
+                return grants
+                    .iter()
+                    .filter(|g| workload.matches(&g.subject))
+                    .collect();
+            }
+            Signer::GitLab {
+                workload, spent, ..
+            } => {
+                if !matches!(action, Action::Publish(_))
+                    || spent.as_deref().is_some_and(|spent| spent != digest)
+                {
+                    return Vec::new();
+                }
+                return grants
+                    .iter()
+                    .filter(|g| workload.matches(&g.subject))
+                    .collect();
+            }
+        };
+        grants.iter().filter(|g| g.subject == subject).collect()
+    }
+
+    fn describe(&self) -> String {
+        let name = match &self.signer {
+            Signer::Key(key) => ssh::fingerprint(&key.subject()),
+            Signer::Agent(key) => ssh::fingerprint(&key.subject),
+            Signer::GitHub {
+                workload: Some(workload),
+                ..
+            }
+            | Signer::GitLab { workload, .. } => ssh::fingerprint(&workload.subject()),
+            Signer::GitHub { workload: None, .. } => "a GitHub Actions job".into(),
+        };
+        format!("{name} ({})", self.source)
+    }
+}
+
+/// How much a grant lets its holder do, least first: a publisher listing packages, then a
+/// publisher for every package, then a publisher with `advise`, then an owner.
+pub(super) fn rank(grant: &Grant) -> u8 {
+    match &grant.role {
+        Role::Publisher { advise: true, .. } => 2,
+        Role::Publisher {
+            packages: Some(_), ..
+        } => 0,
+        Role::Publisher { packages: None, .. } => 1,
+        Role::Owner => 3,
+    }
+}
+
+/// Of the candidates' grants, in discovery order, the least-privileged one permitting
+/// `action`, with its candidate's index; ties go to the earlier candidate.
+pub(super) fn least_privileged<'g>(
+    candidates: &[Vec<&'g Grant>],
+    action: Action<'_>,
+) -> Option<(usize, &'g Grant)> {
+    candidates
+        .iter()
+        .enumerate()
+        .flat_map(|(i, grants)| grants.iter().map(move |grant| (i, *grant)))
+        .filter(|(_, grant)| grant.permits(action))
+        .min_by_key(|(_, grant)| rank(grant))
+}
+
+pub(super) struct Signed {
+    pub(super) subject: Value,
+    pub(super) proof: String,
+    /// `KIND SHA256:… (source), role of scope`.
+    pub(super) report: String,
+}
+
+pub(super) struct Signers {
+    explicit: bool,
+    environment: Vec<Candidate>,
+    store: Option<PathBuf>,
+    scoped: BTreeMap<String, Option<Candidate>>,
+    local: Vec<Candidate>,
+}
+
+impl Signers {
+    pub(super) fn discover(
+        key: Option<String>,
+        agent_key: Option<String>,
+    ) -> Result<Self, Failure> {
+        let mut signers = Self {
+            explicit: true,
+            environment: Vec::new(),
+            store: None,
+            scoped: BTreeMap::new(),
+            local: Vec::new(),
+        };
+        match (key, agent_key) {
+            (Some(_), Some(_)) => return Err("give --key or --agent-key, not both".into()),
+            (Some(path), None) => {
+                let text = read_file(Path::new(&path))?;
+                signers
+                    .environment
+                    .push(Candidate::key(path.clone(), keys::parse(&text, &path)?));
+                return Ok(signers);
+            }
+            (None, Some(fingerprint)) => {
+                let socket = agent_socket().ok_or("--agent-key needs SSH_AUTH_SOCK")?;
+                let key = agent::identities(&socket)?
+                    .into_iter()
+                    .find(|key| {
+                        ssh::fingerprint(&key.subject)
+                            .split_once(' ')
+                            .is_some_and(|(_, print)| print == fingerprint)
+                    })
+                    .ok_or_else(|| {
+                        format!("ssh-agent holds no Ed25519-family key {fingerprint}")
+                    })?;
+                signers.environment.push(Candidate {
+                    source: "ssh-agent".into(),
+                    signer: Signer::Agent(key),
+                });
+                return Ok(signers);
+            }
+            (None, None) => signers.explicit = false,
+        }
+        for var in ["HIRSEL_OWNER_KEY", "HIRSEL_SIGNING_KEY"] {
+            if let Some(value) = std::env::var_os(var) {
+                let text = if value
+                    .as_encoded_bytes()
+                    .trim_ascii_start()
+                    .starts_with(b"-----BEGIN ")
+                {
+                    value.into_encoded_bytes()
+                } else {
+                    read_file(Path::new(&value))?
+                };
+                signers
+                    .environment
+                    .push(Candidate::key(var.into(), keys::parse(&text, var)?));
+            }
+        }
+        if let Some(endpoint) = ci::GitHub::from_env() {
+            signers.environment.push(Candidate {
+                source: "GitHub Actions".into(),
+                signer: Signer::GitHub {
+                    endpoint,
+                    workload: None,
+                },
+            });
+        }
+        if let Ok(token) = std::env::var("HIRSEL_ID_TOKEN") {
+            let token = token.trim().to_owned();
+            let workload = ci::gitlab(&ci::claims(&token)?)?;
+            signers.environment.push(Candidate {
+                source: "HIRSEL_ID_TOKEN".into(),
+                signer: Signer::GitLab {
+                    token,
+                    workload,
+                    spent: None,
+                },
+            });
+        }
+        signers.store = absolute("XDG_DATA_HOME")
+            .or_else(|| absolute("HOME").map(|home| home.join(".local/share")))
+            .map(|data| data.join("hirsel/keys"));
+        // An absent or unreachable agent only means it offers no candidate.
+        if let Some(socket) = agent_socket()
+            && let Ok(keys) = agent::identities(&socket)
+        {
+            signers.local.extend(keys.into_iter().map(|key| Candidate {
+                source: "ssh-agent".into(),
+                signer: Signer::Agent(key),
+            }));
+        }
+        // A missing, encrypted or security-key default file signs through the agent, if at all.
+        if let Some(home) = absolute("HOME") {
+            let path = home.join(".ssh/id_ed25519");
+            if let Ok(text) = read_file(&path)
+                && let Ok(key) = keys::parse(&text, &path.display().to_string())
+            {
+                signers
+                    .local
+                    .push(Candidate::key(path.display().to_string(), key));
+            }
+        }
+        Ok(signers)
+    }
+
+    /// The key-store file for `scope`, read once: mode 0600 and a PEM key.
+    fn load_scoped(&mut self, scope: &str) -> Result<(), Failure> {
+        if self.explicit || self.scoped.contains_key(scope) {
+            return Ok(());
+        }
+        let candidate = match &self.store {
+            Some(store) => {
+                let path = store.join(scope.replace('/', "_"));
+                match File::options()
+                    .read(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(&path)
+                {
+                    Ok(file) => {
+                        let shown = path.display().to_string();
+                        if file.metadata()?.permissions().mode() & 0o077 != 0 {
+                            return Err(format!(
+                                "{shown}: a key-store file must be mode 0600 (chmod 600 {shown})"
+                            )
+                            .into());
+                        }
+                        let text = read_open(file, &path)?;
+                        Some(Candidate::key(shown.clone(), keys::parse(&text, &shown)?))
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                    Err(error) => return Err(format!("{}: {error}", path.display()).into()),
+                }
+            }
+            None => None,
+        };
+        self.scoped.insert(scope.to_owned(), candidate);
+        Ok(())
+    }
+
+    fn ordered(&mut self, scope: &str) -> Vec<&mut Candidate> {
+        let scoped = self.scoped.get_mut(scope).and_then(Option::as_mut);
+        self.environment
+            .iter_mut()
+            .chain(scoped)
+            .chain(self.local.iter_mut())
+            .collect()
+    }
+
+    /// Sign `intent` with the least-privileged candidate whose grant in `grants` permits
+    /// `action`, or with the explicit signer when its grant permits it.
+    pub(super) fn authorize(
+        &mut self,
+        intent: &Intent<'_>,
+        grants: &[Grant],
+        action: Action<'_>,
+        http: Option<&ureq::Agent>,
+    ) -> Result<Signed, Failure> {
+        let value = intent.value();
+        let bytes = serde_json::to_vec(&value)?;
+        let audience = intent.audience(&bytes);
+        let digest = Sha256::digest(&bytes).to_vec();
+        self.load_scoped(intent.scope)?;
+        let mut minted = None;
+        for candidate in self.ordered(intent.scope) {
+            if let Signer::GitHub { endpoint, workload } = &mut candidate.signer
+                && workload.is_none()
+            {
+                let http = http.ok_or("a GitHub Actions token needs network access")?;
+                let token = endpoint.token(http, &audience)?;
+                *workload = Some(ci::github(&ci::claims(&token)?)?);
+                minted = Some(token);
+            }
+        }
+        let mut candidates = self.ordered(intent.scope);
+        let held: Vec<Vec<&Grant>> = candidates
+            .iter()
+            .map(|candidate| candidate.grants(grants, action, &digest))
+            .collect();
+        let Some((index, grant)) = least_privileged(&held, action) else {
+            let tried = candidates
+                .iter()
+                .map(|candidate| format!("\n  {}", candidate.describe()))
+                .collect::<String>();
+            return Err(if tried.is_empty() {
+                format!("{}: no signer found", intent.scope).into()
+            } else {
+                format!(
+                    "{}: no signer holds a grant permitting {}; tried:{tried}",
+                    intent.scope, intent.action
+                )
+                .into()
+            });
+        };
+        let candidate = &mut *candidates[index];
+        let report = format!(
+            "{} ({}), {} of {}",
+            ssh::fingerprint(&grant.subject),
+            candidate.source,
+            match grant.role {
+                Role::Owner => "owner",
+                Role::Publisher { .. } => "publisher",
+            },
+            intent.scope
+        );
+        let proof = match &mut candidate.signer {
+            Signer::Key(key) => BASE64.encode(key.sign(ssh::NAMESPACE, &bytes)?),
+            Signer::Agent(key) => BASE64.encode(key.sign(ssh::NAMESPACE, &bytes)?),
+            Signer::GitHub { endpoint, .. } => match minted {
+                Some(token) => token,
+                None => {
+                    let http = http.ok_or("a GitHub Actions token needs network access")?;
+                    endpoint.token(http, &audience)?
+                }
+            },
+            Signer::GitLab { token, spent, .. } => {
+                *spent = Some(digest);
+                token.clone()
+            }
+        };
+        Ok(Signed {
+            subject: grant.subject.clone(),
+            proof,
+            report,
+        })
+    }
+}
+
+fn absolute(var: &str) -> Option<PathBuf> {
+    std::env::var_os(var)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+}
+
+fn agent_socket() -> Option<PathBuf> {
+    std::env::var_os("SSH_AUTH_SOCK")
+        .filter(|socket| !socket.is_empty())
+        .map(PathBuf::from)
+}
+
+fn read_file(path: &Path) -> Result<Vec<u8>, Failure> {
+    let file = File::options()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    read_open(file, path)
+}
+
+fn read_open(mut file: File, path: &Path) -> Result<Vec<u8>, Failure> {
+    if !file.metadata()?.is_file() {
+        return Err(format!("{} must be a regular file", path.display()).into());
+    }
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take(KEY_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > KEY_LIMIT {
+        return Err(format!("{} exceeds {KEY_LIMIT} bytes", path.display()).into());
+    }
+    Ok(bytes)
+}

@@ -10,6 +10,7 @@ use crate::operator_cli::finite::Failure as EditFailure;
 use hirsel_core_driver::reachability::authority::card::{Card, names};
 use hirsel_pkg::package_content::{Id, Root};
 use hirsel_pkg::registry_select::{ReleaseFacts, age_text};
+use hirsel_pkg::registry_verify::Role;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -37,14 +38,13 @@ pub(crate) struct Consent {
     pub(crate) confusable: Vec<String>,
 }
 
-/// The scope as the release log binds it today. Owner and publisher roles arrive with
-/// subjects v2 (R1); until then every subject is a flat signer, counted by kind.
+/// The scope as the release log binds it today, its grants counted by role.
 #[derive(Serialize)]
 pub(crate) struct Scope {
     pub(crate) name: String,
     pub(crate) generation: Option<String>,
     pub(crate) proof: Proof,
-    pub(crate) subjects: BTreeMap<String, usize>,
+    pub(crate) grants: BTreeMap<&'static str, usize>,
 }
 
 #[derive(Serialize)]
@@ -92,10 +92,13 @@ impl Consent {
         card: Option<&Card>,
         bound: &[&str],
     ) -> Self {
-        let mut subjects = BTreeMap::new();
-        for subject in facts.binding.iter().flat_map(|binding| &binding.subjects) {
-            let kind = subject[0].as_str().unwrap_or("unknown").to_owned();
-            *subjects.entry(kind).or_default() += 1;
+        let mut grants = BTreeMap::new();
+        for grant in facts.binding.iter().flat_map(|binding| &binding.grants) {
+            let role = match grant.role {
+                Role::Owner => "owner",
+                Role::Publisher { .. } => "publisher",
+            };
+            *grants.entry(role).or_default() += 1;
         }
         Self {
             name: id.name.clone(),
@@ -112,7 +115,7 @@ impl Consent {
                 proof: proof(&facts.scope),
                 name: facts.scope,
                 generation: facts.binding.map(|binding| binding.generation.to_string()),
-                subjects,
+                grants,
             },
             card: Summary::of(card),
             age_seconds: facts.age,
@@ -137,24 +140,24 @@ impl Consent {
             "{} {}   {}   release #{} ({mode})",
             self.name, self.version, self.root, self.release
         );
-        let subjects = self
+        let grants = self
             .scope
-            .subjects
+            .grants
             .iter()
-            .map(|(kind, count)| format!("{count} {kind}"))
+            .map(|(role, count)| format!("{count} {role}"))
             .collect::<Vec<_>>();
         let generation = self.scope.generation.as_ref().map_or_else(
             || "not bound in this log".to_owned(),
             |g| format!("generation {g}"),
         );
-        let subjects = if subjects.is_empty() {
+        let grants = if grants.is_empty() {
             "none".to_owned()
         } else {
-            subjects.join(", ")
+            grants.join(", ")
         };
         let _ = writeln!(
             out,
-            "  scope      {} · {} · {generation} · subjects: {subjects}",
+            "  scope      {} · {} · {generation} · grants: {grants}",
             self.scope.name, self.scope.proof.channel
         );
         let reach = if self.card.unresolved {

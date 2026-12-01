@@ -196,16 +196,11 @@ commands! {
         [PackageEdit] Update(UpdateOption), One: Setting as Repeatable, PackagePlan, PackageStore, Locked, Frozen, HELP, Json;
     "audit", "audit [DIR] [--since REV] [--frozen] [--package-store DIR] [--json]", "Report the authority reached by dependencies, or what the workspace's own packages gained since a revision.";
         Audit(AuditOption), One: Setting as Repeatable, AuditSince as Once, PackageStore, Frozen, HELP, Json;
-    "registry", "registry <publish|rebind>", "Publish packages or change a scope's signing authority.";
+    "registry", "registry <publish>", "Publish packages to their routed registry.";
         Simple(NoOption), Namespace: HELP;
-    "registry publish", "registry publish [package-dir] [--workspace] [options]", "Check and upload library content to its routed registry.";
+    "registry publish", "registry publish [package-dir] [--workspace] [--key PATH | --agent-key FINGERPRINT] [options]", "Check, sign and upload library content to its routed registry.";
         RegistryPublish(RegistryPublishOption), One:
-            PublishWorkspace, PublishKey, PublishWorkload, PublishTokenCommand, PublishGeneration, PublishEnroll,
-            PublishSourceCommit, PackageStore, Libraries, HELP;
-    "registry rebind", "registry rebind SCOPE --subjects FILE [--generation N] [options]", "Replace a scope's authorized signing subjects.";
-        RegistryRebind(RegistryRebindOption), One:
-            RebindSubjects as Once, RebindGeneration as Once, PublishKey as Once, PublishWorkload as Once,
-            PublishTokenCommand as Once, HELP;
+            PublishWorkspace, SignerKey as Once, SignerAgentKey as Once, PublishSourceCommit, PackageStore, Libraries, HELP;
     "pack", "pack [package-dir] -o FILE [options]", "Publish a library and its dependency closure to an archive.";
         Compiler(CompilerOption), One: PackageStore, Locked, Frozen, Libraries, HELP, Output;
     "prepare-closure", "prepare-closure ARCHIVE --output FILE --max-bytes N --max-packages N", "Verify an archive and prepare its libraries for guest compilation.";

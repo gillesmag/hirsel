@@ -1,4 +1,4 @@
-//! Submit releases and scope rebinds to the registry's authenticated release log.
+//! Submit releases to the registry's authenticated release log.
 
 use hirsel_cli_args::{RegistryPublishOption, Request};
 use hirsel_pkg::package_content::Id;
@@ -7,17 +7,14 @@ use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::package_workspace::Workspace;
 use hirsel_pkg::registry_fetch::now;
-use hirsel_pkg::registry_verify::{Release, decimal};
+use hirsel_pkg::registry_verify::{Action, Release, ScopeBinding, decimal};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-mod auth;
 mod plan;
-mod rebind;
+mod signer;
 mod wire;
-
-pub(crate) use rebind::run as rebind;
 
 #[cfg(test)]
 mod laws;
@@ -31,11 +28,8 @@ struct Options {
     source_commit: Option<String>,
     package_store: Option<PathBuf>,
     libraries: Option<String>,
-    generation: Option<String>,
-    enroll: Option<String>,
     key: Option<String>,
-    workload: Option<String>,
-    token_command: Option<String>,
+    agent_key: Option<String>,
 }
 
 impl Options {
@@ -56,11 +50,8 @@ impl Options {
                 }
                 PackageStore(value) => opts.package_store = Some(value.into()),
                 Libraries(value) => opts.libraries = Some(value),
-                PublishGeneration(value) => opts.generation = Some(value),
-                PublishEnroll(value) => opts.enroll = Some(value),
-                PublishKey(value) => opts.key = Some(value),
-                PublishWorkload(value) => opts.workload = Some(value),
-                PublishTokenCommand(value) => opts.token_command = Some(value),
+                SignerKey(value) => opts.key = Some(value),
+                SignerAgentKey(value) => opts.agent_key = Some(value),
             }
         }
         Ok(opts)
@@ -102,18 +93,7 @@ pub(crate) fn run(
             store.registry(&id.name, None)?;
         }
     }
-    let authorizer = auth::Authorizer::load(
-        options.key.take(),
-        options.workload.take(),
-        options.token_command.take(),
-    )?;
-    let generation_pin =
-        auth::generation_pin(options.generation.as_deref(), options.enroll.is_some())?;
-    let enrollment = options
-        .enroll
-        .as_deref()
-        .map(|path| auth::enrollment(path, &authorizer.subject))
-        .transpose()?;
+    let mut signers = signer::Signers::discover(options.key.take(), options.agent_key.take())?;
     let (jobs, mut frames, mut history, store) = {
         let mut resolution = Resolution::resolve(workspace, store, false)?;
         for id in &order {
@@ -123,46 +103,33 @@ pub(crate) fn run(
         (jobs, frames, history, resolution.store)
     };
 
-    let mut generations = BTreeMap::new();
-    if enrollment.is_none() {
-        for job in &jobs {
-            let client = store.registry(&job.id.name, None)?;
-            let origin = client.route().origin().to_string();
-            let scope = job.id.name.rsplit_once('/').expect("scoped member").0;
-            let key = (origin.clone(), scope.to_owned());
-            if generations.contains_key(&key) {
-                continue;
-            }
-            let head = now()
-                .and_then(|time| client.release_checkpoint(time))
-                .map_err(|error| -> Failure { error })?;
-            let current = client
-                .scope_binding(&head, scope)
-                .map_err(|error| -> Failure { error })?
-                .map(|binding| binding.generation)
-                .ok_or_else(|| -> Failure {
-                    format!("{origin}: {scope} is not enrolled in the verified release log").into()
-                })?;
-            generations.insert(
-                key,
-                auth::check_generation_pin(generation_pin, current, scope)?,
-            );
+    let mut bindings: BTreeMap<(String, String), ScopeBinding> = BTreeMap::new();
+    for job in &jobs {
+        let client = store.registry(&job.id.name, None)?;
+        let origin = client.route().origin().to_string();
+        let scope = job.id.name.rsplit_once('/').expect("scoped member").0;
+        let key = (origin.clone(), scope.to_owned());
+        if bindings.contains_key(&key) {
+            continue;
         }
+        let head = now()
+            .and_then(|time| client.release_checkpoint(time))
+            .map_err(|error| -> Failure { error })?;
+        let binding = client
+            .scope_binding(&head, scope)
+            .map_err(|error| -> Failure { error })?
+            .ok_or_else(|| -> Failure {
+                format!("{origin}: {scope} is not enrolled in the verified release log").into()
+            })?;
+        bindings.insert(key, binding);
     }
 
-    let mut scopes = BTreeSet::new();
     for (i, job) in jobs.iter().enumerate() {
         let result = (|| {
             let client = store.registry(&job.id.name, None)?;
             let origin = client.route().origin().to_string();
-            let scope = job.id.name.rsplit_once('/').expect("scoped member").0;
-            let first = scopes.insert((origin.clone(), scope));
-            let initial = enrollment.as_ref().filter(|_| first);
-            let generation = if enrollment.is_some() {
-                if first { 0 } else { 1 }
-            } else {
-                generations[&(origin.clone(), scope.to_owned())]
-            };
+            let (scope, name) = job.id.name.rsplit_once('/').expect("scoped member");
+            let binding = &bindings[&(origin.clone(), scope.to_owned())];
             let root = hex(&job.root.0);
             let children = job
                 .logged
@@ -174,33 +141,46 @@ pub(crate) fn run(
                         .ok_or_else(|| format!("{root}: child release was not confirmed"))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            let metadata = authorizer.metadata(
-                auth::Intent {
-                    origin: &origin,
-                    action: "publish",
-                    scope,
-                    generation,
-                    root: Some(&root),
-                    body: json!([
-                        "publish-v3",
-                        job.id.to_string(),
-                        job.version.to_string(),
-                        job.min_hirsel.to_string(),
-                        descriptions[&job.id],
-                        options.source_commit,
-                        initial,
-                        job.ceilings
-                    ]),
-                },
-                job.frames.iter().map(|root| hex(&root.0)).collect(),
-                children,
+            let intent = signer::Intent {
+                origin: &origin,
+                action: "publish",
+                scope,
+                generation: binding.generation,
+                root: Some(&root),
+                body: json!([
+                    "publish-v3",
+                    job.id.to_string(),
+                    job.version.to_string(),
+                    job.min_hirsel.to_string(),
+                    descriptions[&job.id],
+                    options.source_commit,
+                    null,
+                    job.ceilings
+                ]),
+            };
+            let signed = signers.authorize(
+                &intent,
+                &binding.grants,
+                Action::Publish(name),
+                store.transport.agent(),
             )?;
+            eprintln!("registry publish: {} signed by {}", job.id, signed.report);
+            let metadata = json!([
+                intent.value(),
+                signed.subject,
+                signed.proof,
+                job.frames
+                    .iter()
+                    .map(|root| hex(&root.0))
+                    .collect::<Vec<_>>(),
+                children,
+            ]);
             let receipt = wire::submit(
                 &store,
                 &client,
-                Some(job.root),
+                job.root,
                 &metadata,
-                Some((&job.frames, &mut frames)),
+                (&job.frames, &mut frames),
             )?;
             let release = receipt.verify(&client, &job.id, &job.version, job.root)?;
             history.insert(job.root, release);

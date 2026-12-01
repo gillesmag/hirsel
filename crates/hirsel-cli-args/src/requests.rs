@@ -47,23 +47,11 @@ pub enum OpGetOption {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RegistryPublishOption {
     PublishWorkspace,
-    PublishKey(String),
-    PublishWorkload(String),
-    PublishTokenCommand(String),
-    PublishGeneration(String),
-    PublishEnroll(String),
+    SignerKey(String),
+    SignerAgentKey(String),
     PublishSourceCommit(String),
     PackageStore(String),
     Libraries(String),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RegistryRebindOption {
-    RebindSubjects(String),
-    RebindGeneration(String),
-    PublishKey(String),
-    PublishWorkload(String),
-    PublishTokenCommand(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

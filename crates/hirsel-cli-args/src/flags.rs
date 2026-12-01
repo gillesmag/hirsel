@@ -24,14 +24,9 @@ flags! {
     DecisionFile ["--decision"] "FILE|-" => "Read a host_v1.Decision document from a file or standard input.";
     Context ["--context"] "NAME|/FILE" => "Select a trusted workstation context or absolute job pin file.";
     PublishWorkspace ["--workspace"] => "Publish all workspace members, dependency-first.";
-    PublishKey ["--signing-key", "--key"] "FILE" => "Sign registry intents with this Ed25519 PKCS#8 DER key.";
-    PublishWorkload ["--oidc-subject", "--workload"] "FILE" => "Read the OIDC subject array from this JSON file.";
-    PublishTokenCommand ["--oidc-token-command", "--token-command"] "FILE" => "Run this executable with the intent audience as its sole argument to obtain a compact JWS.";
-    PublishGeneration ["--generation"] "N" => "Require the verified log's current signing generation.";
-    PublishEnroll ["--enroll"] "FILE" => "Read the sorted initial subject set. The first release of each scope uses generation zero.";
+    SignerKey ["--key"] "PATH" => "Sign with this key alone: a Hirsel key-store PKCS#8 file or an OpenSSH private key file.";
+    SignerAgentKey ["--agent-key"] "FINGERPRINT" => "Sign with this ssh-agent key alone, named by its SHA256: fingerprint.";
     PublishSourceCommit ["--source-commit"] "HEX" => "Include this Git object name in each release intent.";
-    RebindGeneration ["--generation"] "N" => "Require this current signing generation.";
-    RebindSubjects ["--subjects"] "FILE" => "Read the complete next subject set in canonical JSON byte order.";
     AddRoot ["--root"] "sha256:HEX" => "Require this archive head root.";
     AdoptSpec ["--as"] "GROUP.hcfg" => "Read the fresh group registration.";
     AdoptAssembly ["--assembly"] "HEX" => "Select a retained assembly for the restored release.";

@@ -6,7 +6,7 @@ use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::registry_fetch::Client;
 use hirsel_pkg::registry_verify::notes::Checkpoint;
 use hirsel_pkg::registry_verify::{Release, ReleaseClaim};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Cursor, Read, Seek, Write};
@@ -77,7 +77,8 @@ impl Frames {
 
 struct Body<'a> {
     metadata: Cursor<Vec<u8>>,
-    frames: Option<(slice::Iter<'a, Root>, &'a mut Frames)>,
+    roots: slice::Iter<'a, Root>,
+    frames: &'a mut Frames,
     remaining: usize,
 }
 
@@ -87,19 +88,16 @@ impl Read for Body<'_> {
         if n > 0 || output.is_empty() {
             return Ok(n);
         }
-        let Some((roots, frames)) = &mut self.frames else {
-            return Ok(0);
-        };
         if self.remaining == 0 {
-            let Some(root) = roots.next() else {
+            let Some(root) = self.roots.next() else {
                 return Ok(0);
             };
-            let (offset, len) = frames.offsets[root];
-            frames.file.seek(io::SeekFrom::Start(offset))?;
+            let (offset, len) = self.frames.offsets[root];
+            self.frames.file.seek(io::SeekFrom::Start(offset))?;
             self.remaining = len + 4;
         }
         let n = self.remaining.min(output.len());
-        frames.file.read_exact(&mut output[..n])?;
+        self.frames.file.read_exact(&mut output[..n])?;
         self.remaining -= n;
         Ok(n)
     }
@@ -109,15 +107,14 @@ pub(super) struct Receipt {
     checkpoint_origin: String,
     pub(super) index: u64,
     pub(super) head_size: u64,
-    root: Option<String>,
 }
 
 pub(super) fn submit(
     store: &PackageStore,
     client: &Client<'_>,
-    root: Option<Root>,
+    root: Root,
     metadata: &Value,
-    frames: Option<(&[Root], &mut Frames)>,
+    (roots, frames): (&[Root], &mut Frames),
 ) -> Result<Receipt, Failure> {
     let mut bytes = vec![0; 4];
     serde_json::to_writer(&mut bytes, metadata)?;
@@ -129,15 +126,14 @@ pub(super) fn submit(
     }
     bytes[..4].copy_from_slice(&(length as u32).to_be_bytes());
     let size = bytes.len() as u64
-        + frames.as_ref().map_or(0, |(roots, frames)| {
-            roots
-                .iter()
-                .map(|root| frames.offsets[root].1 as u64 + 4)
-                .sum()
-        });
+        + roots
+            .iter()
+            .map(|root| frames.offsets[root].1 as u64 + 4)
+            .sum::<u64>();
     let mut body = Body {
         metadata: Cursor::new(bytes),
-        frames: frames.map(|(roots, frames)| (roots.iter(), frames)),
+        roots: roots.iter(),
+        frames,
         remaining: 0,
     };
     let agent = store
@@ -187,10 +183,10 @@ pub(super) fn submit(
     let bad = || format!("{origin}: invalid registry submission receipt");
     let row: (String, String, String, Option<String>) =
         serde_json::from_slice(&reply).map_err(|_| bad())?;
-    if serde_json::to_vec(&row)? != reply || row.3 != root.map(|root| hex(&root.0)) {
+    if serde_json::to_vec(&row)? != reply || row.3.as_deref() != Some(&*hex(&root.0)) {
         return Err(bad().into());
     }
-    let (checkpoint_origin, index, head_size, root) = row;
+    let (checkpoint_origin, index, head_size, _) = row;
     let index = decimal(&index).ok_or_else(bad)?;
     let head_size = decimal(&head_size)
         .filter(|size| *size > index)
@@ -199,7 +195,6 @@ pub(super) fn submit(
         checkpoint_origin,
         index,
         head_size,
-        root,
     })
 }
 
@@ -223,7 +218,7 @@ fn size_refusal(origin: &dyn std::fmt::Display, size: u64, reply: &[u8]) -> Stri
 }
 
 impl Receipt {
-    pub(super) fn covering_head(&self, client: &Client<'_>) -> Result<Checkpoint, Failure> {
+    fn covering_head(&self, client: &Client<'_>) -> Result<Checkpoint, Failure> {
         let origin = client.route().origin().to_string();
         let authority = origin.strip_prefix("https://").expect("HTTPS route");
         if self.checkpoint_origin != format!("{authority}/log") {
@@ -261,14 +256,5 @@ impl Receipt {
             )
             .map_err(|error| -> Failure { error })?;
         Ok(release)
-    }
-
-    pub(super) fn json(&self) -> Value {
-        json!([
-            self.checkpoint_origin,
-            self.index.to_string(),
-            self.head_size.to_string(),
-            self.root,
-        ])
     }
 }

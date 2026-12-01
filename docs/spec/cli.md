@@ -1410,7 +1410,7 @@ and exits, so cron, CI or a resident agent can run it.
 The client discovers signers in this order and reports the one it chose:
 
 1. Explicit: `--key PATH`, a Hirsel key-store PKCS#8 file or an OpenSSH private key file, or
-   `--agent-key FINGERPRINT`<!-- doc-ref: planned -->, an ssh-agent key. An explicit signer is
+   `--agent-key FINGERPRINT`, an ssh-agent key. An explicit signer is
    the only candidate.
 2. Environment: `HIRSEL_OWNER_KEY` and `HIRSEL_SIGNING_KEY`, each a path or PEM text; a GitHub
    Actions job (`ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`), from which

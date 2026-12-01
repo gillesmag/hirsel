@@ -1504,7 +1504,7 @@ For a registry release, `add` shows a consent card before the outcome line, and 
 
 ```text
 example.com/tools 2.0.1   sha256:...   release #7 (preview · unwitnessed)
-  scope      example.com · https · generation 1 · subjects: 1 ed25519
+  scope      example.com · https · generation 1 · grants: 1 owner, 1 publisher
   card       3 exports · reaches Env
   age        96 h (≥ 72 h)   status active   advisories none
 warning    confusable: examp1e.com/tools looks like example.com/tools
@@ -1514,8 +1514,7 @@ The header names the version, root, release number and mode (`preview` for quoru
 otherwise the witnessing operators). The scope line names the channel that proved the
 scope, spelled as the [registry evidence](registry.md) `channel` (`forge-org` for a forge
 scope `HOST/TENANT`, `https` for a domain's `.well-known` document), its binding generation
-in the release log, and its subjects by kind. Owner and publisher grants replace the subject
-counts when the registry binds them. The JSON card uses the registry receipt names: `name`,
+in the release log, and its grants counted by role (`owner`, `publisher`). The JSON card uses the registry receipt names: `name`,
 `version`, `root`, `release` and `scope.generation` as decimal strings, `scope.proof.channel`,
 and `card` with `reach` and `exports`. The card line gives the export count and reach; the age line the age against
 `host.registry.min_age_s`, the status and the advisory IDs. A name whose ASCII skeleton
