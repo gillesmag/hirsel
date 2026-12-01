@@ -635,11 +635,9 @@ fn tiered_l70_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
             floor)?)?
         let rows = archive_hold_table(mut at_floor)?
         l96_put_bytes(mut at_floor, rows, 1, b"x")?
-        // Catalog 260; key 12 bytes and the stored bytes value fit in 8.
-        let need = floor + 260 + 62 + 16 + 8
-        match set_residency(mut at_floor, rows.id, Tiered) {
-            Error(Full(Resident(cap))) if cap.requested == need && cap.available == floor => (),
-            _ => fail("occupied Directory rows consumed the first-promotion reserve"),
+        // The 64 MiB floor is the Memory rows' room: one occupied row fits it.
+        if let Error(_) = set_residency(mut at_floor, rows.id, Tiered) {
+            fail("first promotion charged the 64 MiB floor beside the occupied rows")
         }
         close(take at_floor)?
     }

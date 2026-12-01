@@ -1386,7 +1386,6 @@ fn l70_bucket_funding(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, mode:
         34471936u64
     }
     let b = 52232192u64 + 19944296 + dirty + 8617984
-    let required = m + b + 64 * 1048576u64 + reserved + padding
     let mut opts = df_options(true)
     opts.cache_bytes = 52232192
     opts.writer_pin_bytes = 34471936
@@ -1394,6 +1393,9 @@ fn l70_bucket_funding(sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, mode:
     opts.pager_task_bytes = 8617984
     // The running writer also owns the MEM-24 request channel.
     let installed = b + option.unwrap(pager.queue_charge(opts.pager_queue))
+    // The plan's floor B + 64 MiB, or the rows and keyed credit beside the
+    // installed reserve, whichever is larger (§1.1 "First live promotion").
+    let required = order.max(b + 64 * 1048576u64, m + installed + reserved + padding)
     opts.resident_limit = if short {
         required - 1
     } else {

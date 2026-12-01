@@ -8,9 +8,8 @@ pub fn set_residency(mut db: Db, id: u32, r: Residency) -> Result[(), Error] wai
         return Error(Tiered(Memory))
     }
     healthy(db)?
-    let Some(page_descriptor.CollectionDescriptor(kind, residency, ..)) =
-        pages.collection_by_id(pages.holder_heads(db.holders)[0u64].roots.collections.root,
-        id) else {
+    let Some(page_descriptor.CollectionDescriptor(kind, residency, ..)) = pages.collection_by_id(
+        pages.holder_heads(db.holders)[0u64].roots.collections.root, id) else {
         return Error(Stale(id))
     }
     match kind {
@@ -34,31 +33,44 @@ pub fn set_residency(mut db: Db, id: u32, r: Residency) -> Result[(), Error] wai
     }
 }
 
-// First installation preserves the 64 MiB Memory floor beyond the existing
-// rows and outstanding keyed terminal promises (§1.1).
+// §1.1 "First live promotion": the plan must be funded (r covers
+// C + K + D + P and the 64 MiB Memory floor, as at open), and the Memory rows
+// and outstanding keyed credit must fit the room the installed plan leaves
+// them, r minus its reserve. The floor is that room, so it is not added on
+// top of the rows.
 fn admit_live_tiered_plan(mut db: Db) -> Result[(), Error] waits {
-    let (reserve, ceiling, partition) = {
+    let (floor, reserve, ceiling) = {
         let o = disk_state(db).options
         let credit = db.call_streams.keyed_credit
-        let mandatory = scoped fn() -> Option[u64] {
-            let base = tiered_minimum_resident(o)?
-            int.checked_add(int.checked_add(base, credit.resident)?, credit.padding)
+        let partition = o.writer_pin_bytes >= MIN_WRITER_PINS && o.cache_bytes >= o.writer_pin_bytes
+        let floor = match tiered_minimum_resident(o) {
+            Some(minimum) if partition => minimum,
+            _ => 18446744073709551615u64,
         }
-        (mandatory(), o.resident_limit, o.writer_pin_bytes >= MIN_WRITER_PINS && o.cache_bytes >=
-            o.writer_pin_bytes)
+        let mandatory = scoped fn() -> Option[u64] {
+            int.checked_add(int.checked_add(tiered_plan_reserve(o), credit.resident)?,
+                credit.padding)
+        }
+        (floor, mandatory(), o.resident_limit)
     }
-    admit_residency_charge(mut db, reserve, ceiling, partition)
+    admit_residency_charge(mut db, reserve, ceiling, floor)
 }
 
-fn admit_residency_charge(mut db: Db, additional: Option[u64], limit: u64, funded: bool) -> Result[
-    (), Error] waits {
+// Admits `additional` beside the resident account under `limit`, which must
+// also cover `floor`. A refusal reports the larger of the two needs.
+fn admit_residency_charge(mut db: Db, additional: Option[u64], limit: u64, floor: u64) -> Result[(),
+    Error] waits {
     let Some(extra) = additional else {
         return Error(Full(Resident(Capacity(requested: 18446744073709551615u64, available: limit))))
     }
-    if funded && extra <= limit && db.accounting.resident <= limit - extra {
+    if floor > limit {
+        return Error(Full(Resident(Capacity(requested: order.max(floor, int.saturating_add(
+            db.accounting.resident, extra)), available: limit))))
+    }
+    if extra <= limit && db.accounting.resident <= limit - extra {
         return Ok(())
     }
-    if funded && extra <= limit && retaining(db) && db.accounting.changes != db.accounting.settled {
+    if extra <= limit && retaining(db) && db.accounting.changes != db.accounting.settled {
         let _ = checkpoint(mut db)?
         if db.accounting.resident <= limit - extra {
             return Ok(())
@@ -210,13 +222,13 @@ fn publish_tiered_residency(mut db: Db, id: u32, take key: Bytes) -> Result[(), 
 // of the schema commit's cut (`load_memory_residency`), so a refused or
 // failed load publishes nothing and the collection stays Tiered.
 fn residency_to_memory(mut db: Db, id: u32, take key: Bytes) -> Result[(), Error] waits {
-    let charge = match page_layout.lookup(pages.holder_heads(db.holders)[0u64].roots.collections.root,
-        key) {
+    let charge = match page_layout.lookup(pages.holder_heads(
+        db.holders)[0u64].roots.collections.root, key) {
         Some(descriptor) => pages.collection_descriptor(descriptor).row_bytes,
         None => return Error(Stale(id)),
     }
     let room = txn.available_resident(db.accounting, db.call_streams.keyed_credit)
-    admit_residency_charge(mut db, Some(charge), room, true)?
+    admit_residency_charge(mut db, Some(charge), room, 0)?
     let SchemaPlan(schema: catalog.SchemaPlan(roots: take roots, next_node: ids, ..), ..) =
         schema_plan(db)
     let head = pages.holder_heads(db.holders)[0u64].head + 1
