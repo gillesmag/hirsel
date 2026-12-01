@@ -12,15 +12,16 @@ type DevFixtureTables: shareable + send {
     triggers: triggers.Tables
 }
 
+// Release 1 is the refused edit: it leaves release 0's `dev_data` undeclared,
+// so a Store holding it refuses the migration, while describe's run over an
+// empty memory store declares cleanly.
 fn dev_fixture_schema(mut declaration: store.Declare) -> Result[DevFixtureTables, store.Error] {
-    if DEV_FIXTURE_RELEASE == 1u64 {
-        return Error(MigrationFault)
-    }
+    let data_name = if DEV_FIXTURE_RELEASE == 1u64 { "dev_data_1" } else { "dev_data" }
     let tables = triggers.declare_tables(mut declaration)?
     let id_codec: std.codec.Codec[triggers.Id] = std.codec.of()
     let held_table = store.declare_table(mut declaration, "dev_held", std.codec.key_u64(),
         id_codec)?
-    let data = store.declare_table(mut declaration, "dev_data", std.codec.key_u64(),
+    let data = store.declare_table(mut declaration, data_name, std.codec.key_u64(),
         std.codec.of_u64())?
     let held = store.finish(mut declaration, take held_table)?
     Ok(DevFixtureTables(data: store.finish(mut declaration, take data)?, held: held,
