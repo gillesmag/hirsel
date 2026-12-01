@@ -504,6 +504,7 @@ pub fn place_error(bytes: &[u8]) -> Result<String, Error> {
                 r.word()?
             )
         }
+        5 => format!("Migrate: {}", String::from_utf8_lossy(&r.bytes()?)),
         _ => return Err("Malformed: describe error tag".into()),
     };
     r.done()?;

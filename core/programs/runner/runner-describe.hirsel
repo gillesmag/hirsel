@@ -164,8 +164,10 @@ pub fn decode_preview(raw: Bytes) -> Result[Preview, store.Error] {
     Ok(Preview(describe: take description, release: take release, answers: take answers))
 }
 
+// `Migrate` carries the store error's text when the schema's declaration over
+// an empty memory store fails, the text a start prints after `migration failed: `.
 pub type DescribeError: codec + send = PlaceCapacity(Room) | AlreadyRegistered(Bytes) | Bounds
-    | BadHttpBinding(BindError) | UnservableView(Bytes, Room)
+    | BadHttpBinding(BindError) | UnservableView(Bytes, Room) | Migrate(String)
 
 fn launch_emit(data: Bytes) -> bool {
     false
@@ -209,36 +211,39 @@ fn describe_registered[G: send, H: shareable + inert + send](launch: LaunchEnv, 
 
 fn describe_response[G: send, H: shareable + inert + send](launch: LaunchEnv, place: StaticFn[fn(
     mut Registry[G, H]) -> Result[(), RegisterError]], clock: Clock, schema: StaticFn[fn(
-    mut store.Declare) -> Result[H, store.Error]]) -> Result[Bytes, RegisterError] {
+    mut store.Declare) -> Result[H, store.Error]]) -> Result[Result[Bytes, RegisterError],
+    store.Error] {
     let run = code.callable(place)
     // The isolate's cause cell belongs to the parent, outside n_place.
-    let ran = isolate(scoped fn() -> Result[Result[Bytes, RegisterError], Capacity] {
+    let ran = isolate(scoped fn() -> Result[Result[Result[Bytes, RegisterError], store.Error],
+        Capacity] {
         bound bytes launch.n_place {
             let mut r: Registry[G, H] = registry()
             match run(mut r) {
                 Ok(()) => match store.describe_declarations(clock, schema) {
-                    Ok(take tables) => describe_registered(launch, take r, take tables),
-                    Error(_) => Error(Bounds),
+                    Ok(take tables) => Ok(describe_registered(launch, take r, take tables)),
+                    Error(take problem) => Error(take problem),
                 },
-                Error(take e) => Error(take e),
+                Error(take e) => Ok(Error(take e)),
             }
         }
     })
     match take ran {
-        Ok(Ok(Ok(Error(Full(c))))) => Error(GrantFull(grant_shortage(PlaceRegistration,
-            launch.n_place, c))),
+        Ok(Ok(Ok(Ok(Error(Full(c)))))) => Ok(Error(GrantFull(grant_shortage(PlaceRegistration,
+            launch.n_place, c)))),
         Ok(Ok(Ok(take answer))) => take answer,
-        Ok(Ok(Error(c))) => Error(GrantFull(hosting_grant(c))),
+        Ok(Ok(Error(c))) => Ok(Error(GrantFull(hosting_grant(c)))),
         Ok(Error(causes)) => {
             for cause in causes {
                 if let Capacity(c) = cause.kind {
-                    return Error(GrantFull(grant_shortage(PlaceRegistration, launch.n_place, c)))
+                    return Ok(Error(GrantFull(grant_shortage(PlaceRegistration, launch.n_place,
+                        c))))
                 }
                 break
             }
             fail("runner: describe failed")
         },
-        Error(c) => Error(GrantFull(hosting_grant(c))),
+        Error(c) => Ok(Error(GrantFull(hosting_grant(c)))),
     }
 }
 
@@ -258,37 +263,40 @@ pub fn launch_factory[G: send, H: shareable + inert + send, F](clock: Clock, pla
 fn describe_launch[G: send, H: shareable + inert + send](launch: LaunchEnv, place: StaticFn[fn(
     mut Registry[G, H]) -> Result[(), RegisterError]], clock: Clock, schema: StaticFn[fn(
     mut store.Declare) -> Result[H, store.Error]]) -> Result[(), Exit] {
-    match describe_response(launch, place, clock, schema) {
-        Ok(take payload) => if launch_emit(payload) {
+    let error: DescribeError = match describe_response(launch, place, clock, schema) {
+        Ok(Ok(take payload)) => return if launch_emit(payload) {
             Ok(())
         } else {
             Error(Exit(status: 1u8))
         },
-        Error(take e) => {
-            let error: DescribeError = match take e {
-                Full(c) => PlaceCapacity(capacity_room(c)),
-                GrantFull(short) => PlaceCapacity(capacity_room(start_room(short))),
-                AlreadyRegistered(take key) => AlreadyRegistered(take key),
-                InvalidBinding(take problem) => BadHttpBinding(take problem),
-                Bounds => Bounds,
-                EventLimit(_) => Bounds,
-                RoomBounds => Bounds,
-                Unservable(take u) => {
-                    let UnservableBound(entry: take entry, requested, available) = take u
-                    UnservableView(take entry, Room(requested, available))
-                },
-            }
-            let codec: std.codec.Codec[DescribeError] = std.codec.of()
-            let mut out: Bytes = list.new()
-            match std.codec.encode(codec, mut out, error) {
-                Ok(()) => {
-                    let _ = launch_emit(out)
-                },
-                Error(_) => (),
-            }
-            Error(Exit(status: 2u8))
+        Error(problem) => {
+            let mut text = string.new()
+            push_store_error(mut text, problem)
+            Migrate(take text)
+        },
+        Ok(Error(take e)) => match take e {
+            Full(c) => PlaceCapacity(capacity_room(c)),
+            GrantFull(short) => PlaceCapacity(capacity_room(start_room(short))),
+            AlreadyRegistered(take key) => AlreadyRegistered(take key),
+            InvalidBinding(take problem) => BadHttpBinding(take problem),
+            Bounds => Bounds,
+            EventLimit(_) => Bounds,
+            RoomBounds => Bounds,
+            Unservable(take u) => {
+                let UnservableBound(entry: take entry, requested, available) = take u
+                UnservableView(take entry, Room(requested, available))
+            },
         },
     }
+    let codec: std.codec.Codec[DescribeError] = std.codec.of()
+    let mut out: Bytes = list.new()
+    match std.codec.encode(codec, mut out, error) {
+        Ok(()) => {
+            let _ = launch_emit(out)
+        },
+        Error(_) => (),
+    }
+    Error(Exit(status: 2u8))
 }
 
 type HostStop: send {

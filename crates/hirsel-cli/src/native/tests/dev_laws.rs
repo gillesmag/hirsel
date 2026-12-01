@@ -517,6 +517,9 @@ fn package_dev_s1_recovers_before_state_publication_and_after_refused_edits() {
     assert!(live.log().contains("migration refused: Migration"));
     let live_ref = fixture.state()[2]["active"].clone();
     assert_eq!(old_ref["identity"], live_ref["identity"]);
+    // A schema that faults over describe's empty store names the migration.
+    fixture.release(3);
+    live.wait_for("still serving: Migrate: the migration faulted");
     live.stop();
     assert_eq!(fixture.probe(&old_image, Some(id), 1, 271828), id);
 }

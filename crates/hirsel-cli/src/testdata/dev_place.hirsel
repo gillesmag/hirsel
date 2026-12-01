@@ -14,8 +14,12 @@ type DevFixtureTables: shareable + send {
 
 // Release 1 is the refused edit: it leaves release 0's `dev_data` undeclared,
 // so a Store holding it refuses the migration, while describe's run over an
-// empty memory store declares cleanly.
+// empty memory store declares cleanly. Release 3's schema faults even there,
+// so describe refuses it.
 fn dev_fixture_schema(mut declaration: store.Declare) -> Result[DevFixtureTables, store.Error] {
+    if DEV_FIXTURE_RELEASE == 3u64 {
+        return Error(MigrationFault)
+    }
     let data_name = if DEV_FIXTURE_RELEASE == 1u64 {
         "dev_data_1"
     } else {

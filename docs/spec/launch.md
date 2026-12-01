@@ -181,8 +181,10 @@ programs assembled without revisions. It contributes to `release` and does
 not enter the entry key or the client's `Want`.
 Registration and encoding are bounded. A successful child writes exactly one
 Describe and exits 0. A place capacity error is `PlaceCapacity(Room)` and a
-duplicate registration is `AlreadyRegistered(identity)`. The child encodes
-either error on stdout and exits 2. The error sum has that variant order.
+duplicate registration is `AlreadyRegistered(identity)`. A schema whose
+declaration fails over describe's empty memory store is `Migrate(text)`, the
+store error's text as a start prints it after `migration failed: `. The child
+encodes the error on stdout and exits 2. The error sum has that variant order.
 
 Place registration and assembly and encoding of the success response share
 one `bound bytes n_place`. After that bound ends, the parent may encode the
