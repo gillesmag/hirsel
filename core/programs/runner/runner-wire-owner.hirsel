@@ -637,8 +637,13 @@ fn wire_row_run[C: send](mut row: WireRow[C], mut shared: WireShared[C], mut eff
 }
 
 // The row's end: its rooms and service finish. Returns the sends its work abandoned.
+// A row that ends before it wrote its Close tells the Front with code 0, so the Front
+// ends the connection now and never waits out the close deadline for a gone session.
 fn wire_row_end[C: send](take row: WireRow[C]) -> u64 waits {
     let WireRow(st: take st, ..) = take row
+    if !st.write_closed {
+        let _ = queue_front_output(st.front.output, Close(st.front.session, 0u16))
+    }
     let abandoned = if st.expired {
         st.work.state.abandoned
     } else {
@@ -1605,7 +1610,8 @@ fn wire_owner_send[C: send](mut st: WireLoop[C], mut shared: WireShared[C], take
             // A framed session's Close goes to the Front, which writes the frame and
             // holds the transport for the peer's answer.
             if list.len(b) != 0u64 && b[0u64] & 15u8 == 8u8 {
-                let mut code = 1000u16
+                // An empty Close (the echo of one) stays empty: 1005 tells the Front so.
+                let mut code = 1005u16
                 if list.len(b) >= 4u64 {
                     let high: u16 = int.widen(b[2u64])
                     let low: u16 = int.widen(b[3u64])

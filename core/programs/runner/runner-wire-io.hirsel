@@ -812,8 +812,13 @@ pub fn wire_publish(to: WirePort, take frame: Frame) -> Result[(), SendError[Wir
     port_try(to, wire_event(Published(take frame)))
 }
 
+// A Close's payload. 1005 names a Close that carried no code (RFC 6455 §7.4.1), so its
+// payload is empty: an echo of it must be encodable.
 fn wire_close_control(code: u16) -> Box[std.websocket.Control] {
     let mut data: Inline[u8, 125] =[0u8; 125]
+    if code == 1005u16 {
+        return box.new(std.websocket.Control(data: data, len: 0u64))
+    }
     data[0u64] = int.narrow(code >> 8u16)
     data[1u64] = int.truncate(code)
     box.new(std.websocket.Control(data: data, len: 2u64))

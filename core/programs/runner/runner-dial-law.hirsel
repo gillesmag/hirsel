@@ -5,9 +5,16 @@
 // - credential [2] binds Caller(2, [2]);
 // - with two sessions held, a third is refused HTTP 503 at transport admission (§9
 //   "excess sessions");
-// - credential [2, 2] closes 1008 before Welcome (§3 "Binding").
+// - credential [2, 2] closes 1008 before Welcome (§3 "Binding");
+// - a session the client closed (its Close carries no code) frees its slot and its Front
+//   connection at once: right after the close, and again after a second such close, a
+//   session is admitted, and with both slots held again the next arrival is refused 503
+//   at once (§9 "excess sessions"), not left to its connect bound.
 // Wrong implementations it catches: a dial admitted without the session limit (the third
-// connects), and a dial whose Hello skips the binding (credential [2, 2] binds).
+// connects), a dial whose Hello skips the binding (credential [2, 2] binds), and a
+// closed session whose connection the Front holds for `close_ms` (Fleet 8068: the echo
+// of a codeless Close was not encodable, so the Front waited out its close deadline and
+// the arrival past its socket limit waited out its connect bound).
 const REFUSED_HTTP: u64 = 1000u64
 
 const REFUSED_CLOSE: u64 = 2000u64
@@ -26,25 +33,54 @@ fn attempt_code(take attempt: Result[wire_client.Conn, wire_client.ConnectError]
     }
 }
 
-fn parity_arm(take wired: fixture.Fixture, clock: Clock, reports: Receiver[u64]) -> bool waits {
-    let first = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), Some(
-        b"\x02"), 5000u64))
+fn arm_problem(arm: String, what: String, code: u64) -> String {
+    let mut message = string.from(arm)
+    string.push(mut message, ": ")
+    string.push(mut message, what)
+    string.push(mut message, " gave ")
+    string.push_u64(mut message, code)
+    message
+}
+
+fn hold_client(arm: String, wired: fixture.Fixture, what: String) -> Result[fixture.Client,
+    String] waits {
+    match fixture.client(wired, client.worker_cost(SocketWorkers), Some(b"\x02"), 5000u64) {
+        Ok(take held) => Ok(take held),
+        Error(_) => Error(arm_problem(arm, what, 1u64)),
+    }
+}
+
+fn parity_arm(arm: String, take wired: fixture.Fixture, reports: Receiver[u64]) -> Result[(),
+    String] waits {
+    let first = hold_client(arm, wired, "credential [2]")?
     let held = fixture.bound_caller(first)
-    let welcomed = held.issuer == 2u8 && held.subject == b"\x02"
-    let second = result.unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), Some(
-        b"\x02"), 5000u64))
+    if held.issuer != 2u8 || held.subject != b"\x02" {
+        return Error(arm_problem(arm, "credential [2]'s caller", 0u64))
+    }
+    let second = hold_client(arm, wired, "a second session")?
     let full = attempt_code(fixture.connect(wired, client.worker_cost(SocketWorkers), Some(b"\x02"),
-        5000u64)) == REFUSED_HTTP + 503u64
+        5000u64))
+    if full != REFUSED_HTTP + 503u64 {
+        return Error(arm_problem(arm, "a third session", full))
+    }
     fixture.close(take second)
-    // The closed session's slot is released by its owner, so a refusal for room here
-    // means only that the release has not landed yet.
-    let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64)
-    let mut rejected = attempt_code(fixture.connect(wired, client.worker_cost(SocketWorkers), Some(
+    // Each admitted attempt is closed again at once, as the client's close does.
+    let reopened = attempt_code(fixture.connect(wired, client.worker_cost(SocketWorkers), Some(
+        b"\x02"), 5000u64))
+    if reopened != 0u64 {
+        return Error(arm_problem(arm, "a session right after a close", reopened))
+    }
+    let again = hold_client(arm, wired, "a session right after two closes")?
+    let refused = attempt_code(fixture.connect(wired, client.worker_cost(SocketWorkers), Some(
+        b"\x02"), 5000u64))
+    if refused != REFUSED_HTTP + 503u64 {
+        return Error(arm_problem(arm, "a third session after the closes", refused))
+    }
+    fixture.close(take again)
+    let rejected = attempt_code(fixture.connect(wired, client.worker_cost(SocketWorkers), Some(
         b"\x02\x02"), 5000u64))
-    while rejected == REFUSED_HTTP + 503u64 && host.mono_ns(clock) < deadline {
-        std.clock.sleep_ns(clock, 5000000u64)
-        rejected = attempt_code(fixture.connect(wired, client.worker_cost(SocketWorkers), Some(
-            b"\x02\x02"), 5000u64))
+    if rejected != REFUSED_CLOSE + 1008u64 {
+        return Error(arm_problem(arm, "credential [2, 2]", rejected))
     }
     fixture.close(take first)
     let stopped = match fixture.end(take wired, 5000u64) {
@@ -53,28 +89,26 @@ fn parity_arm(take wired: fixture.Fixture, clock: Clock, reports: Receiver[u64])
     }
     // `reports` stays open until here: a bind mint unwraps its report.
     let _ = channel.try_receive(reports)
-    welcomed && full && rejected == REFUSED_CLOSE + 1008u64 && stopped
+    if !stopped {
+        return Error(arm_problem(arm, "the stop", 0u64))
+    }
+    Ok(())
 }
 
 pub fn law_local_dial_parity(clock: Clock, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> bool waits {
+    trace_sink: Telemetry) -> Result[(), String] waits {
     let (socket_report, socket_reports): (Sender[u64], Receiver[u64]) = channel.new(16u64)
     let socketed = result.unwrap(fixture.start(probe_settings(clock, random, tasks, net,
         socket_report, false, trace_sink), 5000u64))
-    let over_tcp = parity_arm(take socketed, clock, socket_reports)
+    parity_arm("tcp", take socketed, socket_reports)?
     let (dial_report, dial_reports): (Sender[u64], Receiver[u64]) = channel.new(16u64)
     let dialed = result.unwrap(fixture.start_dialed(probe_settings(clock, random, tasks, net,
         dial_report, false, trace_sink), 5000u64))
-    let over_dial = parity_arm(take dialed, clock, dial_reports)
-    over_tcp && over_dial
+    parity_arm("dial", take dialed, dial_reports)
 }
 
 @test
 fn test_local_dial_parity(clock: Clock, random: Random, tasks: Tasks, net: Net,
-    trace_sink: Telemetry) -> Result[(), ()] waits {
-    if law_local_dial_parity(clock, random, tasks, net, trace_sink) {
-        Ok(())
-    } else {
-        Error(())
-    }
+    trace_sink: Telemetry) -> Result[(), String] waits {
+    law_local_dial_parity(clock, random, tasks, net, trace_sink)
 }
