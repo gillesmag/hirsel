@@ -419,12 +419,13 @@ class DistributionBuild(unittest.TestCase):
 
 
 class GlibcBaseline(unittest.TestCase):
-    """The release gate refuses what the loader would import, not what .symtab records.
+    """The release gate refuses a pidfd import the loader requires, not one it may leave null.
 
     tools/tests/fixtures/glibc-gate holds three links of weak.c and strong.c: weak-symtab and
     weak-dynsym were linked against glibc 2.28 (manylinux_2_28, bfd), weak-symtab with
-    -z nodynamic-undefined-weak and the --emit-relocs BOLT needs, weak-dynsym with neither;
-    strong-glibc239 was linked against glibc 2.39.
+    -z nodynamic-undefined-weak and the --emit-relocs BOLT needs, weak-dynsym with neither
+    (as every aarch64 bfd link is: it ignores that option); strong-glibc239 was linked
+    against glibc 2.39.
     """
     FIXTURES = ROOT / 'tools/tests/fixtures/glibc-gate'
 
@@ -445,13 +446,13 @@ class GlibcBaseline(unittest.TestCase):
         # Red before 2760: the gate read .symtab and refused the v0.2.0-pre BOLT binary.
         self.check('weak-symtab')
 
-    def test_unversioned_weak_import_still_refuses(self):
-        with self.assertRaisesRegex(SystemExit, '^hirsel has an undefined pidfd_spawnp reference$'):
-            self.check('weak-dynsym')
+    def test_unversioned_weak_import_passes(self):
+        # Red before 5138: the aarch64 release compiler carries this import and was refused.
+        self.check('weak-dynsym')
 
     def test_versioned_strong_import_still_refuses(self):
         with self.assertRaisesRegex(SystemExit, r'hirsel requires GLIBC_2\.39, newer than glibc 2\.28(.|\n)*'
-                                    r'hirsel has an undefined pidfd_spawnp reference'):
+                                    r'hirsel has a required pidfd_spawnp import'):
             self.check('strong-glibc239')
 
 

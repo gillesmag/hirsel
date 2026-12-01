@@ -270,7 +270,6 @@ def hirsel_binary(name, bin_name, crate, crate_root, srcs, features, deps, manif
         "root//tools/buck2:profile_dist": [
             "-Clinker-features=-lld",
             "-Clink-arg=-fuse-ld=bfd",
-            "-Clink-arg=-Wl,-z,nodynamic-undefined-weak",
         ] + (["-Clink-arg=-Wl,--emit-relocs"] if DIST_BOLT != "off" else []),
         "DEFAULT": [],
     }) if name == "hirsel-cli-bin-hirsel" else []

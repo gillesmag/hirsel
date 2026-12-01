@@ -137,12 +137,15 @@ def check_glibc(prefix, worker=None):
                   f'dist: {relative} has no dynamic glibc requirements', flush=True)
     failures.extend(f'{path} is missing or is not ELF' for path in sorted(required - seen))
     if 'hirsel' in seen:
-        # Only .dynsym reaches the loader. BOLT's --emit-relocs keeps a weak reference the
-        # link left unresolved in .symtab, with no dynamic symbol or relocation behind it.
+        # Rust std imports these glibc 2.39 functions weakly and calls them only when a
+        # Command asks for a pidfd, which Hirsel never does. Only .dynsym reaches the loader,
+        # and it leaves a weak unversioned import null on glibc 2.28. A strong or versioned
+        # import would stop Hirsel from starting there, so it refuses.
         symbols = subprocess.check_output(['readelf', '--wide', '--dyn-syms', prefix / 'hirsel'], text=True)
         for name in ('pidfd_spawnp', 'pidfd_getpid'):
-            if re.search(rf'\bUND\s+{name}(?:@|\s|$)', symbols):
-                failures.append(f'hirsel has an undefined {name} reference')
+            for bind, version in re.findall(rf'\b(\w+)\s+\w+\s+UND\s+{name}(@\S+)?(?:\s|$)', symbols):
+                if bind != 'WEAK' or version:
+                    failures.append(f'hirsel has a required {name} import')
     if failures:
         raise SystemExit('\n'.join(failures))
     print(f'dist: glibc {floor} baseline passed', flush=True)
