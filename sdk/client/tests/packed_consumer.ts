@@ -289,7 +289,7 @@ try {
     assert.deepEqual(await inner.read(), committed, 'aborted write must not expose partial mutations');
     await aborted.close();
     assert.deepEqual(tables.map(({name, id, owner, kind}) => [name, id, owner, kind]),
-      [['items', 1, 0, 1], ['by_id', 2, 1, 2]]);
+      [['items', 1, 0, 'table'], ['by_id', 2, 1, 'index']]);
     type ItemRow = {slot: 'items'; key: bigint; value: {tag: 'None'} | {tag: 'Some'; value: {title: string; done: boolean}}};
     const item: ItemRow = {slot: 'items', key: 9007199254740993n,
       value: {tag: 'Some', value: {title: 'crème', done: true}}};

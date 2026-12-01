@@ -4,9 +4,12 @@ A YAML 1.2 reader and block-style writer for the Core Schema. The package uses
 no host calls or FFI.
 
 ```hirsel
-let documents = yaml.parse("name: Mark McGwire\nhr: 65\n")?
-let mut out: Bytes = list.new()
-yaml.emit(mut out, documents, yaml.defaults())?
+fn round_trip() -> Result[Bytes, yaml.Error] {
+    let documents = yaml.parse("name: Mark McGwire\nhr: 65\n")?
+    let mut out: Bytes = list.new()
+    yaml.emit(mut out, documents, yaml.defaults())?
+    Ok(out)
+}
 ```
 
 `yaml.parse` reads a whole stream into one owned `Value` tree per document.

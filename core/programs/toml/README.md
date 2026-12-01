@@ -4,9 +4,12 @@ A TOML 1.0.0 parser and emitter for Hirsel. It needs no capability, refuses bad 
 with typed errors, and bounds every call by input size, nesting depth and steps.
 
 ```hirsel
-let doc = toml.parse(b"[server]\nport = 8080\n", toml.limits())?
-let mut out: Bytes = list.new()
-toml.serialize(mut out, doc, toml.limits())?
+fn round_trip() -> Result[Bytes, toml.Error] {
+    let doc = toml.parse(b"[server]\nport = 8080\n", toml.limits())?
+    let mut out: Bytes = list.new()
+    toml.serialize(mut out, doc, toml.limits())?
+    Ok(out)
+}
 ```
 
 - `parse(input, limits)` reads UTF-8 TOML (a leading BOM is accepted) into a `Document`.
