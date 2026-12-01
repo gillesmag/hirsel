@@ -544,7 +544,7 @@ impl State {
             .unwrap()
             .to_owned();
         let Some((generation, grants)) = self.scope() else {
-            return (403, b"[\"unauthorized\"]".to_vec());
+            return (403, br#"["authority","no grant"]"#.to_vec());
         };
         // registry.md §1's publish row: an owner, or a publisher for every package or this one.
         let permitted = grants.iter().any(|grant| {
@@ -554,7 +554,7 @@ impl State {
                     || grant[2].as_array().unwrap().contains(&json!(member)))
         });
         if intent[4] != generation.to_string() || !permitted {
-            return (403, b"[\"unauthorized\"]".to_vec());
+            return (403, br#"["authority","no grant"]"#.to_vec());
         }
         let proof = proof.as_str().unwrap().to_owned();
         if subject[0] == "ed25519"

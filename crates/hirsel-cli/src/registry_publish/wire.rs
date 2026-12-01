@@ -168,17 +168,7 @@ pub(super) fn submit(
         return Err(format!("{origin}: oversized submit reply (HTTP {status})").into());
     }
     if status != 200 {
-        let reason = match status {
-            403 => "unauthorized",
-            409 => "conflict",
-            422 => "invalid-input",
-            503 => "unavailable",
-            _ => return Err(format!("{origin}: unexpected submit HTTP {status}").into()),
-        };
-        if reply != format!("[{reason:?}]").as_bytes() {
-            return Err(format!("{origin}: invalid submit refusal (HTTP {status})").into());
-        }
-        return Err(format!("{origin}: {reason} (HTTP {status})").into());
+        return Err(submit_refusal(&origin, status, &reply).into());
     }
     let bad = || format!("{origin}: invalid registry submission receipt");
     let row: (String, String, String, Option<String>) =
@@ -196,6 +186,50 @@ pub(super) fn submit(
         index,
         head_size,
     })
+}
+
+/// Registry §3: a 403, 409 or 422 body is `[code,message]` with one of the codes listed for its
+/// status, a 422 may instead be `["min-hirsel",required,registry_version]`, and 500 and 503 are
+/// `["internal"]` and `["unavailable"]`.
+fn submit_refusal(origin: &dyn std::fmt::Display, status: u16, reply: &[u8]) -> String {
+    let codes: &[&str] = match status {
+        403 => &[
+            "authority",
+            "role",
+            "token-reused",
+            "enrollment-refused",
+            "denied",
+        ],
+        409 => &["label-conflict", "stale-generation", "predecessor"],
+        422 => &["invalid", "no-owner", "owner-must-be-key", "check-failed"],
+        500 | 503 => {
+            let code = if status == 500 {
+                "internal"
+            } else {
+                "unavailable"
+            };
+            if reply != format!("[{code:?}]").as_bytes() {
+                return format!("{origin}: invalid submit refusal (HTTP {status})");
+            }
+            return format!("{origin}: {code} (HTTP {status})");
+        }
+        _ => return format!("{origin}: unexpected submit HTTP {status}"),
+    };
+    if let Ok((code, message)) = serde_json::from_slice::<(String, String)>(reply)
+        && codes.contains(&code.as_str())
+    {
+        return format!("{origin}: {code}: {message:?} (HTTP {status})");
+    }
+    if status == 422
+        && let Ok((tag, required, running)) =
+            serde_json::from_slice::<(String, String, String)>(reply)
+        && tag == "min-hirsel"
+    {
+        return format!(
+            "{origin}: min-hirsel: the package needs Hirsel {required:?}, the registry runs {running:?} (HTTP 422)"
+        );
+    }
+    format!("{origin}: invalid submit refusal (HTTP {status})")
 }
 
 /// A writer refusal names its limit as `["too-large",key,decimal]`. A 413 from a layer in front
