@@ -153,7 +153,9 @@ fn class_line(c: operator.ClassLine) -> String {
     }
     let mut template = string.new()
     std.hex.encode(mut template, c.template)
-    "Places:\(c.param)=\(template) children=\(c.children:d) memory=\(memory) retire=Keep grants=[\(string.join(c.grants, ", "))]"
+    let mut grants = string.new()
+    string.join(mut grants, c.grants, ", ")
+    "Places:\(c.param)=\(template) children=\(c.children:d) memory=\(memory) retire=Keep grants=[\(grants)]"
 }
 
 // The grant diff a registration's classes add to its empty authority, sorted.
