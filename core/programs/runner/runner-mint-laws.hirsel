@@ -99,9 +99,15 @@ fn mn_stray(g: Mn, caller: runner.Caller, take unused: u64) -> Result[u64, Capac
     Ok(g.serial)
 }
 
+// A trigger run armed with this k is held on the test's gate after it reports.
+const MN_HELD_RUN: u64 = 7u64
+
 // The granted trigger run reports its G.
 fn mn_run(g: Mn, caller: runner.Caller, take k: u64) -> Result[u64, Capacity] waits {
     result.unwrap(channel.send(g.report, 1000u64 + g.kind * 100u64 + g.serial))
+    if k == MN_HELD_RUN {
+        hold(g)
+    }
     Ok(k)
 }
 
@@ -575,6 +581,33 @@ pub fn law_grants_without_triggers(mut log: MintLog, clock: Clock, random: Rando
     session_bound && called && stopped
 }
 
+// stop_in_flight_attempt (lane 30046): the head stops while an installed granted trigger run
+// holds its attempt mint's G. The stop cancels the run, which releases its job once; the
+// place ends Stopped. Red before the fix: the cancelled call's failure edge dropped the job
+// the adapter already owned, and the stop aborted on the freed grant.
+pub fn law_stop_in_flight_attempt(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
+    bool waits {
+    let (report, reports): (Sender[u64], Receiver[u64]) = channel.new(64u64)
+    let (arrive, arrivals): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(8u64)
+    let (grants, modes) = mn_grants(report, arrive, None, true, false)
+    let serving = result.unwrap(fixture.start(mn_settings(clock, random, tasks, net,
+        runner.memory_backing(), Some(take grants), false, true), 5000u64))
+    let mut c = result.unwrap(fixture.client(serving, client.worker_cost(SocketWorkers), None,
+        5000u64))
+    let armed = mn_ok(fixture.call(mut c, fixture.transact_entry(code.describe(mn_arm)),
+        MN_HELD_RUN, 2000u32))
+    fixture.close(take c)
+    let minted = next_report(clock, reports) == 201u64
+    let started = next_report(clock, reports) == 1201u64
+    // The run is held in its body, so the stop finds it in flight.
+    let held = next_arrival(clock, arrivals)
+    let in_flight = arrived(held)
+    let stopped = mn_ended(take serving)
+    let _ = take held
+    let _ = take modes
+    armed && minted && started && in_flight && stopped
+}
+
 // One pending granted run for mn_run, row_written straight to the store and due at once.
 fn mn_pending(dir: Dir, clock: Clock, random: Random, tasks: Tasks) -> triggers.Id waits {
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, disk_options()))
@@ -725,6 +758,16 @@ fn test_trigger_no_grant_refuses(parent: Dir, clock: Clock, random: Random, task
     let mut log: MintLog = list.new()
     if trigger_no_grant_case(mut log, parent, clock, random, tasks, net) {
         let _ = grant_mint_model.check_mints(log)?
+        Ok(())
+    } else {
+        Error(())
+    }
+}
+
+@test
+fn test_stop_in_flight_attempt(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
+    ()] waits {
+    if law_stop_in_flight_attempt(clock, random, tasks, net) {
         Ok(())
     } else {
         Error(())

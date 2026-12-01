@@ -281,6 +281,7 @@ pkg_v1.Package(
             ("runner@1/runner_calls/test_queue_place_claims", TestRun(root_limit: Some(2684354560))),
             ("runner@1/runner_calls/test_grants_without_triggers", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/test_trigger_no_grant_refuses", TestRun(root_limit: Some(1342177280))),
+            ("runner@1/runner_calls/test_stop_in_flight_attempt", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/test_subject_length_ingress", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/test_j2_binding", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/default_disk_open", TestRun(root_limit: Some(1610612736))),
