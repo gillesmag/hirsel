@@ -227,6 +227,9 @@ ports or unequal trusts is dropped. Narrowing never widens a rule
 The halves remain bound to the issuing provider and peer. TLS-5 checks the name
 verified on that connection.
 
+A `Tls` rule names servers. The rule that names the clients a server may verify is
+`TlsClient` ([TLS-9](#tls-9-server-handshake), client certificates).
+
 ### TLS-4: Provider calls
 
 The provider uses the following operation tags and states.
@@ -564,9 +567,10 @@ not a refusal by the host. A `secrets` element that no group names is still chec
 
 These checks run before issue, each with no effect:
 
-1. If `w` is not a TLS half from `tls.connect`, the result is `Denied`. A half from
-   `tls.accept` has no verified name ([TLS-9](#tls-9-server-handshake)), so this holds even
-   when `secrets` is empty.
+1. If `w` is not a half of a TLS stream with a verified name, the result is `Denied`. A
+   stream from `tls.connect` has one. A stream from `tls.accept` has none
+   ([TLS-9](#tls-9-server-handshake)), so this holds even when `secrets` is empty. A stream
+   from `tls.accept_verified` has its client's (TLS-9, client certificates).
 2. If, for any element of `secrets`, no `tls_send` pattern covers the verified name of
    `w`'s stream, the result is `Denied`. Every element is checked before any byte is sent,
    so a refusal sends none of the message.
@@ -1099,7 +1103,8 @@ message to `scram_verify`.
 **Checks.** These run in order before issue. Each refuses with no host effect and no step
 beyond the call's own:
 
-1. `w` must be a client TLS half from `tls.connect`, or the result is `Denied`.
+1. `w` must be a half of a TLS stream with a verified name (TLS-5, the sink's check 1), or
+   the result is `Denied`.
 2. A `tls_send` pattern of `s` must cover the stream's verified name, or the result
    is `Denied`. A granted secret on a `provide.net` half also gives `Denied` under
    TLS-5. `tls_send` is the only use needed.
@@ -1122,7 +1127,7 @@ beyond the call's own:
    Hirsel enforces a lower bound where RFC 7677 §3 gives a recommendation, and
    an upper bound on work requested by the peer.
 5. The GS2 header is `p=` with a `cb-name` other than `tls-server-end-point`, or `w`'s
-   stream has no binding value (TLS-1): `Binding`. `tls-unique` is undefined for TLS 1.3,
+   stream has no binding value (TLS-1; an accepted stream never has one, TLS-9): `Binding`. `tls-unique` is undefined for TLS 1.3,
    and PostgreSQL offers only `tls-server-end-point`.
 
 **Charge.** When the checks pass, the call takes one more step for each admitted
@@ -2278,8 +2283,8 @@ name the program chooses whether to decline or to serve a default certificate.
   passes `hello` and then fails `accept` with `Tls(Protocol(0))`, after the
   `protocol_version` alert. The server issues no session tickets and keeps no session
   cache. Every handshake is full. Key logging, secret extraction and early data
-  are disabled. The server requests no client certificate and computes no channel
-  binding value (TLS-6).
+  are disabled. `accept` requests no client certificate; `accept_verified` requires one
+  (client certificates, below). Neither computes a channel binding value (TLS-6).
 
 Checks before issue. Each sends one nonblocking fatal `internal_error` alert (80), closes
 the connection, and has no other host effect:
@@ -2321,13 +2326,147 @@ There is no erasure guarantee for library-owned parsed keys or stack temporaries
 `tls_serve` exposes only the handshake outcome to the program and the
 CertificateVerify to the peer. TLS-5 governs rendering and diagnostics.
 
-**Server halves.** No verified name is bound to an accepted stream. On its
+**Server halves.** `accept` binds no verified name to its stream. On its
 write half `send_secret`, `scram_sha256` and `scram_final_len` give `Denied` before
 issue. `net.join` gives `Unjoined`. [NET-7](net.md#net-7-owned-connections).
 
 **Authority.** A server needs an accepted socket under its listener's authority
-and a `Secret` permitting `tls_serve`. It takes no `Net` argument and needs
-no client `Tls` rule. A file grant supplies the PKCS#8 document in DER.
+and a `Secret` permitting `tls_serve`. `accept` takes no `Net` argument and needs
+no `Tls` rule. A file grant supplies the PKCS#8 document in DER.
+
+**Client certificates (specified, not built).**
+
+```text
+pub fn accept_verified(n: Net, take h: Hello, chain: List[Bytes], key: Secret, roots: Bytes, alpn: List[String], until: Until) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits
+pub fn verified_name(w: WriteHalf) -> View[String] in w
+pub type CertFailure = UnknownIssuer | NameMismatch | Expired | NotYetValid | Invalid | Absent
+```
+
+`tls.accept_verified` is `tls.accept` with one more requirement: the client must present a
+certificate, and the provider must verify it under a trust rule that `n` was granted. On
+success the client's name is the stream's verified name, exactly as the name a client
+verified is on a stream from `tls.connect`. Everything `accept` specifies for `h`, `chain`,
+`key`, `alpn`, the version, tickets and the result's consumption of `h` holds unchanged.
+`tls.accept` itself does not change: it requests no certificate and binds no name.
+
+The rule is a `Net` rule of its own kind:
+
+`TlsClient <names> <lo>-<hi> Roots=sha256:<64 hex>`
+
+- `<names>` is a TLS-3 pattern list, with TLS-3's grammar, normalisation and coverage. A
+  bare `*` covers every name the pinned roots certify.
+- `<lo>-<hi>` is checked against the local port of the accepted socket, the port the
+  client connected to. The peer port of an accepted socket is the client's ephemeral port
+  and names nothing.
+- The trust is always a pinned bundle: the SHA-256 over the bytes of `roots`. There is no
+  `System` form, and the launcher refuses one. The host's root store lists authorities for
+  public server names, and no deployment means "any client a public CA certified".
+
+In Hirsel the rule is `TlsClient(names: String, ports: (u16, u16), roots: Bytes)`, where
+`roots` holds the 32 raw digest bytes; any other length is `Invalid`
+([NET-6](net.md#net-6-network-rules)). `net.narrow` intersects `TlsClient` rules with
+`TlsClient` rules only, as TLS-3 intersects `Tls` rules: names as sets, ports as ranges,
+and roots only when equal. A `Tls` rule never covers an accepted stream, and a `TlsClient`
+rule never covers a `tls.connect` handshake. A run is granted one with its Net rule list:
+
+```sh
+hirsel run app --grant 'Net=Listen 0.0.0.0/0 8443-8443;TlsClient *.packs.internal 8443-8443 Roots=sha256:<64 hex>'
+```
+
+These checks run in order before issue, after `accept`'s check 1 and before its checks 2
+and 3. Each refuses as `accept`'s checks do:
+
+1. `n` is not a `Net` of the provider that issued `h`'s socket: `Denied`. A rule the
+   program made with `provide.net` never vouches for a client on a host socket.
+2. `roots` holds no certificate, or holds malformed PEM: `Tls(Roots)`.
+3. No `TlsClient` rule of `n` has a port range that holds the socket's local port and the
+   digest of `roots`: `Denied`.
+
+**The handshake.** The server sends a CertificateRequest (RFC 8446 §4.3.2) listing the
+signature schemes the provider verifies. It sends no `certificate_authorities` extension,
+so the handshake does not tell an unauthenticated client which authorities the run
+trusts. A client that holds several certificates chooses by configuration. The client must
+answer with a Certificate message of at most 65,535 bytes, the bound `tls.connect` reads,
+and a CertificateVerify that proves possession of the leaf's key. The provider then checks,
+in this order:
+
+- **Chain.** The leaf chains to a certificate of `roots` through the certificates the
+  client sent. The host store is not used. Validity is checked at the provider's wall clock,
+  and no revocation is checked, as in TLS-1. An extended key usage extension, when the leaf
+  has one, must hold `id-kp-clientAuth` (RFC 5280 §4.2.1.12).
+- **Name.** The leaf's subject alternative name extension must hold exactly one entry of
+  type `dNSName` or `iPAddress`, and that `dNSName` must not be a wildcard. Entries of other
+  types are ignored, and so is the subject's common name. That one entry, normalised as in
+  TLS-1, is the client's name. A leaf with none or with two has no name: the
+  stream binds one name, and Hirsel does not choose among several.
+- **Coverage.** Some `TlsClient` rule of `n` must cover the name together with the socket's
+  local port and the digest of `roots`, all in the same rule.
+
+Verification cannot be turned off, and there is no mode that requests a certificate and
+proceeds without one. A server that takes both kinds of client decides from `server_name(h)`
+or the listener's port whether to call `accept` or `accept_verified`. The server issues no
+tickets, so every connection verifies a certificate. It never requests one after the
+handshake (RFC 8446 §4.6.2).
+
+A failure sends a fatal alert chosen under RFC 8446 §6.2 and adds these results to
+`accept`'s table:
+
+| case | result |
+|---|---|
+| the client sent no certificate | `Tls(Certificate(Absent))`, after `certificate_required` |
+| the chain does not reach a certificate of `roots` | `Tls(Certificate(UnknownIssuer))` |
+| the leaf or chain is outside its validity at the provider's time | `Tls(Certificate(Expired))` or `Tls(Certificate(NotYetValid))` |
+| a malformed or unacceptable certificate, a bad signature, a disallowed key usage, a bad CertificateVerify or a Certificate message over the bound | `Tls(Certificate(Invalid))` |
+| the leaf has no single name, or no rule covers its name | `Tls(Certificate(NameMismatch))`, after `access_denied` |
+
+A TLS 1.3 client finishes its handshake before the server has read its certificate, so a
+refused client learns of the refusal at its first receive. No application plaintext is
+read from or sent to a client before its certificate has passed all three checks.
+
+**The result.** `Handshake.protocol` is the chosen index into `alpn`, as `accept`'s
+`Option[u64]` is. `Handshake.peer` is the SHA-256 of the client's leaf, as in TLS-1. The
+chain is never returned. `tls.verified_name(w)` borrows the stream's verified name as TLS-3
+prints it: the client's name here, the verification name on a stream from `tls.connect`,
+and the empty string on any other half. It has at most 253 bytes, and its storage carries
+no charge, like `server_name`'s.
+
+**Binding.** The name belongs to the stream's record, which both halves share, and it is
+fixed when `accept_verified` returns. No operation sets, changes or moves it. `net.join`
+gives `Unjoined` on these halves as on every TLS stream
+([NET-7](net.md#net-7-owned-connections)), so the name never reaches a socket. A socket
+that `net.join` rebuilt before `tls.hello` (server STARTTLS, a PROXY header) is verified
+like any accepted socket, at its own local port.
+
+**What the name authorizes.** With the name bound, TLS-5's and TLS-6's checks apply as
+written: check 1 passes, and check 2 requires a `tls_send` pattern of each secret to cover
+the name. `scram_sha256` with a `p=` header gives `Binding`, because an accepted stream has
+no binding value. A `tls_send` pattern names who may receive a secret, not which side
+opened the connection. So a `TlsClient` rule makes its roots an authority for its names,
+as a `Tls` rule makes its trust one: a run granted `Secret:k=… to a.example` and
+`TlsClient a.example …` may send `k` to any client those roots certify as `a.example`.
+An operator who wants a secret to go only to servers grants no `TlsClient` rule that
+covers its patterns.
+
+**In userspace.** Hirsel verifies the certificate and binds the name because a name that
+releases a granted secret cannot be one the program vouched for. Everything after that is
+the program's: mapping a name to an account, a tenant or a route, allow and deny lists
+(by name, or by `Handshake.peer` for one certificate), certificate issuance
+(`std.x509_build`) and rotation, and choosing per connection whether to require a
+certificate. URI and e-mail names, SPIFFE IDs and revocation lists have no core support.
+The client side is not specified here: `tls.connect` offers no certificate, and
+`mtls_client_id` stays reserved (TLS-5).
+
+**Recording, provider and scripted provider.** `accept_verified` is `TLS_ACCEPT` (tag 175).
+`TlsAcceptRequest` gains `roots`, a borrowed buffer that is empty for `accept`, `name_out`
+with capacity 253, and `peer_out` with 32 bytes; `hirsel_core_host_tls_accept` gains the
+`Net` designation and `roots`. The issue also records the SHA-256 of `roots`, and a
+successful delivery also records the name and the peer digest. Replay binds the recorded
+name without a handshake. On a socket of `provide.net` the runtime runs the checks before
+issue, then issues `Verify(socket, chain, alpn, roots, room)` with `room` 253. The server
+stages the client's name with `provide.fill` and answers `Secured(h)`, or `Failed(e)`. A
+staged name that is not a normalised TLS-1 name, or that no `TlsClient` rule of the
+virtual `Net` covers, fails the server. A name the server chose was verified by no granted
+rule, so TLS-5's virtual-stream rule holds: an opaque secret on that half is `Denied`.
 
 Granting a serving key for a name the run's `Tls` rules trust makes the run that name: it
 can receive what the run may send there. `tls_serve` is authority to be the identity, not
