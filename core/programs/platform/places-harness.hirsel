@@ -195,7 +195,7 @@ fn image() -> Bytes {
 }
 
 // The class of the Hub's `Places` parameter at `param`, approved at its first request.
-fn class_at(mut h: platform.Host, mut approved: List[u64], rnd: Random, param: u64) -> Option[
+fn class_at(mut h: platform.Host, mut approved: List[u64], param: u64) -> Option[
     platform.ClassId] waits {
     let class = platform.ClassId(hub: HUB, param: "\(param)")
     for p in approved {
@@ -203,11 +203,9 @@ fn class_at(mut h: platform.Host, mut approved: List[u64], rnd: Random, param: u
             return Some(class)
         }
     }
-    let mut secret: Bytes = list.with_capacity(32u64)
-    host.random(rnd, mut secret)
     let line = platform.ClassLine(template: image(), grants: list.new(), children: 4294967295u32,
         memory: None, retire: Keep, prefix: "places")
-    if let Error(_) = platform.class_approve(mut h, class, line, secret) {
+    if let Error(_) = platform.class_approve(mut h, class, line) {
         return None
     }
     list.push(mut approved, param)
@@ -215,7 +213,7 @@ fn class_at(mut h: platform.Host, mut approved: List[u64], rnd: Random, param: u
 }
 
 // The answer to one request frame.
-fn answer(mut h: platform.Host, mut approved: List[u64], rnd: Random, frame: Bytes) -> Bytes waits {
+fn answer(mut h: platform.Host, mut approved: List[u64], frame: Bytes) -> Bytes waits {
     let mut c = Cursor(at: 1u64, ok: list.len(frame) > 0u64)
     let request = if c.ok {
         frame[0u64]
@@ -260,7 +258,7 @@ fn answer(mut h: platform.Host, mut approved: List[u64], rnd: Random, frame: Byt
     if !c.ok || c.at != list.len(frame) {
         return tag(UNAVAILABLE)
     }
-    let Some(class) = class_at(mut h, mut approved, rnd, param) else {
+    let Some(class) = class_at(mut h, mut approved, param) else {
         return tag(UNAVAILABLE)
     }
     match request {
@@ -324,7 +322,7 @@ pub fn main(c: Clock, rnd: Random, tasks: Tasks, n: Net, out: Stdout) -> Result[
         Ok(take db) => take db,
         Error(_) => return Error(Exit(status: 74u8))
     }
-    let (take opened, _) = match platform.open(take db, platform.settings(Some(1u64), Some(
+    let (take opened, _) = match platform.open(take db, rnd, platform.settings(Some(1u64), Some(
         1000u64))) {
         Ok(take opened) => take opened,
         Error(_) => return Error(Exit(status: 74u8))
@@ -358,7 +356,7 @@ pub fn main(c: Clock, rnd: Random, tasks: Tasks, n: Net, out: Stdout) -> Result[
                 }
             },
             Asked(take frame, take reply) => {
-                let _ = channel.send(reply, answer(mut h, mut approved, rnd, frame))
+                let _ = channel.send(reply, answer(mut h, mut approved, frame))
             },
         }
     }
