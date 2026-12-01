@@ -309,8 +309,7 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
         Some(selected) => selected.publisher_bytes,
         None => wire_publisher_allowance(settings, p.publisher_bytes)?,
     }
-    let app_bytes = place_http_bytes(p.http, p.max_sessions,
-        p.session.socket.max_frame) ?=> hosting_shortage
+    let app_bytes = place_http_server_bytes(p.http) ?=> hosting_shortage
     let PlaceConfig(startup: take startup, backing: take backing, selection: selection,
         schema: schema, session: take supplied_config, max_sessions: limit, proxies: take proxies,
         listen: take listen, net: net, tasks: tasks, clock: clock, random: random,

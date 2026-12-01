@@ -422,3 +422,62 @@ fn app_http_attenuates_managed_handlers(c: Clock, r: Random, tasks: Tasks, n: Ne
     app_http_law_end(take served)
     Ok(())
 }
+
+// A local shard's place task, as `hirsel dev` runs it: the host made the activation.
+type ShardedLawRun: send {
+    made: Activation[(), SseLawTables],
+    config: PlaceConfig[(), SseLawTables, ()],
+    stop: Inbox[()],
+    observer: StatusObserver,
+}
+
+fn run_sharded_law(take job: ShardedLawRun) -> Result[Ended, StartError] waits {
+    let ShardedLawRun(made: take made, config: take config, stop: take stop,
+        observer: take observer) = take job
+    let root = result.unwrap(status_root())
+    operate_sharded(take made, take config, take stop, root, take observer)
+}
+
+/// bug: a Place whose host made its activation (`hirsel dev`'s local shards) is funded by
+/// activation_bytes, and app HTTP took more of operate's grant than that counted, so the
+/// serving spawn failed with Capacity and the Place never started.
+/// oracle: RUNNER-SPEC §12.1 "Store sizes", by hand: a task granted activation_bytes, PLACE_KEEP
+/// and the Store's minimum share, holding none of the activation, funds every task operate
+/// spawns, so the Place reaches Ready and stops in order.
+@test
+fn app_http_starts_on_a_host_made_activation(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[
+    (), ()] waits {
+    let (dialer, dials) = result.unwrap(std.wsock.dials(16u64))
+    let mut config = app_http_law_config(c, r, tasks, n, app_http_law_app(app_http_law_http()))
+    config.listen = InProcess(take dials)
+    let need = result.unwrap(operate_task_bytes(config)) - launch_n_place(config)
+    let made = activate(config)
+    let (events, inbox): (core.Client[PlaceEvent], Inbox[PlaceEvent]) = result.unwrap(conn.new(8u64,
+        bytes 65536u64))
+    let (stopping, halt): (core.Client[()], Inbox[()]) = result.unwrap(conn.new(1u64, bytes 0u64))
+    let job = ShardedLawRun(made: take made, config: take config, stop: take halt,
+        observer: StatusObserver(job: 1u64, to: take events, dialer: take dialer))
+    let running = task.spawn(tasks, bytes need, take job, run_sharded_law)
+    let mut ready = false
+    while !ready {
+        let Ok(take seen) = conn.receive(inbox) else {
+            break
+        }
+        if let StatusChanged(_, image, _) = seen {
+            if let Ready = status_of_image(image).phase {
+                ready = true
+            }
+        }
+    }
+    if !ready {
+        match task.join(take running) {
+            Ok(Error(problem)) => fail(start_text(problem)),
+            _ => fail("the Place ended before it was Ready"),
+        }
+    }
+    result.unwrap(conn.send(stopping, ()))
+    match task.join(take running) {
+        Ok(Ok(Stopped(_))) => Ok(()),
+        _ => fail("the Place did not stop in order"),
+    }
+}

@@ -47,22 +47,33 @@ fn place_publisher_allowance[G: send, H: shareable + inert + send, S: send](
     }
 }
 
-// What the app router adds to the serving task and to the Place's Front.
-fn place_http_bytes[G: send, H: shareable + inert + send](app: Option[PlaceHttp[G, H]], owners: u64,
-    max_frame: u64) -> Result[u64, Capacity] {
-    let (server, sockets) = match app {
-        Some(part) => (match part.server_bytes {
+// What the app router's server task takes from the serving task.
+fn place_http_server_bytes[G: send, H: shareable + inert + send](app: Option[PlaceHttp[G, H]]) ->
+    Result[u64, Capacity] {
+    let server = match app {
+        Some(part) => match part.server_bytes {
             Some(n) => n,
             None => 0u64,
-        }, part.http.sockets_max),
+        },
         None => return Ok(0u64),
     }
     let Some(task_bytes) = charge.task(bytes[Result[(), HttpServeError]], server) else {
         return Error(Capacity(requested: server, available: 0u64))
     }
+    Ok(task_bytes)
+}
+
+// What the app router adds to the Place: its server task, under the serving task, and its
+// sockets on the Front, which operate's own task starts.
+fn place_http_bytes[G: send, H: shareable + inert + send](app: Option[PlaceHttp[G, H]], owners: u64,
+    max_frame: u64) -> Result[u64, Capacity] {
+    let sockets = match app {
+        Some(part) => part.http.sockets_max,
+        None => return Ok(0u64),
+    }
     let shared = place_front_bytes(owners, sockets, max_frame)?
     let own = wire_front_bytes(owners, max_frame)?
-    add_place_bytes(task_bytes, shared - own)
+    add_place_bytes(place_http_server_bytes(app)?, shared - own)
 }
 
 // The head's share: it holds the Store that names the previous activation and

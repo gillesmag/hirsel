@@ -246,6 +246,7 @@ pkg_v1.Package(
             ("runner@1/runner_calls/unrecovered_send_once", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/one_origin_serves_app_route_and_wire", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner/app_http_serves_routes_and_stops", TestRun(root_limit: Some(1610612736))),
+            ("runner@1/runner/app_http_starts_on_a_host_made_activation", TestRun(root_limit: Some(1610612736))),
             ("runner@1/runner/app_http_refuses_sse_handoff_over_budget", TestRun(root_limit: Some(1610612736))),
             ("runner@1/runner/app_http_uses_place_retry_delays", TestRun(root_limit: Some(1610612736))),
             ("runner@1/runner/app_http_attenuates_managed_handlers", TestRun(root_limit: Some(1610612736))),
