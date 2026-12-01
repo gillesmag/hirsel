@@ -1,10 +1,10 @@
 //! The scheduler's recording coordinate and per-recording operations.
-use super::{RecordingId, Retirement, fault::Fault};
+use super::{RecordingId, Retirement, fault::Fault, pace::Pace};
 use crate::{
     limit::LimitRecord,
     provider::{Provider, Request},
 };
-use std::{any::Any, ptr::NonNull};
+use std::{any::Any, ptr::NonNull, sync::atomic::AtomicU64};
 
 pub type ApplyCredit<'a> = dyn FnMut(hirsel_tape_format::Credit) -> Result<(), &'static str> + 'a;
 
@@ -12,22 +12,19 @@ type Deadlock = (String, Fault);
 
 /// The pinned owner checks its generation before accessing a live recording.
 pub trait Operations: Any + Sync {
+    /// The recording's pace word, which its group reads and counts on.
+    fn pace(&self) -> &AtomicU64;
+    /// A take point its pace did not count.
     fn reach(&self, group: Group);
     fn receive_credit(&self, group: Group, credit: hirsel_tape_format::Credit);
     fn replay_credits(&self, group: Group, apply: &mut ApplyCredit<'_>);
     fn provider_state(&self) -> *mut u8;
-    fn fifo(&self, group: Group) -> bool;
-    /// Whether a replay's poll has to read the stream at this event: until
-    /// then `turn` is the plain event and no credit or retirement is due.
-    fn due(&self, group: Group) -> bool;
-    /// `due`, for a poll that passes a `TURN` like the plain event: false
-    /// too while the next frame is the `TURN` of a dispatch still to come.
-    fn due_before_turn(&self, group: Group) -> bool;
     fn abort_corrupt(&self, group: Group);
     fn seal_deadlock(&self, group: Group) -> Result<(), Deadlock>;
     fn check(&self, group: Group) -> Result<(), Fault>;
     fn cancel_wait(&self, group: Group, request: *mut Request);
     fn child(&self, group: Group) -> Group;
+    /// An event its pace did not commit.
     fn event(&self, group: Group, index: &dyn Fn() -> u64, ended: bool);
     fn turn(&self, group: Group) -> Turn;
     /// A replay's dispatch, in one read: take the `TURN` due now if `select`
@@ -37,7 +34,6 @@ pub trait Operations: Any + Sync {
     fn dispatch(&self, group: Group);
     /// The running task of `group` reached a slice end (MEM-30).
     fn slice(&self, group: Group);
-    fn replaying(&self, group: Group) -> bool;
     fn fail(&self, group: Group, ready: Option<usize>);
     fn wake(&self, group: Group, request: *mut Request, reason: hirsel_tape_format::WakeReason);
     fn wake_local(&self, group: Group, reason: hirsel_tape_format::WakeReason);
@@ -52,6 +48,7 @@ pub trait Operations: Any + Sync {
 #[derive(Clone, Copy)]
 pub struct Group {
     owner: &'static dyn Operations,
+    pace: &'static AtomicU64,
     pub generation: u32,
     pub task: u64,
 }
@@ -60,6 +57,7 @@ impl Group {
     pub fn root(owner: &'static dyn Operations, generation: u32) -> Self {
         Self {
             owner,
+            pace: owner.pace(),
             generation,
             task: 0,
         }
@@ -73,16 +71,23 @@ impl Group {
         Self { task, ..self }
     }
 
+    #[inline]
     pub fn fifo(self) -> bool {
-        self.owner.fifo(self)
+        Pace::fifo(self.pace, self.generation)
     }
 
+    /// Whether a replay's poll has to read the stream at this event: until
+    /// then `turn` is the plain event and no credit or retirement is due.
+    #[inline]
     pub fn due(self) -> bool {
-        self.owner.due(self)
+        Pace::due(self.pace, self.generation)
     }
 
+    /// `due`, for a poll that passes a `TURN` like the plain event: false
+    /// too while the next frame is the `TURN` of a dispatch still to come.
+    #[inline]
     pub fn due_before_turn(self) -> bool {
-        self.owner.due_before_turn(self)
+        Pace::due_before_turn(self.pace, self.generation)
     }
 
     pub fn abort_corrupt(self) {
@@ -93,8 +98,11 @@ impl Group {
         std::ptr::from_ref(self.owner).cast::<()>().addr()
     }
 
+    #[inline]
     pub fn reach(group: Option<Self>) {
-        if let Some(group) = group {
+        if let Some(group) = group
+            && !Pace::keep_reach(group.pace, group.generation)
+        {
             group.owner.reach(group);
         }
     }
@@ -133,8 +141,11 @@ impl Group {
     pub fn child(self) -> Self {
         self.owner.child(self)
     }
+    #[inline]
     pub fn event(self, index: impl Fn() -> u64, ended: bool) {
-        self.owner.event(self, &index, ended);
+        if ended || !Pace::keep_event(self.pace, self.generation) {
+            self.owner.event(self, &index, ended);
+        }
     }
     pub fn turn(self) -> Turn {
         self.owner.turn(self)
@@ -150,8 +161,9 @@ impl Group {
     pub fn slice(self) {
         self.owner.slice(self);
     }
+    #[inline]
     pub fn replaying(self) -> bool {
-        self.owner.replaying(self)
+        Pace::replay(self.pace, self.generation)
     }
     pub fn fail(self) {
         self.owner.fail(self, None);

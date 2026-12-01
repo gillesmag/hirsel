@@ -1,70 +1,9 @@
-//! A tape's cell, and its event clock between two locks of its state, in
-//! one word, so a task counts an event or a take point, and asks whether its
+//! A tape's cell, and the pace it publishes at each unlock of its state: the
+//! word a task counts an event or a take point on, and asks whether its
 //! replay has a frame due, without the lock.
 use super::*;
+use hirsel_rt_kernel::recording::pace::Pace;
 use std::sync::atomic::{AtomicU64, Ordering};
-
-/// The state's generation, how many events were committed and take points
-/// reached since the unlock, and how many more events may pass before a
-/// replay's poll has to read the stream. While the state is locked the word
-/// is closed: nothing counts on it and every question goes to the state.
-#[derive(Clone, Copy)]
-pub(super) struct Pace(u64);
-
-impl Pace {
-    const GENERATION: u32 = 32;
-    /// An event commits on the pace.
-    const EVENTS: u64 = 1 << 31;
-    /// A take point counts on the pace.
-    const REACHES: u64 = 1 << 30;
-    /// The tape's chooser is FIFO.
-    const FIFO: u64 = 1 << 29;
-    /// The replay's next frame is a `TURN` that no event has passed: until
-    /// the dispatcher takes it, `turn` is the plain event or its dispatch.
-    const TURN: u64 = 1 << 28;
-    const SLACK: u32 = 18;
-    const COMMITTED: u32 = 8;
-    /// The largest slack and event count. A longer quiet stretch is
-    /// published again when this much of it has passed.
-    const SPAN: u64 = (1 << 10) - 1;
-    /// The tape is a replay.
-    const REPLAY: u64 = 1 << 7;
-    const REACHED: u64 = 0x7f;
-    /// What locking leaves of a pace: its generation, chooser and mode.
-    const CLOSE: u64 = !0 << Self::GENERATION | Self::FIFO | Self::REPLAY;
-
-    /// No tape: nothing counts and nothing is due.
-    fn idle(generation: u32) -> Self {
-        Self(u64::from(generation) << Self::GENERATION | Self::SPAN << Self::SLACK)
-    }
-
-    fn generation(self) -> u32 {
-        (self.0 >> Self::GENERATION) as u32
-    }
-
-    fn slack(self) -> u64 {
-        self.0 >> Self::SLACK & Self::SPAN
-    }
-
-    fn events(self) -> u64 {
-        self.0 >> Self::COMMITTED & Self::SPAN
-    }
-
-    /// The take points reached since the last event.
-    fn reached(self) -> u64 {
-        self.0 & Self::REACHED
-    }
-
-    /// One more event, which starts a new take-point count.
-    fn event(self) -> Option<Self> {
-        (self.0 & Self::EVENTS != 0 && self.slack() != 0)
-            .then(|| Self((self.0 & !Self::REACHED) - (1 << Self::SLACK) + (1 << Self::COMMITTED)))
-    }
-
-    fn reach(self) -> Option<Self> {
-        (self.0 & Self::REACHES != 0 && self.reached() != Self::REACHED).then(|| Self(self.0 + 1))
-    }
-}
 
 impl Live {
     /// The pace a task keeps until this state is next locked. An event
@@ -202,61 +141,5 @@ impl Cell {
             pace: &self.pace,
             state,
         }
-    }
-
-    fn pace_of(&self, generation: u32) -> Option<Pace> {
-        let pace = Pace(self.pace.load(Ordering::Relaxed));
-        (pace.generation() == generation).then_some(pace)
-    }
-
-    /// Take `step` on the pace of the tape of `generation`, unless the state
-    /// has to see it.
-    fn keep_pace(&self, generation: u32, step: fn(Pace) -> Option<Pace>) -> bool {
-        let mut now = self.pace.load(Ordering::Relaxed);
-        while Pace(now).generation() == generation
-            && let Some(next) = step(Pace(now))
-        {
-            match self
-                .pace
-                .compare_exchange_weak(now, next.0, Ordering::Relaxed, Ordering::Relaxed)
-            {
-                Ok(_) => return true,
-                Err(seen) => now = seen,
-            }
-        }
-        false
-    }
-
-    /// Count an event on the pace. False: `commit` takes it.
-    pub(super) fn pace_event(&self, generation: u32) -> bool {
-        self.keep_pace(generation, Pace::event)
-    }
-
-    /// Count a take point on the pace. False: the state counts it.
-    pub(super) fn pace_reach(&self, generation: u32) -> bool {
-        self.keep_pace(generation, Pace::reach)
-    }
-
-    pub(super) fn pace_fifo(&self, generation: u32) -> bool {
-        self.pace_of(generation)
-            .is_some_and(|pace| pace.0 & Pace::FIFO != 0)
-    }
-
-    /// Whether a poll of this replay has to read the stream at this event.
-    /// False once the tape ended.
-    pub(super) fn pace_due(&self, generation: u32) -> bool {
-        self.pace_of(generation)
-            .is_some_and(|pace| pace.slack() == 0)
-    }
-
-    /// `pace_due`, for a poll that a `TURN` passes like the plain event.
-    pub(super) fn pace_due_before_turn(&self, generation: u32) -> bool {
-        self.pace_of(generation)
-            .is_some_and(|pace| pace.slack() == 0 && pace.0 & Pace::TURN == 0)
-    }
-
-    pub(super) fn pace_replay(&self, generation: u32) -> bool {
-        self.pace_of(generation)
-            .is_some_and(|pace| pace.0 & Pace::REPLAY != 0)
     }
 }

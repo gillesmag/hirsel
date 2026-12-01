@@ -39,10 +39,11 @@ impl Cell {
 pub(super) struct TapeHooks;
 
 impl Operations for Cell {
+    fn pace(&self) -> &std::sync::atomic::AtomicU64 {
+        &self.pace
+    }
+
     fn reach(&self, group: Group) {
-        if self.pace_reach(group.generation) {
-            return;
-        }
         self.with(group.generation, |live| {
             if live.replaying() || live.recording() {
                 live.fresh_takes();
@@ -81,18 +82,6 @@ impl Operations for Cell {
 
     fn provider_state(&self) -> *mut u8 {
         self.provider.state
-    }
-
-    fn fifo(&self, group: Group) -> bool {
-        self.pace_fifo(group.generation)
-    }
-
-    fn due(&self, group: Group) -> bool {
-        self.pace_due(group.generation)
-    }
-
-    fn due_before_turn(&self, group: Group) -> bool {
-        self.pace_due_before_turn(group.generation)
     }
 
     fn abort_corrupt(&self, group: Group) {
@@ -163,9 +152,6 @@ impl Operations for Cell {
         group.with_task(task)
     }
     fn event(&self, group: Group, index: &dyn Fn() -> u64, ended: bool) {
-        if !ended && self.pace_event(group.generation) {
-            return;
-        }
         self.with(group.generation, |live| {
             live.commit(group.task, index);
             if ended {
@@ -213,9 +199,6 @@ impl Operations for Cell {
             false
         })
         .unwrap_or(false)
-    }
-    fn replaying(&self, group: Group) -> bool {
-        self.pace_replay(group.generation)
     }
     fn fail(&self, group: Group, ready: Option<usize>) {
         self.with(group.generation, |live| live.schedule_fault(ready));
