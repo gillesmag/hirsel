@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/toolchain-di
 import hcfg
 
 from case_progress import Case, run_case
-from std_native import library_sources
+from std_native import build_result, library_sources
 
 ROOT = Path(__file__).resolve().parents[2]
 DARWIN_TARGET = 'aarch64-apple-darwin'
@@ -283,14 +283,14 @@ def run(compiler, runtime, engines, manifest_path, root, store, cc=None, only=No
                            stopped=None, case_outcomes=[])
                 rows.append(row)
                 try:
-                    product = json.loads(build.stdout)
+                    product = build_result(build.stdout)
                 except (ValueError, UnicodeDecodeError):
                     row['stopped'] = f'build tool: exit {build.returncode}: {build.stderr.decode(errors="replace").strip()}'
                     continue
                 row['diagnostics'] = product.get('diagnostics', [])
                 row['incomplete'] = product.get('incomplete', [])
                 row['gap_sites'] = gap_sites(row['incomplete'], sources, product.get('reachable', {}).get('first_stops', []), modules)
-                row['checked'] = bool(product['accepted'])
+                row['checked'] = bool(product.get('accepted'))
                 row['native'] = product.get('native')
                 row['artifact_linked'] = build.returncode == 0 and bool(row['native'])
                 row['census'] = product.get('reachable', {}).get('census', {})

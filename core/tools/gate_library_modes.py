@@ -71,7 +71,7 @@ def main():
                                                 '--backend', engine, '-o', str(work / 'program'), '--json'],
                                                cwd=ROOT, capture_output=True, text=True)
                         self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
-                        self.assertIsNotNone(json.loads(build.stdout)['native'])
+                        self.assertIsNotNone(json.loads(build.stdout)['result']['native'])
                         run = self.progress.run([str(work / 'program')], capture_output=True)
                         self.assertEqual((run.returncode, run.stdout, run.stderr), (0, b'', b''))
                     original = (app / 'main.hirsel').read_bytes()
@@ -99,7 +99,7 @@ def main():
                                                      '-o', str(work / 'program'), '--json', *flags],
                                                     cwd=ROOT, capture_output=True, text=True)
                             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                            native = json.loads(result.stdout)['native']
+                            native = json.loads(result.stdout)['result']['native']
                             self.assertEqual(native['debug_lines'], expected)
                             self.assertEqual(native['compiled'] == 0, bool(seen))
                             self.assertEqual(native['linked'], expected not in seen)
@@ -139,7 +139,7 @@ def main():
                         '--backend', engine, '--cc', str(cc), '--store', str(work / engine),
                         '-o', str(work / 'program'), '--json'], cwd=ROOT, capture_output=True, text=True)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                    self.assertTrue(json.loads(result.stdout)['native']['linked'])
+                    self.assertTrue(json.loads(result.stdout)['result']['native']['linked'])
                     ran = self.progress.run([str(work / 'program')], capture_output=True)
                     self.assertEqual((ran.returncode, ran.stdout, ran.stderr), (0, b'', b''))
                 # Direct linking invokes the pinned link editor itself.  The
@@ -183,7 +183,7 @@ def main():
                 self.assertEqual(product['diagnostics'], [])
                 for engine in ['cranelift', 'llvm']:
                     built = json.loads(invoke(installed, 'build', str(app), '--backend', engine,
-                                              '--json', '-o', str(work / 'program')).stdout)
+                                              '--json', '-o', str(work / 'program')).stdout)['result']
                     self.assertIsNotNone(built['native'])
                     run = invoke(work / 'program')
                     self.assertEqual((run.stdout, run.stderr), ('', ''))
@@ -276,7 +276,7 @@ def main():
                     for profile in [[], ['--release']]:
                         flags = ['--backend', engine, *profile, *limit]
                         program = work / ('program-' + engine + ''.join(profile))
-                        self.assertTrue(json.loads(invoke('build', str(app), *flags, '-o', str(program), '--json').stdout)['native']['linked'])
+                        self.assertTrue(json.loads(invoke('build', str(app), *flags, '-o', str(program), '--json').stdout)['result']['native']['linked'])
                         check_directory_grants(*flags)
                         invoke('test', str(app), '--backend', engine, *profile, '--set', 'tests.root_limit=67108864')
                 # An LLVM build in a fresh store loads the prefix's engine libLLVM, and
@@ -330,7 +330,7 @@ def main():
                 for engine in ['cranelift', 'llvm']:
                     aarch64 = ['--backend', engine, '--release', *limit, '--target', 'aarch64-unknown-linux-gnu']
                     program = work / ('program-aarch64-' + engine)
-                    self.assertTrue(json.loads(invoke('build', str(app), *aarch64, '-o', str(program), '--json').stdout)['native']['linked'])
+                    self.assertTrue(json.loads(invoke('build', str(app), *aarch64, '-o', str(program), '--json').stdout)['result']['native']['linked'])
                     elf = program.read_bytes()
                     self.assertEqual(elf[18:20], (183).to_bytes(2, 'little'))  # EM_AARCH64
                     self.assertIn(b'/lib/ld-linux-aarch64.so.1\0', elf)
@@ -457,7 +457,7 @@ def main():
                                            '-o', str(program), '--json'],
                                           cwd=work, env=clean, capture_output=True, text=True)
                 self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-                self.assertTrue(json.loads(built.stdout.splitlines()[-1])['native']['linked'])
+                self.assertTrue(json.loads(built.stdout.splitlines()[-1])['result']['native']['linked'])
                 ran = self.progress.run([str(program)], cwd=work, env=clean, capture_output=True, text=True)
                 self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
                 self.assertFalse(found.exists(), found.read_text() if found.exists() else '')
@@ -692,11 +692,12 @@ def main():
                     result = self.progress.run([str(compiler), command, *options, '--store', str(store), '--json'],
                                             cwd=ROOT, capture_output=True, text=True)
                     self.assertEqual(result.returncode, 0, f'{command} {options}: {result.stdout}\n{result.stderr}')
-                    product = json.loads(result.stdout)
+                    return json.loads(result.stdout)
+
+                def accepted(product):
                     self.assertTrue(product['accepted'], product)
                     self.assertEqual(product['diagnostics'], [], product)
                     self.assertEqual(product['incomplete'], [], product)
-                    return product
 
                 modes = [
                     ('default', []),
@@ -709,12 +710,12 @@ def main():
                 ]
                 for name, options in modes:
                     with self.subTest(mode=name):
-                        invoke('check', [str(app), *options], work / name)
+                        accepted(invoke('check', [str(app), *options], work / name)['result'])
                         print(f'{name}: accepted, zero diagnostics', flush=True)
                 with self.subTest(mode='image'):
                     image = work / 'image'
-                    invoke('image', ['--libraries', str(libraries)], image)
-                    invoke('check', [str(app), '--image', str(image)], work / 'image-check')
+                    accepted(invoke('image', ['--libraries', str(libraries)], image))
+                    accepted(invoke('check', [str(app), '--image', str(image)], work / 'image-check')['result'])
                     print('image: accepted, zero diagnostics', flush=True)
                 # Structural exclusion must not conceal a refusal in library code.
                 (libraries / 'std' / 'user_refused.hirsel').write_text('pub fn bad() -> u64 { true }\n')

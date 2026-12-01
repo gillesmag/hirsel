@@ -84,7 +84,7 @@ def build_scenario(args, source, build, store):
     if args.cc:
         command += ['--cc', str(args.cc.resolve())]
     built = checked(command, engine=args.engine, case=f'{args.name}:build-{build.name}')
-    report = json.loads(built.stdout)
+    report = json.loads(built.stdout)['result'] or {}
     if not report.get('accepted') or not report.get('native', {}).get('linked'):
         raise RuntimeError(built.stdout)
     return executable

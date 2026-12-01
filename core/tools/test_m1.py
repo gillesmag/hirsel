@@ -43,7 +43,7 @@ output=pathlib.Path(args[args.index('-o')+1])
 pathlib.Path(__file__).with_suffix('.count').open('a').write('build\\n')
 output.write_text("#!/usr/bin/env python3\\nimport os,pathlib,sys\\nprint(pathlib.Path(sys.argv[1]).read_text().strip()+os.environ['M1_CASE'])\\npathlib.Path('result').write_bytes(b'done')\\nsys.exit(7)\\n")
 output.chmod(0o755)
-print(json.dumps({'accepted':True, 'native':{'executable':str(output)}, 'diagnostics':[], 'incomplete':[], 'reachable':{'bodies': 2, 'declarations': 3}}))
+print(json.dumps({'result':{'accepted':True, 'native':{'executable':str(output)}, 'diagnostics':[], 'incomplete':[], 'reachable':{'bodies': 2, 'declarations': 3}}}))
 ''')
         self.compiler.chmod(0o755)
         cases = []
@@ -215,7 +215,7 @@ raise SystemExit(not linked)
             ({'accepted': False, 'incomplete': [{'primary': {'module': 'example@1/main', 'span': {'start': 1, 'end': 2}}, 'message': 'generic body'}]}, 'checker gap'),
             ({'accepted': True, 'stopped': 'emit main: unsupported instruction'}, 'unsupported instruction'),
             ({'accepted': True, 'stopped': 'link: undefined symbol'}, 'undefined symbol')]:
-            self.compiler.write_text('#!/usr/bin/env python3\nimport json\nprint(json.dumps(' + repr(product) + '))\nraise SystemExit(2)\n')
+            self.compiler.write_text('#!/usr/bin/env python3\nimport json\nprint(json.dumps(' + repr({'result': product}) + '))\nraise SystemExit(2)\n')
             row = self.rows()[0]
             self.assertFalse(row['built'])
             self.assertEqual((row['passed'], row['cases']), (0, 2))

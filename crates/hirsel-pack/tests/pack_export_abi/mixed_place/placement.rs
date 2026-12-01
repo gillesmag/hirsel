@@ -9,7 +9,7 @@ pub(super) fn assert_placement<const N: usize>(
     roots: [(&str, String); N],
 ) {
     let audit: Value = serde_json::from_slice(audit).unwrap();
-    let placement = &audit["native"]["placement"];
+    let placement = &audit["result"]["native"]["placement"];
     let observed = placement["roots"].as_array().unwrap();
     let roles = observed
         .iter()

@@ -110,6 +110,13 @@ def source_manifest(root, package, modules, source, *, replace=False):
     return {'core': core, 'packages': packages}
 
 
+def build_result(stdout):
+    """The `result` of a `hirsel build --json` document (docs/spec/cli.md, "Building
+    packages"). A request that could not be made stops at its error."""
+    document = json.loads(stdout)
+    return document['result'] or {'stopped': document['error']['detail']}
+
+
 def first_stop(product):
     reached = (product.get('reachable') or {}).get('first_stops', [])
     stops = reached or product.get('diagnostics', []) or product.get('incomplete', [])

@@ -11,7 +11,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'core/tools'))
-from std_native import first_stop, library_sources, wait_load
+from std_native import build_result, first_stop, library_sources, wait_load
 
 
 def toolchain_identity(compiler, runtime, compiler_profile):
@@ -81,7 +81,7 @@ def main():
             built = subprocess.run(command, capture_output=True)
             stem.with_suffix('.build.stdout').write_bytes(built.stdout)
             stem.with_suffix('.build.stderr').write_bytes(built.stderr)
-            try: product = json.loads(built.stdout)
+            try: product = build_result(built.stdout)
             except ValueError: product = {'stopped': built.stderr.decode(errors='replace')}
             row = dict(phase=phase, backend=backend, status='not-run', cause=None)
             if built.returncode or not product.get('native'):

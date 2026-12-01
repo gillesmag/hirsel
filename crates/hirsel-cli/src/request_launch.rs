@@ -320,10 +320,11 @@ pub(super) fn finish(
             eprintln!("{stop}");
         }
         println!("{}", serde_json::to_string(&reply)?);
-    } else if json && command == "check" {
-        // docs/spec/cli.md, "Checking packages": the v1 document of `check`
-        // and `fix`.
+    } else if json {
+        // docs/spec/cli.md, "Checking packages" and "Building packages": the v1
+        // document of `check`, `fix` and `build`.
         use crate::operator_cli::finite::{Envelope, Failure};
+        let build = command == "build";
         let mut env = Envelope::read(if output.fix.is_some() { "fix" } else { command });
         env.result = serde_json::to_value(output)?;
         if let Some(report) = output.fix {
@@ -335,6 +336,14 @@ pub(super) fn finish(
             };
             env.outcome = serde_json::json!({"kind":"Checked","effect":effect});
             env.result = serde_json::json!({"check":env.result,"fix":report});
+        } else if build {
+            env.contract = "execute";
+            let effect = if output.native.is_some() {
+                "committed"
+            } else {
+                "none"
+            };
+            env.outcome = serde_json::json!({"kind":"Built","effect":effect});
         }
         if !output.incomplete.is_empty() || !output.resources.is_empty() {
             env.fail(Failure::input(
@@ -343,15 +352,17 @@ pub(super) fn finish(
             ));
         } else if !output.diagnostics.is_empty() {
             env.fail(Failure::negative(
-                "CheckRefused",
+                if build {
+                    "BuildRefused"
+                } else {
+                    "CheckRefused"
+                },
                 "the package has diagnostics",
             ));
         } else if let Some(stop) = &output.stopped {
             env.fail(Failure::input("package", stop));
         }
         println!("{}", serde_json::to_string(&env)?);
-    } else if json {
-        println!("{}", serde_json::to_string(output)?);
     } else {
         render_diagnostics(
             sources,

@@ -762,15 +762,15 @@ fn run_compiler(
         env.fail(Failure::input("package", refusal.to_string()));
         return conclude(Outcome::Exit(env.render(true)));
     }
-    // A check or fix request that could not be made still answers `--json`
-    // with its document.
+    // A check, fix or build request that could not be made still answers
+    // `--json` with its document.
     if json
-        && matches!(name, "check" | "fix")
+        && matches!(name, "check" | "fix" | "build")
         && let Err(error) = &result
     {
         use operator_cli::finite::{Envelope, Failure};
         let mut env = Envelope::read(name);
-        if name == "fix" {
+        if name != "check" {
             env.contract = "execute";
         }
         env.fail(Failure::input(

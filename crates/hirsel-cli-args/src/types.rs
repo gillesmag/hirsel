@@ -31,6 +31,7 @@ pub(crate) enum ReadContract {
     Execute,
     Check,
     Fix,
+    Build,
 }
 
 #[derive(Debug)]

@@ -141,7 +141,7 @@ pub fn caught() -> Result[(), Exit] {
                 self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
                 self.assertEqual(subprocess.run([binary]).returncode, 7)
                 self.assertTrue(json.loads(report_path.read_text())['observation_mode'], name)
-            self.assertEqual(json.loads(build.stdout)['native']['compiled'], 0, 'the second request hits every unit')
+            self.assertEqual(json.loads(build.stdout)['result']['native']['compiled'], 0, 'the second request hits every unit')
 
 
 if __name__ == '__main__':

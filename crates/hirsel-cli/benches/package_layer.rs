@@ -208,7 +208,7 @@ impl Fixture {
                 .unwrap(),
         );
         let answer: Value = serde_json::from_str(&stdout).unwrap();
-        assert_eq!(answer["accepted"], true, "{answer}");
+        assert_eq!(answer["result"]["accepted"], true, "{answer}");
         serde_json::from_slice(&fs::read(self.root.join("metrics.json")).unwrap()).unwrap()
     }
 

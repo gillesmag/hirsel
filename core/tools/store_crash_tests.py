@@ -204,7 +204,7 @@ def build_crash(root, compiler, runtime, bridge, cc, manifest, work, engine, ent
     if engine == 'llvm-release' or (engine == 'llvm' and adapter == 'runner_crash.c'):
         command.append('--release')
     result = checked(command, environment, engine=engine, case=f'{entry}:build')
-    report = json.loads(result.stdout)
+    report = json.loads(result.stdout)['result'] or {}
     if not report.get('accepted') or not report.get('native', {}).get('linked'):
         raise RuntimeError(result.stdout)
     return executable

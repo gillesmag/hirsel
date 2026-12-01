@@ -33,7 +33,7 @@ class BuildDenominatorTests(unittest.TestCase):
             def measure(command, directory):
                 commands.append(command)
                 directory.mkdir()
-                (directory / 'stdout').write_text('{"accepted":true}')
+                (directory / 'stdout').write_text('{"result":{"accepted":true}}')
                 return dict(sample, directory=directory)
 
             with patch.object(run.subprocess, 'check_output', return_value='fixture'), patch.object(

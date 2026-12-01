@@ -260,7 +260,7 @@ def check_event_order(args, work):
                 if built.returncode:
                     failures.append(f'{fixture.stem}/{backend}: build {built.returncode}: {built.stdout[-2000:]!r} {built.stderr[-2000:]!r}')
                     continue
-                native_revision = (json.loads(built.stdout).get('native') or {}).get('revision')
+                native_revision = (json.loads(built.stdout)['result']['native'] or {}).get('revision')
                 if report.get('revision') is None or report['revision'] != native_revision:
                     failures.append(f'{fixture.stem}/{backend}: evaluator/build entry revisions differ')
                     continue

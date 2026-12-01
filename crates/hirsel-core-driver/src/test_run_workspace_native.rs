@@ -428,6 +428,12 @@ fn package_l13_explicit_image_uses_only_the_closure() {
             .as_str()
             .is_some_and(|text| text.contains("std"))
     }));
+    // Bug: `build --json` prints a record other than check's v1 document and a
+    // reader of its `result` reads null. Oracle: the check document above.
+    let (status, stdout, stderr) = law.run(&["build", "core_only", "--json"]);
+    assert_eq!(status, Some(1), "{stdout}\n{stderr}");
+    let built = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
+    assert_eq!(built["diagnostics"], result["diagnostics"]);
     PackageLaw::refuse(
         law.run(&["check", "core_only", "--image", "image"]),
         "--image image does not hold exactly this request's packages",

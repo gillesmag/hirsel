@@ -211,7 +211,7 @@ commands! {
     "compute parity", "compute parity [package-dir] [--export DEFINITION]... (--input HEX... | --inputs FILE)", "Compare encoded calls on native and Wasm32.";
         ComputeParity(ComputeParityOption), One: HELP, ComputeExport as Repeatable, ComputeInput as Repeatable, ComputeInputs as Once;
     "build", "build [package-dir | --recipe HASH] [options]", "Build native or freestanding Wasm output, or publish a release recipe.";
-        Compiler(CompilerOption), One: Setting as Repeatable,
+        [Build] Compiler(CompilerOption), One: Setting as Repeatable,
             PackageStore, Locked, Frozen, Recipe, CodeStore, ReleaseManifest,
             HELP, Resident, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release,
             DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Output, Entry, Libraries,

@@ -79,7 +79,7 @@ def run(compiler, runtime, root, cc=None, target=None, emulator=None, sysroot=No
             try:
                 with Case(name, backend) as progress:
                     built = progress.run(command, cwd=root, capture_output=True)
-                    product = json.loads(built.stdout)
+                    product = json.loads(built.stdout)['result'] or {}
                     if built.returncode or not product.get('accepted') or not product.get('native'):
                         raise ValueError(f'build exit {built.returncode}: {product}; {built.stderr.decode(errors="replace")}')
                     row['built'] = True

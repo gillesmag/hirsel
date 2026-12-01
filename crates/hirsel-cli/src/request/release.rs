@@ -154,6 +154,16 @@ impl Report {
     }
 }
 
+/// The v1 document of `build --recipe HASH --json` (docs/spec/cli.md, "Building
+/// packages").
+pub(super) fn built(native: &hirsel_core_driver::BuildProduct) {
+    let mut env = crate::operator_cli::finite::Envelope::read("build");
+    env.contract = "execute";
+    env.result = serde_json::json!({"accepted":true,"native":native});
+    env.outcome = serde_json::json!({"kind":"Built","effect":"committed"});
+    env.render(true);
+}
+
 pub(super) fn published(
     root: hirsel_core_ids::ContentHash,
     json: bool,

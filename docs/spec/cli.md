@@ -473,6 +473,33 @@ effect is `committed` when a file was written and `none` otherwise. `result`
 is `{ check, fix }`: `check` is the `check` result of the last round, and `fix`
 is the applier's report.
 
+## Building packages
+
+`hirsel build [package-dir]` checks a package, walks it from its entry and
+builds the output its options select. It exits as `check` does, and 2 when the
+build stopped after an accepted check.
+
+With `--json` it writes the v1 document described under
+[Operator reads](#operator-reads), with contract `execute`. The outcome kind is
+`Built`, with effect `committed` when the build delivered its output and `none`
+otherwise. A refused package sets `error.code` to `BuildRefused`. A request
+that cannot be made, a check the compiler could not finish, or a build that
+stopped sets `error.code` to `InvalidInput`. `result` is null when the request
+could not be made. Otherwise it has the fields of the `check` result, with
+these differences:
+
+| Field | Value |
+| --- | --- |
+| `native` | The delivered output: its `executable` path, `identity`, `address`, `revision`, link counters and placement. Null when the package was refused or the build stopped. |
+| `stopped` | The reason the build stopped after checking, or null. |
+| `reachable` | The walk from the entry: `bodies`, `declarations`, a `census` and the `first_stops` that ended it. |
+
+`hirsel build --recipe HASH --json` builds from a published recipe without
+checking source. Its `result` is `{ accepted, native }`.
+`hirsel build --emit recipe --json` publishes the recipe and does not build.
+Its outcome kind is `Published` with effect `committed`, and its `result` is
+`{ recipe }`, the recipe's hash.
+
 ## Native build options
 
 `hirsel run` uses a temporary executable in the request's store by default.

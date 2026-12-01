@@ -476,9 +476,9 @@ class NativeProvenance(unittest.TestCase):
                        "--inputs", manifest, "-o", binary]
             provenance = build.native_provenance(command, manifest)
             provenance["rap_sha256"] = build.sha256(data)
-            build.write_native_report(binary, json.dumps({
+            build.write_native_report(binary, json.dumps({"result": {
                 "accepted": True, "native": {"linked": True, "executable": str(binary)},
-            }), provenance)
+            }}), provenance)
 
             def row(name, *inputs):
                 return runtime_case("awfy", name, directory, [binary, name, "1", "500", *inputs],

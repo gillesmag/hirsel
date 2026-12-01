@@ -274,7 +274,7 @@ fn terminal_diagnostics_resolve_the_served_request_file() {
     )
     .unwrap();
     for mode in [None, Some("absolute")] {
-        let mut dev = command(&["dev", "app", "--listen", "127.0.0.1:0"], mode)
+        let mut dev = command(&["dev", "app"], mode)
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()

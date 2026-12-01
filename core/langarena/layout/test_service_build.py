@@ -27,7 +27,7 @@ class RuntimeBudgetTests(unittest.TestCase):
                 def sample(command, directory):
                     stores.append(command[command.index('--store') + 1])
                     directory.mkdir()
-                    (directory / 'stdout').write_bytes(b'{"accepted":true,"native":{"linked":true}}')
+                    (directory / 'stdout').write_bytes(b'{"result":{"accepted":true,"native":{"linked":true}}}')
                     return dict(status='ok', instructions=100)
 
                 def execute(command):
@@ -74,7 +74,7 @@ class RuntimeBudgetTests(unittest.TestCase):
                     commands.append(command)
                     directory.mkdir()
                     if 'build' in command:
-                        (directory / 'stdout').write_bytes(b'{"accepted":true,"native":{"linked":true}}')
+                        (directory / 'stdout').write_bytes(b'{"result":{"accepted":true,"native":{"linked":true}}}')
                         return dict(status='ok', instructions=1_000_000_000)
                     (directory / 'stdout').write_bytes(b'262144\n241502240\n0\n')
                     return dict(status='ok', instructions=instructions)

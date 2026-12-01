@@ -463,7 +463,7 @@ class StoreNoSync(unittest.TestCase):
             run, calls = syncs(build, shim, scratch / "build.log")
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertEqual(calls, [], "cold build")
-            recipe = bytes(json.loads(run.stdout)["native"]["recipe"]).hex()
+            recipe = bytes(json.loads(run.stdout)["result"]["native"]["recipe"]).hex()
 
             run, calls = syncs(build, shim, scratch / "build.log")
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)

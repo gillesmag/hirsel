@@ -75,7 +75,7 @@ def build(args, phase, backend, observed=False):
     stem.with_suffix('.build.stdout').write_bytes(result.stdout)
     stem.with_suffix('.build.stderr').write_bytes(result.stderr)
     try:
-        product = json.loads(result.stdout)
+        product = std_native.build_result(result.stdout)
     except ValueError:
         product = {'stopped': result.stderr.decode(errors='replace')}
     if result.returncode or not product.get('native'):

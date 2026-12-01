@@ -432,7 +432,7 @@ fn resident_server_keeps_the_served_set_over_its_memory_cap() {
         assert_eq!(status, Some(0), "{stdout}\n{stderr}");
         let report: serde_json::Value =
             serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("{e}: {stdout}\n{stderr}"));
-        let patched = report["native"]["reach"]["link_patched"].as_u64();
+        let patched = report["result"]["native"]["reach"]["link_patched"].as_u64();
         let program = std::fs::read(directory.join("program")).unwrap();
         let ran = std::process::Command::new(directory.join("program"))
             .output()

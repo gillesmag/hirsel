@@ -80,8 +80,7 @@ def main():
                 sample = measurement.sample(['taskset', '-c', '16', *command], args.out / f'{stage}-{side}')
             if side == 'hirsel':
                 try:
-                    product = json.loads((args.out / f'{stage}-{side}/stdout').read_text())
-                    if stage == 'check': product = product['result']
+                    product = json.loads((args.out / f'{stage}-{side}/stdout').read_text())['result'] or {}
                     if not product.get('accepted'): sample['status'] = 'refused-or-incomplete'
                     if stage != 'check' and not product.get('native'): sample['status'] = 'no-native-product'
                 except ValueError: sample['status'] = 'invalid-product-output'

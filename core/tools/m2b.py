@@ -153,7 +153,7 @@ def build(compiler, runtime, cc, manifest_file, entry, engine, scratch, spool=No
     (scratch / f'build-{engine}.json').write_bytes(result.stdout)
     if result.returncode:
         try:
-            product = json.loads(result.stdout)
+            product = json.loads(result.stdout)['result'] or {}
             stops = [*product.get('diagnostics', []), *product.get('incomplete', [])]
             reason = '; '.join(f"{d.get('rule', 'gap')} {d['primary']['module']} {d['primary']['span']}: {d['message']}"
                                for d in stops[:3]) or product.get('stopped') or 'no diagnostic'
@@ -198,7 +198,7 @@ def mixed_store(args, entry, selected, scratch, cases, with_probe):
     binary, stop = build(args.compiler, args.runtime, args.cc, manifest_file, entry, 'cranelift', shared)
     if stop:
         return [f'mixed second build: {stop}']
-    second = json.loads((shared / 'build-cranelift.json').read_text())
+    second = json.loads((shared / 'build-cranelift.json').read_text())['result']
     counts = (second['rechecked'], second['native']['compiled'])
     if counts != (spec['rechecked'], spec['compiled']):
         failures.append(f"mixed second build rechecked {counts[0]} and compiled {counts[1]}, "

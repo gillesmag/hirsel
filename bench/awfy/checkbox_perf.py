@@ -43,7 +43,7 @@ def prepare(out, artifacts, *, libraries=ROOT / "core"):
              ROOT / "tools/buck2/toolchains/llvm-files/bin/hirsel-clang", "--json"]
     with (out / "build.json").open("wb") as log:
         executable = qualify.build(artifacts["compiler"], out, libraries, prefix=(CAP,), flags=flags, stdout=log)
-    verdict = json.loads((out / "build.json").read_text())
+    verdict = json.loads((out / "build.json").read_text())["result"]
     if not verdict["accepted"] or not verdict["native"]["linked"] or verdict.get("stopped"):
         raise ValueError("Checkbox shipping image was refused")
     sdk = qualify.generate(artifacts["compiler"], executable, out)

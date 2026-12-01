@@ -167,7 +167,7 @@ def collect_pass_costs(args, directory, command, exe, ld):
 
 
 def checked(directory, evidence, executable, fixture, env):
-    report = receipt.read(evidence / "build.json")
+    report = receipt.read(evidence / "build.json")["result"] or {}
     if report.get("accepted") is not True or report.get("stopped") or not report["native"]["linked"]:
         raise ValueError(f"{directory}: cold build did not link")
     shutil.copyfile(fixture, directory / "fixture.json")

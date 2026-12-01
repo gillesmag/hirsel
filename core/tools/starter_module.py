@@ -35,7 +35,7 @@ def main(backend, reservation_kib):
         if build.returncode:
             print(audit.read_text(), file=sys.stderr)
             raise subprocess.CalledProcessError(build.returncode, command)
-        if not (work / "place.mod").stat().st_size or not json.loads(audit.read_text())["native"]["placement"]["roots"]:
+        if not (work / "place.mod").stat().st_size or not json.loads(audit.read_text())["result"]["native"]["placement"]["roots"]:
             raise AssertionError(f"{backend} build produced an empty module or placement")
         if peak > reservation_kib:
             raise AssertionError(f"{backend} starter used {peak} KiB, reserved {reservation_kib} KiB")

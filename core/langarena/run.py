@@ -208,9 +208,7 @@ def build_samples(args):
             result = _measure.sample(command, directory)
         result['directory'] = str(result['directory'])
         if hirsel and result['status'] == 'ok':
-            value = json.loads((directory / 'stdout').read_text())
-            if command[1] == 'check':
-                value = value['result']
+            value = json.loads((directory / 'stdout').read_text())['result'] or {}
             result['rechecked'] = value.get('rechecked')
             result['source_bytes'] = value.get('source_bytes')
             result['files'] = value.get('files')

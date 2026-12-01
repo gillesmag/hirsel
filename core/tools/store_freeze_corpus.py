@@ -161,7 +161,7 @@ def freeze(args):
         built = subprocess.run(cmd, env=env, capture_output=True, text=True)
         if built.returncode:
             raise RuntimeError(f'freeze build failed ({built.returncode}):\n{built.stdout}\n{built.stderr}')
-        report = json.loads(built.stdout)
+        report = json.loads(built.stdout)['result'] or {}
         if not report.get('accepted') or not report.get('native', {}).get('linked'):
             raise RuntimeError(f'freeze build rejected:\n{built.stdout}')
         ran = subprocess.run([str(exe)], env=env, capture_output=True, text=True, timeout=300)

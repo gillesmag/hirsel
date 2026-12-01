@@ -18,7 +18,7 @@ write_json = receipt.write
 
 
 def accepted(path):
-    result = receipt.read(path)
+    result = receipt.read(path)["result"] or {}
     if result.get("accepted") is not True or result.get("stopped"):
         raise ValueError(f"build not accepted: {path}")
 

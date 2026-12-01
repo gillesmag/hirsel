@@ -78,9 +78,7 @@ def native_provenance(command, manifest, *, cwd=None):
 
 
 def hirsel_build_evidence(path, check, manifest, image, cwd):
-    report = json.loads(path.read_text())
-    if check:
-        report = report["result"]
+    report = json.loads(path.read_text())["result"]
     ok = (report["accepted"] is True and report["stopped"] is None
           and not any(report[key] for key in ("diagnostics", "incomplete", "resources")))
     if check:
@@ -141,7 +139,7 @@ def native_objects(package_store):
 
 
 def write_native_report(binary, stdout, provenance, *, path=None):
-    report = json.loads(stdout)
+    report = json.loads(stdout)["result"]
     report["measurement"] = provenance | {"image_sha256": sha256(binary)}
     target = path if path is not None else binary.with_name(f"{binary.name}-build.json")
     target.write_text(json.dumps(report) + "\n")

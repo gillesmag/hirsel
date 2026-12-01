@@ -63,7 +63,7 @@ def observed(args, inputs, entry, label, backend, expected, directory=None):
     stem.with_suffix('.build.stderr').write_bytes(built.stderr)
     row = dict(test=label, backend=backend, status='not-run', **args.identity)
     try:
-        product = json.loads(built.stdout)
+        product = std_native.build_result(built.stdout)
     except ValueError:
         product = {'stopped': built.stderr.decode(errors='replace')}
     if built.returncode or not product.get('native'):

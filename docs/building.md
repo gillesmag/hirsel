@@ -185,7 +185,8 @@ default to the current directory. `new` creates a runnable `main`, a test and it
 limit in `hirsel.hcfg`. With `--lib` it also creates `lib.hirsel`.
 `hirsel check DIR` checks every definition and declaration in it; `--json` prints one
 versioned document whose `result` holds the outcome, diagnostics, incomplete features, and
-resource refusals. `hirsel fix DIR` applies the diagnostics' safe fixes and checks again. When the compiler refuses
+resource refusals; `hirsel build DIR --json` prints the same document with the build's `native`
+output added. `hirsel fix DIR` applies the diagnostics' safe fixes and checks again. When the compiler refuses
 code it prints a short rule code; `hirsel explain RULE` prints the rule and a refused
 example, and `hirsel explain --list` lists them all.
 
@@ -364,6 +365,6 @@ When a program exceeds an implementation ceiling — parser or resolver nesting 
 64-bit native layout range, or the per-build monomorphized instance limit (65,536 by
 default) — `hirsel check` and `hirsel build` report a resource refusal ([program limits](spec/programs.md))
 and exit **2** (rule refusals exit **1**). In `--json` mode these appear under the
-`resources` array as `{primary, message}`. See
+document's `result.resources` array as `{primary, message}`. See
 [internal compiler limits](internal/compiler-limits.md) for parser guard and stack-budget
 details.

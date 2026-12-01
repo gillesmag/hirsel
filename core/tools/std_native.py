@@ -29,7 +29,7 @@ from std_contracts import (Contract, discover, evaluator_meter, host_parameter, 
                            native_meter, reached_sites, test_module, contract_dir_fixture, native_compiler_contract)
 from case_progress import Case
 # library_sources and wait_load are re-exported for the bench scripts.
-from contract_exec import Evaluator, first_stop, library_sources, native_build, source_manifest, wait_load  # noqa: F401
+from contract_exec import Evaluator, build_result, first_stop, library_sources, native_build, source_manifest, wait_load  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -716,7 +716,7 @@ def run(root, compiler, runtime, contracts, engines, output, owners, cc=None, ti
                                              scratch / 'revision-program', limit=case.root_limit, grants=grants,
                                              cc=cc, cwd=host, progress=progress)
                         try:
-                            product = json.loads(built.stdout)
+                            product = build_result(built.stdout)
                         except ValueError:
                             product = {}
                         native_revision = (product.get('native') or {}).get('revision')

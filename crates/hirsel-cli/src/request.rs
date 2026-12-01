@@ -440,10 +440,7 @@ fn run_compiler_request(
             )?;
         }
         if json {
-            println!(
-                "{}",
-                serde_json::json!({ "accepted": true, "native": product })
-            );
+            release::built(&product);
         } else {
             println!("built {}", product.executable.display());
         }

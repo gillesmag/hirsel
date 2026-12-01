@@ -121,7 +121,7 @@ def suite_edit(compiler, runtime, out, tools, profile_front=False, prepare=True)
                      for path in (stdout, stderr)]
             raise ValueError(f'suite {tag}: exit {result.returncode}\n' + '\n'.join(tails))
         metrics = request_cost.stamp_metrics(out / (tag + '.metrics.json'), tools)
-    result = read_json(out / 'edit.log')
+    result = read_json(out / 'edit.log')['result'] or {}
     if not result.get('accepted') or result['rechecked'] != 1:
         raise ValueError(f'suite edit must check exactly one body: {result}')
     # B2: an unchanged body keeps its recorded key; only the edited body's is derived.
