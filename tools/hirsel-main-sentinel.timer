@@ -1,9 +1,9 @@
 [Unit]
-Description=Check main's compile state a minute after the last check ended
+Description=Check main's compile state twenty seconds after the last check ended
 
 [Timer]
 OnActiveSec=5s
-OnUnitInactiveSec=60s
+OnUnitInactiveSec=20s
 AccuracySec=1s
 Unit=hirsel-main-sentinel.service
 

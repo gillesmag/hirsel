@@ -18,7 +18,10 @@ loader.exec_module(entry)
 
 
 class Tree(entry.Checkout):
+    builds = 0
+
     def build(self, prepared, targets=None):
+        self.builds += 1
         broken = [name for name in ('lib', 'other') if 'BROKEN' in (self.root / name).read_text()]
         return ('red', [f'Action failed: {broken[0]}'], ['//:' + broken[0]], prepared) if broken else ('green', [], [], prepared)
 
@@ -63,6 +66,14 @@ class Cycle(unittest.TestCase):
         self.sentinel.tick(self.tree.git('rev-parse', entry.MAIN))
         return json.loads((self.share / 'state.json').read_text())
 
+    def settle(self):
+        """Cycles until the head is green or its first red commit is known."""
+        for _ in range(12):
+            state = self.tick()
+            if state['state'] == 'green' or state['first_red_sha']:
+                return state
+        self.fail(f'no verdict after 12 cycles: {state}')
+
     def main(self):
         self.git('fetch', '-q', 'origin', 'main')
         return self.git('rev-parse', 'FETCH_HEAD')
@@ -81,7 +92,7 @@ class Cycle(unittest.TestCase):
         offender = self.commit('break', lib='one\nBROKEN\nthree\n')
         for index in range(2):
             last = self.commit(f'after {index}', notes=f'after {index}\n')
-        state = self.tick()
+        state = self.settle()
         self.assertEqual((state['state'], state['first_red_sha'], state['sha']), ('red', offender, last))
         self.assertEqual(self.at_main('lib'), 'one\ntwo\nthree')
         self.assertEqual(self.at_main('notes'), 'after 1')
@@ -97,9 +108,11 @@ class Cycle(unittest.TestCase):
         offender = self.commit('break', lib='one\nBROKEN\nthree\n')
         for index in range(6):
             head = self.commit(f'after {index}', notes=f'after {index}\n')
-        state = self.tick()
+        # A cycle judges the head and takes one search step, so a moving main is rebuilt soon.
+        self.assertEqual((self.tick()['sha'], self.tree.builds), (head, 2))
+        state = self.settle()
         self.assertEqual((state['state'], state['first_red_sha']), ('red', offender))
-        self.assertEqual(self.git('rev-parse', state['last_green_sha']), self.git('rev-parse', offender + '^'))
+        self.assertIsNone(state['last_green_sha'])
         self.assertEqual(self.main(), head)
         # Still red on a later head: the same first red, and still no revert.
         later = self.commit('later', notes='later\n')
@@ -110,7 +123,7 @@ class Cycle(unittest.TestCase):
         self.tick()
         offender = self.commit('break', lib='one\nBROKEN\nthree\n')
         head = self.commit('edit the same line', lib='one\nBROKEN again\nthree\n')
-        state = self.tick()
+        state = self.settle()
         self.assertEqual((state['state'], state['first_red_sha']), ('red', offender))
         self.assertEqual((self.main(), self.alerts()), (head, ['revert-conflict']))
         self.assertEqual(self.tree.git('status', '--porcelain'), '')
@@ -128,7 +141,7 @@ class Cycle(unittest.TestCase):
         self.git('commit', '-qa', '--amend', '--no-edit')
         self.git('push', '-q', 'origin', 'HEAD:main')
         head = self.git('rev-parse', 'HEAD')
-        state = self.tick()
+        state = self.settle()
         self.assertEqual((state['state'], state['first_red_sha']), ('red', head))
         self.assertEqual((self.main(), self.alerts()), (head, ['revert-of-revert']))
 
@@ -136,7 +149,7 @@ class Cycle(unittest.TestCase):
         self.tick()
         offender = self.commit('break', lib='one\nBROKEN\nthree\n')
         head = self.commit('break again', other='BROKEN\n')
-        state = self.tick()
+        state = self.settle()
         self.assertEqual((state['state'], state['first_red_sha']), ('red', offender))
         self.assertEqual((self.main(), self.alerts()), (head, ['revert-still-red']))
         self.assertEqual(self.tree.git('rev-parse', 'HEAD'), head)

@@ -12,7 +12,7 @@ A cycle fetches origin/main into one fixed checkout (CHECKOUT). When main has
 moved it prepares the checkout if its generated inputs are stale and builds
 TARGET, plus the `[check]` output of every first-party Rust library and binary
 (test harnesses and feature variants included), on the pool with nothing
-materialized. The result goes to STATE, replaced atomically:
+materialized. The result goes to STATE (`state.json` in SHARE), replaced atomically:
 
     {sha, state: green|red|unknown, checked_at, last_green_sha, first_red_sha, errors}
 
@@ -21,18 +21,22 @@ network, preparation) is `unknown` and closes nothing. `checked_at` is renewed
 every cycle, so an old one means the sentinel is not running.
 
 The land script (hirsel-briefs/tools/land-main.sh) reads STATE and refuses to
-push while it says red, unless the pushed commit reverts `first_red_sha` or
-`HIRSEL_LAND_FIX` names it.
+push while it says red with a `last_green_sha`, unless the pushed commit reverts
+`first_red_sha` or `HIRSEL_LAND_FIX` names it. `last_green_sha` is the last head
+of main this sentinel built green, so a main it has only ever seen red closes
+nothing.
 
-On a new red the sentinel finds `first_red_sha` by bisecting the commits since
-the last green it built. With no such green (a first run on a red main) it
-steps back from the head, doubling, through at most BOOTSTRAP commits.
+A cycle builds a head it has not judged, then takes at most one step of the
+search for `first_red_sha`: a bisection of the commits since `last_green_sha`,
+or, with no such green, steps back from the head, doubling, through at most
+BOOTSTRAP commits. Verdicts are kept between cycles, so a moving main delays the
+search but never the head's own verdict.
 
 The revert is armed only by a green build of main's own head. Then, on red, the
 sentinel reverts `first_red_sha` on main's head, rebuilds what failed and lands
 the revert through the land script. One commit, once: a conflict, an offender
 that is itself a revert, or a rebuild that is not green leaves the tree closed
-and writes an alert (the journal and ALERTS). The next green arms it again.
+and writes an alert (the journal and `alerts.log` beside STATE). The next green arms it again.
 
 Operator settings: HIRSEL_MAIN_SENTINEL_AGGREGATE=off drops the Rust aggregate,
 HIRSEL_MAIN_SENTINEL_REVERT=off records and closes without reverting.
@@ -143,27 +147,40 @@ class Checkout:
                 return [f"{script} exited {done.returncode}"] + done.stdout.splitlines()[-19:]
         return None
 
-    def targets(self):
-        """What a cycle builds: the toolchain, and each first-party Rust crate checked."""
+    def aggregate(self):
+        """Each first-party Rust crate, test harness and feature variant, checked without linking."""
         if os.environ.get("HIRSEL_MAIN_SENTINEL_AGGREGATE") == "off":
-            return [TARGET]
+            return []
         listed = subprocess.run([str(self.root / ".buck2/bin/buck2"), "uquery", AGGREGATE], cwd=self.root,
                                 capture_output=True, text=True)
         if listed.returncode:
             return None
-        return [TARGET] + [f"{name.removeprefix('root')}[check]" for name in listed.stdout.split()]
+        return [f"{name.removeprefix('root')}[check]" for name in listed.stdout.split()]
 
     def build(self, prepared, targets=None):
-        """Build this tree: (`green`|`red`|`unknown`, errors, failed targets, prepared commit)."""
-        head = self.git("rev-parse", "HEAD")
+        """Build this tree: (`green`|`red`|`unknown`, errors, failed targets, prepared commit).
+        Without `targets`, the toolchain and then, when that is green, the Rust aggregate.
+        `self.took` holds the seconds each step took."""
+        head, self.took = self.git("rev-parse", "HEAD"), {}
+        started = time.monotonic()
         if self.stale(prepared):
             failed = self.prepare()
+            self.took["prepare"] = round(time.monotonic() - started)
             if failed:
                 return "unknown", failed, [], None
             prepared = head
-        targets = targets or self.targets()
-        if targets is None:
-            return "unknown", ["buck2 uquery of the Rust aggregate failed"], [], prepared
+        for name, group in ((("given", targets),) if targets else (("toolchain", [TARGET]), ("aggregate", None))):
+            started = time.monotonic()
+            group = self.aggregate() if group is None else group
+            if group is None:
+                return "unknown", ["buck2 uquery of the Rust aggregate failed"], [], prepared
+            state, errors, failed = self.buck(group) if group else ("green", [], [])
+            self.took[name] = round(time.monotonic() - started)
+            if state != "green":
+                return state, errors, failed, prepared
+        return "green", [], [], prepared
+
+    def buck(self, targets):
         self.scratch.mkdir(parents=True, exist_ok=True)
         report, arguments = self.scratch / "report.json", self.scratch / "targets"
         report.unlink(missing_ok=True)
@@ -172,14 +189,14 @@ class Checkout:
                                "--console", "simple", "--build-report", str(report), f"@{arguments}"],
                               cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if done.returncode == 0:
-            return "green", [], [], prepared
+            return "green", [], []
         record = read_json(report)
         # The report names a target without the `[check]` it was asked for.
         red = {name.removeprefix("root") for name, result in record.get("results", {}).items()
                if result.get("success") != "SUCCESS"}
         failed = [target for target in targets if target.split("[")[0] in red]
         compile_red = done.returncode == 3 and record.get("error_category") == "USER" and "Action failed" in done.stdout
-        return ("red" if compile_red else "unknown"), first_errors(done.stdout), failed, prepared
+        return ("red" if compile_red else "unknown"), first_errors(done.stdout), failed
 
 
 def land_script(root):
@@ -216,48 +233,49 @@ class Sentinel:
         state, errors, failed, prepared = self.checkout.build(self.work.get("prepared"), targets)
         if prepared != self.work.get("prepared"):
             self.remember(prepared=prepared)
+        took = ", ".join(f"{name} {seconds} s" for name, seconds in getattr(self.checkout, "took", {}).items())
+        self.journal(f"{self.checkout.git('rev-parse', '--short=8', 'HEAD')} is {state}" + (f" ({took})" if took else ""))
         return state, errors, failed
 
     # The cycle ---------------------------------------------------------------
 
     def tick(self, head):
+        """One cycle: build a head not yet judged, then take at most one step of the
+        search for the first red commit, so a moved main is never left unbuilt for
+        longer than two builds."""
         git = self.checkout.git
         before = read_json(self.state_path)
         last_green = before.get("last_green_sha")
         if last_green and git("merge-base", "--is-ancestor", last_green, head, check=False).returncode:
             last_green = None
-        same = before.get("sha") == head
-        if same and before.get("state") == "green":
+        if before.get("sha") == head and before.get("state") == "green":
             self.record(head, "green", head, None, [])
             return
-        if same and before.get("state") == "red" and before.get("first_red_sha"):
-            self.record(head, "red", last_green, before["first_red_sha"], before.get("errors", []))
-            return
-        if same and before.get("state") == "red":
-            errors, failed = before.get("errors", []), self.work.get("failed", [])
+        if before.get("sha") == head and before.get("state") == "red":
+            errors, first_red = before.get("errors", []), before.get("first_red_sha")
+            if first_red:
+                self.record(head, "red", last_green, first_red, errors)
+                return
         else:
-            started = time.monotonic()
             state, errors, failed = self.build(head)
-            self.journal(f"{head[:8]} is {state} after {time.monotonic() - started:.0f} s")
             if state == "green":
-                self.remember(armed=True, failed=[])
+                self.remember(armed=True, failed=[], verdicts={})
                 self.record(head, "green", head, None, [])
                 return
             if state == "unknown":
                 self.record(head, "unknown", last_green, None, errors)
                 return
+            self.remember(failed=failed)
             carried = before.get("first_red_sha") if before.get("state") == "red" else None
             if carried and git("merge-base", "--is-ancestor", carried, head, check=False).returncode == 0:
                 # Still red since an earlier cycle: the first red stands and nothing is reverted twice.
                 self.record(head, "red", last_green, carried, errors)
                 return
-            self.remember(failed=failed)
-            self.record(head, "red", last_green, None, errors)  # Close the tree before bisecting.
-        first_red, green = self.first_red(last_green, head)
+            self.record(head, "red", last_green, None, errors)  # Known red before the search goes on.
+        first_red = self.search(last_green, head)
         self.checkout.at(head)
-        self.record(head, "red", green or last_green, first_red, errors)
+        self.record(head, "red", last_green, first_red, errors)
         if first_red is None:
-            self.alert("no-first-red", f"main is red at {head[:8]} and no first red commit was found", head)
             return
         self.journal(f"first red commit is {first_red[:8]}")
         if not self.work.get("armed"):
@@ -267,41 +285,39 @@ class Sentinel:
         if os.environ.get("HIRSEL_MAIN_SENTINEL_REVERT") == "off":
             self.alert("revert-off", f"{first_red[:8]} broke main; reverting is switched off", head, first_red)
             return
-        self.revert(first_red, failed)
+        self.revert(first_red, self.work.get("failed"))
 
-    def first_red(self, green, head):
-        """The first commit of `green..head` that builds red, and the green before it.
-        Without a green, step back from `head` to find one."""
+    def search(self, green, head):
+        """One step towards the first red commit of `green..head`; the commit once it is
+        known. Verdicts are kept between cycles, so the search survives a moving head.
+        Without a green (a main first seen red), step back from `head`, doubling."""
         git = self.checkout.git
-
-        def is_red(commit):
-            state, _, _ = self.build(commit, self.work.get("failed") or None)
-            self.journal(f"bisect: {commit[:8]} is {state}")
-            return {"red": True, "green": False}.get(state)
-
-        if green is None:
+        if green:
+            back = git("rev-list", "--first-parent", f"{green}..{head}").split() + [green]
+        else:
             back = git("rev-list", "--first-parent", f"--max-count={BOOTSTRAP + 1}", head).split()
-            red, step = 0, 1  # back[red] is the oldest commit known red.
-            while green is None:
-                probe = min(red + step, len(back) - 1)
-                if probe == red:
-                    return None, None
-                verdict = is_red(back[probe])
-                if verdict is None:
-                    return None, None
-                if verdict:
-                    red, step = probe, step * 2
-                else:
-                    green, head = back[probe], back[red]
-        batch = git("rev-list", "--reverse", "--first-parent", f"{green}..{head}").split()
-        low, high = -1, len(batch) - 1  # batch[low] is green (or `green` itself), batch[high] is red.
-        while high - low > 1:
-            middle = (low + high) // 2
-            verdict = is_red(batch[middle])
-            if verdict is None:
-                return None, green
-            low, high = (low, middle) if verdict else (middle, high)
-        return batch[high], (batch[low] if low >= 0 else green)
+        known = {commit: verdict for commit, verdict in self.work.get("verdicts", {}).items() if commit in back}
+        known[head] = "red"
+        if green:
+            known[green] = "green"
+        stepped = False
+        while True:
+            first_green = next((index for index, commit in enumerate(back) if known.get(commit) == "green"), None)
+            last_red = max(index for index in range(len(back) if first_green is None else first_green)
+                           if known.get(back[index]) == "red")
+            if first_green == last_red + 1:
+                self.remember(verdicts=known)
+                return back[last_red]
+            probe = (last_red + first_green) // 2 if first_green is not None else min(2 * last_red + 1, len(back) - 1)
+            if probe == last_red or stepped:
+                break  # No green within reach, or this cycle's step is taken.
+            state, _, _ = self.build(back[probe])
+            stepped = True
+            if state == "unknown":
+                break
+            known[back[probe]] = state
+        self.remember(verdicts=known)
+        return None
 
     # The revert --------------------------------------------------------------
 
@@ -342,6 +358,10 @@ def fixed_checkout():
     if not (path / ".git").exists():
         SHARE.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "-C", str(REPOSITORY), "worktree", "add", "--detach", str(path), "HEAD"], check=True)
+        # The unit runs this file from the checkout, so start it on main.
+        for command in (("fetch", "--quiet", "origin", f"+refs/heads/main:{MAIN}"),
+                        ("checkout", "--quiet", "--force", "--detach", MAIN)):
+            subprocess.run(["git", "-C", str(path), *command], check=True)
     return Checkout(path, Path(os.environ.get("TMPDIR") or "/dev/shm/hirsel-main-sentinel"))
 
 
