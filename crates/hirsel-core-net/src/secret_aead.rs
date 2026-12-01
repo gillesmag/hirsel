@@ -36,6 +36,21 @@ impl AeadAlg {
         self as u8
     }
 
+    /// The spelling in a policy's `aead(<alg>)`, `open(<alg>)` and `nonce(<alg>)`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ChaCha20Poly1305 => "chacha20-poly1305",
+            Self::Aes128Gcm => "aes128-gcm",
+            Self::Aes256Gcm => "aes256-gcm",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::ChaCha20Poly1305, Self::Aes128Gcm, Self::Aes256Gcm]
+            .into_iter()
+            .find(|alg| alg.name() == name)
+    }
+
     pub(super) fn algorithm(self) -> &'static aead::Algorithm {
         match self {
             Self::ChaCha20Poly1305 => &aead::CHACHA20_POLY1305,

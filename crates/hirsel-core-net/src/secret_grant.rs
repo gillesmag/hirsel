@@ -211,10 +211,14 @@ impl SecretUse {
     }
 }
 
-/// A Secret's authority (TLS-5, TLS-8): an exclusive packet-key import or a set of uses.
+/// A Secret's authority (TLS-5, TLS-8): an exclusive packet-key import, an
+/// exclusive sealed AEAD nonce, or a set of uses.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SecretPolicy {
     Import(ImportUse),
+    /// `nonce(<alg>)`: the secret is the `Sealed` nonce of the AEAD sink with
+    /// `<alg>`, and nothing else (TLS-5, sealed nonces).
+    Nonce(AeadAlg),
     Uses {
         send: Arc<[Pattern]>,
         uses: SecretUse,
@@ -239,6 +243,13 @@ impl SecretPolicy {
     pub fn parse(text: &str) -> Option<Self> {
         if let Some(import) = ImportUse::parse(text) {
             return Some(Self::Import(import));
+        }
+        if let Some(alg) = text
+            .strip_prefix("nonce(")
+            .and_then(|t| t.strip_suffix(')'))
+            .and_then(AeadAlg::from_name)
+        {
+            return Some(Self::Nonce(alg));
         }
         let mut send: Option<Box<[Pattern]>> = None;
         let mut uses = SecretUse::default();
@@ -303,28 +314,36 @@ impl SecretPolicy {
     pub fn import(&self) -> Option<ImportUse> {
         match self {
             Self::Import(import) => Some(*import),
-            Self::Uses { .. } => None,
+            Self::Nonce(_) | Self::Uses { .. } => None,
+        }
+    }
+
+    /// The algorithm whose sealed nonce this policy is: its one `nonce` use, alone.
+    pub fn nonce(&self) -> Option<AeadAlg> {
+        match self {
+            Self::Nonce(alg) => Some(*alg),
+            Self::Import(_) | Self::Uses { .. } => None,
         }
     }
 
     /// The `tls_send` patterns (TLS-3 syntax).
     pub fn send(&self) -> &[Pattern] {
         match self {
-            Self::Import(_) => &[],
+            Self::Import(_) | Self::Nonce(_) => &[],
             Self::Uses { send, .. } => send,
         }
     }
 
     pub fn shared_send(&self) -> Arc<[Pattern]> {
         match self {
-            Self::Import(_) => Arc::from([]),
+            Self::Import(_) | Self::Nonce(_) => Arc::from([]),
             Self::Uses { send, .. } => Arc::clone(send),
         }
     }
 
     pub fn uses(&self) -> SecretUse {
         match self {
-            Self::Import(_) => SecretUse::default(),
+            Self::Import(_) | Self::Nonce(_) => SecretUse::default(),
             Self::Uses { uses, .. } => *uses,
         }
     }
@@ -406,6 +425,7 @@ impl SecretPolicy {
     pub fn intersect(&self, requested: &Self) -> Option<Self> {
         match (self, requested) {
             (Self::Import(a), Self::Import(b)) if a == b => Some(Self::Import(*a)),
+            (Self::Nonce(a), Self::Nonce(b)) if a == b => Some(Self::Nonce(*a)),
             (
                 Self::Uses { send, uses, redact },
                 Self::Uses {
@@ -436,6 +456,7 @@ impl SecretPolicy {
     pub fn within(&self, bound: &Self) -> bool {
         match self {
             Self::Import(import) => bound.import() == Some(*import),
+            Self::Nonce(alg) => bound.nonce() == Some(*alg),
             Self::Uses { send, uses, .. } => {
                 bound.uses().permits(*uses)
                     && self.redact().is_none_or(|max| bound.redact() == Some(max))
@@ -449,6 +470,7 @@ impl SecretPolicy {
     pub fn text(&self) -> String {
         let (patterns, uses) = match self {
             Self::Import(import) => return import.text(),
+            Self::Nonce(alg) => return format!("nonce({})", alg.name()),
             Self::Uses { send, uses, .. } => (send, uses),
         };
         let mut words = Vec::new();
@@ -586,7 +608,7 @@ impl<'a> SecretSource<'a> {
 }
 
 impl SecretGrant {
-    pub const SYNTAX: &str = "expected --grant 'Secret:<parameter>=env:VAR|file:PATH|dotenv:PATH#NAME <uses>', <uses> being tls_send(<patterns>), tls_serve, mac, verify, kdf, digest, sign(<alg>), aead(<alg>), open(<alg>), wrap, redact(<max bytes>), srtp_import(<dir>), traffic_import(<dir>), sframe_import(receive|send,<kid>,<bits>) or mtls_client_id separated by spaces, with 'to <patterns>' for tls_send(<patterns>)";
+    pub const SYNTAX: &str = "expected --grant 'Secret:<parameter>=env:VAR|file:PATH|dotenv:PATH#NAME <uses>', <uses> being tls_send(<patterns>), tls_serve, mac, verify, kdf, digest, sign(<alg>), aead(<alg>), open(<alg>), nonce(<alg>), wrap, redact(<max bytes>), srtp_import(<dir>), traffic_import(<dir>), sframe_import(receive|send,<kid>,<bits>) or mtls_client_id separated by spaces, with 'to <patterns>' for tls_send(<patterns>)";
 
     pub fn logical_size(patterns: &[Pattern], len: u64) -> Option<u64> {
         Pattern::list_bytes(patterns)

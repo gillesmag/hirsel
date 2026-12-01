@@ -46,6 +46,9 @@ fn kd2_wycheproof() -> u64 {
 // KD2's floor. Review 2452's short-child read: a 1-byte child's tag gives OKM[0] in at most
 // 256 guesses. Lengths 1 and 15 are Invalid; 16 issues, its tag Python's hmac.digest keyed
 // by RFC 5869 A.1's OKM[0..16] (3cb25f25faacd57a90434f64d0362f2a).
+// TLS-5 sealed nonces: only a stand-alone `nonce(<alg>)` use lifts the floor, and only to
+// 12 bytes. 12 bytes under `mac`, 11 and 16 under `nonce(aes128-gcm)`, `nonce(aes128-gcm) mac`
+// at 12 and 16, and a `nonce` child of `derive_hmac_sha256` are Invalid.
 // expect: run kd2_length_floor() = true
 fn kd2_length_floor() -> bool {
     let one = matches_hkdf(
@@ -61,7 +64,30 @@ fn kd2_length_floor() -> bool {
         b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c",
         b"\xf0\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9", 16,
         b"\x49\x85\xc8\xc8\x82\x89\xf0\xe7\x1d\x31\x73\xa3\xfb\xd4\xeb\xd2\xc7\x07\x65\x94\x3e\xa6\x4b\x4c\x18\xcf\xe8\x7a\x50\x45\xc9\x6a")
-    one && fifteen && sixteen
+    one && fifteen && sixteen && derives(12, "nonce(aes128-gcm)") == 0 && derives(12, "mac") == 1 &&
+        derives(11, "nonce(aes128-gcm)") == 1 && derives(16, "nonce(aes128-gcm)") == 1 && derives(
+        12, "nonce(aes128-gcm) mac") == 1 && derives(16, "nonce(aes128-gcm) mac") == 1 &&
+        hmac_nonce_is_invalid()
+}
+
+// 0 when the HKDF child issues, 1 when it is Invalid, 2 otherwise.
+fn derives(len: u64, uses: String) -> u64 {
+    let ikm = b"\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b"
+    let parent = result.unwrap(secret.seal(take ikm, "kdf"))
+    match secret.derive_hkdf_sha256(parent, b"salt", b"info", len, uses) {
+        Ok(_) => 0,
+        Error(Invalid) => 1,
+        _ => 2
+    }
+}
+
+fn hmac_nonce_is_invalid() -> bool {
+    let ikm = b"\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b"
+    let parent = result.unwrap(secret.seal(take ikm, "kdf"))
+    match secret.derive_hmac_sha256(parent, b"", b"x", "nonce(aes128-gcm)") {
+        Error(Invalid) => true,
+        _ => false
+    }
 }
 
 // KD1. Python hmac.digest keyed by the published RFC 5869 A.1–A.3 OKMs.
