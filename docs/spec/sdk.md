@@ -62,7 +62,8 @@ transact entries) appear under `call`; queries appear under `subscribe` and
 
 For a same-origin browser connection, `openPlace(path, options)` in `place.js`
 returns every namespace from `bind` together with `http`, `observe`,
-`whenReady` and `close`.
+`whenReady` and `close`. Under the [offline queue](#offline-queue) it also
+returns `whenOpen`, `pending` and `acknowledge`.
 It accepts the same options as `Client.open`, including `socket`, with browser
 storage, the generated bindings and same-origin endpoints supplied by default.
 
@@ -103,6 +104,8 @@ The pending budget refuses excess calls with `ClientError('CallQueueFull')`.
 Before Ready, a call's deadline starts at submission. It uses the call's
 `deadlineMs` or [the client default](../operator-settings.md#client-call-deadline-ms).
 A call that expires before it can dispatch resolves with `Refused(Deadline)`.
+Under the [offline queue](#offline-queue) the client default applies to compute,
+granted, query, room and event calls only, and a transact call waits in storage.
 
 ### Subscriptions
 
@@ -347,19 +350,57 @@ with `DispatchTime.now().uptimeNanoseconds / 1000`. The embedded Swift
 
 ### L3 reconciliation
 
-Use the `@hirsel/client/signals` adapter to project a pending intent over a
-subscription. Track the committed handle with `signals(client).track(handle,
-listener)`. Pass a pending call and a synchronous projection to
-`adapter.preview(call, projection)`. The projection can read, put or delete
-rows and set the value through the adapter. The generated ordered key codec
-gives a preview and its committed row the same key.
+*Not built: the preview registry and the projection of restored intents. The
+built adapter takes one projection per pending call.*
 
-The adapter runs projections in submission order. It can show a preview on
+Use the `@hirsel/client/signals` adapter to project pending intents over a
+subscription. Track the committed handle with `signals(client, options).track(handle,
+listener)`. Register one synchronous preview per transact entry in
+`options.previews`, keyed by the entry's stub path:
+
+```ts
+const view = signals(client, {
+  previews: {
+    'board.rename': (args, projection, live) => {
+      const cards = live(api.subscribeDecoded.board.cards(args.board));
+      const card = projection.get(cards, 'cards', args.id);
+      if (card) projection.put(cards, 'cards', args.id, {...card, title: args.title});
+    },
+  },
+  onError: error => console.error(error),
+});
+```
+
+A preview receives the intent's decoded arguments, the projection and `live`.
+The projection can read, put or delete rows and set the value, and it is the
+only way a preview reads. `live(handle)` names the tracked handle a preview
+touches: it returns the tracked handle with the same entry and arguments, or
+tracks the one given. The generated ordered key codec gives a preview and its
+committed row the same key. A preview is the only projection surface: the
+adapter takes no projection per call, and `Client.open` takes no optimistic
+option.
+
+The adapter projects every unsettled transact intent of a registered entry,
+including one restored from storage after a reload. It runs previews in queue
+order, and orders intents of different queues by submission. It restores a
+projection only when the stored intent's Caller is the session's and its entry
+identity and fingerprints equal the loaded binding's
+([CLIENT-SPEC §6](CLIENT-SPEC.md#6-pending-and-preview), "Preview"). An intent
+of an entry with no registered preview shows only as pending. A preview that
+throws is dropped for that intent and reported to `onError`.
+
+A preview may call a synchronous export of the Place's compute artifact
+([Freestanding compute bindings](#freestanding-compute-bindings)). When that
+export is the function the Place's transact entry calls, the preview and the
+commit run one checked function.
+
+The adapter can show a preview on
 the calling tick while an earlier storage write is blocked. When a Batch
 confirms a preview, the adapter applies the committed content and reconciles
 the pending call in the same observer turn. Equal encoded rows and values
 keep their references. Keep the committed handle to read the server image
-independently of the preview.
+independently of the preview. A preview over a restored image applies as over
+a current one, and the handle's `current()` stays false until its complete.
 
 A successful Fate can arrive before ordinary query content repairs. The
 adapter tracks the touched handles through their replacement images. Reset
@@ -549,7 +590,7 @@ filtered Observe reads and repro export. A listener that throws never
 interrupts delivery. Its error reaches the host as an uncaught error.
 
 Browser storage uses strict IndexedDB transactions and generation-scoped Web
-Locks. Node storage commits mutations by syncing checksummed WAL frames and
+Locks. [Storage records](#storage-records) gives the stores of both drivers. Node storage commits mutations by syncing checksummed WAL frames and
 uses exclusive filesystem claims for its leases. It replays complete frames
 after the checkpoint and ignores an incomplete tail. Compaction syncs the
 new checkpoint, atomically renames it over the WAL, and syncs the directory
@@ -604,7 +645,7 @@ Welcome names the same Caller: the client recovers the exact pending identity
 and resubscribes with fresh ids and complete images, as on any reconnect. A
 different Caller follows the Caller change rules above, and the anonymous
 issuer-1 reset to LocallyUnknown is unchanged. Calls queued in memory wait
-through `CredentialNeeded`.
+through `CredentialNeeded`, and so do stored intents.
 
 A watched binding's Caller can be revoked before any expiry (RUNNER-SPEC §3).
 The place then closes the socket with the private code 4402 `BindingRevoked`.
@@ -682,6 +723,95 @@ cancellation. A 401 or empty 503 recovers as above. It rejects with the client's
 if the shared credential recovery ends in `Unbound`. A Reset or a transport
 failure clears the image and resubscribes with jittered backoff. Each active
 SSE subscription holds one HTTP/1.1 connection for its current request.
+
+### Offline queue
+
+*Nothing in this section is built. The built client stores a recovered call
+when it dispatches it, gives a call submitted before Ready the client default
+deadline, and keeps images in memory.*
+
+[CLIENT-SPEC §6](CLIENT-SPEC.md#6-pending-and-preview) is the contract. This
+section gives its TypeScript surface.
+
+**Submission.** `api.call.<module>.<name>(args, options?)` of a transact entry
+writes the intent to storage and then returns its `PendingCall`. It is accepted
+in every connection state after `whenOpen()`, with or without a transport, and
+it is dispatched when the Place next names its Caller in a Welcome. There is
+no option that makes a transact call durable or exempts one. The options are:
+
+| Option | Meaning |
+| --- | --- |
+| `queue` | A string of 1 through 64 UTF-8 bytes naming the queue. The default is the client's one default queue. Calls of one queue run in submission order, one at a time. Calls of different queues are independent. Any other value throws `RangeError`. |
+| `deadlineMs` | Milliseconds from submission. An intent not dispatched by then ends with the local refusal `Deadline`, and its promise resolves `Refused(Deadline)`. With no `deadlineMs` a transact call has no deadline, and [`client.queue.age_ms`](../operator-settings.md#client-queue-age-ms) bounds its wait. |
+| `signal` | Aborting it before dispatch withdraws the intent: the client deletes it from storage and retains nothing. After dispatch it detaches the caller only, and the Fate is still published. |
+
+`ClientError('CallQueueFull')` refuses a call that would pass
+[`client.queue.intents_max`](../operator-settings.md#client-queue-intents-max) or
+[`client.queue.bytes_max`](../operator-settings.md#client-queue-bytes-max) for
+the session's Caller. Retained failures count, so the refusal persists until
+the application acknowledges them. A compute, granted, query, room or event
+call is never stored. It keeps the in-memory queue, the parallel dispatch and
+the [client default deadline](../operator-settings.md#client-call-deadline-ms).
+
+**Outcome.** While the page that submitted an intent lives, its promise
+resolves as for any call. After a reload the promise is gone, and the outcome
+arrives as a Fate under the same `intent` on `client.observe`. An intent whose
+Fate is anything but a returned `Ok` stays in storage with its argument bytes
+until `await client.acknowledge(intent)`, which rejects with
+`ClientError('NotRetained')` for any other intent. `client.pending()` lists
+the session Caller's intents in every connection state: each has `intent`,
+`queue`, `order`, `entry` and `phase`, and `client.pending('arguments')` adds
+the argument bytes. The phase is `Queued`, `Preparing`, `Persisted`, `Sent` or
+`Retained` with the outcome.
+
+**Open and Ready.** `client.whenOpen()` resolves when the stored installation,
+queues, retained failures and snapshot index are loaded. It never waits for a
+connection, and it rejects with `ClientError('StorageUnavailable')` when the
+storage driver cannot load them. `client.whenReady()` keeps its meaning, the
+first Welcome. Subscriptions and transact calls made between the two are held
+and stored.
+
+**Images.** With crash-durable storage, a query subscription whose image was
+stored reads `Ready` with that image as soon as it subscribes, and `current()`
+is false. `client.observe` reports the restored image as one Batch with
+`replaced: true` and no Fates. The first complete of the new instance replaces
+it whole and `current()` becomes true. A subscription with no stored image
+reads `Pending`, as it does online before its complete. Stored images are
+bounded by [`client.images.bytes_max`](../operator-settings.md#client-images-bytes-max)
+and belong to the last bound Caller only.
+
+**Other tabs.** Each client owns its queues, so two tabs that name the same
+queue do not order their calls against each other. A client that opens the
+installation adopts the queues of a tab that is gone, sends their intents in
+their stored order and publishes their Fates on its own `observe`.
+
+#### Storage records
+
+Browser storage is IndexedDB database `hirsel`, version 3, with three object
+stores. `state` holds the installation, the directory and one record per
+stream. `queue` holds one record per stored intent, keyed by queue and order.
+`images` holds one record per stored image. `RECOVERY_VERSION` is 7. Opening a
+database of any other version, version 2 included, fails with
+`Unsupported browser client storage version`, and the client moves no record
+from it. Each queue has a generation-scoped Web Lock beside the stream locks.
+A write that dispatches or settles an intent covers its `queue` record and its
+stream's `state` record in one strict transaction. Image writes use relaxed
+durability and never share a transaction with an intent.
+
+Node storage writes the same three record kinds as frames of its one WAL, and
+a checkpoint holds all three. Memory storage holds them for the life of the
+process. A custom storage driver implements all three or the client refuses
+it at open with `StorageUnavailable`.
+
+#### Adapters
+
+`openPlace` in `@hirsel/react` and `@hirsel/svelte` awaits `whenOpen()`, so a
+page renders from stored images and accepts transact calls with no connection.
+Both take the preview registry of [L3 reconciliation](#l3-reconciliation) and
+no other projection option. `useOutbox()` in React and the `outbox` rune in
+Svelte give `{pending, failed, acknowledge}`: `pending` lists the unsettled
+intents with their phases, `failed` lists the retained intents with their
+outcomes and decoded arguments, and `acknowledge(intent)` calls the client's.
 
 ## Calling an entry from the terminal
 

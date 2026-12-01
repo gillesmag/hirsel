@@ -346,8 +346,37 @@ def client_host_reference():
     for desc, key, default, maximum in re.findall(
             r"  // (.+)\n  '((?:host\.sdk|client\.call)\.[^']+)': \[(\d+), ([\w.]+)\]", sdk):
         add(key, "number", default, "The TypeScript client",
-            f"Accepts integers from 1 through `{maximum}`. {desc}")
+            f"Accepts integers from 1 through `{maximum}`. {desc}{UNBUILT_CLIENT_NOTES.get(key, '')}")
+    for key, default, maximum, desc in UNBUILT_CLIENT_SETTINGS:
+        add(key, "number", default, "The TypeScript client",
+            f"Accepts integers from 1 through `{maximum}`. {desc} "
+            "Not built: the client refuses this key as an unknown setting.")
     return "".join(rows).encode()
+
+
+# Settings docs/spec/CLIENT-SPEC.md section 6 specifies and sdk/client does not bind.
+# A row moves to clientFields in sdk/client/client-api.ts with the code that reads it.
+UNBUILT_CLIENT_SETTINGS = (
+    ("client.queue.intents_max", 1024, "4294967295",
+     "Stored transact intents one Caller can hold in one installation, counting waiting, sent and "
+     "retained intents. A transact call past it is refused with CallQueueFull and stores nothing."),
+    ("client.queue.bytes_max", 8388608, "Number.MAX_SAFE_INTEGER",
+     "Argument bytes of the stored transact intents one Caller can hold in one installation. "
+     "A transact call past it is refused with CallQueueFull and stores nothing."),
+    ("client.queue.age_ms", 604800000, "Number.MAX_SAFE_INTEGER",
+     "Milliseconds a stored transact intent can wait before the client sends it. The default is "
+     "7 days. An intent that reaches it unsent ends with the local refusal QueueAge."),
+    ("client.images.bytes_max", 67108864, "Number.MAX_SAFE_INTEGER",
+     "Bytes of query image snapshots one installation stores. A write past it evicts the "
+     "snapshot of the least recently published handle first, and an image larger than it is "
+     "not stored."),
+)
+UNBUILT_CLIENT_NOTES = {
+    "client.call.deadline_ms":
+        " Not built: the default wait applies to compute, granted, query, room and event calls "
+        "only. A transact call submitted before Ready is stored, takes no default deadline and "
+        "is bounded by `client.queue.age_ms`.",
+}
 
 
 def network_reference():
