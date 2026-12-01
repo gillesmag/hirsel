@@ -162,12 +162,20 @@ def check_compiler_metadata():
 
 
 def check_settings_reference():
-    """docs/operator-settings.md and docs/launch-settings.md match their declarations."""
-    toolchain = build_executable('root//:hirsel-toolchain')
-    runtime = build_executable('root//:core-driver-runtime-pic')
-    return subprocess.run([sys.executable, str(ROOT / 'core/tools/settings_reference.py'), '--check',
-                           '--compiler', str(toolchain / 'hirsel'), '--runtime', str(runtime)],
-                          cwd=ROOT).returncode
+    """docs/launch-settings.md matches the compiler; docs/operator-settings.md matches its declarations
+    whenever the change touches one of its inputs."""
+    sys.path.insert(0, str(ROOT / 'core/tools'))
+    import settings_reference
+    compiler = build_executable('root//:hirsel-cli-bin-hirsel')
+    command = [sys.executable, str(ROOT / 'core/tools/settings_reference.py'), '--check', '--compiler', str(compiler),
+               'launch']
+    env = dict(os.environ)
+    if changed_paths(*settings_reference.operator_inputs()):
+        runtime = build_executable('root//:core-driver-runtime-pic')
+        command.extend(('operator', '--runtime', str(runtime)))
+        # The bare driver links the probe with the prepared LLVM, not an installed toolchain's.
+        env['LLVM_SYS_231_PREFIX'] = str(ROOT / 'tools/buck2/toolchains/llvm-files')
+    return subprocess.run(command, cwd=ROOT, env=env).returncode
 
 
 def check_cases(paths):

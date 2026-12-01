@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Generate the references from the operator settings declarations."""
+"""Generate the references from the operator settings declarations.
+
+docs/operator-settings.md comes from the runner package's `runner.operator.reference()`, run on
+the source tree, and from the DECLARATIONS read here. docs/launch-settings.md is what the compiler
+prints for `hirsel settings describe launch`. Name the documents to write or check; the default
+is both."""
 import argparse
 import json
 import os
@@ -16,6 +21,46 @@ PROBE = """pub fn main(out: Stdout) -> Result[(), Exit] waits {
     Ok(())
 }
 """
+
+DECLARATIONS = (
+    "core/programs/dtls/admit.hirsel", "core/programs/dtls/endpoint.hirsel", "core/programs/dtls/records.hirsel",
+    "core/programs/fleet/compute_links.hirsel", "core/programs/fleet/links.hirsel",
+    "core/programs/fleet_kernel/types.hirsel", "core/programs/moq/settings.hirsel",
+    "core/programs/platform/local-shards.hirsel", "core/programs/platform/local.hirsel",
+    "core/programs/quic/admission.hirsel", "core/programs/quic/connection.hirsel", "core/programs/quic/mtu.hirsel",
+    "core/programs/registry/policy-schema.hirsel", "core/programs/rtp/profile.hirsel",
+    "core/programs/runner/runner-operate-http.hirsel", "core/programs/runner/runner-room-relay.hirsel",
+    "core/programs/runner/runner-trigger-context.hirsel", "core/programs/runner/schedule.hirsel",
+    "core/programs/search/search.hirsel", "core/programs/sframe/settings.hirsel", "core/programs/srtp/replay.hirsel",
+    "core/programs/store/store-api-limits.hirsel", "core/programs/store/store-limits.hirsel",
+    "core/programs/store/store-settings.hirsel", "core/programs/store/store-stream-slot.hirsel",
+    "core/programs/store/store-types.hirsel", "core/programs/turn/client.hirsel", "core/programs/turn/relay.hirsel",
+    "core/programs/webrtc_sfu/cascade/settings.hirsel", "core/programs/webrtc_sfu/peer_profile.hirsel",
+    "core/programs/webrtc_sfu/peer_repair.hirsel", "core/programs/webrtc_sfu/router_profile.hirsel",
+    "core/programs/webrtc_sfu/signal_funding.hirsel", "core/programs/webrtc_sfu/signal_timing.hirsel",
+    "core/programs/webtransport/endpoint.hirsel", "core/std/cred.hirsel", "core/std/http_client.hirsel",
+    "core/std/page.hirsel", "crates/hirsel-config-schema/schemas/host_v1.hirsel",
+    "crates/hirsel-config-schema/schemas/product_v1.hirsel", "crates/hirsel-core-ids/src/foreign_settings.rs",
+    "crates/hirsel-core-ids/src/prof_settings.rs", "crates/hirsel-core-layout/src/stack.rs",
+    "crates/hirsel-core-net/src/udp/send.rs", "crates/hirsel-sdk/src/swift/EmbeddedPlace.swift",
+    "sdk/client/client-api.ts",
+)
+
+
+def declaration(path):
+    """A declaration file; only DECLARATIONS may be read, so operator_inputs() stays exact."""
+    if path not in DECLARATIONS:
+        raise ValueError(f"{path} is not in settings_reference.DECLARATIONS")
+    return (ROOT / path).read_text()
+
+
+def operator_inputs():
+    """Every repository path docs/operator-settings.md is generated from, itself included."""
+    probe = inputs(ROOT, package="runner")
+    compiled = (Path(source["file"]).relative_to(ROOT).as_posix()
+                for package in probe["packages"] for source in package["sources"])
+    return sorted({"core/tools/settings_reference.py", "core/tools/std_native.py", "core/tools/store_tests.py",
+                   "docs/operator-settings.md", *DECLARATIONS, *compiled})
 
 
 def generate(compiler, runtime):
@@ -42,14 +87,13 @@ def generate(compiler, runtime):
 
 
 def store_reference():
-    store = ROOT / "core/programs/store"
-    source = (store / "store-settings.hirsel").read_text()
-    limits = (store / "store-api-limits.hirsel").read_text()
+    source = declaration("core/programs/store/store-settings.hirsel")
+    limits = declaration("core/programs/store/store-api-limits.hirsel")
     constants = dict(re.findall(r"^const (\w+): \w+ = (\d+)$", source, re.M))
-    for path in ("store-limits.hirsel", "store-types.hirsel"):
-        constants.update(re.findall(r"^pub const (\w+): u64 = (\d+)$", (store / path).read_text(), re.M))
+    for path in ("core/programs/store/store-limits.hirsel", "core/programs/store/store-types.hirsel"):
+        constants.update(re.findall(r"^pub const (\w+): u64 = (\d+)$", declaration(path), re.M))
     constants["VALUE_LIMIT"] = re.search(r"^pub const VALUE_MAX: u64 = (\d+)$",
-                                         (ROOT / "core/std/page.hirsel").read_text(), re.M)[1]
+                                         declaration("core/std/page.hirsel"), re.M)[1]
     constants["LIMIT_FRAME_ROOM"] = str(int(constants["FRAME_LIMIT"]) - int(constants["VALUE_LIMIT"]))
     sections = []
 
@@ -90,11 +134,11 @@ def store_reference():
     fields("Settings", "store")
     fields("PreviewSettings", "preview", "at admission or extension", required=True)
     fields("ArchiveExpirySettings", "archive", "when planning expiry", required=True)
-    stream = (ROOT / "core/programs/store/store-stream-slot.hirsel").read_text()
+    stream = declaration("core/programs/store/store-stream-slot.hirsel")
     service_open = "when opening a Bucket or sim journal service"
     fields("Batching", "host.journal.batching", service_open, declarations=stream)
     fields("StreamSettings", "host.stream", service_open, declarations=stream)
-    registry = (ROOT / "core/programs/registry/policy-schema.hirsel").read_text()
+    registry = declaration("core/programs/registry/policy-schema.hirsel")
     constants.update(re.findall(r"^pub const (\w+): u64 = (\d+)$", registry, re.M))
     fields("Registry", "host.registry", "at registry startup",
            declarations=registry, owner="Registry")
@@ -104,7 +148,7 @@ def store_reference():
 
 
 def store_tool_reference():
-    schema = (ROOT / "crates/hirsel-config-schema/schemas/product_v1.hirsel").read_text()
+    schema = declaration("crates/hirsel-config-schema/schemas/product_v1.hirsel")
     record = schema.split("pub type StoreTool: codec {", 1)[1].split("}", 1)[0]
     description, field, kind, default = re.fullmatch(
         r"\s*/// ([^\n]+)\n\s*(\w+): (\w+) = (\d+),\s*", record).groups()
@@ -116,7 +160,7 @@ def store_tool_reference():
 
 
 def stack_reserve_reference():
-    source = (ROOT / "crates/hirsel-core-layout/src/stack.rs").read_text()
+    source = declaration("crates/hirsel-core-layout/src/stack.rs")
     shift = re.search(r"^pub const RESERVATION: u64 = (\d+) << 20;$", source, re.M)
     if not shift:
         raise ValueError("stack.rs no longer declares RESERVATION in MiB")
@@ -131,7 +175,7 @@ def stack_reserve_reference():
 
 
 def local_reference():
-    source = (ROOT / "core/programs/platform/local.hirsel").read_text()
+    source = declaration("core/programs/platform/local.hirsel")
     record = source.split("pub type Settings: send {", 1)[1].split("}", 1)[0]
     rows = []
     description = []
@@ -155,7 +199,7 @@ def local_reference():
 
 
 def record_reference(path, record_name, prefix, owner, boundary="at open", qualified=None, supplied=None):
-    source = (ROOT / path).read_text()
+    source = declaration(path)
     header = re.search(rf"^pub type {record_name}(?:: (?:shareable \+ )?send)? \{{", source, re.M)
     record = source[header.end():].split("}", 1)[0]
     sections = []
@@ -187,7 +231,7 @@ def record_reference(path, record_name, prefix, owner, boundary="at open", quali
 
 
 def search_reference():
-    source = (ROOT / "core/programs/search/search.hirsel").read_text()
+    source = declaration("core/programs/search/search.hirsel")
     record = source.split("pub opaque type Bm25 {", 1)[1].split("}", 1)[0]
     defaults = source.split("pub fn defaults() -> Bm25 {", 1)[1].split("}", 1)[0]
     values = dict(re.findall(r"(\w+): ([0-9.]+)", defaults))
@@ -200,7 +244,7 @@ def search_reference():
 
 def setter_reference(path, name, kind, owner, boundary):
     """A setting the owner passes to a `pub fn name(..)` setter documented with `///` lines."""
-    source = (ROOT / path).read_text()
+    source = declaration(path)
     comment = re.search(rf"((?:^/// .*\n)+)pub fn {name}\b", source, re.M)
     if not comment:
         raise ValueError(f"undocumented setter {name} in {path}")
@@ -247,7 +291,7 @@ def place_references():
 
 
 def dtls_reference():
-    source = (ROOT / "core/programs/dtls/admit.hirsel").read_text()
+    source = declaration("core/programs/dtls/admit.hirsel")
     width = int(re.search(r"^const COOKIE_BUCKET_NS: u64 = (\d+)$", source, re.M)[1])
     bucket = (
         '\n<a id="host-dtls-cookie-bucket-ns"></a>\n\n## `host.dtls.cookie_bucket_ns`\n\n'
@@ -265,10 +309,10 @@ def dtls_reference():
 def replay_reference():
     rows = []
     for key, relative, owner, floor, rfc in (
-        ("place.dtls.replay_width", "dtls/records.hirsel", "DTLS", 32, "RFC 6347 §4.1.2.6"),
-        ("srtp.replay_width", "srtp/replay.hirsel", "SRTP", 64, "RFC 3711 §3.3.2"),
+        ("place.dtls.replay_width", "core/programs/dtls/records.hirsel", "DTLS", 32, "RFC 6347 §4.1.2.6"),
+        ("srtp.replay_width", "core/programs/srtp/replay.hirsel", "SRTP", 64, "RFC 3711 §3.3.2"),
     ):
-        source = (ROOT / "core/programs" / relative).read_text()
+        source = declaration(relative)
         width = int(re.search(r"^pub const REPLAY_WIDTH: u64 = (\d+)$", source, re.M)[1])
         anchor = key.replace("_", "-").replace(".", "-")
         rows.append(f'\n<a id="{anchor}"></a>\n\n## `{key}`\n\n'
@@ -286,19 +330,19 @@ def client_host_reference():
         rows.append(f'\n<a id="{anchor}"></a>\n\n## `{key}`\n\n'
                     f'{owner} binds this `{kind}` at startup. Default: {default}. {description}\n')
 
-    foreign = "\n".join((ROOT / "crates/hirsel-core-ids/src" / path).read_text()
-                        for path in ("foreign_settings.rs", "prof_settings.rs"))
+    foreign = "\n".join(map(declaration, ("crates/hirsel-core-ids/src/foreign_settings.rs",
+                                          "crates/hirsel-core-ids/src/prof_settings.rs")))
     for desc, key, default in re.findall(
             r'/// (.+)\npub const \w+: Field = Field \{\s*key: "([^"]+)",\s*default: (\d+),',
             foreign):
         add(key, "u64", default, "The native host", desc)
 
-    embed = (ROOT / "crates/hirsel-sdk/src/swift/EmbeddedPlace.swift").read_text()
+    embed = declaration("crates/hirsel-sdk/src/swift/EmbeddedPlace.swift")
     for desc, name, kind, default in re.findall(
             r'    /// (.+)\n    public var (\w+): (\w+) = ([0-9_]+)', embed):
         add(f"host.embed.{name}", kind, int(default.replace("_", "")), "The Swift runtime", desc)
 
-    sdk = (ROOT / "sdk/client/client-api.ts").read_text()
+    sdk = declaration("sdk/client/client-api.ts")
     for desc, key, default, maximum in re.findall(
             r"  // (.+)\n  '((?:host\.sdk|client\.call)\.[^']+)': \[(\d+), ([\w.]+)\]", sdk):
         add(key, "number", default, "The TypeScript client",
@@ -307,12 +351,12 @@ def client_host_reference():
 
 
 def network_reference():
-    schema = (ROOT / "crates/hirsel-config-schema/schemas/host_v1.hirsel").read_text()
+    schema = declaration("crates/hirsel-config-schema/schemas/host_v1.hirsel")
     def fields(source, record_name):
         record = source.split(f"pub type {record_name} {{", 1)[1].split("}", 1)[0]
         return re.findall(r"/// (.+)\n\s+(\w+): Option\[(\w+)\]", record)
 
-    send = (ROOT / "crates/hirsel-core-net/src/udp/send.rs").read_text()
+    send = declaration("crates/hirsel-core-net/src/udp/send.rs")
     widths = re.findall(r"^/// (host\.net\.\w+)\. (.+)\nconst \w+: (\w+)", send, re.M)
     rows = []
 
@@ -335,7 +379,7 @@ def network_reference():
         add("The native host", f"host.tls.{name}", kind, "at the run's first TLS use", prose)
     for prose, name, kind in fields(schema, "ImdsSettings"):
         add("The host", f"host.credentials.{name}", kind, "at startup", prose)
-    credentials = (ROOT / "core/std/cred.hirsel").read_text()
+    credentials = declaration("core/std/cred.hirsel")
     for prose, name, kind in fields(credentials, "RefreshSettings"):
         add("The object client", f"host.credentials.{name}", kind, "when preparing its refresh source", prose)
     return "".join(rows).encode() + record_reference(
@@ -365,30 +409,37 @@ def transport_references():
     ))
 
 
+def operator_reference(compiler, runtime):
+    return (generate(compiler, runtime) + store_reference() + store_tool_reference() + stack_reserve_reference()
+            + local_reference() + place_references() + search_reference() + dtls_reference() + replay_reference()
+            + client_host_reference() + network_reference() + transport_references())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("documents", nargs="*", metavar="{operator,launch}")
     parser.add_argument("--compiler", type=Path, required=True)
     parser.add_argument("--runtime", type=Path, default=os.environ.get("HIRSEL_CORE_RT_ARCHIVE"))
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
+    selected = args.documents or ["operator", "launch"]
+    if not set(selected) <= {"operator", "launch"}:
+        parser.error(f"unknown documents: {' '.join(sorted(set(selected) - {'operator', 'launch'}))}")
     compiler = args.compiler.resolve()
     runtime = args.runtime.resolve() if args.runtime else None
-    documents = (
-        (ROOT / "docs/operator-settings.md",
-         generate(compiler, runtime) + store_reference() + store_tool_reference() + stack_reserve_reference()
-         + local_reference() +
-         place_references() + search_reference() + dtls_reference() + replay_reference() + client_host_reference()
-         + network_reference() + transport_references()),
-        (ROOT / "docs/launch-settings.md",
-         subprocess.check_output([compiler, "settings", "describe", "launch"])),
-    )
-    for path, current in documents:
+    documents = {
+        "operator": (ROOT / "docs/operator-settings.md", lambda: operator_reference(compiler, runtime)),
+        "launch": (ROOT / "docs/launch-settings.md",
+                   lambda: subprocess.check_output([compiler, "settings", "describe", "launch"])),
+    }
+    for name in selected:
+        path, reference = documents[name]
+        current = reference()
         if args.check:
             if not path.is_file() or path.read_bytes() != current:
                 raise SystemExit(f"{path} is stale. Regenerate it with core/tools/settings_reference.py.")
         else:
             path.write_bytes(current)
-
 
 if __name__ == "__main__":
     main()
