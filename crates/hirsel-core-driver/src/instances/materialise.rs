@@ -149,6 +149,10 @@ pub(super) fn materialise(
                 Slot::Builtin(definition) => Identity::plain(definition.clone()),
             })
             .collect();
+        // An adapter of this instance's own function calls a body this module
+        // holds; every other owner calls the same instance through a slot. The
+        // record is of the adapter alone, so it names the instance as they do.
+        let mut slotted = None;
         let adapters = module
             .functions
             .iter()
@@ -157,7 +161,22 @@ pub(super) fn materialise(
                 function.body.as_ref()?;
                 let key = &module.instances[function.instance.index()];
                 key.definition.0.name.contains("$callable[").then(|| {
-                    let code = normal::encode(module, hirsel_core_ir::FuncId(i as u32));
+                    let adapter = hirsel_core_ir::FuncId(i as u32);
+                    let calls_own = function.body.as_ref().is_some_and(|body| {
+                        body.calls.iter().any(|site| {
+                            site.callee == hirsel_core_ir::Callee::Direct(built.function)
+                        })
+                    });
+                    let code = if adapter != built.function && calls_own {
+                        let slotted = slotted.get_or_insert_with(|| {
+                            let mut module = module.clone();
+                            module.functions[built.function.index()].body = None;
+                            module
+                        });
+                        normal::encode(slotted, adapter)
+                    } else {
+                        normal::encode(module, adapter)
+                    };
                     Adapter {
                         identity: module.identity(function.instance),
                         body: code.hash(),

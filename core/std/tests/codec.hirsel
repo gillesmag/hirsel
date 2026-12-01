@@ -2900,14 +2900,14 @@ type Grown: codec {
 // A schema of one record at `path` whose field `a` is a u32, then `extra` entries.
 fn grown_writer(path: Bytes, extra: Bytes) -> Bytes {
     let mut w = unhex("03 01000000")
-    codec.put_u32(int.narrow(list.len(path)), mut w)
+    codec.put_u32(mut w, int.narrow(list.len(path)))
     list.append(mut w, path)
     list.append(mut w, unhex("00000000 00"))
-    codec.put_u32(if list.len(extra) == 0 {
+    codec.put_u32(mut w, if list.len(extra) == 0 {
         1
     } else {
         2
-    }, mut w)
+    })
     list.append(mut w, unhex("00 01000000 61 05"))
     list.append(mut w, extra)
     list.append(mut w, unhex("13 00000000"))
