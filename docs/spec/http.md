@@ -943,7 +943,8 @@ text. A list element or map entry with a zero-byte codec representation is refus
 A Stream binding requires a single RFC 8941 string `"<stream>.<position>"` in
 `Idempotency-Key`. Stream is 32 lowercase hex digits encoding the two big-endian u64s t and
 n. The client mints t from Welcome keyed time (STORE §1.8 S7) and n is its nonce. Position
-is canonical unsigned decimal fitting u64. Missing or malformed keys give 400.
+is canonical unsigned decimal fitting u64. A missing, repeated or malformed key gives 400
+`{"refused":"idempotency_key","expected":"\"<32 hex t‖n>.<p>\""}`.
 
 Pass `Authorization` unread to the application binding. Rejection gives 401 and
 unavailability gives 503 with the binding unavailable retry delay. An anonymous Caller under
@@ -977,7 +978,8 @@ cleanup to finish. Reopen reclaims unreachable anonymous rows.
 | `Refused(Deadline)` | 504 |
 | `Refused(RequestMismatch)` | 422 `{"refused":"request_mismatch"}` |
 | `Refused(HistoryUnavailable)` | 410 |
-| `Refused(StreamFuture(at))` | 400 `{"refused":"stream_future"}` and `Hirsel-Now: <at>` as unsigned decimal milliseconds |
+| `Refused(StreamFuture(at))` | 400 `{"refused":"stream_future","now":<at>}` and `Hirsel-Now: <at>`, both as unsigned decimal milliseconds |
+| Missing, repeated or malformed `Idempotency-Key` (B-6) | 400 `{"refused":"idempotency_key","expected":"\"<32 hex t‖n>.<p>\""}` |
 | Malformed or misplaced `Hirsel-Freshness` (B-13) | 400 `{"refused":"freshness"}`, before any read or admission. No retry delay. |
 | Bookmark not reached (B-13) | 503 `{"refused":"reset"}` with the refusal retry delay from the holder; 503 `{"refused":"behind","applied":"<position>"}` with the reader's retry delay from a reader with no reachable holder |
 | `Abandoned` | 409 with the refusal retry delay. Retry with the same key. A send held behind `Rejected(latest)` waits to its own deadline inside the handler deadline, then gets this answer. |
@@ -1185,6 +1187,11 @@ B-4 form at bind. The publisher decodes ordered row keys with the program's key 
 encodes with K's value codec under the row budget. Codec or budget errors take the
 row-encoding failure path. This also applies to derived and `via` codecs. WIRE and Store
 keys retain their ordered representation.
+
+The value-codec re-encode applies only to the B-9 JSON envelope, which renders keys through
+`key_json`. A managed route's `HttpRenderer` receives each row key as the ordered Store key
+without its table prefix. These are the bytes a WebSocket `SubRow` carries. Decode them with
+`std.codec.decode_key`.
 
 ### B-12: Stable operation IDs
 
