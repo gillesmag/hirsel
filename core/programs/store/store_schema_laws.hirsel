@@ -1687,7 +1687,7 @@ fn test_snapshot_plan(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
 fn typed_json[V](c: std.codec.Codec[V], raw: Bytes) -> Bytes waits {
     let value = result.unwrap(std.codec.decode(c, raw))
     let mut wire: Bytes = list.new()
-    result.unwrap(std.codec.encode(c, value, mut wire))
+    result.unwrap(std.codec.encode(c, mut wire, value))
     let plan = result.unwrap(std.json.prepare_schema(result.unwrap(std.codec.describe(c)), Strict))
     let mut out: Bytes = list.new()
     let mut chunk: Bytes = list.with_capacity(64)
