@@ -656,7 +656,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                             member,
                         }));
                     }
-                    self.push_refusal(r);
+                    self.push_field_refusal(r, at, name);
                     return Err(());
                 }
                 stable = decl.repr == Repr::Region;
@@ -692,7 +692,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         NameScope::Field(decl.path.clone()),
                     );
                 }
-                self.push_refusal(refusal);
+                self.push_field_refusal(refusal, at, name);
             }
             return Err(());
         };

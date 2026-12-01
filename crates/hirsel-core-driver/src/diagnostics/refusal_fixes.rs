@@ -549,6 +549,11 @@ impl<'a> FixContext<'a> {
             || msg.starts_with("literal operands have no type here")
             || msg
                 .starts_with("a literal argument needs a fixed parameter type; suffix its numbers");
+        if msg.ends_with(": write `view` before the place") {
+            let at = self.refusal.primary.span.start;
+            let span = Span { start: at, end: at };
+            return vec![self.single_fix(Applicability::Maybe, span, "view ")];
+        }
         if !is_untyped_literal {
             return Vec::new();
         }

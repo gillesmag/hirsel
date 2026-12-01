@@ -1,0 +1,9 @@
+// Bug (Fleet 8042 item 7b): the refusal named "a type parameter" the caller never
+// wrote and neither of the two types that disagree.
+fn keep[T, E](take a: T, take b: Result[T, E]) -> T { a }
+
+fn refused(take r: Result[bool, u8]) -> u64 { keep(1u64, take r) }
+
+// expect: refuse LANG-11 at 5:58
+// expect: message LANG-11 at 5:58 | a type parameter is determined twice differently: this is `core@1/core/Result[bool, u8]`, determined before as `core@1/core/Result[u64, _]`
+// expect: compared LANG-11 at 5:58 | core@1/core/Result[bool, u8] | core@1/core/Result[u64, _]

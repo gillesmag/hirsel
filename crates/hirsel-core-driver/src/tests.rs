@@ -2001,14 +2001,12 @@ fn legal() -> u64 {
             panic!("{function} must stop instance demand");
         };
         assert_eq!(stopped, definition);
-        assert_eq!(
-            message,
-            format!(
-                "app@1/main:{}: LANG-7 `{name}` shadows a visible name\n  declared here: {cause_module}:{}",
-                terminal(source, at),
-                terminal(cause_source, cause)
-            )
-        );
+        // What the name collides with is the corpus's to pin; here, the two sites.
+        let (at, cause) = (terminal(source, at), terminal(cause_source, cause));
+        let head = format!("app@1/main:{at}: LANG-7 `{name}` shadows a visible name: the ");
+        let tail = format!("\n  declared here: {cause_module}:{cause}");
+        assert!(message.starts_with(&head), "{message}");
+        assert!(message.ends_with(&tail), "{message}");
     }
     let malformed = hirsel_core_ir::Identity::plain(path("malformed/malformed"));
     assert!(matches!(

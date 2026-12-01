@@ -431,11 +431,7 @@ impl<'a> Resolver<'a, '_> {
                 false,
                 LookupResult::Shadowed(target),
             );
-            let mut d = Refusal::new(
-                "LANG-7",
-                self.site(n),
-                format!("`{}` shadows a visible name", self.index.symbols.text(name)),
-            );
+            let mut d = Refusal::new("LANG-7", self.site(n), self.shadow_message(name, target));
             d.primary.span = self.item.token_span(t);
             match target {
                 Target::Binder(b) => d

@@ -161,3 +161,32 @@ impl Resolver<'_, '_> {
         }
     }
 }
+
+impl Resolver<'_, '_> {
+    /// LANG-7 for a binding that has a visible name, naming what it collides
+    /// with: a local reads as a typo, a function of the module (perhaps in
+    /// another file) as a rename in every caller.
+    pub(super) fn shadow_message(&self, name: Symbol, target: Target) -> String {
+        let text = self.index.symbols.text(name);
+        let collides = match target {
+            Target::Definition(id) => {
+                let row = self.index.get(id);
+                let kind = match row.kind {
+                    DefinitionKind::Function => "function",
+                    DefinitionKind::Constant => "constant",
+                    _ => "definition",
+                };
+                if row.site.module == self.module {
+                    format!("the {kind} `{text}` of this module")
+                } else {
+                    format!("the prelude {kind} `{text}`")
+                }
+            }
+            Target::Binder(b) if self.out.binders[b as usize].kind == BinderKind::Parameter => {
+                format!("the parameter `{text}`")
+            }
+            _ => format!("the local `{text}` already in scope"),
+        };
+        format!("`{text}` shadows a visible name: {collides}")
+    }
+}

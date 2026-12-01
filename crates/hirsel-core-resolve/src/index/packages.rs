@@ -2,6 +2,20 @@
 use super::*;
 
 impl NameIndex {
+    /// The names `from`'s package gives the dependency that holds `module`.
+    pub fn dependency_aliases(
+        &self,
+        from: ModuleId,
+        module: ModuleId,
+    ) -> impl Iterator<Item = &str> {
+        let package = self.module_package(module);
+        self.packages[self.module_package(from).0 as usize]
+            .dependencies
+            .slice(&self.dependencies)
+            .iter()
+            .filter(move |&&(_, d)| d == package)
+            .map(|&(alias, _)| self.symbols.text(alias))
+    }
     pub fn add_package(
         &mut self,
         name: Symbol,

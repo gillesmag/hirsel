@@ -806,7 +806,16 @@ impl NameIndex {
             self.definition(module, name)
         };
         if let Some(old) = old {
-            let mut r = Refusal::new("LANG-7", site, "duplicate definition");
+            // The other definition may be in another file of the module, a test
+            // source included: the message says so, and the causal site names it.
+            let mut r = Refusal::new(
+                "LANG-7",
+                site,
+                format!(
+                    "duplicate definition of `{}`: every file of a module shares one namespace",
+                    self.symbols.text(name)
+                ),
+            );
             r.causal.push(Cause::declared(self.get(old).site));
             r = r.with_comparison(
                 self.symbols.text(name),

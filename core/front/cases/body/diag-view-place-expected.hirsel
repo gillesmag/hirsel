@@ -1,0 +1,8 @@
+// Bug (Fleet 8039 item 4): a view parameter written where a view is expected was
+// refused twice, as a move (OWN-7, fix `clone(name)`) and as a type (LANG-11);
+// neither fix made the comparison check. Oracle: `Some(view name)` checks.
+fn named(argv: Args, name: String) -> bool { args.get(argv, 1) == Some(name) }
+
+// expect: refuse LANG-11 at 4:72
+// expect: fix LANG-11 at 4:72 maybe | view
+// expect: compared LANG-11 at 4:72 | core@1/core/String | View[core@1/core/String]

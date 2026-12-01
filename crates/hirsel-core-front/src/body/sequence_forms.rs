@@ -39,6 +39,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     pub(super) fn refuse_twice(&mut self, e: NodeId, found: TyId, before: TyId, message: &str) {
         let message = self.spelled(message.to_owned(), found, before);
         let (found, before) = (self.shown(found), self.shown(before));
+        // The two instantiations are the cause; without them the message names
+        // a parameter the reader never wrote.
+        let message = format!("{message}: this is `{found}`, determined before as `{before}`");
         self.refuse_compared("LANG-11", e, found, before, message);
     }
 

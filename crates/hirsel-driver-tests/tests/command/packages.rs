@@ -717,3 +717,67 @@ fn package_l41_ceilings_share_one_image() {
     assert_eq!(images(), shared);
     PackageLaw::pass(check("wide"));
 }
+
+/// LANG-7 across the files of one module and across a dependency's modules.
+/// Bugs (Fleet 8035 item 5, 8042 items 6 and 8, 8043 item 4): a duplicate in
+/// another file, a test source included, read as a collision with nothing; a
+/// local named like another file's function did not say a function was the
+/// cause; and `x11.Rect` for a type in the dependency's module `wire` named no
+/// `alias.module` spelling. Oracle: the sites and texts written out below.
+#[test]
+fn lang_7_names_the_other_file_and_the_dependency_module() {
+    let law = PackageLaw::new();
+    law.write(
+        "w/hirsel.hcfg",
+        "pkg_v1.Workspace(members: [\"x11\", \"app\"])\n",
+    );
+    law.manifest(
+        "w/x11",
+        "local/x11",
+        "1.0.0",
+        "sources: [(\"wire.hirsel\", \"wire\"), (\"x11.hirsel\", \"x11\")], dependencies: [],",
+    );
+    law.write("w/x11/wire.hirsel", "pub type Rect { w: u64, h: u64 }\n");
+    law.write("w/x11/x11.hirsel", "pub fn version() -> u64 { 11 }\n");
+    law.manifest(
+        "w/app",
+        "local/app",
+        "1.0.0",
+        "sources: [(\"main.hirsel\", \"main\"), (\"extra.hirsel\", \"main\")],
+    dependencies: [(\"x11\", Path(package: \"local/x11\", major: 1, path: \"../x11\", authority: []))],
+    tests: Some(Tests(sources: [(\"main_law.hirsel\", \"main\")], grants: [], runs: [])),",
+    );
+    law.write(
+        "w/app/main.hirsel",
+        "fn alias(r: x11.Rect) -> u64 { 0 }\n\
+         fn helper() -> u64 { 1 }\n\
+         pub fn size() -> u64 { 4 }\n\
+         fn probe() -> u64 { 5 }\n\
+         pub fn main() -> Result[(), Exit] { Ok(()) }\n",
+    );
+    law.write(
+        "w/app/extra.hirsel",
+        "fn helper() -> u64 { 2 }\n\
+         fn local() -> u64 {\n    let size = 3u64\n    size\n}\n",
+    );
+    law.write("w/app/main_law.hirsel", "fn probe() -> u64 { 6 }\n");
+    let (status, _, check) = law.run(&["check", "w/app"]);
+    assert_eq!(status, Some(1), "{check}");
+    for expected in [
+        "w/app/main.hirsel:1:13-21: LANG-7 name `x11.Rect` was not found\n  \
+         replace main.hirsel bytes 12..15 with \"x11.wire\" (pub type Rect { w: u64, h: u64 })\n",
+        "w/app/main.hirsel:2:4-10: LANG-7 duplicate definition of `helper`: \
+         every file of a module shares one namespace\n  \
+         declared here: w/app/extra.hirsel:1:4-10\n",
+        "w/app/extra.hirsel:3:9-13: LANG-7 `size` shadows a visible name: \
+         the function `size` of this module\n  \
+         declared here: w/app/main.hirsel:3:8-12\n",
+        // The test source is one more file of the module: its private function
+        // meets the module's, and both files are named.
+        "w/app/main_law.hirsel:1:4-9: LANG-7 duplicate definition of `probe`: \
+         every file of a module shares one namespace\n  \
+         declared here: w/app/main.hirsel:4:4-9\n",
+    ] {
+        assert!(check.contains(expected), "{expected}\n{check}");
+    }
+}

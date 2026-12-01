@@ -401,9 +401,25 @@ impl Search<'_> {
             let packaged: Vec<_> = std::iter::once(path.package.name.as_str())
                 .chain(bare.iter().copied())
                 .collect();
-            let Some(path) = [bare, packaged].into_iter().find(|path| {
-                self.index.qualified_module(self.from, path.iter().copied()) == Some(module)
-            }) else {
+            // A dependency is named by the reader's alias, not its package name:
+            // `x11.wire.Rect` for the module `wire` behind the alias `x11`.
+            let aliased = self
+                .index
+                .dependency_aliases(self.from, module)
+                .flat_map(|alias| {
+                    [
+                        std::iter::once(alias).chain(bare.iter().copied()).collect(),
+                        vec![alias],
+                    ]
+                })
+                .collect::<Vec<Vec<_>>>();
+            let Some(path) = [bare.clone(), packaged]
+                .into_iter()
+                .chain(aliased)
+                .find(|path| {
+                    self.index.qualified_module(self.from, path.iter().copied()) == Some(module)
+                })
+            else {
                 continue;
             };
             if path == written {

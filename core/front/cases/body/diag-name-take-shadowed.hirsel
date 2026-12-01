@@ -1,5 +1,5 @@
 // expect: refuse LANG-7 at 10:9
-// expect: message LANG-7 at 10:9 | `config` shadows a visible name
+// expect: message LANG-7 at 10:9 | `config` shadows a visible name: the function `config` of this module
 // expect: cause LANG-7 at 10:9 from 5:4
 
 fn config() -> u64 { 0 }

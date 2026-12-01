@@ -2768,7 +2768,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
     }
     /// A place in a value position: moved when its type moves, else copied (OWN-6).
     fn place_value(&mut self, n: NodeId, want: Option<Want>) -> (TyId, Option<ValueId>) {
-        match self.place(n) {
+        match self.value_place(n, want) {
             Ok(Some(at)) => {
                 if self.var(at.place.slot).origin == Origin::MutParam
                     && matches!(
