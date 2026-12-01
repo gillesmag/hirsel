@@ -1004,9 +1004,15 @@ it at open with `StorageUnavailable`.
 page renders from stored images and accepts transact calls with no connection.
 Both take the preview registry of [L3 reconciliation](#l3-reconciliation) and
 no other projection option. `useOutbox()` in React and the `outbox` rune in
-Svelte give `{pending, failed, acknowledge}`: `pending` lists the unsettled
-intents with their phases, `failed` lists the retained intents with their
-outcomes and decoded arguments, and `acknowledge(intent)` calls the client's.
+Svelte give `{pending, failed, unknown, acknowledge}`, each list in submission
+order: `pending` lists the unsettled intents with their phases, `failed` lists
+the retained intents with their outcomes and decoded arguments, `unknown` lists
+the retained `LocallyUnknown` intents, which may or may not have applied, and
+`acknowledge(intent)` calls the client's. `settle` gives `InDoubt` and
+`LocallyUnknown` their own `{ok: false, unknown}` result, apart from a failure.
+Each Place gets its own storage database, named from its URL, so two Places on
+one page never share a queue or an image; Svelte's `placeContext(name)` gives
+each Place its own context key.
 
 ## Calling an entry from the terminal
 
