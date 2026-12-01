@@ -278,7 +278,7 @@ fn reaping_counts_every_completion() {
 #[cfg(target_os = "linux")]
 #[test]
 fn replaced_watch_leaves_one_poll() {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use io_uring::{opcode::Send, types::Fd};
 
     let ring = Uring::open().unwrap();
     ring.enter(Some(0));
@@ -293,8 +293,8 @@ fn replaced_watch_leaves_one_poll() {
     };
     let baseline = poll_count();
     let socket = std::net::UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let address = socket.local_addr().unwrap();
     let peer = std::net::UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    peer.connect(socket.local_addr().unwrap()).unwrap();
     let fd = Arc::new(OwnedFd::from(socket));
     let tag = 3;
     let settle = || {
@@ -307,31 +307,23 @@ fn replaced_watch_leaves_one_poll() {
         }
         assert!(!ring.due(), "poll removals did not settle");
     };
-    let send = AtomicBool::new(false);
-    let sent = AtomicBool::new(false);
-    std::thread::scope(|scope| {
-        let peer = scope.spawn(|| {
-            while !send.load(Ordering::Acquire) {
-                std::hint::spin_loop();
-            }
-            let result = peer.send_to(b"x", address);
-            sent.store(true, Ordering::Release);
-            result
-        });
-        ring.add(tag, fd.clone()).unwrap();
-        ring.enter(Some(0));
-        settle();
-        // Let a peer make the watch readable without this owner entering
-        // the kernel. The removal meets a poll owned by pending task work.
-        send.store(true, Ordering::Release);
-        while !sent.load(Ordering::Acquire) {
-            std::hint::spin_loop();
-        }
-        ring.recover_watches();
-        ring.watches().submit_recovery(&ring).unwrap();
-        ring.enter(Some(0));
-        assert_eq!(peer.join().unwrap().unwrap(), 1);
-    });
+    ring.add(tag, fd.clone()).unwrap();
+    ring.enter(Some(0));
+    settle();
+    // The peer's send runs in the same enter, just ahead of the removal: it
+    // makes the watch readable, and the poll's wake leaves task work that
+    // owns the poll when the removal meets it. The owner runs that task work
+    // only as it leaves the kernel, so no tick or preemption can run it first.
+    static DATAGRAM: [u8; 1] = *b"x";
+    ring.recover_watches();
+    ring.push(
+        Send::new(Fd(peer.as_raw_fd()), DATAGRAM.as_ptr(), 1)
+            .build()
+            .user_data(REMOVED),
+        None,
+    );
+    ring.watches().submit_recovery(&ring).unwrap();
+    ring.enter(Some(0));
     settle();
     assert!(ring.watches().retried > 0, "no retriable removal observed");
     assert_eq!(poll_count(), baseline + 1);
