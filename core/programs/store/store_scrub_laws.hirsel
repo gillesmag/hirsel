@@ -1167,3 +1167,111 @@ fn disk_test_scrub_repair_budget(d: Dir, c: Clock, r: Random, tasks: Tasks) -> R
     }
     close(take db)
 }
+
+// §11.17 on objects@1: a Bucket pack a tour finds damaged is repaired by the
+// round's cut, as a Directory pack is. Pack A is the first listed data pack.
+// In the rot case its first frame's last payload byte is flipped in place;
+// in the lost case its object is erased. The tour reports the rot as a fault
+// and the loss as `Lost`; either way A enters the damage set, the repairing
+// cut moves it out of the listing, a second tour reads every listed pack
+// clean, and the rows keep their hand-written values across a reopen.
+@test
+fn bucket_test_scrub_repair(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    for lost in[false, true] {
+        let sim = bucket_law_sim(tasks, c, 3937, None, list.new())
+        let outcome = bucket_scrub_repair_case(c, r, tasks, sim, lost)
+        let _ = bucket_law_finish(take sim)
+        outcome?
+    }
+    Ok(())
+}
+
+fn bucket_scrub_repair_case(c: Clock, r: Random, tasks: Tasks, sim: BucketSim, lost: bool) ->
+    Result[(), Error] waits {
+    let mut options = result.unwrap(bind_settings(Bucket(bucket_law_lanes(1)), 2147483648u64,
+        default_settings()))
+    options.pack_bytes = 512
+    options.create = true
+    options.claim_auth = Some(bucket_law_adopt_auth())
+    let opener = bucket_law_authority(sim, tasks, "s3.test", 1)?
+    let mut db = open_authority_funded(tasks, take opener, c, r, options) ?=> |Refusal(
+        error: take problem, ..)| take problem
+    let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    scrub_fill(mut db, t, 2000, 0)?
+    bucket_law_checkpoint(mut db)?
+    let (a, key) = bucket_scrub_first_pack(db)?
+    let mut witness = bucket_law_client_lanes(sim, tasks, "s3.test", 2, true, 1)?
+    let deadline = std.object.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
+    if lost {
+        let _ = std.object.erase(mut witness, key, deadline) ?=> Remote
+    } else {
+        let mut raw: Bytes = list.with_capacity(1048576)
+        let _ = failure_result_from_rep(history.history_fetch(mut witness, key, mut raw, deadline))?
+        let end = 72 + 16 + format.read_le(raw, 76, 4)
+        raw[end - 1] = raw[end - 1] ^ 1u8
+        let (take stored, _) = std.object.store(mut witness, key, take raw, deadline)
+        let _ = stored ?=> Remote
+    }
+    let mut faults: List[Fault] = list.new()
+    let mut tour = begin_scrub(mut db)?
+    let toured = scrub_to_end(mut tour, 4096, mut faults)
+    drop(take tour)
+    match toured {
+        Error(Lost) if lost && list.len(faults) == 0 => (),
+        Ok(_) if !lost && list.len(faults) == 1 => (),
+        _ => fail("the tour must report exactly the damaged Bucket pack"),
+    }
+    if repair_status(mut db).damaged != 1 {
+        fail("the damaged Bucket pack must be in the damage set")
+    }
+    let Some(cut) = scrub_repair(mut db)? else {
+        fail("a damaged listed Bucket pack must run the repairing cut")
+    }
+    durable(mut db, cut)?
+    let status = repair_status(mut db)
+    if repair_listed(db, a) || status.damaged != 0 || status.repaired != 1 {
+        fail("the repairing cut must move the damaged Bucket pack out of the listing")
+    }
+    let mut clean: List[Fault] = list.new()
+    let mut second = begin_scrub(mut db)?
+    let _ = scrub_to_end(mut second, 4096, mut clean)?
+    drop(take second)
+    if list.len(clean) != 0 {
+        fail("after repair a tour must read every listed Bucket pack clean")
+    }
+    if !repair_rows_are(db, t, 2000, 0)? {
+        fail("repair changed a row")
+    }
+    close(take db)?
+    options.create = false
+    let again = bucket_law_authority(sim, tasks, "s3.test", 3)?
+    let mut reopened = open_authority_funded(tasks, take again, c, r, options) ?=> |Refusal(
+        error: take problem, ..)| take problem
+    let back = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    if !repair_rows_are(reopened, back, 2000, 0)? {
+        fail("the repaired Bucket store reopened with a wrong row")
+    }
+    close(take reopened)
+}
+
+// The first listed data pack of a Bucket store, and its object's key.
+fn bucket_scrub_first_pack(db: Db) -> Result[(u64, String), Error] {
+    let mut found: Option[u64] = None
+    let mut cursor = std.omap.range(manifest.pack_locations(disk_state(db).packs).packs.values,
+        Unbounded, Unbounded)
+    while let Some((seq, pack)) = std.omap.next(mut cursor) {
+        if pack.class == 0 {
+            found = Some(seq)
+            break
+        }
+    }
+    let Some(a) = found else {
+        fail("the fill must list a data pack")
+    }
+    let Some(row) = map.get(history.locator_rows(object_writer.object_locator(object_state(db))),
+        a) else {
+        fail("a listed Bucket pack must have a locator row")
+    }
+    Ok((a, history.history_key("p-", clone(row))))
+}

@@ -591,6 +591,7 @@ pkg_v1.Package(
             ("store@1/store/test_l87_merge_across_a_fork_crash_after_rename", TestRun(root_limit: Some(268435456))),
             ("store@1/store/bucket_test_l4_cuts", TestRun(root_limit: Some(536870912))),
             ("store@1/store/bucket_test_fence", TestRun(root_limit: Some(536870912))),
+            ("store@1/store/bucket_test_scrub_repair", TestRun(root_limit: Some(536870912))),
             ("store@1/store/bucket_test_read_only_capture", TestRun(root_limit: Some(134217728))),
             ("store@1/store/bucket_test_ignored_conditions_refuse_genesis", TestRun(root_limit: Some(134217728))),
             ("store@1/store/bucket_test_m2_register_fence", TestRun(

@@ -60,6 +60,10 @@ pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error
             let object: Option[pages.HistoryRef] = match cut_locator(db) {
                 Some(locator) => match map.get(history.locator_rows(locator), seq) {
                     Some(item) => Some(clone(item)),
+                    // On objects@1 a listed pack with no live frame may
+                    // have no locator row and so no object: nothing reads
+                    // it, and there is nothing to check.
+                    None if pack.live == 0 => continue,
                     None => None,
                 },
                 None => None,
@@ -147,9 +151,6 @@ pub fn scrub_repair(mut db: Db) -> Result[Option[Ticket], Error] waits {
     if !is_disk(db) {
         return Ok(None)
     }
-    if let None = disk_directory(disk_state(db)) {
-        return Ok(None)
-    }
     edit_disk(mut db.disk, scoped fn(mut state: DiskState) {
         manifest.prune_pack_scrubs(mut state.packs)
     })
@@ -205,6 +206,10 @@ pub fn scrub_step(mut tour: Scrub, budget: u64) -> Result[ScrubReport, Error] wa
                         failure_result_from_rep(pager.preview_recheck(source))?
                     }
                 }
+                // The tour's lease keeps a listed pack object from reclaim,
+                // so a missing one is lost, and its live frames need new
+                // names as a damaged pack's do.
+                scrub_mark_damaged(tour)
                 return Error(Lost)
             },
             Error(take problem) => return Error(take problem),

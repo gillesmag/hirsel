@@ -784,15 +784,27 @@ fn object_cut_work(mut db: Db, mut lane: object_writer.ObjectJournalSession,
         Some(_) => true,
         None => false,
     }
-    let plan = prepare_page_cut(base.locations, map.new(), mut next_stamp, scoped fn(marks: Map[u64,
-        ()],
-        relocated: Option[View[core.Log[bool]]], mut stamp: u64) -> Result[(manifest.PackDiskState,
-        pager.TieredCompaction, object_writer.PublishedCut, u64, u64, pages.TailBases, CutBanks,
-        Option[CutPublication]), Error] waits {
+    // The damaged packs this round's account selects (§11.17), copied as the
+    // Directory cut copies them. Out of memory, the cut selects no damage and
+    // the set stays (U13).
+    let copied = disk_allocation(scoped fn() -> Result[Map[u64, ()], Error] {
+        let installed = disk_state(db).packs
+        Ok(manifest.repair_selection(base.locations, manifest.pack_damaged(installed),
+            manifest.pack_repair_account(installed).bytes_left))
+    })
+    let damaged: Map[u64, ()] = match take copied {
+        Ok(take set) => take set,
+        Error(Full(Allocation(_))) => map.new(),
+        Error(take problem) => return Error(take problem),
+    }
+    let plan = prepare_page_cut(base.locations, damaged, mut next_stamp, scoped fn(marks: Map[u64,
+        ()], relocated: Option[View[core.Log[bool]]], mut stamp: u64) -> Result[(
+        manifest.PackDiskState, pager.TieredCompaction, object_writer.PublishedCut, u64, u64,
+        pages.TailBases, CutBanks, Option[CutPublication]), Error] waits {
         let cut_plan = {
             let installed = disk_state(db).packs
             plan_page_cut(base, holders, manifest.pack_lists(installed), staged.queue, lineage_rows,
-                None, staged.next_pack, pack_bytes, marks, relocated, map.new(), mut stamp)?
+                None, staged.next_pack, pack_bytes, marks, relocated, damaged, mut stamp)?
         }
         let mut buffers = failure_result_from_rep(manifest.cut_output_buffers(cut_plan, order.max(
             manifest_bytes, pager.tiered_output_width(staged.packs)), limit))?
