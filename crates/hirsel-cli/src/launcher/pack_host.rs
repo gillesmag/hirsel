@@ -363,20 +363,26 @@ impl Host<'_> {
         // SAFETY: the grants come from the plan of the release this image was
         // assembled from, and nothing else enters its Execution.
         let served = unsafe {
-            place.serve(runtime, &mut loader.worker(), self.pool, grants, move |result| {
-                let status = match result {
-                    Ok(code) => Status::Code(code.into()),
-                    Err(_) => Status::Signal(libc::SIGKILL),
-                };
-                let mut board = board.lock().unwrap();
-                match board.places.get_mut(&ended) {
-                    Some(Phase::Starting(early)) => *early = Some(status),
-                    _ => {
-                        board.places.remove(&ended);
-                        board.tell(Notice::Ended(ended, status));
+            place.serve(
+                runtime,
+                &mut loader.worker(),
+                self.pool,
+                grants,
+                move |result| {
+                    let status = match result {
+                        Ok(code) => Status::Code(code.into()),
+                        Err(_) => Status::Signal(libc::SIGKILL),
+                    };
+                    let mut board = board.lock().unwrap();
+                    match board.places.get_mut(&ended) {
+                        Some(Phase::Starting(early)) => *early = Some(status),
+                        _ => {
+                            board.places.remove(&ended);
+                            board.tell(Notice::Ended(ended, status));
+                        }
                     }
-                }
-            })
+                },
+            )
         };
         let mut board = self.board.lock().unwrap();
         let early = match board.places.remove(&child) {
