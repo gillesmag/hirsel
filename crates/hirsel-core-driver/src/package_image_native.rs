@@ -234,9 +234,9 @@ pub fn main() -> Result[(), Exit] {
 }
 
 /// L50. A remote package image is used only when its signer and every
-/// contributor are in `trusted_checkers`, and only after every page checks,
-/// and removing a checker withdraws its images and every image derived from
-/// one.
+/// contributor are in `trusted_checkers`, and only after every page checks;
+/// removing a checker withdraws its images and every image derived from one,
+/// and a request that is no build or test reads no received image.
 ///
 /// `p1` publishes `lower`'s image. `p2`, trusting `p1` for checking,
 /// receives it and publishes `upper`'s image checked over it, naming `p1`
@@ -423,6 +423,16 @@ fn package_l50_only_trusted_checkers_supply_package_images() {
     if own != both {
         failures.push(format!(
             "removing a checker withdraws its image and one derived from it: checked {own:?}"
+        ));
+    }
+    // A request that is no build or test, given the same remote, as a
+    // platform host is, reads no received image: it checks both itself.
+    let platform = "case-every-builder-a-trusted-checker";
+    request(platform, &["check", "app"]);
+    let (own, _) = images(platform);
+    if own != both {
+        failures.push(format!(
+            "a check given a remote read a received image: checked {own:?}"
         ));
     }
     assert!(failures.is_empty(), "{failures:#?}");

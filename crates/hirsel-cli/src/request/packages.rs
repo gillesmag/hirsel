@@ -238,6 +238,13 @@ pub(super) fn selected(
     Ok(selected.clone())
 }
 
+/// The remote a `command` request may receive package images from: a build,
+/// run or test request's own. Every other request, as every platform host,
+/// reads no received image (PKG L50).
+pub(super) fn image_remote<'a>(command: &str, remote: Option<&'a Remote>) -> Option<&'a Remote> {
+    remote.filter(|_| matches!(command, "build" | "run" | "test"))
+}
+
 /// The request with its published packages read from their images (PKG §10),
 /// over the toolchain image; `None` when it selects no published package.
 /// `remote`, a build or test request's, may supply received images.

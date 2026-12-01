@@ -630,7 +630,7 @@ fn run_compiler_request(
                 owner,
                 &environment::core_product(core_product.clone())?,
                 ProductLibraries::for_request(source_tree, source_std),
-                remote.as_deref(),
+                packages::image_remote(command, remote.as_deref()),
                 &mut meter,
             )?
         {
