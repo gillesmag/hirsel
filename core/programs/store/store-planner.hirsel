@@ -358,10 +358,20 @@ pub fn directory_place_need(d: Dir, clock: Clock, o: Settings) -> Result[u64, Er
     if let Some(key) = invalid_store_setting(Directory, o) {
         return Error(Missing(take key))
     }
-    let lock = selected_directory_lock(d, clock, history.size_or(o.lock_wait_ms, 0), lock_poll(
-        o.journal))?
+    // A directory that holds no Store yet has no MANIFEST to read under LOCK, so its quote
+    // creates no file: a refused admission leaves the directory as it found it.
+    let lock = if failure_result_from_rep(journal.disk_exists(d, "MANIFEST"))? {
+        Some(selected_directory_lock(d, clock, history.size_or(o.lock_wait_ms, 0), lock_poll(
+            o.journal))?)
+    } else if failure_result_from_rep(journal.disk_exists(d, "EXPORT"))? {
+        return Error(ExportDirectory)
+    } else {
+        None
+    }
     let limits = selected_directory_limits(o, None, read_page_manifest_file(d))?
-    failure_result_from_rep(manifest.disk_io(host.close(take lock)))?
+    if let Some(take held) = lock {
+        failure_result_from_rep(manifest.disk_io(host.close(take held)))?
+    }
     let mut settings: Settings = clone(o)
     settings.limits = Some(limits_from_rep(limits))
     Ok(place_need(Directory, settings) ?=> |short| Full(Allocation(Capacity(requested: short.need,
