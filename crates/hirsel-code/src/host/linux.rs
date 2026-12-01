@@ -175,7 +175,7 @@ pub(crate) fn write(work: &mut dyn FnMut()) {
 }
 
 #[cfg(target_arch = "x86_64")]
-fn synchronize(_writer: usize, _rx: usize, _bytes: usize) {}
+pub(crate) fn synchronize(_writer: usize, _rx: usize, _bytes: usize) {}
 
 #[cfg(target_arch = "aarch64")]
 fn cache_type() -> usize {
@@ -273,7 +273,7 @@ pub(crate) fn check_alias_lines() {
 }
 
 #[cfg(target_arch = "aarch64")]
-fn synchronize(writer: usize, rx: usize, bytes: usize) {
+pub(crate) fn synchronize(writer: usize, rx: usize, bytes: usize) {
     use std::arch::asm;
     let control = cache_type();
     let (clean, invalidate) = cache_lines(writer, rx, bytes, control);

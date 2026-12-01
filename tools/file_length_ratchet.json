@@ -100,9 +100,9 @@
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-core-driver/src/native.rs": {
-    "lines": 1682,
-    "raise_revision": 15,
-    "reason": "packing-p2b-s3-typed-export-loader-3340"
+    "lines": 1605,
+    "raise_revision": 16,
+    "reason": "atom-linker-slab-6370"
   },
   "crates/hirsel-core-driver/src/product.rs": {
     "lines": 1132,

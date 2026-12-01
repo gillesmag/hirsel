@@ -12,6 +12,7 @@ test = false
 [dependencies]
 hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-core-net = { path = "../hirsel-core-net" }
+hirsel-mod = { path = "../hirsel-mod" }
 hirsel-host-tools = { path = "../hirsel-host-tools" }
 libc = { version = "0.2", default-features = false }
 object = { version = "=0.40.0", default-features = false, features = ["elf", "macho", "read_core", "std"] }

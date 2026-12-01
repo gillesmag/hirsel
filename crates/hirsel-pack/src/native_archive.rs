@@ -7,6 +7,7 @@ use std::sync::{Mutex, OnceLock};
 mod pools;
 use pools::pool;
 mod runtime;
+mod slab_host;
 
 macro_rules! allowed {
     ($symbol:ident $class:ident) => {

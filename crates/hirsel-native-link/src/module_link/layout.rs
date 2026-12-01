@@ -264,13 +264,15 @@ impl Layout {
             let Some(applied) = relocated else {
                 continue;
             };
-            let (mut text_fixups, mut data_fixups) = (Vec::new(), Vec::new());
+            let (mut text_fixups, mut data_fixups, mut words) =
+                (Vec::new(), Vec::new(), Vec::new());
             for reference in &linked.references[applied.references.clone()] {
                 let mut out = Bands {
                     text: &mut image.text,
                     data: &mut image.data,
                     text_fixups: &mut text_fixups,
                     data_fixups: &mut data_fixups,
+                    words: &mut words,
                     text_align: &mut text_align,
                 };
                 linked

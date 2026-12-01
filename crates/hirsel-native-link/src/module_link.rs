@@ -7,6 +7,11 @@
 //! slot at the start of `data`; a reference the code makes through a global-offset
 //! entry goes through a pointer slot after them, or, where the instruction can take the
 //! address directly, straight to its target.
+//!
+//! The same linker links a development program for a slab host ([`link_slab`], Gavel
+//! CS-3): there an import is any host symbol by name, a data word may hold an import's
+//! address, and writable data is kept, since the slab host leaves its data band
+//! writable. Nothing but the import policy differs.
 use hirsel_core_ids::ContentHash;
 use hirsel_core_layout::{Arch, ObjectFormat};
 use hirsel_mod::{Class, Entry, Fixup, Header, Image, Import, Kind, NO_DESCRIPTOR, ROWS, Span};
@@ -22,6 +27,10 @@ pub use member::LinkMember;
 use member::Section;
 mod layout;
 pub use layout::Layout;
+mod entries;
+use entries::{finish_bindings, identity, local_callables};
+mod slab;
+pub use slab::link_slab;
 
 #[cfg(test)]
 mod tests;
@@ -66,11 +75,21 @@ type Part = (usize, usize);
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Target {
-    /// An import row.
-    Row(u32),
+    /// An import: a runtime row of a pack image, or the index of a host symbol's
+    /// name in a slab image.
+    Import(u32),
     /// An offset in a section the image holds.
     Place(Part, u64),
     Absolute(u64),
+}
+
+/// What an undefined name may resolve to.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Imports {
+    /// A runtime row a pack loader admits (PACK-7).
+    Rows,
+    /// Any symbol of the slab host, by name.
+    Host,
 }
 
 struct Link<'a> {
@@ -78,6 +97,9 @@ struct Link<'a> {
     /// The definition every global name resolves to.
     globals: BTreeMap<&'a [u8], (usize, SymbolIndex)>,
     at: Placement,
+    imports: Imports,
+    /// The host names a slab link imports, in the order they were first named.
+    hosts: std::cell::RefCell<BTreeMap<&'a [u8], u32>>,
 }
 
 /// Where a link put its kept sections and slots. A retained layout keeps it to
@@ -87,9 +109,10 @@ struct Placement {
     bands: BTreeMap<Part, Band>,
     /// Where each kept section starts in its band.
     starts: BTreeMap<Part, u64>,
+    /// The slot of each import.
     rows: BTreeMap<u32, u32>,
     pointers: BTreeMap<Target, u32>,
-    /// The text offset of each runtime row's indirect-jump stub.
+    /// The text offset of each import's indirect-jump stub.
     row_stubs: BTreeMap<u32, u64>,
 }
 
@@ -119,6 +142,8 @@ struct Bands<'a> {
     data: &'a mut [u8],
     text_fixups: &'a mut Vec<Fixup>,
     data_fixups: &'a mut Vec<Fixup>,
+    /// Data words that hold an import's address, which a slab host fills.
+    words: &'a mut Vec<hirsel_mod::slab::Word>,
     text_align: &'a mut u64,
 }
 
@@ -132,7 +157,7 @@ use relocation::Use;
 impl<'a> Link<'a> {
     /// What `symbol` of `object` names, with `addend` applied to a place.
     fn resolve(&self, object: usize, symbol: SymbolIndex, addend: i64) -> Result<Target, String> {
-        let file = &self.objects[object];
+        let file: &'a LinkMember = &self.objects[object];
         let mut found = file.symbol(symbol)?;
         let mut home = object;
         if found.global || found.undefined {
@@ -141,6 +166,11 @@ impl<'a> Link<'a> {
                 Some(&(other, index)) => {
                     home = other;
                     found = self.objects[other].symbol(index)?;
+                }
+                None if self.imports == Imports::Host => {
+                    let mut hosts = self.hosts.borrow_mut();
+                    let next = hosts.len() as u32;
+                    return Ok(Target::Import(*hosts.entry(name).or_insert(next)));
                 }
                 None => {
                     let name = String::from_utf8_lossy(name);
@@ -154,7 +184,7 @@ impl<'a> Link<'a> {
                     if addend != 0 {
                         return refuse(format_args!("an offset into import {name}"));
                     }
-                    return Ok(Target::Row(row));
+                    return Ok(Target::Import(row));
                 }
             }
         }
@@ -188,7 +218,7 @@ impl Placement {
     /// The data offset of the slot a pointer load of `target` reads.
     fn slot(&self, target: Target) -> u64 {
         match target {
-            Target::Row(row) => 8 * u64::from(self.rows[&row]),
+            Target::Import(row) => 8 * u64::from(self.rows[&row]),
             _ => 8 * (self.rows.len() as u64 + u64::from(self.pointers[&target])),
         }
     }
@@ -217,8 +247,16 @@ impl Placement {
             Band::Text => at as usize,
             Band::Data => (at - slots) as usize,
         };
-        match kind {
-            Use::Word | Use::Distance => {
+        match (kind, target) {
+            (Use::Word, Target::Import(import)) if subtract.is_none() => {
+                // Only a slab link keeps such a word (`link_core` refuses it for a pack).
+                out.words.push(hirsel_mod::slab::Word {
+                    site: offset32(at, "data")?,
+                    import: self.rows[&import],
+                    addend,
+                });
+            }
+            (Use::Word | Use::Distance, _) => {
                 let base = if kind == Use::Distance {
                     Some(Target::Place(part, site))
                 } else {
@@ -234,7 +272,7 @@ impl Placement {
                     out.data_fixups,
                 )?;
             }
-            Use::Direct(kind) => {
+            (Use::Direct(kind), _) => {
                 let (to, offset) = self.place(target)?;
                 match to {
                     Band::Data => out.text_fixups.push(Fixup {
@@ -266,9 +304,9 @@ impl Placement {
                     }
                 }
             }
-            Use::Branch => {
+            (Use::Branch, _) => {
                 let (to, offset) = match target {
-                    Target::Row(row) => (Band::Text, self.row_stubs[&row]),
+                    Target::Import(row) => (Band::Text, self.row_stubs[&row]),
                     other => self.place(other)?,
                 };
                 match (to, arch) {
@@ -313,7 +351,7 @@ impl Placement {
                     }
                 }
             }
-            Use::Pointer | Use::PointerLow => {
+            (Use::Pointer | Use::PointerLow, _) => {
                 let fixed = offset32(at, "text")?;
                 let x86 = match arch {
                     Arch::X86_64 => true,
@@ -447,6 +485,34 @@ pub fn link_members(
     binding: Option<Binding>,
     layout: Option<&mut Layout>,
 ) -> Result<Image, String> {
+    let linked = link_core(
+        header,
+        objects,
+        roots,
+        sites,
+        binding,
+        layout,
+        Imports::Rows,
+    )?;
+    Ok(linked.image)
+}
+
+struct Linked {
+    image: Image,
+    /// A slab link's host import names, by slot.
+    hosts: Vec<String>,
+    words: Vec<hirsel_mod::slab::Word>,
+}
+
+fn link_core(
+    header: Header,
+    objects: &[Arc<LinkMember>],
+    roots: &[Root<'_>],
+    sites: Vec<u8>,
+    binding: Option<Binding>,
+    layout: Option<&mut Layout>,
+    imports: Imports,
+) -> Result<Linked, String> {
     let activation_root = roots
         .iter()
         .any(|root| root.role == hirsel_mod::EntryRole::Activation);
@@ -460,7 +526,11 @@ pub fn link_members(
             if let Some(layout) = layout {
                 layout.refused = None;
             }
-            return Ok(image);
+            return Ok(Linked {
+                image,
+                hosts: Vec::new(),
+                words: Vec::new(),
+            });
         }
         Some(Err(reason)) => Some(reason),
         None => None,
@@ -470,6 +540,8 @@ pub fn link_members(
         objects,
         globals: BTreeMap::new(),
         at: Placement::default(),
+        imports,
+        hosts: Default::default(),
     };
     for member in objects {
         let expected = match arch {
@@ -548,7 +620,7 @@ pub fn link_members(
             continue;
         }
         let section = link.objects[part.0].section(part.1)?;
-        let band = section.band(part.0)?;
+        let band = section.band(part.0, imports == Imports::Host)?;
         link.at.bands.insert(part, band);
         for relocation in &section.relocations {
             let site = relocation.site;
@@ -594,11 +666,16 @@ pub fn link_members(
                 (Use::Word, Band::Data, Target::Place(..) | Target::Absolute(_)) => {}
                 (Use::Distance, Band::Data, Target::Place(..)) => {}
                 (Use::Direct(_) | Use::Branch, Band::Text, Target::Place(..)) => {}
-                (Use::Branch, Band::Text, Target::Row(row)) => {
+                (Use::Branch, Band::Text, Target::Import(row)) => {
                     link.at.rows.insert(row, 0);
                     link.at.row_stubs.insert(row, 0);
                 }
-                (Use::Pointer | Use::PointerLow, Band::Text, Target::Row(row)) => {
+                (Use::Pointer | Use::PointerLow, Band::Text, Target::Import(row)) => {
+                    link.at.rows.insert(row, 0);
+                }
+                (Use::Word, Band::Data, Target::Import(row))
+                    if imports == Imports::Host && subtract.is_none() =>
+                {
                     link.at.rows.insert(row, 0);
                 }
                 (Use::Pointer | Use::PointerLow, Band::Text, _) => {
@@ -688,6 +765,7 @@ pub fn link_members(
     let mut next_layout = ranges.map(|ranges| Layout::new(objects, ranges, &text, &data));
     let mut text_fixups = Vec::new();
     let mut data_fixups = Vec::new();
+    let mut words = Vec::new();
     // Emit one indirect-jump stub in `.text` for each runtime row called through a
     // direct PLT/PC-relative branch (e.g. LLVM PIC calls / synthesized libcalls).
     for (&row, stub_offset) in &mut link.at.row_stubs {
@@ -762,6 +840,7 @@ pub fn link_members(
                     data: &mut data,
                     text_fixups: &mut text_fixups,
                     data_fixups: &mut data_fixups,
+                    words: &mut words,
                     text_align: &mut text_align,
                 },
             )?;
@@ -783,7 +862,10 @@ pub fn link_members(
             data_align: offset32(data_align, "data alignment")?,
             ..header
         },
-        imports: link.at.rows.keys().map(|row| Import::Row(*row)).collect(),
+        imports: match imports {
+            Imports::Rows => link.at.rows.keys().map(|row| Import::Row(*row)).collect(),
+            Imports::Host => Vec::new(),
+        },
         text_fixups,
         data_fixups,
         entries: Vec::new(),
@@ -853,7 +935,15 @@ pub fn link_members(
             waits: root.waits,
         });
     }
-    local_callables(&link, &mut image)?;
+    if imports == Imports::Rows {
+        local_callables(&link, &mut image)?;
+    }
+    let mut hosts = vec![String::new(); link.at.rows.len()];
+    for (&name, import) in link.hosts.borrow().iter() {
+        if let Some(&slot) = link.at.rows.get(import) {
+            hosts[slot as usize] = String::from_utf8_lossy(name).into_owned();
+        }
+    }
     if let Some(next) = &mut next_layout {
         let names = layout::Names {
             defined: link
@@ -871,122 +961,12 @@ pub fn link_members(
     if let (Some(layout), Some(next)) = (layout, next_layout) {
         *layout = next;
     }
-    Ok(image)
-}
-
-fn finish_bindings(
-    image: &mut Image,
-    activation: bool,
-    binding: Option<Binding>,
-) -> Result<(), String> {
-    if activation {
-        let binding = binding.ok_or("an activation has no binding table")?;
-        // An adapter the Place's code never names has no descriptor and no row.
-        let texts: BTreeMap<ContentHash, u32> = image
-            .entries
-            .iter()
-            .filter(|entry| entry.role == hirsel_mod::EntryRole::LocalCallable)
-            .map(|entry| (entry.identity, entry.text))
-            .collect();
-        let mut rows: Vec<_> = binding
-            .candidates
-            .into_iter()
-            .filter_map(|mut row| {
-                row.adapter = *texts.get(&row.identity)?;
-                Some(row)
-            })
-            .collect();
-        let accessor = |at: usize| {
-            binding.accessors[at]
-                .and_then(|identity| texts.get(&identity).copied())
-                .ok_or("the binding table lacks an accessor")
-        };
-        let handoff = if hirsel_mod::has_bindings_getter(image.imports.iter().copied()) {
-            let (identity, input, output) =
-                binding.handoff.ok_or("serving factory lacks its handoff")?;
-            if Some(input) != binding.table_type {
-                return Err("serving factory requires another registration type".into());
-            }
-            let entry = image
-                .entries
-                .iter()
-                .find(|entry| {
-                    entry.role == hirsel_mod::EntryRole::LocalCallable && entry.identity == identity
-                })
-                .ok_or("serving handoff is missing its descriptor")?;
-            Some(hirsel_mod::Handoff {
-                descriptor: entry.descriptor,
-                output,
-            })
-        } else {
-            None
-        };
-        let table = hirsel_mod::BindingTable {
-            schema: binding.schema,
-            handoff,
-            fact: accessor(0)?,
-            key: accessor(1)?,
-            release: accessor(2)?,
-            size: binding.table.0,
-            align: binding.table.1,
-        };
-        image.append_bindings(&mut rows, table)?;
-    }
-    Ok(())
-}
-
-fn local_callables(link: &Link<'_>, image: &mut Image) -> Result<(), String> {
-    let named: BTreeSet<u32> = image.entries.iter().map(|row| row.descriptor).collect();
-    let text_targets: BTreeMap<u32, i64> = image
-        .data_fixups
-        .iter()
-        .filter(|fixup| fixup.kind == Kind::Rel64Text)
-        .map(|fixup| (fixup.site, fixup.addend))
-        .collect();
-    for (&name, &(object, symbol)) in &link.globals {
-        let Some(adapter) = name.strip_suffix(hirsel_core_ir::PACK_CALLABLE_SUFFIX.as_bytes())
-        else {
-            continue;
-        };
-        let Target::Place(part, offset) = link.resolve(object, symbol, 0)? else {
-            continue;
-        };
-        let Some(start) = link.at.starts.get(&part) else {
-            continue;
-        };
-        let descriptor = offset32(start + offset, "local callable descriptor")?;
-        if named.contains(&descriptor) {
-            continue;
-        }
-        let text = text_targets
-            .get(&descriptor)
-            .and_then(|&n| u32::try_from(n).ok())
-            .ok_or("local callable descriptor lacks a text fixup")?;
-        let identity = std::str::from_utf8(adapter)
-            .ok()
-            .and_then(identity)
-            .ok_or("local callable has no adapter identity")?;
-        image.entries.push(Entry {
-            role: hirsel_mod::EntryRole::LocalCallable,
-            identity,
-            signature: ContentHash([0; 32]),
-            text,
-            descriptor,
-            waits: false,
-        });
-    }
-    Ok(())
-}
-
-/// The code identity a function symbol `h<64 hex digits>` spells.
-fn identity(symbol: &str) -> Option<ContentHash> {
-    let hex = symbol.strip_prefix('h')?.as_bytes();
-    if hex.len() != 64 {
-        return None;
-    }
-    let mut out = [0; 32];
-    for (byte, pair) in out.iter_mut().zip(hex.chunks_exact(2)) {
-        *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
-    }
-    Some(ContentHash(out))
+    Ok(Linked {
+        image,
+        hosts: match imports {
+            Imports::Rows => Vec::new(),
+            Imports::Host => hosts,
+        },
+        words,
+    })
 }

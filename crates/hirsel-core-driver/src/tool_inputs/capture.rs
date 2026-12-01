@@ -30,6 +30,7 @@ impl LinkEditor {
     }
 
     pub(crate) fn command(&self) -> Command {
+        crate::meter::count(crate::meter::Count::LinkerLaunches, 1);
         let mut command = tool_command(&self.path);
         // LLD dispatches on argv[0]. Execute the same file the recipe verified,
         // even when the driver's name for it was a symlink.

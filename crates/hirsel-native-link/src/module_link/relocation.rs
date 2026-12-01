@@ -144,7 +144,7 @@ pub(super) fn write_word(
         match target {
             Target::Absolute(n) => Ok((None, n)),
             Target::Place(..) => at.place(target).map(|(band, n)| (Some(band), n)),
-            Target::Row(_) => refuse("an import address in a data word"),
+            Target::Import(_) => refuse("an import address in a data word"),
         }
     };
     let (to, value) = coordinate(target)?;

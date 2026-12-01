@@ -9,6 +9,7 @@ use hirsel_core_layout::{Arch, Target};
 
 mod read;
 mod rows;
+pub mod slab;
 mod write;
 
 pub use read::{

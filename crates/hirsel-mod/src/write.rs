@@ -87,7 +87,7 @@ impl Image {
     }
 }
 
-fn fixups(list: &[Fixup]) -> Vec<u8> {
+pub(crate) fn fixups(list: &[Fixup]) -> Vec<u8> {
     let mut out = Vec::with_capacity(FIXUP * list.len());
     for fixup in list {
         out.extend_from_slice(&fixup.site.to_le_bytes());

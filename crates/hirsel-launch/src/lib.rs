@@ -105,6 +105,15 @@ fn launch_data<T>(
     executable: &std::fs::File,
     read: impl FnOnce(&[u8]) -> Option<T>,
 ) -> io::Result<Option<T>> {
+    // A development slab script (Gavel CS-3) carries the section in its
+    // image's own layout; the slab host its `#!` line names runs it.
+    let mut prefix = [0; hirsel_mod::slab::LINE + hirsel_mod::slab::HEADER];
+    let got = std::os::unix::fs::FileExt::read_at(executable, &mut prefix, 0)?;
+    if let Some(range) = hirsel_mod::slab::launch_range(&prefix[..got]) {
+        let mut data = vec![0; (range.end - range.start) as usize];
+        std::os::unix::fs::FileExt::read_exact_at(executable, &mut data, range.start)?;
+        return Ok(read(&data));
+    }
     let cache = ReadCache::new(executable);
     let Ok(image) = object::File::parse(&cache) else {
         return Ok(None);

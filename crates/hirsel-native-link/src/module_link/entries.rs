@@ -1,0 +1,120 @@
+//! The entries a link adds after placement: local callables and an activation's
+//! binding table.
+use super::*;
+
+pub(super) fn finish_bindings(
+    image: &mut Image,
+    activation: bool,
+    binding: Option<Binding>,
+) -> Result<(), String> {
+    if activation {
+        let binding = binding.ok_or("an activation has no binding table")?;
+        // An adapter the Place's code never names has no descriptor and no row.
+        let texts: BTreeMap<ContentHash, u32> = image
+            .entries
+            .iter()
+            .filter(|entry| entry.role == hirsel_mod::EntryRole::LocalCallable)
+            .map(|entry| (entry.identity, entry.text))
+            .collect();
+        let mut rows: Vec<_> = binding
+            .candidates
+            .into_iter()
+            .filter_map(|mut row| {
+                row.adapter = *texts.get(&row.identity)?;
+                Some(row)
+            })
+            .collect();
+        let accessor = |at: usize| {
+            binding.accessors[at]
+                .and_then(|identity| texts.get(&identity).copied())
+                .ok_or("the binding table lacks an accessor")
+        };
+        let handoff = if hirsel_mod::has_bindings_getter(image.imports.iter().copied()) {
+            let (identity, input, output) =
+                binding.handoff.ok_or("serving factory lacks its handoff")?;
+            if Some(input) != binding.table_type {
+                return Err("serving factory requires another registration type".into());
+            }
+            let entry = image
+                .entries
+                .iter()
+                .find(|entry| {
+                    entry.role == hirsel_mod::EntryRole::LocalCallable && entry.identity == identity
+                })
+                .ok_or("serving handoff is missing its descriptor")?;
+            Some(hirsel_mod::Handoff {
+                descriptor: entry.descriptor,
+                output,
+            })
+        } else {
+            None
+        };
+        let table = hirsel_mod::BindingTable {
+            schema: binding.schema,
+            handoff,
+            fact: accessor(0)?,
+            key: accessor(1)?,
+            release: accessor(2)?,
+            size: binding.table.0,
+            align: binding.table.1,
+        };
+        image.append_bindings(&mut rows, table)?;
+    }
+    Ok(())
+}
+
+pub(super) fn local_callables(link: &Link<'_>, image: &mut Image) -> Result<(), String> {
+    let named: BTreeSet<u32> = image.entries.iter().map(|row| row.descriptor).collect();
+    let text_targets: BTreeMap<u32, i64> = image
+        .data_fixups
+        .iter()
+        .filter(|fixup| fixup.kind == Kind::Rel64Text)
+        .map(|fixup| (fixup.site, fixup.addend))
+        .collect();
+    for (&name, &(object, symbol)) in &link.globals {
+        let Some(adapter) = name.strip_suffix(hirsel_core_ir::PACK_CALLABLE_SUFFIX.as_bytes())
+        else {
+            continue;
+        };
+        let Target::Place(part, offset) = link.resolve(object, symbol, 0)? else {
+            continue;
+        };
+        let Some(start) = link.at.starts.get(&part) else {
+            continue;
+        };
+        let descriptor = offset32(start + offset, "local callable descriptor")?;
+        if named.contains(&descriptor) {
+            continue;
+        }
+        let text = text_targets
+            .get(&descriptor)
+            .and_then(|&n| u32::try_from(n).ok())
+            .ok_or("local callable descriptor lacks a text fixup")?;
+        let identity = std::str::from_utf8(adapter)
+            .ok()
+            .and_then(identity)
+            .ok_or("local callable has no adapter identity")?;
+        image.entries.push(Entry {
+            role: hirsel_mod::EntryRole::LocalCallable,
+            identity,
+            signature: ContentHash([0; 32]),
+            text,
+            descriptor,
+            waits: false,
+        });
+    }
+    Ok(())
+}
+
+/// The code identity a function symbol `h<64 hex digits>` spells.
+pub(super) fn identity(symbol: &str) -> Option<ContentHash> {
+    let hex = symbol.strip_prefix('h')?.as_bytes();
+    if hex.len() != 64 {
+        return None;
+    }
+    let mut out = [0; 32];
+    for (byte, pair) in out.iter_mut().zip(hex.chunks_exact(2)) {
+        *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    Some(ContentHash(out))
+}

@@ -12,6 +12,19 @@ pub(crate) use ios::*;
 pub(crate) use linux::*;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::*;
+#[cfg(target_os = "linux")]
+mod slab_linux;
+#[cfg(target_os = "linux")]
+pub use slab_linux::install_slab;
+
+/// A slab image runs only on a Linux host (Gavel CS-3).
+#[cfg(not(target_os = "linux"))]
+pub fn install_slab(
+    _image: &hirsel_mod::slab::Image,
+    _resolve: impl FnMut(&str) -> Option<usize>,
+) -> Result<usize, String> {
+    Err("a slab image runs only on a Linux host".into())
+}
 
 /// What a run of slab pages allows.
 #[derive(Clone, Copy)]

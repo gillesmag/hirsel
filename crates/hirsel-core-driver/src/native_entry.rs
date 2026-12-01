@@ -26,6 +26,7 @@ pub mod launch_config;
 mod report;
 pub mod resolver;
 mod sites;
+pub(crate) mod slab_host;
 mod start;
 use code::{Code, I8, I32, I64};
 pub(crate) use data::encode_module_sources;
@@ -452,6 +453,18 @@ impl<'a> Plan<'a> {
                 .as_ref()
                 .map(|p| p.as_os_str().as_bytes().to_vec()),
         })
+    }
+
+    /// Whether the program runs in a slab host (Gavel CS-3, part 1): nothing it
+    /// links is foreign or contained code, its entry maps no coverage file, and it
+    /// hosts no Runner launch protocol, whose launcher checks the running
+    /// executable against the image it launched.
+    pub(crate) fn runs_in_slab(&self) -> bool {
+        self.foreign.is_empty()
+            && self.contained.is_empty()
+            && !self.coverage
+            && !self.place
+            && self.activation.is_none()
     }
 
     pub(crate) fn with_foreign(

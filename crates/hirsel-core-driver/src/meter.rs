@@ -96,6 +96,9 @@ pub struct Counters {
     /// Computed constants' initialisers run (LANG-20): one per initialiser
     /// address no product, image or resident table answered.
     pub constant_runs: u64,
+    /// Link editors started (`LinkEditor::command`): ld.lld for an executable
+    /// or an image unit. A pure development program links none (Gavel CS-3).
+    pub linker_launches: u64,
 }
 
 /// One kind of work [`Counters`] counts.
@@ -116,8 +119,9 @@ pub(crate) enum Count {
     ImageBodies,
     DeclaredInstalls,
     ConstantRuns,
+    LinkerLaunches,
 }
-const COUNTS: usize = Count::ConstantRuns as usize + 1;
+const COUNTS: usize = Count::LinkerLaunches as usize + 1;
 static COUNTED: [std::sync::atomic::AtomicU64; COUNTS] =
     [const { std::sync::atomic::AtomicU64::new(0) }; COUNTS];
 
@@ -151,6 +155,7 @@ impl Counters {
             image_bodies: n(Count::ImageBodies),
             declared_installs: n(Count::DeclaredInstalls),
             constant_runs: n(Count::ConstantRuns),
+            linker_launches: n(Count::LinkerLaunches),
         }
     }
 }

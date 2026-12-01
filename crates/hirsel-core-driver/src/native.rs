@@ -31,6 +31,8 @@ pub mod recipe_grants;
 pub(crate) mod recipe_groups;
 #[path = "release_native.rs"]
 mod release;
+#[path = "slab.rs"]
+mod slab;
 #[path = "std_release.rs"]
 pub(crate) mod std_release;
 #[path = "native_stop.rs"]
@@ -1128,9 +1130,18 @@ fn link_objects(
 ) -> Result<Linked, NativeStop> {
     let objects = ObjectProduct::link_inputs(objects);
     let objects = objects.as_slice();
+    let store = Store::cas(&options.cas)?;
+    // A pure development program is a script of its slab host (crate::slab),
+    // whose `#!` line its key covers.
+    let slab = match slab::runs(options, entry_plan, link_archives) {
+        true => Some(slab::host(&store, options, toolchain, &recipe)?),
+        false => None,
+    };
     // The executable key includes the mode-specific lld options.
     let link_mode = if options.optimize {
         "release-link-gc-icf-sites-after-unwind"
+    } else if slab.is_some() {
+        "development-slab"
     } else {
         "development-link-gc-O0"
     };
@@ -1142,9 +1153,10 @@ fn link_objects(
         options,
         link_mode,
     )?;
-    let link_key = match &assembly {
-        Some(assembly) => assembly.key(options)?,
-        None => crate::store::remote::bind(
+    let link_key = match (&assembly, &slab) {
+        (Some(assembly), _) => assembly.key(options)?,
+        (None, Some(line)) => key("hirsel.core-slab.v1", &(build, entry_plan, line))?,
+        (None, None) => crate::store::remote::bind(
             options,
             key("hirsel.core-executable.v11", &(build, entry_plan))?,
         ),
@@ -1152,7 +1164,6 @@ fn link_objects(
     let already_missed =
         assembly.as_ref().and_then(|assembly| assembly.early_miss) == Some(link_key);
     let assembly = assembly.map(|assembly| assembly.identity);
-    let store = Store::cas(&options.cas)?;
     if options.output_kind == OutputKind::Module {
         return module::pack(
             entry_plan,
@@ -1201,6 +1212,30 @@ fn link_objects(
     };
     let (binary, linked) = if let Some(binary) = cached {
         (binary, false)
+    } else if let Some(line) = &slab {
+        let _phase = crate::meter::trace::span("executable link");
+        let _timing = crate::meter::law_report::span("link");
+        let compiled = objects.iter().filter(|o| o.compiled).count();
+        let ids = (sources_digest, address, build);
+        let (sources, revisions) = (sources()?, revisions()?);
+        let script = match slab::link(
+            line,
+            entry_plan,
+            objects,
+            options,
+            sources,
+            revisions,
+            ids,
+            &mut counters,
+        )? {
+            Ok(script) => script,
+            Err(refused) => return Ok(Linked::Damaged(refused, compiled, counters)),
+        };
+        let private_variants = objects.iter().map(|o| o.private_variants).sum();
+        // A slab program has no detached debug file (CS-1).
+        let mut binary = NativeImage::new(Arc::new(script), Vec::new(), private_variants);
+        binary.publish(&store, link_key)?;
+        (binary, true)
     } else {
         let _phase = crate::meter::trace::span("executable link");
         let _timing = crate::meter::law_report::span("link");

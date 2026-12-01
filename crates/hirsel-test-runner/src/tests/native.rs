@@ -76,6 +76,9 @@ fn prog4_runs(backend: Backend) {
     );
     let mut options = native_options(backend, dir.path());
     let test = |name: &str| DefPath::from_full(&format!("app@1/main/{name}")).unwrap();
+    // Gavel CS-3: once the first run has linked the store's slab host, a pure
+    // Cranelift test links no executable, so no later run starts a link editor.
+    let mut linking = None;
     for (name, limit, grants, code, stdout, stderr) in [
         // PROG-3: a test run is a run, so `Error(e)`, `E` not `Exit`, writes
         // `error: ` and `e` as Hirsel source.
@@ -153,6 +156,12 @@ fn prog4_runs(backend: Backend) {
         } else {
             assert_eq!(outcome.output.stderr, stderr.as_bytes(), "{name}");
         }
+        linking.get_or_insert_with(|| Meter::new(false));
+    }
+    if backend == Backend::Cranelift {
+        let mut linking = linking.unwrap();
+        linking.finish("runs");
+        assert_eq!(linking.result.counters.linker_launches, 0);
     }
     assert!(
         TestProduct(&product)
@@ -559,10 +568,19 @@ fn coverage_off_and_known_arms(backend: Backend, optimize: bool) -> BTreeMap<Str
     let section = |options: &NativeOptions| {
         let built = product.build(&test, options).unwrap();
         let bytes = std::fs::read(&built.executable).unwrap();
-        let file = object::File::parse(&*bytes).unwrap();
-        let found = file
-            .section_by_name(hirsel_core_ir::coverage::SECTION)
-            .is_some();
+        // A slab image (Gavel CS-3) names no sections: a record's magic word at
+        // a record's alignment in its data band stands for the section.
+        let found = match hirsel_mod::slab::image_start(&bytes) {
+            Some(start) => hirsel_mod::slab::Image::parse(&bytes[start..])
+                .unwrap()
+                .data
+                .chunks_exact(8)
+                .any(|word| word[..4] == hirsel_core_ir::coverage::RECORD_MAGIC.to_le_bytes()),
+            None => object::File::parse(&*bytes)
+                .unwrap()
+                .section_by_name(hirsel_core_ir::coverage::SECTION)
+                .is_some(),
+        };
         (built.executable, found)
     };
     let (_, found) = section(&covered);

@@ -220,9 +220,12 @@ impl LinkMember {
 }
 
 impl Section {
-    pub(super) fn band(&self, object: usize) -> Result<Band, String> {
+    /// The band of a kept section. A slab host keeps its data writable, so a slab
+    /// link places writable data there too.
+    pub(super) fn band(&self, object: usize, writable: bool) -> Result<Band, String> {
         match self.kind {
             SectionKind::Band(band) => Ok(band),
+            SectionKind::Writable if writable => Ok(Band::Data),
             SectionKind::Writable => refuse(format_args!(
                 "object {object} has writable data section {}",
                 self.name

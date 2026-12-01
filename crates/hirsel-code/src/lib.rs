@@ -23,6 +23,10 @@ mod install;
 mod raw;
 mod serving;
 pub use serving::{ServingInstallation, ServingInstaller};
+/// Development slab images (Gavel CS-3), which only a Linux host runs.
+pub mod slab {
+    pub use crate::host::install_slab as install;
+}
 mod retire;
 mod runs;
 mod slot;
