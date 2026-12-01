@@ -319,6 +319,8 @@ pub type Limits: cross {
     diagnostics_bytes: u64,
     workers: u64,
     queue: u64,
+    evaluate_steps: u64,
+    evaluate_bytes: u64,
 }
 
 pub fn limits(c: Compiler) -> Result[Limits, String] waits {
@@ -332,7 +334,8 @@ pub fn limits(c: Compiler) -> Result[Limits, String] waits {
         cpu_seconds: list.word_le(record, 32), memory_bytes: list.word_le(record, 40),
         wall_ms: list.word_le(record, 48), output_bytes: list.word_le(record, 56),
         diagnostics_bytes: list.word_le(record, 64), workers: list.word_le(record, 72),
-        queue: list.word_le(record, 80)))
+        queue: list.word_le(record, 80), evaluate_steps: list.word_le(record, 88),
+        evaluate_bytes: list.word_le(record, 96)))
 }
 
 pub fn check_library(c: Compiler, request: CheckLibrary) -> Result[CheckedLibrary, Refusal] waits {
@@ -814,6 +817,56 @@ pub fn compile_module[F](k: Closure, guest: Guest, abi: ExportAbi[F]) -> Result[
     if tag == 0 {
         return Ok(ExportRef(key: read_digest(reply, mut at), digest: read_digest(reply, mut at),
             entry: read_digest(reply, mut at)))
+    }
+    if tag == 11 {
+        return Error(Diagnostics(read_report(reply)))
+    }
+    Error(Refused(refusal(tag, take reply)))
+}
+
+// This private row receives `step_limit`, `byte_limit`, the encoded input and a
+// guest request, and writes one complete reply before returning its tag.
+fn run_guest(c: Compiler, request: Bytes, mut reply: Bytes) -> u64 waits
+
+/// A canonical stop carries its limit: `Compute` the step limit, `Memory` the
+/// byte limit. `Failed` is the guest's cause chain as text, primary cause first.
+pub type EvaluateError = Diagnostics(Report) | Compute(OutOfTime) | Memory(u64) | Failed(List[
+    String]) | Refused(Refusal)
+
+/// Run one call of the guest's export on the validation-hook executor. `input` is the
+/// canonical encoding of its argument and the reply that of its result; `std.guest.evaluate`
+/// is the typed form. The steps it took are charged to the caller's step bound.
+pub fn evaluate[F](k: Closure, guest: Guest, abi: ExportAbi[F], input: Bytes, step_limit: u64,
+    byte_limit: u64) -> Result[Bytes, EvaluateError] waits {
+    let configured = limits(k.compiler) ?=> |s| Refused(Unavailable(take s))
+    if step_limit == 0 || byte_limit == 0 || step_limit > configured.evaluate_steps ||
+        byte_limit > configured.evaluate_bytes {
+        return Error(Refused(Limit(Input)))
+    }
+    let request = guest_request(k, guest, abi) ?=> |r| Refused(take r)
+    let n = list.len(input)
+    if n > configured.raw_bytes || list.len(request) + 24 > configured.raw_bytes - n {
+        return Error(Refused(Limit(Input)))
+    }
+    let mut framed: Bytes = list.with_capacity(24 + n + list.len(request))
+    list.put_word_le(mut framed, step_limit)
+    list.put_word_le(mut framed, byte_limit)
+    put_bytes(mut framed, input)
+    list.append(mut framed, request)
+    let mut reply: Bytes = list.new()
+    let tag = run_guest(k.compiler, framed, mut reply)
+    if tag == 0 {
+        return Ok(take reply)
+    }
+    if tag == 12 {
+        return Error(Compute(OutOfTime(steps: step_limit)))
+    }
+    if tag == 13 {
+        return Error(Memory(byte_limit))
+    }
+    let mut at: u64 = 0
+    if tag == 14 {
+        return Error(Failed(strings(reply, mut at)))
     }
     if tag == 11 {
         return Error(Diagnostics(read_report(reply)))

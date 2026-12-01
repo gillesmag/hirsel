@@ -163,13 +163,7 @@ fn compile(
 ) -> serde_json::Value {
     let archive = archive(hirsel, dir);
     let settings = hirsel_compiler::GrantSettings::read(None, &[], 2 << 30).unwrap();
-    let designation = hirsel_compiler::grant::Designation::new(
-        hirsel.to_owned(),
-        settings.check,
-        settings.images,
-        settings.workers,
-        settings.queue,
-    );
+    let designation = hirsel_compiler::grant::Designation::new(hirsel.to_owned(), settings);
     let loader = hirsel_pack::start(hirsel_pack::config(
         0,
         hirsel_mod::Mask::PURE,

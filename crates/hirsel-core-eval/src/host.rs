@@ -268,7 +268,10 @@ impl Machine<'_> {
             }
             // The evaluator has no native loader pool.
             HostOp::AdmitModule => vec![9, 0, 0, 0],
-            HostOp::CompileModule | HostOp::CheckLibrary | HostOp::CompilerReadSource => {
+            HostOp::CompileModule
+            | HostOp::CompilerEvaluate
+            | HostOp::CheckLibrary
+            | HostOp::CompilerReadSource => {
                 let (path, limit, output) = if op == HostOp::CompilerReadSource {
                     (self.carrier_bytes(a[2]), a[3], a[4])
                 } else {
@@ -281,8 +284,16 @@ impl Machine<'_> {
                     .as_ref()
                     .filter(|_| a[0] == 0)
                     .map(|call| call(op, self.carrier_bytes(a[1]), path, limit));
-                let (tag, bytes) =
+                let (tag, mut bytes) =
                     reply.unwrap_or_else(|| (9, b"compiler service is unavailable".to_vec()));
+                if op == HostOp::CompilerEvaluate && matches!(tag, 0 | 12 | 13 | 14) {
+                    // The worker's steps count against this caller like its own.
+                    let Some((steps, _)) = bytes.split_first_chunk::<8>() else {
+                        return Ok(vec![10, 0, 0, 0]);
+                    };
+                    self.take_steps(t, u64::from_le_bytes(*steps))?;
+                    bytes.drain(..8);
+                }
                 let size = bytes.len() as u64;
                 if size != 0 {
                     let limit = t.limits.last().unwrap().clone();

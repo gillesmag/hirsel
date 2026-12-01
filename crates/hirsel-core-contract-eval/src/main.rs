@@ -124,18 +124,15 @@ fn run(
                 &[],
                 hirsel_guard::limit().unwrap_or(hirsel_guard::DEFAULT_LIMIT),
             )?;
-            let service = hirsel_compiler::grant::Designation::new(
-                worker,
-                caps.check,
-                caps.images,
-                caps.workers,
-                caps.queue,
-            );
+            let service = hirsel_compiler::grant::Designation::new(worker, caps);
             Ok::<_, String>(std::sync::Arc::new(
                 move |op, bytes: &[u8], path: &[u8], limit| match op {
                     hirsel_core_ir::HostOp::CheckLibrary => service.check(bytes),
                     hirsel_core_ir::HostOp::CompileModule => {
                         service.compile_module(bytes, &std::sync::atomic::AtomicBool::new(false))
+                    }
+                    hirsel_core_ir::HostOp::CompilerEvaluate => {
+                        service.evaluate(bytes, &std::sync::atomic::AtomicBool::new(false))
                     }
                     hirsel_core_ir::HostOp::CompilerReadSource => service.read_source_cancellable(
                         bytes,
@@ -304,6 +301,7 @@ fn main() {
         && matches!(
             arg.as_str(),
             hirsel_compiler::grant::module::WORKER
+                | hirsel_compiler::grant::module::EVALUATE_WORKER
                 | hirsel_compiler::check_library::WORKER_ARG
                 | hirsel_compiler::read_source::WORKER_ARG
         )

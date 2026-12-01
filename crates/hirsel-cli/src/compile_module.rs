@@ -7,10 +7,12 @@
 //! as JSON to that path; the host forwards it only when its own environment has it.
 use bytes::Bytes;
 use hirsel_compiler::grant::module::{Diagnostic, Fix, METRICS, Span, Submission};
+use hirsel_core_driver::validation::EvaluateRefused;
 use hirsel_core_driver::{
     Applicability, Backend, CheckProduct, CheckRequest, Driver, ExportSelection, Link, Meter,
     NativeOptions, NativeStop, SourceSite,
 };
+use hirsel_core_eval::validate::Evaluated;
 use hirsel_core_ids::DefPath;
 use hirsel_core_syntax::Span as SourceSpan;
 use hirsel_pkg::package_content::{Library, PACKAGE_LIMIT, PackageArchive, Source};
@@ -169,7 +171,19 @@ fn substitute(
     Ok(())
 }
 
-fn build(s: Submission<'_>, archive_limit: usize, meter: &mut Meter) -> Result<Vec<u8>, Failure> {
+/// The source member `evaluate` adds to the head package: `run` decodes the
+/// argument, calls the export and encodes its result (`std.guest.adapt`).
+const ADAPTER: &str = "hirsel_evaluate.hirsel";
+
+/// The guest's head package with its sources and, for `evaluate`, the adapter,
+/// checked with the export: the product and the export's selection, once the
+/// export is a public callable with the pinned signature (PACK-14).
+fn checked(
+    s: &Submission<'_>,
+    archive_limit: usize,
+    evaluate: bool,
+    meter: &mut Meter,
+) -> Result<(std::sync::Arc<CheckProduct>, ExportSelection, DefPath), Failure> {
     let (
         PackageArchive {
             head: template,
@@ -179,7 +193,49 @@ fn build(s: Submission<'_>, archive_limit: usize, meter: &mut Meter) -> Result<V
     ) = PackageArchive::read_bounded(s.archive, false, archive_limit, PACKAGE_LIMIT)
         .map_err(|message| issue("PACK-3", "", message))?;
     let mut head = entries.remove(&template).unwrap().content;
-    substitute(&mut head, &s)?;
+    substitute(&mut head, s)?;
+    if evaluate {
+        if head.files.contains_key(ADAPTER) {
+            return Err(issue(
+                "PACK-3",
+                ADAPTER,
+                format!("{ADAPTER} is the evaluate adapter's path"),
+            ));
+        }
+        // The adapter calls the toolchain's std, whatever the guest binds.
+        let std = hirsel_pkg::package_content::Id {
+            name: "std".into(),
+            major: 1,
+        };
+        match head.bindings.get("std") {
+            None => {
+                head.bindings.insert(
+                    "std".into(),
+                    (std, hirsel_pkg::package_content::Binding::Toolchain),
+                );
+            }
+            Some((id, hirsel_pkg::package_content::Binding::Toolchain)) if *id == std => {}
+            Some(_) => {
+                return Err(issue(
+                    "PACK-3",
+                    "",
+                    "the evaluate adapter needs the alias std bound to the toolchain's std@1",
+                ));
+            }
+        }
+        let text = format!(
+            "pub fn run(input: Bytes) -> Bytes {{\n    std.guest.adapt({}.{}, input)\n}}\n",
+            s.module.replace('/', "."),
+            s.export
+        );
+        head.files.insert(
+            ADAPTER.into(),
+            Source {
+                module: vec!["hirsel_evaluate".into()],
+                bytes: Bytes::from(text),
+            },
+        );
+    }
     let package = head.id.compiler_id();
     let full = format!(
         "{}@{}/{}/{}",
@@ -219,6 +275,11 @@ fn build(s: Submission<'_>, archive_limit: usize, meter: &mut Meter) -> Result<V
     let mut request = CheckRequest::from_app(app, None, &std::env::current_dir()?.join("store"))?;
     request.entry = None;
     meter.finish("module/archive");
+    let adapter = DefPath::from_full(&format!(
+        "{}@{}/hirsel_evaluate/run",
+        package.name, package.version
+    ))
+    .expect("the adapter path");
     let selection = ExportSelection::plain(path);
     let exports = std::slice::from_ref(&selection);
     let checked =
@@ -273,6 +334,12 @@ fn build(s: Submission<'_>, archive_limit: usize, meter: &mut Meter) -> Result<V
         }]));
     }
     meter.finish("module/check");
+    Ok((product, selection, adapter))
+}
+
+fn build(s: Submission<'_>, archive_limit: usize, meter: &mut Meter) -> Result<Vec<u8>, Failure> {
+    let (product, selection, _) = checked(&s, archive_limit, false, meter)?;
+    let exports = std::slice::from_ref(&selection);
     let mut options = NativeOptions::development(
         hirsel_compiler_id::IDENTITY,
         hirsel_core_driver::host::HOST_TARGET.triple().into(),
@@ -291,7 +358,87 @@ fn build(s: Submission<'_>, archive_limit: usize, meter: &mut Meter) -> Result<V
         })
 }
 
+/// PACK-3 `evaluate`: check the guest with its adapter, admit the adapter's
+/// closed call graph under the hook rule and run it on the hook executor. The
+/// reply is the result tag, the steps taken, then the encoded result or the
+/// cause chain.
+fn evaluate(input: &[u8], cap: u64, meter: &mut Meter) -> Result<Vec<u8>, Failure> {
+    let malformed = || Failure::Unsupported("malformed evaluate request".into());
+    let (steps, rest) = input.split_first_chunk::<8>().ok_or_else(malformed)?;
+    let (bytes, rest) = rest.split_first_chunk::<8>().ok_or_else(malformed)?;
+    let (length, rest) = rest.split_first_chunk::<8>().ok_or_else(malformed)?;
+    let length = usize::try_from(u64::from_le_bytes(*length)).map_err(|_| malformed())?;
+    if length > rest.len() {
+        return Err(malformed());
+    }
+    let (argument, rest) = rest.split_at(length);
+    let request = Submission::decode(rest).ok_or_else(malformed)?;
+    let overhead = input.len() - request.archive.len();
+    meter.finish("module/request");
+    let (product, selection, adapter) = checked(&request, cap as usize - overhead, true, meter)?;
+    let target = hirsel_core_driver::host::HOST_TARGET.into();
+    let (module, entry) = match product.evaluate_code(&adapter, target) {
+        Ok(code) => code,
+        Err(EvaluateRefused::Code(cause)) => {
+            let declared = product
+                .index
+                .definitions()
+                .find(|(id, _)| product.index.definition_path(*id) == selection.definition);
+            let at = match declared {
+                Some((_, declaration)) => span(&product, &product.source_site(&declaration.site)?),
+                None => Span::default(),
+            };
+            return Err(Failure::Diagnostics(vec![Diagnostic {
+                rule: "PACK-3".into(),
+                at,
+                message: format!(
+                    "export {}.{} cannot be evaluated: {cause}",
+                    request.module, request.export
+                ),
+                ..Diagnostic::default()
+            }]));
+        }
+        Err(EvaluateRefused::Unbuilt(reason)) => return Err(Failure::Unsupported(reason)),
+    };
+    meter.finish("module/admit");
+    let (ended, taken) = hirsel_core_eval::validate::evaluate(
+        module,
+        entry,
+        argument.to_vec(),
+        u64::from_le_bytes(*steps),
+        u64::from_le_bytes(*bytes),
+    );
+    meter.finish("module/evaluate");
+    let (tag, payload) = match ended {
+        Evaluated::Returned(output) => (0u8, output),
+        Evaluated::OutOfTime => (12, Vec::new()),
+        Evaluated::Capacity => (13, Vec::new()),
+        Evaluated::Failed(causes) => {
+            // The core `strings` form: a u32 count, then each as a u32 length and its bytes.
+            let mut out = (causes.len() as u32).to_le_bytes().to_vec();
+            for cause in causes {
+                out.extend_from_slice(&(cause.len() as u32).to_le_bytes());
+                out.extend_from_slice(cause.as_bytes());
+            }
+            (14, out)
+        }
+    };
+    let mut reply = Vec::with_capacity(9 + payload.len());
+    reply.push(tag);
+    reply.extend_from_slice(&taken.to_le_bytes());
+    reply.extend_from_slice(&payload);
+    Ok(reply)
+}
+
 pub(super) fn run_worker() -> i32 {
+    serve(false)
+}
+
+pub(super) fn run_evaluate_worker() -> i32 {
+    serve(true)
+}
+
+fn serve(evaluating: bool) -> i32 {
     let mut diagnostic_limit = 0usize;
     let mut meter = Meter::new(false);
     let mut run = || -> Result<(), Failure> {
@@ -305,6 +452,12 @@ pub(super) fn run_worker() -> i32 {
         framed.take(cap.saturating_add(1)).read_to_end(&mut input)?;
         if input.len() as u64 > cap {
             return Err(Failure::Input);
+        }
+        if evaluating {
+            let reply = evaluate(&input, cap, &mut meter)?;
+            io::stdout().lock().write_all(&reply)?;
+            meter.finish("module/reply");
+            return Ok(());
         }
         let request = Submission::decode(&input)
             .ok_or_else(|| Failure::Unsupported("malformed module request".into()))?;

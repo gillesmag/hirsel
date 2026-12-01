@@ -1,0 +1,19 @@
+// library: std
+// PACK-3 `evaluate`'s adapter: a u64 is its 8-byte little-endian word (SEM-10), so the
+// adapter over `spin` maps the encoding of n to the encoding of n + 1.
+// expect: run adapted(41) = 42
+// expect: run adapted(0) = 1
+fn spin(n: u64) -> u64 {
+    let mut i: u64 = 0
+    while i < n {
+        i += 1
+    }
+    i + 1
+}
+
+fn adapted(n: u64) -> u64 {
+    let c: std.codec.Codec[u64] = std.codec.of()
+    let mut input: Bytes = list.new()
+    result.unwrap(std.codec.encode(c, mut input, n))
+    result.unwrap(std.codec.decode(c, std.guest.adapt(spin, input)))
+}

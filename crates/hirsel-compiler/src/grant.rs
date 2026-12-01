@@ -2,7 +2,8 @@
 //! wrapper owns the request bytes and constructs the public typed result.
 use crate::{
     AuthorityVerdict, CheckLibraryCaps, CheckLibraryRequest, CheckedBinding, CheckedLibrary,
-    HistoryRow, ImageCache, LibraryEntry, Limit, Refusal, Service, parse_digest, read_source,
+    EvaluateLimits, GrantSettings, HistoryRow, ImageCache, LibraryEntry, Limit, Refusal, Service,
+    parse_digest, read_source,
 };
 use hirsel_core_ids::ContentHash;
 
@@ -25,25 +26,21 @@ pub struct Designation {
     worker: PathBuf,
     bounds: CheckLibraryCaps,
     images: ImageCache,
+    evaluate: EvaluateLimits,
     workers: usize,
     queue: usize,
     bound: Mutex<Option<Arc<Bound>>>,
 }
 
 impl Designation {
-    pub fn new(
-        worker: PathBuf,
-        bounds: CheckLibraryCaps,
-        images: ImageCache,
-        workers: usize,
-        queue: usize,
-    ) -> Self {
+    pub fn new(worker: PathBuf, settings: GrantSettings) -> Self {
         Self {
             worker,
-            bounds,
-            images,
-            workers,
-            queue,
+            bounds: settings.check,
+            images: settings.images,
+            evaluate: settings.evaluate,
+            workers: settings.workers,
+            queue: settings.queue,
             bound: Default::default(),
         }
     }
@@ -138,6 +135,8 @@ impl Designation {
                 b.diagnostics_bytes as u64,
                 self.workers as u64,
                 self.queue as u64,
+                self.evaluate.steps,
+                self.evaluate.bytes,
             ]
             .into_iter()
             .flat_map(u64::to_le_bytes)

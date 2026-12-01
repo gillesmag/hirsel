@@ -197,6 +197,8 @@ host_ops! {
     PLACES_NARROW = 196,
     /// CAP-4: read a part of a class child's `Seed`.
     SEED_READ = 197,
+    /// PACK-3 `evaluate`: run a guest's export on the hook executor.
+    COMPILER_EVALUATE = 198,
 }
 
 // OpenMode's appended case numbers. Existing cases and tape records keep

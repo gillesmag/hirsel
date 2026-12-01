@@ -567,6 +567,7 @@ operations! {
     ("schedule", "srtp", Lane::Runtime(Kernel::Media(HostOp::ScheduleSrtp)), "A", "media-w0-crypto-build-2282", false),
     ("compiler", "admit", Lane::Runtime(Kernel::Service(HostOp::AdmitModule)), "B", "pack3-compiler-service", true),
     ("compiler", "compile", Lane::Runtime(Kernel::Service(HostOp::CompileModule)), "B", "pack3-compiler-service", true),
+    ("compiler", "run_guest", Lane::Runtime(Kernel::Service(HostOp::CompilerEvaluate)), "B", "pack3-compiler-service", true),
     ("compiler", "check", Lane::Runtime(Kernel::Service(HostOp::CheckLibrary)), "B", "registry-2", true),
     ("compiler", "read_archive", Lane::Runtime(Kernel::Service(HostOp::CompilerReadSource)), "B", "registry-2", true),
     ("places", "call", Lane::Runtime(Kernel::Service(HostOp::PlacesCall)), "B", "place-class-service-3960", true),

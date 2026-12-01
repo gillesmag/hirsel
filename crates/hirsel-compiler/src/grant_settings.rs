@@ -1,6 +1,6 @@
 //! The operator binds one compiler designation before admitting its first call.
-use crate::{CheckLibraryCaps, ImageCache};
-use hirsel_config_schema::registry;
+use crate::{CheckLibraryCaps, EvaluateLimits, ImageCache};
+use hirsel_config_schema::{launch, registry};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -11,6 +11,7 @@ pub struct GrantSettings {
     pub workers: usize,
     pub queue: usize,
     pub input_allowance: u64,
+    pub evaluate: EvaluateLimits,
 }
 
 impl GrantSettings {
@@ -134,7 +135,15 @@ impl GrantSettings {
             directory,
             byte_limit,
         };
+        let evaluate_steps = cli.number(launch::MODULE_EVALUATE_STEPS.key, None)?;
+        let evaluate_bytes = cli.number(launch::MODULE_EVALUATE_BYTES.key, None)?;
         cli.finish()?;
+        let evaluate = EvaluateLimits::bind(
+            evaluate_steps.unwrap_or(EvaluateLimits::DEFAULT.steps),
+            evaluate_bytes.unwrap_or(EvaluateLimits::DEFAULT.bytes),
+            check.memory_bytes,
+            "host.registry.check.memory_bytes",
+        )?;
         if check.max_raw_content_bytes > check.max_total_content_bytes {
             return Err(
                 "host.registry.check.raw_bytes exceeds host.registry.check.total_bytes".into(),
@@ -160,6 +169,7 @@ impl GrantSettings {
             workers: workers as usize,
             queue: queue as usize,
             input_allowance,
+            evaluate,
         })
     }
 }

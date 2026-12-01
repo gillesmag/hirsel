@@ -102,6 +102,7 @@ impl FunctionEmitter<'_> {
             | HostOp::Resolve
             | HostOp::AdmitModule
             | HostOp::CompileModule
+            | HostOp::CompilerEvaluate
             | HostOp::CheckLibrary
             | HostOp::PlacesCall
             | HostOp::PlacesNarrow

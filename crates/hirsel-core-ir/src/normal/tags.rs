@@ -694,6 +694,7 @@ tags!(HostOp {
     208 => PlacesNarrow,
     209 => SeedRead,
     210 => TlsAlpnOffers,
+    211 => CompilerEvaluate,
 });
 
 tags!(RaiseCause {

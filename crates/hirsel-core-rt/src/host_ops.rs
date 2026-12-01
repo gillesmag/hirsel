@@ -470,6 +470,32 @@ pub unsafe extern "C" fn hirsel_core_compile_module(
     }
 }
 
+/// PACK-3 `evaluate`: run a guest export on the hook executor in a worker.
+/// The steps it took are debited from the caller's step bound.
+/// # Safety
+/// The checked caller borrows the input and lends a fresh empty Bytes carrier
+/// until the explicit Compiler provider has delivered its result.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_compiler_evaluate(
+    context: *mut Context,
+    compiler: u64,
+    input: *const hirsel_rt_kernel::process::View,
+    output: *mut Buffer,
+    site: u64,
+) -> Outcome {
+    unsafe {
+        compiler_call(
+            context,
+            compiler,
+            COMPILER_EVALUATE,
+            *input,
+            output,
+            site,
+            crate::host::compiler::Call::default(),
+        )
+    }
+}
+
 /// Resolve a compiler binding for the named pool. The loader operand comes from its grant.
 /// # Safety
 /// The checked caller supplies two readable 32-byte identities.
@@ -560,7 +586,23 @@ unsafe fn compiler_call(
         if outcome.status != 0 {
             return outcome;
         }
-        let reply = call.reply;
+        let mut reply = call.reply;
+        if operation == COMPILER_EVALUATE
+            && outcome.error == IoError::OK
+            && matches!(outcome.value, 0 | 12 | 13 | 14)
+        {
+            // The worker's steps count against this caller like its own.
+            let Some((steps, _)) = reply.split_first_chunk::<8>() else {
+                return Outcome {
+                    value: 10,
+                    ..Default::default()
+                };
+            };
+            if !hirsel_rt_kernel::steps::take_many(context, u64::from_le_bytes(*steps), site) {
+                return Outcome::CANCELLED;
+            }
+            reply.drain(..8);
+        }
         if outcome.error != IoError::OK
             || (matches!(operation, CHECK_LIBRARY | COMPILE_MODULE)
                 && outcome.value == 0

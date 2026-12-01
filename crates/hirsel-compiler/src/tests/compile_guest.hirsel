@@ -9,6 +9,11 @@ fn guest(take text: String) -> compiler.Guest {
         export: "tick", source_limit: 1024)
 }
 
+// `tick(n)` counts to n and returns n + 1: n loop cycles, each at least one step (MEM-30).
+fn spin() -> compiler.Guest {
+    guest("pub fn tick(n: u64) -> u64 {\n    let mut i: u64 = 0\n    while i < n {\n        i += 1\n    }\n    i + 1\n}")
+}
+
 fn at(s: compiler.Span, file: String, line: u64, column: u64, end_line: u64, end_column: u64) ->
     bool {
     s.file == file && s.line == line && s.column == column && s.end_line == end_line &&
@@ -120,6 +125,71 @@ pub fn main(c: Compiler) -> Result[(), Exit] waits {
     small.source_limit = 25
     let Error(Refused(Limit(Input))) = compiler.compile_module(k, small, abi) else {
         fail("source over caller cap")
+    }
+    // PACK-3 `evaluate`, typed through std.guest: a u64 is its 8-byte word both ways.
+    let counted: compiler.ExportAbi[fn(u64) -> u64] = compiler.export_abi()
+    let Ok(caps) = compiler.limits(c) else {
+        fail("limits refused")
+    }
+    let steps = caps.evaluate_steps
+    let room = caps.evaluate_bytes
+    match std.guest.evaluate(k, spin(), counted, 41u64, steps, room) {
+        Ok(42u64) => {}
+        Ok(_) => fail("evaluate returned the wrong value"),
+        Error(Failed(causes)) => fail(clone(causes[0u64])),
+        Error(Diagnostics(found)) => fail(clone(found.rows[0u64].message)),
+        Error(Refused(Unsupported(reason))) => fail(take reason),
+        Error(Refused(Unavailable(reason))) => fail(take reason),
+        Error(Refused(Internal(reason))) => fail(take reason),
+        Error(_) => fail("evaluate stopped or refused"),
+    }
+    // A limit over the designation's setting is refused before any worker.
+    let Error(Refused(Limit(Input))) = std.guest.evaluate(k, spin(), counted, 41u64, steps + 1,
+        room) else {
+        fail("step limit over evaluate_steps")
+    }
+    let Error(Refused(Limit(Input))) = std.guest.evaluate(k, spin(), counted, 41u64, steps, room +
+        1) else {
+        fail("byte limit over evaluate_bytes")
+    }
+    // The canonical stops carry the caller's limits. The decoder's entry alone takes a
+    // step, and the 8 input bytes leave no room for the adapter's frame.
+    let Error(Compute(stopped)) = std.guest.evaluate(k, spin(), counted, 41u64, 1, room) else {
+        fail("one step was enough")
+    }
+    let Error(Memory(8u64)) = std.guest.evaluate(k, spin(), counted, 41u64, steps, 8) else {
+        fail("eight bytes were enough")
+    }
+    if stopped.steps != 1 {
+        fail("step stop lost its limit")
+    }
+    // The guest's steps are the caller's: a bound that holds the request and a guest that
+    // returns at once cannot hold five million more loop cycles.
+    let Ok(Ok(1u64)) = (bound steps 4000000 {
+        std.guest.evaluate(k, spin(), counted, 0u64, steps, room)
+    }) else {
+        fail("a cheap evaluation overran the caller's bound")
+    }
+    let Error(over) = (bound steps 4000000 {
+        std.guest.evaluate(k, spin(), counted, 5000000u64, steps, room)
+    }) else {
+        fail("the guest's steps were not charged to the caller")
+    }
+    if over.steps != 4000000 {
+        fail("the caller's bound stop lost its limit")
+    }
+    // A guest that reaches a host operation is refused at its export, naming the
+    // function and the adapter that calls it; nothing of it runs.
+    let Error(Diagnostics(effect)) = std.guest.evaluate(k, guest(
+        "pub fn tick(n: u64) -> u64 {\n    let _ = unique.new()\n    n\n}"), counted, 41u64, steps,
+        room) else {
+        fail("a guest with an effect was evaluated")
+    }
+    let e = effect.rows[0u64]
+    if list.len(effect.rows) != 1 || e.rule != "PACK-3" || e.at.file != "bot.hirsel" || e.at.line !=
+        1 || !std.string.contains(e.message, "tick") || !std.string.contains(e.message,
+        "hirsel_evaluate") {
+        fail(clone(e.message))
     }
     Ok(())
 }

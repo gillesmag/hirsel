@@ -675,7 +675,7 @@ pub unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64
     // SAFETY: these operations pin the Exec call and its callback table.
     unsafe {
         match ((*request).operation, (*request).mode) {
-            (CHECK_LIBRARY | COMPILE_MODULE | ADMIT_MODULE | COMPILER_READ_SOURCE, _) => {
+            (operation, _) if compiler_operation(operation) => {
                 if let Some(operations) = (*state.cast::<OsProvider>()).compiler_ops {
                     return (operations.step)(&mut *request, token, true);
                 }
@@ -806,10 +806,7 @@ unsafe fn stdin_operations(
 unsafe extern "C" fn resume(state: *mut u8, request: *mut Request, token: u64) -> Step {
     // SAFETY: an outstanding request pins its socket or stdin operands.
     unsafe {
-        if matches!(
-            (*request).operation,
-            CHECK_LIBRARY | COMPILE_MODULE | ADMIT_MODULE | COMPILER_READ_SOURCE
-        ) {
+        if compiler_operation((*request).operation) {
             let operations = (*state.cast::<OsProvider>()).compiler_ops.unwrap();
             (operations.step)(&mut *request, token, false)
         } else if (*request).operation == PLACES_CALL {
@@ -835,10 +832,7 @@ unsafe extern "C" fn abort(
 ) -> Outcome {
     // SAFETY: an outstanding request pins its socket or stdin operands.
     unsafe {
-        if matches!(
-            (*request).operation,
-            CHECK_LIBRARY | COMPILE_MODULE | ADMIT_MODULE | COMPILER_READ_SOURCE
-        ) {
+        if compiler_operation((*request).operation) {
             let operations = (*state.cast::<OsProvider>()).compiler_ops.unwrap();
             (operations.abort)(&mut *request)
         } else if (*request).operation == PLACES_CALL {

@@ -7,6 +7,12 @@ use std::io::Write;
 use std::sync::atomic::AtomicBool;
 
 pub const WORKER: &str = "__compile-source-module";
+/// PACK-3 `evaluate`: the worker that builds a guest's export with its codec
+/// adapter and runs it on the hook executor.
+pub const EVALUATE_WORKER: &str = "__evaluate-guest";
+/// The evaluate reply tags the worker writes before its step count:
+/// returned, out of steps, out of bytes, failed.
+pub const EVALUATE_TAGS: [u8; 4] = [0, 12, 13, 14];
 /// Off by default. When the host process has this variable, the module
 /// worker writes its `Meter` stages to the path it names (Slice 0
 /// measurement); nothing reads it back.
@@ -239,5 +245,85 @@ impl Designation {
             *used += size;
         }
         Ok((0, [key.0, digest.0, entry.identity.0].concat()))
+    }
+
+    /// Refuse an evaluate request over this designation's limits before any
+    /// worker: the request is `step_limit`, `byte_limit`, then a submission.
+    pub fn admit_evaluate_input(&self, input: &[u8]) -> Result<(), (u64, Vec<u8>)> {
+        self.evaluate_limits(input)
+            .map(|_| ())
+            .map_err(|_| refusal(Refusal::Limit(Limit::Input)))
+    }
+
+    fn evaluate_limits(&self, input: &[u8]) -> Result<(u64, u64), ()> {
+        let steps = input.get(..8).ok_or(())?;
+        let bytes = input.get(8..16).ok_or(())?;
+        let steps = u64::from_le_bytes(steps.try_into().unwrap());
+        let bytes = u64::from_le_bytes(bytes.try_into().unwrap());
+        if input.len() as u64 > self.bounds.max_raw_content_bytes
+            || steps == 0
+            || bytes == 0
+            || steps > self.evaluate.steps
+            || bytes > self.evaluate.bytes
+        {
+            return Err(());
+        }
+        Ok((steps, bytes))
+    }
+
+    /// Run one guest evaluation. A reply is the result tag and the steps it
+    /// took, then the payload; the host debits the steps from its caller.
+    pub fn evaluate(&self, input: &[u8], cancelled: &AtomicBool) -> (u64, Vec<u8>) {
+        self.run_evaluate(input, cancelled).unwrap_or_else(refusal)
+    }
+
+    fn run_evaluate(
+        &self,
+        input: &[u8],
+        cancelled: &AtomicBool,
+    ) -> Result<(u64, Vec<u8>), Refusal> {
+        self.evaluate_limits(input)
+            .map_err(|()| Refusal::Limit(Limit::Input))?;
+        let bound = self.service().map_err(crate::unavailable)?;
+        let result = worker::run_module(
+            &bound.service,
+            input.len() as u64,
+            cancelled,
+            EVALUATE_WORKER,
+            bound.service.caps,
+            self.bounds.diagnostics_bytes,
+            |out| {
+                out.write_all(&self.bounds.max_raw_content_bytes.to_le_bytes())?;
+                out.write_all(&(self.bounds.diagnostics_bytes as u64).to_le_bytes())?;
+                out.write_all(input)
+            },
+        )?;
+        match result.status.code() {
+            Some(0) => {}
+            Some(1) => return Ok((11, result.bytes)),
+            Some(2) => {
+                return Err(Refusal::Unsupported(
+                    String::from_utf8_lossy(&result.diagnostics).into_owned(),
+                ));
+            }
+            Some(3) => {
+                return Err(Refusal::Unavailable(
+                    String::from_utf8_lossy(&result.diagnostics).into_owned(),
+                ));
+            }
+            Some(4) => return Err(Refusal::Limit(Limit::Input)),
+            _ => {
+                return Err(Refusal::Internal(format!(
+                    "evaluate worker ended with {}",
+                    result.status
+                )));
+            }
+        }
+        match result.bytes.split_first() {
+            Some((tag, rest)) if EVALUATE_TAGS.contains(tag) && rest.len() >= 8 => {
+                Ok((u64::from(*tag), rest.to_vec()))
+            }
+            _ => Err(Refusal::Internal("evaluate worker reply".into())),
+        }
     }
 }

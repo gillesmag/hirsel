@@ -1,0 +1,36 @@
+/// Typed guest evaluation (PACK-3 `evaluate`). The worker checks the guest, admits
+/// `adapt` over its export under the closed call graph rule of validation hooks,
+/// and runs it on that executor, so decoding and encoding count in its steps.
+
+/// Run one call of the guest's export `fn(I) -> O` on `input` under `step_limit`
+/// steps and `byte_limit` bytes. The steps it took are charged to the caller.
+pub fn evaluate[I: codec, O: codec](k: compiler.Closure, guest: compiler.Guest,
+    abi: compiler.ExportAbi[fn(I) -> O], input: I, step_limit: u64, byte_limit: u64) ->
+    Result[O, compiler.EvaluateError] waits {
+    let mut encoded: Bytes = list.new()
+    let input_codec: codec.Codec[I] = codec.of()
+    let Ok(()) = codec.encode(input_codec, mut encoded, input) else {
+        return Error(Refused(Limit(Input)))
+    }
+    let reply = compiler.evaluate(k, guest, abi, encoded, step_limit, byte_limit)?
+    let output_codec: codec.Codec[O] = codec.of()
+    match codec.decode(output_codec, reply) {
+        Ok(value) => Ok(take value),
+        Error(_) => Error(Refused(Internal("the evaluate reply does not decode"))),
+    }
+}
+
+/// The entry the evaluate worker runs: decode the argument, call `export`, encode
+/// its result. An input that does not decode fails the guest.
+pub fn adapt[I: codec, O: codec](export: fn(I) -> O, input: Bytes) -> Bytes {
+    let input_codec: codec.Codec[I] = codec.of()
+    let Ok(argument) = codec.decode(input_codec, input) else {
+        fail("the evaluate input does not decode")
+    }
+    let output_codec: codec.Codec[O] = codec.of()
+    let mut out: Bytes = list.new()
+    let Ok(()) = codec.encode(output_codec, mut out, export(argument)) else {
+        fail("the evaluate result does not encode")
+    }
+    out
+}

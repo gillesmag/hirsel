@@ -116,17 +116,13 @@ impl Binding {
                 workers: settings.workers,
                 seats: settings.workers + settings.queue,
                 input_allowance: settings.input_allowance,
+                // An evaluate reply is its tag, its steps and the output.
                 reply_allowance: settings
                     .check
                     .output_bytes
-                    .max(settings.check.diagnostics_bytes as u64),
-                service: hirsel_compiler::grant::Designation::new(
-                    worker,
-                    settings.check,
-                    settings.images,
-                    settings.workers,
-                    settings.queue,
-                ),
+                    .max(settings.check.diagnostics_bytes as u64)
+                    .max(settings.evaluate.bytes.saturating_add(9)),
+                service: hirsel_compiler::grant::Designation::new(worker, settings),
             }))))
         }
     }
@@ -153,6 +149,8 @@ impl Lane {
                 }
             } else if operation == crate::provider::COMPILE_MODULE {
                 self.service.admit_module_input(input.len())?;
+            } else if operation == crate::provider::COMPILER_EVALUATE {
+                self.service.admit_evaluate_input(input)?;
             } else if source.is_none() && input.is_empty() {
                 return Err(self.service.input_limits());
             } else {
@@ -231,6 +229,9 @@ impl Lane {
                 None if job.operation == crate::provider::COMPILE_MODULE => self
                     .service
                     .compile_module(&job.input, &job.completion.cancelled),
+                None if job.operation == crate::provider::COMPILER_EVALUATE => {
+                    self.service.evaluate(&job.input, &job.completion.cancelled)
+                }
                 None => self
                     .service
                     .run_admitted(&job.input, &job.completion.cancelled),

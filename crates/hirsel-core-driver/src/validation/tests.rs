@@ -4,7 +4,9 @@ use crate::tests::request;
 use crate::{CheckRequest, Driver, Meter, PackageManifest, package};
 use std::path::Path;
 
-fn artifact(source: &str) -> super::Artifact {
+/// `source` as module `main` of package `app@1`, checked with core and std,
+/// and the directory holding its store, which reads of the product need.
+fn product(source: &str) -> (tempfile::TempDir, std::sync::Arc<crate::CheckProduct>) {
     let dir = tempfile::tempdir().unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut req = request(source, dir.path());
@@ -20,14 +22,25 @@ fn artifact(source: &str) -> super::Artifact {
     let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(req, &mut Meter::new(false))
         .unwrap();
-    let refused: Vec<&str> = product
+    (dir, product)
+}
+
+/// The refusal messages of checking `source` with core and std, and its hook artifacts.
+fn check(source: &str) -> (Vec<String>, Vec<super::Artifact>) {
+    let (_store, product) = product(source);
+    let refused = product
         .diagnostics
         .iter()
-        .map(|d| d.message.as_str())
+        .map(|d| d.message.clone())
         .collect();
+    (refused, product.validation.clone())
+}
+
+fn artifact(source: &str) -> super::Artifact {
+    let (refused, validation) = check(source);
     assert!(refused.is_empty(), "{refused:?}");
-    let [artifact] = product.validation.as_slice() else {
-        panic!("one hook, found {}", product.validation.len());
+    let [artifact] = validation.as_slice() else {
+        panic!("one hook, found {}", validation.len());
     };
     assert!(artifact.digests.iter().all(Option::is_some));
     artifact.clone()
@@ -60,6 +73,114 @@ fn helper_code_changes_the_artifact_and_a_comment_changes_only_the_source_map() 
     assert_ne!(base.digests, helper.digests);
     assert_eq!(base.digests, documented.digests);
     assert_ne!(base.source_map.digest, documented.source_map.digest);
+}
+
+/// The closed call graph takes in every function a member names, so a hook
+/// may call through the std codec, whose encoder and decoder are described
+/// functions called by value. A walk that refused every call through a value
+/// refuses this hook.
+#[test]
+fn a_hook_that_round_trips_its_value_through_the_std_codec_is_admitted() {
+    artifact(
+        "@validate(check_coded)\n\
+         type Coded { n: u64 }\n\
+         fn check_coded(p: Coded, mut c: std.data.Check[Coded]) -> () {\n\
+         \x20   let rows: std.codec.Codec[u64] = std.codec.of()\n\
+         \x20   let mut out: Bytes = list.new()\n\
+         \x20   let same = match std.codec.encode(rows, mut out, p.n) {\n\
+         \x20       Ok(_) => match std.codec.decode(rows, out) {\n\
+         \x20           Ok(back) => back == p.n,\n\
+         \x20           Error(_) => false,\n\
+         \x20       },\n\
+         \x20       Error(_) => false,\n\
+         \x20   }\n\
+         \x20   if !same {\n\
+         \x20       std.data.issue(mut c, \"coded.trip\", \"n does not round-trip\", std.data.path(p, \"n\"), None)\n\
+         \x20   }\n}\n",
+    );
+}
+
+/// `stamp` draws a process-unique identity, and the hook reaches it only
+/// through a descriptor that `described` makes and `run` calls by value. A
+/// walk that admitted calls through values but did not follow descriptors
+/// would admit the hook, and two decodes of the same bytes would differ.
+#[test]
+fn a_hook_reaching_a_refused_function_only_through_a_descriptor_is_refused() {
+    let (refused, _) = check(
+        "fn stamp(n: u64) -> u64 {\n\
+         \x20   let _ = unique.new()\n\
+         \x20   n\n}\n\
+         fn described() -> StaticFn[fn(u64) -> u64] { code.describe(stamp) }\n\
+         fn run(s: StaticFn[fn(u64) -> u64], n: u64) -> u64 { (code.callable(s))(n) }\n\
+         @validate(check_stamped)\n\
+         type Stamped { n: u64 }\n\
+         fn check_stamped(p: Stamped, mut c: std.data.Check[Stamped]) -> () {\n\
+         \x20   let _ = run(described(), p.n)\n}\n",
+    );
+    let [refusal] = refused.as_slice() else {
+        panic!("one refusal, found {refused:?}");
+    };
+    // The path runs from the offending function back to the hook, through the
+    // callable that `code.callable` makes of the descriptor.
+    let path: Vec<&str> = refusal
+        .split(", in ")
+        .nth(1)
+        .unwrap_or_default()
+        .split(" called by ")
+        .map(|f| f.rsplit('/').next().unwrap())
+        .collect();
+    assert_eq!(
+        path,
+        [
+            "stamp",
+            "stamp$callable[fn(u64) -> u64]",
+            "described",
+            "check_stamped"
+        ],
+        "{refusal}"
+    );
+}
+
+/// PACK-3 `evaluate`: the worker's adapter over the std codec is admitted
+/// under the hook rule and runs on the hook executor. `spin(n)` returns
+/// `n + 1`, and a u64 is its 8-byte little-endian word (SEM-10), so 41 gives
+/// 42. A run returns with exactly the steps it takes as its limit and stops
+/// with one fewer, and each loop cycle adds the same positive count.
+#[test]
+fn an_evaluate_adapter_is_admitted_and_its_step_limit_is_exact() {
+    use hirsel_core_eval::validate::{Evaluated, evaluate};
+    let (_store, product) = product(
+        "fn spin(n: u64) -> u64 {\n\
+         \x20   let mut i: u64 = 0\n\
+         \x20   while i < n {\n\
+         \x20       i += 1\n\
+         \x20   }\n\
+         \x20   i + 1\n}\n\
+         pub fn run(input: Bytes) -> Bytes { std.guest.adapt(spin, input) }\n",
+    );
+    assert!(product.diagnostics.is_empty(), "{:?}", product.diagnostics);
+    let target = hirsel_core_layout::BuildTarget::Native(crate::host::HOST_TARGET);
+    let adapter = hirsel_core_ids::DefPath::from_full("app@1/main/run").unwrap();
+    let run = |n: u64, steps: u64| {
+        let (module, entry) = product.evaluate_code(&adapter, target).unwrap();
+        evaluate(module, entry, n.to_le_bytes().to_vec(), steps, 1 << 20)
+    };
+    let (value, taken) = run(41, 1 << 30);
+    assert_eq!(value, Evaluated::Returned(42u64.to_le_bytes().to_vec()));
+    assert_eq!(
+        run(41, taken),
+        (Evaluated::Returned(42u64.to_le_bytes().to_vec()), taken)
+    );
+    assert_eq!(run(41, taken - 1).0, Evaluated::OutOfTime);
+    let cost: Vec<u64> = (0..4).map(|n| run(n, 1 << 30).1).collect();
+    let cycle = cost[1] - cost[0];
+    assert!(cycle > 0);
+    assert_eq!([cost[2] - cost[1], cost[3] - cost[2]], [cycle, cycle]);
+    assert_eq!(taken, cost[0] + 41 * cycle);
+    // Input that does not decode fails the guest.
+    let (module, entry) = product.evaluate_code(&adapter, target).unwrap();
+    let (short, _) = evaluate(module, entry, vec![1, 2, 3], 1 << 30, 1 << 20);
+    assert!(matches!(short, Evaluated::Failed(_)), "{short:?}");
 }
 
 /// The host leg of the `core/std/tests/data_validate.hirsel` report corpus:

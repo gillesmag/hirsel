@@ -173,4 +173,6 @@ pub type ModuleSettings {
     input_bytes: Option[u64],
     output_bytes: Option[u64],
     diagnostics_bytes: Option[u64],
+    evaluate_steps: Option[u64],
+    evaluate_bytes: Option[u64],
 }

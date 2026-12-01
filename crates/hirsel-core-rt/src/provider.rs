@@ -5,6 +5,14 @@ pub use hirsel_core_ids::host_op::*;
 
 use hirsel_rt_kernel::provider::*;
 
+/// Whether the compiler provider serves `operation`.
+pub(crate) fn compiler_operation(operation: u8) -> bool {
+    matches!(
+        operation,
+        CHECK_LIBRARY | COMPILE_MODULE | COMPILER_EVALUATE | ADMIT_MODULE | COMPILER_READ_SOURCE
+    )
+}
+
 #[cfg(feature = "prof")]
 #[unsafe(export_name = "hirsel_rt_provider_os_owns")]
 fn os_owns(provider: &Provider) -> bool {

@@ -67,11 +67,17 @@ without a step. The empty selector names the occurrence. `path` takes a
 selector with no `[]` step and `path_at` one with exactly one.
 
 **Closed call graph.** The compiler admits the hook's whole call graph when it
-checks the declaration. It refuses a hook that reaches a closed-list function
+checks the declaration. The graph is the hook and every function a member calls
+or names as a value: a function or closure reference, or a `code.describe`
+descriptor. It refuses a hook whose graph reaches a closed-list function
 (LANG-20), a function with no body here, a host operation, a granted authority,
-a wait or task channel, `isolate`, a `bound` scope, or a call through a
-function value whose target is not named in the calling function. The refusal
-names the offending function and the calls that reach it.
+a wait or task channel, `isolate`, a `bound` scope or a pack export. A call
+through a function value is admitted, because nothing outside the graph can
+produce one. A function value is made only by a reference in a member's body,
+no static holds one (LANG-20 refuses a computed constant whose type holds a
+`fn` or `StaticFn`), and the hook's input is data: a hooked type that holds a
+function value is refused at its `@validate`. The refusal names the offending
+function and the calls and references that reach it.
 
 **Artifact.** The validation artifact identity is a hash of the report ABI
 version, the cost schedule version, the type's path and the hook's code address
@@ -661,9 +667,9 @@ reports both values. Unconfigured, a host allows 50000000 steps and 16777216
 bytes. The settings confer no authority and bound no compiled call, whose limits
 are its caller's `bound` scopes.
 
-The built `hirsel` refuses these fields until it evaluates guest source:
+A pack host sets them in its session:
 
-```hcfg unbuilt
+```hcfg
 host_v1.PackSession(
     host: PackHost(compiler: Some(ModuleSettings(evaluate_steps: Some(50000000),
         evaluate_bytes: Some(16777216)))),

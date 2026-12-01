@@ -15,6 +15,9 @@ fn compiler_worker(args: &[String]) -> Option<fn() -> i32> {
     match arg.as_str() {
         compiler::WORKER => Some(compiler::run_worker),
         hirsel_compiler::grant::module::WORKER => Some(compile_module::run_worker),
+        hirsel_compiler::grant::module::EVALUATE_WORKER => {
+            Some(compile_module::run_evaluate_worker)
+        }
         check_library::WORKER_ARG => Some(check_library::run_worker),
         hirsel_compiler::read_source::WORKER_ARG => Some(read_source::run_worker),
         crate::launcher::pack_host::WORKER => Some(crate::launcher::pack_host::run_worker),

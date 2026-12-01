@@ -247,7 +247,7 @@ reports a cap, the queue or the host is never cached:
 ### Guest source
 
 A program runs guest source through one of two operations. Each has one engine and
-one contract, and the caller names no engine. `compiler.evaluate` returns the value of
+one contract, and the caller names no engine. `std.guest.evaluate` returns the value of
 one call of a guest export. The worker interprets the call. It needs no `Loader` and
 stores nothing. `compiler.compile_module` returns a reference to native code that the
 program admits, loads and calls as `Code[F]` (PACK-6). No evaluation is promoted to
@@ -268,15 +268,27 @@ pub type Diagnostic { rule: String, at: Span, message: String, declared: Option[
 pub type Report { rows: List[Diagnostic], dropped: u64 }
 
 pub type CompileError = Diagnostics(Report) | Refused(compiler.Refusal)
-pub type EvaluateError = Diagnostics(Report) | Compute(OutOfTime) | Memory(Capacity) | Failed(Causes) | Refused(compiler.Refusal)
+pub type EvaluateError = Diagnostics(Report) | Compute(OutOfTime) | Memory(u64) | Failed(List[String]) | Refused(compiler.Refusal)
 
 pub fn closure(c: Compiler, archive: Bytes) -> Result[Closure, CompileError] waits
-pub fn evaluate[I: cross, O: cross](k: Closure, guest: Guest, abi: compiler.ExportAbi[fn(I) -> O], input: I, step_limit: u64, byte_limit: u64) -> Result[O, EvaluateError] waits
+pub fn evaluate[F](k: Closure, guest: Guest, abi: compiler.ExportAbi[F], input: Bytes, step_limit: u64, byte_limit: u64) -> Result[Bytes, EvaluateError] waits
 pub fn compile_module[F](k: Closure, guest: Guest, abi: compiler.ExportAbi[F]) -> Result[compiler.ExportRef[F], CompileError] waits
 ```
 
 These declarations belong to the `compiler` module beside `ExportAbi`, `ExportRef`,
-`Refusal`, `limits` and `admit_module`.
+`Refusal`, `limits` and `admit_module`. Core's `evaluate` is bytes in and bytes out:
+`input` is the canonical encoding of the argument and the reply that of the result.
+The typed form is declared in the `std.guest` module, because a type's canonical
+encoding is the std codec's:
+
+```hirsel signatures std/guest
+pub fn evaluate[I: codec, O: codec](k: compiler.Closure, guest: compiler.Guest, abi: compiler.ExportAbi[fn(I) -> O], input: I, step_limit: u64, byte_limit: u64) -> Result[O, compiler.EvaluateError] waits
+pub fn adapt[I: codec, O: codec](export: fn(I) -> O, input: Bytes) -> Bytes
+```
+
+It encodes `input` with `codec.of[I]()` and decodes the reply with `codec.of[O]()`.
+An input that does not encode returns `Refused(Limit(Input))`. `adapt` is the entry
+the worker runs.
 
 **Closure.** `compiler.closure(c, archive)` takes a Compiler grant and the bytes of a
 [declared guest archive or a verified archive file](packages.md#preparing-an-archive-for-guest-compilation).
@@ -343,24 +355,32 @@ rest. A report with rejections always has at least one row or a positive
 `dropped`. Neither guest operation returns `Rejected`.
 
 **`evaluate`.** The request is the pinned signature, the guest, the canonical
-encoding of `input` and the two limits. `I` and `O` are plain `cross` data and the
-export is `fn(I) -> O` with no `waits`. The worker checks the guest and admits the
-entry's whole call graph under the
+encoding of `input` and the two limits. `I` and `O` are `codec` data and the
+export is `fn(I) -> O` with no `waits`. The worker adds a source member
+`hirsel_evaluate.hirsel` to the head package whose `run(input: Bytes) -> Bytes`
+calls `std.guest.adapt` with the export; a guest that submits that path is refused
+with a `PACK-3` diagnostic. The worker checks the guest and admits the
+adapter's whole call graph, the export, its codecs and everything they reach, under the
 [closed call graph rule](hcfg.md#hcfg-validate-1-witnessed-document-validation)
 of validation hooks: an entry that reaches a closed-list function, a function with
 no body, a host operation, a granted authority, a wait or task channel, `isolate`,
 a `bound` scope, or a call through a function value whose target is not named in
-the calling function is refused with a diagnostic that names the offending
-function and the calls that reach it. Nothing of a refused guest runs.
+the calling function is refused with a `PACK-3` diagnostic at the export that
+names the offending function and the calls that reach it. Nothing of a refused
+guest runs.
 
-The worker decodes the input and runs the entry on the executor that runs
+The adapter decodes the input and runs the export on the executor that runs
 validation hooks, under `step_limit`, `byte_limit` and that executor's activation
 allowance. Steps are the entry's core instructions, terminators and byte work
 under the executor's cost schedule. They do not depend on the host, the target or
 the build, so one request has one value, one step count and one stop on every
-host. The reply is the canonical encoding of the result or one **canonical stop**:
-`Compute(OutOfTime)` at the step limit, `Memory(Capacity)` at the byte limit, or
-`Failed(causes)` when the guest fails or exceeds the activation allowance. The
+host. Decoding the input and encoding the result are guest code, so they count in
+those steps and bytes. The input's bytes are charged to `byte_limit` first. The reply
+is the canonical encoding of the result or one **canonical stop**:
+`Compute(OutOfTime)` carrying `step_limit` at the step limit, `Memory` carrying
+`byte_limit` at the byte limit, or `Failed` with the text of each cause, primary
+first, when the guest fails, its input does not decode, or it exceeds the activation
+allowance. A cause chain is text because its sites are the worker's, not the caller's. The
 steps the evaluation spent are charged to the caller's own step bound when the
 reply is delivered. A cached reply charges the same steps.
 
@@ -434,7 +454,7 @@ outlive the designation, and it holds no reply. No image arrives from a remote.
 |---|---|---|
 | authority while compiling | source names no file, socket or registry; imports resolve inside the verified archive; foreign members are refused; computed constants run on the hook executor | the checker (PACK-1 item 3) |
 | cost of compiling | processor seconds, memory, wall time, output bytes, input bytes, seats and queue of the designation | the caps below and the refusal table |
-| authority of an evaluated call | none: the entry reaches no wait, host operation or grant, and `I` and `O` are plain `cross` data | the closed call graph rule, as a diagnostic |
+| authority of an evaluated call | none: the entry reaches no wait, host operation or grant, and `I` and `O` are `codec` data | the closed call graph rule, as a diagnostic |
 | authority of a compiled call | exactly the parameters of `F`; the pool's import mask (PACK-7) refuses a module with an import outside its classes | the pinned signature and the loader |
 | effects (`waits`, `noalloc`) | part of `F` and of its signature digest; an export with another effect does not match | the export check |
 | steps, bytes and depth of a guest call | the caller's: `step_limit` and `byte_limit` on `evaluate`; `bound bytes`, `isolate` and `bound steps` around a compiled call | the executor; the runtime |

@@ -1,5 +1,5 @@
 //! PACK-3 settings for a host that opens a local module service and loader.
-use crate::{Caps, Service};
+use crate::{Caps, EvaluateLimits, Service};
 use hirsel_config_schema::{host_v1, launch as field, registry};
 use std::path::PathBuf;
 
@@ -39,6 +39,16 @@ impl ModulePolicy {
             field::MODULE_RETIRED,
             source.and_then(|s| s.retired_code_bytes),
         )?;
+        let evaluate = (
+            number(
+                field::MODULE_EVALUATE_STEPS,
+                source.and_then(|s| s.evaluate_steps),
+            )?,
+            number(
+                field::MODULE_EVALUATE_BYTES,
+                source.and_then(|s| s.evaluate_bytes),
+            )?,
+        );
         let workers = cli
             .number("host.compiler.workers", source.and_then(|s| s.workers))?
             .unwrap_or(registry::DEFAULT_WORKERS);
@@ -46,6 +56,13 @@ impl ModulePolicy {
             .number("host.compiler.queue", source.and_then(|s| s.queue))?
             .unwrap_or(registry::DEFAULT_QUEUE);
         cli.finish()?;
+        // A pack host serves no guest evaluation; its settings are still checked.
+        EvaluateLimits::bind(
+            evaluate.0,
+            evaluate.1,
+            caps.memory_bytes,
+            field::MODULE_MEMORY.key,
+        )?;
         Self::bind(caps, workers, queue, retired, memory)
     }
 

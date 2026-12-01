@@ -99,6 +99,10 @@ HirselCoreHostOutcome hirsel_core_admit_module(HirselCoreContext *, uint64_t com
     const uint8_t *key, const uint8_t *digest, uint64_t site);
 HirselCoreHostOutcome hirsel_core_compile_module(HirselCoreContext *, uint64_t compiler,
     const HirselCoreView *input, HirselCoreBuffer *output, uint64_t site);
+/* PACK-3 evaluate: a reply that ran the guest leads with the steps it took,
+   which the call charges to the caller's step bound before installing the rest. */
+HirselCoreHostOutcome hirsel_core_compiler_evaluate(HirselCoreContext *, uint64_t compiler,
+    const HirselCoreView *input, HirselCoreBuffer *output, uint64_t site);
 HirselCoreHostOutcome hirsel_core_compiler_read_source(HirselCoreContext *, uint64_t compiler,
     const HirselCoreView *content, const HirselCoreView *path, uint64_t limit,
     HirselCoreBuffer *output, uint64_t site);

@@ -189,6 +189,7 @@ pub enum HostOp {
     CheckLibrary = hirsel_core_ids::host_op::CHECK_LIBRARY as isize,
     AdmitModule = hirsel_core_ids::host_op::ADMIT_MODULE as isize,
     CompileModule = hirsel_core_ids::host_op::COMPILE_MODULE as isize,
+    CompilerEvaluate = hirsel_core_ids::host_op::COMPILER_EVALUATE as isize,
     CompilerReadSource = hirsel_core_ids::host_op::COMPILER_READ_SOURCE as isize,
     ScheduleSframeSendOverlaps = hirsel_core_ids::host_op::SCHEDULE_SFRAME_SEND_OVERLAPS as isize,
     /// NET-20: a shared receive that notes a channel when it has bytes.
@@ -378,6 +379,7 @@ impl HostOp {
         HostOp::CheckLibrary,
         HostOp::AdmitModule,
         HostOp::CompileModule,
+        HostOp::CompilerEvaluate,
         HostOp::CompilerReadSource,
         HostOp::ScheduleSframeSendOverlaps,
         HostOp::SharedReceive,
@@ -453,9 +455,10 @@ impl HostOp {
         let outcome = vec![u64_, u8_, Ty::Scalar(Scalar::U32), u64_];
         match op {
             HostOp::AdmitModule => (vec![V(u64_), V(u64_), V(p), V(p)], outcome),
-            HostOp::CheckLibrary | HostOp::CompileModule | HostOp::PlacesCall => {
-                (vec![V(u64_), V(p), V(p)], outcome)
-            }
+            HostOp::CheckLibrary
+            | HostOp::CompileModule
+            | HostOp::CompilerEvaluate
+            | HostOp::PlacesCall => (vec![V(u64_), V(p), V(p)], outcome),
             HostOp::PlacesNarrow => (vec![V(u64_), V(p), V(u64_)], outcome),
             HostOp::SeedRead => (vec![V(u64_), V(u64_), V(p)], outcome),
             HostOp::CompilerReadSource => (vec![V(u64_), V(p), V(p), V(u64_), V(p)], outcome),

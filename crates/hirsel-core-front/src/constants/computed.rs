@@ -150,7 +150,7 @@ impl Program<'_> {
     }
 
     /// A `fn` type or `StaticFn` anywhere in `ty`'s value.
-    fn holds_function(&self, ty: TyId) -> bool {
+    pub(crate) fn holds_function(&self, ty: TyId) -> bool {
         let mut stack = vec![ty];
         let mut seen = std::collections::HashSet::new();
         while let Some(ty) = stack.pop() {

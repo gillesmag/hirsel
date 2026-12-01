@@ -57,6 +57,7 @@ macro_rules! native_imports {
             hirsel_core_code_slot_new Metered,
             hirsel_core_compare_bytes Pure,
             hirsel_core_compile_module Provider,
+            hirsel_core_compiler_evaluate Provider,
             hirsel_core_compiler_read_source Provider,
             hirsel_core_conn_client Task,
             hirsel_core_conn_new Task,

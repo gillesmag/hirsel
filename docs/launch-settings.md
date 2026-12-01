@@ -410,6 +410,22 @@ Accepts a `u64` in bytes from 1 through 9223372036854775807. Defaults to 65536 b
 
 Bounds retained worker diagnostics.
 
+<a id="host-compiler-evaluate-steps"></a>
+
+## `host.compiler.evaluate_steps`
+
+Accepts a `u64` in steps from 1 through 18446744073709551614. Defaults to 50000000 steps.
+
+Bounds the step limit one guest evaluation may ask for.
+
+<a id="host-compiler-evaluate-bytes"></a>
+
+## `host.compiler.evaluate_bytes`
+
+Accepts a `u64` in bytes from 1 through 9223372036854775807. Defaults to 16777216 bytes.
+
+Bounds the byte limit one guest evaluation may ask for. It may not exceed the worker memory.
+
 <a id="host-compiler-retired-code-bytes"></a>
 
 ## `host.compiler.retired_code_bytes`

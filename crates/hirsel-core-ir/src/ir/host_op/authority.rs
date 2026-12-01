@@ -96,9 +96,10 @@ impl HostOp {
             | Self::TlsAlpnOffers
             | Self::ScramFinalLen => &[GrantKind::Net],
             Self::AdmitModule => &[GrantKind::Compiler, GrantKind::Loader],
-            Self::CompileModule | Self::CheckLibrary | Self::CompilerReadSource => {
-                &[GrantKind::Compiler]
-            }
+            Self::CompileModule
+            | Self::CompilerEvaluate
+            | Self::CheckLibrary
+            | Self::CompilerReadSource => &[GrantKind::Compiler],
             Self::PlacesCall | Self::PlacesNarrow => &[GrantKind::Places],
             Self::SeedRead => &[GrantKind::Seed],
             Self::CredFetch => &[GrantKind::Cred],

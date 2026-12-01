@@ -488,6 +488,24 @@ pub const MODULE_DIAGNOSTICS: Number = Number {
     omitted: "",
     effect: "Bounds retained worker diagnostics.",
 };
+pub const MODULE_EVALUATE_STEPS: Number = Number {
+    key: "host.compiler.evaluate_steps",
+    unit: "steps",
+    min: 1,
+    max: u64::MAX - 1,
+    default: Some(50000000),
+    omitted: "",
+    effect: "Bounds the step limit one guest evaluation may ask for.",
+};
+pub const MODULE_EVALUATE_BYTES: Number = Number {
+    key: "host.compiler.evaluate_bytes",
+    unit: "bytes",
+    min: 1,
+    max: isize::MAX as u64,
+    default: Some(16777216),
+    omitted: "",
+    effect: "Bounds the byte limit one guest evaluation may ask for. It may not exceed the worker memory.",
+};
 pub const MODULE_RETIRED: Number = Number {
     key: "host.compiler.retired_code_bytes",
     unit: "bytes",
@@ -607,6 +625,8 @@ pub const NUMERIC: &[Number] = &[
     MODULE_INPUT,
     MODULE_OUTPUT,
     MODULE_DIAGNOSTICS,
+    MODULE_EVALUATE_STEPS,
+    MODULE_EVALUATE_BYTES,
     MODULE_RETIRED,
     RESIDENT_IDLE,
     RESIDENT_COLLECT,

@@ -132,6 +132,30 @@ impl CheckProduct {
         hirsel_core_eval::validate::witness_artifact(module, entry)
     }
 
+    /// PACK-3 `evaluate`: the closed module of `adapter` on `target` with its
+    /// constants bound, once its call graph is admitted under the hook rule.
+    pub fn evaluate_code(
+        &self,
+        adapter: &DefPath,
+        target: Target,
+    ) -> Result<(Module, FuncId), EvaluateRefused> {
+        let (_, mut module, entry) =
+            self.joined(adapter, target)
+                .map_err(|refused| match refused {
+                    Refused::Code(cause) => EvaluateRefused::Code(cause),
+                    Refused::Elsewhere(why) => {
+                        EvaluateRefused::Unbuilt(format!("{adapter} is not built: {why}"))
+                    }
+                })?;
+        admit(&module, entry).map_err(EvaluateRefused::Code)?;
+        module
+            .bind_constants(|p| self.computed(p, target).value.ok().map(|v| v.value.clone()))
+            .map_err(|constant| {
+                EvaluateRefused::Unbuilt(format!("{adapter} reads {constant}, which has no value"))
+            })?;
+        Ok((module, entry))
+    }
+
     /// The code address of `hook`'s closure on `target`, once every function
     /// it reaches is admitted, with its joined module and entry.
     fn validation_code(
@@ -141,7 +165,8 @@ impl CheckProduct {
     ) -> Result<(ContentHash, Module, FuncId), Refused> {
         let (address, module, entry) = self.joined(hook, target)?;
         admit(&module, entry).map_err(Refused::Code)?;
-        Ok((address.ok_or(Refused::Elsewhere)?, module, entry))
+        let address = address.ok_or_else(|| Refused::Elsewhere("it has no code address".into()))?;
+        Ok((address, module, entry))
     }
 
     /// The closed module of `function` on `target`, and its code address.
@@ -158,7 +183,7 @@ impl CheckProduct {
                 crate::native::DEFAULT_INSTANCE_LIMIT,
                 &mut set,
             )
-            .map_err(|_| Refused::Elsewhere)?;
+            .map_err(|stop| Refused::Elsewhere(format!("{stop:?}")))?;
         if !set.foreign.is_empty() && self.bind_foreign_addresses(&mut set).is_err() {
             set.foreign_addresses.clear();
         }
@@ -166,9 +191,11 @@ impl CheckProduct {
             .addresses(&reached, None)
             .and_then(|addresses| addresses.get(&root).copied());
         let units = Units::new(reached, set);
-        let modules = units.modules().map_err(|_| Refused::Elsewhere)?;
+        let modules = units
+            .modules()
+            .map_err(|e| Refused::Elsewhere(e.to_string()))?;
         let (module, entry) =
-            hirsel_core_materialize::join(&modules, &root).map_err(|_| Refused::Elsewhere)?;
+            hirsel_core_materialize::join(&modules, &root).map_err(Refused::Elsewhere)?;
         Ok((address, module, entry))
     }
 
@@ -216,7 +243,7 @@ impl CheckProduct {
                         false,
                     );
                 }
-                Err(Refused::Elsewhere) => {
+                Err(Refused::Elsewhere(_)) => {
                     return Rules::refused(format!("validation hook {hook} is not built"), true);
                 }
             };
@@ -293,19 +320,34 @@ fn artifact_digest(ty: &str, code: ContentHash) -> ContentHash {
     )
 }
 
+/// Why an evaluated guest has no code.
+#[derive(Debug)]
+pub enum EvaluateRefused {
+    /// The closed call graph reaches something it may not: the cause, naming
+    /// the function and the calls that reach it.
+    Code(String),
+    /// The code was not built.
+    Unbuilt(String),
+}
+
 enum Refused {
     /// The closed call graph reaches something a hook may not: the cause.
     Code(String),
-    /// A body the hook reaches is refused or unbuilt, which is reported there.
-    Elsewhere,
+    /// A body the code reaches is refused or unbuilt, which is reported there:
+    /// why the closed module could not be formed.
+    Elsewhere(String),
 }
 
-/// The closed call graph of a hook: every function reachable from `entry`
-/// has a body here, calls only functions named in place, and reaches no
-/// closed-list function, host operation, granted authority, wait, or scope
-/// that catches a failure or rebinds a budget. The cause names the nearest
-/// offending function and the calls that reach it.
-fn admit(m: &Module, entry: FuncId) -> Result<(), String> {
+/// The closed call graph of a hook or an evaluated guest: `entry` and every
+/// function a member calls directly or names as a value (a function or closure
+/// reference, or a `code.describe` descriptor). Each member has a body here and
+/// reaches no closed-list function, host operation, granted authority, wait, or
+/// scope that catches a failure or rebinds a budget. A call through a function
+/// value is admitted because nothing outside the graph can produce one: a
+/// function value is made only by a reference in a member's body, statics hold
+/// no function word, and the run's inputs are data. The cause names the nearest
+/// offending function and the calls and references that reach it.
+pub(crate) fn admit(m: &Module, entry: FuncId) -> Result<(), String> {
     let name = |f: FuncId| {
         m.instances[m.functions[f.index()].instance.index()]
             .definition
@@ -336,17 +378,21 @@ fn admit(m: &Module, entry: FuncId) -> Result<(), String> {
                 Some(entry) => format!("it reaches {entry}, on the closed list"),
                 None => format!("it reaches foreign function {definition}"),
             };
-            if let Some(&caller) = parent.get(&f) {
-                text.push_str(", called by ");
+            let mut at = f;
+            let mut joint = ", in ";
+            while let Some(&caller) = parent.get(&at) {
+                text.push_str(joint);
                 text.push_str(&name(caller));
+                joint = " called by ";
+                at = caller;
             }
             return Err(text);
         };
-        let mut named = HashMap::new();
+        let mut members = Vec::new();
         for inst in &body.insts {
-            match inst {
-                Inst::FunctionRef { result, function } => {
-                    named.insert(*result, *function);
+            match *inst {
+                Inst::FunctionRef { function, .. } | Inst::DescriptorRef { function, .. } => {
+                    members.push(function);
                 }
                 Inst::LimitEnter { .. } => {
                     return Err(refuse(&parent, "it opens a byte limit scope".into()));
@@ -355,17 +401,10 @@ fn admit(m: &Module, entry: FuncId) -> Result<(), String> {
             }
         }
         for call in &body.calls {
-            let callee = match call.callee {
-                Callee::Direct(g) => g,
-                Callee::Indirect(value) => match named.get(&value) {
-                    Some(&g) => g,
-                    None => {
-                        return Err(refuse(
-                            &parent,
-                            "it calls a function value whose target is not known".into(),
-                        ));
-                    }
-                },
+            match call.callee {
+                Callee::Direct(g) => members.push(g),
+                // Its target is a member: see above.
+                Callee::Indirect(_) => {}
                 Callee::PackExport(_) => {
                     return Err(refuse(&parent, "it calls a pack export".into()));
                 }
@@ -379,16 +418,17 @@ fn admit(m: &Module, entry: FuncId) -> Result<(), String> {
                         format!("it reaches {entry}, on the closed list"),
                     ));
                 }
-                Callee::Runtime(op) => match refused_operation(op) {
-                    Some(what) => {
+                Callee::Runtime(op) => {
+                    if let Some(what) = refused_operation(op) {
                         return Err(refuse(&parent, format!("it reaches {what} ({op:?})")));
                     }
-                    None => continue,
-                },
-            };
-            if callee != entry && !parent.contains_key(&callee) {
-                parent.insert(callee, f);
-                queue.push_back(callee);
+                }
+            }
+        }
+        for g in members {
+            if g != entry && !parent.contains_key(&g) {
+                parent.insert(g, f);
+                queue.push_back(g);
             }
         }
     }

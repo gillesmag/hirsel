@@ -61,6 +61,44 @@ pub struct Caps {
     pub diagnostics_bytes: usize,
 }
 
+/// PACK-3's ceilings on one guest evaluation: the largest `step_limit` and
+/// `byte_limit` a `compiler.evaluate` request may carry.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EvaluateLimits {
+    pub steps: u64,
+    pub bytes: u64,
+}
+
+impl EvaluateLimits {
+    pub const DEFAULT: Self = Self {
+        steps: hirsel_config_schema::launch::MODULE_EVALUATE_STEPS
+            .default
+            .unwrap(),
+        bytes: hirsel_config_schema::launch::MODULE_EVALUATE_BYTES
+            .default
+            .unwrap(),
+    };
+
+    /// The two settings, the bytes within the worker's `memory` (`memory_key`).
+    pub(crate) fn bind(
+        steps: u64,
+        bytes: u64,
+        memory: u64,
+        memory_key: &str,
+    ) -> Result<Self, String> {
+        use hirsel_config_schema::launch::{MODULE_EVALUATE_BYTES, MODULE_EVALUATE_STEPS};
+        MODULE_EVALUATE_STEPS.check(steps)?;
+        MODULE_EVALUATE_BYTES.check(bytes)?;
+        if bytes > memory {
+            return Err(format!(
+                "{} exceeds {memory_key}",
+                MODULE_EVALUATE_BYTES.key
+            ));
+        }
+        Ok(Self { steps, bytes })
+    }
+}
+
 impl Caps {
     /// The caps of `hirsel host`.
     pub const HOST: Self = Self {

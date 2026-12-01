@@ -44,6 +44,7 @@ impl HostOp {
             HostOp::PlacesCall => "places_call",
             HostOp::PlacesNarrow => "places_narrow",
             HostOp::SeedRead => "seed_read",
+            HostOp::CompilerEvaluate => "compiler_evaluate",
             HostOp::CompilerReadSource => "compiler_read_source",
             HostOp::CredFetch => "cred_fetch",
             HostOp::Listen => "host_listen",

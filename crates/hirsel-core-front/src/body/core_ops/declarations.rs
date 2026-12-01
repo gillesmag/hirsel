@@ -24,7 +24,10 @@ pub(crate) fn assert_declarations(p: &Program<'_>) {
                             | "base64_tail_publish"
                     )
                     || entry.module == "compiler"
-                        && matches!(entry.name, "admit" | "check" | "compile" | "read_archive")
+                        && matches!(
+                            entry.name,
+                            "admit" | "check" | "compile" | "run_guest" | "read_archive"
+                        )
                     || entry.module == "places"
                         && matches!(entry.name, "call" | "narrow" | "seed_read")
                     || entry.module == "map"

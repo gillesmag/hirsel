@@ -226,6 +226,123 @@ pub fn witness_artifact(module: Module, entry: FuncId) -> Result<(Vec<u8>, Vec<u
     }
 }
 
+/// How a guest evaluation ended (PACK-3 `evaluate`).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Evaluated {
+    /// The adapter's encoded result.
+    Returned(Vec<u8>),
+    OutOfTime,
+    Capacity,
+    /// The cause chain of a failed run, outermost first.
+    Failed(Vec<String>),
+}
+
+/// Run `entry`, a closed `fn(Bytes) -> Bytes` adapter, on `input` with the
+/// hook executor's rules: `steps` canonical steps and one byte account of
+/// `bytes` that holds the input, activations, cleanup workspace and storage.
+/// Returns how it ended and the steps it took, never more than `steps`.
+pub fn evaluate(
+    module: Module,
+    entry: FuncId,
+    input: Vec<u8>,
+    steps: u64,
+    bytes: u64,
+) -> (Evaluated, u64) {
+    let size = input.len() as u64;
+    let Some(left) =
+        hirsel_core_layout::charge::seq(size, 1).and_then(|charge| bytes.checked_sub(charge))
+    else {
+        return (Evaluated::Capacity, 0);
+    };
+    let module = PureModule::owned(module);
+    let prices = frame_prices(&module);
+    let account = Account {
+        prices: &prices,
+        root: Limit::new(left, None, 0),
+    };
+    let mut embed = Guest {
+        root: account.root.clone(),
+        entry,
+        input: Some(input),
+        output: None,
+    };
+    let run_input = PureInput {
+        activations: ACTIVATIONS,
+        instructions: steps,
+        steps: Some(steps.saturating_add(1)),
+        map_hash_key: Some(MAP_KEY),
+        unit_work: true,
+        ..PureInput::default()
+    };
+    let run = run_embedded(&module, entry, run_input, &account, &mut embed);
+    // The run's entry takes the one step the root bound adds above.
+    let taken = run.instructions.saturating_add(run.steps.saturating_sub(1));
+    if taken > steps {
+        return (Evaluated::OutOfTime, steps);
+    }
+    let ended = match run.outcome {
+        Outcome::Returned(_) => match embed.output {
+            Some(output) => Evaluated::Returned(output),
+            None => Evaluated::Failed(vec!["the adapter returned no bytes".into()]),
+        },
+        Outcome::Stopped(PureStop::OutOfTime) => Evaluated::OutOfTime,
+        Outcome::Stopped(PureStop::Capacity) => Evaluated::Capacity,
+        Outcome::Failed(causes) => Evaluated::Failed(causes),
+        other => Evaluated::Failed(vec![format!("{other:?}")]),
+    };
+    (ended, taken)
+}
+
+/// The adapter's one `Bytes` argument and its `Bytes` result.
+struct Guest {
+    root: Limit,
+    entry: FuncId,
+    input: Option<Vec<u8>>,
+    output: Option<Vec<u8>>,
+}
+
+impl<'m> Embed<'m> for Guest {
+    fn root(&self) -> Limit {
+        self.root.clone()
+    }
+
+    fn install(&mut self, m: &mut Machine<'m, Pure<'m>>) -> Vec<u64> {
+        // `List[u8]` is its data pointer, length and capacity; an empty list
+        // has no data block.
+        let input = self.input.take().unwrap_or_default();
+        let n = input.len() as u64;
+        let at = m.block_with_bytes(vec![0; 24], None, 0, None);
+        m.mem[split(at).0].align = 8;
+        if n != 0 {
+            let data = m.block_with_bytes(input, None, 0, None);
+            m.mem[split(data).0].class = Some(Some(Cleanup::Terminal));
+            m.store(at, 8, data);
+        }
+        m.store(at + 8, 8, n);
+        m.store(at + 16, 8, n);
+        let signature = &m.m.signatures[m.m.functions[self.entry.index()].signature.index()];
+        signature
+            .params
+            .iter()
+            .map(|param| match *param {
+                Param::Address { .. } => at,
+                Param::Value(ty) => m.load(at, bytes_of(ty)),
+            })
+            .collect()
+    }
+
+    fn finish(&mut self, m: &Machine<'m, Pure<'m>>, destination: Option<u64>) {
+        self.output = destination.map(|at| {
+            let len = m.load(at + 8, 8) as usize;
+            if len == 0 {
+                Vec::new()
+            } else {
+                m.get(m.load(at, 8), len).to_vec()
+            }
+        });
+    }
+}
+
 struct Witness {
     root: Limit,
     strings: Option<(Vec<u8>, Vec<u8>)>,

@@ -100,13 +100,25 @@ impl Program<'_> {
                                 TyKind::Adt(c, args) if args.as_slice() == [value.ty]
                                     && is_data_check(&self.decls[c.index()].path)))
             });
+            // A hook's input is data: a function value in it would run code
+            // outside the hook's closed call graph (validation.rs `admit`).
+            let holds_function =
+                fits && self.holds_function(self.fns[function.unwrap() as usize].params[0].ty);
             let slot = self.decls[d].extra.as_mut().unwrap();
-            if fits {
+            if fits && !holds_function {
                 slot.validate.as_mut().unwrap().function = function;
                 continue;
             }
             slot.validate = None;
             let shown = &self.decls[d].path.0.name;
+            if holds_function {
+                let message = format!(
+                    "{shown} holds a function value: a validated type is data, so its hook calls only functions its own code names"
+                );
+                self.refusals
+                    .push(refusal("HCFG-VALIDATE-1", hook.site, message));
+                continue;
+            }
             let message = format!(
                 "`{}` is not a validation hook of {shown}: a hook is `fn(value: {shown}, mut check: data.Check[{shown}])` in the declaring module, with no result and no `waits`",
                 hook.name
