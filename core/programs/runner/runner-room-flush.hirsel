@@ -400,6 +400,7 @@ fn reconcile_room_senders(mut relay: RoomRelay, rounds: Latest[RoundAt], id: Roo
 fn room_desk_flush(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession) {
     let Some(start_pos) = map.update(mut relay.desks, id, scoped fn(mut desk: Box[RoomDesk]) ->
         u64 {
+        desk.due = false
         if list.len(desk.free) == 0u64 {
             return ROOMS_PER_SESSION
         }
@@ -421,6 +422,7 @@ fn room_desk_flush(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSessio
     let mut ring = option.unwrap(take retained)
     room_live_clear(mut live)
     let mut cursor = start_pos
+    let mut more = false
     for _ in 0u64 .. ROOMS_PER_SESSION {
         let current = cursor
         let room_index = reconcile_room_senders(mut relay, rounds, id, int.narrow(current))
@@ -450,6 +452,7 @@ fn room_desk_flush(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSessio
             relay.rooms[index].selected = take selected
         }
         if let BufferFull(_) = result {
+            more = true
             break
         }
         cursor = (cursor + 1u64) % ROOMS_PER_SESSION
@@ -457,6 +460,7 @@ fn room_desk_flush(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSessio
     room_ring_reclaim(mut ring)
     let mut filled = Some(take live)
     let mut collected = Some(take ring)
+    let mut marked: Option[u64] = None
     let _ = map.update(mut relay.desks, id, scoped fn(mut desk: Box[RoomDesk]) {
         let next_buffer = option.unwrap(replace(mut filled, None))
         desk.ring = replace(mut collected, None)
@@ -465,6 +469,11 @@ fn room_desk_flush(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSessio
             list.push(mut desk.free, take next_buffer)
         } else {
             room_out(mut desk, Fill(take next_buffer))
+            // The buffer filled before every room was written, and another is free.
+            if more && list.len(desk.free) != 0u64 {
+                marked = room_desk_mark(mut desk)
+            }
         }
     })
+    room_due_push(mut relay, id, marked)
 }

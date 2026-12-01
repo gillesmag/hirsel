@@ -751,6 +751,77 @@ fn room_credit_is_shared_across_rooms() -> Result[(), u64] {
     Ok(())
 }
 
+// Runs the relay until it is idle: every event the owners have sent takes one round, and
+// every filled buffer goes back in a round of its own. Returns (rounds, buffers filled).
+fn visits_law_run(mut relay: RoomRelay, rounds: Latest[RoundAt], inbox: Receiver[RoomRelayIn],
+    mut members: List[RoomOwner]) -> (u64, u64) {
+    let mut turns = 0u64
+    let mut fills = 0u64
+    loop {
+        let before = turns
+        while let Ok(take received_event) = channel.try_receive(inbox) {
+            room_relay_round(mut relay, rounds, take received_event)
+            turns += 1u64
+        }
+        for i in 0u64 .. list.len(members) {
+            room_owner_drain(mut members[i])
+            if let Some(take filled) = room_owner_live(mut members[i]) {
+                let id = members[i].id
+                room_relay_round(mut relay, rounds, Back(id, take filled))
+                turns += 1u64
+                fills += 1u64
+            }
+        }
+        if turns == before {
+            return (turns, fills)
+        }
+    }
+}
+
+// A state set in one of eight two-peer rooms is the relay's work for that room alone. A
+// round visits the desk its event names and, when the event changes a seat, the desks of
+// that room's other members: here one. So T rounds visit at most 2T desks, whatever the
+// number of rooms; a relay that flushes every desk each round visits 16T.
+@test
+fn room_round_visits_one_room() -> Result[(), u64] {
+    let pairs = 8u64
+    let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 2u64 * pairs)
+    let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
+    let policy = wire_defaults(0u64, std.http_origin.native_origin()).room_policy
+    let (to, inbox): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(2u64 * pairs *
+        policy.relay_tokens)
+    let (owner, _bells): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(2u64 * pairs)
+    let seat: (u32, u64, Grant) = (2u32, 65536u64, Join)
+    let mut members: List[RoomOwner] = list.with_capacity(2u64 * pairs)
+    for i in 0u64 .. 2u64 * pairs {
+        let mut member = result.unwrap(room_owner(RoomLink(policy, relay: channel.sender(to),
+            round_read: latest.handle(rounds), max_message: 32768u64, live_limit: 65536u64,
+            hooks: room_hooks), RoomSession(low: i + 1u64, high: 0u64), wire_port(channel.sender(
+            owner))))
+        let mut named: Bytes = list.new()
+        list.push(mut named, int.truncate(i / 2u64))
+        room_law_join(mut relay, rounds, mut member, inbox, (take named, MESSAGE_MAX), seat)
+        list.push(mut members, take member)
+    }
+    // Every member reads its image, and one state settles what the joins left queued.
+    for i in 0u64 .. 2u64 * pairs {
+        credit_law_settle(mut relay, rounds, mut members[i])
+    }
+    room_owner_set(mut members[0u64], 0u32, Some(b"first")) ?=> |_| 1u64
+    let _ = visits_law_run(mut relay, rounds, inbox, mut members)
+    let before = relay.visits
+    room_owner_set(mut members[6u64], 0u32, Some(b"fourth room")) ?=> |_| 2u64
+    let (turns, fills) = visits_law_run(mut relay, rounds, inbox, mut members)
+    // The room's two members are told the state, and no one else is told anything.
+    if fills != 2u64 {
+        return Error(3u64)
+    }
+    if relay.visits - before > 2u64 * turns {
+        return Error(4u64)
+    }
+    Ok(())
+}
+
 @test
 fn independent_room_sender_progress() -> Result[(), u64] {
     let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 4u64)

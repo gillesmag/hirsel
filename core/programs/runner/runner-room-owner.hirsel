@@ -87,7 +87,8 @@ fn room_owner(take link: RoomLink, id: RoomSession, owner: WirePort) -> Result[R
     }
     let desk = RoomDesk(session: id, grants: latest.handle(grants), out: take out, owner: copy_port(
         owner), wake: Some(RoomBell(marker: 0u8)), posted: false, ring: Some(room_ring(
-        link.policy.ring_bytes)), free: take free, seats: take seats, cursor: 0u64)
+        link.policy.ring_bytes)), free: take free, seats: take seats, cursor: 0u64, serial: 0u64,
+        due: false)
     let lease = RoomLease(relay: channel.sender(link.relay), id, gone: Some(RoomGoneToken(
         marker: 0u8))) ?=> |(cap, _)| cap
     let fills: List[Box[RoomLiveBuffer]] = list.with_capacity(2u64)

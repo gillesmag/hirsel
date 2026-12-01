@@ -104,6 +104,21 @@ type RoomDesk: send {
     free: List[Box[RoomLiveBuffer]],
     seats: List[Option[Box[RoomSeat]]],
     cursor: u64,
+    // The relay numbers desks in the order they arrive, which is the order it flushes them.
+    serial: u64,
+    // Whether the desk is in the relay's `due` queue.
+    due: bool,
+}
+
+// A desk with work for a flush: an event of its own, a seat or strip marked changed, a
+// message in its ring, an admission, or a filled buffer with another free behind it. A
+// round flushes the desks due in it by `serial`; a desk that falls due at or behind the
+// one being flushed waits for the next round.
+type RoomDue: ordered + send {
+    turn: u64,
+    serial: u64,
+    low: u64,
+    high: u64,
 }
 
 type RoomPeer: send {
@@ -189,11 +204,51 @@ type RoomRelay {
     next_waiter: u64,
     room_bytes: u64,
     used_room_bytes: u64,
+    due: heap.Heap[RoomDue],
+    turn: u64,
+    flushing: Option[u64],
+    next_serial: u64,
+    // A waiter may have become ready: a seat or roster bytes were freed, a waiter took its
+    // place in the order, or a grant changed.
+    seek: bool,
+    // A roster may hold no member: one was made, or lost its last member.
+    vacant: bool,
+    // Desks visited by flushes and by the waiter and empty-roster scans.
+    visits: u64,
 }
 
 fn room_relay_state(random: Random, room_bytes: u64, owners: u64) -> RoomRelay {
     RoomRelay(random, rooms: list.new(), desks: map.new(), owners: list.with_capacity(owners),
-        next_admission: 1u64, next_waiter: 1u64, room_bytes, used_room_bytes: 0u64)
+        next_admission: 1u64, next_waiter: 1u64, room_bytes, used_room_bytes: 0u64, due: heap.new(),
+        turn: 0u64, flushing: None, next_serial: 1u64, seek: false, vacant: false, visits: 0u64)
+}
+
+// Marks the desk due. Returns its serial when it was not, for `room_due_push`.
+fn room_desk_mark(mut desk: RoomDesk) -> Option[u64] {
+    if desk.due {
+        return None
+    }
+    desk.due = true
+    Some(desk.serial)
+}
+
+fn room_due_push(mut relay: RoomRelay, id: RoomSession, marked: Option[u64]) {
+    let Some(serial) = marked else {
+        return
+    }
+    let turn = match relay.flushing {
+        Some(at) if serial <= at => relay.turn + 1u64,
+        _ => relay.turn,
+    }
+    heap.push(mut relay.due, RoomDue(turn, serial, low: id.low, high: id.high))
+}
+
+fn room_desk_due(mut relay: RoomRelay, id: RoomSession) {
+    let mut marked: Option[u64] = None
+    let _ = map.update(mut relay.desks, id, scoped fn(mut desk: Box[RoomDesk]) {
+        marked = room_desk_mark(mut desk)
+    })
+    room_due_push(mut relay, id, marked)
 }
 
 fn notify_room_owner(mut desk: RoomDesk) {
@@ -271,6 +326,7 @@ fn make_room_roster(mut relay: RoomRelay, take key: RoomKey, peers: u64, spokes:
         hub_changed: take hub_changed, incarnation, revision: 1u64, private_changes: 0u64,
         next_peer: 1u64, count: 0u64, watching: 0u64))
     relay.used_room_bytes += charge
+    relay.vacant = true
     Some(index)
 }
 
@@ -323,6 +379,8 @@ fn room_remove_member(mut relay: RoomRelay, index: u64, position: Option[u64]) {
     } else {
         relay.rooms[index].watching -= 1u64
     }
+    relay.seek = true
+    relay.vacant = true
 }
 
 fn room_watching(relay: RoomRelay, room_index: u64, id: RoomSession, index: u8) -> bool {
@@ -334,13 +392,16 @@ fn room_watching(relay: RoomRelay, room_index: u64, id: RoomSession, index: u8) 
 }
 
 fn room_mark_seat(mut relay: RoomRelay, id: RoomSession, at: u64, peer_index: u64) {
+    let mut marked: Option[u64] = None
     let _ = map.update(mut relay.desks, id, scoped fn(mut desk: Box[RoomDesk]) {
         if let Some(take box_seat) = list.set(mut desk.seats, at, None) {
             let mut seat = take box_seat
             seat.member.changed[peer_index] = ROOM_STATE_PENDING
             let _ = list.set(mut desk.seats, at, Some(take seat))
+            marked = room_desk_mark(mut desk)
         }
     })
+    room_due_push(mut relay, id, marked)
 }
 
 // A change to a seat marks it for every member told it: a public seat for every
@@ -352,6 +413,9 @@ fn room_mark_changed(mut relay: RoomRelay, room_index: u64, peer_index: u64) {
         for hub in 0u64 .. public {
             relay.rooms[room_index].hub_changed[hub * spokes + peer_index - public] =
                 ROOM_STATE_PENDING
+            if let Some(peer) = relay.rooms[room_index].peers[hub] {
+                room_desk_due(mut relay, peer.session)
+            }
         }
         return
     }
@@ -391,6 +455,8 @@ fn room_reconcile_seat(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSe
             member_epoch: applied.member_epoch, publish_epoch: applied.publish_epoch),
     }
     let same = same_room_membership(applied, next)
+    let moved = next != applied
+    let mut marked: Option[u64] = None
     let at: u64 = int.widen(index)
     let _ = map.update(mut relay.desks, id, scoped fn(mut held: Box[RoomDesk]) {
         let Some(take opaque_seat) = list.set(mut held.seats, at, None) else {
@@ -409,7 +475,14 @@ fn room_reconcile_seat(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSe
         }
         member_seat.member.grant = next
         let _ = list.set(mut held.seats, at, Some(take member_seat))
+        if moved {
+            marked = room_desk_mark(mut held)
+        }
     })
+    if moved {
+        relay.seek = true
+    }
+    room_due_push(mut relay, id, marked)
     if !same && admission != 0u64 {
         if let Some(roster) = room_index {
             room_remove_member(mut relay, roster, peer_index)
@@ -487,6 +560,7 @@ fn room_admit_seat(mut relay: RoomRelay, id: RoomSession, index: u8) -> bool {
         0u32
     }
     let at: u64 = int.widen(index)
+    let mut marked: Option[u64] = None
     let _ = map.update(mut relay.desks, id, scoped fn(mut desk: Box[RoomDesk]) {
         let Some(take this) = list.set(mut desk.seats, at, None) else {
             return
@@ -496,7 +570,9 @@ fn room_admit_seat(mut relay: RoomRelay, id: RoomSession, index: u8) -> bool {
         active.wait_order = 0u64
         room_install_member(mut active.member, peer, adm)
         let _ = list.set(mut desk.seats, at, Some(take active))
+        marked = room_desk_mark(mut desk)
     })
+    room_due_push(mut relay, id, marked)
     if let Some(peer_index) = position {
         room_mark_changed(mut relay, room_index, peer_index)
     }
@@ -515,6 +591,7 @@ fn room_refresh(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession) 
         if needs_order {
             let order = relay.next_waiter
             relay.next_waiter += 1u64
+            relay.seek = true
             let _ = map.update(mut relay.desks, id, scoped fn(mut desk: Box[RoomDesk]) {
                 let parked = option.unwrap(list.set(mut desk.seats, i, None))
                 let mut seat = take parked
@@ -632,7 +709,9 @@ fn room_deliver_message(mut relay: RoomRelay, rounds: Latest[RoundAt], from: Roo
     let Some(adm) = relay_message_target(relay, rounds, from, to, block) else {
         return
     }
+    let mut marked: Option[u64] = None
     let _ = map.update(mut relay.desks, to.session, scoped fn(mut desk: Box[RoomDesk]) {
+        marked = room_desk_mark(mut desk)
         let width: u64 = int.widen(block.len)
         let payload = list.slice(block.data, 0u64, width)
         let mut ring = option.unwrap(replace(mut desk.ring, None))
@@ -647,6 +726,7 @@ fn room_deliver_message(mut relay: RoomRelay, rounds: Latest[RoundAt], from: Roo
             let _ = list.set(mut desk.seats, at, Some(take seat))
         }
     })
+    room_due_push(mut relay, to.session, marked)
 }
 
 fn room_relay_message(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession,
@@ -742,27 +822,49 @@ fn room_has_waiter(relay: RoomRelay, key: RoomKey) -> bool {
     false
 }
 
+// Frees the rosters with no member and no waiter. An empty roster kept for a waiter
+// leaves `vacant` set.
 fn room_collect_empty(mut relay: RoomRelay) {
+    if !relay.vacant {
+        return
+    }
+    relay.vacant = false
     let mut i = 0u64
     while i < list.len(relay.rooms) {
-        if relay.rooms[i].count != 0u64 || relay.rooms[i].watching != 0u64 || room_has_waiter(relay,
-            relay.rooms[i].key) {
+        if relay.rooms[i].count != 0u64 || relay.rooms[i].watching != 0u64 {
+            i += 1u64
+            continue
+        }
+        relay.visits += list.len(relay.owners)
+        if room_has_waiter(relay, relay.rooms[i].key) {
+            relay.vacant = true
             i += 1u64
         } else {
             let freed = list.remove(mut relay.rooms, i)
             relay.used_room_bytes -= room_roster_bytes(list.len(freed.key.arg), freed.public,
                 room_spokes(freed))
+            relay.seek = true
         }
     }
 }
 
+// Admits the ready waiters in order. With `seek` clear nothing has changed that could
+// have made a waiter ready, so the desks are not read.
 fn room_select_waiters(mut relay: RoomRelay) {
     room_collect_empty(mut relay)
-    while let Some((who, position)) = room_ready_waiter(relay) {
+    if !relay.seek {
+        return
+    }
+    loop {
+        relay.visits += list.len(relay.owners)
+        let Some((who, position)) = room_ready_waiter(relay) else {
+            break
+        }
         if !room_admit_seat(mut relay, who, position) {
             return
         }
     }
+    relay.seek = false
 }
 
 fn rooms_owned(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession) {
@@ -788,8 +890,12 @@ fn room_drop_desk(mut relay: RoomRelay, id: RoomSession) {
 
 fn room_relay_event(mut relay: RoomRelay, rounds: Latest[RoundAt], take message: RoomRelayIn) {
     match take message {
-        Desk(take desk) => {
+        Desk(take arrived) => {
+            let mut desk = take arrived
             let id = desk.session
+            desk.serial = relay.next_serial
+            desk.due = false
+            relay.next_serial += 1u64
             list.push(mut relay.owners, id)
             map.insert(mut relay.desks, id, take desk)
         },
@@ -800,9 +906,11 @@ fn room_relay_event(mut relay: RoomRelay, rounds: Latest[RoundAt], take message:
                 let pos: u64 = int.widen(next.member.room_slot)
                 let _ = list.set(mut desk.seats, pos, Some(take next))
             })
+            room_desk_due(mut relay, id)
             rooms_owned(mut relay, rounds, id)
         },
         RoomPost(id, take input) => {
+            room_desk_due(mut relay, id)
             room_refresh(mut relay, rounds, id)
             if input.leave {
                 room_leave_seat(mut relay, id, input.room_slot)
@@ -820,9 +928,11 @@ fn room_relay_event(mut relay: RoomRelay, rounds: Latest[RoundAt], take message:
             let _ = map.update(mut relay.desks, id, scoped fn(mut desk: Box[RoomDesk]) {
                 list.push(mut desk.free, option.unwrap(replace(mut received, None)))
             })
+            room_desk_due(mut relay, id)
             rooms_owned(mut relay, rounds, id)
         },
         RoomMessage(id, take input) => {
+            room_desk_due(mut relay, id)
             room_refresh(mut relay, rounds, id)
             room_relay_message(mut relay, rounds, id, input)
             let mut returned = Some(take input)
@@ -838,6 +948,7 @@ fn room_relay_event(mut relay: RoomRelay, rounds: Latest[RoundAt], take message:
                     notify_room_owner(mut desk)
                 }
             })
+            room_desk_due(mut relay, id)
             rooms_owned(mut relay, rounds, id)
         },
         RoomGone(id, _) => {
@@ -855,12 +966,25 @@ type RoomRelaySeed: send {
     max_sessions: u64,
 }
 
+// One event, then a flush of every desk due in this round, in desk order. A desk not due
+// has a clean flush behind it and nothing marked since, so its flush would write nothing.
 fn room_relay_round(mut relay: RoomRelay, rounds: Latest[RoundAt], take input: RoomRelayIn) {
     room_relay_event(mut relay, rounds, take input)
-    for i in 0u64 .. list.len(relay.owners) {
-        let id = relay.owners[i]
-        room_desk_flush(mut relay, rounds, id)
+    loop {
+        let ready = match heap.peek(relay.due) {
+            Some(next) => next.turn <= relay.turn,
+            None => false,
+        }
+        if !ready {
+            break
+        }
+        let next = option.unwrap(heap.pop(mut relay.due))
+        relay.flushing = Some(next.serial)
+        relay.visits += 1u64
+        room_desk_flush(mut relay, rounds, RoomSession(low: next.low, high: next.high))
     }
+    relay.flushing = None
+    relay.turn += 1u64
 }
 
 fn room_relay_run(take seed: RoomRelaySeed) -> () waits {

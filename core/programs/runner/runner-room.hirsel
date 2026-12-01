@@ -374,9 +374,16 @@ fn spawn_room_relay(plan: RoomPlan, c: WireConfig, limit: u64, pub_to: Publisher
     Ok(Some((take link, take spawned)))
 }
 
+// Every desk is queued at most once, with two entries more for desks dropped while queued;
+// growth holds the old and the new queue at once.
+fn room_due_bytes(owners: u64) -> u64 {
+    3u64 * option.unwrap(charge.seq(bytes[RoomDue], owners + 2u64))
+}
+
 fn room_relay_fixed_bytes(owners: u64, policy: RoomPolicy) -> u64 {
     room_relay_charge(owners, policy) + option.unwrap(charge.seq(bytes[RoomSession], owners)) +
-        option.unwrap(charge.map(bytes[RoomSession], bytes[Box[RoomDesk]], owners)) + 4096u64
+        option.unwrap(charge.map(bytes[RoomSession], bytes[Box[RoomDesk]], owners)) +
+        room_due_bytes(owners) + 4096u64
 }
 
 /// Relay grant for `rooms` rosters with the same registered seat and argument bounds.
