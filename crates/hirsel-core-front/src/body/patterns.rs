@@ -293,32 +293,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         };
         let d = *d;
         let decl = &p.decls[d.index()];
-        let from = p.modules[self.at.module as usize].id;
-        let visible = match target {
-            Some(Target::Definition(def)) => p.by_definition[def.0 as usize] == Some(Def::Type(d)),
-            Some(Target::ContextualConstructor { name }) => p
-                .index
-                .constructor_candidates(from, name)
-                .any(|def| p.by_definition[def.0 as usize] == Some(Def::Type(d))),
-            _ => false,
-        };
-        if matches!(target, Some(Target::ContextualConstructor { .. })) {
-            self.out.constructor_types.insert(decl.path.clone());
-        }
-        if !visible || !decl.representation_visible_from(p.index, from) {
-            let mut refusal = refusal(
-                "LANG-17",
-                self.cause(n),
-                "this constructor is not visible for the scrutinee's type",
-            );
-            if let Some(Target::ContextualConstructor { name }) = target {
-                refusal = refusal.with_unresolved(
-                    p.index.symbols.text(name),
-                    self.op_span(path),
-                    NameScope::Variant(decl.path.clone()),
-                );
-            }
-            self.push_refusal(refusal);
+        if self.refused_constructor_target(n, path, target, d) {
             return fail(self);
         }
         let name = match target {

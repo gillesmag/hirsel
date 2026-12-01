@@ -15,6 +15,70 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         self.pat_push(n, ERROR, Head::Any, fields)
     }
+    /// Refuse a constructor pattern whose target does not name a visible constructor of
+    /// the scrutinee's type `d`, and return whether it did. A contextual variant is
+    /// selected from that type alone (LANG-7), so a visible type that declares no variant
+    /// of that name leaves the name unresolved, whatever other type elsewhere declares it.
+    pub(super) fn refused_constructor_target(
+        &mut self,
+        n: NodeId,
+        path: NodeId,
+        target: Option<Target>,
+        d: DeclId,
+    ) -> bool {
+        let p: &'c Program<'a> = self.p;
+        let decl = &p.decls[d.index()];
+        let from = p.modules[self.at.module as usize].id;
+        let shown = decl.representation_visible_from(p.index, from);
+        let (visible, contextual) = match target {
+            Some(Target::Definition(def)) => {
+                (p.by_definition[def.0 as usize] == Some(Def::Type(d)), None)
+            }
+            Some(Target::ContextualConstructor { name }) => {
+                let text = p.index.symbols.text(name);
+                let declares = match &decl.body {
+                    DeclBody::Variant(cs) => cs.iter().any(|c| c.name == text),
+                    DeclBody::Record(_) => decl.path.0.name == text,
+                    DeclBody::Alias(_) => false,
+                };
+                if shown && !declares {
+                    let message = format!("name `{text}` was not found");
+                    self.push_refusal(
+                        refusal("LANG-7", self.cause(path), message).with_unresolved(
+                            text,
+                            self.op_span(path),
+                            NameScope::Variant(decl.path.clone()),
+                        ),
+                    );
+                    return true;
+                }
+                self.out.constructor_types.insert(decl.path.clone());
+                let visible = p
+                    .index
+                    .constructor_candidates(from, name)
+                    .any(|def| p.by_definition[def.0 as usize] == Some(Def::Type(d)));
+                (visible, Some(text))
+            }
+            _ => (false, None),
+        };
+        if visible && shown {
+            return false;
+        }
+        let mut refusal = refusal(
+            "LANG-17",
+            self.cause(n),
+            "this constructor is not visible for the scrutinee's type",
+        );
+        if let Some(text) = contextual {
+            refusal = refusal.with_unresolved(
+                text,
+                self.op_span(path),
+                NameScope::Variant(decl.path.clone()),
+            );
+        }
+        self.push_refusal(refusal);
+        true
+    }
     fn refused_binders(&self, n: NodeId, binders: &mut Vec<u32>) {
         if matches!(
             self.kind(n),
