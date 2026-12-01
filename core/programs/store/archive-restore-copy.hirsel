@@ -14,7 +14,7 @@ const RESTORE_PACK_IN_FLIGHT_BYTES: u64 = 262144
 const RESTORE_PACK_WORKER_BYTES: u64 = RESTORE_PACK_CHUNK + 16384
 
 fn restore_stream_unit(src: std.object.Opener, lane: u64, key: String, mut file: HostFile,
-    parent: StoreId, pack: pages.HistoryRef, object_header: bool, deadline: u64) -> Result[(),
+    parent: StoreId, pack: pages.HistoryRef, object_header: bool, op_ms: u64) -> Result[(),
     Error] waits {
     let mut pos = 0u64
     let mut digest = std.check.start()
@@ -22,7 +22,8 @@ fn restore_stream_unit(src: std.object.Opener, lane: u64, key: String, mut file:
         let end = pos + order.min(RESTORE_PACK_CHUNK, pack.len - pos)
         let buffer = failure_result_from_rep(manifest.disk_read_buffer(end - pos))?
         let fetched = std.object.read_range_joined(src, lane, std.object.GetRange(key: clone(key),
-            lo: pos, hi: end, buffer: take buffer, deadline))
+            lo: pos, hi: end, buffer: take buffer, deadline: std.object.opener_deadline_ms(src,
+            op_ms)))
         let (meta, take raw) = restore_range_result(key, pos, end, take fetched)?
         if meta.size != pack.len {
             return Error(Lost)
@@ -47,12 +48,12 @@ fn restore_stream_unit(src: std.object.Opener, lane: u64, key: String, mut file:
 }
 
 fn restore_copy_pack(mut src: std.object.Client, dir: Dir, parent: StoreId, inc: Inline[u8, 16],
-    ref: pages.HistoryRef, objects: bool, deadline: u64) -> Result[(), Error] waits {
-    restore_copy_pack_read(std.object.opener(src), 0, dir, parent, inc, ref, objects, deadline)
+    ref: pages.HistoryRef, objects: bool, op_ms: u64) -> Result[(), Error] waits {
+    restore_copy_pack_read(std.object.opener(src), 0, dir, parent, inc, ref, objects, op_ms)
 }
 
 fn restore_copy_pack_read(src: std.object.Opener, lane: u64, dir: Dir, parent: StoreId, inc: Inline[
-    u8, 16], ref: pages.HistoryRef, objects: bool, deadline: u64) -> Result[(), Error] waits {
+    u8, 16], ref: pages.HistoryRef, objects: bool, op_ms: u64) -> Result[(), Error] waits {
     let key = if objects {
         restore_object_key(parent, inc, "p-", ref)?
     } else {
@@ -61,7 +62,7 @@ fn restore_copy_pack_read(src: std.object.Opener, lane: u64, dir: Dir, parent: S
     }
     let path = failure_result_from_rep(manifest.paged_pack_path(ref.seq))?
     let mut output = failure_result_from_rep(manifest.disk_io(host.open(dir, path, Write)))?
-    restore_stream_unit(src, lane, key, mut output, parent, ref, objects, deadline)?
+    restore_stream_unit(src, lane, key, mut output, parent, ref, objects, op_ms)?
     failure_result_from_rep(manifest.disk_io(host.sync(mut output)))?
     failure_result_from_rep(manifest.disk_io(host.close(take output)))
 }
@@ -74,13 +75,13 @@ type RestorePackCopy: send {
     inc: Inline[u8, 16],
     pack: format.ArchivePackRefRep,
     objects: bool,
-    deadline: u64
+    op_ms: u64
 }
 
 fn restore_pack_copy_worker(take job: RestorePackCopy) -> Result[(), Error] waits {
-    let RestorePackCopy(src: take src, lane, dir, parent, inc, pack, objects, deadline) = take job
+    let RestorePackCopy(src: take src, lane, dir, parent, inc, pack, objects, op_ms) = take job
     let ref = pages.HistoryRef(seq: pack.seq, epoch: pack.epoch, len: pack.len, digest: pack.digest)
-    restore_copy_pack_read(src, lane, dir, parent, inc, ref, objects, deadline)
+    restore_copy_pack_read(src, lane, dir, parent, inc, ref, objects, op_ms)
 }
 
 fn restore_pack_batch_count(packs: List[format.ArchivePackRefRep], start: u64, width: u64) -> u64 {
@@ -96,7 +97,7 @@ fn restore_pack_batch_count(packs: List[format.ArchivePackRefRep], start: u64, w
 }
 
 fn restore_copy_packs(tasks: Tasks, src: std.object.Opener, dir: Dir, parent: StoreId, inc: Inline[
-    u8, 16], packs: List[format.ArchivePackRefRep], objects: bool, deadline: u64) -> Result[(),
+    u8, 16], packs: List[format.ArchivePackRefRep], objects: bool, op_ms: u64) -> Result[(),
     Error] waits {
     // Each worker owns a file and at most one live range buffer until it
     // writes it. Reserve a full chunk per slot even for a short final range.
@@ -109,7 +110,7 @@ fn restore_copy_packs(tasks: Tasks, src: std.object.Opener, dir: Dir, parent: St
         let mut active: List[Task[Result[(), Error]]] = list.with_capacity(batch_count)
         for lane in 0u64 .. batch_count {
             let job = RestorePackCopy(src: std.object.share_opener(src), lane, dir, parent, inc,
-                pack: packs[batch_start + lane], objects, deadline)
+                pack: packs[batch_start + lane], objects, op_ms)
             let worker = task.try_spawn(tasks, bytes RESTORE_PACK_WORKER_BYTES, take job,
                 restore_pack_copy_worker) ?=> |(room, _)| Full(Allocation(room))
             list.push(mut active, take worker)
@@ -137,20 +138,20 @@ fn restore_copy_packs(tasks: Tasks, src: std.object.Opener, dir: Dir, parent: St
 }
 
 fn restore_copy_log(mut src: std.object.Client, dir: Dir, parent: StoreId, inc: Inline[u8, 16],
-    row: format.ArchiveBaseRowRep, b: manifest.RestoreBoundary, deadline: u64) -> Result[(u64, u64),
+    row: format.ArchiveBaseRowRep, b: manifest.RestoreBoundary, op_ms: u64) -> Result[(u64, u64),
     Error] waits {
-    restore_copy_log_read(std.object.opener(src), dir, parent, inc, row, b, deadline)
+    restore_copy_log_read(std.object.opener(src), dir, parent, inc, row, b, op_ms)
 }
 
 fn restore_copy_log_read(src: std.object.Opener, dir: Dir, parent: StoreId, inc: Inline[u8, 16],
-    row: format.ArchiveBaseRowRep, b: manifest.RestoreBoundary, deadline: u64) -> Result[(u64, u64),
+    row: format.ArchiveBaseRowRep, b: manifest.RestoreBoundary, op_ms: u64) -> Result[(u64, u64),
     Error] waits {
     let mut seq = row.first_unit
     loop {
         let path = failure_result_from_rep(manifest.journal_path(seq, ""))?
         let mut output = failure_result_from_rep(manifest.disk_io(host.open(dir, path, Write)))?
         let limit = if seq < b.unit {
-            restore_sealed_end_read(src, parent, inc, seq + 1, deadline)?
+            restore_sealed_end_read(src, parent, inc, seq + 1, op_ms)?
         } else {
             b.frame_end
         }
@@ -162,12 +163,12 @@ fn restore_copy_log_read(src: std.object.Opener, dir: Dir, parent: StoreId, inc:
         let mut pos = 0u64
         while pos < limit {
             let key = restore_segment_key(parent, inc, seq, pos)
-            let (meta, _) = restore_range_read(src, key, 0, 1, deadline)?
+            let (meta, _) = restore_range_read(src, key, 0, 1, op_ms)?
             let mut offset = 0u64
             let mut digest = std.check.start()
             while offset < meta.size {
                 let hi = offset + order.min(65536u64, meta.size - offset)
-                let (part, take raw) = restore_range_read(src, key, offset, hi, deadline)?
+                let (part, take raw) = restore_range_read(src, key, offset, hi, op_ms)?
                 if part.etag != meta.etag {
                     return Error(Lost)
                 }
@@ -198,9 +199,8 @@ fn restore_copy_archive(tasks: Tasks, mut src: std.object.Client, dir: Dir, poin
     let parent = point.token.parent
     let id = store_key_to_rep(parent)
     let b = point.token.boundary
-    let due = std.object.deadline_after_ms(src, op_ms)
     let Some((take head, _)) = deploy_result(failure_result_from_rep(history.archive_head_fetch(
-        mut src, id, due)))? else {
+        mut src, id, std.object.deadline_after_ms(src, op_ms))))? else {
         return Error(Store(Lost))
     }
     if head.binding_id != point.token.binding_id {
@@ -211,14 +211,14 @@ fn restore_copy_archive(tasks: Tasks, mut src: std.object.Client, dir: Dir, poin
             return Error(Expired)
         }
     }
-    let copied = restore_copy_covered(tasks, mut src, dir, point, head, due)
+    let copied = restore_copy_covered(tasks, mut src, dir, point, head, op_ms)
     match take copied {
         Error(Store(Remote(NotFound))) => (),
         Error(Store(HistoryMissing(_, _))) => (),
         result_copy => return take result_copy,
     }
     let Some((take new_head, _)) = deploy_result(failure_result_from_rep(history.archive_head_fetch(
-        mut src, id, due)))? else {
+        mut src, id, std.object.deadline_after_ms(src, op_ms))))? else {
         return Error(Store(Lost))
     }
     if new_head.binding_id != point.token.binding_id {
@@ -233,25 +233,25 @@ fn restore_copy_archive(tasks: Tasks, mut src: std.object.Client, dir: Dir, poin
 }
 
 fn restore_copy_covered(tasks: Tasks, mut src: std.object.Client, dir: Dir, point: RestorePoint,
-    head: format.ArchiveHeadRep, due: u64) -> Result[ExportStamp, DeployError] waits {
+    head: format.ArchiveHeadRep, op_ms: u64) -> Result[ExportStamp, DeployError] waits {
     let inc = head.incarnation
     let parent = point.token.parent
     let id = store_key_to_rep(parent)
     let b = point.token.boundary
     let chain_index = deploy_result(failure_result_from_rep(history.archive_restore_index(mut src,
-        head, due)))?
+        head, EachRequest(op_ms))))?
     let mut found: Option[format.ArchiveBaseRowRep] = None
     let objects = b.source_kind == format.ARCHIVE_SOURCE_OBJECTS
     for page_ref in chain_index.pages {
         let page = deploy_result(failure_result_from_rep(history.archive_index_page(mut src, id,
-            head.incarnation, head.source_kind, page_ref, due)))?
+            head.incarnation, head.source_kind, page_ref, EachRequest(op_ms))))?
         for row in page.bases {
             if row.base_ordinal == b.base_ordinal && row.digest == b.base_digest {
                 if !row.pack_continuation {
                     found = Some(format.archive_base_summary(row))
                 }
                 deploy_result(restore_copy_packs(tasks, std.object.opener(src), dir, parent, inc,
-                    row.packs, objects, due))?
+                    row.packs, objects, op_ms))?
             }
         }
     }
@@ -259,20 +259,20 @@ fn restore_copy_covered(tasks: Tasks, mut src: std.object.Client, dir: Dir, poin
         return Error(Store(Lost))
     }
     let (take m, evidence) = deploy_result(restore_archive_manifest(mut src, parent, inc,
-        head.source_kind, row, due))?
+        head.source_kind, row, op_ms))?
     if evidence.number != point.activation || evidence.binding != point.binding {
         return Error(ExportMismatch)
     }
     let (terminal, end) = if objects {
-        deploy_result(restore_copy_entries(mut src, dir, parent, inc, row, b, due))?
+        deploy_result(restore_copy_entries(mut src, dir, parent, inc, row, b, op_ms))?
     } else {
-        deploy_result(restore_copy_log(mut src, dir, parent, inc, row, b, due))?
+        deploy_result(restore_copy_log(mut src, dir, parent, inc, row, b, op_ms))?
     }
     deploy_result(restore_direct_prefix(dir, id, m.first_live, terminal, end, objects, scoped fn(
         place: format.DirectBlob) -> Result[Bytes, Error] waits {
         let rel = failure_result_from_rep(history.archive_direct_rel(objects, place))?
         restore_archive_bytes(mut src, format.archive_key(id, inc, rel), history.direct_history_ref(
-            place), due)
+            place), op_ms)
     }))?
     let mut nonce: Bytes = list.with_capacity(16)
     list.fill(mut nonce, 16, 0u8)

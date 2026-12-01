@@ -1190,10 +1190,15 @@ fn wake_at(take t: Timer) waits {
     let _ = host.connect_unix(t.network, "clock", CLOCK_PATH, Never)
 }
 
-fn enqueue(holds: List[Hold], mut schedule: Schedule, peer: Peer, take input: Incoming,
-    tasks: Tasks, network: Net, clock: Clock) {
+// A request no hold selects waits the link's propagation time before it is decided.
+fn enqueue(holds: List[Hold], latency_ns: u64, mut schedule: Schedule, peer: Peer,
+    take input: Incoming, tasks: Tasks, network: Net, clock: Clock) {
     let n = note_request(mut schedule.counts, input.target)
-    let mut until: Until = At(0)
+    let mut until: Until = if latency_ns == 0 {
+        At(0)
+    } else {
+        At(int.saturating_add(host.mono_ns(clock), latency_ns))
+    }
     let mut then: Then = Apply
     for hold in holds {
         if hold.method == input.target.method && hold.key == input.target.key && n >= hold.from &&
@@ -1437,8 +1442,8 @@ pub fn serve(tasks: Tasks, network: Net, n: Config, mut plan: sim.world.Plan, cl
                         if let Send(..) = op {
                             let before = list.len(bucket.requests)
                             if let Some(take input) = received(gate, mut bucket, mut entry, clock) {
-                                enqueue(n.holds, mut schedule, entry, take input, tasks, network,
-                                    clock)
+                                enqueue(n.holds, sim.net.latency_ns(n.network), mut schedule,
+                                    entry, take input, tasks, network, clock)
                             } else if list.len(bucket.requests) != before {
                                 let done = bucket.requests[before]
                                 let target = RequestKey(method: clone(done.method), key: clone(

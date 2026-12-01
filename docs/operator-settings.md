@@ -392,7 +392,7 @@ Store binds this `u64` at open. Directory and Bucket. Required for archiving. Th
 
 ## `store.archive.op_ms`
 
-Store binds this `u64` at open. Required for an archive sink. Each operation gets a positive time budget in milliseconds representable in nanoseconds.
+Store binds this `u64` at open. Required for an archive sink. Each operation gets a positive time budget in milliseconds representable in nanoseconds. For the Place's archive worker an operation is one bounded step. For the operator walks that grow with the archive (describe, verify, restore planning and copy, preview admission and staging, expiry) it is one object request with its transport retries, so the walk as a whole has no time bound.
 
 <a id="store-archive-tick-ms"></a>
 

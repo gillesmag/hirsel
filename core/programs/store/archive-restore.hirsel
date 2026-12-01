@@ -8,14 +8,14 @@ fn restore_same_base(a: format.ArchiveBaseRowRep, b: format.ArchiveBaseRowRep) -
 }
 
 fn restore_base_rows(mut sink: std.object.Client, head: format.ArchiveHeadRep,
-    idx: history.RestoreIndex, deadline: u64) -> Result[List[format.ArchiveBaseRowRep],
+    idx: history.RestoreIndex, op_ms: u64) -> Result[List[format.ArchiveBaseRowRep],
     Error] waits {
     let mut rows: List[format.ArchiveBaseRowRep] = list.new()
     let mut p = list.len(idx.pages)
     while p > 0 {
         p -= 1
         let page = failure_result_from_rep(history.archive_index_page(mut sink, head.store,
-            head.incarnation, head.source_kind, idx.pages[p], deadline))?
+            head.incarnation, head.source_kind, idx.pages[p], EachRequest(op_ms)))?
         for row in page.bases {
             if let Some(floor) = view head.floor_base {
                 if row.base_ordinal < floor.base_ordinal {
@@ -43,7 +43,7 @@ fn restore_base_rows(mut sink: std.object.Client, head: format.ArchiveHeadRep,
 
 fn restore_log_prefix(mut sink: std.object.Client, parent: StoreId, inc: Inline[u8, 16],
     row: format.ArchiveBaseRowRep, following: Option[format.ArchiveBaseRowRep],
-    through: format.ArchiveCursorRep, mut walk: RestoreScan, deadline: u64) -> Result[(),
+    through: format.ArchiveCursorRep, mut walk: RestoreScan, op_ms: u64) -> Result[(),
     Error] waits {
     let (seq, end) = match following {
         Some(next_row) => {
@@ -51,7 +51,7 @@ fn restore_log_prefix(mut sink: std.object.Client, parent: StoreId, inc: Inline[
                 return Error(failure_from_rep(format.disk_fault("archive-index", 72, Order)))
             }
             (next_row.first_unit - 1, restore_sealed_end(mut sink, parent, inc, next_row.first_unit,
-                deadline)?)
+                op_ms)?)
         },
         None => {
             if through.digest != row.digest || through.len != row.len {
@@ -60,18 +60,18 @@ fn restore_log_prefix(mut sink: std.object.Client, parent: StoreId, inc: Inline[
             (through.ordinal, through.sub)
         },
     }
-    restore_archive_log(mut sink, parent, inc, row.first_unit, seq, end, mut walk, deadline)
+    restore_archive_log(mut sink, parent, inc, row.first_unit, seq, end, mut walk, op_ms)
 }
 
 fn restore_object_prefix(mut sink: std.object.Client, parent: StoreId, inc: Inline[u8, 16],
     row: format.ArchiveBaseRowRep, following: Option[format.ArchiveBaseRowRep],
-    through: format.ArchiveCursorRep, mut walk: RestoreScan, deadline: u64) -> Result[(),
+    through: format.ArchiveCursorRep, mut walk: RestoreScan, op_ms: u64) -> Result[(),
     Error] waits {
     let end = match following {
         Some(next_row) => {
             let next_ref = restore_base_ref(next_row)
             let key = restore_object_key(parent, inc, "e-", next_ref)?
-            let (meta, take hdr) = restore_range(mut sink, key, 0, 112, deadline)?
+            let (meta, take hdr) = restore_range(mut sink, key, 0, 112, op_ms)?
             if meta.size != next_ref.len {
                 return Error(failure_from_rep(format.disk_fault(key, 0, Truncated)))
             }
@@ -82,7 +82,7 @@ fn restore_object_prefix(mut sink: std.object.Client, parent: StoreId, inc: Inli
         None => pages.HistoryRef(seq: through.ordinal, epoch: through.sub, len: through.len,
             digest: through.digest),
     }
-    restore_archive_entries(mut sink, parent, inc, row, end, mut walk, deadline)
+    restore_archive_entries(mut sink, parent, inc, row, end, mut walk, op_ms)
 }
 
 fn restore_gap(mut walk: RestoreScan, high: Option[RestoreToken], next_branch: Option[u32]) {
@@ -123,17 +123,18 @@ fn restore_gap(mut walk: RestoreScan, high: Option[RestoreToken], next_branch: O
 }
 
 fn restore_archive_scan(mut sink: std.object.Client, head: format.ArchiveHeadRep,
-    target: RestoreTarget, deadline: u64) -> Result[RestoreResolution, Error] waits {
+    target: RestoreTarget, op_ms: u64) -> Result[RestoreResolution, Error] waits {
     let mut held: Map[String, ()] = map.new()
-    restore_archive_scan_with_packs(mut sink, head, target, deadline, false, mut held)
+    restore_archive_scan_with_packs(mut sink, head, target, op_ms, false, mut held)
 }
 
 fn restore_archive_scan_with_packs(mut sink: std.object.Client, head: format.ArchiveHeadRep,
-    target: RestoreTarget, deadline: u64, inspect: bool, mut held: Map[String, ()]) -> Result[
+    target: RestoreTarget, op_ms: u64, inspect: bool, mut held: Map[String, ()]) -> Result[
     RestoreResolution, Error] waits {
     let inc = head.incarnation
-    let idx = failure_result_from_rep(history.archive_restore_index(mut sink, head, deadline))?
-    let rows = restore_base_rows(mut sink, head, idx, deadline)?
+    let idx = failure_result_from_rep(history.archive_restore_index(mut sink, head,
+        EachRequest(op_ms)))?
+    let rows = restore_base_rows(mut sink, head, idx, op_ms)?
     if list.len(rows) == 0 {
         return Ok(NoData)
     }
@@ -141,7 +142,7 @@ fn restore_archive_scan_with_packs(mut sink: std.object.Client, head: format.Arc
     let kind = head.source_kind
     let floor = restore_base_token(parent, kind, rows[0u64], head.binding_id)
     let (take first_manifest, init) = restore_archive_manifest(mut sink, parent, inc, kind,
-        rows[0u64], deadline)?
+        rows[0u64], op_ms)?
     let mut walk = restore_scan_start(target, floor, first_manifest, init)?
     walk.inspect_direct = inspect
     let mut cursor = 0u64
@@ -158,7 +159,7 @@ fn restore_archive_scan_with_packs(mut sink: std.object.Client, head: format.Arc
             if cursor != 0 {
                 let token = restore_base_token(parent, kind, row, head.binding_id)
                 let (take m, release) = restore_archive_manifest(mut sink, parent, inc, kind, row,
-                    deadline)?
+                    op_ms)?
                 if cursor == begin {
                     restore_gap(mut walk, Some(token), Some(m.next_branch))
                 }
@@ -176,17 +177,17 @@ fn restore_archive_scan_with_packs(mut sink: std.object.Client, head: format.Arc
             }
             if kind == format.ARCHIVE_SOURCE_LOG {
                 restore_log_prefix(mut sink, parent, inc, row, following, iv.through, mut walk,
-                    deadline)?
+                    op_ms)?
             } else {
                 restore_object_prefix(mut sink, parent, inc, row, following, iv.through, mut walk,
-                    deadline)?
+                    op_ms)?
             }
             for d in walk.direct {
                 let objects = kind == format.ARCHIVE_SOURCE_OBJECTS
                 let rel = failure_result_from_rep(history.archive_direct_rel(objects, d))?
                 let key = format.archive_key(head.store, inc, rel)
                 let raw = restore_archive_bytes(mut sink, key, history.direct_history_ref(d),
-                    deadline)?
+                    op_ms)?
                 let _ = failure_result_from_rep(history.verify_direct_pack(objects, key, head.store,
                     d, raw))?
                 expiry_hold(mut held, rel)?
@@ -212,18 +213,18 @@ fn restore_archive_scan_with_packs(mut sink: std.object.Client, head: format.Arc
 
 pub fn plan_archive_restore(mut sink: std.object.Client, parent: StoreId, target: RestoreTarget,
     op_ms: u64) -> Result[RestoreResolution, Error] waits {
-    let deadline = std.object.deadline_after_ms(sink, op_ms)
     let mut captured = failure_result_from_rep(history.archive_head_fetch(mut sink,
-        store_key_to_rep(parent), deadline))?
+        store_key_to_rep(parent), std.object.deadline_after_ms(sink, op_ms)))?
     loop {
         let Some((take head, _)) = replace(mut captured, None) else {
             return Error(NotFound)
         }
-        let result = restore_archive_scan(mut sink, head, target, deadline)
+        let result = restore_archive_scan(mut sink, head, target, op_ms)
         match take result {
             Error(Remote(NotFound)) => {
                 let Some((take now, tag)) = failure_result_from_rep(history.archive_head_fetch(
-                    mut sink, store_key_to_rep(parent), deadline))? else {
+                    mut sink, store_key_to_rep(parent), std.object.deadline_after_ms(sink,
+                    op_ms)))? else {
                     return Error(Lost)
                 }
                 if now.binding_id != head.binding_id {

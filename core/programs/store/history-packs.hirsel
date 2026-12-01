@@ -66,7 +66,7 @@ fn history_locate_row(raw: Bytes, at: u64) -> pages.HistoryRef {
 
 fn history_locator_rows(mut client: std.object.Client, id: types.StoreKey,
     checkpoint_ref: pages.HistoryRef, file: String, depth: u8, raw: Bytes,
-    mut located: HistoryLocator, deadline: u64) -> Result[(), types.Failure] waits {
+    mut located: HistoryLocator, budget: RequestBudget) -> Result[(), types.Failure] waits {
     let row_count = list.len(raw) / 32
     for i in 0u64 .. row_count {
         let item = history_locate_row(raw, i * 32)
@@ -86,7 +86,8 @@ fn history_locator_rows(mut client: std.object.Client, id: types.StoreKey,
             return Error(format.disk_fault(file, i * 32, Malformed))
         }
         let chunk = history_read_key("l-", item)?
-        let payload = history_read_object(mut client, chunk, item, deadline)?
+        let payload = history_read_object(mut client, chunk, item, request_deadline(client,
+            budget))?
         let child = manifest.disk_allocation(scoped fn() -> Result[format.DiskFrame,
             types.Failure] {
             let ctx = history_object_context(chunk, id, 8, item, payload)?
@@ -112,24 +113,24 @@ fn history_locator_rows(mut client: std.object.Client, id: types.StoreKey,
         history_remember_chunk(mut located, item, depth - 1, child_count, history_locate_row(
             child_rows, 0), history_locate_row(child_rows, (child_count - 1) * 32), take children)?
         history_locator_rows(mut client, id, checkpoint_ref, chunk, depth - 1, child_rows,
-            mut located, deadline)?
+            mut located, budget)?
     }
     Ok(())
 }
 
 pub fn history_locator(mut client: std.object.Client, head: HistoryHead, mark: HistoryMark,
     raw: Bytes, deadline: u64) -> Result[HistoryLocator, types.Failure] waits {
-    history_locator_at(mut client, head.store, head.checkpoint, mark, raw, deadline)
+    history_locator_at(mut client, head.store, head.checkpoint, mark, raw, StepUntil(deadline))
 }
 
 pub fn history_locator_at(mut client: std.object.Client, id: types.StoreKey,
-    checkpoint: pages.HistoryRef, mark: HistoryMark, raw: Bytes, deadline: u64) -> Result[
+    checkpoint: pages.HistoryRef, mark: HistoryMark, raw: Bytes, budget: RequestBudget) -> Result[
     HistoryLocator, types.Failure] waits {
     let mut state = empty_history_locator()
     state.checkpoint = Some(checkpoint)
     let file = history_read_key("e-", checkpoint)?
     history_locator_rows(mut client, id, checkpoint, file, mark.depth, list.slice(raw,
-        mark.locate_at, mark.locate_end), mut state, deadline)?
+        mark.locate_at, mark.locate_end), mut state, budget)?
     Ok(take state)
 }
 

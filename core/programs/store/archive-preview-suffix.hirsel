@@ -6,7 +6,7 @@ type PreviewPrefix {
 }
 
 fn preview_prefix(archive_reader: std.object.Opener, parent: StoreId, inc: Inline[u8, 16],
-    base: format.ArchiveBaseRowRep, b: manifest.RestoreBoundary, due: u64) -> Result[List[Arc[
+    base: format.ArchiveBaseRowRep, b: manifest.RestoreBoundary, op_ms: u64) -> Result[List[Arc[
     format.DirectBlob]], Error] waits {
     let mut selected = PreviewPrefix(direct: list.new(), terminal: b.frame_end == 0)
     if b.frame_end != 0 {
@@ -18,12 +18,12 @@ fn preview_prefix(archive_reader: std.object.Opener, parent: StoreId, inc: Inlin
                 let limit = if seq == b.unit {
                     b.frame_end
                 } else {
-                    restore_sealed_end_read(archive_reader, parent, inc, seq + 1, due)?
+                    restore_sealed_end_read(archive_reader, parent, inc, seq + 1, op_ms)?
                 }
                 let mut pos = 0u64
                 while pos < limit {
                     pos = read_archive_chunk(archive_reader, parent, inc, seq, pos, limit, seq ==
-                        b.unit, due, mut selected, scoped fn(mut found: PreviewPrefix, key: String,
+                        b.unit, op_ms, mut selected, scoped fn(mut found: PreviewPrefix, key: String,
                         digest: u64, end: u64, kind: u16, raw: Bytes) -> Result[(), Error] {
                         if seq == b.unit && end == b.frame_end {
                             if digest != b.unit_digest {
@@ -44,12 +44,12 @@ fn preview_prefix(archive_reader: std.object.Opener, parent: StoreId, inc: Inlin
             let mut last_ref = pages.HistoryRef(seq: b.unit, epoch: b.epoch, len: 0,
                 digest: b.unit_digest)
             let path = restore_object_key(parent, inc, "e-", last_ref)?
-            let (meta, _) = restore_range_read(archive_reader, path, 0, 112, due)?
+            let (meta, _) = restore_range_read(archive_reader, path, 0, 112, op_ms)?
             last_ref.len = meta.size
-            let chain = restore_entry_chain_read(archive_reader, parent, inc, base, last_ref, due)?
+            let chain = restore_entry_chain_read(archive_reader, parent, inc, base, last_ref, op_ms)?
             for i in 0u64 .. list.len(chain) {
                 let unit = history.history_length(chain[i], base.base_ordinal + i + 1)
-                restore_read_entry_read(archive_reader, parent, inc, unit, due, mut selected,
+                restore_read_entry_read(archive_reader, parent, inc, unit, op_ms, mut selected,
                     scoped fn(mut found: PreviewPrefix, kind: u16, _flags: u16, end: u64,
                     raw: Bytes) -> Result[(), Error] {
                     if unit.seq == b.unit && end == b.frame_end {

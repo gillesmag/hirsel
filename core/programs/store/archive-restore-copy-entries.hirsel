@@ -4,13 +4,13 @@ type RestoreJournalOutput {
 }
 
 fn restore_copy_entries(mut src: std.object.Client, dir: Dir, parent: StoreId, inc: Inline[u8, 16],
-    row: format.ArchiveBaseRowRep, b: manifest.RestoreBoundary, deadline: u64) -> Result[(u64, u64),
+    row: format.ArchiveBaseRowRep, b: manifest.RestoreBoundary, op_ms: u64) -> Result[(u64, u64),
     Error] waits {
-    restore_copy_entries_read(std.object.opener(src), dir, parent, inc, row, b, deadline)
+    restore_copy_entries_read(std.object.opener(src), dir, parent, inc, row, b, op_ms)
 }
 
 fn restore_copy_entries_read(src: std.object.Opener, dir: Dir, parent: StoreId, inc: Inline[u8, 16],
-    row: format.ArchiveBaseRowRep, b: manifest.RestoreBoundary, deadline: u64) -> Result[(u64, u64),
+    row: format.ArchiveBaseRowRep, b: manifest.RestoreBoundary, op_ms: u64) -> Result[(u64, u64),
     Error] waits {
     let ctx = format.DiskContext(store: store_key_to_rep(parent), role: 2, seq: row.first_unit)
     let path = failure_result_from_rep(manifest.journal_path(ctx.seq, ""))?
@@ -22,12 +22,12 @@ fn restore_copy_entries_read(src: std.object.Opener, dir: Dir, parent: StoreId, 
         let mut last_ref = pages.HistoryRef(seq: b.unit, epoch: b.epoch, len: 0,
             digest: b.unit_digest)
         let key = restore_object_key(parent, inc, "e-", last_ref)?
-        let (meta, _) = restore_range_read(src, key, 0, 112, deadline)?
+        let (meta, _) = restore_range_read(src, key, 0, 112, op_ms)?
         last_ref.len = meta.size
-        let chain = restore_entry_chain_read(src, parent, inc, row, last_ref, deadline)?
+        let chain = restore_entry_chain_read(src, parent, inc, row, last_ref, op_ms)?
         for i in 0u64 .. list.len(chain) {
             let unit = history.history_length(chain[i], row.base_ordinal + i + 1)
-            restore_read_entry_read(src, parent, inc, unit, deadline, mut written, scoped fn(
+            restore_read_entry_read(src, parent, inc, unit, op_ms, mut written, scoped fn(
                 mut writer: RestoreJournalOutput, kind: u16, flags: u16, frame_end: u64,
                 payload: Bytes) -> Result[(), Error] waits {
                 if kind != 0x0040 && (unit.seq < b.unit || frame_end <= b.frame_end) {

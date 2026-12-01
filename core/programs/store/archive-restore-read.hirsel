@@ -1,12 +1,12 @@
 // Exact native units are named by the pinned archive head and its index.
 fn restore_archive_bytes(mut sink: std.object.Client, path: String, reference: pages.HistoryRef,
-    deadline: u64) -> Result[Bytes, Error] waits {
-    restore_archive_bytes_read(std.object.opener(sink), path, reference, deadline)
+    op_ms: u64) -> Result[Bytes, Error] waits {
+    restore_archive_bytes_read(std.object.opener(sink), path, reference, op_ms)
 }
 
 fn restore_archive_bytes_read(sink: std.object.Opener, path: String, reference: pages.HistoryRef,
-    deadline: u64) -> Result[Bytes, Error] waits {
-    let (_, take raw) = restore_range_read(sink, path, 0, reference.len, deadline)?
+    op_ms: u64) -> Result[Bytes, Error] waits {
+    let (_, take raw) = restore_range_read(sink, path, 0, reference.len, op_ms)?
     failure_result_from_rep(history.history_object_digest(path, reference, raw))?
     Ok(take raw)
 }
@@ -30,13 +30,13 @@ fn restore_base_token(parent: StoreId, kind: u8, row: format.ArchiveBaseRowRep, 
 }
 
 fn restore_archive_manifest(mut sink: std.object.Client, parent: StoreId, inc: Inline[u8, 16],
-    kind: u8, row: format.ArchiveBaseRowRep, deadline: u64) -> Result[(manifest.PageManifest,
+    kind: u8, row: format.ArchiveBaseRowRep, op_ms: u64) -> Result[(manifest.PageManifest,
     history.HistoryActivation), Error] waits {
-    restore_archive_manifest_read(std.object.opener(sink), parent, inc, kind, row, deadline)
+    restore_archive_manifest_read(std.object.opener(sink), parent, inc, kind, row, op_ms)
 }
 
 fn restore_archive_manifest_read(sink: std.object.Opener, parent: StoreId, inc: Inline[u8, 16],
-    kind: u8, row: format.ArchiveBaseRowRep, deadline: u64) -> Result[(manifest.PageManifest,
+    kind: u8, row: format.ArchiveBaseRowRep, op_ms: u64) -> Result[(manifest.PageManifest,
     history.HistoryActivation), Error] waits {
     let id = store_key_to_rep(parent)
     let reference = restore_base_ref(row)
@@ -46,7 +46,7 @@ fn restore_archive_manifest_read(sink: std.object.Opener, parent: StoreId, inc: 
         }
         let key = format.archive_key(id, inc, format.archive_log_manifest_rel(row.base_ordinal,
             row.digest))
-        let raw = restore_archive_bytes_read(sink, key, reference, deadline)?
+        let raw = restore_archive_bytes_read(sink, key, reference, op_ms)?
         let (owner, take parsed) = failure_result_from_rep(manifest.disk_read_page_manifest(key,
             raw))?
         if owner != id || parsed.generation != row.base_ordinal {
@@ -58,10 +58,10 @@ fn restore_archive_manifest_read(sink: std.object.Opener, parent: StoreId, inc: 
             return Error(failure_from_rep(format.disk_fault("archive-index", 72, Malformed)))
         }
         let key = restore_object_key(parent, inc, "e-", reference)?
-        let raw = restore_archive_bytes_read(sink, key, reference, deadline)?
+        let raw = restore_archive_bytes_read(sink, key, reference, op_ms)?
         let mark = failure_result_from_rep(history.history_read_mark(key, id, reference, raw))?
         let mkey = restore_object_key(parent, inc, "m-", mark.manifest)?
-        let bytes_in = restore_archive_bytes_read(sink, mkey, mark.manifest, deadline)?
+        let bytes_in = restore_archive_bytes_read(sink, mkey, mark.manifest, op_ms)?
         let parsed = failure_result_from_rep(history.history_decode_manifest(mkey, id, mark,
             reference.seq, take bytes_in))?
         (take parsed, mark.activation)
@@ -74,12 +74,19 @@ fn restore_archive_manifest_read(sink: std.object.Opener, parent: StoreId, inc: 
     Ok((take m, activation))
 }
 
-fn restore_range(mut sink: std.object.Client, key: String, lo: u64, hi: u64, deadline: u64) ->
+fn restore_range(mut sink: std.object.Client, key: String, lo: u64, hi: u64, op_ms: u64) ->
     Result[(std.object.Meta, Bytes), Error] waits {
-    restore_range_read(std.object.opener(sink), key, lo, hi, deadline)
+    restore_range_read(std.object.opener(sink), key, lo, hi, op_ms)
 }
 
-fn restore_range_read(sink: std.object.Opener, key: String, lo: u64, hi: u64, deadline: u64) ->
+// An archive walk grows with the archive, so `op_ms` bounds each request and
+// never the walk: every range read starts its own deadline here.
+fn restore_range_read(sink: std.object.Opener, key: String, lo: u64, hi: u64, op_ms: u64) ->
+    Result[(std.object.Meta, Bytes), Error] waits {
+    restore_range_until(sink, key, lo, hi, std.object.opener_deadline_ms(sink, op_ms))
+}
+
+fn restore_range_until(sink: std.object.Opener, key: String, lo: u64, hi: u64, deadline: u64) ->
     Result[(std.object.Meta, Bytes), Error] waits {
     let buf = failure_result_from_rep(manifest.disk_read_buffer(hi - lo))?
     let reply = std.object.read_range(sink, std.object.GetRange(key: clone(key), lo, hi,
@@ -98,13 +105,13 @@ fn restore_range_result(key: String, lo: u64, hi: u64, take reply: (Result[std.o
 }
 
 fn restore_entry_chain(mut sink: std.object.Client, parent: StoreId, inc: Inline[u8, 16],
-    row: format.ArchiveBaseRowRep, end: pages.HistoryRef, deadline: u64) -> Result[List[
+    row: format.ArchiveBaseRowRep, end: pages.HistoryRef, op_ms: u64) -> Result[List[
     history.HistoryLink], Error] waits {
-    restore_entry_chain_read(std.object.opener(sink), parent, inc, row, end, deadline)
+    restore_entry_chain_read(std.object.opener(sink), parent, inc, row, end, op_ms)
 }
 
 fn restore_entry_chain_read(sink: std.object.Opener, parent: StoreId, inc: Inline[u8, 16],
-    row: format.ArchiveBaseRowRep, end: pages.HistoryRef, deadline: u64) -> Result[List[
+    row: format.ArchiveBaseRowRep, end: pages.HistoryRef, op_ms: u64) -> Result[List[
     history.HistoryLink], Error] waits {
     let start = restore_base_ref(row)
     if end.seq < start.seq {
@@ -114,7 +121,7 @@ fn restore_entry_chain_read(sink: std.object.Opener, parent: StoreId, inc: Inlin
     let mut unit = end
     while unit.seq > start.seq {
         let key = restore_object_key(parent, inc, "e-", unit)?
-        let (meta, take prefix) = restore_range_read(sink, key, 0, 112, deadline)?
+        let (meta, take prefix) = restore_range_read(sink, key, 0, 112, op_ms)?
         if meta.size != unit.len {
             return Error(failure_from_rep(format.disk_fault(key, 0, Truncated)))
         }
@@ -131,16 +138,16 @@ fn restore_entry_chain_read(sink: std.object.Opener, parent: StoreId, inc: Inlin
 }
 
 fn restore_read_entry[S](mut sink: std.object.Client, parent: StoreId, inc: Inline[u8, 16],
-    unit: pages.HistoryRef, deadline: u64, mut state: S, visit: scoped fn(mut S, u16, u16, u64,
+    unit: pages.HistoryRef, op_ms: u64, mut state: S, visit: scoped fn(mut S, u16, u16, u64,
     Bytes) -> Result[(), Error] waits) -> Result[(), Error] waits {
-    restore_read_entry_read(std.object.opener(sink), parent, inc, unit, deadline, mut state, visit)
+    restore_read_entry_read(std.object.opener(sink), parent, inc, unit, op_ms, mut state, visit)
 }
 
 fn restore_read_entry_read[S](sink: std.object.Opener, parent: StoreId, inc: Inline[u8, 16],
-    unit: pages.HistoryRef, deadline: u64, mut state: S, visit: scoped fn(mut S, u16, u16, u64,
+    unit: pages.HistoryRef, op_ms: u64, mut state: S, visit: scoped fn(mut S, u16, u16, u64,
     Bytes) -> Result[(), Error] waits) -> Result[(), Error] waits {
     let key = restore_object_key(parent, inc, "e-", unit)?
-    let (meta, take prefix) = restore_range_read(sink, key, 0, 112, deadline)?
+    let (meta, take prefix) = restore_range_read(sink, key, 0, 112, op_ms)?
     if meta.size != unit.len {
         return Error(failure_from_rep(format.disk_fault(key, 0, Truncated)))
     }
@@ -154,7 +161,7 @@ fn restore_read_entry_read[S](sink: std.object.Opener, parent: StoreId, inc: Inl
         if unit.len - pos < 16 {
             return Error(failure_from_rep(format.disk_fault(key, pos, Truncated)))
         }
-        let (part, take hdr) = restore_range_read(sink, key, pos, pos + 16, deadline)?
+        let (part, take hdr) = restore_range_read(sink, key, pos, pos + 16, op_ms)?
         if part.etag != meta.etag {
             return Error(Lost)
         }
@@ -172,7 +179,7 @@ fn restore_read_entry_read[S](sink: std.object.Opener, parent: StoreId, inc: Inl
             list.new()
         } else {
             let (chunk, take bytes_in) = restore_range_read(sink, key, pos + 16, frame_end,
-                deadline)?
+                op_ms)?
             if chunk.etag != meta.etag {
                 return Error(Lost)
             }
@@ -208,12 +215,12 @@ fn restore_read_entry_read[S](sink: std.object.Opener, parent: StoreId, inc: Inl
 }
 
 fn restore_archive_entries(mut sink: std.object.Client, parent: StoreId, inc: Inline[u8, 16],
-    row: format.ArchiveBaseRowRep, end: pages.HistoryRef, mut walk: RestoreScan, deadline: u64) ->
+    row: format.ArchiveBaseRowRep, end: pages.HistoryRef, mut walk: RestoreScan, op_ms: u64) ->
     Result[(), Error] waits {
-    let suffix = restore_entry_chain(mut sink, parent, inc, row, end, deadline)?
+    let suffix = restore_entry_chain(mut sink, parent, inc, row, end, op_ms)?
     for i in 0u64 .. list.len(suffix) {
         let unit = history.history_length(suffix[i], row.base_ordinal + i + 1)
-        restore_read_entry(mut sink, parent, inc, unit, deadline, mut walk, scoped fn(
+        restore_read_entry(mut sink, parent, inc, unit, op_ms, mut walk, scoped fn(
             mut scan_state: RestoreScan, kind: u16, flags: u16, frame_end: u64, payload: Bytes) ->
             Result[(), Error] {
             let mut token = scan_state.base

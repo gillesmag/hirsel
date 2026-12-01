@@ -7,19 +7,20 @@ fn expiry_hold(mut held: Map[String, ()], name: String) -> Result[(), Error] {
 }
 
 fn expiry_object_mark(mut src: std.object.Client, parent: StoreId, inc: Inline[u8, 16],
-    ref: pages.HistoryRef, scratch: Dir, mut held: Map[String, ()], deep: bool, deadline: u64) ->
+    ref: pages.HistoryRef, scratch: Dir, mut held: Map[String, ()], deep: bool, op_ms: u64) ->
     Result[List[pages.HistoryRef], Error] waits {
     let id = store_key_to_rep(parent)
     let key = failure_result_from_rep(history.history_read_key("e-", ref))?
-    let raw = restore_archive_bytes(mut src, format.archive_key(id, inc, key), ref, deadline)?
+    let raw = restore_archive_bytes(mut src, format.archive_key(id, inc, key), ref, op_ms)?
     let mark = failure_result_from_rep(history.history_read_mark(key, id, ref, raw))?
     let mkey = failure_result_from_rep(history.history_read_key("m-", mark.manifest))?
     let bytes_in = restore_archive_bytes(mut src, format.archive_key(id, inc, mkey), mark.manifest,
-        deadline)?
+        op_ms)?
     let m = failure_result_from_rep(history.history_decode_manifest(mkey, id, mark, ref.seq,
         take bytes_in))?
     let old_prefix = expiry_push_namespace(mut src, id, inc)
-    let locator = history.history_locator_at(mut src, id, ref, mark, raw, deadline)
+    let locator = history.history_locator_at(mut src, id, ref, mark, raw, EachRequest(
+        op_ms))
     let _ = std.object.set_prefix(mut src, take old_prefix)
     let located = failure_result_from_rep(take locator)?
     for chunk in history.locator_chunks(located) {
@@ -29,7 +30,7 @@ fn expiry_object_mark(mut src: std.object.Client, parent: StoreId, inc: Inline[u
     failure_result_from_rep(manifest.disk_io(host.mkdir(scratch, path)))?
     let mark_dir = failure_result_from_rep(manifest.disk_io(host.open_dir(scratch, path)))?
     for (_, pack_ref) in history.locator_rows(located) {
-        restore_copy_pack(mut src, mark_dir, parent, inc, pack_ref, true, deadline)?
+        restore_copy_pack(mut src, mark_dir, parent, inc, pack_ref, true, op_ms)?
         expiry_hold(mut held, failure_result_from_rep(history.history_read_key("p-", pack_ref))?)?
     }
     if deep {
@@ -43,17 +44,17 @@ fn expiry_object_mark(mut src: std.object.Client, parent: StoreId, inc: Inline[u
 
 fn expiry_base_work(mut src: std.object.Client, head: format.ArchiveHeadRep,
     idx: history.RestoreIndex, parent: StoreId, row: format.ArchiveBaseRowRep, work: Dir,
-    mut held: Map[String, ()], deep: bool, deadline: u64) -> Result[(), Error] waits {
+    mut held: Map[String, ()], deep: bool, op_ms: u64) -> Result[(), Error] waits {
     let inc = head.incarnation
     let objects = head.source_kind == format.ARCHIVE_SOURCE_OBJECTS
     let (take m, _) = restore_archive_manifest(mut src, parent, inc, head.source_kind, row,
-        deadline)?
+        op_ms)?
     let mut listed: Map[u64, ()] = map.new()
     let mut pos = idx.pages[0u64].ordinal - row.frontier.first_index_ordinal
     loop {
         let page_ref = idx.pages[pos]
         let page = failure_result_from_rep(history.archive_index_page(mut src, head.store,
-            head.incarnation, head.source_kind, page_ref, deadline))?
+            head.incarnation, head.source_kind, page_ref, EachRequest(op_ms)))?
         let mut ended = false
         for part in page.bases {
             if part.base_ordinal < row.base_ordinal {
@@ -73,7 +74,7 @@ fn expiry_base_work(mut src: std.object.Client, head: format.ArchiveHeadRep,
                     map.insert(mut listed, p.seq, ())
                     let ref = pages.HistoryRef(seq: p.seq, epoch: p.epoch, len: p.len,
                         digest: p.digest)
-                    restore_copy_pack(mut src, work, parent, inc, ref, objects, deadline)?
+                    restore_copy_pack(mut src, work, parent, inc, ref, objects, op_ms)?
                     let name = if objects {
                         failure_result_from_rep(history.history_read_key("p-", ref))?
                     } else {
@@ -98,10 +99,10 @@ fn expiry_base_work(mut src: std.object.Client, head: format.ArchiveHeadRep,
     }
     if objects {
         let earlier = expiry_object_mark(mut src, parent, inc, restore_base_ref(row), work,
-            mut held, deep, deadline)?
+            mut held, deep, op_ms)?
         for retained in earlier {
             let _ = expiry_object_mark(mut src, parent, inc, retained, work, mut held, deep,
-                deadline)?
+                op_ms)?
         }
     } else {
         expiry_hold(mut held, format.archive_log_manifest_rel(row.base_ordinal, row.digest))?
@@ -110,22 +111,23 @@ fn expiry_base_work(mut src: std.object.Client, head: format.ArchiveHeadRep,
 }
 
 fn expiry_verify_survivors(mut src: std.object.Client, head: format.ArchiveHeadRep, parent: StoreId,
-    scratch: Dir, deadline: u64) -> Result[Map[String, ()], Error] waits {
-    verify_archive_bases(mut src, head, parent, scratch, true, deadline)
+    scratch: Dir, op_ms: u64) -> Result[Map[String, ()], Error] waits {
+    verify_archive_bases(mut src, head, parent, scratch, true, op_ms)
 }
 
 fn verify_archive_bases(mut src: std.object.Client, head: format.ArchiveHeadRep, parent: StoreId,
-    scratch: Dir, deep: bool, deadline: u64) -> Result[Map[String, ()], Error] waits {
+    scratch: Dir, deep: bool, op_ms: u64) -> Result[Map[String, ()], Error] waits {
     let mut held: Map[String, ()] = map.new()
-    let _ = restore_archive_scan_with_packs(mut src, head, Latest, deadline, true, mut held)?
-    let idx = failure_result_from_rep(history.archive_restore_index(mut src, head, deadline))?
-    let rows = restore_base_rows(mut src, head, idx, deadline)?
+    let _ = restore_archive_scan_with_packs(mut src, head, Latest, op_ms, true, mut held)?
+    let idx = failure_result_from_rep(history.archive_restore_index(mut src, head,
+        EachRequest(op_ms)))?
+    let rows = restore_base_rows(mut src, head, idx, op_ms)?
     for row in rows {
         let mut name = string.with_capacity(64)
         string.push(mut name, "expiry-")
         let dir = failure_result_from_rep(manifest.disk_io(host.mkdtemp(scratch, mut name)))?
         let checked = expiry_base_work(mut src, head, idx, parent, row, dir, mut held, deep,
-            deadline)
+            op_ms)
         failure_result_from_rep(manifest.disk_io(host.remove_tree(scratch, name)))?
         checked?
     }

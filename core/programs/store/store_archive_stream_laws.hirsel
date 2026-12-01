@@ -451,15 +451,15 @@ fn residency_archive_eraser(d: Dir, mut db: Db, mut sink: std.object.Client, b: 
     let id = store_key_to_rep(db.store)
     let due = std.object.deadline_after_ms(sink, DF_OP_MS)
     let (take old_head, tag) = preview_head(mut sink, db.store, due)?
-    let idx = failure_result_from_rep(history.archive_restore_index(mut sink, old_head, due))?
-    let rows = restore_base_rows(mut sink, old_head, idx, due)?
+    let idx = failure_result_from_rep(history.archive_restore_index(mut sink, old_head, EachRequest(DF_OP_MS)))?
+    let rows = restore_base_rows(mut sink, old_head, idx, DF_OP_MS)?
     let floor = expiry_select(rows, KeepFromBase(b.seq), None)?
     if floor.base_ordinal != b.seq {
         fail("archive floor missed the promotion")
     }
     let candidate = expiry_candidate(old_head, floor)?
     let survivors = expiry_verify_survivors(mut sink, candidate, db.store, disk_test_directory(d),
-        due)?
+        DF_OP_MS)?
     let ArchiveCasApplied(_) = failure_result_from_rep(history.archive_head_cas(mut sink, id, Match(
         tag), candidate, due))? else {
         fail("floor CAS failed to reconcile")
@@ -479,7 +479,7 @@ fn residency_archive_eraser(d: Dir, mut db: Db, mut sink: std.object.Client, b: 
         fail("recreated archive reused old incarnation")
     }
     let prefix = expiry_push_namespace(mut sink, id, candidate.incarnation)
-    let removed = expiry_erase(mut sink, old_head.source_kind, floor, survivors, due)?
+    let removed = expiry_erase(mut sink, old_head.source_kind, floor, survivors, DF_OP_MS)?
     if removed == 0 {
         fail("the delayed eraser did not delete any old objects")
     }

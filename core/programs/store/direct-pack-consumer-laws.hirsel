@@ -81,12 +81,12 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: BucketSi
     let _ = failure_result_from_rep(history.archive_step_directory(r, src, owner, 42, false,
         mut sink, due))?
     let (take base, base_etag) = preview_head(mut sink, id, due)?
-    let idx = failure_result_from_rep(history.archive_restore_index(mut sink, base, due))?
-    let floor = expiry_select(restore_base_rows(mut sink, base, idx, due)?, KeepFromBase(
+    let idx = failure_result_from_rep(history.archive_restore_index(mut sink, base, EachRequest(DF_OP_MS)))?
+    let floor = expiry_select(restore_base_rows(mut sink, base, idx, DF_OP_MS)?, KeepFromBase(
         m.generation), None)?
     let floor_head = expiry_candidate(base, floor)?
     let prior_packs = expiry_verify_survivors(mut sink, floor_head, id, disk_test_directory(d),
-        due)?
+        DF_OP_MS)?
     let ArchiveCasApplied(_) = failure_result_from_rep(history.archive_head_cas(mut sink, owner,
         Match(base_etag), floor_head, due))? else {
         fail("expiry floor CAS failed before journal upload")
@@ -163,9 +163,9 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: BucketSi
         fail("late eraser fixture did not introduce a pack at its old frontier")
     }
     let prefix_before_erase = expiry_push_namespace(mut sink, owner, base.incarnation)
-    let _ = expiry_erase(mut sink, base.source_kind, floor, prior_packs, due)?
+    let _ = expiry_erase(mut sink, base.source_kind, floor, prior_packs, DF_OP_MS)?
     let _ = std.object.set_prefix(mut sink, take prefix_before_erase)
-    if restore_archive_bytes(mut sink, dst, history.direct_history_ref(place), due)? != wire {
+    if restore_archive_bytes(mut sink, dst, history.direct_history_ref(place), DF_OP_MS)? != wire {
         fail("delayed eraser damaged the newly archived journal pack")
     }
     let target = disk_test_directory(d)
@@ -191,7 +191,7 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: BucketSi
         fail("missing interior version")
     }
     let private_dir = disk_test_directory(d)
-    let copied = match restore_copy_covered(tasks, mut sink, private_dir, interior, head, due) {
+    let copied = match restore_copy_covered(tasks, mut sink, private_dir, interior, head, DF_OP_MS) {
         Ok(take exact) => take exact,
         Error(Store(take e)) => return Error(take e),
         Error(_) => fail("restore copy refused the interior version"),
@@ -207,7 +207,7 @@ fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks, sim: BucketSi
         fail("interior image contains the wrong version or chunk")
     }
     let scratch = disk_test_directory(d)
-    let held = expiry_verify_survivors(mut sink, head, id, scratch, due)?
+    let held = expiry_verify_survivors(mut sink, head, id, scratch, DF_OP_MS)?
     if !map.contains(held, rel) {
         fail("expiry forgot an overwritten journal-only reference")
     }
@@ -469,7 +469,7 @@ fn direct_bucket_archive_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks,
         fail("missing interior GROUP frame")
     }
     let work = disk_test_directory(d)
-    let copied = match restore_copy_covered(tasks, mut sink, work, point, head, due) {
+    let copied = match restore_copy_covered(tasks, mut sink, work, point, head, BUCKET_LAW_OP_MS) {
         Ok(take exact) => take exact,
         Error(Store(take e)) => return Error(take e),
         Error(_) => fail("Bucket interior restore copy failed"),

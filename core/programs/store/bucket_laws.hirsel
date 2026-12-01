@@ -69,12 +69,19 @@ fn bucket_law_sim_plan(tasks: Tasks, real: Clock, seed: u64, cut: Option[std.sim
 fn bucket_law_sim_holds(tasks: Tasks, real: Clock, seed: u64, cut: Option[std.sim.s3.Cut],
     take faults: List[std.sim.s3.Fault], take holds: List[std.sim.s3.Hold],
     take plan: std.sim.world.Plan) -> BucketSim {
+    bucket_law_sim_latency(tasks, real, seed, cut, take faults, take holds, take plan, 0)
+}
+
+// Every request no hold selects is decided `latency_ns` of virtual time after it arrives.
+fn bucket_law_sim_latency(tasks: Tasks, real: Clock, seed: u64, cut: Option[std.sim.s3.Cut],
+    take faults: List[std.sim.s3.Fault], take holds: List[std.sim.s3.Hold],
+    take plan: std.sim.world.Plan, latency_ns: u64) -> BucketSim {
     let (world, time) = std.sim.world.new(seed, 0, 1369353600000)
     let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
     let driver = task.spawn(tasks, bytes 65536, BucketSimClock(world: take world,
         stop: take stopping, real), bucket_law_clock)
-    let (endpoint, take server) = bucket_law_server(tasks, time, cut, take faults, take holds,
-        take plan)
+    let (endpoint, take server) = bucket_law_server_sized(tasks, time, cut, take faults,
+        take holds, take plan, 33554432, latency_ns)
     BucketSim(network: std.sim.s3.endpoint_network(endpoint), endpoint, time, server: take server,
         driver: take driver, stop: take stop)
 }
@@ -82,15 +89,17 @@ fn bucket_law_sim_holds(tasks: Tasks, real: Clock, seed: u64, cut: Option[std.si
 fn bucket_law_server(tasks: Tasks, time: Clock, cut: Option[std.sim.s3.Cut], take faults: List[
     std.sim.s3.Fault], take holds: List[std.sim.s3.Hold], take plan: std.sim.world.Plan) -> (
     std.sim.s3.Endpoint, Task[std.sim.s3.Report]) {
-    bucket_law_server_sized(tasks, time, cut, take faults, take holds, take plan, 33554432)
+    bucket_law_server_sized(tasks, time, cut, take faults, take holds, take plan, 33554432, 0)
 }
 
 fn bucket_law_server_sized(tasks: Tasks, time: Clock, cut: Option[std.sim.s3.Cut],
     take faults: List[std.sim.s3.Fault], take holds: List[std.sim.s3.Hold],
-    take plan: std.sim.world.Plan, server_room: u64) -> (std.sim.s3.Endpoint, Task[
+    take plan: std.sim.world.Plan, server_room: u64, latency_ns: u64) -> (std.sim.s3.Endpoint, Task[
     std.sim.s3.Report]) {
     let address = std.net.localhost(8080)
-    let mut net_model = std.sim.net.new(std.sim.net.defaults())
+    let mut link = std.sim.net.defaults()
+    link.latency_ns = latency_ns
+    let mut net_model = std.sim.net.new(link)
     let mut primary: List[Ip] = list.with_capacity(1)
     list.push(mut primary, address.ip)
     std.sim.net.resolve_as(mut net_model, string.from("bucket.s3.test"), take primary)

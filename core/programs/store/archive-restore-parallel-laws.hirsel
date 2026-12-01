@@ -37,12 +37,12 @@ fn restore_parallel_fixture(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> 
         fail("parallel restore fixture did not publish a base")
     }
     let (take head, _) = preview_head(mut sink, parent, due)?
-    let chain = failure_result_from_rep(history.archive_restore_index(mut sink, head, due))?
+    let chain = failure_result_from_rep(history.archive_restore_index(mut sink, head, EachRequest(DF_OP_MS)))?
     let mut keys: List[String] = list.new()
     let id = store_key_to_rep(parent)
     for page_ref in chain.pages {
         let page = failure_result_from_rep(history.archive_index_page(mut sink, id,
-            head.incarnation, head.source_kind, page_ref, due))?
+            head.incarnation, head.source_kind, page_ref, EachRequest(DF_OP_MS)))?
         for row in page.bases {
             if row.base_ordinal == point.token.boundary.base_ordinal && row.digest ==
                 point.token.boundary.base_digest {

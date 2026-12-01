@@ -136,17 +136,18 @@ fn expiry_push_namespace(mut src: std.object.Client, id: types.StoreKey, inc: In
 }
 
 fn expiry_erase(mut src: std.object.Client, kind: u8, floor: format.ArchiveBaseRowRep, held: Map[
-    String, ()], deadline: u64) -> Result[u64, Error] waits {
+    String, ()], op_ms: u64) -> Result[u64, Error] waits {
     let mut batch: List[std.object.Entry] = list.with_capacity(1000)
     let mut after = string.new()
     let mut removed = 0u64
     loop {
         list.clear(mut batch)
-        let page = std.object.list(mut src, "", after, mut batch, deadline) ?=> Remote
+        let page = std.object.list(mut src, "", after, mut batch, std.object.deadline_after_ms(
+            src, op_ms)) ?=> Remote
         for entry in batch {
             let key = std.object.key_text(entry.key)
             if expiry_below(key, kind, floor) && !map.contains(held, key) {
-                std.object.erase(mut src, key, deadline) ?=> Remote
+                std.object.erase(mut src, key, std.object.deadline_after_ms(src, op_ms)) ?=> Remote
                 removed += 1
             }
         }
@@ -165,13 +166,13 @@ pub fn archive_expire(mut src: std.object.Client, parent: StoreId, settings: Arc
     protected_from_ms: Option[u64], approved: Option[ExpiryPlan], scratch: Dir, op_ms: u64) ->
     Result[ExpiryResult, Error] waits {
     let id = store_key_to_rep(parent)
-    let deadline = std.object.deadline_after_ms(src, op_ms)
     let Some((take head, tag)) = failure_result_from_rep(history.archive_head_fetch(mut src, id,
-        deadline))? else {
+        std.object.deadline_after_ms(src, op_ms)))? else {
         return Error(NotFound)
     }
-    let idx = failure_result_from_rep(history.archive_restore_index(mut src, head, deadline))?
-    let rows = restore_base_rows(mut src, head, idx, deadline)?
+    let idx = failure_result_from_rep(history.archive_restore_index(mut src, head,
+        EachRequest(op_ms)))?
+    let rows = restore_base_rows(mut src, head, idx, op_ms)?
     let requested = expiry_select(rows, settings.keep_from, protected_from_ms)?
     let kept = failure_result_from_rep(history.kept_preview_holds(head.holds,
         std.object.client_wall_ms(src)))?
@@ -198,18 +199,18 @@ pub fn archive_expire(mut src: std.object.Client, parent: StoreId, settings: Arc
     }
     let mut candidate = expiry_candidate(head, floor)?
     candidate.holds = take kept
-    let held = expiry_verify_survivors(mut src, candidate, parent, scratch, deadline)?
+    let held = expiry_verify_survivors(mut src, candidate, parent, scratch, op_ms)?
     let mut removed = 0u64
     if let Some(_) = approved {
         // Even a retry at the installed floor fences concurrent changes before deletion.
         match failure_result_from_rep(history.archive_head_cas(mut src, id, Match(tag), candidate,
-            deadline))? {
+            std.object.deadline_after_ms(src, op_ms)))? {
             ArchiveCasConflict(_, _) => return Error(Conflict("expiry plan changed")),
             ArchiveCasUncertain => return Error(Undecided),
             ArchiveCasApplied(_) => (),
         }
         let prefix = expiry_push_namespace(mut src, id, candidate.incarnation)
-        let res = expiry_erase(mut src, head.source_kind, floor, held, deadline)
+        let res = expiry_erase(mut src, head.source_kind, floor, held, op_ms)
         let _ = std.object.set_prefix(mut src, take prefix)
         removed = res?
     }

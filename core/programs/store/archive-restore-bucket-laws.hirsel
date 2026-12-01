@@ -426,7 +426,8 @@ fn test_la11_tiered_bucket_above_resident_limit(d: Dir, real: Clock, r: Random, 
     let driver = task.spawn(tasks, bytes 65536, BucketSimClock(world: take world,
         stop: take stopping, real), bucket_law_clock)
     let (endpoint, take server) = bucket_law_server_sized(tasks, time, Some(bucket_law_wire_cut(
-        0xffffffffffffffffu64, false)), list.new(), list.new(), std.sim.world.plan(seed), 536870912)
+        0xffffffffffffffffu64, false)), list.new(), list.new(), std.sim.world.plan(seed), 536870912,
+        0)
     let sim = BucketSim(network: std.sim.s3.endpoint_network(endpoint), endpoint, time,
         server: take server, driver: take driver, stop: take stop)
     let checked = restore_large_tiered_bucket(d, sim, r, tasks)
@@ -674,7 +675,7 @@ fn restored_bucket_follower(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> 
         let _ = deploy_result(failure_result_from_rep(history.history_read_manifest(mut inspect, id,
             mark, mark_ref.seq, due)))?
         let _ = deploy_result(failure_result_from_rep(history.history_locator_at(mut inspect, id,
-            mark_ref, mark, raw, due)))?
+            mark_ref, mark, raw, EachRequest(DF_OP_MS))))?
         let newest = snapshot(db)
         let expired_captures: Inline[Snapshot, 2] =[take oldest, take shared_generation]
         for expired in expired_captures {

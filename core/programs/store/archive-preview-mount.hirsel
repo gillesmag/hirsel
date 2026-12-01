@@ -138,9 +138,8 @@ fn preview_stage(tasks: Tasks, archive: std.object.Opener, source: pager.Preview
     let child = hold.record.child
     let b = hold.record.boundary
     let base = pager.preview_base(source)
-    let due = std.object.opener_deadline_ms(archive, op_ms)
     let (take initial, release) = restore_archive_manifest_read(archive, parent, inc, b.source_kind,
-        base, due)?
+        base, op_ms)?
     if release.number != point.activation || release.binding != point.binding {
         return Error(Foreign)
     }
@@ -156,9 +155,9 @@ fn preview_stage(tasks: Tasks, archive: std.object.Opener, source: pager.Preview
     m.origin = Some(origin)
     m.sweep = manifest.SweepCursor(position: 0, epoch: 0, digest: 0)
     let (terminal, end) = if b.source_kind == format.ARCHIVE_SOURCE_LOG {
-        restore_copy_log_read(archive, scratch, parent, inc, base, b, due)?
+        restore_copy_log_read(archive, scratch, parent, inc, base, b, op_ms)?
     } else {
-        restore_copy_entries_read(archive, scratch, parent, inc, base, b, due)?
+        restore_copy_entries_read(archive, scratch, parent, inc, base, b, op_ms)?
     }
     preview_journal(scratch, foundation, store_key_to_rep(parent), child, base.first_unit, terminal,
         end)?
@@ -287,9 +286,8 @@ fn preview_source(archive: std.object.Opener, child: types.StoreKey, origin: man
     let Preview(inc, _) = origin.intent else {
         return Error(Foreign)
     }
-    let due = std.object.opener_deadline_ms(archive, op_ms)
     let parsed = restore_archive_manifest_read(archive, store_key_from_rep(origin.parent), inc,
-        origin.boundary.source_kind, pager.preview_base(source), due)
+        origin.boundary.source_kind, pager.preview_base(source), op_ms)
     let (take m, _) = match take parsed {
         Ok(take found) => take found,
         Error(Remote(NotFound)) => {
@@ -302,7 +300,7 @@ fn preview_source(archive: std.object.Opener, child: types.StoreKey, origin: man
     read_preview_list(source, m, origin.parent, m.pack_root, PackList, mut lists)?
     let manifest.ListedPages(packs: take data, ..) = take lists
     let refs = preview_prefix(archive, store_key_from_rep(origin.parent), inc, pager.preview_base(
-        source), origin.boundary, due)?
+        source), origin.boundary, op_ms)?
     failure_result_from_rep(pager.preview_data_inventory(mut source, take data, refs, m.next_pack,
         m.next_stamp))?
     Ok(take source)

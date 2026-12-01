@@ -81,7 +81,8 @@ fn restore_upload_pack(mut dst: std.object.Client, d: Dir, id: types.StoreKey, s
     pos = 0
     while pos < size {
         let width = order.min(65536u64, size - pos)
-        let (meta, take seen) = restore_range(mut dst, name, pos, pos + width, due)?
+        let (meta, take seen) = restore_range_until(std.object.opener(dst), name, pos, pos + width,
+            due)?
         let want = restore_pack_part(mut file, path, pos, width, hdr)?
         if meta.size != size || seen != want {
             return Error(failure_from_rep(format.disk_fault(name, pos, Checksum)))

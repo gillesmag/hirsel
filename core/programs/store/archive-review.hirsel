@@ -10,18 +10,18 @@ pub type ArchiveCheck = DescribeArchive | VerifyReferences | VerifyGraphs
 
 pub fn review_archive(mut src: std.object.Client, parent: StoreId, check: ArchiveCheck,
     scratch: Dir, op_ms: u64) -> Result[ArchiveReview, Error] waits {
-    let due = std.object.deadline_after_ms(src, op_ms)
     let key = store_key_to_rep(parent)
     let Some((take head, tag)) = failure_result_from_rep(history.archive_head_fetch(mut src, key,
-        due))? else {
+        std.object.deadline_after_ms(src, op_ms)))? else {
         return Error(NotFound)
     }
-    let result = review_archive_head(mut src, parent, head, check, scratch, due)
+    let result = review_archive_head(mut src, parent, head, check, scratch, op_ms)
     match take result {
         Ok(take intervals) => Ok(ArchiveReview(head: take head, intervals: take intervals, tag)),
         Error(Remote(NotFound)) => {
             let Some((take latest_head, latest_tag)) = failure_result_from_rep(
-                history.archive_head_fetch(mut src, key, due))? else {
+                history.archive_head_fetch(mut src, key, std.object.deadline_after_ms(src,
+                op_ms)))? else {
                 return Error(Lost)
             }
             if latest_head.binding_id != head.binding_id {
@@ -37,16 +37,17 @@ pub fn review_archive(mut src: std.object.Client, parent: StoreId, check: Archiv
 }
 
 fn review_archive_head(mut src: std.object.Client, parent: StoreId, head: format.ArchiveHeadRep,
-    check: ArchiveCheck, scratch: Dir, deadline: u64) -> Result[List[format.ArchiveIntervalRep],
+    check: ArchiveCheck, scratch: Dir, op_ms: u64) -> Result[List[format.ArchiveIntervalRep],
     Error] waits {
-    let idx = failure_result_from_rep(history.archive_restore_index(mut src, head, deadline))?
+    let idx = failure_result_from_rep(history.archive_restore_index(mut src, head, EachRequest(
+        op_ms)))?
     match check {
         DescribeArchive => (),
         VerifyReferences => {
-            let _ = verify_archive_bases(mut src, head, parent, scratch, false, deadline)?
+            let _ = verify_archive_bases(mut src, head, parent, scratch, false, op_ms)?
         },
         VerifyGraphs => {
-            let _ = verify_archive_bases(mut src, head, parent, scratch, true, deadline)?
+            let _ = verify_archive_bases(mut src, head, parent, scratch, true, op_ms)?
         },
     }
     Ok(clone(idx.intervals))
@@ -86,10 +87,10 @@ fn preview_position(head: format.ArchiveHeadRep, child: types.StoreKey) -> u64 {
 pub fn preview_admit(mut src: std.object.Client, child: StoreId, token: RestoreToken,
     settings: PreviewSettings, op_ms: u64) -> Result[PreviewHold, PreviewError] waits {
     let id = store_key_to_rep(child)
-    let due = std.object.deadline_after_ms(src, op_ms)
     let mut stamped: Option[(Inline[u8, 16], format.PreviewHoldRep)] = None
     loop {
-        let (take observed, tag) = preview_head(mut src, token.parent, due) ?=> Store
+        let (take observed, tag) = preview_head(mut src, token.parent,
+            std.object.deadline_after_ms(src, op_ms)) ?=> Store
         if let Some((id_before, _)) = stamped {
             if id_before != observed.incarnation {
                 stamped = None
@@ -114,7 +115,7 @@ pub fn preview_admit(mut src: std.object.Client, child: StoreId, token: RestoreT
             token.capture_attempt !=[0u8; 16] {
             return Error(Store(Foreign))
         }
-        let resolved = restore_archive_scan(mut src, observed, Boundary(token), due) ?=> Store
+        let resolved = restore_archive_scan(mut src, observed, Boundary(token), op_ms) ?=> Store
         let RestorePresent(point) = take resolved else {
             return Error(Store(NotFound))
         }
@@ -135,7 +136,7 @@ pub fn preview_admit(mut src: std.object.Client, child: StoreId, token: RestoreT
         }
         candidate.holds[at] = h
         let _ = failure_result_from_rep(history.archive_head_cas(mut src, candidate.store, Match(
-            tag), candidate, due)) ?=> Store
+            tag), candidate, std.object.deadline_after_ms(src, op_ms))) ?=> Store
     }
 }
 

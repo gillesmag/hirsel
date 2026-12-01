@@ -236,7 +236,7 @@ fn archive_check_log_interval(mut sink: std.object.Client, head: format.ArchiveH
 
 fn archive_check_promised_direct(mut sink: std.object.Client, head: format.ArchiveHeadRep,
     deadline: u64) -> Result[(), types.Failure] waits {
-    let index = archive_restore_index(mut sink, head, deadline)?
+    let index = archive_restore_index(mut sink, head, StepUntil(deadline))?
     for iv in index.intervals {
         if head.source_kind == format.ARCHIVE_SOURCE_LOG {
             archive_check_log_interval(mut sink, head, iv, deadline)?
