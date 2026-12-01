@@ -326,7 +326,10 @@ fn emit_snapshot(taken: store.CatalogSnapshot) -> Result[Ended, StartError] {
 fn operate_store_snapshot[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],
     take options: store.Opening, n_place: u64) -> Result[Ended, StartError] waits {
     let db = open_operator_store(p, take options, n_place)?
-    let taken = store.catalog_snapshot(db)
+    let taken = match store_describe_version(db) {
+        Ok(layout) => store.catalog_snapshot(db, layout),
+        Error(take problem) => Error(take problem),
+    }
     store.close(take db) ?=> |problem| Open(Store(problem))
     emit_snapshot(taken ?=> |problem| Open(Store(problem)))
 }
@@ -338,7 +341,7 @@ fn operate_release_snapshot[G: send, H: shareable + inert + send, S: send](p: Pl
     let mut db = snapshot_store(p, options, n_place)?
     let _ = store.bind_declaration(mut db, Migrate, code.callable(p.schema)) ?=> |problem| Open(
         Migrate(problem))
-    let taken = store.catalog_snapshot(db)
+    let taken = store.catalog_snapshot(db, describe_version())
     store.close(take db) ?=> |problem| Open(Store(problem))
     emit_snapshot(taken ?=> |problem| Open(Store(problem)))
 }
@@ -359,7 +362,8 @@ fn operate_snapshot_dry_run[G: send, H: shareable + inert + send, S: send](p: Pl
     let snapshot_codec: std.codec.Codec[store.CatalogSnapshot] = std.codec.of()
     let taken = std.codec.decode(snapshot_codec, raw) ?=> |_| Missing("catalog snapshot")
     let mut scratch = snapshot_store(p, options, n_place)?
-    let planned = store.plan_snapshot(mut scratch, taken, p.tasks, None, p.schema)
+    let planned = store.plan_snapshot(mut scratch, taken, describe_version(), p.tasks, None,
+        p.schema)
     store.close(take scratch) ?=> |problem| Open(Store(problem))
     let mut text = string.new()
     dry_run_report(mut text, planned ?=> |problem| Open(Migrate(problem)))

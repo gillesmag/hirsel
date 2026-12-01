@@ -30,13 +30,27 @@ pub fn identity_digest(description: Describe) -> Result[Bytes, RegisterError] {
     Ok(take out)
 }
 
-fn check_describe_layout(raw: Bytes, mut at: u64) -> Result[(), store.Error] {
+// The layout version an encoded description declares: 0 before the marker.
+fn describe_layout_version(raw: Bytes, mut at: u64) -> Result[u32, store.Error] {
     let marker = std.codec.take_u32(raw, mut at) ?=> Decode
-    let found = if marker == DESCRIBE_MAGIC {
-        std.codec.take_u32(raw, mut at) ?=> Decode
-    } else {
-        0u32
+    if marker == DESCRIBE_MAGIC {
+        return Ok(std.codec.take_u32(raw, mut at) ?=> Decode)
     }
+    Ok(0u32)
+}
+
+// The Describe layout version of the store's activation, and this release's
+// for a store that holds none (STORE-SPEC §1.2 "The catalog snapshot").
+fn store_describe_version(db: store.Db) -> Result[u32, store.Error] waits {
+    let Some(take raw) = activation_description_at(db, 0u8)? else {
+        return Ok(describe_version())
+    }
+    let mut at = 0u64
+    describe_layout_version(raw, mut at)
+}
+
+fn check_describe_layout(raw: Bytes, mut at: u64) -> Result[(), store.Error] {
+    let found = describe_layout_version(raw, mut at)?
     let supported = describe_version()
     if found != supported {
         return Error(UnsupportedDescribeVersion(found, supported))

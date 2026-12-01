@@ -1624,8 +1624,9 @@ fn ev_snapshot_same(db: Db, c: Clock, tasks: Tasks, configure: Option[StaticFn[f
     what: String) -> Result[(), Error] waits {
     let full = ev_plan_text(plan_evolution(db, tasks, configure, schema)?)
     let mut scratch = test_db(c, 1073741824)
-    let taken = catalog_snapshot(db)?
-    let loaded = ev_plan_text(plan_snapshot(mut scratch, taken, tasks, configure, schema)?)
+    let taken = catalog_snapshot(db, EV_DESCRIBE)?
+    let loaded = ev_plan_text(plan_snapshot(mut scratch, taken, EV_DESCRIBE, tasks, configure,
+        schema)?)
     if full != loaded {
         fail(
             "EV-2: the snapshot's plan differs from the store's for \(what): \(full) against \(loaded)")
@@ -1766,4 +1767,43 @@ fn test_desk_decode(c: Clock) -> Result[(), ()] waits {
     } else {
         Error(())
     }
+}
+
+// The Describe layout version the snapshot laws stand for a release's.
+const EV_DESCRIBE: u32 = 6u32
+
+// One EV-8 case: `taken` is refused with exactly `line`, and the refusal
+// loaded nothing, so the same scratch store still plans the good snapshot.
+fn ev_platform_refused(c: Clock, tasks: Tasks, taken: CatalogSnapshot, good: CatalogSnapshot,
+    line: String) -> Result[(), Error] waits {
+    let mut scratch = test_db(c, 1073741824)
+    match plan_snapshot(mut scratch, taken, EV_DESCRIBE, tasks, None, code.describe(ev_new)) {
+        Error(NewStore(found)) => if new_store_text(found) != line {
+            fail("EV-8: the refusal reads \(new_store_text(found)), not \(line)")
+        },
+        Error(_) => fail("EV-8: another platform's snapshot is refused for another reason"),
+        Ok(_) => fail("EV-8: another platform's snapshot was planned"),
+    }
+    let _ = plan_snapshot(mut scratch, good, EV_DESCRIBE, tasks, None, code.describe(ev_new))?
+    Ok(())
+}
+
+// EV-8: the platform boundary (DESIGN §6.7). A snapshot whose format word
+// or Describe layout version is not the release's is refused `NewStore`,
+// naming both numbers, before the planner runs: nothing is loaded into the
+// scratch store, which then plans the same snapshot at the release's numbers.
+// The oracle is the spec's text with hand-picked numbers. Red with the check
+// skipped: both snapshots are planned.
+@test
+fn test_snapshot_platform(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    let old = ev_old_store(c)?
+    let good = catalog_snapshot(old, EV_DESCRIBE)?
+    let mut format_word: CatalogSnapshot = clone(good)
+    format_word.format = 20
+    ev_platform_refused(c, tasks, take format_word, (clone(good) : CatalogSnapshot), string.from(
+        "the store's format word is 20 and this release's is 21: no upgrade exists; this release needs a new Store"))?
+    let mut layout: CatalogSnapshot = clone(good)
+    layout.describe = 5u32
+    ev_platform_refused(c, tasks, take layout, take good, string.from(
+        "the store's Describe layout version is 5 and this release's is 6: no upgrade exists; this release needs a new Store"))
 }

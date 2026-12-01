@@ -135,6 +135,7 @@ fn push_store_error(mut line: String, problem: store.Error) {
             "the bucket store's head is attached to a host stream; open it through the stream's service"),
         Stream(reason) => string.push(mut line, store.stream_refusal_text(reason)),
         Latched(cause) => string.push(mut line, store.stream_latch_text(cause)),
+        NewStore(found) => string.push(mut line, store.new_store_text(found)),
     }
 }
 

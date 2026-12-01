@@ -31,7 +31,10 @@ pub type Failure: shareable + cross = Held | NotFound | Corrupt(FaultRep) | Unsu
     | Endpoint(EndpointRefusalRep) | HistoryMissing(String, Option[u64]) | Reclaimed(u64) | Retired
     | Remote(std.object.Error) | Missed | Tiered(TieredRefusalRep) | NotReady(String) | Drift(
     String) | LimitsDiffer(LimitsRep) | Attached(Option[HostStreamIdRep]) | Stream(StreamRefusalRep)
-    | Latched(status.StreamLatch) | UnsupportedDescribeVersion(u32, u32)
+    | Latched(status.StreamLatch) | UnsupportedDescribeVersion(u32, u32) | NewStore(
+    PlatformNumberRep)
+
+pub type PlatformNumberRep: shareable + cross = FormatWord(u64, u64) | DescribeLayout(u64, u64)
 
 pub type LimitRep: shareable + cross = Key | Value | Transaction | Name | Ids | Manifest | Triggers
 

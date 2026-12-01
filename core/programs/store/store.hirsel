@@ -35,7 +35,7 @@ pub type Error: shareable + cross = Held | NotFound | Corrupt(Fault) | Unsupport
     | Endpoint(EndpointRefusal) | HistoryMissing(String, Option[u64]) | Reclaimed(u64) | Retired
     | Remote(std.object.Error) | Missed | Tiered(TieredRefusal) | NotReady(String) | Drift(String)
     | LimitsDiffer(StoreLimits) | Attached(Option[HostStreamId]) | Stream(StreamRefusal) | Latched(
-    StreamLatch) | UnsupportedDescribeVersion(u32, u32)
+    StreamLatch) | UnsupportedDescribeVersion(u32, u32) | NewStore(PlatformNumber)
 
 pub opaque type Db {
     directory_default: u64,

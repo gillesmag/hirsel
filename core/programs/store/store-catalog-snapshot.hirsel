@@ -1,3 +1,7 @@
+// A platform number a store and a release differ in, the store's first:
+// its format word (AP1) or its activation's Describe layout version.
+pub type PlatformNumber: shareable + cross = FormatWord(u64, u64) | DescribeLayout(u64, u64)
+
 // One catalog row of a snapshot: the catalog key and record bytes as the
 // store holds them, and the row count of the collection the record names.
 pub type SnapshotEntry: codec + shareable {
@@ -8,17 +12,22 @@ pub type SnapshotEntry: codec + shareable {
 
 // A catalog snapshot (§1.2 "The catalog snapshot"): every catalog row of the
 // main branch, byte for byte, with each collection's row count. It holds no
-// row. `next_table` is the store's next collection id, so a collection the
-// plan creates gets the id it would get on the store. `disk`: the store is a
-// disk store, whose resolving changes rebuild the table's indexes.
+// row. `format` is the store's format word (AP1) and `describe` the Describe
+// layout version of its activation; a release plans a snapshot only when both
+// are its own. `next_table` is the store's next collection id, so a collection
+// the plan creates gets the id it would get on the store. `disk`: the store is
+// a disk store, whose resolving changes rebuild the table's indexes.
 pub type CatalogSnapshot: codec + shareable {
+    format: u64,
+    describe: u32,
     next_table: u32,
     disk: bool,
     entries: List[SnapshotEntry]
 }
 
-// The snapshot of an open store's main branch at its head.
-pub fn catalog_snapshot(db: Db) -> Result[CatalogSnapshot, Error] {
+// The snapshot of an open store's main branch at its head. `describe` is the
+// Describe layout version of the store's activation, which the Runner owns.
+pub fn catalog_snapshot(db: Db, describe: u32) -> Result[CatalogSnapshot, Error] {
     healthy(db)?
     let roots = pages.share_roots(pages.holder_heads(db.holders)[0].roots)
     let mut held: List[SnapshotEntry] = list.new()
@@ -31,8 +40,31 @@ pub fn catalog_snapshot(db: Db) -> Result[CatalogSnapshot, Error] {
         list.push(mut held, SnapshotEntry(key: take key, record: take record,
             rows: maintenance.collection_rows(roots.collections, stored.id)))
     }
-    Ok(CatalogSnapshot(next_table: catalog.next_table_id(db.schema), disk: is_disk(db),
-        entries: take held))
+    Ok(CatalogSnapshot(format: format.DISK_FORMAT, describe, next_table: catalog.next_table_id(
+        db.schema), disk: is_disk(db), entries: take held))
+}
+
+// The platform boundary (§1.2 "The catalog snapshot"): a snapshot whose format
+// word or Describe layout version is not this release's (`describe`) is
+// refused `NewStore`. No upgrade crosses either number.
+pub fn snapshot_platform(taken: CatalogSnapshot, describe: u32) -> Result[(), Error] {
+    if taken.format != format.DISK_FORMAT {
+        return Error(NewStore(FormatWord(taken.format, format.DISK_FORMAT)))
+    }
+    if taken.describe != describe {
+        return Error(NewStore(DescribeLayout(int.widen(taken.describe), int.widen(describe))))
+    }
+    Ok(())
+}
+
+// The line of a `NewStore` refusal: both numbers, and that no upgrade exists.
+pub fn new_store_text(found: PlatformNumber) -> String {
+    let (what, stored, release) = match found {
+        FormatWord(stored, release) => ("format word", stored, release),
+        DescribeLayout(stored, release) => ("Describe layout version", stored, release),
+    }
+    string.from(
+        "the store's \(what) is \(stored) and this release's is \(release): no upgrade exists; this release needs a new Store")
 }
 
 // Classify a declaration against a snapshot: load its catalog into `scratch`,
@@ -40,10 +72,13 @@ pub fn catalog_snapshot(db: Db) -> Result[CatalogSnapshot, Error] {
 // planner on it with the snapshot's row counts and disk flag. Steps and
 // refusals that depend on the rows themselves (a Unique conflict, a build's
 // read and written counts, a hot Tiered build's deferral) are absent or zero.
-// A `scratch` that already holds a catalog row is refused `Exists`.
-pub fn plan_snapshot[H](mut scratch: Db, taken: CatalogSnapshot, tasks: Tasks, configure: Option[
-    StaticFn[fn(mut Migration) -> Result[(), Error] waits]], schema: StaticFn[fn(mut Declare) ->
-    Result[H, Error]]) -> Result[EvolutionPlan, Error] waits {
+// A `scratch` that already holds a catalog row is refused `Exists`. A
+// snapshot of another platform (`snapshot_platform`, with `describe` the
+// release's Describe layout version) is refused before anything is loaded.
+pub fn plan_snapshot[H](mut scratch: Db, taken: CatalogSnapshot, describe: u32, tasks: Tasks,
+    configure: Option[StaticFn[fn(mut Migration) -> Result[(), Error] waits]], schema: StaticFn[fn(
+    mut Declare) -> Result[H, Error]]) -> Result[EvolutionPlan, Error] waits {
+    snapshot_platform(taken, describe)?
     let counts = load_snapshot(mut scratch, taken)?
     planned_evolution(scratch, Some(take counts), taken.disk, tasks, configure, schema)
 }
