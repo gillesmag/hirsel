@@ -558,7 +558,7 @@ pub unsafe fn resolve(context: *const Context, handle: u64) -> Secret {
 /// current limit; a refusal answers error tag 2 (`provide.secret`).
 pub unsafe fn designate(context: *mut Context, secret: Secret) -> Outcome {
     unsafe {
-        let charge = match admit((*context).current.payer(), secret.policy.send(), 0) {
+        let charge = match admit((*context).current.payer(), secret.policy.pattern_bytes(), 0) {
             Ok(charge) => charge,
             Err(error) => return error,
         };
@@ -589,8 +589,8 @@ pub(crate) const INVALID: Outcome = Outcome {
     kind: 0,
 };
 
-pub(crate) fn admit(payer: Payer, policies: &[Pattern], len: u64) -> Result<Charge, Outcome> {
-    admit_size(payer, SecretGrant::logical_size(policies, len))
+pub(crate) fn admit(payer: Payer, pattern_bytes: u64, len: u64) -> Result<Charge, Outcome> {
+    admit_size(payer, SecretGrant::logical_size(pattern_bytes, len))
 }
 
 fn admit_size(payer: Payer, size: Option<u64>) -> Result<Charge, Outcome> {
@@ -662,7 +662,7 @@ pub unsafe extern "C" fn hirsel_core_secret_seal(
         }
         let charge = match admit(
             (*context).current.payer(),
-            policy.send(),
+            policy.pattern_bytes(),
             bytes.len() as u64,
         ) {
             Ok(charge) => charge,
@@ -694,7 +694,7 @@ pub unsafe extern "C" fn hirsel_core_secret_narrow(
         let Some(policy) = secret.policy.intersect(&requested) else {
             return INVALID;
         };
-        let charge = match admit((*context).current.payer(), policy.send(), 0) {
+        let charge = match admit((*context).current.payer(), policy.pattern_bytes(), 0) {
             Ok(charge) => charge,
             Err(error) => return error,
         };

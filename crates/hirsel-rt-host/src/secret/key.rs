@@ -279,7 +279,11 @@ pub unsafe extern "C" fn hirsel_core_secret_unwrap(
             return hirsel_rt_kernel::provider::Outcome::CANCELLED;
         }
         let len = hirsel_core_net::key_wrap::unwrapped_len(blob).unwrap_or(0);
-        let charge = match admit((*context).current.payer(), requested.send(), len as u64) {
+        let charge = match admit(
+            (*context).current.payer(),
+            requested.pattern_bytes(),
+            len as u64,
+        ) {
             Ok(charge) => charge,
             Err(mut error) => {
                 error.error.tag = KEY_CAPACITY;

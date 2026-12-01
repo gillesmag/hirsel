@@ -12,7 +12,12 @@ fn import_policy_is_exclusive_and_directional() {
         assert_eq!(receive.text(), received);
         assert!(receive.intersect(&send).is_none());
         assert!(send.intersect(&receive).is_none());
-        for use_word in ["mac", "wrap", "tls_send(a.example)", "mtls_client_id"] {
+        for use_word in [
+            "mac",
+            "wrap",
+            "tls_send(a.example)",
+            "mtls_client_id(a.example)",
+        ] {
             for text in [
                 format!("{sent} {use_word}"),
                 format!("{use_word} {received}"),
@@ -32,6 +37,64 @@ fn import_policy_is_exclusive_and_directional() {
         assert!(SecretGrant::new("key", "env:IMPORT_KEY", received).is_some());
     }
     assert!(SecretPolicy::parse("srtp_import(send) traffic_import(send)").is_none());
+}
+
+/// TLS law `mtls_client_id_patterns`: the use always names the servers, and
+/// `narrow` and `unwrap` never widen them. Expected values worked by hand
+/// from TLS-3's intersection and subset rules.
+#[test]
+fn mtls_client_id_patterns() {
+    for bare in [
+        "mtls_client_id",
+        "mtls_client_id(*)",
+        "mtls_client_id()",
+        "mtls_client_id(a.test,*)",
+        "mtls_client_id(a.test) mtls_client_id(b.test)",
+    ] {
+        assert!(SecretPolicy::parse(bare).is_none(), "{bare}");
+        assert!(SecretGrant::new("key", "env:K", bare).is_none(), "{bare}");
+    }
+    let wide = SecretPolicy::parse("mtls_client_id(*.a.test)").unwrap();
+    let asked = SecretPolicy::parse("mtls_client_id(x.a.test,b.test)").unwrap();
+    assert_eq!(
+        wide.intersect(&asked).map(|p| p.text()).as_deref(),
+        Some("mtls_client_id(x.a.test)")
+    );
+    // No pattern in common and no other use: nothing remains.
+    assert!(
+        wide.intersect(&SecretPolicy::parse("mtls_client_id(b.test)").unwrap())
+            .is_none()
+    );
+    // The client patterns are their own list, never `tls_send`'s.
+    let send = SecretPolicy::parse("tls_send(x.a.test)").unwrap();
+    assert!(wide.intersect(&send).is_none());
+    assert!(!send.within(&wide) && !asked.within(&send));
+    // `unwrap`'s subset check.
+    let bound = SecretPolicy::parse("mtls_client_id(a.test)").unwrap();
+    assert!(
+        !SecretPolicy::parse("mtls_client_id(b.test)")
+            .unwrap()
+            .within(&bound)
+    );
+    assert!(bound.within(&bound));
+    // The canonical text keeps the use last.
+    let both = SecretPolicy::parse("mtls_client_id(a.test) sign(p256) tls_serve").unwrap();
+    assert_eq!(both.text(), "tls_serve sign(p256) mtls_client_id(a.test)");
+    assert_eq!(both.client().len(), 1);
+    // `seal`'s and `narrow`'s `pattern_bytes`: 32 plus the name, per pattern.
+    assert_eq!(asked.pattern_bytes(), (32 + 8) + (32 + 6));
+    // No derivation or generation makes the use.
+    let kdf = SecretPolicy::parse("kdf").unwrap();
+    assert!(
+        kdf.derived(SecretUse::KDF, "mtls_client_id(a.test)")
+            .is_none()
+    );
+    assert!(
+        SecretPolicy::parse("tls_send(a.test) redact(64)")
+            .unwrap()
+            .encoded("mtls_client_id(a.test) redact(128)", 0)
+            .is_none()
+    );
 }
 
 #[test]

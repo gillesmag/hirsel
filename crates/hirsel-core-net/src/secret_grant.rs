@@ -6,7 +6,8 @@ use std::sync::Arc;
 mod import_spend;
 pub use import_spend::{ImportKind, ImportRefusal, ImportSpend, Spending};
 
-/// Non-import uses of a Secret other than `tls_send` (TLS-5), as a set. `mac`
+/// Non-import uses of a Secret other than `tls_send` and `mtls_client_id`
+/// (TLS-5), as a set. `mac`
 /// permits verification too, so its set holds `VERIFY` as well, and an
 /// intersection is the bitwise and.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -111,7 +112,6 @@ impl SecretUse {
     pub const SIGN_P256: Self = Self(8);
     pub const SIGN_RS256: Self = Self(16);
     pub const WRAP: Self = Self(32);
-    pub const MTLS_CLIENT_ID: Self = Self(64);
     pub const KDF: Self = Self(128);
     pub const DIGEST: Self = Self(1 << 18);
     /// `tls.accept` with the secret as the server's private key (TLS-9).
@@ -142,7 +142,7 @@ impl SecretUse {
     );
 
     /// Each use word in canonical order, with a use ahead of any it implies.
-    const WORDS: [(&str, Self); 20] = [
+    const WORDS: [(&str, Self); 19] = [
         ("tls_serve", Self::TLS_SERVE),
         ("mac", Self::MAC),
         ("verify", Self::VERIFY),
@@ -180,7 +180,6 @@ impl SecretUse {
         ),
         ("wrap", Self::WRAP),
         ("redact", Self::REDACT),
-        ("mtls_client_id", Self::MTLS_CLIENT_ID),
     ];
 
     pub fn permits(self, needed: Self) -> bool {
@@ -221,6 +220,9 @@ pub enum SecretPolicy {
     Nonce(AeadAlg),
     Uses {
         send: Arc<[Pattern]>,
+        /// The `mtls_client_id` patterns: the servers `tls.connect_presenting`
+        /// may show this key to as the client's identity (TLS-1).
+        client: Arc<[Pattern]>,
         uses: SecretUse,
         /// The most bytes a secret under `redact(<max bytes>)` holds, and 0
         /// without that use. Every charge and step of a redactor follows it,
@@ -233,10 +235,24 @@ impl Default for SecretPolicy {
     fn default() -> Self {
         Self::Uses {
             send: Arc::from([]),
+            client: Arc::from([]),
             uses: SecretUse::default(),
             redact: 0,
         }
     }
+}
+
+/// A use's pattern list, `<word>(<patterns>)`: no bare `*` (TLS-5).
+fn pattern_use(token: &str, word: &str) -> Option<Option<Box<[Pattern]>>> {
+    let Some(patterns) = token
+        .strip_prefix(word)
+        .and_then(|t| t.strip_prefix('('))
+        .and_then(|t| t.strip_suffix(')'))
+    else {
+        return Some(None);
+    };
+    let patterns = Pattern::parse_list(patterns)?;
+    (!patterns.contains(&Pattern::Any)).then_some(Some(patterns))
 }
 
 impl SecretPolicy {
@@ -252,22 +268,18 @@ impl SecretPolicy {
             return Some(Self::Nonce(alg));
         }
         let mut send: Option<Box<[Pattern]>> = None;
+        let mut client: Option<Box<[Pattern]>> = None;
         let mut uses = SecretUse::default();
         let mut redact = 0;
         for token in text.split(' ') {
-            if let Some(patterns) = token
-                .strip_prefix("tls_send(")
-                .and_then(|t| t.strip_suffix(')'))
-            {
-                if send.is_some() {
+            if let Some(patterns) = pattern_use(token, "tls_send")? {
+                if send.replace(patterns).is_some() {
                     return None;
                 }
-                let patterns = Pattern::parse_list(patterns)?;
-                // A bare `*` is not a `tls_send` pattern (TLS-5).
-                if patterns.contains(&Pattern::Any) {
+            } else if let Some(patterns) = pattern_use(token, "mtls_client_id")? {
+                if client.replace(patterns).is_some() {
                     return None;
                 }
-                send = Some(patterns);
             } else if let Some(max) = SecretUse::redact_class(token) {
                 if uses.permits(SecretUse::REDACT) {
                     return None;
@@ -286,13 +298,22 @@ impl SecretPolicy {
             }
         }
         let send: Arc<[Pattern]> = send.map_or_else(|| Arc::from([]), Into::into);
+        let client: Arc<[Pattern]> = client.map_or_else(|| Arc::from([]), Into::into);
         // A seed is one key's bytes, never also another use's (TLS-5).
         if uses.0 & SecretUse::SEED.0 != 0
-            && (!send.is_empty() || uses.0 & !SecretUse::SEED.0 != 0 || uses.0.count_ones() > 1)
+            && (!send.is_empty()
+                || !client.is_empty()
+                || uses.0 & !SecretUse::SEED.0 != 0
+                || uses.0.count_ones() > 1)
         {
             return None;
         }
-        (!send.is_empty() || !uses.is_empty()).then_some(Self::Uses { send, uses, redact })
+        (!send.is_empty() || !client.is_empty() || !uses.is_empty()).then_some(Self::Uses {
+            send,
+            client,
+            uses,
+            redact,
+        })
     }
 
     /// The length class of `redact(<max bytes>)`, when the policy permits
@@ -334,6 +355,19 @@ impl SecretPolicy {
         }
     }
 
+    /// The `mtls_client_id` patterns (TLS-3 syntax).
+    pub fn client(&self) -> &[Pattern] {
+        match self {
+            Self::Import(_) | Self::Nonce(_) => &[],
+            Self::Uses { client, .. } => client,
+        }
+    }
+
+    /// TLS-5's `pattern_bytes`: what a designation pays for its pattern lists.
+    pub fn pattern_bytes(&self) -> u64 {
+        Pattern::list_bytes(self.send()) + Pattern::list_bytes(self.client())
+    }
+
     pub fn shared_send(&self) -> Arc<[Pattern]> {
         match self {
             Self::Import(_) | Self::Nonce(_) => Arc::from([]),
@@ -354,6 +388,7 @@ impl SecretPolicy {
     pub fn exactly(name: &Name) -> Self {
         Self::Uses {
             send: Arc::from([Pattern::Exact(name.clone())]),
+            client: Arc::from([]),
             uses: SecretUse::default(),
             redact: 0,
         }
@@ -372,16 +407,20 @@ impl SecretPolicy {
     }
 
     /// The requested policy of `secret.agree`'s Secret, which may hold what a
-    /// derived key may: mac, kdf, digest and aead uses, and no `tls_send`.
+    /// derived key may: mac, kdf, digest and aead uses, and no `tls_send` or
+    /// `mtls_client_id`.
     pub fn agreed(requested: &str) -> Option<Self> {
         let child = Self::parse(requested)?;
-        let Self::Uses { send, uses, .. } = &child else {
+        let Self::Uses {
+            send, client, uses, ..
+        } = &child
+        else {
             return None;
         };
         let allowed = SecretUse(
             SecretUse::MAC.0 | SecretUse::KDF.0 | SecretUse::DIGEST.0 | SecretUse::AEAD.0,
         );
-        (send.is_empty() && allowed.permits(*uses)).then_some(child)
+        (send.is_empty() && client.is_empty() && allowed.permits(*uses)).then_some(child)
     }
 
     /// The requested policy of `secret.derive_base64`'s child: only `tls_send`
@@ -391,7 +430,13 @@ impl SecretPolicy {
     /// spelling this one's class allows, `4 * ceil((affixes + max) / 3)`.
     pub fn encoded(&self, requested: &str, affixes: u64) -> Option<Self> {
         let child = Self::parse(requested)?;
-        let Self::Uses { send, uses, redact } = &child else {
+        let Self::Uses {
+            send,
+            client,
+            uses,
+            redact,
+        } = &child
+        else {
             return None;
         };
         let covered = match self.redact() {
@@ -405,7 +450,8 @@ impl SecretPolicy {
         let sends_within = send
             .iter()
             .all(|p| self.send().iter().any(|q| p.is_subset_of(q)));
-        (SecretUse::REDACT.permits(*uses) && covered && sends_within).then_some(child)
+        (SecretUse::REDACT.permits(*uses) && client.is_empty() && covered && sends_within)
+            .then_some(child)
     }
 
     /// `secret.sign_key`'s and `sign_key_from_seed`'s policy (TLS-8): its uses
@@ -418,6 +464,7 @@ impl SecretPolicy {
         let serves = matches!(alg, SignAlg::Ed25519 | SignAlg::P256);
         let serving = SecretUse(alg.needed().0 | SecretUse::TLS_SERVE.0);
         (policy.send().is_empty()
+            && policy.client().is_empty()
             && (policy.uses() == alg.needed() || serves && policy.uses() == serving))
             .then_some(policy)
     }
@@ -427,14 +474,21 @@ impl SecretPolicy {
             (Self::Import(a), Self::Import(b)) if a == b => Some(Self::Import(*a)),
             (Self::Nonce(a), Self::Nonce(b)) if a == b => Some(Self::Nonce(*a)),
             (
-                Self::Uses { send, uses, redact },
+                Self::Uses {
+                    send,
+                    client,
+                    uses,
+                    redact,
+                },
                 Self::Uses {
                     send: other,
+                    client: other_client,
                     uses: requested,
                     redact: class,
                 },
             ) => {
                 let send = Pattern::intersection(send, other);
+                let client = Pattern::intersection(client, other_client);
                 let mut uses = SecretUse(uses.0 & requested.0);
                 // A class is kept exactly or not at all, as `sign(<alg>)` is:
                 // a narrower class would tell whether the secret fits it.
@@ -442,8 +496,9 @@ impl SecretPolicy {
                     uses.0 &= !SecretUse::REDACT.0;
                 }
                 let redact = self.redact().filter(|_| uses.permits(SecretUse::REDACT));
-                (!send.is_empty() || !uses.is_empty()).then(|| Self::Uses {
+                (!send.is_empty() || !client.is_empty() || !uses.is_empty()).then(|| Self::Uses {
                     send: send.into(),
+                    client: client.into(),
                     uses,
                     redact: redact.unwrap_or(0),
                 })
@@ -457,12 +512,17 @@ impl SecretPolicy {
         match self {
             Self::Import(import) => bound.import() == Some(*import),
             Self::Nonce(alg) => bound.nonce() == Some(*alg),
-            Self::Uses { send, uses, .. } => {
+            Self::Uses {
+                send, client, uses, ..
+            } => {
+                let inside = |mine: &[Pattern], theirs: &[Pattern]| {
+                    mine.iter()
+                        .all(|p| theirs.iter().any(|q| p.is_subset_of(q)))
+                };
                 bound.uses().permits(*uses)
                     && self.redact().is_none_or(|max| bound.redact() == Some(max))
-                    && send
-                        .iter()
-                        .all(|p| bound.send().iter().any(|q| p.is_subset_of(q)))
+                    && inside(send, bound.send())
+                    && inside(client, bound.client())
             }
         }
     }
@@ -486,6 +546,12 @@ impl SecretPolicy {
                 });
                 left &= !u.0;
             }
+        }
+        if !self.client().is_empty() {
+            words.push(format!(
+                "mtls_client_id({})",
+                Pattern::list_text(self.client())
+            ));
         }
         words.join(" ")
     }
@@ -608,10 +674,11 @@ impl<'a> SecretSource<'a> {
 }
 
 impl SecretGrant {
-    pub const SYNTAX: &str = "expected --grant 'Secret:<parameter>=env:VAR|file:PATH|dotenv:PATH#NAME <uses>', <uses> being tls_send(<patterns>), tls_serve, mac, verify, kdf, digest, sign(<alg>), aead(<alg>), open(<alg>), nonce(<alg>), wrap, redact(<max bytes>), srtp_import(<dir>), traffic_import(<dir>), sframe_import(receive|send,<kid>,<bits>) or mtls_client_id separated by spaces, with 'to <patterns>' for tls_send(<patterns>)";
+    pub const SYNTAX: &str = "expected --grant 'Secret:<parameter>=env:VAR|file:PATH|dotenv:PATH#NAME <uses>', <uses> being tls_send(<patterns>), tls_serve, mac, verify, kdf, digest, sign(<alg>), aead(<alg>), open(<alg>), nonce(<alg>), wrap, redact(<max bytes>), srtp_import(<dir>), traffic_import(<dir>), sframe_import(receive|send,<kid>,<bits>) or mtls_client_id(<patterns>) separated by spaces, with 'to <patterns>' for tls_send(<patterns>)";
 
-    pub fn logical_size(patterns: &[Pattern], len: u64) -> Option<u64> {
-        Pattern::list_bytes(patterns)
+    /// `round_up_8(pattern_bytes + len + 32)` (TLS-5).
+    pub fn logical_size(pattern_bytes: u64, len: u64) -> Option<u64> {
+        pattern_bytes
             .checked_add(len)?
             .checked_add(39)
             .map(|n| n & !7)

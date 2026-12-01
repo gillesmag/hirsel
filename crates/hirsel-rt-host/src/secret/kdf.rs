@@ -183,7 +183,7 @@ unsafe fn derive(
         if steps != 0 && !hirsel_rt_kernel::steps::take_many(context, steps, site) {
             return hirsel_rt_kernel::provider::Outcome::CANCELLED;
         }
-        let child_size = SecretGrant::logical_size(child.send(), len).unwrap();
+        let child_size = SecretGrant::logical_size(child.pattern_bytes(), len).unwrap();
         let payer = (*context).current.payer();
         let mut charge = match admit_size(payer, child_size.checked_add(working)) {
             Ok(charge) => charge,

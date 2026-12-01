@@ -481,10 +481,10 @@ most once:
 | `srtp_import(<dir>)` | `schedule.import_srtp`, with the secret as SRTP master key and salt, making a schedule of direction `<dir>`, `send` or `receive` ([TLS-8](#tls-8-packet-ciphers-and-key-agreement)) |
 | `traffic_import(<dir>)` | `schedule.import_traffic`, with the secret as a TLS 1.3 or QUIC traffic secret, making a schedule of direction `<dir>` (TLS-8) |
 | `sframe_import(<dir>)` | `schedule.import_sframe`, with the secret as an RFC 9605 base key. `<dir>` is `receive`, or `send,<kid>,<bits>`, which names the KIDs the holder may seal (TLS-8, SFrame schedules) |
-| `mtls_client_id` | reserved for `mtls_client_id(<patterns>)`: `tls.connect_presenting` with the secret as the client's private key, to a server one of the patterns covers ([TLS-1](#tls-1-client-handshake), client certificates; specified, not built) |
+| `mtls_client_id(<patterns>)` | `tls.connect_presenting` with the secret as the client's private key, to a server one of the patterns covers ([TLS-1](#tls-1-client-handshake), client certificates) |
 
-A bare `*` is not a `tls_send` pattern: `hirsel run` refuses a grant that has it, and a
-`seal` or `unwrap` policy that has it is `Invalid`.
+A bare `*` is not a `tls_send` or `mtls_client_id` pattern: `hirsel run` refuses a grant
+that has it, and a `seal` or `unwrap` policy that has it is `Invalid`.
 
 `mac` includes `verify`, so the two are not written together, and `aead(<alg>)` includes
 `open(<alg>)` for the same `<alg>`, so neither are those. A holder's authority over a secret's bytes is every use it holds on
@@ -503,14 +503,12 @@ chooses. An import use stands alone: a
 policy holding `srtp_import(<dir>)`, `traffic_import(<dir>)` or `sframe_import(<dir>)` holds no other use (TLS-8).
 So does a `seed(<alg>)` use: a seed is a signing key in its shortest form, and bytes that are
 one key are never also a MAC key, a KEK or a second algorithm's seed. A name is a destination
-only inside `tls_send(...)` and a use word only outside it, so `tls_send(mac)` sends to
+only inside `tls_send(...)` or `mtls_client_id(...)` and a use word only outside it, so `tls_send(mac)` sends to
 the host `mac` and permits no MAC. A policy with no use, a word given twice, an unknown
 word or a malformed pattern list is `Invalid`. The canonical text, which recordings and
 diagnostics print, writes `tls_send` first, then `tls_serve`, then `mac` or `verify`, `kdf`, `digest`, the `sign` uses in the
 order above, the `seed` uses in the order above, the `aead` and `open` uses with their algorithms in the order above, `wrap`, `redact`, `srtp_import(<dir>)`,
-`traffic_import(<dir>)`, `sframe_import(<dir>)` and `mtls_client_id`, with each pattern as TLS-3 prints it.
-The bare word `mtls_client_id` participates in policy intersection and authorizes no
-operation; TLS-1's client certificates give the use its patterns and delete the bare word.
+`traffic_import(<dir>)`, `sframe_import(<dir>)` and `mtls_client_id(<patterns>)`, with each pattern as TLS-3 prints it.
 
 A length class is part of the policy and public: it is what a redactor's charge, steps and
 recording are computed from, so none of them depends on the secret's own length. Two
@@ -587,7 +585,7 @@ parent's class and `cred.fetch` against the fetched key (TLS-7), each below.
   sugar). It moves them into
   run-owned storage charged to the caller's current limit. Sealing admits
   `round_up_8(pattern_bytes + len(b) + 32)` using the length of `b` before copying.
-  `pattern_bytes` is the sum, over the `tls_send` patterns, of 32 plus the bytes of the name for a
+  `pattern_bytes` is the sum, over the `tls_send` and `mtls_client_id` patterns, of 32 plus the bytes of the name for a
   DNS name or a wildcard's suffix, and 32 for an IP literal or `*`; other uses add nothing.
   A policy that is `Invalid` returns `Error((Invalid, b))`, and so does a policy with
   `redact(<max>)` when `b` is longer than `<max>` bytes. If

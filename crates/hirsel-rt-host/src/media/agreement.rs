@@ -281,7 +281,7 @@ pub unsafe extern "C" fn hirsel_core_secret_agree(
     if !unsafe { hirsel_rt_kernel::steps::take_work(context, group.agree_work(), &[0], site) } {
         return Outcome::CANCELLED;
     }
-    let size = SecretGrant::logical_size(&[], 32).unwrap();
+    let size = SecretGrant::logical_size(0, 32).unwrap();
     let requested = size + REGISTRY_CHARGE;
     let mut charge = match admit(unsafe { &*context }, requested) {
         Ok(charge) => charge,

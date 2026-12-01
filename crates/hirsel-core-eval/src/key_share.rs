@@ -83,7 +83,7 @@ impl Machine<'_> {
             self.drop_media(share);
             return Err(stop);
         }
-        let size = SecretGrant::logical_size(&[], 32).unwrap();
+        let size = SecretGrant::logical_size(0, 32).unwrap();
         let requested = size + media::REGISTRY_CHARGE;
         let payer = t.limits.last().unwrap().clone();
         if let Err(available) = self.admit(&payer, requested) {

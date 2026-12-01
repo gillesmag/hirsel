@@ -167,7 +167,7 @@ fn kdf_grants_charge_before_issue_and_replay_without_keys() {
                     b"tls_send(alpha.test)".as_slice(),
                     b"sign(ed25519)",
                     b"wrap",
-                    b"mtls_client_id",
+                    b"mtls_client_id(alpha.test)",
                 ] {
                     assert_eq!(hkdf(ikm, 42, uses).error.tag, 1);
                     assert_eq!(argon(password, uses).error.tag, 1);

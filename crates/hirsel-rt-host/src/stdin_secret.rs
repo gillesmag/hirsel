@@ -282,7 +282,7 @@ pub unsafe extern "C" fn hirsel_core_stdin_read_secret(
         };
         let charge = match crate::secret::admit(
             (*context).current.payer(),
-            policy.send(),
+            policy.pattern_bytes(),
             LINE_MAX as u64,
         ) {
             Ok(charge) => charge,

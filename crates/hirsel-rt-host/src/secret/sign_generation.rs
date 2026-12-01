@@ -91,7 +91,7 @@ pub unsafe extern "C" fn hirsel_core_secret_sign_key(
         if !hirsel_rt_kernel::steps::take_work(context, alg.work(), &[0], site) {
             return Outcome::CANCELLED;
         }
-        let charge = match admit((*context).current.payer(), &[], document_len as u64) {
+        let charge = match admit((*context).current.payer(), 0, document_len as u64) {
             Ok(value) => value,
             Err(error) => return key_capacity(error.value as usize, error.written as usize),
         };
@@ -196,7 +196,7 @@ pub unsafe extern "C" fn hirsel_core_secret_sign_key_from_seed(
         if !hirsel_rt_kernel::steps::take_work(context, alg.work(), &[0], site) {
             return Outcome::CANCELLED;
         }
-        let charge = match admit((*context).current.payer(), &[], document_len as u64) {
+        let charge = match admit((*context).current.payer(), 0, document_len as u64) {
             Ok(value) => value,
             Err(error) => return key_capacity(error.value as usize, error.written as usize),
         };

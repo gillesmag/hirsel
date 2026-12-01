@@ -15,7 +15,7 @@ impl Machine<'_> {
         else {
             return Ok(vec![0, 9, 1, 0]);
         };
-        let size = SecretGrant::logical_size(policy.send(), 1024);
+        let size = SecretGrant::logical_size(policy.pattern_bytes(), 1024);
         let charge = size.unwrap_or(u64::MAX);
         let payer = t.limits.last().unwrap().clone();
         if let Err(available) = self.admit_charge(&payer, charge, size.is_none()) {
@@ -49,7 +49,7 @@ impl Machine<'_> {
             };
             (intersection, 0)
         };
-        let size = SecretGrant::logical_size(policy.send(), len);
+        let size = SecretGrant::logical_size(policy.pattern_bytes(), len);
         let charge = size.unwrap_or(u64::MAX);
         let payer = t.limits.last().unwrap();
         if let Err(available) = self.admit_charge(payer, charge, size.is_none()) {
@@ -156,7 +156,7 @@ impl Machine<'_> {
             return Ok(vec![public_len as u64, 4, 0, spare]);
         }
         self.take_work(t, alg.work(), &[0])?;
-        let charge = SecretGrant::logical_size(&[], document_len as u64).unwrap();
+        let charge = SecretGrant::logical_size(0, document_len as u64).unwrap();
         let payer = t.limits.last().unwrap().clone();
         if let Err(available) = self.admit(&payer, charge) {
             return Ok(vec![charge, 4, 0, available]);
@@ -216,7 +216,7 @@ impl Machine<'_> {
             return Ok(vec![public_len as u64, 4, 0, spare]);
         }
         self.take_work(t, alg.work(), &[0])?;
-        let charge = SecretGrant::logical_size(&[], document_len as u64).unwrap();
+        let charge = SecretGrant::logical_size(0, document_len as u64).unwrap();
         let payer = t.limits.last().unwrap().clone();
         if let Err(available) = self.admit(&payer, charge) {
             return Ok(vec![charge, 4, 0, available]);
@@ -340,7 +340,7 @@ impl Machine<'_> {
                 self.take_work(t, table::AEAD, &[self.load(a[1] + 8, 8)])?;
                 let blob = self.carrier_bytes(a[1]).to_vec();
                 let len = key_wrap::unwrapped_len(&blob).unwrap_or(0) as u64;
-                let size = SecretGrant::logical_size(requested.send(), len);
+                let size = SecretGrant::logical_size(requested.pattern_bytes(), len);
                 let charge = size.unwrap_or(u64::MAX);
                 let payer = t.limits.last().unwrap().clone();
                 if let Err(available) = self.admit_charge(&payer, charge, size.is_none()) {
