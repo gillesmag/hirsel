@@ -77,7 +77,7 @@ fn named(kind: Kind) -> bool {
 /// number them after its own.
 #[derive(Default, Serialize, Deserialize)]
 struct Imports {
-    /// The toolchain image whose rows the image numbers as that image does.
+    /// The toolchain's content identity; the image numbers its rows as its image does.
     toolchain: ContentHash,
     /// How many rows of each kind the image holds.
     own: Vec<u32>,
@@ -271,7 +271,7 @@ impl PackageImage {
         let Some(root) = store.get(identity)?.and_then(|b| decode::<ImageRoot>(&b)) else {
             return Ok(None);
         };
-        if root.compiler != compiler.0 || root.source_stamp != key {
+        if root.compiler != hirsel_compiler_id::checker(compiler).0 || root.source_stamp != key {
             return Ok(None);
         }
         let Some(imports) = root
@@ -355,9 +355,10 @@ fn compose(toolchain: &Arc<CoreImage>, images: &[Arc<PackageImage>]) -> io::Resu
     let mut layers = vec![];
     let mut identities = vec![toolchain.identity];
     let mut builders = BTreeSet::new();
+    let content = toolchain.content()?;
     for image in images {
         let imports = &image.imports;
-        if imports.toolchain != toolchain.identity {
+        if imports.toolchain != content {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "a package image was checked over another toolchain image",
@@ -592,7 +593,11 @@ impl Driver {
         for package in &mut inputs.packages {
             package.sources.clear();
         }
-        let store_path = request.store.clone();
+        // The check keeps its records in a scratch store: the image's store
+        // gets only what the image names, the same on every host (PKG §10).
+        let store_path = std::mem::take(&mut request.store);
+        let scratch = tempfile::tempdir()?;
+        request.store = scratch.path().to_owned();
         let product = self.check(request, meter)?;
         let Some(library) = product.library.clone().filter(|_| product.accepted()) else {
             return Ok(None);
@@ -639,7 +644,8 @@ impl Driver {
                 .into(),
         );
         let store = Store::new(&store_path)?;
-        let namespace = product.snapshot;
+        // Pages are named under the key, which names no path of the checking host.
+        let namespace = key;
         let indexed = Arc::new(crate::image_index::DiskIndex::new(&store_path)?);
         let mut writer = crate::image_index::Writer::new(Reader::new(namespace, indexed.clone()));
         let relocation: Arc<dyn Relocate> = producing.clone();
@@ -667,8 +673,10 @@ impl Driver {
                         offsets.insert((file.file, i as u32), item.file_offset);
                     }
                 }
+                let checked = Store::new(scratch.path())?;
                 let mut definitions = Map::default();
                 for (path, body) in &product.definitions {
+                    store.adopt(&checked, body.record)?;
                     definitions.insert(path.clone(), body.record);
                 }
                 let mut anchors = Map::default();
@@ -688,7 +696,7 @@ impl Driver {
                         .filter(|f| f.test_source)
                         .map(|f| f.file)
                         .collect(),
-                    compiler: self.compiler.0,
+                    compiler: hirsel_compiler_id::checker(self.compiler).0,
                     inputs,
                     stamps,
                     index: Arc::new(product.index.publish_own(&mut writer)?),
@@ -710,7 +718,7 @@ impl Driver {
                 Ok((directory, sections, pages))
             })?;
         let imports = producing.finish(
-            toolchain.identity,
+            toolchain.content()?,
             &product.index,
             &base_library,
             &library.types,
@@ -718,7 +726,7 @@ impl Driver {
         let imports = store.put(&encode(&imports)?)?;
         let sections_hash = store.put(&sections.encode()?)?;
         let identity = store.put(&encode(&ImageRoot {
-            compiler: self.compiler.0,
+            compiler: hirsel_compiler_id::checker(self.compiler).0,
             directory,
             namespace,
             source_stamp: key,
@@ -732,7 +740,7 @@ impl Driver {
     }
 }
 
-/// A package's image key: its stamp, the toolchain image and, in alias
+/// A package's image key: its stamp, the toolchain's content identity and, in alias
 /// order, each binding's alias with the key of the package it selects.
 fn image_key(
     compiler: hirsel_core_ids::CompilerIdentity,
@@ -743,7 +751,7 @@ fn image_key(
     Ok(ContentHash::of_parts(
         "hirsel.package-image-key.v1",
         [
-            &compiler.0.0[..],
+            &hirsel_compiler_id::checker(compiler).0.0[..],
             &FORMAT.to_le_bytes(),
             &stamp.0,
             &toolchain.0,
@@ -881,7 +889,7 @@ impl Images<'_> {
         let key = image_key(
             self.compiler,
             stamp.hash,
-            self.toolchain.identity,
+            self.toolchain.content()?,
             &children,
         )?;
         // An image checked over received images is kept with them, under
@@ -913,7 +921,8 @@ impl Images<'_> {
             let base = CoreImage::compose(self.toolchain, &self.images(&below))?;
             input.store = path.clone();
             self.files += input.inputs.packages[0].sources.len();
-            image = Driver::new(self.compiler)
+            // Checked as the checker: no record names a host's code generator.
+            image = Driver::new(hirsel_compiler_id::checker(self.compiler))
                 .produce_package_image(input, &base, key, meter)?
                 .map(|image| {
                     // A builder signs only images its own checker produced.

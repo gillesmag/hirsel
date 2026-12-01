@@ -573,6 +573,15 @@ impl Store {
     pub fn path(&self, key: ContentHash) -> PathBuf {
         self.named(collect::RECORDS, key)
     }
+    /// Copy the record under `key` from `from`, if `from` holds it.
+    pub(crate) fn adopt(&self, from: &Store, key: ContentHash) -> io::Result<()> {
+        let (record, to) = (from.path(key), self.path(key));
+        if record.exists() {
+            fs::create_dir_all(to.parent().unwrap())?;
+            fs::copy(record, to)?;
+        }
+        Ok(())
+    }
     /// The blob whose bytes hash to `address`: `o/<shard>/<rest>` in a
     /// content store.
     pub(crate) fn blob_path(&self, address: ContentHash) -> PathBuf {

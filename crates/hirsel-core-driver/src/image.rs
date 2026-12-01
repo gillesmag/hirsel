@@ -165,6 +165,9 @@ pub(crate) struct ImageSource {
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct PackageStamp {
     pub hash: ContentHash,
+    /// The stamp without any source's diagnostic name: the package's
+    /// content alone, equal for every checkout path (PKG §10).
+    pub content: ContentHash,
     pub namespace: Option<hirsel_core_resolve::PackageNamespace>,
     /// Bundled files use their module names in every installation.
     canonical_names: bool,
@@ -193,6 +196,7 @@ fn stamp(
     canonical_names: bool,
 ) -> io::Result<PackageStamp> {
     let mut files = Vec::with_capacity(package.sources.len());
+    let mut contents = Vec::with_capacity(package.sources.len());
     for source in &package.sources {
         let name = if canonical_names {
             None
@@ -201,33 +205,30 @@ fn stamp(
         };
         let test = source.captured.as_ref().is_some_and(|source| source.test);
         let logical = package.source_identity(source, name.as_deref())?;
-        files.push((
-            name,
-            logical,
-            &source.modules,
-            source.mode() as u8,
-            test,
-            ContentHash::of_bytes(&source.read()?),
-        ));
+        let text = ContentHash::of_bytes(&source.read()?);
+        let file = (logical, &source.modules, source.mode() as u8, test, text);
+        contents.push(file.clone());
+        files.push((name, file));
     }
     let owner = entry.filter(|entry| entry.0.package == package.package);
     let mut namespace = package.namespace.clone();
     if let Some(namespace) = &mut namespace {
         namespace.authority.clear();
     }
-    let hash = ContentHash::of_parts(
-        "hirsel.package-image-stamp.v2",
-        [&encode(&(
-            &package.package,
-            &package.dependencies,
-            &namespace,
-            package.toolchain,
-            files,
-            owner,
-        ))?[..]],
-    );
+    let package_stamp = |tag: &str, files: &[u8]| -> io::Result<ContentHash> {
+        Ok(ContentHash::of_parts(
+            tag,
+            [
+                &encode(&(&package.package, &package.dependencies, &namespace))?[..],
+                &[package.toolchain as u8],
+                files,
+                &encode(&owner)?,
+            ],
+        ))
+    };
     Ok(PackageStamp {
-        hash,
+        hash: package_stamp("hirsel.package-image-stamp.v3", &encode(&files)?)?,
+        content: package_stamp("hirsel.package-content-stamp.v1", &encode(&contents)?)?,
         namespace,
         canonical_names,
     })
@@ -330,7 +331,7 @@ impl CoreImage {
         let Some(root) = decode::<ImageRoot>(&bytes) else {
             return Ok(None);
         };
-        if root.compiler != compiler.0 || root.imports.is_some() {
+        if root.compiler != hirsel_compiler_id::checker(compiler).0 || root.imports.is_some() {
             return Ok(None);
         }
         let indexed = Arc::new(crate::image_index::DiskIndex::new(path)?);
@@ -362,6 +363,22 @@ impl CoreImage {
         )?);
         let _ = self.directory.set(Arc::clone(&directory));
         Ok(directory)
+    }
+    /// The toolchain's content identity: the checker and each toolchain
+    /// package's id and content stamp (its logical sources and their
+    /// hashes). It names no checkout path and no image root, so one
+    /// toolchain gives one identity on every host (PKG §10).
+    pub(crate) fn content(&self) -> io::Result<ContentHash> {
+        let directory = self.directory()?;
+        let packages: Vec<_> = directory
+            .stamps
+            .iter()
+            .map(|(package, stamp)| (package, stamp.content))
+            .collect();
+        Ok(ContentHash::of_parts(
+            "hirsel.toolchain-content.v1",
+            [&directory.compiler.0[..], &encode(&packages)?],
+        ))
     }
     pub fn overlay_index(&self, inputs: &CorpusManifest) -> io::Result<NameIndex> {
         let directory = self.directory()?;
@@ -782,7 +799,7 @@ impl Driver {
                 .filter(|f| f.test_source)
                 .map(|f| f.file)
                 .collect(),
-            compiler: self.compiler.0,
+            compiler: hirsel_compiler_id::checker(self.compiler).0,
             inputs,
             stamps,
             index: Arc::new(product.index.publish(&mut writer)?),
@@ -807,7 +824,7 @@ impl Driver {
         let (sections, pages) = writer.finish(&store)?;
         let sections_hash = store.put(&sections.encode()?)?;
         let identity = store.put(&encode(&ImageRoot {
-            compiler: self.compiler.0,
+            compiler: hirsel_compiler_id::checker(self.compiler).0,
             directory: directory_hash,
             namespace,
             source_stamp,

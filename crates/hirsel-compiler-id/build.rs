@@ -12,18 +12,22 @@ fn main() {
     for path in watched {
         println!("cargo:rerun-if-changed={}", path.display());
     }
-    let mut identity = Sha256::new();
-    identity.update(b"hirsel.compiler-identity.v1");
-    identity.update(source);
-    identity.update(Sha256::digest(operator_wire.as_bytes()));
+    let identity = |bundle: [u8; 32]| -> [u8; 32] {
+        let mut identity = Sha256::new();
+        identity.update(b"hirsel.compiler-identity.v1");
+        identity.update(source);
+        identity.update(Sha256::digest(operator_wire.as_bytes()));
+        identity.update(bundle);
+        identity.finalize().into()
+    };
     let target = env::var("TARGET").expect("Cargo target triple");
     let target_os = env::var("CARGO_CFG_TARGET_OS").expect("Cargo target OS");
-    identity.update(hirsel_bundled::digest(&target, &target_os));
     fs::write(
         out.join("compiler.rs"),
         format!(
-            "const COMPILER: [u8; 32] = {:?};\n",
-            <[u8; 32]>::from(identity.finalize())
+            "const COMPILER: [u8; 32] = {:?};\nconst CHECKER_BYTES: [u8; 32] = {:?};\n",
+            identity(hirsel_bundled::digest(&target, &target_os)),
+            identity(hirsel_bundled::CHECKER_DIGEST),
         ),
     )
     .unwrap();

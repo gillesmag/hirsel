@@ -138,6 +138,11 @@ It is a SHA-256 the driver's build script computes over:
   includes the `core`, `std`, `store` and `runner` sources, the Frame schema, and the
   toolchain package and host settings.
 
+The **checker identity** is the same hash over the bundle every compiler host shares,
+without a host's own additions (a Mac compiler's bundle also names its LLVM library). The
+checker reads nothing a host adds, so toolchain and package images record the checker
+identity and one image key names the same bytes on every host (PKG §10).
+
 It leaves out:
 
 - the build profile (opt level, debug assertions, overflow checks), host C++ compiler

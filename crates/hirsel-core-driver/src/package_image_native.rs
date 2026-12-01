@@ -630,7 +630,9 @@ fn package_l56_a_changed_toolchain_never_opens_an_earlier_image() {
     package_image_chain(&law, main, "Clock");
     PackageLaw::pass(law.run(&["check", "app"]));
     let first = package_images(&law);
-    // The same libraries with one more std function.
+    // The same libraries with one more core function: a toolchain change
+    // the images are checked over. A copy alone, at another path, changes
+    // nothing (L49).
     let libraries = law.path("libraries");
     for library in ["core", "std"] {
         std::fs::create_dir_all(&libraries).unwrap();
@@ -642,7 +644,7 @@ fn package_l56_a_changed_toolchain_never_opens_an_earlier_image() {
             .unwrap();
         assert!(copied.success());
     }
-    let edited = libraries.join("std/base64.hirsel");
+    let edited = libraries.join("core/crc32c.hirsel");
     let mut source = std::fs::read_to_string(&edited).unwrap();
     source.push_str("\npub fn changed_toolchain() -> u64 { 1u64 }\n");
     std::fs::write(&edited, source).unwrap();

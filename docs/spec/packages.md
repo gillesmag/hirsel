@@ -1158,10 +1158,16 @@ image key = SHA-256("hirsel.package-image-key.v1",
                     compiler, format, stamp, toolchain, children)
 ```
 
-`compiler` is the compiler identity. `format` is the image format version.
-`stamp` is the package's image stamp above. `toolchain` is the root of the
-toolchain image. `children` lists, in alias order, each effective binding's
-alias and the image key of the package it selects. The hash is the
+`compiler` is the checker identity: the compiler identity over the bundle every
+host shares, without a host's code generator library, so one compiler gives one
+key on every host. `format` is the image format version.
+`stamp` is the package's image stamp above. `toolchain` is the toolchain's
+content identity: the checker identity and, for each toolchain package, its
+id, the logical id of each source and that source's content hash. It names no
+checkout path, source locator or image root, so one toolchain gives one
+identity on every host and in every checkout. `children` lists, in alias
+order, each effective binding's alias and the image key of the package it
+selects. The hash is the
 repository's framed hash. The key is recursive: a changed selection anywhere
 below a package changes that package's key and the key of every package above
 it, and changes no other key.
@@ -1225,8 +1231,11 @@ checked once into the request's own store.
 only images that designation's workers checked on that host.
 
 **Determinism.** For one key, the image bytes are equal on every supported
-host. A request that holds an image for a key and is offered another with a
-different digest keeps its own, refuses the other and reports both digests.
+host and in every checkout. An image holds only what its root names: the
+producer's own check records stay out of it, and its pages are named under
+its key, never under a request's snapshot. A request that holds an image for
+a key and is offered another with a different digest keeps its own, refuses
+the other and reports both digests.
 
 **Received images.** A build or test request may take a package image from a
 remote cache under the trust rules of
