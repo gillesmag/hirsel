@@ -1,0 +1,240 @@
+// A CI pipeline evaluated for one event: the plan-shaped guest of the
+// compile_module design's Slice 0. It declares the jobs, keeps those the event
+// selects, expands each one's matrix, orders the steps by dependency level and
+// folds the plan into one digest word. `tick(salt)` is the export.
+
+type Trigger = Push | PullRequest | Tag | Nightly
+
+type Event {
+    trigger: Trigger,
+    branch: String,
+    changed: List[String],
+    salt: u64
+}
+
+type Job {
+    name: String,
+    needs: List[String],
+    paths: List[String],
+    branches: List[String],
+    on_pull: bool,
+    on_tag: bool,
+    image: String,
+    commands: List[String],
+    oses: List[String],
+    versions: List[String]
+}
+
+type Step {
+    job: String,
+    os: String,
+    version: String,
+    argv: List[String],
+    level: u64
+}
+
+fn starts(s: String, prefix: String) -> bool {
+    let a = string.as_bytes(s)
+    let b = string.as_bytes(prefix)
+    if list.len(b) > list.len(a) {
+        return false
+    }
+    for i in 0u64 .. list.len(b) {
+        if a[i] != b[i] {
+            return false
+        }
+    }
+    true
+}
+
+// `dir/**` matches below `dir/`; `*.ext` matches a final suffix; else equality.
+fn matches(path: String, pattern: String) -> bool {
+    let p = string.as_bytes(pattern)
+    let n = list.len(p)
+    if n >= 3 && p[n - 1] == b'*' && p[n - 2] == b'*' && p[n - 3] == b'/' {
+        let s = string.as_bytes(path)
+        if list.len(s) < n - 2 {
+            return false
+        }
+        for i in 0u64 .. n - 2 {
+            if s[i] != p[i] {
+                return false
+            }
+        }
+        return true
+    }
+    if n >= 1 && p[0u64] == b'*' {
+        let s = string.as_bytes(path)
+        let k = n - 1
+        if list.len(s) < k {
+            return false
+        }
+        let at = list.len(s) - k
+        for i in 0u64 .. k {
+            if s[at + i] != p[i + 1] {
+                return false
+            }
+        }
+        return true
+    }
+    path == pattern
+}
+
+fn job(take name: String, take needs: List[String], take paths: List[String],
+    take commands: List[String], take oses: List[String], take versions: List[String]) -> Job {
+    let mut branches: List[String] = list.new()
+    list.push(mut branches, "main")
+    list.push(mut branches, "release/")
+    Job(name: name, needs: needs, paths: paths, branches: branches, on_pull: true,
+        on_tag: false, image: "ghcr.io/hirsel/ci:2026.11", commands: commands, oses: oses,
+        versions: versions)
+}
+
+fn words(take a: String, take b: String, take c: String) -> List[String] {
+    let mut out: List[String] = list.new()
+    list.push(mut out, take a)
+    list.push(mut out, take b)
+    if string.byte_len(c) > 0 {
+        list.push(mut out, take c)
+    }
+    out
+}
+
+fn pipeline() -> List[Job] {
+    let none: List[String] = list.new()
+    let mut jobs: List[Job] = list.new()
+    list.push(mut jobs, job("lint", clone(none), words("src/**", "*.toml", ""),
+        words("cargo fmt --check", "cargo clippy -D warnings", "taplo check"),
+        words("linux", "", ""), words("stable", "", "")))
+    list.push(mut jobs, job("build", words("lint", "", ""), words("src/**", "crates/**",
+        "Cargo.lock"), words("cargo build --locked", "cargo doc --no-deps", ""),
+        words("linux", "macos", "windows"), words("stable", "beta", "1.92")))
+    list.push(mut jobs, job("test", words("build", "", ""), words("src/**", "crates/**",
+        "tests/**"), words("cargo test --locked", "cargo test --doc", ""),
+        words("linux", "macos", "windows"), words("stable", "beta", "")))
+    list.push(mut jobs, job("docs", words("build", "", ""), words("docs/**", "*.md", ""),
+        words("mdbook build docs", "lychee docs", ""), words("linux", "", ""),
+        words("stable", "", "")))
+    list.push(mut jobs, job("bench", words("test", "", ""), words("benches/**",
+        "crates/**", ""), words("cargo bench --no-run", "", ""), words("linux", "", ""),
+        words("stable", "", "")))
+    let mut release = job("release", words("test", "docs", ""), clone(none),
+        words("cargo package", "cargo publish --dry-run", "gh release create"),
+        words("linux", "", ""), words("stable", "", ""))
+    release.on_pull = false
+    release.on_tag = true
+    list.push(mut jobs, take release)
+    jobs
+}
+
+fn selected(j: Job, e: Event) -> bool {
+    let on_branch = match e.trigger {
+        PullRequest => j.on_pull,
+        Tag => j.on_tag,
+        Push => {
+            let mut hit = false
+            for b in j.branches {
+                if e.branch == b || string.byte_len(b) > 0 && starts(e.branch, b)
+                    && string.as_bytes(b)[string.byte_len(b) - 1] == b'/' {
+                    hit = true
+                }
+            }
+            hit
+        },
+        Nightly => true
+    }
+    if !on_branch {
+        return false
+    }
+    if list.len(j.paths) == 0 {
+        return true
+    }
+    for path in e.changed {
+        for pattern in j.paths {
+            if matches(path, pattern) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn level(jobs: List[Job], keep: List[bool], at: u64, depth: u64) -> u64 {
+    if depth > list.len(jobs) {
+        core.fail("dependency cycle")
+    }
+    let mut most: u64 = 0
+    for need in jobs[at].needs {
+        for i in 0u64 .. list.len(jobs) {
+            if keep[i] && jobs[i].name == need {
+                let l = level(jobs, keep, i, depth + 1) + 1
+                if l > most {
+                    most = l
+                }
+            }
+        }
+    }
+    most
+}
+
+fn fold(h: u64, s: String) -> u64 {
+    let mut x = h
+    for b in string.as_bytes(s) {
+        let w: u64 = int.widen(b)
+        x = int.wrapping_mul(x ^ w, 1099511628211)
+    }
+    int.wrapping_mul(x ^ 255, 1099511628211)
+}
+
+fn plan(e: Event) -> List[Step] {
+    let jobs = pipeline()
+    let mut keep: List[bool] = list.new()
+    for j in jobs {
+        list.push(mut keep, selected(j, e))
+    }
+    let mut steps: List[Step] = list.new()
+    for i in 0u64 .. list.len(jobs) {
+        if !keep[i] {
+            continue
+        }
+        let l = level(jobs, keep, i, 0)
+        for os in jobs[i].oses {
+            for version in jobs[i].versions {
+                let mut argv: List[String] = list.new()
+                for c in jobs[i].commands {
+                    list.push(mut argv, "docker run \(jobs[i].image) --os \(os) --toolchain \(version) -- \(c)")
+                }
+                list.push(mut steps, Step(job: clone(jobs[i].name), os: clone(os),
+                    version: clone(version), argv: argv, level: l))
+            }
+        }
+    }
+    let mut ordered: List[Step] = list.new()
+    for l in 0u64 .. list.len(jobs) {
+        for s in steps {
+            if s.level == l {
+                list.push(mut ordered, clone(s))
+            }
+        }
+    }
+    ordered
+}
+
+pub fn tick(salt: u64) -> u64 {
+    let mut changed: List[String] = list.new()
+    list.push(mut changed, "crates/hirsel-core-eval/src/pure.rs")
+    list.push(mut changed, "docs/spec/packing.md")
+    list.push(mut changed, "benches/compile_module.rs")
+    let e = Event(trigger: Push, branch: "release/1.0", changed: changed, salt: salt)
+    let mut h: u64 = 14695981039346656037 ^ e.salt
+    for s in plan(e) {
+        h = fold(h, s.job)
+        h = fold(h, s.os)
+        h = fold(h, s.version)
+        h = int.wrapping_add(h, s.level)
+        for a in s.argv {
+            h = fold(h, a)
+        }
+    }
+    h
+}

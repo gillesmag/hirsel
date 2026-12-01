@@ -130,6 +130,12 @@ fn run_with(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
+    if confinement.is_none()
+        && let Some(path) = std::env::var_os(crate::grant::module::METRICS)
+    {
+        // The PACK-3 module worker's opt-in stage timings.
+        command.env(crate::grant::module::METRICS, path);
+    }
 
     let deadline = Instant::now() + Duration::from_millis(caps.wall_ms);
     let mut child = command.spawn().map_err(unavailable)?;

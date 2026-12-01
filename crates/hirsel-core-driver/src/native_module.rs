@@ -313,10 +313,13 @@ impl CheckProduct {
 
     /// Build a PACK-3 module for the selected closed roots. A callable exports its
     /// PACK-15 adapter. A sole Place registration selects the private activator.
+    /// `meter` closes two stages: `module/codegen` (lowering and Cranelift or
+    /// LLVM object code) and `module/encode` (the module link and its bytes).
     pub fn build_pack_module(
         &self,
         exports: &[crate::ExportSelection],
         options: &NativeOptions,
+        meter: &mut crate::Meter,
     ) -> Result<Vec<u8>, NativeStop> {
         if exports.is_empty() {
             return Err(NativeStop::Entry(
@@ -393,6 +396,7 @@ impl CheckProduct {
         let support =
             crate::native_entry::emit_module_support_with_sites(target, &sources, &[], &revisions)
                 .map_err(build_error)?;
+        meter.finish("module/codegen");
         let coreir = ContentHash::of_parts(
             "hirsel.pack-module-coreir.v1",
             address_parts.iter().map(|h| h.0.as_slice()),
@@ -422,6 +426,7 @@ impl CheckProduct {
         let bytes = image.encode();
         hirsel_mod::Module::parse(&bytes)
             .map_err(|e| build_error(format_args!("the linked image is {e:?}")))?;
+        meter.finish("module/encode");
         Ok(bytes)
     }
 }

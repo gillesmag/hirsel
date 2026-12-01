@@ -1,6 +1,12 @@
 //! Build one callable from the caller's package closure and substitution site.
+//!
+//! The worker closes one `Meter` stage per step: `module/request`,
+//! `module/archive` (archive verification and the substituted head),
+//! the checker's own stages then `module/check`, `module/codegen`,
+//! `module/encode` and `module/reply`. With [`METRICS`] set it writes them
+//! as JSON to that path; the host forwards it only when its own environment has it.
 use bytes::Bytes;
-use hirsel_compiler::grant::module::{Diagnostic, Submission};
+use hirsel_compiler::grant::module::{Diagnostic, METRICS, Submission};
 use hirsel_core_driver::{
     Backend, CheckProduct, CheckRequest, Driver, ExportSelection, Link, Meter, NativeOptions,
     NativeStop,
@@ -62,7 +68,7 @@ fn diagnostics(product: &CheckProduct) -> io::Result<Failure> {
     Ok(Failure::Diagnostics(rows))
 }
 
-fn build(s: Submission<'_>, archive_limit: usize) -> Result<Vec<u8>, Failure> {
+fn build(s: Submission<'_>, archive_limit: usize, meter: &mut Meter) -> Result<Vec<u8>, Failure> {
     let invalid = |message: String| issue(s.path, message);
     let (
         PackageArchive {
@@ -110,13 +116,11 @@ fn build(s: Submission<'_>, archive_limit: usize) -> Result<Vec<u8>, Failure> {
     )?;
     let mut request = CheckRequest::from_app(app, None, &std::env::current_dir()?.join("store"))?;
     request.entry = None;
+    meter.finish("module/archive");
     let selection = ExportSelection::plain(path);
     let exports = std::slice::from_ref(&selection);
-    let checked = Driver::new(hirsel_compiler_id::IDENTITY).check_pack_exports(
-        request,
-        exports,
-        &mut Meter::new(false),
-    );
+    let checked =
+        Driver::new(hirsel_compiler_id::IDENTITY).check_pack_exports(request, exports, meter);
     let product = match checked {
         Err(error) => {
             if let Some(rejected) = error
@@ -157,6 +161,7 @@ fn build(s: Submission<'_>, archive_limit: usize) -> Result<Vec<u8>, Failure> {
         }
         return Err(Failure::Diagnostics(vec![d]));
     }
+    meter.finish("module/check");
     let mut options = NativeOptions::development(
         hirsel_compiler_id::IDENTITY,
         hirsel_core_driver::host::HOST_TARGET.triple().into(),
@@ -168,7 +173,7 @@ fn build(s: Submission<'_>, archive_limit: usize) -> Result<Vec<u8>, Failure> {
     options.backend = Backend::Cranelift;
     options.output_kind = hirsel_core_layout::OutputKind::Module;
     product
-        .build_pack_module(exports, &options)
+        .build_pack_module(exports, &options, meter)
         .map_err(|err| match err {
             NativeStop::Module(reason) | NativeStop::Entry(reason) => Failure::Unsupported(reason),
             other => Failure::Service(format!("{other:?}")),
@@ -177,6 +182,7 @@ fn build(s: Submission<'_>, archive_limit: usize) -> Result<Vec<u8>, Failure> {
 
 pub(super) fn run_worker() -> i32 {
     let mut diagnostic_limit = 0usize;
+    let mut meter = Meter::new(false);
     let mut run = || -> Result<(), Failure> {
         let mut framed = io::stdin().lock();
         let mut length = [0; 8];
@@ -192,12 +198,18 @@ pub(super) fn run_worker() -> i32 {
         let request = Submission::decode(&input)
             .ok_or_else(|| Failure::Unsupported("malformed module request".into()))?;
         let overhead = input.len() - request.archive.len();
-        io::stdout()
-            .lock()
-            .write_all(&build(request, cap as usize - overhead)?)?;
+        meter.finish("module/request");
+        let module = build(request, cap as usize - overhead, &mut meter)?;
+        io::stdout().lock().write_all(&module)?;
+        meter.finish("module/reply");
         Ok(())
     };
-    match run() {
+    let ended = run();
+    if let Some(path) = std::env::var_os(METRICS) {
+        // Measurement only: a failed write never changes the reply.
+        let _ = meter.write_metrics(path);
+    }
+    match ended {
         Ok(()) => 0,
         Err(Failure::Diagnostics(rows)) => match Diagnostic::encode(&rows, diagnostic_limit) {
             Ok(bytes) if io::stdout().lock().write_all(&bytes).is_ok() => 1,

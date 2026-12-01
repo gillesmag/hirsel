@@ -7,6 +7,10 @@ use std::io::Write;
 use std::sync::atomic::AtomicBool;
 
 pub const WORKER: &str = "__compile-source-module";
+/// Off by default. When the host process has this variable, the module
+/// worker writes its `Meter` stages to the path it names (Slice 0
+/// measurement); nothing reads it back.
+pub const METRICS: &str = "HIRSEL_MODULE_METRICS";
 
 pub struct Submission<'a> {
     pub signature: ContentHash,

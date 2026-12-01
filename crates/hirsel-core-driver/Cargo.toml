@@ -11,10 +11,15 @@ name = "comptime_g1"
 harness = false
 required-features = ["comptime-g1"]
 
+[[bench]]
+name = "compile_module"
+harness = false
+required-features = ["comptime-g1"]
+
 [features]
 default = ["mimalloc"]
 mimalloc = ["dep:mimalloc"]
-# The opt-in comptime G1 measurement.
+# The opt-in comptime G1 and compile_module measurements.
 native-test-fixtures = []
 comptime-g1 = ["hirsel-core-eval/host-instructions"]
 
@@ -81,6 +86,7 @@ hirsel-native-link = { path = "../hirsel-native-link", features = ["test-dwarf"]
 hirsel-pkg = { path = "../hirsel-pkg", features = ["registry-test-clock"] }
 hirsel-core-rt = { path = "../hirsel-core-rt", features = ["record"] }
 hirsel-core-front = { path = "../hirsel-core-front", features = ["cost-profile"] }
+hirsel-pack = { path = "../hirsel-pack" }
 
 [build-dependencies]
 object = { version = "=0.40.0", default-features = false, features = ["archive", "elf", "macho", "names", "read_core", "std", "write"] }

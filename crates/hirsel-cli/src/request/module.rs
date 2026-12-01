@@ -62,7 +62,7 @@ pub(super) fn build(
             product.store_retain_objects(&exports[0].definition, options)
         } else {
             product
-                .build_pack_module(exports, options)
+                .build_pack_module(exports, options, meter)
                 .and_then(|bytes| Ok(std::fs::write(&options.output, bytes)?))
         };
         match built {

@@ -179,7 +179,7 @@ fn compile_pack_target(
     opts.backend = backend;
     opts.output_kind = OutputKind::Module;
     let bytes = product
-        .build_pack_module(&exports, &opts)
+        .build_pack_module(&exports, &opts, &mut hirsel_core_driver::Meter::new(false))
         .unwrap_or_else(|e| panic!("build_pack_module failed on {backend:?}: {e:?}"));
     let parsed = Module::parse(&bytes).expect("parse emitted .hirsel-mod");
     assert_eq!(parsed.header.target, target);

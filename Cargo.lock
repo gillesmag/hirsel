@@ -1172,6 +1172,7 @@ dependencies = [
  "hirsel-mod",
  "hirsel-native-fixtures",
  "hirsel-native-link",
+ "hirsel-pack",
  "hirsel-pkg",
  "hirsel-prof",
  "hirsel-rt-kernel",
