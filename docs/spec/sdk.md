@@ -996,7 +996,9 @@ then `/` and the function's name, the stub path of the TypeScript bindings
 other module. The listing prints each entry in this form, and the stub path
 rules, including `DuplicateStubName`, apply as they do in `hirsel sdk ts`.
 
-**Transport.** The call opens a client session on the server's ingress.
+**Transport.** The call opens a client session on the server's ingress. The
+Rust client kernel and its frame driver run the session, the same kernel
+`hirsel sdk rust-remote` publishes. `hirsel mcp` uses the same session.
 `--credential-env VAR` reads the hex-encoded application credential from
 VAR. If omitted, Hello carries no credential.
 It mints a fresh stream ID from the keyed time in Welcome and a random nonce,
@@ -1008,7 +1010,9 @@ one call within the window advertised by Welcome. [`cli.call_timeout_ms`](../lau
 connection and supplies the Call's `deadline_ms`. A session that
 ends after the Call was sent reports `LocallyUnknown`. The command sends once
 and prints the received outcome, including HistoryUnavailable or Overloaded.
-With `--stream`, it uses the supplied ID as-is. The 32 hexadecimal digits
+With `--stream`, it uses the supplied ID as-is: the kernel takes it as a named
+stream, sends on it whatever its age, and leaves HistoryUnavailable to the
+Place. The 32 hexadecimal digits
 encode the 64-bit birth stamp followed by the 64-bit nonce in most-significant
 digit first order. Repeat the command with the same Caller, ID and arguments
 to recover a retained outcome. `wss://` is refused as unsupported.
@@ -1037,7 +1041,8 @@ Cut applies changes to the preceding image. Each row has a slot name in
 `Some` of the decoded row or `None` for a deletion. The Cut's query `value`
 is omitted when the delta carries no value change.
 
-A `Reset` with its wire `version` invalidates the image. The client subscribes
+A `Reset` invalidates the image. Its `version` is the session's version when
+the client reads the reset. The client subscribes
 again and waits for a complete replacement. A query that ends prints its
 terminal Fate and exits 1. The call timeout bounds the initial image and any
 Reset repair. An established follow subscription can idle. Stopping the

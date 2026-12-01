@@ -112,6 +112,11 @@ pub struct WebSocket {
 }
 
 impl WebSocket {
+    /// The connection, for a host that shuts it down from another thread.
+    pub fn stream(&self) -> &TcpStream {
+        &self.stream
+    }
+
     /// Dials and upgrades, blocking until `deadline`. `capacity` is the largest message the
     /// caller expects, so that reading one allocates nothing.
     pub fn connect(

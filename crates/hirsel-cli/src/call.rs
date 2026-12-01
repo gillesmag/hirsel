@@ -6,24 +6,23 @@
 //! connection is made. The specification is docs/spec/sdk.md, "Calling an
 //! entry from the terminal".
 use hirsel_cli_args::{CallOption as Opt, Request};
+pub(crate) use hirsel_client::live::random;
 use hirsel_core_ids::hex;
 use hirsel_sdk::{Describe, Schema};
 use serde_json::{Map, Number, Value, json};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-pub(crate) use websocket::random;
-use websocket::{Session, Url};
+use url::{MESSAGE_LIMIT, MESSAGE_LIMIT_MIB, Url};
 
 type Error = Box<dyn std::error::Error>;
 
 mod catalog;
-mod exchange;
 pub mod mcp;
 mod query;
-pub(crate) mod websocket;
+mod session;
+pub(crate) mod url;
 use catalog::{Catalog, Entry, Launch};
-use exchange::exchange;
 
 pub struct Options {
     pub server: Option<PathBuf>,
@@ -140,7 +139,7 @@ fn run_with(
         .as_ref()
         .ok_or("call requires --url ws://HOST:PORT/PATH")?;
     let frame = Schema::read(hirsel_bundled::FRAME_SCHEMA)?;
-    let request = exchange::EntryRequest {
+    let request = session::EntryRequest {
         url,
         frame: &frame,
         launch: &catalog.launch,
@@ -155,7 +154,7 @@ fn run_with(
         }
         return query::run(request, &argument, options.follow, std::io::stdout().lock());
     }
-    let outcome = exchange(request, &argument, options.stream)?;
+    let outcome = session::call(request, &argument, options.stream)?;
     let outcome = decode_outcome(&entry.result, outcome)?;
     println!("{outcome}");
     Ok(if outcome["tag"] == "Returned" { 0 } else { 1 })

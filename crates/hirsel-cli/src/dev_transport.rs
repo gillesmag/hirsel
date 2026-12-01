@@ -1,7 +1,5 @@
-use crate::call::random;
-use crate::call::websocket::{
-    MESSAGE_LIMIT, MESSAGE_LIMIT_MIB, UPGRADE_HEAD_LIMIT, upgrade_head_end,
-};
+use crate::call::url::{MESSAGE_LIMIT, MESSAGE_LIMIT_MIB};
+use hirsel_client::live::{UPGRADE_HEAD_LIMIT, random, upgrade_head_end};
 use std::{
     io::{self, Read, Write},
     net::{Shutdown, SocketAddr, TcpStream},

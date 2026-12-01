@@ -25,6 +25,7 @@ hirsel-core-driver = { path = "../hirsel-core-driver", default-features = false 
 hirsel-compiler-id = { path = "../hirsel-compiler-id" }
 base64 = "=0.23.1"
 hirsel-cli-args = { path = "../hirsel-cli-args" }
+hirsel-client = { path = "../hirsel-client" }
 hirsel-distribution = { path = "../hirsel-distribution" }
 hirsel-pkg = { path = "../hirsel-pkg" }
 hirsel-host-tools = { path = "../hirsel-host-tools" }

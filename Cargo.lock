@@ -970,6 +970,7 @@ dependencies = [
  "hirsel-build-inputs",
  "hirsel-bundled",
  "hirsel-cli-args",
+ "hirsel-client",
  "hirsel-code",
  "hirsel-compiler",
  "hirsel-compiler-id",

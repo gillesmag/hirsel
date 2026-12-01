@@ -1,0 +1,426 @@
+//! One Place session for `hirsel call` and `hirsel mcp`, run by the client kernel's driver.
+//! The kernel owns the handshake, placement, credit and settlement. This module names the
+//! entry, waits within the call timeout and words what the session reports.
+use super::catalog::Kind;
+use super::*;
+use hirsel_client::bindings::{EntryKind, EntryValidation, PlaceConfiguration, SlotValidation};
+use hirsel_client::codec::CodecError;
+use hirsel_client::frame::{Dial, Driver};
+use hirsel_client::kernel::HandshakeRefusal;
+use hirsel_client::live::{DialError, Transport, WebSocket};
+use hirsel_client::protocol as wire;
+use hirsel_client::protocol::{Budget, EndReason, Fate, FateOutcome, HostCommand, Publication};
+use std::net::{Shutdown, TcpStream};
+use std::sync::{Arc, Mutex};
+
+pub(super) struct EntryRequest<'a> {
+    pub url: &'a Url,
+    pub frame: &'a Schema,
+    pub launch: &'a Launch,
+    pub entry: &'a Entry,
+    pub timeout: Duration,
+    pub credential: Option<&'a [u8]>,
+    pub cancel: Option<Cancel>,
+}
+
+/// Closes a session from another thread. A session opened after cancellation
+/// closes at once.
+#[derive(Clone, Default)]
+pub(super) struct Cancel(pub(super) Arc<Mutex<(bool, Option<TcpStream>)>>);
+
+impl Cancel {
+    pub fn cancel(&self) {
+        let mut state = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
+        state.0 = true;
+        if let Some(stream) = &state.1 {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+    }
+
+    fn cancelled(&self) -> bool {
+        self.0.lock().unwrap_or_else(|poison| poison.into_inner()).0
+    }
+}
+
+/// The intent of the one call a session makes.
+const INTENT: &[u8] = &[1];
+/// The handle of the one query a session reads.
+pub(super) const HANDLE: u32 = 0;
+
+/// What the session has for its caller.
+pub(super) enum Unit {
+    Batch(wire::PublishedBatch),
+    /// The Runner invalidated every image at this version. The kernel subscribes again.
+    Reset(Option<u64>, Vec<Fate>),
+    Over(Over),
+}
+
+/// The session is over.
+pub(super) struct Over {
+    pub reason: String,
+    /// The session ended before the Place accepted it.
+    pub refused: bool,
+    /// The outcome that ended the subscription.
+    pub outcome: Option<wire::Outcome>,
+    pub fates: Vec<Fate>,
+}
+
+pub(super) struct Session<'a> {
+    driver: Driver,
+    request: EntryRequest<'a>,
+    want: wire::Want,
+    outcome: Schema,
+    budget: Budget,
+    deadline: Option<Instant>,
+    /// The Place has answered this session with a unit.
+    answered: bool,
+}
+
+fn accept(_: &[u8]) -> Result<(), CodecError> {
+    Ok(())
+}
+
+impl<'a> EntryRequest<'a> {
+    /// Opens the session. `stream` names the stream of its call.
+    pub fn open(self, stream: Option<(u64, u64)>) -> Result<Session<'a>, Error> {
+        let entry = self.entry;
+        let want = wire::Want {
+            identity: entry.identity.clone(),
+            args_fp: entry.args_fp.parse()?,
+            result_fp: entry.result_fp.parse()?,
+            recovery: entry.recovery.map(|policy| match policy {
+                hirsel_sdk::Recovery::Recovered => wire::Recovery::Recovered,
+                hirsel_sdk::Recovery::Unrecovered => wire::Recovery::Unrecovered,
+                hirsel_sdk::Recovery::Participating => wire::Recovery::Participating,
+            }),
+        };
+        // The Describe schemas check each value where it is printed, so the kernel takes the
+        // bytes as they are.
+        let slot = SlotValidation {
+            key: accept,
+            value: accept,
+        };
+        let place = PlaceConfiguration {
+            digest: self.launch.digest.clone(),
+            target: self.launch.target.clone(),
+            allowance: self.launch.n_place.parse()?,
+            entries: vec![EntryValidation {
+                want: want.clone(),
+                arguments: accept,
+                result: accept,
+                slots: vec![slot; entry.slots.len()],
+                kind: match entry.kind {
+                    Kind::Granted => EntryKind::Granted,
+                    Kind::Query => EntryKind::Query,
+                    _ => EntryKind::Call,
+                },
+                event: None,
+                state: None,
+                message: None,
+            }],
+        };
+        let outcome = self
+            .frame
+            .definitions()
+            .iter()
+            .position(|definition| definition["name"].as_str().map(short) == Some("Outcome"))
+            .ok_or("the Frame schema has no Outcome")?;
+        let outcome = Schema::value(json!([19, outcome]), self.frame.definitions().to_vec());
+        let deadline = Instant::now() + self.timeout;
+        let (address, cancel) = (self.url.address(), self.cancel.clone());
+        let dial: Dial = Arc::new(move || {
+            let socket = WebSocket::connect(&address, deadline, 262_144)?;
+            if let Some(cancel) = &cancel {
+                let mut state = cancel.0.lock().unwrap_or_else(|poison| poison.into_inner());
+                if state.0 {
+                    return Err(DialError {
+                        code: 1006,
+                        reason: "cancelled".into(),
+                    });
+                }
+                state.1 = Some(socket.stream().try_clone()?);
+            }
+            Ok(Box::new(socket) as Box<dyn Transport>)
+        });
+        let mut driver = Driver::new(place, u64::from_le_bytes(random()?), dial)
+            .credential(self.credential.map(<[u8]>::to_vec));
+        if let Some((t, n)) = stream {
+            driver.state_mut().name_stream(wire::StreamId { t, n });
+        }
+        // The server's frame limit bounds every unit, and the largest is one message.
+        let hard = Budget {
+            bytes: 2 * MESSAGE_LIMIT as u64,
+            work: 1 << 32,
+        };
+        let open = wire::Open {
+            required: vec![wire::Capability::SessionMemory],
+            hard: hard.clone(),
+            reserve: Budget {
+                bytes: 1024,
+                work: 16,
+            },
+        };
+        let mut session = Session {
+            driver,
+            request: self,
+            want,
+            outcome,
+            budget: hard,
+            deadline: Some(deadline),
+            answered: false,
+        };
+        session.submit(HostCommand::Open(open))?;
+        Ok(session)
+    }
+}
+
+impl Session<'_> {
+    fn submit(&mut self, command: HostCommand) -> Result<(), Error> {
+        self.driver.submit(command).map_err(|refusal| {
+            format!("the session refused the command: {}", refusal.case()).into()
+        })
+    }
+
+    pub fn subscribe(&mut self, argument: &[u8]) -> Result<(), Error> {
+        self.submit(HostCommand::Subscribe(
+            HANDLE,
+            self.want.clone(),
+            argument.to_vec(),
+        ))
+    }
+
+    /// The call timeout bounds the wait for an image.
+    pub fn wait_for_image(&mut self) {
+        self.deadline = Some(Instant::now() + self.request.timeout);
+    }
+
+    /// An established subscription may idle.
+    pub fn follow(&mut self) {
+        self.deadline = None;
+    }
+
+    /// The next unit. It waits until the deadline, then ends the session.
+    pub fn next(&mut self) -> Result<Unit, Error> {
+        let idle = Duration::from_secs(3600);
+        loop {
+            let deadline = self.deadline.unwrap_or_else(|| Instant::now() + idle);
+            let page = match self.driver.next(&self.budget, deadline) {
+                wire::PullResult::Page(page) => page,
+                wire::PullResult::NeedBudget(_) => {
+                    return Err("the session holds a unit beyond its own capacity".into());
+                }
+                wire::PullResult::Empty => {
+                    if let Some(HandshakeRefusal::SubjectTooLong { limit, actual }) =
+                        self.driver.state().handshake_refusal()
+                    {
+                        let refusal = format!("Caller subject is {actual} bytes, limit is {limit}");
+                        return Err(refusal.into());
+                    }
+                    if self.driver.state().is_ended() {
+                        return Err("the session ended".into());
+                    }
+                    if self.driver.state().is_offline() {
+                        return self.lost(Vec::new());
+                    }
+                    if self
+                        .deadline
+                        .is_some_and(|deadline| deadline <= Instant::now())
+                    {
+                        let refused = self.driver.state().awaiting_welcome();
+                        let reason = "timed out waiting for the server".into();
+                        return self.over(reason, refused, Vec::new());
+                    }
+                    continue;
+                }
+            };
+            self.driver.release(page.id);
+            return match page.unit {
+                Publication::Batch(batch) => {
+                    self.answered = true;
+                    Ok(Unit::Batch(batch))
+                }
+                Publication::Gap(gap) if self.driver.state().is_offline() => self.lost(gap.fates),
+                Publication::Gap(gap) => Ok(Unit::Reset(self.driver.state().version(), gap.fates)),
+                Publication::Ended(end) => {
+                    let outcome = match &end.reason {
+                        EndReason::Subscription(_, outcome) => Some(outcome.clone()),
+                        _ => None,
+                    };
+                    Ok(Unit::Over(Over {
+                        reason: self.ended(&end.reason),
+                        refused: outcome.is_none() && !self.answered,
+                        outcome,
+                        fates: end.fates,
+                    }))
+                }
+                Publication::Room(_) => Err("server sent Live out of order".into()),
+            };
+        }
+    }
+
+    /// The connection is gone and this session does not dial again.
+    fn lost(&mut self, fates: Vec<Fate>) -> Result<Unit, Error> {
+        let cancelled = self.request.cancel.as_ref().is_some_and(Cancel::cancelled);
+        let dial = self.driver.dial_error().map(|error| error.reason.clone());
+        let reason = match (&dial, self.driver.state().last_close_code()) {
+            _ if cancelled => "cancelled".into(),
+            (Some(reason), _) => reason.clone(),
+            (None, Some(code)) => format!("server closed the session with code {code}"),
+            (None, None) => "server closed the connection".into(),
+        };
+        self.over(reason, dial.is_some() || !self.answered, fates)
+    }
+
+    /// Closes a session that can learn nothing more, and collects what it still owes.
+    fn over(&mut self, reason: String, refused: bool, mut fates: Vec<Fate>) -> Result<Unit, Error> {
+        let _ = self.driver.submit(HostCommand::Close);
+        let far = Instant::now() + Duration::from_secs(1);
+        while let wire::PullResult::Page(page) = self.driver.next(&self.budget, far) {
+            self.driver.release(page.id);
+            match page.unit {
+                Publication::Batch(batch) => fates.extend(batch.fates),
+                Publication::Gap(gap) => fates.extend(gap.fates),
+                Publication::Ended(end) => fates.extend(end.fates),
+                Publication::Room(_) => {}
+            }
+        }
+        Ok(Unit::Over(Over {
+            reason,
+            refused,
+            outcome: None,
+            fates,
+        }))
+    }
+
+    /// Why the kernel ended the session, in the caller's words.
+    fn ended(&self, reason: &EndReason) -> String {
+        let state = self.driver.state();
+        let entry = self.request.entry;
+        match (reason, state.placed().first()) {
+            (_, Some(wire::Entry::Gone)) => format!(
+                "the server does not serve `{}` with the described identity and fingerprints (args {:016x}, result {:016x}): Placed Gone; the call was not sent",
+                entry.path(),
+                self.want.args_fp,
+                self.want.result_fp
+            ),
+            (EndReason::Malformed, Some(wire::Entry::Resolve(..))) => {
+                "Placed Resolve is unsupported; the call was not sent".into()
+            }
+            (EndReason::Fenced, _) => match state.handshake_refusal() {
+                Some(HandshakeRefusal::Launch {
+                    digest,
+                    target,
+                    allowance,
+                }) => {
+                    let launch = self.request.launch;
+                    format!(
+                        "the server runs release {} ({target}, n_place {allowance}), not the described {} ({}, n_place {}); the call was not sent",
+                        hex::encode(&digest),
+                        hex::encode(&launch.digest),
+                        launch.target,
+                        launch.n_place
+                    )
+                }
+                _ => match state.last_close_code() {
+                    Some(code) => format!("the server closed the session with code {code}"),
+                    None => "the server's Welcome is not valid".into(),
+                },
+            },
+            (EndReason::Subscription(..), _) => "the query ended".into(),
+            (EndReason::Closed, _) => "the session closed".into(),
+            (EndReason::Malformed, _) => "the server sent a malformed frame".into(),
+            (EndReason::Capacity(_), _) => {
+                format!("the server's frames exceed {MESSAGE_LIMIT_MIB} MiB")
+            }
+            (other, _) => format!("the session ended: {}", other.case()),
+        }
+    }
+
+    /// The outcome as the Frame codec prints it, with the version of the frame that carried it.
+    fn fate(&self, fate: Fate, lost: &str) -> Result<Value, Error> {
+        match fate.outcome {
+            FateOutcome::Runner(outcome, version) => {
+                let bytes =
+                    hirsel_client::codec::encode(&outcome).map_err(|_| "Malformed: outcome")?;
+                let mut fate = decode(&self.outcome, &bytes)?;
+                fate["deliveryVersion"] = json!(version);
+                Ok(fate)
+            }
+            FateOutcome::LocallyUnknown => Ok(locally_unknown(lost)),
+            FateOutcome::LocalRefusal(refusal) => Err(match refusal.as_str() {
+                "NoEntry" => match self.driver.state().placed().first() {
+                    Some(wire::Entry::Resolve(..)) => {
+                        "Placed Resolve is unsupported; the call was not sent".into()
+                    }
+                    _ => self.ended(&EndReason::Closed),
+                },
+                "FrameTooLarge" => "request exceeds the server frame limit".into(),
+                "Closed" | "Cancelled" => lost.to_owned(),
+                other => format!("{other}; the call was not sent"),
+            }
+            .into()),
+        }
+    }
+}
+
+impl Drop for Session<'_> {
+    fn drop(&mut self) {
+        let _ = self.driver.submit(HostCommand::Close);
+    }
+}
+
+/// Send a Call exactly once. A reply may be unavailable even when the Place has applied
+/// the call.
+pub(super) fn call(
+    request: EntryRequest<'_>,
+    argument: &[u8],
+    stream: Option<(u64, u64)>,
+) -> Result<Value, Error> {
+    let local = matches!(
+        request.entry.recovery,
+        Some(hirsel_sdk::Recovery::Unrecovered | hirsel_sdk::Recovery::Participating)
+    );
+    if local && stream.is_some() {
+        return Err("--stream is unavailable for an unrecovered transaction".into());
+    }
+    u32::try_from(argument.len())?
+        .checked_add(if local { 20 } else { 36 })
+        .ok_or("argument exceeds the Call item limit")?;
+    let deadline_ms = u32::try_from(request.timeout.as_millis()).unwrap_or(u32::MAX);
+    let mut session = request.open(stream)?;
+    let want = session.want.clone();
+    session.submit(HostCommand::Call(
+        INTENT.to_vec(),
+        want,
+        argument.to_vec(),
+        deadline_ms,
+    ))?;
+    loop {
+        let (fates, lost) = match session.next()? {
+            Unit::Batch(batch) => (batch.fates, "the session lost the reply".to_owned()),
+            Unit::Reset(_, fates) => (fates, "the session lost the reply".to_owned()),
+            Unit::Over(over) => {
+                let settled = over.fates.into_iter().find(|fate| fate.intent == INTENT);
+                return match settled {
+                    Some(fate) => session.fate(fate, &over.reason),
+                    None => Err(over.reason.into()),
+                };
+            }
+        };
+        if let Some(fate) = fates.into_iter().find(|fate| fate.intent == INTENT) {
+            return session.fate(fate, &lost);
+        }
+    }
+}
+
+impl Session<'_> {
+    /// A subscription's terminal outcome, as the Frame codec prints it.
+    pub fn outcome(&self, outcome: &wire::Outcome) -> Result<Value, Error> {
+        let bytes = hirsel_client::codec::encode(outcome).map_err(|_| "Malformed: outcome")?;
+        Ok(decode(&self.outcome, &bytes)?)
+    }
+}
+
+pub(super) fn locally_unknown(error: impl std::fmt::Display) -> Value {
+    json!({"tag": "LocallyUnknown", "reason": error.to_string()})
+}

@@ -42,12 +42,21 @@ impl ClientState {
                     ttl,
                 ),
             ) => {
-                if u64::from(limit) < FRAME_HEADER
-                    || digest != self.place.digest
-                    || target != self.place.target
-                    || allowance != self.place.allowance
-                    || principal.subject.len() > 64
-                {
+                // An empty digest is a launch whose identity is unavailable (launch.md
+                // `identity_unavailable`), and there is nothing to compare.
+                let place = &self.place;
+                let other = !digest.is_empty()
+                    && (digest != place.digest
+                        || target != place.target
+                        || allowance != place.allowance);
+                if other {
+                    self.handshake_refusal = Some(HandshakeRefusal::Launch {
+                        digest,
+                        target,
+                        allowance,
+                    });
+                }
+                if other || u64::from(limit) < FRAME_HEADER || principal.subject.len() > 64 {
                     self.end(EndReason::Fenced, effects, Vec::new());
                     return Ok(());
                 }
@@ -300,7 +309,8 @@ impl ClientState {
                     }
                 };
                 let at = self.lane(id).ok_or(CodecError::InvalidTag)?;
-                if self.sample >= self.retention
+                if !self.lanes[at].named
+                    && self.sample >= self.retention
                     && self.lanes[at].stream.t <= self.sample - self.retention
                 {
                     fates.push(self.refuse(index, "HistoryUnavailable"));
@@ -368,7 +378,7 @@ impl ClientState {
         if now >= self.retention {
             let horizon = now - self.retention;
             self.lanes
-                .retain(|lane| lane.occupied || lane.stream.t > horizon);
+                .retain(|lane| lane.occupied || lane.named || lane.stream.t > horizon);
         }
         let free = self.lanes.iter().filter(|lane| !lane.occupied);
         if let Some(id) = free.map(|lane| lane.id).min() {

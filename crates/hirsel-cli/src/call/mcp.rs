@@ -7,8 +7,8 @@
 //! client. The specification is docs/spec/cli.md, "Driving a Place from an
 //! agent".
 use super::catalog::Kind;
-use super::exchange::{Cancel, EntryRequest, exchange};
 use super::query::Query;
+use super::session::{Cancel, EntryRequest, call};
 use super::*;
 use hirsel_cli_args::{McpOption, Request};
 use std::collections::{BTreeSet, HashMap};
@@ -286,7 +286,7 @@ impl Drive {
                 ));
             }
         };
-        let mut fate = match exchange(self.request(tool.entry, cancel), &argument, None) {
+        let mut fate = match call(self.request(tool.entry, cancel), &argument, None) {
             Ok(outcome) => decode_outcome(&tool.entry.result, outcome)?,
             Err(error) => {
                 return Ok(tool_error(

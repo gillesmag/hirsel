@@ -7,6 +7,8 @@ pub(crate) struct Lane {
     pub stream: StreamId,
     pub position: u64,
     pub occupied: bool,
+    /// The host named the stream, so its age never retires the lane.
+    pub named: bool,
 }
 
 impl Lane {
@@ -16,6 +18,7 @@ impl Lane {
             stream,
             position: 0,
             occupied: false,
+            named: false,
         }
     }
 

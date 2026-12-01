@@ -147,9 +147,18 @@ enum Owed {
     Clock,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HandshakeRefusal {
-    SubjectTooLong { limit: u64, actual: u64 },
+    SubjectTooLong {
+        limit: u64,
+        actual: u64,
+    },
+    /// The Welcome named a launch other than the configured one. These are the Welcome's.
+    Launch {
+        digest: Vec<u8>,
+        target: String,
+        allowance: u64,
+    },
 }
 
 type Step<T = ()> = Result<T, CodecError>;
@@ -240,7 +249,29 @@ impl ClientState {
     }
 
     pub fn handshake_refusal(&self) -> Option<HandshakeRefusal> {
-        self.handshake_refusal
+        self.handshake_refusal.clone()
+    }
+
+    /// The Runner's answer for each configured entry, in order, once it has placed them.
+    pub fn placed(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    /// The version of the newest Batch or Reset this connection has applied.
+    pub fn version(&self) -> Option<u64> {
+        self.version
+    }
+
+    /// Names the stream of the session's first lane, for a host that repeats a call it made
+    /// in an earlier process. Without it the lane's stream is leased at the Runner's time. A
+    /// named stream is never given up for its age: the Runner answers for its history.
+    pub fn name_stream(&mut self, stream: StreamId) {
+        if self.lanes.is_empty() {
+            let mut lane = Lane::new(self.next_lane, stream);
+            lane.named = true;
+            self.lanes.push(lane);
+            self.next_lane += 1;
+        }
     }
 
     pub fn awaiting_welcome(&self) -> bool {

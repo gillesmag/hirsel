@@ -82,7 +82,7 @@ impl Catalog {
         let bytes = reply
             .body_mut()
             .with_config()
-            .limit(super::websocket::MESSAGE_LIMIT as u64)
+            .limit(super::MESSAGE_LIMIT as u64)
             .read_to_vec()?;
         Self::read(&bytes)
     }
