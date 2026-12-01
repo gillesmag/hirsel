@@ -2,13 +2,14 @@
 #
 #   fences       each `hirsel` fence is checked (crates/hirsel-core-program-tests/src/spec_tests.rs)
 #   fences-std   as fences, each fence starting from `hirsel new`, which declares std
+#   max-bytes=N  the file is at most N bytes: agents read it whole, so growth costs context
 #   exempt: WHY  not gated, for the reason given
 #
 # tools/doc_gate.py fails when a tracked Markdown file with a `hirsel` or untagged fence is
 # not listed, and when an entry is stale. docs/spec/*.md and core/std/api/*.md are gated
 # as directories (spec_tests.rs, core/tools/check_std_api_recipes.py), so they are not listed.
 README.md fences
-docs/PRIMER.md fences-std
+docs/PRIMER.md fences-std max-bytes=26000
 docs/COOKBOOK.md fences-std
 docs/examples.md fences
 docs/coverage.md fences
@@ -22,8 +23,8 @@ core/programs/search/README.md fences
 core/programs/store/MODULES.md fences
 core/programs/store/STORE-SPEC.md fences
 crates/hirsel-cli/src/package_add/VERIFICATION.md fences
-skills/hirsel/SKILL.md fences-std
-crates/hirsel-cli/src/scaffold/AGENTS.md fences-std
+skills/hirsel/SKILL.md fences-std max-bytes=4300
+crates/hirsel-cli/src/scaffold/AGENTS.md fences-std max-bytes=1300
 skills/hirsel/references/PRIMER.md exempt: generated from docs/PRIMER.md by tools/skill_primer.py
 bench/structures/README.md exempt: untagged fences hold shell commands
 core/langarena/layout/README.md exempt: untagged fences hold shell commands

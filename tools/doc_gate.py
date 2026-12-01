@@ -5,7 +5,7 @@ Each tracked Markdown file with a `hirsel` or untagged fence must be listed, as 
 exempt with a reason; docs/spec/*.md and core/std/api/*.md are gated as directories. A
 listed file must exist, and an exempt one must still have such a fence. Each gated file
 must be a Buck input of the fence harness, which reads the same registry for its
-`fences` gates.
+`fences` gates. A `max-bytes=N` gate caps the file at N bytes.
 """
 
 from pathlib import Path
@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = 'docs/gated-documents.txt'
 DIRECTORIES = ('docs/spec/', 'core/std/api/')
 GATES = ('fences', 'fences-std')
+CAP = re.compile(r'max-bytes=([1-9][0-9]*)')
 HARNESS_TARGET = 'hirsel-core-program-tests-unittest'
 FENCE = re.compile(r'^\s*```(hirsel\b.*)?\s*$')
 
@@ -38,7 +39,7 @@ def registry(root):
             continue
         gates = rest.split()
         for gate in gates:
-            if gate not in GATES:
+            if gate not in GATES and not CAP.fullmatch(gate):
                 raise ValueError(f'{location}: unknown gate {gate!r}')
         if not gates:
             raise ValueError(f'{location}: name a gate or exempt: with a reason')
@@ -87,6 +88,11 @@ def check(root):
             continue
         elif gates is not None and not covered(path, inputs):
             yield f'{path}: gated but not a {HARNESS_TARGET} input in tools/buck2/test_inputs.py'
+        for gate in gates or ():
+            cap = CAP.fullmatch(gate)
+            size = file.stat().st_size if file.is_file() else 0
+            if cap and size > int(cap[1]):
+                yield f'{path}: {size} bytes, over its cap of {cap[1]}; cut it or raise {gate} with a reason'
 
 
 def main():
