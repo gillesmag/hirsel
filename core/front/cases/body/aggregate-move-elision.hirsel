@@ -8,6 +8,8 @@
 // expect: run rebuilt() = 5030
 // expect: run payload_then_case() = 61
 // expect: run looped() = 15
+// expect: run scoped_swapped() = 2012
+// expect: run scoped_unwrapped() = 620
 type Big {
     a: Inline[u64, 8]
     b: Inline[u64, 8]
@@ -161,4 +163,34 @@ fn looped() -> u64 {
         i = i + 1
     }
     current.a[0]
+}
+
+scoped type Frame {
+    input: View[Big]
+    a: Inline[u64, 8]
+    b: Inline[u64, 8]
+}
+
+scoped type Outer {
+    frame: Frame
+    n: u64
+}
+
+// A scoped literal reads the place it is assigned to, as an own one does.
+fn scoped_swapped() -> u64 {
+    let source = big(1, 2)
+    let mut f = Frame(input: view source, a: [10u64; 8], b: [20u64; 8])
+    f = Frame(input: f.input, a: f.b, b: f.a)
+    f.a[0] * 100 + f.b[7] + f.input.b[3]
+}
+
+// A scoped record moves into a wrapper and out again, keeping its view.
+fn scoped_unwrapped() -> u64 {
+    let source = big(5, 6)
+    let f = Frame(input: view source, a: [1u64; 8], b: [2u64; 8])
+    let o = Outer(frame: take f, n: 7)
+    let Outer(frame: take inner, ..) = take o
+    let mut moved = take inner
+    moved.a[0] = moved.a[0] + moved.input.a[0]
+    moved.a[0] * 100 + moved.b[1] * 10
 }

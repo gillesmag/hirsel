@@ -104,7 +104,10 @@ fn fixed_size(m: &Module, recipes: &[RecipeRow], ty: PlaceTy) -> Option<u64> {
     let PlaceTy::Declared(t) = ty else {
         return None;
     };
-    if !matches!(m.types[t.index()].repr, Repr::Own) {
+    // A scoped record is fixed bytes in a frame as an own one is, and the
+    // conditions on a merge do not read the kind. A resource's cleanup follows
+    // its place; region and compact rows are not held whole.
+    if !matches!(m.types[t.index()].repr, Repr::Own | Repr::Scoped) {
         return None;
     }
     match &recipes[t.index()].layout {
@@ -126,7 +129,7 @@ fn row_at(m: &Module, ty: PlaceTy, path: &[Step]) -> Option<TypeId> {
             _ => return None,
         };
         let row = m.types.get(t.index())?;
-        if !matches!(row.repr, Repr::Own) {
+        if !matches!(row.repr, Repr::Own | Repr::Scoped) {
             return None;
         }
         match &row.fields(case)?.get(field as usize)?.ty {
