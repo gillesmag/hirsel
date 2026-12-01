@@ -192,9 +192,9 @@ pub type Build: send {
 pub type EvolutionStep: send = Resolves(String, u16, u64) | Creates(DeclaredCollection) | Builds(
     Build) | Drops(DeclaredCollection, u64) | Renames(DeclaredCollection, String)
 
-pub type RefusalReason: codec + shareable + cross = FieldNotDeclared | FieldNotStored | VariantNotDeclared
-    | VariantMoved | TypeChanged | KeyChanged | KindChanged | CollectionNotDeclared
-    | UniqueConflict(ConflictKeys)
+pub type RefusalReason: codec + shareable + cross = FieldNotDeclared | FieldNotStored
+    | VariantNotDeclared | VariantMoved | TypeChanged | KeyChanged | KindChanged
+    | CollectionNotDeclared | UniqueConflict(ConflictKeys)
 
 // Why the declaration cannot activate on the stored data. `path` is the
 // field path of `std.codec.Mismatch`, empty for a refusal of the whole
@@ -361,8 +361,11 @@ pub type EvolutionPlan {
 // `planning`: `plan_evolution` is classifying, so a refusal that leaves the
 // rest of the declaration classifiable does not end it, and builds are
 // recorded. Otherwise the first refusal is recorded and ends the declaration.
+// `counts`: a loaded snapshot's row counts by collection id, which stand for
+// the rows the scratch store does not hold (`plan_snapshot`).
 type Evolution: send {
     planning: bool,
+    counts: Option[Map[u32, u64]],
     builds: List[Build],
     refusals: List[EvolutionRefusal],
     // Tables with a stored schema that does not resolve: their indexes are not built.
@@ -371,8 +374,8 @@ type Evolution: send {
 }
 
 fn no_evolution() -> Evolution {
-    Evolution(planning: false, builds: list.new(), refusals: list.new(), unreadable: list.new(),
-        stopped: false)
+    Evolution(planning: false, counts: None, builds: list.new(), refusals: list.new(),
+        unreadable: list.new(), stopped: false)
 }
 
 // What the declaration refused so far: after a failed `Migrate` declaration,
@@ -380,6 +383,21 @@ fn no_evolution() -> Evolution {
 // Empty for a failure that is no refusal.
 pub fn declaration_refusals(d: Declare) -> List[EvolutionRefusal] {
     clone(d.plan.evolution.refusals)
+}
+
+// A stored collection's row count: the store's own, or a loaded snapshot's.
+fn stored_rows(plan: SchemaPlan, id: u32) -> u64 {
+    counted_rows(plan.evolution.counts, plan.schema.roots.collections, id)
+}
+
+fn counted_rows(counts: Option[Map[u32, u64]], collections: pages.PageTree, id: u32) -> u64 {
+    match counts {
+        Some(given) => match option.copied(map.get(given, id)) {
+            Some(rows) => rows,
+            None => 0,
+        },
+        None => maintenance.collection_rows(collections, id),
+    }
 }
 
 fn unreadable(plan: SchemaPlan, id: u32) -> bool {
@@ -401,15 +419,15 @@ fn mismatch_refusal(found: std.codec.Mismatch, collection: String, number: u16, 
         _ => TypeChanged,
     }
     EvolutionRefusal(reason: take reason, collection: clone(collection), index: None, path: clone(
-        found.path), schema: Some(number), rows: rows, stored: clone(found.stored),
-        declared: clone(found.declared))
+        found.path), schema: Some(number), rows: rows, stored: clone(found.stored), declared: clone(
+        found.declared))
 }
 
 // A refusal of the whole collection that ends the declaration.
 fn refuse_collection(mut plan: SchemaPlan, take reason: RefusalReason, name: String, id: u32) {
-    let rows = maintenance.collection_rows(plan.schema.roots.collections, id)
-    list.push(mut plan.evolution.refusals, EvolutionRefusal(reason: take reason, collection: clone(name),
-        index: None, path: string.new(), schema: None, rows: rows, stored: string.new(),
+    let rows = stored_rows(plan, id)
+    list.push(mut plan.evolution.refusals, EvolutionRefusal(reason: take reason, collection: clone(
+        name), index: None, path: string.new(), schema: None, rows: rows, stored: string.new(),
         declared: string.new()))
     plan.evolution.stopped = true
 }
@@ -421,14 +439,24 @@ fn refuse_collection(mut plan: SchemaPlan, take reason: RefusalReason, name: Str
 pub fn plan_evolution[H](db: Db, tasks: Tasks, configure: Option[StaticFn[fn(mut Migration) ->
     Result[(), Error] waits]], schema: StaticFn[fn(mut Declare) -> Result[H, Error]]) -> Result[
     EvolutionPlan, Error] waits {
+    planned_evolution(db, None, is_disk(db), tasks, configure, schema)
+}
+
+// The one planner. `counts` None: the rows are the store's own; Some: a
+// snapshot's, loaded into `db` (`plan_snapshot`). `disk`: the store being
+// planned is a disk store.
+fn planned_evolution[H](db: Db, counts: Option[Map[u32, u64]], disk: bool, tasks: Tasks,
+    configure: Option[StaticFn[fn(mut Migration) -> Result[(), Error] waits]], schema: StaticFn[fn(
+    mut Declare) -> Result[H, Error]]) -> Result[EvolutionPlan, Error] waits {
     healthy(db)?
     let mut plan = schema_plan(db)
     plan.evolution.planning = true
+    plan.evolution.counts = clone(counts)
     let ready = match configure {
         Some(callback) => stage_migration_plan(db, tasks, callback, take plan)?,
         None => take plan,
     }
-    let mut declared = new_declaration(Migrate, declaration_base(db), take ready, is_disk(db))
+    let mut declared = new_declaration(Migrate, declaration_base(db), take ready, disk)
     let checked = match (code.callable(schema))(mut declared) {
         Ok(_) => refuse_undeclared(mut declared),
         Error(take problem) => Error(take problem),
@@ -457,8 +485,8 @@ pub fn plan_evolution[H](db: Db, tasks: Tasks, configure: Option[StaticFn[fn(mut
                 }
             }
             if appended > stored && !refused_here {
-                list.push(mut steps, Resolves(clone(current.name), appended - 1,
-                    maintenance.collection_rows(before.collections, current.id)))
+                list.push(mut steps, Resolves(clone(current.name), appended - 1, counted_rows(
+                    counts, before.collections, current.id)))
             }
         }
     }
@@ -472,7 +500,7 @@ pub fn plan_evolution[H](db: Db, tasks: Tasks, configure: Option[StaticFn[fn(mut
     }
     for previous in old {
         match map.get(new_positions, previous.id) {
-            None => list.push(mut steps, Drops(clone(previous), maintenance.collection_rows(
+            None => list.push(mut steps, Drops(clone(previous), counted_rows(counts,
                 before.collections, previous.id))),
             Some(i) => {
                 if previous.name != new[i].name {
@@ -537,9 +565,9 @@ fn rollback_verdict(before: pages.PageTree, after: pages.PageTree) -> Result[Rol
             }
         }
         let Some(old_id) = earlier else {
-            list.push(mut refused, EvolutionRefusal(reason: CollectionNotDeclared, collection: take name,
-                index: None, path: string.new(), schema: None, rows: 0, stored: string.new(),
-                declared: string.new()))
+            list.push(mut refused, EvolutionRefusal(reason: CollectionNotDeclared,
+                collection: take name, index: None, path: string.new(), schema: None, rows: 0,
+                stored: string.new(), declared: string.new()))
             continue
         }
         let Some(previous) = map.get(latest, old_id) else {

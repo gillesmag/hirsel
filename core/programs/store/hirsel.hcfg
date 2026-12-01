@@ -124,6 +124,7 @@ pkg_v1.Package(
         ("store-api-tiered-frees.hirsel", "store"),
         ("store-catalog-schema.hirsel", "catalog"),
         ("store-api-migration.hirsel", "store"),
+        ("store-catalog-snapshot.hirsel", "store"),
         ("store-api-declare.hirsel", "store"),
         ("store-seq-table.hirsel", "store"),
         ("store-table-drop.hirsel", "store"),

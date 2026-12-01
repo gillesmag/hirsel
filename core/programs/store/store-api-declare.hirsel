@@ -718,7 +718,7 @@ pub fn refuse_undeclared(mut d: Declare) -> Result[(), Error] {
     }
     let found = undeclared_collections(d)?
     for (name, id) in found {
-        let rows = maintenance.collection_rows(d.plan.schema.roots.collections, id)
+        let rows = stored_rows(d.plan, id)
         list.push(mut d.plan.evolution.refusals, EvolutionRefusal(reason: CollectionNotDeclared,
             collection: clone(name), index: None, path: string.new(), schema: None, rows: rows,
             stored: string.new(), declared: string.new()))

@@ -1,0 +1,93 @@
+// One catalog row of a snapshot: the catalog key and record bytes as the
+// store holds them, and the row count of the collection the record names.
+pub type SnapshotEntry: codec + shareable {
+    key: Bytes,
+    record: Bytes,
+    rows: u64
+}
+
+// A catalog snapshot (§1.2 "The catalog snapshot"): every catalog row of the
+// main branch, byte for byte, with each collection's row count. It holds no
+// row. `next_table` is the store's next collection id, so a collection the
+// plan creates gets the id it would get on the store. `disk`: the store is a
+// disk store, whose resolving changes rebuild the table's indexes.
+pub type CatalogSnapshot: codec + shareable {
+    next_table: u32,
+    disk: bool,
+    entries: List[SnapshotEntry]
+}
+
+// The snapshot of an open store's main branch at its head.
+pub fn catalog_snapshot(db: Db) -> Result[CatalogSnapshot, Error] {
+    healthy(db)?
+    let roots = pages.share_roots(pages.holder_heads(db.holders)[0].roots)
+    let mut held: List[SnapshotEntry] = list.new()
+    let mut rows = failure_result_from_rep(pages.open_page_range(roots.catalog, None, true, false,
+        None))?
+    while let Some((take key, raw)) = failure_result_from_rep(catalog.next_page_range(mut rows))? {
+        let stored = decode_catalog(raw)?
+        let record = failure_result_from_rep(types.copied(raw))?
+        failure_result_from_rep(types.capacity(list.try_reserve(mut held, 1)))?
+        list.push(mut held, SnapshotEntry(key: take key, record: take record,
+            rows: maintenance.collection_rows(roots.collections, stored.id)))
+    }
+    Ok(CatalogSnapshot(next_table: catalog.next_table_id(db.schema), disk: is_disk(db),
+        entries: take held))
+}
+
+// Classify a declaration against a snapshot: load its catalog into `scratch`,
+// an empty store the caller opened for this plan, and run `plan_evolution`'s
+// planner on it with the snapshot's row counts and disk flag. Steps and
+// refusals that depend on the rows themselves (a Unique conflict, a build's
+// read and written counts, a hot Tiered build's deferral) are absent or zero.
+// A `scratch` that already holds a catalog row is refused `Exists`.
+pub fn plan_snapshot[H](mut scratch: Db, taken: CatalogSnapshot, tasks: Tasks, configure: Option[
+    StaticFn[fn(mut Migration) -> Result[(), Error] waits]], schema: StaticFn[fn(mut Declare) ->
+    Result[H, Error]]) -> Result[EvolutionPlan, Error] waits {
+    let counts = load_snapshot(mut scratch, taken)?
+    planned_evolution(scratch, Some(take counts), taken.disk, tasks, configure, schema)
+}
+
+// Writes every catalog row and an empty collection for each into `scratch`
+// in one schema commit, and returns each collection's row count by id.
+fn load_snapshot(mut scratch: Db, taken: CatalogSnapshot) -> Result[Map[u32, u64], Error] waits {
+    healthy(scratch)?
+    let mut plan = schema_plan(scratch)
+    let mut present = failure_result_from_rep(pages.open_page_range(plan.schema.roots.catalog, None,
+        true, false, None))?
+    if let Some(_) = failure_result_from_rep(catalog.next_page_range(mut present))? {
+        return Error(Exists("catalog"))
+    }
+    let mut counts: Map[u32, u64] = map.new()
+    for entry in taken.entries {
+        let _ = failure_result_from_rep(catalog.checked_kind(entry.key, entry.record))?
+        let stored = decode_catalog(entry.record)?
+        if map.contains(counts, stored.id) || stored.id >= taken.next_table {
+            return Error(failure_from_rep(pages.malformed(0)))
+        }
+        if let Some(_) = pages.get_page_row(plan.schema.roots.catalog, entry.key) {
+            return Error(Exists(failure_result_from_rep(catalog.catalog_collection_name(
+                entry.key))?))
+        }
+        map.insert(mut counts, stored.id, entry.rows)
+        let live_bytes = txn.catalog_recharge(plan.schema.live, plan.schema.roots, entry.key,
+            entry.record, plan.schema.retained)
+        let base = pages.share_roots(plan.schema.roots)
+        let mut roots = failure_result_from_rep(catalog.catalog_insert(mut plan.schema.next_node,
+            base, entry.key, entry.record))?
+        failure_result_from_rep(catalog.define_store_collection(mut roots.collections, stored.id,
+            pages.descriptor_kind_byte(indexes.catalog_kind(stored.record)),
+            mut plan.schema.next_node))?
+        let mut charged = int.saturating_add(live_bytes, 126)
+        if let CatalogSeqTable(counter) = stored.record {
+            failure_result_from_rep(catalog.define_store_collection(mut roots.collections, counter,
+                pages.descriptor_kind_byte(CellCollection), mut plan.schema.next_node))?
+            charged = int.saturating_add(charged, 126)
+        }
+        keep_schema(mut plan, take roots, charged, taken.next_table)?
+    }
+    if plan.schema.changed {
+        let _ = publish_schema_plan(mut scratch, take plan)?
+    }
+    Ok(take counts)
+}

@@ -1331,8 +1331,8 @@ fn ev_tag_store(c: Clock) -> Result[Db, Error] waits {
 }
 
 // The plan's one refusal, each field by hand.
-fn ev_refusal(plan: EvolutionPlan, wanted: String, path: String, schema: Option[u16], stored: String,
-    declared: String) -> bool {
+fn ev_refusal(plan: EvolutionPlan, wanted: String, path: String, schema: Option[u16],
+    stored: String, declared: String) -> bool {
     if list.len(plan.refusals) != 1 || list.len(plan.steps) != 0 {
         return false
     }
@@ -1567,5 +1567,108 @@ fn test_rollback_verdict(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
         "SE102 accounts store.tests.Account.bonus" {
         fail("SE-R8: Depends does not name the field")
     }
+    Ok(())
+}
+
+// A plan in the elements that do not depend on rows: every step, a build
+// without its read, written and deferred counts; every refusal's line but a
+// Unique conflict's; the rollback line, `partial` and whether it failed.
+fn ev_plan_text(plan: EvolutionPlan) -> String {
+    let mut text = string.new()
+    for step in plan.steps {
+        match step {
+            Resolves(name, number, rows) => string.push(mut text,
+                "resolves \(name) \(number) \(rows); "),
+            Creates(made) => string.push(mut text,
+                "creates \(made.name) \(made.id) \(made.owner) \(made.kind); "),
+            Builds(built) => {
+                string.push(mut text, "builds \(built.table)")
+                if let Some(name) = built.index {
+                    string.push(mut text, ".\(name)")
+                }
+                if let Some(cause) = built.cause {
+                    string.push(mut text, " \(cause)")
+                }
+                string.push(mut text, "; ")
+            },
+            Drops(gone, rows) => string.push(mut text, "drops \(gone.name) \(gone.id) \(rows); "),
+            Renames(from, to) => string.push(mut text, "renames \(from.name) \(to); "),
+        }
+    }
+    for found in plan.refusals {
+        if let UniqueConflict(_) = found.reason {
+            continue
+        }
+        string.push(mut text, refusal_line(found))
+        string.push(mut text, "; ")
+    }
+    string.push(mut text, rollback_line(plan.rollback))
+    string.push(mut text, if plan.partial {
+        "; partial"
+    } else {
+        "; whole"
+    })
+    if let Some(_) = plan.failure {
+        string.push(mut text, "; failed")
+    }
+    take text
+}
+
+// The same declaration planned on `db` and on its snapshot loaded into an
+// empty scratch store.
+fn ev_snapshot_same(db: Db, c: Clock, tasks: Tasks, configure: Option[StaticFn[fn(mut Migration) ->
+    Result[(), Error] waits]], schema: StaticFn[fn(mut Declare) -> Result[(), Error]],
+    what: String) -> Result[(), Error] waits {
+    let full = ev_plan_text(plan_evolution(db, tasks, configure, schema)?)
+    let mut scratch = test_db(c, 1073741824)
+    let taken = catalog_snapshot(db)?
+    let loaded = ev_plan_text(plan_snapshot(mut scratch, taken, tasks, configure, schema)?)
+    if full != loaded {
+        fail(
+            "EV-2: the snapshot's plan differs from the store's for \(what): \(full) against \(loaded)")
+    }
+    Ok(())
+}
+
+// EV-2: a snapshot is enough. For each EV-1 pair, and a drop through
+// `on_migrate`, the plan on the store's catalog snapshot, loaded into an
+// empty scratch store, equals the plan on the store itself in every element
+// that does not depend on rows (`ev_plan_text`). The oracle is the full-store
+// plan, which EV-1 checks. The pairs carry each step and refusal kind whose
+// text holds a row count (Resolves, Drops, SE101 to SE106, SE201, SE202), a
+// created collection's id, a build's cause and each rollback verdict; old
+// rows that a Unique index finds doubled give SE301 on the store only and are
+// left out. A snapshot without the row counts, without `next_table` or
+// without a record's kind fails it. Red before 30002: there is no snapshot.
+@test
+fn test_snapshot_plan(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    let old = ev_old_store(c)?
+    let bare = ev_bare_store(c)?
+    let tagged = ev_tag_store(c)?
+    let mut pair = test_db(c, 1073741824)
+    let (_, other) = law_pair(mut pair, "accounts", std.codec.key_u64(), old_codec(), "other",
+        std.codec.key_u64(), std.codec.of_u64())?
+    let _ = run(mut pair, None, other, fn(mut tx, rows) -> Result[(), Error] {
+        put(mut tx, rows, 4, 44)
+    })?
+    let drop_other: Option[StaticFn[fn(mut Migration) -> Result[(), Error] waits]] = Some(
+        code.describe(ev_drop_other))
+    let rekey_rows: Option[StaticFn[fn(mut Migration) -> Result[(), Error] waits]] = Some(
+        code.describe(ev_rekey_rows))
+    ev_snapshot_same(old, c, tasks, None, code.describe(ev_new), "a resolving field")?
+    ev_snapshot_same(bare, c, tasks, None, code.describe(ev_tomb), "a tombstone")?
+    ev_snapshot_same(old, c, tasks, None, code.describe(ev_bare), "SE102")?
+    ev_snapshot_same(bare, c, tasks, None, code.describe(ev_old), "SE101")?
+    ev_snapshot_same(old, c, tasks, None, code.describe(ev_retyped), "SE105")?
+    ev_snapshot_same(tagged, c, tasks, None, code.describe(ev_plain), "SE103")?
+    ev_snapshot_same(tagged, c, tasks, None, code.describe(ev_flagged), "SE104")?
+    ev_snapshot_same(old, c, tasks, None, code.describe(ev_rekeyed), "SE106")?
+    ev_snapshot_same(old, c, tasks, None, code.describe(ev_cell), "SE202")?
+    ev_snapshot_same(pair, c, tasks, None, code.describe(ev_old), "SE201")?
+    ev_snapshot_same(pair, c, tasks, drop_other, code.describe(ev_old), "a drop")?
+    ev_snapshot_same(old, c, tasks, None, code.describe(ev_many), "a new index")?
+    ev_snapshot_same(old, c, tasks, None, code.describe(ev_unique),
+        "a new Unique index over doubled rows")?
+    ev_snapshot_same(old, c, tasks, rekey_rows, code.describe(ev_rekeyed), "a rekeyed table")?
     Ok(())
 }

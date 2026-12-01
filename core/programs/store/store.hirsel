@@ -1203,7 +1203,7 @@ fn stage_named_table[K, V](mut plan: SchemaPlan, name: String, take key: std.cod
         }
     }
     // Resolve before publishing a schema addition: Schema is always without effect.
-    let rows = maintenance.collection_rows(plan.schema.roots.collections, c.id)
+    let rows = stored_rows(plan, c.id)
     let resolved = readers(value, c, number, schema, mut plan.evolution, name, rows)?
     let key_handle = failure_result_from_rep(catalog.catalog_key_handle(take k))?
     let seen = failure_result_from_rep(catalog.catalog_page(plan.schema.roots.catalog))?

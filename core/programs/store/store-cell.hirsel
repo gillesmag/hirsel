@@ -96,7 +96,7 @@ fn declare_value_named[V](mut d: Declare, name: String, take form: indexes.Catal
             return Error(Limit(Ids))
         }
     }
-    let rows = maintenance.collection_rows(d.plan.schema.roots.collections, record.id)
+    let rows = stored_rows(d.plan, record.id)
     let resolved = readers(value, record, number, schema, mut d.plan.evolution, name, rows)?
     if number == record.next {
         list.push(mut record.schemas, catalog.ValueSchema(number: number, fingerprint: fp,

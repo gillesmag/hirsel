@@ -259,13 +259,13 @@ fn stage_index_build[K, V](mut plan: SchemaPlan, t: Table[K, V], key: Bytes, nam
         plan.schema.next_table = next_table
     }
     if owner_tiered || target_tiered {
-        let source_rows = maintenance.collection_rows(plan.schema.roots.collections, t.id)
+        let source_rows = stored_rows(plan, t.id)
         let preview_slot: Option[u64] = if plan.evolution.planning {
             let slot = list.len(plan.evolution.builds)
             let table_name = failure_result_from_rep(catalog.catalog_collection_name(
                 t.catalog_key))?
-            list.push(mut plan.evolution.builds, Build(table: take table_name, index: Some(clone(name)),
-                cause: Some(take cause), read: 0, written: 0, deferred: Some(source_rows)))
+            list.push(mut plan.evolution.builds, Build(table: take table_name, index: Some(clone(
+                name)), cause: Some(take cause), read: 0, written: 0, deferred: Some(source_rows)))
             Some(slot)
         } else {
             None
@@ -285,18 +285,18 @@ fn stage_index_build[K, V](mut plan: SchemaPlan, t: Table[K, V], key: Bytes, nam
         mut plan.schema, key, current, extractor, preview))?
     let table_name = failure_result_from_rep(catalog.catalog_collection_name(t.catalog_key))?
     if let Some((take first, take second)) = take duplicate {
+        let rows = stored_rows(plan, t.id)
         list.push(mut plan.evolution.refusals, EvolutionRefusal(reason: UniqueConflict(ConflictKeys(
-            first: take first, second: take second)), collection: clone(table_name),
-            index: Some(clone(name)), path: string.new(), schema: None,
-            rows: maintenance.collection_rows(plan.schema.roots.collections, t.id),
-            stored: string.new(), declared: string.new()))
+            first: take first, second: take second)), collection: clone(table_name), index: Some(
+            clone(name)), path: string.new(), schema: None, rows: rows, stored: string.new(),
+            declared: string.new()))
         if !preview {
             return Error(Conflict(failure_result_from_rep(catalog.named(name))?))
         }
     }
     if preview {
-        list.push(mut plan.evolution.builds, Build(table: take table_name, index: Some(clone(
-            name)), cause: Some(take cause), read: read, written: written, deferred: None))
+        list.push(mut plan.evolution.builds, Build(table: take table_name, index: Some(clone(name)),
+            cause: Some(take cause), read: read, written: written, deferred: None))
     }
     Ok(())
 }
