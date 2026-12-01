@@ -163,9 +163,7 @@ const INSTALL_PLACE: u32 = 2;
 const INSTALL_PREDECESSOR: u32 = 9;
 
 pub(super) fn exercise(pool: &hirsel_rt_kernel::units::HostPool, starter: &Path) {
-    // Runner's serving path still reads launch words, which PACK-7 keeps out of
-    // every pack host's mask; the pack host refuses this module `Import(160)`.
-    let installer = launch_installer();
+    let installer = place_installer();
     let loader = installer.loader();
     let first = admitted(
         installer,

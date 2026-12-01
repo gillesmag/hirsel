@@ -1,11 +1,11 @@
+// The Place's image and allowance come from its serving fields when it starts serving, before
+// the first publication, so a serving factory that makes its status reads no launch words.
 pub fn status_root() -> Result[Latest[Status], Capacity] {
-    let launch = launch_env()
-    let initial = Status(phase: Starting(Recovering), digest: launch_bytes(launch.digest),
-        target: owned_launch_target(launch.target), n_place: launch.n_place, release: list.new(),
-        activation: 0u64, store_id: (0u64, 0u64), addr: None, store: store.Attention(
-        indexes: list.new(), drift: list.new(), reclaim_failures: 0u64, reclaim_pending: false,
-        archive: None), upkeep: UpkeepCounts(swept: 0u64, tours: 0u64, scrub_faults: 0u64,
-        walks: 0u64, walk_findings: 0u64, projected: 0u64))
+    let initial = Status(phase: Starting(Recovering), digest: list.new(), target: string.new(),
+        n_place: 0u64, release: list.new(), activation: 0u64, store_id: (0u64, 0u64), addr: None,
+        store: store.Attention(indexes: list.new(), drift: list.new(), reclaim_failures: 0u64,
+        reclaim_pending: false, archive: None), upkeep: UpkeepCounts(swept: 0u64, tours: 0u64,
+        scrub_faults: 0u64, walks: 0u64, walk_findings: 0u64, projected: 0u64))
     let shared = arc.new(take initial)
     Ok(latest.new(take shared))
 }

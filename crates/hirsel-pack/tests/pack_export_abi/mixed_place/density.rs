@@ -11,7 +11,7 @@ fn dormant_dispatch_places() {
 /// The same registration in an image whose factory takes it from its installation.
 #[test]
 fn dormant_handoff_places() {
-    dormant_places("handoff_main", launch_installer(), true);
+    dormant_places("handoff_main", place_installer(), true);
 }
 
 fn dormant_places(entry: &str, installer: &'static hirsel_code::ServingInstaller, handoff: bool) {

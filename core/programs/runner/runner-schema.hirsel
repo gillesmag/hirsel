@@ -175,7 +175,7 @@ fn stage_resident[G: send, H: shareable + inert + send](place: StaticFn[fn(mut R
 // the last activation, independent of ordinary commits since that activation.
 fn install_resident[G: send, H: shareable + inert + send](mut db: store.Db, reg: Registry[G, H],
     h: H, expected: (u64, u64), activation: u64, predecessor: Bytes, fates: fate.Fates,
-    description: Bytes, record: ReleaseRecord) -> Result[u64, OpenError] waits {
+    description: Bytes, record: ReleaseRecord, witness: u64) -> Result[u64, OpenError] waits {
     let actual = store.identity_words(db)
     if actual != expected {
         return Error(StoreMismatch(expected, actual))
@@ -185,7 +185,7 @@ fn install_resident[G: send, H: shareable + inert + send](mut db: store.Db, reg:
     }
     let version = activation_result(activation_version(db))?
     if version != activation {
-        return Error(not_current_activation(db, version, take current, launch_env().witness))
+        return Error(not_current_activation(db, version, take current, witness))
     }
     let Some(take prior) = activation_result(release_record(db, version))? else {
         return Error(IdentityUnknown)

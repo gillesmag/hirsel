@@ -205,14 +205,6 @@ fn place_installer() -> &'static hirsel_code::ServingInstaller {
     LOADER.get_or_init(|| installer(Mask::PROVIDER))
 }
 
-/// A factory that serves through `runner.serve_installed` reads its launch words, which
-/// the PACK-7 serving mask refuses.
-fn launch_installer() -> &'static hirsel_code::ServingInstaller {
-    use hirsel_mod::Class::{Launch, Metered, Provider, Pure, Task};
-    static LOADER: OnceLock<&'static hirsel_code::ServingInstaller> = OnceLock::new();
-    LOADER.get_or_init(|| installer(Mask::of(&[Pure, Metered, Task, Provider, Launch])))
-}
-
 fn installer(mask: Mask) -> &'static hirsel_code::ServingInstaller {
     hirsel_pack::start_serving(hirsel_pack::config(
         0,
@@ -420,13 +412,15 @@ fn exercise_mixed_place(pool: &hirsel_rt_kernel::units::HostPool) {
                 "{backend} {name}: only the factory consuming installed_bindings retains its registration for handoff"
             );
         }
-        for import in module.imports() {
-            if let Import::Row(i) = import {
-                let (symbol, _) = ROWS[i as usize];
-                assert!(
-                    Mask::PROVIDER.admits_row(i, true),
-                    "{backend} linked {symbol} outside the PACK-7 serving mask"
-                );
+        for (name, candidate) in [("mixed", &module), ("generated starter", &starter_module)] {
+            for import in candidate.imports() {
+                if let Import::Row(i) = import {
+                    let (symbol, _) = ROWS[i as usize];
+                    assert!(
+                        Mask::PROVIDER.admits_row(i, true),
+                        "{backend} {name} linked {symbol} outside the PACK-7 serving mask"
+                    );
+                }
             }
         }
         assert_eq!(

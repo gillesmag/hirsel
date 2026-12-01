@@ -681,6 +681,12 @@ image, so its take checks the closed result type alone; staging matched it to th
 path, descriptor or group selector to any startup getter. Release admission refuses these
 operations outside the toolchain Runner module.
 
+Runner reads launch words only at launch. A serving factory reaches no `launch` row: what
+serving needs of its launch (image digest, target, revision, allowance, Store identity,
+completion witness, generation) comes from the typed serving fields, and a resident
+generation switch takes the same witness. A serving image therefore loads under the
+Provider mask, and a factory that reached a launch word would be refused `Import(row)`.
+
 The ingress right is platform ingress bootstrap only. It is in the `launch` class, so
 every loadable Place mask refuses it, and release admission refuses it outside the
 toolchain Runner module. Runner's ingress entry takes the control session once, and for

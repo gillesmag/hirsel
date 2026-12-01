@@ -308,11 +308,6 @@ pub fn start_text(problem: StartError) -> String {
                 },
                 Error(_) => (),
             }
-            string.push(mut line, ", and this launch is image ")
-            match launch_digest() {
-                Ok(take digest) => push_hex_prefix(mut line, digest),
-                Error(_) => string.push(mut line, "?"),
-            }
             string.push(mut line,
                 "; start the build that wrote it, or stop it and start this build once with --hirsel-install to migrate the store to it")
         },

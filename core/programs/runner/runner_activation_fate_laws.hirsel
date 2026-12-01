@@ -391,12 +391,12 @@ fn resident_install_settles_held_at_staged_binding(d: Dir, c: Clock, r: Random, 
     let predecessor_version = result.unwrap(activation_version(db))
     let fates = fate.Fates(all: Some(Release), entries: list.new())
     let wrong_store = install_resident(mut db, next, h, (store_id.0, store_id.1 ^ 1u64),
-        predecessor_version, old_binding, fates, payload, record)
+        predecessor_version, old_binding, fates, payload, record, 0u64)
     if let Error(StoreMismatch(_, _)) = wrong_store {} else {
         fail("resident install did not refuse another Store")
     }
     let stale = install_resident(mut db, next, h, store_id, predecessor_version, new_binding, fates,
-        payload, record)
+        payload, record, 0u64)
     if let Error(PredecessorChanged(found)) = stale {
         if found != old_binding {
             fail("stale predecessor refusal lost the resident binding")
@@ -405,7 +405,7 @@ fn resident_install_settles_held_at_staged_binding(d: Dir, c: Clock, r: Random, 
         fail("resident install did not refuse a stale predecessor")
     }
     let refused = install_resident(mut db, next, h, store_id, predecessor_version, old_binding,
-        fate.none(), payload, record)
+        fate.none(), payload, record, 0u64)
     if let Error(Unsettled(_)) = refused {} else {
         fail("missing fate must refuse the resident install")
     }
@@ -414,7 +414,7 @@ fn resident_install_settles_held_at_staged_binding(d: Dir, c: Clock, r: Random, 
         fail("refused resident install changed the held run")
     }
     let _ = result.unwrap(install_resident(mut db, next, h, store_id, predecessor_version,
-        old_binding, fates, payload, record))
+        old_binding, fates, payload, record, 0u64))
     let installed = result.unwrap(activation_version(db))
     if installed != version + 1u64 || !triggers.stamped(fate_law_row(db, h.triggers, rows.b),
         new_binding) {
@@ -462,7 +462,7 @@ fn resident_install_releases_cold_held_run(d: Dir, c: Clock, r: Random, tasks: T
     let fates = fate.Fates(all: Some(Release), entries: list.new())
     let store_id = store.identity_words(db)
     let _ = result.unwrap(install_resident(mut db, next, h, store_id, predecessor_version,
-        old_binding, fates, payload, record))
+        old_binding, fates, payload, record, 0u64))
     let row = fate_law_row(db, h.triggers, rows.b)
     if result.unwrap(activation_version(db)) != version + 1u64 || !triggers.waiting(row) ||
         !triggers.stamped(row, new_binding) || triggers.attempts(row) != 2u64 {

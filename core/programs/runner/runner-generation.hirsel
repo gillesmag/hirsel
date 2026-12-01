@@ -150,7 +150,7 @@ fn switch_generation[G: send, H: shareable + inert + send](mut head: Head[G, H],
         return Ok(())
     }
     let installed = install_resident(mut head.db, next, head.h, expected, activation, predecessor,
-        fates, description, record)
+        fates, description, record, control.fields.witness)
     match take installed {
         Ok(version) => {
             let _ = channel.try_send(answer, Ok(version))
