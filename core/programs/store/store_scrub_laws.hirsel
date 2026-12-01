@@ -1446,7 +1446,7 @@ fn disk_test_scrub_repair_tiered_from_archive(d: Dir, c: Clock, r: Random, tasks
         seed += 1
         let sim = df_complete_expired_sim(tasks, c, seed)
         let outcome = archive_repair_case(d, sim, tasks, r, case)
-        let _ = bucket_law_report(take sim)
+        let _ = bucket_sim_report(take sim)
         outcome?
     }
     Ok(())
