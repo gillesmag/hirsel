@@ -5384,12 +5384,12 @@
       "wall_seconds": 2122
     },
     "place_recipe": {
-      "cpu_count": 4,
-      "cpu_seconds": 155.02,
-      "memory_kb": 2097152,
-      "pss_peak_kb": 1717581,
-      "samples": 1,
-      "wall_seconds": 129.798
+      "cpu_count": 2,
+      "cpu_seconds": 1816.8,
+      "memory_kb": 2555904,
+      "pss_peak_kb": 2116608,
+      "samples": 5,
+      "wall_seconds": 1732.8
     },
     "precheck": {
       "cpu_count": 1,
