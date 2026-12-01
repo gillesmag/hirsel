@@ -1,14 +1,14 @@
 // `configure` builds what an install and serving share; `serve` reads the
 // serving-only arguments and serves. A launch that only works on the store runs
 // `configure` and never `serve` (launch.md "Place activation").
-pub fn main[G: send, H: shareable + inert + send, S: send](_a: Args, process: Process,
+pub fn main[G: send, H: shareable + inert + send, S: send](a: Args, process: Process,
     errors: Stderr, tasks: Tasks, clock: Clock, place: StaticFn[fn(mut Registry[G, H]) -> Result[(),
     RegisterError]], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
     configure: scoped fn() -> Result[PlaceConfig[G, H, S], MainError] waits, serve: scoped fn(
     take PlaceConfig[G, H, S], take Receiver[()]) -> Result[Ended, MainError] waits) -> Result[(),
     Exit] waits {
     launch_with(launch_env(), place, clock, schema, scoped fn() -> Result[(), Exit] waits {
-        serve_place(process, errors, tasks, configure, serve)
+        serve_place(a, process, errors, tasks, configure, serve)
     })
 }
 
@@ -41,16 +41,20 @@ pub fn store_place[G: send, H: shareable + inert + send, S: send](process: Proce
     })
 }
 
-// `main` after its describe branch.
-fn serve_place[G: send, H: shareable + inert + send, S: send](process: Process, errors: Stderr,
-    tasks: Tasks, configure: scoped fn() -> Result[PlaceConfig[G, H, S], MainError] waits,
-    serve: scoped fn(take PlaceConfig[G, H, S], take Receiver[()]) -> Result[Ended,
-    MainError] waits) -> Result[(), Exit] waits {
+// `main` after its describe branch. A launcher's serving child gets no listener: it serves
+// through the Front stream of its serving startup, which `serve` receives on the config.
+fn serve_place[G: send, H: shareable + inert + send, S: send](a: Args, process: Process,
+    errors: Stderr, tasks: Tasks, configure: scoped fn() -> Result[PlaceConfig[G, H, S],
+    MainError] waits, serve: scoped fn(take PlaceConfig[G, H, S], take Receiver[()]) -> Result[
+    Ended, MainError] waits) -> Result[(), Exit] waits {
     let launch = launch_env()
     serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[Ended,
         MainError] waits {
-        let configured = configure()?
+        let mut configured = configure()?
         if !store_only(launch, configured.selection) {
+            if let Some(take startup) = serving_startup(a) ?=> Start {
+                configured.startup = Some(take startup)
+            }
             return serve(take configured, take stop)
         }
         let status = status_root() ?=> |cap| Start(hosting_shortage(cap))

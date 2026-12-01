@@ -51,7 +51,9 @@ across reconnects needs a binding that names the Caller.
 takes two callbacks. `configure` builds the `PlaceConfig` that an install and
 serving share. `serve` gets that config and a stop receiver, reads the arguments only
 serving needs (a listen address, allowed origins, ingress proxies), sets them on
-the config and serves it. A launch that only works on the store runs `configure`
+the config and serves it. When a launcher started the place to serve, the config
+`serve` gets already carries that launch's serving startup: the place serves through its
+Front stream and opens no listener of its own. A launch that only works on the store runs `configure`
 and never `serve`: an install, a store dry run, verify or repair, or a prepare. So
 `./place --hirsel-install` needs no serving arguments, and a missing one is still
 refused when the place starts to serve. A place that names its factory answers
