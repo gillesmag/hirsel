@@ -156,7 +156,7 @@ impl Ingress {
     /// Place reachable from every attached listener below `/place/<key>/`.
     pub(super) fn attach(
         &mut self,
-        listener: &TcpListener,
+        listener: Option<&TcpListener>,
         front: &UnixStream,
         generation: u64,
         owners: u64,

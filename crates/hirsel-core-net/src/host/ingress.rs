@@ -26,20 +26,21 @@ pub fn attach_record(receiver: [u8; 16], transfer: u64) -> [u8; ATTACH_LEN] {
     record
 }
 
-/// Send the listener and the Front end of the Place stream. WouldBlock leaves both
-/// with the launcher.
+/// Send the group's listener, when it has one, and the Front end of the Place stream. A
+/// group with no listener (a class child) is reached only by its Place route. WouldBlock
+/// leaves every right with the launcher.
 pub fn send_attachment(
     socket: &UnixDatagram,
     receiver: [u8; 16],
     transfer: u64,
-    listener: &TcpListener,
+    listener: Option<&TcpListener>,
     stream: &UnixStream,
 ) -> io::Result<()> {
-    rights::send(
-        socket,
-        &attach_record(receiver, transfer),
-        &[listener.as_fd(), stream.as_fd()],
-    )
+    let record = attach_record(receiver, transfer);
+    match listener {
+        Some(listener) => rights::send(socket, &record, &[listener.as_fd(), stream.as_fd()]),
+        None => rights::send(socket, &record, &[stream.as_fd()]),
+    }
 }
 
 /// `PPID:RIGHTS_FD:CONTROL_FD`, followed by `:EDGE_HTTPS_FD:EDGE_HTTP_FD` when the host
@@ -121,11 +122,11 @@ impl IngressStart {
         Ok(())
     }
 
-    /// Send one transfer's two rights. The caller never reuses a transfer number.
+    /// Send one transfer's rights. The caller never reuses a transfer number.
     pub fn attach(
         &self,
         transfer: u64,
-        listener: &TcpListener,
+        listener: Option<&TcpListener>,
         stream: &UnixStream,
     ) -> io::Result<()> {
         if !matches!(self.phase, Phase::Connected) {

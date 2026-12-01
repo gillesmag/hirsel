@@ -109,7 +109,7 @@ impl ChildSupervisor {
             unreachable!("attachable")
         };
         match ingress.attach(
-            &listener.socket,
+            listener.socket.as_ref().map(|s| &s.listener),
             stream,
             cut,
             GROUP_OWNERS,

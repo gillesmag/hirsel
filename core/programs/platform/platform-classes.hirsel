@@ -487,7 +487,7 @@ fn place_ensure_turn(mut h: Host, class: ClassId, key: Bytes, seed: Bytes) -> Re
     let made = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(class), store.copy_env(key), store.copy_env(seed),
-            store.copy_env(t)), fn(mut tx, env) -> Result[String, PlaceStop] {
+            store.copy_env(t)), fn(mut tx, env) -> Result[(String, GroupRow), PlaceStop] {
             let mut c = live_class(tx, env.3, env.0)?
             let recorded: Option[ClassImage] = clone(c.image)
             let Some(built) = recorded else {
@@ -525,17 +525,22 @@ fn place_ensure_turn(mut h: Host, class: ClassId, key: Bytes, seed: Bytes) -> Re
                 workdir: string.from(dir), author: hub.author, listen: string.new(), front: None,
                 store: take dir, memory: c.memory, assembly: clone(built.assembly),
                 activation: 0u64, args: list.new(), record: None)
-            let _ = place_refusal(add_group_rows(mut tx, env.3, spec, None, Some(clone(env.0)),
+            let g = place_refusal(add_group_rows(mut tx, env.3, spec, None, Some(clone(env.0)),
                 None))?
             c.count += 1u32
             place_store(store.put(mut tx, env.3 .classes, env.0, c))?
             place_store(store.put(mut tx, env.3 .class_children, at, ChildRow(key: clone(env.1),
                 seed: clone(env.2), digest: take digest)))?
-            Ok(take place)
+            Ok((take place, g))
         })
     }
+    // The child's Bind names no listener: its Place route is its way in from this commit.
     match place_decided(mut h, take made) {
-        Ok(take place) => Ok((PlaceCreated(take place), list.new())),
+        Ok((take place, g)) => {
+            let mut out: List[launcher.Request] = list.new()
+            list.push(mut out, bind_request(place, g))
+            Ok((PlaceCreated(take place), take out))
+        },
         Error(Already(take place)) => Ok((PlaceExists(take place), list.new())),
         Error(Declined(take why)) => Error(take why),
     }

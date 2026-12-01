@@ -55,13 +55,34 @@ enum WatchTarget {
 }
 
 struct Listening {
-    watch: Watch,
-    socket: TcpListener,
+    /// None for a group with no listener (a class child): its only way in is its Place
+    /// route, and its wake causes come from the Front.
+    socket: Option<Socket>,
     /// The host has been told this listener is readable, by `Arrived`, an inventory or an
     /// end's sample; the watch stays off until a serving child has run again.
     reported: bool,
     retiring: bool,
     selected: Option<u64>,
+}
+
+struct Socket {
+    watch: Watch,
+    listener: TcpListener,
+}
+
+impl Socket {
+    fn disarm(&mut self) {
+        let _ = self.watch.set(NONE);
+    }
+}
+
+impl Listening {
+    /// A connection waits in the backlog.
+    fn readable(&self) -> bool {
+        self.socket
+            .as_ref()
+            .is_some_and(|s| readable(s.listener.as_raw_fd()))
+    }
 }
 
 struct Process {
@@ -170,9 +191,11 @@ impl ChildSupervisor {
 
     fn sync_listener_watch(&mut self, group: &Group) -> io::Result<()> {
         let serving = self.group_serving_count(group) > 0;
-        if let Some(listener) = self.listeners.get_mut(group) {
+        if let Some(listener) = self.listeners.get_mut(group)
+            && let Some(socket) = &mut listener.socket
+        {
             let cold = !listener.reported && !listener.retiring && !serving;
-            listener.watch.set(if cold { READ } else { NONE })?;
+            socket.watch.set(if cold { READ } else { NONE })?;
         }
         Ok(())
     }
@@ -217,38 +240,43 @@ impl ChildSupervisor {
         if self.group_live_count(&group) > 0 {
             return Event::BindFailed(group, "the group has live children".into());
         }
-        match TcpListener::bind(address) {
-            Ok(socket) => {
-                let mut watch = poll.watch(socket.as_raw_fd());
-                let token = watch.token();
-                if let Err(error) = watch.set(READ) {
-                    return Event::BindFailed(group, error.to_string());
-                }
-                self.listener_by_name
-                    .insert(group.name.clone(), group.clone());
-                self.tokens
-                    .insert(token, WatchTarget::Listener(group.clone()));
-                self.listeners.insert(
-                    group.clone(),
-                    Listening {
-                        watch,
-                        socket,
-                        reported: false,
-                        retiring: false,
-                        selected: None,
-                    },
-                );
-                Event::Bound(group)
+        // An empty address binds no listener: the group is reached by its Place route.
+        let socket = if address.is_empty() {
+            None
+        } else {
+            let listener = match TcpListener::bind(address) {
+                Ok(listener) => listener,
+                Err(error) => return Event::BindFailed(group, error.to_string()),
+            };
+            let mut watch = poll.watch(listener.as_raw_fd());
+            if let Err(error) = watch.set(READ) {
+                return Event::BindFailed(group, error.to_string());
             }
-            Err(error) => Event::BindFailed(group, error.to_string()),
-        }
+            self.tokens
+                .insert(watch.token(), WatchTarget::Listener(group.clone()));
+            Some(Socket { watch, listener })
+        };
+        self.listener_by_name
+            .insert(group.name.clone(), group.clone());
+        self.listeners.insert(
+            group.clone(),
+            Listening {
+                socket,
+                reported: false,
+                retiring: false,
+                selected: None,
+            },
+        );
+        Event::Bound(group)
     }
 
     pub(super) fn close(&mut self, group: Group) -> Event {
         self.withdraw_front(&group);
         if let Some(listener) = self.listeners.remove(&group) {
             self.listener_by_name.remove(&group.name);
-            self.tokens.remove(&listener.watch.token());
+            if let Some(socket) = &listener.socket {
+                self.tokens.remove(&socket.watch.token());
+            }
             drop(listener);
         }
         Event::Closed(group)
@@ -257,7 +285,9 @@ impl ChildSupervisor {
     pub(super) fn retire(&mut self, group: &Group, notices: &mut Vec<ChildNotice>) {
         if let Some(listener) = self.listeners.get_mut(group) {
             listener.retiring = true;
-            let _ = listener.watch.set(NONE);
+            if let Some(socket) = &mut listener.socket {
+                socket.disarm();
+            }
         }
         self.withdraw_front(group);
         self.check_retired(group, notices);
@@ -632,9 +662,11 @@ impl ChildSupervisor {
         let mut cold = Vec::new();
         for (group, listener) in &mut self.listeners {
             let serving = self.group_serving.get(group).copied().unwrap_or(0) > 0;
-            if !serving && readable(listener.socket.as_raw_fd()) {
+            if !serving && listener.readable() {
                 listener.reported = true;
-                let _ = listener.watch.set(NONE);
+                if let Some(socket) = &mut listener.socket {
+                    socket.disarm();
+                }
                 cold.push(group.clone());
             }
         }
@@ -710,13 +742,11 @@ impl ChildSupervisor {
         for group in arrivals {
             let serving = self.group_serving_count(&group) > 0;
             let arrived = self.listeners.get_mut(&group).is_some_and(|listener| {
-                if !listener.reported
-                    && !listener.retiring
-                    && !serving
-                    && readable(listener.socket.as_raw_fd())
-                {
+                if !listener.reported && !listener.retiring && !serving && listener.readable() {
                     listener.reported = true;
-                    let _ = listener.watch.set(NONE);
+                    if let Some(socket) = &mut listener.socket {
+                        socket.disarm();
+                    }
                     true
                 } else {
                     false
@@ -879,7 +909,7 @@ impl ChildSupervisor {
         if let Role::Serving(_) = child.role
             && let Some(listener) = self.listeners.get_mut(&child.group)
         {
-            sample = readable(listener.socket.as_raw_fd());
+            sample = listener.readable();
             listener.reported = sample;
         }
         let end = End {
@@ -913,7 +943,7 @@ impl ChildSupervisor {
     pub(super) fn listener_addr(&self, group: &Group) -> Option<std::net::SocketAddr> {
         self.listeners
             .get(group)
-            .and_then(|l| l.socket.local_addr().ok())
+            .and_then(|l| l.socket.as_ref()?.listener.local_addr().ok())
     }
 
     #[cfg(test)]

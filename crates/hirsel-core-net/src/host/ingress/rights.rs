@@ -21,10 +21,14 @@ pub fn send(socket: &UnixDatagram, record: &[u8], rights: &[BorrowedFd<'_>]) -> 
             false => Err(invalid()),
         };
     }
-    let [listener, stream] = rights else {
+    if rights.len() > 2 {
         return Err(invalid());
-    };
-    let fds = [listener.as_raw_fd(), stream.as_raw_fd()];
+    }
+    let mut fds: [RawFd; 2] = [-1; 2];
+    for (slot, right) in fds.iter_mut().zip(rights) {
+        *slot = right.as_raw_fd();
+    }
+    let fds = &fds[..rights.len()];
     let mut control = [0u64; 8];
     let mut data = libc::iovec {
         iov_base: record.as_ptr().cast_mut().cast(),
@@ -36,7 +40,7 @@ pub fn send(socket: &UnixDatagram, record: &[u8], rights: &[BorrowedFd<'_>]) -> 
         msg.msg_iov = &raw mut data;
         msg.msg_iovlen = 1;
         msg.msg_control = control.as_mut_ptr().cast();
-        let bytes = size_of_val(&fds) as u32;
+        let bytes = size_of_val(fds) as u32;
         msg.msg_controllen = libc::CMSG_SPACE(bytes) as _;
         assert!(msg.msg_controllen as usize <= size_of_val(&control));
         let header = libc::CMSG_FIRSTHDR(&msg);

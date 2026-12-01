@@ -1406,10 +1406,7 @@ fn binds(h: Host, mut out: List[launcher.Request]) waits {
     }
     let mut rows = take scanned
     while let Ok(Some((name, g))) = store.next(read_handle, mut rows) {
-        // A class child has no listener (launch.md "Front route").
-        if is_none(g.class) {
-            list.push(mut out, bind_request(name, g))
-        }
+        list.push(mut out, bind_request(name, g))
     }
 }
 

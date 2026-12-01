@@ -2814,7 +2814,9 @@ so keeping it is caching, not state. Its operations are these:
 
 `hirsel launcher --control SOCKET --state DIR --set host.lifecycle=MODE` serves the control
 session of RUNNER-SPEC §14.5 (`host.lifecycle` is required). It holds the launcher lock and the groups' listeners, starts
-children, and collects unused objects. `Bind` names the group and its listener address.
+children, and collects unused objects. `Bind` names the group and its listener address. An
+empty address binds no listener: a class child is bound so, from the turn that commits it,
+and its only way in is its Place route ("Front route").
 `Start` selects
 the child's mode, and a serving `Start` may name a recording (its 16-byte recording ID
 and destination). The child receives the destination as `HIRSEL_RECORD` and the ID as
@@ -3067,8 +3069,9 @@ rights are Net sockets, so only a live run of an image granted Net answers. Any 
 image leaves the challenge unanswered and receives no right.
 
 One transfer is one datagram: version 1, kind 1, the receiver number and a 64-bit
-transfer number, with exactly two rights in this order: a duplicate of the group's
-listening TCP socket and the Front end of one serving child's connected Unix stream.
+transfer number, with these rights in this order: a duplicate of the group's
+listening TCP socket, absent for a group with no listener, and the Front end of one serving
+child's connected Unix stream. A group with no listener needs a key in its `Attach`.
 The launcher never reuses a transfer number on a receiver. The runtime gives Runner a
 listener only for a transfer newer than every earlier one, and the Place stream only
 after that listener. It receives every right close-on-exec and closes every delivered

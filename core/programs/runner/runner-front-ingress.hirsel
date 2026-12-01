@@ -191,8 +191,10 @@ type ClientWriteOrder: send = WriteFrame(u64, Bytes) | RefuseHead(u16, Sender[()
 type FrontArrival: send = NetworkClient(Socket, Addr, bool) | LocalClient(std.wsock.Dial,
     std.wsock.Config) | EdgeClient(ReadHalf, WriteHalf, Addr)
 
+// A group with no listener (a class child) accepts nothing of its own: its connections
+// arrive through the directory's Place route as relayed legs.
 type FrontIntake: send = NetworkListener(Listener) | ProvidedListener(Listener) | LocalDials(Inbox[
-    std.wsock.Dial], std.wsock.Config)
+    std.wsock.Dial], std.wsock.Config) | RoutedOnly
 
 type FrontEvent: send = AcceptedClient(FrontArrival, u64) | HandedClient(FrontArrival, u64)
     | ListenerEnded | AcceptInterrupted | BeginExchange(u64, FrontHead) | ReadPart(u64, Bytes)
@@ -250,6 +252,7 @@ fn release_front_listener(take intake: FrontIntake, reply: Sender[Listener]) {
             let _ = channel.try_send(reply, take listener)
         },
         LocalDials(..) => {},
+        RoutedOnly => {},
     }
 }
 
@@ -1090,8 +1093,8 @@ fn front_accept(take job: FrontAcceptJob) waits {
         events: take events) = take job
     let mut intake = take held
     while let Ok(take permit) = channel.receive(permits) {
-        let until = match take permit {
-            AcceptAt(at) => At(interrupt, at),
+        let (until, at) = match take permit {
+            AcceptAt(at) => (At(interrupt, at), at),
             ReleaseListener(take reply) => {
                 release_front_listener(take intake, reply)
                 let _ = channel.send(events, ListenerReleased)
@@ -1116,6 +1119,10 @@ fn front_accept(take job: FrontAcceptJob) waits {
                     clock)),
                 Error(Empty) => AcceptInterrupted,
                 Error(_) => break,
+            },
+            RoutedOnly => {
+                host.sleep_until(interrupt, at)
+                AcceptInterrupted
             },
         }
         if let Error(_) = channel.send(events, take arrival_event) {
@@ -1461,13 +1468,17 @@ fn local_front_group(take intake: FrontIntake, take link: FrontLink, tasks: Task
 }
 
 /// Enter the ingress Unit with the listener and connected Place stream supplied by its host.
-pub fn serve_front_group(take listener: Listener, take place: Socket, tasks: Tasks, clock: Clock,
-    take config: std.http.Config, generation: u64, funding: FrontFunding,
+pub fn serve_front_group(take listener: Option[Listener], take place: Socket, tasks: Tasks,
+    clock: Clock, take config: std.http.Config, generation: u64, funding: FrontFunding,
     take commands: FrontMailbox, take routing: Option[FrontRouting]) -> Result[(), NetError] waits {
-    run_front_group(NetworkListener(take listener), Connected(take place), tasks, clock,
-        take config, GroupLimits(generation, frame: funding.frame_limit,
-        reader_bytes: funding.reader_bytes, writer_bytes: funding.writer_bytes, scratch: 4u64 *
-        funding.frame_limit), Some(take commands), take routing)
+    let intake = match take listener {
+        Some(take held) => NetworkListener(take held),
+        None => RoutedOnly,
+    }
+    run_front_group(take intake, Connected(take place), tasks, clock, take config, GroupLimits(
+        generation, frame: funding.frame_limit, reader_bytes: funding.reader_bytes,
+        writer_bytes: funding.writer_bytes, scratch: 4u64 * funding.frame_limit), Some(
+        take commands), take routing)
 }
 
 // One extra open can receive a refusal while the Wire owners occupy every slot.

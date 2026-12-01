@@ -143,7 +143,7 @@ impl DevIngress {
                 }
                 None => {
                     sent = Some(self.ingress.attach(
-                        listener,
+                        Some(listener),
                         &front,
                         generation,
                         GROUP_OWNERS,

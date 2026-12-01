@@ -44,8 +44,9 @@ fn refused_attachment_releases_both_rights_and_preserves_the_backlog() {
     assert!(receive_attachment(&rx, [7; 16], 2).is_err());
     closed(peer);
     let (stream, _) = UnixStream::pair().unwrap();
-    send_attachment(&tx, [7; 16], 2, &listener, &stream).unwrap();
+    send_attachment(&tx, [7; 16], 2, Some(&listener), &stream).unwrap();
     let (received, _) = receive_attachment(&rx, [7; 16], 2).unwrap();
+    let received = received.unwrap();
     received.set_nonblocking(true).unwrap();
     assert!(received.accept().is_ok());
     drop(received);
@@ -66,7 +67,7 @@ fn each_right_is_taken_once_and_a_retired_transfer_is_refused() {
     let mut receiver = bootstrap::Receiver::connected(rx, [1; 16]);
     let offer = |transfer| {
         let (stream, peer) = UnixStream::pair().unwrap();
-        send_attachment(&tx, [1; 16], transfer, &listener, &stream).unwrap();
+        send_attachment(&tx, [1; 16], transfer, Some(&listener), &stream).unwrap();
         peer
     };
     // No datagram has arrived: the Place stream cannot precede its listener.

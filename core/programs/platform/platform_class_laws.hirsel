@@ -99,15 +99,9 @@ fn has_group(r: Rig, name: String) -> bool waits {
     }
 }
 
-// Starts the child `place` for real: the launcher takes a listener for it, as it holds one
-// for every group it starts, and an operator wake starts its first generation.
+// Starts the child `place` for real: `ensure` bound it with no listener, and an operator
+// wake starts its first generation.
 fn start_child(mut r: Rig, place: String) -> launcher.Child waits {
-    let Ok(Some(g)) = group_row(r.h, place) else {
-        fail("class law: the child has no row")
-    }
-    let mut bind: List[launcher.Request] = list.new()
-    list.push(mut bind, Bind(group_of(place, g.incarnation), string.new()))
-    pump(mut r, take bind)
     op_wake(mut r, place)
     expect(is_dirty(r, place, 1u64), "class law: the child did not start")
     last(r, place)
@@ -207,5 +201,74 @@ fn class_gone_is_final(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(is_gone(ensure_of(mut again, "r-2", "seed-a")), "remove: a drained key came back")
     expect(is_dirty(again, PLACE_R2, 1u64) == false && listed(again, None, 10u32) ==
         "r-3=\(PLACE_R3)", "remove: the drain changed the class's other child")
+    Ok(())
+}
+
+// Whether the launcher was asked, from `from` on, to bind `place` with no listener, or
+// with `withdraw` to retire or close it: the requests that start and end its Place route.
+fn asked_route(r: Rig, from: u64, place: String, withdraw: bool) -> bool {
+    for i in from .. list.len(r.asked) {
+        let hit = match r.asked[i] {
+            Bind(g, listen) => !withdraw && g.name == place && listen == "",
+            Retire(g) => withdraw && g.name == place,
+            Close(g) => withdraw && g.name == place,
+            _ => false,
+        }
+        if hit {
+            return true
+        }
+    }
+    false
+}
+
+// L5 route events (launch.md "Front route"): a class child's Place route exists from the
+// commit that creates it and ends at the commit that marks it retiring. `ensure` binds the
+// child with no listener in its own turn; a request for the cold child wakes it; a template
+// cutover leaves a cold child's route in place; `remove` withdraws a live child's route as
+// it marks it retiring and a cold one's as it removes it, and both keys then answer as
+// never registered (404), never unwakeable (503).
+@test
+fn class_route_follows_the_child_commits(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = class_rig(c, rnd, 3u32)
+    let at = list.len(r.asked)
+    expect(is_created(ensure_of(mut r, "r-1", "seed-a"), PLACE_R1) && asked_route(r, at, PLACE_R1,
+        false), "L5: ensure did not bind the child with no listener in its own turn")
+    expect(found_waking(sought_as(mut r, PLACE_R1)) && gens(r, PLACE_R1) == one(1u64),
+        "L5: a request for a cold child did not wake it")
+    expect(is_created(ensure_of(mut r, "r-3", "seed-a"), PLACE_R3), "L5: no cold child")
+    // The Hub's release changes the class template: the host writes the new line and image.
+    let cut = {
+        let t = view r.h.t
+        let line = ClassLine(template: FixedTemplate(bytes_of(32u64, 31u8)), grants: list.new(),
+            children: 3u32, memory: None, retire: Keep, prefix: "places")
+        store.run(mut r.h.db, None, (store.copy_env(line), store.copy_env(t)), fn(mut tx, env) ->
+            Result[(), Refused] {
+            class_put(mut tx, env.1, repos(), env.0, bytes_of(32u64, 0u8), Some(ClassImage(
+                assembly: bytes_of(32u64, 32u8), executor: Packed)))
+        })
+    }
+    let _ = must(decided(mut r.h, take cut), "template cutover")
+    let _ = must(synced(mut r.h), "template sync")
+    let after_cut = list.len(r.asked)
+    expect(found_waking(sought_as(mut r, PLACE_R3)) && gens(r, PLACE_R3) == one(1u64) &&
+        !asked_route(r, after_cut, PLACE_R3, true),
+        "L5: a template cutover ended a cold child's route")
+    let waking = last(r, PLACE_R3)
+    finish(mut r, waking, Code(0i32), None)
+    let at_remove = list.len(r.asked)
+    let Ok(take closing) = place_remove(mut r.h, repos(), string.as_bytes("r-3")) else {
+        fail("L5: a cold child was not removed")
+    }
+    pump(mut r, take closing)
+    expect(asked_route(r, at_remove, PLACE_R3, true) && found_unregistered(sought_as(mut r,
+        PLACE_R3)), "L5: a removed cold child's route did not end as one never registered")
+    let at_retire = list.len(r.asked)
+    let Ok(take draining) = place_remove(mut r.h, repos(), string.as_bytes("r-1")) else {
+        fail("L5: a live child was not marked retiring")
+    }
+    pump(mut r, take draining)
+    expect(asked_route(r, at_retire, PLACE_R1, true) && has_group(r, PLACE_R1) &&
+        found_unregistered(sought_as(mut r, PLACE_R1)),
+        "L5: a retiring child's route did not end at the commit that marks it retiring")
     Ok(())
 }

@@ -36,7 +36,8 @@ impl Receiver {
     }
 
     /// Role 0 is the control session, role 1 the listener of a transfer newer than every
-    /// earlier one, role 2 the Place stream that arrived with that listener, role 3 the
+    /// earlier one (none for a group with no listener, whose stream it still receives),
+    /// role 2 the Place stream that arrived with that transfer, role 3 the
     /// shared listener for 443 (`transfer` 0) or 80 (`transfer` 1). Each is taken once. A
     /// datagram for any other receiver or transfer is consumed and closed.
     pub fn take(&mut self, transfer: u64, role: u64) -> Option<OwnedFd> {
@@ -49,11 +50,13 @@ impl Receiver {
                 self.place = None;
                 let (listener, stream) =
                     super::receive_attachment(&self.socket, self.nonce, transfer).ok()?;
-                listener.set_nonblocking(true).ok()?;
+                if let Some(listener) = &listener {
+                    listener.set_nonblocking(true).ok()?;
+                }
                 stream.set_nonblocking(true).ok()?;
                 self.latest = Some(transfer);
                 self.place = Some((transfer, stream));
-                Some(listener.into())
+                listener.map(Into::into)
             }
             2 => match self.place.take() {
                 Some((held, stream)) if held == transfer => Some(stream.into()),
