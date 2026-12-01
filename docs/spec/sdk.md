@@ -52,7 +52,8 @@ runs a session. `submit` takes a command, and `frame(&budget)` does one frame's 
 blocking: it takes what the connection has and pulls at most one unit, so a render loop can own
 the session. `release(page)` returns the held page. `next` and `wait` are the blocking forms
 for a host without a frame loop. The driver allocates its session storage and page slots at
-`Open`.
+`Open`. A room `Send` with no [send credit](../../core/programs/runner/RUNNER-SPEC.md#send-credit)
+left is refused with `Capacity` and not written. The host submits it again after a later frame.
 
 The Rust profile is session-memory and Live. `Open` refuses `CrashDurable` with
 `CapabilityUnavailable`. The built-in transport is a `ws://` WebSocket. A host that needs TLS or

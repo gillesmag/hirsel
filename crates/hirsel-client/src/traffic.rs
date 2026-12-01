@@ -189,6 +189,9 @@ impl ClientState {
                     self.enqueue(Publication::Ended(end), bytes, 0, effects)?;
                 }
             }
+            (Phase::Ready, Frame::SendCredit(total)) => {
+                self.send_credit = self.send_credit.max(total);
+            }
             (Phase::Ready, Frame::Live(mut parts)) => {
                 let mut failed = None;
                 parts.retain_mut(|part| {
@@ -659,6 +662,7 @@ impl ClientState {
             Some(code).filter(|code| from_peer && ![0, 1005, 1006, 1015].contains(code));
         self.attempt = None;
         self.in_flight.clear();
+        (self.send_credit, self.sends) = (0, 0);
         if [1002, 1003, 1007, 1009].contains(&code) {
             self.end(EndReason::Malformed, effects, Vec::new());
             return Ok(());

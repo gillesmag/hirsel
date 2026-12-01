@@ -131,6 +131,34 @@ pub fn empty_part(sub: u32, kind: PartKind) -> Part {
     }
 }
 
+/// RUNNER-SPEC section 4 "Send credit": the Runner closes a session with 1002 for a `Send` it
+/// holds no credit for, so the kernel writes one only while its count is below the newest total.
+pub fn room_send_credit() -> Law {
+    let (want, place) = room_place();
+    let mut peer = Peer::new(place);
+    let wire = room_subscribe(&mut peer, &want)?;
+    peer.received(Frame::Live(vec![empty_part(wire, PartKind::Complete(Some(1)))]))?;
+    peer.page()?;
+    let sent = |peer: &Peer| -> Vec<Vec<u8>> {
+        let sends = peer.sends.iter().filter_map(|frame| match frame {
+            Frame::Send(_, _, message) => Some(message.clone()),
+            _ => None,
+        });
+        sends.collect()
+    };
+    let send = |peer: &mut Peer, byte: u8| peer.host(HostCommand::Send(90, None, vec![byte])).is_ok();
+    require(!send(&mut peer, 1) && sent(&peer).is_empty(), "Send before any credit was written")?;
+    peer.received(Frame::SendCredit(1))?;
+    require(send(&mut peer, 2) && !send(&mut peer, 3), "one credit did not carry exactly one Send")?;
+    // A total the kernel has already seen, or an older one, returns nothing.
+    peer.received(Frame::SendCredit(1))?;
+    peer.received(Frame::SendCredit(0))?;
+    require(!send(&mut peer, 4), "a repeated total carried a Send")?;
+    peer.received(Frame::SendCredit(2))?;
+    require(send(&mut peer, 5), "a raised total did not carry a Send")?;
+    require(sent(&peer) == [vec![2], vec![5]], "Send frames written under credit")
+}
+
 pub fn room_full(file: &Path) -> Law {
     let (want, place) = room_place();
     for test in Json::read(file).list() {

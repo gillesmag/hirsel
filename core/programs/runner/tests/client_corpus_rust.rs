@@ -827,6 +827,8 @@ fn run(args: &[String]) -> Law {
     println!("PASS room_grant_transitions");
     room_full(&beside("client-room-full.json"))?;
     println!("PASS room_full");
+    room_send_credit()?;
+    println!("PASS room_send_credit");
     room_playout(&beside("client-room-playout.json"))?;
     println!("PASS room_playout");
     if let Some(url) = args.get(3) {

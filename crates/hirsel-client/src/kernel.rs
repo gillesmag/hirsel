@@ -187,6 +187,9 @@ pub struct ClientState {
     frame_limit: usize,
     handshake_refusal: Option<HandshakeRefusal>,
     last_close_code: Option<u32>,
+    /// The room `Send` frames this connection may have written, and those it has.
+    send_credit: u64,
+    sends: u64,
     /// Every intent's marks as the running step found them.
     undo: Vec<Marks>,
 }
@@ -226,6 +229,8 @@ impl ClientState {
             frame_limit: 262_144,
             handshake_refusal: None,
             last_close_code: None,
+            send_credit: 0,
+            sends: 0,
             undo: Vec::new(),
         }
     }
@@ -618,6 +623,10 @@ impl ClientState {
                             return refuse(EndReason::Malformed);
                         };
                         validate(&message)?;
+                        if self.sends >= self.send_credit {
+                            return over(message.len() as u64, 1);
+                        }
+                        self.sends += 1;
                         self.send(Frame::Send(wire, peer, message), effects);
                     }
                     _ => {}
