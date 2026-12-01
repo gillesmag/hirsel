@@ -12,6 +12,6 @@ CPUQuota=600%
 Environment=TMPDIR=/dev/shm/hirsel-canary
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
-TimeoutStartSec=40min
+TimeoutStartSec=90min
 ExecStart=/usr/bin/python3 %h/.local/share/hirsel-canary/checkout/tools/toolchain-dist/canary tick
 ExecStopPost=/bin/rm -rf /dev/shm/hirsel-canary
