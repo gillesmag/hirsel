@@ -65,8 +65,18 @@ pub fn read_snapshot_collection_page[K, V, R: shareable + send](r: ReaderState, 
                         if full {
                             return Ok(PageLimit)
                         }
-                        let row = tiered_snapshot_row(attempt, visible, data, decoder, key, raw,
-                            remaining, decode)?
+                        let resolved = tiered_snapshot_row(attempt, visible, data, decoder, key,
+                            raw, remaining, decode)
+                        // A missed Cold primary demands the primaries of the
+                        // index rows the attempt can see with it (§13.3
+                        // "Batched index primaries").
+                        if let Error(Missed) = view resolved {
+                            if tiered_owner {
+                                gather_snapshot_index(attempt, visible, data, edge, source,
+                                    tiered_rows, edits, key, high, decoder, decode)?
+                            }
+                        }
+                        let row = (take resolved)?
                         Ok(snapshot_page_step(take key, take row))
                     })
                 })

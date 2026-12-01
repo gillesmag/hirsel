@@ -326,25 +326,6 @@ pub fn tx_tiered_index_row[K, V, R: shareable + send](tiered: IndexTieredView, r
     read.finish_row(r, take k, primary, value, None, decode, seen)
 }
 
-// Opens an index walk's batch (§13.3 "Batched index primaries") after a
-// primary read returned `Missed`: true when the attempt latched a miss and
-// the batch may resolve more primaries.
-fn index_gather_open(attempt: core.Cell[pager.TieredTouchSet]) -> bool {
-    if !pager.tiered_stopped(attempt) {
-        return false
-    }
-    pager.tiered_gather(attempt, true)
-    if pager.tiered_blocked(attempt) {
-        pager.tiered_gather(attempt, false)
-        return false
-    }
-    true
-}
-
-fn ignore_seen(observed: Bytes) -> Result[(), types.Failure] {
-    Ok(())
-}
-
 // After a Hot index's walk misses a Cold primary, resolves the primaries of
 // the entries left in the index leaf and the attempt's sibling window of
 // leaves beyond it, so each later miss joins the latched one's demand. The
@@ -355,28 +336,10 @@ pub fn gather_index_page[K, V, R: shareable + send](mut walk: page_layout.Cursor
     let Some(attempt) = tiered.attempt else {
         return
     }
-    if !index_gather_open(attempt) {
-        return
-    }
-    let window = pager.tiered_sibling_window(attempt)
-    let mut leaves = 0u64
-    // Unbounded: walks the leaf and its window until the batch ends.
-    while !pager.tiered_blocked(attempt) forever {
-        if page_layout.cursor_leaf_spent(walk) {
-            if leaves == window {
-                break
-            }
-            leaves += 1
-        }
-        let stepped = page_layout.cursor_read(mut walk, scoped fn(suffix: Bytes, raw: Bytes) {
-            let key = pages.collection_row_key(leading, suffix)
-            let _ = tx_tiered_index_row(tiered, decoder, data, key, raw, decode, ignore_seen)
-        })
-        if let None = stepped {
-            break
-        }
-    }
-    pager.tiered_gather(attempt, false)
+    read.gather_index_leaves(attempt, mut walk, scoped fn(suffix: Bytes, raw: Bytes) {
+        let key = pages.collection_row_key(leading, suffix)
+        let _ = tx_tiered_index_row(tiered, decoder, data, key, raw, decode, read.ignore_seen)
+    })
 }
 
 // After a Tiered index's walk misses a Cold primary, resolves the primaries
@@ -389,7 +352,7 @@ pub fn gather_index_tiered[K, V, R: shareable + send](tree: pages.PageTree, cont
     let Some(attempt) = context.attempt else {
         return Ok(())
     }
-    if !index_gather_open(attempt) {
+    if !read.index_gather_open(attempt) {
         return Ok(())
     }
     let tiered = index_tiered_view(context)
@@ -401,7 +364,7 @@ pub fn gather_index_tiered[K, V, R: shareable + send](tree: pages.PageTree, cont
             Ok(Some(take row)) => take row,
             _ => break,
         }
-        let _ = tx_tiered_index_row(tiered, decoder, tree, found, raw, decode, ignore_seen)
+        let _ = tx_tiered_index_row(tiered, decoder, tree, found, raw, decode, read.ignore_seen)
         let mut after = take found
         list.push(mut after, 0u8)
         low = take after

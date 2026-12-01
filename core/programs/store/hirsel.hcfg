@@ -694,6 +694,7 @@ pkg_v1.Package(
             ("store@1/store/test_tx_scan_sibling_window", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_fetch_many_blob_values_rerun_once", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_index_walk_cold_primaries_rerun_once", TestRun(root_limit: Some(268435456))),
+            ("store@1/store/test_snapshot_index_page_cold_primaries_rerun_once", TestRun(root_limit: Some(268435456))),
             ("store@1/store/test_l87_queue_rows_move_as_roots", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_l87_queue_rows_move_as_roots_refused_cut", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_l87_queue_rows_move_as_roots_crash_before_rename", TestRun(root_limit: Some(536870912))),

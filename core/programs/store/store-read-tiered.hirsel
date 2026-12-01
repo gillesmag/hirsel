@@ -174,9 +174,7 @@ pub fn tiered_snapshot_row[K, V, R: shareable + send](attempt: core.Cell[pager.T
     decoder: RowDecoder[K, R], row_key: Bytes, raw: Bytes, remaining: Option[u64], decode: fn(R,
     u32, Bytes) -> Result[V, types.Failure]) -> Result[Option[((K, V), u64)], types.Failure] {
     let (take key, take owner) = decode_row_key(decoder, row_key, raw)?
-    let keep = fn(observed: Bytes) -> Result[(), types.Failure] {
-        Ok(())
-    }
+    let keep = ignore_seen
     if let Some(primary) = view owner {
         let Some((edge, descriptor)) = page_layout.collection_slot(tree.root, list.slice(primary, 0,
             4)) else {
@@ -194,6 +192,93 @@ pub fn tiered_snapshot_row[K, V, R: shareable + send](attempt: core.Cell[pager.T
     } else {
         finish_row(decoder, take key, row_key, raw, remaining, decode, keep)
     }
+}
+
+// Opens an index walk's batch (§13.3 "Batched index primaries") after a
+// primary read returned `Missed`: true when the attempt latched a miss and
+// the batch may resolve more primaries.
+pub fn index_gather_open(attempt: core.Cell[pager.TieredTouchSet]) -> bool {
+    if !pager.tiered_stopped(attempt) {
+        return false
+    }
+    pager.tiered_gather(attempt, true)
+    if pager.tiered_blocked(attempt) {
+        pager.tiered_gather(attempt, false)
+        return false
+    }
+    true
+}
+
+pub fn ignore_seen(observed: Bytes) -> Result[(), types.Failure] {
+    Ok(())
+}
+
+// Opens the batch and hands `resolve` each entry left in a Hot index leaf
+// and in the attempt's sibling window of leaves beyond it, until the batch
+// ends.
+pub fn gather_index_leaves(attempt: core.Cell[pager.TieredTouchSet], mut walk: page_layout.Cursor,
+    resolve: scoped[view] fn(Bytes, Bytes)) {
+    if !index_gather_open(attempt) {
+        return
+    }
+    let window = pager.tiered_sibling_window(attempt)
+    let mut leaves = 0u64
+    // Unbounded: walks the leaf and its window until the batch ends.
+    while !pager.tiered_blocked(attempt) forever {
+        if page_layout.cursor_leaf_spent(walk) {
+            if leaves == window {
+                break
+            }
+            leaves += 1
+        }
+        if let None = page_layout.cursor_read(mut walk, resolve) {
+            break
+        }
+    }
+    pager.tiered_gather(attempt, false)
+}
+
+// After a snapshot index page misses a Cold primary, resolves the primaries
+// of the index rows after `key` that the attempt can see: a Hot index's leaf
+// and sibling window, or a Tiered index's rows up to the first index page
+// the attempt does not hold. The rows are discarded with the attempt.
+pub fn gather_snapshot_index[K, V, R: shareable + send](attempt: core.Cell[pager.TieredTouchSet],
+    visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]], tree: pages.PageTree,
+    edge: page_layout.Slot, source: u32, tiered_rows: bool, overlay: Option[View[Arc[
+    pages.ReplayOverlay]]], key: Bytes, high: Bytes, decoder: RowDecoder[K, R], decode: fn(R, u32,
+    Bytes) -> Result[V, types.Failure]) -> Result[(), types.Failure] {
+    let mut low = types.copied(key)?
+    list.push(mut low, 0u8)
+    if !tiered_rows {
+        let (take opened, _) = open_index_cursor(tree, source, low, high)?
+        let Some(take cursor) = take opened else {
+            return Ok(())
+        }
+        let pages.CollectionCursor(walk: take walk, leading: take leading) = take cursor
+        let mut entries = take walk
+        gather_index_leaves(attempt, mut entries, scoped fn(suffix: Bytes, raw: Bytes) {
+            let row_key = pages.collection_row_key(leading, suffix)
+            let _ = tiered_snapshot_row(attempt, visible, tree, decoder, row_key, raw, None, decode)
+        })
+        return Ok(())
+    }
+    if !index_gather_open(attempt) {
+        return Ok(())
+    }
+    // Unbounded: walks the held index rows until the batch ends.
+    while !pager.tiered_blocked(attempt) forever {
+        let (take found, take raw) = match pager.tiered_scan_row(attempt, visible, edge, source,
+            overlay, low, high, false) {
+            Ok(Some(take row)) => take row,
+            _ => break,
+        }
+        let _ = tiered_snapshot_row(attempt, visible, tree, decoder, found, raw, None, decode)
+        let mut after = take found
+        list.push(mut after, 0u8)
+        low = take after
+    }
+    pager.tiered_gather(attempt, false)
+    Ok(())
 }
 
 pub fn read_tiered_scan[K, V, R: shareable + send](source: pager.TieredPageSource, witness: Option[

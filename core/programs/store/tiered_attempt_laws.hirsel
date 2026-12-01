@@ -479,6 +479,71 @@ fn test_index_walk_cold_primaries_rerun_once(d: Dir, c: Clock, r: Random, tasks:
     Ok(())
 }
 
+// Forwards a Reader's requests to the store's pager and counts its point
+// demands: one per rerun of the Reader's own attempt loop.
+fn index_page_count_proxy(take link: (Receiver[pager.TieredPagerMessage], Sender[
+    pager.TieredPagerMessage])) -> u64 waits {
+    let (take inbox, take outlet) = take link
+    let mut points = 0u64
+    // Unbounded: serves until its inbox closes.
+    loop forever {
+        let Ok(take message) = channel.receive(inbox) else {
+            return points
+        }
+        if let PagerPoint(_, _) = view message {
+            points += 1
+        }
+        let Ok(()) = channel.send(outlet, take message) else {
+            return points
+        }
+    }
+}
+
+/// bug: a snapshot index page over a Tiered table demands each Cold primary as it meets it, so its k Cold primary leaves cost k reruns of the Reader's attempt loop.
+/// oracle: hand-derived rows (key ≡ 3 mod 4, value = key); §13.3 "Batched index primaries": the page's first primary miss demands every primary of its Hot index leaf and window, so the Reader's loop sends one point demand. The fixture's bucket spans k ≥ 3 Cold leaves (`test_index_walk_cold_primaries_rerun_once`).
+@test
+fn test_snapshot_index_page_cold_primaries_rerun_once(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
+    Result[(), Error] waits {
+    let floor = 182375272u64
+    let dir = disk_test_directory(d)
+    tx_read_fixture(dir, c, r, tasks, floor, true, false)?
+    let mut db = open_funded(tasks, dir, c, r, l70_open_options(floor)?)?
+    let handles = tx_read_handles(mut db, Open)?
+    let outlet = {
+        let Some(real) = pager.pager_requests(db.pager) else {
+            fail("index page batch: the store has a pager")
+        }
+        channel.sender(real)
+    }
+    let (proxy, inbox): (Sender[pager.TieredPagerMessage], Receiver[pager.TieredPagerMessage]) =
+        channel.new(1)
+    let counter = task.spawn(tasks, bytes 1048576, (take inbox, take outlet),
+        index_page_count_proxy)
+    let page = {
+        let read_handle = open_reader(db.store, open_number(db), Some(take proxy), VALUE_LIMIT +
+            1048576)?
+        find_page(read_handle, snapshot(db), handles.ix, Included(3u64), Included(3u64), Limits(
+            rows: TX_READ_ROWS, byte_limit: 1073741824))?
+    }
+    let Ok(points) = task.join(take counter) else {
+        fail("index page batch: the counting link ends")
+    }
+    close(take db)?
+    let mut expected: List[(u64, u64)] = list.new()
+    for key in 0u64 .. TX_READ_ROWS {
+        if key % 4 == 3 {
+            list.push(mut expected, (key, key))
+        }
+    }
+    if page.rows != expected {
+        fail("index page batch: the page returns bucket 3's rows")
+    }
+    if points != 1 {
+        fail("index page batch: a snapshot index page's Cold primaries cost one rerun")
+    }
+    Ok(())
+}
+
 fn seq_group(_key: u64, value: u64) -> Result[List[(u64, u64)], Capacity] {
     let mut groups: List[(u64, u64)] = list.new()
     list.push(mut groups, (0u64, value))

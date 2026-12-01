@@ -458,7 +458,8 @@ fn tiered_pinned_page(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCac
 pub fn tiered_point_page(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
     format.TieredFrame]], edge: page_layout.Slot, expected_level: Option[u8]) -> Result[Arc[
     page_layout.Page], types.Failure] {
-    if tiered_stopped(attempt) {
+    // A batch reads on through the pages it holds after its latched miss.
+    if tiered_blocked(attempt) {
         return Error(Missed)
     }
     match edge {
