@@ -1004,6 +1004,10 @@ fn on_place_output(mut group: FrontGroup, take msg: FrontOut, out: Sender[FrontI
         Routes(_) => false,
         ParkAccept(_) => false,
         ResumeAccept(_) => false,
+        Advanced(at) => {
+            hint_front_reader(group.routing, at)
+            true
+        },
         Credit(session, grant) => front_grant(mut group, session, grant, out),
         Frames(take spans, take data) => front_write_frames(mut group, spans, data, out),
         Unit(session, auth_end, take data) => front_write_unit(mut group, session, auth_end,

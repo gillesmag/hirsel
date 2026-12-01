@@ -1733,7 +1733,7 @@ JWT laws use independently signed tokens with known claims and expected results.
 
 A **reader** is a serving generation of a Place that answers declared queries from a Store follower. The holder's generation (§12.1) stays the only one that runs entry bodies that write.
 
-Built (`runner-reader.hirsel`): the factory `run_reader`, its tail task, the publisher on follower Snapshots with the re-base round, the decision of §16.2 for each read, and `ReadServed`. Text only: the registration of `Reads` (§16.2), the `hirsel.9` frames and `Refusal::Behind` on the wire (§16.3), the hint datagram (§16.5), the write leg (§16.6) and the routes.
+Built (`runner-reader.hirsel`): the factory `run_reader`, its tail task, the publisher on follower Snapshots with the re-base round, the decision of §16.2 for each read, and `ReadServed`. Built (`runner-front-route.hirsel`): the routes of §16.6, a reader registrant beside the key's holder (`RouteRole`), and the holder alone for an exchange a reader's own group relays under its key, which is the write leg's path. Built (Front): the hint's path from a holder's Front stream to the reader under its key (§16.5). Text only: the registration of `Reads` (§16.2), the `hirsel.9` frames and `Refusal::Behind` on the wire (§16.3), the holder's send of the hint after release and the reader's `Observe` on it (§16.5), and the write leg's client in the reader's session task (§16.6).
 
 ### 16.1 The reader generation and its tail task
 
@@ -1848,11 +1848,11 @@ This rule is the Runner's. No Store rule reads it (STORE-SPEC §12 "`BoundedStal
 
 ### 16.5 The hint
 
-After a durable release the holder may send each registered reader's host one datagram, `Advanced { store, branch, version }`. The reader answers by running `fresh`. A hint carries no authority: a lost, forged, duplicated or reordered hint costs at most one poll interval or one wasted head GET, and only the head decides what is applied.
+After a durable release the holder may send each registered reader's host one datagram, `Advanced { store, branch, version }`. On the holder's host the holder's Place writes `FrontOut::Advanced(position)` on its Front stream; the Front passes it, as `FrontIn::Hint(position)`, to the reader registered under the holder's key, and drops it when that reader's queue is full. A reader host reached over a peer link receives it on the peer link's Front stream the same way. The reader answers by running `fresh`. A hint carries no authority: a lost, forged, duplicated or reordered hint costs at most one poll interval or one wasted head GET, and only the head decides what is applied.
 
 ### 16.6 Sessions and the write leg
 
-The Front routes a whole session to the local reader when the Place has one, and otherwise to the holder. The split of §3 "Session rows and the Front" is unchanged: the Front decodes WebSocket messages and delivers whole binary messages, and the reader's session task parses the Wire frames and owns the session rows. The Front parses no Wire frame and learns nothing new.
+The Front routes a whole session to the local reader when the Place has one, and otherwise to the holder (launch.md "Place routes", "Readers under a key"). A group registers with a `RouteRole`: `HolderRoute`, `RemoteRoute(node)` for the peer link that reaches a holder on another host, or `ReaderRoute`. A key holds one registration of each kind; each replaces and withdraws only its own kind. The split of §3 "Session rows and the Front" is unchanged: the Front decodes WebSocket messages and delivers whole binary messages, and the reader's session task parses the Wire frames and owns the session rows. The Front parses no Wire frame and learns nothing new.
 
 - A Subscribe to a `Follower` entry is served by the reader's publisher.
 - A Call, a Subscribe to a `Primary` entry, a Room frame and a read the table of §16.2 forwards open the session's **write leg**: one ordinary Wire session from the reader's session task to the holder, through the reader host's own Front and the Place routes (a peer link when the holder is on another host). The reader's session task is the leg's client: it builds the leg's Hello from the client's own credential and parses the frames the holder returns.

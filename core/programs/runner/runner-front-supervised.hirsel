@@ -110,7 +110,7 @@ fn attach_ingress_group(mut groups: IngressGroups, order: Bytes, mut at: u64, tr
     } else {
         Some(clone(list.slice(order, at, list.len(order))))
     }
-    let Some(take routing) = front_routing(directory, transfer, take key) else {
+    let Some(take routing) = front_routing(directory, transfer, take key, HolderRoute) else {
         return INGRESS_REFUSED
     }
     let (take control, take commands) = front_group_control(8u64)
