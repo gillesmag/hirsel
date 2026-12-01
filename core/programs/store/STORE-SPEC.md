@@ -5826,7 +5826,8 @@ The following are product qualification cases. The bounded retention projection 
 
 The desk reads a store's rows without the release that wrote them. Every source answers one
 frame protocol, `std.desk_frame`, and every client sends it: `hirsel store rows`, `inspect` and
-`stats` today; `eval --store` and a served Place's host service later, which reuse these types.
+`stats` today, and `eval --store` later, which reuses these types. A source is a store
+directory or a served Place ("Served source" below).
 
 **Frames.** A request is one of six reads. None writes.
 
@@ -5845,7 +5846,9 @@ its stored bytes: a little-endian u16 schema number, then the codec bytes that n
 The client decodes with the catalog's schemas through the `std.codec` walker; the desk never
 invents a field a schema lacks. A zero limit refuses `Limits`, an unknown source
 `Unknown(name)`, a body that is not a `Request` `Malformed`, and a Store refusal
-`Store(name)`. On a stream each frame is a big-endian u32 length followed by its codec bytes.
+`Store(name)`. A served source adds `Denied`, `Busy` and `SnapshotExpired`, and every source
+`Reserved(name)` ("Reserved collections" below). On a stream each frame is a big-endian u32
+length followed by its codec bytes.
 
 A session answers every frame at one Snapshot. `Page` and `ChangesPage` are `changes_page`
 (§11) over the collection's span, so the page edges are its edges and pages followed through
@@ -5861,6 +5864,63 @@ and `stats` run in the same helper and send each request through the same encode
 write, and every verb leaves the directory's files, sizes and modification times unchanged
 (L-D7, `desk_verbs_write_nothing`).
 
+**Served source.** `group:NAME[@INCARNATION]` names the store of a group its host serves. The
+desk service in the group's serving Place answers the same six frames
+([RUNNER-SPEC §14.13](../runner/RUNNER-SPEC.md#1413-the-host-desk-service)); the Store's part
+is the pin, the lease and the read.
+
+- **Pin.** A frame names a pin, or 0 to take one. A new pin is `snapshot(db)` at the head's
+  latest commit (§1.5), taken by the head between its writes, and it has a nonzero number that
+  this open never reuses. Every frame that names the pin is answered at that Snapshot, so
+  pages followed through `next` are the rows of one Snapshot however the writer commits
+  between them (L-D9). A pin is a Snapshot and nothing else: it holds the pages its roots
+  reach against reclaim, takes no lock, writes nothing and never delays a commit.
+- **Lease.** A pin's lease is [`desk.lease_ms`] (60 s) from the frame that took it, and every
+  later frame that names it starts the lease again. A frame that names a pin whose lease has
+  ended, a pin this open never gave, or a pin of an earlier open of the store is refused
+  `SnapshotExpired`, and the client takes a new pin and starts its scan again. The head drops
+  every ended pin at the start of each of its turns, before it runs the turn's writes, so an
+  ended pin holds no page that a later commit retires.
+- **Pins.** A Place holds at most [`desk.pins_max`] (8) live pins. A frame that asks for one
+  more is refused `Busy` after the ended pins are dropped.
+- **Per frame.** `Page` and `ChangesPage` are answered with `limits.rows` lowered to
+  [`desk.rows_max`] (1,024) and `limits.byte_limit` lowered to [`desk.read_bytes_max`]
+  (1 MiB). A lowered page ends earlier and names its `next`; the rows a client reads by
+  following `next` are the same rows in the same order (E-L3). A `Get` that names more than
+  `desk.rows_max` keys, or whose values after the first exceed `desk.read_bytes_max`, is
+  refused `Limits`. `Catalog`, `Count` and `Stats` read no row. `Stats` gives each
+  collection's rows and charge at the pin and no storage line; the live account is
+  `hirsel status`.
+- **No write.** The service holds a `Reader` and Snapshots. `Request` has no write, the
+  service calls no Store function that takes a `Tx` or a `mut Db`, and a served read leaves
+  the store's head and its files' contents unchanged.
+
+**Reserved collections.** A collection in the reserved `hirsel.` namespace (§1.2 "Names") is
+read through the desk only when its row schema is on the audited list below. Any other
+`hirsel.` collection is listed with its form, rows and charge, with an empty key schema and no
+value schema, so no client can decode it and `inspect --schema` prints nothing for it; `Get`,
+`Page`, `Count` and `ChangesPage` on it are refused `Reserved(name)`. The
+rule is the same for every source. A new reserved collection is therefore unreadable until
+its row schema is audited and its name added here.
+
+| Reserved collection | Row | Credential material |
+|---|---|---|
+| `hirsel.runner.releases` | activation version to the release's description, digest, binding digest, `n_place` and prepared plan | none: a release holds grant names, never a grant's value (`Secret` has no codec, TLS-5) |
+| `hirsel.runner.activation` | slot to the activation record | none |
+| `hirsel.runner.sessions` | session id to the Caller (issuer and subject) that owes an `on_disconnect` | none: a Caller is an identity; no token or key is stored |
+| `hirsel.runner.session_contract` | the registered session contracts | none |
+| `hirsel.publications` | publication holds, members, object lengths and chunks of published release objects | none |
+| `hirsel.projections` | projector name to its binding, image, generations and passes | none |
+| `hirsel.expiry` | the expiry index: deadline and key | none |
+
+No reserved collection holds credential material today, so every one of them is readable by
+an operator and the refusal applies only to a name that is not in the table.
+
+[`desk.lease_ms`]: ../../../docs/operator-settings.md
+[`desk.pins_max`]: ../../../docs/operator-settings.md
+[`desk.rows_max`]: ../../../docs/operator-settings.md
+[`desk.read_bytes_max`]: ../../../docs/operator-settings.md
+
 **`hirsel store rows SOURCE COLLECTION [--at SELECTOR] [--key KEY] [--lo KEY] [--hi KEY] [--limit N] [--json]`.**
 It reads `[--lo, --hi)`, or the one key `--key`, through `Page` frames of 1,024 rows and 1 MiB.
 An atom key (an integer, `bool` or `String`) is written and printed as its value; any other key
@@ -5868,4 +5928,6 @@ as `0x` and its key bytes in hex. A value is printed as JSON through the walker,
 when its schema number is not retained. `--limit N` stops after N rows and prints
 `next KEY`, the key to pass as `--lo` to continue. `--json` prints one
 `{"key":..,"value":..}` object per row and `{"next":..}`. `--at latest` is the default; any other
-selector needs an archive, and a Directory source has none, so it refuses `NoArchive`.
+selector needs an archive, and a Directory source has none, so it refuses `NoArchive`. A
+served source (`group:NAME[@INCARNATION]` with `--state DIR` or `--context NAME`) reads its
+pin, taken at the first frame, and answers the same lines.

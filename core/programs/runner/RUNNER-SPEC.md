@@ -1652,6 +1652,67 @@ A fleet host has no operator upload. It answers the launcher's `Need` from the f
 - Which admissions are answered from the bucket, rather than by an operator connection, is a fleet deployment choice.
 - **Law** `bucket_fetch_need` (§14.7).
 
+### 14.13 The host desk service
+
+A hosted Place answers the Store desk's six read frames
+([STORE-SPEC §15.9](../store/STORE-SPEC.md#159-store-desk)) for its host's operator. This is
+the desk's served source, `group:NAME[@INCARNATION]`.
+
+- **Where it runs.** The service is part of the Runner's host control (§14.5), on the task
+  that reads the host's commands. It is outside the Place's registration: no entry, hook,
+  trigger or subscription of the application runs for a desk frame, the service holds none of
+  the Place's grants, and no application code can call it, observe it or change its answer.
+  It holds a `store.Reader` on the Place's open store and the Snapshots the head pins for it.
+  It holds no `Tx` and no `Db`.
+- **Ingress.** There is one: `Desk(group, incarnation, pin, frame)` on the host's operator
+  socket (operator Ask 23, [launch.md](../../../docs/spec/launch.md) "The operator socket"),
+  which `--state DIR` and `--context NAME` both reach. The host sends the Place
+  `HostDesk(ask, asker, pin, frame)` (`HostCommand` tag 9) and relays its
+  `PlaceDesk(ask, pin, reply, note)` (`HostReply` tag 16) as `Desk(G, pin, reply)` (Answer
+  18). `frame` and `reply` are a `std.desk_frame` request and reply body. The Place's session
+  wire (§2) carries no desk frame, an entry cannot send one, and a Hub has no reach to the
+  operator socket, so no Caller of the Place reaches the service.
+- **Authority (D2).** The asker is `DeskOperator` or `DeskCaller(Caller)`. The host stamps
+  `DeskOperator` on a frame from its operator socket, whose listener admits only the
+  operator's UID before it decodes a frame. That is the authority `hirsel store backup` and
+  `hirsel store snapshot --state` already read every row under. The service checks the asker
+  first: for any asker but `DeskOperator` it answers `Refused(Denied)` with pin 0 before it
+  asks the head for a pin or a lease, decodes the frame or reads the store, so a refused
+  frame pins no Snapshot and renews no lease (L-D12). There is no `desk.readers` setting and
+  no rule that names a Caller.
+- **A frame.** For an operator the service asks the head for the lease: pin 0 takes a new
+  pin, and any other number renews that pin or is `SnapshotExpired`. The head drops ended
+  pins first and refuses a pin beyond `desk.pins_max` with `Busy`. The service then reads at
+  the pin's Snapshot on its own task, while the head serves calls, and answers the pin's
+  number with the reply. Host commands to one Place are answered in order, so a frame waits
+  behind an export or backup copy in flight; the host refuses a desk frame `Error(Busy)`
+  while the group's deploy or backup slot is held and sends none.
+- **Group state.** A group with no Ready serving Place is `Error(Conflict)` naming its store
+  directory, which the operator reads as a Directory source. A Place that is starting is
+  `Error(Busy)`. `@INCARNATION` that is not the registered one is `Error(UnknownGroup)`. A
+  Place that stops with frames unanswered answers each `Error(Conflict)`. Its pins end with
+  its open, so a pin taken before a cutover or restart is `SnapshotExpired` after it.
+- **Bounds.** Four settings bind at Place activation and no desk frame changes them:
+  `desk.rows_max` (1,024 rows; 1 through 65,536) and `desk.read_bytes_max` (1,048,576 bytes; 1
+  through 4,194,304) bound one frame's rows and key and value bytes; `desk.lease_ms` (60,000;
+  1 through 3,600,000) is the pin lease; `desk.pins_max` (8; 0 through 64) the live pins, and
+  0 refuses every pin, which turns the served source off for that Place. The read and the
+  reply are charged to the host-control task's limit, so the desk takes no byte from the
+  head's or a call's limit.
+- **Timeline.** A production host pins nothing but leased pins and keeps no timeline.
+  `hirsel dev` keeps its session timeline within `desk.timeline_bytes`.
+- **Log.** The host records each desk read in the group's lifecycle events (`hirsel logs`):
+  the asker, the collection, the plan (`Catalog`, `Get`, `Page`, `Count`, `ChangesPage` or
+  `Stats`), the pin, frames, rows and key and value bytes, and whether it was refused.
+  Consecutive frames of one pin, collection and plan add to one record. A record holds no
+  key, no value and no bound. The service prints nothing, and neither a record, the CLI's
+  output nor its `--json` holds a credential: the service is given none, and no row holds a
+  `Secret` (TLS-5; L-D8).
+- **Laws** (`runner-desk-law.hirsel`, and `desk_pins` in the Store's simulation laws):
+  L-D8 no secret, L-D9 snapshot stability and lease end, L-D12 operator only and reserved
+  refusal, E-L3 page size invariance, E-L7 exchange counts (a 10,000-row scan is at most 11
+  frames and 5,000 keys are 5 `Get` frames at the default bounds).
+
 <a id="jwt"></a>
 
 ## 15. JWT bindings
