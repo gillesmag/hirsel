@@ -33,8 +33,8 @@ fn refuse_front_registrations(mut r: Rig, name: String) waits {
     }
 }
 
-// launch.md H1: DNS case cannot split name ownership, and only a matching SNI
-// can reach a stream listener. HTTP and stream forwarding carry different peer metadata.
+// launch.md H1: DNS case cannot split name ownership, and the catalog's routing table holds
+// each admitted group with a listener once, in name order.
 @test
 fn front_catalog_routes_sni(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -67,66 +67,10 @@ fn front_catalog_routes_sni(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "H1: missing catalog route or refused group escaped into the table")
     expect(routes[0u64].group == "audio" && routes[1u64].group == "local" && routes[2u64].group ==
         "web", "H1: wrong catalog groups in the routing table")
-    let Ok(config) = haproxy(routes, "/etc/haproxy/certs", 300000u32) else {
-        fail("H1: valid routes did not generate a front")
-    }
-    expect(std.string.find(config, 0u64,
-        "use_backend front_group_0 if { ssl_fc_sni -i -m str audio.example }\n") != None,
-        "H1: the stream backend is not an exact SNI match")
-    expect(std.string.find(config, 0u64,
-        "backend front_group_0\n    mode tcp\n    server listener 127.0.0.1:6443 send-proxy-v2\n") !=
-        None, "H1: stream forwarding omitted PROXY v2")
-    expect(std.string.find(config, 0u64,
-        "use_backend front_group_2 if { ssl_fc_sni -i -m str web.example }\n") != None,
-        "H1: the HTTP backend is not an exact SNI match")
-    expect(std.string.find(config, 0u64,
-        "backend front_group_2\n    mode http\n    http-request set-header X-Forwarded-For %[src]\n    server listener 127.0.0.1:8080\n") !=
-        None, "H1: HTTP forwarding omitted X-Forwarded-For")
-    expect(std.string.find(config, 0u64,
-        "    default_backend front_default\n\nbackend front_default\n    mode tcp\n    tcp-request content reject\n\nbackend ") !=
-        None, "H1: missing or unknown SNI did not go to a closing default")
-    expect(std.string.find(config, 0u64, "alpn") == None, "H1: the front depends on ALPN")
-    let mut ambiguous = take routes
-    list.push(mut ambiguous, Route(group: "other", listen: "127.0.0.1:8443", front: Some(front_with(
-        "audio.example", Http))))
-    let Error(NameTaken(name)) = haproxy(ambiguous, "/etc/haproxy/certs", 300000u32) else {
-        fail("H1: the generator emitted a configuration with ambiguous SNI")
-    }
-    expect(name == "audio.example", "H1: the generator named the wrong conflict")
     let turn = group_with_front("turn", "127.0.0.1:5349", front_with("Turn.Example", Turn(3600u32)))
     let turn_requests = must(add_group(mut reopened.h, turn), "H1: valid TURN group refused")
     pump(mut reopened, take turn_requests)
     refuse_front_registrations(mut reopened, "turn.example")
-    Ok(())
-}
-
-// launch.md H1 and turn.md TURN-2: a TURN front may idle for its whole maximum allocation
-// lifetime, while unrelated HTTP and stream routes impose no such floor. The boundary is
-// 3,600 seconds in milliseconds because RFC 8656 §7 expires a maximum-lifetime grant then.
-@test
-fn front_turn_idle_timeout_lifetime() -> Result[(), ()] {
-    let mut plain: List[Route] = list.new()
-    list.push(mut plain, Route(group: "audio", listen: "127.0.0.1:6443", front: Some(front_with(
-        "audio.example", Stream))))
-    list.push(mut plain, Route(group: "web", listen: "127.0.0.1:8080", front: Some(front_with(
-        "web.example", Http))))
-    let Ok(_) = haproxy(plain, "/etc/haproxy/certs", 300000u32) else {
-        fail("TURN-2: non-TURN routes imposed an allocation-lifetime floor")
-    }
-    let mut turn_names: List[String] = list.new()
-    list.push(mut turn_names, string.from("turn.example"))
-    let mut turn_routes: List[Route] = list.new()
-    list.push(mut turn_routes, Route(group: "turn", listen: "10.1.0.30:5349", front: Some(
-        operator.Front(names: take turn_names, forward: Turn(3600u32)))))
-    let Ok(_) = haproxy(turn_routes, "/etc/haproxy/certs", 3600000u32) else {
-        fail("TURN-2: the TURN front refused its exact lifetime boundary")
-    }
-    let Error(TurnIdleTimeoutBelowLifetimeMax(setting: setting, lifetime: lifetime)) = haproxy(
-        turn_routes, "/etc/haproxy/certs", 3599999u32) else {
-        fail("TURN-2: the TURN front accepted one millisecond below its lifetime boundary")
-    }
-    expect(setting == "place.turn.idle_timeout" && lifetime == "place.turn.lifetime_max_s",
-        "TURN-2: the TURN front refusal did not name both settings")
     Ok(())
 }
 

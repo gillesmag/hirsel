@@ -460,8 +460,7 @@ place.turn.idle_timeout >= 1000 * place.turn.lifetime_max_s
 `place.turn.idle_timeout` is milliseconds and `place.turn.lifetime_max_s` is seconds.
 A shorter front timeout refuses before activation with the typed relation
 `IdleTimeoutBelowLifetimeMax`, which names the `place.turn.idle_timeout` /
-`place.turn.lifetime_max_s` relation; platform generation of its TLS-front route refuses
-the same relation as `TurnIdleTimeoutBelowLifetimeMax` with both setting names. Equality is the
+`place.turn.lifetime_max_s` relation. Equality is the
 accepted boundary. RFC 8656 §7 caps the grant at the server's maximum allowed lifetime,
 and §8 requires a client preserving the allocation to refresh it before expiry. Under the
 [`place.turn.refresh_margin`](../operator-settings.md#place-turn-refresh-margin) rule a

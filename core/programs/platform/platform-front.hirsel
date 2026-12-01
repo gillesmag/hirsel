@@ -5,8 +5,7 @@ pub type Route: send {
 }
 
 pub type FrontError: send = NoNames | InvalidName(String) | NameTaken(String) | InvalidListener(
-    String) | InvalidCertificates | InvalidIdleTimeout | TurnIdleTimeoutBelowLifetimeMax(
-    setting: String, lifetime: String)
+    String)
 
 // One catalog snapshot, with the configured listener of each group still accepting routes.
 pub fn routing_table(h: Host) -> Result[List[Route], Refused] waits {
@@ -81,7 +80,7 @@ fn front_listener_valid(listen: String) -> bool {
     let Some(port) = std.uri.port_number(endpoint, parsed) else {
         return false
     }
-    // HAProxy treats unspecified server addresses as the client's original destination.
+    // An unspecified address names no one listener the ingress could dial.
     port != 0u16 && match parsed.host {
         Some(Name(span)) => {
             let host = string.slice(endpoint, span.start, span.end)
@@ -137,72 +136,4 @@ fn check_front_registration(tx: store.Tx, t: Tables, listen: String, front: Opti
         }
     }
     Ok(())
-}
-
-/// Render a TLS front on port 443. Supply an HAProxy PEM file or directory and
-/// an idle timeout longer than each stream listener's own idle rule.
-pub fn haproxy(routes: List[Route], certificates: String, idle_ms: u32) -> Result[String,
-    FrontError] {
-    if string.byte_len(certificates) == 0u64 {
-        return Error(InvalidCertificates)
-    }
-    for b in string.as_bytes(certificates) {
-        if b == 0u8 || b == b'\n' || b == b'\r' || b == 39u8 {
-            return Error(InvalidCertificates)
-        }
-    }
-    if idle_ms == 0u32 || idle_ms > 2147483647u32 {
-        return Error(InvalidIdleTimeout)
-    }
-    for route in routes {
-        if let Some(f) = route.front {
-            if let Turn(lifetime_max_s) = f.forward {
-                if idle_ms / 1000u32 < lifetime_max_s {
-                    return Error(TurnIdleTimeoutBelowLifetimeMax(setting: "place.turn.idle_timeout",
-                        lifetime: "place.turn.lifetime_max_s"))
-                }
-            }
-        }
-    }
-    let mut config = string.from("defaults\n    timeout connect 5s\n    timeout client ")
-    string.push(mut config,
-        "\(idle_ms)ms\n    timeout server \(idle_ms)ms\n\nfrontend tls_front\n    mode tcp\n    bind :443 ssl crt '\(certificates)'\n")
-    let mut names: Map[String, u64] = map.new()
-    let mut backends = string.new()
-    for i in 0u64 .. list.len(routes) {
-        let route = view routes[i]
-        if let Some(f) = route.front {
-            check_front(route.listen, f)?
-            for name in f.names {
-                let lower = lower_front_name(name)
-                if let Some(other) = map.get(names, lower) {
-                    if other != i {
-                        return Error(NameTaken(take lower))
-                    }
-                    continue
-                }
-                string.push(mut config,
-                    "    use_backend front_group_\(i) if { ssl_fc_sni -i -m str \(lower) }\n")
-                map.insert(mut names, take lower, i)
-            }
-            string.push(mut backends, "\nbackend front_group_\(i)")
-            match f.forward {
-                Http => string.push(mut backends,
-                    "\n    mode http\n    http-request set-header X-Forwarded-For %[src]\n"),
-                Stream => string.push(mut backends, "\n    mode tcp\n"),
-                Turn(_) => string.push(mut backends, "\n    mode tcp\n"),
-            }
-            string.push(mut backends, "    server listener ")
-            string.push(mut backends, route.listen)
-            match f.forward {
-                Http => (),
-                _ => string.push(mut backends, " send-proxy-v2"),
-            }
-            string.push(mut backends, "\n")
-        }
-    }
-    string.push(mut config,
-        "    default_backend front_default\n\nbackend front_default\n    mode tcp\n    tcp-request content reject\n")
-    string.push(mut config, backends)
-    Ok(take config)
 }
