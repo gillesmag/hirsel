@@ -990,13 +990,19 @@ their stored order and publishes their Fates on its own `observe`.
 
 #### Storage records
 
-Browser storage is IndexedDB database `hirsel`, version 3, with three object
-stores. `state` holds the installation, the directory and one record per
-stream. `queue` holds one record per stored intent, keyed by queue and order.
-`images` holds one record per stored image. `RECOVERY_VERSION` is 7. Opening a
-database of any other version, version 2 included, fails with
-`Unsupported browser client storage version`, and the client moves no record
-from it. Each queue has a generation-scoped Web Lock beside the stream locks.
+Browser storage is IndexedDB database `hirsel`, version 3
+(`BROWSER_STORAGE_VERSION`), with three object stores. `state` holds the
+installation, the directory and one record per stream. `queue` holds one
+record per stored intent, keyed by queue and order. `images` holds one record
+per stored image. `RECOVERY_VERSION` is 7. The client moves no record from a
+database of another version. It deletes a database of an earlier version and
+opens empty, as on a first visit: the old database's pending intents are void,
+and `client.discardedStorage` (on `openPlace`'s result too) is the version it
+deleted, undefined when it deleted none. When another tab holds the earlier
+database open and the deletion cannot finish, or the database is of a later
+version, which belongs to a newer client and is kept, the open rejects with
+`StorageVersion`, a `ClientError` whose `found` and `current` are the stored
+and the client's version. Each queue has a generation-scoped Web Lock beside the stream locks.
 A write that dispatches or settles an intent covers its `queue` record and its
 stream's `state` record in one strict transaction. Image writes use relaxed
 durability and never share a transaction with an intent.

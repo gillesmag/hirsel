@@ -31,8 +31,9 @@ Custom storage drivers hold the installation lock across directory changes and
 implement `patch(scope, streams)` as one atomic update of the supplied lease
 records. Return false if the installation generation or record ownership has
 changed. Commit the pending position before sending it and its successor before
-resolving the call. Browser storage uses IndexedDB version 2 with one entry per
-lease. Opening a version 1 database returns an unsupported-version error.
+resolving the call. Browser storage uses IndexedDB version 3. It deletes the
+database of an earlier client version and opens empty, and
+`client.discardedStorage` names the version it deleted.
 
 Use a stable credential to recover work after a disconnect. The driver
 supplies the credential before Hello and refreshes it once after a credential

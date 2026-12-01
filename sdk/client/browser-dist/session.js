@@ -71,6 +71,11 @@ export class Session {
      * @type {bigint}
      */
     generation;
+    // The version of an earlier client's stored state that this open deleted, or undefined.
+    /**
+     * @type {number | undefined}
+     */
+    discardedStorage;
     /**
      * @type {bigint}
      */
@@ -245,6 +250,7 @@ export class Session {
         this.settings = settings;
         this.generation = state.generation;
         this.installationId = state.installation;
+        this.discardedStorage = options.storage.discarded;
         this.recovery = new RecoveryDriver(options.storage, { installation: state.installation, generation: state.generation });
         this.caller = state.caller;
         for (const [stream, lease, binding] of leased)

@@ -96,6 +96,11 @@ export class ClientError extends Error {
 export class SubjectTooLong extends ClientError {
   constructor(public readonly limit: bigint, public readonly actual: bigint) { super('SubjectTooLong'); }
 }
+// Browser storage of another client version that the client could not replace: a later version, or
+// an earlier one that another tab still holds open.
+export class StorageVersion extends ClientError {
+  constructor(public readonly found: number, public readonly current: number) { super('StorageVersion'); }
+}
 export class WindowRefused extends ClientError {
   constructor(public readonly head: number, public readonly max: number) { super('WindowRefused'); }
 }

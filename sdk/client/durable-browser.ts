@@ -1,13 +1,58 @@
 import {admitImage, CorruptState, decodeRecord, decodeState, decodeStored, encodeState, matchesScope, RECOVERY_VERSION, sameCaller,
   type ImageIndex, type Storage, type Installation, type InstallationScope, type Lease, type QueueEdits, type StreamEdits} from './persistence.js';
 
-// The three record kinds of the version 3 database. `images` holds the snapshots.
+import {StorageVersion} from './client-api.js';
+
+// The IndexedDB version of this client's database, which holds the three record kinds.
+// `images` holds the snapshots.
+export const BROWSER_STORAGE_VERSION = 3;
 const stores = ['state', 'queue', 'images'] as const;
 const intentStores = ['state', 'queue'];
+
+// The database at this client's version, or the version of a stored database it refuses.
+function open(name: string): Promise<IDBDatabase | number> {
+  const request = indexedDB.open(name, BROWSER_STORAGE_VERSION);
+  return new Promise((resolve, reject) => {
+    let refused: number | undefined;
+    request.onupgradeneeded = event => {
+      if (event.oldVersion === 0) {
+        for (const store of stores) request.result.createObjectStore(store);
+        return;
+      }
+      refused = event.oldVersion;
+      request.transaction!.abort();
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => {
+      if (refused !== undefined) resolve(refused);
+      // A database of a later version fails the open with VersionError, which names no version.
+      else if (request.error?.name === 'VersionError') resolve(storedVersion(name));
+      else reject(request.error);
+    };
+    // Another tab holds an earlier version open and does not close it.
+    request.onblocked = event => reject(new StorageVersion(event.oldVersion, BROWSER_STORAGE_VERSION));
+  });
+}
+function storedVersion(name: string): Promise<number> {
+  const request = indexedDB.open(name);
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => { request.result.close(); resolve(request.result.version); };
+    request.onerror = () => reject(request.error);
+  });
+}
+function discard(name: string, found: number): Promise<void> {
+  const request = indexedDB.deleteDatabase(name);
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new StorageVersion(found, BROWSER_STORAGE_VERSION));
+  });
+}
 
 export class BrowserStorage implements Storage {
   readonly version = RECOVERY_VERSION;
   readonly durability = 'crash' as const;
+  discarded?: number;
   private db?: IDBDatabase;
   constructor(private name = 'hirsel') {}
   async lock(name: string, wait: boolean): Promise<Lease | null> {
@@ -29,27 +74,22 @@ export class BrowserStorage implements Storage {
   }
   private async database(): Promise<IDBDatabase> {
     if (this.db) return this.db;
-    const request = indexedDB.open(this.name, 3);
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      request.onupgradeneeded = event => {
-        // No record moves from another version: a version 2 database is refused as it stands.
-        if (event.oldVersion !== 0) {
-          reject(new Error('Unsupported browser client storage version'));
-          request.transaction!.abort();
-          return;
-        }
-        for (const store of stores) request.result.createObjectStore(store);
-      };
-      request.onsuccess = () => resolve(request.result);
-      // A database of a later version fails the open with VersionError.
-      request.onerror = () => reject(request.error?.name === 'VersionError'
-        ? new Error('Unsupported browser client storage version') : request.error);
-      request.onblocked = () => reject(new Error('IndexedDB blocked'));
-    });
-    db.onversionchange = () => { db.close(); this.db = undefined; };
-    db.onclose = () => { this.db = undefined; };
-    this.db = db;
-    return db;
+    let db = await open(this.name);
+    // An earlier client version's database is refused, not moved: it is deleted, its pending
+    // intents with it, and the client opens empty as on a first visit (sdk.md "Storage records").
+    if (typeof db === 'number') {
+      const found = db;
+      if (found > BROWSER_STORAGE_VERSION) throw new StorageVersion(found, BROWSER_STORAGE_VERSION);
+      await discard(this.name, found);
+      db = await open(this.name);
+      if (typeof db === 'number') throw new StorageVersion(db, BROWSER_STORAGE_VERSION);
+      this.discarded = found;
+    }
+    const opened = db;
+    opened.onversionchange = () => { opened.close(); this.db = undefined; };
+    opened.onclose = () => { this.db = undefined; };
+    this.db = opened;
+    return opened;
   }
   async read(): Promise<Installation | null> {
     const db = await this.database();

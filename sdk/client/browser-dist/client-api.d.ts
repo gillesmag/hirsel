@@ -76,6 +76,11 @@ export declare class SubjectTooLong extends ClientError {
     readonly actual: bigint;
     constructor(limit: bigint, actual: bigint);
 }
+export declare class StorageVersion extends ClientError {
+    readonly found: number;
+    readonly current: number;
+    constructor(found: number, current: number);
+}
 export declare class WindowRefused extends ClientError {
     readonly head: number;
     readonly max: number;

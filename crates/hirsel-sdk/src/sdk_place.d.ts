@@ -13,6 +13,7 @@ export function openPlace(path: string | URL, options: PlaceOptions): Promise<
   ReturnType<typeof bind> & {
     http: PlaceHttp;
     readonly lastCloseCode: Client['lastCloseCode'];
+    readonly discardedStorage: Client['discardedStorage'];
     observe: Client['observe'];
     observeState: Client['observeState'];
     whenReady: Client['whenReady'];

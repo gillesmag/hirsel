@@ -1,8 +1,10 @@
 import { type Storage, type Installation, type InstallationScope, type Lease, type QueueEdits, type StreamEdits } from './persistence.js';
+export declare const BROWSER_STORAGE_VERSION = 3;
 export declare class BrowserStorage implements Storage {
     private name;
     readonly version = 7;
     readonly durability: "crash";
+    discarded?: number;
     private db?;
     constructor(name?: string);
     lock(name: string, wait: boolean): Promise<Lease | null>;

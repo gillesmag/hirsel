@@ -45,6 +45,8 @@ export interface Storage {
   // image snapshots of that version. A client refuses a driver of any other version at open.
   readonly version: number;
   readonly durability?: 'crash';
+  // The version of stored state of an earlier client that the driver deleted when it first opened.
+  readonly discarded?: number;
   lock(name: string, wait: boolean): Promise<Lease | null>;
   read(): Promise<Installation | null>;
   write(state: Installation): Promise<void>;

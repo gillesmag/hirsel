@@ -1827,15 +1827,25 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       const lease=await memory.lock(name,!options.ifAvailable);
       try{return await fn(lease?{}:null);}finally{await lease?.release();}
     }}}});
-    // `found` is the version of the database on disk: 0 for none.
-    let found=0,aborted=0;
+    // `found` is the version of the database on disk: 0 for none. `blocked` keeps another tab's
+    // connection open, so a deletion waits on it.
+    let found=0,blocked=false,deleted=0;
     Object.defineProperty(globalThis,'indexedDB',{configurable:true,value:{open:(_name,version)=>{
-      assert.equal(version,3);
-      const request={result:db,error:null,transaction:{abort(){aborted++;}}};
+      const request={result:db,error:null};
       queueMicrotask(()=>{
+        if(version===undefined){request.result={version:found,close(){}};request.onsuccess?.();return;}
+        assert.equal(version,3);
+        let aborted=false;request.transaction={abort(){aborted=true;}};
         if(found>version){request.error={name:'VersionError'};request.onerror?.();return;}
-        if(found<version)request.onupgradeneeded?.({oldVersion:found});
+        if(found<version){request.onupgradeneeded?.({oldVersion:found});if(!aborted)found=version;}
         if(aborted){request.error={name:'AbortError'};request.onerror?.();}else request.onsuccess?.();
+      });
+      return request;
+    },deleteDatabase:()=>{
+      const request={};
+      queueMicrotask(()=>{
+        if(blocked){request.onblocked?.({oldVersion:found});return;}
+        deleted++;found=0;stored={state:new Map(),queue:new Map()};request.onsuccess?.();
       });
       return request;
     }}});
@@ -1862,16 +1872,28 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       assert.equal(savedStream(await storage.read()).retired,true);
       const failed=storage.write(initial());await settle();transactions[4].onabort();await assert.rejects(failed,/aborted/);
       storage.close();
-      // Bug: a database of another version is upgraded in place, which commits version 3 over
-      // version 2 records, or is read as if it were version 3. The specification refuses both
-      // and leaves the database as it stands (sdk.md "Storage records").
-      const kept=stored,stores=created.length;
+      // Bug: a database of an earlier client version was refused as it stands, so every open of a
+      // returning browser failed until its site data was cleared by hand. The client deletes it, its
+      // pending intents with it, opens empty as on a first visit and reports the version it
+      // discarded (sdk.md "Storage records").
+      assert(stored.state.size>0);
       found=2;
-      await assert.rejects(new runtime.BrowserStorage().read(),/Unsupported browser client storage version/);
-      assert.equal(aborted,1,'the upgrade of a version 2 database is aborted');
-      found=4;
-      await assert.rejects(new runtime.BrowserStorage().read(),/Unsupported browser client storage version/);
-      assert.equal(created.length,stores);assert.equal(stored,kept);
+      const returning=new runtime.BrowserStorage();
+      assert.equal(await returning.read(),null,'the earlier version\'s records are gone');
+      assert.equal(returning.discarded,2);assert.equal(deleted,1);assert.equal(found,3);
+      returning.close();
+      const reported=new Memory();reported.discarded=2;
+      assert.equal((await setup(reported)).client.discardedStorage,2,'the open result reports the discarded version');
+      // Another tab holds the earlier database open, so it cannot be deleted: the open rejects with
+      // the typed refusal, never a bare Error.
+      const refusal=(version)=>error=>error instanceof runtime.StorageVersion&&error.code==='StorageVersion'&&
+        error.found===version&&error.current===3;
+      found=2;blocked=true;
+      await assert.rejects(new runtime.BrowserStorage().read(),refusal(2));
+      // A later version belongs to a newer client: it is kept and refused.
+      found=4;blocked=false;
+      await assert.rejects(new runtime.BrowserStorage().read(),refusal(4));
+      assert.equal(deleted,1);assert.equal(found,4);
     }finally{
       if(originalNavigator)Object.defineProperty(globalThis,'navigator',originalNavigator);else delete globalThis.navigator;
       if(originalIndexedDB)Object.defineProperty(globalThis,'indexedDB',originalIndexedDB);else delete globalThis.indexedDB;

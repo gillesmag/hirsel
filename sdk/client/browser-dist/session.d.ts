@@ -23,6 +23,7 @@ export declare abstract class Session {
     protected closeCode?: number;
     get lastCloseCode(): number | undefined;
     readonly generation: bigint;
+    readonly discardedStorage: number | undefined;
     protected readonly installationId: bigint;
     protected readonly recovery: RecoveryDriver;
     protected readonly httpAuthority: HttpAuthority;

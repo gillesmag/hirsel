@@ -140,6 +140,24 @@ export class SubjectTooLong extends ClientError {
         this.actual = actual;
     }
 }
+// Browser storage of another client version that the client could not replace: a later version, or
+// an earlier one that another tab still holds open.
+/**
+ * @extends {ClientError}
+ */
+export class StorageVersion extends ClientError {
+    found;
+    current;
+    /**
+     * @param {number} found
+     * @param {number} current
+     */
+    constructor(found, current) {
+        super('StorageVersion');
+        this.found = found;
+        this.current = current;
+    }
+}
 /**
  * @extends {ClientError}
  */
