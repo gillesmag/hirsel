@@ -1,9 +1,7 @@
 //! One-sample record/untaped measurements at the native runtime ABI.
 hirsel_guard::install!();
-use hirsel_core_rt::{
-    provider::*,
-    tape::{self, format::*},
-};
+use hirsel_core_rt::tape::{self, format::*};
+use hirsel_rt_host::provider::*;
 use hirsel_rt_kernel::{Context, causes};
 use hirsel_rt_kernel::{
     provider::*,
@@ -145,7 +143,7 @@ unsafe extern "C" fn root(context: *mut Context, _: *mut u8, input: *mut u8) -> 
         let sub = tape
             .as_ref()
             .map(|t| {
-                t.on_tape(hirsel_core_rt::entry::CLOCK, (run.provider, 0))
+                t.on_tape(hirsel_rt_host::entry::CLOCK, (run.provider, 0))
                     .unwrap()
             })
             .unwrap_or((run.provider, 0));

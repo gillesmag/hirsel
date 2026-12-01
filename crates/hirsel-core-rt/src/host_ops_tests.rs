@@ -1,4 +1,5 @@
-use crate::{abi_host::*, provider::*};
+use crate::process::{hirsel_core_args_get, hirsel_core_args_len, hirsel_core_run};
+use hirsel_rt_host::{abi_host::*, provider::*};
 use hirsel_rt_kernel::{Context, cause, entry::Grant, object_abi, process::*, provider::*};
 use hirsel_rt_kernel::{
     abi_tasks::{hirsel_core_cancel, hirsel_core_join, hirsel_core_spawn},
@@ -25,7 +26,7 @@ enum Scenario {
     SleepAlreadyReached,
 }
 struct State {
-    os: Option<Box<crate::os::OsProvider>>,
+    os: Option<Box<hirsel_rt_host::os::OsProvider>>,
     directory: u64,
     scenario: Scenario,
     issued: Vec<u8>,
@@ -466,7 +467,7 @@ unsafe extern "C" fn entry(ctx: *mut Context, cfg: *const Config, _: *mut MainRe
 fn fixture(scripted: bool, scenario: Scenario, args: &[&[u8]]) -> (u8, Box<State>) {
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path();
-    let mut os = Box::new(crate::os::OsProvider::new(
+    let mut os = Box::new(hirsel_rt_host::os::OsProvider::new(
         File::create(root.join("stdout")).unwrap().into(),
         File::create(root.join("stderr")).unwrap().into(),
     ));
@@ -493,37 +494,37 @@ fn fixture(scripted: bool, scenario: Scenario, args: &[&[u8]]) -> (u8, Box<State
         state: (&mut *state as *mut State).cast(),
         wait: wait,
         issue: step_issue,
-        resume: crate::provider::immediate::resume,
-        abort: crate::provider::immediate::abort,
+        resume: hirsel_rt_host::provider::immediate::resume,
+        abort: hirsel_rt_host::provider::immediate::abort,
         deliver,
     };
     let grants = [
         Grant {
-            kind: crate::entry::DIR,
+            kind: hirsel_rt_host::entry::DIR,
             provider: &provider,
             handle: state.directory,
             terminal: false,
         },
         Grant {
-            kind: crate::entry::CLOCK,
+            kind: hirsel_rt_host::entry::CLOCK,
             provider: &provider,
             handle: 0,
             terminal: false,
         },
         Grant {
-            kind: crate::entry::STDOUT,
+            kind: hirsel_rt_host::entry::STDOUT,
             provider: &provider,
             handle: 0,
             terminal: false,
         },
         Grant {
-            kind: crate::entry::STDERR,
+            kind: hirsel_rt_host::entry::STDERR,
             provider: &provider,
             handle: 0,
             terminal: false,
         },
         Grant {
-            kind: crate::entry::ARGS,
+            kind: hirsel_rt_host::entry::ARGS,
             provider: &provider,
             handle: 0,
             terminal: false,
@@ -861,7 +862,7 @@ unsafe extern "C" fn timer_root(context: *mut Context, _: *mut u8, input: *mut u
 fn os_sleep_parks_worker_runs_peer_and_orders_deadlines() {
     let stdout: std::os::fd::OwnedFd = File::open("/dev/null").unwrap().into();
     let stderr: std::os::fd::OwnedFd = File::open("/dev/null").unwrap().into();
-    let mut os = Box::new(crate::os::OsProvider::new(stdout, stderr));
+    let mut os = Box::new(hirsel_rt_host::os::OsProvider::new(stdout, stderr));
     let provider = os.provider();
     let first = AtomicBool::new(false);
     let second = AtomicBool::new(false);
@@ -899,7 +900,7 @@ fn os_sleep_parks_worker_runs_peer_and_orders_deadlines() {
 fn os_sleep_cancelled_while_blocked_returns_cancelled_promptly() {
     let stdout: std::os::fd::OwnedFd = File::open("/dev/null").unwrap().into();
     let stderr: std::os::fd::OwnedFd = File::open("/dev/null").unwrap().into();
-    let mut os = Box::new(crate::os::OsProvider::new(stdout, stderr));
+    let mut os = Box::new(hirsel_rt_host::os::OsProvider::new(stdout, stderr));
     let provider = os.provider();
     let started = AtomicBool::new(false);
     let finished = AtomicBool::new(false);
@@ -953,10 +954,10 @@ unsafe extern "C" fn scripted_deliver(_: *mut u8, _: *mut Request, out: Outcome)
 fn replayed_sleep_does_not_wait() {
     let provider = Provider {
         state: ptr::null_mut(),
-        wait: crate::provider::immediate::wait,
+        wait: hirsel_rt_host::provider::immediate::wait,
         issue: scripted_sleep_step,
-        resume: crate::provider::immediate::resume,
-        abort: crate::provider::immediate::abort,
+        resume: hirsel_rt_host::provider::immediate::resume,
+        abort: hirsel_rt_host::provider::immediate::abort,
         deliver: scripted_deliver,
     };
     let mut context = context::new(1 << 20);
@@ -982,7 +983,7 @@ fn replayed_sleep_does_not_wait() {
 }
 
 fn child_case(name: &str) -> std::process::Output {
-    crate::test_process::command()
+    hirsel_test_platform::process::command()
         .args([
             "--ignored",
             "--exact",
@@ -1020,7 +1021,7 @@ fn z_later_host_body_child() {
 }
 #[test]
 fn ffi_abort_is_a_reported_failure_and_later_bodies_continue() {
-    let output = crate::test_process::command()
+    let output = hirsel_test_platform::process::command()
         .args([
             "--ignored",
             "--exact",

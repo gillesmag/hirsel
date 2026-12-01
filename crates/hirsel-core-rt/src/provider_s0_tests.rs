@@ -3,7 +3,7 @@
 //! and how many scheduler events have been emitted. The oracle is section 3's
 //! state table: wait, resume and abort run at the wake outside any task; issue
 //! and deliver run in the task; deliver runs once per operation.
-use crate::{host_file, provider::hirsel_core_host};
+use hirsel_rt_host::{host_file, provider::hirsel_core_host};
 use hirsel_rt_kernel::{
     Context, cause, causes, context, provider, provider::ABORT_CANCEL, provider::ABORT_DEADLINE,
     provider::Buffer, provider::Outcome, provider::Provider, provider::Request,
@@ -264,7 +264,7 @@ fn request(operation: u8, site: u64) -> Request {
         handle: 0,
         path: ptr::null(),
         path_len: 0,
-        buffer: crate::net::empty_buffer(),
+        buffer: hirsel_rt_host::net::empty_buffer(),
         site,
     }
 }
@@ -386,7 +386,7 @@ fn run(rec: &mut Rec, lifo_choice: bool, body: unsafe fn(*mut Context, *mut Rec)
     // SAFETY: the run has ended; the registry's files are sole-owned.
     unsafe { files.close_all(&mut context) };
 }
-const READ: u8 = crate::provider::READ;
+const READ: u8 = hirsel_rt_host::provider::READ;
 
 // ---- (b): W, cancelled ----
 
@@ -453,7 +453,7 @@ fn s0_c_pending_then_cancel_aborts_and_the_request_stays() {
 fn s0_c_an_issued_sync_delivers_its_result_through_a_cancel() {
     unsafe fn body(context: *mut Context, rec: *mut Rec) {
         unsafe {
-            let task = spawn(context, rec, 1, crate::provider::SYNC);
+            let task = spawn(context, rec, 1, hirsel_rt_host::provider::SYNC);
             yield_turn(context);
             let issued = (*rec)
                 .calls
@@ -734,7 +734,7 @@ fn park_first(_: &mut Rec, site: u64, _: u64, nth: usize) -> Wait {
 fn s0_f2_ready_wakes_only_its_token() {
     unsafe fn body(context: *mut Context, rec: *mut Rec) {
         unsafe {
-            let done_task = spawn(context, rec, 9, crate::provider::MONO_NS);
+            let done_task = spawn(context, rec, 9, hirsel_rt_host::provider::MONO_NS);
             yield_turn(context);
             let a = spawn(context, rec, 1, READ);
             let b = spawn(context, rec, 2, READ);
@@ -780,7 +780,7 @@ fn s0_f2_ready_wakes_only_its_token() {
 fn s0_entry_cancel_checks_every_cancellable_kind() {
     unsafe fn body(context: *mut Context, rec: *mut Rec) {
         unsafe {
-            let tasks: Vec<_> = (0..=crate::provider::RANDOM)
+            let tasks: Vec<_> = (0..=hirsel_rt_host::provider::RANDOM)
                 .map(|operation| spawn(context, rec, 100 + u64::from(operation), operation))
                 .collect();
             for &task in &tasks {
@@ -793,9 +793,10 @@ fn s0_entry_cancel_checks_every_cancellable_kind() {
     }
     let mut rec = Rec::new(ready, done0, never);
     run(&mut rec, false, body);
-    for operation in 0..=crate::provider::RANDOM {
+    for operation in 0..=hirsel_rt_host::provider::RANDOM {
         let site = 100 + u64::from(operation);
-        let clock = operation == crate::provider::WALL_MS || operation == crate::provider::MONO_NS;
+        let clock = operation == hirsel_rt_host::provider::WALL_MS
+            || operation == hirsel_rt_host::provider::MONO_NS;
         let (outcome, check) = rec.result(site);
         assert_eq!(outcome.status, u8::from(!clock), "kind {operation}");
         assert_eq!(check != 0, clock, "kind {operation}");
@@ -1190,7 +1191,7 @@ unsafe extern "C" fn file_job(context: *mut Context, _: *mut u8, input: *mut u8)
     unsafe {
         let job = input.cast::<FileJob>().read();
         let provider = (*job.rec).provider();
-        let mut open = request(crate::provider::OPEN, 1);
+        let mut open = request(hirsel_rt_host::provider::OPEN, 1);
         let opened = host_file::hirsel_core_host_file_open(context, &provider, &mut open);
         assert_eq!(opened.status, 0);
         let mut op = request(job.operation, FILE_SITE);
@@ -1226,7 +1227,7 @@ fn s0_children_keep_distinct_host_file_slots() {
                 let mut job = Job {
                     rec,
                     site,
-                    operation: crate::provider::OPEN,
+                    operation: hirsel_rt_host::provider::OPEN,
                 };
                 hirsel_core_spawn(
                     context,
@@ -1326,7 +1327,7 @@ thread_local! { static OPERATION: std::cell::Cell<u8> = const { std::cell::Cell:
 /// always ends its lock). Counting provider, every file operation kind.
 #[test]
 fn s0_cancelled_w_file_operations_close_the_file_once() {
-    use crate::provider::{CLOSE, SYNC, TRY_LOCK, UNLOCK, WRITE};
+    use hirsel_rt_host::provider::{CLOSE, SYNC, TRY_LOCK, UNLOCK, WRITE};
     for operation in [READ, WRITE, CLOSE, TRY_LOCK, UNLOCK, SYNC] {
         let rec = cancelled_file_op(operation, false);
         assert_eq!(
@@ -1346,7 +1347,7 @@ fn s0_cancelled_w_file_operations_close_the_file_once() {
 /// decides it, and the runtime closes nothing more (no second close).
 #[test]
 fn s0_aborted_close_is_not_closed_again() {
-    let rec = cancelled_file_op(crate::provider::CLOSE, true);
+    let rec = cancelled_file_op(hirsel_rt_host::provider::CLOSE, true);
     assert_eq!(rec.count(FILE_SITE, Cb::Abort(ABORT_CANCEL)), 1);
     assert_eq!(closes(&rec), 1, "only the program's own close was issued");
 }
@@ -1455,7 +1456,7 @@ fn s0_direct_entry_wait_matches_the_scheduler_switch() {
                 .into_iter()
                 .map(|site| spawn(context, rec, site, READ))
                 .collect();
-            let clock = spawn(context, rec, 9, crate::provider::MONO_NS);
+            let clock = spawn(context, rec, 9, hirsel_rt_host::provider::MONO_NS);
             let early = spawn(context, rec, 7, READ);
             hirsel_core_cancel(context, early);
             while (*rec).count(6, Cb::Wait) == 0 || (*rec).count(5, Cb::Issue) == 0 {
@@ -1887,7 +1888,8 @@ unsafe extern "C" fn os_job(context: *mut Context, _: *mut u8, input: *mut u8) -
         let mut op = |mut request: Request| {
             let outcome = hirsel_core_host(context, provider, &mut request);
             let op = request.operation;
-            let clock = op == crate::provider::MONO_NS || op == crate::provider::WALL_MS;
+            let clock =
+                op == hirsel_rt_host::provider::MONO_NS || op == hirsel_rt_host::provider::WALL_MS;
             let value = if clock { 0 } else { outcome.value };
             let e = outcome.error;
             (*results).push((
@@ -1913,7 +1915,10 @@ unsafe extern "C" fn os_job(context: *mut Context, _: *mut u8, input: *mut u8) -
         for step in job.steps {
             match *step {
                 OsStep::Out(data) => {
-                    op(bytes(request(crate::provider::STDOUT, job.site), data));
+                    op(bytes(
+                        request(hirsel_rt_host::provider::STDOUT, job.site),
+                        data,
+                    ));
                 }
                 OsStep::Clock(operation) => {
                     op(request(operation, job.site));
@@ -1922,26 +1927,26 @@ unsafe extern "C" fn os_job(context: *mut Context, _: *mut u8, input: *mut u8) -
                     let deadline = if after == 0 {
                         0
                     } else {
-                        op(request(crate::provider::MONO_NS, job.site)).value + after
+                        op(request(hirsel_rt_host::provider::MONO_NS, job.site)).value + after
                     };
                     let deadline = deadline.to_ne_bytes();
                     op(bytes(
-                        request(crate::provider::SLEEP_UNTIL, job.site),
+                        request(hirsel_rt_host::provider::SLEEP_UNTIL, job.site),
                         &deadline,
                     ));
                 }
                 OsStep::File(data) => {
                     let name = format!("f{}", job.site);
-                    let mut open = request(crate::provider::OPEN, job.site);
+                    let mut open = request(hirsel_rt_host::provider::OPEN, job.site);
                     (open.mode, open.handle) = (1, directory);
                     (open.path, open.path_len) = (name.as_ptr(), name.len());
                     let opened = op(open);
                     assert_eq!(opened.status, 0, "open {name}");
                     let file = opened.value;
-                    let mut write = bytes(request(crate::provider::WRITE, job.site), data);
+                    let mut write = bytes(request(hirsel_rt_host::provider::WRITE, job.site), data);
                     write.handle = file;
                     op(write);
-                    let mut close = request(crate::provider::CLOSE, job.site);
+                    let mut close = request(hirsel_rt_host::provider::CLOSE, job.site);
                     close.handle = file;
                     op(close);
                 }
@@ -1976,7 +1981,7 @@ const OS_CANCELLED: u64 = 3;
 /// Every OS operation kind the jobs reach, with sleeps already due, due
 /// later (Until, then a second wait) and cancelled while waiting.
 unsafe fn os_root(context: *mut Context, _: *mut Rec) {
-    use crate::provider::{MONO_NS, WALL_MS};
+    use hirsel_rt_host::provider::{MONO_NS, WALL_MS};
     const ONCE: &[OsStep] = &[
         OsStep::Out(b"ab"),
         OsStep::Clock(MONO_NS),
@@ -2051,7 +2056,7 @@ enum OsForm {
 /// results, the scheduler's events (kind, task), stdout and the file written.
 #[derive(Debug, PartialEq, Eq)]
 struct OsSeen {
-    calls: Vec<crate::os::probe::Call>,
+    calls: Vec<hirsel_rt_host::os::probe::Call>,
     results: Vec<OsResult>,
     events: Vec<(u8, u64)>,
     stdout: Vec<u8>,
@@ -2060,7 +2065,7 @@ struct OsSeen {
 fn os_case(form: OsForm) -> (OsSeen, usize) {
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path();
-    let mut os = Box::new(crate::os::OsProvider::new(
+    let mut os = Box::new(hirsel_rt_host::os::OsProvider::new(
         std::fs::File::create(root.join("stdout")).unwrap().into(),
         std::fs::File::create(root.join("stderr")).unwrap().into(),
     ));
@@ -2083,10 +2088,10 @@ fn os_case(form: OsForm) -> (OsSeen, usize) {
     OS_RUN.set((provider, directory, &mut results));
     OS_DIRECT.set(form != OsForm::Pointer);
     OS_DIRECT_CALLS.set(0);
-    crate::os::probe::CALLS.set(Some(vec![]));
+    hirsel_rt_host::os::probe::CALLS.set(Some(vec![]));
     let mut rec = Rec::new(ready, done0, never);
     run(&mut rec, false, os_root);
-    let calls = crate::os::probe::CALLS.take().unwrap();
+    let calls = hirsel_rt_host::os::probe::CALLS.take().unwrap();
     let direct = OS_DIRECT_CALLS.get();
     OS_DIRECT.set(true);
     OS_RUN.set((ptr::null(), 0, ptr::null_mut()));
@@ -2111,8 +2116,8 @@ fn os_case(form: OsForm) -> (OsSeen, usize) {
 /// again at the cancellation and is never issued. The count of direct calls shows which form each run took.
 #[test]
 fn s0_os_callbacks_by_identity_match_the_pointer_calls() {
-    use crate::os::probe::{DELIVER, ISSUE, WAIT};
-    use crate::provider::SLEEP_UNTIL;
+    use hirsel_rt_host::os::probe::{DELIVER, ISSUE, WAIT};
+    use hirsel_rt_host::provider::SLEEP_UNTIL;
     let (direct, direct_calls) = os_case(OsForm::Direct);
     for &(callback, operation, site, in_task, answer) in &direct.calls {
         assert_eq!(in_task, callback != WAIT, "{callback} {operation} {site}");

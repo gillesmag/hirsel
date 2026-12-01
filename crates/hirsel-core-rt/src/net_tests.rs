@@ -1,4 +1,4 @@
-use crate::{entry::*, host_file::Files, net::*, provider::*};
+use hirsel_rt_host::{entry::*, host_file::Files, net::*, provider::*};
 use hirsel_rt_kernel::{
     Context, causes, channel::*, context, entry, host::sys, process, provider::*, tasks,
     tasks::clock, tasks::continuations::task_waits_for_provider, tasks::layout::*,
@@ -13,7 +13,7 @@ pub(crate) fn fds() -> usize {
     std::fs::read_dir(sys::FD_DIR).unwrap().count()
 }
 pub(crate) fn isolated(law: &str) {
-    let output = crate::test_process::command()
+    let output = hirsel_test_platform::process::command()
         .args(["--exact", "net_tests::net_laws_child", "--nocapture"])
         .env("WIRE_W1A_LAW", law)
         .output()
@@ -147,7 +147,7 @@ fn net_laws_child() {
 #[test]
 fn net_narrow_retains_charge_until_run_end_and_refuses_invalid_or_capacity() {
     let rule = hirsel_core_net::GrantRule::parse("Connect 127.0.0.0/8 1-65535").unwrap();
-    let mut os = crate::os::OsProvider::new(
+    let mut os = hirsel_rt_host::os::OsProvider::new(
         File::create("/dev/null").unwrap().into(),
         File::create("/dev/null").unwrap().into(),
     );
@@ -207,9 +207,9 @@ fn stdin_stream_preserves_bytes_across_timeout_and_abort() {
 
     let (input, mut writer) = UnixStream::pair().unwrap();
     let original_flags = unsafe { libc::fcntl(input.as_raw_fd(), libc::F_GETFL) };
-    let stream = crate::stdin::Stream::new(duplicate(input.as_raw_fd()));
+    let stream = hirsel_rt_host::stdin::Stream::new(duplicate(input.as_raw_fd()));
     let sink = File::options().write(true).open("/dev/null").unwrap();
-    let mut os = crate::os::OsProvider::new(sink.try_clone().unwrap().into(), sink.into());
+    let mut os = hirsel_rt_host::os::OsProvider::new(sink.try_clone().unwrap().into(), sink.into());
     let provider = os.provider();
     let grants = [
         entry::Grant {
@@ -252,10 +252,10 @@ fn stdin_stream_preserves_bytes_across_timeout_and_abort() {
     let mut bytes = [0; 8];
     let mut buffer = carrier(&mut bytes, 0);
 
-    let deadline = unsafe { crate::os::epoch(provider.state) };
+    let deadline = unsafe { hirsel_rt_host::os::epoch(provider.state) };
     let deadline = clock::monotonic_ns().saturating_sub(deadline) + 2_000_000;
     let timed = unsafe {
-        crate::stdin::hirsel_core_stdin_read(
+        hirsel_rt_host::stdin::hirsel_core_stdin_read(
             &mut context,
             first,
             &mut buffer,
@@ -273,7 +273,7 @@ fn stdin_stream_preserves_bytes_across_timeout_and_abort() {
 
     // Hold delivery after the helper has read. Cancellation wins this race and
     // the bytes remain in the shared stream, even for a smaller next buffer.
-    let mut read = crate::stdin::ReadRequest::new(None);
+    let mut read = hirsel_rt_host::stdin::ReadRequest::new(None);
     let mut request = Request {
         operation: STDIN_READ,
         mode: 0,
@@ -303,8 +303,9 @@ fn stdin_stream_preserves_bytes_across_timeout_and_abort() {
 
     let mut small = [0; 2];
     let mut part = carrier(&mut small, 0);
-    let first_fragment =
-        unsafe { crate::stdin::hirsel_core_stdin_read(&mut context, copy, &mut part, 0, 0, 0, 1) };
+    let first_fragment = unsafe {
+        hirsel_rt_host::stdin::hirsel_core_stdin_read(&mut context, copy, &mut part, 0, 0, 0, 1)
+    };
     assert_eq!(
         (first_fragment.value, small),
         (2, *b"ab"),
@@ -312,7 +313,15 @@ fn stdin_stream_preserves_bytes_across_timeout_and_abort() {
     );
     loop {
         let answer = unsafe {
-            crate::stdin::hirsel_core_stdin_read(&mut context, first, &mut buffer, 0, 0, 0, 1)
+            hirsel_rt_host::stdin::hirsel_core_stdin_read(
+                &mut context,
+                first,
+                &mut buffer,
+                0,
+                0,
+                0,
+                1,
+            )
         };
         assert_eq!(answer.error, IoError::OK);
         if answer.value == 0 {
@@ -333,7 +342,7 @@ fn inherited_child(listener: &std::net::TcpListener, law: &str) -> std::process:
     use std::{os::fd::AsRawFd, os::unix::process::CommandExt, process::Command};
     use sys::ACTIVATION_PID_SHELL as PID;
     let fd = listener.as_raw_fd();
-    let executable = crate::test_process::command();
+    let executable = hirsel_test_platform::process::command();
     let mut child = Command::new("sh");
     child
         .args([
@@ -361,8 +370,8 @@ fn inherited_child(listener: &std::net::TcpListener, law: &str) -> std::process:
     // only its duplicate at fd 3 and uses async-signal-safe descriptor calls.
     unsafe {
         child.pre_exec(move || {
-            if libc::dup2(fd, crate::host::inherited::LISTEN_FD) < 0
-                || libc::fcntl(crate::host::inherited::LISTEN_FD, libc::F_SETFD, 0) < 0
+            if libc::dup2(fd, hirsel_rt_host::host::inherited::LISTEN_FD) < 0
+                || libc::fcntl(hirsel_rt_host::host::inherited::LISTEN_FD, libc::F_SETFD, 0) < 0
             {
                 return Err(std::io::Error::last_os_error());
             }
@@ -510,10 +519,10 @@ unsafe fn socket_law(law: &str, context: *mut Context, n: u64, clock: u64) {
                 let s = hirsel_core_net_split(context, server, 4);
                 let other = hirsel_core_net_split(context, other_client, 4);
                 let other_peer = hirsel_core_net_split(context, other_server, 4);
-                crate::os::probe::CALLS.set(Some(Vec::new()));
+                hirsel_rt_host::os::probe::CALLS.set(Some(Vec::new()));
                 let cross = hirsel_core_net_join(context, c.value, other.written, 5);
                 let accepted = hirsel_core_net_join(context, s.value, s.written, 6);
-                assert!(crate::os::probe::CALLS.take().unwrap().is_empty());
+                assert!(hirsel_rt_host::os::probe::CALLS.take().unwrap().is_empty());
                 assert_eq!(
                     (cross.error.tag, cross.value, cross.written),
                     (1, c.value, other.written)
@@ -690,7 +699,7 @@ unsafe fn socket_law(law: &str, context: *mut Context, n: u64, clock: u64) {
                     .value,
                     0
                 );
-                crate::os_net::ATTEMPTS.set(0);
+                hirsel_rt_host::os_net::ATTEMPTS.set(0);
                 let timeout = hirsel_core_host_recv_bounded(
                     context,
                     s.value,
@@ -702,7 +711,7 @@ unsafe fn socket_law(law: &str, context: *mut Context, n: u64, clock: u64) {
                     8,
                 );
                 assert_eq!(
-                    crate::os_net::ATTEMPTS.get(),
+                    hirsel_rt_host::os_net::ATTEMPTS.get(),
                     1,
                     "an expired wait makes one attempt"
                 );
@@ -710,9 +719,9 @@ unsafe fn socket_law(law: &str, context: *mut Context, n: u64, clock: u64) {
                 assert_eq!(input.len, 0);
                 // A future deadline on the run's clock fires no earlier than
                 // that clock reaches it (program time, not host time).
-                let now = crate::host_ops::hirsel_core_host_op(
+                let now = hirsel_rt_host::host_ops::hirsel_core_host_op(
                     context,
-                    crate::provider::MONO_NS,
+                    hirsel_rt_host::provider::MONO_NS,
                     clock,
                     std::ptr::null_mut(),
                     0,
@@ -730,9 +739,9 @@ unsafe fn socket_law(law: &str, context: *mut Context, n: u64, clock: u64) {
                     now + wait,
                     8,
                 );
-                let after = crate::host_ops::hirsel_core_host_op(
+                let after = hirsel_rt_host::host_ops::hirsel_core_host_op(
                     context,
-                    crate::provider::MONO_NS,
+                    hirsel_rt_host::provider::MONO_NS,
                     clock,
                     std::ptr::null_mut(),
                     0,
@@ -989,7 +998,7 @@ unsafe fn socket_law(law: &str, context: *mut Context, n: u64, clock: u64) {
                         denial: None,
                         public: false,
                         direction: 0,
-                        os: &crate::os_net::OPERATIONS,
+                        os: &hirsel_rt_host::os_net::OPERATIONS,
                         tls: ptr::null_mut(),
                         tls_send_pending: false,
                         max_receive: 0,
@@ -1004,11 +1013,16 @@ unsafe fn socket_law(law: &str, context: *mut Context, n: u64, clock: u64) {
                         site: 1,
                     };
                     assert_eq!(
-                        crate::os_net::step(&mut r, 99, false).kind,
+                        hirsel_rt_host::os_net::step(&mut r, 99, false).kind,
                         STEP_PENDING,
                         "zero SO_ERROR without a peer must not succeed"
                     );
-                    assert_eq!(crate::os_net::abort(&mut r, 99, ABORT_CANCEL).error.tag, 7);
+                    assert_eq!(
+                        hirsel_rt_host::os_net::abort(&mut r, 99, ABORT_CANCEL)
+                            .error
+                            .tag,
+                        7
+                    );
                 }
             }
             "cancel_beats_ready" | "active_poll" => {
@@ -1239,13 +1253,13 @@ use broker::{next_lookup, resolver_peer};
 
 #[test]
 fn resolve_only_checks_names_and_grants_no_connect_authority() {
-    use crate::resolve::hirsel_core_host_resolve;
+    use hirsel_rt_host::resolve::hirsel_core_host_resolve;
     use std::{
         net::{IpAddr, Ipv4Addr, TcpListener},
         sync::{Arc, atomic::AtomicUsize},
     };
 
-    let mut os = crate::os::OsProvider::new(
+    let mut os = hirsel_rt_host::os::OsProvider::new(
         File::create("/dev/null").unwrap().into(),
         File::create("/dev/null").unwrap().into(),
     );
@@ -1345,7 +1359,7 @@ fn resolve_socket_wait_discards_aborted_helpers() {
 }
 
 unsafe fn resolve_wait_law(context: *mut Context, parent: u64, clock: u64) {
-    use crate::resolve::hirsel_core_host_resolve;
+    use hirsel_rt_host::resolve::hirsel_core_host_resolve;
     use hirsel_rt_kernel::tasks::*;
     use std::net::{IpAddr, Ipv6Addr};
 
@@ -1411,10 +1425,10 @@ unsafe fn resolve_wait_law(context: *mut Context, parent: u64, clock: u64) {
     // SAFETY: the fixture owns the OS provider before the tasks start.
     unsafe {
         let provider = *hirsel_core_capability_provider(context, parent);
-        (*provider.state.cast::<crate::os::OsProvider>()).resolver = client;
+        (*provider.state.cast::<hirsel_rt_host::os::OsProvider>()).resolver = client;
         let rules =
             RulesStorage::new([hirsel_core_net::GrantRule::parse("Resolve *.test").unwrap()]);
-        let net = (*crate::host_file::files(context))
+        let net = (*hirsel_rt_host::host_file::files(context))
             .registry
             .grant(provider, rules.handle());
         let keep = IpAddr::V6(Ipv6Addr::LOCALHOST);
@@ -1433,9 +1447,15 @@ unsafe fn resolve_wait_law(context: *mut Context, parent: u64, clock: u64) {
         assert_eq!(failed, 0);
         let (cancel, cancelled_len, cancelled_prefix) = run.result.unwrap();
 
-        let now =
-            crate::host_ops::hirsel_core_host_clock(context, MONO_NS, clock, ptr::null_mut(), 0, 1)
-                .value;
+        let now = hirsel_rt_host::host_ops::hirsel_core_host_clock(
+            context,
+            MONO_NS,
+            clock,
+            ptr::null_mut(),
+            0,
+            1,
+        )
+        .value;
         let mut addresses = [keep.into(); 2];
         let mut out = ip_buffer(&mut addresses, 1);
         let timeout = hirsel_core_host_resolve(

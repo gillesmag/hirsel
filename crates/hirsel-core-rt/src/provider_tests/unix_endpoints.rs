@@ -1,11 +1,12 @@
 use super::Fixture;
-use crate::host_file;
+use hirsel_rt_host::host::unix_api as os_unix;
+use hirsel_rt_host::host_file;
 use hirsel_rt_kernel::provider::{Buffer, IoError};
 
 pub(super) fn check(swapped: IoError, replaced: IoError) {
     crate::openat2_required::require();
-    use crate::{net, os_unix, unix_net::*};
     use hirsel_core_net::{GrantRule, RuleView};
+    use hirsel_rt_host::{host::unix_api, net, unix_net::*};
     use std::{
         fs::{self, File, OpenOptions},
         os::unix::{
@@ -195,7 +196,7 @@ pub(super) fn check(swapped: IoError, replaced: IoError) {
         let unbound = hirsel_core_host_open_datagram(context, ip_only, 3);
         assert_eq!(unbound.error, IoError::OK);
         let mut bytes = carrier(b"unchanged");
-        crate::os::probe::CALLS.with_borrow_mut(|calls| *calls = Some(Vec::new()));
+        hirsel_rt_host::os::probe::CALLS.with_borrow_mut(|calls| *calls = Some(Vec::new()));
         assert_eq!(
             hirsel_core_host_recv_datagram(context, unbound.value, &mut bytes, 0, 0, 0, 3).error,
             error(1, 0)
@@ -210,7 +211,7 @@ pub(super) fn check(swapped: IoError, replaced: IoError) {
             error(1, 0)
         );
         assert!(
-            crate::os::probe::CALLS
+            hirsel_rt_host::os::probe::CALLS
                 .with_borrow_mut(Option::take)
                 .unwrap()
                 .is_empty()

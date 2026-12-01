@@ -6,8 +6,10 @@ use super::super::super::*;
 use super::super::{Group, point, recording};
 use super::{replaying, take_at};
 use format::{Arrival, TakeBody, Taken};
+use hirsel_rt_host::recording::Piece;
 
 /// The scheduler published the wake of the shared receive `set`.
+#[unsafe(export_name = "hirsel_rt_recording_shared_ready")]
 pub(crate) fn ready(group: Option<Group>, set: u64) {
     recording(group, |live| {
         live.take(point(true), TakeBody::encode(&Arrival::SharedReady(set)));
@@ -15,6 +17,7 @@ pub(crate) fn ready(group: Option<Group>, set: u64) {
 }
 
 /// A take from the shared receive `set` got `taken` from the socket `key`.
+#[unsafe(export_name = "hirsel_rt_recording_shared_taken")]
 pub(crate) fn taken(group: Option<Group>, set: u64, key: u64, taken: Taken<'_>) {
     recording(group, |live| {
         live.take(
@@ -60,6 +63,7 @@ fn due(live: &mut Live, pump: bool, wanted: impl Fn(&Arrival<'_>) -> bool) -> Op
 
 /// The wake due at this scheduler pump, if the stream's next frame is one:
 /// the shared receive it wakes.
+#[unsafe(export_name = "hirsel_rt_recording_shared_ready_due")]
 pub(crate) fn ready_due(group: Group) -> Option<(u64, Frame)> {
     replaying(Some(group), |live| {
         let frame = due(live, true, |a| matches!(a, Arrival::SharedReady(_)))?;
@@ -74,16 +78,10 @@ pub(crate) fn ready_due(group: Group) -> Option<(u64, Frame)> {
     .flatten()
 }
 
-/// What a replayed take got.
-pub(crate) enum Piece {
-    Bytes(Vec<u8>),
-    Ended,
-    Failed(u32),
-}
-
 /// The take due at this in-operation take point, if the stream's next frame
 /// is one of `set`: the socket's name and what it got. None is a take that
 /// found nothing, which the recording did not write.
+#[unsafe(export_name = "hirsel_rt_recording_shared_taken_due")]
 pub(crate) fn taken_due(group: Group, set: u64) -> Option<(u64, Piece, Frame)> {
     replaying(Some(group), |live| {
         let frame = due(
@@ -109,6 +107,7 @@ pub(crate) fn taken_due(group: Group, set: u64) -> Option<(u64, Piece, Frame)> {
 
 /// End the replay `Diverged(Take)` for a shared receive's `TAKE` that could
 /// not apply.
+#[unsafe(export_name = "hirsel_rt_recording_shared_mismatch")]
 pub(crate) fn mismatch(group: Group, frame: &Frame, why: &'static str) {
     super::refund_mismatch(group, frame, why);
 }

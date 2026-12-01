@@ -1,5 +1,5 @@
 use super::*;
-use crate::host_file;
+use hirsel_rt_host::host_file;
 use hirsel_rt_kernel::context;
 use hirsel_rt_kernel::tasks::layout::{TaskLayout, ValueLayout};
 
@@ -183,11 +183,13 @@ unsafe extern "C" fn run(context: *mut Context, _: *mut u8, input: *mut u8) -> u
             state: (&raw mut case.clock).cast(),
             wait,
             issue: read_clock,
-            resume: crate::provider::immediate::resume,
-            abort: crate::provider::immediate::abort,
-            deliver: crate::provider::deliver,
+            resume: hirsel_rt_host::provider::immediate::resume,
+            abort: hirsel_rt_host::provider::immediate::abort,
+            deliver: hirsel_rt_host::provider::deliver,
         };
-        let (p, handle) = tape.on_tape(crate::entry::CLOCK, (clock, 0)).unwrap();
+        let (p, handle) = tape
+            .on_tape(hirsel_rt_host::entry::CLOCK, (clock, 0))
+            .unwrap();
         let clock = (*host_file::files(context)).registry.grant(p, handle);
         let mut q = hirsel_core_channel_new(context, 1, value::<u64>(8), 0);
         let mut result = u64::MAX;

@@ -24,20 +24,18 @@ pub(crate) mod managed;
 mod observations;
 mod pace;
 pub use pace::Cell;
+pub(crate) mod helper_replay;
+mod reader;
 mod record_delivery;
 mod recorder;
+mod replay_delivery;
 mod replayer;
 pub(crate) mod retirement;
-pub(crate) use retirement::{ServedPool, register_udp_retirements, served_udp_pools};
-mod replay_delivery;
 pub mod run;
 pub(crate) mod schedule;
 mod secret;
 mod tls;
 mod typed;
-pub(crate) use typed::{socket_parts, typed_socket};
-pub(crate) mod helper_replay;
-mod reader;
 pub(crate) mod units;
 mod unix;
 mod verdict;
@@ -48,7 +46,7 @@ use reader::FrameReader;
 pub(crate) use verdict::format_verdict;
 use verdict::{FrameEvidence, IssueEvidence};
 pub(crate) mod writer;
-pub(crate) use dispatch::{exec_rules, narrow_exec, narrow_net, net_rules, owns, source};
+pub(crate) use dispatch::{owns, source};
 pub use error::{OpenError, Refusal};
 pub use hirsel_tape_format as format;
 use schedule::TapeState;
@@ -57,15 +55,15 @@ pub(crate) mod schedule_cases;
 #[cfg(test)]
 mod tests;
 
-use crate::net::{address_bytes, denial};
-use crate::{
-    provider::*,
-    unix_net::{UnixOperation, UnixReply},
-};
 use arguments::canonical;
 use close_replay::{CloseKey, Closes, is_close, replay_close};
 use file::ProviderFile;
 use format::*;
+use hirsel_rt_host::net::{address_bytes, denial};
+use hirsel_rt_host::{
+    provider::*,
+    unix_net::{UnixOperation, UnixReply},
+};
 use record_delivery::record_out;
 use replay_delivery::{ReadSpace, replay_out};
 use std::{collections::BTreeMap, ptr, sync::Mutex};
@@ -461,7 +459,9 @@ impl Live {
         );
         if abort.diagnose {
             // SAFETY: `abort.sources` is pinned for the process lifetime.
-            if let Some(pos) = unsafe { crate::abi_sites::format_site(site, abort.sources) } {
+            if let Some(pos) =
+                unsafe { hirsel_rt_host::abi_sites::format_site(site, abort.sources) }
+            {
                 line.push_str(" (");
                 line.push_str(&pos);
                 line.push(')');
@@ -579,7 +579,7 @@ unsafe fn buffer_bytes(buffer: &Buffer) -> &[u8] {
 unsafe fn socket_args(request: &Request) -> Args {
     // SAFETY: the network adapter pins the address, deadline and carriers.
     unsafe {
-        let n = &*request.path.cast::<crate::net::NetworkRequest>();
+        let n = &*request.path.cast::<hirsel_rt_host::net::NetworkRequest>();
         let mut args = Vec::new();
         if matches!(request.operation, CONNECT | LISTEN) {
             args.extend_from_slice(&address_bytes(n.address));
@@ -589,7 +589,9 @@ unsafe fn socket_args(request: &Request) -> Args {
             return Args::of(&args);
         }
         if request.operation == RESOLVE {
-            let resolve = &*request.path.cast::<crate::resolve::ResolveRequest>();
+            let resolve = &*request
+                .path
+                .cast::<hirsel_rt_host::resolve::ResolveRequest>();
             let name = buffer_bytes(&resolve.raw_name);
             put_varint(&mut args, name.len() as u64);
             args.extend_from_slice(name);
@@ -602,7 +604,9 @@ unsafe fn socket_args(request: &Request) -> Args {
             args.push(0);
         }
         if request.operation == SCRAM {
-            let scram = &*request.path.cast::<crate::scram::ScramRequest<'_>>();
+            let scram = &*request
+                .path
+                .cast::<hirsel_rt_host::scram::ScramRequest<'_>>();
             let (origin, patterns) = &scram.send.designations[0];
             origin.put(&mut args);
             let patterns = hirsel_core_net::Pattern::list_text(patterns);
@@ -622,7 +626,7 @@ unsafe fn socket_args(request: &Request) -> Args {
             if request.operation == SEND_SECRET {
                 // Each secret's designation in `secrets` order; the wire and
                 // the marks follow as the buffer and the tail.
-                let send = &*request.path.cast::<crate::secret::SendRequest>();
+                let send = &*request.path.cast::<hirsel_rt_host::secret::SendRequest>();
                 put_varint(&mut args, send.designations.len() as u64);
                 for (origin, patterns) in &send.designations {
                     origin.put(&mut args);
@@ -653,9 +657,9 @@ fn clock(op: u8) -> bool {
 }
 
 impl Tape {
-    fn secret_mac(&self) -> crate::secret::sink::MacTape {
+    fn secret_mac(&self) -> hirsel_rt_host::secret::sink::MacTape {
         // Object zero is the run-owned sink. Each request names its Secret in the arguments.
-        crate::secret::sink::MacTape::new(self.cell.provider, handle(self.generation, 0))
+        hirsel_rt_host::secret::sink::MacTape::new(self.cell.provider, handle(self.generation, 0))
     }
     /// Open a recording file at `name` in the Dir `dir` (its provider and
     /// handle), as the code whose revision is `revision`: the launcher passes
@@ -711,8 +715,9 @@ impl Tape {
                 let mut file =
                     unsafe { ProviderFile::open(dir, 3, name) }.map_err(OpenError::Io)?;
                 // SAFETY: the file is open in this run's provider.
-                let sink = match unsafe { crate::os::duplicate_file(&dir.provider, file.handle()) }
-                {
+                let sink = match unsafe {
+                    hirsel_rt_host::os::duplicate_file(&dir.provider, file.handle())
+                } {
                     Some(fd) => {
                         file.close().map_err(OpenError::Io)?;
                         Sink::Writer(writer::Stream::new(fd))
@@ -879,14 +884,17 @@ impl Tape {
             None
         } else {
             // SAFETY: the launch owner pins the Exec grant through cleanup.
-            let grant = unsafe { crate::exec::Grant::from_handle(handle) };
-            let crate::exec::Grant::Native { profiles, .. } = grant else {
+            let grant = unsafe { hirsel_rt_host::exec::Grant::from_handle(handle) };
+            let hirsel_rt_host::exec::Grant::Native { profiles, .. } = grant else {
                 return Err(Fault::Corrupt);
             };
             Some(exec::snapshot(profiles))
         };
-        let (provider, handle, stored) =
-            self.grant(crate::entry::EXEC, snapshot, Some((provider, handle)))?;
+        let (provider, handle, stored) = self.grant(
+            hirsel_rt_host::entry::EXEC,
+            snapshot,
+            Some((provider, handle)),
+        )?;
         let rules = exec_snapshot_rules(&stored)?;
         let mut state = self.cell.lock();
         let live = state.live.as_mut().unwrap();
@@ -917,7 +925,7 @@ impl Tape {
             put_varint(&mut vector, a.len() as u64);
             vector.extend_from_slice(a);
         }
-        let (_, _, stored) = self.grant(crate::entry::ARGS, Some(vector), None)?;
+        let (_, _, stored) = self.grant(hirsel_rt_host::entry::ARGS, Some(vector), None)?;
         let mut c = Cursor::new(&stored);
         let mut out = Vec::new();
         while !c.done() {
@@ -1202,8 +1210,8 @@ unsafe fn source_handle(request: &Request, inner: Inner) -> u64 {
         RECV_BOUNDED | RECV_READY | SEND_PAIR | SEND_SECRET | SCRAM
     ) {
         // SAFETY: owned network operations pin this operand through delivery.
-        unsafe { (*request.path.cast::<crate::net::NetworkRequest>()).direction }
-    } else if request.operation == CLOSE && request.mode & !3 == crate::net::SOCKET_CLOSE {
+        unsafe { (*request.path.cast::<hirsel_rt_host::net::NetworkRequest>()).direction }
+    } else if request.operation == CLOSE && request.mode & !3 == hirsel_rt_host::net::SOCKET_CLOSE {
         request.mode & 3
     } else {
         0
@@ -1232,7 +1240,7 @@ fn pending() -> Step {
 unsafe fn issue_in(cell: &Cell, r: &mut Request, token: u64) -> Step {
     let h = r.handle;
     let close = is_close(r.operation)
-        && !(r.operation == CLOSE && r.mode == crate::udp_net::record::CLOSE_MODE);
+        && !(r.operation == CLOSE && r.mode == hirsel_rt_host::udp_net::record::CLOSE_MODE);
     if !close && schedule::member(cell, generation_of(h)) {
         tasks::before_commit();
     }
@@ -1294,11 +1302,11 @@ unsafe fn issue_in(cell: &Cell, r: &mut Request, token: u64) -> Step {
     // SAFETY: address operations pin their permission result through delivery.
     let denied = unsafe { denial(r) };
     let step = if let Some(tag) = denied {
-        done(crate::os_net::signal(tag))
+        done(hirsel_rt_host::os_net::signal(tag))
     } else {
         r.handle = unsafe { source_handle(r, inner) };
         // SAFETY: source callback, in the task, with its own handle.
-        let step = unsafe { crate::provider::issue(&inner.provider, r, token) };
+        let step = unsafe { hirsel_rt_host::provider::issue(&inner.provider, r, token) };
         r.handle = h;
         step
     };
@@ -1445,8 +1453,8 @@ unsafe fn replay(
             || (op == CLOSE
                 && matches!(
                     r.mode,
-                    crate::exec_runtime::PROC_CLOSE | 0x40
-                        ..=0x42 | crate::udp_net::record::CLOSE_MODE
+                    hirsel_rt_host::exec_runtime::PROC_CLOSE | 0x40
+                        ..=0x42 | hirsel_rt_host::udp_net::record::CLOSE_MODE
                 ))
         {
             return Err(Fault::Corrupt);

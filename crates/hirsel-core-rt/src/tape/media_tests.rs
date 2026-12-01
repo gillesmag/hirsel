@@ -1,12 +1,12 @@
 use super::*;
-use crate::{
-    host_file,
-    secret::capture::{Delivery, arguments, issue},
-};
 use hirsel_core_net::{
     secret_aead::AeadAlg,
     srtp_cipher::{SrtpProfile, SrtpSpace},
     tls_kdf::{Side, dtls12::Dtls12Keys},
+};
+use hirsel_rt_host::{
+    host_file,
+    secret::capture::{Delivery, arguments, issue},
 };
 use hirsel_tape_format::media::Operand;
 
@@ -139,8 +139,8 @@ fn recorded_srtp_child_supplies_packet_on_replay() {
                             .unwrap()
                             .seal(nonce, &aad, &roc, &mut body)
                             .unwrap();
-                        crate::secret::key_share::append(dst, &body);
-                        crate::secret::key_share::append(dst, &tag);
+                        hirsel_rt_host::secret::key_share::append(dst, &body);
+                        hirsel_rt_host::secret::key_share::append(dst, &tag);
                         Outcome {
                             value: 26,
                             ..Outcome::default()

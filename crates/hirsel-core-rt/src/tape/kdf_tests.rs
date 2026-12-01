@@ -1,5 +1,6 @@
 use super::*;
-use crate::{
+use hirsel_core_net::{SecretGrant, SecretPolicy};
+use hirsel_rt_host::{
     host_file,
     secret::{
         Granted, MAC_PROVIDER, Made, Origin, Secret, hirsel_core_secret_drop,
@@ -12,7 +13,6 @@ use crate::{
         sink::MacTape,
     },
 };
-use hirsel_core_net::{SecretGrant, SecretPolicy};
 use hirsel_rt_kernel::steps::{
     hirsel_core_step_catch, hirsel_core_step_enter, hirsel_core_step_leave,
 };
@@ -84,7 +84,7 @@ fn kdf_grants_charge_before_issue_and_replay_without_keys() {
                 hirsel_rt_kernel::tasks::attach_tape(tape.group());
                 let [ikm, password] = grants.each_ref().map(|grant| {
                     let (_, handle) = tape
-                        .on_tape(crate::entry::SECRET, (MAC_PROVIDER, 0))
+                        .on_tape(hirsel_rt_host::entry::SECRET, (MAC_PROVIDER, 0))
                         .unwrap();
                     let ordinal = ordinal_of(handle) as u64;
                     let secret = if mode == Mode::Record {
@@ -221,7 +221,7 @@ fn kdf_grants_charge_before_issue_and_replay_without_keys() {
                         context,
                         kek.value,
                         hkdf_child.value,
-                        &mut crate::net::empty_buffer(),
+                        &mut hirsel_rt_host::net::empty_buffer(),
                         15
                     )
                     .error
@@ -327,7 +327,7 @@ fn no_key_in_recording() {
                 let (tape, startup) = Tape::open_with_startup(REVISION, input, &expect()).unwrap();
                 hirsel_rt_kernel::tasks::attach_tape(tape.group());
                 let (_, handle) = tape
-                    .on_tape(crate::entry::SECRET, (MAC_PROVIDER, 0))
+                    .on_tape(hirsel_rt_host::entry::SECRET, (MAC_PROVIDER, 0))
                     .unwrap();
                 let origin = Origin::root(Made::Granted(ordinal_of(handle) as u64));
                 let master = if mode == Mode::Record {
@@ -347,7 +347,7 @@ fn no_key_in_recording() {
                     .register(master);
 
                 let digest = move |parent, alg, prefix: &[u8], inner, uses: &[u8]| {
-                    crate::secret::kdf::hirsel_core_secret_derive_digest(
+                    hirsel_rt_host::secret::kdf::hirsel_core_secret_derive_digest(
                         context,
                         parent,
                         alg,
@@ -401,7 +401,7 @@ fn no_key_in_recording() {
                     (
                         0,
                         48,
-                        crate::secret::hirsel_core_secret_verify_hmac_sha1
+                        hirsel_rt_host::secret::hirsel_core_secret_verify_hmac_sha1
                             as unsafe extern "C" fn(
                                 *mut hirsel_rt_kernel::Context,
                                 u64,
@@ -414,7 +414,7 @@ fn no_key_in_recording() {
                     (
                         1,
                         64,
-                        crate::secret::hirsel_core_secret_verify_hmac_sha256,
+                        hirsel_rt_host::secret::hirsel_core_secret_verify_hmac_sha256,
                         "c014b161c0bce4d87d91895ec23364264b45e867ccdd8d5357f7ead6ef426954",
                     ),
                 ] {

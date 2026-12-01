@@ -28,7 +28,8 @@ unsafe fn record_header(
             let net = entry::hirsel_core_entry_grant(config, entry::NET, 0);
             if net != 0 {
                 let handle = entry::hirsel_core_capability_handle(context, net);
-                net_rules.extend_from_slice(crate::net::Rules::from_handle(handle).as_slice());
+                net_rules
+                    .extend_from_slice(hirsel_rt_host::net::Rules::from_handle(handle).as_slice());
             }
         }
         let mut secret_grants = Vec::new();
@@ -40,10 +41,17 @@ unsafe fn record_header(
                     let source = entry::hirsel_core_entry_grant(config, req.kind, req.index);
                     let handle = entry::hirsel_core_capability_handle(context, source);
                     if req.kind == entry::SECRET {
-                        secret_grants
-                            .push((*(handle as *const crate::secret::Granted)).record.clone());
+                        secret_grants.push(
+                            (*(handle as *const hirsel_rt_host::secret::Granted))
+                                .record
+                                .clone(),
+                        );
                     } else {
-                        cred_grants.push((*(handle as *const crate::cred::Granted)).record.clone());
+                        cred_grants.push(
+                            (*(handle as *const hirsel_rt_host::cred::Granted))
+                                .record
+                                .clone(),
+                        );
                     }
                 }
             }
@@ -52,7 +60,7 @@ unsafe fn record_header(
             let source = entry::hirsel_core_entry_grant(config, entry::ENV, 0);
             (source != 0).then(|| {
                 let handle = entry::hirsel_core_capability_handle(context, source);
-                crate::env::from_handle(handle).record()
+                hirsel_rt_host::env::from_handle(handle).record()
             })
         } else {
             None

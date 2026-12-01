@@ -31,7 +31,7 @@ impl Live {
             let line = format!("replay: refused: {why}\n");
             // SAFETY: `abort.stderr` is the launcher's stderr fd.
             unsafe {
-                crate::os::diagnostic(abort.stderr, line.as_ptr(), line.len());
+                hirsel_rt_host::os::diagnostic(abort.stderr, line.as_ptr(), line.len());
                 libc::_exit(2);
             }
         }
@@ -334,7 +334,7 @@ pub(crate) unsafe fn due_installed(
     layout: &dyn Fn(usize) -> Option<(u64, Vec<[u64; 4]>)>,
     files: *mut hirsel_core_net::Sockets,
 ) -> Option<Due> {
-    let files = crate::host_file::Files::from_handle(files);
+    let files = hirsel_rt_host::host_file::Files::from_handle(files);
     // SAFETY: by the contract.
     let due = due(
         Some(group),
@@ -353,7 +353,7 @@ pub(crate) unsafe fn due_installed(
 /// `files` is null or points to the unit's live host files.
 pub(in crate::tape) unsafe fn install_arrived_sockets(
     group: Option<Group>,
-    files: *mut crate::host_file::Files,
+    files: *mut hirsel_rt_host::host_file::Files,
 ) {
     // SAFETY: host files live with the unit.
     let Some(files) = (unsafe { files.as_mut() }) else {
@@ -363,7 +363,7 @@ pub(in crate::tape) unsafe fn install_arrived_sockets(
         for (key, origin) in take_arrived_sockets(group) {
             files.tcp_routes.insert(
                 key,
-                crate::net::TcpRoute {
+                hirsel_rt_host::net::TcpRoute {
                     provider: net_tape.provider,
                     origin,
                 },
@@ -376,7 +376,7 @@ pub(in crate::tape) fn due(
     group: Option<Group>,
     pump: bool,
     layout: impl Fn(usize) -> Option<(u64, Vec<[u64; 4]>)>,
-    registry: Option<&crate::host_file::Registry>,
+    registry: Option<&hirsel_rt_host::host_file::Registry>,
 ) -> Option<Due> {
     let into = group.map(|g| Receiver {
         registry,
@@ -709,7 +709,7 @@ pub(crate) fn keep_survivors(
 
 /// Drain arrived socket `(key, origin)` pairs recorded during entry/take
 /// unpacking so the unit can register their routes in `files.tcp_routes`.
-fn take_arrived_sockets(group: Option<Group>) -> Vec<(u64, crate::net::TcpOrigin)> {
+fn take_arrived_sockets(group: Option<Group>) -> Vec<(u64, hirsel_rt_host::net::TcpOrigin)> {
     replaying(group, |live| {
         std::mem::take(&mut live.takes.arrived_sockets)
     })

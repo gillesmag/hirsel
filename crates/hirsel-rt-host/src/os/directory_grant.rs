@@ -1,0 +1,232 @@
+//! Resolve a launch directory and retain the authority needed to create it later.
+use std::{
+    ffi::{CStr, CString},
+    fs::File,
+    io,
+    os::{
+        fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd},
+        unix::{
+            ffi::OsStrExt,
+            fs::{MetadataExt, OpenOptionsExt},
+        },
+    },
+    path::{Component, Path},
+};
+
+pub enum Directory {
+    Open(OwnedFd),
+    Missing {
+        parent: OwnedFd,
+        names: Vec<CString>,
+    },
+}
+
+pub fn open(path: &Path) -> io::Result<OwnedFd> {
+    File::options()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY)
+        .open(path)
+        .map(Into::into)
+}
+
+/// Open `path` with `base` as the directory a relative path starts from.
+/// Without a base that is the process's working directory.
+pub(crate) fn open_in(base: Option<BorrowedFd<'_>>, path: &Path) -> io::Result<OwnedFd> {
+    let Some(base) = base else {
+        return open(path);
+    };
+    let path = CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: the caller holds the base and the path through openat.
+    let fd = unsafe {
+        libc::openat(
+            base.as_raw_fd(),
+            path.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: openat returned a fresh descriptor.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+fn open_component(parent: RawFd, name: &CStr) -> io::Result<OwnedFd> {
+    // SAFETY: the caller holds the parent and name through openat.
+    let fd = unsafe {
+        libc::openat(
+            parent,
+            name.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: openat returned a fresh descriptor.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+impl Directory {
+    pub fn prepare(path: &Path) -> io::Result<Self> {
+        Self::prepare_in(None, path)
+    }
+
+    /// `prepare` with `base` as the directory a relative path starts from.
+    pub(crate) fn prepare_in(base: Option<BorrowedFd<'_>>, path: &Path) -> io::Result<Self> {
+        if path.as_os_str().is_empty() {
+            return Err(io::Error::from_raw_os_error(libc::EINVAL));
+        }
+        match open_in(base, path) {
+            Ok(fd) => return Ok(Self::Open(fd)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+
+        let mut parent = match base {
+            Some(base) if !path.is_absolute() => base.try_clone_to_owned()?,
+            _ => open(Path::new(if path.is_absolute() { "/" } else { "." }))?,
+        };
+        let names = path
+            .components()
+            .filter_map(|component| match component {
+                Component::RootDir | Component::CurDir => None,
+                Component::Normal(name) => {
+                    Some(CString::new(name.as_bytes()).map_err(io::Error::from))
+                }
+                _ => Some(Err(io::Error::from_raw_os_error(libc::EINVAL))),
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        for (index, name) in names.iter().enumerate() {
+            match open_component(parent.as_raw_fd(), name) {
+                Ok(fd) => parent = fd,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    return Ok(Self::Missing {
+                        parent,
+                        names: names.into_iter().skip(index).collect(),
+                    });
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(Self::Open(parent))
+    }
+
+    pub fn finish(self) -> io::Result<OwnedFd> {
+        match self {
+            Self::Open(fd) => Ok(fd),
+            Self::Missing { mut parent, names } => {
+                for name in names {
+                    match crate::host::path::mkdir_at(parent.as_raw_fd(), &name, 0o700) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                        Err(error) => return Err(error),
+                    }
+                    parent = open_component(parent.as_raw_fd(), &name)?;
+                }
+                Ok(parent)
+            }
+        }
+    }
+}
+
+/// Walk `(st_dev, st_ino)` parent chain from an opened directory fd to filesystem root.
+/// Uses only `fstat` and `openat(fd, "..", O_RDONLY | O_DIRECTORY | O_CLOEXEC)` so
+/// symlinks, bind mounts, and relative hops resolve strictly through kernel descriptors.
+pub fn ancestor_identities(dir_fd: i32) -> io::Result<Vec<(u64, u64)>> {
+    let mut chain = Vec::new();
+    let first = fstat_dev_ino(dir_fd)?;
+    chain.push(first);
+    let mut current_fd = dir_fd;
+    let mut owned: Option<OwnedFd> = None;
+    let dotdot = c"..";
+    for _ in 0..4096 {
+        // SAFETY: `current_fd` is an open directory fd and `dotdot` is NUL-terminated.
+        let parent = unsafe {
+            libc::openat(
+                current_fd,
+                dotdot.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+            )
+        };
+        if parent < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `openat` returned a fresh descriptor.
+        let parent_fd = unsafe { OwnedFd::from_raw_fd(parent) };
+        let id = fstat_dev_ino(parent_fd.as_raw_fd())?;
+        if Some(&id) == chain.last() {
+            break;
+        }
+        chain.push(id);
+        current_fd = parent_fd.as_raw_fd();
+        owned = Some(parent_fd);
+    }
+    drop(owned);
+    Ok(chain)
+}
+
+fn fstat_dev_ino(fd: i32) -> io::Result<(u64, u64)> {
+    let mut st = std::mem::MaybeUninit::<libc::stat>::zeroed();
+    // SAFETY: `fd` is an open descriptor and `st` is writable.
+    if unsafe { libc::fstat(fd, st.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `fstat` succeeded and initialized `st`.
+    let st = unsafe { st.assume_init() };
+    Ok((st.st_dev as u64, st.st_ino as u64))
+}
+
+/// The identities of a Secret's source file and of every directory above it,
+/// or `None` when the file cannot be resolved (its binding then refuses it).
+/// A Dir grant whose root is in this chain exposes the Secret's bytes (TLS-5).
+pub fn secret_source_chain(path: &Path) -> Option<Vec<(u64, u64)>> {
+    let file = real_path(path)?;
+    let parent = open(file.parent()?).ok()?;
+    let source = std::fs::metadata(&file).ok()?;
+    let mut chain = vec![(source.dev(), source.ino())];
+    chain.extend(ancestor_identities(parent.as_raw_fd()).ok()?);
+    Some(chain)
+}
+
+/// The path of the file `path` names, with every symlink resolved.
+#[cfg(not(target_vendor = "apple"))]
+fn real_path(path: &Path) -> Option<std::path::PathBuf> {
+    std::fs::canonicalize(path).ok()
+}
+
+/// The path of the file `path` names, with every symlink resolved. Darwin's
+/// `realpath` is off the import allowlist; `F_GETPATH` names the opened file.
+#[cfg(target_vendor = "apple")]
+fn real_path(path: &Path) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let file = File::options()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    let mut buffer = vec![0u8; libc::PATH_MAX as usize];
+    // SAFETY: `file` is open and `buffer` holds PATH_MAX bytes, as F_GETPATH requires.
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buffer.as_mut_ptr()) } < 0 {
+        return None;
+    }
+    buffer.truncate(buffer.iter().position(|&b| b == 0)?);
+    Some(std::ffi::OsString::from_vec(buffer).into())
+}
+
+/// The first Secret in `sources` whose source file is the directory `dir` or
+/// lies below it, by its position.
+pub fn exposed_secret(dir: RawFd, sources: &[Vec<(u64, u64)>]) -> io::Result<Option<usize>> {
+    let id = fstat_dev_ino(dir)?;
+    Ok(sources.iter().position(|chain| chain.contains(&id)))
+}
+
+impl super::OsProvider {
+    /// Replace a startup-only parent's descriptor with the completed grant.
+    pub(crate) fn create_directory(&mut self, handle: u64, names: Vec<CString>) -> io::Result<()> {
+        let parent = self.tables().directories.remove(&handle).unwrap();
+        let directory = Directory::Missing { parent, names }.finish()?;
+        self.tables().directories.insert(handle, directory);
+        Ok(())
+    }
+}

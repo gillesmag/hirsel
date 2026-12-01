@@ -299,18 +299,20 @@
     "raise_revision": 1,
     "reason": "runner-place-provenance-2819"
   },
-  "crates/hirsel-core-rt/src/host_ops_tests.rs": {
-    "lines": 1051
+  "crates/hirsel-core-rt/src/host/tls/tests.rs": {
+    "lines": 1466,
+    "raise_revision": 3,
+    "reason": "run-crate-split-r2-3769: kernel import line"
   },
-  "crates/hirsel-core-rt/src/net.rs": {
-    "lines": 1397,
-    "raise_revision": 4,
-    "reason": "tls-accept-build-2679"
+  "crates/hirsel-core-rt/src/host_ops_tests.rs": {
+    "lines": 1045,
+    "raise_revision": 1,
+    "reason": "run-crate-split-r4-9041: host owner import line"
   },
   "crates/hirsel-core-rt/src/net_tests.rs": {
-    "lines": 1536,
-    "raise_revision": 4,
-    "reason": "macos-mac-day-2809"
+    "lines": 1494,
+    "raise_revision": 5,
+    "reason": "run-crate-split-r4-9041: host owner paths"
   },
   "crates/hirsel-core-rt/src/provide.rs": {
     "lines": 2090,
@@ -318,36 +320,35 @@
     "reason": "cli-s2-prims-2712"
   },
   "crates/hirsel-core-rt/src/provider_s0_tests.rs": {
-    "lines": 2206
+    "lines": 2157,
+    "raise_revision": 1,
+    "reason": "run-crate-split-r4-9041: host owner paths"
   },
   "crates/hirsel-core-rt/src/provider_tests.rs": {
-    "lines": 1952,
-    "raise_revision": 2,
-    "reason": "macos-mac-day-2809"
+    "lines": 1342,
+    "raise_revision": 3,
+    "reason": "run-crate-split-r4-9041: host owner import line"
   },
   "crates/hirsel-core-rt/src/tape/mod.rs": {
-    "lines": 1870,
-    "raise_revision": 6,
-    "reason": "run-budget-grant-accounting-3203: TURN frames and helper residuals"
+    "lines": 1678,
+    "raise_revision": 7,
+    "reason": "run-crate-split-r4-9041: host owner paths"
   },
   "crates/hirsel-core-rt/src/tape/schedule_cases.rs": {
-    "lines": 1750
+    "lines": 1341,
+    "raise_revision": 1,
+    "reason": "run-crate-split-r4-9041: host owner paths"
   },
   "crates/hirsel-core-rt/src/tape/tests.rs": {
-    "lines": 2520,
-    "raise_revision": 4,
-    "reason": "unit-tapes-u3b-2616: the RL8 module"
+    "lines": 2176,
+    "raise_revision": 5,
+    "reason": "run-crate-split-r4-9041: host owner paths"
   },
   "crates/hirsel-core-rt/src/tasks_tests.rs": {
     "lines": 1088
   },
   "crates/hirsel-core-rt/src/tests.rs": {
     "lines": 1052
-  },
-  "crates/hirsel-core-rt/src/tls/tests.rs": {
-    "lines": 1466,
-    "raise_revision": 3,
-    "reason": "run-crate-split-r2-3769: kernel import line"
   },
   "crates/hirsel-core-syntax/src/derive.rs": {
     "lines": 1742,
@@ -414,6 +415,11 @@
     "lines": 2964,
     "raise_revision": 2,
     "reason": "comptime-eval-split-2612"
+  },
+  "crates/hirsel-rt-host/src/net.rs": {
+    "lines": 1397,
+    "raise_revision": 4,
+    "reason": "tls-accept-build-2679"
   },
   "crates/hirsel-rt-kernel/src/tasks/mod.rs": {
     "lines": 3200

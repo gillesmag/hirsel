@@ -21,7 +21,7 @@ SUITES = {
         "reactor::socket_send::tests::socket_send_buffer_law",
     )),
     "hirsel-core-rt": ("--lib", (
-        "tls::tests::platform::system_trust_laws",
+        "host::tls::tests::platform::system_trust_laws",
     )),
     "hirsel-native-link": ("--lib", (
         "incremental_link::tests::a_patched_link_is_the_lld_link_of_the_edited_objects",

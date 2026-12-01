@@ -11,8 +11,8 @@ use super::{
     },
     *,
 };
-use crate::host_file;
 use hirsel_core_layout::cross::FUNCTION;
+use hirsel_rt_host::host_file;
 use hirsel_rt_kernel::recording::group::Group;
 use hirsel_rt_kernel::unit::spawn::{Ready, SpawnEntry};
 
@@ -83,7 +83,7 @@ fn refuse(abort: ReplayAbort, why: &str) {
     let line = format!("replay: refused: {why}\n");
     // SAFETY: `abort.stderr` is the launcher's stderr fd.
     unsafe {
-        crate::os::diagnostic(abort.stderr, line.as_ptr(), line.len());
+        hirsel_rt_host::os::diagnostic(abort.stderr, line.as_ptr(), line.len());
         libc::_exit(2);
     }
 }

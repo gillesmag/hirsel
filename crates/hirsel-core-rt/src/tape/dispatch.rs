@@ -41,11 +41,13 @@ pub(crate) fn source(provider: &Provider, handle: u64) -> Option<(Provider, u64)
 
 /// The source rules in Record or the inert snapshot (or its intersection)
 /// in Replay. A CLI Net grant stays live through the run's cleanup.
+#[unsafe(export_name = "hirsel_rt_recording_net_rules")]
 pub(crate) fn net_rules(provider: &Provider, handle: u64) -> u64 {
     let cell = cell_of(provider.state);
     cell.hooks.net_rules(cell, handle)
 }
 
+#[unsafe(export_name = "hirsel_rt_recording_exec_rules")]
 pub(crate) fn exec_rules(
     provider: &Provider,
     handle: u64,
@@ -54,6 +56,7 @@ pub(crate) fn exec_rules(
     cell.hooks.exec_rules(cell, handle)
 }
 
+#[unsafe(export_name = "hirsel_rt_recording_narrow_exec")]
 pub(crate) fn narrow_exec(
     provider: &Provider,
     parent: u64,
@@ -65,6 +68,7 @@ pub(crate) fn narrow_exec(
 }
 
 /// Successful local narrowing assigns the child ordinal in commit order.
+#[unsafe(export_name = "hirsel_rt_recording_narrow_net")]
 pub(crate) fn narrow_net(provider: &Provider, parent: u64, rules: u64) -> (u64, Group) {
     let cell = cell_of(provider.state);
     cell.hooks.narrow_net(cell, parent, rules)

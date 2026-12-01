@@ -1,134 +1,95 @@
-//! The runtime's host seam: one Hirsel-owned interface per concern (durable
-//! sync, file status, clocks, confined paths, child processes), with one provider per host
-//! OS chosen at compile time. Readiness lives in `hirsel_core_net::ready`. No
-//! runtime site waits on an address yet, so the seam has no address wait.
-pub(crate) mod compiler;
-#[cfg(target_vendor = "apple")]
-mod darwin;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) mod exec_helper;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) use exec_helper::embed_grants as embed_exec;
-/// The `main` of the shipped `hirsel-exec-helper` executable (EMB-3).
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub use exec_helper::main as exec_helper_main;
-/// EMB-7: an iOS launch refuses every Exec grant before this.
-#[cfg(target_os = "ios")]
-pub(crate) fn embed_exec(
-    _: &[hirsel_core_net::exec::Request],
-    _: &[u8],
-    _: u32,
-    _: &std::sync::Arc<hirsel_rt_kernel::run_stop::Execution>,
-) -> Result<Box<[crate::exec::Grant]>, String> {
-    Ok(Box::default())
-}
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub mod ingress;
-pub(crate) mod inherited;
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(crate) mod ingress {
-    /// No supervised ingress exists on this host.
-    /// # Safety
-    /// Callers meet the supervised hosts' single-threaded startup rule.
-    pub(crate) unsafe fn bootstrap() -> std::io::Result<()> {
-        Ok(())
-    }
+//! The runtime's host seam. It links the Linux contained engine and runs the
+//! host owners' tests: every host export reaches the runtime through its link
+//! contracts, so those tests link in the runtime's test build. Each test module
+//! mirrors the host module whose items its tests use.
 
-    pub(crate) fn take_right(_transfer: u64, _role: u64) -> Option<std::os::fd::OwnedFd> {
-        None
-    }
-}
+// Generated code reaches the contained engine only through its C symbols.
 #[cfg(target_os = "linux")]
-mod linux;
-pub(crate) mod resolver;
-pub(crate) mod trust;
-#[cfg(target_os = "linux")]
-pub use linux::file::register_file_buffers;
-
-pub(crate) const TIED_FILE_WRITES: bool = cfg!(target_os = "linux");
-
-pub(crate) fn write_ring() -> std::io::Result<bool> {
-    #[cfg(target_os = "linux")]
-    return linux::file::write_ring();
-    #[cfg(target_vendor = "apple")]
-    Ok(hirsel_rt_kernel::units::uses_file_ring())
-}
-#[cfg(target_vendor = "apple")]
-use darwin as provider;
-#[cfg(target_os = "linux")]
-use linux as provider;
+extern crate hirsel_rt_contained as _;
 
 #[cfg(test)]
-pub(crate) use provider::HOST_TARGET;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub use provider::exec;
-#[cfg(target_os = "macos")]
-pub(crate) use provider::exec_custody;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) use provider::unix;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) use provider::unix::Endpoint as UnixEndpoint;
-#[cfg(target_os = "ios")]
-pub(crate) type UnixEndpoint = std::convert::Infallible;
-
-pub(crate) mod unix_api;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-mod unix_native;
-pub(crate) use provider::{file, path, stat::stat, sync};
-
-/// A terminal's size as `cols | rows << 16` from `TIOCGWINSZ`, zero when the
-/// descriptor answers no size or either dimension is zero. Linux and Darwin
-/// share the call; only the request constant differs, and libc names it.
-pub(crate) fn terminal_size(fd: i32) -> u64 {
-    if fd < 0 {
-        return 0;
-    }
-    // SAFETY: TIOCGWINSZ writes one winsize into the pointed-to struct.
-    let mut size: libc::winsize = unsafe { std::mem::zeroed() };
-    if unsafe { libc::ioctl(fd, libc::TIOCGWINSZ, &raw mut size) } != 0
-        || size.ws_col == 0
-        || size.ws_row == 0
-    {
-        return 0;
-    }
-    u64::from(size.ws_col) | u64::from(size.ws_row) << 16
+mod entry {
+    use hirsel_rt_host::entry::*;
+    mod layout_tests;
+    mod startup_host_tests;
 }
-
-/// Current process resident set in KiB, or zero if the host query failed.
-pub fn resident_kib() -> u64 {
-    hirsel_rt_kernel::host::sys::resident_bytes().unwrap_or(0) / 1024
+#[cfg(test)]
+mod entry_grants {
+    use hirsel_rt_host::entry::grants::*;
+    mod tests;
 }
-
-/// Extra process status for a memory refusal, where the host exposes it.
-pub fn memory_diagnostics() -> String {
+#[cfg(test)]
+mod host {
+    mod compiler {
+        use hirsel_rt_host::host::compiler::*;
+        mod tests;
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    mod ingress {
+        use hirsel_rt_host::host::ingress::*;
+        mod tests;
+    }
     #[cfg(target_os = "linux")]
-    {
-        let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-        match std::fs::read_to_string("/proc/self/maps") {
-            Ok(maps) => format!("{} mappings\n{status}", maps.lines().count()),
-            Err(_) => status,
-        }
+    mod linux {
+        use hirsel_rt_host::host::linux::*;
+        mod file_tests;
+        mod literal_tests;
     }
-    #[cfg(not(target_os = "linux"))]
-    String::new()
 }
-
-/// Mapping permission string (e.g. `"r--p"`) containing `addr` on Linux, or `None`.
-pub fn mapping_perms(addr: usize) -> Option<String> {
-    #[cfg(target_os = "linux")]
-    {
-        let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
-        maps.lines().find_map(|line| {
-            let mut parts = line.split_whitespace();
-            let (lo, hi) = parts.next()?.split_once('-')?;
-            let lo = usize::from_str_radix(lo, 16).ok()?;
-            let hi = usize::from_str_radix(hi, 16).ok()?;
-            (lo <= addr && addr < hi).then(|| parts.next().unwrap_or("").to_string())
-        })
+#[cfg(all(test, feature = "record"))]
+mod media {
+    mod snapshot {
+        use hirsel_rt_host::media::snapshot::*;
+        mod tests;
     }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = addr;
-        None
+}
+#[cfg(test)]
+mod os {
+    mod random {
+        use hirsel_rt_host::os::random::*;
+        mod tests;
     }
+}
+#[cfg(test)]
+mod os_tls {
+    #[cfg(target_arch = "x86_64")]
+    mod gcm {
+        use hirsel_rt_host::os_tls::gcm::*;
+        mod tests;
+    }
+    #[cfg(target_arch = "x86_64")]
+    mod packet_cipher {
+        use hirsel_rt_host::os_tls::packet_cipher::*;
+        mod tests;
+    }
+}
+#[cfg(test)]
+mod runner_bindings {
+    mod adopted {
+        use hirsel_rt_host::runner_bindings::adopted::*;
+        mod laws;
+    }
+    mod leases {
+        use hirsel_rt_host::runner_bindings::leases::*;
+        mod laws;
+    }
+}
+#[cfg(test)]
+mod secret {
+    use hirsel_rt_host::secret::*;
+    mod import_tests;
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    mod key {
+        use hirsel_rt_host::secret::key::*;
+        mod rng_tests;
+    }
+}
+#[cfg(test)]
+mod tls {
+    use hirsel_rt_host::tls::*;
+    mod tests;
+}
+#[cfg(test)]
+mod udp_net {
+    mod allowance_tests;
 }

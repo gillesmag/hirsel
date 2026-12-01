@@ -93,7 +93,7 @@ pub(crate) fn conclude(stderr: i32, root: Option<String>) -> bool {
     for (_, line) in &lines {
         let line = format!("{line}\n");
         // SAFETY: `stderr` is the launcher's stderr fd.
-        unsafe { crate::os::diagnostic(stderr, line.as_ptr(), line.len()) };
+        unsafe { hirsel_rt_host::os::diagnostic(stderr, line.as_ptr(), line.len()) };
     }
     !lines.is_empty()
 }

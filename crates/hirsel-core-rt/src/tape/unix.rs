@@ -1,7 +1,7 @@
 //! Path and packet rows for Unix sockets. Endpoints are logical root/path pairs.
 use super::{Args, Fault, Out, Request, ResourceKind, ordinal_of, put_varint};
-use crate::unix_net::{UnixField, UnixHandle, UnixOperation, UnixReply, UnixRequest};
 use hirsel_core_ids::host_op::*;
+use hirsel_rt_host::unix_net::{UnixField, UnixHandle, UnixOperation, UnixReply, UnixRequest};
 
 pub(super) fn kind(reply: UnixReply) -> Option<ResourceKind> {
     match reply {

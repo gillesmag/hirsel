@@ -412,7 +412,7 @@ mod tests {
     fn fresh_dedicated_reserves_fault_only_on_use() {
         const BYTES: usize = 2 << 20;
         const LIMIT: u64 = 6 * BYTES as u64;
-        if crate::test_process::run_isolated(
+        if hirsel_test_platform::process::run_isolated(
             "task_heap::tests::fresh_dedicated_reserves_fault_only_on_use",
         ) {
             return;
@@ -444,7 +444,7 @@ mod tests {
     #[test]
     fn emptied_dedicated_pages_stay_resident_within_the_peak_until_idle() {
         // Any idle worker in the process can purge these pages.
-        if crate::test_process::run_isolated(
+        if hirsel_test_platform::process::run_isolated(
             "task_heap::tests::emptied_dedicated_pages_stay_resident_within_the_peak_until_idle",
         ) {
             return;
@@ -707,7 +707,7 @@ mod tests {
 
     #[test]
     fn task_heap_vma_count_stays_logarithmic_at_hundreds_of_mb() {
-        if crate::test_process::run_isolated(
+        if hirsel_test_platform::process::run_isolated(
             "task_heap::tests::task_heap_vma_count_stays_logarithmic_at_hundreds_of_mb",
         ) {
             return;
@@ -831,7 +831,7 @@ mod tests {
 
     #[test]
     fn multi_unit_task_heaps_keep_vma_count_bounded_across_many_units() {
-        if crate::test_process::run_isolated(
+        if hirsel_test_platform::process::run_isolated(
             "task_heap::tests::multi_unit_task_heaps_keep_vma_count_bounded_across_many_units",
         ) {
             return;

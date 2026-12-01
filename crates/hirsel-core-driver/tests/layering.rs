@@ -74,6 +74,9 @@ const CRATES: &[(&str, Class)] = &[
     ("hirsel-core-rt", Class::Implementation),
     // The Linux contained engine: Wasmtime behind the kernel's descriptors.
     ("hirsel-rt-contained", Class::Implementation),
+    // The concrete host owners: files, processes, sockets, TLS, secrets and
+    // the entry tables, over the kernel's system primitives.
+    ("hirsel-rt-host", Class::Implementation),
     ("hirsel-cranelift", Class::Implementation),
     ("hirsel-llvm", Class::Implementation),
     ("hirsel-llvm-lazy", Class::Implementation),
@@ -296,6 +299,32 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
             ) && kind == Kind::Production
         }
         _ if from == "hirsel-core-rt" && to == "hirsel-core-contained" => false,
+        // The runtime archive and the composition roots link the host owners;
+        // the host owners see the kernel and reach the runtime only through
+        // its link contracts.
+        _ if to == "hirsel-rt-host" => {
+            matches!(
+                from,
+                "hirsel-core-rt"
+                    | "hirsel-core-driver"
+                    | "hirsel-cli"
+                    | "hirsel-pack"
+                    | "hirsel-exec-helper"
+            ) && kind == Kind::Production
+                || from == "hirsel-core-rt" && kind == Kind::Dev
+        }
+        _ if from == "hirsel-rt-host" => {
+            matches!(
+                to,
+                "hirsel-rt-kernel"
+                    | "hirsel-compiler"
+                    | "hirsel-core-eval"
+                    | "hirsel-core-ids"
+                    | "hirsel-core-layout"
+                    | "hirsel-core-net"
+                    | "hirsel-tape-format"
+            ) && kind == Kind::Production
+        }
         _ if from == "hirsel-rt-kernel" => {
             matches!(
                 to,
@@ -310,7 +339,11 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
         _ if to == "hirsel-rt-kernel" => {
             matches!(
                 from,
-                "hirsel-core-rt" | "hirsel-core-driver" | "hirsel-pack" | "hirsel-store-retain"
+                "hirsel-core-rt"
+                    | "hirsel-rt-host"
+                    | "hirsel-core-driver"
+                    | "hirsel-pack"
+                    | "hirsel-store-retain"
             ) && kind == Kind::Production
         }
         _ if to == "hirsel-sdk" => {

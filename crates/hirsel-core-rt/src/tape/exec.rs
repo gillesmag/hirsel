@@ -1,8 +1,8 @@
 //! Tape data for Exec contains only logical launch authority and ordinals.
 use super::{Args, Cursor, Fault, Out, Request, ordinal_of};
-use crate::exec_runtime::{Call, LogicalLaunch, ProcCall, SpawnCall};
 use hirsel_core_ids::host_op::{EXEC_SIGNAL, EXEC_SPAWN, EXEC_WAIT};
 use hirsel_core_net::exec::{ArgToken, PinnedProfile};
+use hirsel_rt_host::exec_runtime::{Call, LogicalLaunch, ProcCall, SpawnCall};
 use std::collections::BTreeMap;
 
 pub(super) fn arguments(launch: &LogicalLaunch<'_>) -> Vec<u8> {

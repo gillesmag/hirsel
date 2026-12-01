@@ -15,10 +15,10 @@ required-features = ["record"]
 
 [features]
 # Only a standalone program owns the process allocator. Rust embeddings keep theirs.
-standalone = ["hirsel-rt-kernel/standalone"]
-record = ["dep:hirsel-tape-format", "hirsel-rt-kernel/record"]
-prof = ["dep:hirsel-observation-format", "hirsel-rt-kernel/prof", "hirsel-rt-contained/prof"]
-testing = ["dep:hirsel-rt-crash-model", "hirsel-rt-kernel/testing"]
+standalone = ["hirsel-rt-kernel/standalone", "hirsel-rt-host/standalone"]
+record = ["dep:hirsel-tape-format", "hirsel-rt-kernel/record", "hirsel-rt-host/record"]
+prof = ["dep:hirsel-observation-format", "hirsel-rt-kernel/prof", "hirsel-rt-host/prof", "hirsel-rt-contained/prof"]
+testing = ["dep:hirsel-rt-crash-model", "hirsel-rt-kernel/testing", "hirsel-rt-host/testing"]
 # Frame Pipe controls for the Apple qualification gate archives only (embed/gate.rs).
 embed-gate = []
 memcheck = ["hirsel-rt-kernel/memcheck"]
@@ -33,35 +33,32 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(hirsel_runtime_size)"] }
 
 [dependencies]
 hirsel-rt-kernel = { path = "../hirsel-rt-kernel" }
+hirsel-rt-host = { path = "../hirsel-rt-host" }
 hirsel-rt-crash-model = { path = "../hirsel-rt-crash-model", optional = true }
 hirsel-data = { path = "../hirsel-data" }
 hirsel-core-eval = { path = "../hirsel-core-eval" }
-foldhash = { version = "0.2.0", default-features = false }
 hirsel-core-net = { path = "../hirsel-core-net" }
 hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-stack = { path = "../hirsel-stack" }
 libc = { version = "0.2", default-features = false }
 ring = "=0.17.14"
-rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 zeroize = "=1.9.2"
 hirsel-core-layout = { path = "../hirsel-core-layout" }
 hirsel-observation-format = { path = "../hirsel-observation-format", optional = true }
 hirsel-tape-format = { path = "../hirsel-tape-format", optional = true }
 
-twox-hash = { version = "=2.1.5", default-features = false, features = ["std", "xxhash3_64"] }
-
-[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
-hirsel-compiler = { path = "../hirsel-compiler" }
-rustls-native-certs = "=0.8.5"
-
 [target.'cfg(target_os = "linux")'.dependencies]
 hirsel-rt-contained = { path = "../hirsel-rt-contained" }
-io-uring = { version = "=0.7.16", default-features = false }
 
 [dev-dependencies]
 hirsel-test-platform = { path = "../hirsel-test-platform" }
 hirsel-rt-kernel = { path = "../hirsel-rt-kernel", features = ["unit-check"] }
+hirsel-rt-host = { path = "../hirsel-rt-host", features = ["unit-check"] }
 tempfile = "3"
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 hirsel-guard = { path = "../hirsel-guard" }
 bumpalo = "=3.20.3"
 mimalloc = { version = "=0.1.52", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+io-uring = { version = "=0.7.16", default-features = false }

@@ -260,7 +260,7 @@ pub fn main(pool: Loader) -> Result[(), Exit] {{
             unsafe { std::mem::transmute(code.entry()) };
         let mut result = 0;
         let grant = hirsel_rt_kernel::entry::Grant {
-            kind: hirsel_core_rt::entry::LOADER,
+            kind: hirsel_rt_host::entry::LOADER,
             provider: std::ptr::null(),
             handle,
             terminal: false,
@@ -268,9 +268,9 @@ pub fn main(pool: Loader) -> Result[(), Exit] {{
         let status = run_with_grants(1 << 20, &[grant], |ctx| {
             // SAFETY: this contained run pins the granted pool and its entry metadata.
             unsafe {
-                let operand = hirsel_core_rt::entry::hirsel_core_entry_grant(
+                let operand = hirsel_rt_host::entry::hirsel_core_entry_grant(
                     (*ctx).run,
-                    hirsel_core_rt::entry::LOADER,
+                    hirsel_rt_host::entry::LOADER,
                     0,
                 );
                 call(ctx, &mut result, operand)

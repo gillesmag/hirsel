@@ -21,7 +21,7 @@ pub(crate) struct Slot {
 pub(crate) struct Table {
     slots: Vec<Box<Slot>>,
     charged: HashMap<usize, (Payer, u64)>,
-    words: HashMap<usize, crate::host_file::CellWords>,
+    words: HashMap<usize, hirsel_rt_host::host_file::CellWords>,
     free: [Vec<usize>; 7],
     next: u64,
 }
@@ -79,21 +79,8 @@ pub(super) fn live(state: *mut u8, handle: u64) -> bool {
     unsafe { slot(state) }.generation.load(Ordering::Relaxed) == handle
 }
 
-/// The outcome of an operation on a withdrawn cell, which `admit` turns into
-/// `Bounds` at issue.
-pub(crate) const WITHDRAWN: Outcome = Outcome {
-    value: 0,
-    error: IoError {
-        tag: random::TAPE_BOUNDS,
-        code: 0,
-    },
-    written: 0,
-    status: 0,
-    kind: 0,
-};
-
 impl Cells {
-    pub(super) fn for_run(run: &crate::host_file::RunGrants) -> &Self {
+    pub(super) fn for_run(run: &hirsel_rt_host::host_file::RunGrants) -> &Self {
         let state: &dyn std::any::Any = &**run.cells.get_or_init(|| Box::<Self>::default());
         state
             .downcast_ref()
@@ -105,7 +92,7 @@ impl Cells {
     /// its designations carry. A refusal answers value 0 and the available
     /// bytes in `written`, from which the caller raises Capacity.
     pub(super) unsafe fn add(
-        run: &crate::host_file::RunGrants,
+        run: &hirsel_rt_host::host_file::RunGrants,
         context: *mut Context,
         make: impl FnOnce() -> Cell,
         charge: u64,
@@ -181,7 +168,7 @@ impl Cells {
     /// closed by `close_op` when there is one. A withdrawal retires both.
     pub(super) fn designate(
         &self,
-        files: &crate::host_file::Files,
+        files: &hirsel_rt_host::host_file::Files,
         (provider, generation): (Provider, u64),
         close_op: Option<u8>,
     ) -> Outcome {
@@ -189,16 +176,16 @@ impl Cells {
             files,
             (provider, generation),
             close_op,
-            crate::host_file::Terminal::No,
+            hirsel_rt_host::host_file::Terminal::No,
         )
     }
 
     pub(super) fn designate_with_terminal(
         &self,
-        files: &crate::host_file::Files,
+        files: &hirsel_rt_host::host_file::Files,
         (provider, generation): (Provider, u64),
         close_op: Option<u8>,
-        terminal: crate::host_file::Terminal,
+        terminal: hirsel_rt_host::host_file::Terminal,
     ) -> Outcome {
         let value = files
             .registry
@@ -283,7 +270,10 @@ impl Port {
     /// once the port is unlocked.
     pub(super) fn withdraw(
         &mut self,
-    ) -> (Vec<u64>, BTreeMap<u64, crate::udp_net::served::Retirement>) {
+    ) -> (
+        Vec<u64>,
+        BTreeMap<u64, hirsel_rt_host::udp_net::served::Retirement>,
+    ) {
         self.sealed = true;
         self.withdrawn = true;
         let ids: Vec<u64> = self.calls.keys().copied().collect();
@@ -324,39 +314,10 @@ pub(super) fn test_slot(cell: Cell) -> Box<Slot> {
 }
 
 /// The slot-pinned provider a provide cell's grant resolves to.
-pub(crate) fn pinned(provider: &Provider) -> Option<*const Provider> {
+#[unsafe(export_name = "hirsel_rt_port_pinned")]
+fn pinned(provider: &Provider) -> Option<*const Provider> {
     // SAFETY: an owned provider's state is a slot the run pins.
     owns(provider).then(|| unsafe { &raw const slot(provider.state).provider })
-}
-
-/// What a retired word designates: its closes succeed and every other
-/// operation fails with Bounds at issue.
-pub(crate) struct Retired(pub(crate) Provider);
-// SAFETY: the provider has no state.
-unsafe impl Sync for Retired {}
-pub(crate) static RETIRED: Retired = Retired(Provider {
-    state: ptr::null_mut(),
-    wait: retired_wait,
-    issue: retired_issue,
-    resume: retired_issue,
-    abort: retired_abort,
-    deliver: retired_deliver,
-});
-unsafe extern "C" fn retired_wait(_: *mut u8, _: *mut Request, _: u64) -> Wait {
-    Wait::default()
-}
-unsafe extern "C" fn retired_issue(_: *mut u8, request: *mut Request, _: u64) -> Step {
-    // SAFETY: the caller pins the request.
-    match unsafe { (*request).operation } {
-        CLOSE | CLOSE_CELL | CLOSE_SERVED | CLOSE_CALL | RELEASE => done(Outcome::default()),
-        _ => done(WITHDRAWN),
-    }
-}
-unsafe extern "C" fn retired_abort(_: *mut u8, _: *mut Request, _: u64, _: u8) -> Outcome {
-    Outcome::default()
-}
-unsafe extern "C" fn retired_deliver(_: *mut u8, _: *mut Request, outcome: Outcome) -> Outcome {
-    outcome
 }
 
 /// Reinitialize a withdrawn slot with a new cell of its kind.
@@ -458,7 +419,7 @@ pub(super) unsafe fn provide_port(
     context: *mut Context,
     n: u64,
     vocab: Vocab,
-    terminal: crate::host_file::Terminal,
+    terminal: hirsel_rt_host::host_file::Terminal,
 ) -> Outcome {
     // SAFETY: forwarded.
     let files = unsafe { files(context) };

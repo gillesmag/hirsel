@@ -151,15 +151,15 @@ unsafe extern "C" fn query(
     }
 }
 
-fn os_provider() -> hirsel_core_rt::os::OsProvider {
+fn os_provider() -> hirsel_rt_host::os::OsProvider {
     let null_fd = || std::fs::File::open("/dev/null").unwrap().into();
-    hirsel_core_rt::os::OsProvider::new(null_fd(), null_fd())
+    hirsel_rt_host::os::OsProvider::new(null_fd(), null_fd())
 }
 
 fn store_grants(
     provider: &hirsel_rt_kernel::provider::Provider,
 ) -> [hirsel_rt_kernel::entry::Grant; 2] {
-    [hirsel_core_rt::entry::CLOCK, hirsel_core_rt::entry::RANDOM].map(|kind| {
+    [hirsel_rt_host::entry::CLOCK, hirsel_rt_host::entry::RANDOM].map(|kind| {
         hirsel_rt_kernel::entry::Grant {
             kind,
             provider,
@@ -176,7 +176,7 @@ pub(super) fn exercise_factory(
     release: &hirsel_core_driver::code_admission::VerifiedRelease,
 ) {
     use hirsel_core_driver::{Link, NativeOptions};
-    use hirsel_core_rt::entry::{ExecutionGrants, ExecutionScope};
+    use hirsel_rt_host::entry::{ExecutionGrants, ExecutionScope};
     use std::path::PathBuf;
     // The plan takes every grant field from the admitted recipe.
     let plan = release

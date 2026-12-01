@@ -1,5 +1,5 @@
 use super::*;
-use crate::host_file;
+use hirsel_rt_host::host_file;
 use hirsel_rt_kernel::context;
 
 /// The code revision the tests open tapes as.

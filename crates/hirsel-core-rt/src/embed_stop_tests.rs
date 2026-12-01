@@ -1,7 +1,7 @@
 //! Slice 2s laws: contained run stops, fault classification, signal chaining
 //! with flags, guard rule (already-writable room), embed-safe pipes, and busy
 //! pure-code peer worker teardown (EMB-3).
-use crate::entry::ServingExecution as _;
+use hirsel_rt_host::entry::ServingExecution as _;
 use hirsel_rt_kernel::fiber;
 use hirsel_rt_kernel::{Context, cause, isolate, object_abi, process::Config};
 use hirsel_rt_kernel::{
@@ -68,7 +68,7 @@ fn front_stream_is_taken_once_by_its_place() {
                 || crate::process::hirsel_core_front_session(ctx) != 0
                 || crate::process::hirsel_core_lifecycle_session(ctx) != 0
                 || scratch == 0
-                || crate::entry::hirsel_core_capability_handle(ctx, scratch)
+                || hirsel_rt_host::entry::hirsel_core_capability_handle(ctx, scratch)
                     != *(*cfg).state.cast::<u64>()
                 || crate::process::hirsel_core_startup_scratch(ctx) != 0
             {
@@ -114,7 +114,7 @@ fn front_stream_is_taken_once_by_its_place() {
     let (mut lc_y, cy) = UnixStream::pair().unwrap();
     let startup = |front, control, budget| {
         std::sync::Arc::new(
-            crate::entry::ServingStartup::new(
+            hirsel_rt_host::entry::ServingStartup::new(
                 front,
                 control,
                 std::num::NonZeroU64::new(1).unwrap(),
@@ -138,7 +138,7 @@ fn front_stream_is_taken_once_by_its_place() {
     lc_y.write_all(b"Y").unwrap();
     let scratch_a = tempfile::tempdir().unwrap();
     let scratch_b = tempfile::tempdir().unwrap();
-    let mut os = crate::os::OsProvider::from_streams(None, None);
+    let mut os = hirsel_rt_host::os::OsProvider::from_streams(None, None);
     let dir_a = os.grant(scratch_a.path()).unwrap();
     let dir_b = os.grant(scratch_b.path()).unwrap();
     let provider = os.provider();
@@ -147,7 +147,7 @@ fn front_stream_is_taken_once_by_its_place() {
         (&a, &mut x, &mut lc_x, b'x', dir_a),
     ] {
         let grant = hirsel_rt_kernel::entry::Grant {
-            kind: crate::entry::DIR,
+            kind: hirsel_rt_host::entry::DIR,
             handle: dir,
             provider: &provider,
             terminal: false,
@@ -187,7 +187,7 @@ fn recurse_bytes(target_bytes: usize, acc: usize) -> usize {
 }
 
 fn spawn_child(test_name: &str, mode: &str) -> std::process::Output {
-    crate::test_process::command()
+    hirsel_test_platform::process::command()
         .args(["--ignored", "--exact", test_name, "--test-threads=1"])
         .env("HIRSEL_EMBED_STOP_MODE", mode)
         .output()
@@ -412,7 +412,7 @@ fn closed_pipe_sig_dfl_child() {
                 len: 0,
                 capacity: 0,
             };
-            match crate::os_net::writev_pipe_nosigpipe(st.fd, &prefix, &empty) {
+            match hirsel_rt_host::os_net::writev_pipe_nosigpipe(st.fd, &prefix, &empty) {
                 Err(code) => st.err_code = code,
                 Ok(_) => st.err_code = 0,
             }
@@ -428,7 +428,7 @@ fn closed_pipe_sig_dfl_child() {
     assert_eq!(res, Ok(0));
     assert_eq!(st.err_code, libc::EPIPE, "expected EPIPE -> Reset");
     // Verify os_net::signal(5) represents Reset (tag 5, code 0).
-    let outcome = crate::os_net::signal(5);
+    let outcome = hirsel_rt_host::os_net::signal(5);
     assert_eq!(outcome.error.tag, 5);
     assert_eq!(outcome.error.code, 0);
 
@@ -679,7 +679,7 @@ fn run_restarts(worker: &mut hirsel_rt_kernel::run_stop::ContainedWorker) {
 #[test]
 fn room_check_prevents_guard_hit_and_growth_fault_in_lock() {
     // Fault counters are shared by every contained worker in the process.
-    if crate::test_process::run_isolated(
+    if hirsel_test_platform::process::run_isolated(
         "embed_stop_tests::room_check_prevents_guard_hit_and_growth_fault_in_lock",
     ) {
         return;

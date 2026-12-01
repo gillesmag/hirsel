@@ -1,6 +1,5 @@
 use super::*;
 use crate::{
-    exec_runtime, host_file, net,
     provide::{
         hirsel_core_call_word, hirsel_core_clock_advance_to, hirsel_core_clock_idle,
         hirsel_core_port_next, hirsel_core_port_reply, hirsel_core_provide_clock,
@@ -9,6 +8,7 @@ use crate::{
     tape::tests::in_task,
 };
 use hirsel_core_net::exec::served as exec;
+use hirsel_rt_host::{exec_runtime, host_file, net};
 use hirsel_tape_format::{Deadline, Observation, Phase};
 
 #[derive(Clone, Copy)]
@@ -141,12 +141,13 @@ fn served_deadline(exec: bool, timing: Timing) {
                         state: (&raw mut probe).cast(),
                         wait: read_deadline,
                         issue: unexpected_issue,
-                        resume: crate::provider::immediate::resume,
-                        abort: crate::provider::immediate::abort,
-                        deliver: crate::provider::deliver,
+                        resume: hirsel_rt_host::provider::immediate::resume,
+                        abort: hirsel_rt_host::provider::immediate::abort,
+                        deliver: hirsel_rt_host::provider::deliver,
                     };
-                    let (provider, handle) =
-                        tape.on_tape(crate::entry::CLOCK, (provider, 0)).unwrap();
+                    let (provider, handle) = tape
+                        .on_tape(hirsel_rt_host::entry::CLOCK, (provider, 0))
+                        .unwrap();
                     let files = &*host_file::files(context);
                     (files.registry.grant(provider, handle), 0)
                 };

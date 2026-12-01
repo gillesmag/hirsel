@@ -19,10 +19,10 @@ use hirsel_core_driver::native::recipe_build::ServingExecutor;
 use hirsel_core_driver::{Link, NativeOptions};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_net::LaunchPlan;
-use hirsel_core_rt::entry::{ExecutionGrants, ExecutionScope, ServingScope, StopRequest};
 use hirsel_pack::packed_place::{
     HeadCheckout, PackedImage, PackedPlace, PackedSlot, PlaceStop, StagedPlace, serving_launch,
 };
+use hirsel_rt_host::entry::{ExecutionGrants, ExecutionScope, ServingScope, StopRequest};
 use hirsel_rt_kernel::run_stop::ContainedWorker;
 use hirsel_rt_kernel::units::HostPool;
 use std::collections::BTreeMap;

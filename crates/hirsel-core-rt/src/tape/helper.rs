@@ -10,11 +10,11 @@
 //! capability, a closure, a capability without a snapshot) gives the helper
 //! a stream truncated at 0 and the reason in the launcher's report.
 use super::*;
-use crate::host_file;
 use hirsel_core_layout::cross::{
     CAPABILITY, CLIENT, ELEMENT, FUNCTION, MEDIA, OTHER, PADDING, SECRET, SEQ, SHARED, SOCKET,
     elements, held_guards, inside, live, width_mask,
 };
+use hirsel_rt_host::host_file;
 use hirsel_rt_kernel::unit::spawn::SpawnEntry;
 use hirsel_rt_kernel::{
     cause::{CANCELLED, CAPACITY, Cause, FAIL},
@@ -65,14 +65,16 @@ impl Helper {
 
     /// The helper's taped sockets: carriers of its own stream's objects, as
     /// the root's are of its stream's. None when its stream is cut.
-    fn net_tape(&self) -> Option<crate::net::SocketTape> {
-        self.group
-            .map(|g| crate::net::SocketTape::new(g.cell().provider, handle(g.generation, 0)))
+    fn net_tape(&self) -> Option<hirsel_rt_host::net::SocketTape> {
+        self.group.map(|g| {
+            hirsel_rt_host::net::SocketTape::new(g.cell().provider, handle(g.generation, 0))
+        })
     }
 
-    fn secret_tape(&self) -> Option<crate::secret::sink::MacTape> {
-        self.group
-            .map(|g| crate::secret::sink::MacTape::new(g.cell().provider, handle(g.generation, 0)))
+    fn secret_tape(&self) -> Option<hirsel_rt_host::secret::sink::MacTape> {
+        self.group.map(|g| {
+            hirsel_rt_host::secret::sink::MacTape::new(g.cell().provider, handle(g.generation, 0))
+        })
     }
 
     /// Designate the entry's capabilities in the helper's registry: on its
@@ -140,7 +142,7 @@ impl Helper {
                     CLIENT => units::client_snapshot(word, 0),
                     SHARED => units::shared_snapshot(word, 0),
                     // SAFETY: the initialized result uniquely holds this media word.
-                    MEDIA => unsafe { crate::media::snapshot(word, None) },
+                    MEDIA => unsafe { hirsel_rt_host::media::snapshot(word, None) },
                     SOCKET => units::crossing::sent(sockets, word, Some(0)),
                     _ => units::item_grants::sent(&grants, kind, word),
                 }
@@ -357,8 +359,8 @@ unsafe fn spawn(
             unsafe {
                 (
                     word,
-                    crate::entry::hirsel_core_capability_provider(context, word),
-                    crate::entry::hirsel_core_capability_handle(context, word),
+                    hirsel_rt_host::entry::hirsel_core_capability_provider(context, word),
+                    hirsel_rt_host::entry::hirsel_core_capability_handle(context, word),
                 )
             }
         })
@@ -544,7 +546,7 @@ unsafe fn replay_args(
                 CLIENT => units::client_snapshot(word, 0),
                 SHARED => units::shared_snapshot(word, 0),
                 SOCKET => units::crossing::sent(sockets, word, Some(0)),
-                MEDIA => crate::media::snapshot(word, None),
+                MEDIA => hirsel_rt_host::media::snapshot(word, None),
                 _ => Err(HANDLE),
             },
         )

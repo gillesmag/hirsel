@@ -44,6 +44,7 @@ hirsel-core-net = { path = "../hirsel-core-net" }
 hirsel-mod = { path = "../hirsel-mod" }
 hirsel-code = { path = "../hirsel-code" }
 hirsel-core-rt = { path = "../hirsel-core-rt", features = ["record"] }
+hirsel-rt-host = { path = "../hirsel-rt-host", features = ["record"] }
 hirsel-pack = { path = "../hirsel-pack" }
 mimalloc = { version = "=0.1.52", default-features = false, features = ["override"], optional = true }
 rustc-hash = "2"

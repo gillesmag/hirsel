@@ -47,10 +47,10 @@ pub(super) unsafe fn record_out(
     let mut created = None;
     if ok && udp_operation(r.operation) {
         let mut handles = Vec::new();
-        if crate::udp_net::record::creates(r.operation) {
+        if hirsel_rt_host::udp_net::record::creates(r.operation) {
             out.value = live.objects.len() as u64 + 1;
             // SAFETY: the successful UDP creation initialized every promised handle.
-            for key in unsafe { crate::udp_net::record::created(r, o.value) } {
+            for key in unsafe { hirsel_rt_host::udp_net::record::created(r, o.value) } {
                 live.objects.push(Object {
                     inner: Some(Inner {
                         provider: inner.provider,
@@ -64,7 +64,7 @@ pub(super) unsafe fn record_out(
             }
         }
         // SAFETY: the request pins its successful UDP delivery.
-        unsafe { crate::udp_net::record::record(r, &mut out, handles) };
+        unsafe { hirsel_rt_host::udp_net::record::record(r, &mut out, handles) };
     }
     let unix_reply = UnixOperation::describe(r.operation).map(|op| op.reply);
     let unix_kind = unix_reply.and_then(unix::kind);
@@ -93,7 +93,7 @@ pub(super) unsafe fn record_out(
             &mut (*r
                 .path
                 .cast_mut()
-                .cast::<crate::exec_runtime::Call<crate::exec_runtime::SpawnCall>>())
+                .cast::<hirsel_rt_host::exec_runtime::Call<hirsel_rt_host::exec_runtime::SpawnCall>>())
             .data
         };
         for (i, pipe) in call.pipes.iter_mut().enumerate() {
@@ -115,13 +115,13 @@ pub(super) unsafe fn record_out(
             *pipe = (live.objects.len() as u64) << 2 | u64::from(part);
         }
     }
-    if ok && r.operation == CLOSE && r.mode == crate::exec_runtime::PROC_CLOSE {
+    if ok && r.operation == CLOSE && r.mode == hirsel_rt_host::exec_runtime::PROC_CLOSE {
         live.typed_resources.remove(&ordinal);
     }
-    if ok && r.operation == CLOSE && r.mode == crate::udp_net::record::CLOSE_MODE {
+    if ok && r.operation == CLOSE && r.mode == hirsel_rt_host::udp_net::record::CLOSE_MODE {
         live.typed_resources.remove(&ordinal);
     }
-    if ok && r.operation == CLOSE && r.mode & !3 == crate::net::SOCKET_CLOSE {
+    if ok && r.operation == CLOSE && r.mode & !3 == hirsel_rt_host::net::SOCKET_CLOSE {
         let entry = live.typed_resources.get_mut(&ordinal).unwrap();
         entry.parts &= !(1 << (r.mode & 3));
         if entry.parts == 0 {
@@ -141,7 +141,7 @@ pub(super) unsafe fn record_out(
     }
     if ok && matches!(r.operation, LISTEN | ACCEPT | LOCAL_ADDR | PEER_ADDR) {
         // SAFETY: the source wrote the address into the pinned network operand.
-        let network = unsafe { &*r.path.cast::<crate::net::NetworkRequest>() };
+        let network = unsafe { &*r.path.cast::<hirsel_rt_host::net::NetworkRequest>() };
         out.payload = address_bytes(network.address).to_vec();
     } else if ok && matches!(r.operation, STAT | STAT_FILE) {
         out.payload.push(o.kind);
@@ -165,7 +165,7 @@ pub(super) unsafe fn record_out(
         // Received plaintext only: the key id and token. The key stays sealed.
         // SAFETY: the provider set the pinned extension's success.
         let fetched = unsafe {
-            (*r.path.cast::<crate::cred::CredRequest>())
+            (*r.path.cast::<hirsel_rt_host::cred::CredRequest>())
                 .fetched
                 .as_ref()
         };
@@ -179,7 +179,7 @@ pub(super) unsafe fn record_out(
     } else if ok && r.operation == TLS_CONNECT {
         // SAFETY: the handshake pins both outputs through delivery.
         unsafe {
-            let tls = &*r.path.cast::<crate::tls::TlsRequest>();
+            let tls = &*r.path.cast::<hirsel_rt_host::tls::TlsRequest>();
             let protocol = buffer_bytes(&*tls.protocol_out);
             let binding = tls.binding();
             out.payload.push(protocol.len() as u8);
@@ -191,17 +191,20 @@ pub(super) unsafe fn record_out(
     } else if ok && r.operation == TLS_HELLO {
         // SAFETY: the hello pins its name buffer and state through delivery.
         unsafe {
-            let hello = &*r.path.cast::<crate::tls_server::HelloRequest>();
+            let hello = &*r.path.cast::<hirsel_rt_host::tls_server::HelloRequest>();
             let name = buffer_bytes(&*hello.name_out);
             out.payload.push(name.len() as u8);
             out.payload.extend_from_slice(name);
-            let state = &*hello.state.cast::<crate::tls_server::HelloState>();
+            let state = &*hello.state.cast::<hirsel_rt_host::tls_server::HelloState>();
             out.payload.extend_from_slice(&state.offers);
         }
     } else if ok && r.operation == TLS_ACCEPT {
         // SAFETY: the handshake pins its protocol slot through delivery.
-        let chosen =
-            unsafe { *(*r.path.cast::<crate::tls_server::TlsAcceptRequest>()).protocol_out };
+        let chosen = unsafe {
+            *(*r.path
+                .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>())
+            .protocol_out
+        };
         out.payload = vec![chosen.wrapping_add(1) as u8];
     } else if r.operation == MEDIA_CAPTURE && o.error == (IoError { tag: 5, code: 1 }) {
         put_varint(&mut out.payload, o.written);

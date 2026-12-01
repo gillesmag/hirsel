@@ -17,7 +17,7 @@ use std::{
 };
 
 fn spawn_child(test_name: &str, mode: &str) -> std::process::Output {
-    crate::test_process::command()
+    hirsel_test_platform::process::command()
         .args(["--ignored", "--exact", test_name, "--test-threads=1"])
         .env("HIRSEL_EMBED_STOP_MODE", mode)
         .output()

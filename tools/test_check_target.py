@@ -69,7 +69,7 @@ class TargetDecisions(unittest.TestCase):
             with self.subTest(source):
                 self.assertEqual(rules(source), [])
         seam = '#[cfg(target_os = "macos")]\nmod darwin;'
-        self.assertEqual(rules(seam, 'crates/hirsel-core-rt/src/host/mod.rs'), [])
+        self.assertEqual(rules(seam, 'crates/hirsel-rt-host/src/host/mod.rs'), [])
         self.assertEqual(rules(seam, next(iter(check_target.HOST_FILES))), [])
 
     def test_proc_paths_outside_a_seam_are_red(self):

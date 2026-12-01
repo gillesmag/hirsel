@@ -375,7 +375,7 @@ def rust_problems(root, files, rules):
 def spawns(source, quoted_name):
     literals = {match[0] for match in RUST_LITERAL.finditer(source) if match[0].startswith('"')}
     return (quoted_name in literals and any(f'"{flag}"' in literals for flag in IGNORED)
-            and re.search(r'\b(?:Command::new|test_process::command)\s*\(', blank_rust(source)))
+            and re.search(r'\b(?:Command::new|hirsel_test_platform::process::command)\s*\(', blank_rust(source)))
 
 
 def problems(root):

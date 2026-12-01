@@ -10,19 +10,19 @@ pub(super) fn pinned_replay(input: &OsConfig) -> Option<(Vec<u8>, u64, Option<Ve
     }
     // SAFETY: the native launcher pins exactly args_len View records at entry.
     let args = unsafe { std::slice::from_raw_parts(input.args, input.args_len) };
-    let command = unsafe { crate::tls::view_bytes(&args[0]) };
+    let command = unsafe { hirsel_rt_host::tls::view_bytes(&args[0]) };
     if command != b"--hirsel-replay-recording" {
         return None;
     }
-    let mode = match unsafe { crate::tls::view_bytes(&args[1]) } {
+    let mode = match unsafe { hirsel_rt_host::tls::view_bytes(&args[1]) } {
         b"same" => PINNED_REPLAY,
         b"diagnose" => 2,
         _ => return None,
     };
-    let path = unsafe { crate::tls::view_bytes(&args[2]) }.to_vec();
+    let path = unsafe { hirsel_rt_host::tls::view_bytes(&args[2]) }.to_vec();
     let unit = args
         .get(3)
-        .map(|unit| unsafe { crate::tls::view_bytes(unit) }.to_vec());
+        .map(|unit| unsafe { hirsel_rt_host::tls::view_bytes(unit) }.to_vec());
     Some((path, mode, unit))
 }
 

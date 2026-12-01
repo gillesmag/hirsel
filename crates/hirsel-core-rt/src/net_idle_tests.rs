@@ -1,4 +1,5 @@
-use crate::{net::*, net_tests::carrier};
+use crate::net_tests::carrier;
+use hirsel_rt_host::net::*;
 use hirsel_rt_kernel::Context;
 use std::{ptr, time::Duration};
 

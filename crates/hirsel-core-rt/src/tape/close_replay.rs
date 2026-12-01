@@ -41,7 +41,7 @@ impl CloseKey {
                 ..
             } if is_close(*op) => {
                 if *op == CLOSE
-                    && matches!(args, Args::Literal(bytes) if bytes.as_slice() == crate::udp_net::record::CLOSE_ARGS)
+                    && matches!(args, Args::Literal(bytes) if bytes.as_slice() == hirsel_rt_host::udp_net::record::CLOSE_ARGS)
                 {
                     return Ok(None);
                 }

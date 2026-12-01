@@ -1,9 +1,9 @@
 use super::*;
-use crate::{
+use hirsel_core_net::{SecretGrant, SecretPolicy};
+use hirsel_rt_host::{
     host_file,
     secret::{Granted, Made, Origin, Secret, key::*},
 };
-use hirsel_core_net::{SecretGrant, SecretPolicy};
 
 // RFC 8439 section 2.8.2.
 const KEY: &[u8] = b"\x80\x81\x82\x83\x84\x85\x86\x87\x88\x89\x8a\x8b\x8c\x8d\x8e\x8f\x90\x91\x92\x93\x94\x95\x96\x97\x98\x99\x9a\x9b\x9c\x9d\x9e\x9f";
@@ -50,7 +50,10 @@ fn aead_grant_uses_and_refusals_record_and_replay() {
                 let (tape, startup) = Tape::open_with_startup(REVISION, input, &expect()).unwrap();
                 hirsel_rt_kernel::tasks::attach_tape(tape.group());
                 let (_, handle) = tape
-                    .on_tape(crate::entry::SECRET, (crate::secret::MAC_PROVIDER, 0))
+                    .on_tape(
+                        hirsel_rt_host::entry::SECRET,
+                        (hirsel_rt_host::secret::MAC_PROVIDER, 0),
+                    )
                     .unwrap();
                 let files = &mut *host_file::files(context);
                 files.secret_mac_tape = Some(tape.secret_mac());
@@ -105,7 +108,7 @@ fn aead_grant_uses_and_refusals_record_and_replay() {
                     hirsel_core_secret_aead_seal(context, key, 0, nonce, &aad, &plain, out, 10)
                 };
                 assert_eq!(seal(denied, &short_nonce, &mut out).error.tag, 1);
-                let narrowed = crate::secret::hirsel_core_secret_narrow(
+                let narrowed = hirsel_rt_host::secret::hirsel_core_secret_narrow(
                     context,
                     allowed,
                     &view(b"open(chacha20-poly1305)"),

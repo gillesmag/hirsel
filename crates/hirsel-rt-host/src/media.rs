@@ -1,0 +1,358 @@
+//! Owned media state is pinned independently of the one-word resource carrier.
+use crate::host_file;
+pub mod agreement;
+use hirsel_rt_kernel::{Context, funding::Payer};
+#[cfg(feature = "record")]
+use hirsel_tape_format::media::Operand;
+
+#[cfg(feature = "record")]
+use crate::secret::capture;
+pub mod import;
+pub mod packet;
+pub mod schedule;
+pub mod sframe;
+#[cfg(feature = "record")]
+pub mod snapshot;
+#[cfg(feature = "record")]
+pub use snapshot::{restore, snapshot};
+pub mod transitions;
+// The tape laws drive SFrame imports and seals through the host ops (TLS-8 PC9).
+use hirsel_rt_kernel::funding::charge::{Charge, ChargeCell, HandedCharge, HandedOver};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex, Weak},
+};
+#[cfg(all(feature = "unit-check", feature = "record"))]
+pub use {
+    import::hirsel_core_schedule_import_sframe, packet::hirsel_core_packet_seal_into,
+    sframe::hirsel_core_schedule_sframe_sealer,
+};
+
+/// A run's media state, built by its first media resource.
+#[derive(Default)]
+pub struct RunState {
+    pub(crate) charges: Arc<Charges>,
+    pub agreements: Arc<hirsel_core_net::agreement_registry::AgreementRegistry<Payment>>,
+    pub(crate) send_keys: hirsel_core_net::packet_sframe::SendKeys<Payment>,
+}
+
+impl host_file::RunPart for RunState {
+    fn hand_over(&self, payer: Payer) -> HandedOver {
+        let (handed, refunds) = self.charges.hand_over(payer);
+        drop(refunds);
+        handed
+    }
+}
+
+pub fn run_state(grants: &host_file::RunGrants) -> &RunState {
+    host_file::run_part(&grants.media)
+}
+
+/// Tracks the charges that still belong to live media resources when a unit ends.
+#[derive(Default)]
+pub struct Charges(Mutex<BTreeMap<usize, Weak<ChargeCell>>>);
+
+pub struct Payment {
+    tracked: Option<(Arc<Charges>, Arc<ChargeCell>)>,
+}
+
+impl Payment {
+    /// The sender paid for an arriving object and its ledger entries.
+    #[cfg(feature = "record")]
+    fn arrived() -> Self {
+        Self { tracked: None }
+    }
+}
+
+/// What a tracked charge is as a helper-end survivor: a key object, or an
+/// agreement or send-key registry entry.
+#[derive(Clone, Copy)]
+pub enum Tracked {
+    KeyObject,
+    RegistryEntry,
+}
+pub const KEY_OBJECT: Tracked = Tracked::KeyObject;
+pub(crate) const REGISTRY_ENTRY: Tracked = Tracked::RegistryEntry;
+
+impl Charges {
+    /// Track `charge`, naming it as a survivor of `kind`.
+    pub fn track(self: &Arc<Self>, charge: Charge, kind: Tracked) -> Payment {
+        #[cfg(not(feature = "record"))]
+        let cell = {
+            let _ = kind;
+            ChargeCell::new(charge)
+        };
+        #[cfg(feature = "record")]
+        let cell = ChargeCell::named(
+            charge,
+            crate::recording::next_made().map(|(stream, ordinal)| {
+                hirsel_tape_format::SurvivorName {
+                    kind: match kind {
+                        Tracked::KeyObject => hirsel_tape_format::SurvivorKind::KeyObject,
+                        Tracked::RegistryEntry => hirsel_tape_format::SurvivorKind::Agreement,
+                    },
+                    stream,
+                    ordinal,
+                }
+            }),
+        );
+        self.0
+            .lock()
+            .unwrap()
+            .insert(Arc::as_ptr(&cell) as usize, Arc::downgrade(&cell));
+        Payment {
+            tracked: Some((self.clone(), cell)),
+        }
+    }
+
+    fn hand_over(&self, payer: Payer) -> (HandedOver, Vec<Charge>) {
+        let mut handed = Vec::new();
+        let mut refunds = Vec::new();
+        for weak in self.0.lock().unwrap().values() {
+            if let Some(cell) = weak.upgrade()
+                && let Some(charge) = cell.take_charge(payer)
+            {
+                handed.push(HandedCharge::new(&cell, charge.bytes()));
+                refunds.push(charge);
+            }
+        }
+        (handed, refunds)
+    }
+}
+
+impl Drop for Payment {
+    fn drop(&mut self) {
+        if let Some((charges, cell)) = &self.tracked {
+            charges
+                .0
+                .lock()
+                .unwrap()
+                .remove(&(Arc::as_ptr(cell) as usize));
+        }
+    }
+}
+
+pub trait Resource: Send {
+    #[cfg(feature = "record")]
+    const TAG: u8;
+    #[cfg(feature = "record")]
+    fn origin(&mut self) -> &mut Origin;
+    #[cfg(feature = "record")]
+    fn write_snapshot(&self, body: &mut Vec<u8>);
+}
+
+#[cfg(not(feature = "record"))]
+impl<T: Send> Resource for T {}
+
+#[repr(C)]
+struct Head {
+    drop: unsafe fn(*mut u8),
+    #[cfg(feature = "record")]
+    tag: u8,
+    #[cfg(feature = "record")]
+    snapshot: unsafe fn(u64, Option<u64>) -> snapshot::Part,
+}
+
+#[repr(C)]
+struct Slot<T> {
+    head: Head,
+    value: T,
+}
+
+pub fn hold<T: Resource>(value: T) -> u64 {
+    unsafe fn drop_slot<T>(slot: *mut u8) {
+        // SAFETY: the owned word came from hold::<T> and is consumed once.
+        drop(unsafe { Box::from_raw(slot.cast::<Slot<T>>()) });
+    }
+    Box::into_raw(Box::new(Slot {
+        head: Head {
+            drop: drop_slot::<T>,
+            #[cfg(feature = "record")]
+            tag: T::TAG,
+            #[cfg(feature = "record")]
+            snapshot: snapshot::write::<T>,
+        },
+        value,
+    })) as u64
+}
+
+#[derive(Clone, Copy)]
+pub struct Origin {
+    #[cfg(feature = "record")]
+    birth: Option<(u32, u64, u64)>,
+    #[cfg(feature = "record")]
+    operand: Operand,
+}
+
+#[derive(Clone, Copy)]
+enum PairMember {
+    First,
+    Second,
+}
+
+impl Origin {
+    pub(crate) fn new(delivery: u64, opaque: bool, payment: &Payment) -> Self {
+        #[cfg(feature = "record")]
+        {
+            let birth = payment
+                .tracked
+                .as_ref()
+                .and_then(|(_, cell)| cell.made)
+                .map(|name| (name.stream, delivery, name.ordinal));
+            Self {
+                birth,
+                operand: Operand::Delivery(if opaque { delivery } else { 0 }),
+            }
+        }
+        #[cfg(not(feature = "record"))]
+        {
+            let _ = (delivery, opaque, payment);
+            Self {}
+        }
+    }
+
+    /// A key object that arrived in a replaying unit as its snapshot: its
+    /// birth as written, and its new ordinal there as its operand.
+    #[cfg(feature = "record")]
+    pub fn arrived(birth: (u32, u64, u64), ordinal: u64) -> Self {
+        Self {
+            birth: Some(birth),
+            operand: Operand::Arrival(ordinal),
+        }
+    }
+
+    #[cfg(feature = "record")]
+    fn captured(&self) -> bool {
+        !matches!(self.operand, Operand::Delivery(0))
+    }
+
+    #[cfg(feature = "record")]
+    pub(crate) fn arrival(&self) -> Option<u64> {
+        match self.operand {
+            Operand::Arrival(ordinal) => Some(ordinal),
+            _ => None,
+        }
+    }
+
+    fn member(self, member: PairMember) -> Self {
+        #[cfg(feature = "record")]
+        {
+            let mut origin = self;
+            if let Operand::Delivery(ordinal @ 1..) = origin.operand {
+                origin.operand = match member {
+                    PairMember::First => Operand::First(ordinal),
+                    PairMember::Second => Operand::Second(ordinal),
+                };
+            }
+            origin
+        }
+        #[cfg(not(feature = "record"))]
+        {
+            let _ = member;
+            self
+        }
+    }
+}
+
+/// # Safety
+/// The live media handle stays borrowed through the call.
+unsafe fn loan<'a, T: Resource>(handle: u64) -> &'a T {
+    #[cfg(feature = "record")]
+    unsafe {
+        check_snapshot_type::<T>(handle)
+    };
+    unsafe { &(*(handle as *const Slot<T>)).value }
+}
+
+/// # Safety
+/// The caller lends the live media handle exclusively.
+unsafe fn loan_mut<'a, T: Resource>(handle: u64) -> &'a mut T {
+    #[cfg(feature = "record")]
+    unsafe {
+        check_snapshot_type::<T>(handle)
+    };
+    unsafe { &mut (*(handle as *mut Slot<T>)).value }
+}
+
+/// # Safety
+/// The uniquely owned media handle moves to this call.
+unsafe fn take<T: Resource>(handle: u64) -> T {
+    #[cfg(feature = "record")]
+    unsafe {
+        check_snapshot_type::<T>(handle)
+    };
+    unsafe { Box::from_raw(handle as *mut Slot<T>) }.value
+}
+
+/// The crossing layout gives each media type the same owner row. Check its
+/// recorded tag before a typed use of the slot.
+///
+/// # Safety
+/// The word names a live media slot.
+#[cfg(feature = "record")]
+unsafe fn check_snapshot_type<T: Resource>(handle: u64) {
+    if unsafe { (*(handle as *const Head)).tag } != T::TAG {
+        if let Some(group) = hirsel_rt_kernel::tasks::running::current_group() {
+            group.abort_corrupt();
+        }
+        hirsel_rt_kernel::run_stop::stop_static(b"MediaType");
+    }
+}
+
+/// # Safety
+/// The live media handle moves to this call and is never used again.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_media_drop(_: *mut Context, handle: u64) {
+    let handle = handle as *mut u8;
+    // SAFETY: the first field of the pinned repr(C) slot is its own destructor.
+    let drop = unsafe { (*handle.cast::<Head>()).drop };
+    unsafe { drop(handle) };
+}
+
+/// # Safety
+/// A recorded parent belongs to this running context and its synchronous tape.
+unsafe fn issue_child(
+    context: *mut Context,
+    parent: Origin,
+    operation: u8,
+    fields: &[[u8; 8]],
+    site: u64,
+) -> Result<u64, hirsel_rt_kernel::provider::Outcome> {
+    #[cfg(feature = "record")]
+    {
+        if !parent.captured() {
+            return Ok(0);
+        }
+        use hirsel_rt_kernel::provider::{Buffer, IoError, Outcome};
+        let mut wire = [0; 9];
+        let mut args: Vec<&[u8]> = vec![parent.operand.wire(&mut wire)];
+        args.extend(fields.iter().map(|field| field.as_slice()));
+        let mut empty = Buffer {
+            data: std::ptr::null_mut(),
+            len: 0,
+            capacity: 0,
+        };
+        // SAFETY: the running context and all operands outlive this synchronous issue.
+        let out = unsafe {
+            capture::issue(
+                context,
+                operation,
+                capture::arguments(operation, 0, &args),
+                capture::Delivery::Child { refusals: &[] },
+                &mut empty,
+                |_| Outcome::default(),
+                site,
+            )
+        };
+        if out.status != 0 || out.error != IoError::OK {
+            Err(out)
+        } else {
+            Ok(out.value)
+        }
+    }
+    #[cfg(not(feature = "record"))]
+    {
+        let _ = (context, parent, operation, fields, site);
+        Ok(0)
+    }
+}

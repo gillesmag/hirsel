@@ -31,7 +31,7 @@ pub struct EmbedProgram {
     pub sources: *const SourceTable,
     pub entry: Entry,
     /// Optional directory probe override (`None` runs `OsProvider::probe_directory`).
-    pub probe_dir: Option<fn(&crate::os::OsProvider, u64) -> std::io::Result<()>>,
+    pub probe_dir: Option<fn(&hirsel_rt_host::os::OsProvider, u64) -> std::io::Result<()>>,
 }
 
 // SAFETY: `EmbedProgram` holds immutable static program tables and function pointer.
@@ -65,7 +65,7 @@ fn maybe_capture_dialer(client: &hirsel_rt_kernel::unit::ledger::conn::Client) {
 /// memory with the declared extents.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_embed_harness_register(
-    input: *const crate::entry::OsConfig,
+    input: *const hirsel_rt_host::entry::OsConfig,
     parameter_names: *const hirsel_rt_kernel::process::View,
     sources: *const SourceTable,
     entry: Entry,

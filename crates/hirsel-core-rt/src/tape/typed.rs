@@ -3,6 +3,7 @@
 use super::*;
 
 /// The typed resources added by Exec and Unix carry CLOSE at release.
+#[unsafe(export_name = "hirsel_rt_recording_typed_socket")]
 pub(crate) fn typed_socket(provider: &Provider, key: u64) -> bool {
     let state = cell_of(provider.state).lock();
     state.generation == generation_of(key)
@@ -13,6 +14,7 @@ pub(crate) fn typed_socket(provider: &Provider, key: u64) -> bool {
             .is_some_and(|resource| resource.kind != ResourceKind::Proc)
 }
 
+#[unsafe(export_name = "hirsel_rt_recording_socket_parts")]
 pub(crate) fn socket_parts(provider: &Provider, key: u64, parts: u8) {
     let mut state = cell_of(provider.state).lock();
     if state.generation == generation_of(key)

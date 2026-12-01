@@ -5,7 +5,8 @@ use super::{
     dial::OwnedClient,
     grants::{OpenedDir, ResolvedGrants, resolve_embedded_grants},
 };
-use crate::{
+use hirsel_core_ids::launch::Metadata;
+use hirsel_rt_host::{
     entry::{
         ARGS, CLOCK, COMPILER, DIR, EXEC, FOREIGN, NET, PROCESS, RANDOM, SECRET, STDERR, STDIN,
         STDOUT, TASKS, TELEMETRY,
@@ -13,7 +14,6 @@ use crate::{
     os::{OsProvider, hirsel_core_os_directory_ops},
     provider::deliver,
 };
-use hirsel_core_ids::launch::Metadata;
 use hirsel_rt_kernel::run_stop::{Execution, ExecutionScope};
 use hirsel_rt_kernel::{
     cause,
@@ -258,14 +258,14 @@ struct EmbedProcessState {
     sources: *const hirsel_rt_kernel::abi_sites::SourceTable,
     os: Option<Box<OsProvider>>,
     _provider: Box<Provider>,
-    _compiler: Option<crate::entry::CompilerBinding>,
+    _compiler: Option<hirsel_rt_host::entry::CompilerBinding>,
     _stop: Box<EmbedStopProvider>,
     _metadata: Box<[Grant]>,
-    _net_rules: Option<crate::net::RulesStorage>,
-    secrets: Vec<crate::secret::Granted>,
+    _net_rules: Option<hirsel_rt_host::net::RulesStorage>,
+    secrets: Vec<hirsel_rt_host::secret::Granted>,
     /// The Exec grants, whose children the embedder's helper holds. Closing
     /// them ends the helper, which kills and reaps every child first.
-    exec: Box<[crate::exec::Grant]>,
+    exec: Box<[hirsel_rt_host::exec::Grant]>,
     grants: Vec<u64>,
     _launch: Box<Metadata>,
     diagnostic_buf: Vec<u8>,
@@ -303,7 +303,8 @@ unsafe extern "C" fn embed_describe(state: *mut u8, cause: *const cause::Cause) 
     // SAFETY: `EmbedProcessState` pins `diagnostic_buf` until the next call.
     unsafe {
         let proc = &mut *state.cast::<EmbedProcessState>();
-        proc.diagnostic_buf = crate::abi_sites::format_cause(&*cause, proc.sources).into_bytes();
+        proc.diagnostic_buf =
+            hirsel_rt_host::abi_sites::format_cause(&*cause, proc.sources).into_bytes();
         View {
             data: proc.diagnostic_buf.as_ptr(),
             len: proc.diagnostic_buf.len(),
@@ -330,11 +331,11 @@ fn build_embed_process(
     digest: Option<[u8; 32]>,
     n_place: u64,
     resolved: ResolvedGrants,
-    exec: Box<[crate::exec::Grant]>,
+    exec: Box<[hirsel_rt_host::exec::Grant]>,
     bridge: Arc<LifecycleBridge>,
 ) -> Result<Box<EmbedProcessState>, String> {
     let mut os = Box::new(OsProvider::from_streams(None, None));
-    os.resolver = crate::host::resolver::Resolver::embedded();
+    os.resolver = hirsel_rt_host::host::resolver::Resolver::embedded();
     let dir_ops = &hirsel_core_os_directory_ops;
 
     let mut dir_handles = Vec::with_capacity(1 + resolved.extra_dirs.len());
@@ -371,10 +372,10 @@ fn build_embed_process(
 
     let net_rules = if resolved.grant_mask & (1 << NET) != 0 {
         let storage = if resolved.net_rules.is_empty() {
-            crate::net::RulesStorage::default()
+            hirsel_rt_host::net::RulesStorage::default()
         } else {
             let parsed = hirsel_core_net::NetGrant::parse(&resolved.net_rules)?;
-            crate::net::RulesStorage::new(parsed.rules)
+            hirsel_rt_host::net::RulesStorage::new(parsed.rules)
         };
         Some(storage)
     } else {
@@ -384,7 +385,7 @@ fn build_embed_process(
     let mut secrets = Vec::with_capacity(resolved.secrets.len());
     for (idx, s) in resolved.secrets.iter().enumerate() {
         let src = format!("file:{}", s.path.display());
-        let granted = crate::secret::read_grant(
+        let granted = hirsel_rt_host::secret::read_grant(
             [s.param.as_bytes(), src.as_bytes(), s.policy.as_bytes()],
             idx as u64,
         )
@@ -393,7 +394,7 @@ fn build_embed_process(
     }
 
     let compiler_ops = (resolved.grant_mask & (1 << COMPILER) != 0)
-        .then_some(&crate::host::compiler::hirsel_core_os_compiler_ops);
+        .then_some(&hirsel_rt_host::host::compiler::hirsel_core_os_compiler_ops);
     let provider = Box::new(os.provider_with(Some(dir_ops), compiler_ops, None));
     let provider_ptr: *const Provider = &*provider;
     let stop_provider = EmbedStopProvider::new();
@@ -410,7 +411,7 @@ fn build_embed_process(
         metadata.push(Grant {
             kind: SECRET,
             provider: provider_ptr,
-            handle: (secret as *const crate::secret::Granted) as u64,
+            handle: (secret as *const hirsel_rt_host::secret::Granted) as u64,
             terminal: false,
         });
     }
@@ -508,8 +509,9 @@ fn build_embed_process(
 
     for req in program.parameters {
         // SAFETY: `state.config` has pinned `capabilities`.
-        let h =
-            unsafe { crate::entry::hirsel_core_entry_grant(&state.config, req.kind, req.index) };
+        let h = unsafe {
+            hirsel_rt_host::entry::hirsel_core_entry_grant(&state.config, req.kind, req.index)
+        };
         if h == 0 {
             return Err(format!(
                 "GrantMissing(kind={}, index={})",
@@ -560,7 +562,7 @@ impl LaunchedPlace {
             parameter_names,
         )?;
         let generation_end = Arc::new(Execution::contained());
-        let exec = crate::host::embed_exec(
+        let exec = hirsel_rt_host::host::embed_exec(
             &resolved.exec_grants,
             exec_helper,
             start_timeout_ms,

@@ -1,10 +1,10 @@
 use super::*;
-use crate::host_file;
 use hirsel_core_net::{
     agreement_registry::{AgreementRegistry, ShareTicket},
     key_agreement::{Group, KeyShare},
     tls_kdf::Side,
 };
+use hirsel_rt_host::host_file;
 use hirsel_rt_kernel::tasks::layout::{TaskLayout, ValueLayout};
 use hirsel_rt_kernel::tasks::{hirsel_core_join, hirsel_core_spawn};
 use std::sync::{
@@ -45,7 +45,7 @@ unsafe extern "C" fn construct(
     let peer = job.peer;
     // SAFETY: the task pins its request and shares no writable operand.
     let (answer, _) = unsafe {
-        crate::secret::agreement::decide(
+        hirsel_rt_host::secret::agreement::decide(
             context,
             &job.input,
             Some(Side::Client),

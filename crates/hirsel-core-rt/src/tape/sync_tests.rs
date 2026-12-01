@@ -1,5 +1,5 @@
 use super::*;
-use crate::host_file;
+use hirsel_rt_host::host_file;
 use hirsel_rt_kernel::context;
 
 /// A task that takes one tape frame of its own: a clock read.
@@ -127,10 +127,10 @@ fn every_s1_kind_recorded_on_the_os_replays_with_no_host() {
     let (store, real) = (os.provider(), os.provider());
 
     let ops = |context: *mut hirsel_rt_kernel::Context, tape: &Tape, h: Provider, wd: u64| {
-        let dir = tape.on_tape(crate::entry::DIR, (h, wd)).unwrap();
-        let clock = tape.on_tape(crate::entry::CLOCK, (h, 0)).unwrap();
-        let out = tape.on_tape(crate::entry::STDOUT, (h, 0)).unwrap();
-        let err = tape.on_tape(crate::entry::STDERR, (h, 0)).unwrap();
+        let dir = tape.on_tape(hirsel_rt_host::entry::DIR, (h, wd)).unwrap();
+        let clock = tape.on_tape(hirsel_rt_host::entry::CLOCK, (h, 0)).unwrap();
+        let out = tape.on_tape(hirsel_rt_host::entry::STDOUT, (h, 0)).unwrap();
+        let err = tape.on_tape(hirsel_rt_host::entry::STDERR, (h, 0)).unwrap();
         let sub = |o: &Ob| (dir.0, handle_like(dir.1, o.value));
         let mut obs = vec![plain(dir, MKDIR, 0, b"a")];
         let f = plain(dir, OPEN, 3, b"a/f");
@@ -302,7 +302,9 @@ fn every_s1_kind_recorded_on_the_os_replays_with_no_host() {
         // SAFETY: the tape's store is the OS provider's store grant.
         let (tape, _) =
             unsafe { Tape::open(REVISION, (store, sd), b"t", mode, &h, &expect()) }.unwrap();
-        let dir = tape.on_tape(crate::entry::DIR, (host, wd)).unwrap();
+        let dir = tape
+            .on_tape(hirsel_rt_host::entry::DIR, (host, wd))
+            .unwrap();
         let f = plain(dir, OPEN, 3, b"bare");
         let file = (dir.0, handle_like(dir.1, f.value));
         let obs = vec![

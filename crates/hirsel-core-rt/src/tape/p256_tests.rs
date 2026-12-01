@@ -1,8 +1,8 @@
 use super::*;
-use crate::{
+use crate::provide::{hirsel_core_provide_random, random::hirsel_core_provide_random_tape};
+use hirsel_rt_host::{
     host_file,
     host_ops::hirsel_core_host_io,
-    provide::{hirsel_core_provide_random, random::hirsel_core_provide_random_tape},
     secret::{
         self, hirsel_core_secret_drop, hirsel_core_secret_seal, key::*,
         sign_generation::hirsel_core_secret_sign_key,

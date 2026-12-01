@@ -1,10 +1,11 @@
 use super::*;
-use crate::host_file;
+use hirsel_rt_host::host_file;
+use hirsel_rt_host::port::grant_live;
 use hirsel_rt_kernel::context;
 
 #[test]
 fn bounded_ports_reuse_twenty_slots_and_retire_their_words() {
-    use crate::entry::{hirsel_core_capability_handle, hirsel_core_capability_provider};
+    use hirsel_rt_host::entry::{hirsel_core_capability_handle, hirsel_core_capability_provider};
 
     let mut files = host_file::Files::default();
     let mut context = context::new(16 << 20);

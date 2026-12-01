@@ -8,10 +8,10 @@
 //! its own cell, so its operations are that unit's.
 use super::super::super::*;
 use super::Unpacked;
-use crate::host_file::{Registry, RunGrants};
-use crate::secret::{Made, Origin};
 use hirsel_core_layout::cross::{CAPABILITY, CLIENT, FUNCTION, MEDIA, SECRET, SHARED, SOCKET};
 use hirsel_core_net::{SecretPolicy, key_agreement::Group};
+use hirsel_rt_host::host_file::{Registry, RunGrants};
+use hirsel_rt_host::secret::{Made, Origin};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// Where a value arrives: the receiving unit's registry, if it has host
@@ -105,8 +105,8 @@ fn capability(
     }
     // A Net's snapshot holds its rules: the run pins them, and its
     // operations here read them by this ordinal.
-    if kind == crate::entry::NET {
-        let rules = crate::net::RulesStorage::new(format::read_net_snapshot(&stored)?);
+    if kind == hirsel_rt_host::entry::NET {
+        let rules = hirsel_rt_host::net::RulesStorage::new(format::read_net_snapshot(&stored)?);
         live.replay_net_rules
             .insert(ordinal as usize, rules.handle());
         registry
@@ -183,21 +183,25 @@ fn media(
     let delivery = c.varint()?;
     let admission = if delivery == 0 { c.varint()? } else { 0 };
     let grants = grants.ok_or(Unpacked::Unsupported(NO_FILES))?;
-    let origin = crate::media::Origin::arrived((stream, delivery, admission), ordinal);
+    let origin = hirsel_rt_host::media::Origin::arrived((stream, delivery, admission), ordinal);
     let group = match tag {
         8 => Group::from_case(c.u8()?.into()).ok_or(Unpacked::Layout)?,
-        9..=12 => return Ok(crate::media::restore(tag, origin, c)?),
+        9..=12 => return Ok(hirsel_rt_host::media::restore(tag, origin, c)?),
         _ => return Err(Unpacked::Layout),
     };
-    let ticket = crate::media::run_state(grants).agreements.arrived_share();
-    Ok(crate::media::hold(crate::secret::key_share::Share {
-        key: None,
-        ticket,
-        origin: (2, ordinal),
-        charge: None,
-        tape: origin,
-        group,
-    }))
+    let ticket = hirsel_rt_host::media::run_state(grants)
+        .agreements
+        .arrived_share();
+    Ok(hirsel_rt_host::media::hold(
+        hirsel_rt_host::secret::key_share::Share {
+            key: None,
+            ticket,
+            origin: (2, ordinal),
+            charge: None,
+            tape: origin,
+            group,
+        },
+    ))
 }
 
 /// A `Shared` holder from its snapshot after the tag (recording.md, "Snapshots"):

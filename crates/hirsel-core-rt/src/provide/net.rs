@@ -1,31 +1,5 @@
 use super::*;
 
-/// Every served Net starts with the same immutable rules. Datagrams and UDP
-/// rules caches may still name this view after the port that issued it ends.
-pub(crate) fn served_rules() -> u64 {
-    struct Root(crate::net::RulesStorage);
-    // SAFETY: RulesStorage owns both boxed allocations. Its view points into
-    // the immutable rows and the process-wide root never moves or drops them.
-    unsafe impl Sync for Root {}
-    unsafe impl Send for Root {}
-    static ROOT: OnceLock<Root> = OnceLock::new();
-    ROOT.get_or_init(|| {
-        use hirsel_core_net::{GrantRule, ResolveRule, TlsRule, UnixDirection, UnixRule};
-        let tls = GrantRule::Tls(TlsRule::served());
-        let resolve = GrantRule::Resolve(ResolveRule::served());
-        let unix = UnixDirection::ALL
-            .into_iter()
-            .map(|dir| GrantRule::Unix(UnixRule::served(dir)));
-        Root(crate::net::RulesStorage::new(
-            GrantRule::served_addresses()
-                .chain([tls, resolve])
-                .chain(unix),
-        ))
-    })
-    .0
-    .handle()
-}
-
 impl Port {
     fn admits_grant(&self, handle: u64) -> bool {
         !self.withdrawn && (handle == self.root || self.grants.contains(&handle))
@@ -78,7 +52,7 @@ impl Port {
             return Some(w);
         }
         // SAFETY: every Net adapter pins its NetworkRequest in `path`.
-        let n = unsafe { &*request.path.cast::<crate::net::NetworkRequest>() };
+        let n = unsafe { &*request.path.cast::<hirsel_rt_host::net::NetworkRequest>() };
         let a = n.address;
         let b = request.buffer;
         let spare = (b.capacity.saturating_sub(b.len)) as u64;
@@ -96,9 +70,11 @@ impl Port {
                 // and room for that many address records (NOTES 34).
                 // SAFETY: RESOLVE pins its ResolveRequest in `path`.
                 let name = unsafe {
-                    (*request.path.cast::<crate::resolve::ResolveRequest>())
-                        .raw_name
-                        .len
+                    (*request
+                        .path
+                        .cast::<hirsel_rt_host::resolve::ResolveRequest>())
+                    .raw_name
+                    .len
                 };
                 let room = spare.saturating_mul(hirsel_core_net::IP_RECORD_LEN as u64);
                 w[..3].copy_from_slice(&[NET_RESOLVE, name as u64, room]);
@@ -143,7 +119,7 @@ impl Port {
                 // SAFETY: SEND_SECRET pins its SendRequest and its marks'
                 // bytes through delivery.
                 let (secrets, marks) = unsafe {
-                    let send = &*request.path.cast::<crate::secret::SendRequest>();
+                    let send = &*request.path.cast::<hirsel_rt_host::secret::SendRequest>();
                     (
                         send.designations.len() as u64,
                         (*n.send_tail).len as u64 / 8,
@@ -155,7 +131,7 @@ impl Port {
                 // The Socket is whole: `tls.connect` takes it before any split.
                 let id = self.socket(request.handle, Kind::Socket)?;
                 // SAFETY: TLS_CONNECT pins its TlsRequest in `path`.
-                let tls = unsafe { &*request.path.cast::<crate::tls::TlsRequest>() };
+                let tls = unsafe { &*request.path.cast::<hirsel_rt_host::tls::TlsRequest>() };
                 w[..5].copy_from_slice(&[
                     NET_HANDSHAKE,
                     id,
@@ -172,8 +148,11 @@ impl Port {
             }
             TLS_ACCEPT => {
                 // SAFETY: TLS_ACCEPT pins its TlsAcceptRequest in `path`.
-                let accept =
-                    unsafe { &*request.path.cast::<crate::tls_server::TlsAcceptRequest>() };
+                let accept = unsafe {
+                    &*request
+                        .path
+                        .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>()
+                };
                 let id = self.socket(request.handle, Kind::Socket)?;
                 w[..4].copy_from_slice(&[
                     NET_SERVE,
@@ -216,13 +195,15 @@ pub(super) fn net_port(provider: &Provider) -> Option<&Mutex<Port>> {
     }
 }
 
-pub(crate) fn exec_port(provider: &Provider) -> bool {
+#[unsafe(export_name = "hirsel_rt_port_exec")]
+fn exec_port(provider: &Provider) -> bool {
     net_port(provider).is_some_and(|port| lock(port).vocab == Vocab::Exec)
 }
 
 /// `net.split` on a port's socket: both halves are live and the server is
 /// asked nothing. Allocates nothing.
-pub(crate) fn split_socket(provider: &Provider, key: u64) {
+#[unsafe(export_name = "hirsel_rt_port_split_socket")]
+fn split_socket(provider: &Provider, key: u64) {
     if let Some(port) = net_port(provider) {
         let mut p = lock(port);
         if let Some(&id) = p.keys.get(&(key & !3))
@@ -235,7 +216,8 @@ pub(crate) fn split_socket(provider: &Provider, key: u64) {
 
 /// `net.join` on a port socket's live halves: whole again, the server asked
 /// nothing. False when the halves are not both live.
-pub(crate) fn join_socket(provider: &Provider, key: u64) -> bool {
+#[unsafe(export_name = "hirsel_rt_port_join_socket")]
+fn join_socket(provider: &Provider, key: u64) -> bool {
     let Some(port) = net_port(provider) else {
         return false;
     };
@@ -257,7 +239,8 @@ pub(crate) fn join_socket(provider: &Provider, key: u64) -> bool {
 /// A dropped port socket, half or listener (FAIL-13): queue its `Released`
 /// and ready the servers, allocating nothing. Returns whether the caller now
 /// holds no part of it, so its key is forgotten.
-pub(crate) fn release_socket(provider: &Provider, key: u64) -> bool {
+#[unsafe(export_name = "hirsel_rt_port_release_socket")]
+fn release_socket(provider: &Provider, key: u64) -> bool {
     let Some(port) = net_port(provider) else {
         return true;
     };
@@ -293,7 +276,8 @@ pub(crate) fn release_socket(provider: &Provider, key: u64) -> bool {
 }
 
 /// Register a narrowed grant only on the generation that authorized its parent.
-pub(crate) fn grant_child(provider: &Provider, parent: u64, child: u64) -> bool {
+#[unsafe(export_name = "hirsel_rt_port_grant_child")]
+fn grant_child(provider: &Provider, parent: u64, child: u64) -> bool {
     if retired(provider) {
         return false;
     }
@@ -307,17 +291,19 @@ pub(crate) fn grant_child(provider: &Provider, parent: u64, child: u64) -> bool 
     port.grants.insert(child);
     true
 }
-pub(crate) fn grant_live(provider: &Provider, handle: u64) -> bool {
+#[unsafe(export_name = "hirsel_rt_port_grant_live")]
+fn grant_live(provider: &Provider, handle: u64) -> bool {
     !retired(provider) && net_port(provider).is_none_or(|p| lock(p).admits_grant(handle))
 }
 
 /// A derived Dir or narrowed grant word lives until its issuing port withdraws.
 /// An already committed reply may publish after withdrawal. Its fresh word
 /// must immediately resolve to the retired provider.
-pub(crate) fn track_derived_word(
+#[unsafe(export_name = "hirsel_rt_port_track_derived_word")]
+fn track_derived_word(
     provider: &Provider,
     handle: u64,
-    words: impl FnOnce() -> crate::host_file::CellWords,
+    words: &mut dyn FnMut() -> hirsel_rt_host::host_file::CellWords,
 ) {
     if let Some(port) = net_port(provider) {
         let mut p = lock(port);
@@ -330,16 +316,18 @@ pub(crate) fn track_derived_word(
     }
 }
 
-pub(crate) fn socket_live(provider: &Provider, key: u64) -> bool {
+#[unsafe(export_name = "hirsel_rt_port_socket_live")]
+fn socket_live(provider: &Provider, key: u64) -> bool {
     net_port(provider).is_none_or(|p| lock(p).keys.contains_key(&(key & !3)))
 }
 
 /// NET-18 counts belong to the generation that authorized the connect.
-pub(crate) fn port_denials(
+#[unsafe(export_name = "hirsel_rt_port_denials")]
+fn port_denials(
     provider: &Provider,
     handle: Option<u64>,
-    increment: Option<crate::net::Refusal>,
-) -> Option<Result<crate::net::Counts, ()>> {
+    increment: Option<hirsel_rt_host::net::Refusal>,
+) -> Option<Result<hirsel_rt_host::net::Counts, ()>> {
     let mut p = lock(net_port(provider)?);
     if handle.is_some_and(|handle| !p.admits_grant(handle)) {
         return Some(Err(()));

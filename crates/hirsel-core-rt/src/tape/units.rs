@@ -49,7 +49,7 @@ pub(super) struct Takes {
     pub(super) next_replay_send: u32,
     /// Replay: arrived socket carriers `(key, origin)` pending installation in
     /// the unit's `files.tcp_routes`.
-    pub(super) arrived_sockets: Vec<(u64, crate::net::TcpOrigin)>,
+    pub(super) arrived_sockets: Vec<(u64, hirsel_rt_host::net::TcpOrigin)>,
 }
 
 /// What every unit of the run knows of a connection made while recording: the
@@ -262,6 +262,7 @@ pub(super) fn stream(live: &Live) -> u32 {
 }
 
 /// The running unit's stream: 0 for the root or no tape.
+#[unsafe(export_name = "hirsel_rt_recording_current_stream")]
 pub(crate) fn current_stream() -> u32 {
     hirsel_rt_kernel::tasks::running::current_group()
         .and_then(|group| group.with(|live| stream(live)))
@@ -270,6 +271,7 @@ pub(crate) fn current_stream() -> u32 {
 
 /// The running unit's stream and its next seal (or unwrap) ordinal, counted
 /// in record and replay alike, so a replay designates as its recording did.
+#[unsafe(export_name = "hirsel_rt_recording_next_designation")]
 pub(crate) fn next_designation(unwrap: bool) -> (u32, u64) {
     hirsel_rt_kernel::tasks::provider_group()
         .and_then(|group| {
@@ -290,6 +292,7 @@ pub(crate) fn next_designation(unwrap: bool) -> (u32, u64) {
 /// The running unit's stream and the number of its next tracked key object
 /// or registry entry charge, counted in record and replay alike: the name
 /// of its helper-end survivor (recording.md, "Unit stream format").
+#[unsafe(export_name = "hirsel_rt_recording_next_made")]
 pub(crate) fn next_made() -> Option<(u32, u64)> {
     hirsel_rt_kernel::tasks::running::current_group()?.with(|live| {
         live.takes.made += 1;
@@ -445,7 +448,7 @@ unsafe fn item_grants(
     }
     // SAFETY: by the contract.
     unsafe {
-        let files = crate::host_file::Files::from_handle(files);
+        let files = hirsel_rt_host::host_file::Files::from_handle(files);
         item_grants::resolve(context, &(*files).registry, &words)
     }
 }
@@ -491,7 +494,7 @@ pub(crate) unsafe fn send_item(
             ),
             CAPABILITY | SECRET => item_grants::sent(grants, kind, word),
             // SAFETY: the caller pins and owns the sending item.
-            MEDIA => unsafe { crate::media::snapshot(word, None) },
+            MEDIA => unsafe { hirsel_rt_host::media::snapshot(word, None) },
             SOCKET => crossing::sent(sockets, word, None),
             _ => Err(CAPABILITY_ITEM),
         };
@@ -618,7 +621,7 @@ pub(super) fn arrive(
         MEDIA => {
             let ordinal = live.unit_object();
             // SAFETY: the arriving value transfers exclusive ownership.
-            unsafe { crate::media::snapshot(word, Some(ordinal)) }
+            unsafe { hirsel_rt_host::media::snapshot(word, Some(ordinal)) }
         }
         SOCKET => crossing::arrived(live, at, generation, sockets, word),
         _ => Err(CAPABILITY_ITEM),
@@ -706,7 +709,7 @@ pub(crate) unsafe fn take(group: Option<Group>, pump: bool, arrival: Arrival<'_>
             std::ptr::null_mut()
         } else {
             // SAFETY: the unit's own host files, live while it runs.
-            unsafe { &raw mut (*crate::host_file::Files::from_handle(files)).registry }
+            unsafe { &raw mut (*hirsel_rt_host::host_file::Files::from_handle(files)).registry }
         }
     };
     let grants = match arrival {

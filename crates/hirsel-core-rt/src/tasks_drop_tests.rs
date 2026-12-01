@@ -78,7 +78,7 @@ fn dropped_failure_child() {
 }
 #[test]
 fn a_dropped_failed_task_prints_its_cause_once() {
-    let out = crate::test_process::command()
+    let out = hirsel_test_platform::process::command()
         .args([
             "--exact",
             "tasks_drop_tests::dropped_failure_child",

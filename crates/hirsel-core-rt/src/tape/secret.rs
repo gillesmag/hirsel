@@ -1,15 +1,17 @@
 use super::{Args, Provider, Request, put_varint};
 
 pub(super) fn inline_sink(op: u8) -> Option<Provider> {
-    use crate::provider::{MEDIA_AGREEMENT, MEDIA_SIGN_KEY, SCRAM_VERIFY, SECRET_KDF, SECRET_MAC};
+    use hirsel_rt_host::provider::{
+        MEDIA_AGREEMENT, MEDIA_SIGN_KEY, SCRAM_VERIFY, SECRET_KDF, SECRET_MAC,
+    };
     Some(match op {
-        SECRET_MAC => crate::secret::MAC_PROVIDER,
-        SECRET_KDF => crate::secret::kdf::KDF_PROVIDER,
-        MEDIA_AGREEMENT => crate::secret::agreement::AGREEMENT_PROVIDER,
-        crate::provider::MEDIA_CAPTURE => crate::secret::capture::PROVIDER,
-        MEDIA_SIGN_KEY => crate::secret::sign_generation::PROVIDER,
-        crate::provider::MEDIA_KEY_SHARE => crate::secret::key_share::PROVIDER,
-        SCRAM_VERIFY => crate::scram::VERIFY_PROVIDER,
+        SECRET_MAC => hirsel_rt_host::secret::MAC_PROVIDER,
+        SECRET_KDF => hirsel_rt_host::secret::kdf::KDF_PROVIDER,
+        MEDIA_AGREEMENT => hirsel_rt_host::secret::agreement::AGREEMENT_PROVIDER,
+        hirsel_rt_host::provider::MEDIA_CAPTURE => hirsel_rt_host::secret::capture::PROVIDER,
+        MEDIA_SIGN_KEY => hirsel_rt_host::secret::sign_generation::PROVIDER,
+        hirsel_rt_host::provider::MEDIA_KEY_SHARE => hirsel_rt_host::secret::key_share::PROVIDER,
+        SCRAM_VERIFY => hirsel_rt_host::scram::VERIFY_PROVIDER,
         _ => return None,
     })
 }
@@ -17,10 +19,10 @@ pub(super) fn inline_sink(op: u8) -> Option<Provider> {
 /// # Safety
 /// A media capture request pins its descriptor through delivery.
 pub(super) unsafe fn designation_delivery(r: &Request) -> bool {
-    use crate::provider::{MEDIA_CAPTURE, MEDIA_KEY_SHARE, MEDIA_SIGN_KEY, SECRET_KDF};
+    use hirsel_rt_host::provider::{MEDIA_CAPTURE, MEDIA_KEY_SHARE, MEDIA_SIGN_KEY, SECRET_KDF};
     if r.operation == MEDIA_CAPTURE {
         // SAFETY: the descriptor is pinned and the tag identifies its layout.
-        return unsafe { crate::secret::capture::creates_child(r) };
+        return unsafe { hirsel_rt_host::secret::capture::creates_child(r) };
     }
     matches!(r.operation, SECRET_KDF | MEDIA_SIGN_KEY | MEDIA_KEY_SHARE)
 }
@@ -28,12 +30,12 @@ pub(super) unsafe fn designation_delivery(r: &Request) -> bool {
 /// A key operation's canonical arguments: each Secret's origin and policy,
 /// never its bytes, then the operation's public operands and the spare.
 pub(super) unsafe fn key_args(r: &Request) -> Args {
-    use crate::secret::key::KeyOp;
+    use hirsel_rt_host::secret::key::KeyOp;
     // SAFETY: the key adapter pins its request for the issue.
-    let key = unsafe { &*r.path.cast::<crate::secret::key::KeyRequest<'_>>() };
+    let key = unsafe { &*r.path.cast::<hirsel_rt_host::secret::key::KeyRequest<'_>>() };
     let mut head = vec![r.mode];
     let mut texts = Vec::new();
-    let mut secret = |head: &mut Vec<u8>, s: &crate::secret::Secret| {
+    let mut secret = |head: &mut Vec<u8>, s: &hirsel_rt_host::secret::Secret| {
         s.origin.put(head);
         texts.push(s.policy.text().into_bytes());
     };
@@ -84,7 +86,10 @@ pub(super) unsafe fn key_args(r: &Request) -> Args {
 /// added Secret's origin and policy or the chunk.
 pub(super) unsafe fn redact_args(r: &Request) -> Args {
     // SAFETY: the redaction adapter pins its request for the issue.
-    let redact = unsafe { &*r.path.cast::<crate::secret::redact::RedactRequest<'_>>() };
+    let redact = unsafe {
+        &*r.path
+            .cast::<hirsel_rt_host::secret::redact::RedactRequest<'_>>()
+    };
     let mut head = vec![r.mode];
     put_varint(&mut head, redact.secrets);
     put_varint(&mut head, redact.fed);
@@ -99,7 +104,7 @@ pub(super) unsafe fn redact_args(r: &Request) -> Args {
 /// A derivation records designations and public inputs only.
 pub(super) unsafe fn kdf_args(r: &Request) -> Args {
     // SAFETY: the derivation adapter pins its request for issue.
-    let kdf = unsafe { &*r.path.cast::<crate::secret::kdf::KdfRequest<'_>>() };
+    let kdf = unsafe { &*r.path.cast::<hirsel_rt_host::secret::kdf::KdfRequest<'_>>() };
     let policy = kdf.secret.policy.text();
     let child = kdf.child.text();
     use hirsel_core_net::secret_kdf::Derivation;

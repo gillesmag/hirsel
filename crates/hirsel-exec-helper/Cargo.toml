@@ -13,3 +13,4 @@ test = false
 
 [dependencies]
 hirsel-core-rt = { path = "../hirsel-core-rt" }
+hirsel-rt-host = { path = "../hirsel-rt-host" }

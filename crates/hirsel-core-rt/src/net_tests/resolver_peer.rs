@@ -1,11 +1,14 @@
 /// Script the launcher side of the actual per-call descriptor protocol.
 pub(super) fn resolver_peer() -> (
-    crate::host::resolver::Resolver,
+    hirsel_rt_host::host::resolver::Resolver,
     std::os::unix::net::UnixStream,
 ) {
     let (host, place) = std::os::unix::net::UnixStream::pair().unwrap();
     let client = hirsel_core_net::resolver::Client::new(place, [42; 16]);
-    (crate::host::resolver::Resolver::launcher(client), host)
+    (
+        hirsel_rt_host::host::resolver::Resolver::launcher(client),
+        host,
+    )
 }
 
 pub(super) fn next_lookup(
@@ -31,7 +34,7 @@ pub(super) fn next_lookup(
 /// resolves, in-process. A raw executable has no resolver on any target.
 #[test]
 fn only_an_apple_embed_resolves_without_a_launcher() {
-    use crate::host::resolver::Resolver;
+    use hirsel_rt_host::host::resolver::Resolver;
     assert!(Resolver::without_channel().unwrap().net().is_none());
     let embedded = Resolver::embedded().net();
     #[cfg(target_vendor = "apple")]

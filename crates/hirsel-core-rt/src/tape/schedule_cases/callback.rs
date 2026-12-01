@@ -1,14 +1,14 @@
 use super::*;
-use crate::secret::{self, Made, Origin};
+use hirsel_rt_host::secret::{self, Made, Origin};
 use hirsel_rt_kernel::funding::charge::Charge;
 
 const IMMEDIATE: Provider = Provider {
     state: ptr::null_mut(),
-    wait: crate::provider::immediate::wait,
+    wait: hirsel_rt_host::provider::immediate::wait,
     issue: write,
-    resume: crate::provider::immediate::resume,
-    abort: crate::provider::immediate::abort,
-    deliver: crate::provider::deliver,
+    resume: hirsel_rt_host::provider::immediate::resume,
+    abort: hirsel_rt_host::provider::immediate::abort,
+    deliver: hirsel_rt_host::provider::deliver,
 };
 
 unsafe fn seal(context: *mut Context) -> Origin {
@@ -71,7 +71,9 @@ fn provider_callback_uses_the_next_seal_designation() {
                 .unwrap();
                 let first = seal(context);
                 let sink = IMMEDIATE;
-                let (sink, output) = tape.on_tape(crate::entry::STDOUT, (sink, 0)).unwrap();
+                let (sink, output) = tape
+                    .on_tape(hirsel_rt_host::entry::STDOUT, (sink, 0))
+                    .unwrap();
                 let mut callback = Callback {
                     context,
                     made: None,
@@ -83,7 +85,7 @@ fn provider_callback_uses_the_next_seal_designation() {
                     ..IMMEDIATE
                 };
                 let mut operation = request(SLEEP_UNTIL, 0, 0, &[], empty_buffer());
-                crate::provider::drive(context, &provider, &mut operation, None);
+                hirsel_rt_host::provider::drive(context, &provider, &mut operation, None);
                 let second = callback.made.unwrap();
                 let mut bytes = Vec::new();
                 first.put(&mut bytes);
@@ -94,7 +96,7 @@ fn provider_callback_uses_the_next_seal_designation() {
                     capacity: bytes.len(),
                 };
                 let mut check = request(STDOUT, 0, output, &[], buffer);
-                crate::provider::drive(context, &sink, &mut check, None);
+                hirsel_rt_host::provider::drive(context, &sink, &mut check, None);
                 tape.end(&ending()).unwrap();
                 designations = Some((first, second));
             }

@@ -357,7 +357,7 @@ fn full_schedules_a_peer_without_observing_cancel_and_replays_exactly() {
     run_bounded("0");
 }
 fn run_bounded(kind: &str) {
-    let mut child = crate::test_process::command()
+    let mut child = hirsel_test_platform::process::command()
         .args([
             "--exact",
             "retry_tests::gate_replay_child",

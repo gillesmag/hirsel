@@ -79,7 +79,7 @@ impl Run {
         for row in rows {
             let name = CALLEES[row.callee as usize];
             // SAFETY: startup pins the source table until this guard finishes.
-            let location = unsafe { crate::abi_sites::format_site(row.site, self.1) };
+            let location = unsafe { hirsel_rt_host::abi_sites::format_site(row.site, self.1) };
             let family = match &row.outcome {
                 Outcome::Prop(_) => "row",
                 Outcome::Model(_) => "model",

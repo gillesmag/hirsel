@@ -1,4 +1,5 @@
-use crate::{host_file, os::OsProvider, process::*, provider::*};
+use crate::process::*;
+use hirsel_rt_host::{host::unix_api as os_unix, host_file, os::OsProvider, provider::*};
 use hirsel_rt_kernel::process::{Config, MainResult};
 use hirsel_rt_kernel::{Context, abi::*, cause, causes, object_abi::*, provider::*, tasks};
 use std::{fs::File, os::fd::OwnedFd};
@@ -575,7 +576,7 @@ fn temp_collisions_retry_inside_issue_and_exhaustion_preserves_the_carrier() {
     );
 
     let mut f = Fixture::new();
-    for sequence in 0..crate::os::TEMP_ATTEMPTS {
+    for sequence in 0..hirsel_rt_host::os::TEMP_ATTEMPTS {
         std::fs::create_dir(
             f.root
                 .path()
@@ -701,10 +702,10 @@ fn mkdtemp_bounds_and_pending_cancellation_happen_before_issue() {
     }
     let provider = Provider {
         state: std::ptr::null_mut(),
-        wait: crate::provider::immediate::wait,
+        wait: hirsel_rt_host::provider::immediate::wait,
         issue: step_forbidden,
-        resume: crate::provider::immediate::resume,
-        abort: crate::provider::immediate::abort,
+        resume: hirsel_rt_host::provider::immediate::resume,
+        abort: hirsel_rt_host::provider::immediate::abort,
         deliver,
     };
     for cancel in [false, true] {
@@ -799,10 +800,10 @@ fn issued_operations_deliver_even_when_cancellation_arrives_at_delivery() {
     };
     let provider = Provider {
         state: (&mut state as *mut Script).cast(),
-        wait: crate::provider::immediate::wait,
+        wait: hirsel_rt_host::provider::immediate::wait,
         issue: step_issue,
-        resume: crate::provider::immediate::resume,
-        abort: crate::provider::immediate::abort,
+        resume: hirsel_rt_host::provider::immediate::resume,
+        abort: hirsel_rt_host::provider::immediate::abort,
         deliver: delivery,
     };
     let mut bytes = *b"abcdef";
@@ -897,10 +898,10 @@ fn scripted_host_errors_preserve_the_named_partial_effect_contracts() {
         };
         let provider = Provider {
             state: (&mut state as *mut Script).cast(),
-            wait: crate::provider::immediate::wait,
+            wait: hirsel_rt_host::provider::immediate::wait,
             issue: step_issue,
-            resume: crate::provider::immediate::resume,
-            abort: crate::provider::immediate::abort,
+            resume: hirsel_rt_host::provider::immediate::resume,
+            abort: hirsel_rt_host::provider::immediate::abort,
             deliver,
         };
         // SAFETY: live script and caller capacity for both provider phases.
@@ -1048,7 +1049,7 @@ fn exec_supervisor_preserves_inputs_and_only_reaps_its_children() {
 
 #[cfg(target_os = "linux")]
 fn exec_supervisor_law(image: &std::path::Path) {
-    use crate::host::exec::{SetupStep, Signal, SpawnInput, Supervisor, Termination};
+    use hirsel_rt_host::host::exec::{SetupStep, Signal, SpawnInput, Supervisor, Termination};
     use std::{
         ffi::CString,
         io::{Read, Write},
@@ -1056,7 +1057,7 @@ fn exec_supervisor_law(image: &std::path::Path) {
         sync::Arc,
     };
 
-    fn wait(process: &mut crate::host::exec::Process) -> Termination {
+    fn wait(process: &mut hirsel_rt_host::host::exec::Process) -> Termination {
         let mut event = libc::pollfd {
             fd: process.pidfd(),
             events: libc::POLLIN,
@@ -1135,7 +1136,7 @@ fn exec_supervisor_law(image: &std::path::Path) {
             0
         );
     }
-    let supervisor = Supervisor::start(crate::exec::probe).unwrap();
+    let supervisor = Supervisor::start(hirsel_rt_host::exec::probe).unwrap();
     let sentinel = File::open(image).unwrap();
     // SAFETY: isolate the high descriptor in this run for the FD leak tests.
     let sentinel = unsafe {
@@ -1159,7 +1160,7 @@ fn exec_supervisor_law(image: &std::path::Path) {
         assert_eq!(read(started.stdout.take().unwrap()), "out");
         assert_eq!(read(started.stderr.take().unwrap()), "err");
         assert_eq!(wait(&mut started.process), Termination::Exited(37));
-        let pinned = crate::entry::duplicate(started.process.pidfd()).unwrap();
+        let pinned = hirsel_rt_host::entry::duplicate(started.process.pidfd()).unwrap();
         reaped(&pinned);
         assert_eq!(
             started.process.try_wait().unwrap(),
@@ -1169,7 +1170,7 @@ fn exec_supervisor_law(image: &std::path::Path) {
     }
     check(&supervisor, make("literal *", [true; 3]));
     drop(supervisor);
-    let original = [0, 1, 2].map(|fd| crate::entry::duplicate(fd).unwrap());
+    let original = [0, 1, 2].map(|fd| hirsel_rt_host::entry::duplicate(fd).unwrap());
     let close_standard = || {
         // SAFETY: this isolated run owns all three standard fd slots.
         for fd in 0..=2 {
@@ -1185,7 +1186,7 @@ fn exec_supervisor_law(image: &std::path::Path) {
             );
         }
     };
-    let supervisor = Supervisor::start(crate::exec::probe).unwrap();
+    let supervisor = Supervisor::start(hirsel_rt_host::exec::probe).unwrap();
     let low_report_stdio = make("literal *", [true; 3]);
     close_standard();
     let low_cwd = make("literal *", [true; 3]);
@@ -1194,7 +1195,7 @@ fn exec_supervisor_law(image: &std::path::Path) {
     check(&supervisor, low_report_stdio);
     drop(supervisor);
     restore_standard();
-    let supervisor = Supervisor::start(crate::exec::probe).unwrap();
+    let supervisor = Supervisor::start(hirsel_rt_host::exec::probe).unwrap();
     for step in [
         SetupStep::Stdio,
         SetupStep::Cwd,
@@ -1235,10 +1236,10 @@ fn exec_supervisor_law(image: &std::path::Path) {
     assert_eq!(supervisor.orphan_checks(), vec![(orphan, true)]);
 
     let dropped = supervisor.spawn(make("hold", [false; 3])).unwrap();
-    let dropped_fd = crate::entry::duplicate(dropped.process.pidfd()).unwrap();
+    let dropped_fd = hirsel_rt_host::entry::duplicate(dropped.process.pidfd()).unwrap();
     drop(dropped);
     let during_stop = supervisor.spawn(make("hold", [false; 3])).unwrap();
-    let during_stop_fd = crate::entry::duplicate(during_stop.process.pidfd()).unwrap();
+    let during_stop_fd = hirsel_rt_host::entry::duplicate(during_stop.process.pidfd()).unwrap();
     drop(supervisor);
     reaped(&dropped_fd);
     reaped(&during_stop_fd);
@@ -1251,8 +1252,8 @@ fn exec_supervisor_law(image: &std::path::Path) {
 /// accept closes a connection from any UID but the operator's and takes the next one.
 #[test]
 fn operator_listener_is_private() {
-    use crate::{net, os_unix, unix_net::*};
     use hirsel_core_net::GrantRule;
+    use hirsel_rt_host::{host::unix_api, net, unix_net::*};
     use std::io::Read;
     use std::os::unix::net::{UnixListener, UnixStream};
 
@@ -1325,7 +1326,7 @@ mod unix_endpoints;
 #[test]
 fn unix_endpoints_retain_authority_and_datagrams_commit_exactly_one_packet() {
     // Concurrent child launches can inherit the listener before closing it on exec.
-    if crate::test_process::run_isolated(
+    if hirsel_test_platform::process::run_isolated(
         "provider_tests::unix_endpoints_retain_authority_and_datagrams_commit_exactly_one_packet",
     ) {
         return;

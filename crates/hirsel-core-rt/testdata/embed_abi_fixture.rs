@@ -4,8 +4,8 @@ use hirsel_core_rt::embed::EmbedProgram;
 use hirsel_core_rt::embed::abi::*;
 use hirsel_core_rt::embed::dial::server::{DialServer, DialServerEvent};
 use hirsel_core_rt::embed::ws;
-use hirsel_core_rt::entry::DIR;
-use hirsel_core_rt::entry::PROCESS;
+use hirsel_rt_host::entry::DIR;
+use hirsel_rt_host::entry::PROCESS;
 use hirsel_rt_kernel::Context;
 use hirsel_rt_kernel::process::Config;
 use hirsel_rt_kernel::run_stop;
@@ -288,7 +288,7 @@ pub extern "C" fn embed_abi_fixture_set_mode(mode: i32) {
                 index: 0,
             },
             Requirement {
-                kind: hirsel_core_rt::entry::FOREIGN,
+                kind: hirsel_rt_host::entry::FOREIGN,
                 index: 0,
             },
         ],

@@ -1,0 +1,511 @@
+//! The `places` service client (CAP-4, CAP-5, CAP-7): one `HIRSEL_PLACES` stream
+//! per run, its root and narrowed `Places` designations, and the run's `Seed`.
+//!
+//! A request frame is `u64 len ‖ request ‖ param ‖ scope`: `param` is the position of
+//! the Hub's `Places` entry parameter, which names the class, and the scope is `u64 n`
+//! then `n` length-prefixed key prefixes, which the server applies to `list`. A reply frame is
+//! `u64 len ‖ tag u8 ‖ payload`. All words are little-endian. A designation refuses a
+//! key outside its prefixes, and `remove` when it is ensure-only, with `Denied`
+//! before any frame is written.
+use crate::{entry, host_file};
+use hirsel_rt_kernel::{
+    Context,
+    provider::{Buffer, IoError, Outcome, Request, STEP_PENDING, Step},
+    tasks::Outside,
+};
+use std::{
+    io::{Read, Write},
+    os::unix::net::UnixStream,
+    sync::{Arc, Mutex, mpsc},
+};
+
+/// The answer tags the core `places` module reads.
+const OK: u8 = 0;
+const DENIED: u64 = 4;
+const UNAVAILABLE: u8 = 5;
+/// The largest reply frame the client reads; a longer one breaks the stream.
+const REPLY_LIMIT: u64 = 1 << 26;
+const ENSURE: u8 = 1;
+const REMOVE: u8 = 2;
+const SEED: u8 = 4;
+
+type Answer = (u8, Vec<u8>);
+
+/// The stream and its one helper. Frames are answered in order, so a cancelled
+/// call's reply is still read and dropped.
+pub(crate) struct Service {
+    jobs: Mutex<mpsc::Sender<Job>>,
+}
+
+struct Job {
+    frame: Vec<u8>,
+    token: u64,
+    completion: Arc<Completion>,
+}
+
+pub struct Completion(Mutex<(Option<Outside>, Option<Answer>)>);
+
+impl Service {
+    fn start(stream: UnixStream) -> std::io::Result<Arc<Self>> {
+        let (jobs, queue) = mpsc::channel::<Job>();
+        std::thread::Builder::new()
+            .name("hirsel-places".into())
+            .spawn(move || {
+                let mut stream = Some(stream);
+                for job in queue {
+                    let answer = match stream.as_mut().map(|s| exchange(s, &job.frame)) {
+                        Some(Ok(answer)) => answer,
+                        Some(Err(_)) => {
+                            stream = None;
+                            (UNAVAILABLE, Vec::new())
+                        }
+                        None => (UNAVAILABLE, Vec::new()),
+                    };
+                    let mut state = job.completion.0.lock().unwrap();
+                    if let Some(waiter) = state.0.take() {
+                        state.1 = Some(answer);
+                        waiter.complete(job.token);
+                    }
+                }
+            })?;
+        Ok(Arc::new(Self {
+            jobs: Mutex::new(jobs),
+        }))
+    }
+}
+
+fn exchange(stream: &mut UnixStream, frame: &[u8]) -> std::io::Result<Answer> {
+    stream.write_all(&(frame.len() as u64).to_le_bytes())?;
+    stream.write_all(frame)?;
+    let mut word = [0; 8];
+    stream.read_exact(&mut word)?;
+    let len = u64::from_le_bytes(word);
+    if len == 0 || len > REPLY_LIMIT {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    let mut reply = vec![0; len as usize];
+    stream.read_exact(&mut reply)?;
+    let tag = reply.remove(0);
+    if tag > UNAVAILABLE {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok((tag, reply))
+}
+
+/// A `Places` grant: the service, whether `remove` is kept, and every prefix a
+/// key must start with.
+pub(crate) struct Designation {
+    service: Arc<Service>,
+    param: u64,
+    removes: bool,
+    prefixes: Vec<Vec<u8>>,
+}
+
+impl Designation {
+    pub(crate) fn handle(&self) -> u64 {
+        std::ptr::from_ref(self) as u64
+    }
+
+    fn admits(&self, request: &[u8]) -> bool {
+        match request.first() {
+            Some(&ENSURE) | Some(&REMOVE) => {
+                if request[0] == REMOVE && !self.removes {
+                    return false;
+                }
+                let key = field(request, 1);
+                self.prefixes.iter().all(|p| key.starts_with(p))
+            }
+            _ => true,
+        }
+    }
+
+    fn frame(&self, request: &[u8]) -> Vec<u8> {
+        let mut frame = request.to_vec();
+        frame.extend_from_slice(&self.param.to_le_bytes());
+        frame.extend_from_slice(&(self.prefixes.len() as u64).to_le_bytes());
+        for prefix in &self.prefixes {
+            frame.extend_from_slice(&(prefix.len() as u64).to_le_bytes());
+            frame.extend_from_slice(prefix);
+        }
+        frame
+    }
+
+    fn charge(&self) -> u64 {
+        let bytes: u64 = self.prefixes.iter().map(|p| 24 + p.len() as u64).sum();
+        (64 + bytes + 7) & !7
+    }
+}
+
+/// The length-prefixed field at `at`; core builds every request, so it is well formed.
+fn field(bytes: &[u8], at: usize) -> &[u8] {
+    let len = u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize;
+    &bytes[at + 8..at + 8 + len]
+}
+
+/// The run's own seed, fetched once at startup: seed bytes, application key and
+/// PlaceKey text.
+pub(crate) struct Seed([Vec<u8>; 3]);
+
+impl Seed {
+    pub(crate) fn handle(&self) -> u64 {
+        std::ptr::from_ref(self) as u64
+    }
+}
+
+/// A started client: one grant handle per Places or Seed requirement, in order,
+/// and the owner that pins them through the run.
+pub(crate) struct Started {
+    pub(crate) handles: Vec<u64>,
+    _owner: Box<dyn Send + Sync>,
+}
+
+/// Start the client over the launcher's stream for a run with `requirements`.
+pub(crate) fn start(
+    stream: std::os::fd::OwnedFd,
+    requirements: &[hirsel_rt_kernel::entry::Requirement],
+) -> Result<Started, &'static str> {
+    let params = (0..requirements.len() as u64)
+        .filter(|&n| requirements[n as usize].kind == entry::PLACES)
+        .collect();
+    let seed = requirements.iter().any(|r| r.kind == entry::SEED);
+    let binding = Binding::start(stream.into(), params, seed)?;
+    let mut roots = binding.places.iter();
+    let handles = requirements
+        .iter()
+        .filter(|r| matches!(r.kind, entry::PLACES | entry::SEED))
+        .map(|r| match r.kind {
+            entry::PLACES => roots.next().unwrap().handle(),
+            _ => binding.seed.as_ref().unwrap().handle(),
+        })
+        .collect();
+    Ok(Started {
+        handles,
+        _owner: Box::new(binding),
+    })
+}
+
+/// The run's root designations, one per `Places` parameter in order, and its seed,
+/// pinned through the run.
+struct Binding {
+    places: Vec<Box<Designation>>,
+    seed: Option<Box<Seed>>,
+}
+
+impl Binding {
+    /// Take the launcher's stream. A run with a `Seed` grant reads its seed before
+    /// `main`; a refused or broken fetch is a startup error.
+    fn start(stream: UnixStream, params: Vec<u64>, seed: bool) -> Result<Self, &'static str> {
+        let mut stream = stream;
+        let seed = if seed {
+            let mut request = [0; 17];
+            request[0] = SEED;
+            match exchange(&mut stream, &request) {
+                Ok((OK, payload)) => {
+                    let mut at = 0;
+                    let mut part = || {
+                        let len = payload.get(at..at + 8)?;
+                        let len = u64::from_le_bytes(len.try_into().unwrap()) as usize;
+                        let bytes = payload.get(at + 8..at.checked_add(8 + len)?)?.to_vec();
+                        at += 8 + len;
+                        Some(bytes)
+                    };
+                    let parts = [part(), part(), part()];
+                    let [Some(bytes), Some(key), Some(place)] = parts else {
+                        return Err("the places service sent a malformed seed");
+                    };
+                    if std::str::from_utf8(&place).is_err() {
+                        return Err("the places service sent a malformed seed");
+                    }
+                    Some(Box::new(Seed([bytes, key, place])))
+                }
+                Ok(_) => return Err("the places service refused the seed"),
+                Err(_) => return Err("the places stream failed before the seed arrived"),
+            }
+        } else {
+            None
+        };
+        let places = if params.is_empty() {
+            Vec::new()
+        } else {
+            let service = Service::start(stream).map_err(|_| "the places helper did not start")?;
+            params
+                .into_iter()
+                .map(|param| {
+                    Box::new(Designation {
+                        service: service.clone(),
+                        param,
+                        removes: true,
+                        prefixes: Vec::new(),
+                    })
+                })
+                .collect()
+        };
+        Ok(Self { places, seed })
+    }
+}
+
+/// Run-owned storage for a narrowed designation.
+pub(crate) struct Grant {
+    /// Erased, so the run's teardown links the client only through this owner.
+    _designation: Box<dyn Send + Sync>,
+    payer: hirsel_rt_kernel::funding::Payer,
+    charge: u64,
+}
+
+impl Drop for Grant {
+    fn drop(&mut self) {
+        self.payer.refund(self.charge);
+    }
+}
+
+unsafe fn designation<'a>(context: *mut Context, grant: u64) -> &'a Designation {
+    unsafe {
+        hirsel_rt_kernel::process::deny_describe_capability(context);
+        &*(entry::hirsel_core_capability_handle(context, grant) as *const Designation)
+    }
+}
+
+/// The OS provider's `PLACES_CALL` steps. Each call carries them, so only a
+/// build that calls a Places links the client.
+pub struct Operations {
+    pub(crate) issue: unsafe fn(&mut Request, u64) -> Step,
+    pub(crate) step: unsafe fn(&mut Request, u64, bool) -> Step,
+    pub(crate) abort: unsafe fn(&mut Request) -> Outcome,
+}
+
+static OPERATIONS: Operations = Operations {
+    issue: issue_call,
+    step: step_call,
+    abort: abort_call,
+};
+
+/// # Safety
+/// `request` is an outstanding `PLACES_CALL`, which pins its Call.
+unsafe fn operations(request: *const Request) -> &'static Operations {
+    unsafe { (*(*request).path.cast::<Call>()).operations }
+}
+
+/// Issue a `PLACES_CALL` through the operations its Call carries.
+///
+/// # Safety
+/// As for the provider's issue.
+pub(crate) unsafe fn issue(row: &mut Request, token: u64) -> Step {
+    unsafe { (operations(row).issue)(row, token) }
+}
+
+/// # Safety
+/// `row` is an outstanding `PLACES_CALL`.
+pub(crate) unsafe fn step(row: &mut Request, token: u64, first: bool) -> Step {
+    unsafe { (operations(row).step)(row, token, first) }
+}
+
+/// # Safety
+/// `row` is an outstanding `PLACES_CALL`.
+pub(crate) unsafe fn abort(row: &mut Request) -> Outcome {
+    unsafe { (operations(row).abort)(row) }
+}
+
+/// The provider row's call state, pinned by the caller until delivery or abort.
+struct Call {
+    operations: &'static Operations,
+    frame: Vec<u8>,
+    pub reply: Vec<u8>,
+    pub pending: Option<Arc<Completion>>,
+}
+
+/// Send one request and install the answer's payload in `output`; the value is
+/// the answer's tag.
+///
+/// # Safety
+/// `grant` is a live Places. `input` borrows the request and `output` lends a
+/// fresh empty Bytes carrier until the call returns.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_places_call(
+    context: *mut Context,
+    grant: u64,
+    input: *const hirsel_rt_kernel::process::View,
+    output: *mut Buffer,
+    site: u64,
+) -> Outcome {
+    unsafe {
+        let designation = designation(context, grant);
+        let input = *input;
+        let request = if input.len == 0 {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(input.data, input.len)
+        };
+        if !designation.admits(request) {
+            return Outcome {
+                value: DENIED,
+                ..Outcome::default()
+            };
+        }
+        let mut call = Call {
+            operations: &OPERATIONS,
+            frame: designation.frame(request),
+            reply: Vec::new(),
+            pending: None,
+        };
+        let mut row = Request {
+            operation: crate::provider::PLACES_CALL,
+            mode: 0,
+            handle: designation.handle(),
+            path: (&raw mut call).cast(),
+            path_len: 0,
+            buffer: Buffer {
+                data: std::ptr::null_mut(),
+                len: 0,
+                capacity: 0,
+            },
+            site,
+        };
+        let provider = entry::hirsel_core_capability_provider(context, grant);
+        let outcome = crate::provider::hirsel_core_host(context, provider, &mut row);
+        if outcome.status != 0 {
+            return outcome;
+        }
+        if outcome.error != IoError::OK {
+            return Outcome {
+                value: u64::from(UNAVAILABLE),
+                ..Outcome::default()
+            };
+        }
+        crate::host_ops::install_reply(context, &call.reply, output, outcome)
+    }
+}
+
+/// A narrower designation of `grant`; no host effect.
+///
+/// # Safety
+/// `grant` is a live Places. `prefix` borrows a live Bytes carrier for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_places_narrow(
+    context: *mut Context,
+    grant: u64,
+    prefix: *const hirsel_rt_kernel::process::View,
+    drop_remove: u64,
+    _site: u64,
+) -> Outcome {
+    unsafe {
+        let parent = designation(context, grant);
+        let prefix = *prefix;
+        let mut prefixes = parent.prefixes.clone();
+        if prefix.len != 0 {
+            prefixes.push(std::slice::from_raw_parts(prefix.data, prefix.len).to_vec());
+        }
+        let narrowed = Box::new(Designation {
+            service: parent.service.clone(),
+            param: parent.param,
+            removes: parent.removes && drop_remove == 0,
+            prefixes,
+        });
+        let charge = narrowed.charge();
+        let payer = (*context).current.payer();
+        if let Err(capacity) = payer.admit_run_owned(Some(charge)) {
+            return Outcome {
+                value: capacity.requested,
+                error: IoError { tag: 2, code: 0 },
+                written: capacity.available,
+                ..Outcome::default()
+            };
+        }
+        let handle = narrowed.handle();
+        let provider = *entry::hirsel_core_capability_provider(context, grant);
+        let files = &*host_file::files(context);
+        files.registry.run_grants().places_grants.push(Grant {
+            _designation: narrowed,
+            payer,
+            charge,
+        });
+        Outcome {
+            value: files.registry.host_grant(provider, handle, entry::PLACES),
+            ..Outcome::default()
+        }
+    }
+}
+
+/// Write one part of the run's seed to the empty `output`.
+///
+/// # Safety
+/// `grant` is a live Seed. `output` lends a fresh empty Bytes carrier.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_seed_read(
+    context: *mut Context,
+    grant: u64,
+    part: u64,
+    output: *mut Buffer,
+    _site: u64,
+) -> Outcome {
+    unsafe {
+        hirsel_rt_kernel::process::deny_describe_capability(context);
+        let seed = &*(entry::hirsel_core_capability_handle(context, grant) as *const Seed);
+        crate::host_ops::install_reply(context, &seed.0[part as usize], output, Outcome::default())
+    }
+}
+
+/// The OS provider's issue of `PLACES_CALL`, on the host stack.
+///
+/// # Safety
+/// As for [`step`].
+unsafe fn issue_call(row: &mut Request, token: u64) -> Step {
+    hirsel_rt_kernel::tasks::on_host_stack(
+        false,
+        #[cfg(feature = "prof")]
+        row.site,
+        || unsafe { step_call(row, token, true) },
+    )
+}
+
+/// The OS provider's step for `PLACES_CALL`.
+///
+/// # Safety
+/// The adapter pins the row's Call and designation until delivery or abort.
+unsafe fn step_call(row: &mut Request, token: u64, first: bool) -> Step {
+    let call = unsafe { &mut *row.path.cast_mut().cast::<Call>() };
+    let answer = if first {
+        let designation = unsafe { &*(row.handle as *const Designation) };
+        let completion = Arc::new(Completion(Mutex::new((Some(Outside::begin()), None))));
+        let job = Job {
+            frame: std::mem::take(&mut call.frame),
+            token,
+            completion: completion.clone(),
+        };
+        if designation.service.jobs.lock().unwrap().send(job).is_ok() {
+            call.pending = Some(completion);
+            None
+        } else {
+            completion.0.lock().unwrap().0.take();
+            Some((UNAVAILABLE, Vec::new()))
+        }
+    } else {
+        call.pending.as_ref().unwrap().0.lock().unwrap().1.take()
+    };
+    match answer {
+        Some((tag, reply)) => {
+            call.reply = reply;
+            call.pending = None;
+            Step {
+                outcome: Outcome {
+                    value: u64::from(tag),
+                    ..Outcome::default()
+                },
+                ..Step::default()
+            }
+        }
+        None => Step {
+            kind: STEP_PENDING,
+            ..Step::default()
+        },
+    }
+}
+
+/// # Safety
+/// As for [`step`].
+unsafe fn abort_call(row: &mut Request) -> Outcome {
+    let call = unsafe { &mut *row.path.cast_mut().cast::<Call>() };
+    if let Some(pending) = call.pending.take() {
+        pending.0.lock().unwrap().0.take();
+    }
+    Outcome::CANCELLED
+}

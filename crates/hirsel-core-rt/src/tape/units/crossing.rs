@@ -8,6 +8,7 @@
 use super::super::*;
 use hirsel_rt_kernel::unit::sockets::CrossingSockets;
 
+use hirsel_rt_host::recording::Departed;
 use hirsel_rt_kernel::unit::sockets::Snapshot;
 
 /// A handle part's snapshot after its part tag: kind, ordinal, body.
@@ -50,7 +51,7 @@ pub(in crate::tape) fn delivered(
     let op = r.operation;
     if created && matches!(op, CONNECT | ACCEPT | LISTEN) {
         // SAFETY: an address operation pins its network operand.
-        let network = unsafe { &*r.path.cast::<crate::net::NetworkRequest>() };
+        let network = unsafe { &*r.path.cast::<hirsel_rt_host::net::NetworkRequest>() };
         let address = address_bytes(network.address);
         live.sockets.insert(
             live.objects.len(),
@@ -77,30 +78,9 @@ pub(in crate::tape) fn delivered(
     }
 }
 
-/// A taped socket in transit: its key and object in the sending unit, its
-/// reactor source's provider (absent when replaying), its snapshot, and the
-/// object its take gave it.
-pub(crate) struct Departed {
-    key: u64,
-    cell: usize,
-    generation: u32,
-    ordinal: usize,
-    source: Option<Provider>,
-    snapshot: Option<Snapshot>,
-    arrival: Option<(usize, u32, usize)>,
-}
-
-// SAFETY: the source provider is run-pinned and moves as opaque data.
-unsafe impl Send for Departed {}
-
-impl Departed {
-    pub(crate) fn source(&self) -> Option<Provider> {
-        self.source
-    }
-}
-
 /// The socket carrier `key` (tape `handle`) leaves its unit: its object no
 /// longer reaches a source. None when the tape does not hold it.
+#[unsafe(export_name = "hirsel_rt_recording_depart")]
 pub(crate) fn depart(provider: &Provider, key: u64, handle: u64) -> Option<Box<Departed>> {
     let cell = cell_of(provider.state);
     let generation = generation_of(handle);
@@ -165,24 +145,24 @@ pub(in crate::tape) fn parse_snapshot(
 }
 
 /// The `TcpOrigin` a replayed `Snapshot` names for `files.tcp_routes`.
-pub(in crate::tape) fn snapshot_origin(snapshot: Snapshot) -> crate::net::TcpOrigin {
+pub(in crate::tape) fn snapshot_origin(snapshot: Snapshot) -> hirsel_rt_host::net::TcpOrigin {
     match snapshot {
-        Snapshot::Stream { accepted: true, .. } => crate::net::TcpOrigin::Accepted,
+        Snapshot::Stream { accepted: true, .. } => hirsel_rt_host::net::TcpOrigin::Accepted,
         Snapshot::Stream {
             accepted: false,
             address,
             ..
         } => {
             let mut c = format::Cursor::new(&address);
-            let addr = crate::net::Address {
+            let addr = hirsel_rt_host::net::Address {
                 family: c.u8().unwrap_or(0),
                 hi: u64::from_le_bytes(c.fixed().unwrap_or([0; 8])),
                 lo: u64::from_le_bytes(c.fixed().unwrap_or([0; 8])),
                 port: u16::from_le_bytes(c.fixed().unwrap_or([0; 2])),
             };
-            crate::net::TcpOrigin::Connected(addr)
+            hirsel_rt_host::net::TcpOrigin::Connected(addr)
         }
-        Snapshot::Listener { .. } => crate::net::TcpOrigin::Listener,
+        Snapshot::Listener { .. } => hirsel_rt_host::net::TcpOrigin::Listener,
     }
 }
 
@@ -190,6 +170,7 @@ pub(in crate::tape) fn snapshot_origin(snapshot: Snapshot) -> crate::net::TcpOri
 /// sockets are on `provider` (generation of `handle`): its carrier there.
 /// The object its take named, or its own on the way back to its sender, or
 /// else a new one, which cuts a recording stream that never named it.
+#[unsafe(export_name = "hirsel_rt_recording_settle")]
 pub(crate) fn settle(
     provider: &Provider,
     handle: u64,
@@ -265,21 +246,4 @@ pub(in crate::tape) fn arrived(
             Some((at, generation, ordinal))
         });
     result
-}
-
-impl Departed {
-    pub(crate) fn visit_snapshot(
-        &mut self,
-        visit: &mut hirsel_rt_kernel::unit::sockets::VisitSnapshot<'_>,
-    ) {
-        if let Some(snapshot) = self.snapshot
-            && let Some(arrival) = visit(self.ordinal as u64, snapshot)
-        {
-            self.arrival = Some(arrival);
-        }
-    }
-
-    pub(crate) fn key(&self) -> u64 {
-        self.key
-    }
 }

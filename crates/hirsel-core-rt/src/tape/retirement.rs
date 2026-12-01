@@ -1,6 +1,7 @@
 //! UDP pool refunds are tape inputs of the owner that folds the payer's mailbox.
 use super::*;
-use crate::udp_net::SocketCharge;
+use hirsel_rt_host::recording::ServedPoolSet;
+use hirsel_rt_host::udp_net::SocketCharge;
 use hirsel_rt_kernel::funding::Payer;
 use hirsel_rt_kernel::recording::Retirement;
 use hirsel_rt_kernel::recording::group::Group;
@@ -8,6 +9,7 @@ use std::sync::Arc;
 
 /// A pool of the unit whose provider made `handle`; `queue` for a group
 /// member's queue. Taken before any host lock: it reads the unit's cell.
+#[unsafe(export_name = "hirsel_rt_recording_pool_retirement")]
 pub(crate) fn pool_retirement(
     provider: Provider,
     handle: u64,
@@ -37,6 +39,7 @@ pub(super) struct Pool {
     intake: Option<u64>,
 }
 
+#[unsafe(export_name = "hirsel_rt_recording_register_udp_retirements")]
 pub(crate) fn register_udp_retirements(
     provider: Provider,
     first: u64,
@@ -47,33 +50,13 @@ pub(crate) fn register_udp_retirements(
     group.with(|live| live.register_udp_pools(first, members, intake));
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct ServedPoolSet {
-    owner: Group,
-    first: u64,
+/// A replayed served UDP pool closed.
+#[unsafe(export_name = "hirsel_rt_recording_close_udp_pool")]
+fn close_udp_pool(owner: Group, ordinal: u64) {
+    owner.with(|live| live.close_udp_pool(ordinal).unwrap());
 }
 
-impl ServedPoolSet {
-    pub(crate) fn member(self, index: usize) -> ServedPool {
-        ServedPool {
-            owner: self.owner,
-            ordinal: ordinal_of(self.first) as u64 + index as u64,
-        }
-    }
-}
-
-pub(crate) struct ServedPool {
-    owner: Group,
-    ordinal: u64,
-}
-
-impl Drop for ServedPool {
-    fn drop(&mut self) {
-        self.owner
-            .with(|live| live.close_udp_pool(self.ordinal).unwrap());
-    }
-}
-
+#[unsafe(export_name = "hirsel_rt_recording_served_udp_pools")]
 pub(crate) fn served_udp_pools(
     members: &[Arc<SocketCharge>],
     intake: Option<Arc<SocketCharge>>,
@@ -90,7 +73,10 @@ pub(crate) fn served_udp_pools(
             }
             if live.mode == Mode::Replay {
                 live.register_udp_pools(first, members, intake);
-                return Some(ServedPoolSet { owner, first });
+                return Some(ServedPoolSet {
+                    owner,
+                    first: ordinal_of(first) as u64,
+                });
             }
             let stream = units::stream(live);
             use hirsel_tape_format::SurvivorKind::{GroupQueue, UdpPool};

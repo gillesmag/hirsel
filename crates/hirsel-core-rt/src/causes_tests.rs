@@ -443,8 +443,8 @@ fn causes_and_resources_c_abi_preserve_complete_chain_and_container_refunds() {
 
 #[test]
 fn cause_cell_owner_prefix_handles_single_pair_host_exhausted_payer_and_drop_order() {
-    use crate::abi_sites;
     use hirsel_core_layout::source_positions;
+    use hirsel_rt_host::abi_sites;
 
     // PACK-9.7 exact cell prefix offsets and fixed 32-byte logical charge.
     causes::Cell::assert_owner_layout();
@@ -465,7 +465,7 @@ fn cause_cell_owner_prefix_handles_single_pair_host_exhausted_payer_and_drop_ord
     // Verify the data mapping is hardware R/NX (`r--p`) on hosts exposing mapping permissions.
     // SAFETY: `owner_a` is live.
     let addr = unsafe { (*owner_a.as_ptr()).mapped_addr() };
-    if let Some(perms) = crate::host::mapping_perms(addr) {
+    if let Some(perms) = hirsel_rt_host::host::mapping_perms(addr) {
         assert_eq!(&perms[..3], "r--", "CauseData pages must be strictly R/NX");
     }
 

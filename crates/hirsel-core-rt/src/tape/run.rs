@@ -1,6 +1,6 @@
 //! Run tapes are owned by process startup. Main receives only substitutes;
 //! Replay constructs its grants from the entry signature, with no host provider.
-use crate::host_file;
+use hirsel_rt_host::host_file;
 use hirsel_rt_kernel::cause;
 pub(crate) mod identities;
 mod start;
@@ -10,11 +10,9 @@ use start::{on_pool, pinned_replay};
 const PINNED_REPLAY: u64 = 3;
 
 use super::*;
-use crate::{
-    entry::{self, OsConfig},
-    process,
-};
+use crate::process;
 use hirsel_core_ids::launch::Metadata;
+use hirsel_rt_host::entry::{self, OsConfig};
 use hirsel_rt_kernel::process::{Entry, NOT_STARTED};
 use hirsel_rt_kernel::{
     Context,
@@ -56,11 +54,11 @@ struct Run {
     record_truncated: Option<(u64, IoError)>,
     grants: Vec<u64>,
     /// The Cred grants the run's capabilities designate, at stable addresses.
-    creds: Vec<Box<crate::cred::Granted>>,
+    creds: Vec<Box<hirsel_rt_host::cred::Granted>>,
     replay: Option<ReplayInput>,
     prepared: Option<Prepared>,
     ending: Option<(Tape, Ending)>,
-    sink: Box<crate::os::OsProvider>,
+    sink: Box<hirsel_rt_host::os::OsProvider>,
     launch: Box<Metadata>,
     describe_output: Option<(DescribeOutput, *mut u8)>,
     describe_tape: (Provider, u64),
@@ -118,14 +116,14 @@ unsafe extern "C" fn emit_describe(state: *mut u8, bytes: *const u8, len: usize)
 unsafe extern "C" fn diagnostic(state: *mut u8, bytes: *const u8, len: usize) {
     // SAFETY: the process pins Run and the caller pins this diagnostic view.
     unsafe {
-        crate::os::diagnostic((*state.cast::<Run>()).stderr, bytes, len);
+        hirsel_rt_host::os::diagnostic((*state.cast::<Run>()).stderr, bytes, len);
     }
 }
 unsafe extern "C" fn describe(state: *mut u8, cause: *const Cause) -> View {
     // SAFETY: the source binder and cause stay pinned through reporting.
     unsafe {
         let run = &mut *state.cast::<Run>();
-        run.diagnostic = crate::abi_sites::format_cause(&*cause, run.sources).into_bytes();
+        run.diagnostic = hirsel_rt_host::abi_sites::format_cause(&*cause, run.sources).into_bytes();
         View {
             data: run.diagnostic.as_ptr(),
             len: run.diagnostic.len(),
@@ -138,7 +136,7 @@ fn refused(run: &mut Run, error: OpenError) -> u8 {
     {
         let line = format!("replay: Damaged at block {block}\n");
         // SAFETY: stderr is borrowed for this diagnostic.
-        unsafe { crate::os::diagnostic(run.stderr, line.as_ptr(), line.len()) };
+        unsafe { hirsel_rt_host::os::diagnostic(run.stderr, line.as_ptr(), line.len()) };
         run.stop = Some(1);
         return 1;
     }
@@ -164,7 +162,7 @@ fn refused(run: &mut Run, error: OpenError) -> u8 {
     };
     // SAFETY: configured fd is borrowed through this call, line owns its bytes.
     unsafe {
-        crate::os::diagnostic(run.stderr, line.as_ptr(), line.len());
+        hirsel_rt_host::os::diagnostic(run.stderr, line.as_ptr(), line.len());
     }
     run.stop = Some(if run.mode != 0 { 2 } else { NOT_STARTED });
     1
@@ -193,7 +191,7 @@ fn report_truncation(stderr: i32) {
         let unit = super::writer::unit_name(&path);
         let line = format!("record: truncated at {at} in {unit}: {why}\n");
         // SAFETY: the launcher keeps stderr open for the duration of the run.
-        unsafe { crate::os::diagnostic(stderr, line.as_ptr(), line.len()) };
+        unsafe { hirsel_rt_host::os::diagnostic(stderr, line.as_ptr(), line.len()) };
     }
 }
 
@@ -205,7 +203,7 @@ fn stopped(run: &mut Run, message: impl std::fmt::Display) -> u8 {
     };
     // SAFETY: configured fd is borrowed through this call, line owns its bytes.
     unsafe {
-        crate::os::diagnostic(run.stderr, line.as_ptr(), line.len());
+        hirsel_rt_host::os::diagnostic(run.stderr, line.as_ptr(), line.len());
     }
     run.stop = Some(if run.mode != 0 { 1 } else { NOT_STARTED });
     1
@@ -288,7 +286,7 @@ unsafe fn ending(context: *const Context, failed: u8, result: &MainResult) -> En
     }
 }
 fn tape_directory<'a>(
-    sink: &mut crate::os::OsProvider,
+    sink: &mut hirsel_rt_host::os::OsProvider,
     path: &'a [u8],
 ) -> Result<(Inner, &'a [u8]), String> {
     let path = Path::new(OsStr::from_bytes(path));
@@ -344,7 +342,7 @@ unsafe extern "C" fn invoke(
                 Ok((launch, managed, build)) => {
                     if build != run.build {
                         let label = b"replay: build differs\n";
-                        crate::os::diagnostic(run.stderr, label.as_ptr(), label.len());
+                        hirsel_rt_host::os::diagnostic(run.stderr, label.as_ptr(), label.len());
                     }
                     (launch, managed)
                 }
@@ -369,11 +367,11 @@ unsafe extern "C" fn invoke(
         }
         if tape.revision_differs() {
             let label = b"replay: revision differs\n";
-            crate::os::diagnostic(run.stderr, label.as_ptr(), label.len());
+            hirsel_rt_host::os::diagnostic(run.stderr, label.as_ptr(), label.len());
         }
         let replay_net_rules = (!startup.net_rules.is_empty())
-            .then(|| crate::net::RulesStorage::new(startup.net_rules));
-        let replay_env = startup.env.map(crate::env::Env::new);
+            .then(|| hirsel_rt_host::net::RulesStorage::new(startup.net_rules));
+        let replay_env = startup.env.map(hirsel_rt_host::env::Env::new);
         let files = host_file::files(context);
         (*files).secret_mac_tape = Some(tape.secret_mac());
         let mut secret_grants = startup.secret_grants.into_iter();
@@ -452,38 +450,44 @@ unsafe extern "C" fn invoke(
                                 };
                                 tape.bind_replay_net_rules(h, rules.handle());
                             }
-                            (*files).net_tape = Some(crate::net::SocketTape::new(p, h));
+                            (*files).net_tape = Some(hirsel_rt_host::net::SocketTape::new(p, h));
                         }
                         if req.kind == entry::EXEC {
-                            (*files).net_tape = Some(crate::net::SocketTape::new(p, h));
+                            (*files).net_tape = Some(hirsel_rt_host::net::SocketTape::new(p, h));
                         }
                         if req.kind == entry::SECRET {
                             let mut secret = if run.launch.is_describe() {
-                                crate::secret::Secret::new(
-                                    crate::secret::Origin::root(crate::secret::Made::Granted(0)),
+                                hirsel_rt_host::secret::Secret::new(
+                                    hirsel_rt_host::secret::Origin::root(
+                                        hirsel_rt_host::secret::Made::Granted(0),
+                                    ),
                                     hirsel_core_net::SecretPolicy::default(),
                                     None,
                                     None,
                                 )
                             } else if run.mode == 0 {
-                                (*(handle as *const crate::secret::Granted)).secret.clone()
+                                (*(handle as *const hirsel_rt_host::secret::Granted))
+                                    .secret
+                                    .clone()
                             } else {
                                 let Some(record) = secret_grants.next() else {
                                     return stopped(run, Fault::Corrupt);
                                 };
-                                let name = crate::tls::view_bytes(&*run.names.add(i));
+                                let name = hirsel_rt_host::tls::view_bytes(&*run.names.add(i));
                                 if record.parameter.as_bytes() != name {
                                     return stopped(run, Fault::Corrupt);
                                 }
-                                crate::secret::Secret::new(
-                                    crate::secret::Origin::root(crate::secret::Made::Granted(0)),
+                                hirsel_rt_host::secret::Secret::new(
+                                    hirsel_rt_host::secret::Origin::root(
+                                        hirsel_rt_host::secret::Made::Granted(0),
+                                    ),
                                     hirsel_core_net::SecretPolicy::parse(&record.policy).unwrap(),
                                     None,
                                     None,
                                 )
                             };
-                            secret.origin = crate::secret::Origin::root(
-                                crate::secret::Made::Granted(ordinal_of(h) as u64),
+                            secret.origin = hirsel_rt_host::secret::Origin::root(
+                                hirsel_rt_host::secret::Made::Granted(ordinal_of(h) as u64),
                             );
                             (*files)
                                 .registry
@@ -494,23 +498,25 @@ unsafe extern "C" fn invoke(
                                 .register(secret)
                         } else if req.kind == entry::CRED && !run.launch.is_describe() {
                             let granted = if run.mode == 0 {
-                                (*(handle as *const crate::cred::Granted)).with_handle(h)
+                                (*(handle as *const hirsel_rt_host::cred::Granted)).with_handle(h)
                             } else {
                                 let Some(record) = cred_grants.next() else {
                                     return stopped(run, Fault::Corrupt);
                                 };
-                                let name = crate::tls::view_bytes(&*run.names.add(i));
+                                let name = hirsel_rt_host::tls::view_bytes(&*run.names.add(i));
                                 if record.parameter.as_bytes() != name {
                                     return stopped(run, Fault::Corrupt);
                                 }
-                                let Some(granted) = crate::cred::Granted::replay(record, h) else {
+                                let Some(granted) =
+                                    hirsel_rt_host::cred::Granted::replay(record, h)
+                                else {
                                     return stopped(run, Fault::Corrupt);
                                 };
                                 granted
                             };
                             // Fetches carry the tape's handle. Replay reaches no source.
                             let granted = Box::new(granted);
-                            let pointer = &*granted as *const crate::cred::Granted as u64;
+                            let pointer = &*granted as *const hirsel_rt_host::cred::Granted as u64;
                             run.creds.push(granted);
                             (*files).registry.host_grant(p, pointer, entry::CRED)
                         } else if req.kind == entry::ENV {
@@ -752,7 +758,7 @@ unsafe fn run_taped(
             entry::duplicate_stream(input.stderr_fd, libc::STDERR_FILENO),
             entry::duplicate_stream(input.stderr_fd, libc::STDERR_FILENO),
         ) {
-            (Ok(out), Ok(err)) => Box::new(crate::os::OsProvider::from_streams(out, err)),
+            (Ok(out), Ok(err)) => Box::new(hirsel_rt_host::os::OsProvider::from_streams(out, err)),
             _ => return NOT_STARTED,
         };
         let stderr = sink.stderr_fd();
@@ -790,7 +796,7 @@ unsafe fn run_taped(
         let opened = if mode == 0 {
             match entry::OsProcess::new(
                 input,
-                crate::os::OsProvider::probe_directory,
+                hirsel_rt_host::os::OsProvider::probe_directory,
                 entry::native_metadata,
             ) {
                 Ok(process) => Some(process),

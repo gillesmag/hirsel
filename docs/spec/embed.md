@@ -682,7 +682,7 @@ program that uses the shared operation, so it cannot be refused by reach. On iOS
 capability is provided.
 
 Inherited listeners are not a refusal. The standalone entry takes them
-(`crates/hirsel-core-rt/src/entry.rs`), and the embedded launch never runs that entry. So an
+(`crates/hirsel-rt-host/src/entry.rs`), and the embedded launch never runs that entry. So an
 embedded program sees exactly what a standalone program started without activation sees.
 
 | Capability | iOS | Rule amended |
@@ -774,7 +774,7 @@ the system already holds, and its certificate-transparency requirements. A chain
 policy rejects gets the mapped code above, usually `Invalid`.
 
 On macOS, `Trust.System` uses the Keychain roots read through
-`rustls-native-certs`, at `crates/hirsel-core-rt/src/os_tls.rs` (`system_roots`; the
+`rustls-native-certs`, at `crates/hirsel-rt-host/src/os_tls.rs` (`system_roots`; the
 variant mapping is `protocol_error`).
 
 ## EMB-8: Refusals

@@ -69,7 +69,7 @@ fn host_stops_have_exact_names_and_skip_cleanup() {
     ];
     // A host refusing a stack's growth is HostMemory (FAIL-15), not a fault.
     // qemu-user and Darwin ignore the data limit, so x86-64 Linux runs that case.
-    match crate::host::HOST_TARGET {
+    match hirsel_rt_host::host::HOST_TARGET {
         hirsel_core_layout::Target::X86_64Linux => {
             modes.push(("refused growth", b"run stop: HostMemory\n".as_slice()));
         }
@@ -79,7 +79,7 @@ fn host_stops_have_exact_names_and_skip_cleanup() {
         | hirsel_core_layout::Target::Aarch64IosSim => {}
     }
     for (mode, expected) in modes {
-        let output = crate::test_process::command()
+        let output = hirsel_test_platform::process::command()
             .args([
                 "--ignored",
                 "--exact",
@@ -341,7 +341,7 @@ fn discarding_below_a_parked_stack_keeps_its_live_frames() {
 /// (a native law whose task called a foreign function 64 KiB deep did).
 #[test]
 fn a_call_from_a_task_at_its_commit_edge_grows_the_caller() {
-    let output = crate::test_process::command()
+    let output = hirsel_test_platform::process::command()
         .args([
             "--ignored",
             "--exact",

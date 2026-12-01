@@ -127,7 +127,7 @@ fn sender_overflow_child() {
     run_child(Stop::Sender)
 }
 fn expect_stop(child: &str, diagnostic: &[u8]) {
-    let result = crate::test_process::command()
+    let result = hirsel_test_platform::process::command()
         .args(["--ignored", "--exact", child, "--test-threads=1"])
         .output()
         .unwrap();

@@ -44,7 +44,7 @@ fn run(plan: UntiedPlan, body: impl Fn() + Sync) {
 
 #[test]
 fn shared_retention_cross_stock_eviction_and_idle_purge() {
-    if crate::test_process::run_isolated(
+    if hirsel_test_platform::process::run_isolated(
         "units::memory::tests::shared_retention_cross_stock_eviction_and_idle_purge",
     ) {
         return;
@@ -150,7 +150,9 @@ fn reclaim_queue_byte_bound_and_sync_fallback() {
 
 #[test]
 fn ready_scratch_uses_byte_bounds() {
-    if crate::test_process::run_isolated("units::memory::tests::ready_scratch_uses_byte_bounds") {
+    if hirsel_test_platform::process::run_isolated(
+        "units::memory::tests::ready_scratch_uses_byte_bounds",
+    ) {
         return;
     }
     use super::super::{Ready, poll::push_arrival, running, take_xready};
@@ -193,7 +195,7 @@ fn check_retention_accounting(memory: &Memory) -> usize {
 /// wait, and a wake starts each one's next turn on its own job and state.
 #[test]
 fn parked_turns_hold_no_stack_and_resume_their_own_state() {
-    if crate::test_process::run_isolated(
+    if hirsel_test_platform::process::run_isolated(
         "units::memory::tests::parked_turns_hold_no_stack_and_resume_their_own_state",
     ) {
         return;

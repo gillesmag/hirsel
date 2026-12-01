@@ -1,4 +1,5 @@
-use crate::{abi_host::*, entry::*, provider::*};
+use crate::process::hirsel_core_run;
+use hirsel_rt_host::{abi_host::*, entry::*, provider::*};
 use hirsel_rt_kernel::{Context, cause, entry::*, object_abi, process::*, provider::*};
 use std::{fs::File, os::fd::AsRawFd, ptr};
 
@@ -17,7 +18,8 @@ unsafe extern "C" fn legacy_issue(state: *mut u8, request: *mut Request) -> Outc
         let out = (t.provider.issue)(t.provider.state, request, 0).outcome;
         if (*request).operation == OPEN && out.error == IoError::OK {
             t.opens += 1;
-            t.fd = (*t.provider.state.cast::<crate::os::OsProvider>()).file_descriptor(out.value);
+            t.fd = (*t.provider.state.cast::<hirsel_rt_host::os::OsProvider>())
+                .file_descriptor(out.value);
         }
         if (*request).operation == CLOSE {
             t.closes += 1;
@@ -84,10 +86,10 @@ unsafe extern "C" fn entry(ctx: *mut Context, cfg: *const Config, _: *mut MainRe
         // provider even after this local vtable disappears at entry return.
         let provider = Provider {
             state: track.cast(),
-            wait: crate::provider::immediate::wait,
+            wait: hirsel_rt_host::provider::immediate::wait,
             issue,
-            resume: crate::provider::immediate::resume,
-            abort: crate::provider::immediate::abort,
+            resume: hirsel_rt_host::provider::immediate::resume,
+            abort: hirsel_rt_host::provider::immediate::abort,
             deliver,
         };
         if mode == "refusal" {
@@ -248,7 +250,7 @@ fn native_host_file_child() {
     }
 }
 fn child(root: &std::path::Path, mode: &str) -> std::process::Output {
-    crate::test_process::command()
+    hirsel_test_platform::process::command()
         .args([
             "--exact",
             "host_file_tests::native_host_file_child",
@@ -331,8 +333,8 @@ fn slot_file_fixture<T: Send>(
     directory: File,
     run: impl Fn(&mut crate::provider_tests::Fixture) -> T + Sync,
 ) -> T {
-    use crate::os::OsProvider;
     use crate::provider_tests::Fixture;
+    use hirsel_rt_host::os::OsProvider;
     use hirsel_rt_kernel::abi::hirsel_core_context_new;
 
     let result = std::sync::Mutex::new(None);
@@ -526,7 +528,7 @@ fn descriptors_on(path: &std::path::Path) -> usize {
 /// exactly the descriptor that OPEN made, so every descriptor is gone at the end.
 #[test]
 fn units_on_every_slot_share_one_provider_handle_table() {
-    use crate::os::OsProvider;
+    use hirsel_rt_host::os::OsProvider;
     use hirsel_rt_kernel::abi::hirsel_core_context_new;
     const UNITS: usize = 4;
     const HELD: usize = 64;
@@ -638,10 +640,11 @@ fn scripted_write(
     let bytes = vec![7u8; len];
     let mut script = script.into_iter();
     let mut issued = Vec::new();
-    let outcome = crate::os::write_all_from(&bytes, Some(4096), true, direct, |piece, at| {
-        issued.push((at.unwrap(), piece.len()));
-        script.next().expect("loop issued past its script")
-    });
+    let outcome =
+        hirsel_rt_host::os::write_all_from(&bytes, Some(4096), true, direct, |piece, at| {
+            issued.push((at.unwrap(), piece.len()));
+            script.next().expect("loop issued past its script")
+        });
     assert!(
         script.next().is_none(),
         "loop stopped before its script ended"
@@ -685,9 +688,15 @@ fn ring_write_loop_continues_and_retries_the_remainder() {
             .into_iter();
             let mut issued = Vec::new();
             let write_part = |piece: &[u8], at| {
-                crate::host::file::write_part(file.as_raw_fd(), piece, at, ring, DIRECT_ALIGNMENT)
+                hirsel_rt_host::host::file::write_part(
+                    file.as_raw_fd(),
+                    piece,
+                    at,
+                    ring,
+                    DIRECT_ALIGNMENT,
+                )
             };
-            let out = crate::os::write_all_from(
+            let out = hirsel_rt_host::os::write_all_from(
                 &bytes,
                 Some(DIRECT_ALIGNMENT),
                 ring,
@@ -720,7 +729,7 @@ fn ring_write_loop_continues_and_retries_the_remainder() {
             assert_eq!(std::fs::read(&path).unwrap(), expected);
 
             let mut attempts = 0;
-            let short = crate::os::write_all_from(
+            let short = hirsel_rt_host::os::write_all_from(
                 &bytes[..BLOCK],
                 Some(4 * DIRECT_ALIGNMENT),
                 ring,

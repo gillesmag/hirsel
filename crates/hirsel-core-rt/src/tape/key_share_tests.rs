@@ -1,5 +1,5 @@
 use super::*;
-use crate::{
+use hirsel_rt_host::{
     host_file, media::hirsel_core_media_drop, secret::key_share::hirsel_core_secret_key_share,
 };
 
@@ -27,7 +27,9 @@ fn host_key_share_public_points_replay() {
                 hirsel_rt_kernel::tasks::attach_tape(tape.group());
                 let files = &mut *host_file::files(context);
                 files.secret_mac_tape = Some(tape.secret_mac());
-                let random = files.registry.grant(crate::secret::MAC_PROVIDER, 0);
+                let random = files
+                    .registry
+                    .grant(hirsel_rt_host::secret::MAC_PROVIDER, 0);
                 for (group, len) in [32, 65].into_iter().enumerate() {
                     let mut bytes = [0xa5; 66];
                     let mut public = Buffer {

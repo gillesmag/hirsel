@@ -84,7 +84,7 @@ pub type Bundle {{ guard: Guard, tag: u64 }}
 }
 
 fn resource(backend: Backend) {
-    use hirsel_core_rt::abi_sites;
+    use hirsel_rt_host::abi_sites;
     use hirsel_rt_kernel::causes::Causes;
     let _alone = alone();
     let (loader, _) = primary_loader();
@@ -221,7 +221,7 @@ fn resource_llvm() {
 }
 
 fn literal(backend: Backend) {
-    use hirsel_core_rt::abi_sites;
+    use hirsel_rt_host::abi_sites;
     use hirsel_rt_kernel::causes::Causes;
     let _alone = alone();
     let (loader, _) = primary_loader();
@@ -603,7 +603,7 @@ fn transfers_llvm() {
 
 #[test]
 fn empty_dispatch_finishes_taken_arguments_in_reverse_order() {
-    use hirsel_core_rt::abi_sites;
+    use hirsel_rt_host::abi_sites;
     use hirsel_rt_kernel::causes::Causes;
 
     let _alone = alone();
@@ -726,7 +726,7 @@ fn latest_keeps_root_recipe_until_last_handle_drop() {
 
 #[test]
 fn parked_worker_releases_dropped_slot_image() {
-    use hirsel_core_rt::{entry, host_ops, os, provider};
+    use hirsel_rt_host::{entry, host_ops, os, provider};
     use hirsel_rt_kernel::code;
     let _alone = alone();
     let (loader, pool) = primary_loader();

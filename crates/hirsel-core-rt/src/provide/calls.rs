@@ -22,7 +22,7 @@ pub(super) struct PortCall {
     pub(super) staged: Vec<u8>,
     pub(super) staged_packets: Vec<hirsel_core_net::udp::Packet>,
     /// A SendSecret's Secrets, narrowed to the stream's name at issue.
-    pub(super) secret: Option<Vec<crate::secret::Secret>>,
+    pub(super) secret: Option<Vec<hirsel_rt_host::secret::Secret>>,
 }
 
 /// The order of calls and Released notices is their ids, the stamps the

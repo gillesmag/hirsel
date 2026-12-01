@@ -22,7 +22,7 @@ use hirsel_rt_kernel::tasks::frame::hirsel_core_frame_record;
 use hirsel_rt_kernel::tasks::zero_block;
 
 use super::{FLAG, now, served, sleep_producer};
-use crate::host_file;
+use hirsel_rt_host::host_file;
 use hirsel_rt_kernel::context;
 use hirsel_rt_kernel::tasks::layout::{Body, TaskLayout, ValueLayout};
 use hirsel_rt_kernel::{
@@ -168,7 +168,7 @@ unsafe extern "C" fn p_resume(_: *mut u8, request: *mut Request, token: u64) -> 
                 ..Step::default()
             };
         }
-        let value = if (*request).operation == crate::provider::SEND_PAIR {
+        let value = if (*request).operation == hirsel_rt_host::provider::SEND_PAIR {
             let tail = *(*request).path.cast::<*const Buffer>();
             let prefix = std::slice::from_raw_parts(b.data, b.len);
             let tail = std::slice::from_raw_parts((*tail).data, (*tail).len);
@@ -269,10 +269,10 @@ unsafe fn boundary(
             capacity: 0,
         };
         match (job.returnable, send) {
-            (true, false) => crate::net::hirsel_core_host_recv_bounded_rec(
+            (true, false) => hirsel_rt_host::net::hirsel_core_host_recv_bounded_rec(
                 context, word, KEY, carrier, max, 0, 0, 0, site,
             ),
-            (true, true) => crate::net::hirsel_core_host_send_pair_rec(
+            (true, true) => hirsel_rt_host::net::hirsel_core_host_send_pair_rec(
                 context,
                 word,
                 KEY | 1,
@@ -283,10 +283,10 @@ unsafe fn boundary(
                 0,
                 site,
             ),
-            (false, false) => {
-                crate::net::hirsel_core_host_recv_bounded(context, KEY, carrier, max, 0, 0, 0, site)
-            }
-            (false, true) => crate::net::hirsel_core_host_send_pair(
+            (false, false) => hirsel_rt_host::net::hirsel_core_host_recv_bounded(
+                context, KEY, carrier, max, 0, 0, 0, site,
+            ),
+            (false, true) => hirsel_rt_host::net::hirsel_core_host_send_pair(
                 context,
                 KEY | 1,
                 carrier,
@@ -510,9 +510,9 @@ fn run_form(returnable: bool) -> (Vec<String>, Vec<usize>, Vec<usize>, u64) {
     let mut files = host_file::Files::default();
     files.tcp_routes.insert(
         KEY,
-        crate::net::TcpRoute {
+        hirsel_rt_host::net::TcpRoute {
             provider: PROVIDER,
-            origin: crate::net::TcpOrigin::Accepted,
+            origin: hirsel_rt_host::net::TcpOrigin::Accepted,
         },
     );
     context.host_files = files.handle().into();

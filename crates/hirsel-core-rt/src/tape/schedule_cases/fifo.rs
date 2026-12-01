@@ -1,5 +1,5 @@
 use super::*;
-use crate::provider::CLOSE;
+use hirsel_rt_host::provider::CLOSE;
 use hirsel_rt_kernel::context;
 use hirsel_rt_kernel::tasks::frame::hirsel_core_frame_record;
 
@@ -74,7 +74,7 @@ unsafe extern "C" fn send(context: *mut Context, _: *mut u8, input: *mut u8) -> 
                 &[],
                 empty_buffer(),
             );
-            crate::provider::drive(context, &clock.0, &mut sleep, None);
+            hirsel_rt_host::provider::drive(context, &clock.0, &mut sleep, None);
             let result = hirsel_core_try_send(channel, &raw mut label);
             assert!(result <= 1, "expected success or Full, got {result}");
             if result == 1 {
@@ -85,11 +85,11 @@ unsafe extern "C" fn send(context: *mut Context, _: *mut u8, input: *mut u8) -> 
         }
         if label == b'B' {
             let mut sleep = request(SLEEP_UNTIL, 0, clock.1, &[], empty_buffer());
-            crate::provider::drive(context, &clock.0, &mut sleep, None);
+            hirsel_rt_host::provider::drive(context, &clock.0, &mut sleep, None);
         } else {
             let close = || {
                 let mut close = request(CLOSE, 0, independent.1, &[], empty_buffer());
-                crate::provider::drive(context, &independent.0, &mut close, None);
+                hirsel_rt_host::provider::drive(context, &independent.0, &mut close, None);
             };
             if !(*case).move_close {
                 close();
@@ -113,10 +113,10 @@ unsafe extern "C" fn root(context: *mut Context, _: *mut u8, input: *mut u8) -> 
     unsafe {
         let case = input.cast::<*mut Case>().read();
         let clock = (&*(*case).tape)
-            .on_tape(crate::entry::CLOCK, ((*case).source, 0))
+            .on_tape(hirsel_rt_host::entry::CLOCK, ((*case).source, 0))
             .unwrap();
         let independent = (&*(*case).tape)
-            .on_tape(crate::entry::DIR, ((*case).source, 0))
+            .on_tape(hirsel_rt_host::entry::DIR, ((*case).source, 0))
             .unwrap();
         let capacity = if (*case).competing { 1 } else { 2 };
         let queue = hirsel_core_channel_new(context, capacity, value::<u8>(1), 0);
@@ -205,7 +205,7 @@ fn run_senders(
             issue,
             resume,
             abort,
-            deliver: crate::provider::deliver,
+            deliver: hirsel_rt_host::provider::deliver,
         },
         completion: 0,
         completions: [0; 2],
@@ -300,7 +300,7 @@ struct Shared {
 }
 
 unsafe extern "C" fn shared_root(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
-    use crate::net::*;
+    use hirsel_rt_host::net::*;
     use hirsel_rt_kernel::provider::IoError;
     use std::{io::Write, os::fd::OwnedFd, os::unix::net::UnixStream};
     // SAFETY: the fixture pins the case and the files until the root exits.

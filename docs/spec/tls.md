@@ -2174,7 +2174,7 @@ SCTP uses [`crc32c.update`](../../core/std/api/crc32c.md).
 
 - [Agreement and packet cipher laws](../../core/std/tests/secret_agree.hirsel)
 - [SFrame schedule laws](../../core/std/tests/sframe_schedule.hirsel)
-- [Packet cipher runtime tests](../../crates/hirsel-core-rt/src/os_tls/packet_cipher/tests.rs)
+- [Packet cipher runtime tests](../../crates/hirsel-core-rt/src/host/os_tls/packet_cipher/tests.rs)
 - [Schedule replay laws](../../crates/hirsel-core-rt/src/tape/key_share_tests.rs)
 - [SFrame replay laws](../../crates/hirsel-core-rt/src/tape/sframe_tests.rs)
 
@@ -2486,9 +2486,9 @@ holds for it only in this form: no certificate, credential or key set waits on t
   *Oracle:* a pure model of the five rules. The cases join the credential refresh cases
   in `core/std/tests/object_credentials.hirsel`, one material at a time.
 
-- [TLS runtime laws](../../crates/hirsel-core-rt/src/tls/tests.rs)
-- [TLS server laws](../../crates/hirsel-core-rt/src/tls/tests/server.rs)
-- [TLS authority laws](../../crates/hirsel-core-rt/src/tls/tests/authority.rs)
+- [TLS runtime laws](../../crates/hirsel-core-rt/src/host/tls/tests.rs)
+- [TLS server laws](../../crates/hirsel-core-rt/src/host/tls/tests/server.rs)
+- [TLS authority laws](../../crates/hirsel-core-rt/src/host/tls/tests/authority.rs)
 - [Served TLS server cases](../../core/core/tests/provide_tls_serve.hirsel)
 - [Secret and SCRAM laws](../../core/std/tests/secret_kdf.hirsel)
 - [Credential grant laws](../../core/std/tests/object_credentials.hirsel)

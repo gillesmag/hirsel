@@ -7,9 +7,9 @@ use crate::{
 };
 use hirsel_code::{BindingSlot, Bindings, Checkout, Loader, Refusal, Worker};
 use hirsel_core_ids::module_build::ExportSelection;
-use hirsel_core_rt::entry::ServingExecution as _;
-use hirsel_core_rt::runner_bindings::{RegistrationLease, StagedRegistration};
 use hirsel_mod::{BindingCandidate, RegistrationKind, ServingRecipe};
+use hirsel_rt_host::entry::ServingExecution as _;
+use hirsel_rt_host::runner_bindings::{RegistrationLease, StagedRegistration};
 use hirsel_rt_kernel::run_stop::{ContainedWorker, DormantExecution, Execution};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -424,7 +424,7 @@ struct ServingDirectory {
     transfer: hirsel_code::BindingHandoff,
 }
 
-impl hirsel_core_rt::runner_bindings::Installed for ServingDirectory {
+impl hirsel_rt_host::runner_bindings::Installed for ServingDirectory {
     fn handoff(&self) -> (usize, hirsel_core_ids::ContentHash) {
         (self.transfer.descriptor, self.transfer.output)
     }
@@ -459,14 +459,14 @@ impl hirsel_core_rt::runner_bindings::Installed for ServingDirectory {
             .ok()
             .filter(|&i| i < self.captures.len())
         else {
-            return unsafe { hirsel_core_rt::runner_bindings::no_entry(ctx) };
+            return unsafe { hirsel_rt_host::runner_bindings::no_entry(ctx) };
         };
         let mut call =
             RunnerCall::new(execution, &self.routes.entries[index], self.captures[index]);
         match unsafe { call.invoke(ctx, out, operands) } {
             Ok(()) => 0,
             Err(PackedError::Adapter(status)) => status,
-            Err(_) => unsafe { hirsel_core_rt::runner_bindings::no_entry(ctx) },
+            Err(_) => unsafe { hirsel_rt_host::runner_bindings::no_entry(ctx) },
         }
     }
 }
@@ -491,7 +491,7 @@ impl PlaceStop {
     }
 
     /// Ask the Place's Process grant to stop: its ordinary drain.
-    pub fn request_drain(&self, request: &hirsel_core_rt::entry::StopRequest) {
+    pub fn request_drain(&self, request: &hirsel_rt_host::entry::StopRequest) {
         match &self.0 {
             StopDomain::Frozen(domain) => request.request(domain.execution()),
             StopDomain::Guest(execution) => request.request(execution),
@@ -636,7 +636,7 @@ impl PackedPlace {
         runtime: &mut ContainedWorker,
         worker: &mut Worker,
         pool: &hirsel_rt_kernel::units::HostPool,
-        grants: hirsel_core_rt::entry::ExecutionGrants,
+        grants: hirsel_rt_host::entry::ExecutionGrants,
         ended: impl FnOnce(Result<u8, PackedError>) + Send + 'static,
     ) -> Result<(), PackedError> {
         let entry = self

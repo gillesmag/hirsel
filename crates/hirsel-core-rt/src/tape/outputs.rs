@@ -1,7 +1,7 @@
 //! Optional launcher-side export of validated, committed output. The client
 //! supplies a private directory descriptor and owns publication and cleanup.
-use crate::provider::{SEND_PAIR, STDERR, STDOUT};
 use crate::tape::{Live, Request, ResourceKind, buffer_bytes};
+use hirsel_rt_host::provider::{SEND_PAIR, STDERR, STDOUT};
 use std::{
     collections::BTreeMap,
     ffi::CString,
@@ -106,7 +106,7 @@ pub(super) unsafe fn delivered(live: &Live, r: &Request, object: u64, count: usi
     let split = first.len().min(count);
     let second = if split < count {
         // SAFETY: only a validated SEND_PAIR delivery can extend into the tail.
-        let tail = unsafe { &*(*r.path.cast::<crate::net::NetworkRequest>()).send_tail };
+        let tail = unsafe { &*(*r.path.cast::<hirsel_rt_host::net::NetworkRequest>()).send_tail };
         &(unsafe { buffer_bytes(tail) })[..count - split]
     } else {
         &[]
@@ -131,7 +131,9 @@ pub(in crate::tape) fn finish(status: u8) -> u8 {
             let complete = capture
                 .files
                 .values()
-                .try_for_each(|file| crate::host::file::sync(file.as_raw_fd(), false, false))
+                .try_for_each(|file| {
+                    hirsel_rt_host::host::file::sync(file.as_raw_fd(), false, false)
+                })
                 .and_then(|()| create("complete-v1"));
             if let Err(error) = complete {
                 eprintln!("replay outputs: {error}");

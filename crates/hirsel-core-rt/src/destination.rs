@@ -40,7 +40,7 @@ mod tests {
 
     #[test]
     fn destination_overflow_is_a_named_run_stop() {
-        let output = crate::test_process::command()
+        let output = hirsel_test_platform::process::command()
             .args([
                 "--ignored",
                 "--exact",

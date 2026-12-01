@@ -1,7 +1,7 @@
 //! Process entry. The generated entry thunk runs main and all its cleanup before
 //! returning a MainResult. Only this boundary turns an outcome into an exit code.
-use crate::entry::ServingExecution as _;
-use crate::host_file;
+use hirsel_rt_host::entry::ServingExecution as _;
+use hirsel_rt_host::host_file;
 use hirsel_rt_kernel::context;
 use hirsel_rt_kernel::{Context, cause::Cause, causes, process::stop, provider::Provider};
 
@@ -86,14 +86,14 @@ pub unsafe extern "C" fn hirsel_core_ingress_right(
     transfer: u64,
     role: u64,
 ) -> u64 {
-    let fd = crate::host::ingress::take_right(transfer, role);
+    let fd = hirsel_rt_host::host::ingress::take_right(transfer, role);
     unsafe { adopt_startup_stream(context, fd) }
 }
 
 unsafe fn adopt_startup_stream(context: *mut Context, fd: Option<std::os::fd::OwnedFd>) -> u64 {
     let Some(fd) = fd else { return 0 };
     // SAFETY: this worker owns the socket registry through guest return.
-    unsafe { crate::os_net::adopt_socket((*context).host_files.open(), fd) }
+    unsafe { hirsel_rt_host::os_net::adopt_socket((*context).host_files.open(), fd) }
         .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostHandles"))
 }
 
@@ -152,29 +152,6 @@ pub unsafe extern "C" fn hirsel_core_serving_fields(
     }
 }
 
-/// Private runner metadata transport. Missing metadata is source-only identity.
-/// # Safety
-/// The context and its configuration are pinned for the current run.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_launch_word(
-    context: *const Context,
-    field: u64,
-    index: u64,
-) -> u64 {
-    // SAFETY: the launch owner pins Config and its immutable metadata.
-    unsafe {
-        let run = (*context).run;
-        if run.is_null() || (*run).launch.is_null() {
-            return if field == 0 {
-                hirsel_core_ids::launch::DEFAULT_N_PLACE
-            } else {
-                0
-            };
-        }
-        (*(*run).launch).word(field, index)
-    }
-}
-
 /// # Safety
 /// The context pins launch metadata; output is a fresh three-word String view.
 #[unsafe(no_mangle)]
@@ -207,11 +184,11 @@ pub unsafe extern "C" fn hirsel_core_describe_emit(
 ) -> bool {
     // SAFETY: the launcher pins Config and callback, and the caller pins buffer.
     unsafe {
-        if hirsel_core_launch_word(context, 5, 0) == 0
-            && hirsel_core_launch_word(context, 15, 0) == 0
-            && hirsel_core_launch_word(context, 20, 0) == 0
-            && hirsel_core_launch_word(context, 21, 0) == 0
-            && hirsel_core_launch_word(context, 28, 0) == 0
+        if hirsel_rt_host::entry::hirsel_core_launch_word(context, 5, 0) == 0
+            && hirsel_rt_host::entry::hirsel_core_launch_word(context, 15, 0) == 0
+            && hirsel_rt_host::entry::hirsel_core_launch_word(context, 20, 0) == 0
+            && hirsel_rt_host::entry::hirsel_core_launch_word(context, 21, 0) == 0
+            && hirsel_rt_host::entry::hirsel_core_launch_word(context, 28, 0) == 0
         {
             return false;
         }
@@ -252,52 +229,15 @@ pub unsafe extern "C" fn hirsel_core_test_run_last(config: *const Config, entry:
     script.install(|| unsafe { hirsel_core_run(config, entry) })
 }
 
-/// A test process's replacement for an OS launch's `hirsel_core_run`.
-#[cfg(feature = "testing")]
-type Launch = unsafe extern "C" fn(*const Config, Entry) -> u8;
-#[cfg(feature = "testing")]
-static LAUNCH: std::sync::OnceLock<Launch> = std::sync::OnceLock::new();
-
-/// Route a test process's OS launches (an ordinary run without a checked
-/// foreign interface, and a recording) through `launch`, which receives the
-/// launch's Config and entry and runs them itself, with its own providers,
-/// observers or chooser, through `hirsel_core_run`. A C test object registers
-/// it from a constructor: `--wrap=hirsel_core_run` cannot reach these calls,
-/// which the runtime archive resolves internally. Set once; a second call
-/// returns false.
-#[cfg(feature = "testing")]
-#[unsafe(no_mangle)]
-pub extern "C" fn hirsel_core_test_set_launch(launch: Launch) -> bool {
-    LAUNCH.set(launch).is_ok()
-}
-
-/// An OS launch's run: the registered test launch, else `hirsel_core_run`.
-/// # Safety
-/// As hirsel_core_run.
-pub(crate) unsafe fn launch(config: &Config, entry: Entry) -> u8 {
-    #[cfg(feature = "testing")]
-    if let Some(launch) = LAUNCH.get() {
-        // SAFETY: the launch takes this call's pinned Config and entry.
-        return unsafe { launch(config, entry) };
-    }
-    // SAFETY: forwarded caller contract.
-    unsafe { hirsel_core_run(config, entry) }
-}
-
-/// [`launch`] for a recording run. A recording build reaches no native code
-/// (FFI-8) and contained code never waits (FFI-12), so the run carries the
-/// foreign state its contained calls use, with no helper pool.
+/// An OS launch for a recording run. A recording build reaches no native
+/// code (FFI-8) and contained code never waits (FFI-12), so the run carries
+/// the foreign state its contained calls use, with no helper pool.
 ///
 /// # Safety
-/// As [`launch`].
+/// As [`hirsel_core_run`].
 pub(crate) unsafe fn launch_taped(config: &Config, entry: Entry) -> u8 {
-    #[cfg(feature = "testing")]
-    if let Some(launch) = LAUNCH.get() {
-        // SAFETY: the launch takes this call's pinned Config and entry.
-        return unsafe { launch(config, entry) };
-    }
     // SAFETY: forwarded caller contract.
-    unsafe { run_taped(config, entry) }
+    unsafe { hirsel_rt_host::entry::launch_with(config, entry, run_taped) }
 }
 
 /// [`hirsel_core_run`] for a replayed run, as [`launch_taped`].
@@ -429,7 +369,7 @@ unsafe fn run_config(
         // SAFETY: `standalone_gen` lives for the entire duration of `run_config`.
         Some(unsafe { hirsel_rt_kernel::run_stop::ExecutionScope::enter(&standalone_gen) })
     };
-    if let Some((startup, install)) = unsafe { crate::entry::launch_host(config) }
+    if let Some((startup, install)) = unsafe { hirsel_rt_host::entry::launch_host(config) }
         && let Some(owner) = hirsel_rt_kernel::run_stop::current_execution()
         && install(owner, startup.clone()).is_err()
     {
@@ -643,13 +583,16 @@ unsafe fn run_prepared_config(
                 if !cell.site_owner().is_null() {
                     diagnostic(
                         config,
-                        crate::abi_sites::format_cell(cell, std::ptr::null()).as_bytes(),
+                        hirsel_rt_host::abi_sites::format_cell(cell, std::ptr::null()).as_bytes(),
                     );
                 } else if let Some(describe) = config.describe {
                     let line = describe(config.state, cause);
                     (config.diagnostic)(config.state, line.data, line.len);
                 } else {
-                    diagnostic(config, crate::abi_host::format_cause(cause).as_bytes());
+                    diagnostic(
+                        config,
+                        hirsel_rt_host::abi_host::format_cause(cause).as_bytes(),
+                    );
                 }
                 if std::ptr::eq(cause, context.root_refusal) {
                     let limit = config.root_limit;

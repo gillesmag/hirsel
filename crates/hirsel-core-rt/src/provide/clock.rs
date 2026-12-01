@@ -42,9 +42,11 @@ pub(super) unsafe fn call_until(vocab: Vocab, request: &Request) -> Option<(Prov
         match (vocab, request.operation) {
             (Vocab::Exec, EXEC_WAIT) => (*request.path.cast::<Call<ProcCall>>()).data.until,
             (Vocab::Net, op) if unix_operation(op) => (*request.path.cast::<UnixRequest>()).until,
-            (Vocab::Net, op) if udp_operation(op) => crate::udp_net::served::until(request),
+            (Vocab::Net, op) if udp_operation(op) => {
+                hirsel_rt_host::udp_net::served::until(request)
+            }
             (Vocab::Net, _) | (Vocab::Exec, RECV_BOUNDED | SEND_PAIR) => {
-                (*request.path.cast::<crate::net::NetworkRequest>()).until
+                (*request.path.cast::<hirsel_rt_host::net::NetworkRequest>()).until
             }
             _ => None,
         }

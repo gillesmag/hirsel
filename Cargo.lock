@@ -1164,6 +1164,7 @@ dependencies = [
  "hirsel-pack",
  "hirsel-pkg",
  "hirsel-prof",
+ "hirsel-rt-host",
  "hirsel-rt-kernel",
  "hirsel-sdk",
  "hirsel-tape-format",
@@ -1351,6 +1352,7 @@ dependencies = [
  "hirsel-pack",
  "hirsel-pkg",
  "hirsel-prof",
+ "hirsel-rt-host",
  "hirsel-rt-kernel",
  "hirsel-sdk",
  "hirsel-tape-format",
@@ -1528,8 +1530,6 @@ name = "hirsel-core-rt"
 version = "0.1.0"
 dependencies = [
  "bumpalo",
- "foldhash",
- "hirsel-compiler",
  "hirsel-core-eval",
  "hirsel-core-ids",
  "hirsel-core-layout",
@@ -1539,6 +1539,7 @@ dependencies = [
  "hirsel-observation-format",
  "hirsel-rt-contained",
  "hirsel-rt-crash-model",
+ "hirsel-rt-host",
  "hirsel-rt-kernel",
  "hirsel-stack",
  "hirsel-tape-format",
@@ -1548,9 +1549,7 @@ dependencies = [
  "mimalloc",
  "ring",
  "rustls",
- "rustls-native-certs",
  "tempfile",
- "twox-hash",
  "zeroize",
 ]
 
@@ -1660,6 +1659,7 @@ name = "hirsel-exec-helper"
 version = "0.1.0"
 dependencies = [
  "hirsel-core-rt",
+ "hirsel-rt-host",
 ]
 
 [[package]]
@@ -1807,6 +1807,7 @@ dependencies = [
  "hirsel-core-rt",
  "hirsel-guard",
  "hirsel-mod",
+ "hirsel-rt-host",
  "hirsel-rt-kernel",
  "serde_json",
  "tempfile",
@@ -1893,6 +1894,26 @@ name = "hirsel-rt-crash-model"
 version = "0.1.0"
 dependencies = [
  "hirsel-guard",
+]
+
+[[package]]
+name = "hirsel-rt-host"
+version = "0.1.0"
+dependencies = [
+ "hirsel-compiler",
+ "hirsel-core-eval",
+ "hirsel-core-ids",
+ "hirsel-core-layout",
+ "hirsel-core-net",
+ "hirsel-rt-kernel",
+ "hirsel-tape-format",
+ "io-uring",
+ "libc",
+ "ring",
+ "rustls",
+ "rustls-native-certs",
+ "twox-hash",
+ "zeroize",
 ]
 
 [[package]]

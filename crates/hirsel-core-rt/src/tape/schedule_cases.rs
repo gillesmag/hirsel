@@ -7,8 +7,8 @@ mod fifo;
 mod ports;
 mod precedence;
 mod timeline_laws;
-use crate::host_file;
 use channel_deadline::{layout, value};
+use hirsel_rt_host::host_file;
 use hirsel_rt_kernel::readiness::hirsel_core_ready;
 use hirsel_rt_kernel::schedule_script::ScheduleScript;
 use hirsel_rt_kernel::tasks::{Event, SchedulerProvider};
@@ -105,7 +105,7 @@ impl Script {
             issue,
             resume,
             abort,
-            deliver: crate::provider::deliver,
+            deliver: hirsel_rt_host::provider::deliver,
         }
     }
 }
@@ -166,7 +166,7 @@ unsafe extern "C" fn root(context: *mut Context, _: *mut u8, input: *mut u8) -> 
         let dir = run.store.dir();
         let (tape, _) = Tape::open(REVISION, dir, b"t", run.mode, &h, &expect()).unwrap();
         let sub = tape
-            .on_tape(crate::entry::CLOCK, (run.script.provider(), 0))
+            .on_tape(hirsel_rt_host::entry::CLOCK, (run.script.provider(), 0))
             .unwrap();
         let channel = hirsel_core_channel_new(context, 2, value::<u64>(8), 0);
         assert!(!channel.sender.is_null());
@@ -410,7 +410,7 @@ fn grant_gap_vector() {
     let group = tape.group();
     group.event(|| 0, false);
     let (p, h) = tape
-        .on_tape(crate::entry::CLOCK, (script.provider(), 0))
+        .on_tape(hirsel_rt_host::entry::CLOCK, (script.provider(), 0))
         .unwrap();
     group.event(|| 0, false);
     let mut deadline = 9000u64.to_le_bytes();
@@ -450,7 +450,7 @@ fn grant_gap_vector() {
     let group = tape.group();
     group.event(|| 0, false);
     let (p, h) = tape
-        .on_tape(crate::entry::CLOCK, (script.provider(), 0))
+        .on_tape(hirsel_rt_host::entry::CLOCK, (script.provider(), 0))
         .unwrap();
     group.event(|| 0, false);
     r.handle = h;
@@ -660,7 +660,9 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
                     latest = latest::hirsel_core_latest_new(context, node, clean_arc).latest;
                 }
                 let source = (*timeline).script.provider();
-                let provider = tape.on_tape(crate::entry::CLOCK, (source, 0)).unwrap();
+                let provider = tape
+                    .on_tape(hirsel_rt_host::entry::CLOCK, (source, 0))
+                    .unwrap();
                 Actor {
                     timeline,
                     channel: ptr::null_mut(),
@@ -691,7 +693,7 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
                     number: u64::from(b'A'),
                     provider: tape
                         .on_tape(
-                            crate::entry::STDOUT,
+                            hirsel_rt_host::entry::STDOUT,
                             (pipe_provider(&raw mut (*timeline).writers[0]), 0),
                         )
                         .unwrap(),
@@ -709,7 +711,7 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
                 actor.number = u64::from(b'B');
                 actor.provider = tape
                     .on_tape(
-                        crate::entry::STDERR,
+                        hirsel_rt_host::entry::STDERR,
                         (pipe_provider(&raw mut (*timeline).writers[1]), 0),
                     )
                     .unwrap();
@@ -736,7 +738,7 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
                 }
                 if grant {
                     let source = (*timeline).script.provider();
-                    let _ = tape.on_tape(crate::entry::CLOCK, (source, 0));
+                    let _ = tape.on_tape(hirsel_rt_host::entry::CLOCK, (source, 0));
                 }
                 hirsel_core_cancel(context, task);
             }
@@ -961,10 +963,10 @@ fn pipe_provider(fd: *mut libc::c_int) -> Provider {
     Provider {
         state: fd.cast(),
         issue: write_pipe,
-        wait: crate::provider::immediate::wait,
-        resume: crate::provider::immediate::resume,
-        abort: crate::provider::immediate::abort,
-        deliver: crate::provider::deliver,
+        wait: hirsel_rt_host::provider::immediate::wait,
+        resume: hirsel_rt_host::provider::immediate::resume,
+        abort: hirsel_rt_host::provider::immediate::abort,
+        deliver: hirsel_rt_host::provider::deliver,
     }
 }
 
@@ -1106,7 +1108,7 @@ fn quiescence_child() {
 }
 
 fn run_quiescence(dir: &std::path::Path, mode: &str, expected: &str) {
-    let output = crate::test_process::command()
+    let output = hirsel_test_platform::process::command()
         .args([
             "--ignored",
             "--exact",
@@ -1185,7 +1187,7 @@ fn replay_schedule_fault(bytes: &[u8], chooser: u8, case: &str, at: Option<u64>)
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("tape");
     std::fs::write(&path, bytes).unwrap();
-    let output = crate::test_process::command()
+    let output = hirsel_test_platform::process::command()
         .args([
             "--ignored",
             "--exact",

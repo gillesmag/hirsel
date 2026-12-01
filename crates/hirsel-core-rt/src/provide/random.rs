@@ -1,23 +1,19 @@
 use super::{Cell, cell, files, live, lock};
 use hirsel_core_layout::charge::PROVIDE_CELL;
 use hirsel_core_net::random_stream::RandomStream;
+use hirsel_rt_host::provider::TAPE_BOUNDS;
 use hirsel_rt_kernel::{
     Context,
     provider::{Buffer, IoError, Outcome, Provider},
 };
 use std::{slice, sync::Mutex};
 
-pub(crate) const TAPE_BOUNDS: u8 = 255;
-
 /// Fill `out` from a virtual Random designated with `handle`; a withdrawn
 /// cell (MEM-24) fails as an exhausted tape does, with `Bounds`.
 /// # Safety
 /// This provider is a run-pinned virtual Random cell.
-pub(crate) unsafe fn fill_virtual(
-    provider: &Provider,
-    handle: u64,
-    out: &mut [u8],
-) -> Result<(), ()> {
+#[unsafe(export_name = "hirsel_rt_port_fill_random")]
+unsafe fn fill_virtual(provider: &Provider, handle: u64, out: &mut [u8]) -> Result<(), ()> {
     let Cell::Random(random) = (unsafe { cell(provider.state) }) else {
         unreachable!("a Random cell");
     };
@@ -36,7 +32,7 @@ pub unsafe extern "C" fn hirsel_core_provide_random_tape(
     _site: u64,
 ) -> Outcome {
     // SAFETY: forwarded; no carrier pointer escapes the call.
-    let (files, bytes) = unsafe { (files(context), crate::tls::bytes(&*source)) };
+    let (files, bytes) = unsafe { (files(context), hirsel_rt_host::tls::bytes(&*source)) };
     let charge = PROVIDE_CELL + bytes.len() as u64;
     // SAFETY: the running context has a current payer.
     match unsafe {

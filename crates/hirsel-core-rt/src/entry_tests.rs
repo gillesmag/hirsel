@@ -1,4 +1,5 @@
-use crate::{entry::*, process::*, provider::*};
+use crate::process::*;
+use hirsel_rt_host::{entry::*, provider::*};
 use hirsel_rt_kernel::context;
 use hirsel_rt_kernel::{Context, cause, entry::*, isolate, process::*, provider::*};
 use std::{fs::File, os::fd::AsRawFd, ptr};
@@ -12,7 +13,7 @@ fn invalid_untied_worker_count_refuses_startup() {
         return;
     }
     for value in ["abc", "0"] {
-        let output = crate::test_process::command()
+        let output = hirsel_test_platform::process::command()
             .args(["--exact", CASE, "--nocapture"])
             .env(CHILD, "1")
             .env("HIRSEL_UNTIED", value)
@@ -81,7 +82,7 @@ fn identity_stable() {
     let child_path = directory.path().join("launch-child");
     // A parallel fork can inherit the writable copy descriptor until it
     // execs. Copy in a separate process and wait for it to close the file.
-    let copy = crate::test_process::command()
+    let copy = hirsel_test_platform::process::command()
         .args(["--exact", TEST])
         .env(COPY_TO, &child_path)
         .output()
@@ -91,7 +92,7 @@ fn identity_stable() {
         "{}",
         String::from_utf8_lossy(&copy.stdout)
     );
-    let mut child = crate::test_process::command_for(child_path.as_os_str())
+    let mut child = hirsel_test_platform::process::command_for(child_path.as_os_str())
         .args(["--exact", TEST, "--nocapture"])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -115,7 +116,7 @@ fn identity_stable() {
     // the image spans many of the launcher's hashing windows.
     let image = std::fs::read(&child_path).unwrap();
     assert!(image.len() > 4 << 20);
-    let expected = hirsel_core_ids::hex::encode(crate::os_tls::sha256(&image).as_ref());
+    let expected = hirsel_core_ids::hex::encode(hirsel_rt_host::os_tls::sha256(&image).as_ref());
     assert_eq!(first, expected);
     let replacement = directory.path().join("replacement");
     std::fs::write(&replacement, b"a different executable on disk").unwrap();
@@ -165,14 +166,14 @@ fn identity_of_an_image_replaced_before_launch_is_never_the_replacement() {
     }
     let directory = tempfile::tempdir().unwrap();
     let child_path = directory.path().join("replaced-child");
-    let copy = crate::test_process::command()
+    let copy = hirsel_test_platform::process::command()
         .args(["--exact", TEST])
         .env(COPY_TO, &child_path)
         .output()
         .unwrap();
     assert!(copy.status.success());
     let image = std::fs::read(&child_path).unwrap();
-    let mut child = crate::test_process::command_for(child_path.as_os_str())
+    let mut child = hirsel_test_platform::process::command_for(child_path.as_os_str())
         .args(["--exact", TEST, "--nocapture"])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -202,7 +203,7 @@ fn identity_of_an_image_replaced_before_launch_is_never_the_replacement() {
         .unwrap_or_else(|| panic!("{tail}"));
     // FIPS 180-4 from ring's independent SHA-256.
     let hex = |bytes: &[u8]| -> String {
-        hirsel_core_ids::hex::encode(crate::os_tls::sha256(bytes).as_ref())
+        hirsel_core_ids::hex::encode(hirsel_rt_host::os_tls::sha256(bytes).as_ref())
     };
     assert_ne!(digest, hex(b"a different executable on disk"));
     assert!(digest == hex(&image) || digest.is_empty(), "{digest}");
@@ -226,7 +227,7 @@ fn identity_unavailable() {
 fn describe_launch_skips_directory_grants_and_owns_only_transport_fds() {
     // The descriptor table is process-wide. Other tests can open and close
     // descriptors between these snapshots.
-    if crate::test_process::run_isolated(
+    if hirsel_test_platform::process::run_isolated(
         "entry_tests::describe_launch_skips_directory_grants_and_owns_only_transport_fds",
     ) {
         return;
@@ -350,7 +351,7 @@ fn c_entry_constructor_fills_main_order_with_u64_handles_and_copies_argv() {
     ];
     let parameters = [
         Requirement {
-            kind: crate::entry::STDOUT,
+            kind: hirsel_rt_host::entry::STDOUT,
             index: 0,
         },
         Requirement {
@@ -448,7 +449,7 @@ fn c_entry_constructor_fills_main_order_with_u64_handles_and_copies_argv() {
             match kind {
                 NET => {
                     assert_ne!(handle, 0);
-                    let rules = &*(handle as *const crate::net::Rules);
+                    let rules = &*(handle as *const hirsel_rt_host::net::Rules);
                     assert_eq!(rules.as_slice(), [net_rule.decode().unwrap()]);
                 }
                 ENV => {
@@ -459,7 +460,8 @@ fn c_entry_constructor_fills_main_order_with_u64_handles_and_copies_argv() {
                         len: outside.len(),
                         capacity: 0,
                     };
-                    let report = crate::env::hirsel_core_env_get(&mut context, operand, &name, 0);
+                    let report =
+                        hirsel_rt_host::env::hirsel_core_env_get(&mut context, operand, &name, 0);
                     assert_eq!(report.error, IoError { tag: 1, code: 0 });
                     assert_eq!(report.value, 0);
                 }
@@ -803,7 +805,7 @@ fn broken_pipe_child() {
         unsafe {
             let cap = *(*config).grants;
             let mut request = Request {
-                operation: crate::provider::STDOUT,
+                operation: hirsel_rt_host::provider::STDOUT,
                 mode: 0,
                 handle: hirsel_core_capability_handle(context, cap),
                 path: ptr::null(),
@@ -845,7 +847,7 @@ fn broken_pipe_child() {
         drop(read);
         let sink = File::options().write(true).open("/dev/null").unwrap();
         let parameters = [Requirement {
-            kind: crate::entry::STDOUT,
+            kind: hirsel_rt_host::entry::STDOUT,
             index: 0,
         }];
         let config = OsConfig {
@@ -882,7 +884,7 @@ fn broken_pipe_child() {
             args_len: 0,
             directories: ptr::null(),
             directories_len: 0,
-            grant_mask: 1 << crate::entry::STDOUT,
+            grant_mask: 1 << hirsel_rt_host::entry::STDOUT,
             stdout_fd: write.as_raw_fd(),
             stderr_fd: sink.as_raw_fd(),
             parameters: parameters.as_ptr(),
@@ -901,7 +903,7 @@ fn broken_pipe_child() {
 }
 #[test]
 fn broken_pipe_is_a_typed_write_error_from_native_process_entry() {
-    let out = crate::test_process::command()
+    let out = hirsel_test_platform::process::command()
         .args([
             "--exact",
             "entry_tests::broken_pipe_child",

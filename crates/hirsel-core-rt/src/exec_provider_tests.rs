@@ -1,6 +1,6 @@
 //! EXEC-4: the provider verifies and runs the pinned image in place.
 use super::*;
-use crate::host_file;
+use hirsel_rt_host::host_file;
 use hirsel_rt_kernel::context;
 
 fn exec_bytes(prefix: &[u8]) -> Buffer {
@@ -30,7 +30,7 @@ unsafe fn drain_pipe(context: &mut hirsel_rt_kernel::Context, pipe: u64, site: u
             capacity: chunk.len(),
         };
         let got = unsafe {
-            crate::net::hirsel_core_host_recv_bounded(
+            hirsel_rt_host::net::hirsel_core_host_recv_bounded(
                 context,
                 pipe,
                 &mut buffer,
@@ -47,15 +47,15 @@ unsafe fn drain_pipe(context: &mut hirsel_rt_kernel::Context, pipe: u64, site: u
         }
         out.extend_from_slice(&chunk[..buffer.len]);
     }
-    unsafe { crate::net::hirsel_core_socket_drop(context, pipe) };
+    unsafe { hirsel_rt_host::net::hirsel_core_socket_drop(context, pipe) };
     out
 }
 
 fn with_exec_context(
-    grant: &crate::exec::Grant,
+    grant: &hirsel_rt_host::exec::Grant,
     body: impl FnOnce(&mut hirsel_rt_kernel::Context, &host_file::Files),
 ) {
-    use crate::entry;
+    use hirsel_rt_host::entry;
     use hirsel_rt_kernel::entry::Grant as EntryGrant;
     let mut os = OsProvider::from_streams(None, None);
     let provider = os.provider();
@@ -275,12 +275,12 @@ fn exec_pin_admits_a_universal_file_only_for_an_image_of_this_machine() {
 }
 
 fn exec_provider_law(image: &std::path::Path) {
-    use crate::{
+    use hirsel_core_net::exec::Request as PolicyRequest;
+    use hirsel_rt_host::{
         exec::Grant,
         exec_runtime::{hirsel_core_exec_signal, hirsel_core_exec_spawn, hirsel_core_exec_wait},
         host::exec::Supervisor,
     };
-    use hirsel_core_net::exec::Request as PolicyRequest;
     use std::sync::Arc;
 
     let root = image.parent().unwrap();
@@ -295,7 +295,7 @@ fn exec_provider_law(image: &std::path::Path) {
         ),
     )
     .unwrap();
-    let supervisor = Arc::new(Supervisor::start(crate::exec::probe).unwrap());
+    let supervisor = Arc::new(Supervisor::start(hirsel_rt_host::exec::probe).unwrap());
     let policy = PolicyRequest::parse(&format!("{} digest", profile.display()))
         .unwrap()
         .load()
@@ -322,7 +322,7 @@ fn exec_provider_law(image: &std::path::Path) {
     std::fs::create_dir(root.join("here")).unwrap();
     std::os::unix::fs::symlink("here", root.join("link")).unwrap();
     let grant = Grant::Native {
-        custody: crate::host::exec_helper::Custody::Local(supervisor),
+        custody: hirsel_rt_host::host::exec_helper::Custody::Local(supervisor),
         profiles: Arc::new(profiles),
         rules,
     };
@@ -356,7 +356,7 @@ fn exec_provider_law(image: &std::path::Path) {
         let [stdin, stdout, stderr] = started.pipes;
         let timed = hirsel_core_exec_wait(context, proc, 1, 2, 0, 602);
         assert_eq!(timed.error, IoError { tag: 2, code: 0 });
-        let sent = crate::net::hirsel_core_host_send_pair(
+        let sent = hirsel_rt_host::net::hirsel_core_host_send_pair(
             context,
             stdin,
             &exec_bytes(b"x"),
@@ -367,7 +367,7 @@ fn exec_provider_law(image: &std::path::Path) {
             603,
         );
         assert_eq!((sent.error, sent.value), (IoError::OK, 2));
-        crate::net::hirsel_core_socket_drop(context, stdin);
+        hirsel_rt_host::net::hirsel_core_socket_drop(context, stdin);
         let waited = hirsel_core_exec_wait(context, proc, 0, 0, 0, 604);
         assert_eq!((waited.error, waited.value), (IoError::OK, 23));
 
@@ -388,7 +388,7 @@ fn exec_provider_law(image: &std::path::Path) {
             hirsel_core_exec_signal(context, proc, 2, 608).error,
             IoError::OK
         );
-        crate::net::hirsel_core_socket_drop(context, proc);
+        hirsel_rt_host::net::hirsel_core_socket_drop(context, proc);
         assert!(files.sockets.is_empty());
     });
 }
@@ -398,12 +398,12 @@ fn exec_provider_law(image: &std::path::Path) {
 /// causes later spawns to refuse with `Other(errno)`.
 #[test]
 fn exec_provider_refuses_post_launch_modification_replacement_and_symlink_swap() {
-    use crate::{
+    use hirsel_core_net::exec::{PinnedImage, Request as PolicyRequest};
+    use hirsel_rt_host::{
         exec::Grant,
         exec_runtime::{hirsel_core_exec_spawn, hirsel_core_exec_wait},
         host::exec::Supervisor,
     };
-    use hirsel_core_net::exec::{PinnedImage, Request as PolicyRequest};
     use std::{
         io::Write,
         os::unix::fs::{MetadataExt, PermissionsExt},
@@ -413,7 +413,7 @@ fn exec_provider_refuses_post_launch_modification_replacement_and_symlink_swap()
     };
 
     crate::openat2_required::require();
-    if crate::test_process::run_isolated(
+    if hirsel_test_platform::process::run_isolated(
         "provider_tests::exec_provider_tests::exec_provider_refuses_post_launch_modification_replacement_and_symlink_swap",
     ) {
         return;
@@ -465,7 +465,7 @@ fn exec_provider_refuses_post_launch_modification_replacement_and_symlink_swap()
     )
     .unwrap();
 
-    let supervisor = Arc::new(Supervisor::start(crate::exec::probe).unwrap());
+    let supervisor = Arc::new(Supervisor::start(hirsel_rt_host::exec::probe).unwrap());
     let policy = PolicyRequest::parse(&format!("{} pinned", profile.display()))
         .unwrap()
         .load()
@@ -473,7 +473,7 @@ fn exec_provider_refuses_post_launch_modification_replacement_and_symlink_swap()
     let rules = policy.rules();
     let (profiles, _) = policy.pin_images().unwrap();
     let grant = Grant::Native {
-        custody: crate::host::exec_helper::Custody::Local(supervisor),
+        custody: hirsel_rt_host::host::exec_helper::Custody::Local(supervisor),
         profiles: Arc::new(profiles),
         rules,
     };
@@ -500,7 +500,7 @@ fn exec_provider_refuses_post_launch_modification_replacement_and_symlink_swap()
         assert_eq!(started.outcome.error, IoError::OK);
         let waited = hirsel_core_exec_wait(context, started.outcome.value, 0, 0, 0, 702);
         assert_eq!((waited.error, waited.value), (IoError::OK, 41));
-        crate::net::hirsel_core_socket_drop(context, started.outcome.value);
+        hirsel_rt_host::net::hirsel_core_socket_drop(context, started.outcome.value);
 
         // Touching mtime without changing bytes triggers a re-hash and still runs the pin.
         let file = std::fs::OpenOptions::new()
@@ -514,7 +514,7 @@ fn exec_provider_refuses_post_launch_modification_replacement_and_symlink_swap()
         assert_eq!(touched.outcome.error, IoError::OK);
         let waited = hirsel_core_exec_wait(context, touched.outcome.value, 0, 0, 0, 704);
         assert_eq!((waited.error, waited.value), (IoError::OK, 41));
-        crate::net::hirsel_core_socket_drop(context, touched.outcome.value);
+        hirsel_rt_host::net::hirsel_core_socket_drop(context, touched.outcome.value);
 
         // Same size with a new mtime on the same inode: re-hashes and refuses with Other(errno).
         let mut mutated = original_bytes.clone();
@@ -577,16 +577,16 @@ fn exec_provider_refuses_post_launch_modification_replacement_and_symlink_swap()
 /// resolves `$ORIGIN` (Linux) or `@executable_path` (macOS) with an empty env.
 #[test]
 fn exec_provider_runs_system_shells_and_origin_tools() {
-    use crate::{
+    use hirsel_core_net::exec::Request as PolicyRequest;
+    use hirsel_rt_host::{
         exec::Grant,
         exec_runtime::{hirsel_core_exec_spawn, hirsel_core_exec_wait},
         host::exec::Supervisor,
     };
-    use hirsel_core_net::exec::Request as PolicyRequest;
     use std::{path::Path, process::Command, sync::Arc};
 
     crate::openat2_required::require();
-    if crate::test_process::run_isolated(
+    if hirsel_test_platform::process::run_isolated(
         "provider_tests::exec_provider_tests::exec_provider_runs_system_shells_and_origin_tools",
     ) {
         return;
@@ -689,7 +689,7 @@ fn exec_provider_runs_system_shells_and_origin_tools() {
     )
     .unwrap();
 
-    let supervisor = Arc::new(Supervisor::start(crate::exec::probe).unwrap());
+    let supervisor = Arc::new(Supervisor::start(hirsel_rt_host::exec::probe).unwrap());
     let policy = PolicyRequest::parse(&format!("{} sh,cat,origin", profile.display()))
         .unwrap()
         .load()
@@ -697,7 +697,7 @@ fn exec_provider_runs_system_shells_and_origin_tools() {
     let rules = policy.rules();
     let (profiles, _) = policy.pin_images().unwrap();
     let grant = Grant::Native {
-        custody: crate::host::exec_helper::Custody::Local(supervisor),
+        custody: hirsel_rt_host::host::exec_helper::Custody::Local(supervisor),
         profiles: Arc::new(profiles),
         rules,
     };
@@ -729,7 +729,7 @@ fn exec_provider_runs_system_shells_and_origin_tools() {
         let waited = hirsel_core_exec_wait(context, started.outcome.value, 0, 0, 0, 803);
         assert_eq!((waited.error, waited.value), (IoError::OK, 0));
         assert_eq!(out, b"sh-ok");
-        crate::net::hirsel_core_socket_drop(context, started.outcome.value);
+        hirsel_rt_host::net::hirsel_core_socket_drop(context, started.outcome.value);
 
         // 2. /bin/cat
         let started = hirsel_core_exec_spawn(
@@ -747,7 +747,7 @@ fn exec_provider_runs_system_shells_and_origin_tools() {
         );
         assert_eq!(started.outcome.error, IoError::OK);
         let [stdin, stdout, _] = started.pipes;
-        let sent = crate::net::hirsel_core_host_send_pair(
+        let sent = hirsel_rt_host::net::hirsel_core_host_send_pair(
             context,
             stdin,
             &exec_bytes(b"cat-"),
@@ -758,12 +758,12 @@ fn exec_provider_runs_system_shells_and_origin_tools() {
             805,
         );
         assert_eq!((sent.error, sent.value), (IoError::OK, 6));
-        crate::net::hirsel_core_socket_drop(context, stdin);
+        hirsel_rt_host::net::hirsel_core_socket_drop(context, stdin);
         let out = drain_pipe(context, stdout, 806);
         let waited = hirsel_core_exec_wait(context, started.outcome.value, 0, 0, 0, 807);
         assert_eq!((waited.error, waited.value), (IoError::OK, 0));
         assert_eq!(out, b"cat-ok");
-        crate::net::hirsel_core_socket_drop(context, started.outcome.value);
+        hirsel_rt_host::net::hirsel_core_socket_drop(context, started.outcome.value);
 
         // 3. $ORIGIN (Linux) / @executable_path (macOS) tool with empty env
         let started = hirsel_core_exec_spawn(
@@ -785,7 +785,7 @@ fn exec_provider_runs_system_shells_and_origin_tools() {
         let waited = hirsel_core_exec_wait(context, started.outcome.value, 0, 0, 0, 810);
         assert_eq!((waited.error, waited.value), (IoError::OK, 0));
         assert_eq!(out, b"origin=42");
-        crate::net::hirsel_core_socket_drop(context, started.outcome.value);
+        hirsel_rt_host::net::hirsel_core_socket_drop(context, started.outcome.value);
 
         assert!(files.sockets.is_empty());
     });

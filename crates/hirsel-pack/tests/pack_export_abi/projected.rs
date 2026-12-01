@@ -130,7 +130,7 @@ pub fn reader(c: Clock, i: u64) -> u64 waits {
             deliver,
         };
         let grant = hirsel_rt_kernel::entry::Grant {
-            kind: hirsel_core_rt::entry::CLOCK,
+            kind: hirsel_rt_host::entry::CLOCK,
             provider: &provider,
             handle: 0,
             terminal: false,
@@ -142,9 +142,9 @@ pub fn reader(c: Clock, i: u64) -> u64 waits {
             assert_eq!(entry.addr(), pc);
             let reader: unsafe extern "C" fn(*mut Context, *mut u64, u64, u64) -> u8 =
                 std::mem::transmute(entry);
-            let clock = hirsel_core_rt::entry::hirsel_core_entry_grant(
+            let clock = hirsel_rt_host::entry::hirsel_core_entry_grant(
                 (*ctx).run,
-                hirsel_core_rt::entry::CLOCK,
+                hirsel_rt_host::entry::CLOCK,
                 0,
             );
             let status = reader(ctx, &mut out, clock, 511);

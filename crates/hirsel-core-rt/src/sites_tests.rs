@@ -1,5 +1,6 @@
 //! FAIL-2/PROG-3: report linked sites late, retaining origin through cleanup/join.
-use crate::{abi_sites::*, entry::*};
+use hirsel_rt_host::abi_sites::*;
+use hirsel_rt_host::entry::*;
 use hirsel_rt_kernel::process::Entry;
 use hirsel_rt_kernel::tasks::layout::{TaskLayout, ValueLayout};
 use hirsel_rt_kernel::tasks::*;
@@ -169,12 +170,12 @@ fn report_uses_scalar_columns_tab_one_origin_one_and_current_item_position() {
     let c = Cause::new(cause::OVERFLOW, 11 + 22);
     // SAFETY: all linked table entries and byte positions are valid UTF-8 boundaries.
     assert_eq!(
-        unsafe { crate::abi_sites::format_cause(&c, &t) },
+        unsafe { hirsel_rt_host::abi_sites::format_cause(&c, &t) },
         "Overflow at app/é.hirsel:2:7"
     );
     let c = Cause::new(cause::UNWRAP, CLEANUP);
     assert_eq!(
-        unsafe { crate::abi_sites::format_cause(&c, &t) },
+        unsafe { hirsel_rt_host::abi_sites::format_cause(&c, &t) },
         "Unwrap at lib/final.hirsel:2:1"
     );
 }

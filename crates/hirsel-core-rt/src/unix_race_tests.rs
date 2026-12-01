@@ -1,5 +1,6 @@
 //! NET-13: a racing writer cannot redirect a Unix connect.
-use crate::{host_file, provider_tests::Fixture};
+use crate::provider_tests::Fixture;
+use hirsel_rt_host::host_file;
 use hirsel_rt_kernel::provider::{Buffer, IoError};
 use std::fs::File;
 
@@ -10,8 +11,8 @@ use std::fs::File;
 /// outside listener, and every connect that succeeds reaches the socket.
 #[test]
 fn unix_connect_cannot_be_redirected_by_a_racing_rename() {
-    use crate::{net, unix_net::*};
     use hirsel_core_net::GrantRule;
+    use hirsel_rt_host::{net, unix_net::*};
     use std::{
         fs,
         os::unix::{fs::symlink, net::UnixListener},

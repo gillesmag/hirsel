@@ -1,5 +1,5 @@
 use super::*;
-use crate::{
+use hirsel_rt_host::{
     net::Address,
     udp_net::served::{self, Retirement},
 };
@@ -96,7 +96,7 @@ pub(super) fn answer(p: &Port, call: &PortCall, tag: u64, w: [u64; 6]) -> Option
             let count = if op == OPEN { 1 } else { call.words[7] };
             // SAFETY: the unsettled call pins the endpoint used for this admission.
             let requested = unsafe { served::inputs(&*call.request).endpoint };
-            if !crate::udp_net::valid_creation(
+            if !hirsel_rt_host::udp_net::valid_creation(
                 requested,
                 actual,
                 op == BIND,
@@ -191,7 +191,8 @@ fn deliver(
     false
 }
 
-pub(crate) fn release_udp(provider: &Provider, key: u64, retirement: Retirement) {
+#[unsafe(export_name = "hirsel_rt_port_release_udp")]
+fn release_udp(provider: &Provider, key: u64, retirement: Retirement) {
     let port = net_port(provider).unwrap();
     let mut p = lock(port);
     // A withdrawn port forgot its keys and handles with their room.

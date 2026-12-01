@@ -1,5 +1,5 @@
 use super::*;
-use crate::provider::*;
+use hirsel_rt_host::provider::*;
 use hirsel_rt_kernel::context;
 use hirsel_rt_kernel::provider::*;
 use hirsel_rt_kernel::readiness::arms::ROUTE_WORK;
@@ -39,7 +39,7 @@ unsafe extern "C" fn abort(_: *mut u8, _: *mut Request, _: u64, _: u8) -> Outcom
 /// descriptors of tests running beside it above Darwin's `OPEN_MAX`.
 #[test]
 fn ready_routes_one_and_work_is_independent_of_parked_count() {
-    if crate::test_process::run_isolated(
+    if hirsel_test_platform::process::run_isolated(
         "tasks::ready_routing_laws::ready_routes_one_and_work_is_independent_of_parked_count",
     ) {
         return;

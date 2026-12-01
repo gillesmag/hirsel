@@ -6,7 +6,7 @@ use hirsel_rt_kernel::Context;
 use hirsel_rt_kernel::run_stop::Execution;
 use std::ffi::c_void;
 
-pub use hirsel_core_rt::runner_bindings::{RunnerOperands, WriteOperands};
+pub use hirsel_rt_host::runner_bindings::{RunnerOperands, WriteOperands};
 
 pub struct RunnerCall<'a> {
     execution: &'a Execution,
@@ -58,7 +58,7 @@ impl<'a> RunnerCall<'a> {
         if !self.execution.owns_context(unsafe { &*ctx }) {
             return Err(PackedError::Entry(Refusal::Mismatch("Place execution")));
         }
-        let call = hirsel_core_rt::runner_bindings::RowCall {
+        let call = hirsel_rt_host::runner_bindings::RowCall {
             adapters: &self.entry.adapters,
             capture: self.capture.address,
             declarations: self.capture.declarations,

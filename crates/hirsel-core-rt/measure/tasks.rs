@@ -1,6 +1,6 @@
 //! Runtime ABI/Rust twins. Built by measure-tasks.py with the same pinned rustc
 //! flags on every dependency; this is not a source-language compiler benchmark.
-use hirsel_core_rt::provider::*;
+use hirsel_rt_host::provider::*;
 use hirsel_rt_kernel::{Context, causes};
 use hirsel_rt_kernel::{channel::*, provider::*, tasks::*};
 use std::{
@@ -247,7 +247,7 @@ unsafe extern "C" fn root(context: *mut Context, out: *mut u8, input: *mut u8) -
                     host(
                         context,
                         p,
-                        hirsel_core_rt::provider::CLOSE,
+                        hirsel_rt_host::provider::CLOSE,
                         0,
                         file,
                         b"",
@@ -426,7 +426,7 @@ fn io(model: &str, kind: u8, n: u64) -> u64 {
                 .open("/dev/null")
                 .unwrap();
             let mut os =
-                hirsel_core_rt::os::OsProvider::new(sink.try_clone().unwrap().into(), sink.into());
+                hirsel_rt_host::os::OsProvider::new(sink.try_clone().unwrap().into(), sink.into());
             let dir = os.grant(&path).unwrap();
             let provider = os.provider();
             core(Operation {

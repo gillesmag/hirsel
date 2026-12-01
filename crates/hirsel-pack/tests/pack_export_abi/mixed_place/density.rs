@@ -56,7 +56,7 @@ fn dormant_places(entry: &str, installer: &'static hirsel_code::ServingInstaller
         drop(warm);
         loader.reclaim().unwrap();
         let resident = || {
-            let kib = hirsel_core_rt::host::resident_kib();
+            let kib = hirsel_rt_host::host::resident_kib();
             assert_ne!(kib, 0, "resident set unavailable");
             kib * 1024
         };
@@ -69,7 +69,7 @@ fn dormant_places(entry: &str, installer: &'static hirsel_code::ServingInstaller
                     panic!(
                         "Place {at} refused: {error:?}; {} bytes resident above the pool\n{}",
                         resident().saturating_sub(before),
-                        hirsel_core_rt::host::memory_diagnostics(),
+                        hirsel_rt_host::host::memory_diagnostics(),
                     );
                 }
             }

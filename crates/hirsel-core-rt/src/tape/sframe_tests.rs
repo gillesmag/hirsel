@@ -1,7 +1,8 @@
 //! TLS-8 PC9's SFrame case: a send import of granted bytes, a frame sealed one ratchet
 //! step on, and the same bytes imported again, recorded and replayed without the key.
 use super::*;
-use crate::{
+use hirsel_core_net::{SecretGrant, SecretPolicy};
+use hirsel_rt_host::{
     host_file,
     media::{
         hirsel_core_media_drop, hirsel_core_packet_seal_into, hirsel_core_schedule_import_sframe,
@@ -9,7 +10,6 @@ use crate::{
     },
     secret::{Granted, MAC_PROVIDER, Made, Origin, Secret},
 };
-use hirsel_core_net::{SecretGrant, SecretPolicy};
 
 const BASE: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 // Python hmac and cryptography over RFC 9605 sections 4.4.2 and 5.1 for the base key
@@ -70,7 +70,7 @@ fn sframe_send_import_replays_without_its_key() {
                 (*host_file::files(context)).secret_mac_tape = Some(tape.secret_mac());
                 let [first, again] = grants.each_ref().map(|grant| {
                     let (_, handle) = tape
-                        .on_tape(crate::entry::SECRET, (MAC_PROVIDER, 0))
+                        .on_tape(hirsel_rt_host::entry::SECRET, (MAC_PROVIDER, 0))
                         .unwrap();
                     let ordinal = ordinal_of(handle) as u64;
                     let secret = if mode == Mode::Record {
@@ -98,13 +98,18 @@ fn sframe_send_import_replays_without_its_key() {
                         .unwrap()
                         .register(secret)
                 });
-                let alias = crate::secret::hirsel_core_secret_share(context, first);
+                let alias = hirsel_rt_host::secret::hirsel_core_secret_share(context, first);
                 let schedule = hirsel_core_schedule_import_sframe(context, 0, first, 10);
                 assert_eq!(schedule.error, IoError::OK);
                 let spent_alias = hirsel_core_schedule_import_sframe(context, 0, alias, 10);
                 assert_eq!(spent_alias.error, IoError { tag: 4, code: 1 });
-                assert_eq!(crate::secret::resolve(context, alias).policy.text(), policy);
-                crate::secret::hirsel_core_secret_drop(context, alias);
+                assert_eq!(
+                    hirsel_rt_host::secret::resolve(context, alias)
+                        .policy
+                        .text(),
+                    policy
+                );
+                hirsel_rt_host::secret::hirsel_core_secret_drop(context, alias);
                 let sealer =
                     hirsel_core_schedule_sframe_sealer(context, schedule.value, 1, 5, 0, 11);
                 assert_eq!(sealer.error, IoError::OK);
@@ -174,7 +179,7 @@ fn import_alias(
             let (tape, _) =
                 Tape::open(REVISION, store.dir(), b"t", mode, &capture, &expect()).unwrap();
             (*host_file::files(context)).secret_mac_tape = Some(tape.secret_mac());
-            let key = crate::secret::designate(context, secret.clone());
+            let key = hirsel_rt_host::secret::designate(context, secret.clone());
             assert_eq!(key.error, IoError::OK);
             if let Some(race) = race {
                 race.wait();
@@ -187,9 +192,9 @@ fn import_alias(
                 hirsel_core_media_drop(context, answer.value);
             } else {
                 assert_eq!(answer.error, IoError { tag: 4, code: 1 });
-                let kept = crate::secret::resolve(context, key.value);
+                let kept = hirsel_rt_host::secret::resolve(context, key.value);
                 assert_eq!(kept.policy.text(), secret.policy.text());
-                crate::secret::hirsel_core_secret_drop(context, key.value);
+                hirsel_rt_host::secret::hirsel_core_secret_drop(context, key.value);
             }
             result = Some(answer.error);
             tape.end(&ending()).unwrap();

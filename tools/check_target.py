@@ -27,9 +27,10 @@ from check_file_lengths import git_paths, snapshot
 CRATES = 'crates/'
 # Directories whose whole purpose is one host OS (one file or directory per host).
 HOST_SEAMS = (
-    'crates/hirsel-core-rt/src/host/',
     'crates/hirsel-rt-kernel/src/host/',
     'crates/hirsel-rt-contained/src/',
+    'crates/hirsel-core-rt/src/host/',
+    'crates/hirsel-rt-host/src/host/',
     'crates/hirsel-core-driver/src/host/',
     'crates/hirsel-cli/src/host/',
     'crates/hirsel-distribution/src/host/',
@@ -54,9 +55,7 @@ HOST_FILES = {
     'crates/hirsel-core-net/src/reactor.rs': 'macos-s6-host-seam-2498',
     'crates/hirsel-core-rt/src/exec_provider_tests.rs': 'macos-s6-host-seam-2498',
     'crates/hirsel-core-rt/src/provider_tests.rs': 'macos-s6-host-seam-2498',
-    'crates/hirsel-core-rt/src/secret/key.rs': 'macos-s6-host-seam-2498',
     'crates/hirsel-core-rt/src/task_heap.rs': 'macos-s6-host-seam-2498',
-    'crates/hirsel-core-rt/src/test_process.rs': 'macos-s7-darwin-provider-2585',
     'crates/hirsel-core-rt/src/tests.rs': 'macos-s6-host-seam-2498',
     'crates/hirsel-rt-kernel/src/task_heap/executing.rs': 'macos-s6-host-seam-2498',
     # macos-s12-driver-2828: the driver on a Mac host (sealed files, launcher,

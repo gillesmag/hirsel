@@ -561,7 +561,7 @@ unsafe fn shared_core_inheriting_helper(
 #[test]
 fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
     use hirsel_core_layout::source_positions;
-    use hirsel_core_rt::abi_sites;
+    use hirsel_rt_host::abi_sites;
     use hirsel_rt_kernel::block::Block;
     use hirsel_rt_kernel::cause::Cause;
     use hirsel_rt_kernel::causes;
@@ -812,7 +812,7 @@ fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
 #[test]
 fn l2_cause_surviving_reuse_churn_100k() {
     use hirsel_core_layout::source_positions;
-    use hirsel_core_rt::abi_sites;
+    use hirsel_rt_host::abi_sites;
     use hirsel_rt_kernel::causes::{self, Causes};
     use hirsel_rt_kernel::object_abi::hirsel_core_causes_take;
 
@@ -844,7 +844,7 @@ fn l2_cause_surviving_reuse_churn_100k() {
 
     // Warm up a few rounds before sampling RSS baseline (resident KiB via host seam).
     let mut rss_after_warmup = 0u64;
-    let read_rss_kib = hirsel_core_rt::host::resident_kib;
+    let read_rss_kib = hirsel_rt_host::host::resident_kib;
 
     let mut worker = loader.worker();
     let mut first_cause = None;

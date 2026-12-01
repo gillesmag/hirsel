@@ -533,7 +533,7 @@ fn the_header_numbers_every_event_kind_as_the_table_does() {
 #[cfg(target_os = "linux")]
 #[test]
 fn shared_heap_keeps_other_tasks_live_after_a_foreign_return() {
-    if crate::test_process::run_with_child_flag(
+    if hirsel_test_platform::process::run_with_child_flag(
         "tests::shared_heap_keeps_other_tasks_live_after_a_foreign_return",
         "HIRSEL_SHARED_PAGE_TEST_CHILD",
     ) {
@@ -680,7 +680,7 @@ fn migrated_context_keeps_the_slot_of_an_in_flight_foreign_return() {
 #[cfg(target_os = "linux")]
 #[test]
 fn close_hands_an_in_flight_foreign_return_to_idle_purge() {
-    if crate::test_process::run_with_child_flag(
+    if hirsel_test_platform::process::run_with_child_flag(
         "tests::close_hands_an_in_flight_foreign_return_to_idle_purge",
         "HIRSEL_FOREIGN_CLOSE_TEST_CHILD",
     ) {
@@ -724,7 +724,7 @@ fn close_hands_an_in_flight_foreign_return_to_idle_purge() {
 fn same_size_own_blocks_reuse_mappings_and_pack_small_slots() {
     // This law observes a cold mapping before measuring reuse. Run it apart
     // from other tests whose heaps can share a mapped slab range.
-    if crate::test_process::run_with_child_flag(
+    if hirsel_test_platform::process::run_with_child_flag(
         "tests::same_size_own_blocks_reuse_mappings_and_pack_small_slots",
         "HIRSEL_COLD_SLAB_TEST_CHILD",
     ) {
@@ -890,7 +890,7 @@ fn trimmed_slab_pages_keep_survivors_and_hand_each_slot_out_once() {
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn closed_task_heaps_unmap_their_emptied_pages() {
-    if crate::test_process::run_with_child_flag(
+    if hirsel_test_platform::process::run_with_child_flag(
         "tests::closed_task_heaps_unmap_their_emptied_pages",
         "CLOSED_TASK_HEAPS_TEST_CHILD",
     ) {
@@ -954,7 +954,7 @@ fn closed_task_heaps_unmap_their_emptied_pages() {
 fn repeated_sequence_growth_keeps_peak_rss_bounded() {
     const CHILD: &str = "REPEATED_SEQUENCE_GROWTH_TEST_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        let output = crate::test_process::command()
+        let output = hirsel_test_platform::process::command()
             .args([
                 "--exact",
                 "tests::repeated_sequence_growth_keeps_peak_rss_bounded",

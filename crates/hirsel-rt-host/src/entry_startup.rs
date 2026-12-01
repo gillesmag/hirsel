@@ -1,0 +1,703 @@
+//! Startup refusals: what stops a run before main, and their `not started: ` lines.
+use super::{
+    COMPILER, CRED, Grant, NET, OsConfig, OsProvider, PLACES, Provider, Requirement, SECRET, SEED,
+    View, bytes, io,
+};
+use crate::os::directory_grant::{self, Directory};
+use hirsel_core_ids::{
+    host_op::DIR_READ_ONLY,
+    launch::{
+        FIRST_INHERITED_FD, INHERITED_SLOT, READ_ONLY_DIR_PREFIX, XDG_FORMS, path_grant_refusal,
+        xdg_slot,
+    },
+};
+use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+
+pub(super) fn prepare_host() -> io::Result<()> {
+    // Arm the parent-death notification before acquiring store authority.
+    if let Some(parent) = std::env::var_os("HIRSEL_HOST_PID") {
+        let expected = parent
+            .to_str()
+            .and_then(|pid| pid.parse::<libc::pid_t>().ok())
+            // A contained serving child has the container init as parent.
+            .filter(|pid| *pid > 0)
+            .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
+        hirsel_rt_kernel::host::sys::exit_with_parent(expected)?;
+    }
+    hirsel_rt_kernel::host::sys::raise_fd_limit();
+    Ok(())
+}
+
+/// # Safety
+/// The launcher pins the requirements and operation table until startup returns.
+pub(super) unsafe fn requirements(input: &OsConfig, describe: bool) -> io::Result<&[Requirement]> {
+    if input.parameters_len == 0 {
+        return Ok(&[]);
+    }
+    // SAFETY: the input has the launcher-owned tables promised by the caller.
+    let (requirements, cred_ops) = unsafe {
+        (
+            std::slice::from_raw_parts(input.parameters, input.parameters_len),
+            input.cred_ops.as_ref(),
+        )
+    };
+    if !describe
+        && let Some(ops) = cred_ops
+        && requirements
+            .iter()
+            .any(|requirement| requirement.kind == CRED)
+    {
+        (ops.check_settings)()?;
+    }
+    Ok(requirements)
+}
+
+pub enum StartupError {
+    Io(io::Error),
+    /// A path from a grant that could not be opened.
+    PathGrant(String, io::Error),
+    /// Every grant main's parameters need and the run cannot give, in
+    /// parameter order: the run names them all at once.
+    Missing(Vec<Missing>),
+    NetRules,
+    UnixProbe(io::Error),
+    EnvPatterns,
+    EnvSecretOverlap(String),
+    /// A Dir grant, by its designation, whose root is a Secret's source file
+    /// or one of its ancestors, and that source file (TLS-5).
+    DirSecretOverlap(String, String),
+    UnsupportedHostOpenat2(io::Error),
+    Exec(String),
+    /// A process argument that is not UTF-8, by its index in the process
+    /// argv: the program name is 0 and private options are counted.
+    NonUtf8Arg(usize),
+    /// A launcher-resolved directory with no base or an invalid name: its line.
+    Xdg(String),
+    /// A launcher service that is present but malformed, and what is wrong.
+    Malformed(LauncherService, &'static str),
+}
+
+/// A service only a Hirsel launcher hands a built executable, for its grants.
+/// The executable never starts one itself.
+#[derive(Clone, Copy)]
+pub(crate) enum LauncherService {
+    /// The resolver channel: a Net grant with a `Resolve` rule, or a `Cred`
+    /// whose STS endpoint is a DNS name.
+    Resolver,
+    /// The compiler worker designation: a `Compiler` grant.
+    Compiler,
+    /// The platform host's `places` stream: a `Places` or `places.Seed` grant.
+    Places,
+}
+
+impl LauncherService {
+    fn noun(self) -> &'static str {
+        match self {
+            Self::Resolver => "resolver",
+            Self::Compiler => "compiler worker",
+            Self::Places => "places service",
+        }
+    }
+
+    /// How the refusal tells the invoker to give the run this service.
+    fn remedy(self) -> &'static str {
+        match self {
+            Self::Places => "; run it under a platform host, hirsel dev or hirsel test\n",
+            Self::Resolver | Self::Compiler => START_UNDER_LAUNCHER,
+        }
+    }
+}
+
+const START_UNDER_LAUNCHER: &str = "; start it with `hirsel run` or `hirsel launcher run`\n";
+
+/// One parameter of main that the run cannot grant, by its index.
+pub(crate) enum Missing {
+    /// The run's configuration has no grant for it.
+    Grant(usize),
+    /// Its Secret grant's source is missing, unreadable or empty: the
+    /// refusal names that environment variable or file.
+    Secret(usize, Box<str>),
+    /// Its grant needs a launcher service the run was not given.
+    Launcher(usize, LauncherService),
+}
+
+/// The launcher services a run was given, and which grants need them (LAUNCH).
+pub(crate) struct Services {
+    /// The launcher sent the resolver channel.
+    pub resolver: bool,
+    /// The run's Net rules resolve names.
+    pub resolves: bool,
+    /// A Cred grant may resolve its STS host (not an install or prepare run).
+    pub cred: bool,
+    /// The compiler worker was designated, or the build has no Compiler grant.
+    pub compiler: bool,
+    /// The launcher passed the platform host's `places` stream.
+    pub places: bool,
+}
+
+impl Services {
+    /// The launcher service grant `i` of `kind` needs and was not given.
+    /// `cred` is a Cred grant's operations and source.
+    fn missing(
+        &self,
+        i: usize,
+        kind: u8,
+        cred: Option<(&crate::cred::GrantOperations, &[u8])>,
+    ) -> Option<Missing> {
+        let needs_resolver = match kind {
+            NET => self.resolves,
+            CRED => self.cred && cred.is_some_and(|(ops, source)| (ops.needs_resolver)(source)),
+            COMPILER if !self.compiler => {
+                return Some(Missing::Launcher(i, LauncherService::Compiler));
+            }
+            PLACES | SEED if !self.places => {
+                return Some(Missing::Launcher(i, LauncherService::Places));
+            }
+            _ => false,
+        };
+        (needs_resolver && !self.resolver)
+            .then_some(Missing::Launcher(i, LauncherService::Resolver))
+    }
+
+    /// Binds main's Secret and Cred grants and lists, in parameter order, each
+    /// grant the run cannot give.
+    ///
+    /// # Safety
+    /// `requirements` are `input`'s, and its grant records are the linked ones.
+    pub(super) unsafe fn bind(
+        &self,
+        input: &OsConfig,
+        requirements: &[Requirement],
+        secrets: &mut Bindings<crate::secret::Granted>,
+        creds: &mut Bindings<crate::cred::Granted>,
+    ) -> Vec<Missing> {
+        let mut unread = Vec::new();
+        for (i, requirement) in requirements.iter().enumerate() {
+            let cred = if requirement.kind == CRED && requirement.index < input.cred_grants_len {
+                // SAFETY: the linked Cred operations, and a record bounds-checked
+                // against the linked Cred records.
+                let record = unsafe { &*input.cred_grants.add(requirement.index) };
+                unsafe { input.cred_ops.as_ref() }.map(|ops| (ops, unsafe { bytes(record[1]) }))
+            } else {
+                None
+            };
+            if let Some(missing) = self.missing(i, requirement.kind, cred) {
+                unread.push(missing);
+                continue;
+            }
+            // SAFETY: bind_record bounds-checks each linked record.
+            let binding = unsafe {
+                match requirement.kind {
+                    SECRET => bind_record(
+                        input.secret_ops.as_ref().map(|ops| ops.bind),
+                        input.secret_grants,
+                        input.secret_grants_len,
+                        requirement.index,
+                        secrets,
+                    ),
+                    CRED => bind_record(
+                        input.cred_ops.as_ref().map(|ops| ops.bind),
+                        input.cred_grants,
+                        input.cred_grants_len,
+                        requirement.index,
+                        creds,
+                    ),
+                    _ => continue,
+                }
+            };
+            if let Err(detail) = binding {
+                unread.push(Missing::unbound(i, detail));
+            }
+        }
+        unread
+    }
+}
+
+impl Missing {
+    /// A grant the binding refused, with its Secret source's refusal if any.
+    pub(crate) fn unbound(index: usize, detail: Option<Box<str>>) -> Self {
+        match detail {
+            Some(detail) => Self::Secret(index, detail),
+            None => Self::Grant(index),
+        }
+    }
+
+    fn index(&self) -> usize {
+        match self {
+            Self::Grant(index) | Self::Secret(index, _) | Self::Launcher(index, _) => *index,
+        }
+    }
+}
+impl From<io::Error> for StartupError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+impl StartupError {
+    pub(crate) fn path_grant(grant: &str, path: &Path, error: io::Error) -> Self {
+        Self::PathGrant(
+            path_grant_refusal(grant, path, Path::new(""), &error),
+            error,
+        )
+    }
+
+    /// The kind of the error `into_io` gives.
+    pub(super) fn kind(&self) -> io::ErrorKind {
+        match self {
+            Self::Io(error)
+            | Self::PathGrant(_, error)
+            | Self::UnsupportedHostOpenat2(error)
+            | Self::UnixProbe(error) => error.kind(),
+            Self::Exec(_) | Self::Xdg(_) | Self::Malformed(..) => io::ErrorKind::Other,
+            Self::NonUtf8Arg(_) => io::ErrorKind::InvalidData,
+            Self::Missing(_)
+            | Self::NetRules
+            | Self::EnvPatterns
+            | Self::EnvSecretOverlap(_)
+            | Self::DirSecretOverlap(..) => io::ErrorKind::PermissionDenied,
+        }
+    }
+
+    pub(super) fn into_io(self) -> io::Error {
+        match self {
+            Self::Io(error)
+            | Self::PathGrant(_, error)
+            | Self::UnsupportedHostOpenat2(error)
+            | Self::UnixProbe(error) => error,
+            Self::Exec(reason) | Self::Xdg(reason) => io::Error::other(reason),
+            Self::Malformed(_, detail) => io::Error::other(detail),
+            Self::NonUtf8Arg(_) => io::Error::from_raw_os_error(libc::EILSEQ),
+            Self::Missing(_)
+            | Self::NetRules
+            | Self::EnvPatterns
+            | Self::EnvSecretOverlap(_)
+            | Self::DirSecretOverlap(..) => io::Error::from_raw_os_error(libc::EACCES),
+        }
+    }
+}
+
+pub unsafe fn report_startup(error: StartupError, stderr: i32, names: *const View) {
+    let mut line = b"not started: ".to_vec();
+    match error {
+        StartupError::UnixProbe(error) => {
+            line.extend_from_slice(format!("{error}\n").as_bytes());
+        }
+        StartupError::NetRules => {
+            line.extend_from_slice(b"Net requires --grant ");
+            line.extend_from_slice(hirsel_core_net::RULE_SYNTAX.as_bytes());
+            line.push(b'\n');
+        }
+        StartupError::EnvPatterns => {
+            line.extend_from_slice(hirsel_core_net::EnvPatterns::SYNTAX.as_bytes());
+            line.push(b'\n');
+        }
+        StartupError::EnvSecretOverlap(name) => {
+            line.extend_from_slice(
+                format!("Env grant covers Secret source variable {name:?}\n").as_bytes(),
+            );
+        }
+        StartupError::DirSecretOverlap(dir, source) => {
+            line.extend_from_slice(
+                format!("Dir grant {dir:?} exposes Secret source file {source:?}\n").as_bytes(),
+            );
+        }
+        StartupError::Missing(missing) => {
+            // One line per missing grant, each with the `not started: ` prefix.
+            line.clear();
+            for missing in missing {
+                line.extend_from_slice(b"not started: grant `");
+                // SAFETY: emitter supplies one valid UTF-8 name per main parameter.
+                line.extend_from_slice(unsafe { bytes(*names.add(missing.index())) });
+                line.push(b'`');
+                match missing {
+                    Missing::Grant(_) => {
+                        line.extend_from_slice(b" is not in the run's configuration")
+                    }
+                    Missing::Secret(_, detail) => {
+                        line.push(b' ');
+                        line.extend_from_slice(detail.as_bytes());
+                    }
+                    Missing::Launcher(_, service) => {
+                        line.extend_from_slice(b" needs the launcher's ");
+                        line.extend_from_slice(service.noun().as_bytes());
+                        line.extend_from_slice(service.remedy().as_bytes());
+                        continue;
+                    }
+                }
+                line.push(b'\n');
+            }
+        }
+        StartupError::Malformed(service, detail) => {
+            line.extend_from_slice(
+                format!(
+                    "the launcher's {} is malformed: {detail}{}",
+                    service.noun(),
+                    service.remedy()
+                )
+                .as_bytes(),
+            );
+        }
+        StartupError::UnsupportedHostOpenat2(_) => {
+            line.extend_from_slice(
+                b"Dir requires openat2 (Linux 5.6 or later, permitted by the sandbox)\n",
+            );
+        }
+        StartupError::Exec(reason)
+        | StartupError::Xdg(reason)
+        | StartupError::PathGrant(reason, _) => {
+            line.extend_from_slice(reason.as_bytes());
+            line.push(b'\n');
+        }
+        StartupError::NonUtf8Arg(n) => {
+            line.extend_from_slice(format!("argument {n} is not valid UTF-8\n").as_bytes());
+        }
+        StartupError::Io(error) => {
+            line.extend_from_slice(
+                format!("host grants could not be configured: {error}\n").as_bytes(),
+            );
+        }
+    }
+    // SAFETY: the configured diagnostic fd and line live through this write.
+    unsafe { crate::os::diagnostic(stderr, line.as_ptr(), line.len()) };
+}
+/// Own the descriptor a launch passed for an inherited slot, and keep it from
+/// the run's children. A slot the launch did not pass is EBADF.
+/// Receives the launcher's `places` stream. The driver links these operations
+/// only into a build with a Places or Seed grant.
+pub struct PlacesOperations {
+    pub(crate) receive: fn(&[Requirement]) -> Result<Option<OwnedFd>, StartupError>,
+    /// Starts the client over the received stream.
+    pub(crate) start: fn(OwnedFd, &[Requirement]) -> Result<crate::places::Started, &'static str>,
+}
+
+#[unsafe(no_mangle)]
+pub static hirsel_core_os_places_ops: PlacesOperations = PlacesOperations {
+    receive: receive_places,
+    start: crate::places::start,
+};
+
+/// A build without a Places or Seed grant refuses a `places` carrier.
+pub(crate) fn refuse_unused_places() -> Result<Option<OwnedFd>, StartupError> {
+    match std::env::var_os(hirsel_core_ids::launch::PLACES_ENV) {
+        Some(_) => Err(unused_places()),
+        None => Ok(None),
+    }
+}
+
+fn unused_places() -> StartupError {
+    StartupError::Malformed(
+        LauncherService::Places,
+        "HIRSEL_PLACES is set, but this program has no grant that uses it",
+    )
+}
+
+/// The launcher's `places` stream (`HIRSEL_PLACES`), taken only for a run
+/// whose grants use it. A present but malformed carrier refuses startup.
+fn receive_places(requirements: &[Requirement]) -> Result<Option<OwnedFd>, StartupError> {
+    let Some(value) = std::env::var_os(hirsel_core_ids::launch::PLACES_ENV) else {
+        return Ok(None);
+    };
+    let malformed = |detail| StartupError::Malformed(LauncherService::Places, detail);
+    if !requirements.iter().any(|r| matches!(r.kind, PLACES | SEED)) {
+        return Err(unused_places());
+    }
+    let fd = value
+        .to_str()
+        .filter(|text| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|text| text.parse::<i32>().ok())
+        .ok_or_else(|| malformed("HIRSEL_PLACES is not a descriptor number"))?;
+    // SAFETY: F_GETFD only reads the descriptor's flags.
+    if unsafe { libc::fcntl(fd, libc::F_GETFD) } < 0 {
+        return Err(malformed("the places descriptor is not open"));
+    }
+    let stream = std::os::unix::net::UnixStream::from(take_inherited(fd)?);
+    if !crate::host::resolver::stream_socket(&stream) {
+        return Err(malformed(
+            "the places descriptor is not a Unix stream socket",
+        ));
+    }
+    Ok(Some(stream.into()))
+}
+
+pub fn take_inherited(fd: i32) -> io::Result<OwnedFd> {
+    // SAFETY: fcntl only marks the descriptor; ownership is taken once it is known open.
+    if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the launch transferred this slot's descriptor to the run.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+#[derive(Default)]
+pub(crate) struct DirectorySlots {
+    pub(super) handles: Vec<u64>,
+    pub(super) finish: Option<Box<dyn FnOnce(&mut super::OsProcess) -> Result<(), StartupError>>>,
+}
+
+/// Open the launcher's directory slots, preserving deferred creation until
+/// all grant requirements and the first open directory probe have succeeded.
+/// A relative designation resolves in `workdir`; without one it resolves in
+/// the process's working directory.
+/// # Safety
+/// The launcher pins the configuration and all regular slot views through startup.
+pub(crate) unsafe fn open_slots(
+    os: &mut OsProvider,
+    input: &super::OsConfig,
+    inherited: bool,
+    isolated: Option<&std::path::Path>,
+    workdir: Option<BorrowedFd<'_>>,
+) -> Result<DirectorySlots, StartupError> {
+    let mut slots = DirectorySlots::default();
+    let isolated_handle = isolated
+        .map(|path| os.grant(path).map_err(|error| directory_error(path, error)))
+        .transpose()?;
+    let secret_sources = (0..input.secret_grants_len)
+        .filter_map(|i| {
+            // SAFETY: the launcher pins every Secret grant record through startup.
+            let source = std::str::from_utf8(unsafe { bytes((*input.secret_grants.add(i))[1]) });
+            match hirsel_core_net::SecretSource::parse(source.ok()?)? {
+                hirsel_core_net::SecretSource::File(path)
+                | hirsel_core_net::SecretSource::Dotenv { path, .. } => {
+                    directory_grant::secret_source_chain(Path::new(path)).map(|chain| (path, chain))
+                }
+                hirsel_core_net::SecretSource::Env(_) => None,
+            }
+        })
+        .collect::<Vec<_>>();
+    let (secret_paths, secret_sources): (Vec<_>, Vec<_>) = secret_sources.into_iter().unzip();
+    // A Dir root that is a Secret's source file or above it would hand the
+    // program the Secret's bytes.
+    let exposes = |fd: &OwnedFd, path: &Path| {
+        use std::os::fd::AsRawFd;
+        match directory_grant::exposed_secret(fd.as_raw_fd(), &secret_sources) {
+            Ok(None) => Ok(()),
+            Ok(Some(secret)) => Err(StartupError::DirSecretOverlap(
+                path.display().to_string(),
+                secret_paths[secret].to_owned(),
+            )),
+            Err(error) => Err(directory_error(path, error)),
+        }
+    };
+    let mut pending = Vec::new();
+    for index in 0..input.directories_len {
+        let slot = if index == 0 && inherited {
+            hirsel_rt_kernel::host::sys::INHERITED_STORE
+        } else {
+            // SAFETY: this index names one pinned directory view.
+            unsafe { bytes(*input.directories.add(index)) }
+        };
+        let (slot, rights) = match slot.strip_prefix(READ_ONLY_DIR_PREFIX.as_bytes()) {
+            Some(path) => (path, DIR_READ_ONLY),
+            None => (slot, 0),
+        };
+        let handle = if let Some(handle) = isolated_handle {
+            handle | rights
+        } else if slot == INHERITED_SLOT.as_bytes() {
+            let fd = FIRST_INHERITED_FD + index as i32;
+            let path = PathBuf::from(format!("/dev/fd/{fd}"));
+            let dir = take_inherited(fd).map_err(|error| directory_error(&path, error))?;
+            exposes(&dir, &path)?;
+            os.adopt(dir)
+                .map_err(|error| directory_error(&path, error))?
+                | rights
+        } else if rights != 0 {
+            let path = Path::new(std::ffi::OsStr::from_bytes(slot));
+            let fd = directory_grant::open_in(workdir, path)
+                .map_err(|error| read_only_error(path, error))?;
+            exposes(&fd, path)?;
+            os.adopt(fd).map_err(|error| directory_error(path, error))? | rights
+        } else {
+            let path = resolve_directory(slot)?;
+            match Directory::prepare_in(workdir, &path)
+                .map_err(|error| directory_error(&path, error))?
+            {
+                Directory::Open(fd) => {
+                    exposes(&fd, &path)?;
+                    os.adopt(fd)
+                        .map_err(|error| directory_error(&path, error))?
+                }
+                Directory::Missing { parent, names } => {
+                    let handle = os
+                        .adopt(parent)
+                        .map_err(|error| directory_error(&path, error))?;
+                    pending.push((handle, path, names));
+                    handle
+                }
+            }
+        };
+        slots.handles.push(handle);
+    }
+    if !pending.is_empty() {
+        slots.finish = Some(Box::new(move |process| {
+            let os = process.os.as_mut().unwrap();
+            for (handle, path, names) in pending {
+                os.create_directory(handle, names)
+                    .map_err(|error| directory_error(&path, error))?;
+            }
+            Ok(())
+        }));
+    }
+    Ok(slots)
+}
+
+pub(crate) fn host_scratch(os: &mut OsProvider, path: &Path) -> io::Result<u64> {
+    if !path.is_absolute() {
+        return Err(io::Error::from_raw_os_error(libc::EINVAL));
+    }
+    os.grant(path)
+}
+
+fn directory_error(path: &Path, error: io::Error) -> StartupError {
+    StartupError::path_grant("directory grant", path, error)
+}
+
+fn read_only_error(path: &Path, error: io::Error) -> StartupError {
+    if error.kind() == io::ErrorKind::NotFound {
+        let reason = path_grant_refusal(
+            "directory grant",
+            path,
+            Path::new(""),
+            "directory does not exist. Create it before starting the program.",
+        );
+        StartupError::PathGrant(reason, error)
+    } else {
+        directory_error(path, error)
+    }
+}
+
+fn resolve_directory(slot: &[u8]) -> Result<PathBuf, StartupError> {
+    let Some(xdg) = xdg_slot(slot) else {
+        return Ok(Path::new(std::ffi::OsStr::from_bytes(slot)).to_owned());
+    };
+    let xdg = xdg.map_err(|()| {
+        StartupError::Xdg("a launcher-resolved directory grant names no known form".into())
+    })?;
+    let (_, variable, default) = XDG_FORMS[xdg.form];
+    let absolute = |name: &str| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    let base = absolute(variable)
+        .or_else(|| absolute("HOME").map(|home| home.join(default)))
+        .ok_or_else(|| {
+            StartupError::Xdg(format!(
+                "directory grant `{xdg}` needs ${variable} or $HOME set to an absolute path"
+            ))
+        })?;
+    Ok(base.join(xdg.app))
+}
+
+impl super::OsProcess {
+    /// Bind parameters and report every missing grant in declaration order.
+    pub(super) fn bind_parameters(
+        &mut self,
+        requirements: &[super::Requirement],
+        unread: Vec<Missing>,
+        describe_mode: bool,
+    ) -> Result<(), StartupError> {
+        let mut unread = unread.into_iter().peekable();
+        let mut missing = Vec::new();
+        for (n, requirement) in requirements.iter().enumerate() {
+            if let Some(refusal) = unread.next_if(|refusal| refusal.index() == n) {
+                missing.push(refusal);
+                continue;
+            }
+            // A describe child has no pool. A metadata index is not a Loader handle.
+            if describe_mode && requirement.kind == super::LOADER {
+                self.grants.push(0);
+                continue;
+            }
+            // SAFETY: the process owns the live capability table in its config.
+            match unsafe {
+                super::hirsel_core_entry_grant(&self.config, requirement.kind, requirement.index)
+            } {
+                // A previous unread record can shift a later Cred or Secret's ordinal.
+                0 if !describe_mode && matches!(requirement.kind, SECRET | CRED) => {}
+                0 => missing.push(Missing::Grant(n)),
+                handle => self.grants.push(handle),
+            }
+        }
+        if !missing.is_empty() {
+            return Err(StartupError::Missing(missing));
+        }
+        Ok(())
+    }
+}
+
+/// The launcher pins the records, including the extent of every view, until
+/// startup returns. The selected grant may supply a specific refusal.
+pub(super) unsafe fn bind_record<T>(
+    bind: Option<BindRecord<T>>,
+    records: *const [View; 3],
+    len: usize,
+    index: usize,
+    bindings: &mut Bindings<T>,
+) -> Result<(), Option<Box<str>>> {
+    let Some(bind) = bind.filter(|_| index < len) else {
+        return Err(None);
+    };
+    // SAFETY: the matching bounds check covers this pinned linker record.
+    let parts = unsafe { (*records.add(index)).map(|view| bytes(view)) };
+    bind(bindings, parts, index as u64)
+}
+
+/// The loader owns the binding's storage. Handles are published after all
+/// bindings have been read, so their addresses stay valid until run close.
+pub(crate) struct Bindings<T>(Option<hirsel_rt_kernel::installed::Installed<Vec<T>>>);
+
+impl<T> Bindings<T> {
+    pub(crate) fn add(&mut self, value: Option<T>) -> bool {
+        let Some(value) = value else {
+            return false;
+        };
+        self.0
+            .get_or_insert_with(|| hirsel_rt_kernel::installed::Installed::new(Vec::new()))
+            .push(value);
+        true
+    }
+
+    pub(super) fn publish(&self, metadata: &mut Vec<Grant>, kind: u8, provider: *const Provider) {
+        let Some(values) = &self.0 else {
+            return;
+        };
+        metadata.reserve(values.len());
+        for grant in values.iter() {
+            metadata.push(Grant {
+                kind,
+                provider,
+                handle: std::ptr::from_ref(grant) as u64,
+                terminal: false,
+            });
+        }
+    }
+}
+
+pub(crate) type BindRecord<T> =
+    fn(&mut Bindings<T>, [&[u8]; 3], u64) -> Result<(), Option<Box<str>>>;
+
+impl<T> Default for Bindings<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+pub fn duplicate(fd: i32) -> io::Result<OwnedFd> {
+    // SAFETY: fcntl checks the external descriptor and transfers a fresh duplicate.
+    let raw = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
+    if raw < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(unsafe { OwnedFd::from_raw_fd(raw) })
+    }
+}
+/// A missing inherited standard stream is a closed stream. An invalid
+/// descriptor supplied in its place is a startup error.
+pub fn duplicate_stream(fd: i32, inherited_fd: i32) -> io::Result<Option<OwnedFd>> {
+    match duplicate(fd) {
+        Ok(owned) => Ok(Some(owned)),
+        Err(error) if fd == inherited_fd && error.raw_os_error() == Some(libc::EBADF) => Ok(None),
+        Err(error) => Err(error),
+    }
+}

@@ -1,5 +1,5 @@
 use super::{Inner, empty_buffer, failed, request, sink};
-use crate::provider::{CLOSE, OPEN, READ_AT, WRITE};
+use hirsel_rt_host::provider::{CLOSE, OPEN, READ_AT, WRITE};
 use hirsel_rt_kernel::provider::{Buffer, IoError};
 use std::ptr;
 

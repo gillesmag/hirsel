@@ -1,4 +1,5 @@
 use super::*;
+use hirsel_rt_host::entry::hirsel_core_launch_word;
 
 pub(in crate::tape) fn check_launch_replay() {
     #[derive(Debug, PartialEq)]
@@ -19,7 +20,7 @@ pub(in crate::tape) fn check_launch_replay() {
     unsafe extern "C" fn entry(context: *mut Context, _: *const Config, _: *mut MainResult) -> u8 {
         // SAFETY: process startup pins the context and launch views through entry.
         unsafe {
-            let word = |field, index| process::hirsel_core_launch_word(context, field, index);
+            let word = |field, index| hirsel_core_launch_word(context, field, index);
             let mut target = empty_buffer();
             process::hirsel_core_launch_target(context, &mut target);
             let snapshot = Snapshot {

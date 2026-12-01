@@ -2,8 +2,8 @@
 //! switched to an edited release by its resident Runner (packing.md, "The host
 //! asks the resident Runner for the switch with two frames").
 use super::*;
-use hirsel_core_rt::entry::{ExecutionGrants, ExecutionScope, ServingScope};
 use hirsel_pack::packed_place::{PackedImage, PackedSlot, serving_launch};
+use hirsel_rt_host::entry::{ExecutionGrants, ExecutionScope, ServingScope};
 use hirsel_rt_kernel::run_stop::ContainedWorker;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;

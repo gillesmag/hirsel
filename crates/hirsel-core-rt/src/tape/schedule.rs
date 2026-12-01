@@ -353,7 +353,8 @@ impl Hooks for TapeHooks {
         // A narrowed Net is a Net grant of its own: a value that carries it
         // snapshots its rules (docs/recording.md, "Snapshots"), on replay as
         // when recorded.
-        let net = super::units::item_grants::CrossGrant::granted(crate::entry::NET, vec![]);
+        let net =
+            super::units::item_grants::CrossGrant::granted(hirsel_rt_host::entry::NET, vec![]);
         live.grants.insert(ordinal, net);
         live.objects.push(Object {
             inner,

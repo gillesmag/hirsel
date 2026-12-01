@@ -1,13 +1,15 @@
 use super::*;
 use crate::{
-    entry::{CLOCK, hirsel_core_capability_provider},
-    host_file,
     process::hirsel_core_run,
     provide::{
         first_channel_arm, hirsel_core_clock_advance_to, hirsel_core_clock_idle,
         hirsel_core_provide_clock,
     },
     tasks_tests::{layout, value},
+};
+use hirsel_rt_host::{
+    entry::{CLOCK, hirsel_core_capability_provider},
+    host_file,
 };
 use hirsel_rt_kernel::tasks::channel_deadline_registered;
 use hirsel_rt_kernel::{
@@ -112,7 +114,7 @@ unsafe fn expect(
         assert!((*rx).receive_waiters.is_empty());
         if let Some(clock) = hirsel_rt_kernel::tasks::channel_clock::of(
             &*hirsel_core_capability_provider(context, clock),
-            crate::entry::hirsel_core_capability_handle(context, clock),
+            hirsel_rt_host::entry::hirsel_core_capability_handle(context, clock),
         ) {
             assert!(first_channel_arm(clock).is_none());
         }
@@ -179,7 +181,7 @@ unsafe extern "C" fn run(context: *mut Context, config: *const Config, _: *mut M
         assert!((*q.receiver).receive_waiters.is_empty());
         let clock_cell = hirsel_rt_kernel::tasks::channel_clock::of(
             &*hirsel_core_capability_provider(context, clock.value),
-            crate::entry::hirsel_core_capability_handle(context, clock.value),
+            hirsel_rt_host::entry::hirsel_core_capability_handle(context, clock.value),
         )
         .unwrap();
         assert!(
@@ -218,10 +220,10 @@ unsafe extern "C" fn run(context: *mut Context, config: *const Config, _: *mut M
         host_file::hirsel_core_hostfile_drop(context, clock.written);
 
         let q = hirsel_core_channel_new(context, 1, crate::tasks_tests::value::<u64>(8), 0);
-        let host = crate::entry::hirsel_core_entry_grant(config, CLOCK, 0);
-        let start = crate::host_ops::hirsel_core_host_clock(
+        let host = hirsel_rt_host::entry::hirsel_core_entry_grant(config, CLOCK, 0);
+        let start = hirsel_rt_host::host_ops::hirsel_core_host_clock(
             context,
-            crate::provider::MONO_NS,
+            hirsel_rt_host::provider::MONO_NS,
             host,
             ptr::null_mut(),
             0,
@@ -244,7 +246,7 @@ unsafe extern "C" fn run(context: *mut Context, config: *const Config, _: *mut M
 #[test]
 fn receive_until() {
     let fd = || std::fs::File::open("/dev/null").unwrap().into();
-    let mut os = crate::os::OsProvider::new(fd(), fd());
+    let mut os = hirsel_rt_host::os::OsProvider::new(fd(), fd());
     let provider = os.provider();
     let grant = Grant {
         kind: CLOCK,

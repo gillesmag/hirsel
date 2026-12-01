@@ -1,18 +1,20 @@
 //! Installed Store retain receiver. Candidate bytes end at CAC-2, before any
 //! Store open or guest argument construction.
 #![doc(hidden)]
+// The host adapters reach the runtime through its link contracts.
+extern crate hirsel_core_rt as _;
 pub(crate) mod layout;
 pub mod protocol;
 use crate::code_admission::{AdmittedPublication, admit_publication};
 use hirsel_core_layout::{abi_layout::NATIVE_PLAIN, charge};
-use hirsel_core_rt::entry::CLOCK;
-use hirsel_core_rt::entry::DIR;
-use hirsel_core_rt::entry::OsConfig;
-use hirsel_core_rt::entry::RANDOM;
-use hirsel_core_rt::entry::TASKS;
-use hirsel_core_rt::entry::hirsel_core_entry_grant;
-use hirsel_core_rt::entry::hirsel_core_os_run;
 use hirsel_pkg::publication_closure::Key;
+use hirsel_rt_host::entry::CLOCK;
+use hirsel_rt_host::entry::DIR;
+use hirsel_rt_host::entry::OsConfig;
+use hirsel_rt_host::entry::RANDOM;
+use hirsel_rt_host::entry::TASKS;
+use hirsel_rt_host::entry::hirsel_core_entry_grant;
+use hirsel_rt_host::entry::hirsel_core_os_run;
 use hirsel_rt_kernel::Context;
 use hirsel_rt_kernel::object_abi::hirsel_core_alloc;
 use hirsel_rt_kernel::object_abi::hirsel_core_free;

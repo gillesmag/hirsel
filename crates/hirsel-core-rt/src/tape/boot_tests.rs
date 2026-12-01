@@ -25,11 +25,11 @@ fn boot_clock_readings_replay_exactly() {
             }
             Provider {
                 state: (self as *mut Self).cast(),
-                wait: crate::provider::immediate::wait,
+                wait: hirsel_rt_host::provider::immediate::wait,
                 issue,
-                resume: crate::provider::immediate::resume,
-                abort: crate::provider::immediate::abort,
-                deliver: crate::provider::deliver,
+                resume: hirsel_rt_host::provider::immediate::resume,
+                abort: hirsel_rt_host::provider::immediate::abort,
+                deliver: hirsel_rt_host::provider::deliver,
             }
         }
     }
@@ -50,7 +50,7 @@ fn boot_clock_readings_replay_exactly() {
     }
     .unwrap();
     let clock = tape
-        .on_tape(crate::entry::CLOCK, (boots.provider(), 0))
+        .on_tape(hirsel_rt_host::entry::CLOCK, (boots.provider(), 0))
         .unwrap();
     let recorded = [plain(clock, BOOT_NS, 0, &[]), plain(clock, BOOT_NS, 0, &[])];
     tape.end(&Ending::returned(&[])).unwrap();
@@ -75,7 +75,7 @@ fn boot_clock_readings_replay_exactly() {
     }
     .unwrap();
     let clock = tape
-        .on_tape(crate::entry::CLOCK, (host.provider(), 0))
+        .on_tape(hirsel_rt_host::entry::CLOCK, (host.provider(), 0))
         .unwrap();
     let replayed = [plain(clock, BOOT_NS, 0, &[]), plain(clock, BOOT_NS, 0, &[])];
     assert_eq!(replayed, recorded);

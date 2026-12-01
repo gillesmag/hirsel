@@ -41,7 +41,7 @@ pub enum ActivationError {
 }
 
 /// Entry points resolved while the installation pins the image.
-pub(super) use hirsel_core_rt::runner_bindings::Adapters;
+pub(super) use hirsel_rt_host::runner_bindings::Adapters;
 
 /// One registration, in the order the Place made it.
 #[derive(Clone, Debug, Eq, PartialEq)]

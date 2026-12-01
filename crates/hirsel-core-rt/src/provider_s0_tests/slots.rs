@@ -1,7 +1,7 @@
 //! Owned host-file words across slot reuse.
 use super::answers::{done0, never, ready};
 use super::{Cb, FILE_SITE, READ, Rec, request, run};
-use crate::host_file;
+use hirsel_rt_host::host_file;
 use hirsel_rt_kernel::Context;
 
 /// A word withdrawn while the program still holds it (MEM-24) keeps
@@ -13,10 +13,10 @@ fn s0_withdrawn_word_never_reaches_the_file_that_reuses_its_slot() {
     unsafe fn body(context: *mut Context, rec: *mut Rec) {
         unsafe {
             let registry = &(*host_file::files(context)).registry;
-            let old = registry.held((*rec).provider(), 5, crate::provider::CLOSE);
+            let old = registry.held((*rec).provider(), 5, hirsel_rt_host::provider::CLOSE);
             registry.cell_words(0, old).retire();
             let mut other = Rec::new(ready, done0, never);
-            let new = registry.held(other.provider(), 6, crate::provider::CLOSE);
+            let new = registry.held(other.provider(), 6, hirsel_rt_host::provider::CLOSE);
             assert_ne!(old, new);
             for (word, site) in [(old, FILE_SITE), (new, FILE_SITE + 1)] {
                 let mut byte = 0u8;

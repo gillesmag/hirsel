@@ -11,8 +11,7 @@ mod net;
 pub(crate) mod payload;
 mod quiet;
 use calls::{Calls, PortCall};
-use cells::{Cells, WITHDRAWN, cell, live};
-pub(crate) use cells::{RETIRED, pinned};
+use cells::{Cells, cell, live};
 use hirsel_rt_kernel::{readiness, run_stop, tasks};
 use quiet::{IDLE, SERVERS, register};
 use wake::{ready_all, ready_servers};
@@ -20,15 +19,6 @@ pub(crate) mod random;
 mod replies;
 pub(crate) mod udp;
 mod wake;
-use crate::unix_net::{
-    SERVED_DATAGRAM_RECV, SERVED_UNIX_LISTEN, UnixField, UnixHandle, UnixOperation, UnixReply,
-    UnixRequest,
-};
-use crate::{
-    exec_runtime::{Call, ProcCall, SpawnCall},
-    host_file,
-    provider::*,
-};
 #[cfg(all(test, feature = "record"))]
 pub(crate) use clock::next_call_id;
 use clock::{ClockCell, call_until, deadline};
@@ -40,20 +30,24 @@ use hirsel_core_net::{
     exec::{ExecRules, served as exec},
     random_stream::RandomStream,
 };
+use hirsel_rt_host::unix_net::{
+    SERVED_DATAGRAM_RECV, SERVED_UNIX_LISTEN, UnixField, UnixHandle, UnixOperation, UnixReply,
+    UnixRequest,
+};
+use hirsel_rt_host::{
+    exec_runtime::{Call, ProcCall, SpawnCall},
+    host_file,
+    provider::*,
+};
 use hirsel_rt_kernel::provider::deadline::{DeadlineSite, Due, retire_deadline};
 use hirsel_rt_kernel::{Context, cause, causes, cell::owns, provider::*};
 use net::net_port;
-pub(crate) use net::{
-    exec_port, grant_child, grant_live, join_socket, port_denials, release_socket, served_rules,
-    socket_live, split_socket, track_derived_word,
-};
 use replies::{answer, unix_reply};
 use std::{
     collections::BTreeMap,
     ptr,
     sync::{Mutex, MutexGuard, OnceLock},
 };
-pub(crate) use udp::release_udp;
 enum Cell {
     Clock(Mutex<ClockCell>),
     Random(Mutex<RandomStream>),
@@ -76,7 +70,7 @@ struct Port {
     grants: std::collections::BTreeSet<u64>,
     first_call: u64,
     derived_words: Vec<host_file::CellWords>,
-    denials: crate::net::Counts,
+    denials: hirsel_rt_host::net::Counts,
     /// Cleaning the `Served` end seals the port: every unsettled and later
     /// call completes as `sealed` answers.
     sealed: bool,
@@ -98,7 +92,7 @@ struct Port {
     /// A Net port's caller socket and listener keys (direction bits clear)
     /// and the server ids they name (NOTES 31).
     keys: BTreeMap<u64, u64>,
-    udp_retired: BTreeMap<u64, crate::udp_net::served::Retirement>,
+    udp_retired: BTreeMap<u64, hirsel_rt_host::udp_net::served::Retirement>,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -200,8 +194,6 @@ const R_ACCEPTED: u64 = 19;
 /// band with bit 33 set, so they never meet a registry key (generation 1 and
 /// up) or a model key (small and sequential). Allocated once per run (NOTES 31).
 const PORT_KEYS: u64 = 1 << 33;
-/// Root designations are distinct from derived object keys and aligned rule pointers.
-pub(crate) const PORT_ROOT: u64 = 1 << 63;
 
 enum Queued {
     Call(u64),
@@ -232,7 +224,7 @@ fn is_notice(vocab: Vocab, op: u64) -> bool {
 impl Port {
     fn closed_for(&self, op: u64) -> Outcome {
         if self.vocab == Vocab::Exec && exec::exec_error_op(op) {
-            crate::exec_runtime::failure(4, 0)
+            hirsel_rt_host::exec_runtime::failure(4, 0)
         } else {
             self.closed
         }
@@ -382,7 +374,7 @@ impl Port {
             }
             RECV_BOUNDED | SEND_PAIR => {
                 // SAFETY: the pipe I/O adapter pins its request and any tail.
-                let net = unsafe { &*request.path.cast::<crate::net::NetworkRequest>() };
+                let net = unsafe { &*request.path.cast::<hirsel_rt_host::net::NetworkRequest>() };
                 if request.operation == RECV_BOUNDED {
                     let id = self.socket(request.handle, Kind::PipeRead)?;
                     let room = b.capacity.saturating_sub(b.len) as u64;
@@ -512,10 +504,10 @@ unsafe fn field_bytes<'a>(vocab: Vocab, call: &PortCall, field: u64) -> &'a [u8]
         }
         match (vocab, call.words[0], field) {
             (Vocab::Stream, 0, 0) => buffer,
-            (Vocab::Net, NET_RESOLVE, 0) => {
-                crate::tls::bytes(&(*r.path.cast::<crate::resolve::ResolveRequest>()).raw_name)
-            }
-            (Vocab::Net, udp::SEND, _) => crate::udp_net::served::payload(r, field),
+            (Vocab::Net, NET_RESOLVE, 0) => hirsel_rt_host::tls::bytes(
+                &(*r.path.cast::<hirsel_rt_host::resolve::ResolveRequest>()).raw_name,
+            ),
+            (Vocab::Net, udp::SEND, _) => hirsel_rt_host::udp_net::served::payload(r, field),
             (Vocab::Exec, exec::SPAWN, _) => {
                 let call = &(*r.path.cast::<Call<SpawnCall>>()).data;
                 match field {
@@ -529,24 +521,28 @@ unsafe fn field_bytes<'a>(vocab: Vocab, call: &PortCall, field: u64) -> &'a [u8]
             }
             (Vocab::Exec, exec::SEND, 1) | (Vocab::Net, NET_SEND | NET_SEND_SECRET, 1) => buffer,
             (Vocab::Exec, exec::SEND, 2) | (Vocab::Net, NET_SEND | NET_SEND_SECRET, 2) => {
-                let n = &*r.path.cast::<crate::net::NetworkRequest>();
+                let n = &*r.path.cast::<hirsel_rt_host::net::NetworkRequest>();
                 request_bytes((*n.send_tail).data, (*n.send_tail).len)
             }
             // A handshake's canonical name and its offer as ALPN wire
             // bytes (NOTES 32).
-            (Vocab::Net, NET_HANDSHAKE, 1) => {
-                crate::tls::view_bytes(&(*r.path.cast::<crate::tls::TlsRequest>()).name)
-            }
-            (Vocab::Net, NET_HANDSHAKE, 2) => {
-                crate::tls::view_bytes(&(*r.path.cast::<crate::tls::TlsRequest>()).alpn)
-            }
+            (Vocab::Net, NET_HANDSHAKE, 1) => hirsel_rt_host::tls::view_bytes(
+                &(*r.path.cast::<hirsel_rt_host::tls::TlsRequest>()).name,
+            ),
+            (Vocab::Net, NET_HANDSHAKE, 2) => hirsel_rt_host::tls::view_bytes(
+                &(*r.path.cast::<hirsel_rt_host::tls::TlsRequest>()).alpn,
+            ),
             // A server handshake's chain run and its ALPN wire bytes; the
             // key stays with the run (TLS-9).
-            (Vocab::Net, NET_SERVE, 1) => crate::tls::view_bytes(
-                &(*r.path.cast::<crate::tls_server::TlsAcceptRequest>()).chain,
+            (Vocab::Net, NET_SERVE, 1) => hirsel_rt_host::tls::view_bytes(
+                &(*r.path
+                    .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>())
+                .chain,
             ),
-            (Vocab::Net, NET_SERVE, 2) => crate::tls::view_bytes(
-                &(*r.path.cast::<crate::tls_server::TlsAcceptRequest>()).alpn,
+            (Vocab::Net, NET_SERVE, 2) => hirsel_rt_host::tls::view_bytes(
+                &(*r.path
+                    .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>())
+                .alpn,
             ),
             _ => &[],
         }
@@ -573,17 +569,6 @@ fn call_room(vocab: Vocab, words: &[u64; 9]) -> u64 {
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-pub(crate) fn retired(provider: &Provider) -> bool {
-    std::ptr::fn_addr_eq(provider.issue, RETIRED.0.issue)
-}
-
-pub(crate) fn served_exec() -> &'static crate::exec::Grant {
-    static GRANT: OnceLock<crate::exec::Grant> = OnceLock::new();
-    GRANT.get_or_init(|| crate::exec::Grant::Served {
-        rules: ExecRules::universal(),
-    })
 }
 
 const PROVIDER: Provider = Provider {
@@ -681,7 +666,7 @@ const TIMED_OUT: Outcome = Outcome {
 
 fn timed_out(operation: u8) -> Outcome {
     if operation == EXEC_WAIT {
-        crate::exec_runtime::failure(2, 0)
+        hirsel_rt_host::exec_runtime::failure(2, 0)
     } else {
         TIMED_OUT
     }
@@ -902,7 +887,9 @@ unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64) ->
             };
             if p.sealed {
                 outcome = match request.operation {
-                    EXEC_SPAWN | EXEC_WAIT | EXEC_SIGNAL => crate::exec_runtime::failure(4, 0),
+                    EXEC_SPAWN | EXEC_WAIT | EXEC_SIGNAL => {
+                        hirsel_rt_host::exec_runtime::failure(4, 0)
+                    }
                     _ => p.closed,
                 };
             } else if words.is_some() && passed {
@@ -921,9 +908,12 @@ unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64) ->
                 let secret = if p.vocab == Vocab::Net && words[0] == NET_SEND_SECRET {
                     // SAFETY: SEND_SECRET pins its SendRequest in `path`.
                     unsafe {
-                        (*request.path.cast_mut().cast::<crate::secret::SendRequest>())
-                            .narrowed
-                            .take()
+                        (*request
+                            .path
+                            .cast_mut()
+                            .cast::<hirsel_rt_host::secret::SendRequest>())
+                        .narrowed
+                        .take()
                     }
                 } else {
                     None
@@ -1038,9 +1028,9 @@ unsafe extern "C" fn abort(
             } else {
                 match (lock(port).vocab, request.operation) {
                     (Vocab::Exec, EXEC_SPAWN | EXEC_WAIT | EXEC_SIGNAL) => {
-                        crate::exec_runtime::failure(3, 0)
+                        hirsel_rt_host::exec_runtime::failure(3, 0)
                     }
-                    (Vocab::Net | Vocab::Exec, _) => crate::os_net::signal(7),
+                    (Vocab::Net | Vocab::Exec, _) => hirsel_rt_host::os_net::signal(7),
                     _ => cancelled,
                 }
             };
@@ -1080,13 +1070,6 @@ unsafe fn held<'a>(context: *mut Context, key: u64) -> Option<(&'a Cell, *mut u8
         let state = provider.state;
         (!state.is_null()).then(|| (cell(state), state, handle))
     }
-}
-
-/// A hand's operation on a withdrawn cell fails with `Bounds` (MEM-24).
-pub(crate) unsafe fn withdrawn(context: *mut Context, site: u64) -> Outcome {
-    // SAFETY: a running context records the cause.
-    unsafe { causes::record(&mut *context, cause::Cause::new(cause::BOUNDS, site)) };
-    Outcome::CANCELLED
 }
 
 /// `provide.clock(start_mono_ns, start_wall_ms) -> (Clock, ClockHand)`.
@@ -1398,7 +1381,7 @@ pub unsafe extern "C" fn hirsel_core_call_secret(
             causes::record(&mut *context, cause::Cause::fail(Default::default(), site));
             return Outcome::CANCELLED;
         };
-        crate::secret::designate(context, secret)
+        hirsel_rt_host::secret::designate(context, secret)
     }
 }
 
@@ -1604,8 +1587,8 @@ pub unsafe extern "C" fn hirsel_core_port_reply(
             let n = (*p.calls[&id].request)
                 .path
                 .cast_mut()
-                .cast::<crate::net::NetworkRequest>();
-            (*n).address = crate::net::Address {
+                .cast::<hirsel_rt_host::net::NetworkRequest>();
+            (*n).address = hirsel_rt_host::net::Address {
                 family: w[1] as u8,
                 hi: w[2],
                 lo: w[3],
@@ -1640,11 +1623,11 @@ pub unsafe extern "C" fn hirsel_core_port_reply(
         // SAFETY: the call is unsettled, so its caller's request is pinned.
         unsafe {
             let c = &p.calls[&id];
-            let tls = &*(*c.request).path.cast::<crate::tls::TlsRequest>();
+            let tls = &*(*c.request).path.cast::<hirsel_rt_host::tls::TlsRequest>();
             let protocol = &mut *tls.protocol_out;
             protocol.len = 0;
             if w[0] == 1 {
-                let mut wire = crate::tls::view_bytes(&tls.alpn);
+                let mut wire = hirsel_rt_host::tls::view_bytes(&tls.alpn);
                 for _ in 0..w[1] {
                     wire = &wire[1 + usize::from(wire[0])..];
                 }
@@ -1670,7 +1653,7 @@ pub unsafe extern "C" fn hirsel_core_port_reply(
             let c = &p.calls[&id];
             let accept = &*(*c.request)
                 .path
-                .cast::<crate::tls_server::TlsAcceptRequest>();
+                .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>();
             *accept.protocol_out = if w[0] == 1 { w[1] } else { u64::MAX };
             let key = (*c.request).handle;
             if let Some(&h) = p.keys.get(&(key & !3)) {
@@ -1691,12 +1674,14 @@ pub unsafe extern "C" fn hirsel_core_port_reply(
         unsafe {
             let b = &mut (*c.request).buffer;
             if (p.vocab, c.words[0]) == (Vocab::Net, NET_HELLO) {
-                let hello = &*(*c.request).path.cast::<crate::tls_server::HelloRequest>();
+                let hello = &*(*c.request)
+                    .path
+                    .cast::<hirsel_rt_host::tls_server::HelloRequest>();
                 hello.deliver(&c.staged, outcome.value as usize);
             } else if (p.vocab, c.words[0]) == (Vocab::Net, NET_RESOLVE) {
                 // Records become the caller's Ip elements; `answer` checked them.
                 let addresses = hirsel_core_net::ip_records(&c.staged).expect("checked records");
-                crate::resolve::append(b, &addresses);
+                hirsel_rt_host::resolve::append(b, &addresses);
             } else {
                 ptr::copy_nonoverlapping(c.staged.as_ptr(), b.data.add(b.len), c.staged.len());
                 b.len += c.staged.len();

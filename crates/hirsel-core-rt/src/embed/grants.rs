@@ -3,14 +3,14 @@
 //!
 //! Reads zero environment variables, zero current working directory, and zero
 //! inherited file descriptors.
-use crate::entry::{
-    ARGS, CLOCK, COMPILER, CRED, DIR, ENV, EXEC, FOREIGN, NET, PROCESS, RANDOM, SECRET, STDERR,
-    STDIN, STDOUT, TASKS, TELEMETRY,
-};
-use crate::os::directory_grant::{self, Directory, ancestor_identities};
 use hirsel_core_ids::launch::{XDG_FORMS, valid_app};
 use hirsel_core_layout::{Os, Target};
 use hirsel_core_net::{GrantRule, exec};
+use hirsel_rt_host::entry::{
+    ARGS, CLOCK, COMPILER, CRED, DIR, ENV, EXEC, FOREIGN, NET, PROCESS, RANDOM, SECRET, STDERR,
+    STDIN, STDOUT, TASKS, TELEMETRY,
+};
+use hirsel_rt_host::os::directory_grant::{self, Directory, ancestor_identities};
 use hirsel_rt_kernel::entry::Requirement;
 use std::{
     collections::BTreeMap,

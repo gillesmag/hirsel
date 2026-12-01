@@ -50,7 +50,7 @@ fn native_refusal_child() {
 #[test]
 fn fail15_native_allocator_refusal_is_a_reported_run_stop_without_cleanup() {
     for ordinary in [false, true] {
-        let mut child = crate::test_process::command();
+        let mut child = hirsel_test_platform::process::command();
         child.args([
             "--ignored",
             "--exact",
@@ -94,7 +94,7 @@ fn checked_allocator_child() {
 fn checked_allocator_reports_the_original_site() {
     const CHILD: &str = "allocator::stop_tests::checked_allocator_child";
     for leak in [false, true] {
-        let mut child = crate::test_process::command();
+        let mut child = hirsel_test_platform::process::command();
         child
             .args(["--ignored", "--exact", CHILD, "--test-threads=1"])
             .env("HIRSEL_ALLOC", "checked")

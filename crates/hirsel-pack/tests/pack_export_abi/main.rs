@@ -14,7 +14,7 @@
 //!    `code.share`), and pinning across nested calls, unwind, task suspension /
 //!    worker migration, and `task.spawn_unit` end publication.
 
-use hirsel_core_rt::abi_sites;
+use hirsel_rt_host::abi_sites;
 use hirsel_rt_kernel::causes::Causes;
 use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicUsize, Ordering};

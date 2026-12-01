@@ -7,15 +7,15 @@ use std::{fs::File, os::fd::OwnedFd};
 /// `posix_spawn`'s file actions accept them.
 #[test]
 fn exec_starts_a_child_while_the_program_holds_more_than_open_max_descriptors() {
-    use crate::host::exec::{SpawnInput, Supervisor, Termination};
+    use hirsel_rt_host::host::exec::{SpawnInput, Supervisor, Termination};
     use std::{ffi::CString, io::Read, os::fd::AsRawFd, sync::Arc};
 
-    if crate::test_process::run_isolated(
+    if hirsel_test_platform::process::run_isolated(
         "exec_slots_tests::exec_starts_a_child_while_the_program_holds_more_than_open_max_descriptors",
     ) {
         return;
     }
-    let supervisor = Supervisor::start(crate::exec::probe).unwrap();
+    let supervisor = Supervisor::start(hirsel_rt_host::exec::probe).unwrap();
     // SAFETY: this isolated run owns its descriptor limit.
     unsafe {
         let mut limit: libc::rlimit = std::mem::zeroed();

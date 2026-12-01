@@ -457,7 +457,7 @@ Each law names the bug it catches, its oracle and the harness its cases join.
   *Bug:* a swap drops handshakes in flight; a key and a chain of two issuances are
   paired. *Oracle:* a TLS client that is not Hirsel's, and byte counts on a long-lived
   connection. *Harness:* the rustls-client cases of
-  `crates/hirsel-core-rt/src/tls/tests/server.rs` for the handshake, the scripted cases of
+  `crates/hirsel-core-rt/src/host/tls/tests/server.rs` for the handshake, the scripted cases of
   `core/core/tests/provide_tls_serve.hirsel` for an install at each wait point, and
   `core/programs/platform/platform_front_laws.hirsel` for the ingress.
 - **`edge_rows_reach_set`** (class-wide over feed events: a row issued, a row renewed,

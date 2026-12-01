@@ -1,6 +1,6 @@
 //! REPLAY-SPEC 4, 5 and 8. The vectors use an independent encoder and system libxxhash.
 use super::*;
-use crate::{host_file, os::OsProvider};
+use hirsel_rt_host::{host_file, os::OsProvider};
 use hirsel_rt_kernel::context;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::{cell::Cell as Shared, collections::VecDeque, io::Read};
@@ -149,11 +149,11 @@ impl World {
         }
         Provider {
             state: (self as *mut Self).cast(),
-            wait: crate::provider::immediate::wait,
+            wait: hirsel_rt_host::provider::immediate::wait,
             issue,
-            resume: crate::provider::immediate::resume,
-            abort: crate::provider::immediate::abort,
-            deliver: crate::provider::deliver,
+            resume: hirsel_rt_host::provider::immediate::resume,
+            abort: hirsel_rt_host::provider::immediate::abort,
+            deliver: hirsel_rt_host::provider::deliver,
         }
     }
 }
@@ -247,11 +247,11 @@ impl Store {
         }
         let p = Provider {
             state: (self as *mut Self).cast(),
-            wait: crate::provider::immediate::wait,
+            wait: hirsel_rt_host::provider::immediate::wait,
             issue,
-            resume: crate::provider::immediate::resume,
-            abort: crate::provider::immediate::abort,
-            deliver: crate::provider::deliver,
+            resume: hirsel_rt_host::provider::immediate::resume,
+            abort: hirsel_rt_host::provider::immediate::abort,
+            deliver: hirsel_rt_host::provider::deliver,
         };
         (p, 1)
     }
@@ -315,7 +315,7 @@ fn call(
             assert_eq!(step.kind, STEP_DONE);
             (p.deliver)(p.state, &mut r, step.outcome)
         } else {
-            crate::provider::hirsel_core_host(context, &p, &mut r)
+            hirsel_rt_host::provider::hirsel_core_host(context, &p, &mut r)
         }
     };
     if !input {
@@ -371,7 +371,11 @@ fn scripted_run(
 ) -> (Vec<Ob>, Option<Fault>) {
     let mut obs = Vec::new();
     let mut subs = Vec::new();
-    for kind in [crate::entry::CLOCK, crate::entry::STDOUT, crate::entry::DIR] {
+    for kind in [
+        hirsel_rt_host::entry::CLOCK,
+        hirsel_rt_host::entry::STDOUT,
+        hirsel_rt_host::entry::DIR,
+    ] {
         match tape.on_tape(kind, (world, 0)) {
             Ok(s) => subs.push(s),
             Err(f) => return (obs, Some(f)),
@@ -599,7 +603,7 @@ fn the_encoder_writes_the_format_12_model_tape_byte_for_byte() {
         &[
             Frame::Grant {
                 gap: 0,
-                kind: crate::entry::CLOCK,
+                kind: hirsel_rt_host::entry::CLOCK,
                 args: None,
             },
             mono(1_000_000_123),
@@ -743,11 +747,11 @@ fn socket_deadline_final_receive_records_its_success() {
 
     let host = Provider {
         state: ptr::null_mut(),
-        wait: crate::provider::immediate::wait,
+        wait: hirsel_rt_host::provider::immediate::wait,
         issue,
-        resume: crate::provider::immediate::resume,
+        resume: hirsel_rt_host::provider::immediate::resume,
         abort,
-        deliver: crate::provider::deliver,
+        deliver: hirsel_rt_host::provider::deliver,
     };
     let mut store = Store::default();
     let h = header(REVISION);
@@ -755,10 +759,10 @@ fn socket_deadline_final_receive_records_its_success() {
         // SAFETY: the store, provider and request operands stay pinned through end.
         unsafe {
             let (tape, _) = Tape::open(REVISION, store.dir(), b"t", mode, &h, &expect()).unwrap();
-            let (sub, object) = tape.on_tape(crate::entry::NET, (host, 0)).unwrap();
-            let mut network = crate::net::NetworkRequest {
+            let (sub, object) = tape.on_tape(hirsel_rt_host::entry::NET, (host, 0)).unwrap();
+            let mut network = hirsel_rt_host::net::NetworkRequest {
                 send_tail: ptr::null(),
-                address: crate::net::Address::default(),
+                address: hirsel_rt_host::net::Address::default(),
                 sockets: ptr::null_mut(),
                 until: None,
                 backlog: 0,
@@ -766,7 +770,7 @@ fn socket_deadline_final_receive_records_its_success() {
                 denial: None,
                 public: false,
                 direction: 1,
-                os: &crate::os_net::OPERATIONS,
+                os: &hirsel_rt_host::os_net::OPERATIONS,
                 tls: ptr::null_mut(),
                 tls_send_pending: false,
                 max_receive: 0,
@@ -776,7 +780,7 @@ fn socket_deadline_final_receive_records_its_success() {
                 operation: RECV_BOUNDED,
                 mode: 0,
                 handle: object,
-                path: (&mut network as *mut crate::net::NetworkRequest).cast(),
+                path: (&mut network as *mut hirsel_rt_host::net::NetworkRequest).cast(),
                 path_len: size_of_val(&network),
                 buffer: Buffer {
                     data: bytes.as_mut_ptr(),
@@ -829,7 +833,7 @@ fn replay_reads_and_allocates_by_block() {
     let mut start = encoder
         .frame(&Frame::Grant {
             gap: 0,
-            kind: crate::entry::DIR,
+            kind: hirsel_rt_host::entry::DIR,
             args: None,
         })
         .0;
@@ -901,7 +905,7 @@ fn replay_reads_and_allocates_by_block() {
         {
             let _measure = meter.enter();
             let dir = tape
-                .on_tape(crate::entry::DIR, (host.provider(), 0))
+                .on_tape(hirsel_rt_host::entry::DIR, (host.provider(), 0))
                 .unwrap();
             let opened = plain(dir, OPEN, 0, b"data");
             assert_eq!(opened.value, 2);
@@ -1229,7 +1233,7 @@ fn launcher_reports_the_first_tampered_argument() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("tape");
     std::fs::write(&path, changed).unwrap();
-    let output = crate::test_process::command()
+    let output = hirsel_test_platform::process::command()
         .args([
             "--exact",
             "tape::tests::launcher_reports_the_first_tampered_argument",
@@ -1517,7 +1521,7 @@ fn filesystem_observations_survive_removing_the_recorded_directory() {
     let collision = child.join(format!("trial-{:032x}", candidates[0]));
     std::fs::write(&collision, b"existing file").unwrap();
     let mut entropy = candidates.into_iter();
-    let (created, suffix) = crate::os::temp::create_temp_file(
+    let (created, suffix) = hirsel_rt_host::os::temp::create_temp_file(
         std::os::fd::AsRawFd::as_raw_fd(&child_fd),
         b"trial-",
         || Ok(entropy.next().expect("exactly one retry after collision")),
@@ -1570,7 +1574,9 @@ fn filesystem_observations_survive_removing_the_recorded_directory() {
             // SAFETY: the provider and tape store grant are pinned outside this task.
             let (tape, _) =
                 unsafe { Tape::open(REVISION, (store, sd), b"t", mode, &h, &expect()) }.unwrap();
-            let root = tape.on_tape(crate::entry::DIR, (host, wd)).unwrap();
+            let root = tape
+                .on_tape(hirsel_rt_host::entry::DIR, (host, wd))
+                .unwrap();
             let before = child_fds();
             let [first, last] = listed(root, b"child");
             assert_eq!(
@@ -1692,7 +1698,7 @@ fn a_repeat_the_format_forbids_is_corrupt() {
         out
     };
     let (a, b) = (choose(1, 0), choose(1, 1));
-    let grant = vec![F_GRANT, 0, crate::entry::CLOCK];
+    let grant = vec![F_GRANT, 0, hirsel_rt_host::entry::CLOCK];
     for (why, payload) in [
         ("no CHOOSE", repeat(1)),
         ("one CHOOSE", [a.clone(), repeat(1)].concat()),
@@ -1726,7 +1732,7 @@ fn a_repeat_the_format_forbids_is_corrupt() {
 /// The hand-built rows put stdin and Proc release between distinct issues.
 #[test]
 fn exec_close_rows_match_by_part_and_impossible_spawn_issues_no_handles() {
-    use crate::{
+    use hirsel_rt_host::{
         exec_runtime::{hirsel_core_exec_spawn, hirsel_core_exec_wait},
         net::{
             SocketTape, hirsel_core_host_recv_bounded, hirsel_core_host_send_pair,
@@ -1769,7 +1775,7 @@ fn exec_close_rows_match_by_part_and_impossible_spawn_issues_no_handles() {
     let normal = vec![
         Frame::Grant {
             gap: 0,
-            kind: crate::entry::EXEC,
+            kind: hirsel_rt_host::entry::EXEC,
             args: Some(snapshot),
         },
         row(EXEC_SPAWN, 1, launch, 2, &[3, 4, 0]),
@@ -1918,7 +1924,7 @@ fn unix_tape_replays_hand_encoded_stream_and_connected_datagram_rows() {
     let mut data = encoder
         .frame(&Frame::Grant {
             gap: 0,
-            kind: crate::entry::NET,
+            kind: hirsel_rt_host::entry::NET,
             args: None,
         })
         .0;
@@ -1955,8 +1961,8 @@ fn unix_tape_replays_hand_encoded_stream_and_connected_datagram_rows() {
     let no_host = Counted::new(None);
     let mut context = context::new(1000);
     let mut local = hirsel_core_net::Sockets::default();
-    let mut unix = crate::unix_net::UnixRequest {
-        os: &crate::os_unix::OPERATIONS,
+    let mut unix = hirsel_rt_host::unix_net::UnixRequest {
+        os: &hirsel_rt_host::host::unix_api::OPERATIONS,
         root: "r",
         path: "sock",
         backlog: 0x1234,
@@ -1972,7 +1978,7 @@ fn unix_tape_replays_hand_encoded_stream_and_connected_datagram_rows() {
         let (tape, _) =
             Tape::open(REVISION, store.dir(), b"t", Mode::Replay, &h, &expect()).unwrap();
         let (provider, net) = tape
-            .on_tape(crate::entry::NET, (no_host.provider(), 0))
+            .on_tape(hirsel_rt_host::entry::NET, (no_host.provider(), 0))
             .unwrap();
         for &(op, object, _, value) in rows {
             let mut bytes = *b"abc";
@@ -2002,7 +2008,7 @@ fn unix_tape_replays_hand_encoded_stream_and_connected_datagram_rows() {
                 "op {op}"
             );
             if value != 0 {
-                assert!(crate::tape::typed_socket(&provider, out.value));
+                assert!(crate::tape::typed::typed_socket(&provider, out.value));
             }
         }
         assert_eq!(tape.end(&ending()), Ok(()));
@@ -2051,7 +2057,7 @@ fn unix_tape_rejects_impossible_packet_before_appending() {
         let frames = [
             Frame::Grant {
                 gap: 0,
-                kind: crate::entry::NET,
+                kind: hirsel_rt_host::entry::NET,
                 args: None,
             },
             Frame::Op {
@@ -2097,12 +2103,12 @@ fn unix_tape_rejects_impossible_packet_before_appending() {
             let (tape, _) =
                 Tape::open(REVISION, store.dir(), b"t", Mode::Replay, &h, &expect()).unwrap();
             let (provider, net) = tape
-                .on_tape(crate::entry::NET, (no_host.provider(), 0))
+                .on_tape(hirsel_rt_host::entry::NET, (no_host.provider(), 0))
                 .unwrap();
             let mut context = context::new(1000);
             let mut local = hirsel_core_net::Sockets::default();
-            let mut unix = crate::unix_net::UnixRequest {
-                os: &crate::os_unix::OPERATIONS,
+            let mut unix = hirsel_rt_host::unix_net::UnixRequest {
+                os: &hirsel_rt_host::host::unix_api::OPERATIONS,
                 root: "work",
                 path: "packet",
                 backlog: 0,
@@ -2131,7 +2137,7 @@ fn unix_tape_rejects_impossible_packet_before_appending() {
                 assert_eq!((recv.buffer.len, storage), (3, [b'!', b'a', b'b', 0xcc]));
                 let mut close = request(
                     CLOSE,
-                    crate::net::SOCKET_CLOSE,
+                    hirsel_rt_host::net::SOCKET_CLOSE,
                     result.value,
                     &[],
                     empty_buffer(),

@@ -486,7 +486,7 @@ fn setup_and_resource_admission_refusals_preserve_every_prepared_owner() {
 }
 #[test]
 fn scripted_providers_suspend_at_issue_and_delivery_without_losing_issued_results() {
-    use crate::provider::*;
+    use hirsel_rt_host::provider::*;
     use hirsel_rt_kernel::provider::*;
     struct Script {
         hold: u8,
@@ -532,10 +532,10 @@ fn scripted_providers_suspend_at_issue_and_delivery_without_losing_issued_result
             let s = input.cast::<*mut Script>().read();
             let provider = Provider {
                 state: s.cast(),
-                wait: crate::provider::immediate::wait,
+                wait: hirsel_rt_host::provider::immediate::wait,
                 issue: step_issue,
-                resume: crate::provider::immediate::resume,
-                abort: crate::provider::immediate::abort,
+                resume: hirsel_rt_host::provider::immediate::resume,
+                abort: hirsel_rt_host::provider::immediate::abort,
                 deliver: delivery,
             };
             let mut byte = 0u8;

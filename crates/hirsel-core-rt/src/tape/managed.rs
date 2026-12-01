@@ -1,5 +1,5 @@
 use super::{Fault, Tape};
-use crate::{
+use hirsel_rt_host::{
     entry::{self, ServingExecution as _, ServingStartup},
     host_file,
 };
@@ -49,11 +49,13 @@ pub(super) unsafe fn install(
         let control = match host {
             Some(host) => {
                 let fd = host.control.lock().unwrap().take().ok_or(Fault::Corrupt)?;
-                crate::os_net::adopt_socket(&raw mut (*files).sockets, fd).map_err(|error| {
-                    Fault::Io(hirsel_rt_kernel::provider::IoError::from_errno(
-                        error.raw_os_error().unwrap_or(libc::EIO),
-                    ))
-                })?
+                hirsel_rt_host::os_net::adopt_socket(&raw mut (*files).sockets, fd).map_err(
+                    |error| {
+                        Fault::Io(hirsel_rt_kernel::provider::IoError::from_errno(
+                            error.raw_os_error().unwrap_or(libc::EIO),
+                        ))
+                    },
+                )?
             }
             None => 0,
         };
@@ -77,14 +79,17 @@ pub(crate) unsafe fn take_front(context: *mut Context) -> u64 {
         let Some((tape, stream)) = (*files).managed_front.take() else {
             return 0;
         };
+        let tape = tape
+            .downcast::<Tape>()
+            .unwrap_or_else(|_| unreachable!("a managed Front holds its run's tape"));
         let key = stream.map_or(0, |fd| {
-            crate::os_net::adopt_socket((*context).host_files.open(), fd)
+            hirsel_rt_host::os_net::adopt_socket((*context).host_files.open(), fd)
                 .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostHandles"))
         });
         let (provider, handle) = tape
             .on_tape(entry::NET, (*(*(*context).run).provider, key))
             .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"Tape"));
-        (*files).net_tape = Some(crate::net::SocketTape::new(provider, handle));
+        (*files).net_tape = Some(hirsel_rt_host::net::SocketTape::new(provider, handle));
         u64::from(handle as u32) << 2
     }
 }
