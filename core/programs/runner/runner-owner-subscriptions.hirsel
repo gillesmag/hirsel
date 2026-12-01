@@ -290,23 +290,23 @@ fn wire_leave[G: send](mut s: WireSession[G]) {
     }
 }
 
-fn wire_flush_subscriptions[G: send](mut s: WireSession[G], mut work: WireWork) waits {
+// The publisher inputs the session's subscriptions owe, in order: an Unsubscribed for each
+// it left and a WireSubscribed for each it deferred. Sending is the row's (wire_flush_post).
+fn wire_flush_subscriptions[G: send](mut s: WireSession[G], mut work: WireWork) -> List[PubIn] {
+    let mut owed: List[PubIn] = list.new()
     if let Some(_) = work.state.check {
-        return
+        return take owed
     }
     s.holding = false
     while let Some(_) = list.pop(mut s.leaving) {}
     let Some(who) = s.joined else {
-        return
+        return take owed
     }
-    let to_pub = wire_publisher(s)
     let mut at = 0u64
     while at < list.len(s.pub_subs) {
         let sub = s.pub_subs[at]
         if let None = sub_generation(s.subs, sub) {
-            if let Error(_) = send_input(to_pub, Unsubscribed(who, sub)) {
-                return
-            }
+            list.push(mut owed, Unsubscribed(who, sub))
             let _ = list.remove(mut s.pub_subs, at)
         } else {
             at += 1u64
@@ -316,14 +316,32 @@ fn wire_flush_subscriptions[G: send](mut s: WireSession[G], mut work: WireWork) 
         let DeferredSub(sub: sub, generation: generation, input: take input) = list.remove(
             mut s.deferred_subs, 0u64)
         list.reserve(mut s.pub_subs, 1u64)
-        if let Error(_) = send_input(to_pub, WireSubscribed(who, sub, generation, take input)) {
-            return
-        }
+        list.push(mut owed, WireSubscribed(who, sub, generation, take input))
         list.push(mut s.pub_subs, sub)
     }
     if list.len(s.subs) == 0u64 {
         wire_leave(mut s)
         s.joined = None
+    }
+    take owed
+}
+
+// Sends a flush's inputs in order; a closed publisher takes the rest with it.
+fn wire_flush_post(to: PublisherPost, take owed: List[PubIn]) waits {
+    let mut left = take owed
+    list.reverse(mut left)
+    while let Some(take input) = list.pop(mut left) {
+        if let Error(_) = send_input(to, take input) {
+            return
+        }
+    }
+}
+
+// A session's flush, sent to its publisher.
+fn wire_flush_send[G: send](mut s: WireSession[G], mut work: WireWork) waits {
+    let owed = wire_flush_subscriptions(mut s, mut work)
+    if list.len(owed) != 0u64 {
+        wire_flush_post(wire_publisher(s), take owed)
     }
 }
 

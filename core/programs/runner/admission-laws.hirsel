@@ -869,7 +869,7 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     // RUNNER-SPEC §3 "Subscription instances" requires strictly increasing
     // hirsel.8 sub ids: the replacement removes the old id and uses a fresh one.
     let _ = wire_step(mut owner, mut work, WClient(Unsubscribe(sub), 0u64))
-    wire_flush_subscriptions(mut owner, mut work)
+    wire_flush_send(mut owner, mut work)
     wire_subscribed(mut owner, mut work, 9u32, SubscriptionInput(grants: None, room: None,
         key: query_key(code.describe(qf)), arg: no_arg(), caller: law_caller(1u64)))
     let old_initial_discarded = match transport_receive(mut owner, mut work) {
@@ -886,7 +886,7 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
         take snapshot), owed: no_owed()))))
     let stale = result.unwrap(channel.receive(inbox))
     let _ = wire_step(mut owner, mut work, WClient(Unsubscribe(9u32), 0u64))
-    wire_flush_subscriptions(mut owner, mut work)
+    wire_flush_send(mut owner, mut work)
     wire_subscribed(mut owner, mut work, 11u32, SubscriptionInput(grants: None, room: None,
         key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
     if let WireEvent(e: FromRunner(take old_end)) = take stale {
@@ -908,7 +908,7 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     wire_subscribed(mut owner, mut work, 12u32, SubscriptionInput(grants: None, room: None,
         key: query_key(code.describe(q1)), arg: no_arg(), caller: law_caller(1u64)))
     let _ = wire_step(mut owner, mut work, WClient(Unsubscribe(12u32), 0u64))
-    wire_flush_subscriptions(mut owner, mut work)
+    wire_flush_send(mut owner, mut work)
     wire_subscribed(mut owner, mut work, 13u32, SubscriptionInput(grants: None, room: None,
         key: list.new(), arg: no_arg(), caller: law_caller(1u64)))
     wire_deliver_content(mut owner, mut work, inbox)

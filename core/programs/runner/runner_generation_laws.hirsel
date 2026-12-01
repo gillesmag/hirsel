@@ -113,8 +113,9 @@ fn generation_law_hello(shared: WireShared[WireSession[TriggerContext]], random:
     list.push(mut wanted, generation_law_want(code.identity(code.describe(
         generation_law_new_write))))
     service.context.handshake = Binding(take wanted)
-    let AllocatedState(service: take greeted, status: take status) = option.unwrap(shared_allocate(
-        shared, box.new(take service), AcceptHello(store.Caller(issuer: 1u8, subject: list.new()))))
+    let AllocatedState(service: take greeted, status: take status, ..) = option.unwrap(
+        shared_allocate(shared, box.new(take service), AcceptHello(store.Caller(issuer: 1u8,
+        subject: list.new()))))
     if let Error(_) = status {
         fail("the session pool refused a Hello")
     }
@@ -137,7 +138,7 @@ fn generation_law_hello(shared: WireShared[WireSession[TriggerContext]], random:
 fn generation_law_request(shared: WireShared[WireSession[TriggerContext]], take service: Box[
     Service[WireSession[TriggerContext]]]) -> (Box[Service[WireSession[TriggerContext]]], Option[
     u16]) {
-    let AllocatedState(service: take back, status: take status) = option.unwrap(shared_allocate(
+    let AllocatedState(service: take back, status: take status, ..) = option.unwrap(shared_allocate(
         shared, take service, PlanCall))
     let refused = match status {
         Error(code) => Some(code),

@@ -133,7 +133,7 @@ fn leaving_sub_does_not_block_successor(clock: Clock, random: Random, tasks: Tas
     }
     let receiver = task.spawn(tasks, bytes 4096u64, take pub_from, owner_receive_successor)
     let _ = result.unwrap(wire_step(mut ctx, mut work, WSent))
-    wire_flush_subscriptions(mut ctx, mut work)
+    wire_flush_send(mut ctx, mut work)
     let (take remaining, exact) = result.unwrap(task.join(take receiver))
     if !exact || list.len(ctx.deferred_subs) != 0u64 || !list.contains(ctx.pub_subs, 8u32) {
         return Error(6u64)
@@ -153,7 +153,7 @@ fn leaving_sub_does_not_block_successor(clock: Clock, random: Random, tasks: Tas
     result.unwrap(try_input(wire_publisher(ctx), Drained))
     let _ = result.unwrap(wire_step(mut ctx, mut work, WClient(Unsubscribe(8u32), 0u64)))
     let idle = task.spawn(tasks, bytes 4096u64, take remaining, owner_receive_idle_unsubscribe)
-    wire_flush_subscriptions(mut ctx, mut work)
+    wire_flush_send(mut ctx, mut work)
     if !result.unwrap(task.join(take idle)) || list.len(ctx.pub_subs) != 0u64 {
         return Error(7u64)
     }

@@ -153,7 +153,7 @@ pub fn law_removal_waits_for_writer(tasks: Tasks, c: Clock, r: Random) -> bool w
         Ok(_) => true,
         Error(_) => false
     }
-    wire_flush_subscriptions(mut owner, mut work)
+    wire_flush_send(mut owner, mut work)
     let flushed = sent && match (channel.try_receive(plain_messages(from)), channel.try_receive(
         plain_messages(from))) {
         (Ok(Command(Unsubscribed(1u64, 8u32))), Ok(Command(WireSubscribed(1u64, 10u32, _, _)))) =>
@@ -172,7 +172,7 @@ pub fn law_removal_waits_for_writer(tasks: Tasks, c: Clock, r: Random) -> bool w
         _ => false
     } && held_quiet(from)
     let _ = wire_step(mut owner, mut work, WSent)
-    wire_flush_subscriptions(mut owner, mut work)
+    wire_flush_send(mut owner, mut work)
     let left = match channel.try_receive(closed) {
         Ok(()) => true,
         _ => false

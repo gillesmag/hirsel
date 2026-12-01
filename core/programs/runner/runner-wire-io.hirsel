@@ -86,7 +86,8 @@ pub type Service[C: send]: send {
     finish: fn(mut C) -> Option[PubIn],
     check: fn(C, Frame) -> Option[u16],
     retirement: Option[WireRetirement],
-    flush_subscriptions: fn(mut C, mut WireWork) waits
+    // The publisher inputs the subscriptions owe, in order; the row sends them.
+    flush_subscriptions: fn(mut C, mut WireWork) -> List[PubIn]
 }
 
 pub fn dispatch[C: send](mut service: Service[C], take frame: Frame) -> Result[Option[Frame], u16] {
@@ -236,7 +237,9 @@ pub opaque type DeliveryJob: send {
 
 type AllocatedState[C: send]: send {
     service: Box[Service[C]],
-    status: Result[Box[ServicePlan], u16]
+    status: Result[Box[ServicePlan], u16],
+    // The service's ready, read in the isolate after the allocation.
+    ready: bool,
 }
 
 type ServiceAllocationJob[C: send]: send {
@@ -257,6 +260,7 @@ type AppliedCall[C: send] {
     service: Box[Service[C]],
     work: WireWork,
     status: Result[(Option[Frame], Deque[ServicePlan]), u16],
+    ready: bool,
 }
 
 fn wire_apply_call[C: send](take job: WireCallJob[C], allocate: own[send] fn(mut C,
@@ -265,7 +269,8 @@ fn wire_apply_call[C: send](take job: WireCallJob[C], allocate: own[send] fn(mut
     let mut service = take initial
     let mut work = wire_work_of(take carried)
     let status = wire_apply_call_input(mut service, mut work, take input, allocate)
-    AppliedCall(service: take service, work: take work, status: take status)
+    let ready = (service.ready)(service.context)
+    AppliedCall(service: take service, work: take work, status: take status, ready)
 }
 
 fn wire_apply_call_input[C: send](mut service: Box[Service[C]], mut work: WireWork,
@@ -311,7 +316,8 @@ fn wire_allocate_job[C: send](take job: ServiceAllocationJob[C], allocate: own[s
         Ok(take result_plan) => Ok(box.new(take result_plan)),
         Error(code) => Error(code),
     }
-    AllocatedState(service: take session, status: status)
+    let ready = (session.ready)(session.context)
+    AllocatedState(service: take session, status: status, ready)
 }
 
 fn wire_preflight(prefix: u64, have: u64, total: u64, text: bool, remaining: CreditAmount,

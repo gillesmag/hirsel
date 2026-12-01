@@ -202,25 +202,45 @@ fn server(take seed: Server) -> () waits {
     runner.stop_grants(Some(take binds))
 }
 
-// A step that fails closes its session 1011, and the session task serves on (RUNNER-SPEC §3).
-fn fault_step(mut context: (), mut work: runner.WireWork, take input: runner.ServiceInput) ->
+// A step or user callback that fails closes its session 1011, and the session task serves on
+// (RUNNER-SPEC §3). Unsubscribe(1) fails the step and Unsubscribe(3) its check; 4, 5 and 7
+// arm ready, flush_subscriptions and finish to fail.
+fn fault_step(mut context: u32, mut work: runner.WireWork, take input: runner.ServiceInput) ->
     Result[Option[runner.Frame], u16] {
     match take input {
         WClient(Unsubscribe(1u32), _) => fail("wire listener law: owner fault"),
         WClient(Unsubscribe(2u32), _) => Ok(Some(Reset(0u64, list.new(), list.new()))),
+        WClient(Unsubscribe(armed), _) if armed == 4u32 || armed == 5u32 || armed == 7u32 => {
+            context = armed
+            Ok(None)
+        },
         _ => Ok(None),
     }
 }
 
-fn fault_service() -> runner.Service[()] {
-    runner.Service(context: (), step: fault_step, ready: fn(context: ()) -> bool {
+fn fault_service() -> runner.Service[u32] {
+    runner.Service(context: 0u32, step: fault_step, ready: fn(context: u32) -> bool {
+        if context == 4u32 {
+            fail("wire listener law: ready fault")
+        }
         true
-    }, finish: fn(mut context: ()) -> Option[runner.PubIn] {
+    }, finish: fn(mut context: u32) -> Option[runner.PubIn] {
+        if context == 7u32 {
+            fail("wire listener law: finish fault")
+        }
         None
-    }, check: fn(context: (), f: runner.Frame) -> Option[u16] {
+    }, check: fn(context: u32, f: runner.Frame) -> Option[u16] {
+        if let Unsubscribe(3u32) = f {
+            fail("wire listener law: check fault")
+        }
         None
-    }, retirement: None, flush_subscriptions: fn(mut context: (), mut work: runner.WireWork) ->
-        () {})
+    }, retirement: None, flush_subscriptions: fn(mut context: u32, mut work: runner.WireWork) ->
+        List[runner.PubIn] {
+        if context == 5u32 {
+            fail("wire listener law: flush fault")
+        }
+        list.new()
+    })
 }
 
 fn fault_listener(n: Net, c: Clock, tasks: Tasks, out: Stdout, reject: bool) -> Result[(),
@@ -240,7 +260,7 @@ fn fault_listener(n: Net, c: Clock, tasks: Tasks, out: Stdout, reject: bool) -> 
         config.budget = 100u64
     }
     match runner.serve_wire(take listener, tasks, c, runner.post(mail), config, 2u64, list.new(),
-        0u64, fault_service, fn(mut context: (), take plan: runner.ServiceAllocation) -> Result[
+        0u64, fault_service, fn(mut context: u32, take plan: runner.ServiceAllocation) -> Result[
         runner.ServicePlan, u16] {
         Error(1013u16)
     }) {

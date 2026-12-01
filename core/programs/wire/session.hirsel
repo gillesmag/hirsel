@@ -37,7 +37,9 @@ fn finish(mut context: ()) -> Option[runner.PubIn] {
 fn service() -> runner.Service[()] {
     runner.Service(context: (), step: step, ready: ready, finish: finish, check: inspect,
         retirement: None, flush_subscriptions: fn(mut context: (), mut work: runner.WireWork) ->
-        () {})
+        List[runner.PubIn] {
+        list.new()
+    })
 }
 
 fn run(n: Net, tasks: Tasks, clock: Clock, out: Stdout, take config: runner.WireConfig) -> Result[

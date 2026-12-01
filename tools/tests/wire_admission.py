@@ -447,8 +447,10 @@ def welcome_samples_store_stream_time():
 
 
 def faulted_owner_releases_slot():
-    """A step that fails closes only its session, 1011 (RUNNER-SPEC §3): a concurrent
-    session keeps being served, and so is the next connect, by the same session task."""
+    """A step or user callback that fails closes only its session, 1011 (RUNNER-SPEC §3): a
+    concurrent session keeps being served, and so is the next connect, by the same session
+    task. Unsubscribe(1) fails the step, 3 the check; 4 and 5 fail ready and
+    flush_subscriptions; 7 arms finish, which fails at the session's end."""
     def owner():
         s = connect(PORT)
         try:
@@ -460,16 +462,22 @@ def faulted_owner_releases_slot():
             raise
         return s
 
-    with owner() as faulted, owner() as other:
-        other.sendall(frame(2, u32(3) + u32(2)))
-        assert receive(other) == ('reset', 0, [])
-        faulted.sendall(frame(2, u32(3) + u32(1)))
-        assert receive(faulted)[:2] == ('close', 1011)
-        other.sendall(frame(2, u32(3) + u32(2)))
-        assert receive(other) == ('reset', 0, [])
-    with owner() as s:
+    def served(s):
         s.sendall(frame(2, u32(3) + u32(2)))
         assert receive(s) == ('reset', 0, [])
+
+    for fault in (1, 3, 4, 5, 7):
+        with owner() as faulted, owner() as other:
+            served(other)
+            faulted.sendall(frame(2, u32(3) + u32(fault)))
+            if fault == 7:
+                served(faulted)
+                faulted.close()
+            else:
+                assert receive(faulted)[:2] == ('close', 1011), fault
+            served(other)
+        with owner() as s:
+            served(s)
 
 
 @contextmanager
