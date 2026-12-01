@@ -1020,6 +1020,9 @@ snapshot)` head, then `Joined`, `State`, `Message`, `Left` entries, then `PartEn
 produces `Gap(count)` before the head. Session or membership end also produces `Lost`.
 `Complete` starts a full roster image. `snapshot` means all members at the revision
 have been delivered when the Part ends. `room_client.send` accepts one `RoomOut`.
+The service itself is an [in-process member](../../core/programs/runner/RUNNER-SPEC.md#in-process-members)
+of each room: it joins through the `RoomSeat` in its `Open` order with `room_local`,
+which delivers the same Parts, and opens no session to its own Place.
 
 In a local room each new admission gets the lowest free ID below `RoomLimits.ids`
 and the next increasing room epoch. A cascaded room takes its canonical ID and
@@ -1232,7 +1235,12 @@ pub type PoolLimits {
     open_pps: Option[u32]
 }
 pub type RoomName: key = RoomName(Inline[u8, 32])
-pub type PoolOrder[M]: send = Open(name: RoomName, dial: runner.room_client.Dial, limits: router.RoomLimits, embed: Embed[M]) | Close(name: RoomName) | AttachBridge(name: RoomName, max_frame_bytes: u64) | DetachBridge(name: RoomName)
+pub type RoomSeat: send {
+    handle: runner.RoomHandle,
+    key: Bytes,
+    arg: Bytes
+}
+pub type PoolOrder[M]: send = Open(name: RoomName, seat: RoomSeat, limits: router.RoomLimits, embed: Embed[M]) | Close(name: RoomName) | AttachBridge(name: RoomName, max_frame_bytes: u64) | DetachBridge(name: RoomName)
 pub type PoolReport: send = Opened(name: RoomName, room: peer.RoomId) | Refused(name: RoomName, why: PoolRefusal) | Occupied(name: RoomName, room: peer.RoomId) | Empty(name: RoomName, room: peer.RoomId, idle_ns: u64) | Closed(name: RoomName, room: peer.RoomId, why: CloseWhy) | BridgeAttached(name: RoomName, room: peer.RoomId) | BridgeDetached(name: RoomName, room: peer.RoomId) | BridgeRefused(name: RoomName, why: PoolRefusal)
 pub type PoolRefusal: send = Rooms | Bytes(unit: u16, need: u64, free: u64) | Exists | Limits(router.RouterError)
 pub type CloseWhy: send = Asked | Fault(router.RouterError)
@@ -1413,7 +1421,7 @@ the same packet count (RTC-4).
 The session price includes the retained agreement and MIDs at `SDP_RETAIN`
 bytes per `sdp_limit` byte. Input- or application-sized costs outside
 `room_cost` include ICE credentials, outgoing DTLS flights, SRTP state and an outstanding
-offer's text. They also include Dial, Embed, membership, variable message contents,
+offer's text. They also include the RoomSeat, Embed, membership, variable message contents,
 per-seat sends and subscriptions, adapter jobs, answers, former and
 revoke queues, ledger held/room lists, served rooms and transient subscription
 scratch. Each session remembers every SSRC it draws.

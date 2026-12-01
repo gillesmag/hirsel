@@ -132,7 +132,8 @@ fn idle_settings(dir: Dir, virtual_time: Clock, random: Random, tasks: Tasks, ne
         schema: code.describe(ping_schema), session: wire, max_sessions: 1u64, proxies: list.new(),
         publisher_bytes: Some(1048576u64), listen: Tcp(listen), net: network, tasks: tasks,
         clock: virtual_time, random: random, stop: stop, wire: None, grants: Some(
-        take config_grants), triggers: Some(take config), idle: Some(IDLE_MS), http: None)
+        take config_grants), triggers: Some(take config), idle: Some(IDLE_MS), http: None,
+        members: None)
 }
 
 fn idle_trigger_case(parent: Dir, wall_clock: Clock, random: Random, tasks: Tasks,

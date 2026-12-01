@@ -19,7 +19,7 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, a: Args, n: Net, process:
             max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(3145728u64), listen: Tcp(
             std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(
             lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None,
-            http: None))
+            http: None, members: None))
     }, scoped fn(take config: runner.PlaceConfig[(), (), ()], take stop: Receiver[()]) -> Result[
         runner.Ended, runner.MainError] waits {
         let ended = runner.operate_report(take config, take stop, result.unwrap(

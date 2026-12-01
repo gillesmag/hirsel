@@ -3,7 +3,7 @@
 // - The room place: a runner place with numbered rooms whose message is `webrtc_sfu.signal.Signal`. It
 //   serves the browser page and the WebSocket wire on `--listen`.
 // - The SFU (`webrtc_sfu.signal.serve_pool`): `--units` media units on consecutive UDP ports from
-//   `--media`, joined to the room through `room_client`.
+//   `--media`, an in-process member of each room (`runner.room_local`).
 // - The TURN relay place: a UDP socket and a TCP listener on `--turn`, and a pool of
 //   relayed addresses. Its policy is the relay-only one (TURN-7): it relays only to the
 //   media units' ports. Signaling mints each admission's TURN credentials from the master
@@ -16,40 +16,34 @@ const SECOND: u64 = 1000000000
 // Each credential's lifetime, from its mint (turn.md U8: the relay's credential_max_s).
 const LIFETIME_S: u32 = 3600
 
-// The service's own sessions and the clients' are told apart by Caller (RTC-8). The service
-// draws a credential at start and dials its rooms with it; the binding gives that credential
-// the service's Caller. A session that sends none is a client, with a fresh subject of its own.
+// The service and the clients are told apart by Caller (RTC-8). The service holds the
+// Place's own room handles, whose Caller the Place config names; it has no session and no
+// credential. Every session is a client, with a fresh subject of its own.
 const SERVICE_ISSUER: u8 = 2u8
 
 const CLIENT_ISSUER: u8 = 3u8
 
-// The bind mint's seed: the SHA-256 of the service's credential.
+// The bind mint's seed.
 type Door: send {
-    service: Inline[u8, 32],
     random: Random
 }
 
-// One bind's grant: the digest to compare with and the subject a client gets.
+// One bind's grant: the subject a client gets.
 type Knock: send {
-    service: Inline[u8, 32],
     subject: Bytes
 }
 
 fn knock(door: Door, _handles: (), _input: ()) -> Result[Knock, Capacity] {
     let mut subject: Bytes = list.with_capacity(16u64)
     host.random(door.random, mut subject)
-    Ok(Knock(service: door.service, subject: take subject))
+    Ok(Knock(subject: take subject))
 }
 
 fn bind_caller(k: Knock, credential: Bytes) -> Result[runner.BoundCaller, runner.BindRefusal] {
-    if list.len(credential) == 0 {
-        return Ok(runner.BoundCaller(caller: store.Caller(issuer: CLIENT_ISSUER, subject: clone(
-            k.subject)), expires_at_ms: None))
-    }
-    if std.sha256.hash(credential) != k.service {
+    if list.len(credential) != 0 {
         return Error(Rejected)
     }
-    Ok(runner.BoundCaller(caller: store.Caller(issuer: SERVICE_ISSUER, subject: list.new()),
+    Ok(runner.BoundCaller(caller: store.Caller(issuer: CLIENT_ISSUER, subject: clone(k.subject)),
         expires_at_ms: None))
 }
 
@@ -131,14 +125,15 @@ fn run_place(take o: Operated) -> Result[runner.Ended, runner.StartError] waits 
 }
 
 fn place_config(n: Net, web: Dir, c: Clock, random: Random, tasks: Tasks, listen: Addr, owners: u64,
-    relay_bytes: u64, take origin: std.http_origin.OriginPolicy, service: Inline[u8, 32]) ->
-    runner.PlaceConfig[Knock, (), Door] {
+    relay_bytes: u64, take origin: std.http_origin.OriginPolicy, rooms: u64, take seats: Sender[
+    runner.RoomHandle]) -> runner.PlaceConfig[Knock, (), Door] {
     let mut session = runner.wire_defaults(262144u64, take origin)
     session.n_pool = 33554432u64
     session.n_relay = relay_bytes
+    session.local_members = rooms
     session.site = Some(std.wsock.Site(dir: web, find: asset, sdk: false))
-    let minting = runner.Mint(seed: Door(service: service, random: random), mint: knock,
-        mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)
+    let minting = runner.Mint(seed: Door(random: random), mint: knock, mint_bytes: 4096u64,
+        mint_steps: runner.DEFAULT_STEPS)
     runner.PlaceConfig(startup: None, backing: runner.memory_backing(),
         sizes: store.default_settings(), selection: Current(0u64), place: code.describe(room),
         n_place: 1048576u64, schema: code.describe(schema), session: session, max_sessions: owners,
@@ -146,7 +141,8 @@ fn place_config(n: Net, web: Dir, c: Clock, random: Random, tasks: Tasks, listen
         tasks: tasks, clock: c, random: random, stop: runner.Stop(lag_ms: 1u64, grace_ms: 1000u64),
         wire: Some(runner.wire(code.describe(bind_caller), 4096u64, 65536u64)), grants: Some(
         runner.Grants(attempt: None, call: None, claim: None, bind: Some(take minting))),
-        triggers: None, idle: None, http: None)
+        triggers: None, idle: None, http: None, members: Some(runner.local_members(store.Caller(
+        issuer: SERVICE_ISSUER, subject: list.new()), take seats)))
 }
 
 // The relay-only plan (TURN-7): relay only to the media units' ports, from the TURN host.
@@ -193,11 +189,11 @@ fn run(a: Args, n: Net, web: Dir, clock: Clock, random: Random, tasks: Tasks, ou
     } else {
         int.saturating_add(start, int.saturating_mul(c.seconds, SECOND))
     }
-    // The room place, and the credential the SFU dials it with.
-    let mut service_credential = zeros(32)
-    host.random(random, mut service_credential)
+    // The room place, and the room handles it grants the SFU: one per pool room.
+    let (seats_to, seats): (Sender[runner.RoomHandle], Receiver[runner.RoomHandle]) = channel.new(
+        int.widen(c.pool.rooms))
     let room_config = place_config(n, web, clock, random, tasks, c.listen, c.owners, c.relay_bytes,
-        clone(c.origin), std.sha256.hash(service_credential))
+        clone(c.origin), int.widen(c.pool.rooms), take seats_to)
     let Ok(need) = runner.operate_task_bytes(room_config) else {
         say(out, "the signaling room plan does not fit")
         return Error(Exit(status: 3u8))
@@ -252,9 +248,6 @@ fn run(a: Args, n: Net, web: Dir, clock: Clock, random: Random, tasks: Tasks, ou
         Ok(take k) => take k,
         Error(_) => return Error(Exit(status: 3u8)),
     }
-    // A quiet room sends nothing for as long as nobody signals; the client pings after
-    // `idle_ms` with nothing read and calls the link lost only when that ping goes unanswered
-    // for another `idle_ms`.
     let mut binds: List[Addr] = list.new()
     for k in 0u16 .. c.pool.units {
         list.push(mut binds, Addr(ip: c.media_ip, port: c.media_lo + k))
@@ -268,14 +261,15 @@ fn run(a: Args, n: Net, web: Dir, clock: Clock, random: Random, tasks: Tasks, ou
         let mut arg: Bytes = list.with_capacity(config.ROOM_ARG_BYTES)
         std.codec.put_u32(mut arg, i)
         let name = webrtc_sfu.signal.room_name(arg)
-        let supplied: Bytes = clone(service_credential)
-        let dial = runner.room_client.Dial(tasks, budget: runner.client.worker_cost(
-            SocketWithProvider), net: n, address: c.listen, clock: clock, random, keys: clone(keys),
-            credential: Provider(fn() -> Option[Bytes] {
-            let again: Bytes = clone(supplied)
-            Some(take again)
-        }), socket: std.wsock.defaults(std.http_origin.native_origin()), entry: 0u32, arg: take arg,
-            within_ms: 5000u64, idle_ms: 10000u64)
+        // The Place sends its handles once it serves; none comes when it failed to start.
+        let Ok(take handle) = channel.receive(seats) else {
+            let _ = channel.send(halt, ())
+            let _ = task.join(take relaying)
+            let _ = task.join(take running)
+            return Error(Exit(status: 3u8))
+        }
+        let seat = webrtc_sfu.signal.RoomSeat(handle: take handle, key: clone(keys[0]),
+            arg: take arg)
         let embed = webrtc_sfu.signal.Embed(wrap: fn(take m: webrtc_sfu.signal.Signal) ->
             webrtc_sfu.signal.Signal {
             take m
@@ -284,7 +278,7 @@ fn run(a: Args, n: Net, web: Dir, clock: Clock, random: Random, tasks: Tasks, ou
         }, admit: fn(j: webrtc_sfu.signal.PeerJoin) -> webrtc_sfu.signal.PeerRights {
             webrtc_sfu.signal.PeerRights(publish: true)
         })
-        let _ = channel.send(order_to, Open(name: name, dial: take dial, limits: c.limits,
+        let _ = channel.send(order_to, Open(name: name, seat: take seat, limits: c.limits,
             embed: take embed))
     }
     let pool = webrtc_sfu.signal.Pool(tasks, net: n, clock, random, binds: binds,

@@ -191,7 +191,7 @@ fn start_hub(dir: Dir, c: Clock, random: Random, tasks: Tasks, n: Net, class: pl
         max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(8388608), listen: Tcp(
         std.net.localhost(0u16)), net: n, tasks, clock: c, random, stop: runner.Stop(lag_ms: 1u64,
         grace_ms: 2000u64), wire: None, grants: Some(take grants), triggers: Some(take drive),
-        idle: None, http: None)
+        idle: None, http: None, members: None)
     let (stop, ending): (Sender[()], Receiver[()]) = channel.new(1)
     let (watch, watching): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
         channel.new(1)

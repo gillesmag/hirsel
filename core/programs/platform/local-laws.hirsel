@@ -53,7 +53,7 @@ fn local_config(supplied: local.Supplied, place_fn: StaticFn[fn(mut Calls) -> Re
         proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(
         0u16)), net: supplied.net, tasks: supplied.tasks, clock: supplied.clock,
         random: supplied.random, stop: stop, wire: Some(local_test_wire()), grants: Some(
-        local_test_bind_grants()), triggers: None, idle: None, http: None)
+        local_test_bind_grants()), triggers: None, idle: None, http: None, members: None)
 }
 
 // A place that stops at once.
@@ -802,7 +802,8 @@ fn serve_budget_config(take backing: runner.Backing, c: Clock, r: Random, tasks:
         schema: code.describe(budget_schema), session: local_wire(), max_sessions: 1u64,
         proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(
         0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64,
-        grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None, http: None)
+        grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None, http: None,
+        members: None)
 }
 
 type ServeReady: send {

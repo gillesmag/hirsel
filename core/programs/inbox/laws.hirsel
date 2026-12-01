@@ -226,7 +226,7 @@ fn keyed_delivery(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] w
         std.net.localhost(0u16)), net: n, tasks, clock: c, random: r, stop: runner.Stop(
         lag_ms: 1u64, grace_ms: 2000u64), wire: Some(runner.wire(code.describe(wire), 8192,
         runner.DEFAULT_STEPS)), grants: Some(take grants), triggers: Some(take drive), idle: None,
-        http: Some(take app))
+        http: Some(take app), members: None)
     let Ok(served) = runner.fixture.start(take cfg, 5000u64) else {
         fail("the inbox Place did not start")
     }

@@ -99,7 +99,7 @@ pub fn swift_corpus_main(root: Dir, net: Net, clock: Clock, random: Random, task
             4194304u64), listen: Tcp(std.net.localhost(0u16)), net, tasks, clock, random,
             stop: Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(wire(code.describe(swift_bind),
             8192u64, DEFAULT_STEPS)), grants: Some(ingress_fixture.bind_grants()), triggers: None,
-            idle: None, http: None)
+            idle: None, http: None, members: None)
         let allowance = match operate_bytes(settings) {
             Ok(n) => n + SWIFT_CORPUS_BYTES + 67108864u64,
             Error(take issue) => fail(start_text(issue)),

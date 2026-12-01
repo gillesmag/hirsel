@@ -330,6 +330,10 @@ fn room_shortage(plan: RoomPlan, c: WireConfig, limit: u64) -> Option[Bound] {
     if limit > WIRE_OWNER_LIMIT {
         return Some(Bound(name: "max_sessions", value: limit, limit: WIRE_OWNER_LIMIT))
     }
+    if c.local_members > WIRE_OWNER_LIMIT {
+        return Some(Bound(name: "session.local_members", value: c.local_members,
+            limit: WIRE_OWNER_LIMIT))
+    }
     if plan.min_frame > plan.live_limit {
         return Some(Bound(name: "socket.max_frame", value: plan.min_frame, limit: plan.live_limit))
     }
@@ -338,7 +342,7 @@ fn room_shortage(plan: RoomPlan, c: WireConfig, limit: u64) -> Option[Bound] {
     if peak > WIRE_SESSION_CEILING {
         return Some(Bound(name: "session peak", value: peak, limit: WIRE_SESSION_CEILING))
     }
-    let relay_fixed = room_relay_fixed_bytes(limit, c.room_policy)
+    let relay_fixed = room_relay_fixed_bytes(limit + c.local_members, c.room_policy)
     let relay_min = relay_fixed + plan.roster
     if plan.relay_bytes < relay_min {
         return Some(Bound(name: "n_relay", value: relay_min, limit: plan.relay_bytes))
@@ -354,7 +358,9 @@ fn spawn_room_relay(plan: RoomPlan, c: WireConfig, limit: u64, pub_to: Publisher
     if let Some(short) = room_shortage(plan, c, limit) {
         return Error(Exceeds(short))
     }
-    let relay_fixed = room_relay_fixed_bytes(limit, c.room_policy)
+    // Every session and every in-process member has a desk (§4 "In-process members").
+    let owners = limit + c.local_members
+    let relay_fixed = room_relay_fixed_bytes(owners, c.room_policy)
     let (answer, reply): (Sender[Latest[RoundAt]], Receiver[Latest[RoundAt]]) = channel.new(1u64)
     if let Error(_) = send_input(pub_to, RoomRounds(take answer)) {
         return Error(Open(PublisherStopped))
@@ -363,12 +369,12 @@ fn spawn_room_relay(plan: RoomPlan, c: WireConfig, limit: u64, pub_to: Publisher
         return Error(Open(PublisherStopped))
     }
     let (to, inbox): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(
-        c.room_policy.relay_tokens * limit)
+        c.room_policy.relay_tokens * owners)
     let link = RoomLink(policy: c.room_policy, relay: take to, round_read: latest.handle(rounds),
         max_message: plan.message, live_limit: plan.live_limit, hooks: room_hooks)
     let seed = RoomRelaySeed(inbox: take inbox, rounds: take rounds, random,
-        room_bytes: plan.relay_bytes - relay_fixed, max_sessions: limit)
-    let task_bytes = plan.relay_bytes - room_relay_charge(limit, c.room_policy)
+        room_bytes: plan.relay_bytes - relay_fixed, max_sessions: owners)
+    let task_bytes = plan.relay_bytes - room_relay_charge(owners, c.room_policy)
     let spawned = task.try_spawn(tasks, bytes task_bytes, take seed, room_relay_run) ?=> |(cap,
         _)| hosting_shortage(cap)
     Ok(Some((take link, take spawned)))

@@ -227,7 +227,7 @@ fn room_law_settings(c: Clock, random: Random, tasks: Tasks, net: Net, large_roo
         empty_schema), session: config, max_sessions: 4u64, proxies: list.new(),
         publisher_bytes: Some(4194304u64), listen: Tcp(std.net.localhost(0u16)), net, tasks,
         clock: c, random, stop: Stop(lag_ms: 1u64, grace_ms: 1000u64), wire: None, grants: None,
-        triggers: None, idle: None, http: None)
+        triggers: None, idle: None, http: None, members: None)
 }
 
 fn room_law_socket(tasks: Tasks, net: Net, c: Clock, random: Random, running: fixture.Fixture,

@@ -1,0 +1,353 @@
+// RUNNER-SPEC §4 "In-process members": a room membership held by a task of the Place's own
+// process. The member is a room owner, the one a session has, in the calling task, and one
+// Joiner at the publisher. It has no session, front, socket or credential.
+// Only `local_members` names `grant_room_handles`, and only a handle reaches the rest, so a
+// Place that grants none links none of this (PROG-6).
+type LocalRoom: shareable + send {
+    key: Bytes,
+    index: u32,
+    bounds: RoomBounds,
+    arg_limit: u64,
+    state_schema: Bytes,
+    message_schema: Bytes,
+    argument: Option[CheckedArgument],
+}
+
+/// The Place's grant of in-process room memberships (`PlaceConfig.members`): the Caller
+/// every member's admission view runs with, and where the Place sends its handles.
+pub opaque type LocalMembers[G: send, H: shareable + inert + send]: send {
+    caller: Caller,
+    to: Sender[RoomHandle],
+    grant: fn(Registry[G, H], RoomLink, PublisherPost, WireConfig, Caller, Sender[RoomHandle]),
+}
+
+pub fn local_members[G: send, H: shareable + inert + send](take caller: Caller, take to: Sender[
+    RoomHandle]) -> LocalMembers[G, H] {
+    LocalMembers(caller: take caller, to: take to, grant: grant_room_handles)
+}
+
+/// One in-process membership's worth of the Place's rooms. It holds one member at a time.
+pub opaque type RoomHandle: send {
+    link: RoomLink,
+    publisher: PublisherPost,
+    config: WireConfig,
+    caller: Caller,
+    rooms: Arc[List[LocalRoom]],
+}
+
+fn grant_room_handles[G: send, H: shareable + inert + send](r: Registry[G, H], link: RoomLink,
+    pub_to: PublisherPost, c: WireConfig, caller: Caller, to: Sender[RoomHandle]) {
+    let mut found: List[LocalRoom] = list.new()
+    for row in r.t.rows {
+        let entry: Option[View[RoomEntry]] = match registered_adapter(r, row.key) {
+            Some(Query(_, _, listed)) => match view listed.ephemeral {
+                Some(rule) => Some(rule),
+                None => None
+            },
+            Some(SessionQuery(Some(rule))) => Some(rule),
+            _ => None,
+        }
+        if let Some(rule) = entry {
+            list.push(mut found, LocalRoom(key: clone(row.key), index: rule.index,
+                bounds: rule.bounds, arg_limit: rule.arg_limit, state_schema: clone(
+                rule.state_schema), message_schema: clone(rule.message_schema),
+                argument: argument_check(r, row.key)))
+        }
+    }
+    let rooms = arc.new(take found)
+    for _ in 0u64 .. c.local_members {
+        let _ = channel.try_send(to, RoomHandle(link: copy_room_link(link), publisher: share_post(
+            pub_to), config: clone(c), caller: clone(caller), rooms: arc.share(rooms)))
+    }
+}
+
+fn grant_local_members[G: send, H: shareable + inert + send](members: Option[LocalMembers[G, H]],
+    r: Registry[G, H], link: RoomLink, pub_to: PublisherPost, c: WireConfig) {
+    if let Some(given) = members {
+        (given.grant)(r, link, pub_to, c, given.caller, given.to)
+    }
+}
+
+/// Why a join was refused. `Short` is the caller's own bytes, or the subscription quota.
+pub type LocalRefusal: send = NoRoom | Schema | Argument(Refusal) | Short(Capacity) | Stopped
+
+/// A `Set` or `Send` a session would be closed for, with that close code (1002).
+pub type LocalFault: key + send = Malformed(u16)
+
+/// What `local_take` found: nothing, events, or the end of the membership.
+pub type LocalTurn: key + send = Quiet | Told | Ended
+
+/// The caller's own channel and the value to `try_send` on it after each event.
+pub type LocalNote: send {
+    to: Sender[u64],
+    value: u64,
+}
+
+const LOCAL_SUB: u32 = 0u32
+
+const LOCAL_INBOX: u64 = 64u64
+
+pub opaque type LocalMember: send {
+    handle: RoomHandle,
+    owner: RoomOwner,
+    lease: WireJoinLease,
+    who: u64,
+    inbox: Receiver[WireEvent],
+    progress: Sender[()],
+    quota: SubscriptionRoom,
+    ended: bool,
+}
+
+fn local_room(handle: RoomHandle, key: Bytes) -> Option[u64] {
+    for i in 0u64 .. list.len(handle.rooms) {
+        if handle.rooms[i].key == key {
+            return Some(i)
+        }
+    }
+    None
+}
+
+fn local_codecs[S: codec, M: codec](state: std.codec.Codec[S], message: std.codec.Codec[M]) ->
+    RoomCodecs {
+    let check_s = fn(raw: Bytes) -> RoomCodecCheck {
+        decode_room_value(state, raw)
+    }
+    let check_m = fn(raw: Bytes) -> RoomCodecCheck {
+        decode_room_value(message, raw)
+    }
+    RoomCodecs(state: take check_s, message: take check_m)
+}
+
+fn local_session(random: Random) -> RoomSession {
+    let mut drawn: Bytes = list.with_capacity(16u64)
+    for _ in 0u64 .. 16u64 {
+        list.push(mut drawn, 0u8)
+    }
+    host.random(random, mut drawn)
+    RoomSession(low: list.word_le(drawn, 0u64), high: list.word_le(drawn, 8u64))
+}
+
+type LocalEntered: send {
+    owner: RoomOwner,
+    lease: WireJoinLease,
+    who: u64,
+    inbox: Receiver[WireEvent],
+    progress: Sender[()],
+    quota: SubscriptionRoom,
+}
+
+/// Joins the room `key` names with argument bytes `arg`, as the handle's Caller. A refusal
+/// returns the handle.
+pub fn local_join[S: codec, M: codec](take handle: RoomHandle, random: Random, key: Bytes,
+    take arg: Bytes, take note: Option[LocalNote], state: std.codec.Codec[S],
+    message: std.codec.Codec[M]) -> Result[LocalMember, (RoomHandle, LocalRefusal)] waits {
+    match local_enter(handle, random, key, take arg, take note, state, message) {
+        Ok(take entered) => {
+            let LocalEntered(owner: take owner, lease: take lease, who, inbox: take inbox,
+                progress: take progress, quota: take quota) = take entered
+            Ok(LocalMember(handle: take handle, owner: take owner, lease: take lease, who,
+                inbox: take inbox, progress: take progress, quota: take quota, ended: false))
+        },
+        Error(take why) => Error((take handle, take why)),
+    }
+}
+
+fn local_enter[S: codec, M: codec](handle: RoomHandle, random: Random, key: Bytes, take arg: Bytes,
+    take note: Option[LocalNote], state: std.codec.Codec[S], message: std.codec.Codec[M]) -> Result[
+    LocalEntered, LocalRefusal] waits {
+    let Some(at) = local_room(handle, key) else {
+        return Error(NoRoom)
+    }
+    let entry = handle.rooms[at]
+    let mut state_schema: Bytes = list.new()
+    std.codec.schema(state, mut state_schema) ?=> |_| Schema
+    let mut message_schema: Bytes = list.new()
+    std.codec.schema(message, mut message_schema) ?=> |_| Schema
+    if state_schema != entry.state_schema || message_schema != entry.message_schema {
+        return Error(Schema)
+    }
+    if list.len(arg) > entry.arg_limit {
+        return Error(Argument(Budget(Room(requested: list.len(arg), available: entry.arg_limit))))
+    }
+    if let Some(check) = entry.argument {
+        if let Some(take why) = validate_argument(check, arg, 18446744073709551615u64) {
+            return Error(Argument(take why))
+        }
+    }
+    let (to, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(LOCAL_INBOX)
+    let port = match take note {
+        Some(LocalNote(to: take noted, value)) => NotedInbox(take to, take noted, value),
+        None => OwnInbox(take to),
+    }
+    let hooks = (handle.link.hooks)()
+    let mut owner = (hooks.open)(copy_room_link(handle.link), local_session(random), copy_port(
+        port)) ?=> |c| Short(c)
+    let request = RoomRequest(key: RoomKey(entry: entry.index, arg: clone(arg)),
+        codec: local_codecs(state, message), bounds: entry.bounds)
+    let caller: Caller = clone(handle.caller)
+    (hooks.join)(mut owner, LOCAL_SUB, 1u64, take request, take caller) ?=> |why| Argument(why)
+    let limit = int.saturating_sub(WIRE_SESSION_CEILING, wire_fixed_pool_bytes(handle.config) +
+        handle.config.n_granted)
+    let mut quota = subscription_room(limit, handle.config.max_subs, handle.config.budget,
+        wire_subscription_frame_limit(handle.config, DEFAULT_REPLY_MAX)) ?=> |c| Short(c)
+    let subscriber: Caller = clone(handle.caller)
+    let mut input = subscription_hold(mut quota, take subscriber, clone(key),
+        take arg) ?=> |c| Short(c)
+    input.grants = Some(RoomGrants(root: latest.handle(owner.grants), hooks: owner.link.hooks))
+    let (told, hear): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
+    let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let (token, progress): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let lease = match WireJoinLease(closing: take closing, publisher: share_post(
+        handle.publisher)) {
+        Ok(take held) => take held,
+        Error(_) => return Error(Stopped),
+    }
+    let join = Join(to: take port, told: take told, mark: None, closed: Some(take closed),
+        identity: None, fence: None, progress: Some(take progress), taken: None, first: Some(
+        JoinSubscribe(sub: LOCAL_SUB, generation: 1u64, input: take input)), http_credit: None)
+    if let Error(_) = send_input(handle.publisher, Joined(take join)) {
+        return Error(Stopped)
+    }
+    let who = match channel.receive(hear) {
+        Ok(reply) => reply.who,
+        Error(_) => 0u64,
+    }
+    if who == 0u64 {
+        return Error(Stopped)
+    }
+    Ok(LocalEntered(owner: take owner, lease: take lease, who, inbox: take inbox,
+        progress: take token, quota: take quota))
+}
+
+fn local_event(mut m: LocalMember, take message: WireEvent) {
+    let hooks = (m.owner.link.hooks)()
+    (hooks.drain)(mut m.owner)
+    let WireEvent(e: take input) = take message
+    match take input {
+        FromRunner(take notice) => {
+            local_notice(mut m, take notice)
+            let _ = channel.try_send(m.progress, ())
+            let _ = try_input(m.handle.publisher, Drained)
+        },
+        BellRoom(token) => (hooks.ring)(m.owner, token),
+        _ => (),
+    }
+}
+
+// The Grant itself reaches the owner through its grant register; a notice says only when the
+// publisher ends the subscription or resets the member.
+fn local_notice(mut m: LocalMember, take notice: Notice) {
+    let Notice(e: Updated(Update(content: Some(take owed), ..))) = take notice else {
+        return
+    }
+    let Owe(body: take body, ..) = take owed
+    match take body {
+        Reset(_) => {
+            m.ended = true
+        },
+        Content(take content) => {
+            for terminal in content.ended {
+                if terminal.sub == LOCAL_SUB {
+                    m.ended = true
+                }
+            }
+        },
+    }
+}
+
+// Every filled buffer's Parts, then the buffer back to the relay. The buffer is read as
+// the relay wrote it: a session's owner would frame it for its socket first.
+fn local_live(mut m: LocalMember, mut parts: List[Part]) -> bool {
+    room_owner_pass(mut m.owner)
+    let codec: std.codec.Codec[Frame] = std.codec.of()
+    let mut told = false
+    while let Some(take filled) = room_owner_live(mut m.owner) {
+        if let Ok(Live(take carried)) = std.codec.decode(codec, filled.data) {
+            for take part in take carried {
+                list.push(mut parts, take part)
+                told = true
+            }
+        }
+        let _ = channel.try_send(m.owner.link.relay, Back(m.owner.id, take filled))
+    }
+    told
+}
+
+/// Takes every waiting event without waiting, and appends the Parts the relay told.
+pub fn local_take(mut m: LocalMember, mut parts: List[Part]) -> LocalTurn {
+    let mut took = false
+    loop {
+        match channel.try_receive(m.inbox) {
+            Ok(take message) => {
+                local_event(mut m, take message)
+                took = true
+            },
+            Error(Empty) => break,
+            Error(Closed) => {
+                m.ended = true
+                break
+            },
+        }
+    }
+    if local_live(mut m, mut parts) {
+        took = true
+    }
+    if m.ended {
+        return Ended
+    }
+    if took {
+        Told
+    } else {
+        Quiet
+    }
+}
+
+/// Waits for one event. False when the Place no longer serves this member.
+pub fn local_wait(mut m: LocalMember) -> bool waits {
+    match channel.receive(m.inbox) {
+        Ok(take message) => {
+            local_event(mut m, take message);
+            true
+        },
+        Error(_) => {
+            m.ended = true;
+            false
+        },
+    }
+}
+
+/// Publishes the member's state, or clears it.
+pub fn local_set(mut m: LocalMember, state: Option[Bytes]) -> Result[(), LocalFault] {
+    let hooks = (m.owner.link.hooks)()
+    (hooks.set)(mut m.owner, LOCAL_SUB, state) ?=> |code| Malformed(code)
+    Ok(())
+}
+
+/// Sends to the room, or to peer `to`. False, taking nothing, while the member holds no
+/// send credit: the credit returns at a later `local_take` or `local_wait`.
+pub fn local_send(mut m: LocalMember, to: Option[u32], message: Bytes) -> Result[bool, LocalFault] {
+    if m.owner.taken == m.owner.granted {
+        return Ok(false)
+    }
+    let hooks = (m.owner.link.hooks)()
+    (hooks.send)(mut m.owner, Some(LOCAL_SUB), to, message) ?=> |code| Malformed(code)
+    Ok(true)
+}
+
+/// Ends the membership and returns the handle for the next join.
+pub fn local_leave(take m: LocalMember) -> RoomHandle waits {
+    let LocalMember(handle: take handle, owner: take owner, lease: take lease, who, ..) = take m
+    let _ = send_input(handle.publisher, Left(who))
+    let hooks = (owner.link.hooks)()
+    (hooks.finish)(take owner)
+    let _ = take lease
+    take handle
+}
+
+/// The member's Grant as of the newest round, None before the first.
+pub fn local_grant(m: LocalMember) -> Option[Grant] {
+    match room_grant_at(m.owner.link.round_read, m.owner.grants, LOCAL_SUB) {
+        Some(held) => Some(held.grant),
+        None => None,
+    }
+}

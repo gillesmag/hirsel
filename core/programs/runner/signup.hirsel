@@ -345,7 +345,7 @@ fn exercise(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -
         proxies: list.new(), publisher_bytes: Some(PLACE_BYTES), listen: Tcp(std.net.localhost(
         0u16)), net: net, tasks: tasks, clock: clock, random: random, stop: runner.Stop(
         lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: Some(take trigger_config_grants),
-        triggers: Some(take trigger_config), idle: None, http: None)
+        triggers: Some(take trigger_config), idle: None, http: None, members: None)
     let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (watch, watching): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
         channel.new(1u64)

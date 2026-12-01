@@ -85,7 +85,7 @@ pub fn cold_wake_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: 
             seed: (), mint: cold_grants, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)),
             call: None, claim: None, bind: None)), triggers: Some(runner.TriggerConfig(
             entries: cold_entries(), author: store.Caller(issuer: 0u8, subject: list.new()))),
-            idle: None, http: None)
+            idle: None, http: None, members: None)
         Ok(take config)
     }
     let serve = scoped fn(take config: runner.PlaceConfig[(), ColdHandles, ()],

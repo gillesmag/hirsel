@@ -27,7 +27,7 @@ pub fn main(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, pro
             publisher_bytes: Some(8388608u64), listen: Tcp(std.net.localhost(0u16)), net: n,
             tasks: tasks, clock: c, random: random, stop: runner.Stop(lag_ms: 0u64,
             grace_ms: 1000u64), wire: Some(ingress_fixture.binding()), grants: Some(
-            ingress_fixture.bind_grants()), triggers: None, idle: None, http: None)
+            ingress_fixture.bind_grants()), triggers: None, idle: None, http: None, members: None)
         Ok(take configured)
     }, scoped fn(take configured: runner.PlaceConfig[(), (), ()], take stop: Receiver[()]) ->
         Result[runner.Ended, runner.MainError] waits {

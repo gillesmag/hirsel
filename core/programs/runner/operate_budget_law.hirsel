@@ -15,7 +15,8 @@ fn budget_config(take disk: Backing, c: Clock, r: Random, tasks: Tasks, n: Net) 
         schema: code.describe(empty_schema), session: session_sizes, max_sessions: 1u64,
         proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(
         0u16)), net: n, tasks: tasks, clock: c, random: r, stop: Stop(lag_ms: 0u64,
-        grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None, http: None)
+        grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None, http: None,
+        members: None)
 }
 
 fn refused_budget(take input: (PlaceConfig[(), (), ()], u64)) -> Result[Ended, StartError] waits {

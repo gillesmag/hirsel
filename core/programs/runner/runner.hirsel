@@ -139,6 +139,8 @@ pub type PlaceConfig[G: send, H: shareable + inert + send, S: send]: send {
     idle: Option[u64],
     /// App HTTP routes on the Place's own listener. None serves only the Wire.
     http: Option[PlaceHttp[G, H]],
+    /// Room handles for the Place's own tasks (RUNNER-SPEC §4 "In-process members").
+    members: Option[LocalMembers[G, H]],
 }
 
 // A granted attempt takes its G from the place's `Grants.attempt` mint.
@@ -162,33 +164,6 @@ fn launch_text(a: Args) -> View[String] in a {
 
 fn launch_target(a: Args) -> String {
     string.from(launch_text(a))
-}
-
-fn status_response(value: Status) -> Result[(bool, String), Capacity] {
-    let (ready, phase) = match value.phase {
-        Ready => (true, "ready"),
-        Paused => (true, "paused"),
-        Draining => (false, "draining"),
-        Starting(_) => (false, "starting"),
-    }
-    let mut digest = string.new()
-    std.hex.encode(mut digest, value.digest)
-    let mut release = string.new()
-    std.hex.encode(mut release, value.release)
-    let mut allowance = string.new()
-    string.push_u64(mut allowance, value.n_place)
-    let mut body = string.new()
-    std.json.write(mut body, false, scoped fn(json, mut json_out) {
-        std.json.object(json, mut json_out, 0u64, scoped fn(w, mut w_out, mut keys) {
-            std.json.field_string(w, mut w_out, mut keys, "phase", phase)
-            std.json.field_string(w, mut w_out, mut keys, "digest", digest)
-            std.json.field_string(w, mut w_out, mut keys, "target", value.target)
-            std.json.write_member(w, mut w_out, mut keys, "n_place")
-            std.json.write_number_spelling(w, mut w_out, allowance)
-            std.json.field_string(w, mut w_out, mut keys, "release", release)
-        })
-    })
-    Ok((ready, take body))
 }
 
 type DrainTimer: send {
@@ -314,7 +289,9 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
         schema: schema, session: take supplied_config, max_sessions: limit, proxies: take proxies,
         listen: take listen, net: net, tasks: tasks, clock: clock, random: random,
         stop: stop_config, wire: take supplied_wire, grants: take place_grants,
-        triggers: take trigger_config, idle: configured_idle, http: take app_http, ..) = take p
+        triggers: take trigger_config, idle: configured_idle, http: take app_http,
+        members: take granted_members, ..) = take p
+    let mut local_handles = take granted_members
     let mut wire_config = take supplied_config
     wire_config.room_policy = operator.room_at_open(settings, wire_config.room_policy)?
     let idle = if fields.idle_ms == 0u64 {
@@ -535,7 +512,8 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
                     }, first_write: match hosting {
                         Some(host) => Some(channel.sender(host.ack)),
                         None => None
-                    }, report, pool: Some(take session_pool), http: replace(mut serve_http, None))
+                    }, report, pool: Some(take session_pool), http: replace(mut serve_http, None),
+                        members: replace(mut local_handles, None))
                     let run: fn(take ServePlace[G, H]) -> () waits = run_serve_place
                     serving = Some(task.spawn(tasks, bytes serving_reserve, take serving_config,
                         run))

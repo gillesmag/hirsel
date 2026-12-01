@@ -150,7 +150,7 @@ fn fixture_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, wired:
         max_sessions: 2u64, proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(
         std.net.localhost(0u16)), net: net, tasks: tasks, clock: clock, random: random,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: take wire, grants: take grants,
-        triggers: None, idle: None, http: None)
+        triggers: None, idle: None, http: None, members: None)
 }
 
 // RUNNER-SPEC §12.3: a fixture's typed Callee names the key registration computes, a

@@ -37,7 +37,8 @@ pub fn main(
             std.http_origin.native_origin()), max_sessions: 4u64, proxies: list.new(),
             publisher_bytes: Some(8388608u64), listen: Tcp(Addr(ip: V4(127, 0, 0, 1), port: 0u16)),
             net: net, tasks: tasks, clock: clock, random: random, stop: runner.Stop(lag_ms: 0u64,
-            grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None, http: None)
+            grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None, http: None,
+            members: None)
         Ok(take cfg)
     }, scoped fn(take cfg: runner.PlaceConfig[(), PlaceTables, ()], take stop: Receiver[()]) ->
         Result[runner.Ended, runner.MainError] waits {

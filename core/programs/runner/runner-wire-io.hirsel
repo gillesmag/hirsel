@@ -23,14 +23,16 @@ pub type WireConfig: send {
     n_service: u64,
     n_relay: u64,
     room_policy: RoomPolicy,
-    site: Option[std.wsock.Site]
+    site: Option[std.wsock.Site],
+    /// Room handles the Place grants its own tasks (RUNNER-SPEC §4 "In-process members").
+    local_members: u64
 }
 
 pub fn wire_defaults(n_service: u64, take origin: std.http_origin.OriginPolicy) -> WireConfig {
     WireConfig(n_pool: WIRE_POOL_BYTES, n_granted: 0u64, max_subs: 128u64,
         socket: std.wsock.defaults(take origin), budget: 1048576, n_service: n_service,
         n_relay: 0u64, room_policy: result.unwrap(room_policy(RoomRelaySettings(
-        room_msg_blocks: None, room_ring_bytes: None))), site: None)
+        room_msg_blocks: None, room_ring_bytes: None))), site: None, local_members: 0u64)
 }
 
 fn wire_owner_task_bytes() -> u64 {
@@ -102,6 +104,7 @@ fn wire_event(take e: WireInput) -> WireEvent {
 
 /// Where a session's events go.
 pub opaque type WirePort: send = OwnInbox(Sender[WireEvent]) | RowInbox(u64, Sender[ServeInput])
+    | NotedInbox(Sender[WireEvent], Sender[u64], u64)
 
 pub fn wire_port(take to: Sender[WireEvent]) -> WirePort {
     OwnInbox(take to)
@@ -111,6 +114,7 @@ pub fn copy_port(port: WirePort) -> WirePort {
     match port {
         OwnInbox(to) => OwnInbox(channel.sender(to)),
         RowInbox(id, to) => RowInbox(id, channel.sender(to)),
+        NotedInbox(to, note, value) => NotedInbox(channel.sender(to), channel.sender(note), value),
     }
 }
 
@@ -128,6 +132,11 @@ fn port_try(port: WirePort, take sent: WireEvent) -> Result[(), SendError[WireEv
             Error(Closed(RowEvent(_, take back))) => Error(Closed(take back)),
             Error(_) => fail("runner: a row event came back as another message"),
         },
+        NotedInbox(to, note, value) => {
+            let sent_event = channel.try_send(to, take sent)
+            let _ = channel.try_send(note, value)
+            take sent_event
+        },
     }
 }
 
@@ -138,6 +147,11 @@ fn port_send(port: WirePort, take sent: WireEvent) -> Result[(), Closed[WireEven
             Ok(()) => Ok(()),
             Error(Closed(RowEvent(_, take back))) => Error(Closed(take back)),
             Error(_) => fail("runner: a row event came back as another message"),
+        },
+        NotedInbox(to, note, value) => {
+            let sent_event = channel.send(to, take sent)
+            let _ = channel.try_send(note, value)
+            take sent_event
         },
     }
 }

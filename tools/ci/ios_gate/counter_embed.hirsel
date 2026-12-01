@@ -29,7 +29,7 @@ pub fn main(store_dir: Dir, args: Args, process: Process, errors: Stderr, clock:
             0, 1), port: 0u16)), net: net, tasks: tasks, clock: clock, random: random,
             stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
             ingress_fixture.binding()), grants: Some(ingress_fixture.bind_grants()), triggers: None,
-            idle: None, http: None)
+            idle: None, http: None, members: None)
         Ok(take config)
     }, scoped fn(take config: runner.PlaceConfig[(), store.Table[u64, u64], ()],
         take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {

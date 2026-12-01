@@ -186,7 +186,8 @@ pub fn main(
             publisher_bytes: Some(8388608u64), listen: Tcp(Addr(ip: V4(127, 0, 0, 1),
             port: listen_port)), net: n, tasks: tasks, clock: c, random: random, stop: runner.Stop(
             lag_ms: 0u64, grace_ms: 1000u64), wire: Some(runner.wire(code.describe(bind_caller),
-            4096u64, 65536u64)), grants: Some(take grants), triggers: None, idle: None, http: None)
+            4096u64, 65536u64)), grants: Some(take grants), triggers: None, idle: None, http: None,
+            members: None)
         Ok(take cfg)
     }, scoped fn(take cfg: runner.PlaceConfig[PlaceGrant, PlaceTables, PlaceSeed],
         take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {

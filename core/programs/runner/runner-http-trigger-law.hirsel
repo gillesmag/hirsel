@@ -112,7 +112,7 @@ fn webhook_trigger_config(c: Clock, r: Random, tasks: Tasks, n: Net, take ack: S
         code.describe(webhook_trigger_wire), 8192, DEFAULT_STEPS)), grants: Some(Grants(
         attempt: Some(take trigger_mint), call: None, claim: Some(take claim_mint), bind: Some(
         take bind_mint))), triggers: Some(trigger_law_config(webhook_trigger_entries())),
-        idle: None, http: Some(take app))
+        idle: None, http: Some(take app), members: None)
 }
 
 @test

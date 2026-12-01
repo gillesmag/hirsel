@@ -33,9 +33,17 @@ pub fn room_name(b: Bytes) -> RoomName {
     RoomName(n)
 }
 
-pub type PoolOrder[M]: send = Open(name: RoomName, dial: runner.room_client.Dial,
-    limits: router.RoomLimits, embed: Embed[M]) | Close(name: RoomName) | AttachBridge(
-    name: RoomName, max_frame_bytes: u64) | DetachBridge(name: RoomName)
+/// The service's seat in one room of its own Place: a room handle the Place granted
+/// (`PlaceConfig.members`), and the room's entry key and argument.
+pub type RoomSeat: send {
+    handle: runner.RoomHandle,
+    key: Bytes,
+    arg: Bytes,
+}
+
+pub type PoolOrder[M]: send = Open(name: RoomName, seat: RoomSeat, limits: router.RoomLimits,
+    embed: Embed[M]) | Close(name: RoomName) | AttachBridge(name: RoomName, max_frame_bytes: u64)
+    | DetachBridge(name: RoomName)
 
 pub type PoolReport: send = Opened(name: RoomName, room: peer.RoomId) | Refused(name: RoomName,
     why: PoolRefusal) | Occupied(name: RoomName, room: peer.RoomId) | Empty(name: RoomName,

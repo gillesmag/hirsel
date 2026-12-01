@@ -370,6 +370,7 @@ type ServePlace[G: send, H: shareable + inert + send]: send {
     // Where the serve task leaves its session pool for a generation switch.
     pool: Option[Sender[SessionPool[WireSession[G]]]],
     http: Option[ServeHttp[G, H]],
+    members: Option[LocalMembers[G, H]],
 }
 
 fn run_serve_place[G: send, H: shareable + inert + send](take seed: ServePlace[G, H]) -> () waits {
@@ -386,7 +387,7 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
         registration: take source, handle, digest: take digest, n_place: n_place, rooms,
         head: take head_to, inbox: take inbox, to: take to, events: take events, drain: take drain,
         status: take status, idle: idle, first_write: take first_write, report: report,
-        pool: take announce, http: take app_http) = take seed
+        pool: take announce, http: take app_http, members: take members) = take seed
     let registered = take source
     let app_tasks = match take app_http {
         Some(take routes) => Some(start_place_http(take routes, registered, handle,
@@ -394,6 +395,9 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
         None => None,
     }
     let relay = start_room_relay(rooms, config, limit, pub_to, tasks, random)?
+    if let Some((ports, _)) = relay {
+        grant_local_members(members, registered, ports, pub_to, config)
+    }
     let events_enabled = has_event_entries(registered)
     let make: scoped[view] fn() -> Service[WireSession[G]] = fn() -> Service[WireSession[G]] {
         let grants = match session_grants {

@@ -71,7 +71,7 @@ fn progress_settings(take s: local.Supplied, p: Progress) -> Result[runner.Place
         std.net.localhost(0u16)), net: s.net, tasks: s.tasks, clock: s.clock, random: s.random,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64), wire: Some(runner.wire(code.describe(
         progress_binding), 4096u64, 65536u64)), grants: Some(take gives), triggers: None,
-        idle: None, http: None))
+        idle: None, http: None, members: None))
 }
 
 type ProgressCall: send {

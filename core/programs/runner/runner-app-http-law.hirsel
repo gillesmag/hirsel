@@ -54,7 +54,7 @@ fn app_http_law_config(c: Clock, r: Random, tasks: Tasks, n: Net, take app: Plac
         0u16)), net: n, tasks, clock: c, random: r, stop: Stop(lag_ms: 1u64, grace_ms: 2000u64),
         wire: Some(wire(code.describe(sse_law_bind), 8192u64, DEFAULT_STEPS)), grants: Some(Grants(
         attempt: None, call: None, claim: None, bind: Some(take mint))), triggers: None, idle: None,
-        http: Some(take app))
+        http: Some(take app), members: None)
 }
 
 // The address the started Place listens on.

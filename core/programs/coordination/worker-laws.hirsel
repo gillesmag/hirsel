@@ -38,7 +38,7 @@ fn start_producer(dir: Dir, c: Clock, random: Random, tasks: Tasks, n: Net, outs
         max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(8388608), listen: Tcp(
         std.net.localhost(0u16)), net: n, tasks, clock: c, random, stop: runner.Stop(lag_ms: 1u64,
         grace_ms: 2000u64), wire: None, grants: Some(take grants), triggers: Some(take drive),
-        idle: None, http: None)
+        idle: None, http: None, members: None)
     let Server(stop: take stop, head: take run, ..) = start_place(take cfg)
     ProducerHostRun(stop: take stop, finished: take seen, run: take run)
 }

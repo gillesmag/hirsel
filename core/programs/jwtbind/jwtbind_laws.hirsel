@@ -578,7 +578,7 @@ fn jwt_hmac_bind(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
         1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c,
         random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(runner.wire(
         code.describe(mac_bound), BIND_BYTES, BIND_STEPS)), grants: Some(take given),
-        triggers: None, idle: None, http: None)
+        triggers: None, idle: None, http: None, members: None)
     let Ok(place) = runner.fixture.start(take settings, 5000u64) else {
         fail("L71: the Mac place did not start")
     }
@@ -835,7 +835,7 @@ fn jwt_default_place(clock: Clock, r: Random, tasks: Tasks, n: Net) -> Result[()
         1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n, tasks: tasks, clock: clock,
         random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(runner.wire(
         code.describe(default_bound), BIND_BYTES, BIND_STEPS)), grants: Some(take given),
-        triggers: None, idle: None, http: None)
+        triggers: None, idle: None, http: None, members: None)
     let Ok(place) = runner.fixture.start(take settings, 5000u64) else {
         fail("the default place did not start")
     }

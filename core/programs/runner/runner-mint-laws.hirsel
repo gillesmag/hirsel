@@ -203,7 +203,7 @@ fn mn_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, take backin
         proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(
         0u16)), net: net, tasks: tasks, clock: clock, random: random, stop: runner.Stop(
         lag_ms: 0u64, grace_ms: 1000u64), wire: take binding, grants: take grants,
-        triggers: take configured, idle: None, http: None)
+        triggers: take configured, idle: None, http: None, members: None)
 }
 
 fn next_arrival(clock: Clock, arrivals: Receiver[Sender[()]]) -> Option[Sender[()]] waits {
