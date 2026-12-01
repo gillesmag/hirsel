@@ -289,8 +289,7 @@ impl Machine<'_> {
                 )?;
                 vec![]
             }
-            // The evaluator's process holds no right: no label and no Secret.
-            RtOp::IngressRight | RtOp::SecretRight => vec![0],
+            RtOp::IngressRight => vec![0],
             RtOp::FrontSession => vec![std::mem::take(&mut self.host.world.startup.front)],
             RtOp::LifecycleSession => vec![std::mem::take(&mut self.host.world.startup.control)],
             RtOp::StartupScratch => vec![std::mem::take(&mut self.host.world.startup.scratch)],

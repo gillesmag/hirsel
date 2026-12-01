@@ -82,13 +82,13 @@ impl Function<'_, '_, '_> {
                 self.call_failure(status, call.fail)?;
                 0
             }
-            RtOp::IngressRight | RtOp::SecretRight => {
-                let symbol = match op {
-                    RtOp::IngressRight => hirsel_core_ingress_right,
-                    _ => hirsel_core_secret_right,
-                };
-                outputs[0] =
-                    self.c_call(symbol, &[P, U, U], &[U], &[self.context, args[0], args[1]])?[0];
+            RtOp::IngressRight => {
+                outputs[0] = self.c_call(
+                    hirsel_core_ingress_right,
+                    &[P, U, U],
+                    &[U],
+                    &[self.context, args[0], args[1]],
+                )?[0];
                 1
             }
             RtOp::FrontSession | RtOp::LifecycleSession | RtOp::StartupScratch => {

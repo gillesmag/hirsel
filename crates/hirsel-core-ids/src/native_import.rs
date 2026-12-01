@@ -153,7 +153,6 @@ macro_rules! native_imports {
             hirsel_core_hostfile_drop Provider,
             hirsel_core_inbox_drop Task,
             hirsel_core_ingress_right Launch,
-            hirsel_core_secret_right Launch,
             hirsel_core_installed_bindings Provider Runner,
             hirsel_core_isa_level Pure,
             hirsel_core_isolate_catch Metered,

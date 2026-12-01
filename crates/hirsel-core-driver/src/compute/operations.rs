@@ -149,7 +149,6 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::Flow(_)
         | RtOp::FrontSession
         | RtOp::IngressRight
-        | RtOp::SecretRight
         | RtOp::LifecycleSession
         | RtOp::StartupScratch
         | RtOp::FrameRecord

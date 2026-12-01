@@ -77,7 +77,9 @@ pub unsafe extern "C" fn hirsel_core_front_session(context: *mut Context) -> u64
     unsafe { adopt_startup_stream(context, fd) }
 }
 
-/// Take one right of the supervised ingress Execution (docs/spec/launch.md "Ingress rights").
+/// Take one right the launcher gave this process: a role of the supervised ingress Execution
+/// (docs/spec/launch.md "Ingress rights"), or with role 4 or 5 the `Secret` or the label of
+/// secret right `transfer` (launch.md "Secret rights").
 /// # Safety
 /// The guest entry pins the context and its host files on this worker.
 #[unsafe(no_mangle)]
@@ -86,6 +88,10 @@ pub unsafe extern "C" fn hirsel_core_ingress_right(
     transfer: u64,
     role: u64,
 ) -> u64 {
+    if let Some(what @ 0..=1) = role.checked_sub(4) {
+        // SAFETY: the caller's contract is the secret rights reader's.
+        return unsafe { hirsel_rt_host::secret::rights::right(context, transfer, what) };
+    }
     let fd = hirsel_rt_host::host::ingress::take_right(transfer, role);
     unsafe { adopt_startup_stream(context, fd) }
 }

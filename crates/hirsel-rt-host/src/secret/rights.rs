@@ -99,12 +99,7 @@ pub fn take(rights: &[(u64, Secret)], secrets: &mut Secrets, index: u64, what: u
 /// Read one secret right of this process.
 /// # Safety
 /// The guest entry pins the context and its host files on this worker.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_secret_right(
-    context: *mut Context,
-    index: u64,
-    what: u64,
-) -> u64 {
+pub unsafe fn right(context: *mut Context, index: u64, what: u64) -> u64 {
     let rights = RIGHTS.lock().unwrap();
     // SAFETY: the run's grants outlive its units.
     let mut secrets = unsafe {

@@ -177,12 +177,12 @@ pub enum RtOp {
     StartupScratch,
     /// Take this Place's connected Front stream once.
     FrontSession,
-    /// Take one right of the supervised ingress Execution: its control session,
-    /// or the listener or Place stream of the named transfer.
+    /// Take one right the launcher gave this process, selected by the second operand.
+    /// 0 to 3 are the supervised ingress Execution's: its control session, or the
+    /// listener, Place stream or edge stream of the named transfer. 4 and 5 read secret
+    /// right `index` (launch.md "Secret rights"): a new holder of its `Secret`, or its
+    /// label.
     IngressRight,
-    /// Read one secret right of this process (launch.md "Secret rights"): its label,
-    /// or a new holder of its `Secret`.
-    SecretRight,
     InstalledBindings {
         output: TypeId,
     },
@@ -755,9 +755,7 @@ impl RtOp {
             RtOp::FrontSession | RtOp::LifecycleSession | RtOp::StartupScratch => {
                 (vec![], vec![u64_])
             }
-            RtOp::LaunchWord | RtOp::IngressRight | RtOp::SecretRight => {
-                (vec![V(u64_), V(u64_)], vec![u64_])
-            }
+            RtOp::LaunchWord | RtOp::IngressRight => (vec![V(u64_), V(u64_)], vec![u64_]),
             RtOp::SecretShare => (vec![V(u64_)], vec![u64_]),
             RtOp::FrameRecord => (vec![V(u64_)], vec![p]),
             RtOp::Transfer { x, .. } => (vec![take(x), V(p), V(u8_)], vec![bool_]),
@@ -952,7 +950,6 @@ impl RtOp {
             | RtOp::ByteGrant { .. }
             | RtOp::LaunchWord
             | RtOp::IngressRight
-            | RtOp::SecretRight
             | RtOp::ReleaseBindings
             | RtOp::FrontSession
             | RtOp::LifecycleSession

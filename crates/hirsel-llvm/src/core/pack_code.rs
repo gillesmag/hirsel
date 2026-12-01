@@ -127,11 +127,6 @@ impl FunctionEmitter<'_> {
                 &[U],
                 &[ptr(CONTEXT), u(&args[0]), u(&args[1])],
             ),
-            RtOp::SecretRight => self.native_call(
-                hirsel_core_secret_right,
-                &[U],
-                &[ptr(CONTEXT), u(&args[0]), u(&args[1])],
-            ),
             RtOp::FrontSession => {
                 self.native_call(hirsel_core_front_session, &[U], &[ptr(CONTEXT)])
             }
