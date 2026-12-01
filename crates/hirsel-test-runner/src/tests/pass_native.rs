@@ -780,3 +780,92 @@ fn control() -> Result[(), ()] { Ok(()) }
         assert_eq!(stress["source"], "executed", "{stress}");
     }
 }
+
+/// Law (cli.md, "Test engines"): a test passes only when it passes on every
+/// named engine. `wall_clock_reads_the_host` depends on its engine by
+/// construction: the evaluator's model clock reads 1 first, a host clock reads
+/// the milliseconds since 1970, past 10^12 since 2001.
+#[test]
+fn test_cli_fails_a_test_that_fails_on_one_engine_and_names_it() {
+    let law = PackageLaw::new();
+    let driver = hirsel_native_fixtures::ClosedTestDriver::install(&law);
+    law.manifest(
+        "app",
+        "local/app",
+        "1.0.0",
+        r#"sources: [("main.hirsel", "main")], dependencies: [],
+tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [Clock], runs: [])),"#,
+    );
+    law.write(
+        "app/main.hirsel",
+        r#"
+@test
+fn wall_clock_reads_the_host(c: Clock) -> Result[(), ()] {
+    assert(host.wall_ms(c) > 1000000000000u64)
+    Ok(())
+}
+@test
+fn adds() -> Result[(), ()] {
+    assert(1u64 + 1 == 2)
+    Ok(())
+}
+"#,
+    );
+    let run = |cache: &str, options: &[&str], expected| {
+        let cache = law.path(cache);
+        let mut args = vec![
+            "test",
+            "app",
+            "--backend",
+            "eval,cranelift",
+            "--test-cache",
+            cache.to_str().unwrap(),
+            "--json",
+        ];
+        args.extend(options);
+        let (status, stdout, stderr) = driver.run(&law, &args);
+        assert_eq!(status, Some(expected), "{stdout}\n{stderr}");
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()
+    };
+    let row = |report: &serde_json::Value, test: &str, engine: &str| {
+        let definition = format!("local/app@1/main/{test}");
+        report["tests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["definition"] == definition && row["engine"] == engine)
+            .unwrap_or_else(|| panic!("no {test} row on {engine}: {report}"))
+            .clone()
+    };
+
+    // Bug: a failure on one engine is outvoted by a pass on another, or the
+    // row names an engine the test passed on.
+    let report = run("both", &[], 1);
+    let failed = row(&report, "wall_clock_reads_the_host", "eval");
+    assert_eq!(failed["passed"], false, "{failed}");
+    assert_eq!(failed["failure"]["kind"], "Fail", "{failed}");
+    assert_eq!(
+        failed["failure"]["detail"], "left = 1, right = 1000000000000",
+        "{failed}"
+    );
+    let repro = shell_words(failed["repro"].as_str().unwrap());
+    let at = repro.iter().position(|word| word == "--backend").unwrap();
+    assert_eq!(repro[at + 1], "eval", "{failed}");
+    for (test, engine) in [
+        ("wall_clock_reads_the_host", "cranelift"),
+        ("adds", "eval"),
+        ("adds", "cranelift"),
+    ] {
+        let passed = row(&report, test, engine);
+        assert_eq!(passed["passed"], true, "{passed}");
+    }
+
+    // Bug: a test that passes on every engine fails the run.
+    let report = run("adds", &["--exact", "local/app@1/main/adds"], 0);
+    assert_eq!(row(&report, "adds", "eval")["passed"], true, "{report}");
+    assert_eq!(
+        row(&report, "adds", "cranelift")["passed"],
+        true,
+        "{report}"
+    );
+}

@@ -4,6 +4,7 @@ use hirsel_core_driver::Backend;
 use hirsel_core_driver::installation::Flavour;
 use hirsel_core_ids::ContentHash;
 use hirsel_core_layout::OutputKind;
+use hirsel_test_runner::test_run::Engine;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -228,6 +229,14 @@ impl CompilerFlags {
                     })
                 }
                 Opt::Backend(value) => flags.backend = Some(value.parse::<Backend>()?),
+                Opt::TestBackend(value) => {
+                    let engines = Engine::list(&value)?;
+                    flags.backend = engines.iter().find_map(|engine| match engine {
+                        Engine::Native(backend) => Some(*backend),
+                        Engine::Eval => None,
+                    });
+                    flags.test_schedule.engines = engines;
+                }
                 Opt::Runtime(value) => {
                     flags.explicit_runtime = true;
                     flags.runtime = Some(PathBuf::from(value));
@@ -351,6 +360,7 @@ impl CompilerFlags {
         if flags.test_explain && (flags.test_schedule.list || flags.test_schedule.fail_fast) {
             return Err("test: --explain cannot take --list or --fail-fast".into());
         }
+        flags.refuse_for_engines()?;
         if matches!(command, "check" | "build" | "run") {
             let nodes = settings.number(settings::SCHEMA_NODES)?;
             let depth = settings.number(settings::SCHEMA_DEPTH)?;
@@ -384,6 +394,39 @@ impl CompilerFlags {
         }
         settings.finish()?;
         Ok(flags)
+    }
+}
+
+impl CompilerFlags {
+    /// Modes whose record, replay or report is one engine's: refused when a run
+    /// names several engines, or the evaluator, which runs in this process.
+    fn refuse_for_engines(&self) -> Result<(), String> {
+        let engines = &self.test_schedule.engines;
+        let several = engines.len() > 1;
+        let eval = engines.contains(&Engine::Eval);
+        if !several && !eval {
+            return Ok(());
+        }
+        let conflict = [
+            (self.test_replay, "--replay"),
+            (self.test_schedule.debug, "--debug"),
+            (self.test_laws, "--laws"),
+            (self.coverage.on(), "--coverage"),
+            (self.corpus_path.is_some(), "--property-corpus"),
+            (self.test_explain, "--explain"),
+            (self.emulator.is_some(), "--emulator"),
+            (eval && self.test_sim, "--sim"),
+            (eval && self.test_seeds.is_some(), "--seeds"),
+            (eval && self.test_seed.is_some(), "--seed"),
+            (eval && self.test_timeout.is_some(), "--test-timeout"),
+        ]
+        .into_iter()
+        .find_map(|(given, flag)| given.then_some(flag));
+        match conflict {
+            Some(flag) if eval => Err(format!("test: --backend eval cannot take {flag}")),
+            Some(flag) => Err(format!("test: several engines cannot take {flag}")),
+            None => Ok(()),
+        }
     }
 }
 

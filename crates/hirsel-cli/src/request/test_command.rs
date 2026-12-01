@@ -1,11 +1,11 @@
 use super::{Meter, NativeOptions, Outcome, PathBuf, test_revision};
 use hirsel_cli_args::{CompilerOption as Opt, Request as Invocation};
-use hirsel_core_driver::CheckProduct;
 use hirsel_core_driver::installation::{Flavour, Installed};
+use hirsel_core_driver::{Backend, CheckProduct};
 use hirsel_core_ids::{DefPath, PackageId};
 use hirsel_pkg::package_dir::{Grants, TestRuns};
 use hirsel_pkg::package_workspace::RefusalCase;
-use hirsel_test_runner::test_run::{Repro, TestCache};
+use hirsel_test_runner::test_run::{Engine, Repro, TestCache};
 use hirsel_test_runner::{test_run, test_run::Runner};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -79,6 +79,7 @@ impl Request<'_> {
                     debug: test_debug,
                     tape: test_tape,
                     repro,
+                    mut engines,
                 },
             test_coverage,
             coverage,
@@ -136,6 +137,12 @@ impl Request<'_> {
             return Ok(Outcome::Exit(0));
         }
         let test_sim = test_sim || instances.iter().any(|(_, seed)| seed.is_some());
+        if test_sim && engines.contains(&Engine::Eval) {
+            return Err("test: --backend eval runs no simulation seeds".into());
+        }
+        if engines.is_empty() {
+            engines.push(Engine::Native(options.backend));
+        }
         if link_only {
             return Ok(Outcome::Exit(crate::link_only::link_only(
                 product, &options, &runs, &tests, json,
@@ -150,6 +157,7 @@ impl Request<'_> {
             hirsel_test_runner::test_run::Prepare {
                 reporter: &crate::test_output::Output,
                 options,
+                engines,
                 runs,
                 tests,
                 instances,
@@ -243,17 +251,25 @@ pub(super) struct Schedule {
     /// `--replay --tape TAPE`: replay this tape instead of recording one.
     pub tape: Option<PathBuf>,
     pub repro: Repro,
+    /// `--backend ENGINE[,ENGINE...]`; empty runs each test on the native
+    /// backend alone.
+    pub engines: Vec<Engine>,
 }
 
 impl Schedule {
+    /// Whether LLVM is one of the engines, so libLLVM must load.
+    pub(super) fn runs_llvm(&self) -> bool {
+        self.engines.contains(&Engine::Native(Backend::Llvm))
+    }
+
     pub(super) fn with_repro(self, repro: Repro) -> Self {
         Self { repro, ..self }
     }
 }
 
 /// What a failure's reproduction command keeps of `invocation`: every option
-/// the caller typed except selection, rounds, scheduling and report format,
-/// which the command line of each failed run replaces.
+/// the caller typed except selection, rounds, scheduling, several engines and report
+/// format, which the command line of each failed run replaces.
 pub(super) fn repro(invocation: &Invocation<Opt>) -> Repro {
     let settings = invocation
         .typed
@@ -273,7 +289,7 @@ pub(super) fn repro(invocation: &Invocation<Opt>) -> Repro {
                     | Opt::TestJobs(_)
                     | Opt::FailFast
                     | Opt::Json
-            )
+            ) && !matches!(option, Opt::TestBackend(engines) if engines.contains(','))
         })
         .flat_map(|(_, words)| words.iter().cloned())
         .collect();

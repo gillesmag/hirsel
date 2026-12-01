@@ -235,6 +235,7 @@ impl Default for Report {
             stderr: Vec::new(),
             sites: Vec::new(),
             details: Vec::new(),
+            heads: Vec::new(),
             events: Vec::new(),
         }
     }

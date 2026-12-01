@@ -1,7 +1,7 @@
 //! A failed test's `failure {kind, site, detail}` and its reproduction command
 //! (`docs/spec/cli.md`, "Test failures"). The run's stderr lines are PROG-3's
 //! outcome table; this reads them back into fields.
-use super::{Source, TestOutcome};
+use super::{Engine, Source, TestOutcome};
 use hirsel_core_driver::NativeStop;
 use hirsel_core_ids::DefPath;
 use serde_json::{Value, json};
@@ -224,8 +224,8 @@ fn debug_string(text: &str) -> Option<(String, &str)> {
 }
 
 /// What reproduces one failed run alone: the package directory and every
-/// setting of the original command but its selection, rounds, scheduling and
-/// report format.
+/// setting of the original command but its selection, rounds, scheduling,
+/// several engines and report format.
 #[derive(Clone, Debug, Default)]
 pub struct Repro {
     pub dir: String,
@@ -233,7 +233,8 @@ pub struct Repro {
 }
 
 impl Repro {
-    pub fn line(&self, test: &DefPath, seed: Option<u64>) -> String {
+    /// `engine` is the failed run's, when the command named several.
+    pub fn line(&self, test: &DefPath, seed: Option<u64>, engine: Option<Engine>) -> String {
         let mut words = vec![
             "hirsel".to_owned(),
             "test".to_owned(),
@@ -243,6 +244,9 @@ impl Repro {
         ];
         if let Some(seed) = seed {
             words.extend(["--seed".to_owned(), seed.to_string()]);
+        }
+        if let Some(engine) = engine {
+            words.extend(["--backend".to_owned(), engine.name().to_owned()]);
         }
         words.extend(self.settings.iter().cloned());
         words
@@ -272,7 +276,7 @@ impl Repro {
             dir: self.dir.clone(),
             settings,
         }
-        .line(test, seed)
+        .line(test, seed, None)
     }
 
     /// `--debug`: the command that opens a kept tape in the debugger.

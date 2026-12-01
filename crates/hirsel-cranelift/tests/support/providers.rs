@@ -508,6 +508,7 @@ fn every_host_row_preserves_c_fields_and_status() {
                     stderr: vec![],
                     sites: vec![],
                     details: vec![],
+                    heads: vec![],
                     events: vec![],
                 },
                 matrix: Some((op, failing)),

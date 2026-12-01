@@ -32,6 +32,9 @@ pub(crate) fn requested(invocation: &Request<Opt>) -> io::Result<bool> {
             Opt::TestFailed => "TestFailed",
             Opt::FailFast => "FailFast",
             Opt::ListTests => "ListTests",
+            Opt::TestBackend(engines) if engines.contains(',') || engines == "eval" => {
+                "TestBackend"
+            }
             Opt::Emulator(_) => "Emulator",
             Opt::Sysroot(_) => "Sysroot",
             Opt::LogicalChargeReport(_) => "LogicalChargeReport",

@@ -1288,16 +1288,42 @@ under `summary`, with keys `passed`, `failed`, `timed_out`, `cached` and `not_ru
   an earlier failure` and, under `--json`, is a row `{"definition", "passed": false,
   "not_run": true[, "seed"]}`. It cannot be combined with `--explain`.
 
+### Test engines
+
+`--backend ENGINE[,ENGINE…]` runs each selected instance on each named engine, in the
+order given: `eval` (the CoreIR evaluator, inside the `hirsel test` process), `cranelift`
+and `llvm`. Without it a test runs on Cranelift, or on LLVM with `--release`. An unknown
+or repeated engine is a usage error. The package is checked once; each engine lowers the
+checked product and runs it: each run is its own unit on the request's `-j` workers, a
+native one through the executor's launches and an evaluated one on its worker. A test
+passes only when its run passes on every engine, so a run on one engine that fails fails
+the request.
+
+With more than one engine, each row carries `engine` (its name), the terminal label is
+`DEFINITION (ENGINE)` or `DEFINITION (seed S, ENGINE)`, and `--test-outputs DIR` writes
+each engine's streams under `DIR/ENGINE`. An evaluated run reports as a native run does,
+by [PROG-3](programs.md)'s status table and cause lines, so its `failure` row has the
+same fields. Its world is a model: a test may take only Clock and Tasks, and its clock
+reads 1 first and advances by one per read. Recorded passes are keyed by engine; an
+evaluated run records none.
+
+Modes that record, replay or report one engine's run are refused with several engines
+or with `eval`: `--replay`, `--debug`, `--laws`, the coverage options,
+`--property-corpus`, `--explain` and `--emulator`. `eval` also refuses `--sim`, `--seed`, `--seeds` and
+`--test-timeout`, and `--link-only` takes one native engine.
+
 ### Test failures
 
 Every unsuccessful run carries the same two facts on both outputs:
 
 - **Repro line.** One POSIX shell command, `hirsel test DIR --exact DEFINITION [--seed S]
-  SETTINGS…`, that run from the same directory selects only that test at that seed and
-  reproduces its run. DIR is the package operand as typed (`.` when omitted). SETTINGS are
-  every option of the original command as typed, in order, except selection (`--filter`,
-  `--exact`, `--entry`, `--failed`, `--list`), rounds (`--sim`, `--seed`, `--seeds`,
-  `--seed-base`), scheduling (`-j`, `--fail-fast`) and `--json`. A word with a shell
+  [--backend ENGINE] SETTINGS…`, that run from the same directory selects only that test
+  at that seed and reproduces its run. `--backend ENGINE` names the run's one engine when
+  the command named several. DIR is the package operand as typed (`.` when omitted).
+  SETTINGS are every option of the original command as typed, in order, except selection
+  (`--filter`, `--exact`, `--entry`, `--failed`, `--list`), rounds (`--sim`, `--seed`,
+  `--seeds`, `--seed-base`), several engines (`--backend A,B`), scheduling (`-j`, `--fail-fast`) and
+  `--json`. A word with a shell
   metacharacter is single-quoted. The terminal prints it as `  repro: LINE` under the
   failure row and again in the summary.
 - **`failure`.** Under `--json` the row has `failure: {kind, site, detail}` and

@@ -765,7 +765,7 @@ impl CheckProduct {
         )
     }
     /// The entry's declaration part, bound by check.
-    fn entry_decl(&self, entry: &DefPath) -> Result<&EntryDecl, NativeStop> {
+    pub(crate) fn entry_decl(&self, entry: &DefPath) -> Result<&EntryDecl, NativeStop> {
         let binding = self
             .native_entry
             .as_ref()
@@ -1047,7 +1047,7 @@ fn entry_abi(
     bound_entry_abi(decl, entry, module, function)
 }
 
-fn bound_entry_abi(
+pub(crate) fn bound_entry_abi(
     decl: &EntryDecl,
     entry: &DefPath,
     module: &Module,

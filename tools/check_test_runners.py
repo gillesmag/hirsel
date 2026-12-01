@@ -19,6 +19,8 @@ sys.path.insert(0, str(ROOT / 'tools/toolchain-dist'))
 import hcfg
 
 IGNORED = {'--ignored', '--include-ignored'}
+# Directories whose runner selects every @test in them by module, not by name.
+DIRECTORY_RUNNERS = {'core/std/tests': 'core/tools/std_tests.py'}
 RUST_LITERAL = re.compile(
     r'//[^\n]*|/\*.*?\*/|(?P<raw>b?r(?P<hashes>\#*)".*?"(?P=hashes))'
     r'|b?"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'', re.S)
@@ -282,6 +284,9 @@ def hirsel_problems(root, files):
             continue
         source = path.read_text(errors='replace')
         if not re.search(r'^[ \t]*@test\b', source, re.M):
+            continue
+        directory = DIRECTORY_RUNNERS.get(str(path.parent.relative_to(root)))
+        if directory and (root / directory).is_file():
             continue
         marker = re.search(r'^//\s*test-runner:\s*(\S+)', source, re.M)
         runner = (root / marker[1]).resolve() if marker else staged.get(path)

@@ -52,6 +52,46 @@ pub enum Runner {
 }
 const SEED_ENV: &str = "HIRSEL_TEST_SIM_SEED";
 
+/// An engine `hirsel test --backend` runs a test on (`docs/spec/cli.md`, "Test
+/// engines"): the evaluator in the compiler's own process, or a native build.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Engine {
+    Eval,
+    Native(hirsel_core_driver::Backend),
+}
+
+impl Engine {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Eval => "eval",
+            Self::Native(hirsel_core_driver::Backend::Cranelift) => "cranelift",
+            Self::Native(hirsel_core_driver::Backend::Llvm) => "llvm",
+        }
+    }
+
+    /// `ENGINE[,ENGINE...]`: each engine once, in the order given.
+    pub fn list(text: &str) -> Result<Vec<Self>, String> {
+        let mut engines = Vec::new();
+        for word in text.split(',') {
+            let engine = match word {
+                "eval" => Self::Eval,
+                "cranelift" => Self::Native(hirsel_core_driver::Backend::Cranelift),
+                "llvm" => Self::Native(hirsel_core_driver::Backend::Llvm),
+                _ => {
+                    return Err(format!(
+                        "unknown test engine `{word}`: choose from eval, cranelift and llvm"
+                    ));
+                }
+            };
+            if engines.contains(&engine) {
+                return Err(format!("--backend names `{word}` twice"));
+            }
+            engines.push(engine);
+        }
+        Ok(engines)
+    }
+}
+
 impl Runner {
     /// Validate the externally selected execution tools before compiling a run.
     pub fn qemu(
@@ -344,7 +384,13 @@ impl<'product> TestProduct<'product> {
             rerun,
             ..Default::default()
         };
-        session::Unit::new(test.clone(), None, Ok(options.clone())).run_here(self.0, &context)
+        session::Unit::new(
+            test.clone(),
+            None,
+            Engine::Native(options.backend),
+            Ok(options.clone()),
+        )
+        .run_here(self.0, &context)
     }
 
     /// A test's launch, or its stored pass. `recorded` holds the plain

@@ -130,6 +130,12 @@ def core_gates(out, call, Raw, fixture_deps, test_sizes):
                                        "HIRSEL_TOOLCHAIN_ARM": "//tools/buck2/native-toolchain:arm",
                                        "HIRSEL_TOOLCHAIN_QEMU": "//tools/buck2/native-toolchain:qemu"},
                             data=Raw('glob(["core/core/**", "core/std/**", "docs/spec/**"]) + ["core/tools/case_progress.py", "docs/PRIMER.md"]')))
+    # Every @test in core/std/tests, on the evaluator, Cranelift and LLVM in one run.
+    out.append("\n" + call("hirsel_script_test", name="core-std-tests", script="core/tools/std_tests.py",
+                            args=["buck-out/tmp/cargo-bin-exe/core-std-tests/hirsel"],
+                            bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
+                            files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
+                            data=Raw('glob(["core/core/**", "core/std/**"]) + ["core/tools/contract_exec.py", "core/tools/case_progress.py"]')))
     for engine in ("cranelift", "llvm"):
         name = "core-upgrade-origin-" + engine
         out.append("\n" + call("hirsel_script_test", name=name, script="core/tools/upgrade_origin_laws.py",

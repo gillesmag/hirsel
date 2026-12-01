@@ -40,7 +40,7 @@ mod frame;
 mod scalar;
 use blocks::Blocks;
 use footprint::Footprint;
-use scalar::{float_binary, int_binary};
+use scalar::{bits, bits32, float, float_binary, int_binary, is_f32, scrambled};
 mod host;
 mod key_share;
 mod launch;
@@ -143,6 +143,10 @@ pub struct Report {
     pub sites: Vec<Option<Anchor>>,
     /// Captured diagnostic text, parallel to the causes of a failed run.
     pub details: Vec<Option<String>>,
+    /// Each cause's PROG-3 head, parallel to its chain: its kind, `Fail("TEXT")`
+    /// with the message as Rust's `{:?}` shows it, or `Capacity(requested: N,
+    /// available: A)`; what a native failure prints before ` at SITE`.
+    pub heads: Vec<String>,
     /// The run's CONC-10 event list, in the native recorder's kinds and ids. Empty
     /// unless the run asked for events: a long run makes millions of them.
     pub events: Vec<Event>,
@@ -815,6 +819,9 @@ struct Machine<'m, H = WorldHost<'m>> {
     observe_steps: bool,
     step_injection: Option<u64>,
     step_refusal: Option<Anchor>,
+    /// The root's PROG-3 cause heads, rendered before an entry run frees their
+    /// `Fail` messages (FAIL-10); None until the root retires.
+    root_heads: Option<Vec<String>>,
     injection: Option<(usize, bool)>,
     /// The `view` places of the calls running now, as (block, offset, size).
     frozen: Vec<(usize, usize, usize)>,
@@ -1451,6 +1458,10 @@ fn run_world(
         *remaining = std::mem::take(&mut mach.host.world.network);
     }
     let sites = chain.iter().map(|c| c.site).collect();
+    let heads = mach
+        .root_heads
+        .take()
+        .unwrap_or_else(|| chain.iter().map(|c| mach.cause_head(c)).collect());
     let checked = Checked {
         steps: mach.steps,
         instructions: input.core.instructions - mach.instructions,
@@ -1475,6 +1486,7 @@ fn run_world(
         stderr: mach.host.world.stderr,
         sites,
         details: details(&chain),
+        heads,
         events: mach.host.sched.events.take().unwrap_or_default(),
     };
     (report, checked)
@@ -1695,6 +1707,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             observe_steps: input.meter.is_some(),
             step_injection: input.meter.and_then(|meter| meter.allowance),
             step_refusal: None,
+            root_heads: None,
             injection: input.injection,
             frozen: Vec::new(),
             loans: 0,
@@ -1832,6 +1845,7 @@ impl<'m> Machine<'m> {
             observe_steps: false,
             step_injection: None,
             step_refusal: None,
+            root_heads: None,
             injection: None,
             frozen: Vec::new(),
             loans: 0,
@@ -2785,6 +2799,7 @@ impl Machine<'_> {
         if let Some(primary) = t.obligations[0].take() {
             self.refund(primary.limit, primary.amount);
         }
+        self.root_heads = Some(t.chain.iter().map(|cause| self.cause_head(cause)).collect());
         for (cause, (payer, amount)) in t.chain.iter().zip(t.cells.drain(..)) {
             if cause.kind == "Fail" && cause.message[2] != 0 {
                 self.free(cause.message[0]);
@@ -5072,43 +5087,4 @@ fn fit(t: Ty, v: i128) -> Option<u64> {
         (0, (1i128 << w) - 1)
     };
     (lo..=hi).contains(&v).then(|| mask(t, v as u64))
-}
-fn is_f32(t: Ty) -> bool {
-    t == Ty::Scalar(Scalar::F32)
-}
-fn float(t: Ty, x: u64) -> f64 {
-    if is_f32(t) {
-        f64::from(f32::from_bits(x as u32))
-    } else {
-        f64::from_bits(x)
-    }
-}
-/// A binary32 result as bits with the canonical NaN (SEM-2).
-fn bits32(f: f32) -> u64 {
-    if f.is_nan() {
-        0x7fc0_0000
-    } else {
-        u64::from(f.to_bits())
-    }
-}
-
-/// A float result as bits, a NaN as the kind's one observable NaN (SEM-2).
-fn bits(t: Ty, f: f64) -> u64 {
-    if is_f32(t) {
-        bits32(f as f32)
-    } else if f.is_nan() {
-        0x7ff8_0000_0000_0000
-    } else {
-        f.to_bits()
-    }
-}
-
-/// The `k`th NaN [`Nans::Scrambled`] stores: quiet, never canonical, its sign
-/// alternating and its payload counting up from 1.
-fn scrambled(t: Ty, k: u64) -> u64 {
-    if is_f32(t) {
-        0x7fc0_0000 | (k & 1) << 31 | (1 + k % ((1 << 22) - 1))
-    } else {
-        0x7ff8_0000_0000_0000 | (k & 1) << 63 | (1 + k % ((1 << 51) - 1))
-    }
 }

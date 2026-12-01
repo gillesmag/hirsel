@@ -56,6 +56,7 @@ mod layers;
 pub mod reach;
 pub mod reachability;
 pub mod request_record;
+pub mod test_eval;
 pub mod test_inputs;
 mod tool_inputs;
 pub use core_inventory::{allowlist, core_declarations, core_inventory};
@@ -90,8 +91,7 @@ use reuse::Keys;
 pub use reuse::{DefinitionKey, Header};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-use std::{io, sync::Arc};
+use std::{io, path::Path, path::PathBuf, sync::Arc};
 pub use store::Store;
 pub use tool_inputs::link_driver;
 #[cfg(test)]

@@ -82,6 +82,25 @@ pub(super) fn show_programs(m: &Module, recipes: &[RecipeRow]) -> HashMap<Shown,
 }
 
 impl<'m, H: Host<'m>> Machine<'m, H> {
+    /// `cause`'s PROG-3 head, as the native renderer prints it (`format_cause_at`).
+    pub(super) fn cause_head(&self, cause: &Cause) -> String {
+        match cause.kind {
+            "Fail" => {
+                let [data, len, _] = cause.message;
+                let text = match len {
+                    0 => Vec::new(),
+                    n => self.get(data, n as usize).to_vec(),
+                };
+                format!("Fail({:?})", String::from_utf8_lossy(&text))
+            }
+            "Capacity" => format!(
+                "Capacity(requested: {}, available: {})",
+                cause.message[0], cause.message[1]
+            ),
+            kind => kind.to_owned(),
+        }
+    }
+
     /// A chain as the run time delivers it, a `Causes` owning `cells`: one cell per
     /// cause, each a `Cause` in core's layout then the next cell (crate docs,
     /// "Causes"). The head cell.

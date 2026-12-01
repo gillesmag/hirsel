@@ -1,5 +1,5 @@
-use super::{Host, Machine, bits, bits32, fit, float, int, is_f32, mask, scrambled, width};
-use hirsel_core_ir::{BinaryOp, CompareOp, Ty};
+use super::{Host, Machine, fit, int, mask, width};
+use hirsel_core_ir::{BinaryOp, CompareOp, Scalar, Ty};
 use std::cmp::Ordering;
 
 pub(super) fn mul_high(a: u64, b: u64) -> u64 {
@@ -142,5 +142,45 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         } else {
             canonical_float(t, word)
         }
+    }
+}
+
+pub(super) fn is_f32(t: Ty) -> bool {
+    t == Ty::Scalar(Scalar::F32)
+}
+pub(super) fn float(t: Ty, x: u64) -> f64 {
+    if is_f32(t) {
+        f64::from(f32::from_bits(x as u32))
+    } else {
+        f64::from_bits(x)
+    }
+}
+/// A binary32 result as bits with the canonical NaN (SEM-2).
+pub(super) fn bits32(f: f32) -> u64 {
+    if f.is_nan() {
+        0x7fc0_0000
+    } else {
+        u64::from(f.to_bits())
+    }
+}
+
+/// A float result as bits, a NaN as the kind's one observable NaN (SEM-2).
+pub(super) fn bits(t: Ty, f: f64) -> u64 {
+    if is_f32(t) {
+        bits32(f as f32)
+    } else if f.is_nan() {
+        0x7ff8_0000_0000_0000
+    } else {
+        f.to_bits()
+    }
+}
+
+/// The `k`th NaN [`Nans::Scrambled`] stores: quiet, never canonical, its sign
+/// alternating and its payload counting up from 1.
+pub(super) fn scrambled(t: Ty, k: u64) -> u64 {
+    if is_f32(t) {
+        0x7fc0_0000 | (k & 1) << 31 | (1 + k % ((1 << 22) - 1))
+    } else {
+        0x7ff8_0000_0000_0000 | (k & 1) << 63 | (1 + k % ((1 << 51) - 1))
     }
 }

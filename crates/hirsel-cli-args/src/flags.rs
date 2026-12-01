@@ -153,6 +153,7 @@ flags! {
     ListTests ["--list"] => "Print the selected test instances and exit without checking refusal cases or running tests.";
     ExplainTests ["--explain"] => "Explain which test instances would execute without launching them.";
     TestSince ["--since"] "BASE" => "Compare the explained plan to a snapshot digest or Git revision.";
+    TestBackend ["--backend"] "ENGINE[,ENGINE...]" => "Run each selected test on these engines: eval, cranelift, llvm (default cranelift; llvm with --release). A test passes only when it passes on every one.";
     TestCache ["--test-cache"] "DIR" => "Read and write recorded passes under DIR instead of the user's cache.";
     TestOutputs ["--test-outputs"] "DIR" => "Write each reported run's standard output and error to DIR/DEFINITION[.SEED].stdout and .stderr.";
     PropertyCorpus ["--property-corpus"] "DIR" => "Replay and save minimized failures from opt-in properties in DIR.";

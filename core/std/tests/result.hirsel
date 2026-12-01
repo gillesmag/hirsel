@@ -1,27 +1,27 @@
-// Contract tests for `result` (core/std/result.hirsel), written to run once an engine runs
-// library bodies. Each test returns a scalar; the line `// expect: run f() = R` above it
-// gives the result derived by hand from the contract, or `fail Cause` for the failure the
-// contract names.
-/// Ok(v) as v, Error(e) as 1000 + e.
-fn read(r: Result[u64, u64]) -> u64 {
-    match r {
-        Ok(v) => v,
-        Error(e) => 1000 + e,
-    }
-}
-
-// expect: run map_err_error() = 1004
-fn map_err_error() -> u64 {
+// Contract tests for `result` (core/std/result.hirsel). Each expected value is derived
+// by hand from the contract: map_err applies its function to an Error's value only.
+@test
+fn map_err_error() -> Result[(), ()] {
     let r: Result[u64, u64] = Error(3)
-    read(result.map_err(take r, fn(take e: u64) -> u64 {
+    let mapped = result.map_err(take r, fn(take e: u64) -> u64 {
         e + 1
-    }))
+    })
+    match mapped {
+        Ok(_) => fail("map_err turned an Error into Ok"),
+        Error(e) => assert(e == 4),
+    }
+    Ok(())
 }
 
-// expect: run map_err_ok() = 5
-fn map_err_ok() -> u64 {
+@test
+fn map_err_ok() -> Result[(), ()] {
     let r: Result[u64, u64] = Ok(5)
-    read(result.map_err(take r, fn(take e: u64) -> u64 {
+    let mapped = result.map_err(take r, fn(take e: u64) -> u64 {
         e + 1
-    }))
+    })
+    match mapped {
+        Ok(v) => assert(v == 5),
+        Error(_) => fail("map_err turned an Ok into Error"),
+    }
+    Ok(())
 }

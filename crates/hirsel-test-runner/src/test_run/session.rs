@@ -13,11 +13,11 @@ use super::replay::{self, Recording};
 pub use super::selection::{instances, select_tests};
 use super::snapshot::{Snapshot, TestPlan};
 use super::tapes::{self, Pending, Tape};
-use super::{RunCoverage, Runner, SEED_ENV, Source, TestCache, TestLaunch, TestOutcome};
+use super::{Engine, RunCoverage, Runner, Source, TestCache, TestLaunch, TestOutcome};
 use crate::property_corpus::{self, Corpus, SavedEntry};
 use hirsel_core_driver::Meter;
 use hirsel_core_driver::{CheckProduct, NativeOptions, NativeStop};
-use hirsel_core_ids::{ContentHash, DefPath, PackageId};
+use hirsel_core_ids::{DefPath, PackageId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::num::NonZeroUsize;
@@ -70,10 +70,11 @@ impl Context<'_> {
     }
 }
 
-/// One test of one round, from its configured options to its outcome.
+/// One test of one round on one engine, from its configured options to its outcome.
 pub(super) struct Unit {
     test: DefPath,
     seed: Option<u64>,
+    engine: Engine,
     phase: Phase,
 }
 
@@ -102,11 +103,13 @@ impl Unit {
     pub(super) fn new(
         test: DefPath,
         seed: Option<u64>,
+        engine: Engine,
         options: Result<NativeOptions, NativeStop>,
     ) -> Self {
         Self {
             test,
             seed,
+            engine,
             phase: Phase::Start(options),
         }
     }
@@ -156,6 +159,9 @@ impl Unit {
         match (std::mem::replace(&mut self.phase, Phase::Done), ran) {
             (Phase::Start(options), None) => {
                 let options = options?;
+                if self.engine == Engine::Eval {
+                    return done(evaluate(product, test, &options)?);
+                }
                 if let Some(tape) = cx.replay_tape {
                     let spec = super::TestProduct(product)
                         .replay_kept(test, &options, tape, cx.runner, cx.timeout)?;
@@ -330,6 +336,32 @@ impl Unit {
     }
 }
 
+/// An evaluator run of `test`, here on the unit's worker: it has no launch.
+fn evaluate(
+    product: &CheckProduct,
+    test: &DefPath,
+    options: &NativeOptions,
+) -> Result<TestOutcome, NativeStop> {
+    use std::os::unix::process::ExitStatusExt;
+    let started = std::time::Instant::now();
+    let run = product.evaluate_test(test, options)?;
+    Ok(TestOutcome {
+        definition: test.clone(),
+        output: std::process::Output {
+            status: std::process::ExitStatus::from_raw(run.status << 8),
+            stdout: run.stdout,
+            stderr: run.stderr,
+        },
+        timed_out: false,
+        wall_time: started.elapsed(),
+        corpus: None,
+        laws: Default::default(),
+        coverage: RunCoverage::Unobserved("evaluated".into()),
+        recorded: None,
+        tape: None,
+    })
+}
+
 fn corpus_launch(
     product: &CheckProduct,
     cx: &Context<'_>,
@@ -367,6 +399,9 @@ pub struct Prepare {
     pub tests: Vec<DefPath>,
     /// Each run of a selected test and its seed, in report order.
     pub instances: Vec<(DefPath, Option<u64>)>,
+    /// The engines each instance runs on, in order; never empty. A test passes
+    /// only when it passes on every one.
+    pub engines: Vec<Engine>,
     /// What a failure's reproduction command keeps of this command.
     pub repro: Repro,
     /// Start no unit after the first failure.
@@ -439,8 +474,10 @@ pub struct Units {
     plain_runtime: Option<PathBuf>,
     corpus: Option<Corpus>,
     units: Vec<Mutex<Unit>>,
-    /// Each unit's test and seed, in report order.
-    instances: Vec<(DefPath, Option<u64>)>,
+    /// Each unit's test, seed and engine, in report order.
+    instances: Vec<(DefPath, Option<u64>, Engine)>,
+    /// More than one engine was selected: each row names its engine.
+    engines: bool,
     /// Held while a unit of the test steps: the rounds of one test build into
     /// one output directory, so they build one at a time.
     building: BTreeMap<DefPath, Mutex<()>>,
@@ -481,26 +518,42 @@ impl TestSession {
             runs,
             tests,
             instances,
+            engines,
             corpus,
             replay,
             ..
         } = &prepare;
+        let several = engines.len() > 1;
         let mut units = Vec::new();
+        let mut runs_of = Vec::new();
         let mut exclusive = Vec::new();
         for (test, seed) in instances {
-            let configured = configure(
-                product,
-                runs,
-                options,
-                test,
-                seed.is_some(),
-                prepare.corpus_requested,
-                *replay,
-            );
-            exclusive.push(configured.as_ref().is_ok_and(|test_options| {
-                super::TestProduct(product).test_needs_exclusive_run(test, test_options)
-            }));
-            units.push(Unit::new(test.clone(), *seed, configured));
+            for &engine in engines {
+                let mut configured = super::selection::configure(
+                    product,
+                    runs,
+                    options,
+                    test,
+                    seed.is_some(),
+                    prepare.corpus_requested,
+                    *replay,
+                );
+                if let Ok(test_options) = &mut configured {
+                    if let Engine::Native(backend) = engine {
+                        test_options.backend = backend;
+                    }
+                    if several {
+                        test_options.output = test_options.output.join(engine.name());
+                    }
+                }
+                let needs = configured.as_ref().is_ok_and(|test_options| {
+                    super::TestProduct(product).test_needs_exclusive_run(test, test_options)
+                });
+                // An evaluated test runs on its worker, never in a launch.
+                exclusive.push(needs && engine != Engine::Eval);
+                runs_of.push((test.clone(), *seed, engine));
+                units.push(Unit::new(test.clone(), *seed, engine, configured));
+            }
         }
         // Only an explanation plans ahead; a run plans each test as it builds it.
         let snapshot = prepare.explain.then(|| {
@@ -562,7 +615,8 @@ impl TestSession {
                 plain_runtime: prepare.plain_runtime,
                 corpus: prepare.corpus,
                 units: units.into_iter().map(Mutex::new).collect(),
-                instances: prepare.instances,
+                instances: runs_of,
+                engines: several,
                 building,
                 repro: prepare.repro,
                 fail_fast: prepare.fail_fast,
@@ -739,10 +793,14 @@ impl Units {
     }
 
     fn report(&self, report: &mut Report, unit: usize, result: Option<TestResult>) {
-        let (test, seed) = &self.instances[unit];
-        let (test, seed) = (test.clone(), *seed);
-        let json = self.json;
-        let label = seed.map_or_else(|| test.to_string(), |seed| format!("{test} (seed {seed})"));
+        let (test, seed, engine) = self.instances[unit].clone();
+        let (json, several) = (self.json, self.engines);
+        let label = match (seed, several) {
+            (None, false) => test.to_string(),
+            (Some(seed), false) => format!("{test} (seed {seed})"),
+            (None, true) => format!("{test} ({})", engine.name()),
+            (Some(seed), true) => format!("{test} (seed {seed}, {})", engine.name()),
+        };
         let Some(result) = result else {
             if !json {
                 self.reporter.not_run(&label);
@@ -752,13 +810,21 @@ impl Units {
             if let Some(seed) = seed {
                 row["seed"] = seed.into();
             }
+            if several {
+                row["engine"] = engine.name().into();
+            }
             report.rows.push(row);
             return;
         };
-        let repro = self.repro.line(&test, seed);
+        let repro = self.repro.line(&test, seed, several.then_some(engine));
         let mut row = match result {
             Ok((outcome, source)) => {
-                if let Some(dir) = &self.outputs
+                // Each engine's runs write under DIR/ENGINE.
+                let outputs = match &self.outputs {
+                    Some(dir) if several => Some(dir.join(engine.name())),
+                    dir => dir.clone(),
+                };
+                if let Some(dir) = &outputs
                     && report.outputs_error.is_none()
                     && let Err(error) = super::streams::write(dir, &test, seed, &outcome.output)
                 {
@@ -851,6 +917,9 @@ impl Units {
         if let Some(seed) = seed {
             row["seed"] = seed.into();
         }
+        if several {
+            row["engine"] = engine.name().into();
+        }
         report.rows.push(row);
     }
 }
@@ -863,79 +932,6 @@ impl Steps for Units {
     ) -> io::Result<Option<LaunchSpec>> {
         Ok(Units::step(self, unit, ran))
     }
-}
-
-/// Each test's own run configuration; one test's never changes another's.
-pub(super) fn configure(
-    product: &CheckProduct,
-    runs: &hirsel_pkg::package_dir::TestRuns,
-    options: &NativeOptions,
-    test: &DefPath,
-    seeded: bool,
-    corpus: bool,
-    replay: bool,
-) -> Result<NativeOptions, NativeStop> {
-    let mut test_options = options.for_test(runs, test);
-    let mut grant_env = |name| {
-        let env = test_options
-            .env_patterns
-            .get_or_insert_with(Default::default);
-        if !env.covers(name) {
-            env.extend(hirsel_core_net::EnvPatterns::parse(name).unwrap());
-        }
-        test_options.grant_mask |= 1 << hirsel_pkg::grant::kind("Env").unwrap();
-    };
-    if seeded || corpus {
-        grant_env(SEED_ENV);
-    }
-    if corpus {
-        grant_env(property_corpus::ENV);
-    }
-    if let Some(Ok(decl)) = product.test_entry(test) {
-        let exec = decl
-            .parameters
-            .iter()
-            .filter(|p| p.ty == "core@1/core/Exec")
-            .count();
-        if !replay {
-            // Every grant this test's command line does not approve,
-            // Exec then Foreign, each in parameter order.
-            let mut refusals = Vec::new();
-            for grant in test_options.exec_grants().iter().take(exec) {
-                if !options
-                    .exec_grants()
-                    .iter()
-                    .any(|approved| approved.request.text() == grant.request.text())
-                {
-                    refusals.push(grant.refusal());
-                }
-            }
-            for interface in decl.parameters.iter().filter_map(|p| p.foreign_interface()) {
-                let refusal = format!(
-                    "not granted: Foreign[{interface}]: pass --grant Foreign={interface} to hirsel test"
-                );
-                // A contained interface needs no command-line approval (FFI-14).
-                let approved = options.foreign_grants.contains(interface)
-                    || product.contains_foreign_module(interface);
-                if (!test_options.foreign_grants.contains(interface) || !approved)
-                    && !refusals.contains(&refusal)
-                {
-                    refusals.push(refusal);
-                }
-            }
-            if !refusals.is_empty() {
-                return Err(NativeStop::Entry(refusals.join("\n")));
-            }
-            for grant in test_options.exec_grants_mut().iter_mut().take(exec) {
-                grant.workdir = Some(std::env::current_dir()?);
-                grant.seal_policy().map_err(NativeStop::Entry)?;
-            }
-        }
-    }
-    test_options.output = options
-        .output
-        .join(ContentHash::of_bytes(test.to_string().as_bytes()).to_string());
-    Ok(test_options)
 }
 
 /// Receives test results in their original selection order.

@@ -572,7 +572,7 @@ fn run_compiler_request(
     meter.result.package_layer = package_stages.into_stages();
     if !emit_recipe
         && native_command
-        && (matches!(backend, Some(Backend::Llvm)) || (backend.is_none() && release))
+        && (backend.map_or(release, |b| b == Backend::Llvm) || test_schedule.runs_llvm())
     {
         hirsel_llvm_lazy::llvm_library()?;
     }

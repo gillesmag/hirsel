@@ -495,6 +495,7 @@ pub enum CompilerOption {
     Target(String),
     ExplainTests,
     TestSince(String),
+    TestBackend(String),
     TestCache(String),
     TestOutputs(String),
     TestExact(String),

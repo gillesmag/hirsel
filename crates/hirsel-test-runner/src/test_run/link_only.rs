@@ -1,5 +1,5 @@
 //! Build the selected test executables without launching them.
-use super::{ReleaseLaunch, Runner, TestLaunch, TestProduct, session::configure};
+use super::{ReleaseLaunch, Runner, TestLaunch, TestProduct, selection::configure};
 use hirsel_core_driver::{CheckProduct, NativeOptions, NativeStop};
 use hirsel_core_ids::DefPath;
 use hirsel_core_layout::Target;
