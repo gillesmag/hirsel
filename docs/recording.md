@@ -854,7 +854,7 @@ constructor. Core's rule that a virtual provider's results are recomputed
   not the snapshot row's;
 - for [packet ciphers and key agreement](spec/tls.md#tls-8-packet-ciphers-and-key-agreement), a virtual `Random`
   whose operation passes the replay point by these rules counts as a host `Random`: a
-  `key_share` or `p256_key` from it passes the replay point as a whole and its key has no
+  `key_share` or `sign_key` from it passes the replay point as a whole and its key has no
   bytes on replay. No drawn key byte is written.
 
 Two cases show why the mark is the crossing frame and not the first foreign operation. The

@@ -5,7 +5,7 @@
 `std.x509_build.self_signed_p256(mut out, key, random, point, serial, common_name,
 not_before, not_after)` appends a DER-encoded X.509 v3 certificate to `out`. The issuer
 and subject use the same common name. The point is the 65-byte uncompressed
-public key from `secret.p256_key`. Use a positive serial and validity times
+public key that `secret.sign_key(P256, …)` appends. Use a positive serial and validity times
 with whole seconds. `Sign` carries a refusal from `secret.sign`. `Invalid`
 covers invalid arguments or a signature that fails verification with the
 supplied point. Every builder here appends to `out` only after signing succeeds, so an error

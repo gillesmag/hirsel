@@ -245,7 +245,7 @@ issuance beside the key of another.
 ### CERT-6: Keys at rest and the edge KEK
 
 - **One key per issuance.** When an order row is created, `certs@1` draws a P-256 key
-  with `p256_key(r, "tls_serve sign(p256)", …)` from the host's `Random`, so it is opaque
+  with `sign_key(P256, r, "tls_serve sign(p256)", …)` from the host's `Random`, so it is opaque
   ([TLS-5](tls.md#tls-5-secrets)). It signs the certificate request with it and stores it
   as a `wrap` blob under the edge KEK. The blob binds both uses. Each reader narrows at
   `unwrap`: the ingress serves with `tls_serve` alone (CERT-5). A renewal draws a new key.

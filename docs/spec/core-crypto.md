@@ -26,9 +26,10 @@ The laws are cases in [sha512.hirsel](../../core/std/tests/sha512.hirsel), run b
 
 ## Signature verification
 
-The modules `ed25519`, `p256`, `p384` and `rsa` check signatures. The curve modules
-provide functions of type `(key: Bytes, msg: Bytes, sig: Bytes) -> bool`: `ed25519.verify`,
-`p256.verify`, `p256.verify_der`, `p384.verify` and `p384.verify_der`. The `rsa` module
+The modules `ed25519`, `p256`, `p384`, `rsa` and `mldsa65` check signatures. The curve
+modules and `mldsa65` provide functions of type `(key: Bytes, msg: Bytes, sig: Bytes) -> bool`:
+`ed25519.verify`, `p256.verify`, `p256.verify_der`, `p384.verify`, `p384.verify_der` and
+`mldsa65.verify`. The `rsa` module
 takes the key as its two integers, `(n: Bytes, e: Bytes, msg: Bytes, sig: Bytes) -> bool`:
 `rsa.verify_pkcs1_sha256` and `rsa.verify_pss_sha256`. Each returns `true` exactly when
 `sig` is a valid signature of all of `msg` under the key by the rule below, and `false`
@@ -130,6 +131,9 @@ agreed value never leaves the schedule.
   the fixed 32-byte salt this rule and `PS256` require, so the rule needs no salt argument
   and no check of the wrapper's own. MGF1 uses the same hash. Verification uses only public
   values.
+- **ML-DSA-65.** `mldsa65.verify` is pure ML-DSA-65 with an empty context
+  ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)). [ML-DSA-65](#ml-dsa-65), below,
+  gives its rule, its charge and its laws.
 - **Charges.** Each call is `noalloc` and takes one step plus its work steps
   ([MEM-30](budgets.md#mem-30-step-bounds)): the fixed weight of its algorithm and one step
   for each quantum, or part, of `msg`, both from MEM-30's work table. A weight
@@ -178,6 +182,116 @@ The laws are cases in the core contract harness, in `core/core/tests/ed25519.hir
 SV11, SV14 and SV15 walk whole Wycheproof files, which are checked in under
 `core/core/tests/vectors/` byte for byte from their sources. They take no capability, so the shared walker's `--backend all`
 runs each on the evaluator, Cranelift dev and LLVM release ([README](../../core/std/tests/README.md)).
+
+## ML-DSA-65
+
+```hirsel core
+// module mldsa65
+pub fn verify(key: Bytes, msg: Bytes, sig: Bytes) -> bool
+```
+
+`mldsa65.verify` is pure ML-DSA-65 with an empty context: `ML-DSA.Verify(pk, M, σ, ctx)`,
+[FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) Algorithm 3, with the ML-DSA-65
+parameter set, `key` as `pk`, `msg` as `M`, `sig` as `σ` and `ctx` empty. It returns `true`
+exactly when `sig` is a valid signature of all of `msg` under `key` by the rule below, and
+`false` otherwise. As for the other verifiers, no input makes the call fail and the answer
+does not say which check failed. HashML-DSA (Algorithms 4 and 5), a nonempty context and a
+caller-supplied `μ` are not offered. The type is `ed25519.verify`'s, and a caller separates
+domains inside `msg`, as callers of `ed25519.verify` do: a second separation mechanism next to
+that one would be a second place for two callers to disagree.
+
+The parameters are FIPS 204 Table 1's for ML-DSA-65: `q = 8380417`, `d = 13`, `τ = 49`,
+`λ = 192`, `γ1 = 2^19`, `γ2 = (q − 1) / 32 = 261,888`, `(k, l) = (6, 5)`, `η = 4`,
+`β = τ · η = 196` and `ω = 55`. A public key is 1952 bytes, `ρ` (32) then `t1` (1920). A
+signature is 3309 bytes, `c̃` (48), then `z` (3200), then the hint `h` (61). `H` is SHAKE256.
+
+The result is `false` unless all of these hold:
+
+- `key` is exactly 1952 bytes and `sig` exactly 3309 bytes. Any other length gives `false`
+  and does not fail the call, as SV5 requires of Ed25519. Every 1952-byte key decodes:
+  `pkDecode` reads `t1` as 10-bit coefficients, every value of which is one, so a key of the
+  right length is never refused for its form.
+- `HintBitUnpack` of the last 61 bytes of `sig` does not return `⊥`.
+  For each of the `k` polynomials in turn, its cumulative count, the byte at `ω + i`, is at
+  least the count before it and at most `ω`; the hint indices of each polynomial strictly
+  increase; and every index byte after the last polynomial's count is zero. Each hint vector
+  then has exactly one encoding, so a valid signature cannot be re-encoded into a second valid
+  one: that malleability is what strong unforgeability excludes.
+- `‖z‖∞ < γ1 − β`: every coefficient of `z`, centred mod `q`, has an absolute value below
+  `524,092`. `z` is packed as `γ1 − z` in 20 bits per coefficient, so every coefficient in
+  `[−γ1 + 1, γ1]` decodes and a decoded `z` can lie outside the bound. The comparison is
+  strict: a coefficient of exactly `γ1 − β` or `−(γ1 − β)` gives `false`.
+- `c̃` equals `c̃′` of `ML-DSA.Verify_internal(pk, M′, σ)` (Algorithm 8), with
+  `M′ = 00 00 ‖ msg`: the domain byte 0 of pure ML-DSA, the context length 0 and no context
+  bytes. There `tr = H(pk, 64)`, `μ = H(tr ‖ M′, 64)`, `c = SampleInBall(c̃)`,
+  `Â = ExpandA(ρ)`, `w′ = NTT⁻¹(Â ∘ NTT(z) − NTT(c) ∘ NTT(t1 · 2^d))`,
+  `w1′ = UseHint(h, w′)` and `c̃′ = H(μ ‖ w1Encode(w1′), 48)`. `c̃` and `c̃′` are compared
+  whole, byte for byte.
+
+**Backend.** The kernel is one Rust module in `hirsel-core-net`, the crate that holds the
+other signature kernels. `secret`'s ML-DSA-65 signing, generation and public-key derivation
+call the same module ([TLS-5](tls.md#tls-5-secrets)), and so does the driver's command-line
+signer, so a signer and a verifier built by one toolchain share one encoder. This rule does
+not name the implementation the module wraps: any that passes ML1 to ML8 on every engine
+meets it, and the choice is an open item (below). ring 0.17.14 has no ML-DSA.
+
+**Charge.** `mldsa65.verify` is `noalloc` and takes one step plus its work steps
+([MEM-30](budgets.md#mem-30-step-bounds)): the weight of its row and one step for each
+quantum, or part, of `msg`. The weight covers the work no argument length changes: decoding,
+`ExpandA` from `ρ`, `tr` over the 1952-byte key, the transforms, `SampleInBall` and
+`w1Encode`. The quantum covers absorbing `msg` into `μ`. Both are chosen by MEM-30's rule,
+against the same per-step time target as the Ed25519 row and on the same engines, and rounded
+to a power of two.
+
+**Determinism.** The answer is a function of the three byte strings alone. Verification is
+not a host or provider operation, nothing about it is recorded, and replay computes it again.
+Every code path the backend takes gives the same answer, so by
+[SEM-8](semantics.md#sem-8-determinism) a run behaves the same on every CPU. The inputs are
+public, so the time a call takes may depend on them.
+
+### ML-DSA-65 laws
+
+The Wycheproof files are `mldsa_65_verify_test.json` and `mldsa_65_sign_seed_test.json` in
+`testvectors_v1/` at [C2SP/wycheproof](https://github.com/C2SP/wycheproof), cited by `tcId`.
+The key is the group's `publicKey`, and a case without `ctx` has the empty context. The ACVP
+files are `prompt.json` and `expectedResults.json` of `ML-DSA-keyGen-FIPS204`,
+`ML-DSA-sigGen-FIPS204` and `ML-DSA-sigVer-FIPS204` in `gen-val/json-files/` at
+[usnistgov/ACVP-Server](https://github.com/usnistgov/ACVP-Server), cited by `tgId` and
+`tcId`. Their ML-DSA-65 groups are keyGen tgId 2, sigGen tgIds 3, 10, 15 and 22, and sigVer
+tgIds 3 and 10; the other ML-DSA-65 groups are HashML-DSA and external-`μ` groups, which
+nothing here offers. The files are checked in under `core/core/tests/vectors/` byte for byte
+from their sources.
+
+| law | bug | oracle and setup |
+|---|---|---|
+| **ML1** Wycheproof verify | a departure from FIPS 204 anywhere the file probes it: the sampling edges of `SampleInBall` and `ExpandA` (tcIds 59, 60 and 74 to 77; 135 to 137, which sample 0, `q − 1` and the rejected `q`), the `Decompose` and `UseHint` boundaries (61 to 68, 140 to 147, 161 and 162), a string comparison of `c̃` that stops at a zero byte (134), and `tr` hashed over a key of the wrong length (158 and 159) | Over all of `mldsa_65_verify_test.json`, `mldsa65.verify(publicKey, msg, sig)` gives `true` exactly when the case is `valid` and has no `ctx` or an empty one, and `false` otherwise. The file has no `acceptable` case, and no case fails the call. |
+| **ML2** strict norm bound | `≤` where FIPS 204 has `<`, a norm taken before centring mod `q`, or no bound check at all, which accepts responses outside the bound that the scheme's unforgeability rests on | Within ML1's walk: tcIds 138 and 139, whose `z` has one coefficient of exactly `γ1 − β` and `−(γ1 − β)`, give `false`; tcIds 84 to 133, each with one coefficient past the bound in one direction, give `false`; tcId 61, whose largest coefficient lies just below the bound, gives `true`. The expected values come from Algorithm 8's `‖z‖∞ < γ1 − β`. |
+| **ML3** strict hint encoding | a `HintBitUnpack` that accepts unsorted, repeated or surplus indices, ignores nonzero padding or reads past the 61 hint bytes: the first three make a second encoding of a valid signature, and the last reads out of bounds | Within ML1's walk: tcIds 16 (indices in reverse order), 17 and 20 (more than `ω` hints), 18 (nonzero padding), 19 (a repeated index), 150 (a count below the one before it), and 151, 152 and 160 (counts that point past the hint section or overlap it) give `false`; tcIds 148 (exactly `ω` hints) and 149 (a polynomial with none) give `true`. The expected values come from `HintBitUnpack`. |
+| **ML4** empty context | a context taken from anywhere, or `M′` built without its two-byte prefix | Within ML1's walk: tcIds 1 and 2, signed with an empty context, give `true`; tcIds 3 and 4, valid under contexts of 7 and 255 bytes, give `false`, because `mldsa65.verify` builds `M′` with the empty context. |
+| **ML5** lengths | a wrong length that fails the call, reads past the carrier, or is accepted | Within ML1's walk: tcIds 6, 7 and 157 (signatures of 3308 and 3310 bytes) and 69, 70, 158 and 159 (keys of 1951 and 1953 bytes) give `false`. Besides the walk: tcId 1's key and message with an empty signature, and its message and signature with an empty key, give `false`, and neither fails the call. |
+| **ML6** ACVP | key generation that hashes `ξ` without the bytes `k` and `l`, a wrong `ExpandMask` counter or rejection loop, hedged signing that ignores `rnd`, or `M′` framed wrong around a context | In the backend module's Rust tests: for keyGen tgId 2, `ML-DSA.KeyGen_internal(seed)` gives the case's `pk` and `sk`; for sigGen tgIds 3 and 15 (pure, deterministic and hedged with the case's `rnd`), `ML-DSA.Sign` over the case's message and context gives its `signature`; for tgIds 10 and 22, `ML-DSA.Sign_internal` with the case's message as `M′` gives it; for sigVer tgIds 3 and 10, the verdict is the case's `testPassed`. These cases run below `core` because their private keys are expanded `sk` values, which `secret` refuses, and most of their contexts are nonempty. In the core harness, sigVer tgId 3's one case with an empty context, tcId 39 (`modified message`), gives `false` through `mldsa65.verify`. |
+| **ML7** reference charge | a kernel lowered as library code that loops, a charge per byte of the key, or a missing weight | With `W` and `Q` the weight and quantum of `mldsa65.verify`'s MEM-30 row and `n = W + ceil(11 / Q)`, in a core test body, whose calls of core functions take no call step, on the reference evaluator `bound bytes 0 { bound steps n { mldsa65.verify(k, m, s) } }` gives `Ok(Ok(true))` for tcId 1, whose message is 11 bytes, and `bound steps n − 1` gives `Error(OutOfTime(steps: n − 1))`. The arguments are locals bound outside the scopes. By hand from MEM-30's table: the weight, one step per quantum or part of the message, and nothing admitted. |
+| **ML8** seed round trip | a generation that derives another key than `ML-DSA.KeyGen_internal` from the same `ξ`, a seed-form document `sign` reads otherwise, a signature over another `M′` than the verifier's, or `rnd` not taken from the `Random` | ACVP keyGen tgId 2 tcId 26's `seed`, sealed under `seed(mldsa65)`, through `secret.sign_key_from_seed(MlDsa65, seed, "sign(mldsa65)", mut public)` appends exactly that case's `pk` to `public`. `secret.sign` with that key, `MlDsa65`, a `provide.random_tape` of 32 bytes and a message appends 3309 bytes, which `mldsa65.verify` with that `pk` accepts. For each `valid` case of `mldsa_65_sign_seed_test.json` with a `msg`, no `rnd` and no `ctx` or an empty one, the same steps from `privateSeed` give `publicKey`, and a tape of 32 zero bytes gives `sig` byte for byte; tcId 109, with its `rnd` on the tape, gives its `sig`. The seeds of tcIds 91 to 93, of 0, 31 and 33 bytes, give `Invalid`. |
+
+ML1 to ML7 are cases in `core/core/tests/mldsa65.hirsel`<!-- doc-ref: planned -->, except ML6's ACVP walk, which is in
+the Rust tests of the backend module in `hirsel-core-net`. ML1 walks the whole Wycheproof file
+once, and ML2 to ML5 name cases of that walk: a red there names the law its case belongs to,
+and they add no case of their own beyond ML5's two empty carriers. ML8 is in
+`core/std/tests/secret_agree.hirsel`. The core cases take no capability, so the shared walker's
+`--backend all` runs each on the evaluator, Cranelift dev and LLVM release
+([README](../../core/std/tests/README.md)).
+
+### ML-DSA-65 open items
+
+These values are left open by this rule and fixed by the means each names. Until each is
+fixed, the parts of the laws that depend on it name it symbolically.
+
+- **Backend.** The implementation the kernel module wraps, and its pinned version. The
+  candidates are `libcrux-ml-dsa` and RustCrypto `ml-dsa`; the choice is the one that passes
+  ML1 to ML8 on every engine, ML2 and ML3 first.
+- **Work rows.** The quantum and weight of the `mldsa65.verify` row and of the `secret.sign`
+  with `MlDsa65` row in MEM-30's table, chosen by MEM-30's rule as above. ML7 and the
+  `secret.sign` charge ([TLS-5](tls.md#tls-5-secrets)) take their numbers from them.
 
 ## Argon2id
 

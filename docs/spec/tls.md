@@ -8,7 +8,7 @@
 | Name, application protocol and channel binding | SNI [RFC 6066 §3](https://www.rfc-editor.org/rfc/rfc6066#section-3), ALPN [RFC 7301 §3](https://www.rfc-editor.org/rfc/rfc7301#section-3) and `tls-server-end-point` [RFC 5929 §4.1](https://www.rfc-editor.org/rfc/rfc5929#section-4.1). |
 | Password authentication | SCRAM exchange, channel binding and grammar [RFC 5802 §§3, 5–7](https://www.rfc-editor.org/rfc/rfc5802#section-3), SHA-256 [RFC 7677 §3](https://www.rfc-editor.org/rfc/rfc7677#section-3) and SASLprep [RFC 4013 §2](https://www.rfc-editor.org/rfc/rfc4013#section-2). TLS-6 specifies the accepted PostgreSQL profile. |
 | Secret MAC, derivation and encryption | HMAC (RFC 2104 §2), JWS HMAC (RFC 7518 §3.2), HKDF (RFC 5869 §2), Argon2id (RFC 9106 §3), ChaCha20-Poly1305 (RFC 8439 §2.8) and AES-GCM (NIST SP 800-38D §§5–8, 2007 edition). |
-| Keys, signatures and certificates | PKCS#8 (RFC 5958 §2), Ed25519 (RFC 8032 §5.1 and RFC 8410 §§3, 7), ECPrivateKey (RFC 5915 §3), deterministic ECDSA (RFC 6979 §3), JWS ECDSA (RFC 7518 §3.4) and RSA (RFC 8017 §8). X.509 uses RFC 5280 §4.1 and RFC 3279 §2.2.3. WebRTC fingerprints use RFC 8122 §5. |
+| Keys, signatures and certificates | PKCS#8 (RFC 5958 §2), Ed25519 (RFC 8032 §5.1 and RFC 8410 §§3, 7), ECPrivateKey (RFC 5915 §3), deterministic ECDSA (RFC 6979 §3), JWS ECDSA (RFC 7518 §3.4), RSA (RFC 8017 §8 and Appendix A.1.1) and ML-DSA-65 (FIPS 204 Algorithms 2, 3 and 6 to 8, with the seed-form private key of RFC 9881 §6). X.509 uses RFC 5280 §4.1 and RFC 3279 §2.2.3. WebRTC fingerprints use RFC 8122 §5. |
 | Key agreement | X25519 (RFC 7748 §§5, 6.1) and SEC 1, edition 2.0, §§2.3.3, 3.3.1 (uncompressed P-256 point and shared coordinate). |
 | Credential request encodings | The form byte encode set in [WHATWG URL §§1.3, 5.2](https://url.spec.whatwg.org/review-drafts/2026-08/#application-x-www-form-urlencoded-percent-encode-set) for secret insertions. STS uses RFC 3986 §§2.1, 2.3 for field values and the STS API version pinned in TLS-7. |
 | Packet keys | TLS-8 pins the schedules for TLS, DTLS, QUIC v1, SRTP and SFrame, including the multipath draft and SRTP erratum. |
@@ -299,8 +299,11 @@ pub type SecretError = Invalid | Capacity(Capacity)
 pub fn wrap(kek: Secret, s: Secret, mut out: Bytes) -> Result[u64, KeyError]
 pub fn unwrap(kek: Secret, blob: Bytes, uses: String) -> Result[Secret, KeyError]
 pub fn sign(key: Secret, alg: SignAlg, r: Random, msg: Bytes, mut out: Bytes) -> Result[u64, KeyError]
+pub fn sign_key(alg: SignAlg, r: Random, uses: String, mut public: Bytes) -> Result[Secret, KeyError]
+pub fn sign_key_from_seed(alg: SignAlg, seed: Secret, uses: String, mut public: Bytes) -> Result[Secret, KeyError]
+pub fn public_key(key: Secret, alg: SignAlg, mut out: Bytes) -> Result[u64, KeyError]
 pub type KeyError = Denied | Invalid | Tampered | Capacity(Capacity)
-pub type SignAlg = Ed25519 | P256 | Rs256
+pub type SignAlg = Ed25519 | P256 | Rs256 | MlDsa65
 ```
 
 **Uses.** A secret is opaque host material together with the typed set of uses it
@@ -315,7 +318,8 @@ most once:
 | `verify` | the MAC verification sinks below |
 | `kdf` | `secret.derive_hmac_sha256`, `secret.derive_hkdf_sha256` and `secret.derive_argon2id` with the secret as parent (the derivation sinks, below) |
 | `digest` | `secret.derive_digest` with the secret as parent. It also reads what `kdf` seals from the same bytes under a key over 64 bytes: the digest is that child's HMAC key (the long-key rules, below) |
-| `sign(<alg>)` | `secret.sign` with `<alg>`, one of `ed25519`, `p256` and `rs256` (key operations, below) |
+| `sign(<alg>)` | `secret.sign` and `secret.public_key` with `<alg>`, one of `ed25519`, `p256`, `rs256` and `mldsa65` (key operations, below) |
+| `seed(<alg>)` | `secret.sign_key_from_seed` with the secret as the seed of an `<alg>` key, `<alg>` one of `ed25519` and `mldsa65` (signing keys, below) |
 | `aead(<alg>)` | `secret.aead_seal` and `secret.aead_open` with `<alg>`, one of `chacha20-poly1305`, `aes128-gcm` and `aes256-gcm` (the AEAD sink, below) |
 | `open(<alg>)` | `secret.aead_open` only, with `<alg>` |
 | `wrap` | `secret.wrap` and `secret.unwrap` with the secret as the key-encryption key (KEK) |
@@ -342,12 +346,14 @@ What a grant withholds, it withholds from the granted bytes only. So a `kdf` gra
 MAC authority over that secret's children: a holder of a SigV4 secret key as `kdf` derives
 `kDate` as `mac`, reads `kRegion` as its tag, and can export a signing key for any day it
 chooses. An import use stands alone: a
-policy holding `srtp_import(<dir>)`, `traffic_import(<dir>)` or `sframe_import(<dir>)` holds no other use (TLS-8). A name is a destination
+policy holding `srtp_import(<dir>)`, `traffic_import(<dir>)` or `sframe_import(<dir>)` holds no other use (TLS-8).
+So does a `seed(<alg>)` use: a seed is a signing key in its shortest form, and bytes that are
+one key are never also a MAC key, a KEK or a second algorithm's seed. A name is a destination
 only inside `tls_send(...)` and a use word only outside it, so `tls_send(mac)` sends to
 the host `mac` and permits no MAC. A policy with no use, a word given twice, an unknown
 word or a malformed pattern list is `Invalid`. The canonical text, which recordings and
 diagnostics print, writes `tls_send` first, then `tls_serve`, then `mac` or `verify`, `kdf`, `digest`, the `sign` uses in the
-order above, the `aead` and `open` uses with their algorithms in the order above, `wrap`, `redact`, `srtp_import(<dir>)`,
+order above, the `seed` uses in the order above, the `aead` and `open` uses with their algorithms in the order above, `wrap`, `redact`, `srtp_import(<dir>)`,
 `traffic_import(<dir>)`, `sframe_import(<dir>)` and `mtls_client_id`, with each pattern as TLS-3 prints it.
 `mtls_client_id` participates in policy intersection and authorizes no built operation.
 
@@ -466,7 +472,7 @@ stay with the helper's owner, as the charges of its open connections do
 plus a fixed frame and its policy, and `wrap`'s steps follow that length, so the holder of
 a `wrap` KEK learns the length of each secret it wraps under it. The MAC sink's keyed tag and
 verdict or JWS key-size refusal, the SCRAM sink's verdict, `wrap`'s blob (ciphertext under the KEK), `sign`'s
-signature, the AEAD sink's sealed and opened bytes, a redactor's output, `tls.accept`'s `Tls(Key)` verdict, and the CertificateVerify that
+signature, the public key that `sign_key`, `sign_key_from_seed` and `public_key` append, the AEAD sink's sealed and opened bytes, a redactor's output, `tls.accept`'s `Tls(Key)` verdict, and the CertificateVerify that
 `tls.accept` sends to its client ([TLS-9](#tls-9-server-handshake)) are the only values
 computed from them that reach the program. A redactor's output is the one comparison
 among them, and it holds only for a secret that permits `redact`: it shows where a whole
@@ -590,13 +596,16 @@ policy and public arguments, plus that delivery.
 [CAP-8](capabilities.md#cap-8-the-replay-point).
 
 **Key operations.** `wrap` and `unwrap` bind a secret's bytes and policy under a
-key-encryption key (KEK). `sign` returns a signature.
+key-encryption key (KEK). `sign` returns a signature. `sign_key` and `sign_key_from_seed`
+make signing keys, and `public_key` returns a signing key's public half (signing keys,
+below).
 
 A secret is **opaque** when the program never held its bytes. Entry grants,
-terminal input from `stdin.read_secret`, fetched keys (TLS-7) and P-256 keys
-generated with a host `Random` (TLS-8) are opaque. Sealed secrets and P-256
-keys generated with a virtual `Random` are non-opaque. A derived secret inherits
-its parent's opacity and an unwrapped secret inherits its KEK's opacity.
+terminal input from `stdin.read_secret`, fetched keys (TLS-7) and keys `sign_key`
+generates with a host `Random` (TLS-8) are opaque. Sealed secrets and keys `sign_key`
+generates with a virtual `Random` are non-opaque. A derived secret inherits
+its parent's opacity, a key from `sign_key_from_seed` inherits its seed's, and an
+unwrapped secret inherits its KEK's opacity.
 Wrapping an opaque secret under a non-opaque KEK gives `Denied` because the
 program could open the blob itself.
 
@@ -633,6 +642,7 @@ seal, and `sign(<alg>)` in its policy fixes the algorithm:
 | `Ed25519` | Ed25519 (RFC 8032 §5.1) | PKCS#8 v1 or v2 with the RFC 8410 OID | 64 bytes |
 | `P256` | ECDSA over P-256 with SHA-256 (JWS `ES256`). Host `Random` supplies fresh randomness. Virtual `Random` selects RFC 6979 | PKCS#8 with an RFC 5915 EC key | 64 bytes, `r ‖ s` |
 | `Rs256` | RSASSA-PKCS1-v1_5 with SHA-256 (RFC 8017 §8.2, JWS `RS256`) | PKCS#8 RSA key with a modulus of 2,048 through 4,096 bits, the range the signing provider accepts | the modulus length |
+| `MlDsa65` | ML-DSA-65 hedged signing: `ML-DSA.Sign` (FIPS 204 Algorithm 2) with the empty context, that is `ML-DSA.Sign_internal(sk, 00 00 ‖ msg, rnd)` with `sk` from `ML-DSA.KeyGen_internal(ξ)`. The 32-byte `rnd` comes from `r` (TLS-8) | the 54-byte seed form, exactly (signing keys, below) | 3309 bytes, as `mldsa65.verify` takes them ([core cryptography](core-crypto.md#ml-dsa-65)) |
 
 The results, decided in this order:
 
@@ -661,6 +671,80 @@ of its unwrap among the run's unwraps; on replay it has no bytes, like a grant, 
 use of it replays from the recording. Its charge follows CONC-15 as a seal's does: it is
 paid by the limit current at the unwrap, and when that unit ends while the secret is
 held, in it or in another unit, the charge stays with the unit's owner until the release.
+
+**Signing keys.** `sign_key` and `sign_key_from_seed` make a key's PKCS#8 document and
+designate it, and `public_key` reads one. Each algorithm has one document form that they make
+and one public-key form, the key input of its core verifier:
+
+| `alg` | document made | public key |
+| --- | --- | --- |
+| `Ed25519` | 48 bytes, RFC 8410 PKCS#8 v1: the prefix `30 2e 02 01 00 30 05 06 03 2b 65 70 04 22 04 20`, then the 32-byte secret key of RFC 8032 §5.1.5 | 32 bytes, the encoding of `A` (RFC 8032 §5.1.5) |
+| `P256` | 138 bytes, PKCS#8 v1 holding an RFC 5915 `ECPrivateKey` with the 32-byte scalar and its 65-byte public point (TLS-8) | 65 bytes, `04 ‖ X ‖ Y` |
+| `MlDsa65` | 54 bytes, RFC 9881's seed form (below) | 1952 bytes, `pkEncode(ρ, t1)` of `ML-DSA.KeyGen_internal(ξ)` |
+| `Rs256` | none | the DER `RSAPublicKey` of the key's modulus and public exponent (RFC 8017 Appendix A.1.1), as an X.509 `subjectPublicKey` holds it |
+
+An ML-DSA-65 key's bytes are exactly the 54 bytes
+
+```text
+30 34 02 01 00 30 0b 06 09 60 86 48 01 65 03 04 03 12 04 22 80 20  then ξ, 32 bytes
+```
+
+PKCS#8 v1 (RFC 5958 version 0), the algorithm `id-ml-dsa-65` (2.16.840.1.101.3.4.3.18) with no
+parameters, and a private key holding RFC 9881's `seed` choice, `[0]` with 32 bytes, with no
+attributes and no public key. DER leaves that value no other encoding, so every other document
+is `Invalid` for `MlDsa65`, among them the `expandedKey` and `both` choices, a version 1
+document, one with attributes or a public key, and any BER variant. The seed is the whole key:
+`ML-DSA.KeyGen_internal(ξ)` makes the rest, so no stored expansion can disagree with it, and no
+private key outside FIPS 204's coefficient ranges can be given to the signer.
+
+`sign_key(alg, r, uses, mut public)` generates a key for `alg` from `r` (TLS-8's draws),
+designates its document with policy `uses`, and appends its public key to the spare of
+`public`. The results, in this order:
+
+- `Invalid` before issue: `alg` is `Rs256`, since Hirsel signs with RSA keys it is given and
+  makes none; or `uses` is not a policy whose set of uses is `{sign(<alg>)}`, or for `Ed25519`
+  and `P256` `{sign(<alg>), tls_serve}`, in any order. The second makes a key that signs its
+  own certificate and then serves it ([TLS-9](#tls-9-server-handshake)), which serves no
+  ML-DSA-65 key.
+- `Capacity(c)` before issue: `public`'s spare is shorter than the public key, with that
+  length as `requested`.
+- `Capacity(c)` before issue: the current limit refuses the document charge (TLS-8).
+- The draws, then the designation and the public key appended to `public`.
+
+`sign_key_from_seed(alg, seed, uses, mut public)` makes the key for `alg` whose secret is the
+bytes of `seed`: for `Ed25519` the 32-byte secret key of RFC 8032 §5.1.5, for `MlDsa65` the
+`ξ` of `ML-DSA.KeyGen_internal`. Those are the algorithms whose whole key is a function of 32
+bytes. It designates the document with policy `uses` and appends the public key to the spare of
+`public`. The results, in this order:
+
+- `Invalid` before issue: `alg` is `P256` or `Rs256`, or `uses` is not one of the policies
+  `sign_key` takes for `alg`.
+- `Denied` before issue: `seed` does not permit `seed(<alg>)` for `alg`.
+- `Capacity(c)` before issue: `public`'s spare is shorter than the public key, or the current
+  limit refuses the document charge, as for `sign_key`.
+- `Invalid` as a delivery: the bytes of `seed` are not exactly 32 bytes long. This tells the
+  holder whether the length is 32 and nothing else about it.
+- The new designation, with one holder and policy `uses`, and the public key appended to
+  `public`.
+
+The key is a child of the seed: its opacity, frames and replay are `derive_hmac_sha256`'s. A
+recording holds the seed's designation, `alg`, the child policy and `public`'s spare, and the
+delivery holds the public key and the child's origin, never the bytes of either secret; replay
+makes the child designation without key material and appends the delivered public key. A
+`seed(<alg>)` grant confers the authority of every key its holder makes from it: a holder can
+make the key under `sign(<alg>)` and sign with it, as a `kdf` grant confers MAC authority over
+its children.
+
+`public_key(key, alg, mut out)` appends the public key of `key`'s document for `alg` to the
+spare of `out` and answers its length. The results, in this order:
+
+- `Denied` before issue: `key` does not permit `sign(<alg>)` for `alg`.
+- `Invalid`: the bytes of `key` are not a document `sign` takes for `alg`.
+- `Capacity(c)`: the public key does not fit the spare of `out`, with its length as
+  `requested`; nothing is appended.
+
+The last two are deliveries. `public_key` takes no `Random`, and it passes the replay point
+exactly when `key` has no bytes on replay (TLS-8); otherwise it is computed again on replay.
 
 **The HMAC derivation sink.**
 
@@ -768,9 +852,9 @@ its own (above). The results, in this order:
 
 The working memory holds blocks computed from the password; the runtime zeroes it before
 it refunds it, at the delivery. A child is opaque exactly when its parent is (key
-operations, above). The child set leaves out `tls_send`, `tls_serve`, `sign`, `wrap`, the
+operations, above). The child set leaves out `tls_send`, `tls_serve`, `sign`, `seed`, `wrap`, the
 import uses and `mtls_client_id`: a derived key is a fresh symmetric key, which no peer knows as a
-credential and which is not a PKCS#8 private key, and a KEK comes from a grant or a seal so
+credential and which is neither a PKCS#8 private key nor a signing seed, and a KEK comes from a grant or a seal so
 its custody is decided where it is made; an import key comes only from outside the run
 (TLS-8). A derived key's length is the caller's `len`, so
 `aead(chacha20-poly1305)` and `aead(aes256-gcm)` children need `len = 32` and
@@ -1282,7 +1366,7 @@ pub type SpaceInfo { cipher: PacketCipher, send: bool, receive: bool }
 
 // module secret
 pub fn key_share(r: Random, g: Group, mut public: Bytes) -> Result[KeyShare, KeyError]
-pub fn p256_key(r: Random, uses: String, mut public: Bytes) -> Result[Secret, KeyError]
+pub fn sign_key(alg: SignAlg, r: Random, uses: String, mut public: Bytes) -> Result[Secret, KeyError]
 pub fn sign(key: Secret, alg: SignAlg, r: Random, msg: Bytes, mut out: Bytes) -> Result[u64, KeyError]
 
 // module schedule
@@ -1355,19 +1439,11 @@ X25519 requires a 32-byte peer key and a nonzero result. P-256 requires an
 uncompressed point on the curve other than infinity. The caller chooses the peer
 key. Authentication requires the library's signature and Finished checks.
 
-**Signing key and certificate.** `secret.p256_key(r, uses, mut public)` generates a P-256
-key. It designates the 138-byte PKCS#8 v1 document containing the 32-byte scalar
-and 65-byte public point, with policy `uses`. Results in order:
-
-- `Invalid` before issue: `uses` is not a policy whose set of uses is `{sign(p256)}` or
-  `{sign(p256), tls_serve}`, in any order. The second makes a key that signs its own
-  certificate and then serves it
-  ([TLS-9](#tls-9-server-handshake)).
-- `Capacity(c)` before issue: `public`'s spare is shorter than 65.
-- `Capacity(c)` before issue if the current limit refuses the document charge below.
-- The draws, then the designation and the 65 public bytes appended to `public`.
-
-`sign` with the key signs the certificate. The self-signed certificate whose DER WebRTC
+**Signing key and certificate.** `secret.sign_key(alg, r, uses, mut public)` generates an
+Ed25519, P-256 or ML-DSA-65 key and designates its document ([TLS-5](#tls-5-secrets), signing
+keys), with the draws below and the document charge below. A key whose policy is
+`{sign(<alg>), tls_serve}` signs its own certificate and then serves it
+([TLS-9](#tls-9-server-handshake)). `sign` with the key signs the certificate. The self-signed certificate whose DER WebRTC
 fingerprints ([RFC 8122 §5](https://www.rfc-editor.org/rfc/rfc8122#section-5)) is library
 code, in [`std.x509_build`](../../core/std/api/x509_build.md) over `secret.sign`.
 `sign(P256)` answers the fixed-width 64-byte
@@ -1376,16 +1452,18 @@ code, in [`std.x509_build`](../../core/std/api/x509_build.md) over `secret.sign`
 re-encodes `r ‖ s` into that form before writing the certificate, and the fingerprint hashes
 that DER, signature included.
 
-**Randomness.** `key_share`, `p256_key` and `sign` take a `Random`. Every draw happens
+**Randomness.** `key_share`, `sign_key` and `sign` take a `Random`. Every draw happens
 inside the operation, and only its results leave it. No draw returns a failure to the
 program. A host draw comes from `host.random`'s source, and a virtual stream never fails.
 
 | operation | host `Random` | virtual `Random` ([provide](core.md#provide)) |
 | --- | --- | --- |
 | `key_share(X25519)` | fresh host private key | one 32-byte draw interpreted under RFC 7748 §5 |
-| `key_share(P256)`, `p256_key` | fresh host private key | successive 32-byte big-endian candidates until `1 <= k < n` (group order), without a retry limit |
+| `key_share(P256)`, `sign_key(P256)` | fresh host private key | successive 32-byte big-endian candidates until `1 <= k < n` (group order), without a retry limit |
+| `sign_key(Ed25519)`, `sign_key(MlDsa65)` | 32 fresh host bytes, the RFC 8032 secret key or `ξ` | one 32-byte draw, used as the secret key or `ξ` as it is |
 | `sign(Ed25519)`, `sign(Rs256)` | no draw | no draw |
 | `sign(P256)` | fresh host randomness | no draw, deterministic ECDSA ([RFC 6979 §3](https://www.rfc-editor.org/rfc/rfc6979#section-3)) with the same fixed-width signature |
+| `sign(MlDsa65)` | a fresh 32-byte `rnd` | one 32-byte draw as `rnd`. A tape of 32 zero bytes gives FIPS 204's deterministic variant |
 
 **Host random failure.** A host random operation fills the requested positive
 capacity or ends the run. Terminal failures include a source read error,
@@ -1408,12 +1486,13 @@ operation is exactly where `host.random` calls of those lengths would have left 
   the seed, as a sealed key is from its bytes. A simulation exists to be reproduced, and this
   keeps a bit-identical simulated trace reachable through a DTLS or QUIC handshake. Such a
   key never meets the host backend for a draw.
-- **No mixing.** `sign(P256)` with an opaque key and a virtual `Random` is `Denied` before
-  issue. An opaque key is signed only with host randomness. A key drawn virtually may be
+- **No mixing.** `sign(P256)` and `sign(MlDsa65)` with an opaque key and a virtual `Random`
+  are `Denied` before issue. An opaque key is signed only with host randomness, so a program
+  never chooses the nonce or `rnd` of a key it never held. A key drawn virtually may be
   signed with a host `Random`.
 
 **Simulation.** Host and virtual P-256 signing accept the same PKCS#8 v1 inputs,
-including documents beyond the fixed template from `p256_key`. The algorithm is
+including documents beyond the fixed template from `sign_key`. The algorithm is
 `id-ecPublicKey` with the P-256 curve OID. The inner RFC 5915 `ECPrivateKey`
 has version 1, a 32-byte scalar and an embedded public point equal to that
 scalar's point. Other documents give `Invalid`. Both providers apply the peer-key
@@ -1872,19 +1951,23 @@ construction refunds everything it admitted before it returns.
 | a ledger entry (each issued sealer) | 16 | when its ledger retires |
 | `Sealer`, `Opener` | 1024 | at drop |
 | `HeaderMask` | 512 | at drop |
-| `p256_key`'s document | `round_up_8(138 + 32)` | when its last designation is released (TLS-5) |
+| a `sign_key` or `sign_key_from_seed` document | `round_up_8(len + 32)`, `len` being the document's length: 48 for Ed25519, 138 for P-256, 54 for ML-DSA-65 | when its last designation is released (TLS-5) |
 | the AAD scratch | `len(buf span) + len(extra)` | at the call's return |
 
 Every TLS-8 operation takes one call step and never waits. Signing also takes
 the work steps for its algorithm and message length under
-[MEM-30](budgets.md#mem-30-step-bounds). The ratchet step limit
+[MEM-30](budgets.md#mem-30-step-bounds). `sign_key`, `sign_key_from_seed` and
+`public_key` take the weight of their algorithm's `secret.sign` row, with no units, before
+issue: each does at most the fixed work of one signature, a fixed-base scalar multiplication
+for Ed25519 and P-256 and, for ML-DSA-65, the key expansion each signature repeats.
+`public_key` with `Rs256` reads the modulus and exponent and takes only its call step. The ratchet step limit
 bounds work per call. Packet lengths do not add a per-byte step charge.
 
 **Replay and recording.** Whether key material can be recomputed on replay is a property of
 its own, separate from opacity. A `Secret` **has bytes on replay** when the operation that
-made its bytes is recomputed on replay: `seal`, and `p256_key` with a virtual `Random`
-(`share`, `narrow` and `provide.secret` designate the same bytes). A grant, a derivation,
-an `unwrap` and a host `p256_key` make bytes that a replay does not have, whatever their
+made its bytes is recomputed on replay: `seal`, and `sign_key` with a virtual `Random`
+(`share`, `narrow` and `provide.secret` designate the same bytes). A grant, a derivation
+(`sign_key_from_seed` among them), an `unwrap` and a host `sign_key` make bytes that a replay does not have, whatever their
 opacity (TLS-5 replays every use of them from the recording). An unwrap under a
 program-sealed KEK is not opaque and still has no bytes on replay. A share, schedule,
 sealer, opener or mask has bytes on replay exactly when it is not opaque. Every import reads
@@ -1916,9 +1999,9 @@ whole: its virtual inputs are in the issue frame, and it draws nothing from the 
 stream. So does `sign` of any algorithm with a key that has no bytes on replay and a
 virtual `Random`, such as a key unwrapped under a sealed KEK: live, it signs from the
 run-owned bytes. On replay the signature comes from the delivery, and the virtual stream
-advances as it did live, which is not at all, since RFC 6979, Ed25519 and RS256 draw
-nothing. `sign(P256)` with an opaque key and virtual `Random` gives `Denied`
-(randomness, above). A schedule from a wholly virtual agreement uses the recorded registry verdict.
+advances as it did live: not at all for P-256, Ed25519 and RS256, since RFC 6979, Ed25519
+and RS256 draw nothing, and by one 32-byte draw for ML-DSA-65. `sign(P256)` and
+`sign(MlDsa65)` with an opaque key and virtual `Random` give `Denied` (randomness, above). A schedule from a wholly virtual agreement uses the recorded registry verdict.
 The peer keys, hashes and received packets still suffice to compute its keys.
 
 When an operation passes the replay point, it writes one issue frame and one delivery frame,
@@ -1932,7 +2015,9 @@ as follows. A ledger changes only in the rows that say so.
 | operation | issue holds | delivery holds | on replay |
 | --- | --- | --- | --- |
 | `key_share`, host | `Random`'s identity, group, `public`'s spare | the public key and the share's origin, or a refusal | `public` gains the delivered bytes; the share has no key |
-| `p256_key`, host | `Random`, policy, spare | public point and designation origin | as above; the designation has no bytes |
+| `sign_key`, host | algorithm, `Random`, policy, spare | public key and designation origin | as above; the designation has no bytes |
+| `sign_key_from_seed` | seed designation, algorithm, policy, spare | public key and designation origin, or a refusal | `public` gains the delivered bytes; the designation has no bytes |
+| `public_key` of a key without bytes on replay | key designation, algorithm, `out`'s spare | the public key or a refusal | `out` gains the public key |
 | `sign` | key designation, algorithm, `Random` identity, `msg` by the canonical-arguments rule, `out`'s spare | the signature or a refusal | `out` gains the signature |
 | `tls13`, `dtls12` | share origin, profile, suite, side, epoch, `peer`, randoms and hashes | the schedule's origin, or `Invalid` or `Issued` | the share is consumed and its 64 refunded. On success the registry gains an entry with the live share count, and the schedule has no secrets when opaque; a virtual one computes its secrets as live, after the recorded verdict. A refusal refunds as live |
 | `import_srtp`, `import_traffic`, `import_sframe` | designation, profile or suite | schedule origin or refusal, including custody | Follow the Imports rule for custody and charging against the replay's own limit. |
@@ -1970,6 +2055,47 @@ accumulator ready. The packet operation includes AAD, nonce and tag work.
 The target applies only to this algorithm and CPU profile.
 
 SCTP uses [`crc32c.update`](../../core/std/api/crc32c.md).
+
+**Signing key laws.** These sit with the agreement laws in
+`core/std/tests/secret_agree.hirsel`, except the charge law, which joins the
+`secret.sign` charge cases in `core/std/tests/work_steps.hirsel`.
+
+- **`sign_key_from_seed_vectors`.** It catches a seed expanded with the wrong hash, domain
+  or encoding. An Ed25519 seed holding the secret key of RFC 8032 §7.1 TEST 1 gives that
+  test's public key, and `sign` of its empty message gives its signature. ML-DSA-65 is
+  covered by [ML8](core-crypto.md#ml-dsa-65-laws). *Oracle:* RFC 8032 §7.1 and the ML8
+  sources.
+- **`sign_key_draw_used_as_is`.** It catches a key generator that hashes, clamps or
+  reorders its draw before use. Over a `provide.random_tape`, `sign_key(Ed25519)` with
+  the TEST 1 secret key gives the TEST 1 public key, `sign_key(MlDsa65)` with the `ξ` of
+  ACVP keyGen test group 2 test case 26 gives that case's `pk`, and `sign_key(P256)` with
+  the private key of RFC 6979 Appendix A.2.5 gives that appendix's public point.
+  *Oracle:* RFC 8032, ACVP and RFC 6979.
+- **`mldsa_seed_form_only`.** It catches an importer that accepts the expanded or the
+  both form, so that two documents sign as one key. `public_key` of the RFC 9881
+  Appendix C.1.2.1 seed-form key gives the Appendix C.2 ML-DSA-65 public key. The
+  Appendix C.1.2.2 expanded and C.1.2.3 both forms of the same key give `Invalid`.
+  *Oracle:* RFC 9881 Appendix C.
+- **`seed_use_gates_expansion`.** It catches a seed accepted under a use that names
+  another purpose, which would make `public_key` of any MAC key or KEK an unkeyed
+  fingerprint of it. `sign_key_from_seed` of a 32-byte secret whose policy is `kdf` gives
+  `Denied`, and a policy of `seed(ed25519) mac` gives `Invalid` before issue.
+  *Oracle:* the use table and the stand-alone rule of TLS-5.
+- **`no_virtual_nonce_for_opaque_key`.** It catches a program that picks the nonce or
+  `rnd` of a key it never held. `sign(P256)` and `sign(MlDsa65)` of a host-generated key
+  with a `provide.random_tape` give `Denied` before issue, and the tape is not advanced.
+  *Oracle:* the no-mixing rule above.
+- **`public_key_forms`.** It catches a wrong encoding of the public key handed out.
+  `public_key` gives the RFC 8032 TEST 1 public key for Ed25519, `04 ‖ X ‖ Y` of RFC 6979
+  Appendix A.2.5 for P-256, the RFC 9881 Appendix C.2 key for ML-DSA-65, and, for the
+  RS256 key of RFC 7515 Appendix A.2, the DER `RSAPublicKey` of its `n` and `e`.
+  *Oracle:* those RFCs.
+- **`sign_mldsa65_reference_charge`.** It catches an ML-DSA-65 signature charged the
+  Ed25519 row or not charged per message unit. `secret.sign` with `MlDsa65` of an
+  `L`-byte message charges the call step plus the `secret.sign` `MlDsa65` row of
+  [MEM-30](budgets.md#mem-30-step-bounds) at `L`, read from the table, and `sign_key`,
+  `sign_key_from_seed` and `public_key` of that algorithm charge the row's weight alone.
+  *Oracle:* the MEM-30 row.
 
 **Laws.**
 
@@ -2060,8 +2186,9 @@ name the program chooses whether to decline or to serve a default certificate.
 - **Chain.** Supply DER certificates in RFC 8446 §4.4.2 order, leaf first.
   Verification of the chain, validity period and name belongs to the client.
 - **Key.** `key` is a `Secret` whose policy holds `tls_serve` (TLS-5). Its bytes are a
-  PKCS#8 private key of one of TLS-5's signing kinds, subject to the same RSA
-  modulus range. Its public half must be the leaf's subject public
+  PKCS#8 private key of one of TLS-5's signing kinds other than ML-DSA-65, subject to the
+  same RSA modulus range. The server offers no ML-DSA signature scheme, so an ML-DSA-65
+  key gives `Tls(Key)`. Its public half must be the leaf's subject public
   key. Under RFC 8446 §4.2.3 the supported signatures are `ed25519`,
   `ecdsa_secp256r1_sha256` and RSA-PSS-RSAE with SHA-512, SHA-384 or SHA-256,
   selected in provider preference order from the client's offer.
@@ -2135,7 +2262,7 @@ received elsewhere into its own listener.
 with other ordinary uses. An import use must stand alone (TLS-5). One ordinary
 use is `sign(<alg>)`. A self-signed certificate is signed by
 its own key. So a program that mints its server identity calls
-`p256_key(r, "tls_serve sign(p256)", …)`, builds the certificate with `std.x509_build`,
+`sign_key(P256, r, "tls_serve sign(p256)", …)`, builds the certificate with `std.x509_build`,
 narrows the key to `tls_serve`, and drops the key that can still sign (TLS-8). For Ed25519
 and P-256 a `sign(<alg>)` holder can already make every signature a TLS 1.3 server makes.
 For RSA it cannot, because `sign(rs256)` is PKCS#1 v1.5 and TLS 1.3 signs with PSS; there
