@@ -108,6 +108,13 @@ fn record_store(mut h: Host, name: String, incarnation: u64, ready: runner.Place
                 if newest {
                     g.store_claim = Some((call_env.5, clone(pair)))
                 }
+                // The Store is past the pair the move's permit expects, so the permit can
+                // never apply again: a later start must not present it.
+                if let Some(expected) = permit_epoch(g.moved) {
+                    if pair.0 > expected {
+                        g.moved = list.new()
+                    }
+                }
             }
             if call_env.0 && g.activation == 0u64 {
                 g.activation = call_env.3 .version

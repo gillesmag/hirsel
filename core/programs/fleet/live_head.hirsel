@@ -77,6 +77,33 @@ pub fn head_auth(auth: fleet_kernel.move_kernel.ClaimAuth) -> store.ClaimAuth {
         auth.class))
 }
 
+/// The move envelope of a claim the kernel issued: `head_auth` of it under the Store's
+/// codec, as the destination's serving launch carries it (RUNNER-SPEC §14.6).
+pub fn claim_envelope(auth: fleet_kernel.move_kernel.ClaimAuth) -> Bytes {
+    let co: std.codec.Codec[store.ClaimAuth] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    let _ = std.codec.encode(co, mut raw, head_auth(auth))
+    take raw
+}
+
+/// The kernel claim a move envelope carries. None when it is empty or is not one claim
+/// over a named pair.
+pub fn envelope_claim(envelope: Bytes) -> Option[fleet_kernel.move_kernel.ClaimAuth] {
+    if list.len(envelope) == 0 {
+        return None
+    }
+    let co: std.codec.Codec[store.ClaimAuth] = std.codec.of()
+    let Ok(auth) = std.codec.decode(co, envelope) else {
+        return None
+    }
+    let pair = match auth.expect {
+        Some(claim) => claim_pair(claim)?,
+        None => return None,
+    }
+    Some(fleet_kernel.move_kernel.ClaimAuth(expect: Some(pair), attempt: attempt_id(auth.attempt)?,
+        class: kernel_class(auth.class)))
+}
+
 fn kernel_head(seen: store.HeadView) -> Option[fleet_kernel.move_kernel.HeadView] {
     let holder = holder_id(seen.claim.holder)?
     let origin = match seen.origin {

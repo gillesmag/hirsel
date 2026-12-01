@@ -81,4 +81,19 @@ fn catalog_roots(h: Host, now_s: u64) -> Result[List[Bytes], String] waits {
     }
     Ok(take roots)
 }
+
 // A describe, preview or prepare child of a deploy: no store, listener or endpoint.
+// A serving start's recording ID (launch.md "Recording a group"): its group's incarnation
+// and its generation, each little-endian u64. Incarnations are never reused and a group's
+// generations only grow, so no two starts share one, and a start sent again after a host
+// restart names the pin its first sending committed.
+fn recording_id(incarnation: u64, gen: u64) -> Bytes {
+    let mut b: Bytes = list.with_capacity(16u64)
+    for i in 0u64 .. 8u64 {
+        list.push(mut b, int.narrow((incarnation >> (8u64 * i)) & 255u64))
+    }
+    for i in 0u64 .. 8u64 {
+        list.push(mut b, int.narrow((gen >> (8u64 * i)) & 255u64))
+    }
+    b
+}

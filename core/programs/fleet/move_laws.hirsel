@@ -31,6 +31,9 @@ type MoveCluster {
     answer1: Option[live.Outcome],
     w1: live.Worker,
     w2: live.Worker,
+    // Node 2's platform host, when it runs one. Worker 2 then opens a Place only under the
+    // move envelope of a serving launch that host sent.
+    host2: Option[platform.Host],
     tasks: Tasks,
     port: u16,
     key: Secret,
@@ -175,9 +178,9 @@ fn move_cluster_offering(network: Net, clock: Clock, random: Random, tasks: Task
         20000000))
     let mut cl = MoveCluster(root: take root, b: take b, c: take c, db: take db, cell: take cell,
         control: take control, deliveries: take deliveries, orders1: list.new(), answer1: None,
-        w1: take w1, w2: take w2, tasks, port: at.port, key: take key, bucket: take bucket,
-        replies: list.new(), nonce: 0, pump_moves: true, offline1: false, spare_key: take spare_key,
-        initial: take initial)
+        w1: take w1, w2: take w2, host2: None, tasks, port: at.port, key: take key,
+        bucket: take bucket, replies: list.new(), nonce: 0, pump_moves: true, offline1: false,
+        spare_key: take spare_key, initial: take initial)
     let reported = host.mono_ns(clock)
     while cl.control.witness[fleet_kernel.advisory.roster_slot(1)] == None ||
         cl.control.witness[fleet_kernel.advisory.roster_slot(2)] == None {
@@ -201,6 +204,57 @@ fn seed_place(mut cl: MoveCluster, clock: Clock, random: Random, place: u64, nod
     result.unwrap(live.assign(mut cl.control, mut cl.db, place, node, 5 + node))
     if pair.epoch != 1 || routed(cl, place) != (node, 1) {
         fail("fixture: the controller did not bind the Place to its genesis head")
+    }
+    pair
+}
+
+// A platform host enrolled as `node` under the Fleet key, at `incarnation`, with `group`
+// registered and cold. Each open of its catalog is one incarnation.
+fn fleet_host(clock: Clock, random: Random, node: u64, incarnation: u64, group: String) ->
+    platform.Host waits {
+    let config = platform.settings(Some(4u64), Some(1000u64))
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory, 67108864u64,
+        store.default_settings())))
+    for _ in 1u64 .. incarnation {
+        let Ok((take earlier, _)) = platform.open(take db, random, config) else {
+            fail("fixture: the platform host did not open")
+        }
+        db = platform.close(take earlier)
+    }
+    let Ok((take opened, _)) = platform.open(take db, random, config) else {
+        fail("fixture: the platform host did not open")
+    }
+    let mut h = take opened
+    let mut image: Bytes = list.new()
+    list.fill(mut image, 32, 7u8)
+    let spec = platform.NewGroup(name: string.from(group), tenant: "t", workdir: string.from(group),
+        author: Trusted, listen: "127.0.0.1:0", front: None, store: string.new(), memory: None,
+        assembly: take image, activation: 1u64, args: list.new(), record: None)
+    let Ok(()) = platform.enroll(mut h, node, unhex(FLEET_PUBLIC)) else {
+        fail("fixture: the platform host did not enroll")
+    }
+    let Ok(_) = platform.add_group(mut h, spec) else {
+        fail("fixture: the platform host did not register the group")
+    }
+    if platform.host_incarnation(h) != incarnation {
+        fail("fixture: the platform host's incarnation")
+    }
+    take h
+}
+
+// Node 1 creates the Place's Store, and the controller deploys `group` as the Place to
+// node 1, so the Place is a platform group: a move of it is sent signed to the target's host.
+fn seed_group(mut cl: MoveCluster, clock: Clock, random: Random, place: u64, group: String) ->
+    fleet_kernel.move_kernel.HeadPair waits {
+    let cfg = lease_directory.DirectoryConfig(partition_id: place, drift_ppm: 200,
+        default_lease_ns: 50000000, max_lease_cap_ns: 60000000000, first_renew_ns: 50000000,
+        wait_unit: Nanoseconds)
+    let pair = result.unwrap(live.worker_genesis(mut cl.w1, clock, random, place, cfg, 0u64,
+        999u64))
+    cl.answer1 = Some(Taken)
+    if live.deploy(mut cl.control, mut cl.deliveries, mut cl.db, cl.root.hub, place, Some(1),
+        group) != Ok((1, 6)) || pair.epoch != 1 || routed(cl, place) != (1, 1) {
+        fail("fixture: the controller did not deploy the Place onto its genesis head")
     }
     pair
 }
@@ -229,6 +283,7 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
     }
     if cl.pump_moves {
         result.unwrap(live.control_pump(mut cl.control, mut cl.db, mut cl.root.hub, clock))
+        result.unwrap(live.move_pump(mut cl.deliveries, cl.control, mut cl.root.hub, clock))
     }
     result.unwrap(live.delivery_pump(mut cl.deliveries, mut cl.db, mut cl.root.hub, clock))
     if !cl.offline1 {
@@ -258,7 +313,31 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
             result.unwrap(live.worker_place(mut cl.w2, mut cl.c.hub, clock, from, inc, id, msg))
         }
         if let Message(node: from, data: data, ..) = e {
-            result.unwrap(live.worker_message(mut cl.w2, mut cl.c.hub, clock, random, from, data))
+            let mut hosted = false
+            if let Some(mut h) = cl.host2 {
+                hosted = true
+                if let Some((place, take order, take claim, take signature)) = live.move_order(from,
+                    0, data) {
+                    let moved = platform.Assignment(group: clone(order.group), node: order.node,
+                        incarnation: order.incarnation, generation: order.generation)
+                    let Ok(take launches) = platform.assign_move(mut h, moved, claim,
+                        signature) else {
+                        fail("node 2's host refused the controller's signed move")
+                    }
+                    for request in launches {
+                        if let Start(launch) = request {
+                            if let ServingMode(_, serve) = launch.mode {
+                                result.unwrap(live.worker_launch(mut cl.w2, mut cl.c.hub, clock,
+                                    random, place, serve.move_envelope))
+                            }
+                        }
+                    }
+                }
+            }
+            if !hosted {
+                result.unwrap(live.worker_message(mut cl.w2, mut cl.c.hub, clock, random, from,
+                    data))
+            }
         }
     }
     result.unwrap(live.worker_poll(mut cl.w2, mut cl.c.hub, clock))
@@ -464,13 +543,15 @@ fn fleet_live_move_keeps_committed_keys(network: Net, clock: Clock, random: Rand
 }
 
 /// bug: The controller records a move in its own rows while the Place's head still names the previous holder, so a holder the controller cannot reach keeps acknowledging writes after the move settled, or a write it acknowledged before the move is missing from the new holder.
-/// oracle: FLT-2. Node 1 is sent no move datagram and never reads the head itself. After `request_move(1, 2)` settles, the bucket's head for place 1 is epoch 2 with the permit's attempt as its origin and worker 2's pair, while worker 1 still believes it holds the genesis pair. A claim of key 9 sent to node 1 at epoch 1 is then answered `NotHolder`, node 1 stops holding the Place, key 9 is unknown on node 2, and the four (key, term) pairs node 1 acknowledged read back from node 2.
+/// bug: The destination's platform host starts a moved group with no claim, or with one the Fleet did not sign for that start, so the moved Place is never served there: the move never settles and the Place's keys answer from no host.
+/// oracle: FLT-2 and RUNNER-SPEC §14.12.2. Place 1 is group `a`, deployed to node 1. Node 2 runs a platform host enrolled under the RFC 8032 §7.1 TEST 1 key at its link incarnation 7, and its worker opens a Place only under the move envelope of a serving launch that host sent. Node 1 is sent no move datagram and never reads the head itself. After `request_move(1, 2)` settles, the bucket's head for place 1 is epoch 2 with the permit's attempt as its origin and worker 2's pair, while worker 1 still believes it holds the genesis pair. A claim of key 9 sent to node 1 at epoch 1 is then answered `NotHolder`, node 1 stops holding the Place, key 9 is unknown on node 2, and the four (key, term) pairs node 1 acknowledged read back from node 2.
 @test
 fn fleet_move_deposes_previous_holder(network: Net, clock: Clock, random: Random, tasks: Tasks) ->
     Result[(), ()] waits {
     let mut cl = move_cluster(network, clock, random, tasks)
     cl.w1.check_ns = 3600000000000
-    let genesis = seed_place(mut cl, clock, random, 1, 1)
+    cl.host2 = Some(fleet_host(clock, random, 2, 7, "a"))
+    let genesis = seed_group(mut cl, clock, random, 1, "a")
     let mut epochs: List[u64] = list.new()
     let mut acked: List[(u64, u64)] = list.new()
     for key in 0u64 .. 4 {

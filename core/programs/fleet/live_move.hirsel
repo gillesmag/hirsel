@@ -22,7 +22,7 @@ pub type MoveError: codec + key + send = Storage | UnknownPlace | TargetNotServi
 
 pub type Wire: codec + key + send = MoveClaim(u64, fleet_kernel.move_kernel.ClaimAuth, u64)
     | MoveOpened(u64, fleet_kernel.move_kernel.Id16) | MoveReport(u64, u64) | Assign(u64, Order,
-    Bytes) | Assigned(u64, u64, Outcome)
+    Bytes) | Assigned(u64, u64, Outcome) | Move(u64, Order, Bytes, Bytes)
 
 /// Where one Place's Store lives and how a host opens it.
 pub type PlaceBucket {
@@ -245,6 +245,23 @@ fn claim_place(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, rando
     let _ = hold(mut w, i, take db, take part, done.value, Some(auth.attempt), clock, random)?
     send(mut hub, w.controller, 0, MoveOpened(i + 1, auth.attempt))
     Ok(())
+}
+
+/// Open `place` as a serving launch's move envelope allows (RUNNER-SPEC §14.6): under the
+/// `Permit` it carries and under nothing else. A launch with an empty envelope, or one
+/// that is not a permit, opens nothing, so this host serves nothing of the Place.
+pub fn worker_launch(mut w: Worker, mut hub: host_links.HostLinks, clock: Clock, random: Random,
+    place: u64, envelope: Bytes) -> Result[(), MoveError] waits {
+    let Some(i) = slot(place) else {
+        return Error(UnknownPlace)
+    }
+    let Some(auth) = envelope_claim(envelope) else {
+        return Ok(())
+    }
+    if auth.class != Permit {
+        return Ok(())
+    }
+    claim_place(mut w, mut hub, clock, random, i, auth)
 }
 
 fn lookup(db: store.Db, h: lease_directory.DirectoryHandles[u64], key: u64) -> Result[Option[

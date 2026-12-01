@@ -74,6 +74,21 @@ fn relay(n: Net, c: Clock, order: live.Order, signature: Bytes) -> Option[live.O
     }
 }
 
+// Hands one move to the host. True when the host gave an answer that settles it; a host
+// that does not answer, is reconciling or cannot write its catalog is asked again with the
+// controller's next resend. The controller settles the move from the Place's head, so the
+// answer itself is not sent back.
+fn relay_move(n: Net, c: Clock, order: live.Order, claim: Bytes, signature: Bytes) -> bool waits {
+    match ask_host(n, c, MoveAsk(clone(order.group), order.node, order.incarnation,
+        order.generation, clone(claim), clone(signature))) {
+        Some(NodeAnswer(_)) => true,
+        Some(ErrorAnswer(BusyClass, _)) => false,
+        Some(ErrorAnswer(StoreClass, _)) => false,
+        Some(ErrorAnswer(_, _)) => true,
+        _ => false,
+    }
+}
+
 pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> Result[(),
     Exit] waits {
     let (Some(listen_text), Some(seed_text)) = (args.get(argv, 0u64), args.get(argv, 1u64)) else {
@@ -114,6 +129,8 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
     let mut incoming: List[host_links.Incoming] = list.new()
     // The last order the host settled and its answer, so a resend costs the host nothing.
     let mut settled: Option[(u64, u64, live.Outcome)] = None
+    // The last move the host answered, by Place and generation.
+    let mut moved: Option[(u64, u64)] = None
     let mut checked = host.mono_ns(c)
     let mut misses = 0u64
     // The controller places only on a host whose slots it heard lately (FLT-4 capacity).
@@ -126,6 +143,14 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
         }
         for e in incoming {
             let Message(node: from, data: data, ..) = e else {
+                continue
+            }
+            if let Some((place, take order, take claim, take signature)) = live.move_order(from,
+                controller, data) {
+                if moved != Some((place, order.generation)) && relay_move(n, c, order, claim,
+                    signature) {
+                    moved = Some((place, order.generation))
+                }
                 continue
             }
             let Some((place, take order, take signature)) = live.assign_order(from, controller,

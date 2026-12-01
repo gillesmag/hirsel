@@ -10,6 +10,8 @@ const ASSIGN_RESEND_NS: u64 = 50000000
 
 const ASSIGNMENT_CONTEXT: String = "hirsel platform assignment v1"
 
+const MOVE_CONTEXT: String = "hirsel platform move v1"
+
 const SIGNER_PROBE: String = "hirsel fleet assignment key"
 
 /// What the host is asked to run: `group` on `node` at its `incarnation`, at this
@@ -42,7 +44,9 @@ pub type Deliveries {
     signer: Signer,
     table: store.Table[u64, Delivery],
     rows: List[Option[Delivery]],
-    sent_at: List[u64]
+    sent_at: List[u64],
+    // When each Place's open move was last sent to its destination host.
+    moved_at: List[u64]
 }
 
 fn push_u64_le(mut b: Bytes, v: u64) {
@@ -63,6 +67,24 @@ pub fn order_message(o: Order) -> Bytes {
     push_u64_le(mut b, o.generation)
     push_u64_le(mut b, list.len(name))
     list.append(mut b, name)
+    b
+}
+
+/// The bytes the Fleet key signs for a move of the order's group to its host, exactly as
+/// the host rebuilds them (RUNNER-SPEC §14.12.2): the order's fields under the move
+/// context, then the claim's length and bytes.
+pub fn move_message(o: Order, claim: Bytes) -> Bytes {
+    let name = string.as_bytes(o.group)
+    let mut b: Bytes = list.with_capacity(72u64 + list.len(name) + list.len(claim))
+    list.append(mut b, string.as_bytes(MOVE_CONTEXT))
+    list.push(mut b, 0u8)
+    push_u64_le(mut b, o.node)
+    push_u64_le(mut b, o.incarnation)
+    push_u64_le(mut b, o.generation)
+    push_u64_le(mut b, list.len(name))
+    list.append(mut b, name)
+    push_u64_le(mut b, list.len(claim))
+    list.append(mut b, claim)
     b
 }
 
@@ -105,12 +127,15 @@ pub fn delivery_open(db: store.Db, take table: store.Table[u64, Delivery], take 
     let snap = store.snapshot(db)
     let mut rows: List[Option[Delivery]] = list.new()
     let mut sent_at: List[u64] = list.new()
+    let mut moved_at: List[u64] = list.new()
     for i in 0u64 .. PLACES {
         let row = store.get(reader, snap, table, i + 1) ?=> |_| Storage
         list.push(mut rows, take row)
         list.push(mut sent_at, 0)
+        list.push(mut moved_at, 0)
     }
-    Ok(Deliveries(signer: take signs, table: take table, rows: take rows, sent_at: take sent_at))
+    Ok(Deliveries(signer: take signs, table: take table, rows: take rows, sent_at: take sent_at,
+        moved_at: take moved_at))
 }
 
 /// The delivery of `place`, if it was ever deployed.
@@ -222,6 +247,48 @@ pub fn delivery_pump(mut d: Deliveries, mut db: store.Db, mut hub: host_links.Ho
     Ok(())
 }
 
+/// Send every open move of a deployed Place to its destination host: the Place's group
+/// assigned to the permitted host incarnation at the permit's generation, with the claim
+/// the kernel issued as the move envelope, signed as one message. The host starts the
+/// group under that claim and no other (RUNNER-SPEC §14.12.2), so a relay can neither
+/// drop the claim from the start nor attach another. The permit row is already durable
+/// (K11); the signature is made again for each send and stored nowhere.
+pub fn move_pump(mut d: Deliveries, c: Control, mut hub: host_links.HostLinks, clock: Clock) ->
+    Result[(), MoveError] {
+    let now = host.mono_ns(clock)
+    for i in 0u64 .. PLACES {
+        let Some(deployed) = d.rows[i] else {
+            continue
+        }
+        let Some(row) = c.rows[i] else {
+            continue
+        }
+        if list.len(row.kernel.open_permits) == 0 || now - d.moved_at[i] < ASSIGN_RESEND_NS {
+            continue
+        }
+        d.moved_at[i] = now
+        for entry in row.kernel.outbox {
+            let IssueClaim(target, inc, generation, auth) = entry.cmd else {
+                continue
+            }
+            let Some(m) = host_links.member(hub, target) else {
+                continue
+            }
+            if m.incarnation != inc || m.status != Serving {
+                continue
+            }
+            let order = Order(group: clone(deployed.order.group), node: target, incarnation: inc,
+                generation)
+            let claim = claim_envelope(auth)
+            let Some(take signature) = sign_bytes(d.signer, move_message(order, claim)) else {
+                return Error(Storage)
+            }
+            send(mut hub, target, 0, Move(i + 1, take order, take claim, take signature))
+        }
+    }
+    Ok(())
+}
+
 // A Place row nothing has touched since its deploy: still on the ordered host, bound to
 // no Store, with no permit.
 fn untouched(row: PlaceRow, order: Order) -> bool {
@@ -287,6 +354,19 @@ pub fn assign_order(from: u64, controller: u64, data: Bytes) -> Option[(u64, Ord
     }
     match decode(data)? {
         Assign(place, take order, take signature) => Some((place, take order, take signature)),
+        _ => None,
+    }
+}
+
+/// Host side: the move in a datagram from the controller: its Place, order, claim and
+/// signature. The host's link endpoint hands it to the platform host unread.
+pub fn move_order(from: u64, controller: u64, data: Bytes) -> Option[(u64, Order, Bytes, Bytes)] {
+    if from != controller {
+        return None
+    }
+    match decode(data)? {
+        Move(place, take order, take claim, take signature) => Some((place, take order, take claim,
+            take signature)),
         _ => None,
     }
 }

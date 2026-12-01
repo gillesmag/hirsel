@@ -31,6 +31,9 @@ pub type GroupRow: codec + send {
     recovery: Option[Recovery],
     store_id: Option[(u64, u64)],
     store_claim: Option[(u64, (u64, Bytes))],
+    // The claim fleet@1 moved this group here under (§14.12.2), empty if none: serving launches
+    // carry it as the move envelope until the group's Store is recorded past its expected pair.
+    moved: Bytes,
     incarnation: u64,
     retiring: Option[Disposition],
     // The program's arguments, passed to every serving start of the group.
@@ -484,7 +487,8 @@ fn bind_request(name: String, g: GroupRow) -> launcher.Request {
 fn serving_launch(name: String, g: GroupRow, gen: u64, activation: u64, assembly: Bytes, idle: u64,
     candidate: Option[u64], witness: Option[u64]) -> launcher.Request {
     let mode: launcher.Mode = ServingMode(gen, launcher.Serve(activation: activation, idle: idle,
-        candidate: candidate, store_id: g.store_id, witness: witness, move_envelope: list.new()))
+        candidate: candidate, store_id: g.store_id, witness: witness, move_envelope: clone(
+        g.moved)))
     let recording: Option[launcher.Recording] = match g.record {
         Some(r) => {
             let id = recording_id(g.incarnation, gen)
@@ -499,21 +503,6 @@ fn serving_launch(name: String, g: GroupRow, gen: u64, activation: u64, assembly
     Start(launcher.Launch(group: group_of(name, g.incarnation), assembly: clone(assembly),
         workdir: string.from(g.workdir), args: clone(g.args), mode: mode,
         recording: take recording))
-}
-
-// A serving start's recording ID (launch.md "Recording a group"): its group's incarnation
-// and its generation, each little-endian u64. Incarnations are never reused and a group's
-// generations only grow, so no two starts share one, and a start sent again after a host
-// restart names the pin its first sending committed.
-fn recording_id(incarnation: u64, gen: u64) -> Bytes {
-    let mut b: Bytes = list.with_capacity(16u64)
-    for i in 0u64 .. 8u64 {
-        list.push(mut b, int.narrow((incarnation >> (8u64 * i)) & 255u64))
-    }
-    for i in 0u64 .. 8u64 {
-        list.push(mut b, int.narrow((gen >> (8u64 * i)) & 255u64))
-    }
-    b
 }
 
 fn child_of(name: String, incarnation: u64, gen: u64) -> launcher.Child {

@@ -197,6 +197,10 @@ BeginAsk(Bytes, Precondition, BeginInput, List[String], List[String], bool)
 // Snapshot(group): the catalog snapshot of the named group's store, taken by its running
 // serving place at its Store's head while it serves (STORE-SPEC §1.2 "The catalog snapshot").
     | SnapshotAsk(String)
+// Move(group, node, incarnation, generation, claim, signature): a signed move from fleet@1
+// (RUNNER-SPEC §14.12.2), relayed as Assign is. The host verifies it, wakes the group under
+// the claim, and answers as Node.
+    | MoveAsk(String, u64, u64, u64, Bytes, Bytes)
 
 // Place slots a move of `group` holds on this node at `generation` (§14.12.3).
 pub type NodeReservation: codec + send {

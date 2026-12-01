@@ -150,6 +150,21 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
             }
             answer_observation(mut h, conn, take observed)
         },
+        MoveAsk(_, _, _, _, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
+            "the host is reconciling with the launcher"),
+        MoveAsk(group, node, incarnation, generation, claim, sig) => {
+            let observed = match move_turn(mut h, Assignment(group: clone(group), node, incarnation,
+                generation), claim, sig) {
+                Ok(take moved_launches) => {
+                    for launch in moved_launches {
+                        list.push(mut out, clone(launch))
+                    }
+                    node_view(h)
+                },
+                Error(e) => Error(clone(e)),
+            }
+            answer_observation(mut h, conn, take observed)
+        },
         RetireAsk(_, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
             "the host is reconciling with the launcher"),
         RetireAsk(d, subject, disposal) => propose_retirement(mut h, conn, ask, d, subject,

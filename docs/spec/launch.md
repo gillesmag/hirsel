@@ -2662,8 +2662,10 @@ bytes. The decoder refuses a larger length as `MoveEnvelopeTooLarge`. An empty e
 is a zero length. The launcher carries the bytes to the child in its private
 `--hirsel-move-envelope=HEX`<!-- doc-ref: external --> prefix. The runtime offers the length at launch word 25
 and the bytes at word 26. The fake launcher retains the same bytes for each start.
-Ordinary platform starts send an empty envelope. Fleet's claim protocol and the
-platform's handling of Fleet moves are specified in [Fleet](fleet.md).
+The platform host sends the claim a Fleet move brought the group here under, and an
+empty envelope for a group no move brought here (RUNNER-SPEC §14.12.2). Both executors
+read it from the same serving record. Fleet's claim protocol is specified in
+[Fleet](fleet.md).
 
 - **Publish and assemble.** It admits recipes (steps 1-8 above) and assembles images. It
   writes objects with the "Durable publication" order above, steps 1-3. Step 4, the pending

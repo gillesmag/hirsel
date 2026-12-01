@@ -254,6 +254,9 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
         if let Error(Storage) = live.delivery_pump(mut deliveries, mut db, mut hub, c) {
             return Error(refuse(err, "control", "the delivery table failed", 74u8))
         }
+        if let Error(_) = live.move_pump(mut deliveries, control, mut hub, c) {
+            return Error(refuse(err, "control", "the Fleet key did not sign a move", 74u8))
+        }
         while let Ok(take req) = channel.try_receive(from) {
             let Request(ask: take asked, output: take output) = take req
             let mut w = take output

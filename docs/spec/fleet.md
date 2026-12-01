@@ -128,7 +128,17 @@ pub fn settle_permit(mut client: std.object.Client, store: StoreId, predecessor:
   the Place's Store under its permit, and the head CAS admits one.
 - The controller's move (`live_control`) is that claim and nothing else. It persists the
   permit, sends the destination `MoveClaim`, and the destination opens the Place's Store
-  under `head_auth` of the claim. The controller changes a Place's holder only on a
+  under `head_auth` of the claim. For a Place deployed as a platform group, the
+  controller also sends the destination `Move(place, order, claim, signature)`
+  (`live.move_pump`): the group assigned to the permitted host incarnation at the
+  permit's generation, the claim as `live.claim_envelope` encodes it (`head_auth` under
+  the `store.ClaimAuth` codec), and the Fleet key's signature over `live.move_message`.
+  The host's link endpoint passes it unread to the platform host as `MoveAsk`, and the
+  host starts the group with that claim as the launch's move envelope and with no other
+  (RUNNER-SPEC §14.12.2). `live.worker_launch` is the same rule for a `live.Worker`: it
+  opens a Place under the `Permit` in a launch's envelope and opens nothing for an empty
+  one. Law `fleet_move_deposes_previous_holder` moves a deployed Place to a node that
+  runs a platform host and whose worker opens only through `worker_launch`. The controller changes a Place's holder only on a
   `place_head` read of its own: a destination's word that it opened is a prompt to read,
   never evidence. The previous holder is told nothing. Its next commit is refused by the
   Store, or its own periodic head read names another pair, and it stops serving the
@@ -302,6 +312,8 @@ window:
   answers `Taken`. A host that is busy or whose Store failed gets no answer sent, so the
   controller's next resend asks again. Every other refusal travels back in the host's
   words. The endpoint repeats its last answer to a resent order without asking the host.
+  It passes each move and its signature to the host as `MoveAsk` the same way and sends
+  no answer back: the controller settles a move from the Place's head.
   It rereads the host's node number and incarnation every second and exits 75 when either
   changed or the host stopped answering five times in a row, so a link never outlives the
   host process it speaks for. Law `fleet-deploy-delivery`

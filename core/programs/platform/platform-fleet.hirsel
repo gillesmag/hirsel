@@ -206,6 +206,75 @@ fn assign_turn(mut h: Host, a: Assignment, sig: Bytes) -> Result[List[launcher.R
     if !fleet_signed(h, assignment_message(a), sig) {
         return Error(Denied("assignment signature"))
     }
+    accept(mut h, a, list.new())
+}
+
+const MOVE_CONTEXT: String = "hirsel platform move v1"
+
+// The bytes fleet@1 signs for a move of a group to this node (§14.12.2): as
+// `assignment_message`, under its own context, followed by the claim's length as u64
+// little-endian and the claim's bytes.
+pub fn move_message(a: Assignment, claim: Bytes) -> Bytes {
+    let name = string.as_bytes(a.group)
+    let mut b: Bytes = list.with_capacity(72u64 + list.len(name) + list.len(claim))
+    list.append(mut b, string.as_bytes(MOVE_CONTEXT))
+    list.push(mut b, 0u8)
+    push_u64_le(mut b, a.node)
+    push_u64_le(mut b, a.incarnation)
+    push_u64_le(mut b, a.generation)
+    push_u64_le(mut b, list.len(name))
+    list.append(mut b, name)
+    push_u64_le(mut b, list.len(claim))
+    list.append(mut b, claim)
+    b
+}
+
+// The epoch of the pair a move's claim expects, when `claim` is one: an encoded
+// `store.ClaimAuth` of class `Permit` over a named pair, within the launch's envelope limit.
+fn permit_epoch(claim: Bytes) -> Option[u64] {
+    if list.len(claim) == 0u64 || list.len(claim) > launcher.MAX_MOVE_ENVELOPE {
+        return None
+    }
+    let codec: std.codec.Codec[store.ClaimAuth] = std.codec.of()
+    let Ok(auth) = std.codec.decode(codec, claim) else {
+        return None
+    }
+    if auth.class != Permit {
+        return None
+    }
+    match auth.expect {
+        Some(pair) => Some(pair.epoch),
+        None => None,
+    }
+}
+
+// A signed move of a group to this node (§14.12.2, fleet.md FLT-2): an assignment that
+// carries the `Permit` claim under which this node opens the group's Store. It is verified,
+// bound and floored as `assign` is, over `move_message`. The claim commits on the group's
+// row with the wake, and the serving launch it starts, or any launch that recovers that
+// start, carries it as the move envelope. A claim that is not a `Permit` over a named pair
+// is `Missing("claim_auth")`.
+pub fn assign_move(mut h: Host, a: Assignment, claim: Bytes, sig: Bytes) -> Result[List[
+    launcher.Request], Refused] waits {
+    let r = move_turn(mut h, a, claim, sig)
+    turned_result(mut h, take r)
+}
+
+fn move_turn(mut h: Host, a: Assignment, claim: Bytes, sig: Bytes) -> Result[List[launcher.Request],
+    Refused] waits {
+    if !fleet_signed(h, move_message(a, claim), sig) {
+        return Error(Denied("move signature"))
+    }
+    if permit_epoch(claim) == None {
+        return Error(Missing("claim_auth"))
+    }
+    accept(mut h, a, clone(claim))
+}
+
+// A verified assignment. `claim` is the move's claim, or empty when the group was not
+// moved: the launch this assignment starts opens under exactly that.
+fn accept(mut h: Host, a: Assignment, claim: Bytes) -> Result[List[launcher.Request],
+    Refused] waits {
     if enrolled(h) != Some(a.node) {
         return Error(Denied("assignment for another node"))
     }
@@ -218,8 +287,8 @@ fn assign_turn(mut h: Host, a: Assignment, sig: Bytes) -> Result[List[launcher.R
     let made = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(a.group), store.copy_env(row), store.copy_env(
-            now_s), store.copy_env(t)), fn(mut tx, call_env) -> Result[Option[(GroupRow, u64)],
-            Refused] {
+            now_s), store.copy_env(t), store.copy_env(claim)), fn(mut tx, call_env) -> Result[
+            Option[(GroupRow, u64)], Refused] {
             let Some(found) = st(store.fetch(tx, call_env.3 .groups, call_env.0))? else {
                 return Error(Unknown)
             }
@@ -247,7 +316,12 @@ fn assign_turn(mut h: Host, a: Assignment, sig: Bytes) -> Result[List[launcher.R
             let Clean(_) = w.wake else {
                 return Ok(None)
             }
-            let (g, gen) = mark_dirty(mut tx, call_env.3, call_env.0)?
+            let (marked, gen) = mark_dirty(mut tx, call_env.3, call_env.0)?
+            let mut g = marked
+            if list.compare_bytes(g.moved, call_env.4) != Equal {
+                g.moved = clone(call_env.4)
+                st(store.put(mut tx, call_env.3 .groups, call_env.0, clone(g)))?
+            }
             pin_start(mut tx, call_env.3, g, gen, g.assembly, call_env.2)?
             Ok(Some((g, gen)))
         })
