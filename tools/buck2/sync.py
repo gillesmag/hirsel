@@ -56,7 +56,7 @@ import prepare
 import rust_environment
 import supply_chain
 from cargo_units import CARGO_ONLY_BUILD_SCRIPTS, PlatformValue, Resolution, configured, native_deps, reindeer_config, relocate
-from distribution_gates import apple_metadata_gate, apple_registry, archive_slots, distribution_gates, native_toolchain_pins, runtime_product_bzl
+from distribution_gates import apple_metadata_gate, archive_slots, crate_archives, distribution_gates, native_toolchain_pins, runtime_product_bzl
 from runner_gates import runner_gates
 from python_gates import python_gates
 from test_inputs import REVIEWED_HTTP1, RUNTIME_DATA, TEST_DATA, TEST_FILES_ENV
@@ -217,7 +217,7 @@ def write_third_party(meta: dict, out: pathlib.Path, resolution: Resolution,
         )
         sys.stderr.write(result.stderr)
         buck = resolution.third_party((work / "BUCK").read_text())
-        write(work / "BUCK", apple_registry(buck, workspace_lock, call))
+        write(work / "BUCK", crate_archives(buck, workspace_lock, cargo_home / "registry", call))
         write(work / "units.json", resolution.external_json())
         for name in THIRD_PARTY_OUTPUTS:
             write(out / name, (work / name).read_bytes())

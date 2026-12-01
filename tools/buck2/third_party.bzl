@@ -6,17 +6,19 @@ load("@prelude//utils:selects.bzl", "selects")
 load(":profile.bzl", "runtime_profile_flags", "third_party_profile_flags")
 load(":platforms.bzl", "budget_constraint", "compile_request", "floor_exec", "pool_budget_name")
 
-def third_party_http_archive(name, **kwargs):
+def third_party_http_archive(name, sha256, size_bytes, **kwargs):
     # The prelude's http_archive unpacks remotely when the archive has a
     # SHA-256 (prelude http_archive/http_archive.bzl `prefer_local`): on the
     # default pool platform, so a second checkout gets an action-cache hit and
     # never downloads or unpacks the crate on this host.
+    # `size_bytes` (sync.py, distribution_gates.crate_archives) lets Buck2
+    # declare the download without an HTTP HEAD per crate on daemon start.
     # Offline builders can serve the cached .crate files on loopback. The
     # generated Cargo.lock checksum still pins every archive.
     mirror = read_root_config("hirsel", "crate_mirror")
     if mirror:
         kwargs["urls"] = [mirror.rstrip("/") + "/" + name]
-    native.http_archive(name = name, **kwargs)
+    native.http_archive(name = name, sha256 = sha256, size_bytes = size_bytes, **kwargs)
 
 def _compatible(platforms, kwargs):
     compatible = kwargs.pop("target_compatible_with", [])

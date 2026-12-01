@@ -1,6 +1,7 @@
 """Rendered Buck targets for release bundles and distribution tests."""
 
 import ast
+import hashlib
 import importlib.util
 import json
 import os
@@ -65,10 +66,40 @@ def compute_kit_gate(out, call, Raw, host):
     return kit
 
 
-def apple_registry(buck, lock, call):
-    archives = {ast.literal_eval(fields['name']) for _, invocation, fields in calls(buck)
-                if invocation.func.id == 'third_party_http_archive'}
-    rules = ['load("//tools/buck2:apple_check.bzl", "cargo_registry")\n', buck]
+def crate_archives(buck, lock, registry, call):
+    """third-party/BUCK's crate archives. Every one carries the exact length of
+    the registry-cache `.crate` whose SHA-256 is its pin, so Buck2 declares the
+    download without a HEAD request (prelude download_file `size_bytes`).
+    Generation fails if no cached file hashes to the pin. Also adds the
+    registry crates Reindeer did not name, for the Apple checks' registry."""
+    sizes = {}
+
+    def size_bytes(archive, sha256):
+        if archive not in sizes:
+            found = [path.read_bytes() for path in sorted(registry.glob(f'cache/*/{archive}'))]
+            matching = [len(data) for data in found if hashlib.sha256(data).hexdigest() == sha256]
+            if not matching:
+                raise ValueError(f'{archive}: no registry-cache file has the pinned SHA-256 {sha256}. '
+                                 'Run `cargo fetch --locked`.')
+            sizes[archive] = matching[0]
+        return sizes[archive]
+
+    offsets = [0]
+    for line in buck.splitlines(keepends=True):
+        offsets.append(offsets[-1] + len(line))
+    pieces, cursor, archives = [], 0, set()
+    for statement, invocation, fields in calls(buck):
+        if invocation.func.id != 'third_party_http_archive':
+            continue
+        name = ast.literal_eval(fields['name'])
+        archives.add(name)
+        invocation.keywords = [keyword for keyword in invocation.keywords if keyword.arg != 'size_bytes']
+        invocation.keywords.append(ast.keyword('size_bytes', ast.Constant(
+            size_bytes(name, ast.literal_eval(fields['sha256'])))))
+        pieces += [buck[cursor:offsets[statement.lineno - 1] + statement.col_offset], ast.unparse(statement)]
+        cursor = offsets[statement.end_lineno - 1] + statement.end_col_offset
+    pieces.append(buck[cursor:])
+    rules = ['load("//tools/buck2:apple_check.bzl", "cargo_registry")\n', ''.join(pieces)]
     crates = {}
     for package in lock['package']:
         if 'source' not in package:
@@ -80,7 +111,8 @@ def apple_registry(buck, lock, call):
         if archive not in archives:
             rules.append(call('third_party_http_archive', name=archive,
                               urls=[f'https://static.crates.io/crates/{name}/{version}/download'],
-                              strip_prefix=f'{name}-{version}', sha256=checksum))
+                              strip_prefix=f'{name}-{version}', sha256=checksum,
+                              size_bytes=size_bytes(archive, checksum)))
         crates[':' + archive] = checksum
     rules.append(call('cargo_registry', name='apple-check-registry', crates=crates, visibility=['root//:']))
     return '\n'.join(rules)

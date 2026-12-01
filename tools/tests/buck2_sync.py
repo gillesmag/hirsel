@@ -157,6 +157,36 @@ class ProductionFeatures(unittest.TestCase):
 
 
 class CargoUnits(unittest.TestCase):
+    def test_every_crate_archive_carries_its_pinned_files_length(self):
+        # Bug: an archive without size_bytes makes Buck2 send an HTTP HEAD per
+        # crate on every daemon start; a size taken from a file other than the
+        # pinned one fails the download.
+        import hashlib
+        from distribution_gates import crate_archives
+        from cargo_units import calls
+
+        with tempfile.TemporaryDirectory() as directory:
+            registry = Path(directory)
+            cache = registry / 'cache/index.crates.io-0'
+            cache.mkdir(parents=True)
+            (cache / 'a-1.0.0.crate').write_bytes(b'a' * 7)
+            (cache / 'b-2.0.0.crate').write_bytes(b'b' * 11)
+            pin = {name: hashlib.sha256(data).hexdigest() for name, data in
+                   (('a', b'a' * 7), ('b', b'b' * 11))}
+            source = 'registry+https://github.com/rust-lang/crates.io-index'
+            lock = {'package': [{'name': 'a', 'version': '1.0.0', 'source': source, 'checksum': pin['a']},
+                                {'name': 'b', 'version': '2.0.0', 'source': source, 'checksum': pin['b']},
+                                {'name': 'member', 'version': '0.1.0'}]}
+            buck = (f"third_party_http_archive(name='a-1.0.0.crate', sha256='{pin['a']}', "
+                    "strip_prefix='a-1.0.0', urls=['https://static.crates.io/crates/a/1.0.0/download'], visibility=[])\n")
+            out = crate_archives(buck, lock, registry, sync.call)
+            sizes = {ast.literal_eval(fields['name']): ast.literal_eval(fields['size_bytes'])
+                     for _, call, fields in calls(out) if call.func.id == 'third_party_http_archive'}
+            self.assertEqual(sizes, {'a-1.0.0.crate': 7, 'b-2.0.0.crate': 11})
+            (cache / 'b-2.0.0.crate').write_bytes(b'b' * 12)
+            with self.assertRaisesRegex(ValueError, 'b-2.0.0.crate'):
+                crate_archives(buck, lock, registry, sync.call)
+
     def test_shared_graphs_relocate_and_follow_cargo_inputs(self):
         from cargo_units import Resolution
 
