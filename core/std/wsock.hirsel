@@ -809,16 +809,17 @@ pub type Connected: send {
     timers: Timers
 }
 
-/// Client handshake with a host.random challenge and the exact hirsel.8
-/// selection. A bounded response's tail becomes the first frame input.
-pub fn client(take socket: Socket, host_name: Bytes, config: Config, clock: Clock,
-    random: Random) -> Result[Connected, Error] waits {
+/// Client handshake on a connected stream's halves, with a host.random challenge
+/// and the exact hirsel.8 selection. Plain TCP passes `net.split` of its socket;
+/// `wss://` passes the halves `tls.connect` returns. A bounded response's tail
+/// becomes the first frame input.
+pub fn client(take incoming: ReadHalf, take outgoing: WriteHalf, host_name: Bytes, config: Config,
+    clock: Clock, random: Random) -> Result[Connected, Error] waits {
     if !valid(config) {
         return Error(Configuration)
     }
-    let (r, w) = net.split(take socket)
-    let mut input_half = r
-    let mut output_half = w
+    let mut input_half = take incoming
+    let mut output_half = take outgoing
     let deadline = At(clock, after(host.mono_ns(clock), config.upgrade_ms))
     let mut nonce = buffer(16)?
     host.random(random, mut nonce)

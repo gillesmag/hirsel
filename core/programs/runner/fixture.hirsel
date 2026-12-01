@@ -796,8 +796,10 @@ fn relay_run(take job: RelayJob) waits {
         result.unwrap(std.wsock.server(take near, take pending, addr.ip, list.new(), config,
         j.clock, host.mono_ns(j.clock)))
     let far = result.unwrap(host.connect(j.network, j.upstream, Never))
+    let (take far_read, take far_write) = std.net.split(take far)
     let std.wsock.Connected(reader: take far_in, writer: take far_out, outgoing: take far_frames,
-        ..) = result.unwrap(std.wsock.client(take far, b"127.0.0.1", config, j.clock, j.random))
+        ..) = result.unwrap(std.wsock.client(take far_read, take far_write, b"127.0.0.1", config,
+        j.clock, j.random))
     std.wsock.hello_accepted(take lease)
     let near_frames = result.unwrap(std.wsock.outbound(Server, config, None))
     let RelayJob(cut: take cut, clock: clock, tasks: tasks, ..) = take j

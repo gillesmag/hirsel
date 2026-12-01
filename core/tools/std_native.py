@@ -125,10 +125,20 @@ LIVE_UDP_CASES = ('net:udp_gro_first_truncates', 'net:udp_group_recycles_a_full_
                   'net:udp_pool_charge_outlives_its_helper', 'net:udp_group_retirement_is_an_input')
 
 
+# Cases that serve TLS on the host's loopback Net (the simulated Net has no TLS
+# provider), each with the Tls rule its client handshake needs.
+LIVE_TLS_CASES = {
+    # The PEM of the CA websocket_over_tls draws from provide.random(6455).
+    'websocket_upgrade:websocket_over_tls':
+        'Tls ws.test 0-65535 Roots=sha256:53906a94010232965ca60d2a9d442f91dd1e70eab302bc5099f527e0db425d85',
+}
+
+
 def unit_socket_case(case):
     return case.name in ('net:socket_served_by_receiving_unit', 'net:inbox_seal_closes_socket',
                          'net:public_connect_preflight_host',
-                         'net:shared_receive_takes_each_socket_in_order', *LIVE_UDP_CASES)
+                         'net:shared_receive_takes_each_socket_in_order', *LIVE_UDP_CASES,
+                         *LIVE_TLS_CASES)
 
 
 def simulated_network_case(case, evaluating=False):
@@ -143,6 +153,8 @@ def loopback_grants(case):
         rules = ('Connect 0.0.0.0/0 1-65535 public', 'Connect 10.0.0.5/32 5432-5432')
     if case.name in LIVE_UDP_CASES:
         rules += ('UdpBind 127.0.0.0/8 1-65535', 'UdpSend 127.0.0.0/8 1-65535')
+    if case.name in LIVE_TLS_CASES:
+        rules += (LIVE_TLS_CASES[case.name],)
     return ['--grant', 'Net=' + ';'.join(rules), '--grant', 'Clock', '--grant', 'Tasks']
 
 def exec_fixture(scratch, host):

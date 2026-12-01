@@ -335,8 +335,9 @@ pub fn client_probe(n: Net, clock: Clock, random: Random, a: Args) -> Result[(),
     }
     let mut authority = string.from("localhost:")
     string.push(mut authority, arg)
-    let connected = std.wsock.client(take socket, string.as_bytes(authority), std.wsock.defaults(
-        std.http_origin.native_origin()), clock, random)?
+    let (take socket_read, take socket_write) = net.split(take socket)
+    let connected = std.wsock.client(take socket_read, take socket_write, string.as_bytes(
+        authority), std.wsock.defaults(std.http_origin.native_origin()), clock, random)?
     let std.wsock.Connected(reader: input, writer: output, outgoing: encoding, timers: time) =
         take connected
     let mut receiving = take input

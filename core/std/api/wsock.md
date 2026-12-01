@@ -18,7 +18,10 @@ and charged to the connection; the `http1.HEAD_MAX` request buffer is released. 
 source policy after sanitization and before 101, under the original accept
 deadline; refusal is 503. `hello_deadline` exposes the fixed Hello deadline to
 the runner owner. `refuse_socket` sends a bounded HTTP refusal while keeping
-its socket halves inside wsock. `client` uses sixteen
+its socket halves inside wsock. `client` takes a connected stream's read and
+write halves. A plain TCP client passes `net.split` of its socket. A `wss://`
+client ([RFC 6455 §3](https://www.rfc-editor.org/rfc/rfc6455#section-3)) passes
+the halves that `tls.connect` returns. `client` uses sixteen
 bytes from host.random for its challenge, requires hirsel.8, rejects extensions,
 and keeps response read-ahead the same way. It returns `Connected` and a client encoder.
 

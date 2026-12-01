@@ -634,10 +634,11 @@ pub fn websocket_world_reply(n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit]
         world_listener)
     let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
     let socket = result.unwrap(host.connect(n, addr, until))
+    let (take input, take output) = net.split(take socket)
     let mut cfg = wsock.defaults(http_origin.native_origin())
     cfg.max_frame = 64
-    let mut client = result.unwrap(wsock.client(take socket, b"localhost", cfg, c, provide.random(
-        1)))
+    let mut client = result.unwrap(wsock.client(take input, take output, b"localhost", cfg, c,
+        provide.random(1)))
     let Ok(Message(reply)) = wsock.read(mut client.reader, until) else {
         return Error(Exit(status: 1))
     }
@@ -646,5 +647,122 @@ pub fn websocket_world_reply(n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit]
         Ok(())
     } else {
         Error(Exit(status: 2))
+    }
+}
+
+type WssClient: send {
+    n: Net,
+    address: Addr,
+    roots: Bytes,
+    c: Clock
+}
+
+// The wss:// client: tls.connect, then wsock.client on its halves. Returns the echo.
+fn wss_client(take job: WssClient) -> Result[Bytes, wsock.Error] waits {
+    let WssClient(n, address, roots: take roots, c) = take job
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
+    let socket = host.connect(n, address, until) ?=> Network
+    let none: List[String] = list.new()
+    let (take input, take output, _) = tls.connect(n, take socket, "ws.test", Roots(take roots),
+        none, until) ?=> Network
+    let mut cfg = wsock.defaults(http_origin.native_origin())
+    cfg.max_frame = 64
+    let mut client = wsock.client(take input, take output, b"ws.test", cfg, c, provide.random(1))?
+    let mut frame: Bytes = list.new()
+    wsock.encode(mut client.outgoing, mut frame, true, 2, b"harbour")?
+    let _ = wsock.stage(mut client.writer, take frame)
+    while !wsock.flush(mut client.writer, mut client.outgoing, until)? {}
+    match wsock.read(mut client.reader, until)? {
+        Message(take reply) => Ok(take reply),
+        _ => Error(Protocol(1002)),
+    }
+}
+
+// RFC 6455 §3 and §4.1, TLS-9: a wss:// client is tls.connect followed by wsock.client on
+// the returned halves. The server is tls.accept under a leaf for ws.test that a fresh CA
+// issued, then the RFC 6455 §4.2.2 upgrade and one echoed binary message. Oracle: the
+// client reads back exactly the bytes it sent. It runs on the host's loopback Net, whose
+// Tls rule pins the SHA-256 of this CA's PEM, drawn from the seeded virtual Random
+// (std_native.py LIVE_TLS_CASES).
+// expect: run websocket_over_tls(network) = Ok(())
+pub fn websocket_over_tls(n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit] waits {
+    let v = provide.random(6455)
+    let mut ca_public: Bytes = list.with_capacity(65)
+    let ca_key = result.unwrap(secret.p256_key(v, "sign(p256)", mut ca_public))
+    let issuer = x509_build.Issuer(key: take ca_key, public: take ca_public,
+        common_name: string.from("wss law CA"))
+    let mut ca: Bytes = list.new()
+    result.unwrap(x509_build.ca_p256(mut ca, issuer, v, 1, option.unwrap(time.from_unix_ms(0)),
+        option.unwrap(time.from_unix_ms(4102444800000))))
+    let mut roots: Bytes = list.new()
+    result.unwrap(pem.write(mut roots, Certificate, ca, 65536))
+    let mut public: Bytes = list.with_capacity(65)
+    let key = result.unwrap(secret.p256_key(v, "tls_serve sign(p256)", mut public))
+    let mut sans: List[x509_build.San] = list.new()
+    list.push(mut sans, Dns(string.from("ws.test")))
+    let mut leaf: Bytes = list.new()
+    result.unwrap(x509_build.leaf_p256(mut leaf, issuer, v, public, 2, string.from("ws.test"), sans,
+        option.unwrap(time.from_unix_ms(0)), option.unwrap(time.from_unix_ms(4102444800000))))
+    let mut chain: List[Bytes] = list.new()
+    list.push(mut chain, take leaf)
+    let (take listener, address) = result.unwrap(host.listen(n, net.localhost(0), 1))
+    let mut listening = take listener
+    let client = task.spawn(tasks, bytes 1048576, WssClient(n, address, roots: take roots, c),
+        wss_client)
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
+    let (socket, _) = result.unwrap(host.accept(mut listening, Never))
+    let hello = result.unwrap(tls.hello(take socket, Never))
+    let none: List[String] = list.new()
+    let (take r, take w, _) = result.unwrap(tls.accept(take hello, chain, key, none, until))
+    let mut reader = take r
+    let mut writer = take w
+    let mut input: Bytes = list.with_capacity(http1.HEAD_MAX)
+    let mut response: Bytes = list.new()
+    loop {
+        let upgraded = match websocket.server(input) {
+            Upgraded(end, take out) => {
+                if end != list.len(input) {
+                    return Error(Exit(status: 1))
+                }
+                response = take out
+                true
+            },
+            Waiting => false,
+            Refused(_) => return Error(Exit(status: 2)),
+        }
+        if upgraded {
+            break
+        }
+        let max = list.capacity(input)
+        if result.unwrap(host.recv_bounded(mut reader, mut input, max, until)) == 0 {
+            return Error(Exit(status: 3))
+        }
+    }
+    result.unwrap(wsock_site.send_response(mut writer, response, b"", until))
+    let mut cfg = wsock.defaults(http_origin.native_origin())
+    cfg.max_frame = 64
+    let pool = result.unwrap(wsock.pending(cfg))
+    let slot = option.unwrap(result.unwrap(wsock.acquire(pool)))
+    let wsock.Upgraded(reader: take sr, writer: take sw, pending: take lease, ..) =
+        wsock.local_upgrade(Stream(take reader), Stream(take writer), take slot, cfg, c)
+    wsock.hello_accepted(take lease)
+    let mut server_reader = take sr
+    let mut server_writer = take sw
+    let Ok(Message(take payload)) = wsock.read(mut server_reader, until) else {
+        return Error(Exit(status: 4))
+    }
+    let mut out = result.unwrap(wsock.outbound(Server, cfg, None))
+    let mut frame: Bytes = list.new()
+    result.unwrap(wsock.encode(mut out, mut frame, true, 2, payload))
+    let _ = wsock.stage(mut server_writer, take frame)
+    while !result.unwrap(wsock.flush(mut server_writer, mut out, until)) {}
+    let joined = task.join(take client)
+    match take joined {
+        Ok(Ok(take reply)) => if reply == b"harbour" {
+            Ok(())
+        } else {
+            Error(Exit(status: 5))
+        },
+        _ => Error(Exit(status: 6)),
     }
 }
