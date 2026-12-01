@@ -173,6 +173,7 @@ impl ExecutionGrants {
             stderr: scope.stderr,
             describe_out: None,
             compiler: None,
+            places: None,
             workdir: Some(scope.workdir),
         };
         // SAFETY: `record` and the plan pin every table the launch record names.

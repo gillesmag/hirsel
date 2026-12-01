@@ -345,10 +345,7 @@ fn bindings(
             });
             continue;
         }
-        let tag = param
-            .ty
-            .strip_prefix("core@1/core/")
-            .and_then(kind)
+        let tag = hirsel_pkg::grant::kind_of_type(&param.ty)
             .ok_or_else(|| {
                 NativeStop::Entry(format!("unsupported provider parameter {}", param.ty))
             })?;

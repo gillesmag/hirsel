@@ -41,6 +41,8 @@ pub const EXEC: u8 = 13;
 pub const CRED: u8 = 14;
 pub const COMPILER: u8 = 15;
 pub const LOADER: u8 = 16;
+pub const PLACES: u8 = 17;
+pub const SEED: u8 = 18;
 
 /// The launcher's pool designations, in Loader parameter order.
 #[repr(C)]

@@ -66,7 +66,7 @@ pub(crate) fn refuse_unmatched_grants(
     let mut counts = [0usize; GRANT_NAMES.len()];
     for tag in parameters
         .iter()
-        .filter_map(|p| p.ty.strip_prefix("core@1/core/").and_then(kind))
+        .filter_map(|p| hirsel_pkg::grant::kind_of_type(&p.ty))
     {
         counts[usize::from(tag)] += 1;
     }

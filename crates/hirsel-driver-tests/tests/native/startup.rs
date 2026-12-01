@@ -114,6 +114,46 @@ fn startup_refusals(backend: Backend) {
         ),
     );
 
+    // LAUNCH (Place classes): run without the launcher's places service, a
+    // `Places` or `Seed` grant does not start, and each is named; a carrier that
+    // is present but malformed has its own line.
+    let places = r#"pub fn main(hub: places.Places, seed: places.Seed, output: Stdout) -> Result[(), Exit] waits {
+        result.unwrap(stdout.write(output, "entered\n"))
+        Ok(())
+    }"#;
+    let mut request = source_request(places, dir.path());
+    request.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let places = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(places.accepted());
+    options.grant_mask = kind("Places") | kind("Seed") | kind("Stdout");
+    options.output = dir.path().join("no-places-service");
+    let built = places.build(&entry, &options).unwrap();
+    let carrier = hirsel_core_ids::launch::PLACES_ENV;
+    let host = "; run it under a platform host, hirsel dev or hirsel test\n";
+    assert_not_started(
+        &Command::new(&built.executable)
+            .env_remove(carrier)
+            .output()
+            .unwrap(),
+        &format!(
+            "not started: grant `hub` needs the launcher's places service{host}\
+             not started: grant `seed` needs the launcher's places service{host}"
+        ),
+    );
+    assert_not_started(
+        &Command::new(&built.executable)
+            .env(carrier, "abc")
+            .output()
+            .unwrap(),
+        &format!(
+            "not started: the launcher's places service is malformed: \
+             HIRSEL_PLACES is not a descriptor number{host}"
+        ),
+    );
+
     // Only Linux exposes openat2 and allows its denial via seccomp.
     let host_target = hirsel_core_layout::Target::from_triple(host_triple()).unwrap();
     let launcher = match host_target.os() {

@@ -209,8 +209,7 @@ pub(crate) fn launch_plan(
                 grant_mask |= 1 << kind;
                 kind
             } else {
-                p.ty.strip_prefix("core@1/core/")
-                    .and_then(grant_kind)
+                hirsel_pkg::grant::kind_of_type(&p.ty)
                     .ok_or_else(|| {
                         NativeStop::Entry(format!("unsupported provider parameter {}", p.ty))
                     })?

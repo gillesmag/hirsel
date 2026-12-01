@@ -760,11 +760,7 @@ fn check_launch(
                 .foreign_interface()
                 .is_some_and(|interface| grant.values.as_slice() == [interface])
         } else {
-            parameter
-                .ty
-                .strip_prefix("core@1/core/")
-                .and_then(hirsel_pkg::grant::kind)
-                == Some(grant.kind as u8)
+            hirsel_pkg::grant::kind_of_type(&parameter.ty) == Some(grant.kind as u8)
         };
         if !matches || *abi != Param::Value(Ty::Scalar(Scalar::U64)) {
             return Err(AdmissionError::Binding(

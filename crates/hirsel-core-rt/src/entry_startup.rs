@@ -1,7 +1,7 @@
 //! Startup refusals: what stops a run before main, and their `not started: ` lines.
 use super::{
-    COMPILER, CRED, Grant, NET, OsConfig, OsProvider, Provider, Requirement, SECRET, View, bytes,
-    io,
+    COMPILER, CRED, Grant, NET, OsConfig, OsProvider, PLACES, Provider, Requirement, SECRET, SEED,
+    View, bytes, io,
 };
 use crate::os::directory_grant::{self, Directory};
 use hirsel_core_ids::{
@@ -85,6 +85,8 @@ pub(crate) enum LauncherService {
     Resolver,
     /// The compiler worker designation: a `Compiler` grant.
     Compiler,
+    /// The platform host's `places` stream: a `Places` or `places.Seed` grant.
+    Places,
 }
 
 impl LauncherService {
@@ -92,6 +94,15 @@ impl LauncherService {
         match self {
             Self::Resolver => "resolver",
             Self::Compiler => "compiler worker",
+            Self::Places => "places service",
+        }
+    }
+
+    /// How the refusal tells the invoker to give the run this service.
+    fn remedy(self) -> &'static str {
+        match self {
+            Self::Places => "; run it under a platform host, hirsel dev or hirsel test\n",
+            Self::Resolver | Self::Compiler => START_UNDER_LAUNCHER,
         }
     }
 }
@@ -119,6 +130,8 @@ pub(crate) struct Services {
     pub cred: bool,
     /// The compiler worker was designated, or the build has no Compiler grant.
     pub compiler: bool,
+    /// The launcher passed the platform host's `places` stream.
+    pub places: bool,
 }
 
 impl Services {
@@ -135,6 +148,9 @@ impl Services {
             CRED => self.cred && cred.is_some_and(|(ops, source)| (ops.needs_resolver)(source)),
             COMPILER if !self.compiler => {
                 return Some(Missing::Launcher(i, LauncherService::Compiler));
+            }
+            PLACES | SEED if !self.places => {
+                return Some(Missing::Launcher(i, LauncherService::Places));
             }
             _ => false,
         };
@@ -294,7 +310,7 @@ pub(crate) unsafe fn report_startup(error: StartupError, stderr: i32, names: *co
                     Missing::Launcher(_, service) => {
                         line.extend_from_slice(b" needs the launcher's ");
                         line.extend_from_slice(service.noun().as_bytes());
-                        line.extend_from_slice(START_UNDER_LAUNCHER.as_bytes());
+                        line.extend_from_slice(service.remedy().as_bytes());
                         continue;
                     }
                 }
@@ -304,8 +320,9 @@ pub(crate) unsafe fn report_startup(error: StartupError, stderr: i32, names: *co
         StartupError::Malformed(service, detail) => {
             line.extend_from_slice(
                 format!(
-                    "the launcher's {} is malformed: {detail}{START_UNDER_LAUNCHER}",
-                    service.noun()
+                    "the launcher's {} is malformed: {detail}{}",
+                    service.noun(),
+                    service.remedy()
                 )
                 .as_bytes(),
             );
@@ -335,6 +352,36 @@ pub(crate) unsafe fn report_startup(error: StartupError, stderr: i32, names: *co
 }
 /// Own the descriptor a launch passed for an inherited slot, and keep it from
 /// the run's children. A slot the launch did not pass is EBADF.
+/// The launcher's `places` stream (`HIRSEL_PLACES`), taken only for a run
+/// whose grants use it. A present but malformed carrier refuses startup.
+pub(crate) fn receive_places(
+    requirements: &[Requirement],
+) -> Result<Option<OwnedFd>, StartupError> {
+    let Some(value) = std::env::var_os(hirsel_core_ids::launch::PLACES_ENV) else {
+        return Ok(None);
+    };
+    let malformed = |detail| StartupError::Malformed(LauncherService::Places, detail);
+    if !requirements.iter().any(|r| matches!(r.kind, PLACES | SEED)) {
+        return Err(malformed(
+            "HIRSEL_PLACES is set, but this program has no grant that uses it",
+        ));
+    }
+    let fd = value
+        .to_str()
+        .filter(|text| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|text| text.parse::<i32>().ok())
+        .ok_or_else(|| malformed("HIRSEL_PLACES is not a descriptor number"))?;
+    // SAFETY: F_GETFD only reads the descriptor's flags.
+    if unsafe { libc::fcntl(fd, libc::F_GETFD) } < 0 {
+        return Err(malformed("the places descriptor is not open"));
+    }
+    let stream = std::os::unix::net::UnixStream::from(take_inherited(fd)?);
+    if !crate::host::resolver::stream_socket(&stream) {
+        return Err(malformed("the places descriptor is not a Unix stream socket"));
+    }
+    Ok(Some(stream.into()))
+}
+
 pub(crate) fn take_inherited(fd: i32) -> io::Result<OwnedFd> {
     // SAFETY: fcntl only marks the descriptor; ownership is taken once it is known open.
     if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {

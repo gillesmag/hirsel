@@ -136,9 +136,8 @@ fn in_process(name: &str, capacity: usize) -> Answer {
     getaddrinfo(&name, capacity)
 }
 
-/// An `AF_UNIX` `SOCK_STREAM` socket, as the launcher's channel always is.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn stream_socket(channel: &UnixStream) -> bool {
+/// An `AF_UNIX` `SOCK_STREAM` socket, as the launcher's channels always are.
+pub(crate) fn stream_socket(channel: &UnixStream) -> bool {
     use std::os::fd::AsRawFd;
     let mut kind = 0i32;
     let mut len = size_of_val(&kind) as libc::socklen_t;

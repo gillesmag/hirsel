@@ -76,6 +76,9 @@ impl Role {
         if path.is_core("foreign.Ptr") {
             return Some(Role::ForeignHandle);
         }
+        if is_place_grant(path) {
+            return Some(Role::Capability);
+        }
         if !is_core_prelude(path, &[]) {
             return None;
         }
@@ -341,6 +344,17 @@ pub(super) fn write_adt_path(decl: &TypeDecl, layout: bool, s: &mut String) {
     } else {
         let _ = decl.path.write_to(s);
     }
+}
+
+/// CAP-4: the Place class grants, declared in core's `places` module.
+fn is_place_grant(path: &DefPath) -> bool {
+    path.is_core("places.Places") || path.is_core("places.Seed")
+}
+
+/// Whether `path` is a grant type named one of `names`: a core prelude one, or a
+/// Place class grant.
+pub(crate) fn is_grant_type(path: &DefPath, names: &[&str]) -> bool {
+    is_core_prelude(path, names) || is_place_grant(path) && names.contains(&path.0.name.as_str())
 }
 
 /// Whether `path` is a declaration of the core prelude, named one of `names` when

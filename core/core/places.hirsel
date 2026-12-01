@@ -1,0 +1,28 @@
+// Place classes (CAP-4, CAP-5, CAP-7; launch.md "Place classes"). A `Places` grant
+// is one approved class of the Hub; a `Seed` is a class child's own seed. Both need
+// the launcher's `places` service, without which the run does not start.
+pub opaque type Places
+
+pub opaque type Seed
+
+// A child's derived name: its group, store location and Front route key. A program
+// gets one only inside a `Reach` or from its own `Seed`.
+pub opaque type PlaceKey: codec + key + send {
+    text: String
+}
+
+pub type Reach: codec + send {
+    place: PlaceKey,
+    base: String
+}
+
+pub type Child: codec + send {
+    key: Bytes,
+    reach: Reach
+}
+
+pub type Ensured: codec + send = Created(Reach) | Exists(Reach)
+
+pub type Limit: codec + send = Class(u32) | Tenant(u64) | KeyBytes(u32) | SeedBytes(u32)
+
+pub type Refused: codec + send = Full(Limit) | Conflict | Gone | Denied | Unavailable

@@ -224,17 +224,19 @@ through the launcher's `places` service. Each waits, and its issue and delivery 
 replay point ([CAP-8](#cap-8-the-replay-point)). [Place classes](launch.md#place-classes)
 states what each one answers.
 
-```hirsel unbuilt
-// Declared by core. Module `places`.
+```hirsel signatures core/places
 pub opaque type Places
 pub opaque type Seed
-pub opaque type PlaceKey
+pub opaque type PlaceKey: codec + key + send
 pub type Reach: codec + send { place: PlaceKey, base: String }
 pub type Child: codec + send { key: Bytes, reach: Reach }
 pub type Ensured: codec + send = Created(Reach) | Exists(Reach)
 pub type Limit: codec + send = Class(u32) | Tenant(u64) | KeyBytes(u32) | SeedBytes(u32)
 pub type Refused: codec + send = Full(Limit) | Conflict | Gone | Denied | Unavailable
+```
 
+```hirsel unbuilt
+// Declared by core. Module `places`.
 pub fn ensure(p: Places, key: Bytes, seed: Bytes) -> Result[Ensured, Refused] waits
 pub fn remove(p: Places, key: Bytes) -> Result[(), Refused] waits
 pub fn list(p: Places, after: Option[PlaceKey], limit: u32) -> Result[List[Child], Refused] waits

@@ -172,7 +172,7 @@ mod type_queries;
 mod validation;
 use encoding::{EncodingWalk, derive_encoding};
 pub use roles::Role;
-pub(crate) use roles::{is_core_prelude, nominal_bounds};
+pub(crate) use roles::{is_core_prelude, is_grant_type, nominal_bounds};
 pub(crate) use type_queries::LayoutKinds;
 use type_queries::kind_row;
 pub use type_queries::{Def, collect_roots, copyable, kind};

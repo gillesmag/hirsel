@@ -43,6 +43,8 @@ pub(crate) struct Scope<'a> {
     pub(crate) describe_out: Option<OwnedFd>,
     /// The compiler worker, its settings and its assignments.
     pub(crate) compiler: Option<(PathBuf, Option<&'a Path>, Vec<&'a str>)>,
+    /// The platform host's `places` stream (`HIRSEL_PLACES`).
+    pub(crate) places: Option<OwnedFd>,
     /// Relative Dir designations resolve here. `None` is the process's own
     /// working directory, which only a dedicated process may name.
     pub(crate) workdir: Option<OwnedFd>,
@@ -103,6 +105,11 @@ impl OsProcess {
                 Some(take_inherited(DEV_STORE_FD)?)
             } else {
                 None
+            };
+            let places = if describe_mode {
+                None
+            } else {
+                startup::receive_places(startup::requirements(input, true)?)?
             };
             let digest = crate::host::inherited::receive_launch_image()?;
             let env = if input.grant_mask & (1 << ENV) != 0 {
@@ -256,6 +263,7 @@ impl OsProcess {
                     describe_out,
                     compiler: compiler_worker
                         .map(|worker| (worker, compiler_settings, compiler_assignments)),
+                    places,
                     workdir: None,
                 },
                 probe,

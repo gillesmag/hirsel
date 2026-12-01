@@ -79,10 +79,12 @@ pub enum GrantKind {
     Cred = 14,
     Compiler = 15,
     Loader = 16,
+    Places = 17,
+    Seed = 18,
 }
 
 impl GrantKind {
-    const KINDS: [Self; 17] = [
+    const KINDS: [Self; 19] = [
         Self::Dir,
         Self::Net,
         Self::Clock,
@@ -100,6 +102,8 @@ impl GrantKind {
         Self::Cred,
         Self::Compiler,
         Self::Loader,
+        Self::Places,
+        Self::Seed,
     ];
 
     pub fn from_tag(tag: u8) -> Option<Self> {

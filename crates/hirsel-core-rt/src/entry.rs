@@ -6,7 +6,7 @@ use crate::host_file;
 mod config;
 pub use config::{
     ARGS, CLOCK, COMPILER, CRED, DIR, ENV, EXEC, FOREIGN, LOADER, LoaderGrants, NET, OsConfig,
-    PROCESS, RANDOM, SECRET, STDERR, STDIN, STDOUT, SocketActivation, TASKS,
+    PLACES, PROCESS, RANDOM, SEED, SECRET, STDERR, STDIN, STDOUT, SocketActivation, TASKS,
     hirsel_core_entry_grant, hirsel_core_entry_grants_present,
 };
 #[path = "entry_grants.rs"]
@@ -139,6 +139,8 @@ pub struct OsProcess {
     _creds: Bindings<crate::cred::Granted>,
     _env: Option<crate::env::Binding>,
     _compiler: Option<CompilerBinding>,
+    /// The platform host's `places` stream, which Places and Seed grants name.
+    _places: Option<OwnedFd>,
     _exec: Option<crate::exec::Launch>,
     stdin: Option<Box<crate::stdin::Stream>>,
     grants: Vec<u64>,
@@ -227,6 +229,7 @@ impl OsProcess {
                 stderr,
                 describe_out,
                 compiler: compiler_launch,
+                places,
                 workdir,
             } = scope;
             let isolated_store = isolated_store.as_deref();
@@ -328,6 +331,7 @@ impl OsProcess {
                     resolves: !isolated && net_granted && rows.iter().any(|row| row.is_resolve()),
                     cred: !isolated,
                     compiler: compiler_ops.is_none() || compiler.is_some(),
+                    places: places.is_some(),
                 }
                 .bind(input, requirements, &mut secrets, &mut creds);
                 secrets.publish(&mut metadata, SECRET, provider_pointer);
@@ -391,6 +395,21 @@ impl OsProcess {
                             },
                         });
                     }
+                }
+                if let Some(places) = &places {
+                    use std::os::fd::AsRawFd;
+                    // Every Places and Seed grant names the one stream.
+                    metadata.extend(
+                        requirements
+                            .iter()
+                            .filter(|r| matches!(r.kind, PLACES | SEED))
+                            .map(|r| Grant {
+                                kind: r.kind,
+                                provider: provider_pointer,
+                                handle: places.as_raw_fd() as u64,
+                                terminal: false,
+                            }),
+                    );
                 }
                 if let Some(exec) = &exec {
                     metadata.extend(exec.handles().map(|handle| Grant {
@@ -461,6 +480,7 @@ impl OsProcess {
                 _creds: creds,
                 _env: env,
                 _compiler: compiler,
+                _places: places,
                 _exec: exec,
                 stdin,
                 grants: Vec::with_capacity(input.parameters_len),

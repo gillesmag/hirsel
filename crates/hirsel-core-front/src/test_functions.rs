@@ -17,10 +17,7 @@ pub(crate) fn check(p: &mut Program<'_>) {
     let core = |ty: TyId, names: &[&str]| match p.types.kind(ty) {
         TyKind::Adt(d, args) => {
             let path = &p.decls[d.index()].path;
-            (path.package_is("core", "1")
-                && path.0.modules == ["core"]
-                && names.contains(&path.0.name.as_str()))
-            .then_some(args.as_slice())
+            crate::decls::is_grant_type(path, names).then_some(args.as_slice())
         }
         _ => None,
     };
@@ -52,7 +49,7 @@ pub(crate) fn check(p: &mut Program<'_>) {
                         &[
                             "Dir", "Net", "Clock", "Random", "Stdout", "Stderr", "Stdin", "Env",
                             "Process", "Tasks", "Secret", "Foreign", "Exec", "Cred", "Compiler",
-                            "Loader",
+                            "Loader", "Places", "Seed",
                         ],
                     )
                     .is_none())

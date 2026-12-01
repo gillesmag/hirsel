@@ -7,7 +7,7 @@
 
 use crate::decls::{
     DeclBody, FLOAT, FnDecl, INTEGER, KEY, Kind, ORDERED, Repr, Role, copyable, has_bounds,
-    is_core_prelude, kind,
+    is_core_prelude, is_grant_type, kind,
 };
 use crate::own::{Act, Avail, Extent, Freeze, Hold, Origin, PStep, Place, breaks, join, overlap};
 use crate::types::*;
@@ -921,13 +921,13 @@ impl Program<'_> {
     fn check_entry(&self, fd: &FnDecl, refusals: &mut Vec<crate::Refusal>) {
         let core = |t: TyId, names: &[&str]| match self.types.kind(t) {
             TyKind::Adt(d, args) => {
-                is_core_prelude(&self.decls[d.0 as usize].path, names).then_some(args.as_slice())
+                is_grant_type(&self.decls[d.0 as usize].path, names).then_some(args.as_slice())
             }
             _ => None,
         };
-        const GRANTS: [&str; 17] = [
+        const GRANTS: [&str; 19] = [
             "Args", "Dir", "Net", "Clock", "Random", "Stdout", "Stderr", "Stdin", "Env", "Process",
-            "Tasks", "Secret", "Foreign", "Exec", "Cred", "Compiler", "Loader",
+            "Tasks", "Secret", "Foreign", "Exec", "Cred", "Compiler", "Loader", "Places", "Seed",
         ];
         for param in &fd.params {
             if param.ty != ERROR && (param.mode != Mode::View || core(param.ty, &GRANTS).is_none())
