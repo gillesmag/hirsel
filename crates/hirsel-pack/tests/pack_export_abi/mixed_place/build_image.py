@@ -40,13 +40,24 @@ def build(backend, kind, output, base, packages):
         driver = prefix / "hirsel"
         if kind == "starter":
             subprocess.run([driver, "new", "app", "--place"], check=True, cwd=work, env=env)
-            built = subprocess.run([driver, "build", work / "app", "--locked", "--backend", backend,
-                                    "--emit", "module", "--json", "-o", output / "place.mod"],
-                                   cwd=work, env=env, stdout=subprocess.PIPE)
-            if built.returncode:
-                sys.stderr.buffer.write(built.stdout)
-                built.check_returncode()
-            (output / "place.json").write_bytes(built.stdout)
+            source = work / "app" / "main.hirsel"
+            # The second release is the first with one registered body edited.
+            for module, release, owner in (("place", "release", "local"),
+                                           ("next", "next-release", "edited")):
+                text = source.read_text()
+                if text.count('owner: "local"') != 1:
+                    raise RuntimeError("the starter's note owner moved")
+                source.write_text(
+                    text.replace('owner: "local"', f'owner: "{owner}"'))
+                built = subprocess.run([driver, "build", work / "app", "--locked", "--backend",
+                                        backend, "--emit", "module", "--json", "--code-store",
+                                        output / release, "-o", output / f"{module}.mod"],
+                                       cwd=work, env=env, stdout=subprocess.PIPE)
+                source.write_text(text)
+                if built.returncode:
+                    sys.stderr.buffer.write(built.stdout)
+                    built.check_returncode()
+                (output / f"{module}.json").write_bytes(built.stdout)
             return
         package = work / "mixed"
         package.mkdir()

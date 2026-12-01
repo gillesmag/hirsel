@@ -15,11 +15,10 @@ use hirsel_core_driver::code_store::CodeStore;
 use hirsel_core_driver::native::recipe_build::ServingExecutor;
 use hirsel_core_driver::{Link, NativeOptions};
 use hirsel_core_ids::ContentHash;
-use hirsel_core_ids::launch::Metadata;
 use hirsel_core_net::LaunchPlan;
 use hirsel_core_rt::entry::{ExecutionGrants, ExecutionScope, ServingScope, StopRequest};
 use hirsel_pack::packed_place::{
-    HeadCheckout, PackedImage, PackedPlace, PackedSlot, PlaceStop, StagedPlace,
+    HeadCheckout, PackedImage, PackedPlace, PackedSlot, PlaceStop, StagedPlace, serving_launch,
 };
 use hirsel_rt_kernel::run_stop::ContainedWorker;
 use hirsel_rt_kernel::units::HostPool;
@@ -287,7 +286,7 @@ impl Host<'_> {
         code: &std::path::Path,
         root: ContentHash,
         module: &std::path::Path,
-    ) -> Result<(LaunchPlan, PackedImage), Error> {
+    ) -> Result<(LaunchPlan, hirsel_mod::ServingRecipe, PackedImage), Error> {
         let store = CodeStore::new(code);
         let release = admit_local(&store, root, &local_admission_limits(), &NativeSemantics)?;
         // The plan takes every grant field from the admitted recipe.
@@ -308,7 +307,7 @@ impl Host<'_> {
         let bytes = std::fs::read(module)?;
         let image = PackedImage::open(self.installer, &recipe, &bytes, hirsel_mod::digest(&bytes))
             .map_err(|refusal| format!("install: {refusal:?}"))?;
-        Ok((plan, image))
+        Ok((plan, recipe, image))
     }
 
     fn start(
@@ -322,7 +321,7 @@ impl Host<'_> {
         let Mode::Serving(generation, serve) = &start.launch.mode else {
             return Err("a pack host serves only a serving launch".into());
         };
-        let (plan, image) = self.admit(&start.code, start.root, &start.module)?;
+        let (plan, recipe, image) = self.admit(&start.code, start.root, &start.module)?;
         let loader = self.installer.loader();
         let slot = PackedSlot::new(loader);
         let place = slot
@@ -330,7 +329,7 @@ impl Host<'_> {
             .and_then(|staged| staged.publish(runtime))
             .map_err(|error| format!("publish: {error:?}"))?;
         let head = place.head_checkout();
-        let launch = Metadata::embedded(Some(start.digest), &plan.target, start.n_place, false)
+        let launch = serving_launch(&recipe, start.digest, &plan.target, start.n_place)
             .with_wake(serve.idle)
             .with_serving_generation(*generation)
             .with_store_id(serve.store_id)
@@ -414,7 +413,7 @@ impl Host<'_> {
         if !self.places.contains_key(&stage.child) {
             return Err("the pack host does not serve this Place".into());
         }
-        let (plan, image) = self.admit(&stage.code, stage.root, &stage.module)?;
+        let (plan, _recipe, image) = self.admit(&stage.code, stage.root, &stage.module)?;
         let held = self.places.get_mut(&stage.child).expect("checked above");
         if let Some((candidate, _image)) = held.staged.take() {
             candidate

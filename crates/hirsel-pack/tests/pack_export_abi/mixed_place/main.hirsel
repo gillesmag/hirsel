@@ -158,7 +158,7 @@ fn handoff_serve(net: Net, clock: Clock, random: Random, tasks: Tasks, args: Arg
         let config: runner.PlaceConfig[(), Handles, ()] = runner.PlaceConfig(startup: None,
             backing: runner.memory_backing(), sizes: store.default_settings(),
             selection: take selected, place: code.describe(dispatch_place), n_place: 1048576u64,
-            on_migrate: None, schema: code.describe(schema), session: runner.wire_defaults(
+            schema: code.describe(schema), session: runner.wire_defaults(
             65536u64, std.http_origin.native_origin()), max_sessions: 8u64, proxies: list.new(),
             publisher_bytes: Some(8388608u64), listen: Tcp(Addr(ip: V4(127, 0, 0, 1),
             port: 0u16)), net: net, tasks: tasks, clock: clock, random: random,

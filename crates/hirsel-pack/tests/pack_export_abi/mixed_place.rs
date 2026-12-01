@@ -9,6 +9,8 @@ mod placement;
 mod recipe_edits;
 #[path = "mixed_place/serving.rs"]
 mod serving;
+#[path = "mixed_place/staging.rs"]
+mod staging;
 use serving::{caller_entry, checked_schema, exercise_checkout};
 
 fn input(name: &str) -> PathBuf {
@@ -308,6 +310,31 @@ fn mixed_place_registration_uses_its_activation_budget() {
         return;
     }
     hirsel_rt_kernel::units::HostPool::scope(2, 128 << 20, exercise_mixed_place).unwrap();
+}
+
+#[test]
+fn packed_starter_switches_its_resident_generation() {
+    const CHILD: &str = "HIRSEL_PACKED_STARTER_HOST_POOL";
+    if std::env::var_os(CHILD).is_none() {
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "mixed_place::packed_starter_switches_its_resident_generation",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+            "{child:?}"
+        );
+        return;
+    }
+    hirsel_rt_kernel::units::HostPool::scope(2, 256 << 20, |pool| {
+        staging::exercise(pool, &input("HIRSEL_MIXED_CRANELIFT_STARTER"));
+    })
+    .unwrap();
 }
 
 /// The same Place as a process of its own. A host serves it through a Front,

@@ -1638,6 +1638,7 @@ dependencies = [
  "hirsel-core-driver",
  "hirsel-core-ids",
  "hirsel-core-layout",
+ "hirsel-core-net",
  "hirsel-core-resolve",
  "hirsel-core-rt",
  "hirsel-guard",

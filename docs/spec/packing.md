@@ -676,7 +676,8 @@ Runner may take the Front stream, the lifecycle control stream, the scoped scrat
 directory, the typed serving launch fields and the opaque handle to this Place’s
 installed bindings from this Execution. Each getter
 takes its field once. The bindings getter checks the same-image transfer descriptor
-and its closed result type. Runner supplies that witness. A Place supplies no
+and its closed result type. Runner supplies that witness. A staged candidate is another
+image, so its take checks the closed result type alone; staging matched it to the current one. A Place supplies no
 path, descriptor or group selector to any startup getter. Release admission refuses these
 operations outside the toolchain Runner module.
 

@@ -13,6 +13,19 @@ use hirsel_mod::{BindingCandidate, RegistrationKind, ServingRecipe};
 use hirsel_rt_kernel::run_stop::{ContainedWorker, DormantExecution, Execution};
 use std::sync::{Arc, Mutex, Weak};
 
+/// The launch words of a Place served from the module `digest` names. Its entry
+/// is the admitted serving factory, so that factory's revision is the launch's
+/// revision, and the host names the registration allowance.
+pub fn serving_launch(
+    recipe: &ServingRecipe,
+    digest: [u8; 32],
+    target: &str,
+    n_place: u64,
+) -> hirsel_core_ids::launch::Metadata {
+    hirsel_core_ids::launch::Metadata::embedded(Some(digest), target, n_place, false)
+        .with_launch_identity(Some(recipe.factory.revision.0), true)
+}
+
 /// A checked registration root and its private candidates, shared by every
 /// Place installed from these admitted bytes.
 pub struct PackedImage {

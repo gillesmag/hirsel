@@ -238,13 +238,16 @@ fn operate_reservation[G: send, H: shareable + inert + send, S: send](p: PlaceCo
     add_place_bytes(hosted, OPERATE_OWN_BYTES)
 }
 
-// A launch with a host control channel (`hirsel dev`) also runs its three tasks.
+// A launch with a host control channel (`hirsel dev`) also runs its three tasks, and the
+// one stage task an Execution allows at a time (packing.md, "refuses a second stage"). The
+// stage task describes the candidate's registration under `bytes n_place`, as the reader
+// reads under it, so the Store share never takes the room a `HostStage` needs.
 fn host_control_bytes(n_place: u64, hosted: bool) -> Result[u64, Capacity] {
     if !hosted {
         return Ok(0u64)
     }
     let pair = add_place_bytes(HOST_WRITER_BYTES, HOST_ACK_BYTES)?
-    add_place_bytes(pair, n_place)
+    add_place_bytes(add_place_bytes(pair, n_place)?, charged_task(n_place))
 }
 
 fn backing_reservation(backing: Backing) -> (store.Kind, u64) {

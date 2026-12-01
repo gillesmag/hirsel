@@ -253,21 +253,29 @@ pub(super) unsafe fn take(
     witness: (usize, ContentHash),
 ) -> u8 {
     let generations = installed(execution).map(|runner| &runner.generations);
+    // The resident Runner's witness names its own image's handoff descriptor. A
+    // candidate lives in another image, so it is admitted by the closed result
+    // type alone, which staging already matched against the current one.
     let record = generations.and_then(|generations| {
         let records = generations.records();
         let current = records.current.as_ref().map(Weak::as_ptr)?;
         // SAFETY: a listed record is alive until its lease removes it under this lock.
         if unsafe { &*current }.take_state.load(Ordering::Acquire) == AVAILABLE {
-            return Some(current);
+            return Some((current, false));
         }
         match &records.other {
-            Some(Other::Staged(staged)) => Some(staged.as_ptr()),
+            Some(Other::Staged(staged)) => Some((staged.as_ptr(), true)),
             _ => None,
         }
     });
-    if let (Some(generations), Some(record)) = (generations, record) {
+    if let (Some(generations), Some((record, staged))) = (generations, record) {
         let record = unsafe { &*record };
-        if record.installed.admits(witness) {
+        let admitted = if staged {
+            record.installed.handoff().1 == witness.1
+        } else {
+            record.installed.admits(witness)
+        };
+        if admitted {
             let status = unsafe { record.take(context, out) };
             // The handoff has returned, so no guard is left on a guest stack. A
             // candidate waits for its cut.
