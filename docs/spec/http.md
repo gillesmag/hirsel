@@ -1070,7 +1070,13 @@ empty result, before writing the head. The group receives reader-funded frames a
 the session budget. An earlier `Ended` gives B-7's ordinary response. An oversize initial
 result (`Refused(Budget(Room))`) gives 503 with
 `{"refused":"budget","requested":"<u64>","available":"<u64>"}` and omits `Retry-After`.
-HTTP-5 bounds this wait.
+HTTP-5 bounds this wait. A subscription's view (read set, CoverSet and last value) is charged
+to `place.subscription_read_bytes`, not `place.request_bytes`, for as long as the subscription
+lives. A view whose charge exceeds it at admission is answered 503
+`{"refused":"subscription_read_bytes","limit":L,"actual":N}` with no `Retry-After`, where L is
+the configured setting and N is the view's charge (RUNNER-SPEC §3 "The HTTP ledger";
+[operator settings](../operator-settings.md#place-subscription-read-bytes)). After the head,
+the stream ends with `reset`.
 
 After the head, write the subscription retry delay once in an SSE `retry` field. Each
 delivered frame yields one event with one JSON data line. A `batch` event of a state query
@@ -1167,7 +1173,10 @@ version. A status derived from a publisher `Ended` is content at its version. A 
 without data passes unchecked. A dropped unit writes none of its bytes. Answer 503
 `{"refused":"reset"}` with the refusal retry delay. A head passing the check carries its
 whole body despite intervening commits. Check each SSE event, including `ended`, as a unit.
-A dropped event ends that stream with `reset`.
+A dropped event ends that stream with `reset`. A read whose view exceeds
+`place.subscription_read_bytes` is answered 503
+`{"refused":"subscription_read_bytes","limit":L,"actual":N}` with no `Retry-After`;
+`{"refused":"reset"}` remains for a release-check drop.
 
 Each Describe slot carries K's canonical value schema immediately after its ordered key
 schema and before the row value schema. Its u32 LE byte count and schema add
