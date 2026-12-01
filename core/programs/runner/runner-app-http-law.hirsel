@@ -240,7 +240,7 @@ fn app_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Tasks, n
     let mut starved = app_http_law_app(app_http_law_http())
     starved.server_bytes = Some(1u64)
     let Error(Start(ServerReserve(short))) = fixture.start(app_http_law_config(c, r, tasks, n,
-        take starved), 5000u64) else {
+        take starved, trace_sink), 5000u64) else {
         fail("a server grant below its reserve must refuse before serving")
     }
     if short.name != "PlaceHttp.server_bytes" || short.funded != 1u64 || short.needed <= 1u64 {
