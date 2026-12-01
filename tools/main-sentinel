@@ -1,0 +1,428 @@
+#!/usr/bin/env python3
+"""Watch main's compile state from this host, close the tree while it is red, and
+revert the commit that broke it.
+
+    main-sentinel install       install and start hirsel-main-sentinel.{service,timer}
+    main-sentinel uninstall     stop and remove the units and stop the checkout's Buck2 daemon
+    main-sentinel tick          one cycle (the unit runs this)
+    main-sentinel revert SHA    revert SHA on main by hand, from the current checkout
+                                (tools/main-red SHA)
+
+A cycle fetches origin/main into one fixed checkout (CHECKOUT). When main has
+moved it prepares the checkout if its generated inputs are stale and builds
+TARGET, plus the `[check]` output of every first-party Rust library and binary
+(test harnesses and feature variants included), on the pool with nothing
+materialized. The result goes to STATE, replaced atomically:
+
+    {sha, state: green|red|unknown, checked_at, last_green_sha, first_red_sha, errors}
+
+`red` is a failed build action. A build that fails any other way (the pool, the
+network, preparation) is `unknown` and closes nothing. `checked_at` is renewed
+every cycle, so an old one means the sentinel is not running.
+
+The land script (hirsel-briefs/tools/land-main.sh) reads STATE and refuses to
+push while it says red, unless the pushed commit reverts `first_red_sha` or
+`HIRSEL_LAND_FIX` names it.
+
+On a new red the sentinel finds `first_red_sha` by bisecting the commits since
+the last green it built. With no such green (a first run on a red main) it
+steps back from the head, doubling, through at most BOOTSTRAP commits.
+
+The revert is armed only by a green build of main's own head. Then, on red, the
+sentinel reverts `first_red_sha` on main's head, rebuilds what failed and lands
+the revert through the land script. One commit, once: a conflict, an offender
+that is itself a revert, or a rebuild that is not green leaves the tree closed
+and writes an alert (the journal and ALERTS). The next green arms it again.
+
+Operator settings: HIRSEL_MAIN_SENTINEL_AGGREGATE=off drops the Rust aggregate,
+HIRSEL_MAIN_SENTINEL_REVERT=off records and closes without reverting.
+"""
+import argparse
+from datetime import datetime, timezone
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+HOME = Path.home()
+SHARE = HOME / ".local/share/hirsel-main-sentinel"
+UNITS = HOME / ".config/systemd/user"
+REPOSITORY = Path("/workspace/code/hirsellang")
+LAND = Path("/workspace/code/hirsel-briefs/tools/land-main.sh")
+NAMES = ("hirsel-main-sentinel.service", "hirsel-main-sentinel.timer")
+MAIN = "refs/hirsel-main-sentinel/main"
+TARGET = "//:hirsel-toolchain"
+AGGREGATE = 'kind("rust_library|rust_binary", //:)'
+BOOTSTRAP = 64
+# A change to any of these since the last preparation reruns it; generated.stale()
+# covers the Cargo manifests and the Rust sources the generator reads.
+PREPARED_BY = re.compile(r"(\.hcfg$|^tools/buck2/|^tools/native-toolchain/|^tools/check_|^rust-toolchain\.toml$"
+                         r"|^third-party/|^\.buckconfig$)")
+STAMP = re.compile(r"^\[[0-9T:.+-]+\] ")  # Buck2's simple console prefixes its own lines.
+REVERTS = re.compile(r"^This reverts commit ([0-9a-f]{40})", re.M)
+
+
+def now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def log(message):
+    print(f"main-sentinel: {message}", flush=True)
+
+
+def write_json(path, value):
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
+    temporary.replace(path)
+
+
+def read_json(path):
+    try:
+        return json.loads(path.read_text())
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def first_errors(text):
+    """At most 20 lines saying what failed: the failed action, then each compiler
+    error with its location."""
+    lines = [STAMP.sub("", line) for line in text.splitlines()]
+    start = next((i for i, line in enumerate(lines) if line.startswith("Action failed")), None)
+    if start is None:
+        return [line for line in lines if line.strip()][-20:]
+    found = [lines[start]]
+    for index in range(start + 1, len(lines)):
+        if lines[index].startswith("error") or (lines[index].lstrip().startswith("-->") and
+                                                 lines[index - 1].startswith("error")):
+            found.append(lines[index])
+    if len(found) == 1:
+        found += [line for line in lines[start + 1:] if line.strip()]
+    return list(dict.fromkeys(found))[:20]
+
+
+class Checkout:
+    """One Git checkout and its Buck2."""
+
+    def __init__(self, root, scratch):
+        self.root, self.scratch = Path(root), Path(scratch)
+
+    def git(self, *args, check=True):
+        result = subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, text=True)
+        if check and result.returncode:
+            raise subprocess.CalledProcessError(result.returncode, result.args, result.stdout, result.stderr)
+        return result.stdout.strip() if check else result
+
+    def at(self, commit):
+        self.git("checkout", "--quiet", "--force", "--detach", commit)
+
+    def stale(self, prepared):
+        """Whether Buck2 would refuse this tree until it is prepared again."""
+        if not (self.root / ".buck2/bin/buck2").exists() or not (self.root / ".buckconfig.local").exists():
+            return True
+        if prepared is None or self.git("cat-file", "-t", prepared, check=False).returncode:
+            return True
+        changed = self.git("diff", "--name-only", prepared, "HEAD").splitlines()
+        if any(PREPARED_BY.search(path) for path in changed):
+            return True
+        probe = ("import sys, pathlib; sys.path.insert(0, 'tools/buck2'); import generated; "
+                 "sys.exit(1 if generated.stale(pathlib.Path.cwd()) else 0)")
+        return subprocess.run([sys.executable, "-B", "-c", probe], cwd=self.root, capture_output=True).returncode != 0
+
+    def prepare(self):
+        for script in ("project_config.py", "prepare.py"):
+            done = subprocess.run([sys.executable, "-B", f"tools/buck2/{script}"], cwd=self.root,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            if done.returncode:
+                return [f"{script} exited {done.returncode}"] + done.stdout.splitlines()[-19:]
+        return None
+
+    def targets(self):
+        """What a cycle builds: the toolchain, and each first-party Rust crate checked."""
+        if os.environ.get("HIRSEL_MAIN_SENTINEL_AGGREGATE") == "off":
+            return [TARGET]
+        listed = subprocess.run([str(self.root / ".buck2/bin/buck2"), "uquery", AGGREGATE], cwd=self.root,
+                                capture_output=True, text=True)
+        if listed.returncode:
+            return None
+        return [TARGET] + [f"{name.removeprefix('root')}[check]" for name in listed.stdout.split()]
+
+    def build(self, prepared, targets=None):
+        """Build this tree: (`green`|`red`|`unknown`, errors, failed targets, prepared commit)."""
+        head = self.git("rev-parse", "HEAD")
+        if self.stale(prepared):
+            failed = self.prepare()
+            if failed:
+                return "unknown", failed, [], None
+            prepared = head
+        targets = targets or self.targets()
+        if targets is None:
+            return "unknown", ["buck2 uquery of the Rust aggregate failed"], [], prepared
+        self.scratch.mkdir(parents=True, exist_ok=True)
+        report, arguments = self.scratch / "report.json", self.scratch / "targets"
+        report.unlink(missing_ok=True)
+        arguments.write_text("".join(target + "\n" for target in targets))
+        done = subprocess.run([str(self.root / ".buck2/bin/buck2"), "build", "--materializations", "none",
+                               "--console", "simple", "--build-report", str(report), f"@{arguments}"],
+                              cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if done.returncode == 0:
+            return "green", [], [], prepared
+        record = read_json(report)
+        # The report names a target without the `[check]` it was asked for.
+        red = {name.removeprefix("root") for name, result in record.get("results", {}).items()
+               if result.get("success") != "SUCCESS"}
+        failed = [target for target in targets if target.split("[")[0] in red]
+        compile_red = done.returncode == 3 and record.get("error_category") == "USER" and "Action failed" in done.stdout
+        return ("red" if compile_red else "unknown"), first_errors(done.stdout), failed, prepared
+
+
+def land_script(root):
+    return subprocess.run(["bash", str(LAND)], cwd=root, capture_output=True, text=True)
+
+
+class Sentinel:
+    def __init__(self, checkout, share, land=land_script, journal=log):
+        self.checkout, self.share, self.land, self.journal = checkout, Path(share), land, journal
+        self.state_path, self.work_path = self.share / "state.json", self.share / "work.json"
+        self.work = read_json(self.work_path)
+
+    # Records -----------------------------------------------------------------
+
+    def record(self, sha, state, last_green, first_red, errors):
+        write_json(self.state_path, dict(sha=sha, state=state, checked_at=now(), last_green_sha=last_green,
+                                         first_red_sha=first_red, errors=list(errors)[:20]))
+
+    def remember(self, **values):
+        self.work.update(values)
+        write_json(self.work_path, self.work)
+
+    def alert(self, kind, message, sha=None, first_red=None):
+        line = dict(at=now(), kind=kind, sha=sha, first_red_sha=first_red, message=message)
+        with (self.share / "alerts.log").open("a") as alerts:
+            alerts.write(json.dumps(line, sort_keys=True) + "\n")
+        text = f"ALERT {kind}: {message}"
+        self.journal(text)
+        if "JOURNAL_STREAM" not in os.environ and shutil.which("logger"):
+            subprocess.run(["logger", "-t", "hirsel-main-sentinel", "-p", "user.err", text], check=False)
+
+    def build(self, commit, targets=None):
+        self.checkout.at(commit)
+        state, errors, failed, prepared = self.checkout.build(self.work.get("prepared"), targets)
+        if prepared != self.work.get("prepared"):
+            self.remember(prepared=prepared)
+        return state, errors, failed
+
+    # The cycle ---------------------------------------------------------------
+
+    def tick(self, head):
+        git = self.checkout.git
+        before = read_json(self.state_path)
+        last_green = before.get("last_green_sha")
+        if last_green and git("merge-base", "--is-ancestor", last_green, head, check=False).returncode:
+            last_green = None
+        same = before.get("sha") == head
+        if same and before.get("state") == "green":
+            self.record(head, "green", head, None, [])
+            return
+        if same and before.get("state") == "red" and before.get("first_red_sha"):
+            self.record(head, "red", last_green, before["first_red_sha"], before.get("errors", []))
+            return
+        if same and before.get("state") == "red":
+            errors, failed = before.get("errors", []), self.work.get("failed", [])
+        else:
+            started = time.monotonic()
+            state, errors, failed = self.build(head)
+            self.journal(f"{head[:8]} is {state} after {time.monotonic() - started:.0f} s")
+            if state == "green":
+                self.remember(armed=True, failed=[])
+                self.record(head, "green", head, None, [])
+                return
+            if state == "unknown":
+                self.record(head, "unknown", last_green, None, errors)
+                return
+            carried = before.get("first_red_sha") if before.get("state") == "red" else None
+            if carried and git("merge-base", "--is-ancestor", carried, head, check=False).returncode == 0:
+                # Still red since an earlier cycle: the first red stands and nothing is reverted twice.
+                self.record(head, "red", last_green, carried, errors)
+                return
+            self.remember(failed=failed)
+            self.record(head, "red", last_green, None, errors)  # Close the tree before bisecting.
+        first_red, green = self.first_red(last_green, head)
+        self.checkout.at(head)
+        self.record(head, "red", green or last_green, first_red, errors)
+        if first_red is None:
+            self.alert("no-first-red", f"main is red at {head[:8]} and no first red commit was found", head)
+            return
+        self.journal(f"first red commit is {first_red[:8]}")
+        if not self.work.get("armed"):
+            self.journal("not armed (no green head observed since the last red): no revert")
+            return
+        self.remember(armed=False)
+        if os.environ.get("HIRSEL_MAIN_SENTINEL_REVERT") == "off":
+            self.alert("revert-off", f"{first_red[:8]} broke main; reverting is switched off", head, first_red)
+            return
+        self.revert(first_red, failed)
+
+    def first_red(self, green, head):
+        """The first commit of `green..head` that builds red, and the green before it.
+        Without a green, step back from `head` to find one."""
+        git = self.checkout.git
+
+        def is_red(commit):
+            state, _, _ = self.build(commit, self.work.get("failed") or None)
+            self.journal(f"bisect: {commit[:8]} is {state}")
+            return {"red": True, "green": False}.get(state)
+
+        if green is None:
+            back = git("rev-list", "--first-parent", f"--max-count={BOOTSTRAP + 1}", head).split()
+            red, step = 0, 1  # back[red] is the oldest commit known red.
+            while green is None:
+                probe = min(red + step, len(back) - 1)
+                if probe == red:
+                    return None, None
+                verdict = is_red(back[probe])
+                if verdict is None:
+                    return None, None
+                if verdict:
+                    red, step = probe, step * 2
+                else:
+                    green, head = back[probe], back[red]
+        batch = git("rev-list", "--reverse", "--first-parent", f"{green}..{head}").split()
+        low, high = -1, len(batch) - 1  # batch[low] is green (or `green` itself), batch[high] is red.
+        while high - low > 1:
+            middle = (low + high) // 2
+            verdict = is_red(batch[middle])
+            if verdict is None:
+                return None, green
+            low, high = (low, middle) if verdict else (middle, high)
+        return batch[high], (batch[low] if low >= 0 else green)
+
+    # The revert --------------------------------------------------------------
+
+    def revert(self, offender, failed=None):
+        """Revert `offender` on main's head, rebuild what failed and land. True when landed."""
+        git = self.checkout.git
+        base = git("rev-parse", "HEAD")
+        message = git("log", "-1", "--format=%B", offender)
+        if message.startswith('Revert "') or REVERTS.search(message):
+            self.alert("revert-of-revert", f"{offender[:8]} broke main and is itself a revert; the tree stays closed",
+                       base, offender)
+            return False
+        if git("revert", "--no-edit", offender, check=False).returncode:
+            git("revert", "--abort", check=False)
+            self.checkout.at(base)
+            self.alert("revert-conflict", f"reverting {offender[:8]} on {base[:8]} conflicts; the tree stays closed",
+                       base, offender)
+            return False
+        state, errors, _ = self.build("HEAD", failed or None)
+        if state != "green":
+            self.checkout.at(base)
+            self.alert("revert-still-red", f"main is {state} with {offender[:8]} reverted on {base[:8]}: "
+                       + (errors[0] if errors else "no error text"), base, offender)
+            return False
+        landed = self.land(self.checkout.root)
+        if landed.returncode:
+            self.alert("revert-not-landed", f"the revert of {offender[:8]} built green and the land script exited "
+                       f"{landed.returncode}: {(landed.stderr or landed.stdout).strip()[-300:]}", base, offender)
+            return False
+        self.journal(f"reverted {offender[:8]} on main as {git('rev-parse', '--short=8', 'HEAD')}")
+        return True
+
+
+# Entry points -----------------------------------------------------------------
+
+def fixed_checkout():
+    path = SHARE / "checkout"
+    if not (path / ".git").exists():
+        SHARE.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "-C", str(REPOSITORY), "worktree", "add", "--detach", str(path), "HEAD"], check=True)
+    return Checkout(path, Path(os.environ.get("TMPDIR") or "/dev/shm/hirsel-main-sentinel"))
+
+
+def tick(_args):
+    checkout = fixed_checkout()
+    with (SHARE / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            log("another cycle holds the lock")
+            return 0
+        checkout.git("fetch", "--quiet", "origin", f"+refs/heads/main:{MAIN}")
+        head = checkout.git("rev-parse", MAIN)
+        try:
+            Sentinel(checkout, SHARE).tick(head)
+        finally:
+            # The unit starts this file from the checkout, so never leave it on a bisected commit.
+            checkout.git("checkout", "--quiet", "--force", "--detach", head, check=False)
+    return 0
+
+
+def revert(args):
+    """The sentinel's revert, by hand: from the current clean checkout, on main's head."""
+    root = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
+    scratch = Path(os.environ.get("TMPDIR") or "/dev/shm") / "hirsel-main-red"
+    checkout = Checkout(root, scratch)
+    if checkout.git("status", "--porcelain", "--untracked-files=no"):
+        log("refusing to revert in a checkout with uncommitted changes")
+        return 2
+    offender = checkout.git("rev-parse", "--verify", args.sha + "^{commit}")
+    checkout.git("fetch", "--quiet", "origin", "main")
+    checkout.at(checkout.git("rev-parse", "FETCH_HEAD"))
+    SHARE.mkdir(parents=True, exist_ok=True)
+    # A commit named by hand is the fix for whatever red the state file holds.
+    recorded = read_json(SHARE / "state.json")
+    os.environ.setdefault("HIRSEL_LAND_FIX", recorded.get("first_red_sha") or recorded.get("sha") or offender)
+    sentinel = Sentinel(checkout, SHARE)
+    landed = sentinel.revert(offender)
+    shutil.rmtree(scratch, ignore_errors=True)
+    return 0 if landed else 1
+
+
+def systemctl(*args, check=True):
+    return subprocess.run(["systemctl", "--user", *args], check=check)
+
+
+def install(_args):
+    fixed_checkout()
+    UNITS.mkdir(parents=True, exist_ok=True)
+    for name in NAMES:
+        shutil.copyfile(HERE / name, UNITS / name)
+    systemctl("daemon-reload")
+    systemctl("enable", "--now", NAMES[1])
+    log("installed; the timer is on")
+    return 0
+
+
+def uninstall(_args):
+    systemctl("disable", "--now", NAMES[1], check=False)
+    systemctl("stop", NAMES[0], check=False)
+    for name in NAMES:
+        (UNITS / name).unlink(missing_ok=True)
+    systemctl("daemon-reload")
+    for pinned in sorted((SHARE / "checkout/.buck2/bin").glob("buck2-*")):
+        subprocess.run([str(pinned), "kill"], cwd=SHARE / "checkout", check=False)
+    shutil.rmtree("/dev/shm/hirsel-main-sentinel", ignore_errors=True)
+    log("removed the units and stopped the checkout's Buck2 daemon; the state file is kept")
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name, run in (("install", install), ("uninstall", uninstall), ("tick", tick), ("revert", revert)):
+        command = commands.add_parser(name)
+        command.set_defaults(run=run)
+        if name == "revert":
+            command.add_argument("sha", help="the commit that broke main")
+    args = parser.parse_args()
+    return args.run(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

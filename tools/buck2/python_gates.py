@@ -154,6 +154,8 @@ def python_gates(out, call, Raw, reads, root):
     }))
     out.append("\n" + call("hirsel_script_test", name="test-affected", script="tools/tests/affected.py", host=True,
                            data=["tools/affected", "//tools/toolchain-dist:hcfg.py"], files_env=exporter))
+    out.append("\n" + call("hirsel_script_test", name="test-main-sentinel", script="tools/tests/main_sentinel.py",
+                           host=True, needs_llvm=False, data=["tools/main-sentinel"]))
     freshness_fixture = "tools/tests/board_freshness_fixture.py"
     perf_page = perf_feed + [
         freshness_fixture, "tools/tests/perf_board_fixture.py", "tools/perf_board/page.py",
