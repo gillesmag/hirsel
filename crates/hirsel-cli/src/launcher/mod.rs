@@ -14,6 +14,7 @@ mod cgroup;
 mod cli;
 mod control_session;
 mod cutovers;
+mod deleting;
 pub(crate) mod dev;
 mod embedded_host;
 mod grants;
@@ -154,6 +155,7 @@ pub(crate) struct Launcher<I> {
     session: ControlSession,
     admitting: Option<Admissions>,
     cutovers: Cutovers,
+    deleting: deleting::Deletions,
     /// The platform host, when this launcher starts it; then only its process may hold the
     /// control session.
     pub(super) bootstrap: Option<bootstrap::Bootstrap>,
@@ -256,8 +258,10 @@ impl<I: Images> Launcher<I> {
             _ => {}
         }
         std::fs::create_dir_all(&scratch)?;
+        let deleting = deleting::Deletions::new(&poll)?;
         Ok(Self {
             poll,
+            deleting,
             supervisor: ChildSupervisor::new(cgroup_root, scratch),
             objects: ObjectLifecycle::new(images),
             session: ControlSession::default(),
@@ -442,6 +446,7 @@ impl<I: Images> Launcher<I> {
                 self.objects.unfence();
                 self.emit(Event::Collected(0));
             }
+            Request::DeleteStore(name, store) => self.deleting.delete(name, store),
         }
     }
 
@@ -633,6 +638,8 @@ impl<I: Images> Launcher<I> {
         }
         self.pump();
         self.notes();
+        let deleted = self.deleting.ended();
+        self.session.extend(deleted);
         self.serve_session();
         Ok(())
     }

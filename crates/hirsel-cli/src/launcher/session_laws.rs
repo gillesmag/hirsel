@@ -247,6 +247,10 @@ fn session_vectors() {
             Request::SelectServing(serving(), 7),
             "12000000010000006703000000000000000100000007000000000000000700000000000000".into(),
         ),
+        (
+            Request::DeleteStore("g".into(), "/s".into()),
+            "130000000100000067020000002f73".into(),
+        ),
     ];
     let events = [
         (
@@ -445,6 +449,7 @@ fn session_vectors() {
             Event::CutoverResult(serving(), attempt(), HostReply::Installed(4, true)),
             "11000000010000006703000000000000000100000007000000000000000807060504030201181716151413121105000000040000000000000001",
         ),
+        (Event::StoreDeleted("g".into()), "130000000100000067"),
     ];
     for (value, expected) in &requests {
         assert_eq!(value.encode(), hex(expected), "{value:?}");

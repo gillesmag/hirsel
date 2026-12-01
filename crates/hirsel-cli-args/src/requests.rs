@@ -241,6 +241,7 @@ pub enum AdoptOption {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RetireOption {
     GroupName(String),
+    DeleteStore,
     Context(String),
     RequestId(String),
     Plan,

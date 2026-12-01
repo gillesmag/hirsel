@@ -150,9 +150,9 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
             }
             answer_observation(mut h, conn, take observed)
         },
-        RetireAsk(_, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
+        RetireAsk(_, _, _) if !h.binds_sent => refuse(mut h, conn, BusyClass,
             "the host is reconciling with the launcher"),
-        RetireAsk(d, subject) => propose_retirement(mut h, conn, ask, d, subject),
+        RetireAsk(d, subject, disposal) => propose_retirement(mut h, conn, ask, d, subject, disposal),
         BackupAsk(_) if !h.binds_sent => refuse(mut h, conn, BusyClass,
             "the host is reconciling with the launcher"),
         BackupAsk(name) => backup_ask(mut h, conn, name, mut out),

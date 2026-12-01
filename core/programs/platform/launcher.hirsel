@@ -320,6 +320,11 @@ pub type Request: codec + send = Hello
     | CollectAbort
 // Select the child for new Front sessions at this committed cut generation.
     | SelectServing(Child, u64)
+// Delete the store a `Delete` retirement owes, by the retired group's name and its store
+// directory (§14.5 "Removing a group", step 4). Answered `StoreDeleted` once nothing of the
+// store is left; a deletion that fails is answered with nothing, and the host asks again at
+// its next start.
+    | DeleteStore(String, String)
 
 pub type Status: codec + send = Code(i32) | Signal(i32)
 
@@ -372,6 +377,8 @@ Inventory(List[ChildState], List[Group], List[CutoverKey])
 // OLD's answer to the cutover forwarded for this attempt, or Uncertain if OLD ended first.
     | CutoverResult(Child, Attempt, runner.HostReply) | RecoveredAssembly(Attempt, Bytes, Bytes,
     u64, u64, Bytes)
+// Nothing is left of the store `DeleteStore` named for this group.
+    | StoreDeleted(String)
 
 pub fn role_of(m: Mode) -> Role {
     match m {
@@ -789,6 +796,8 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
                 let _ = list.pop(mut f.cutovers)
             }
         },
+        // A test answers `StoreDeleted` itself, as a store's holder that finished would.
+        DeleteStore(_, _) => (),
     }
     take out
 }

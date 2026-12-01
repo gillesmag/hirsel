@@ -880,4 +880,22 @@ fn host_restart_wired() {
     assert_eq!(starts, 1, "a host that ended 74 was started again");
     assert_eq!(rig.launcher.bootstrap.as_ref().unwrap().stopped(), Some(74));
 }
+
+/// RUNNER-SPEC §14.5 "Removing a group", step 4: `DeleteStore` removes the whole store
+/// directory and answers `StoreDeleted` only then, and a store already gone (a deletion the
+/// last launcher finished unanswered) is answered the same.
+#[test]
+fn delete_store_answers_when_gone() {
+    let mut rig = rig(&[]);
+    let store = rig.work().join("store");
+    std::fs::create_dir_all(store.join("log")).unwrap();
+    std::fs::write(store.join("log/0"), b"x").unwrap();
+    let path = store.to_str().unwrap().to_owned();
+    let deleted = [Event::StoreDeleted("g".into())];
+    for _ in 0..2 {
+        rig.ask(Request::DeleteStore("g".into(), path.clone()));
+        assert_eq!(rig.until(|e| !e.is_empty()), deleted);
+        assert!(!store.exists());
+    }
+}
 include!("pack_host_law.rs");

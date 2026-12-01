@@ -517,39 +517,31 @@ fn retire(mut a: Actor, take g: launcher.Group, mut events: List[launcher.Event]
     list.push(mut a.retiring, take g)
 }
 
-// Deletes each store a `Delete` retirement owes (§14.5 "Removing a group", step 3): the
-// session's workdir on Disk, every object under its prefix in a Bucket. An entry leaves the
-// host's list only once nothing of its store is left, and deleting what is already gone
-// succeeds, so a deletion cut anywhere is finished by the next close or the next start. The
-// first store that cannot be emptied ends the pass.
-fn delete_owed(mut a: Actor) waits {
-    let Ok(take owed) = platform.deletions(a.h) else {
-        return
+// Deletes the store a `Delete` retirement owes (§14.5 "Removing a group", step 4): the
+// session's workdir on Disk, every object under its prefix in a Bucket. Deleting what is
+// already gone succeeds, and `StoreDeleted` answers only once nothing of the store is left,
+// so the host asks again at its next start for a deletion cut anywhere.
+fn delete_store(mut a: Actor, take name: String, mut events: List[launcher.Event]) waits {
+    let gone = match a.backing {
+        DiskBacking => {
+            let _ = map.remove(mut a.workdirs, name)
+            match std.dir.remove_all(a.root, name) {
+                Ok(_) => true,
+                Error(NotFound) => true,
+                Error(_) => false,
+            }
+        },
+        BucketBacking(b) => erase_session_objects(a.tasks, a.net, a.clock, a.random,
+            share_bucket_with_prefix(b, bucket_session_prefix(b.prefix, name))),
     }
-    for d in owed {
-        let gone = match a.backing {
-            DiskBacking => {
-                let _ = map.remove(mut a.workdirs, d.workdir)
-                match std.dir.remove_all(a.root, d.workdir) {
-                    Ok(_) => true,
-                    Error(NotFound) => true,
-                    Error(_) => false,
-                }
-            },
-            BucketBacking(b) => erase_session_objects(a.tasks, a.net, a.clock, a.random,
-                share_bucket_with_prefix(b, bucket_session_prefix(b.prefix, d.name))),
-        }
-        if !gone {
-            return
-        }
-        if let Error(_) = platform.store_deleted(mut a.h, d.name) {
-            return
-        }
+    if gone {
+        list.push(mut events, StoreDeleted(take name))
     }
 }
 
-// A removed group's listener closes: its store goes too when the host retired it Delete.
-fn closed(mut a: Actor, take g: launcher.Group) waits {
+// A removed group's listener closes, after the host asked for its store's deletion when it
+// retired it Delete.
+fn closed(mut a: Actor, take g: launcher.Group) {
     let remove_selection = match map.get(a.serving, g.name) {
         Some(held) => launcher.same_group(held.group, g),
         None => false,
@@ -557,7 +549,6 @@ fn closed(mut a: Actor, take g: launcher.Group) waits {
     if remove_selection {
         let _ = map.remove(mut a.serving, g.name)
     }
-    delete_owed(mut a)
     let mut kept: List[(String, Sender[Result[(), Refused]])] = list.new()
     while let Some((name, take reply)) = list.pop(mut a.removes) {
         if name == g.name {
@@ -587,6 +578,8 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
         },
         Bind(take g, _) => list.push(mut events, Bound(take g)),
         Close(take g) => closed(mut a, take g),
+        // A session's store is named by its id, which is its workdir and its Bucket prefix.
+        DeleteStore(take name, _) => delete_store(mut a, take name, mut events),
         Start(take l) => start(mut a, take l, mut events),
         Stop(take c) => if let Some(i) = kid_index(a, c) {
             stop_kid(mut a.kids[i])
@@ -1020,8 +1013,6 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
     // Hello is answered with an empty inventory, so the host starts every Dirty group and
     // every passed due time (§14.5).
     apply(mut a, take hello)
-    // A deletion the last run did not finish is finished before any session is served.
-    delete_owed(mut a)
     dispatch_start(mut a)
     let _ = channel.send(ready, Ok(()))
     let mut halted: Option[Sender[List[Unloaded]]] = None

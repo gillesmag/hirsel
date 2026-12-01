@@ -69,7 +69,7 @@ pub(super) fn validate(
     if plan.request != d
         || plan.domain
             != match plan.facts.stage {
-                crate::operator::DecisionStage::Retirement => "hirsel.host.retire.plan.v1",
+                crate::operator::DecisionStage::Retirement(_) => "hirsel.host.retire.plan.v1",
                 _ => "hirsel.host.deploy.plan.v1",
             }
         || (u128::from(plan.authority.hi) << 64 | u128::from(plan.authority.lo)) != authority

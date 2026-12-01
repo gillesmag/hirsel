@@ -177,7 +177,13 @@ impl<'a> Schema<'a> {
             .collect();
         let copy = if matches!(
             name,
-            "Forward" | "EntryChange" | "Class" | "DecisionStage" | "Health" | "OperationPhase"
+            "Forward"
+                | "EntryChange"
+                | "Class"
+                | "DecisionStage"
+                | "Disposal"
+                | "Health"
+                | "OperationPhase"
         ) {
             ", Copy"
         } else {

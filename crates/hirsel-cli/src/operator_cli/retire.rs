@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     launcher::session::Wire,
-    operator::{Answer, Ask, Input},
+    operator::{Answer, Ask, Disposal, Input},
 };
 use hirsel_cli_args::{Request, RetireOption as O};
 
@@ -21,9 +21,11 @@ pub(crate) fn run(req: Request<O>) -> i32 {
 }
 fn propose(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     let (mut context, mut name, mut request) = (None, None, None);
+    let mut disposal = Disposal::Keep;
     for o in req.options {
         match o {
             O::Json | O::Plan => (),
+            O::DeleteStore => disposal = Disposal::Delete,
             O::Context(v) => context = Some(v),
             O::GroupName(v) => name = Some(v),
             O::RequestId(v) => request = Some(v),
@@ -58,7 +60,7 @@ fn propose(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     }
     let input_digest = digest(&Input::Publication(subject.assembly.clone()));
     let precondition = hirsel_core_ids::hex::encode(&subject.encode());
-    let ask = Ask::Retire(id.clone(), subject);
+    let ask = Ask::Retire(id.clone(), subject, disposal);
     loc.save(&Receipt {
         id: loc.id.clone(),
         intent_digest: digest(&ask),

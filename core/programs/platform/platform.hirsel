@@ -1612,6 +1612,9 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         BindFailed(g, why) => bind_failed(mut h, g, why),
         Closed(_) => (),
         Retired(g) => finish_retire(mut h, g, now, mut out),
+        StoreDeleted(name) => {
+            let _ = store_deleted(mut h, name)
+        },
         Placed(c, reply) => placed(mut h, c, reply, now, mut out),
         CutoverResult(c, attempt, reply) => cutover_result(mut h, c, attempt, reply, now, mut out),
         Answered(c, said) => answered(mut h, c, said, mut out),
@@ -3025,38 +3028,6 @@ pub fn deploy_outcome(h: Host, name: String) -> Option[DeployOutcome] waits {
         },
         _ => None
     }
-}
-
-fn finish_retire(mut h: Host, grp: launcher.Group, now: Now, mut out: List[
-    launcher.Request]) waits {
-    let Ok(Some(g)) = group_row(h, grp.name) else {
-        return
-    }
-    if g.incarnation != grp.incarnation {
-        return
-    }
-    let Some(disposition) = g.retiring else {
-        return
-    }
-    let name = string.from(grp.name)
-    let made = {
-        let t = view h.t
-        store.run(mut h.db, None, (store.copy_env(g), store.copy_env(disposition), store.copy_env(
-            name), store.copy_env(t)), fn(mut tx, call_env) -> Result[(), Refused] {
-            drop_rows(mut tx, call_env.3, call_env.2, call_env.0, None, true, call_env.1)
-        })
-    }
-    if let Error(_) = decided(mut h, take made) {
-        return
-    }
-    let _ = map.remove(mut h.vol, name)
-    list.push(mut out, Close(clone(grp)))
-    if let Some(class) = g.class {
-        if class_ending(h, class) {
-            let _ = class_drive(mut h, class, mut out)
-        }
-    }
-    retry_queue(mut h, now, mut out)
 }
 
 // Makes a recording pin durable. The host calls this before it starts the recorded

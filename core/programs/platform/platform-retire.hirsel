@@ -1,6 +1,15 @@
-// Keep the old workdir and bind approval to the catalog's exact incarnation.
+// The store's disposition the operator's retirement names, as the catalog records it.
+fn disposition_of(disposal: operator.Disposal) -> Disposition {
+    match disposal {
+        KeepDisposal => Keep,
+        DeleteDisposal => Delete,
+    }
+}
+
+// Hold a retirement for approval, bound to the catalog's exact incarnation. Its decision
+// states what becomes of the store.
 fn propose_retirement(mut h: Host, conn: u64, ask: operator.Ask, d: Bytes,
-    subject: operator.Precondition) waits {
+    subject: operator.Precondition, disposal: operator.Disposal) waits {
     if list.len(d) != 16 || is_none(subject.predecessor) {
         refuse(mut h, conn, InvalidClass,
             "retirement requires a request ID and an existing incarnation")
@@ -28,7 +37,7 @@ fn propose_retirement(mut h: Host, conn: u64, ask: operator.Ask, d: Bytes,
         return
     }
     let input: operator.Input = PublicationInput(clone(subject.assembly))
-    let mut facts = decision_of(input, None, RetirementStage, launcher.no_grants(),
+    let mut facts = decision_of(input, None, RetirementStage(disposal), launcher.no_grants(),
         operator.no_triggers())
     // Retiring a Hub ends its classes: the decision states each and its children.
     facts.classes = match class_counts(h, subject.name) {
@@ -59,7 +68,7 @@ fn propose_retirement(mut h: Host, conn: u64, ask: operator.Ask, d: Bytes,
 
 fn approve_retirement(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, mut out: List[
     launcher.Request]) waits {
-    let Some(RetireAsk(_, subject)) = operator.decode_ask(proposal.begin) else {
+    let Some(RetireAsk(_, subject, disposal)) = operator.decode_ask(proposal.begin) else {
         refuse(mut h, conn, ProtocolClass, "expected a retirement proposal")
         return
     }
@@ -69,16 +78,18 @@ fn approve_retirement(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, mu
         fail_request(mut h, d, ConflictClass, "the approved incarnation or its selection changed")
         return
     }
+    let disposition = disposition_of(disposal)
     let mut row: RequestRow = clone(proposal)
     row.status = Done(RetiringPhase)
     let held = (store.copy_env(h.t), store.copy_env(d), take row)
     // A Hub: the approval's commit marks its classes ending, and the Hub is retired after
-    // the last of their children (launch.md "Retiring the Hub or a class").
+    // the last of their children with the store disposition this retirement names
+    // (launch.md "Retiring the Hub or a class").
     let marked = {
         let hub = (store.copy_env(h.t), store.copy_env(d), store.copy_env(held.2), string.from(
-            subject.name))
+            subject.name), store.copy_env(disposition))
         store.run(mut h.db, None, hub, fn(mut tx, env) -> Result[u64, Refused] {
-            let classes = end_classes(mut tx, env.0, env.3, None, WithHub)?
+            let classes = end_classes(mut tx, env.0, env.3, None, WithHub(env.4))?
             if classes != 0u64 {
                 st(store.put(mut tx, env.0 .requests, env.1, env.2))?
             }
@@ -86,7 +97,7 @@ fn approve_retirement(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, mu
         })
     }
     let sent: Result[(), Refused] = match decided(mut h, take marked) {
-        Ok(0u64) => match remove_turn(mut h, subject.name, Keep, held, fn(mut tx, env) -> Result[(),
+        Ok(0u64) => match remove_turn(mut h, subject.name, disposition, held, fn(mut tx, env) -> Result[(),
             store.Error] {
             store.put(mut tx, env.0 .requests, env.1, env.2)
         }) {
@@ -106,28 +117,81 @@ fn approve_retirement(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow, mu
     }
 }
 
+// The launcher answered `Retired`: the drained group's rows go in one transaction, with the
+// deletion its store owes (§14.5 "Removing a group", step 3).
+fn finish_retire(mut h: Host, grp: launcher.Group, now: Now, mut out: List[
+    launcher.Request]) waits {
+    let Ok(Some(g)) = group_row(h, grp.name) else {
+        return
+    }
+    if g.incarnation != grp.incarnation {
+        return
+    }
+    let Some(disposition) = g.retiring else {
+        return
+    }
+    let name = string.from(grp.name)
+    let made = {
+        let t = view h.t
+        store.run(mut h.db, None, (store.copy_env(g), store.copy_env(disposition), store.copy_env(
+            name), store.copy_env(t)), fn(mut tx, call_env) -> Result[(), Refused] {
+            drop_rows(mut tx, call_env.3, call_env.2, call_env.0, None, true, call_env.1)
+        })
+    }
+    if let Error(_) = decided(mut h, take made) {
+        return
+    }
+    let _ = map.remove(mut h.vol, name)
+    ask_deletion(h, name, mut out)
+    list.push(mut out, Close(clone(grp)))
+    if let Some(class) = g.class {
+        if class_ending(h, class) {
+            let _ = class_drive(mut h, class, mut out)
+        }
+    }
+    retry_queue(mut h, now, mut out)
+}
+
 // A store a `Delete` retirement owes its deletion (§14.5 step 3).
-pub type Deletion: send {
+type Deletion: send {
     name: String,
-    workdir: String
+    store: String
 }
 
 // The stores whose deletion is owed, in name order (§14.5 step 3). A `Delete` retirement
 // commits its entry with the removal of the group's rows, so a crash at any point of the
 // deletion leaves the entry for the next start, and deleting again is harmless.
-pub fn deletions(h: Host) -> Result[List[Deletion], Refused] waits {
+fn deletions(h: Host) -> Result[List[Deletion], Refused] waits {
     let reader = result.unwrap(store.reader(h.db, 0u64))
     let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.deleting, Unbounded,
         Unbounded))?
     let mut out: List[Deletion] = list.new()
-    while let Some((name, workdir)) = st(store.next(reader, mut rows))? {
-        list.push(mut out, Deletion(name: string.from(name), workdir: string.from(workdir)))
+    while let Some((name, dir)) = st(store.next(reader, mut rows))? {
+        list.push(mut out, Deletion(name: string.from(name), store: string.from(dir)))
     }
     Ok(take out)
 }
 
+// Asks the store's holder to delete the store `name` owes, if it owes one (§14.5 step 4).
+fn ask_deletion(h: Host, name: String, mut out: List[launcher.Request]) waits {
+    let reader = result.unwrap(store.reader(h.db, 0u64))
+    if let Ok(Some(dir)) = store.get(reader, store.snapshot(h.db), h.t.deleting, name) {
+        list.push(mut out, DeleteStore(string.from(name), string.from(dir)))
+    }
+}
+
+// Asks again for every store whose deletion is owed. A host start does, so a deletion the
+// last host or the last holder did not finish goes on until `StoreDeleted` answers it.
+fn ask_deletions(h: Host, mut out: List[launcher.Request]) waits {
+    if let Ok(rows) = deletions(h) {
+        for d in rows {
+            list.push(mut out, DeleteStore(string.from(d.name), string.from(d.store)))
+        }
+    }
+}
+
 // The store of `name` is gone: nothing of it is left to delete, so its entry goes.
-pub fn store_deleted(mut h: Host, name: String) -> Result[(), Refused] waits {
+fn store_deleted(mut h: Host, name: String) -> Result[(), Refused] waits {
     let done = {
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(t), string.from(name)), fn(mut tx, env) ->

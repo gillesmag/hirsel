@@ -15,8 +15,8 @@ pub opaque type Tables {
     usage: store.Table[String, Usage],
     config: store.Table[u64, LiveLimits],
     meta: store.Table[u64, Meta],
-    // Stores whose deletion a `Delete` retirement owes, by group name, each with its workdir
-    // (§14.5 "Removing a group", step 3).
+    // Stores whose deletion a `Delete` retirement owes, by group name, each with its store
+    // directory (§14.5 "Removing a group", step 3).
     deleting: store.Table[String, String],
     // Source blobs by group incarnation and SHA-256 (launch.md "Source by content").
     blobs: store.Table[Bytes, Bytes],

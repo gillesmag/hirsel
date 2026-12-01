@@ -224,8 +224,8 @@ commands! {
         Host(HostOption), One: Setting as Repeatable, HostState, HELP, Admission;
     "host adopt", "host adopt @RESTORE.json --as GROUP.hcfg [--assembly HEX] [--plan] [--wait] [--context NAME|/FILE] [--json]", "Admit a verified restored child as a new group.";
         [Deploy] Adopt(AdoptOption), One: HELP, AdoptSpec as Once, AdoptAssembly as Once, Plan as Once, Wait as Once, Context as Once, RequestId as Once, Json as Once;
-    "host retire", "host retire --group NAME@INCARNATION [--plan] [--context NAME|/FILE] [--json]", "Propose retiring this exact incarnation and keeping its workdir.";
-        [Retirement] Retire(RetireOption), None: HELP, GroupName as Once, Plan as Once, Context as Once, RequestId as Once, Json as Once;
+    "host retire", "host retire --group NAME@INCARNATION [--delete-store] [--plan] [--context NAME|/FILE] [--json]", "Propose retiring this exact incarnation, keeping its store unless --delete-store is given.";
+        [Retirement] Retire(RetireOption), None: HELP, GroupName as Once, DeleteStore as Once, Plan as Once, Context as Once, RequestId as Once, Json as Once;
     "host show", "host show [--context NAME|/FILE] [--json]", "Read this host's node identity, place slots, reservations and assignments.";
         [Node] Observe(ObserveOption), None: HELP, Context as Once, Json as Once;
     "host enroll", "host enroll NODE --fleet-key HEX [--context NAME|/FILE] [--json]", "Record the node ID the Fleet enrolled this host as and pin the Fleet's assignment key.";

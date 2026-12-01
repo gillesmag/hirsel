@@ -94,7 +94,7 @@ Set `HIRSEL_RESTORE_BUCKET_ACCESS_KEY_ID` and `HIRSEL_RESTORE_BUCKET_SECRET_ACCE
 
 ## Retire the old incarnation
 
-Read the old incarnation from the pinned host. After moving clients and taking a final backup, prepare the retirement plan. The host keeps the workdir. Wait for the phase `retired` before reusing the name or listener.
+Read the old incarnation from the pinned host. After moving clients and taking a final backup, prepare the retirement plan. The host keeps the store directory; add `--delete-store` to have it deleted once the group has drained, which the plan then shows as `"store": "delete"`. Wait for the phase `retired` before reusing the name or listener.
 
 ```sh
 hirsel host retire --group "$OLD_NAME@$OLD_INCARNATION" --context "$CONTEXT" --plan --json > "$EVIDENCE/retirement.json"

@@ -142,8 +142,10 @@ fn retire_rows(mut tx: store.Tx, t: Tables, name: String, disposition: Dispositi
 }
 
 // What the launcher is asked after a removal committed: the running admission's release,
-// then `Close` for a group whose rows are gone or `Retire` for one marked retiring.
-fn removed_requests(mut h: Host, name: String, g: GroupRow, gone: bool) -> List[launcher.Request] {
+// then, for a group whose rows are gone, the deletion its store owes and `Close`, or `Retire`
+// for one marked retiring.
+fn removed_requests(mut h: Host, name: String, g: GroupRow, gone: bool) -> List[launcher.Request]
+    waits {
     dequeue(mut h, name)
     let mut out: List[launcher.Request] = list.new()
     let mut v = vol_read(h, name)
@@ -154,6 +156,7 @@ fn removed_requests(mut h: Host, name: String, g: GroupRow, gone: bool) -> List[
     }
     if gone {
         let _ = map.remove(mut h.vol, name)
+        ask_deletion(h, name, mut out)
         list.push(mut out, Close(group_of(name, g.incarnation)))
     } else {
         list.push(mut out, Retire(group_of(name, g.incarnation)))
@@ -234,7 +237,7 @@ pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
         record: clone(spec.record), packages: list.new(), source: None, class: None)
     let groups: std.codec.Codec[GroupRow] = std.codec.of()
     let wakes: std.codec.Codec[WakeRow] = std.codec.of()
-    let workdirs: std.codec.Codec[String] = std.codec.of()
+    let stores: std.codec.Codec[String] = std.codec.of()
     let dirty_wake = encoded_len(wakes, WakeRow(wake: Dirty(max), gen: max))?
     let clean_wake = encoded_len(wakes, WakeRow(wake: Clean(Some(max)), gen: max))?
     let mut total = store.resident_row_bytes(name_key, encoded_len(groups, g)?)
@@ -244,8 +247,8 @@ pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
         std.codec.of_u64(), max)?))?
     total = int.checked_add(total, store.resident_row_bytes(encoded_key_len(due_key(), DueKey(
         at: max, name: string.from(spec.name))), encoded_len(std.codec.of_u8(), 0u8)?))?
-    int.checked_add(total, store.resident_row_bytes(name_key, encoded_len(workdirs,
-        string.from(spec.workdir))?))
+    int.checked_add(total, store.resident_row_bytes(name_key, encoded_len(stores,
+        string.from(spec.store))?))
 }
 
 fn st[T](take r: Result[T, store.Error]) -> Result[T, Refused] {
@@ -306,7 +309,7 @@ fn drop_rows(mut tx: store.Tx, t: Tables, name: String, g: GroupRow, due: Option
     st(store.put(mut tx, t.usage, g.tenant, u))?
     match disposition {
         Keep => Ok(()),
-        Delete => st(store.put(mut tx, t.deleting, name, string.from(g.workdir))),
+        Delete => st(store.put(mut tx, t.deleting, name, string.from(g.store))),
     }
 }
 

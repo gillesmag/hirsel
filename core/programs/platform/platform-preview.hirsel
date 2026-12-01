@@ -208,7 +208,7 @@ fn decide(mut h: Host, conn: u64, d: Bytes, submitted_digest: Bytes, verdict: op
         refuse(mut h, conn, InvalidClass, "the fates must cover exactly the held entries")
         return
     }
-    if let RetirementStage = decision.stage {
+    if let RetirementStage(_) = decision.stage {
         approve_retirement(mut h, conn, d, r, mut out)
         return
     }

@@ -21,7 +21,7 @@ pub type ClassLine: send {
 }
 
 // Why a class is ending: a deploy dropped it, or its Hub is retired after it.
-type ClassEnd: codec + send = Dropped | WithHub
+type ClassEnd: codec + send = Dropped | WithHub(Disposition)
 
 // `count` is the registered children, charged by the commit that creates one and released
 // by the commit that marks it retiring. `draining` is the children marked retiring whose
@@ -437,7 +437,7 @@ fn end_classes(mut tx: store.Tx, t: Tables, hub: String, only: Option[String], c
         marked += 1u64
         let newer = match (found.ending, cause) {
             (None, _) => true,
-            (Some(Dropped), WithHub) => true,
+            (Some(Dropped), WithHub(_)) => true,
             _ => false,
         }
         if newer {
@@ -555,9 +555,9 @@ fn class_retire_batch(mut tx: store.Tx, t: Tables, class: ClassId) -> Result[(Li
         return Ok((take removed, false))
     }
     let _ = st(store.delete(mut tx, t.classes, class))?
-    if let WithHub = cause {
+    if let WithHub(disposition) = cause {
         if list.len(hub_classes(tx, t, class.hub)?) == 0u64 {
-            let (g, gone) = retire_rows(mut tx, t, class.hub, Keep)?
+            let (g, gone) = retire_rows(mut tx, t, class.hub, disposition)?
             list.push(mut removed, (string.from(class.hub), g, gone))
         }
     }

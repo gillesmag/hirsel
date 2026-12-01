@@ -71,14 +71,14 @@ fn deploy_plan(h: Host, d: Bytes, row: RequestRow, facts: operator.Decision) ->
     operator.DeployPlan {
     let (subject, create): (operator.Precondition, Option[operator.Registration]) =
         match option.unwrap(operator.decode_ask(row.begin)) {
-        RetireAsk(_, target) => (clone(target), None),
+        RetireAsk(_, target, _) => (clone(target), None),
         BeginAsk(_, target, _, _, _, _) => (clone(target), None),
         RegisterAsk(_, spec, _, _, _, target, _) => (clone(target), Some(clone(spec))),
         _ => fail("invalid stored deploy intent"),
     }
     let catalog = store.identity(h.db)
     let domain = match facts.stage {
-        RetirementStage => "hirsel.host.retire.plan.v1",
+        RetirementStage(_) => "hirsel.host.retire.plan.v1",
         _ => "hirsel.host.deploy.plan.v1"
     }
     let recovery: Option[operator.Recovery] = match row.input {

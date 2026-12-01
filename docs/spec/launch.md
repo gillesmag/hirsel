@@ -2564,7 +2564,8 @@ removes a class without that decision. On approval the host:
 2. retires each child by the steps of `remove`, resuming after a restart, until the class
    index is empty;
 3. once every retiring child's rows are gone, removes the class row, and for a Hub
-   retirement then retires the Hub.
+   retirement then retires the Hub with the store disposition the operator's request
+   named (RUNNER-SPEC §14.5 "Removing a group", step 3).
 
 The children end before the Hub does. A refusal leaves the class, its children and the
 Hub as they were.

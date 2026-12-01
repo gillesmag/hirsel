@@ -1,15 +1,23 @@
 //! Semantic facts projected from the operator protocol.
 use crate::launcher::session::Grants;
-use crate::operator::{Decision, DecisionStage, EntryChange, HeldBy, HeldFate, Migration, Preview};
+use crate::operator::{
+    Decision, DecisionStage, Disposal, EntryChange, HeldBy, HeldFate, Migration, Preview,
+};
 use hirsel_core_ids::hex;
 
 /// The decision a held request awaits, as `hirsel op decide` and State print it.
 pub(super) fn decision_json(decision: &Decision) -> serde_json::Value {
     let stage = match decision.stage {
-        DecisionStage::Retirement => "retirement",
+        DecisionStage::Retirement(_) => "retirement",
         DecisionStage::Creation => "creation",
         DecisionStage::Admission => "admission",
         DecisionStage::Prepared => "prepared",
+    };
+    // What an approved retirement does with the group's store.
+    let store = match decision.stage {
+        DecisionStage::Retirement(Disposal::Keep) => Some("keep"),
+        DecisionStage::Retirement(Disposal::Delete) => Some("delete"),
+        _ => None,
     };
     let migration = decision.migration.as_ref().map(migration_json);
     let approvals = decision.approvals.as_ref().map(|a| {
@@ -25,6 +33,7 @@ pub(super) fn decision_json(decision: &Decision) -> serde_json::Value {
         "tree": decision.tree.as_deref().map(hex::encode),
         "root": decision.root.as_deref().map(hex::encode),
         "stage": stage,
+        "store": store,
         "grants": grants_json(&decision.grants),
         "approvals": approvals,
         "migration": migration,

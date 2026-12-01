@@ -5,8 +5,8 @@ fn test_la9_retire_exact_incarnation(c: Clock, rnd: Random, tasks: Tasks) -> Res
     let first = must(subject_of(r.h, "g"), "old subject")
     let d = request_id(40)
     let stale = request_id(41)
-    send(mut r, 40, RetireAsk(clone(d), clone(first)))
-    send(mut r, 41, RetireAsk(clone(stale), clone(first)))
+    send(mut r, 40, RetireAsk(clone(d), clone(first), KeepDisposal))
+    send(mut r, 41, RetireAsk(clone(stale), clone(first), KeepDisposal))
     let Some(AwaitDecision(_)) = status_of(mut r, d) else {
         fail("missing retirement approval")
     }
@@ -41,38 +41,79 @@ fn owed(r: Rig) -> String waits {
     out
 }
 
-// L4, the Delete clause over the catalog (RUNNER-SPEC §14.5 "Removing a group", step 3): a
-// `Delete` retirement owes its store's deletion from the commit that removes the rows, and
-// not before the child has drained. The debt outlives every host restart until the deletion
-// is reported done, so a host lost at any point of the deletion deletes again. No group is
-// added under the name while its old store is owed, and `Keep` owes nothing.
+// Every `DeleteStore` the host asked since the rig's host started, as `name=store`, joined
+// by commas.
+fn deleting(r: Rig) -> String {
+    let mut out = string.new()
+    for req in r.asked {
+        if let DeleteStore(name, dir) = req {
+            if out != "" {
+                string.push(mut out, ",")
+            }
+            string.push(mut out, name)
+            string.push(mut out, "=")
+            string.push(mut out, dir)
+        }
+    }
+    out
+}
+
+// L4, the Delete clause over the catalog (RUNNER-SPEC §14.5 "Removing a group", steps 3 and
+// 4): an operator's approved `Delete` retirement owes its store's deletion from the commit
+// that removes the rows, and not before the child has drained, and the host then asks the
+// launcher to delete that group's store directory. The debt outlives every host restart
+// until the launcher answers `StoreDeleted`, and each start asks again, so a host or a
+// launcher lost at any point of the deletion deletes again. No group is added under the
+// name while its old store is owed, and `Keep` owes and asks nothing.
 @test
 fn retire_delete_owed_until_done(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 3u64)
-    add(mut r, "g", "t")
+    let spec = NewGroup(name: "g", tenant: "t", workdir: "/work/g", author: Trusted,
+        listen: "127.0.0.1:0", front: None, store: "/stores/g", memory: None, assembly: image(),
+        activation: 1u64, args: list.new(), record: None)
+    let added = must(add_group(mut r.h, spec), "add g")
+    pump(mut r, take added)
     add(mut r, "k", "t")
     op_wake(mut r, "g")
     let serving = last(r, "g")
-    let retiring = must(remove(mut r.h, "g", Delete), "retire g")
-    pump(mut r, take retiring)
-    expect(owed(r) == "", "L4: a store was owed its deletion while its child still ran")
+    let subject = must(subject_of(r.h, "g"), "subject of g")
+    let d = request_id(60u64)
+    send(mut r, 60u64, RetireAsk(clone(d), clone(subject), DeleteDisposal))
+    match status_of(mut r, d) {
+        Some(AwaitDecision(shown)) => match shown.stage {
+            RetirementStage(DeleteDisposal) => (),
+            _ => fail("L4: the held decision does not state that the store is deleted"),
+        },
+        _ => fail("L4: a Delete retirement was not held for approval"),
+    }
+    expect(matches_subject(r.h, subject), "L4: an unapproved retirement removed its group")
+    let _ = decide_on(mut r, d, launcher.no_grants(), Approve(runner.fate.none()))
+    expect(owed(r) == "" && deleting(r) == "",
+        "L4: a store was owed its deletion while its child still ran")
     finish(mut r, serving, Code(0i32), None)
     expect(gone_row(r.h, "g") && owed(r) == "g", "L4: a drained Delete retirement owes no deletion")
+    expect(deleting(r) == "g=/stores/g", "L4: the launcher was not asked for the store directory")
     let kept = must(remove(mut r.h, "k", Keep), "retire k")
     pump(mut r, take kept)
-    expect(gone_row(r.h, "k") && owed(r) == "g", "L4: a Keep retirement owes a deletion")
+    expect(gone_row(r.h, "k") && owed(r) == "g" && deleting(r) == "g=/stores/g",
+        "L4: a Keep retirement owes a deletion")
     let mut again = restart(take r, 3u64)
-    expect(owed(again) == "g", "L4: a restart forgot an unfinished deletion")
-    let spec = NewGroup(name: "g", tenant: "t", workdir: "g", author: Trusted,
+    expect(owed(again) == "g" && deleting(again) == "g=/stores/g",
+        "L4: a restart did not ask again for an unfinished deletion")
+    let reused = NewGroup(name: "g", tenant: "t", workdir: "g", author: Trusted,
         listen: "127.0.0.1:0", front: None, store: string.new(), memory: None, assembly: image(),
         activation: 1u64, args: list.new(), record: None)
-    match add_group(mut again.h, spec) {
+    match add_group(mut again.h, reused) {
         Error(Retiring) => (),
         _ => fail("L4: a group was added over a store still owed its deletion"),
     }
-    let _ = must(store_deleted(mut again.h, "g"), "store_deleted")
+    let mut done: List[launcher.Event] = list.new()
+    list.push(mut done, StoreDeleted("g"))
+    feed(mut again, take done)
+    expect(owed(again) == "", "L4: the launcher's StoreDeleted did not clear the debt")
     let mut last_run = restart(take again, 3u64)
-    expect(owed(last_run) == "", "L4: a finished deletion was owed again after a restart")
+    expect(owed(last_run) == "" && deleting(last_run) == "",
+        "L4: a finished deletion was owed again after a restart")
     add(mut last_run, "g", "t")
     Ok(())
 }
@@ -98,7 +139,7 @@ fn retire_hub_ends_classes_first(c: Clock, rnd: Random) -> Result[(), ()] waits 
     let serving = start_child(mut r, PLACE_R2)
     let hub = must(subject_of(r.h, "hub"), "hub subject")
     let d = request_id(50)
-    send(mut r, 50, RetireAsk(clone(d), clone(hub)))
+    send(mut r, 50, RetireAsk(clone(d), clone(hub), KeepDisposal))
     match status_of(mut r, d) {
         Some(AwaitDecision(x)) => expect(list.len(x.classes) == 1u64 && x.classes[0u64].param ==
             "repos" && x.classes[0u64].children == 2u32,

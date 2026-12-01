@@ -158,6 +158,8 @@ pub(crate) enum Request {
     CutoverAck(Child, Attempt),
     CollectAbort,
     SelectServing(Child, u64),
+    /// Delete the store directory a `Delete` retirement owes for this group name.
+    DeleteStore(String, String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,6 +228,8 @@ pub(crate) enum Event {
     AdmissionFailed(Attempt, Failure),
     CutoverResult(Child, Attempt, HostReply),
     RecoveredAssembly(Attempt, Vec<u8>, Vec<u8>, u64, u64, Vec<u8>),
+    /// Nothing is left of the store `DeleteStore` named for this group.
+    StoreDeleted(String),
 }
 
 pub(crate) fn malformed(what: &'static str) -> io::Error {
@@ -567,6 +571,10 @@ session_wire!(Request, "request tag", w, r;
         child.put(w);
         w.u64(*cut);
     } => Self::SelectServing(Child::get(r)?, r.u64()?),
+    19 => DeleteStore(name, store) {
+        w.bytes(name.as_bytes());
+        w.bytes(store.as_bytes());
+    } => Self::DeleteStore(r.string()?, r.string()?),
 );
 
 impl Wire for End {
@@ -795,6 +803,7 @@ session_wire!(Event, "event tag", w, r;
     18 => RecoveredAssembly(a,k,d,f,b,proof) {
         a.put(w); w.bytes(k); w.bytes(d); w.u64(*f); w.u64(*b); w.bytes(proof);
     } => Self::RecoveredAssembly(Attempt::get(r)?,r.bytes()?,r.bytes()?,r.u64()?,r.u64()?,r.bytes()?),
+    19 => StoreDeleted(name) { w.bytes(name.as_bytes()); } => Self::StoreDeleted(r.string()?),
 );
 
 #[path = "session_mode.rs"]

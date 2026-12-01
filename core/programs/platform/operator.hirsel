@@ -168,7 +168,7 @@ BeginAsk(Bytes, Precondition, BeginInput, List[String], List[String], bool)
 // Compare the StoreId on the host that executes the enclosed request.
     | PinnedAsk(u64, u64, Bytes) | ObserveGroupAsk(String) | PlanAsk(Bytes) | WorkloadsAsk(Option[
     String]) | WorkloadAsk(String, Option[u64]) | EventsAsk(launcher.Group, Option[EventPosition])
-    | HistoricalAsk(String, Option[u64], u64) | RetireAsk(Bytes, Precondition)
+    | HistoricalAsk(String, Option[u64], u64) | RetireAsk(Bytes, Precondition, Disposal)
 // Node: this host's fleet identity and place-slot ledger (RUNNER-SPEC §14.12). Does no work.
     | NodeAsk
 // Enroll(node, key): record the `NodeId` fleet@1 enrolled this host as and pin the Fleet's
@@ -326,7 +326,11 @@ pub type Class: codec + send = ProtocolClass | DeniedClass | UnknownRequestClass
 // Which facts a decision has computed: the admission facts only (grants, approvals), or
 // every fact after prepare.
 pub type DecisionStage: codec + send = AdmissionStage | PreparedStage | CreationStage
-    | RetirementStage
+    | RetirementStage(Disposal)
+
+// What a retirement does with the group's store (RUNNER-SPEC §14.5 "Removing a group", step
+// 3): keep its directory, detached from every group, or delete it.
+pub type Disposal: codec + send = KeepDisposal | DeleteDisposal
 
 // R's Foreign and Exec lines and the exact display text, held only for an editor's request.
 pub type Approvals: codec + send {
