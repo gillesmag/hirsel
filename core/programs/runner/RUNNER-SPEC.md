@@ -1702,9 +1702,11 @@ JWT laws use independently signed tokens with known claims and expected results.
 - L69 `jwt_config_refused` `verifier` returns `ConfigError` for `issuer` 1, an HS256 entry in `allow` with a `Static` or `Remote` source, `leeway_s` 301, an `http:` URL, and a `Static` document holding an `oct` key. With a `Mac` source it refuses each of these: a `mac`-use key (`KeyUse`); a 31-byte `verify` key under HS256 and a 47-byte one under HS384 (`ShortKey`; RFC 7518 §3.2: a key at least the hash's size); `Es256` in `allow` (`Asymmetric`); an empty list, five keys, and a repeated `kid` (`MacKeys`). It accepts a 32-byte key under HS256
 - L71 `jwt_hmac_bind` A `Mac` issuer (number 9) with key k1 = `"hirsel-bind-check-key-32-bytes!!"` (`verify` use, `kid` "k1") and HS256. A token signed by Python's `hmac` over the hand-written claims `{"iss":"hirsel-test","aud":"place","sub":"user-42","exp":1767225660}` binds `Caller(9, b"user-42")` over Hello and over HTTP `Bearer`, at virtual wall 1767225600000. The same claims tagged with another 32-byte key are 1008. The same claims under an `RS256` header are 1008. With keys {k1, k2}, a k2 token with `kid` "k2" binds, a token with no `kid` is 1008 (`AmbiguousKey`), and one whose `kid` is "k3" is 1008 and never 1013.
 
-## 16. Readers (unbuilt)
+## 16. Readers
 
-A **reader** is a serving generation of a Place that answers declared queries from a Store follower. The holder's generation (§12.1) stays the only one that runs entry bodies that write. This section is text only: no reader exists in the code yet.
+A **reader** is a serving generation of a Place that answers declared queries from a Store follower. The holder's generation (§12.1) stays the only one that runs entry bodies that write.
+
+Built (`runner-reader.hirsel`): the factory `run_reader`, its tail task, the publisher on follower Snapshots with the re-base round, the decision of §16.2 for each read, and `ReadServed`. Text only: the registration of `Reads` (§16.2), the `hirsel.9` frames and `Refusal::Behind` on the wire (§16.3), the hint datagram (§16.5), the write leg (§16.6) and the routes.
 
 ### 16.1 The reader generation and its tail task
 
@@ -1712,13 +1714,45 @@ A reader is started with a read-only Authority and a `store.Follower` of the Pla
 
 A reader has no head task. A **tail task** owns the `Follower`:
 
-1. On a hint (§16.5) or on its poll interval it calls `fresh`.
-2. After each advance `fresh` applied, it takes `snapshot_follower` and pushes `Released(snapshot, version)` to the publisher, as the head does after `durable` (G1). It pushes no `Staged`.
-3. It answers the sessions' `at_least` waits (§16.3).
+1. On a hint (§16.5, `TailInput::Observe`) or on its poll interval (`ReaderConfig.poll_ms`) it calls `fresh`.
+2. After each advance `fresh` applied, it pushes `Released(snapshot, version)` with the Snapshot `fresh` returned to the publisher, as the head does after `durable` (G1). It pushes no `Staged`. An observation that advanced nothing pushes nothing, so a checkpoint with no commit after it is re-based in the round of the next commit.
+3. It answers each read (`ReadAsk`) with a `ReadAnswer` before the read's Subscribe is sent to the publisher. The publisher takes its inbox in order, so a Subscribe sent after `Serve(served)` is answered at or past `served.at`.
+
+A read whose bookmark or `AtLeast` is above the applied position makes the tail observe the head once. If the position is still not applied the read is parked, the tail observes every `wait_ms` while a read is parked, and the read is answered when the position is applied or its deadline passes. This is `at_least(f, p, deadline)` (STORE-SPEC §12.5) taken in steps, so one waiting read never stops the tail from answering the others.
+
+```hirsel
+pub type ReaderConfig: send {
+    poll_ms: u64,
+    wait_ms: u64,
+    op_ms: u64
+}
+
+pub type ReadAnswer: send = Serve(ReadServed) | Forward | Behind(store.Position) | Reset
+
+pub type ReadAsk: send {
+    reads: Reads,
+    freshness: Option[Freshness],
+    bookmark: Option[store.Position],
+    deadline_ns: u64,
+    to: Sender[ReadAnswer]
+}
+
+pub type TailInput: send = Ask(ReadAsk) | Observe | TailClose
+
+pub type ReaderError: send = Follow(store.Error) | Registered(RegisterError) | Publisher
+
+pub fn run_reader[G: send, H: shareable + inert + send](take f: store.Follower, place: StaticFn[fn(
+    mut Registry[G, H]) -> Result[(), RegisterError]], n_place: u64, schema: StaticFn[fn(
+    mut store.Declare) -> Result[H, store.Error]], take inbox: Receiver[TailInput],
+    take mail: Mailbox, c: Clock, tasks: Tasks, n_publisher: u64, config: ReaderConfig) -> Result[
+    (), ReaderError] waits
+```
+
+`run_reader` runs the tail in the calling task, because a `Follower` is not `send`. It returns on `TailClose`, when its inbox closes, or with `Follow(e)` when the follower can no longer advance (`Reclaimed`, `Retired`, `Foreign`, `Gone`, `Full`). Its publisher ends with it. `Behind(applied)` is the answer of a read the reader cannot serve in time: the session forwards it (§16.6) and refuses it with that position when no holder is reachable.
 
 The publisher, the interval index, shared views, the release check and the frames are §3 and §4 unchanged, except for the re-base round below. Rule 7 holds without a gate: a follower shows only the strongest durability level (STORE-SPEC §12.4), so every Snapshot a reader holds is a durable prefix of the holder's history.
 
-A reader registers with the Front's Place routes only after its first `catch_up` returns. On `Reclaimed` it withdraws, restarts its follower and registers again; its sessions get `Reset`. A request for a cold Place never starts a reader.
+`run_reader` answers no read before its first `fresh` returns, and a reader registers with the Front's Place routes only after that. On `Reclaimed` it withdraws, restarts its follower and registers again; its sessions get `Reset`. A request for a cold Place never starts a reader.
 
 **The re-base round.** G2 step 1 calls `changes(r, a, b)`. On a follower that call answers only while `a` and `b` are in one stamp domain: a catch-up that replays GROUPs keeps the domain, and a catch-up that installs a CHECKPOINT starts a new one, across which `changes` is `Foreign` (STORE-SPEC §12.5 "`changes` between a follower's Snapshots", §13.5). Each holder checkpoint a reader observes is therefore one round with no `changes`. In that round the publisher:
 
@@ -1726,36 +1760,36 @@ A reader registers with the Front's Place routes only after its first `catch_up`
 - publishes a fence for every session with a live view or an ended entry, then R = b once (G2 step 3);
 - costs O(sum of the views' covers), once per holder checkpoint, where an ordinary round costs O(k log n).
 
-If `a` is `Reclaimed` during the round, G4 applies with every indexed session affected. `Foreign` from `changes` on a reader is never a `Reset` by itself.
+If `a` is `Reclaimed` during the round, G4 applies with every indexed session affected. `Foreign` from `changes` on a reader is never a `Reset` by itself. The round is built as the `Foreign` arm of the publisher's `round` (`rebase_routes`), and B-L1 holds it.
 
-### 16.2 `Reads`, `Freshness` and `Served`
+### 16.2 `Reads`, `Freshness` and `ReadServed`
 
-```hirsel unbuilt
+```hirsel
 pub type Reads: codec + shareable + send = Primary | Follower(u64)
 
 pub type Freshness: codec + send = Primary | AtLeast(store.Position) | BoundedStale(u64)
 
 pub type Server: codec + send = Holder | Reader
 
-pub type Served: codec + send {
+pub type ReadServed: codec + send {
     at: store.Position,
     by: Server,
     age_ms: u64
 }
 ```
 
-**Declared by the entry.** A `query` or `query_as` registers `Reads`. `Primary` is the default and is the behaviour of a Place with no reader. `Follower(max_stale_ms)` permits a reader to serve the entry and names the weakest bound it tolerates. There is no unbounded mode. Compute, transact, granted and Room entries have no `Reads`. `Reads` is part of `Described`, the exported contract and the release digest (§6), and not of the entry key.
+**Declared by the entry.** A `query` or `query_as` registers `Reads` (text only: until it does, the session passes the entry's `Reads` in `ReadAsk.reads`). `Primary` is the default and is the behaviour of a Place with no reader. `Follower(max_stale_ms)` permits a reader to serve the entry and names the weakest bound it tolerates. There is no unbounded mode. Compute, transact, granted and Room entries have no `Reads`. `Reads` is part of `Described`, the exported contract and the release digest (§6), and not of the entry key.
 
 **Asked by the read.** A Subscribe and a one-shot HTTP read may carry a `Freshness`. It can only tighten the declaration:
 
 | `Freshness` | A reader serves it when | Otherwise |
 |---|---|---|
 | `Primary` | never | forwarded to the holder (§16.6) |
-| `AtLeast(p)` | `at_least(f, p, deadline)` returns a Snapshot | forwarded; with no holder reachable, `Refused(Behind(applied))` |
+| `AtLeast(p)` | the applied position reaches `p` by the read's deadline (§16.1) | `Behind(applied)`: forwarded; with no holder reachable, `Refused(Behind(applied))` |
 | `BoundedStale(ms)` | its last head observation began at most `min(ms, max_stale_ms)` ago (§16.4) | it observes the head once, then decides again; if the bound still fails, as `AtLeast` |
 | none | as `BoundedStale(max_stale_ms)` | as above |
 
-`Refusal` gains `Behind(store.Position)`, carrying the reader's applied position. A `Primary` entry on a reader is always forwarded.
+With the `hirsel.9` frames, `Refusal` gains `Behind(store.Position)`, carrying the reader's applied position; until then the position travels in `ReadAnswer::Behind`. A `Primary` entry on a reader is always forwarded. A bookmark or an `AtLeast` of another store or branch is answered `Reset` (R2).
 
 **Witnessed.** Every Batch and every HTTP answer says who served it: `at` is the content's position, `by` is `Reader` or `Holder`, and `age_ms` is the time since the head observation that covers it (zero from the holder).
 
@@ -1803,9 +1837,9 @@ The Front routes a whole session to the local reader when the Place has one, and
 
 Each law joins a harness that exists. Each names the bug it catches.
 
-- B-L1 `reader_prefix` (R1, R2, R3; class-wide over holder commits, reader catch-up, a holder checkpoint, holder takeover, reader restart and a client moving between reader and holder). Every content unit a session receives equals the query's value at some durable version of the holder's history; that version never decreases for the session across reconnects; it is at or above any `AtLeast` the read carried. The oracle is the same query run on the holder's Snapshot at that version. Bugs: a reader serves a state that never existed; a client goes back in time after a reconnect; a re-base round drops a removal. Harness: `core/programs/runner/session-laws.hirsel`.
+- B-L1 `reader_prefix` (`test_reader_prefix`; R1, R2, R3; class-wide over holder commits, reader catch-up, a holder checkpoint, holder takeover, reader restart and a client moving between reader and holder). Every content unit a session receives equals the query's value at some durable version of the holder's history; that version never decreases for the session across reconnects; it is at or above any `AtLeast` the read carried. The oracle is the same query's rows as a session of the holder's own publisher received them at that version. Bugs: a reader serves a state that never existed; a client goes back in time after a reconnect; a re-base round drops a removal. Harness: `core/programs/runner/session-laws.hirsel`.
 - B-L2 `outcome_with_its_state` (R4, R5). On a reader, a commit's Outcome arrives in the first frame at a version ≥ the commit with every subscription at or past it, and a reader held behind v past the deadline sends `Reset` with that Outcome once. Bug: the client sees "done" beside a stale list. Oracle: rule 9 and the holder's frames for the same schedule. Harness: `core/programs/runner/session-laws.hirsel`.
-- B-L3 `bounded_stale_holds` (§16.4). Under the S3 simulator's virtual clock, for every schedule of commits, delayed head observations and partitions, a `BoundedStale(ms)` answer taken at t contains every commit durable before t − ms; when the reader cannot show that, the read is forwarded or refused. Bugs: a partitioned reader serves forever; age is measured from the end of the GET. Oracle: a model with virtual time. Harness: `core/programs/runner/session-laws.hirsel` for the rule, over the Bucket follower fixture of `core/programs/store/bucket_laws.hirsel`. The Store half, that `fresh` shows every commit applied before it began, is STORE-SPEC L57.
+- B-L3 `bounded_stale_holds` (`test_bounded_stale_holds`; §16.4). Under the S3 simulator's virtual clock, over a schedule of commits, a catch-up that ends long after its head request, and an observation that cannot finish by the read's deadline, a `BoundedStale(ms)` answer taken at t contains every commit durable before t − ms; when the reader cannot show that, the read is forwarded or refused. Bugs: a reader that cannot observe the head serves forever; age is measured from the end of the GET. Oracle: a model with virtual time. Harness: `core/programs/runner/session-laws.hirsel` for the rule, over the simulated Bucket of `runner_activation_fate_bucket_crash_laws.hirsel` with a link latency. The Store half, that `fresh` shows every commit applied before it began, is STORE-SPEC L57.
 - B-L4 forwarded writes (§16.6). A recovered call sent through a write leg that is cut at each point (before the holder's dispatch, after its commit, before the reader's held Outcome is sent) commits once. Bug: a retry on the leg runs a body twice. Oracle: the stream row count. Harness: the L1 cuts of `core/programs/runner/runner-call-restart.hirsel`.
 - B-L5 route events. The Place routes' law gains *reader registered*, *reader behind*, *reader lost* and *holder moved*; its permitted outcomes are unchanged. Bugs: a session is stranded on a dead reader; a read is served below its contract. Harness: `core/programs/runner/runner-front-route-law.hirsel`.
 - STORE-SPEC L23's follower pairs (`test_changes_follower`) are the Store law under the re-base round.

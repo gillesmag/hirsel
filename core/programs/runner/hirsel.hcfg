@@ -47,6 +47,7 @@ pkg_v1.Package(
         ("runner-shared-views.hirsel", "runner"),
         ("runner-staged-round.hirsel", "runner"),
         ("runner-publisher.hirsel", "runner"),
+        ("runner-reader.hirsel", "runner"),
         ("runner-publisher-mailbox.hirsel", "runner"),
         ("runner-publisher-groups.hirsel", "runner"),
         ("runner-wire-protocol.hirsel", "runner"),
@@ -307,6 +308,8 @@ pkg_v1.Package(
                 ])),
             )),
             ("runner@1/runner/activation_fate_survives_bucket_crash", TestRun(root_limit: Some(1342177280))),
+            ("runner@1/runner/test_reader_prefix", TestRun(root_limit: Some(1342177280))),
+            ("runner@1/runner/test_bounded_stale_holds", TestRun(root_limit: Some(1342177280))),
         ],
         refusals: Some([
             "refusals/ctx-escape.hirsel",

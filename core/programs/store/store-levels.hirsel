@@ -89,7 +89,7 @@ fn durable_weak(mut db: Db, receipt: Ticket, slot_index: u64) -> Result[(), Erro
     Ok(())
 }
 
-pub type Position: shareable + cross {
+pub type Position: codec + shareable + cross {
     store: StoreId,
     branch: u32,
     version: u64

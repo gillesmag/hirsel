@@ -732,7 +732,7 @@ pub opaque type Level: send                                          // bound to
 pub fn level(db: Db, name: String) -> Result[Level, Error]           // NoLevel(name) if undeclared; never remapped
 pub fn levels(db: Db) -> List[String]                                // weakest first
 pub fn durable_at(mut db: Db, receipt: Ticket, requested: Level) -> Result[(), Error] waits   // Foreign for another store's Level
-pub type Position: shareable + cross { store: StoreId, branch: u32, version: u64 }      // a branch version; valid across opens and machines
+pub type Position: codec + shareable + cross { store: StoreId, branch: u32, version: u64 }      // a branch version; valid across opens and machines
 pub fn position(mut db: Db, receipt: Ticket) -> Result[Position, Error] waits   // a Journal ticket only (Cut: Missing("position")); waits durable(t); the branch and version recorded at issue
 ```
 
@@ -3172,7 +3172,7 @@ pub fn at_least(mut f: Follower, p: Position, deadline_ns: u64) -> Result[Snapsh
 pub fn fresh(mut f: Follower, deadline_ns: u64) -> Result[Snapshot, Error] waits
 pub fn snapshot_follower(f: Follower, b: Branch) -> Result[Snapshot, Error]          // Gone(id) for a deleted branch, Unseen(id) before creation, Foreign for another store
 pub fn fresh_snapshot(mut db: Db, deadline_ns: u64) -> Result[Snapshot, Error] waits   // the holder's fresh read
-pub type Position: shareable + cross { store: StoreId, branch: u32, version: u64 }
+pub type Position: codec + shareable + cross { store: StoreId, branch: u32, version: u64 }
 pub fn position(mut db: Db, receipt: Ticket) -> Result[Position, Error] waits
 pub type Claim: codec + key + shareable + cross { epoch: u64, holder: Bytes }                                         // holder: the head's 16 bytes
 pub type HeadView { store: StoreId, activation: u64, binding: Bytes, claim: Claim, origin: Option[Origin] }

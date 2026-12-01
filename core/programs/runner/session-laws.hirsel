@@ -767,3 +767,514 @@ fn test_credit_recovery_two_caller(tasks: Tasks) -> Result[(), String] waits {
     }
     Ok(())
 }
+
+// RUNNER-SPEC §16.7 B-L1 and B-L3: a reader over the simulated Bucket beside its holder. The
+// holder is a plain `Db` with its own publisher, and every row a session of the reader
+// receives is compared with what a session of the holder received at the same version.
+fn reader_law_range(tx: store.Tx, h: Qh, take _arg: u32) -> Result[Answer[()], Capacity] {
+    table_answer("data", h.t, Included(1u64), Included(16u64))
+}
+
+fn reader_law_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
+    query(mut r, code.describe(reader_law_range), law_query_slots()?, 65536u64, DEFAULT_STEPS)
+}
+
+fn reader_law_plan() -> store.FollowerPlan {
+    let lane = std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
+    let mut settings = store.default_settings()
+    settings.resident_limit = Some(1048576u64)
+    settings.pack_bytes = Some(65536u64)
+    settings.checkpoint_bytes = Some(65536u64)
+    settings.group_bytes = Some(65536u64)
+    match store.follower_plan(Bucket(lane), store.writer_opening(Bucket(lane), 268435456u64,
+        take settings)) {
+        Ok(take plan) => take plan,
+        Error(_) => fail("B-L1: the follower plan was not funded"),
+    }
+}
+
+fn reader_law_room() -> u64 {
+    let mut plans: List[store.FollowerPlan] = list.with_capacity(1u64)
+    list.push(mut plans, reader_law_plan())
+    option.unwrap(store.service_bytes(plans))
+}
+
+type ReaderLawJob: send {
+    endpoint: std.sim.s3.Endpoint,
+    time: Clock,
+    rnd: Random,
+    tasks: Tasks,
+    inbox: Receiver[TailInput],
+    mail: Mailbox,
+    config: ReaderConfig
+}
+
+// The reader's task: it builds the `Follower` it owns and runs `run_reader` until it ends.
+fn reader_law_follow(take job: ReaderLawJob) -> bool waits {
+    let ReaderLawJob(endpoint: endpoint, time: time, rnd: rnd, tasks: tasks, inbox: take inbox,
+        mail: take mail, config: take config) = take job
+    let client = result.unwrap(fate_bucket_client(endpoint, time, tasks, rnd, "spare.test"))
+    let authority = store.object_authority(take client, "bucket", 30000u64)
+    let plan = reader_law_plan()
+    let service = result.unwrap(store.follower_service(tasks, reader_law_room()))
+    let reserved = result.unwrap(store.follower_slot(result.unwrap(store.follower_owner(service)),
+        plan))
+    let mut family = store.followers()
+    let f = result.unwrap(store.follower(mut family, take reserved, take authority, time, None))
+    let ended = run_reader(take f, code.describe(reader_law_place), 1048576u64, code.describe(
+        subs_data), take inbox, take mail, time, tasks, 4194304u64, config)
+    result.unwrap(store.close_follower_service(take service))
+    match ended {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
+type ReaderLawReader {
+    to: Sender[TailInput],
+    outlet: PublisherPost,
+    running: Task[bool]
+}
+
+fn reader_law_start(s: FateBucketSim, rnd: Random, tasks: Tasks, poll_ms: u64) ->
+    ReaderLawReader {
+    let (to, inbox): (Sender[TailInput], Receiver[TailInput]) = channel.new(16u64)
+    let mail = result.unwrap(mailbox(8u64, RowsOnly))
+    let outlet = post(mail)
+    let running = task.spawn(tasks, bytes reader_law_room() + 134217728u64, ReaderLawJob(
+        endpoint: s.endpoint, time: s.time, rnd, tasks, inbox: take inbox, mail: take mail,
+        config: ReaderConfig(poll_ms, wait_ms: 50u64, op_ms: 30000u64)), reader_law_follow)
+    ReaderLawReader(to: take to, outlet: take outlet, running: take running)
+}
+
+fn reader_law_stop(take rd: ReaderLawReader) waits {
+    let ReaderLawReader(to: take to, running: take running, ..) = take rd
+    let _ = channel.send(to, TailClose)
+    match task.join(take running) {
+        Ok(true) => (),
+        _ => fail("B-L1: a closed reader did not end cleanly"),
+    }
+}
+
+fn reader_law_ask(rd: ReaderLawReader, time: Clock, take freshness: Option[Freshness],
+    take bookmark: Option[store.Position], wait_ms: u64) -> ReadAnswer waits {
+    let (to, from): (Sender[ReadAnswer], Receiver[ReadAnswer]) = channel.new(1u64)
+    let ask = ReadAsk(reads: Follower(3600000u64), freshness: take freshness,
+        bookmark: take bookmark, deadline_ns: clock.deadline_after_ms(host.mono_ns(time), wait_ms),
+        to: take to)
+    if let Error(_) = channel.send(rd.to, Ask(take ask)) {
+        fail("B-L1: the reader's tail is gone")
+    }
+    match channel.receive(from) {
+        Ok(take answer) => take answer,
+        Error(_) => fail("B-L1: a read was dropped without an answer"),
+    }
+}
+
+// The next batch for `owner`, or None once the whole simulation is idle for a virtual minute:
+// the virtual clock moves only at quiescence, so None means no batch is on its way.
+fn reader_law_batch(owner: FixtureOwner, time: Clock) -> Option[KeyedBatch] waits {
+    let due = clock.deadline_after_ms(host.mono_ns(time), 60000u64)
+    loop {
+        match channel.try_receive(owner.from) {
+            Ok(Batched(take batch)) => return Some(take batch),
+            Ok(_) => fail("B-L1: a session was reset or its subscription ended"),
+            Error(_) => (),
+        }
+        match channel.receive_until(owner.inbox, At(time, due)) {
+            Ok(take e) => fixture_content(owner, take e),
+            Error(_) => return None,
+        }
+    }
+}
+
+fn reader_law_rows(mut image: Map[Bytes, Bytes], batch: KeyedBatch) {
+    for row in batch.rows {
+        match row.value {
+            Some(value) => {
+                map.insert(mut image, clone(row.key), clone(value))
+            },
+            None => {
+                let _ = map.remove(mut image, row.key)
+            },
+        }
+    }
+}
+
+fn reader_law_same(a: Map[Bytes, Bytes], b: Map[Bytes, Bytes]) -> bool {
+    if map.len(a) != map.len(b) {
+        return false
+    }
+    for (key, value) in a {
+        match map.get(b, key) {
+            Some(other) => {
+                if other != value {
+                    return false
+                }
+            },
+            None => return false,
+        }
+    }
+    true
+}
+
+type ReaderLawHolder {
+    db: store.Db,
+    h: Qh,
+    outlet: PublisherPost,
+    publishing: Task[()],
+    witness: FixtureOwner,
+    image: Map[Bytes, Bytes]
+}
+
+// The oracle: the query's value at each holder version, as a session of the holder saw it.
+type ReaderLawModel {
+    values: List[(u64, Map[Bytes, Bytes])],
+    head: u64
+}
+
+fn reader_law_value(model: ReaderLawModel, version: u64) -> Map[Bytes, Bytes] {
+    if version > model.head {
+        fail("B-L1: a session received a version the holder never made durable")
+    }
+    let mut i = list.len(model.values)
+    while i != 0u64 {
+        i -= 1u64
+        if model.values[i].0 <= version {
+            return clone(model.values[i].1)
+        }
+    }
+    fail("B-L1: a session received a version before the holder's first")
+}
+
+fn reader_law_witness(mut hd: ReaderLawHolder, mut model: ReaderLawModel, time: Clock) waits {
+    model.head = store.version(store.snapshot(hd.db))
+    loop {
+        let Some(take batch) = reader_law_batch(hd.witness, time) else {
+            fail("B-L1: the holder's own session did not receive its commit")
+        }
+        reader_law_rows(mut hd.image, batch)
+        list.push(mut model.values, (batch.version, clone(hd.image)))
+        if batch.version >= model.head {
+            return
+        }
+    }
+}
+
+fn reader_law_holder(s: FateBucketSim, rnd: Random, tasks: Tasks, create: bool,
+    mut model: ReaderLawModel) -> ReaderLawHolder waits {
+    let mut db = result.unwrap(fate_bucket_open(s, tasks, rnd, "spare.test", create))
+    let h = if create {
+        result.unwrap(install_subs_data(mut db))
+    } else {
+        result.unwrap(store.bind_declaration(mut db, Open, subs_data))
+    }
+    let (take outlet, take publishing) = match start_publisher(db, true, LocalRegistration(
+        placing_at(code.describe(reader_law_place), 1048576u64)), 1048576u64, arc.new(clone(h)),
+        result.unwrap(mailbox(8u64, RowsOnly)), tasks, 4194304u64, None) {
+        Ok(take started) => take started,
+        Error(_) => fail("B-L1: the holder's publisher did not start"),
+    }
+    let witness = fixture_owner(outlet, law_caller(1u64))
+    fixture_subscribe(witness, 1u32, query_key(code.describe(reader_law_range)), no_arg())
+    let mut hd = ReaderLawHolder(db: take db, h: take h, outlet: take outlet,
+        publishing: take publishing, witness: take witness, image: map.new())
+    reader_law_witness(mut hd, mut model, s.time)
+    take hd
+}
+
+fn reader_law_retire(take hd: ReaderLawHolder) waits {
+    let ReaderLawHolder(db: take db, outlet: take outlet, publishing: take publishing,
+        witness: take witness, ..) = take hd
+    fixture_close(take witness)
+    let _ = send_input(outlet, Halt)
+    result.unwrap(task.join(take publishing))
+    result.unwrap(store.close(take db))
+}
+
+// One durable holder commit that changes the query's value, released to the holder's
+// publisher. `value` None deletes `key`.
+fn reader_law_commit(mut hd: ReaderLawHolder, key: u64, value: Option[u64]) -> u64 waits {
+    let done = match value {
+        Some(v) => store.run(mut hd.db, None, (store.copy_env(key), store.copy_env(hd.h.t),
+            store.copy_env(v)), fn(mut tx, env) -> Result[(), store.Error] {
+            store.put(mut tx, env.1, env.0, env.2)
+        }),
+        None => store.run(mut hd.db, None, (store.copy_env(key), store.copy_env(hd.h.t), 0u64),
+            fn(mut tx, env) -> Result[(), store.Error] {
+            let _ = store.delete(mut tx, env.1, env.0)?
+            Ok(())
+        }),
+    }
+    let Ok(Committed(store.Done(ticket: ticket, ..))) = done else {
+        fail("B-L1: a holder commit did not commit")
+    }
+    result.unwrap(store.durable(mut hd.db, ticket))
+    let _ = send_input(hd.outlet, Released(durable_release(publisher_base(hd.db, true),
+        list.new())))
+    store.version(store.snapshot(hd.db))
+}
+
+// The session under test. `seen` is its bookmark: the highest version it has received.
+type ReaderLawSession {
+    owner: Option[FixtureOwner],
+    on_reader: bool,
+    image: Map[Bytes, Bytes],
+    seen: u64,
+    floor: u64,
+    line: Option[store.Position],
+    from_reader: u64
+}
+
+fn reader_law_at(c: ReaderLawSession, version: u64) -> Option[store.Position] {
+    match c.line {
+        Some(p) => Some(store.Position(store: p.store, branch: p.branch, version)),
+        None => None,
+    }
+}
+
+// B-L1's three clauses, on one content unit.
+fn reader_law_unit(mut c: ReaderLawSession, batch: KeyedBatch, model: ReaderLawModel) {
+    if batch.version < c.seen {
+        fail("B-L1: a session's version decreased")
+    }
+    if batch.version < c.floor {
+        fail("B-L1: a session received a unit below its read's AtLeast")
+    }
+    reader_law_rows(mut c.image, batch)
+    if !reader_law_same(c.image, reader_law_value(model, batch.version)) {
+        fail("B-L1: a session's rows are not the query's value at the unit's holder version")
+    }
+    c.seen = batch.version
+    if c.on_reader {
+        c.from_reader += 1u64
+    }
+}
+
+fn reader_law_leave(mut c: ReaderLawSession) waits {
+    if let Some(take owner) = replace(mut c.owner, None) {
+        fixture_close(take owner)
+    }
+}
+
+fn reader_law_join(mut c: ReaderLawSession, outlet: PublisherPost, on_reader: bool,
+    model: ReaderLawModel, time: Clock) waits {
+    reader_law_leave(mut c)
+    let owner = fixture_owner(outlet, law_caller(2u64))
+    fixture_subscribe(owner, 1u32, query_key(code.describe(reader_law_range)), no_arg())
+    c.image = map.new()
+    c.on_reader = on_reader
+    let Some(take first) = reader_law_batch(owner, time) else {
+        fail("B-L1: a subscription received no first unit")
+    }
+    c.owner = Some(take owner)
+    reader_law_unit(mut c, first, model)
+}
+
+// A read arriving at the reader: served there, or forwarded to the holder when the reader
+// answers that it is behind.
+fn reader_law_read(mut c: ReaderLawSession, rd: ReaderLawReader, hd: ReaderLawHolder,
+    model: ReaderLawModel, time: Clock, at_least: bool) waits {
+    let bookmark = reader_law_at(c, c.seen)
+    c.floor = 0u64
+    let mut freshness: Option[Freshness] = None
+    if at_least {
+        if let Some(p) = reader_law_at(c, model.head) {
+            c.floor = model.head
+            freshness = Some(AtLeast(p))
+        }
+    }
+    match reader_law_ask(rd, time, take freshness, take bookmark, 30000u64) {
+        Serve(served) => {
+            if served.at.version < c.seen || served.at.version < c.floor {
+                fail("B-L1: a reader served below the read's bookmark or AtLeast")
+            }
+            c.line = Some(served.at)
+            reader_law_join(mut c, rd.outlet, true, model, time)
+        },
+        Behind(_) => reader_law_join(mut c, hd.outlet, false, model, time),
+        _ => fail("B-L1: a reader reset or forwarded a read it declares"),
+    }
+}
+
+// Every unit owed to a connected session up to the holder's last change is received and
+// checked. A session of the reader first waits for the reader with `AtLeast`.
+fn reader_law_drain(mut c: ReaderLawSession, rd: ReaderLawReader, model: ReaderLawModel,
+    time: Clock) waits {
+    if let None = c.owner {
+        return
+    }
+    if c.on_reader {
+        let Some(p) = reader_law_at(c, model.head) else {
+            fail("B-L1: a session of the reader has no position")
+        }
+        let Serve(_) = reader_law_ask(rd, time, Some(AtLeast(p)), reader_law_at(c, c.seen),
+            30000u64) else {
+            fail("B-L1: a reader did not reach a durable holder position")
+        }
+    }
+    let target = model.values[list.len(model.values) - 1u64].0
+    while c.seen < target {
+        let next = match c.owner {
+            Some(owner) => reader_law_batch(owner, time),
+            None => None,
+        }
+        let Some(take batch) = take next else {
+            fail("B-L1: a holder commit never reached a subscribed session")
+        }
+        reader_law_unit(mut c, batch, model)
+    }
+}
+
+fn reader_law_draw(mut state: u64, n: u64) -> u64 {
+    state = state ^ (state << 13u64)
+    state = state ^ (state >> 7u64)
+    state = state ^ (state << 17u64)
+    state % n
+}
+
+@test
+fn test_reader_prefix(real: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] waits {
+    let s = fate_bucket_sim(tasks, real, std.sim.s3.Cut(after: 0xffffffffffffffffu64,
+        apply: false, spare: Addr(ip: V4(127, 0, 0, 2), port: 8080u16)))
+    let mut model = ReaderLawModel(values: list.new(), head: 0u64)
+    let mut hd = reader_law_holder(s, rnd, tasks, true, mut model)
+    let mut rd = reader_law_start(s, rnd, tasks, 3600000u64)
+    let mut c = ReaderLawSession(owner: None, on_reader: false, image: map.new(), seen: 0u64,
+        floor: 0u64, line: None, from_reader: 0u64)
+    let mut present: List[u64] = list.new()
+    let mut state = 3994u64
+    // The opening steps put a holder checkpoint between two commits a session of the reader
+    // receives; the drawn steps follow.
+    let opening: Inline[u64, 6] =[9u64, 0u64, 10u64, 5u64, 0u64, 10u64]
+    for turn in 0u64 .. 54u64 {
+        let op = if turn < 6u64 {
+            opening[turn]
+        } else {
+            reader_law_draw(mut state, 12u64)
+        }
+        if op < 5u64 {
+            let key = 1u64 + reader_law_draw(mut state, 16u64)
+            let removal = list.len(present) != 0u64 && reader_law_draw(mut state, 4u64) == 0u64
+            if removal {
+                let gone = list.remove(mut present, reader_law_draw(mut state, list.len(present)))
+                let _ = reader_law_commit(mut hd, gone, None)
+            } else {
+                if !list.contains(present, key) {
+                    list.push(mut present, key)
+                }
+                let _ = reader_law_commit(mut hd, key, Some(1000u64 + turn))
+            }
+            reader_law_witness(mut hd, mut model, s.time)
+        } else if op == 5u64 {
+            let ticket = result.unwrap(store.checkpoint(mut hd.db))
+            result.unwrap(store.durable(mut hd.db, ticket))
+            model.head = store.version(store.snapshot(hd.db))
+        } else if op == 6u64 {
+            // Holder takeover: the next holder opens the Place the last one closed.
+            if !c.on_reader {
+                reader_law_leave(mut c)
+            }
+            reader_law_retire(take hd)
+            hd = reader_law_holder(s, rnd, tasks, false, mut model)
+        } else if op == 7u64 {
+            let _ = channel.send(rd.to, Observe)
+        } else if op == 8u64 {
+            if c.on_reader {
+                reader_law_leave(mut c)
+            }
+            reader_law_stop(take rd)
+            rd = reader_law_start(s, rnd, tasks, 3600000u64)
+        } else if op == 9u64 {
+            reader_law_read(mut c, rd, hd, model, s.time, reader_law_draw(mut state, 2u64) == 0u64)
+        } else if op == 10u64 {
+            reader_law_drain(mut c, rd, model, s.time)
+        } else {
+            reader_law_join(mut c, hd.outlet, false, model, s.time)
+        }
+    }
+    reader_law_read(mut c, rd, hd, model, s.time, true)
+    reader_law_drain(mut c, rd, model, s.time)
+    if c.from_reader < 8u64 {
+        fail("B-L1: the schedule did not deliver the reader's units to the session")
+    }
+    reader_law_leave(mut c)
+    reader_law_stop(take rd)
+    reader_law_retire(take hd)
+    fate_bucket_finish(take s)
+    Ok(())
+}
+
+// B-L3's oracle: a `Serve` to a read taken at `asked_ns` with bound `ms` holds every commit
+// that was durable before `asked_ns - ms`. `commits` pairs each holder version with the
+// virtual time its commit returned durable.
+fn reader_law_bounded(answer: ReadAnswer, asked_ns: u64, ms: u64, commits: List[(u64, u64)]) ->
+    Option[u64] {
+    let Serve(served) = answer else {
+        return None
+    }
+    let horizon = int.saturating_sub(asked_ns, ms * 1000000u64)
+    for (version, durable_ns) in commits {
+        if durable_ns < horizon && served.at.version < version {
+            fail("B-L3: a BoundedStale answer misses a commit durable before its bound")
+        }
+    }
+    Some(served.at.version)
+}
+
+@test
+fn test_bounded_stale_holds(real: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] waits {
+    // Every request takes a quarter of a virtual second, so a catch-up over many commits ends
+    // long after the head it applies was read.
+    let link_ns = 250000000u64
+    let s = fate_bucket_sim_link(tasks, real, std.sim.s3.Cut(after: 0xffffffffffffffffu64,
+        apply: false, spare: Addr(ip: V4(127, 0, 0, 2), port: 8080u16)), link_ns)
+    let mut model = ReaderLawModel(values: list.new(), head: 0u64)
+    let mut hd = reader_law_holder(s, rnd, tasks, true, mut model)
+    let mut commits: List[(u64, u64)] = list.new()
+    let rd = reader_law_start(s, rnd, tasks, 86400000u64)
+    let loose = 3600000u64
+    let asked = host.mono_ns(s.time)
+    let first = reader_law_ask(rd, s.time, Some(BoundedStale(loose)), None, 30000u64)
+    if let None = reader_law_bounded(first, asked, loose, commits) {
+        fail("B-L3: a reader within its bound did not serve")
+    }
+    for k in 1u64 .. 17u64 {
+        let version = reader_law_commit(mut hd, k, Some(k))
+        list.push(mut commits, (version, host.mono_ns(s.time)))
+    }
+    // A read past its bound makes the reader observe the head. While that catch-up is in
+    // flight, behind the reader's head request, the holder commits once more.
+    let (to, from): (Sender[ReadAnswer], Receiver[ReadAnswer]) = channel.new(1u64)
+    let began = host.mono_ns(s.time)
+    result.unwrap(channel.send(rd.to, Ask(ReadAsk(reads: Follower(loose), freshness: Some(
+        BoundedStale(1u64)), bookmark: None, deadline_ns: clock.deadline_after_ms(began,
+        120000u64), to: take to))))
+    host.sleep_until(s.time, began + link_ns / 2u64)
+    let late = reader_law_commit(mut hd, 1u64, Some(99u64))
+    let late_ns = host.mono_ns(s.time)
+    list.push(mut commits, (late, late_ns))
+    let caught = result.unwrap(channel.receive(from))
+    let _ = reader_law_bounded(caught, began, 1u64, commits)
+    // The read the law is about: taken as the catch-up ends, with a bound that reaches back
+    // past the late commit's durability but not to the catch-up's head request.
+    let taken = host.mono_ns(s.time)
+    if taken <= late_ns + 4u64 * link_ns {
+        fail("B-L3: the catch-up did not outlast the late commit")
+    }
+    let within_ms = (taken - late_ns) / 2000000u64
+    let answer = reader_law_ask(rd, s.time, Some(BoundedStale(within_ms)), None, 120000u64)
+    let _ = reader_law_bounded(answer, taken, within_ms, commits)
+    // A reader that cannot finish an observation by the read's deadline: one more commit ages
+    // past the bound, and the read allows less time than one request takes.
+    let last = reader_law_commit(mut hd, 2u64, Some(98u64))
+    list.push(mut commits, (last, host.mono_ns(s.time)))
+    host.sleep_until(s.time, host.mono_ns(s.time) + 40u64 * link_ns)
+    let cut_off = host.mono_ns(s.time)
+    let unseen = reader_law_ask(rd, s.time, Some(BoundedStale(1000u64)), None, 100u64)
+    let _ = reader_law_bounded(unseen, cut_off, 1000u64, commits)
+    reader_law_stop(take rd)
+    reader_law_retire(take hd)
+    fate_bucket_finish(take s)
+    Ok(())
+}

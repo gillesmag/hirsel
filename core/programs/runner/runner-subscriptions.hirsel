@@ -915,6 +915,23 @@ fn advance_view[G: send, H: shareable + inert + send](b: Board[G, H], newest: st
     }
 }
 
+fn rebase_routes(subs: Subscriptions) -> List[(u64, bool)] {
+    let mut ordered: List[(u64, bool)] = list.with_capacity(map.len(subs.indexed))
+    for (serial, _) in subs.indexed {
+        list.push(mut ordered, (serial, true))
+    }
+    list.sort(mut ordered, scoped fn(a: (u64, bool), right: (u64, bool)) -> Order {
+        if a.0 < right.0 {
+            Less
+        } else if a.0 > right.0 {
+            Greater
+        } else {
+            Equal
+        }
+    })
+    take ordered
+}
+
 // G2: one round from the base to the newest snapshot released.
 // `fenced` gets every session with a read-set hit, found before any sub is advanced or ended;
 // a lost diff fences them all.
@@ -927,6 +944,10 @@ fn round[G: send, H: shareable + inert + send](mut b: Board[G, H], mut fenced: F
     let version = store.version(newest)
     let hits = match affected_routes(b, newest) {
         Ok(take x) => take x,
+        // §16.1 "The re-base round": a follower's Snapshots on either side of an installed
+        // CHECKPOINT share no stamp domain. Every indexed view is hit in its read set, so
+        // each live one is run again and its rows are the difference of the two images.
+        Error(Foreign) => rebase_routes(b.subs),
         Error(problem) => {
             reset_subscriptions(mut b.subs, mut owes, version)
             let failed = read_failed(problem)

@@ -15,8 +15,16 @@ type FateBucketSim {
 }
 
 fn fate_bucket_sim(tasks: Tasks, real: Clock, cut: std.sim.s3.Cut) -> FateBucketSim {
+    fate_bucket_sim_link(tasks, real, cut, 0u64)
+}
+
+// `latency_ns` is the propagation time of every request on the simulated link.
+fn fate_bucket_sim_link(tasks: Tasks, real: Clock, cut: std.sim.s3.Cut, latency_ns: u64) ->
+    FateBucketSim {
     let address = std.net.localhost(8080u16)
-    let mut network = std.sim.net.new(std.sim.net.defaults())
+    let mut link = std.sim.net.defaults()
+    link.latency_ns = latency_ns
+    let mut network = std.sim.net.new(take link)
     let mut primary: List[Ip] = list.with_capacity(1u64)
     list.push(mut primary, address.ip)
     std.sim.net.resolve_as(mut network, "bucket.s3.test", take primary)
@@ -60,24 +68,31 @@ fn fate_bucket_options(create: bool) -> store.Opening {
     options
 }
 
-// Opens the Place through `host_name` ("s3.test" may be cut; "spare.test" never is).
-fn fate_bucket_open(s: FateBucketSim, tasks: Tasks, r: Random, host_name: String, create: bool) ->
-    Result[store.Db, store.Error] waits {
+// A client of the simulated bucket through `host_name` ("s3.test" may be cut; "spare.test"
+// never is).
+fn fate_bucket_client(endpoint: std.sim.s3.Endpoint, time: Clock, tasks: Tasks, r: Random,
+    host_name: String) -> Result[std.object.Client, store.Error] waits {
     let raw = string.into_bytes(string.from("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"))
     let key = result.unwrap(secret.seal(take raw, "kdf"))
     let credentials = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take key, "")
-    let mut endpoint = string.from("http://")
-    string.push(mut endpoint, host_name)
-    string.push(mut endpoint, ":8080")
-    let place = std.object.Bucket(endpoint: take endpoint, aws_region: "us-east-1",
+    let mut address = string.from("http://")
+    string.push(mut address, host_name)
+    string.push(mut address, ":8080")
+    let place = std.object.Bucket(endpoint: take address, aws_region: "us-east-1",
         bucket: "bucket", prefix: "", style: Virtual)
     let lane = std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
-    let due = clock.deadline_after_ms(host.mono_ns(s.time), 30000u64)
-    let client = match std.object.start_simulated(s.endpoint, tasks, take place, take credentials,
-        s.time, r, lane, due) {
-        Ok(take c) => take c,
-        Error(take e) => return Error(Remote(take e)),
+    let due = clock.deadline_after_ms(host.mono_ns(time), 30000u64)
+    match std.object.start_simulated(endpoint, tasks, take place, take credentials, time, r, lane,
+        due) {
+        Ok(take c) => Ok(take c),
+        Error(take e) => Error(Remote(take e)),
     }
+}
+
+// Opens the Place through `host_name`.
+fn fate_bucket_open(s: FateBucketSim, tasks: Tasks, r: Random, host_name: String, create: bool) ->
+    Result[store.Db, store.Error] waits {
+    let client = fate_bucket_client(s.endpoint, s.time, tasks, r, host_name)?
     let authority = store.object_authority(take client, "bucket", 30000u64)
     Ok(store.open_authority(tasks, take authority, s.time, r, fate_bucket_options(
         create)) ?=> |store.Refusal(error: take problem, ..)| take problem)

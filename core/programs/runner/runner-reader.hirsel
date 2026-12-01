@@ -1,0 +1,310 @@
+// RUNNER-SPEC §16: a reader, the serving generation of a Place over a Store follower.
+// It holds no `Db` and no `Tx`. The task that calls `run_reader` is the tail task: it owns the
+// `Follower`, releases each advance to the unchanged publisher, and answers every read with
+// what §16.2 decides for it.
+
+pub type Reads: codec + shareable + send = Primary | Follower(u64)
+
+pub type Freshness: codec + send = Primary | AtLeast(store.Position) | BoundedStale(u64)
+
+pub type Server: codec + send = Holder | Reader
+
+pub type ReadServed: codec + send {
+    at: store.Position,
+    by: Server,
+    age_ms: u64
+}
+
+// `poll_ms` is the interval of §16.1 step 1. `wait_ms` is the interval between head
+// observations while an `AtLeast` or bookmark wait is parked. `op_ms` bounds one observation.
+pub type ReaderConfig: send {
+    poll_ms: u64,
+    wait_ms: u64,
+    op_ms: u64
+}
+
+// What the reader decides for one read (§16.2). `Forward` is a read a reader never serves.
+// `Behind` carries the reader's applied position: the read is forwarded, and refused with
+// that position when no holder is reachable. `Reset` answers a bookmark or an `AtLeast` of
+// another store or branch (R2).
+pub type ReadAnswer: send = Serve(ReadServed) | Forward | Behind(store.Position) | Reset
+
+// One read, asked before its Subscribe is sent to the reader's publisher. `reads` is the
+// entry's declaration, `bookmark` the session's (§16.3), and `deadline_ns` is on the
+// reader's monotonic clock.
+pub type ReadAsk: send {
+    reads: Reads,
+    freshness: Option[Freshness],
+    bookmark: Option[store.Position],
+    deadline_ns: u64,
+    to: Sender[ReadAnswer]
+}
+
+// `Observe` is the hint of §16.5: it carries no authority and costs one `fresh`.
+pub type TailInput: send = Ask(ReadAsk) | Observe | TailClose
+
+pub type ReaderError: send = Follow(store.Error) | Registered(RegisterError) | Publisher
+
+type ParkedRead {
+    version: u64,
+    bound_ms: u64,
+    deadline_ns: u64,
+    to: Sender[ReadAnswer]
+}
+
+type Tail {
+    f: store.Follower,
+    trunk: store.Branch,
+    out: PublisherPost,
+    clock: Clock,
+    config: ReaderConfig,
+    // §16.4 `t_obs`: the start of the last `fresh` whose result is applied and released.
+    observed_ns: u64,
+    released: u64,
+    waiting: List[ParkedRead],
+    stopped: Option[store.Error]
+}
+
+fn tail_applied(t: Tail) -> store.Position {
+    match store.applied(t.f, t.trunk) {
+        Ok(p) => p,
+        Error(_) => fail("runner: a reader lost its main branch"),
+    }
+}
+
+// A follower that cannot advance again: the reader withdraws (§16.1).
+fn tail_lost(problem: store.Error) -> bool {
+    match problem {
+        Reclaimed(_) => true,
+        Retired => true,
+        Foreign => true,
+        Gone(_) => true,
+        Full(_) => true,
+        _ => false,
+    }
+}
+
+// §16.1 step 2: an advance is pushed to the publisher as the head pushes a durable release.
+fn tail_release(mut t: Tail, take snapshot: store.Snapshot) -> bool waits {
+    let version = store.version(snapshot)
+    if version <= t.released {
+        return true
+    }
+    if let Error(_) = send_input(t.out, Released(Release(version: Some(version), snapshot: Some(
+        take snapshot), answers: list.new()))) {
+        return false
+    }
+    t.released = version
+    true
+}
+
+// One head observation. `t_obs` moves only when the result is applied and released, and it
+// moves to the time the call began (§16.4).
+fn tail_observe(mut t: Tail, deadline_ns: u64) waits {
+    let began = host.mono_ns(t.clock)
+    let due = order.min(deadline_ns, clock.deadline_after_ms(began, t.config.op_ms))
+    match store.fresh(mut t.f, due) {
+        Ok(take snapshot) => {
+            if tail_release(mut t, take snapshot) {
+                t.observed_ns = began
+            } else {
+                t.stopped = Some(Retired)
+            }
+        },
+        Error(take problem) => {
+            if tail_lost(problem) {
+                t.stopped = Some(take problem)
+            }
+        },
+    }
+}
+
+fn tail_age_ms(t: Tail) -> u64 {
+    int.saturating_sub(host.mono_ns(t.clock), t.observed_ns) / 1000000u64
+}
+
+fn tail_within(t: Tail, bound_ms: u64) -> bool {
+    int.saturating_sub(host.mono_ns(t.clock), t.observed_ns) <= int.saturating_mul(bound_ms,
+        1000000u64)
+}
+
+// A read whose position is applied: the bound is checked at the moment the read is taken, and
+// a reader past it observes the head once and decides again.
+fn tail_serve(mut t: Tail, bound_ms: u64, deadline_ns: u64) -> ReadAnswer waits {
+    if !tail_within(t, bound_ms) {
+        tail_observe(mut t, deadline_ns)
+        if !tail_within(t, bound_ms) {
+            return Behind(tail_applied(t))
+        }
+    }
+    Serve(ReadServed(at: tail_applied(t), by: Reader, age_ms: tail_age_ms(t)))
+}
+
+fn same_line(here: store.Position, p: store.Position) -> bool {
+    here.store.hi == p.store.hi && here.store.lo == p.store.lo && here.branch == p.branch
+}
+
+fn tail_ask(mut t: Tail, take ask: ReadAsk) waits {
+    let ReadAsk(reads: reads, freshness: take freshness, bookmark: take bookmark,
+        deadline_ns: deadline_ns, to: take to) = take ask
+    let Follower(max_stale_ms) = reads else {
+        let _ = channel.try_send(to, Forward)
+        return
+    }
+    let here = tail_applied(t)
+    let mut bound_ms = max_stale_ms
+    let mut wanted = 0u64
+    if let Some(mark) = bookmark {
+        if !same_line(here, mark) {
+            let _ = channel.try_send(to, Reset)
+            return
+        }
+        wanted = mark.version
+    }
+    match freshness {
+        Some(Primary) => {
+            let _ = channel.try_send(to, Forward)
+            return
+        },
+        Some(AtLeast(p)) => {
+            if !same_line(here, p) {
+                let _ = channel.try_send(to, Reset)
+                return
+            }
+            wanted = order.max(wanted, p.version)
+        },
+        Some(BoundedStale(ms)) => {
+            bound_ms = order.min(ms, max_stale_ms)
+        },
+        None => (),
+    }
+    if here.version < wanted {
+        tail_observe(mut t, deadline_ns)
+        if tail_applied(t).version < wanted {
+            if host.mono_ns(t.clock) >= deadline_ns || !none(t.stopped) {
+                let _ = channel.try_send(to, Behind(tail_applied(t)))
+            } else {
+                list.push(mut t.waiting, ParkedRead(version: wanted, bound_ms, deadline_ns,
+                    to: take to))
+            }
+            return
+        }
+    }
+    let answer = tail_serve(mut t, bound_ms, deadline_ns)
+    let _ = channel.try_send(to, take answer)
+}
+
+// Every parked wait the applied position reached is served, and every one past its deadline
+// is answered `Behind(applied)`.
+fn tail_settle(mut t: Tail) waits {
+    let mut i = 0u64
+    while i < list.len(t.waiting) {
+        let reached = tail_applied(t).version >= t.waiting[i].version
+        let late = host.mono_ns(t.clock) >= t.waiting[i].deadline_ns || !none(t.stopped)
+        if !reached && !late {
+            i += 1u64
+            continue
+        }
+        let ParkedRead(bound_ms: bound_ms, deadline_ns: deadline_ns, to: take to, ..) = list.remove(
+            mut t.waiting, i)
+        let answer = if reached {
+            tail_serve(mut t, bound_ms, deadline_ns)
+        } else {
+            Behind(tail_applied(t))
+        }
+        let _ = channel.try_send(to, take answer)
+    }
+}
+
+fn tail_run(mut t: Tail, inbox: Receiver[TailInput]) waits {
+    let mut poll = clock.deadline_after_ms(host.mono_ns(t.clock), t.config.poll_ms)
+    loop {
+        if !none(t.stopped) {
+            tail_settle(mut t)
+            return
+        }
+        let mut wake = poll
+        if list.len(t.waiting) != 0u64 {
+            wake = order.min(wake, clock.deadline_after_ms(host.mono_ns(t.clock),
+                t.config.wait_ms))
+        }
+        let observe = match channel.receive_until(inbox, At(t.clock, wake)) {
+            Ok(Ask(take ask)) => {
+                tail_ask(mut t, take ask)
+                false
+            },
+            Ok(Observe) => true,
+            Ok(TailClose) => return,
+            Error(Closed) => return,
+            Error(Empty) => true,
+        }
+        if observe {
+            let began = host.mono_ns(t.clock)
+            tail_observe(mut t, clock.deadline_after_ms(began, t.config.op_ms))
+            poll = clock.deadline_after_ms(host.mono_ns(t.clock), t.config.poll_ms)
+        }
+        tail_settle(mut t)
+    }
+}
+
+fn reader_publisher[G: send, H: shareable + inert + send](f: store.Follower,
+    take at: store.Snapshot, place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    n_place: u64, take shared: Arc[H], take mail: Mailbox, tasks: Tasks, n_publisher: u64) ->
+    Result[(PublisherPost, Task[()]), ReaderError] waits {
+    let Mailbox(to: take out, from: take from, rounds: take rounds) = take mail
+    let (ready, readied): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
+        channel.new(1u64)
+    let p = Publish(registration: LocalRegistration(placing_at(place, n_place)),
+        staging: n_publisher / 2u64, h: take shared, read_handle: (store.follower_reader(f,
+        store.VALUE_LIMIT + 1048576u64) ?=> Follow), base: RowsAt(take at), from: take from,
+        rounds: take rounds, ready: take ready, generations: None)
+    let funded = publisher_bytes(n_place, n_publisher) ?=> |e| Registered(Full(e))
+    let publishing = task.spawn(tasks, bytes funded, take p, publish)
+    match channel.receive(readied) {
+        Ok(None) => Ok((take out, take publishing)),
+        Ok(Some(take e)) => {
+            let _ = task.join(take publishing)
+            Error(Registered(take e))
+        },
+        Error(_) => {
+            let _ = task.join(take publishing)
+            Error(Publisher)
+        },
+    }
+}
+
+// Runs a reader in the calling task until `TailClose`, the inbox closing, or the follower
+// being lost. The first observation is taken before any read is answered, so a reader that
+// answers has caught up once (§16.1). The publisher ends with the tail, and its sessions end
+// with it: a reader that cannot observe the head serves nothing.
+pub fn run_reader[G: send, H: shareable + inert + send](take f: store.Follower, place: StaticFn[fn(
+    mut Registry[G, H]) -> Result[(), RegisterError]], n_place: u64, schema: StaticFn[fn(
+    mut store.Declare) -> Result[H, store.Error]], take inbox: Receiver[TailInput],
+    take mail: Mailbox, c: Clock, tasks: Tasks, n_publisher: u64, config: ReaderConfig) -> Result[
+    (), ReaderError] waits {
+    let mut follower = take f
+    let began = host.mono_ns(c)
+    let first = store.fresh(mut follower, clock.deadline_after_ms(began,
+        config.op_ms)) ?=> Follow
+    let Some(trunk) = store.follower_branch(follower, "main") else {
+        return Error(Follow(Missing("main")))
+    }
+    let h = {
+        let mut declaration = store.declare_follower(follower)
+        let made = (code.callable(schema))(mut declaration) ?=> Follow
+        store.seal_follower(follower, take declaration) ?=> Follow
+        take made
+    }
+    let released = store.version(first)
+    let (out, publishing) = reader_publisher(follower, take first, place, n_place, arc.new(take h),
+        take mail, tasks, n_publisher)?
+    let mut t = Tail(f: take follower, trunk: trunk, out: take out, clock: c, config: clone(config),
+        observed_ns: began, released, waiting: list.new(), stopped: None)
+    tail_run(mut t, inbox)
+    let _ = send_input(t.out, Halt)
+    let _ = task.join(take publishing)
+    match replace(mut t.stopped, None) {
+        Some(take problem) => Error(Follow(take problem)),
+        None => Ok(()),
+    }
+}
