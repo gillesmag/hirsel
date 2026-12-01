@@ -282,23 +282,37 @@ fn av1_paced_offer() -> Bytes {
     take b
 }
 
-// What browser `i` got on `ssrc` since `start` of the captured AV1 `packets`.
+// What browser `i` got on `ssrc` since `start` of the captured AV1 `packets`. These
+// legs have no RTX, so a probe cluster (RTC-6) pads on the media SSRC, each padding
+// packet taking the stream's next number (RTP-11 `pad`). A padding-only packet (RFC
+// 3550 section 5.1: the P bit and no payload before the pad count) is not media and
+// is left out, and each media number after it is given less the padding before it,
+// so media and padding together must run without a gap or a repeat.
 fn av1_taken(h: Hall, i: u64, ssrc: u32, start: u64, packets: List[Bytes]) -> Taken {
     let mut t = nothing_taken()
+    let mut pads = 0u16
     for s in list.slice(h.seen, start, list.len(h.seen)) {
         if s.to != h.peers[i].c.at || s.kind != KIND_RTP || s.ssrc != ssrc {
             continue
         }
-        let g = got_of(s)
+        let mut g = got_of(s)
+        if ext_value(g, 5, TransportSeq) == None {
+            fail("an AV1 leg's packet carries no transport number, so it was not paced")
+        }
+        if g.h.padded {
+            let count: u64 = int.widen(g.pkt[list.len(g.pkt) - 1])
+            if g.h.end + count == list.len(g.pkt) {
+                pads += 1
+                continue
+            }
+        }
+        g.h.seq = int.wrapping_sub(g.h.seq, pads)
         let body = payload_of(g)
         let mut k = 999u64
         for j in 0u64 .. list.len(packets) {
             if same(body, body_of(packets[j])) {
                 k = j
             }
-        }
-        if ext_value(g, 5, TransportSeq) == None {
-            fail("an AV1 leg's packet carries no transport number, so it was not paced")
         }
         list.push(mut t.got, k)
         list.push(mut t.heads, g.h)
@@ -345,7 +359,8 @@ fn av1_units_run(net: Net, clock: Clock) waits {
     }
     // One packet each 20 ms, the capture's own pacing: about 350 kbit/s, above these
     // legs' 300 kbit/s starting estimate once the first 1 s window closes. A leg's
-    // lowest step is always granted (RTC-6), so every leg keeps forwarding.
+    // lowest step is always granted (RTC-6), so every leg keeps forwarding, and the
+    // S2T2 leg, short of its target from then on, is probed with padding.
     let start = list.len(h.seen)
     for k in 0u64 .. list.len(packets) {
         let mut b: Bytes = list.with_capacity(1500)

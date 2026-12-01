@@ -198,7 +198,7 @@ async function check(name, fn) {
 // Two pages, each publishing Opus and three-encoding VP8 and subscribing to the other's.
 async function pair(kinds, relay) {
   const [a, b] = [await page(kinds[0], `${kinds[0]}-a`), await page(kinds[1], `${kinds[1]}-b`)];
-  const o = {peers: 2, audio: true, video: true, relay, turn: `127.0.0.1:${turnPort}`};
+  const o = {audio: true, video: true, relay, turn: `127.0.0.1:${turnPort}`};
   await Promise.all([a.start(o), b.start(o)]);
   if (process.env.N1_SDP) for (const x of [a, b]) {
     const st = await x.state();
@@ -373,7 +373,7 @@ async function scenarioAudioForward(subscriberKind) {
       const quiet = await page('firefox', 'quiet');
       const sub = await page(subscriberKind, `${subscriberKind}-listener`);
       pages.push(loud, quiet, sub);
-      const all = {peers: 3, turn: `127.0.0.1:${turnPort}`};
+      const all = {turn: `127.0.0.1:${turnPort}`};
       await Promise.all([
         loud.start({...all, audio: true, level: 0.8}),
         quiet.start({...all, audio: true, level: 0}),

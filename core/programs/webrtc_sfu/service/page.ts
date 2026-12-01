@@ -12,8 +12,6 @@ const enc = new TextEncoder();
 const dec = new TextDecoder();
 
 export interface Start {
-  // Peers (the service and other browsers) to wait for before offering.
-  peers: number;
   // 'udp' or 'tcp' for a relay-only session over TURN on that transport; absent for direct.
   relay?: 'udp' | 'tcp';
   turn?: string;
@@ -236,8 +234,8 @@ async function start(o: Start) {
       note(`room ended ${JSON.stringify(unit.reason, (_, v) => typeof v === 'bigint' ? String(v) : v)}`);
     }
   });
-  await until(() => room.self !== undefined && room.peers().size >= o.peers + 1 && servers !== undefined, 20000, 'the room and Servers');
-  note(`self ${room.self}, service ${service}, ${room.peers().size} peers`);
+  await until(() => room.self !== undefined && servers !== undefined, 20000, 'the room and Servers');
+  note(`self ${room.self}, service ${service}`);
   const config: RTCConfiguration = {bundlePolicy: 'max-bundle', rtcpMuxPolicy: 'require'};
   if (o.relay) {
     config.iceServers = [{urls: `turn:${o.turn}?transport=${o.relay}`, ...servers!}];
@@ -426,7 +424,7 @@ function state() {
 // By hand: Join publishes a tone and the camera and subscribes to every publication.
 document.querySelector('#join')?.addEventListener('click', async () => {
   const relay = (document.querySelector('#relay') as HTMLSelectElement).value as '' | 'udp' | 'tcp';
-  await start({peers: 1, audio: true, video: true, relay: relay || undefined,
+  await start({audio: true, video: true, relay: relay || undefined,
     turn: `${location.hostname}:${(document.querySelector('#turn') as HTMLInputElement).value}`});
   setInterval(() => {
     for (const p of published) {

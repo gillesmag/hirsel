@@ -664,9 +664,11 @@ fn av1_leg(seen: List[Got], want: Bytes) -> bool {
 /// L3T3 descriptors (d210b4d4): its structure gives decode target d the pair
 /// (d / 3, d % 3), and a frame is needed by d when its template's indication for d
 /// is not Absent. Layer(0, 0, 0) is d0 and gets only keyframe 370; (1, 1) is d4;
-/// (2, 2) is d8 and gets every frame; (1, 255) is the greatest pair at or below,
-/// d5. The reversed structure at keyframe 379 moves (0, 0) to d'8, (1, 2) to d'3 and
-/// (2, 2) to d'0: every leg takes the keyframe, then frame 380 (S1T0) goes to all but
+/// (2, 2) is d8; (1, 255) is the greatest pair at or below, d5. The captured frames
+/// from 371 on carry active_decode_targets 0x40 0xfc, nine bits 000111111: d6 to d8
+/// are off, so (2, 2) falls to the greatest active target at or below it, d5, and
+/// takes none of the S2 frames 372, 375 and 378 that follow. The reversed structure at keyframe 379 moves (0, 0) to d'8, (1, 2) to d'3 and
+/// (2, 2) to d'0 with every target active again: every leg takes the keyframe, then frame 380 (S1T0) goes to all but
 /// (0, 0) and frame 381 (S2T0) only to (2, 2).
 /// The AV1 payloads are hand-built aggregation headers, not captured.
 @test
@@ -725,8 +727,8 @@ fn router_maps_av1_targets() -> Result[(), router.RouterError] {
     if !av1_leg(seen_b, b"\x00\x01\x02\x08\x09\x0b\x0c") {
         fail("the S1T1 leg got another set of frames than decode target 4 needs")
     }
-    if !av1_leg(seen_c, b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d") {
-        fail("the S2T2 leg lost a frame")
+    if !av1_leg(seen_c, b"\x00\x01\x02\x04\x05\x06\x08\x09\x0b\x0c\x0d") {
+        fail("the S2T2 leg did not follow the active decode targets")
     }
     if !av1_leg(seen_d, b"\x00\x01\x02\x04\x05\x06\x08\x09\x0b\x0c") {
         fail("Layer(0, 1, 255) is not the greatest decode target at or below it")

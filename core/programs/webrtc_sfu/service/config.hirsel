@@ -2,6 +2,10 @@
 // connections and the SFU's media admissions from its launch plan.
 pub const WIRE_PEERS: u32 = int.narrow(runner.WIRE_OWNER_LIMIT)
 
+// The room's public seats: the service's one `Join` membership (RTC-8). Clients are seated
+// as `Spoke`, up to `WIRE_PEERS`.
+pub const SERVICE_SEATS: u32 = 1u32
+
 pub const ROOM_ARG_BYTES: u64 = 4u64
 
 pub type Config {
@@ -45,7 +49,7 @@ type Settings {
 
 fn address(name: String, value: String) -> Result[Addr, ConfigError] {
     match std.net.parse_addr(value) {
-        Ok(address) => Ok(address),
+        Ok(at) => Ok(at),
         Error(_) => Error(InvalidAddress(string.from(name))),
     }
 }
@@ -141,8 +145,8 @@ fn plan(s: Settings, take origin: std.http_origin.OriginPolicy) -> Result[Config
     let participants: u64 = int.widen(s.participants)
     let owners = rooms * (2u64 * participants + 1u64)
     let Some(relay_bytes) = runner.room_relay_bytes(runner.wire_defaults(0u64,
-        std.http_origin.native_origin()).room_policy, owners, int.widen(s.rooms), WIRE_PEERS, 0u32,
-        ROOM_ARG_BYTES) else {
+        std.http_origin.native_origin()).room_policy, owners, int.widen(s.rooms), SERVICE_SEATS,
+        WIRE_PEERS, ROOM_ARG_BYTES) else {
         return Error(OwnerLimit)
     }
     let Some(last) = int.checked_add(s.media.port, s.units - 1u16) else {
