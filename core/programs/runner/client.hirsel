@@ -59,7 +59,7 @@ pub type CallError: send = Deadline(u64) | Closed | Protocol(String) | WindowRef
     | LocallyUnknown | Unsettled(Pending) | Decode(std.codec.DecodeError) | Full(Capacity)
     | ConnectDenied | ConnectUnavailable(Option[u16]) | PeerClosed(u16) | Unbound(Option[u16])
     | CallerChanged | SubjectTooLong(u64, u64) | Underfunded(WorkerShortage) | BindingRevoked
-    | Backlog(u64)
+    | Backlog(u64) | SubscriptionEnded(runner.Outcome)
 
 // A sent recovered transact call whose reply a bound Caller still owes (RUNNER-SPEC §3 "Native
 // call liveness"). `settle` re-sends exactly these bytes at this position.
@@ -172,6 +172,8 @@ pub opaque type Client {
     next_sub: u32,
     subs: Map[u32, Sub],
     handles: Map[u32, u32],
+    // The Ended outcome of a subscription the place ended, kept until `unsubscribe`.
+    ended: Map[u32, runner.Outcome],
     event_mode: bool,
     version: u64,
     clock: Clock,
@@ -377,9 +379,9 @@ fn new_client(tasks: Tasks, take d: wire_client.Destination, keys: List[Bytes],
     Ok(Client(conn: Some(take conn), mailbox: None, sig: take sig, pending_wake: false,
         expired: false, last_close_code: close_code, tasks, destination: take d, auth: take auth,
         caller: take caller, keys: clone(keys), stream, next_p, next_local: 0u64, next_sub: 0u32,
-        subs: map.new(), handles: map.new(), event_mode: false, version: 0u64, clock, window,
-        head: None, queue: deque.new(), landed: deque.new(), held: None, note: None, noting: Some(
-        take noting)))
+        subs: map.new(), handles: map.new(), ended: map.new(), event_mode: false, version: 0u64,
+        clock, window, head: None, queue: deque.new(), landed: deque.new(), held: None, note: None,
+        noting: Some(take noting)))
 }
 
 pub fn last_close_code(c: Client) -> Option[u16] {
@@ -629,9 +631,10 @@ fn step(mut c: Client, take f: runner.Frame, want: Awaited, visit: EventVisitor)
             visit_events(c, version, take events, visit)
             return Ok(take reply)
         },
-        Ended(wire_id, _) => {
+        Ended(wire_id, take why) => {
             if let Some(sub) = map.remove(mut c.handles, wire_id) {
                 let _ = map.remove(mut c.subs, sub)
+                map.insert(mut c.ended, sub, take why)
             }
         },
         Reset(version, take done, take local) => {
@@ -1220,10 +1223,19 @@ fn replied[A, R](e: Callee[A, R], take outcome: runner.Outcome, version: u64) ->
     Ok(Replied(answer: take answer, version))
 }
 
+// A subscription the client no longer holds: the place's Ended outcome, a refusal by name
+// such as Budget's Room, or Closed when the connection lost it.
+fn gone(c: Client, sub: u32) -> CallError {
+    match map.get(c.ended, sub) {
+        Some(why) => SubscriptionEnded(clone(why)),
+        None => Closed,
+    }
+}
+
 // Whether `sub` holds an image and, given `after`, a Batch after that version changed it.
 fn opened(c: Client, sub: u32, after: Option[u64]) -> Result[bool, CallError] {
     let Some(s) = map.get(c.subs, sub) else {
-        return Error(Closed)
+        return Error(gone(c, sub))
     }
     Ok(s.value != None && match after {
         Some(v) => s.changed_at > v,
@@ -1291,6 +1303,7 @@ fn subscribe_visiting[A: codec, R](mut c: Client, e: Callee[A, R], take a: A, wi
 
 pub fn unsubscribe[R](mut c: Client, handle: Subscription[R]) -> () waits {
     let sub = handle.id
+    let _ = map.remove(mut c.ended, sub)
     {
         let Some(s) = map.get(c.subs, sub) else {
             return
@@ -1309,7 +1322,7 @@ pub fn unsubscribe[R](mut c: Client, handle: Subscription[R]) -> () waits {
 pub fn current[R](c: Client, handle: Subscription[R], version: u64) -> Result[Option[Seen[R]],
     CallError] {
     let Some(s) = map.get(c.subs, handle.id) else {
-        return Error(Closed)
+        return Error(gone(c, handle.id))
     }
     if c.keys[int.widen(s.slot)] != handle.key {
         return Error(Protocol("entry does not match subscription"))
@@ -1339,8 +1352,8 @@ pub fn current[R](c: Client, handle: Subscription[R], version: u64) -> Result[Op
 /// value, or slot rows. A Batch that changes only other subscriptions does not end the wait. It
 /// returns the image as of the last Batch applied, so the next wait passes `Seen.version` as
 /// `after`. A change already applied when the call starts returns at once. The resubscribe after a
-/// reconnect sends a `Complete`, which counts as a change. `Ended` gives `Closed`; `within_ms`
-/// passing gives `Deadline(within_ms)`.
+/// reconnect sends a `Complete`, which counts as a change. `Ended` gives `SubscriptionEnded` with
+/// the place's outcome; `within_ms` passing gives `Deadline(within_ms)`.
 pub fn changed[R](mut c: Client, sub: Subscription[R], after: u64, within_ms: u64) -> Result[Seen[
     R], CallError] waits {
     wait_until(mut c, sub.id, Some(after), within_ms, ignore_event)?

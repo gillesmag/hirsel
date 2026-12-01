@@ -6,6 +6,7 @@ pub type FixtureError: send = Start(runner.StartError) | Deadline(u64) | Full(Ca
 // (RUNNER-SPEC §3.1); nothing was sent and the connection stays open.
 pub type CallError: send = Deadline(u64) | Closed | Protocol(String) | Decode(std.codec.DecodeError)
     | CallerChanged | Full(Capacity) | Underfunded(client.WorkerShortage) | WindowRefused(u32, u32)
+    | SubscriptionEnded(runner.Outcome)
 
 pub type Answer[R] = Returned(R) | Failed(runner.Fault) | Refused(runner.Refusal) | Abandoned
 
@@ -63,7 +64,8 @@ pub opaque type Fixture {
 type Sub: send {
     id: u32,
     ready: bool,
-    ended: bool,
+    // The place's Ended outcome for this subscription.
+    ended: Option[runner.Outcome],
     rows: List[runner.SubRow]
 }
 
@@ -502,9 +504,9 @@ fn apply(mut c: Client, version: u64, groups: List[runner.Group]) {
     c.version = version
 }
 
-fn end_sub(mut c: Client, id: u32) {
+fn end_sub(mut c: Client, id: u32, take why: runner.Outcome) {
     if let Some(at) = find_sub(c.subs, id) {
-        c.subs[at].ended = true
+        c.subs[at].ended = Some(take why)
     }
 }
 
@@ -528,8 +530,8 @@ fn step(mut c: Client, want: Option[u64]) -> Step waits {
             }
             Applied
         },
-        Got(Ended(sub, _)) => {
-            end_sub(mut c, sub);
+        Got(Ended(sub, take why)) => {
+            end_sub(mut c, sub, take why);
             Applied
         },
         Got(Reset(_, _, _)) => Bad("Reset"),
@@ -610,8 +612,8 @@ fn met(c: Client, goal: Goal) -> Option[Result[(), CallError]] {
         Opened(at) => (at, 0u64),
         Reached(at, version) => (at, version)
     }
-    if c.subs[at].ended {
-        Some(Error(Closed))
+    if let Some(why) = view c.subs[at].ended {
+        Some(Error(SubscriptionEnded(clone(why))))
     } else if c.subs[at].ready && c.version >= version {
         Some(Ok(()))
     } else {
@@ -661,7 +663,7 @@ pub fn subscribe[A: codec, R](mut c: Client, e: ViewEntry[A, R], take a: A, with
     let arg = encoded(e.args, a)?
     let id = c.next_sub
     c.next_sub += 1u32
-    list.push(mut c.subs, Sub(id: id, ready: false, ended: false, rows: list.new()))
+    list.push(mut c.subs, Sub(id: id, ready: false, ended: None, rows: list.new()))
     if let Error(_) = channel.send(c.conn.to, Send(Subscribe(id, slot, take arg, None))) {
         return Error(Closed)
     }

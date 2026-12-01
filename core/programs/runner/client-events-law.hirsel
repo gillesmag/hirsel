@@ -255,6 +255,7 @@ fn changed_rows(take key: Bytes, take value: Bytes) -> List[runner.Row] {
 }
 
 // Opens A and B at version 1. Once the client waits, version 2 changes only B and version 3 A.
+// A third Subscribe is Ended, refused for a view larger than the session's read-set ledger.
 fn changed_peer(take seed: ChangedPeer) waits {
     let config = std.wsock.defaults(std.http_origin.native_origin())
     let pool = result.unwrap(std.wsock.pending(config))
@@ -297,9 +298,18 @@ fn changed_peer(take seed: ChangedPeer) waits {
     list.push(mut only_a, Delta(ids[0u64], None, changed_rows(b"K", b"a3"), list.new()))
     event_client_send(mut outgoing, mut output, seed.clock, Batch(3u64, take only_a, list.new(),
         list.new()))
+    let Subscribe(over, 0u32, _, None) = result.unwrap(wire_client.receive(mut incoming,
+        mut outgoing, mut output, seed.clock, Never)) else {
+        fail("expected the third Subscribe")
+    }
+    event_client_send(mut outgoing, mut output, seed.clock, Ended(over, Refused(Budget(runner.Room(
+        requested: 1048600u64, available: 1048576u64)))))
 }
 
 // A wait on A sleeps through a Batch that changes only B and returns A's rows from the next one.
+// A subscription the place ends returns its outcome: a view over the session's ledger is refused
+// by name with its size and the room, not a bare Closed. Mutant: the client drops Ended's outcome
+// (the subscribe answers Closed).
 @test
 fn changed_waits_for_its_own_subscription(clock: Clock, random: Random, tasks: Tasks) -> Result[(),
     ()] waits {
@@ -321,6 +331,11 @@ fn changed_waits_for_its_own_subscription(clock: Clock, random: Random, tasks: T
     }
     if option.unwrap(result.unwrap(current(connected, b, 3u64))).rows[0u64].value != Some(b"b2") {
         fail("B lost its change")
+    }
+    match subscribe(mut connected, query, 3u8, 2000u64) {
+        Error(SubscriptionEnded(Refused(Budget(room)))) if room.requested == 1048600u64 &&
+            room.available == 1048576u64 => (),
+        _ => fail("a view over the session ledger did not end with its Budget refusal"),
     }
     close(take connected)
     result.unwrap(task.join(take peer))

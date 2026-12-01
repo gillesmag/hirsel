@@ -213,6 +213,11 @@ pub fn settle(mut tx: store.Tx, dir: directory.Directory, ack: Ack) -> Result[()
 - **The grant names classes by directory.** `Grant.classes` maps a directory name to the
   `Places` of its class. A job for a directory the grant does not name answers
   `Refused(Denied)` and calls nothing.
+- **Only the granted entry holds `Places`.** A Place gets authority only through a
+  granted entry's mint, so the Hub's mint gives the `Grant` to the entry `worker` names,
+  and `drive` and `census` run there. A transact or query entry never holds `Places`:
+  `stage` and `repair` only write jobs, and a Hub that wants a `census` before `repair`
+  runs it in a granted entry and passes the keys on.
 - **`Ensure`** calls `places.ensure(p, key, seed)` with the seed of TEN-6. `Created` and
   `Exists` both answer `Reached(reach)`. **`Remove`** calls `places.remove(p, key)` and
   answers `Removed`. A refusal answers `Refused(r)`.

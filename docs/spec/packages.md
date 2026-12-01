@@ -1331,6 +1331,12 @@ path from an export of B to the operation (`authority exceeded`, section 9). A t
 binding has no list and is not checked: the toolchain is trusted as a whole. `core` and `std`
 are in every closure and are not rows.
 
+The list belongs to a binding, not to an export. A member that imports only B's types or entry
+descriptors still binds all of B, so every root of B counts and B's whole reach is checked
+against that member's row. A package whose descriptors are imported by consumers that should not
+grant its authority keeps them in a package of their own, which the authority-holding package
+and its consumers both bind.
+
 A row's list is not part of `C` (section 1), so a published package's root says nothing about
 any consumer's ceiling, and changing a list changes no root and no key of section 10. The
 check's result is recomputed from the checked program, which those keys already cover.
