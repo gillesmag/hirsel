@@ -20,6 +20,7 @@ pub(crate) fn run(
     caps: Caps,
     diagnostics_limit: usize,
     cancelled: &AtomicBool,
+    images: bool,
     write: impl FnOnce(&mut BufWriter<&mut ChildStdin>) -> std::io::Result<()> + Send,
 ) -> Result<Reply, Refusal> {
     run_with(
@@ -31,6 +32,7 @@ pub(crate) fn run(
         write,
         true,
         0,
+        images,
     )
 }
 
@@ -54,6 +56,7 @@ pub(crate) fn run_module(
         write,
         false,
         input_bytes,
+        false,
     )
 }
 
@@ -66,6 +69,7 @@ fn run_with(
     write: impl FnOnce(&mut BufWriter<&mut ChildStdin>) -> std::io::Result<()> + Send,
     confine_registry: bool,
     input_bytes: u64,
+    images: bool,
 ) -> Result<Reply, Refusal> {
     if cancelled.load(Ordering::Acquire) {
         return Err(unavailable("cancelled"));
@@ -74,11 +78,12 @@ fn run_with(
 
     // 2. Create private per-job scratch directory (removed on drop; zero bytes
     //    persist on refusal).
-    let job = Job(service.scratch.join(format!(
+    let name = format!(
         "worker-{}-{}",
         std::process::id(),
         service.jobs.fetch_add(1, Ordering::Relaxed)
-    )));
+    );
+    let job = Job(service.scratch.join(&name));
     let runtime = job.0.join("run");
     let cache = job.0.join("cache");
     let data = job.0.join("data");
@@ -91,12 +96,21 @@ fn run_with(
         Ok(())
     };
     setup().map_err(unavailable)?;
+    // The package images this worker may read, and where it stages its own.
+    let staging = if images {
+        service.stage(&name).map_err(unavailable)?
+    } else {
+        None
+    };
 
     // 3. Prepare OS confinement before spawning; fail closed with Unavailable if
     //    confinement or resource caps cannot be enforced on this host.
     let spec = host::ConfinementSpec {
         worker: &service.worker,
         scratch: &job.0,
+        images: staging
+            .as_ref()
+            .map(|staging| (staging.accepted.as_path(), staging.staged.as_path())),
         cpu_seconds: caps.cpu_seconds,
         memory_bytes: caps.memory_bytes,
         file_bytes: caps.output_bytes.saturating_add(1),
@@ -130,6 +144,11 @@ fn run_with(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
+    if let Some(staging) = &staging {
+        command
+            .env(crate::check_library::wire::IMAGES_ENV, &staging.accepted)
+            .env(crate::check_library::wire::STAGING_ENV, &staging.staged);
+    }
     if confinement.is_none()
         && let Some(path) = std::env::var_os(crate::grant::module::METRICS)
     {
@@ -240,6 +259,10 @@ fn run_with(
     }
     if cancelled.load(Ordering::Acquire) {
         return Err(unavailable("cancelled"));
+    }
+    // An accepted or rejected head leaves complete images of what it checked.
+    if let (Some(staging), Some(0 | 1)) = (&staging, status.code()) {
+        service.promote(staging);
     }
     Ok(Reply {
         status,

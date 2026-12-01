@@ -604,6 +604,18 @@ Registry binds this `u64` at registry startup. Positive bytes. Expanded bytes ac
 
 Registry binds this `u64` at registry startup. Positive count through 4294967295, including the head package. Defaults to 4096.
 
+<a id="host-registry-check-images"></a>
+
+## `host.registry.check.images`
+
+Registry binds this `String` at registry startup. Absolute path of the directory the compiler designation keeps its checked package images in. The service account must own it. Unset keeps the images in the designation's private directory, which is removed when the service exits.
+
+<a id="host-registry-check-image-bytes"></a>
+
+## `host.registry.check.image_bytes`
+
+Registry binds this `u64` at registry startup. Bytes. The most the checked package images may hold together. Images the toolchain shipped are not counted. Zero keeps none. Defaults to 1073741824.
+
 <a id="host-compiler-workers"></a>
 
 ## `host.compiler.workers`

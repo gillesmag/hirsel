@@ -21,6 +21,7 @@ pub type Pair[I: integer] {
 }
 pub fn sum[I: integer](p: Pair[I]) -> I { p.left + p.right }
 pub fn base() -> u64 { 40u64 }
+pub const STEP: u64 = 2
 pub fn now(c: Clock) -> u64 { host.wall_ms(c) }
 fn hidden() -> u64 { 1u64 }
 "#,
@@ -33,7 +34,9 @@ fn hidden() -> u64 { 1u64 }
         "fixture.test/upper",
         "1.0.0",
         r#"
-pub fn answer() -> u64 { lower.sum(lower.Pair(left: lower.base(), right: 2u64)) }
+pub const TWICE: u64 = lower.STEP + lower.STEP
+pub const OWN: u64 = 5
+pub fn answer() -> u64 { lower.sum(lower.Pair(left: lower.base(), right: lower.STEP)) }
 pub fn doubled[I: integer](x: I) -> I { lower.sum(lower.Pair(left: x, right: x)) }
 pub fn stamp(c: Clock) -> u64 { lower.now(c) }
 "#,
@@ -172,7 +175,7 @@ fn package_l47_composed_and_source_checks_agree() {
 pub fn main() -> Result[(), Exit] {
     let wide = upper.doubled(4u16)
     let narrow = lower.sum(lower.Pair(left: 1u8, right: 2u8))
-    if upper.answer() == 42u64 && wide == 8u16 && narrow == 3u8 { Ok(()) } else { Error(Exit(status: 3u8)) }
+    if upper.answer() == 42u64 && wide == 8u16 && narrow == 3u8 && upper.TWICE + upper.OWN == 9u64 { Ok(()) } else { Error(Exit(status: 3u8)) }
 }
 pub fn stamp(c: Clock) -> u64 { upper.stamp(c) }
 "#;
@@ -436,4 +439,218 @@ fn package_l50_only_trusted_checkers_supply_package_images() {
         ));
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// One `CheckLibrary` worker over a host's package image cache, as a
+/// platform host runs it: the installed compiler, its request on standard
+/// input, and the cache directory its images are opened from and written to.
+struct CheckLibraryHost {
+    law: PackageLaw,
+    compiler: std::path::PathBuf,
+}
+
+impl CheckLibraryHost {
+    fn new() -> Self {
+        let law = PackageLaw::new();
+        let seed = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(std::env::var_os("HIRSEL_PLACE_TEST_INSTALL").expect("test installation"))
+            .canonicalize()
+            .unwrap();
+        // The installation is relocatable and its requests may write it.
+        let install = law.path("install");
+        let copied = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                "mkdir -p \"$2\" && cp -R \"$1\"/. \"$2\" && chmod -R u+w \"$2\"",
+                "install",
+            ])
+            .args([&seed, &install])
+            .status()
+            .unwrap();
+        assert!(copied.success());
+        Self {
+            law,
+            compiler: install.join("hirsel"),
+        }
+    }
+
+    /// Pack library `name` over `rows` and reply with its root.
+    fn pack(&self, name: &str, source: &str, rows: &[&(String, String)]) -> String {
+        let law = &self.law;
+        let mut dependencies: Vec<&str> = rows.iter().map(|(_, row)| row.as_str()).collect();
+        if name == "head" {
+            dependencies.push(r#"("std", Toolchain(package: "std", major: 1, authority: []))"#);
+        }
+        law.library(
+            name,
+            &format!("fixture.test/{name}"),
+            "1.0.0",
+            source,
+            &format!("dependencies: [{}],", dependencies.join(", ")),
+        );
+        for (dependency, _) in rows {
+            law.write(
+                &format!("{name}/{dependency}.hpkg"),
+                std::fs::read(law.path(&format!("{dependency}.hpkg"))).unwrap(),
+            );
+        }
+        let packed = law.fixture(name, &format!("{name}.hpkg"));
+        let head = packed.lines().next().unwrap();
+        head.split_whitespace().last().unwrap().to_owned()
+    }
+
+    /// `upper` over `lower`, packed from `lower`'s source: their rows and roots.
+    fn chain(&self, lower: &str) -> [((String, String), String); 2] {
+        let root = self.pack("lower", lower, &[]);
+        let lower = (package_image_row("lower", &root, ""), root);
+        let root = self.pack(
+            "upper",
+            "pub fn answer() -> u64 { lower.base() + 2u64 }\n",
+            &[&lower.0],
+        );
+        let upper = (package_image_row("upper", &root, ""), root);
+        [lower, upper]
+    }
+
+    /// Check a head with source `head` over `chain`: whether the worker
+    /// accepted it and the source files it checked.
+    fn check(&self, head: &str, chain: &[((String, String), String); 2]) -> Option<usize> {
+        use hirsel_compiler::check_library::{
+            CheckLibraryCaps, CheckLibraryRequest, LibraryEntry, WORKER_ARG, wire,
+        };
+        use std::io::Write as _;
+        let law = &self.law;
+        let root = |root: &str| {
+            crate::ContentHash(
+                hirsel_pkg::package_content::Root::parse(root)
+                    .expect("a packed root")
+                    .0,
+            )
+        };
+        let head = self.pack("head", head, &[&chain[0].0, &chain[1].0]);
+        let content = law.encoded(&head);
+        let closure: Vec<_> = chain.iter().map(|(_, root)| law.encoded(root)).collect();
+        let closure: Vec<_> = chain
+            .iter()
+            .zip(&closure)
+            .map(|((_, entry), content)| LibraryEntry {
+                root: root(entry),
+                content,
+            })
+            .collect();
+        let mut request = vec![];
+        wire::write_wire_request(
+            &mut request,
+            &CheckLibraryRequest {
+                root: root(&head),
+                content: &content,
+                closure: &closure,
+                history: &[],
+            },
+            CheckLibraryCaps::REGISTRY,
+        )
+        .unwrap();
+        // Each worker has a scratch directory of its own; the cache outlives it.
+        let scratch = tempfile::tempdir_in(law.dir.path()).unwrap();
+        let mut worker = std::process::Command::new(&self.compiler)
+            .arg(WORKER_ARG)
+            .current_dir(scratch.path())
+            .env(wire::STAGING_ENV, law.path("host-images"))
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        worker.stdin.take().unwrap().write_all(&request).unwrap();
+        let reply = worker.wait_with_output().unwrap();
+        let stderr = String::from_utf8(reply.stderr).unwrap();
+        match reply.status.code() {
+            Some(0) => Some(
+                stderr
+                    .lines()
+                    .find_map(|line| line.strip_prefix(wire::CHECKED_PREFIX))
+                    .unwrap_or_else(|| panic!("no checked count: {stderr}"))
+                    .parse()
+                    .unwrap(),
+            ),
+            Some(1) => None,
+            status => panic!("worker ended {status:?}: {stderr}"),
+        }
+    }
+}
+
+/// L55. A `CheckLibrary` whose dependencies all have a valid image on the
+/// host checks the head's source files alone, and an edited dependency is
+/// checked again from source with everything above it: its old image is
+/// never the one the head is checked over.
+#[test]
+fn package_l55_check_library_checks_the_head_over_its_dependencies_images() {
+    let host = CheckLibraryHost::new();
+    let base = "pub fn base() -> u64 { 40u64 }\n";
+    let chain = host.chain(base);
+    // No image yet: lower.hirsel, upper.hirsel and head.hirsel.
+    assert_eq!(
+        host.check("pub fn total() -> u64 { upper.answer() }\n", &chain),
+        Some(3)
+    );
+    // Another head over the same roots: head.hirsel alone.
+    assert_eq!(
+        host.check(
+            "pub fn total() -> u64 { upper.answer() + lower.base() }\n",
+            &chain
+        ),
+        Some(1)
+    );
+    // `extra` exists only in the edited `lower`. A head checked over the
+    // image of the first `lower` would be refused.
+    let edited = host.chain(&format!("{base}pub fn extra() -> u64 {{ 2u64 }}\n"));
+    assert_ne!(chain[0].1, edited[0].1);
+    assert_eq!(
+        host.check(
+            "pub fn total() -> u64 { upper.answer() + lower.extra() }\n",
+            &edited
+        ),
+        Some(3)
+    );
+    // The first roots still have their images.
+    assert_eq!(
+        host.check("pub fn total() -> u64 { lower.base() }\n", &chain),
+        Some(1)
+    );
+}
+
+/// L56. A changed toolchain opens no package image an earlier toolchain
+/// wrote: each published package gets a new image under a new key, and the
+/// earlier images stay as they were.
+#[test]
+fn package_l56_a_changed_toolchain_never_opens_an_earlier_image() {
+    let law = PackageLaw::new();
+    let main = "pub fn main() -> Result[(), Exit] { if upper.answer() == 42u64 { Ok(()) } else { Error(Exit(status: 3u8)) } }\n";
+    package_image_chain(&law, main, "Clock");
+    PackageLaw::pass(law.run(&["check", "app"]));
+    let first = package_images(&law);
+    // The same libraries with one more std function.
+    let libraries = law.path("libraries");
+    for library in ["core", "std"] {
+        std::fs::create_dir_all(&libraries).unwrap();
+        let copied = std::process::Command::new("/bin/sh")
+            .args(["-c", "cp -R \"$1\" \"$2\" && chmod -R u+w \"$2\"", "copy"])
+            .arg(law.libraries.join(library))
+            .arg(libraries.join(library))
+            .status()
+            .unwrap();
+        assert!(copied.success());
+    }
+    let edited = libraries.join("std/base64.hirsel");
+    let mut source = std::fs::read_to_string(&edited).unwrap();
+    source.push_str("\npub fn changed_toolchain() -> u64 { 1u64 }\n");
+    std::fs::write(&edited, source).unwrap();
+    PackageLaw::pass(law.run(&["check", "app", "--libraries", libraries.to_str().unwrap()]));
+    let both = package_images(&law);
+    // `lower` and `upper` are checked again: two images under new keys.
+    assert_eq!(both.len(), first.len() + 2);
+    for (key, files) in &first {
+        assert_eq!(both.get(key), Some(files), "image {key}");
+    }
 }

@@ -1,12 +1,13 @@
 //! The operator binds one compiler designation before admitting its first call.
-use crate::CheckLibraryCaps;
+use crate::{CheckLibraryCaps, ImageCache};
 use hirsel_config_schema::registry;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct GrantSettings {
     pub check: CheckLibraryCaps,
+    pub images: ImageCache,
     pub workers: usize,
     pub queue: usize,
     pub input_allowance: u64,
@@ -22,6 +23,7 @@ impl GrantSettings {
             .as_ref()
             .and_then(|s| s.host.registry.as_ref())
             .and_then(|r| r.check.as_ref());
+        let file_check = check;
         let pool = file.as_ref().and_then(|s| s.host.compiler.as_ref());
         let mut cli = Assignments::new(assignments)?;
         let mut value =
@@ -112,6 +114,26 @@ impl GrantSettings {
                 (isize::MAX as u64) - 128,
             )? as usize,
         };
+        let byte_limit = value(
+            "host.registry.check.image_bytes",
+            file_check.and_then(|c| c.image_bytes),
+            registry::DEFAULT_CHECK_IMAGE_BYTES,
+            0,
+            u64::MAX,
+        )?;
+        let directory = cli
+            .text(
+                "host.registry.check.images",
+                file_check.and_then(|c| c.images.as_deref()),
+            )?
+            .map(PathBuf::from);
+        if directory.as_ref().is_some_and(|path| !path.is_absolute()) {
+            return Err("host.registry.check.images: expected an absolute directory path".into());
+        }
+        let images = ImageCache {
+            directory,
+            byte_limit,
+        };
         cli.finish()?;
         if check.max_raw_content_bytes > check.max_total_content_bytes {
             return Err(
@@ -134,6 +156,7 @@ impl GrantSettings {
             .ok_or("host.compiler.workers cannot fund host.registry.check.memory_bytes, output_bytes, diagnostics_bytes and one raw_bytes input and reply")?;
         Ok(Self {
             check,
+            images,
             workers: workers as usize,
             queue: queue as usize,
             input_allowance,
@@ -166,6 +189,20 @@ impl<'a> Assignments<'a> {
                 .parse()
                 .map(Some)
                 .map_err(|_| format!("{key}: expected u64")),
+            (None, value) => Ok(value),
+        }
+    }
+
+    pub(super) fn text(
+        &mut self,
+        key: &str,
+        file: Option<&'a str>,
+    ) -> Result<Option<&'a str>, String> {
+        match (self.0.remove(key), file) {
+            (Some(_), Some(_)) => Err(format!(
+                "{key}: assigned on the command line and in the settings file"
+            )),
+            (Some(text), None) => Ok(Some(text)),
             (None, value) => Ok(value),
         }
     }

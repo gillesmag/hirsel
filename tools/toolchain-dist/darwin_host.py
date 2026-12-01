@@ -517,6 +517,7 @@ def build(output, work, archives):
     packages = hcfg.read(ROOT / 'core/programs/toolchain-packages.hcfg', 'toolchain_v1.Packages')['packages']
     run([sys.executable, programs, 'pack', compiler, ROOT / 'core/programs', output / 'core-packages', scratch / 'packs',
          *packages], env=install)
+    run([compiler, 'toolchain-images', output], env=install)
     host = scratch / 'platform_main'
     receiver = 'hirsel-store-retain'
     run(['cargo', 'build', '--locked', '--profile', 'dist', '--target', TARGET,

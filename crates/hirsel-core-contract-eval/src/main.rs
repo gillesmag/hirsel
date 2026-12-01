@@ -127,6 +127,7 @@ fn run(
             let service = hirsel_compiler::grant::Designation::new(
                 worker,
                 caps.check,
+                caps.images,
                 caps.workers,
                 caps.queue,
             );

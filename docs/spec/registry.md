@@ -144,6 +144,31 @@ SemVer, a label, or a valid proof from another scope's registry cannot establish
 Exact pins require the matching child's C; toolchain bindings come from the installed
 toolchain. No native linking, foreign initialization, package tests or publisher code run.
 
+The worker front-end checks the head from its own bytes. When the closure selects `std`,
+every package below the head (an installed toolchain library or a closure entry) is read
+from its package image ([PKG §10](packages.md#package-images)): first from the images the
+installed toolchain shipped, then from the designation's image cache. A package with no
+valid image in either is checked from its `C`, children first, and its image is written.
+A missing, damaged or mismatched image is a miss. It is never a refusal and never a hit.
+The head gets no image at its own publish; the first later request that binds it checks
+it once. The worker opens no remote, so every image it reads was checked by this host or
+shipped by its toolchain.
+
+The designation's image cache is the directory
+[`host.registry.check.images`](../operator-settings.md#host-registry-check-images). Unset, the cache
+lives in the designation's private scratch and ends with the service process. The supervisor
+is its only writer. A worker reads the accepted images and writes one staging directory of
+its own job, which is removed when the job ends. After a worker that accepted or rejected
+its head exits, the supervisor moves each staged image under its key with one rename; any
+other end discards the staging directory. An accepted image is never replaced or removed
+while another worker is seated. The summed file length of the accepted images never exceeds
+[`host.registry.check.image_bytes`](../operator-settings.md#host-registry-check-image-bytes): the
+supervisor evicts whole images, oldest first, while no other worker is seated, and
+otherwise drops the staged image. A dropped or evicted image costs one later check and
+nothing else. Images the toolchain shipped are outside the cache and its limit. A toolchain
+upgrade changes every key, so no earlier image is opened again; earlier images leave by the
+limit.
+
 Return bindings in C order. `InterfaceV1` is the unfiltered interface projection of
 `hirsel inspect --interface --json` for the head package (version, package, modules with
 path, extends_core and items with definition, name, kind, signature and optional doc).
@@ -171,8 +196,9 @@ Each of the [`host.registry.http_slots`](../operator-settings.md#host-registry-h
 The supervisor counts [`host.registry.check.history_bytes`](../operator-settings.md#host-registry-check-history-bytes) separately from package bytes. Worker confinement enforces [`host.registry.check.cpu_seconds`](../operator-settings.md#host-registry-check-cpu-seconds), [`host.registry.check.wall_ms`](../operator-settings.md#host-registry-check-wall-ms) and [`host.registry.check.memory_bytes`](../operator-settings.md#host-registry-check-memory-bytes). The supervisor bounds the result and diagnostic channels with [`host.registry.check.output_bytes`](../operator-settings.md#host-registry-check-output-bytes) and [`host.registry.check.diagnostics_bytes`](../operator-settings.md#host-registry-check-diagnostics-bytes).
 
 An operator can pass the registry configuration file to a designated compiler with `hirsel run --settings FILE`. Grant settings also accept scoped `--set` assignments. The registry reads `settings.hcfg` from its configuration directory and refuses an explicit compiler limit that differs from its grant. Omitted compiler limits inherit the designation. The writer and discovery service accept their registry settings as program arguments, for example `--set host.registry.upload.frame_bytes=1048576`. An assignment that repeats a field in the settings file refuses startup.
-The OS confines the worker before processing input. Expose only the toolchain, request bytes
-and a private scratch directory. Clear inherited environment and file descriptors except the
+The OS confines the worker before processing input. Expose only the toolchain, request bytes,
+a private scratch directory and, to a `check_library` worker, the accepted images read-only
+and its own staging directory. Clear inherited environment and file descriptors except the
 bounded request/reply channels. Deny socket creation and access to the host network,
 credential stores, other jobs, host home, agent sockets and service secrets. On Linux a
 read-only mount allowlist, OS network/socket denial and a memory cgroup can enforce this.

@@ -250,3 +250,66 @@ impl Driver {
         Ok(())
     }
 }
+
+impl Installed {
+    /// Check every toolchain package this installation holds and write its
+    /// package image into [`Installed::images`] (PKG §10). The toolchain
+    /// build runs this once, with the compiler it installs; `scratch` holds
+    /// the checks' own stores.
+    pub fn produce_images(
+        &self,
+        compiler: hirsel_core_ids::CompilerIdentity,
+        scratch: &Path,
+        meter: &mut Meter,
+    ) -> io::Result<()> {
+        let std = self.product(compiler, "std")?.ok_or_else(|| {
+            io::Error::other("toolchain images require the installed std product")
+        })?;
+        let archives = self.cache();
+        let held = hirsel_bundled::TOOLCHAIN
+            .iter()
+            .map(|&((name, major), _)| Id {
+                name: name.into(),
+                major,
+            })
+            .filter(|id| {
+                archives
+                    .join(format!("{}-{}.hpkg", id.name, id.major))
+                    .is_file()
+            })
+            .collect::<Vec<_>>();
+        if held.is_empty() {
+            return Ok(());
+        }
+        let mut request = CheckRequest::library_request(None, scratch)?;
+        for id in toolchain_closure(&held) {
+            request.inputs.packages.push(
+                hirsel_pkg::package_dir::PackageDir::toolchain_dependency(&id, || {
+                    Ok(Some(hirsel_pkg::installed::InstalledPackages(
+                        archives.clone(),
+                    )))
+                })?,
+            );
+        }
+        if !request.use_image(std)? {
+            return Err(io::Error::other(
+                "installed std product does not match the bundled libraries",
+            ));
+        }
+        let stores = crate::image::ImageStores {
+            checked: &[],
+            produced: &self.images(),
+        };
+        // No package of the request is its head: every toolchain package is imaged.
+        crate::image::use_package_images(
+            compiler,
+            &mut request,
+            &crate::package("std"),
+            &stores,
+            None,
+            meter,
+        )?
+        .map(|_| ())
+        .ok_or_else(|| io::Error::other("an installed toolchain package does not check"))
+    }
+}

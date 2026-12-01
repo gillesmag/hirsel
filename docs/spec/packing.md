@@ -417,6 +417,17 @@ yields the same reference, which admits and loads. `Refused(Limit(Output))` is
 returned only when a single reply, or a closure, exceeds the room that dropping
 every droppable reply leaves.
 
+**Library checks.** A `check_library` request
+([registry, compiler admission](registry.md#2-compiler-admission)) has three inputs: the
+request's own bytes, the package images the installed toolchain shipped, and the
+designation's image cache, which holds the images this designation's workers checked on
+this host. The worker checks the head from its bytes over those images and checks from
+source only a package that has no valid image. The image cache is separate from the reply
+cache above: its directory and byte limit are operator settings
+([`host.registry.check.images`](../operator-settings.md#host-registry-check-images),
+[`host.registry.check.image_bytes`](../operator-settings.md#host-registry-check-image-bytes)), it may
+outlive the designation, and it holds no reply. No image arrives from a remote.
+
 **Authority and bounds.**
 
 | concern | rule | enforced by |

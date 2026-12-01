@@ -123,6 +123,7 @@ impl Binding {
                 service: hirsel_compiler::grant::Designation::new(
                     worker,
                     settings.check,
+                    settings.images,
                     settings.workers,
                     settings.queue,
                 ),

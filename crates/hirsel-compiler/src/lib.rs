@@ -22,6 +22,8 @@ pub mod grant;
 mod grant_settings;
 pub use grant_settings::GrantSettings;
 mod host;
+mod images;
+pub use images::ImageCache;
 mod module_settings;
 mod publication;
 pub use module_settings::{DEFAULT_RETIRED_BYTES, ModulePolicy};
@@ -117,8 +119,8 @@ pub enum Refusal {
 }
 
 #[derive(Default)]
-struct Seats {
-    running: usize,
+pub(crate) struct Seats {
+    pub(crate) running: usize,
     waiting: usize,
     input_bytes: u64,
 }
@@ -130,7 +132,9 @@ pub struct Service {
     workers: usize,
     queue: usize,
     input_allowance: u64,
-    seats: Mutex<Seats>,
+    /// The image cache directory and its byte limit, for `check_library` workers.
+    pub(crate) images: Option<(PathBuf, u64)>,
+    pub(crate) seats: Mutex<Seats>,
     freed: Condvar,
     pub(crate) jobs: AtomicU64,
 }
@@ -220,10 +224,18 @@ impl Service {
             workers,
             queue,
             input_allowance,
+            images: None,
             seats: Mutex::default(),
             freed: Condvar::new(),
             jobs: AtomicU64::new(0),
         }
+    }
+
+    /// Keep the package images this service's `check_library` workers check
+    /// in `directory`, within `byte_limit` bytes.
+    pub(crate) fn with_images(mut self, directory: PathBuf, byte_limit: u64) -> Self {
+        self.images = Some((directory, byte_limit));
+        self
     }
 
     pub(crate) fn seat(&self, input_bytes: u64) -> Result<Seat<'_>, Refusal> {

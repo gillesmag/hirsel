@@ -45,6 +45,7 @@ pub(crate) fn run(
         },
         bounds.diagnostics_bytes,
         cancelled,
+        false,
         |writer| {
             writer.write_all(&bounds.max_raw_content_bytes.to_le_bytes())?;
             writer.write_all(&limit.to_le_bytes())?;

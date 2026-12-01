@@ -15,6 +15,8 @@
 //! ROOT/runtime/<target>/<hash>/     runtime archives
 //! ROOT/runtime/<target>/<hash>/hirsel-exec-helper   embedded Exec helper
 //! ROOT/core-packages/               core and std images
+//! ROOT/core-packages/images/<key>/  the checked package image of each toolchain
+//!                                   package below (packages.md section 10)
 //! ROOT/core-packages/<name>-1.hpkg  toolchain package sources: store, runner, the
 //!                                   WebRTC stack, sframe, media_container,
 //!                                   media_record, platform, search, mcp
@@ -166,6 +168,11 @@ impl Installed {
     }
     pub fn cache(&self) -> PathBuf {
         self.root.join("core-packages")
+    }
+    /// The package images this toolchain shipped (PKG §10), one store per
+    /// image key.
+    pub fn images(&self) -> PathBuf {
+        self.cache().join("images")
     }
 
     pub fn runtimes(&self) -> impl Iterator<Item = (Flavour, &str, &Path)> {

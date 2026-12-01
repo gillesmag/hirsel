@@ -1078,17 +1078,19 @@ hirsel_toolchain_helpers = rule(
 
 def _toolchain_bundle_impl(ctx):
     # The self-contained installation the driver discovers beside itself: its
-    # base, the toolchain package archives, the helpers in libexec/hirsel, and
-    # the platform host embedded in hirsel.
+    # base, the toolchain package archives and the package images the installed
+    # compiler checks from them, the helpers in libexec/hirsel, and the
+    # platform host embedded in hirsel.
     bundle = ctx.actions.declare_output("hirsel-toolchain", dir = True)
     helpers = ctx.attrs.helpers[DefaultInfo].sub_targets
     embedded = [helpers[name][DefaultInfo].default_outputs[0] for name, embed in BUILT_HELPERS.items() if embed]
     if len(embedded) != 1:
         fail("product.hcfg must name one embedded helper")
     ctx.actions.run(
-        cmd_args("/bin/sh", "-c", "set -eu; " +
+        cmd_args("/bin/sh", "-c", "set -eu; " + SCRATCH_SH +
                  'base="$1"; mkdir -p "$2"; root="$(cd "$2" && pwd)"; packages="$3"; objcopy="$4"; retain="$5"; host="$6"; shift 6; ' +
-                 INSTALLED_SH + '; mkdir -p "$root/libexec/hirsel"; ' +
+                 'export TMPDIR="$scratch/tmp"; mkdir -p "$TMPDIR"; ' +
+                 INSTALLED_SH + '; "$root/hirsel" toolchain-images "$root"; mkdir -p "$root/libexec/hirsel"; ' +
                  'for helper in "$@"; do cp -R "$helper/." "$root/libexec/hirsel/"; done; ' +
                  'cp "$retain" "$root/libexec/hirsel/store_retain"; ' +
                  '"$objcopy" --add-section ".hirsel_host=$host" "$root/hirsel"', "sh",
@@ -1098,6 +1100,7 @@ def _toolchain_bundle_impl(ctx):
                  ctx.attrs.retain_helper[DefaultInfo].default_outputs[0],
                  cmd_args(embedded[0], format = "{}/" + [name for name, embed in BUILT_HELPERS.items() if embed][0]),
                  [helpers[name][DefaultInfo].default_outputs[0] for name, embed in BUILT_HELPERS.items() if not embed]),
+        env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
         category = "toolchain_bundle",
     )
     return [

@@ -141,12 +141,15 @@ fn bounded_numeric_package_artifacts() {
             hirsel_compiler_id::IDENTITY,
             &mut r,
             &member,
-            &law.path("images"),
+            &crate::image::ImageStores {
+                checked: &[],
+                produced: &law.path("images"),
+            },
             None,
             meter,
         )
         .unwrap();
-        assert!(used, "the producer has a package image");
+        assert!(used.is_some(), "the producer has a package image");
         r
     };
     let warm = |store: &str| {

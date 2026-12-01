@@ -10,6 +10,12 @@ pub const LIMIT_INPUT_PREFIX: &str = "check_library: limit: input: ";
 pub const LIMIT_OUTPUT_PREFIX: &str = "check_library: limit: output: ";
 
 pub const ID_PREFIX: &str = "check_library: compiler_id: ";
+/// An accepted worker's last diagnostic line: the source files it checked.
+pub const CHECKED_PREFIX: &str = "check_library: checked source files: ";
+/// The directory of package images the supervisor accepted, by image key.
+pub const IMAGES_ENV: &str = "HIRSEL_CHECK_IMAGES";
+/// The directory this worker produces its missing package images in.
+pub const STAGING_ENV: &str = "HIRSEL_CHECK_STAGING";
 
 pub enum Failure {
     Rejected(String),
@@ -212,7 +218,7 @@ pub fn read_wire_request<R: From<[u8; 32]> + Copy>(
     Ok((head_root, history, reply_limit))
 }
 
-pub(super) fn write_wire_request(
+pub fn write_wire_request(
     writer: &mut impl Write,
     request: &CheckLibraryRequest<'_>,
     caps: CheckLibraryCaps,

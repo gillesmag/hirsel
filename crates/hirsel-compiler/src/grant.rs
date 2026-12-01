@@ -2,7 +2,7 @@
 //! wrapper owns the request bytes and constructs the public typed result.
 use crate::{
     AuthorityVerdict, CheckLibraryCaps, CheckLibraryRequest, CheckedBinding, CheckedLibrary,
-    HistoryRow, LibraryEntry, Limit, Refusal, Service, parse_digest, read_source,
+    HistoryRow, ImageCache, LibraryEntry, Limit, Refusal, Service, parse_digest, read_source,
 };
 use hirsel_core_ids::ContentHash;
 
@@ -24,16 +24,24 @@ struct Bound {
 pub struct Designation {
     worker: PathBuf,
     bounds: CheckLibraryCaps,
+    images: ImageCache,
     workers: usize,
     queue: usize,
     bound: Mutex<Option<Arc<Bound>>>,
 }
 
 impl Designation {
-    pub fn new(worker: PathBuf, bounds: CheckLibraryCaps, workers: usize, queue: usize) -> Self {
+    pub fn new(
+        worker: PathBuf,
+        bounds: CheckLibraryCaps,
+        images: ImageCache,
+        workers: usize,
+        queue: usize,
+    ) -> Self {
         Self {
             worker,
             bounds,
+            images,
             workers,
             queue,
             bound: Default::default(),
@@ -68,6 +76,13 @@ impl Designation {
             self.workers,
             self.queue,
             u64::MAX,
+        )
+        .with_images(
+            self.images
+                .directory
+                .clone()
+                .unwrap_or_else(|| scratch.path().join("images")),
+            self.images.byte_limit,
         );
         let service = Arc::new(Bound {
             admitted_bytes: Mutex::default(),

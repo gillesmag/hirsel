@@ -43,6 +43,20 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
         println!("{digest}");
         return conclude(Outcome::Exit(0));
     }
+    if let [command, root] = args.as_slice()
+        && command == "toolchain-images"
+    {
+        let root = Path::new(root);
+        let installed = hirsel_core_driver::installation::Installed::at(root)?
+            .ok_or("toolchain-images requires an installed prefix")?;
+        let scratch = tempfile::tempdir()?;
+        installed.produce_images(
+            hirsel_compiler_id::IDENTITY,
+            scratch.path(),
+            &mut hirsel_core_driver::Meter::new(false),
+        )?;
+        return conclude(Outcome::Exit(0));
+    }
     if let [worker, directory, libraries @ ..] = args.as_slice()
         && worker == "--stage-toolchain-package"
         && libraries.len() <= 1

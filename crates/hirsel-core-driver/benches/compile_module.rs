@@ -166,6 +166,7 @@ fn compile(
     let designation = hirsel_compiler::grant::Designation::new(
         hirsel.to_owned(),
         settings.check,
+        settings.images,
         settings.workers,
         settings.queue,
     );

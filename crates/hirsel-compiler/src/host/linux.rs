@@ -351,7 +351,16 @@ impl Confinement {
         current_limit(libc::RLIMIT_DATA)?;
         let worker = std::fs::canonicalize(spec.worker)?;
         let scratch = std::fs::canonicalize(spec.scratch)?;
-        let ruleset = build_landlock_ruleset(abi, &worker, &scratch)?;
+        let images = spec
+            .images
+            .map(|(accepted, staged)| {
+                Ok::<_, io::Error>((
+                    std::fs::canonicalize(accepted)?,
+                    std::fs::canonicalize(staged)?,
+                ))
+            })
+            .transpose()?;
+        let ruleset = build_landlock_ruleset(abi, &worker, &scratch, images.as_ref())?;
         let cgroup = CgroupGuard::try_create(spec.memory_bytes).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -502,7 +511,12 @@ fn probe_seccomp() -> io::Result<()> {
     Ok(())
 }
 
-fn build_landlock_ruleset(abi: i32, worker: &Path, scratch: &Path) -> io::Result<OwnedFd> {
+fn build_landlock_ruleset(
+    abi: i32,
+    worker: &Path,
+    scratch: &Path,
+    images: Option<&(PathBuf, PathBuf)>,
+) -> io::Result<OwnedFd> {
     let handled_fs = LANDLOCK_ACCESS_FS_EXECUTE
         | LANDLOCK_ACCESS_FS_WRITE_FILE
         | LANDLOCK_ACCESS_FS_READ_FILE
@@ -588,6 +602,13 @@ fn build_landlock_ruleset(abi: i32, worker: &Path, scratch: &Path) -> io::Result
 
     // 2. Private per-job scratch directory (read-write, no execute, no sockets/devices).
     add_path_rule(&ruleset, scratch, rw_scratch, rw_null)?;
+    // The accepted package images (read-only, no execute) and this worker's
+    // staging directory (as its scratch).
+    if let Some((accepted, staged)) = images {
+        let read = LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR;
+        add_path_rule(&ruleset, accepted, read, LANDLOCK_ACCESS_FS_READ_FILE)?;
+        add_path_rule(&ruleset, staged, rw_scratch, rw_null)?;
+    }
 
     // 3. Minimal OS runtime libraries and dynamic loader paths (read-only).
     for path in [

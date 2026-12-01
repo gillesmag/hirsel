@@ -15,6 +15,9 @@ pub(crate) use linux::*;
 pub(crate) struct ConfinementSpec<'a> {
     pub(crate) worker: &'a Path,
     pub(crate) scratch: &'a Path,
+    /// The accepted package images (read-only) and this worker's staging
+    /// directory (read-write), for a worker that uses them.
+    pub(crate) images: Option<(&'a Path, &'a Path)>,
     pub(crate) cpu_seconds: u64,
     pub(crate) memory_bytes: u64,
     pub(crate) file_bytes: u64,

@@ -421,6 +421,7 @@ pub(super) fn run_cancellable(
         },
         caps.diagnostics_bytes.saturating_add(id_line_len + tag_len),
         cancelled,
+        true,
         |writer| write_wire_request(writer, request, caps),
     )?;
 

@@ -245,21 +245,23 @@ pub(super) fn image_remote<'a>(command: &str, remote: Option<&'a Remote>) -> Opt
     remote.filter(|_| matches!(command, "build" | "run" | "test"))
 }
 
-/// The request with its published packages read from their images (PKG §10),
-/// over the toolchain image; `None` when it selects no published package.
-/// `remote`, a build or test request's, may supply received images.
+/// The request with its imaged packages read from their images (PKG §10),
+/// over the toolchain image; `None` when it selects none. The images the
+/// installed toolchain shipped are opened before the user's. `remote`, a
+/// build or test request's, may supply received images.
 pub(super) fn images(
     request: &hirsel_core_driver::CheckRequest,
     owner: &hirsel_core_ids::PackageId,
     product: &Path,
     libraries: hirsel_core_driver::product::ProductLibraries,
     remote: Option<&Remote>,
+    installed: Option<&hirsel_core_driver::installation::Installed>,
     meter: &mut hirsel_core_driver::Meter,
 ) -> std::io::Result<Option<hirsel_core_driver::CheckRequest>> {
-    let published = |package: &hirsel_core_resolve::PackageManifest| {
-        &package.package != owner && package.namespace.as_ref().is_some_and(|n| n.root.is_some())
+    let imaged = |package: &hirsel_core_resolve::PackageManifest| {
+        &package.package != owner && hirsel_core_driver::image::has_image(package)
     };
-    if !request.inputs.packages.iter().any(published) {
+    if !request.inputs.packages.iter().any(imaged) {
         return Ok(None);
     }
     let compiler = hirsel_compiler_id::IDENTITY;
@@ -270,14 +272,21 @@ pub(super) fn images(
         meter,
         (false, libraries),
     )?;
-    let store = hirsel_core_driver::store::collect::images()?;
+    let shipped: Vec<PathBuf> = installed
+        .map(|installed| installed.images())
+        .into_iter()
+        .collect();
+    let stores = hirsel_core_driver::image::ImageStores {
+        checked: &shipped,
+        produced: &hirsel_core_driver::store::collect::images()?,
+    };
     Ok(hirsel_core_driver::image::use_package_images(
         compiler,
         &mut composed,
         owner,
-        &store,
+        &stores,
         remote,
         meter,
     )?
-    .then_some(composed))
+    .map(|_| composed))
 }

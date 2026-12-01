@@ -628,14 +628,14 @@ fn run_compiler_request(
                 return Err("installed std product does not match the bundled libraries".into());
             }
         } else if request.manifest.is_some()
-            && !source_core
-            && !source_std
+            && !(source_core || source_std)
             && let Some(composed) = packages::images(
                 &request,
                 owner,
                 &environment::core_product(core_product.clone())?,
                 ProductLibraries::for_request(source_tree, source_std),
                 packages::image_remote(command, remote.as_deref()),
+                installed.as_ref(),
                 &mut meter,
             )?
         {

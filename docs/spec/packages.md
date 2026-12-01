@@ -1141,11 +1141,15 @@ checked generic templates, non-generic CoreIR, constants, and source and site
 tables. It is a cache artifact. It can always be rebuilt from the package's `C`
 and its children, and deleting one loses nothing.
 
-**Which packages.** Every package with a published root has its own image. The
-toolchain packages (`core`, and `std` when the closure selects it) form one
-toolchain image, as they do today. A workspace member without a root has no
-image; a request checks it from its captured source over the images of its
-closure.
+**Which packages.** Every package with a published root has its own image, and
+so does every installed toolchain library other than `core` and `std`
+(`runner`, `store` and the rest of an installation's `core-packages`). A
+toolchain library has no root: its stamp is taken from its installed content,
+and each toolchain library it binds enters its key by image key, like any
+other child. The toolchain packages (`core`, and `std` when the closure selects
+it) form one toolchain image, as they do today. A workspace member without a
+root has no image; a request checks it from its captured source over the
+images of its closure.
 
 **The key.**
 
@@ -1205,6 +1209,21 @@ another key is a miss, and the image is produced again. No workspace keeps a
 dependency image of its own, and no image is keyed by a workspace's whole
 dependency set.
 
+**Shipped images.** An installation carries the image of each of its toolchain
+libraries in `core-packages/images/<key>`. The toolchain build produces them
+with the compiler it installs, over the installed `std` image, after the
+library archives are in the installation. A request opens that directory by
+key before any store it may write, and never writes it. A shipped image counts
+as checked by this host: the key names the compiler and the toolchain image,
+so the only shipped images a compiler can open are the ones its own toolchain
+build checked. An installation without them loses nothing; each library is
+checked once into the request's own store.
+
+**A platform host's cache.** A `Compiler` designation keeps the images its
+`CheckLibrary` workers produce in a cache of its own
+([registry, compiler admission](registry.md#2-compiler-admission)). It holds
+only images that designation's workers checked on that host.
+
 **Determinism.** For one key, the image bytes are equal on every supported
 host. A request that holds an image for a key and is offered another with a
 different digest keeps its own, refuses the other and reports both digests.
@@ -1216,7 +1235,8 @@ the images this host checked. Every result derived from one (an image above
 it, a body check, a request record, an object, a link) records the builders
 whose images it rests on, and is used only while each of them is still
 trusted for checking. The launcher, the runner host, a pack host and the
-`Compiler` service open no remote and use only images their own host checked.
+`Compiler` service open no remote and use only images their own host checked
+or their own toolchain shipped.
 
 ## 11. Dependency authority
 
@@ -1656,6 +1676,8 @@ give the input bytes and expected results. Each law links to its fixture owner.
 | L52 | §7 | [A damaged, over-bound, unpinned or foreign-lock closure archive installs nothing][laws_selection] |
 | L53 | §7 | [A workspace with no lock reports a cache skip][laws_selection] |
 | L54 | §7, GIT-12 | [Warm and cold stores agree after a rev change][laws_git_locked] |
+| L55 | §10, [PACK-3](packing.md) | [A library check reads its dependencies' images and checks the head alone; an edited dependency is checked again][package_image_native] |
+| L56 | §10 | [A changed toolchain opens no image an earlier toolchain wrote][package_image_native] |
 | PKG-UX-1 | §12 | [Member reachability, shortest paths and introducing edges][laws_plans] |
 
 [laws_plans]: ../../crates/hirsel-cli/src/package_add/laws_plans.rs

@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 mod package;
 pub(crate) use package::Composition;
-pub use package::{PackageImage, use_package_images};
+pub use package::{ImageStores, PackageImage, has_image, use_package_images};
 
 /// A data witness can follow any type declaration reached through its fields.
 pub(super) fn type_bindings(
