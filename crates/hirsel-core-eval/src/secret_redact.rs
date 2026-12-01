@@ -35,20 +35,15 @@ impl Machine<'_> {
         if held.is_some_and(|id| self.host.world.redactors[&id].fed != 0) {
             return Ok(vec![0, 2, 0, 0]);
         }
-        self.take_work(t, table::PARSE, &[secret_redact::NEEDLE_BYTES])?;
-        let window = if held.is_some() {
-            secret_redact::WINDOW as u64
-        } else {
-            0
-        };
-        let charge = secret_redact::charge(1).unwrap() - window;
+        if !secret_redact::accepts(&bytes) {
+            return Ok(vec![0, 2, 0, 0]);
+        }
+        let needles = secret_redact::needle_bytes(bytes.len() as u64);
+        self.take_work(t, table::PARSE, &[needles])?;
+        let charge = secret_redact::charge(needles, held.is_none());
         let payer = t.limits.last().unwrap().clone();
         if let Err(available) = self.admit(&payer, charge) {
             return Ok(vec![charge, 4, 0, available]);
-        }
-        if !secret_redact::accepts(&bytes) {
-            self.refund(payer, charge);
-            return Ok(vec![0, 2, 0, 0]);
         }
         let world = &mut self.host.world;
         // A dropped Redactor's word names nothing, so the next may take it.

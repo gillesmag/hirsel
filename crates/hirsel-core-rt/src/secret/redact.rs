@@ -21,6 +21,8 @@ pub(crate) struct State {
     pub(crate) secrets: u64,
     /// Bytes read since the last finish: the public half of the stream state.
     pub(crate) fed: u64,
+    /// Admitted secrets whose needles the next issue adds to the matcher.
+    pending: Vec<Arc<SecretBytes>>,
     charges: Vec<Charge>,
 }
 
@@ -46,14 +48,21 @@ pub(super) unsafe fn issue(request: &mut Request) -> Outcome {
     unsafe {
         let args = &*request.path.cast::<RedactRequest<'_>>();
         let state = &mut *args.state;
-        let engine = state.engine.get_or_insert_default();
         if request.mode == REDACT_ADD {
+            // Measure only: the charge is admitted after the delivery, so a
+            // replay admits it from the recorded count.
             let secret = args.secret.unwrap().bytes.as_deref().unwrap();
             if !secret_redact::accepts(secret) {
                 return key::key_error(key::KEY_INVALID);
             }
-            engine.add(secret);
-            return Outcome::default();
+            return Outcome {
+                value: secret_redact::needle_bytes(secret.len() as u64),
+                ..Outcome::default()
+            };
+        }
+        let engine = state.engine.get_or_insert_default();
+        for secret in state.pending.drain(..) {
+            engine.add(&secret);
         }
         let buffer = &mut request.buffer;
         let room = if request.mode == REDACT_FEED {
@@ -115,7 +124,8 @@ unsafe fn state(context: *mut Context, r: u64) -> *mut State {
     unsafe { (*crate::host_file::files(context)).registry.resolve(r).1 as *mut State }
 }
 
-/// Add `s` to `state`: its policy, the fixed charge and work, then the read.
+/// Add `s` to `state`: its policy, the issue that measures it, then the work
+/// and the charge for its needle bytes.
 unsafe fn add(context: *mut Context, state: *mut State, s: u64, site: u64) -> Outcome {
     unsafe {
         let secret = resolve(context, s);
@@ -127,21 +137,6 @@ unsafe fn add(context: *mut Context, state: *mut State, s: u64, site: u64) -> Ou
         if (*state).fed != 0 {
             return key::key_error(key::KEY_INVALID);
         }
-        let first = u64::from((*state).secrets == 0);
-        let bytes = secret_redact::charge(1).unwrap() - (1 - first) * secret_redact::WINDOW as u64;
-        if !hirsel_rt_kernel::steps::take_work(
-            context,
-            table::PARSE,
-            &[secret_redact::NEEDLE_BYTES],
-            site,
-        ) {
-            return Outcome::CANCELLED;
-        }
-        let payer = (*context).current.payer();
-        if let Err(refused) = payer.admit(Some(bytes)) {
-            return key::key_capacity(bytes as usize, refused.available as usize);
-        }
-        let charge = Charge::new(payer, bytes);
         let mut args = RedactRequest {
             state,
             secret: Some(&secret),
@@ -151,11 +146,23 @@ unsafe fn add(context: *mut Context, state: *mut State, s: u64, site: u64) -> Ou
             fed: 0,
         };
         let outcome = drive(context, &mut args, REDACT_ADD, std::ptr::null_mut(), site);
-        if outcome.status == 0 && outcome.error == IoError::OK {
-            (*state).secrets += 1;
-            (*state).charges.push(charge);
+        if outcome.status != 0 || outcome.error != IoError::OK {
+            return outcome;
         }
-        outcome
+        let needles = outcome.value;
+        if !hirsel_rt_kernel::steps::take_work(context, table::PARSE, &[needles], site) {
+            return Outcome::CANCELLED;
+        }
+        let bytes = secret_redact::charge(needles, (*state).secrets == 0);
+        let payer = (*context).current.payer();
+        if let Err(refused) = payer.admit(Some(bytes)) {
+            return key::key_capacity(bytes as usize, refused.available as usize);
+        }
+        (*state).charges.push(Charge::new(payer, bytes));
+        (*state).secrets += 1;
+        // A replay's secret has no bytes, and its matcher is never built.
+        (*state).pending.extend(secret.bytes.clone());
+        Outcome::default()
     }
 }
 
@@ -174,6 +181,7 @@ pub unsafe extern "C" fn hirsel_core_secret_redactor(
             engine: None,
             secrets: 0,
             fed: 0,
+            pending: Vec::new(),
             charges: Vec::new(),
         }));
         let outcome = add(context, state, s, site);

@@ -448,8 +448,8 @@ designation it made is still held, in it or in another unit, the designation's c
 stay with the helper's owner, as the charges of its open connections do
 ([CONC-15](tasks.md#conc-15-units)), until the designation is released.
 
-**No cleartext accessor.** No operation returns a secret's bytes, their length, any
-unkeyed digest of them, or the result of comparing them. The MAC sink's keyed tag and
+**No cleartext accessor.** No operation returns a secret's bytes, their length (save
+through a redactor's charge, for a secret that permits `redact`), any unkeyed digest of them, or the result of comparing them. The MAC sink's keyed tag and
 verdict or JWS key-size refusal, the SCRAM sink's verdict, `wrap`'s blob (ciphertext under the KEK), `sign`'s
 signature, the AEAD sink's sealed and opened bytes, a redactor's output, `tls.accept`'s `Tls(Key)` verdict, and the CertificateVerify that
 `tls.accept` sends to its client ([TLS-9](#tls-9-server-handshake)) are the only values
@@ -856,22 +856,27 @@ A program scrubs with it what it relays from a process that was given the secret
 the output of a build step.
 
 *Needles.* A secret's bytes are split into lines at each `\n` and `\r`. A line shorter
-than 6 bytes is dropped, since it would match ordinary text. Each line that is left gives
-these needles, and any of them shorter than 6 bytes is dropped too:
+than 6 bytes is dropped, since it would match ordinary text. A line longer than 4096 bytes
+is cut into **pieces** of 4096 bytes, each starting 4090 bytes after the one before, the
+last ending at the end of the line; neighbouring pieces share 6 bytes. A shorter line is
+one piece. Each piece gives these needles, and any of them shorter than 6 bytes is dropped
+too:
 
 | Needle | Bytes |
 | --- | --- |
-| raw | the line |
-| quote-trimmed | the line without its first and last byte, when both are `"` or both are `'` |
-| Base64 | for each of the three positions a line can take in a three-byte group, the standard Base64 characters that the line alone decides, without padding |
-| JSON | the line with `"` and `\` behind a `\`, bytes 8, 9 and 12 as `\b`, `\t` and `\f`, and every other byte below 32 as `\u00xx` in lower-case hex. `\n` and `\r` end a line, so they have no spelling here |
-| URI | the line with every byte outside `A-Z a-z 0-9 - . _ ~` as `%XX` in upper-case hex |
-| XML | the line with `&`, `<`, `>`, `"` and `'` as `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&apos;` |
-| shell | the line with each `'` as `'\''`, as inside a single-quoted word |
+| raw | the piece |
+| quote-trimmed | the pieces of the line without its first and last byte, when both are `"` or both are `'` |
+| Base64 | for each of the three positions a piece can take in a three-byte group, the standard Base64 characters that the piece alone decides, without padding |
+| JSON | the piece with `"` and `\` behind a `\`, bytes 8, 9 and 12 as `\b`, `\t` and `\f`, and every other byte below 32 as `\u00xx` in lower-case hex. `\n` and `\r` end a line, so they have no spelling here |
+| URI | the piece with every byte outside `A-Z a-z 0-9 - . _ ~` as `%XX` in upper-case hex |
+| XML | the piece with `&`, `<`, `>`, `"` and `'` as `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&apos;` |
+| shell | the piece with each `'` as `'\''`, as inside a single-quoted word |
 
-A redactor takes a secret of at most 4096 bytes with at least one line of 6 bytes. The
-longest needle is therefore 6 × 4096 = 24576 bytes: JSON writes a control byte and XML a
-quote as six bytes, and no encoder writes more for one byte.
+A redactor takes a secret of any length with at least one line of 6 bytes. The longest
+needle is 6 × 4096 = 24576 bytes: JSON writes a control byte and XML a quote as six bytes,
+and no encoder writes more for one byte. The spellings of a whole line's neighbouring
+pieces overlap wherever the line occurs in one spelling, so a whole occurrence of a long
+line becomes one `***`.
 
 *Output.* Every byte of the stream that lies inside an occurrence of a needle is hidden.
 Occurrences that overlap become one `***`; occurrences that only touch become one `***`
@@ -893,8 +898,8 @@ time.
 
 *The oracle.* A holder of a `redact` secret can test a guess of a whole needle: it feeds the
 guess and sees whether `***` comes back. That is the stated limit of redaction, and it is
-why `redact` is a use that a grant or a seal must name. It confirms a whole line of the
-secret in one of the spellings above and nothing shorter, so a secret made of several
+why `redact` is a use that a grant or a seal must name. It confirms a whole piece of a line
+of the secret in one of the spellings above and nothing shorter, so a secret made of several
 short lines is confirmed line by line, and a secret with one line of high entropy is not
 found this way. Redaction is not constant-time: a call's duration can depend on how far
 the stream matches a needle. Its steps and its bytes do not.
@@ -904,14 +909,17 @@ the stream matches a needle. Its steps and its bytes do not.
 - `Denied` before issue, with no effect: the secret does not permit `redact`.
 - `Invalid` before issue, for `redactor_add`: the redactor is inside a stream, having read
   bytes since its last finish. The held bytes were scanned without the new secret.
-- The call's work steps ([MEM-30](budgets.md#mem-30-step-bounds)) for 25 × 4096 bytes, the
-  most needle bytes one secret has.
-- `Capacity(c)` before issue: the caller's current limit refuses the secret's charge,
-  17 × 25 × 4096 = 1740800 bytes for the largest matcher of one secret, and for
-  `redactor` the 24576 bytes of the hold-back as well. Every secret is charged this much.
-- `Invalid` as a delivery, with the charge refunded: the secret is longer than 4096 bytes
-  or has no line of 6 bytes. This tells the holder that much about the secret; a redactor
-  that took such a secret would pass it unredacted.
+- `Invalid` as a delivery: the secret has no line of 6 bytes. This tells the holder that
+  much about the secret; a redactor that took such a secret would pass it unredacted.
+- The call's work steps ([MEM-30](budgets.md#mem-30-step-bounds)) for the secret's needle
+  bound `25 × (n + 6 × ⌊n / 4090⌋)` bytes, where `n` is its length: its pieces hold at most
+  `n` bytes and 6 more for each piece boundary, and a piece byte spells at most 25 needle
+  bytes over the needles above.
+- `Capacity(c)` after the delivery: the caller's current limit refuses the secret's charge,
+  25 bytes for each byte of its needle bound (a matcher node and its linking slot), and for
+  `redactor` 1024 bytes of the matcher's root and the 24576 bytes of the hold-back as well.
+  So `redactor` and `redactor_add` tell the holder of a `redact` secret its length, as
+  sealing tells the sealer; never its lines or its bytes.
 - The new `Redactor`, or for `redactor_add` the count of secrets the redactor now holds.
 
 For `redact` and `redact_finish`:
@@ -922,8 +930,8 @@ For `redact` and `redact_finish`:
 - The count of bytes appended to `out`.
 
 No call waits. Each is a provider operation ([CAP-5](capabilities.md#cap-5-provider-operations)),
-as the MAC sink is. A recording holds each secret's designation and policy, `chunk` and
-the appended bytes, and never a secret's bytes; a replay, whose secrets have no bytes
+as the MAC sink is. A recording holds each secret's designation, policy and needle bound,
+`chunk` and the appended bytes, and never a secret's bytes; a replay, whose secrets have no bytes
 behind them, builds no matcher and delivers the recorded output. A recording of a
 redacted stream holds the stream before redaction, so it is as sensitive as that stream.
 The redactor's charges are paid by the limit current at each call and are refunded when

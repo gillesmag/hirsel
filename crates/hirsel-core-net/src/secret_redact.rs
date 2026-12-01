@@ -9,32 +9,46 @@ use base64ct::{Base64, Encoding as _};
 use std::collections::VecDeque;
 use zeroize::{Zeroize as _, Zeroizing};
 
-/// The longest secret a redactor takes. It bounds every line.
-pub const SECRET_MAX: usize = 4096;
+/// The longest piece of a line a needle is built from. A longer line is cut
+/// into pieces that overlap by [`OVERLAP`] bytes.
+pub const PIECE: usize = 4096;
 /// A shorter needle is dropped: it would match ordinary text.
 pub const NEEDLE_MIN: usize = 6;
+/// Bytes two neighbouring pieces share. The spellings of a whole occurrence's
+/// pieces then overlap, so they become one `***`, and a last piece is never
+/// shorter than a needle.
+const OVERLAP: usize = NEEDLE_MIN;
+const STRIDE: usize = PIECE - OVERLAP;
 /// The longest needle: the JSON encoder writes a control byte as six bytes, and
 /// no encoder writes more for one byte.
-pub const WINDOW: usize = 6 * SECRET_MAX;
+pub const WINDOW: usize = 6 * PIECE;
 /// Bytes held back. A needle ending at a later byte starts no earlier than
 /// `WINDOW - 1` bytes before the last byte read, so every earlier byte is settled.
 pub const HOLD: usize = WINDOW - 1;
-/// Needle bytes one secret can produce, per secret byte: raw 1, three Base64
+/// Needle bytes one piece can produce, per byte: raw 1, three Base64
 /// alignments 4, JSON 6, URI 3, XML 6, shell 4, quote-trimmed 1.
 const EXPANSION: u64 = 25;
-/// Bytes one matcher node occupies.
-const NODE: u64 = 17;
+/// Bytes one matcher node occupies: a label byte, five `u32` links and its
+/// slot in the linking queue.
+const NODE: u64 = 1 + 5 * 4 + 4;
+/// The matcher's root table and the hold-back, charged once per redactor.
+const BASE: u64 = 256 * 4 + WINDOW as u64;
 
-/// The needle bytes one secret is taken to have, whatever it holds.
-pub const NEEDLE_BYTES: u64 = EXPANSION * SECRET_MAX as u64;
+/// The most needle bytes a secret of `len` bytes has: its pieces are at most
+/// `len` bytes and [`OVERLAP`] more for each piece boundary, and each piece
+/// byte spells at most [`EXPANSION`] needle bytes.
+pub fn needle_bytes(len: u64) -> u64 {
+    let boundaries = len / STRIDE as u64;
+    EXPANSION.saturating_mul(len.saturating_add(boundaries * OVERLAP as u64))
+}
 
-/// The charge of a redactor over `secrets` secrets: the hold-back and each
-/// secret's largest matcher. It is fixed so that admission tells nothing about
-/// a secret's length or lines.
-pub fn charge(secrets: u64) -> Option<u64> {
-    secrets
-        .checked_mul(NEEDLE_BYTES * NODE)?
-        .checked_add(WINDOW as u64)
+/// The charge of one more secret with at most `needles` needle bytes, and of
+/// the hold-back for a redactor's `first` secret. It follows the secret's
+/// length, never its lines or bytes.
+pub fn charge(needles: u64, first: bool) -> u64 {
+    needles
+        .saturating_mul(NODE)
+        .saturating_add(if first { BASE } else { 0 })
 }
 
 /// The bytes `chunk` more bytes release after `fed`, when no needle occurs.
@@ -49,16 +63,28 @@ pub fn held(fed: u64) -> u64 {
     fed.min(HOLD as u64)
 }
 
-/// Whether a redactor takes the secret: it is at most [`SECRET_MAX`] bytes and
-/// has a line of [`NEEDLE_MIN`] bytes. Any other secret would pass unredacted.
+/// Whether a redactor takes the secret: it has a line of [`NEEDLE_MIN`] bytes.
+/// Any other secret would pass unredacted.
 pub fn accepts(secret: &[u8]) -> bool {
-    secret.len() <= SECRET_MAX && lines(secret).next().is_some()
+    lines(secret).next().is_some()
 }
 
 fn lines(secret: &[u8]) -> impl Iterator<Item = &[u8]> {
     secret
         .split(|&b| b == b'\n' || b == b'\r')
         .filter(|line| line.len() >= NEEDLE_MIN)
+}
+
+/// `line` in pieces of at most [`PIECE`] bytes, each starting [`STRIDE`]
+/// bytes after the one before, so neighbours share [`OVERLAP`] bytes.
+fn pieces(line: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let n = line.len();
+    let count = if n <= PIECE {
+        1
+    } else {
+        (n - PIECE).div_ceil(STRIDE) + 1
+    };
+    (0..count).map(move |i| &line[i * STRIDE..(i * STRIDE + PIECE).min(n)])
 }
 
 fn hex(nibble: u8, upper: bool) -> u8 {
@@ -171,6 +197,24 @@ impl Matcher {
             longest: Zeroizing::new(vec![0]),
             linked: true,
         }
+    }
+
+    /// Make room for `nodes` more nodes, so no later push reallocates and
+    /// leaves an unzeroed copy behind.
+    fn reserve(&mut self, nodes: usize) {
+        fn grow<T: zeroize::Zeroize + Copy>(v: &mut Zeroizing<Vec<T>>, more: usize) {
+            if v.capacity() - v.len() < more {
+                let mut bigger = Vec::with_capacity(v.len() + more);
+                bigger.extend_from_slice(&v[..]);
+                *v = Zeroizing::new(bigger);
+            }
+        }
+        grow(&mut self.label, nodes);
+        grow(&mut self.child, nodes);
+        grow(&mut self.sibling, nodes);
+        grow(&mut self.fail, nodes);
+        grow(&mut self.own, nodes);
+        grow(&mut self.longest, nodes);
     }
 
     fn next(&self, node: u32, b: u8) -> u32 {
@@ -289,27 +333,31 @@ impl Default for Redactor {
 }
 
 impl Redactor {
-    /// Add the needles of a secret that [`accepts`] takes: each line raw,
-    /// without one pair of surrounding quotes, and under each encoder.
+    /// Add the needles of a secret that [`accepts`] takes: each piece of each
+    /// line raw, without one pair of surrounding quotes, and under each encoder.
     pub fn add(&mut self, secret: &[u8]) {
         let matcher = &mut self.matcher;
+        let bound = needle_bytes(secret.len() as u64);
+        matcher.reserve(usize::try_from(bound).expect("a matcher that fits memory"));
         let mut needle = Zeroizing::new(Vec::with_capacity(WINDOW));
         for line in lines(secret) {
-            matcher.add(line);
             if let Some(inner) = trimmed(line) {
-                matcher.add(inner);
+                pieces(inner).for_each(|piece| matcher.add(piece));
             }
-            let mut encoded = |encode: &dyn Fn(&[u8], &mut Vec<u8>)| {
-                needle.zeroize();
-                encode(line, &mut needle);
-                matcher.add(&needle);
-            };
-            encoded(&json);
-            encoded(&uri);
-            encoded(&xml);
-            encoded(&shell);
-            for lead in 0..3 {
-                encoded(&|line, out| base64(line, lead, out));
+            for piece in pieces(line) {
+                matcher.add(piece);
+                let mut encoded = |encode: &dyn Fn(&[u8], &mut Vec<u8>)| {
+                    needle.zeroize();
+                    encode(piece, &mut needle);
+                    matcher.add(&needle);
+                };
+                encoded(&json);
+                encoded(&uri);
+                encoded(&xml);
+                encoded(&shell);
+                for lead in 0..3 {
+                    encoded(&|piece, out| base64(piece, lead, out));
+                }
             }
         }
     }
