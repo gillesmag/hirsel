@@ -29,8 +29,8 @@ pub fn caller_key(caller: Caller, mut out: Bytes) -> Result[(), Capacity] {
 pub fn stream_key_bytes(stream: StreamKey) -> Result[Bytes, Capacity] {
     let mut key: Bytes = list.with_capacity(list.len(stream.caller.subject) + 18u64)
     caller_key(stream.caller, mut key)?
-    std.codec.encode_key(std.codec.key_u64(), stream.id.t, mut key)
-    std.codec.encode_key(std.codec.key_u64(), stream.id.n, mut key)
+    std.codec.encode_key(std.codec.key_u64(), mut key, stream.id.t)
+    std.codec.encode_key(std.codec.key_u64(), mut key, stream.id.n)
     Ok(take key)
 }
 

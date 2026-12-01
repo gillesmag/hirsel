@@ -418,10 +418,10 @@ fn http_law_store() -> store.StoreId {
 /// little-endian, unpadded base64url. `test_l_op` pins one value to a hand-derived literal.
 fn http_law_position(version: u64) -> Bytes {
     let mut raw: Bytes = list.new()
-    std.codec.put_u64(1u64, mut raw)
-    std.codec.put_u64(2u64, mut raw)
-    std.codec.put_u32(0u32, mut raw)
-    std.codec.put_u64(version, mut raw)
+    std.codec.put_u64(mut raw, 1u64)
+    std.codec.put_u64(mut raw, 2u64)
+    std.codec.put_u32(mut raw, 0u32)
+    std.codec.put_u64(mut raw, version)
     let mut text = string.new()
     std.base64.encode_url(mut text, raw, false)
     string.into_bytes(take text)

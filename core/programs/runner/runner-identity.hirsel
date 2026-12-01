@@ -14,9 +14,9 @@ pub fn identity_digest(description: Describe) -> Result[Bytes, RegisterError] {
         description.bindings))
     let codec: std.codec.Codec[ReleaseIdentity] = std.codec.of()
     let mut payload: Bytes = list.new()
-    std.codec.encode(codec, identity, mut payload) ?=> |_| Bounds
-    std.codec.encode((std.codec.of() : std.codec.Codec[List[HookContract]]), description.hooks,
-        mut payload) ?=> |_| Bounds
+    std.codec.encode(codec, mut payload, identity) ?=> |_| Bounds
+    std.codec.encode((std.codec.of() : std.codec.Codec[List[HookContract]]), mut payload,
+        description.hooks) ?=> |_| Bounds
     let mut hash = std.sha256.start()
     let domain = string.as_bytes("hirsel.identity.v1")
     std.sha256.add_byte(mut hash, 18u8)
@@ -157,7 +157,7 @@ fn capture_release(db: store.Db, version: u64, witness: u64) -> Result[Bytes, st
 fn encode_place_read(read: PlaceRead) -> Result[Bytes, store.Error] {
     let mut raw: Bytes = list.new()
     let codec: std.codec.Codec[PlaceRead] = std.codec.of()
-    std.codec.encode(codec, read, mut raw) ?=> |_| Limit(Value)
+    std.codec.encode(codec, mut raw, read) ?=> |_| Limit(Value)
     Ok(take raw)
 }
 

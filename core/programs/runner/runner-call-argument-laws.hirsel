@@ -4,7 +4,7 @@ const ARG_LAW_LIMIT: u64 = 8193
 fn argument_law_bytes(n: u64) -> Bytes {
     let mut raw: Bytes = list.with_capacity(n)
     if n != 0 {
-        std.codec.put_u32(int.narrow(n - 4), mut raw)
+        std.codec.put_u32(mut raw, int.narrow(n - 4))
         list.fill(mut raw, n - 4, 0xa5u8)
         if n > 4 {
             raw[n - 1] = 0x17u8
@@ -85,7 +85,7 @@ fn argument_law_credit(raw: Bytes, local: bool) {
         single_call(store.StreamId(t: 0, n: 1), 0, 0, 10, clone(raw))
     }
     let mut packet: Bytes = list.new()
-    result.unwrap(std.codec.encode((std.codec.of() : std.codec.Codec[Frame]), frame, mut packet))
+    result.unwrap(std.codec.encode((std.codec.of() : std.codec.Codec[Frame]), mut packet, frame))
     let amount = list.len(packet) - CALL_FRAME_HEADER_BYTES
     if amount != header + list.len(raw) {
         fail("wrong Call item charge")

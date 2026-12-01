@@ -231,7 +231,7 @@ fn mention_of(take parts: Result[Terms, Capacity]) -> Result[Mention, store.Erro
 
 fn key_bytes[K](primary: std.codec.Key[K], key: K) -> Bytes {
     let mut out: Bytes = list.new()
-    std.codec.encode_key(primary, key, mut out)
+    std.codec.encode_key(primary, mut out, key)
     take out
 }
 

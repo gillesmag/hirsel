@@ -459,7 +459,7 @@ fn relay_encode(answer: Outcome) -> Bytes {
 
 fn relay_fill(answer: Outcome, mut backing: Bytes) {
     let coding: std.codec.Codec[Outcome] = std.codec.of()
-    result.unwrap(std.codec.encode(coding, answer, mut backing))
+    result.unwrap(std.codec.encode(coding, mut backing, answer))
 }
 
 fn relay_refuse(to: Sender[RelayResult], take why: Refusal) {

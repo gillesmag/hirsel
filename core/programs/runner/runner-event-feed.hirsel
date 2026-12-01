@@ -29,7 +29,7 @@ fn read_feed[H: inert, K: codec, R: codec, P](tx: store.Tx, input: FeedRead[H, K
         return Error(Refused(Budget(Room(requested: size, available: EVENT_TOPIC_MAX))))
     }
     let mut canonical: Bytes = list.with_capacity(size)
-    std.codec.encode_bounded(key_codec, key, mut canonical, size) ?=> |_| Failed(Raised(5u32))
+    std.codec.encode_bounded(key_codec, mut canonical, key, size) ?=> |_| Failed(Raised(5u32))
     if canonical != input.topic {
         return Error(Refused(Malformed(bad(Invalid(0u64)))))
     }

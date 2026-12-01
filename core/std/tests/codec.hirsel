@@ -118,7 +118,7 @@ fn digest(d: Option[Inline[u8, 32]]) -> Option[Bytes] {
 
 fn enc[T](c: codec.Codec[T], x: T) -> Bytes {
     let mut out: Bytes = list.new()
-    result.unwrap(codec.encode(c, x, mut out))
+    result.unwrap(codec.encode(c, mut out, x))
     take out
 }
 
@@ -296,7 +296,7 @@ fn put_under(c: codec.Codec[Bytes], xs: Bytes, pre: u64, limit: u64) -> (bool, u
             i += 1
         }
         bound bytes limit {
-            match codec.encode(c, xs, mut out) {
+            match codec.encode(c, mut out, xs) {
                 Ok(()) => Ok((list.len(out), list.capacity(out), take out)),
                 Error(e) => Error(e),
             }
@@ -1355,10 +1355,10 @@ fn deep(depth: u64) -> (u64, u64) {
     let mut w: Bytes = list.with_capacity(12 * depth + 12)
     let mut i: u64 = 0
     while i < depth {
-        codec.put_u32(1, mut w)
+        codec.put_u32(mut w, 1)
         i += 1
     }
-    codec.put_u32(0, mut w)
+    codec.put_u32(mut w, 0)
     list.put_word_le(mut w, depth)
     while i > 0 {
         i -= 1
@@ -1378,11 +1378,11 @@ fn deep_decode(depth: u64) -> u64 {
     let mut i: u64 = 0
     while i < depth {
         list.put_word_le(mut b, i)
-        codec.put_u32(1, mut b)
+        codec.put_u32(mut b, 1)
         i += 1
     }
     list.put_word_le(mut b, depth)
-    codec.put_u32(0, mut b)
+    codec.put_u32(mut b, 0)
     match codec.decode(trees(), b) {
         Ok(t) => chain(take t),
         Error(e) => code(e),
@@ -1594,7 +1594,7 @@ fn key_format() -> bool {
 
 fn key_enc[T](k: codec.Key[T], x: T) -> Bytes {
     let mut out: Bytes = list.new()
-    codec.encode_key(k, x, mut out)
+    codec.encode_key(k, mut out, x)
     take out
 }
 
@@ -1834,11 +1834,11 @@ fn chain_bytes(depth: u64) -> Bytes {
     let mut i: u64 = 0
     while i < depth {
         list.put_word_le(mut b, i)
-        codec.put_u32(1, mut b)
+        codec.put_u32(mut b, 1)
         i += 1
     }
     list.put_word_le(mut b, depth)
-    codec.put_u32(0, mut b)
+    codec.put_u32(mut b, 0)
     take b
 }
 
@@ -1924,7 +1924,7 @@ fn at_path(b: Bytes, path: String) -> Bytes {
     })
     let mut out: Bytes = list.new()
     list.append(mut out, list.slice(b, 0, 5))
-    result.unwrap(codec.put_string(path, mut out))
+    result.unwrap(codec.put_string(mut out, path))
     list.append(mut out, list.slice(b, 9 + n, list.len(b)))
     take out
 }
@@ -2128,11 +2128,11 @@ fn dchain(depth: u64) -> u64 {
     let mut i: u64 = 0
     while i < depth {
         list.put_word_le(mut b, i)
-        codec.put_u32(1, mut b)
+        codec.put_u32(mut b, 1)
         i += 1
     }
     list.put_word_le(mut b, depth)
-    codec.put_u32(0, mut b)
+    codec.put_u32(mut b, 0)
     let c: codec.Codec[DTree] = codec.of()
     capacity_code(isolate(fn() -> u64 {
         match codec.decode(c, b) {
@@ -2275,9 +2275,9 @@ fn derived_group() -> (u64, bool, bool, (u64, u64), (u64, u64, u64, u64), (bool,
 // length-prefixed string the schema holds.
 fn repath(b: Bytes, from: String, to: String) -> Bytes {
     let mut needle: Bytes = list.new()
-    result.unwrap(codec.put_string(from, mut needle))
+    result.unwrap(codec.put_string(mut needle, from))
     let mut with: Bytes = list.new()
-    result.unwrap(codec.put_string(to, mut with))
+    result.unwrap(codec.put_string(mut with, to))
     let n = list.len(needle)
     let mut out: Bytes = list.new()
     let mut i: u64 = 0
@@ -2699,7 +2699,7 @@ fn typed_json_codec_admission() -> bool {
         "{\"range\":{\"hi\":\"9\",\"lo\":\"2\"}}"), 65536))
     let c: codec.Codec[JsonWireRow] = codec.of()
     let mut wire_value: Bytes = list.new()
-    result.unwrap(codec.encode(c, decoded_row, mut wire_value))
+    result.unwrap(codec.encode(c, mut wire_value, decoded_row))
     let mut json_output: Bytes = list.new()
     let measured = result.unwrap(json.typed_length(f, wire_value))
     let written = result.unwrap(json.write_typed(f, wire_value, scoped fn(byte: u8) {

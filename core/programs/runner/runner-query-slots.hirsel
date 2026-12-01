@@ -172,7 +172,7 @@ pub fn slot_groups[H: send, G: codec](mut s: Slots[H], take name: String, select
 fn canonical_http_key[K](ordered: std.codec.Key[K], value: std.codec.Codec[K], raw: Bytes,
     mut into: Bytes) -> Result[(), store.Error] {
     let decoded = std.codec.decode_key(ordered, raw) ?=> |_| Limit(Key)
-    std.codec.encode(value, decoded, mut into) ?=> |_| Limit(Key)
+    std.codec.encode(value, mut into, decoded) ?=> |_| Limit(Key)
     Ok(())
 }
 
@@ -418,7 +418,7 @@ fn encode_query_schema(take value: Bytes, take descriptions: List[SlotSchema]) -
     std.codec.EncodeError] {
     let codec: std.codec.Codec[QuerySchema] = std.codec.of()
     let mut result: Bytes = list.new()
-    std.codec.encode(codec, (take value, take descriptions), mut result)?
+    std.codec.encode(codec, mut result, (take value, take descriptions))?
     Ok(take result)
 }
 

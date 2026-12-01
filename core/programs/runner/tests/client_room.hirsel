@@ -113,7 +113,7 @@ fn room_status_parts(out: Stdout) waits {
     let frame: Frame = Live(take parts)
     let mut wire_bytes: Bytes = list.new()
     let frame_codec: std.codec.Codec[Frame] = std.codec.of()
-    result.unwrap(std.codec.encode(frame_codec, frame, mut wire_bytes))
+    result.unwrap(std.codec.encode(frame_codec, mut wire_bytes, frame))
     let mut line = string.new()
     std.base64.encode(mut line, wire_bytes)
     string.push(mut line, "\n")
@@ -177,7 +177,7 @@ fn sdk_fetch(seed: RenewSeed) -> Option[Bytes] waits {
     result.unwrap(channel.send(seed.asks, ()))
     let mut raw: Bytes = list.new()
     let age = int.saturating_sub(host.wall_ms(seed.clock), seed.start)
-    std.codec.put_u64(seed.start + (age / 1000u64 + 1u64) * 1000u64, mut raw)
+    std.codec.put_u64(mut raw, seed.start + (age / 1000u64 + 1u64) * 1000u64)
     Some(take raw)
 }
 

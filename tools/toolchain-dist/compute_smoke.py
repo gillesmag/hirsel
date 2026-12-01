@@ -49,7 +49,7 @@ pub fn expected() -> Bytes {
         descending: std.codec.Desc(value: 19u32), guaranteed: Ok(23u32))
     let c: std.codec.Codec[Ledger] = std.codec.of()
     let mut out: Bytes = list.new()
-    result.unwrap(std.codec.encode(c, ledger, mut out))
+    result.unwrap(std.codec.encode(c, mut out, ledger))
     take out
 }
 pub fn unselected() -> u32 { 5 }
@@ -298,7 +298,7 @@ pub fn expected() -> Bytes {
         participant: b"participant", resource_key: b"resource", unit: b"usd", side: Credit, amount: 7, expires_at: 10)
     let c: std.codec.Codec[reservation.Terms] = std.codec.of()
     let mut out: Bytes = list.new()
-    result.unwrap(std.codec.encode(c, terms, mut out))
+    result.unwrap(std.codec.encode(c, mut out, terms))
     take out
 }
 ''')

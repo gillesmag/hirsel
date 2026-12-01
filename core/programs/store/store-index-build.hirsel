@@ -353,8 +353,8 @@ fn stage_migrate[K, V, K2, V2](mut plan: SchemaPlan, take from: Table[K, V], to_
         let mut key_schema: Bytes = list.new()
         std.codec.key_schema(to_key, mut key_schema) ?=> |_| Schema(0)
         let table_raw = encode_catalog(indexes.Catalog(record: CatalogTable, id: id, owner: 0,
-            epoch: 1, key: take key_schema, schemas: take schemas,
-            next: meta.next + 1, by: list.new(), revision: list.new()))?
+            epoch: 1, key: take key_schema, schemas: take schemas, next: meta.next + 1,
+            by: list.new(), revision: list.new()))?
         let mut live_bytes = int.saturating_add(plan.schema.live, 126 + txn.entry(target,
             table_raw))
         failure_result_from_rep(transfer.define_empty_tiered_collection(mut roots.collections, id,
@@ -417,7 +417,7 @@ fn stage_migrate[K, V, K2, V2](mut plan: SchemaPlan, take from: Table[K, V], to_
                     }
                     let mut out_val: Bytes = list.new()
                     types.capacity(format.le(mut out_val, int.widen(number), 2))?
-                    std.codec.encode(to_value, v2, mut out_val) ?=> |_| Limit(Value)
+                    std.codec.encode(to_value, mut out_val, v2) ?=> |_| Limit(Value)
                     if list.len(out_val) > value_limit {
                         return Error(Limit(Value))
                     }

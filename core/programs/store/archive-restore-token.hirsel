@@ -22,7 +22,7 @@ pub fn encode_restore_token(t: RestoreToken) -> Result[String, Error] {
         epoch: b.epoch, unit_digest: b.unit_digest, frame_end: b.frame_end)
     let codec: std.codec.Codec[TokenFields] = std.codec.of()
     let mut raw: Bytes = list.new()
-    std.codec.encode(codec, fields, mut raw) ?=> |_| Limit(Value)
+    std.codec.encode(codec, mut raw, fields) ?=> |_| Limit(Value)
     let mut text = string.new()
     std.hex.encode(mut text, raw)
     Ok(text)

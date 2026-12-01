@@ -85,7 +85,7 @@ pub fn stage_rewrite[K, V](mut staged: StagedMigration, t: Table[K, V], k: K, v:
         let staged_range = t.id >= staged.first_table
         let mut raw: Bytes = list.new()
         failure_result_from_rep(types.capacity(format.le(mut raw, int.widen(current.number), 2)))?
-        std.codec.encode(t.readers.codec, v, mut raw) ?=> |_| Limit(Value)
+        std.codec.encode(t.readers.codec, mut raw, v) ?=> |_| Limit(Value)
         if list.len(raw) > staged.plan.schema.value_limit {
             return Error(Limit(Value))
         }
@@ -174,7 +174,7 @@ fn stage_system_put[K, V](mut plan: SchemaPlan, t: Table[K, V], k: K, v: V) -> R
         catalog.encode_key(t.key, k))?))?
     let mut raw: Bytes = list.new()
     failure_result_from_rep(types.capacity(format.le(mut raw, int.widen(t.readers.current), 2)))?
-    std.codec.encode(t.readers.codec, v, mut raw) ?=> |_| Limit(Value)
+    std.codec.encode(t.readers.codec, mut raw, v) ?=> |_| Limit(Value)
     if list.len(raw) > plan.schema.value_limit {
         return Error(Limit(Value))
     }
@@ -508,7 +508,7 @@ pub fn import_migration(imported: ValidatedImport) -> Result[(Bytes, List[Bytes]
     let mut keys: List[Bytes] = list.new()
     for change in imported.delta {
         let mut raw: Bytes = list.new()
-        std.codec.encode(codec, change, mut raw) ?=> |_| ImportMalformed
+        std.codec.encode(codec, mut raw, change) ?=> |_| ImportMalformed
         std.sha256.add(mut hashed, raw, 0u64, list.len(raw))
         list.push(mut keys, clone(change.key))
     }

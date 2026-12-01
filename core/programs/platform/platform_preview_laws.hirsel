@@ -64,8 +64,8 @@ fn trigger_report_of(chosen: Option[runner.fate.HeldFate]) -> Bytes {
         7u8), schema: bytes_of(4u64, 8u8), hold: Some(Cut), fate: chosen, count: 2u64,
         earliest_due: 9u64))
     let mut out: Bytes = list.new()
-    let _ = std.codec.encode(c, runner.TriggerReport(rows: take rows, unmatched: list.new()),
-        mut out)
+    let _ = std.codec.encode(c, mut out, runner.TriggerReport(rows: take rows,
+        unmatched: list.new()))
     out
 }
 
@@ -316,8 +316,8 @@ fn change_tag(c: operator.EntryChange) -> u64 {
 
 fn release_source(grant: String, required_id: u8) -> operator.Input {
     let mut key = bytes_of(32u64, required_id)
-    std.codec.put_u64(0u64, mut key)
-    std.codec.put_u64(0u64, mut key)
+    std.codec.put_u64(mut key, 0u64)
+    std.codec.put_u64(mut key, 0u64)
     let mut required: List[launcher.RequiredEntry] = list.new()
     list.push(mut required, launcher.RequiredEntry(kind: Transact, key: take key))
     let mut grants: List[String] = list.new()
@@ -328,7 +328,7 @@ fn release_source(grant: String, required_id: u8) -> operator.Input {
         required_entries: take required, files: list.new())
     let codec: std.codec.Codec[launcher.Manifest] = std.codec.of()
     let mut out: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, m, mut out))
+    result.unwrap(std.codec.encode(codec, mut out, m))
     SourceInput(take out)
 }
 

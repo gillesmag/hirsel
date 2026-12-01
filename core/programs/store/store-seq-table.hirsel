@@ -99,7 +99,7 @@ fn seq_next(tx: Tx, c: SeqCounter) -> Result[u64, Error] {
 fn set_seq_counter(mut tx: Tx, counter: SeqCounter, next_id: u64) -> Result[(), Error] {
     let mut raw: Bytes = list.new()
     list.put_word_le(mut raw, 0u16)
-    std.codec.encode(std.codec.of_u64(), next_id, mut raw) ?=> |_| Limit(Value)
+    std.codec.encode(std.codec.of_u64(), mut raw, next_id) ?=> |_| Limit(Value)
     if list.len(raw) > txn.tx_limits(tx.inner).value {
         return Error(Limit(Value))
     }
@@ -117,7 +117,7 @@ fn stage_seq_row[V](mut tx: Tx, row: Table[u64, V], id: u64, v: V, registered: L
     indexes.Catalog)]) -> Result[(), Error] {
     let tail = txn.tx_frame_tail(tx.inner) == pages.OPEN_FRAME_TAIL
     let mut key = failure_result_from_rep(catalog.prefixed(row.id, 8, tail))?
-    std.codec.encode_key(row.key, id, mut key)
+    std.codec.encode_key(row.key, mut key, id)
     failure_result_from_rep(put_indexed(mut tx, row.id, row.readers.current, row.readers.codec,
         registered, take key, v, tail))
 }
@@ -203,9 +203,8 @@ fn stage_create_named[K, V](mut plan: SchemaPlan, name: String, key: std.codec.K
     }
     let mut key_schema: Bytes = list.new()
     std.codec.key_schema(key, mut key_schema) ?=> |_| Schema(0)
-    let c = indexes.Catalog(record: take form, id: id, owner: 0, epoch: 1,
-        key: take key_schema, schemas: take schemas, next: 1,
-        by: list.new(), revision: list.new())
+    let c = indexes.Catalog(record: take form, id: id, owner: 0, epoch: 1, key: take key_schema,
+        schemas: take schemas, next: 1, by: list.new(), revision: list.new())
     let raw = encode_catalog(c)?
     let live_bytes = txn.catalog_recharge(plan.schema.live, plan.schema.roots, k, raw,
         plan.schema.retained)

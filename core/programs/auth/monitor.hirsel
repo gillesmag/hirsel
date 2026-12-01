@@ -15,8 +15,8 @@ type Monitor: send {
 
 fn invalidation_key(value: Invalidation) -> String {
     let mut raw: Bytes = list.with_capacity(64)
-    std.codec.put_u64(value.origin.hi, mut raw)
-    std.codec.put_u64(value.origin.lo, mut raw)
+    std.codec.put_u64(mut raw, value.origin.hi)
+    std.codec.put_u64(mut raw, value.origin.lo)
     list.append(mut raw, string.as_bytes(value.id))
     let mut text = string.new()
     std.base64.encode_url(mut text, raw, false)
@@ -99,7 +99,7 @@ fn watched(service: Sender[std.stream_watch.Probe], access: Access, take caller:
     clock: Clock) -> Result[runner.LiveBinding, runner.BindRefusal] waits {
     let mut raw: Bytes = list.new()
     let codec: std.codec.Codec[Access] = std.codec.of()
-    std.codec.encode(codec, access, mut raw) ?=> |_| Unavailable
+    std.codec.encode(codec, mut raw, access) ?=> |_| Unavailable
     let guard = Some(std.stream_watch.release_guard(service, take raw))
     if std.stream_watch.revoked(guard, clock) {
         return Error(Rejected)

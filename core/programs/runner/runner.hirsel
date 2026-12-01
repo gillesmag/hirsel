@@ -918,7 +918,7 @@ type DecodeFail {
 
 fn encoded[R](cr: std.codec.Codec[R], r: R, reply_max: u64) -> Outcome {
     let mut out: Bytes = list.new()
-    match std.codec.encode(cr, r, mut out) {
+    match std.codec.encode(cr, mut out, r) {
         Ok(()) => limited_reply(take out, returned_room(reply_max)),
         Error(_) => fail("runner: unrepresentable reply count"),
     }
@@ -2606,7 +2606,7 @@ pub fn join_marked[R: send](take t: Task[R], to_publisher: PublisherPost) -> Res
 fn slot_key(stream: Bytes, p: u64) -> Bytes {
     let mut k: Bytes = list.with_capacity(list.len(stream) + 8u64)
     list.append(mut k, stream)
-    std.codec.put_u64(p, mut k)
+    std.codec.put_u64(mut k, p)
     k
 }
 

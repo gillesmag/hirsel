@@ -82,13 +82,13 @@ fn room_ring_message(ring: RoomRing, at: u64) -> RingMessage {
 }
 
 fn room_ring_emit(ring: RoomRing, at: u64, message: RingMessage, mut out: Bytes) {
-    std.codec.put_u32(message.from_peer, mut out)
+    std.codec.put_u32(mut out, message.from_peer)
     list.push(mut out, if message.direct {
         1u8
     } else {
         0u8
     })
-    std.codec.put_u32(message.len, mut out)
+    std.codec.put_u32(mut out, message.len)
     let len: u64 = int.widen(message.len)
     for i in 0u64 .. len {
         list.push(mut out, ring.data[room_ring_at(ring, at + ROOM_RING_HEADER + i)])

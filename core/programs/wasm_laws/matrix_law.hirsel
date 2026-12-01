@@ -1,7 +1,7 @@
 fn returned[T: codec](value: T, expected: Bytes) {
     let c: std.codec.Codec[T] = std.codec.of()
     let mut wire: Bytes = list.new()
-    result.unwrap(std.codec.encode(c, value, mut wire))
+    result.unwrap(std.codec.encode(c, mut wire, value))
     if wire != expected {
         fail("SEM-10 result differs from golden frame")
     }
@@ -118,7 +118,7 @@ pub fn native(out: Stdout) -> Result[(), Exit] waits {
     let count = common()
     let c = std.codec.of_u64()
     let mut report: Bytes = list.new()
-    result.unwrap(std.codec.encode(c, count, mut report))
+    result.unwrap(std.codec.encode(c, mut report, count))
     result.unwrap(stdout.write_bytes(out, report))
     Ok(())
 }

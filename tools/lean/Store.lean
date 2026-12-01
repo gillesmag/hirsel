@@ -108,8 +108,8 @@ inductive EncodeError
 structure Codec (A : Type) where
   encode : A → Except EncodeError Hirsel.Bytes
 
-/-- `std.codec.encode(c, x, mut out)`: the `Result` and the new `out`. -/
-def encode {A : Type} (c : Codec A) (x : A) (out : Hirsel.Bytes) : Except EncodeError Unit × Hirsel.Bytes :=
+/-- `std.codec.encode(c, mut out, x)`: the `Result` and the new `out`. -/
+def encode {A : Type} (c : Codec A) (out : Hirsel.Bytes) (x : A) : Except EncodeError Unit × Hirsel.Bytes :=
   match c.encode x with
   | .ok b => (.ok (), out ++ b)
   | .error e => (.error e, out)

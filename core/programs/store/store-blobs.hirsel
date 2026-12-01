@@ -126,7 +126,7 @@ fn blob_chunk_key(id: u32, upload: u64, n: u64, tail: bool) -> Result[Bytes, Err
 
 fn blob_head_key[K](b: Blobs[K], k: K, tail: bool) -> Result[Bytes, Error] {
     let mut p = blob_key(b.binding.id, 0, 8, tail)?
-    std.codec.encode_key(b.key, k, mut p)
+    std.codec.encode_key(b.key, mut p, k)
     Ok(take p)
 }
 

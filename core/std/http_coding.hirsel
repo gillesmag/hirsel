@@ -124,8 +124,8 @@ fn step(mut b: Body, mut into: Bytes) -> Result[flate.Step, http_client.FetchErr
     }
 }
 
-pub fn read_coded(mut b: Body, kind: http_client.ContentCoding, mut conn: http_client.Connection,
-    mut into: Bytes) -> Result[u64, http_client.FetchError] waits {
+pub fn read_coded(mut b: Body, mut conn: http_client.Connection, mut out: Bytes,
+    kind: http_client.ContentCoding) -> Result[u64, http_client.FetchError] waits {
     loop {
         if host.mono_ns(b.clock) >= b.deadline {
             return Error(Http(Deadline))
@@ -135,7 +135,7 @@ pub fn read_coded(mut b: Body, kind: http_client.ContentCoding, mut conn: http_c
                 return Ok(0)
             }
         }
-        let progress = step(mut b, mut into)?
+        let progress = step(mut b, mut out)?
         b.cursor += progress.consumed
         b.consumed += progress.consumed
         b.remaining -= progress.produced

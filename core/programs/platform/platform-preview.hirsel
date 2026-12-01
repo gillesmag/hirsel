@@ -442,8 +442,8 @@ fn keeps_entries(required: List[launcher.RequiredEntry], exported: List[runner.E
     let mut keys: Map[Bytes, runner.Kind] = map.new()
     for e in exported {
         let mut key: Bytes = clone(e.described.identity)
-        std.codec.put_u64(e.args_fp, mut key)
-        std.codec.put_u64(e.result_fp, mut key)
+        std.codec.put_u64(mut key, e.args_fp)
+        std.codec.put_u64(mut key, e.result_fp)
         map.insert(mut keys, take key, e.described.kind)
     }
     for entry in required {
@@ -469,7 +469,7 @@ fn old_entries(b: Bytes) -> Option[(Bytes, List[runner.Exported], Binding)] {
     let runner.Describe(exported: take exported, ..) = take describe
     let list_codec: std.codec.Codec[List[runner.Exported]] = std.codec.of_list()
     let mut raw: Bytes = list.new()
-    if let Error(_) = std.codec.encode(list_codec, exported, mut raw) {
+    if let Error(_) = std.codec.encode(list_codec, mut raw, exported) {
         return None
     }
     Some((take raw, take exported, take binding))
@@ -505,8 +505,8 @@ fn previewed(b: Bytes, p: Prep, count: u64) -> Result[(Bytes, Bytes, List[runner
 fn settlement_bytes(f: runner.fate.Fates, shown: List[runner.TriggerScanRow]) -> Bytes {
     let codec: std.codec.Codec[runner.Settlement] = std.codec.of()
     let mut raw: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, runner.Settlement(choices: clone(f), rows: clone(shown)),
-        mut raw))
+    result.unwrap(std.codec.encode(codec, mut raw, runner.Settlement(choices: clone(f), rows: clone(
+        shown))))
     raw
 }
 

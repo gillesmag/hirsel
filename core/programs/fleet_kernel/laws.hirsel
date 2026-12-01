@@ -219,7 +219,7 @@ fn barrier_freeze_codec_keys_and_k13_outcomes() -> Result[(), ()] {
     }
     let c_state: std.codec.Codec[move_kernel.State] = std.codec.of()
     let mut buf: Bytes = list.new()
-    result.unwrap(std.codec.encode(c_state, st, mut buf))
+    result.unwrap(std.codec.encode(c_state, mut buf, st))
     let decoded_state = result.unwrap(std.codec.decode(c_state, buf))
     if decoded_state != st {
         fail("K4 State codec round-trip failed")

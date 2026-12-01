@@ -168,7 +168,7 @@ pub fn reply_row(stream: Bytes, p: u64, digest: Inline[u8, 32], entry_key: Bytes
         list.push(mut value, byte)
     }
     list.put_word_le(mut value, reply_max)
-    std.codec.put_u32(int.truncate(list.len(entry_key)), mut value)
+    std.codec.put_u32(mut value, int.truncate(list.len(entry_key)))
     list.append(mut value, entry_key)
     list.append(mut value, output)
     Ok((types.copied(stream)?, take value))
@@ -267,13 +267,13 @@ pub fn write_stream_control[Event: inert + shareable + send](mut tx: TxState[Eve
 
 pub fn encode_stream_control(control: StreamControl) -> Bytes {
     let mut raw: Bytes = list.with_capacity(25u64)
-    std.codec.put_u64(control.max, mut raw)
-    std.codec.put_u64(control.count, mut raw)
+    std.codec.put_u64(mut raw, control.max)
+    std.codec.put_u64(mut raw, control.count)
     match control.expiry_floor {
         None => list.push(mut raw, 0u8),
         Some(t) => {
             list.push(mut raw, 1u8);
-            std.codec.put_u64(t, mut raw)
+            std.codec.put_u64(mut raw, t)
         },
     }
     take raw
@@ -282,13 +282,13 @@ pub fn encode_stream_control(control: StreamControl) -> Bytes {
 pub fn write_caller_streams[Event: inert + shareable + send](mut tx: TxState[Event],
     take caller_prefix: Bytes, streams: CallerStreams) -> Result[(), types.Failure] {
     let mut raw: Bytes = list.with_capacity(25u64)
-    std.codec.put_u64(streams.count, mut raw)
+    std.codec.put_u64(mut raw, streams.count)
     match streams.floor {
         None => list.push(mut raw, 0u8),
         Some(id) => {
             list.push(mut raw, 1u8)
-            std.codec.encode_key(std.codec.key_u64(), id.t, mut raw)
-            std.codec.encode_key(std.codec.key_u64(), id.n, mut raw)
+            std.codec.encode_key(std.codec.key_u64(), mut raw, id.t)
+            std.codec.encode_key(std.codec.key_u64(), mut raw, id.n)
         },
     }
     stream_write(mut tx, take caller_prefix, take raw, 0u64)

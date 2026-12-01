@@ -10,7 +10,7 @@ fn patch_frame(input: Bytes, expected: Bytes) {
     let outcome = apply_patch(decoded)
     let codec: std.codec.Codec[Result[doc.Doc, PatchIssue]] = std.codec.of()
     let mut output: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, outcome, mut output))
+    result.unwrap(std.codec.encode(codec, mut output, outcome))
     if output != expected {
         fail("Doc patch differs from the native golden")
     }
@@ -48,7 +48,7 @@ pub fn common_frames() -> u64 {
 
 pub fn native_frames(out: Stdout) -> Result[(), Exit] waits {
     let mut output: Bytes = list.new()
-    result.unwrap(std.codec.encode(std.codec.of_u64(), common_frames(), mut output))
+    result.unwrap(std.codec.encode(std.codec.of_u64(), mut output, common_frames()))
     result.unwrap(stdout.write_bytes(out, output))
     Ok(())
 }

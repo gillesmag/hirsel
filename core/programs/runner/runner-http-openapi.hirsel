@@ -6,7 +6,7 @@ fn openapi_schema(mut doc: String, plan: std.json.JsonPlan, root: u64, index: u6
 
 fn openapi_write_schema(mut doc: String, plan: std.json.JsonPlan, index: u64, role: String) {
     let mut schema: Bytes = list.new()
-    result.unwrap(std.json_schema.write(plan, list.new(), mut schema))
+    result.unwrap(std.json_schema.write(plan, mut schema, list.new()))
     let document = result.unwrap(string.from_utf8(take schema))
     string.push(mut doc, "{\"$id\":")
     std.json.push_quoted(mut doc, "urn:hirsel:http:\(index):\(role)")

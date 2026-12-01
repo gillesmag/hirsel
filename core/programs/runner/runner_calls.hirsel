@@ -235,7 +235,7 @@ fn string_arg(n: u64, trailing: bool) -> Bytes {
         list.push(mut s, 97u8)
     }
     let mut b: Bytes = list.new()
-    result.unwrap(std.codec.put_string(result.unwrap(string.from_utf8(take s)), mut b))
+    result.unwrap(std.codec.put_string(mut b, result.unwrap(string.from_utf8(take s))))
     if trailing {
         list.push(mut b, 0u8)
     }
@@ -252,13 +252,13 @@ fn k_crash() -> Bytes {
 
 fn u64_arg(x: u64) -> Bytes {
     let mut b: Bytes = list.new()
-    std.codec.put_u64(x, mut b)
+    std.codec.put_u64(mut b, x)
     b
 }
 
 fn sid(s: u64) -> Bytes {
     let mut b: Bytes = list.new()
-    std.codec.put_u64(s, mut b)
+    std.codec.put_u64(mut b, s)
     b
 }
 
@@ -273,8 +273,8 @@ fn is(a: runner.Outcome, b: runner.Outcome) -> bool {
     let co: std.codec.Codec[runner.Outcome] = std.codec.of()
     let mut x: Bytes = list.new()
     let mut y: Bytes = list.new()
-    result.unwrap(std.codec.encode(co, a, mut x))
-    result.unwrap(std.codec.encode(co, b, mut y))
+    result.unwrap(std.codec.encode(co, mut x, a))
+    result.unwrap(std.codec.encode(co, mut y, b))
     x == y
 }
 

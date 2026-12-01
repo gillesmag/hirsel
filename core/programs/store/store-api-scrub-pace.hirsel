@@ -107,7 +107,7 @@ fn write_scrub_history(d: Dir, id: StoreId, history: ScrubHistory) -> Result[(),
     let payload = disk_allocation(scoped fn() -> Result[Bytes, Error] {
         let codec: std.codec.Codec[ScrubHistory] = std.codec.of()
         let mut out: Bytes = list.new()
-        std.codec.encode(codec, history, mut out) ?=> |_| Limit(Value)
+        std.codec.encode(codec, mut out, history) ?=> |_| Limit(Value)
         Ok(take out)
     })?
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: manifest.SCRUB_HISTORY_ROLE,

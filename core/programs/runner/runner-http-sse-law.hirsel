@@ -1283,7 +1283,7 @@ fn sse_subscription_read_bytes(c: Clock, r: Random, tasks: Tasks, n: Net) -> Res
     // keys rounded up to 8 bytes (8 and 16).
     let value_codec: std.codec.Codec[SseLawValue] = std.codec.of()
     let mut value: Bytes = list.new()
-    result.unwrap(std.codec.encode(value_codec, SseLawValue(), mut value))
+    result.unwrap(std.codec.encode(value_codec, mut value, SseLawValue()))
     let value_bytes = (list.len(value) + 7u64) / 8u64 * 8u64
     let spans: u64 = int.widen(SSE_WIDE_SPANS)
     let actual = value_bytes + spans * (32u64 + 8u64 + 16u64)

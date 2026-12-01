@@ -56,9 +56,9 @@ fn http_recode_group(group: Bytes, complete: bool, bindings: List[BoundSlot]) ->
         let Some(binding) = list.get(bindings, slot_number) else {
             return Error(Limit(Key))
         }
-        std.codec.put_u16(slot_index, mut output)
+        std.codec.put_u16(mut output, slot_index)
         let length_at = list.len(output)
-        std.codec.put_u32(0u32, mut output)
+        std.codec.put_u32(mut output, 0u32)
         let body_at = list.len(output)
         list.append(mut output, list.slice(group, key.start, key.start + 4u64))
         (binding.http_key)(list.slice(group, key.start + 4u64, key.end), mut output)?

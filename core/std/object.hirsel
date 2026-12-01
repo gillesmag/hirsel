@@ -452,8 +452,8 @@ fn signed_request(mut job: Job, op: Operation, server: Endpoint, keys: sigv4.Sig
         Tls
     })
     let mut authorization = value_buffer(mut w.values, AUTH_FIELD)
-    let authorized = sigv4.authorize(keys, now, timestamp, access_key, signed, mut w.signing,
-        mut authorization)
+    let authorized = sigv4.authorize(keys, mut authorization, mut w.signing, now, timestamp,
+        access_key, signed)
     let sigv4.Request(headers: take signed_fields, uri: take restored_path,
         query: take restored_query, ..) = take signed
     job.path = take restored_path

@@ -56,7 +56,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     wire_know(mut s, reg, take transaction_key)
     for stream in 0u32 .. 5u32 {
         let mut arg: Bytes = list.new()
-        std.codec.put_u32(8156u32, mut arg)
+        std.codec.put_u32(mut arg, 8156u32)
         let at = host.mono_ns(clock)
         result.unwrap(wire_call_ready(mut s, reg, mut work, WirePending(stream: store.StreamId(
             t: 0u64, n: int.widen(stream)), p: 0u64, wire_slot: 0u32, deadline: 10000u32,
@@ -86,7 +86,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     let mut answers: List[DeliveryRow] = list.new()
     for stream in 0u32 .. 5u32 {
         let mut arg: Bytes = list.new()
-        std.codec.put_u32(8152u32, mut arg)
+        std.codec.put_u32(mut arg, 8152u32)
         let at = host.mono_ns(clock)
         result.unwrap(wire_call_ready(mut s, reg, mut work, WirePending(stream: store.StreamId(
             t: 0u64, n: int.widen(stream)), p: 0u64, wire_slot: 1u32, deadline: 10000u32,
@@ -100,7 +100,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
         let mut reply_bytes: Bytes = list.new()
         let body = result.unwrap(w3c_bytes(8152u32))
         let value: Result[Bytes, u32] = Ok(take body)
-        result.unwrap(std.codec.encode(carried, value, mut reply_bytes))
+        result.unwrap(std.codec.encode(carried, mut reply_bytes, value))
         list.push(mut answers, DeliveryRow(stream: take named, p: p, outcome: Immediate(Returned(
             take reply_bytes)), credit: None))
     }
@@ -312,9 +312,9 @@ pub fn law_hello_and_slots(tasks: Tasks, clock: Clock, random: Random) -> bool {
         _ => false
     }
     let mut old: Bytes = list.new()
-    std.codec.put_u32(0u32, mut old)
+    std.codec.put_u32(mut old, 0u32)
     let mut changed: Bytes = list.new()
-    std.codec.put_u32(1u32, mut changed)
+    std.codec.put_u32(mut changed, 1u32)
     let named: Bytes = match s.handshake {
         Open(caller: who, ..) => wire_stream(who, store.StreamId(t: 0u64, n: 1u64)),
         _ => return false
@@ -397,8 +397,8 @@ fn w3c_registry() -> Registry[(), W3cHandles] {
 fn w3c_retired() -> Bytes {
     let mut key: Bytes = list.new()
     list.append(mut key, string.as_bytes("retired"))
-    std.codec.put_u64(0u64, mut key)
-    std.codec.put_u64(0u64, mut key)
+    std.codec.put_u64(mut key, 0u64)
+    std.codec.put_u64(mut key, 0u64)
     key
 }
 
@@ -471,7 +471,7 @@ fn w3c_rig_with_data(take backing: store.Db, take data: store.Table[u64, u32], t
 
 fn w3c_arg(n: u32) -> Bytes {
     let mut b: Bytes = list.new()
-    std.codec.put_u32(n, mut b)
+    std.codec.put_u32(mut b, n)
     b
 }
 
@@ -531,8 +531,8 @@ fn w3c_answer(frame: Frame, version: u64, stream: store.StreamId, p: u64, expect
             let codec: std.codec.Codec[Outcome] = std.codec.of()
             let mut a: Bytes = list.new()
             let mut b: Bytes = list.new()
-            result.unwrap(std.codec.encode(codec, got.outcome, mut a))
-            result.unwrap(std.codec.encode(codec, expected, mut b))
+            result.unwrap(std.codec.encode(codec, mut a, got.outcome))
+            result.unwrap(std.codec.encode(codec, mut b, expected))
             got.stream == stream && got.p == p && a == b
         },
         _ => false,
@@ -541,8 +541,8 @@ fn w3c_answer(frame: Frame, version: u64, stream: store.StreamId, p: u64, expect
 
 fn w3c_ok(version: u64) -> Outcome {
     let mut b: Bytes = list.new()
-    std.codec.put_u32(0u32, mut b)
-    std.codec.put_u64(version, mut b)
+    std.codec.put_u32(mut b, 0u32)
+    std.codec.put_u64(mut b, version)
     Returned(take b)
 }
 
@@ -701,7 +701,7 @@ fn reply_at_done_max_survives_claim_reopen(d: Dir, tasks: Tasks, clock: Clock, r
     }
     let outcomes: std.codec.Codec[Outcome] = std.codec.of()
     let mut reply: Bytes = list.new()
-    std.codec.encode(outcomes, done[0u64].outcome, mut reply) ?=> |_| 3u64
+    std.codec.encode(outcomes, mut reply, done[0u64].outcome) ?=> |_| 3u64
     w3c_close(take rig)
     let mut db = store.open(tasks, dir, clock, random, options) ?=> |_| 1u64
     let claim = store.ClaimKey(op: b"pay", caller: store.Caller(issuer: 2u8, subject: b"alice"),

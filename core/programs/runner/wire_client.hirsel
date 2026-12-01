@@ -29,9 +29,9 @@ pub fn observe_round_trip(previous: RoundTrip, sample_us: u64) -> RoundTrip {
     } else {
         sample_us - previous.srtt_us
     }
-    RoundTrip(srtt_us: (7u64 * previous.srtt_us + sample_us) / 8u64,
-        rttvar_us: (3u64 * previous.rttvar_us + apart) / 4u64,
-        min_us: order.min(previous.min_us, sample_us), samples: previous.samples + 1u64)
+    RoundTrip(srtt_us: (7u64 * previous.srtt_us + sample_us) / 8u64, rttvar_us: (3u64 *
+        previous.rttvar_us + apart) / 4u64, min_us: order.min(previous.min_us, sample_us),
+        samples: previous.samples + 1u64)
 }
 
 // The first probes come quickly so a new session has an estimate within a second.
@@ -187,8 +187,8 @@ fn read(take seed: Read) -> () waits {
 
 fn read_frames(take seed: Read, mut noted: Noted) -> () waits {
     let Read(reader: take input, to: take to, control: take control, credits: take credits,
-        clock: c, idle_ms: idle_ms, eager, shut: take shut, round_trip: take measured, ..) = take
-        seed
+        clock: c, idle_ms: idle_ms, eager, shut: take shut, round_trip: take measured, ..) =
+        take seed
     let mut r = take input
     // The SDK leaves half its idle window for the peer's Pong. A fixture
     // supplies the interval between its two probes directly.
@@ -314,7 +314,7 @@ fn read_frames(take seed: Read, mut noted: Noted) -> () waits {
 fn frame_bytes(f: runner.Frame) -> Bytes {
     let codec: std.codec.Codec[runner.Frame] = std.codec.of()
     let mut b: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, f, mut b))
+    result.unwrap(std.codec.encode(codec, mut b, f))
     take b
 }
 
@@ -504,7 +504,7 @@ fn greet(take connected: std.wsock.Connected, c: Clock, random: Random, keys: Li
     let codec: std.codec.Codec[runner.Frame] = std.codec.of()
     let hello: runner.Frame = Hello(take token, wants(keys), IDLE_WINDOW)
     let mut b: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, hello, mut b))
+    result.unwrap(std.codec.encode(codec, mut b, hello))
     send(mut w, mut out, 2u8, b, c) ?=> Transport
     let (take who, keyed_ms, wire_epoch, initial_grant, maximum) = match read_frame(mut r, mut w,
         mut out, c, until, mut greeting.close_code) ?=> Transport {

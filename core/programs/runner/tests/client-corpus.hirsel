@@ -111,7 +111,7 @@ fn corpus_served(tasks: Tasks, f: fn(take Corpus) -> String waits) -> String wai
 fn corpus_frame_hex(f: runner.Frame) -> String {
     let codec: std.codec.Codec[runner.Frame] = std.codec.of()
     let mut b: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, f, mut b))
+    result.unwrap(std.codec.encode(codec, mut b, f))
     let mut text = string.new()
     std.hex.encode(mut text, b)
     text
@@ -120,7 +120,7 @@ fn corpus_frame_hex(f: runner.Frame) -> String {
 fn corpus_outcome_hex(o: runner.Outcome) -> String {
     let codec: std.codec.Codec[runner.Outcome] = std.codec.of()
     let mut b: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, o, mut b))
+    result.unwrap(std.codec.encode(codec, mut b, o))
     let mut text = string.new()
     std.hex.encode(mut text, b)
     text
@@ -158,7 +158,7 @@ fn corpus_wire_key(k: u64) -> Bytes {
 
 fn corpus_wire_value(v: u64) -> Bytes {
     let mut out: Bytes = list.new()
-    std.codec.put_u64(v, mut out)
+    std.codec.put_u64(mut out, v)
     out
 }
 
@@ -227,7 +227,7 @@ fn corpus_written_at(t: Tape, c: Corpus, k: u64) -> u64 waits {
 fn corpus_returned_ok(v: u64) -> runner.Outcome {
     let mut b: Bytes = list.new()
     let value: Result[u64, u32] = Ok(v)
-    result.unwrap(std.codec.encode(reply(), value, mut b))
+    result.unwrap(std.codec.encode(reply(), mut b, value))
     Returned(take b)
 }
 
@@ -333,7 +333,7 @@ fn corpus_subscribe_as(mut t: Tape, mut p: CorpusPeer, id: u32, take key: Bytes,
     u64]) -> () waits {
     let ca: std.codec.Codec[u32] = std.codec.of()
     let mut arg: Bytes = list.new()
-    result.unwrap(std.codec.encode(ca, 0u32, mut arg))
+    result.unwrap(std.codec.encode(ca, mut arg, 0u32))
     let slot = wire_client.slot(client_keys(), key)
     corpus_up(mut t, p, Subscribe(id, slot, clone(arg), None))
     if let Some(from) = low {

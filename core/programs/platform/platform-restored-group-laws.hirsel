@@ -61,7 +61,7 @@ fn restored_report(registered: store.Restored, desc: runner.Describe) -> runner.
         prepared: list.new(), witness_present: true, claim: None)
     let mut payload: Bytes = list.new()
     let codec: std.codec.Codec[runner.PlaceRead] = std.codec.of()
-    result.unwrap(std.codec.encode(codec, read, mut payload))
+    result.unwrap(std.codec.encode(codec, mut payload, read))
     runner.PlaceReady(version: registered.point.activation, store_hi: registered.child.hi,
         store_lo: registered.child.lo, release: result.unwrap(runner.described_release(desc)),
         ready_ns: 0, read: take payload)

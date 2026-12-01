@@ -975,7 +975,7 @@ pub fn law_put_validation(c: Clock) -> bool waits {
         let mut old: Bytes = list.with_capacity(10)
         format.le(mut old, int.widen(call_env.0 .readers.current), 2) ?=> |problem| Full(Allocation(
             problem))
-        std.codec.put_u64(99, mut old)
+        std.codec.put_u64(mut old, 99)
         put_bytes(mut tx, call_env.0 .id, types.key_word(1), old)?
         let prior = write_state(tx)
         let rejected = match put(mut tx, call_env.0, 1, 100) {

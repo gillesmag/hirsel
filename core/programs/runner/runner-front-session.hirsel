@@ -57,7 +57,7 @@ fn write_front_frame(mut output: FrontOutput, body: Bytes, maximum: u64) -> bool
                 return false
             }
             let mut frame: Bytes = list.with_capacity(4u64 + n)
-            std.codec.put_u32(int.narrow(n), mut frame)
+            std.codec.put_u32(mut frame, int.narrow(n))
             list.append(mut frame, body)
             match channel.send(to, take frame) {
                 Ok(()) => true,
@@ -91,8 +91,7 @@ type FrontIn: codec + send = Open(u64, FrontPeer, Bytes, Bytes, Option[u64], u64
 // unit's Sent.
 type FrontOut: codec + send = Routes(List[(String, String)]) | Credit(u64, u64) | Bound(u64, u64,
     u64) | Frames(List[(u64, u64)], Bytes) | Close(u64, u16) | Reusable(u64) | Upgraded(u64)
-    | Framed(u64, u64, u64) | ParkAccept(u64) | ResumeAccept(u64) | Unit(u64, Option[u64],
-    Bytes)
+    | Framed(u64, u64, u64) | ParkAccept(u64) | ResumeAccept(u64) | Unit(u64, Option[u64], Bytes)
 
 fn front_address(p: FrontPeer) -> Option[Addr] {
     match p {
@@ -105,7 +104,7 @@ fn front_address(p: FrontPeer) -> Option[Addr] {
 fn encode_front_output(value: FrontOut) -> Option[Bytes] {
     let mut data: Bytes = list.new()
     let codec: std.codec.Codec[FrontOut] = std.codec.of()
-    match std.codec.encode(codec, value, mut data) {
+    match std.codec.encode(codec, mut data, value) {
         Ok(()) => Some(take data),
         Error(_) => None,
     }
@@ -191,7 +190,8 @@ pub opaque type FrontFence: send {
 type FrontRecipient: send = Router(Sender[std.http_front.Exchange]) | Place(Sender[FrontAdmission])
     | Shared(u64, Sender[std.http_front.Exchange], Sender[FrontAdmission])
 
-fn front_admissions(recipient: FrontRecipient) -> Option[View[Sender[FrontAdmission]]] in recipient {
+fn front_admissions(recipient: FrontRecipient) -> Option[View[Sender[
+    FrontAdmission]]] in recipient {
     match recipient {
         Place(to) => Some(to),
         Shared(_, _, to) => Some(to),
@@ -756,8 +756,8 @@ fn start_place_front(take stream: FrontLink, tasks: Tasks, generation: u64, limi
 fn start_front_transport(take stream: FrontLink, tasks: Tasks, generation: u64, limit: u64,
     funding: FrontFunding, take recipient: FrontRecipient) -> Result[(Sender[List[(String,
     String)]], FrontFence, FrontTasks), StartError] {
-    let FrontFunding(frame_limit, row_bytes, reader_bytes: input_bytes,
-        writer_bytes: output_bytes, service_bytes, ..) = funding
+    let FrontFunding(frame_limit, row_bytes, reader_bytes: input_bytes, writer_bytes: output_bytes,
+        service_bytes, ..) = funding
     // A one-row batch has a tag, two counts and a pair of u64s before its payload.
     if frame_limit <= 28u64 || frame_limit > 4294967295u64 || limit == 0u64 || row_bytes == 0u64 ||
         row_bytes > frame_limit - 28u64 {
@@ -771,11 +771,12 @@ fn start_front_transport(take stream: FrontLink, tasks: Tasks, generation: u64, 
     let service = task.spawn(tasks, bytes service_bytes, FrontService(port: take port,
         output: channel.sender(responses), maximum: row_bytes, frame: frame_limit, slots: limit),
         serve_front)
-    let writing = task.spawn(tasks, bytes (output_bytes + 2u64 * frame_limit), FrontWriter(output: take output,
-        routes: take published, responses: take outgoing, maximum: frame_limit), write_front)
-    let reading = task.spawn(tasks, bytes (input_bytes + 2u64 * frame_limit), FrontReceiver(generation, input: take input,
-        network, incoming: take recipient, responses: channel.sender(responses),
-        maximum: frame_limit), receive_front)
+    let writing = task.spawn(tasks, bytes (output_bytes + 2u64 * frame_limit), FrontWriter(
+        output: take output, routes: take published, responses: take outgoing,
+        maximum: frame_limit), write_front)
+    let reading = task.spawn(tasks, bytes (input_bytes + 2u64 * frame_limit), FrontReceiver(
+        generation, input: take input, network, incoming: take recipient, responses: channel.sender(
+        responses), maximum: frame_limit), receive_front)
     Ok((take routes, FrontFence(generation, responses: take responses), FrontTasks(
         reading: take reading, writing: take writing, service: take service)))
 }

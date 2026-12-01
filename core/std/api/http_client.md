@@ -156,8 +156,8 @@ pub type FetchError: send = Http(Error) | Uncertain(Error) | Url(uri.Error) | Sc
 pub opaque type Response: send
 pub fn fetch(cl: Client, req: Fetch, deadline_ns: u64) -> Result[Response, FetchError] waits
 pub fn call(e: Endpoint, req: Call, deadline_ns: u64) -> Result[Response, FetchError] waits
-pub fn fetch_all(cl: Client, req: Fetch, mut into: Bytes, deadline_ns: u64) -> Result[ResponseHead, FetchError] waits
-pub fn get(cl: Client, url: String, mut into: Bytes, deadline_ns: u64) -> Result[u16, FetchError] waits
+pub fn fetch_all(cl: Client, mut out: Bytes, req: Fetch, deadline_ns: u64) -> Result[ResponseHead, FetchError] waits
+pub fn get(cl: Client, mut out: Bytes, url: String, deadline_ns: u64) -> Result[u16, FetchError] waits
 pub fn fetch_head(r: Response) -> View[ResponseHead] in r
 pub fn fetch_url(r: Response) -> View[String] in r
 pub fn fetch_coding(r: Response) -> Option[ContentCoding]
@@ -186,8 +186,8 @@ A server makes one `Pool` at startup and gives each connection handler its own `
 from `handle`, for example through `serve_with_factory`. A `Client` holds no `Net` and no
 `Trust`. Its fetches share the pool's connections and limits.
 
-`get(cl, url, mut into, deadline_ns)` and `fetch_all(cl, req, mut into, deadline_ns)`
-read the whole decoded body into `into`, growing it up to `body_max` bytes, and return
+`get(cl, mut out, url, deadline_ns)` and `fetch_all(cl, mut out, req, deadline_ns)`
+append the whole decoded body to `out`, growing it up to `body_max` bytes, and return
 the status or the head.
 
 **Endpoint.** `endpoint(cl, base_url)` checks an origin-only URL (`https://api.example.com`

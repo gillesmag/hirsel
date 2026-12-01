@@ -149,7 +149,7 @@ pub fn bind_keyed[G: send, H: shareable + inert + send](mut reg: Registry[G, H],
         code.identity(claim.f)), headers: clone(claim.headers))
     let codec: std.codec.Codec[KeyedEntryRecord] = std.codec.of()
     let mut record_bytes: Bytes = list.new()
-    std.codec.encode(codec, activation, mut record_bytes) ?=> |_| keyed_registration_error(
+    std.codec.encode(codec, mut record_bytes, activation) ?=> |_| keyed_registration_error(
         binding.op, MetadataBytes)
     let policy = store.KeyedPolicy(retention_ms: retention_ms, keys_max: keys_max,
         principal_keys_max: principal_keys_max, arg_max: binding.arg_max, entry: clone(

@@ -19,8 +19,8 @@ pub fn damage_recovery_index(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
 
 fn fixture_cover_key(key: u64) -> Bytes {
     let mut out: Bytes = list.with_capacity(16)
-    std.codec.encode_key(std.codec.key_u64(), key, mut out)
-    std.codec.encode_key(std.codec.key_u64(), key, mut out)
+    std.codec.encode_key(std.codec.key_u64(), mut out, key)
+    std.codec.encode_key(std.codec.key_u64(), mut out, key)
     take out
 }
 

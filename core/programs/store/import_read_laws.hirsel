@@ -95,8 +95,8 @@ fn prepared_imports_match(a: ValidatedImport, b: ValidatedImport) -> bool {
     let codec: std.codec.Codec[transfer.PreparedMeta] = std.codec.of()
     let mut left: Bytes = list.new()
     let mut right: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, a.meta, mut left))
-    result.unwrap(std.codec.encode(codec, b.meta, mut right))
+    result.unwrap(std.codec.encode(codec, mut left, a.meta))
+    result.unwrap(std.codec.encode(codec, mut right, b.meta))
     left == right && a.digest == b.digest && a.charge == b.charge && list.len(a.delta) == 0 &&
         list.len(b.delta) == 0 && list.len(a.ranges) == 0 && list.len(b.ranges) == 0
 }

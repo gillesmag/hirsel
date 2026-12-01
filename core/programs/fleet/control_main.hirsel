@@ -61,7 +61,7 @@ fn accept_operators(take seed: Accepter) -> () waits {
 fn reply(mut output: WriteHalf, answer: live.OperatorAnswer, c: Clock) waits {
     let co: std.codec.Codec[live.OperatorAnswer] = std.codec.of()
     let mut body: Bytes = list.new()
-    if let Ok(_) = std.codec.encode(co, answer, mut body) {
+    if let Ok(_) = std.codec.encode(co, mut body, answer) {
         let _ = runner.send_frame(mut output, body, FRAME, within(c, EXCHANGE_MS))
     }
 }
@@ -272,7 +272,7 @@ fn exchange(n: Net, c: Clock, question: live.OperatorAsk) -> Option[live.Operato
     let mut w = take output
     let asks: std.codec.Codec[live.OperatorAsk] = std.codec.of()
     let mut body: Bytes = list.new()
-    if let Error(_) = std.codec.encode(asks, question, mut body) {
+    if let Error(_) = std.codec.encode(asks, mut body, question) {
         return None
     }
     if !runner.send_frame(mut w, body, FRAME, within(c, EXCHANGE_MS)) {

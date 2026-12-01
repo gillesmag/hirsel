@@ -16,7 +16,7 @@ fn roster_reordered_revocation() -> Result[(), ()] {
     let codec: std.codec.Codec[roster.Member] = std.codec.of()
     for row in[permitted, joined, draining, revoked] {
         let mut wire: Bytes = list.new()
-        result.unwrap(std.codec.encode(codec, row, mut wire))
+        result.unwrap(std.codec.encode(codec, mut wire, row))
         let decoded = result.unwrap(std.codec.decode(codec, wire))
         if decoded.compute_egress_bps != Some(1000000000) || decoded.compute_ingress_bps != Some(
             2000000000) {

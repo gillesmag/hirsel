@@ -401,7 +401,7 @@ fn deliver_to_target(mut cl: MoveCluster, clock: Clock, random: Random, from: u6
     msg: live.Wire) waits {
     let co: std.codec.Codec[live.Wire] = std.codec.of()
     let mut raw: Bytes = list.new()
-    result.unwrap(std.codec.encode(co, msg, mut raw))
+    result.unwrap(std.codec.encode(co, mut raw, msg))
     result.unwrap(live.worker_message(mut cl.w1, mut cl.b.hub, clock, random, from, raw))
 }
 

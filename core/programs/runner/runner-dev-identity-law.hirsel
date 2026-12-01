@@ -74,8 +74,8 @@ fn recovery_in_key() -> bool {
 
 fn describe_law_version(raw: Bytes, version: u32) -> Bytes {
     let mut replaced: Bytes = list.with_capacity(list.len(raw))
-    std.codec.put_u32(DESCRIBE_MAGIC, mut replaced)
-    std.codec.put_u32(version, mut replaced)
+    std.codec.put_u32(mut replaced, DESCRIBE_MAGIC)
+    std.codec.put_u32(mut replaced, version)
     for i in 8u64 .. list.len(raw) {
         list.push(mut replaced, raw[i])
     }
@@ -222,7 +222,7 @@ fn incident_request_key(entry: Exported) -> Bytes {
 
 fn incident_request_arg(value: u64) -> Bytes {
     let mut incident_bytes: Bytes = list.new()
-    std.codec.put_u64(value, mut incident_bytes)
+    std.codec.put_u64(mut incident_bytes, value)
     take incident_bytes
 }
 

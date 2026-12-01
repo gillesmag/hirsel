@@ -46,10 +46,10 @@ fn open_challenge(mut tx: store.Tx, t: Tables, seed: ChallengeSeed, take purpose
     // recorded seed is submitted again after deletion.
     let mut context: Bytes = clone(string.as_bytes(seed.nonce))
     list.append(mut context, string.as_bytes(seed.state))
-    std.codec.put_u64(ctx.id.store.hi, mut context)
-    std.codec.put_u64(ctx.id.store.lo, mut context)
-    std.codec.put_u32(ctx.id.branch, mut context)
-    std.codec.put_u64(ctx.id.version, mut context)
+    std.codec.put_u64(mut context, ctx.id.store.hi)
+    std.codec.put_u64(mut context, ctx.id.store.lo)
+    std.codec.put_u32(mut context, ctx.id.branch)
+    std.codec.put_u64(mut context, ctx.id.version)
     let digest = std.sha256.hash(context)
     let mut raw: Bytes = list.with_capacity(32)
     for i in 0u64 .. 32u64 {

@@ -259,7 +259,7 @@ pub fn write_round(d: Dir, frame_batch: u64, id: types.StoreKey, take meta: Roun
     let ctx = format.DiskContext(store: id, role: ROUND_ROLE, seq: meta.round)
     let meta_codec: std.codec.Codec[RoundMeta] = std.codec.of()
     let mut encoded: Bytes = list.new()
-    std.codec.encode(meta_codec, meta, mut encoded) ?=> |_| Scratch(Limit(Value))
+    std.codec.encode(meta_codec, mut encoded, meta) ?=> |_| Scratch(Limit(Value))
     if list.len(encoded) > option.unwrap(manifest.disk_kind_limit(0x0086)) {
         return Error(Scratch(Limit(Value)))
     }

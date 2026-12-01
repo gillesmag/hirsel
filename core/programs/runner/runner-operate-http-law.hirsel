@@ -348,7 +348,7 @@ fn operate_http_law_managed(req: std.http.Request, _scratch: Region, mut _resp: 
     let stream = option.unwrap(http_request_identity(req))
     let codec: std.codec.Codec[SseLawValue] = std.codec.of()
     let mut arg: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, SseLawValue(), mut arg))
+    result.unwrap(std.codec.encode(codec, mut arg, SseLawValue()))
     let outcome = ctx.call(context, CallWant(key: operate_http_law_call_key(), stream: stream.0,
         p: stream.1, arg: take arg, deadline_ms: 1000u32))
     let status = match outcome {

@@ -56,8 +56,8 @@ fn def_at(all: Bytes, wlen: u64, wdefs: List[u64], rdefs: List[u64], at: u64) ->
 
 /// Appends the type at `at` as text and returns its end, without recursion: `todo`
 /// holds the text still owed, an empty entry standing for the next type in the bytes.
-pub fn push_type(all: Bytes, wlen: u64, wdefs: List[u64], rdefs: List[u64], at: u64,
-    mut out: String) -> u64 {
+pub fn push_type(mut out: String, all: Bytes, wlen: u64, wdefs: List[u64], rdefs: List[u64],
+    at: u64) -> u64 {
     let mut todo: List[String] = list.new()
     list.push(mut todo, string.new())
     let mut i = at
@@ -136,7 +136,7 @@ pub fn variant_text(all: Bytes, wlen: u64, wdefs: List[u64], rdefs: List[u64], f
         if k != 0 {
             string.push(mut out, ", ")
         }
-        at = push_type(all, wlen, wdefs, rdefs, at, mut out)
+        at = push_type(mut out, all, wlen, wdefs, rdefs, at)
         k += 1
     }
     string.push(mut out, ")")
@@ -147,8 +147,8 @@ pub fn variant_text(all: Bytes, wlen: u64, wdefs: List[u64], rdefs: List[u64], f
 /// is the root itself. `steps[t]` is (the task t came from, step, a, b). Steps: 1 List
 /// element, 2 Map key, 3 Map value, 4 Option, 5 Ok, 6 Error, 7 tuple component a, 8 the
 /// record field named at a, 9 field b of the variant named at a, 10 a via's inner type.
-pub fn place(all: Bytes, wlen: u64, wdefs: List[u64], rdefs: List[u64], root: u64, steps: List[(
-    u64, u64, u64, u64)], t: u64) -> String {
+pub fn place(all: Bytes, wlen: u64, wdefs: List[u64], rdefs: List[u64], root: u64, steps: List[(u64,
+    u64, u64, u64)], t: u64) -> String {
     let mut chain: List[u64] = list.new()
     let mut c = t
     while c < list.len(steps) {

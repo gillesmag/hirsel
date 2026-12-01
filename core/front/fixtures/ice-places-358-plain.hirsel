@@ -77,7 +77,7 @@ fn run(out: Stdout, d: Dir, argv: Args) -> Result[(), Fail] waits {
     }
     let c: std.codec.Codec[List[Parcel]] = std.codec.of_list()
     let mut bytes: Bytes = list.new()
-    std.codec.encode(c, ps, mut bytes) ?=> |_| Corrupt
+    std.codec.encode(c, mut bytes, ps) ?=> |_| Corrupt
     let back = match std.codec.decode(c, bytes) {
         Ok(take xs) => xs,
         Error(_) => return Error(Corrupt),

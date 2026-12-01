@@ -388,7 +388,7 @@ pub type Decision: codec + send {
 pub fn decision_bytes(d: Decision) -> Bytes {
     let codec: std.codec.Codec[Decision] = std.codec.of()
     let mut out: Bytes = list.new()
-    let _ = std.codec.encode(codec, d, mut out)
+    let _ = std.codec.encode(codec, mut out, d)
     out
 }
 
@@ -473,7 +473,7 @@ pub fn encode_answer(a: Answer, cap: u64) -> Option[Bytes] {
     if let Error(_) = list.try_reserve(mut out, n) {
         return None
     }
-    if let Error(_) = std.codec.encode_bounded(codec, a, mut out, n) {
+    if let Error(_) = std.codec.encode_bounded(codec, mut out, a, n) {
         return None
     }
     Some(take out)
@@ -515,7 +515,7 @@ pub fn answer_frames(take body: Bytes) -> Option[List[Bytes]] {
 pub fn ask_bytes(a: Ask) -> Bytes {
     let codec: std.codec.Codec[Ask] = std.codec.of()
     let mut out: Bytes = list.new()
-    let _ = std.codec.encode(codec, a, mut out)
+    let _ = std.codec.encode(codec, mut out, a)
     out
 }
 

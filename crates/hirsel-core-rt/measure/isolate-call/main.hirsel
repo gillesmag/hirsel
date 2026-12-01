@@ -74,7 +74,7 @@ fn adapt[A, R](f: StaticFn[fn(take A) -> Result[R, Capacity]], ca: std.codec.Cod
         Ok(Ok(Ok(Error(d)))) => Refused(Malformed(d.e)),
         Ok(Ok(Ok(Ok(Ok(take r))))) => {
             let mut out: Bytes = list.new()
-            match std.codec.encode(cr, r, mut out) {
+            match std.codec.encode(cr, mut out, r) {
                 Ok(()) => Returned(take out),
                 Error(_) => fail("isolate-call: unrepresentable reply count"),
             }
@@ -99,8 +99,8 @@ fn key_of[A, R](f: StaticFn[fn(take A) -> Result[R, Capacity]], ca: std.codec.Co
     let result = std.codec.fingerprint_of(result_schema)
     let mut key: Bytes = list.with_capacity(list.len(identity) + 16u64)
     list.append(mut key, identity)
-    std.codec.put_u64(args, mut key)
-    std.codec.put_u64(result, mut key)
+    std.codec.put_u64(mut key, args)
+    std.codec.put_u64(mut key, result)
     Ok((take key, Described(kind: Compute, identity: take identity, args_schema: take args_schema,
         result_schema: take result_schema, args: args, result: result)))
 }
@@ -186,14 +186,14 @@ fn key_for(r: Registry, i: u64) -> Bytes {
     let d = r.described[i]
     let mut key: Bytes = list.new()
     list.append(mut key, d.identity)
-    std.codec.put_u64(d.args, mut key)
-    std.codec.put_u64(d.result, mut key)
+    std.codec.put_u64(mut key, d.args)
+    std.codec.put_u64(mut key, d.result)
     take key
 }
 
 fn arg_of(i: u64) -> Bytes {
     let mut a: Bytes = list.new()
-    std.codec.put_u64(i, mut a)
+    std.codec.put_u64(mut a, i)
     take a
 }
 

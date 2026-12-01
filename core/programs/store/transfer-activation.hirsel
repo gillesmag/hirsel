@@ -86,7 +86,7 @@ pub fn encode_rewrite_frame(rewrites: Map[(u32, Bytes), Bytes], collections: pag
     })
     let codec: std.codec.Codec[List[ActivationRewrite]] = std.codec.of()
     let mut raw: Bytes = list.with_capacity(size)
-    std.codec.encode(codec, rows, mut raw) ?=> |_| Scratch(Limit(Triggers))
+    std.codec.encode(codec, mut raw, rows) ?=> |_| Scratch(Limit(Triggers))
     Ok(Some(take raw))
 }
 

@@ -51,7 +51,7 @@ fn key_of[A, R](id: View[Bytes], ca: std.codec.Codec[A], cr: std.codec.Codec[R])
 
 fn u32_arg(x: u32) -> Bytes {
     let mut b: Bytes = list.new()
-    std.codec.put_u32(x, mut b)
+    std.codec.put_u32(mut b, x)
     b
 }
 
@@ -61,7 +61,7 @@ fn string_arg(n: u64, trailing: bool) -> Bytes {
         list.push(mut s, 97u8)
     }
     let mut b: Bytes = list.new()
-    result.unwrap(std.codec.put_string(result.unwrap(string.from_utf8(take s)), mut b))
+    result.unwrap(std.codec.put_string(mut b, result.unwrap(string.from_utf8(take s))))
     if trailing {
         list.push(mut b, 0u8)
     }
@@ -289,7 +289,7 @@ fn same(a: runner.Outcome, b: runner.Outcome) -> bool {
 
 fn trip(c: std.codec.Codec[runner.Outcome], take o: runner.Outcome) -> bool {
     let mut out: Bytes = list.new()
-    result.unwrap(std.codec.encode(c, o, mut out))
+    result.unwrap(std.codec.encode(c, mut out, o))
     match std.codec.decode(c, out) {
         Ok(back) => same(back, o),
         _ => false,
@@ -317,7 +317,7 @@ pub fn law_p15_types_roundtrip() -> bool {
     let mut out: Bytes = list.new()
     let d = runner.Described(kind: Transact, identity: take id, args: u32_arg(1u32),
         result: u32_arg(2u32), recovery: Some(Recovered), reply_max: runner.DEFAULT_REPLY_MAX)
-    result.unwrap(std.codec.encode(dc, d, mut out))
+    result.unwrap(std.codec.encode(dc, mut out, d))
     let back = match std.codec.decode(dc, out) {
         Ok(take x) => take x,
         _ => return false,
@@ -420,7 +420,7 @@ pub fn law_l4_malformed_flood() -> bool {
     let large = match runner.call(r, key, valid) {
         Returned(b) => b == {
             let mut e: Bytes = list.new()
-            std.codec.put_u64(4096u64, mut e)
+            std.codec.put_u64(mut e, 4096u64)
             e
         },
         _ => false,
@@ -452,7 +452,7 @@ pub fn law_l4_malformed_flood() -> bool {
     let gk = key_of(code.identity(code.describe(grow)), std.codec.of_u64(), std.codec.of_string())
     let over = match runner.call(g, gk, {
         let mut a: Bytes = list.new()
-        std.codec.put_u64(3000u64, mut a)
+        std.codec.put_u64(mut a, 3000u64)
         a
     }) {
         Failed(OutOfBytes(_)) => true,
@@ -460,7 +460,7 @@ pub fn law_l4_malformed_flood() -> bool {
     }
     let fits = match runner.call(g, gk, {
         let mut a: Bytes = list.new()
-        std.codec.put_u64(100u64, mut a)
+        std.codec.put_u64(mut a, 100u64)
         a
     }) {
         Returned(b) => list.len(b) == 104u64,
@@ -536,7 +536,7 @@ pub fn law_p02_start_finish(c: Clock, tasks: Tasks) -> bool waits {
     let ok = match runner.finish(take t) {
         Returned(b) => b == {
             let mut e: Bytes = list.new()
-            std.codec.put_u64(42u64, mut e)
+            std.codec.put_u64(mut e, 42u64)
             e
         },
         _ => false,
@@ -586,7 +586,7 @@ pub fn law_granted_tasks_copy_steps(tasks: Tasks) -> bool waits {
     let codec = std.codec.of_u64()
     let key = key_of(code.identity(code.describe(granted_spawn)), codec, codec)
     let mut arg: Bytes = list.new()
-    std.codec.put_u64(7u64, mut arg)
+    std.codec.put_u64(mut arg, 7u64)
     let ran = bound steps 1000000u64 {
         match runner.start(r, tasks, tasks, store.Caller(issuer: 0u8, subject: list.new()), key,
             take arg) {

@@ -58,7 +58,7 @@ fn encode_query_value[R](codec: std.codec.Codec[R], value: R, steps: u64) -> Res
     Outcome] {
     let run_encoder = isolate(fn() -> Result[Bytes, std.codec.EncodeError] {
         let mut encoded_value: Bytes = list.new()
-        std.codec.encode(codec, value, mut encoded_value)?
+        std.codec.encode(codec, mut encoded_value, value)?
         Ok(take encoded_value)
     })
     match take run_encoder {

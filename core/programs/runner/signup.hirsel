@@ -191,7 +191,7 @@ pub fn scripted_services(tasks: Tasks) -> (Services, Task[()], Task[()]) {
 fn encode[A: codec](a: A) -> Result[Bytes, std.codec.EncodeError] {
     let mut raw: Bytes = list.new()
     let codec: std.codec.Codec[A] = std.codec.of()
-    std.codec.encode(codec, a, mut raw)?
+    std.codec.encode(codec, mut raw, a)?
     Ok(take raw)
 }
 

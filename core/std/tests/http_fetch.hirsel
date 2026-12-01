@@ -504,7 +504,7 @@ fn stray_case(n: Net, c: Clock, tasks: Tasks, body: Bytes) -> bool waits {
     let p = result.unwrap(http_client.pool(n, c, tasks, System, http_client.limits(1024)))
     let cl = http_client.handle(p)
     let mut a: Bytes = list.new()
-    let first = result.unwrap(http_client.get(cl, fixture_url(address.port, "/a"), mut a, end))
+    let first = result.unwrap(http_client.get(cl, mut a, fixture_url(address.port, "/a"), end))
     let r = result.unwrap(http_client.fetch(cl, get_request(address.port, "/b"), end))
     let status = http_client.status(http_client.fetch_head(r))
     let b = body_of(take r)
@@ -704,7 +704,7 @@ fn stale_case(n: Net, c: Clock, tasks: Tasks, method: String) -> bool waits {
     let p = result.unwrap(http_client.pool(n, c, tasks, System, http_client.limits(1024)))
     let cl = http_client.handle(p)
     let mut a: Bytes = list.new()
-    let first = result.unwrap(http_client.get(cl, fixture_url(address.port, "/a"), mut a, end))
+    let first = result.unwrap(http_client.get(cl, mut a, fixture_url(address.port, "/a"), end))
     let mut segments: List[http_client.Segment] = list.new()
     if method != "GET" {
         list.push(mut segments, Plain(b"x"))
@@ -1072,24 +1072,24 @@ fn public_fetch_rebinding(tasks: Tasks) -> bool waits {
     let cl = http_client.handle(p)
     let end = 18446744073709551615u64
     let mut body: Bytes = list.with_capacity(64)
-    let first = match http_client.get(cl, "http://rebind.test/", mut body, end) {
+    let first = match http_client.get(cl, mut body, "http://rebind.test/", end) {
         Ok(200) => body == b"one",
         _ => false,
     }
-    let second = match http_client.get(cl, "http://rebind.test/", mut body, end) {
+    let second = match http_client.get(cl, mut body, "http://rebind.test/", end) {
         Error(Http(Connect(Denied))) => true,
         _ => false,
     }
-    let redirect = match http_client.get(cl, "http://hop.test/", mut body, end) {
+    let redirect = match http_client.get(cl, mut body, "http://hop.test/", end) {
         Error(Http(Connect(Denied))) => true,
         _ => false,
     }
     list.clear(mut body)
-    let mixed = match http_client.get(cl, "http://mixed.test/", mut body, end) {
+    let mixed = match http_client.get(cl, mut body, "http://mixed.test/", end) {
         Ok(200) => body == b"two",
         _ => false,
     }
-    let dark = match http_client.get(cl, "http://dark.test/", mut body, end) {
+    let dark = match http_client.get(cl, mut body, "http://dark.test/", end) {
         Error(Http(Connect(Refused))) => true,
         _ => false,
     }

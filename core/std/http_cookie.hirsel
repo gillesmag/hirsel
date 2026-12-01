@@ -120,7 +120,7 @@ fn next_piece(data: Bytes, at: u64) -> (http1.Span, u64) {
 /// semicolon segments are ignored. Values retain any surrounding quotes.
 /// Fails: Invalid(i), TooMany, or Capacity leave out unchanged.
 /// Alloc: growth of out. Cost: O(len).
-pub fn parse_cookie(data: Bytes, max_pairs: u64, mut out: List[Pair]) -> Result[(), Error] {
+pub fn parse_cookie(mut out: List[Pair], data: Bytes, max_pairs: u64) -> Result[(), Error] {
     let mut count: u64 = 0
     let mut at: u64 = 0
     let n = list.len(data)

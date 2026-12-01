@@ -35,11 +35,11 @@ pub fn main(source: Stdin, sink: Stdout) -> Result[(), Exit] waits {
             },
             Ok(Ok(Ok(Error(_)))) => stopped(8, mut header),
             Ok(Ok(Error(causes))) => {
-                std.codec.put_u32(2, mut header)
+                std.codec.put_u32(mut header, 2)
                 for cause in causes {
-                    std.codec.put_u32(cause_kind(cause), mut header)
+                    std.codec.put_u32(mut header, cause_kind(cause))
                 }
-                std.codec.put_u32(0, mut header)
+                std.codec.put_u32(mut header, 0)
             },
             _ => stopped(7, mut header),
         }

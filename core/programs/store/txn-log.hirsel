@@ -78,8 +78,8 @@ pub fn trim_log_page(mut tree: pages.PageTree, key: Bytes, floor: u64, expected:
         }
     }
     let descriptor = pages.log_record(kept, floor, next_seq, ResidentMemory)?
-    pages.page_result(page_layout.insert(mut tree.root, key, descriptor, Some(take kept), tree.inline,
-        first, mut ids))?
+    pages.page_result(page_layout.insert(mut tree.root, key, descriptor, Some(take kept),
+        tree.inline, first, mut ids))?
     Ok(dropped)
 }
 
@@ -233,7 +233,7 @@ pub fn append_log[Event: inert + shareable + send, V](mut tx: TxState[Event], id
     }
     let mut raw: Bytes = list.new()
     list.put_word_le(mut raw, schema)
-    std.codec.encode(codec, v, mut raw) ?=> |_| Limit(Value)
+    std.codec.encode(codec, mut raw, v) ?=> |_| Limit(Value)
     if list.len(raw) > tx.limits.value {
         return Error(Limit(Value))
     }

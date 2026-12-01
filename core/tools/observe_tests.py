@@ -294,7 +294,7 @@ pub fn law_observe_early_then_late(out: Stdout, err: Stderr, c: Clock, tasks: Ta
 fn emit(out: Stdout, e: observe.Obs) -> () waits {
     let c: std.codec.Codec[observe.Obs] = std.codec.of()
     let mut b: Bytes = list.new()
-    result.unwrap(std.codec.encode(c, e, mut b))
+    result.unwrap(std.codec.encode(c, mut b, e))
     result.unwrap(stdout.write_bytes(out, b))
 }
 
@@ -306,9 +306,9 @@ fn trace_event(cn: Conn, take e: observe.Obs) -> () waits {
 // Memoize the pure hash by its complete byte inputs, not the slot or deadline.
 fn send_digest(mut cn: Conn, key: Bytes, arg: Bytes) -> Bytes {
     let mut cache_key: Bytes = list.new()
-    std.codec.put_u64(list.len(key), mut cache_key)
+    std.codec.put_u64(mut cache_key, list.len(key))
     list.append(mut cache_key, key)
-    std.codec.put_u64(list.len(arg), mut cache_key)
+    std.codec.put_u64(mut cache_key, list.len(arg))
     list.append(mut cache_key, arg)
     if let Some(d) = map.get(cn.digests, cache_key) { return clone(d) }
     let d = observe_fixture.digest(key, arg)
@@ -680,7 +680,7 @@ def trace_source(t, name, observer):
     fields = ', '.join(f'{k}: {str(v).lower()}' for k, v in t['header'].items())
     lines += [f'    let h = observe.Header({fields})', f'    let v = {observer_module}.finish(s, h)',
               '    let c: std.codec.Codec[List[observe.Verdict]] = std.codec.of()',
-              '    let mut b: Bytes = list.new()', '    result.unwrap(std.codec.encode(c, v, mut b))',
+              '    let mut b: Bytes = list.new()', '    result.unwrap(std.codec.encode(c, mut b, v))',
               '    result.unwrap(stdout.write_bytes(out, b))', '    true', '}']
     for data, fn in blobs.items():
         lines += [f'fn {fn}() -> Bytes {{', '    let mut b: Bytes = list.new()']

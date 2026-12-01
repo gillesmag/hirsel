@@ -317,7 +317,7 @@ pub fn pin_from_hex(text: String) -> Option[fleet_kernel.roster.Pin] {
 pub fn seed_bytes(seed: fleet_kernel.roster.Member) -> Bytes {
     let co: std.codec.Codec[fleet_kernel.roster.Member] = std.codec.of()
     let mut body: Bytes = list.new()
-    let _ = std.codec.encode(co, seed, mut body)
+    let _ = std.codec.encode(co, mut body, seed)
     body
 }
 

@@ -82,7 +82,7 @@ fn encode_spec[P: codec + send](spec_status: u16, room: Bounds, state: P, out_ca
         8 * 8) {
         let mut block: Bytes = list.with_capacity(size)
         list.fill(mut block, out_cap, 0u8)
-        match codec.encode_bounded(coding, state, mut block, state_max) {
+        match codec.encode_bounded(coding, mut block, state, state_max) {
             Ok(()) => Ok(take block),
             Error(e) => Error(e),
         }

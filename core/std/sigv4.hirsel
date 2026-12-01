@@ -443,8 +443,8 @@ fn signed(day: Daily, date: Inline[u8, 16], mut scratch: Bytes) -> Result[Inline
 /// Include host, x-amz-date, any x-amz-security-token as Public, and the
 /// checksum header for a Plaintext payload. Combine repeated fields first.
 /// Uses only the capacity already present in scratch and out.
-pub fn authorize(keys: SigningKeys, now_ms: u64, timestamp_ms: u64, access_key: String, r: Request,
-    mut scratch: Bytes, mut out: Bytes) -> Result[(), Error] {
+pub fn authorize(keys: SigningKeys, mut out: Bytes, mut scratch: Bytes, now_ms: u64,
+    timestamp_ms: u64, access_key: String, r: Request) -> Result[(), Error] {
     let Some(day) = select(keys, now_ms, timestamp_ms) else {
         return Error(KeyUnavailable)
     }
@@ -526,8 +526,8 @@ fn extra_query(query: String) -> bool {
 /// is signed and the payload is UNSIGNED-PAYLOAD. Refuses an expiry outside
 /// 1..=604800 seconds with InvalidExpiry. Uses only the capacity already
 /// present in scratch and out.
-pub fn presign(keys: SigningKeys, now_ms: u64, timestamp_ms: u64, access_key: String, p: Presign,
-    mut scratch: Bytes, mut out: Bytes) -> Result[(), Error] {
+pub fn presign(keys: SigningKeys, mut out: Bytes, mut scratch: Bytes, now_ms: u64,
+    timestamp_ms: u64, access_key: String, p: Presign) -> Result[(), Error] {
     let Some(day) = select(keys, now_ms, timestamp_ms) else {
         return Error(KeyUnavailable)
     }

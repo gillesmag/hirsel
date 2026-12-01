@@ -1090,14 +1090,14 @@ pub fn upload_finish(take u: Upload) -> Result[Response, FetchError] waits {
     http_fetch.upload_finish(take u)
 }
 
-pub fn fetch_all(cl: Client, req: Fetch, mut into: Bytes, deadline_ns: u64) -> Result[ResponseHead,
+pub fn fetch_all(cl: Client, mut out: Bytes, req: Fetch, deadline_ns: u64) -> Result[ResponseHead,
     FetchError] waits {
-    http_fetch.fetch_all(cl, req, mut into, deadline_ns)
+    http_fetch.fetch_all(cl, mut out, req, deadline_ns)
 }
 
-pub fn get(cl: Client, url: String, mut into: Bytes, deadline_ns: u64) -> Result[u16,
+pub fn get(cl: Client, mut out: Bytes, url: String, deadline_ns: u64) -> Result[u16,
     FetchError] waits {
-    http_fetch.get(cl, url, mut into, deadline_ns)
+    http_fetch.get(cl, mut out, url, deadline_ns)
 }
 
 pub fn fetch_head(r: Response) -> View[ResponseHead] in r {

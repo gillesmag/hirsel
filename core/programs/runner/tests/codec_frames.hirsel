@@ -25,7 +25,7 @@ fn singleton[T](take x: T) -> List[T] {
 fn encoded(f: runner.Frame) -> Bytes {
     let c: std.codec.Codec[runner.Frame] = std.codec.of()
     let mut out: Bytes = list.new()
-    result.unwrap(std.codec.encode(c, f, mut out))
+    result.unwrap(std.codec.encode(c, mut out, f))
     take out
 }
 

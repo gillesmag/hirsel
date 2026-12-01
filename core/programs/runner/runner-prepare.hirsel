@@ -241,7 +241,7 @@ fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
     let unsettled = trigger_report_unsettled(report)
     let codec: std.codec.Codec[TriggerReport] = std.codec.of()
     let mut raw: Bytes = list.new()
-    std.codec.encode(codec, report, mut raw) ?=> |_| trigger_scan_limit()
+    std.codec.encode(codec, mut raw, report) ?=> |_| trigger_scan_limit()
     write_trigger_scan(p.scratch, take raw)?
     // An unsettled deploy ends here: TRIGGERS and no PREPARED, so the host
     // holds it for the operator's decision before any cut.

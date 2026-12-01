@@ -313,7 +313,7 @@ fn snapshot_store[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[
 fn emit_snapshot(taken: store.CatalogSnapshot) -> Result[Ended, StartError] {
     let mut out: Bytes = list.new()
     let snapshot_codec: std.codec.Codec[store.CatalogSnapshot] = std.codec.of()
-    std.codec.encode(snapshot_codec, taken, mut out) ?=> |_| Missing("catalog snapshot output")
+    std.codec.encode(snapshot_codec, mut out, taken) ?=> |_| Missing("catalog snapshot output")
     if !launch_emit(out) {
         return Error(Missing("catalog snapshot output"))
     }

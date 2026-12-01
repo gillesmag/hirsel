@@ -158,7 +158,7 @@ pub fn cell_set[V](mut tx: Tx, c: Cell[V], v: V) -> Result[(), Error] {
     readable_value(tx.info.id.store, txn.tx_roots(tx.inner), c.binding)?
     let mut raw: Bytes = list.new()
     list.put_word_le(mut raw, c.binding.readers.current)
-    std.codec.encode(c.binding.readers.codec, v, mut raw) ?=> |_| Limit(Value)
+    std.codec.encode(c.binding.readers.codec, mut raw, v) ?=> |_| Limit(Value)
     if list.len(raw) > txn.tx_limits(tx.inner).value {
         return Error(Limit(Value))
     }

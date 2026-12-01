@@ -87,6 +87,6 @@ pub fn publish_row[V](id: u32, codec: std.codec.Codec[V], current: u16, older: L
         return Ok(Some(take out))
     }
     let v = read.decode_value(codec, current, older, id, raw)?
-    std.codec.encode(codec, v, mut out) ?=> |_| Limit(Value)
+    std.codec.encode(codec, mut out, v) ?=> |_| Limit(Value)
     Ok(Some(take out))
 }

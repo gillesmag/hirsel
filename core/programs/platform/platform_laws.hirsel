@@ -227,7 +227,7 @@ fn status_of(mut r: Rig, d: Bytes) -> Option[operator.Phase] waits {
 fn class_bytes(c: operator.Class) -> Bytes {
     let codec: std.codec.Codec[operator.Class] = std.codec.of()
     let mut out: Bytes = list.new()
-    let _ = std.codec.encode(codec, c, mut out)
+    let _ = std.codec.encode(codec, mut out, c)
     out
 }
 

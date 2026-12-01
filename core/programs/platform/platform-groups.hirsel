@@ -144,8 +144,8 @@ fn retire_rows(mut tx: store.Tx, t: Tables, name: String, disposition: Dispositi
 // What the launcher is asked after a removal committed: the running admission's release,
 // then, for a group whose rows are gone, the deletion its store owes and `Close`, or `Retire`
 // for one marked retiring.
-fn removed_requests(mut h: Host, name: String, g: GroupRow, gone: bool) -> List[launcher.Request]
-    waits {
+fn removed_requests(mut h: Host, name: String, g: GroupRow, gone: bool) -> List[
+    launcher.Request] waits {
     dequeue(mut h, name)
     let mut out: List[launcher.Request] = list.new()
     let mut v = vol_read(h, name)
@@ -209,13 +209,13 @@ fn add_group_rows(mut tx: store.Tx, t: Tables, spec: NewGroup, restore: Option[(
 
 fn encoded_key_len[K](k: std.codec.Key[K], x: K) -> u64 {
     let mut out: Bytes = list.new()
-    std.codec.encode_key(k, x, mut out)
+    std.codec.encode_key(k, mut out, x)
     list.len(out)
 }
 
 fn encoded_len[T](c: std.codec.Codec[T], x: T) -> Option[u64] {
     let mut out: Bytes = list.new()
-    if let Error(_) = std.codec.encode(c, x, mut out) {
+    if let Error(_) = std.codec.encode(c, mut out, x) {
         return None
     }
     Some(list.len(out))
@@ -247,8 +247,8 @@ pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
         std.codec.of_u64(), max)?))?
     total = int.checked_add(total, store.resident_row_bytes(encoded_key_len(due_key(), DueKey(
         at: max, name: string.from(spec.name))), encoded_len(std.codec.of_u8(), 0u8)?))?
-    int.checked_add(total, store.resident_row_bytes(name_key, encoded_len(stores,
-        string.from(spec.store))?))
+    int.checked_add(total, store.resident_row_bytes(name_key, encoded_len(stores, string.from(
+        spec.store))?))
 }
 
 fn st[T](take r: Result[T, store.Error]) -> Result[T, Refused] {

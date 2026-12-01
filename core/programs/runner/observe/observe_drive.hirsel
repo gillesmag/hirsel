@@ -44,14 +44,14 @@ fn entry() -> Bytes {
 
 fn stream(id: u64) -> Bytes {
     let mut b: Bytes = list.new()
-    std.codec.put_u64(id, mut b)
+    std.codec.put_u64(mut b, id)
     b
 }
 
 fn args(seed: u64, s: u64, p: u64, request: u64) -> observe_fixture.Request {
     let mut b: Bytes = list.new()
-    std.codec.put_u64(seed, mut b)
-    std.codec.put_u64(request, mut b)
+    std.codec.put_u64(mut b, seed)
+    std.codec.put_u64(mut b, request)
     observe_fixture.Request(stream: stream(s), p: p, arg: take b)
 }
 
@@ -67,7 +67,7 @@ fn delay(seed: u64, salt: u64) -> u64 {
 fn emit(out: Stdout, trace: Log[observe.Obs], take e: observe.Obs) -> () waits {
     let co: std.codec.Codec[observe.Obs] = std.codec.of()
     let mut b: Bytes = list.new()
-    result.unwrap(std.codec.encode(co, e, mut b))
+    result.unwrap(std.codec.encode(co, mut b, e))
     result.unwrap(stdout.write_bytes(out, b))
     log.append(trace, take e)
 }
@@ -190,9 +190,9 @@ fn publish(err: Stderr, take events: List[observe.Obs]) -> () waits {
     let jv = observe.finish(j, h)
     let wv = observe_session.finish(w, h)
     let mut b: Bytes = list.new()
-    result.unwrap(std.codec.encode(cp, pv, mut b))
-    result.unwrap(std.codec.encode(cp, jv, mut b))
-    result.unwrap(std.codec.encode(cp, wv, mut b))
+    result.unwrap(std.codec.encode(cp, mut b, pv))
+    result.unwrap(std.codec.encode(cp, mut b, jv))
+    result.unwrap(std.codec.encode(cp, mut b, wv))
     result.unwrap(stderr.write_bytes(err, b))
 }
 
@@ -334,7 +334,7 @@ fn join_verdicts(err: Stderr, take events: List[observe.Obs]) -> () waits {
     let h = observe.Header(has_clock: true, has_digest: true, has_ran: true, complete: true)
     let c: std.codec.Codec[List[observe.Verdict]] = std.codec.of()
     let mut b: Bytes = list.new()
-    result.unwrap(std.codec.encode(c, observe.finish(state, h), mut b))
+    result.unwrap(std.codec.encode(c, mut b, observe.finish(state, h)))
     result.unwrap(stderr.write_bytes(err, b))
 }
 

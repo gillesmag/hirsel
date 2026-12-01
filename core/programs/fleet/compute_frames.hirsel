@@ -52,7 +52,7 @@ pub fn encode_compute_frame[T](c: std.codec.Codec[T], message: T, max: u32, open
     }
     let size: u32 = int.truncate(len)
     list.put_word_le(mut out, size)
-    std.codec.encode_bounded(c, message, mut out, len) ?=> |e| FrameEncode(e)
+    std.codec.encode_bounded(c, mut out, message, len) ?=> |e| FrameEncode(e)
     Ok(take out)
 }
 

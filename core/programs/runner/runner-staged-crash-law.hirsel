@@ -71,11 +71,11 @@ fn staged_crash_client(n: Net, argv: Args, staged: bool) waits {
         fail("L61: first round has the wrong version or subscription")
     }
     let mut key1: Bytes = list.new()
-    std.codec.encode_key(std.codec.key_u32(), 1u32, mut key1)
-    std.codec.encode_key(std.codec.key_u64(), 1u64, mut key1)
+    std.codec.encode_key(std.codec.key_u32(), mut key1, 1u32)
+    std.codec.encode_key(std.codec.key_u64(), mut key1, 1u64)
     let mut key2: Bytes = list.new()
-    std.codec.encode_key(std.codec.key_u32(), 1u32, mut key2)
-    std.codec.encode_key(std.codec.key_u64(), 2u64, mut key2)
+    std.codec.encode_key(std.codec.key_u32(), mut key2, 1u32)
+    std.codec.encode_key(std.codec.key_u64(), mut key2, 2u64)
     if list.len(rows) != 2 || rows[0u64].slot != 0 || rows[1u64].slot != 0 || rows[0u64].key !=
         key1 || rows[1u64].key != key2 {
         fail("L61: first round has the wrong rows")

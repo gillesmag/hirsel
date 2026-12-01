@@ -38,7 +38,7 @@ fn refused_duplicate_preserves_argument_budget() -> Result[(), u64] {
     list.push(mut allowed, clone(key))
     let ctx = admitted(take caller, None, take allowed, 0u64, 0u64, 65536u64, 65536u64)
     let mut arg: Bytes = list.new()
-    std.codec.put_u64(7u64, mut arg)
+    std.codec.put_u64(mut arg, 7u64)
     let _ = prepare_call(reg, ctx, take key, store.StreamId(t: 0u64, n: 0u64), 0u64, take arg,
         1u64) ?=> |_| 5u64
     let refused = bound_place(code.describe(placing_law_duplicate), 262144u64)
@@ -94,7 +94,7 @@ fn placing_law_duplicate(mut reg: Registry[(), ()]) -> Result[(), RegisterError]
 // Row `row` of the table `handle` names, called with 7; zero when nothing answers.
 fn adopted_law_reply(handle: u64, row: u64) -> u64 {
     let mut arg: Bytes = list.new()
-    std.codec.put_u64(7u64, mut arg)
+    std.codec.put_u64(mut arg, 7u64)
     let ran = isolate(scoped fn() -> Outcome {
         installed_compute(handle, row, arg)
     })

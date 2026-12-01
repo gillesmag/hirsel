@@ -26,7 +26,7 @@ fn mark(watermark: u64, seq: u64) -> shadow_log.Mark {
 fn encoded(events: List[shadow_log.Event[Bytes]]) -> Bytes {
     let codec: std.codec.Codec[List[shadow_log.Event[Bytes]]] = std.codec.of()
     let mut raw: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, events, mut raw))
+    result.unwrap(std.codec.encode(codec, mut raw, events))
     take raw
 }
 

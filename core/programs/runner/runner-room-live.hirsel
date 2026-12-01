@@ -35,8 +35,8 @@ fn room_live_buffer(limit: u64) -> RoomLiveBuffer {
 fn room_live_clear(mut buffer: RoomLiveBuffer) {
     list.clear(mut buffer.parts)
     list.clear(mut buffer.data)
-    std.codec.put_u32(11u32, mut buffer.data)
-    std.codec.put_u32(0u32, mut buffer.data)
+    std.codec.put_u32(mut buffer.data, 11u32)
+    std.codec.put_u32(mut buffer.data, 0u32)
 }
 
 fn room_live_available(buffer: RoomLiveBuffer) -> u64 {
@@ -74,29 +74,29 @@ fn room_live_keep(mut buffer: RoomLiveBuffer, keep: scoped fn(RoomPartIdentity) 
 
 fn room_part_start(mut out: Bytes, sub: u32, kind: PartKind, incarnation: Inline[u8, 16],
     revision: u64, snapshot: bool) {
-    std.codec.put_u32(sub, mut out)
+    std.codec.put_u32(mut out, sub)
     match kind {
         Complete(you) => {
-            std.codec.put_u32(0u32, mut out)
+            std.codec.put_u32(mut out, 0u32)
             match you {
                 Some(peer) => {
-                    std.codec.put_u32(1u32, mut out)
-                    std.codec.put_u32(peer, mut out)
+                    std.codec.put_u32(mut out, 1u32)
+                    std.codec.put_u32(mut out, peer)
                 },
-                None => std.codec.put_u32(0u32, mut out),
+                None => std.codec.put_u32(mut out, 0u32),
             }
         },
-        Delta => std.codec.put_u32(1u32, mut out),
+        Delta => std.codec.put_u32(mut out, 1u32),
         Waiting(reason) => {
-            std.codec.put_u32(2u32, mut out)
+            std.codec.put_u32(mut out, 2u32)
             let codec: std.codec.Codec[RoomFullReason] = std.codec.of()
-            result.unwrap(std.codec.encode(codec, reason, mut out))
+            result.unwrap(std.codec.encode(codec, mut out, reason))
         },
     }
     for i in 0u64 .. 16u64 {
         list.push(mut out, incarnation[i])
     }
-    std.codec.put_u64(revision, mut out)
+    std.codec.put_u64(mut out, revision)
     list.push(mut out, if snapshot {
         1u8
     } else {
@@ -105,15 +105,15 @@ fn room_part_start(mut out: Bytes, sub: u32, kind: PartKind, incarnation: Inline
 }
 
 fn room_part_end(mut out: Bytes, gap: u32, lost: u32) {
-    std.codec.put_u32(gap, mut out)
-    std.codec.put_u32(lost, mut out)
+    std.codec.put_u32(mut out, gap)
+    std.codec.put_u32(mut out, lost)
 }
 
 fn room_live_full(mut buffer: RoomLiveBuffer, part: RoomPartIdentity, reason: RoomFullReason) {
     room_live_append(mut buffer, part, scoped fn(mut data: Bytes) {
         room_part_start(mut data, part.sub, Waiting(reason),[0u8; 16], 0u64, false)
         for _ in 0u64 .. 4u64 {
-            std.codec.put_u32(0u32, mut data)
+            std.codec.put_u32(mut data, 0u32)
         }
         room_part_end(mut data, 0u32, 0u32)
     })

@@ -750,9 +750,9 @@ pub fn encoder(role: Role, max_frame: u64) -> Encoder {
 /// Appends one frame to out; validates the opcode, fragmentation, close and
 /// size limits before writing. Error carries the close code. Refused allocation
 /// raises Capacity. Caller retains out and its send cursor until fully written.
-/// O(payload); max_frame + 14 output bytes. Ex: `websocket.encode(mut e, true, 2, payload, mask, mut out)?`.
-pub fn encode(mut e: Encoder, fin: bool, opcode: u8, payload: Bytes, mask: Inline[u8, 4],
-    mut out: Bytes) -> Result[(), u16] {
+/// O(payload); max_frame + 14 output bytes. Ex: `websocket.encode(mut e, mut out, true, 2, payload, mask)?`.
+pub fn encode(mut e: Encoder, mut out: Bytes, fin: bool, opcode: u8, payload: Bytes, mask: Inline[
+    u8, 4]) -> Result[(), u16] {
     if e.closed {
         return Error(1002)
     }
@@ -860,8 +860,8 @@ pub fn encode(mut e: Encoder, fin: bool, opcode: u8, payload: Bytes, mask: Inlin
 /// for a caller that writes those bytes in place behind it. Server role only;
 /// the frame must not interrupt a fragmented message. The encoder state is
 /// unchanged, as a whole binary frame leaves it. O(1); reserves n + header.
-/// Ex: `websocket.binary_head(e, n, mut out)?`.
-pub fn binary_head(e: Encoder, n: u64, mut out: Bytes) -> Result[(), u16] {
+/// Ex: `websocket.binary_head(e, mut out, n)?`.
+pub fn binary_head(e: Encoder, mut out: Bytes, n: u64) -> Result[(), u16] {
     if e.closed || e.fragmented || e.role == Client {
         return Error(1002)
     }

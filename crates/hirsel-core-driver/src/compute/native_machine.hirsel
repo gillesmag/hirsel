@@ -23,7 +23,7 @@ pub fn main(source: Stdin, sink: Stdout) -> Result[(), Exit] waits {
             list.clear(mut header)
             let part = role(id)
             if machine >= 2 {
-                std.codec.put_u32(62 + machine, mut header)
+                std.codec.put_u32(mut header, 62 + machine)
             } else if part == 1 {
                 let ran = bound steps step_limit {
                     let mut slot: List[STATE] = list.new()
@@ -100,11 +100,11 @@ pub fn main(source: Stdin, sink: Stdout) -> Result[(), Exit] waits {
                     },
                     Ok(Ok(Error(_))) => stopped(8, mut header),
                     Ok(Error(causes)) => {
-                        std.codec.put_u32(2, mut header)
+                        std.codec.put_u32(mut header, 2)
                         for cause in causes {
-                            std.codec.put_u32(cause_kind(cause), mut header)
+                            std.codec.put_u32(mut header, cause_kind(cause))
                         }
-                        std.codec.put_u32(0, mut header)
+                        std.codec.put_u32(mut header, 0)
                     },
                     _ => stopped(7, mut header),
                 }

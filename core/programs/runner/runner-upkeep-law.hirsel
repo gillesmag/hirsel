@@ -510,7 +510,7 @@ fn projector_under_load(random: Random, take policy: operator.UpkeepPolicy, comm
     for key in 0u64 .. second_turn + 1 {
         let author = store.Caller(issuer: 1u8, subject: list.new())
         let mut arg: Bytes = list.new()
-        std.codec.put_u64(key, mut arg)
+        std.codec.put_u64(mut arg, key)
         let req = head_request(take author, store.StreamId(t: 100, n: key + 1), 0, clone(entry),
             take arg, wire_port(channel.sender(reply_to)))
         result.unwrap(channel.send(to_head, RunRequest(take req)))

@@ -367,7 +367,7 @@ fn mixed_leaf_charge(tree: pages.PageTree, id: u32) -> Result[u64, Error] {
 // the stored value is the 2-byte schema tag and the source codec's encoding.
 fn mixed_blob_charge(len: u64) -> Result[u64, Error] {
     let mut stored: Bytes = list.new()
-    let Ok(()) = std.codec.encode(std.codec.of_bytes(), mixed_value(0, len), mut stored) else {
+    let Ok(()) = std.codec.encode(std.codec.of_bytes(), mut stored, mixed_value(0, len)) else {
         fail("L105 budget: the value encodes")
     }
     Ok(8 + 2 + list.len(stored) + 16)

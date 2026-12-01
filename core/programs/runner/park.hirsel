@@ -81,8 +81,8 @@ fn arm_wake[S](mut tx: store.Tx, tables: Tables[S], entries: triggers.Entries, w
     ParkId], id: ParkId, when: triggers.Due) -> Result[triggers.Id, Error] {
     let mut owner: Bytes = list.new()
     let (_, collection) = store.table_identity(tables.states)
-    std.codec.put_u32(collection, mut owner)
-    std.codec.put_u64(id.number, mut owner)
+    std.codec.put_u32(mut owner, collection)
+    std.codec.put_u64(mut owner, id.number)
     Ok(triggers.write_for(mut tx, tables.triggers, entries, wake, id, when, Obligation(
         take owner)) ?=> Trigger)
 }

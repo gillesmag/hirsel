@@ -75,7 +75,7 @@ pub fn slot(place: u64) -> Option[u64] {
 pub fn send(mut hub: host_links.HostLinks, dst: u64, nonce: u64, msg: Wire) {
     let co: std.codec.Codec[Wire] = std.codec.of()
     let mut raw: Bytes = list.new()
-    if let Ok(()) = std.codec.encode(co, msg, mut raw) {
+    if let Ok(()) = std.codec.encode(co, mut raw, msg) {
         let _ = host_links.rpc(mut hub, dst, nonce, take raw)
     }
 }

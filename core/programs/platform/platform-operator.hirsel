@@ -396,7 +396,7 @@ pub fn serving_ready(h: Host, name: String) -> Option[u64] {
 fn phase_bytes(p: operator.Phase) -> Bytes {
     let codec: std.codec.Codec[operator.Phase] = std.codec.of()
     let mut out: Bytes = list.new()
-    let _ = std.codec.encode(codec, p, mut out)
+    let _ = std.codec.encode(codec, mut out, p)
     out
 }
 

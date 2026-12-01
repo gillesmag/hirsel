@@ -33,7 +33,7 @@ fn registration() -> Registration {
 fn vector_ask(take value: Ask, expected: String) -> bool {
     let c: std.codec.Codec[Ask] = std.codec.of()
     let mut out: Bytes = list.new()
-    if let Error(_) = std.codec.encode(c, value, mut out) {
+    if let Error(_) = std.codec.encode(c, mut out, value) {
         return false
     }
     let mut want: Bytes = list.new()
@@ -44,7 +44,7 @@ fn vector_ask(take value: Ask, expected: String) -> bool {
     match std.codec.decode(c, want) {
         Ok(back) => {
             let mut again: Bytes = list.new()
-            if let Error(_) = std.codec.encode(c, back, mut again) {
+            if let Error(_) = std.codec.encode(c, mut again, back) {
                 return false
             }
             again == want
@@ -56,7 +56,7 @@ fn vector_ask(take value: Ask, expected: String) -> bool {
 fn vector_answer(take value: Answer, expected: String) -> bool {
     let c: std.codec.Codec[Answer] = std.codec.of()
     let mut out: Bytes = list.new()
-    if let Error(_) = std.codec.encode(c, value, mut out) {
+    if let Error(_) = std.codec.encode(c, mut out, value) {
         return false
     }
     let mut want: Bytes = list.new()
@@ -67,7 +67,7 @@ fn vector_answer(take value: Answer, expected: String) -> bool {
     match std.codec.decode(c, want) {
         Ok(back) => {
             let mut again: Bytes = list.new()
-            if let Error(_) = std.codec.encode(c, back, mut again) {
+            if let Error(_) = std.codec.encode(c, mut again, back) {
                 return false
             }
             again == want

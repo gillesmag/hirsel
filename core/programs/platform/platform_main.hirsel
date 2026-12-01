@@ -133,7 +133,7 @@ fn stop_reading(mut c: Conn) waits {
 fn send_request(mut output: WriteHalf, r: launcher.Request) -> bool waits {
     let codec: std.codec.Codec[launcher.Request] = std.codec.of()
     let mut body: Bytes = list.new()
-    if let Error(_) = std.codec.encode(codec, r, mut body) {
+    if let Error(_) = std.codec.encode(codec, mut body, r) {
         return false
     }
     launcher.send_frame(mut output, body, Never)

@@ -81,7 +81,7 @@ fn projector_apply_law(mut tx: Tx, image_table: Table[(u32, u64), Slot], delta: 
 
 fn resume_key(k: u64) -> Bytes {
     let mut out: Bytes = list.new()
-    std.codec.encode_key(std.codec.key_u64(), k, mut out)
+    std.codec.encode_key(std.codec.key_u64(), mut out, k)
     take out
 }
 

@@ -196,8 +196,8 @@ fn reclaim_claim_scope(roots: pages.Roots, mut edits: List[format.KeyedEdit], tr
         return Ok(())
     }
     let slot: u64 = int.widen(tree)
-    let mut cursor = page_layout.cursor_open(roots.keyed[slot].root, Some(types.copied(prefix_bytes)?),
-        true, false)
+    let mut cursor = page_layout.cursor_open(roots.keyed[slot].root, Some(types.copied(
+        prefix_bytes)?), true, false)
     let mut reclaimed = 0u64
     let width = list.len(prefix_bytes)
     let leading: Bytes = list.new()
@@ -361,15 +361,15 @@ pub fn claim_op_latest(roots: pages.Roots, encoded_op: Bytes, at: u64) -> Result
     let exp_slot: u64 = int.widen(CLAIM_EXP)
     let high = claim_op_high(encoded_op)?
     let start = types.copied(encoded_op)?
-    let mut admissions = page_layout.cursor_open_bounded(roots.keyed[open_slot].root, Some(take start),
-        true, false, Some(types.copied(high)?))
+    let mut admissions = page_layout.cursor_open_bounded(roots.keyed[open_slot].root, Some(
+        take start), true, false, Some(types.copied(high)?))
     let no_prefix: Bytes = list.new()
     let mut indexed: Bytes = list.new()
     if let Some(_) = page_layout.cursor_next_key(mut admissions, mut indexed, no_prefix) {
         return Ok(Some(None))
     }
-    let mut expiry_index = page_layout.cursor_open_bounded(roots.keyed[exp_slot].root, Some(take high),
-        false, true, Some(types.copied(encoded_op)?))
+    let mut expiry_index = page_layout.cursor_open_bounded(roots.keyed[exp_slot].root, Some(
+        take high), false, true, Some(types.copied(encoded_op)?))
     let Some(_) = page_layout.cursor_next_key(mut expiry_index, mut indexed, no_prefix) else {
         return Ok(None)
     }
@@ -467,7 +467,7 @@ pub fn plan_claim_sweep(roots: pages.Roots, cursor: ClaimSweepState, at: u64,
 // The root supplies the policy's nominal codec.
 pub fn keyed_policy_bytes[P](policy: P, codec: std.codec.Codec[P]) -> Result[Bytes, types.Failure] {
     let mut raw: Bytes = list.new()
-    std.codec.encode(codec, policy, mut raw) ?=> |_| Limit(Value)
+    std.codec.encode(codec, mut raw, policy) ?=> |_| Limit(Value)
     if list.len(raw) > KEYED_OP_RECORD_MAX {
         return Error(Limit(Value))
     }

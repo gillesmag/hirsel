@@ -522,7 +522,7 @@ fn cutover(mut f: Fake, take old: Child, take command: runner.HostCommand, mut o
     }
     let codec: std.codec.Codec[runner.HostCommand] = std.codec.of()
     let mut sent: Bytes = list.new()
-    if let Error(_) = std.codec.encode(codec, command, mut sent) {
+    if let Error(_) = std.codec.encode(codec, mut sent, command) {
         return
     }
     let Some(a) = attempt_of(ab) else {

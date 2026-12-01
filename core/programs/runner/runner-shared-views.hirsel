@@ -22,7 +22,7 @@ fn subscription_key[G: send, H: shareable + inert + send](r: Registry[G, H],
     let caller = if entry_query.by_caller {
         let codec: std.codec.Codec[Caller] = std.codec.of()
         let mut encoded_caller: Bytes = list.new()
-        std.codec.encode(codec, input.caller, mut encoded_caller) ?=> |_| Failed(Raised(5u32))
+        std.codec.encode(codec, mut encoded_caller, input.caller) ?=> |_| Failed(Raised(5u32))
         Some(take encoded_caller)
     } else {
         None

@@ -78,7 +78,7 @@ pub fn replay_room(take input: Bytes) {
                 let (tick, us) = trace.arrivals[pos]
                 pos += 1
                 let mut raw: Bytes = list.new()
-                result.unwrap(std.codec.encode(state, trace_state(tick), mut raw))
+                result.unwrap(std.codec.encode(state, mut raw, trace_state(tick)))
                 list.clear(mut part.states)
                 list.push(mut part.states, (1u32, Some(take raw)))
                 result.unwrap(timed_part(mut m, state, message, part, mut events, mut p, int.widen(

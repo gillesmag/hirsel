@@ -20,11 +20,11 @@ fn slot[A, R, E](f: StaticFn[fn(mut Tx, take A) -> Result[R, E]], take ca: std.c
             Ok(take a) => {
                 let mut out: Bytes = list.new()
                 match body(mut tx, take a) {
-                    Ok(take r) => match std.codec.encode(cr, r, mut out) {
+                    Ok(take r) => match std.codec.encode(cr, mut out, r) {
                         Ok(()) => Returned(take out),
                         Error(_) => fail("transaction: unrepresentable reply count")
                     },
-                    Error(take e) => match std.codec.encode(ce, e, mut out) {
+                    Error(take e) => match std.codec.encode(ce, mut out, e) {
                         Ok(()) => Aborted(take out),
                         Error(_) => fail("transaction: unrepresentable reply count")
                     },
@@ -49,7 +49,7 @@ pub fn main() -> Result[(), Exit] {
     let base: Bytes = list.new()
     let mut tx = Tx(base: view base, writes: 0u64)
     let mut arg: Bytes = list.new()
-    std.codec.put_u32(5u32, mut arg)
+    std.codec.put_u32(mut arg, 5u32)
     let Slot(run) = take s
     let o = run(mut tx, arg)
     match o {

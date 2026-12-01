@@ -130,7 +130,7 @@ fn cutover_read(store_at: u64) -> Bytes {
         prepared: take witness_bytes, witness_present: store_at == 2u64, claim: None)
     let codec: std.codec.Codec[runner.PlaceRead] = std.codec.of()
     let mut raw: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, read, mut raw))
+    result.unwrap(std.codec.encode(codec, mut raw, read))
     take raw
 }
 
@@ -150,7 +150,7 @@ fn trace_read(id: u8, n_place: u64) -> Bytes {
         n_place: Some(n_place), prepared: list.new(), witness_present: false, claim: None)
     let codec: std.codec.Codec[runner.PlaceRead] = std.codec.of()
     let mut raw: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, read, mut raw))
+    result.unwrap(std.codec.encode(codec, mut raw, read))
     take raw
 }
 
@@ -162,7 +162,7 @@ fn claim_read(epoch: u64, holder: u8) -> Bytes {
         claim: Some(runner.PlaceClaim(epoch, holder: bytes_of(16u64, holder), attempt: list.new())))
     let codec: std.codec.Codec[runner.PlaceRead] = std.codec.of()
     let mut raw: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, read, mut raw))
+    result.unwrap(std.codec.encode(codec, mut raw, read))
     take raw
 }
 

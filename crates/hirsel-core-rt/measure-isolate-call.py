@@ -372,7 +372,7 @@ pub fn main(argv: Args) -> Result[(), Exit] {{
     let fp = result.unwrap(std.codec.schema_fingerprint(std.codec.of_u64()))
     let key = runner.entry_key(code.identity(entries[pick]), fp, fp)
     let mut arg: Bytes = list.new()
-    std.codec.put_u64(10u64, mut arg)
+    std.codec.put_u64(mut arg, 10u64)
     match runner.call(r, key, arg) {{
         Returned(b) => {{
             let mut at = 0u64

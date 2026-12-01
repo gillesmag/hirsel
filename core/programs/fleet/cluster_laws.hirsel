@@ -161,7 +161,7 @@ fn lookup_rpc(mut caller: TestHost, node: u64, mut root: TestHost, clock: Clock,
                 let row = lease(d)
                 let co: std.codec.Codec[lease_directory.LeaseRow] = std.codec.of()
                 let mut bytes_out: Bytes = list.new()
-                result.unwrap(std.codec.encode(co, row, mut bytes_out))
+                result.unwrap(std.codec.encode(co, mut bytes_out, row))
                 result.unwrap(host_links.rpc(mut root.hub, from, id, take bytes_out))
             }
         }
@@ -230,7 +230,8 @@ fn queue_create_burst(mut hub: host_links.HostLinks) {
 fn fleet_transport_settings(clock: Clock, random: Random, key: quic.handshake.Identity,
     members: fleet_kernel.roster.Roster) -> host_links.TransportSettings {
     let budget = std.data.Limits(input_bytes: 4096, depth: 16, nodes: 128, collection: 16,
-        decoded_bytes: 4096, comparison_bytes: 4096, diagnostics: 1024, validation_steps: 0, validation_bytes: 0)
+        decoded_bytes: 4096, comparison_bytes: 4096, diagnostics: 1024, validation_steps: 0,
+        validation_bytes: 0)
     for field in[b"max_idle_ms: Some(-1)", b"max_gaps: Some(65536)",
         b"congestion_controller: Some(Unknown)", b"connections: Some(4294967296)"] {
         let mut doc: Bytes = clone(b"host_fleet.TransportSettings(")
@@ -334,7 +335,7 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
     let before = result.unwrap(host_links.load(db, cell))
     let co: std.codec.Codec[fleet_kernel.roster.Roster] = std.codec.of()
     let mut original: Bytes = list.new()
-    result.unwrap(std.codec.encode(co, before, mut original))
+    result.unwrap(std.codec.encode(co, mut original, before))
     let (take wrong_socket, _) = bind_host(network, V4(127, 0, 0, 4))
     let mut wrong = test_host(clock, random, 2, 7, cluster_key(random), take wrong_socket, clone(
         initial))
@@ -353,7 +354,7 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
         check_time(clock, began, "missing server-side TLS pin refusal")
     }
     let mut after: Bytes = list.new()
-    result.unwrap(std.codec.encode(co, result.unwrap(host_links.load(db, cell)), mut after))
+    result.unwrap(std.codec.encode(co, mut after, result.unwrap(host_links.load(db, cell))))
     if list.compare_bytes(original, after) != Equal {
         fail("unpinned join changed durable state")
     }
@@ -375,7 +376,7 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
         check_time(clock, labeling, "authenticated mismatched NodeId reached the controller")
     }
     list.clear(mut after)
-    result.unwrap(std.codec.encode(co, result.unwrap(host_links.load(db, cell)), mut after))
+    result.unwrap(std.codec.encode(co, mut after, result.unwrap(host_links.load(db, cell))))
     if list.compare_bytes(original, after) != Equal {
         fail("mismatched identity must fail after TLS with zero roster mutation")
     }
@@ -494,7 +495,7 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
     }
     let durable = result.unwrap(host_links.load(db, cell))
     list.clear(mut original)
-    result.unwrap(std.codec.encode(co, durable, mut original))
+    result.unwrap(std.codec.encode(co, mut original, durable))
     queue_create_burst(mut c.hub)
     result.unwrap(host_links.shutdown(mut c.hub, mut c.socket, clock))
     let stopping = host.mono_ns(clock)
@@ -519,7 +520,7 @@ fn fleet_three_host_quic(network: Net, clock: Clock, random: Random, out: Stdout
         check_time(clock, retry_start, "missing stale admission refusal")
     }
     list.clear(mut after)
-    result.unwrap(std.codec.encode(co, result.unwrap(host_links.load(db, cell)), mut after))
+    result.unwrap(std.codec.encode(co, mut after, result.unwrap(host_links.load(db, cell))))
     if list.compare_bytes(original, after) != Equal {
         fail("stale restart mutated durable state")
     }

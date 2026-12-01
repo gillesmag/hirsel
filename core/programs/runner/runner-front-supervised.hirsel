@@ -80,8 +80,8 @@ type IngressGroups {
 
 fn ingress_notice(mut output: WriteHalf, kind: u8, transfer: u64) -> bool waits {
     let mut body: Bytes = list.with_capacity(9u64)
-    std.codec.put_u8(kind, mut body)
-    std.codec.put_u64(transfer, mut body)
+    std.codec.put_u8(mut body, kind)
+    std.codec.put_u64(mut body, transfer)
     send_frame(mut output, body, INGRESS_FRAME, Never)
 }
 
@@ -116,8 +116,8 @@ fn attach_ingress_group(mut groups: IngressGroups, order: Bytes, mut at: u64, tr
     let (take control, take commands) = front_group_control(8u64)
     let Ok(take group) = task.try_spawn(tasks, bytes funding.group_bytes, IngressGroup(transfer,
         generation, owners, funding, listener: take listener, place: take place,
-        commands: take commands, routing: Some(take routing), tasks, clock,
-        events: channel.sender(events)), run_ingress_group) else {
+        commands: take commands, routing: Some(take routing), tasks, clock, events: channel.sender(
+        events)), run_ingress_group) else {
         return INGRESS_REFUSED
     }
     map.insert(mut groups.controls, transfer, take control)

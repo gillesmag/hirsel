@@ -1,9 +1,9 @@
 // A hand-written encoder that chose five or eight bytes by destination capacity.
 fn old_put(x: (), mut out: Bytes) -> Result[(), codec.EncodeError] {
     if list.capacity(out) == 16 {
-        codec.put_string("s", mut out)
+        codec.put_string(mut out, "s")
     } else {
-        codec.put_string("long", mut out)
+        codec.put_string(mut out, "long")
     }
 }
 

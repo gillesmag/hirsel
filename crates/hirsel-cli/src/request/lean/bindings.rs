@@ -47,7 +47,7 @@ pub(super) const PRELUDE_FNS: &[PreludeFn] = &[
         lean: "Hirsel.std.codec.encode",
         effect: false,
         tx_args: &[],
-        mut_out: Some(2),
+        mut_out: Some(1),
     },
 ];
 

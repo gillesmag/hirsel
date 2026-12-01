@@ -574,7 +574,7 @@ fn world_session(take handover: upgrade.Taken, take world: Sender[Sender[Bytes]]
     let payload = result.unwrap(channel.receive(replies))
     let mut encoder = websocket.encoder(Server, 64)
     let mut frame: Bytes = list.with_capacity(80)
-    result.unwrap(websocket.encode(mut encoder, true, 2, payload,[0u8; 4], mut frame))
+    result.unwrap(websocket.encode(mut encoder, mut frame, true, 2, payload,[0u8; 4]))
     let mut sent = 0u64
     while sent < list.len(frame) {
         let n = result.unwrap(upgrade.write(mut session.socket, list.slice(frame, sent, list.len(

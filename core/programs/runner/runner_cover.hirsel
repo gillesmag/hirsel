@@ -50,7 +50,7 @@ fn k_span() -> Bytes {
 
 fn arg(n: u64) -> Bytes {
     let mut a: Bytes = list.new()
-    result.unwrap(std.codec.encode(std.codec.of_u64(), n, mut a))
+    result.unwrap(std.codec.encode(std.codec.of_u64(), mut a, n))
     a
 }
 

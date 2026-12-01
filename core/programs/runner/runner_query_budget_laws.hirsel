@@ -27,7 +27,7 @@ fn budget_view(tx: store.Tx, h: Qh, take input: BudgetQuery) -> Result[Answer[u6
 fn budget_arguments(input: BudgetQuery) -> Bytes {
     let codec: std.codec.Codec[BudgetQuery] = std.codec.of()
     let mut arg: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, input, mut arg))
+    result.unwrap(std.codec.encode(codec, mut arg, input))
     take arg
 }
 

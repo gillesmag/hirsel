@@ -312,7 +312,7 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
 
 fn encoded_u64(value: u64) -> Bytes {
     let mut raw: Bytes = list.new()
-    std.codec.put_u64(value, mut raw)
+    std.codec.put_u64(mut raw, value)
     take raw
 }
 
@@ -587,7 +587,7 @@ pub fn runner_event_witness(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits
     let transcript = witness_trial(tasks, out)
     let codec: std.codec.Codec[WitnessRows] = std.codec.of()
     let mut bytes_out: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, transcript, mut bytes_out))
+    result.unwrap(std.codec.encode(codec, mut bytes_out, transcript))
     result.unwrap(stdout.write_bytes(out, bytes_out))
     Ok(())
 }

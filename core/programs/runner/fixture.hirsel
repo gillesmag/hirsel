@@ -535,7 +535,7 @@ fn slot_of(c: Client, key: Bytes) -> Option[u32] {
 
 fn encoded[A](codec: std.codec.Codec[A], a: A) -> Result[Bytes, CallError] {
     let mut out: Bytes = list.new()
-    match std.codec.encode(codec, a, mut out) {
+    match std.codec.encode(codec, mut out, a) {
         Ok(()) => Ok(take out),
         Error(_) => Error(Protocol("argument does not encode"))
     }

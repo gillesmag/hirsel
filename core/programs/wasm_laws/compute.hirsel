@@ -262,7 +262,7 @@ pub fn abi5_codec() {
     let c = std.codec.of_u64()
     let mut data: Bytes = list.new()
     let x = 0xfedcba9876543210u64
-    result.unwrap(std.codec.encode(c, x, mut data))
+    result.unwrap(std.codec.encode(c, mut data, x))
     let wire: Bytes = b"\x10\x32\x54\x76\x98\xba\xdc\xfe"
     if data != wire || result.unwrap(std.codec.decode(c, wire)) != x {
         fail("SEM-10 scalar")

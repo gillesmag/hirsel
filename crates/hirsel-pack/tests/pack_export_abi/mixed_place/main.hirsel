@@ -130,8 +130,8 @@ fn unserved(clock: Clock, random: Random) -> Result[(), Exit] waits {
 }
 
 pub fn main(_args: Args, clock: Clock, random: Random) -> Result[(), Exit] waits {
-    let _ = runner.launch_factory(clock, code.describe(place), code.describe(schema),
-        code.describe(serve))?
+    let _ = runner.launch_factory(clock, code.describe(place), code.describe(schema), code.describe(
+        serve))?
     unserved(clock, random)
 }
 
@@ -197,7 +197,7 @@ pub fn schema_word(revision: bool, offset: u64) -> u64 {
 pub fn exercise_compute(binding: u64, dispatch: Code[fn(u64, Bytes) -> runner.Outcome]) -> u64 {
     let codec = std.codec.of_u64()
     let mut raw: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, 7u64, mut raw))
+    result.unwrap(std.codec.encode(codec, mut raw, 7u64))
     let Returned(result_bytes) = dispatch(binding, raw) else {
         fail("packed compute refused")
     }
@@ -206,7 +206,7 @@ pub fn exercise_compute(binding: u64, dispatch: Code[fn(u64, Bytes) -> runner.Ou
 
 fn raw_number(n: u64) -> Bytes {
     let mut raw: Bytes = list.new()
-    result.unwrap(std.codec.encode(std.codec.of_u64(), n, mut raw))
+    result.unwrap(std.codec.encode(std.codec.of_u64(), mut raw, n))
     take raw
 }
 

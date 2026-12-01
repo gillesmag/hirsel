@@ -122,7 +122,7 @@ fn assembled_tree(h: Host, incarnation: u64, m: launcher.Manifest) -> Result[Byt
         m.dirs), files: take files, required_entries: clone(m.required_entries))
     let codec: std.codec.Codec[launcher.Tree] = std.codec.of()
     let mut out: Bytes = list.new()
-    if let Error(_) = std.codec.encode(codec, tree, mut out) {
+    if let Error(_) = std.codec.encode(codec, mut out, tree) {
         return Error((InvalidClass, "the source does not assemble into a tree"))
     }
     Ok(out)

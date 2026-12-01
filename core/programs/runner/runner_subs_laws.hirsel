@@ -25,7 +25,7 @@ fn query_key(f: StaticFn[fn(store.Tx, Qh, take u32) -> Result[Answer[()], Capaci
 fn no_arg() -> Bytes {
     let ca: std.codec.Codec[u32] = std.codec.of()
     let mut a: Bytes = list.new()
-    result.unwrap(std.codec.encode(ca, 0u32, mut a))
+    result.unwrap(std.codec.encode(ca, mut a, 0u32))
     a
 }
 
@@ -175,7 +175,7 @@ pub fn law_subs_main(c: Clock, r: Random) -> bool waits {
 
 fn range_limit(n: u32) -> Bytes {
     let mut out: Bytes = list.new()
-    std.codec.put_u32(n, mut out)
+    std.codec.put_u32(mut out, n)
     take out
 }
 

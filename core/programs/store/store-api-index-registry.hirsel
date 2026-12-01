@@ -17,7 +17,7 @@ fn extract_declared[J, K, V, P](extractor: DeclaredExtractor[J, K, V, P], raw: B
     let mut encoded: List[Bytes] = list.new()
     for j in js {
         let mut row = failure_result_from_rep(catalog.prefix(extractor.id))?
-        std.codec.encode_key(extractor.key, j, mut row)
+        std.codec.encode_key(extractor.key, mut row, j)
         if let Many = extractor.kind {
             list.append(mut row, primary)
         }
@@ -47,7 +47,7 @@ fn extract_declared[J, K, V, P](extractor: DeclaredExtractor[J, K, V, P], raw: B
         let value = failure_result_from_rep(types.capacity((code.callable(project.by))(k, v)))?
         if let Some(number) = project.number {
             list.put_word_le(mut payload, number)
-            std.codec.encode(project.codec, value, mut payload) ?=> |_| Limit(Value)
+            std.codec.encode(project.codec, mut payload, value) ?=> |_| Limit(Value)
         }
     }
     if list.len(payload) > VALUE_LIMIT {

@@ -152,7 +152,7 @@ pub fn decoded[T](take r: Result[T, std.codec.DecodeError]) -> Result[T, types.F
 
 pub fn encode_key[K](k: std.codec.Key[K], value: K) -> Result[Bytes, types.Failure] {
     let mut raw: Bytes = list.new()
-    std.codec.encode_key(k, value, mut raw)
+    std.codec.encode_key(k, mut raw, value)
     Ok(take raw)
 }
 
@@ -287,8 +287,8 @@ pub fn define_store_collection(mut tree: pages.PageTree, id: u32, kind: u8, mut 
     Ok(())
 }
 
-pub fn bulk_store_collection(mut tree: pages.PageTree, id: u32, kind: u8, rows: List[page_layout.Row],
-    mut final_item: u64) -> Result[(), types.Failure] {
+pub fn bulk_store_collection(mut tree: pages.PageTree, id: u32, kind: u8, rows: List[
+    page_layout.Row], mut final_item: u64) -> Result[(), types.Failure] {
     let first = stamp_after(final_item)?
     let mut next_stamp = first
     bulk_collection(mut tree, id, kind, rows, first, mut next_stamp)?

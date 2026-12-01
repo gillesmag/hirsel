@@ -32,7 +32,7 @@ pub fn encoded[A: codec + send](req: http.Request, arg: A, run: fn(take Taken) w
     let made: Result[Result[Bytes, codec.BoundedEncodeError], Capacity] = bound bytes ((limit + 7) /
         8 * 8) {
         let mut out: Bytes = list.with_capacity(limit)
-        match codec.encode_bounded(coding, arg, mut out, limit) {
+        match codec.encode_bounded(coding, mut out, arg, limit) {
             Ok(()) => Ok(take out),
             Error(e) => Error(e),
         }

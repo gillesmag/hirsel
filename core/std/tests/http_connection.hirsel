@@ -1646,8 +1646,8 @@ fn http_lazy_scratch_read_and_drain(n: Net, c: Clock, tasks: Tasks) -> bool wait
 
 // HTTP-15 reservation for this server: shared state, no retirement, one listener.
 fn echo_supervisor_bytes(cfg: http.Config) -> u64 {
-    option.unwrap(http.supervisor_bytes(cfg, bytes[router.Router[EchoState]], bytes[Option[()]],
-        1, 0, bytes[Arc[EchoState]], 0, 0, None, None))
+    option.unwrap(http.supervisor_bytes(cfg, bytes[router.Router[EchoState]], bytes[Option[()]], 1,
+        0, bytes[Arc[EchoState]], 0, 0, None, None))
 }
 
 // HTTP-1/HTTP-15/MEM-24. Budgets come from the HTTP-15 reservation, not a pinned count.
@@ -1885,7 +1885,7 @@ fn ws_echo(take handover: upgrade.Taken) waits {
             Message(payload) => {
                 let mut frame: Bytes = list.with_capacity(list.len(payload) + 14)
                 let mask: Inline[u8, 4] =[0; 4]
-                if let Error(_) = websocket.encode(mut encoder, true, 2, payload, mask, mut frame) {
+                if let Error(_) = websocket.encode(mut encoder, mut frame, true, 2, payload, mask) {
                     return
                 }
                 let mut sent: u64 = 0
@@ -1912,8 +1912,8 @@ fn single_listener_ws_route(req: http.Request, scratch: Region, mut out: http.Re
         list.new(), ws_echo))
 }
 
-fn single_listener_mcp(req: http.Request, scratch: Region, mut body: http.Body,
-    state: EchoState) -> Result[http.Outcome, http.HandlerError] waits {
+fn single_listener_mcp(req: http.Request, scratch: Region, mut body: http.Body, state: EchoState) ->
+    Result[http.Outcome, http.HandlerError] waits {
     let mut input: Bytes = list.with_capacity(512)
     if let Some(inline) = http.inline_body(req) {
         let _ = list.append(mut input, inline)

@@ -223,7 +223,7 @@ fn adapter(out: &mut String, id: usize, entry: &str, export: &ComputeExport, sta
             format!(
                 "if {width}u64 > max {{ return 5 }}
     output = list.with_capacity({width})
-    std.codec.put_{scalar}(value, mut output)
+    std.codec.put_{scalar}(mut output, value)
     0"
             ),
         )

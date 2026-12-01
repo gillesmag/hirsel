@@ -246,7 +246,7 @@ pub fn encode(mut o: Outbound, mut out: Bytes, fin: bool, opcode: u8, payload: B
         }
     }
     list.reserve(mut out, list.len(payload) + 14)
-    websocket.encode(mut o.encoder, fin, opcode, payload, mask, mut out) ?=> Protocol
+    websocket.encode(mut o.encoder, mut out, fin, opcode, payload, mask) ?=> Protocol
     Ok(())
 }
 
@@ -258,7 +258,7 @@ pub fn encode(mut o: Outbound, mut out: Bytes, fin: bool, opcode: u8, payload: B
 pub fn encode_with[T](o: Outbound, mut out: Bytes, coding: codec.Codec[T], x: T, n: u64) -> Result[
     (), Error] {
     encode_parts(o, mut out, n, scoped fn(mut bytes_out: Bytes) -> Result[(), u16] {
-        codec.encode(coding, x, mut bytes_out) ?=> |_| 1011u16
+        codec.encode(coding, mut bytes_out, x) ?=> |_| 1011u16
         Ok(())
     })
 }
@@ -277,7 +277,7 @@ pub fn encode_parts(o: Outbound, mut out: Bytes, n: u64, append: scoped fn(mut B
     }
     let entry = list.len(out)
     list.reserve(mut out, n + 14)
-    websocket.binary_head(o.encoder, n, mut out) ?=> Protocol
+    websocket.binary_head(o.encoder, mut out, n) ?=> Protocol
     let start = list.len(out)
     if let Error(code) = append(mut out) {
         list.truncate(mut out, entry)

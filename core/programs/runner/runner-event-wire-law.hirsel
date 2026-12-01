@@ -16,8 +16,8 @@ fn event_law_dial(clock: Clock, config: WireConfig, item_room: u64, fill: bool) 
 
 // The owner's decision once the Front reports the public octet written: the frame
 // whose suffix it hands over next.
-fn decide_held_packet(config: WireConfig, take check: WireCheck, take generations: List[(u32,
-    u64)], private_frame: Frame, mut service: Box[Service[WireSession[()]]], mut work: WireWork,
+fn decide_held_packet(config: WireConfig, take check: WireCheck, take generations: List[(u32, u64)],
+    private_frame: Frame, mut service: Box[Service[WireSession[()]]], mut work: WireWork,
     revoked: bool) -> Result[Frame, String] {
     let out = result.unwrap(std.wsock.outbound(Server, config.socket, None))
     let original = result.unwrap(encode_published_frame(out, private_frame, list.new()))
@@ -260,10 +260,10 @@ fn event_law_packet() -> Bytes {
     let frame: Frame = Batch(6u64, take groups, list.new(), list.new())
     let codec: std.codec.Codec[Frame] = std.codec.of()
     let mut raw: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, frame, mut raw))
+    result.unwrap(std.codec.encode(codec, mut raw, frame))
     let mut encoder = std.websocket.encoder(Server, EVENT_PIPE)
     let mut packet: Bytes = list.new()
-    result.unwrap(std.websocket.encode(mut encoder, true, 2u8, raw,[0u8; 4], mut packet))
+    result.unwrap(std.websocket.encode(mut encoder, mut packet, true, 2u8, raw,[0u8; 4]))
     take packet
 }
 
@@ -293,9 +293,8 @@ fn event_expiry_trial(tasks: Tasks, space: u64) -> Result[(), String] waits {
     let fronting = task.spawn(tasks, bytes 1048576u64, EventLawFront(sink: take sink, clock: time,
         tasks, output: take seat_sent, seat: channel.sender(seat_grant)), event_law_front)
     let owner = WireOwner(upgraded: take up, service: box.new(take service), publisher: take pub_to,
-        config, reclaim_ns: 0u64, clock: time, tasks, managed: None, front: FrontPort(
-        session: 1u64, output: take seat_output), to: row_port(1u64, seat_grant),
-        read_window: WIRE_OWNER_INBOX)
+        config, reclaim_ns: 0u64, clock: time, tasks, managed: None, front: FrontPort(session: 1u64,
+        output: take seat_output), to: row_port(1u64, seat_grant), read_window: WIRE_OWNER_INBOX)
     let running = task.spawn(tasks, bytes 16777216u64, EventLawBacklog(owner: take owner,
         round: take register, fence: take fence, to: take seat_grant, inbox: take seat_messages),
         event_law_backlog_owner)

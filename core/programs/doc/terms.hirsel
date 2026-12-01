@@ -52,12 +52,12 @@ fn scalar_image(v: DocView, room: u64) -> Bytes {
     } else if k == Int || k == Float {
         let key_value = number_key(v)
         list.push(mut out, key_value.0)
-        std.codec.encode_key(std.codec.key_u64(), key_value.1, mut out)
+        std.codec.encode_key(std.codec.key_u64(), mut out, key_value.1)
     } else if k == Time {
         let t = instant(option.unwrap(as_time(v)))
         list.push(mut out, 0x40u8)
-        std.codec.encode_key(std.codec.key_i64(), t.0, mut out)
-        std.codec.encode_key(std.codec.key_u32(), t.1, mut out)
+        std.codec.encode_key(std.codec.key_i64(), mut out, t.0)
+        std.codec.encode_key(std.codec.key_u32(), mut out, t.1)
     } else {
         list.push(mut out, match k {
             Bool => if v.raw[v.at] == 2 {

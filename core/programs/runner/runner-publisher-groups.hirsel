@@ -54,9 +54,9 @@ fn pack_complete(value: Bytes, projected: List[Row]) -> Result[Arc[Bytes], Capac
     let requested = int.saturating_add(8u64, slot_payload_size(list.len(value), projected))
     let packed = isolate(scoped fn() -> Result[Arc[Bytes], std.codec.EncodeError] {
         let mut body_bytes: Bytes = list.with_capacity(requested)
-        std.codec.encode(std.codec.of_bytes(), value, mut body_bytes)?
+        std.codec.encode(std.codec.of_bytes(), mut body_bytes, value)?
         let row_codec: std.codec.Codec[List[Row]] = std.codec.of_list()
-        std.codec.encode(row_codec, projected, mut body_bytes)?
+        std.codec.encode(row_codec, mut body_bytes, projected)?
         Ok(arc.new(take body_bytes))
     })
     packed_result(requested, take packed)
@@ -73,20 +73,20 @@ fn pack_delta(changed: bool, value: Bytes, projected: List[Row], events: List[Or
     let packed = isolate(scoped fn() -> Result[Arc[Bytes], std.codec.EncodeError] {
         let mut body_bytes: Bytes = list.with_capacity(requested)
         if changed {
-            std.codec.put_u32(1u32, mut body_bytes)
-            std.codec.encode(std.codec.of_bytes(), value, mut body_bytes)?
+            std.codec.put_u32(mut body_bytes, 1u32)
+            std.codec.encode(std.codec.of_bytes(), mut body_bytes, value)?
         } else {
-            std.codec.put_u32(0u32, mut body_bytes)
+            std.codec.put_u32(mut body_bytes, 0u32)
         }
         let row_codec: std.codec.Codec[List[Row]] = std.codec.of_list()
-        std.codec.encode(row_codec, projected, mut body_bytes)?
+        std.codec.encode(row_codec, mut body_bytes, projected)?
         if list.len(events) > 4294967295u64 {
             return Error(CountOverflow(list.len(events)))
         }
-        std.codec.put_u32(int.narrow(list.len(events)), mut body_bytes)
+        std.codec.put_u32(mut body_bytes, int.narrow(list.len(events)))
         for occurrence in events {
-            std.codec.put_u32(occurrence.order, mut body_bytes)
-            std.codec.encode(std.codec.of_bytes(), occurrence.payload, mut body_bytes)?
+            std.codec.put_u32(mut body_bytes, occurrence.order)
+            std.codec.encode(std.codec.of_bytes(), mut body_bytes, occurrence.payload)?
         }
         Ok(arc.new(take body_bytes))
     })

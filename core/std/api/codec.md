@@ -21,7 +21,7 @@ the two decoders' static identities, allocates nothing and works with or without
 In a generic body `of[T]()` resolves when T is substituted, so a codec bound needs no
 dictionary. Calling `of` at a type without the `codec` bound is refused at the call site.
 
-**Whole values.** `encode(c, x, mut out) -> Result[(), EncodeError]` appends x's
+**Whole values.** `encode(c, mut out, x) -> Result[(), EncodeError]` appends x's
 bytes. A refused allocation raises Capacity and leaves the completed prefix in
 out. `decode` and `decode_at` return `Result[T, DecodeError]`. A decode error or an
 allocation refusal releases all temporary storage. `schema(c, mut out)` appends the
@@ -43,18 +43,18 @@ bytes carry no defaults, so it lists a field only the reader has as `FieldNotSto
 are the hand-written key codec protocol. The encoder takes a borrowed `codec.KeySink`.
 Pass it to a `key_sink.write_*` operation or to `codec.emit_key_with` for a component.
 `encoded_key_len(k, x)` counts the emitted bytes without allocating.
-`encode_key_bounded(k, x, mut out, max)` uses that same count and returns
+`encode_key_bounded(k, mut out, x, max)` uses that same count and returns
 `InsufficientSpace(required)` without changing the destination when either limit is short.
 A descending key inverts the bytes as they are written. `encode_key` returns unit and `decode_key` returns
 `Result[T, DecodeError]`.
 
 **Exact length and bounded append.** `encoded_len(c, x) -> Result[u64, EncodeError]`
 runs the same encoder as `encode`, counting bytes without allocating. Its count
-is the number of bytes a successful `encode(c, x, mut out)` appends to any
+is the number of bytes a successful `encode(c, mut out, x)` appends to any
 prefix. A count beyond the range of `u64` raises `Overflow` during counting.
 A value the encoder refuses has the same `EncodeError` when counted.
 
-`encode_bounded(c, x, mut out, max) -> Result[(), BoundedEncodeError]`
+`encode_bounded(c, mut out, x, max) -> Result[(), BoundedEncodeError]`
 counts before writing. A value refusal returns `Unencodable(error)`. If the
 count exceeds `max` or the remaining capacity in `out`, it returns
 `InsufficientSpace(required)` with the whole append length. Either refusal

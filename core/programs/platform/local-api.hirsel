@@ -11,13 +11,13 @@ fn session_catalog_bytes() -> Option[u64] {
     let keys: std.codec.Codec[Bytes] = std.codec.of()
     let ids: std.codec.Codec[u64] = std.codec.of()
     let mut id_key: Bytes = list.new()
-    std.codec.encode_key(std.codec.key_u64(), max, mut id_key)
+    std.codec.encode_key(std.codec.key_u64(), mut id_key, max)
     let mut key_value: Bytes = list.new()
-    if let Error(_) = std.codec.encode(keys, longest, mut key_value) {
+    if let Error(_) = std.codec.encode(keys, mut key_value, longest) {
         return None
     }
     let mut id_value: Bytes = list.new()
-    if let Error(_) = std.codec.encode(ids, max, mut id_value) {
+    if let Error(_) = std.codec.encode(ids, mut id_value, max) {
         return None
     }
     let catalog_rows = int.checked_add(store.resident_row_bytes(list.len(id_key), list.len(

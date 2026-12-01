@@ -70,7 +70,7 @@ pub fn declare_tables(mut d: store.Declare, take pending: triggers.Tables) -> Re
 fn encode[A: codec](a: A) -> Result[Bytes, store.Error] {
     let c: std.codec.Codec[A] = std.codec.of()
     let mut raw: Bytes = list.new()
-    std.codec.encode(c, a, mut raw) ?=> |_| Limit(Value)
+    std.codec.encode(c, mut raw, a) ?=> |_| Limit(Value)
     Ok(take raw)
 }
 
@@ -85,11 +85,11 @@ fn decode[A: codec](raw: Bytes) -> Result[A, store.Error] {
 fn fingerprint[A, R, E](kind: u8, identity: Bytes, ca: std.codec.Codec[A], cr: std.codec.Codec[R],
     ce: std.codec.Codec[E], raw: Bytes) -> Result[Fingerprint, std.codec.EncodeError] {
     let mut contract: Bytes = list.with_capacity(32u64 + list.len(identity))
-    std.codec.put_u64(list.len(identity), mut contract)
+    std.codec.put_u64(mut contract, list.len(identity))
     list.append(mut contract, identity)
-    std.codec.put_u64(std.codec.schema_fingerprint(ca)?, mut contract)
-    std.codec.put_u64(std.codec.schema_fingerprint(cr)?, mut contract)
-    std.codec.put_u64(std.codec.schema_fingerprint(ce)?, mut contract)
+    std.codec.put_u64(mut contract, std.codec.schema_fingerprint(ca)?)
+    std.codec.put_u64(mut contract, std.codec.schema_fingerprint(cr)?)
+    std.codec.put_u64(mut contract, std.codec.schema_fingerprint(ce)?)
     let mut hash = std.sha256.start()
     std.sha256.add_byte(mut hash, kind)
     std.sha256.add(mut hash, contract, 0u64, list.len(contract))

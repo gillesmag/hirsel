@@ -375,8 +375,8 @@ pub fn entry_key(identity: View[Bytes], args_fp: u64, result_fp: u64, recovery: 
     Bytes {
     let mut key: Bytes = list.with_capacity(entry_key_bytes(identity))
     list.append(mut key, identity)
-    std.codec.put_u64(args_fp, mut key)
-    std.codec.put_u64(result_fp, mut key)
+    std.codec.put_u64(mut key, args_fp)
+    std.codec.put_u64(mut key, result_fp)
     match recovery {
         None => list.push(mut key, 0u8),
         Some(Recovered) => list.push(mut key, 1u8),

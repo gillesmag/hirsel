@@ -101,7 +101,7 @@ pub opaque type StatusImage: shareable + cross {
 fn status_image(s: Status) -> Result[Shared[StatusImage], StartError] {
     let mut attention: Bytes = list.new()
     let codec: std.codec.Codec[store.Attention] = std.codec.of()
-    std.codec.encode(codec, s.store, mut attention) ?=> |_| Missing("status image")
+    std.codec.encode(codec, mut attention, s.store) ?=> |_| Missing("status image")
     Ok(shared.new(StatusImage(phase: s.phase, digest: clone(s.digest), target: string.from(
         s.target), n_place: s.n_place, release: clone(s.release), activation: s.activation,
         store_id: s.store_id, addr: s.addr, attention: take attention, upkeep: s.upkeep)))
@@ -137,14 +137,14 @@ pub opaque type EndImage: shareable + cross {
 fn held_report_image(report: fate.HeldReport) -> Bytes {
     let mut image: Bytes = list.new()
     let codec: std.codec.Codec[fate.HeldReport] = std.codec.of()
-    result.unwrap(std.codec.encode(codec, report, mut image))
+    result.unwrap(std.codec.encode(codec, mut image, report))
     take image
 }
 
 fn refusals_image(found: List[store.EvolutionRefusal]) -> Bytes {
     let mut image: Bytes = list.new()
     let codec: std.codec.Codec[List[store.EvolutionRefusal]] = std.codec.of()
-    result.unwrap(std.codec.encode(codec, found, mut image))
+    result.unwrap(std.codec.encode(codec, mut image, found))
     take image
 }
 

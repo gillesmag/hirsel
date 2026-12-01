@@ -137,9 +137,9 @@ pub fn least[T](c: Codec[T]) -> u64 {
 // The whole-value entry points.
 /// Appends x's bytes to out. Fails: Capacity; out then holds a prefix of x's bytes.
 /// Error(CountOverflow(n)) reports an unrepresentable count before it is written.
-/// Ex: `codec.encode(rows, row, mut out)?`
-pub fn encode[T](c: Codec[T], x: T, mut out: Bytes) -> Result[(), EncodeError] {
-    codec_sink.append(c.encoder, x, mut out)
+/// Ex: `codec.encode(rows, mut out, row)?`
+pub fn encode[T](c: Codec[T], mut out: Bytes, x: T) -> Result[(), EncodeError] {
+    codec_sink.append(c.encoder, mut out, x)
 }
 
 /// Exact append length in bytes. Counting runs the encoder without allocating.
@@ -148,9 +148,9 @@ pub fn encoded_len[T](c: Codec[T], x: T) -> Result[u64, EncodeError] {
 }
 
 /// Append within max and the destination's existing spare capacity.
-pub fn encode_bounded[T](c: Codec[T], x: T, mut out: Bytes, max: u64) -> Result[(),
+pub fn encode_bounded[T](c: Codec[T], mut out: Bytes, x: T, max: u64) -> Result[(),
     BoundedEncodeError] {
-    codec_sink.append_bounded(c.encoder, x, mut out, max)
+    codec_sink.append_bounded(c.encoder, mut out, x, max)
 }
 
 /// Decodes all of b against c's own schema: exactly the bytes encode produces.
@@ -192,13 +192,13 @@ fn put_byte(mut out: Bytes, x: u8) {
     list.push(mut out, x)
 }
 
-pub fn put_unit(x: (), mut out: Bytes) {}
+pub fn put_unit(mut out: Bytes, x: ()) {}
 
 pub fn take_unit(b: Bytes, mut at: u64) -> Result[(), DecodeError] {
     Ok(())
 }
 
-pub fn put_bool(x: bool, mut out: Bytes) {
+pub fn put_bool(mut out: Bytes, x: bool) {
     put_byte(mut out, if x {
         1
     } else {
@@ -216,7 +216,7 @@ pub fn take_bool(b: Bytes, mut at: u64) -> Result[bool, DecodeError] {
     Ok(x == 1)
 }
 
-pub fn put_u8(x: u8, mut out: Bytes) {
+pub fn put_u8(mut out: Bytes, x: u8) {
     put_byte(mut out, x)
 }
 
@@ -227,7 +227,7 @@ pub fn take_u8(b: Bytes, mut at: u64) -> Result[u8, DecodeError] {
     Ok(x)
 }
 
-pub fn put_u16(x: u16, mut out: Bytes) {
+pub fn put_u16(mut out: Bytes, x: u16) {
     list.put_word_le(mut out, x)
 }
 
@@ -238,7 +238,7 @@ pub fn take_u16(b: Bytes, mut at: u64) -> Result[u16, DecodeError] {
     Ok(x)
 }
 
-pub fn put_u32(x: u32, mut out: Bytes) {
+pub fn put_u32(mut out: Bytes, x: u32) {
     list.put_word_le(mut out, x)
 }
 
@@ -249,7 +249,7 @@ pub fn take_u32(b: Bytes, mut at: u64) -> Result[u32, DecodeError] {
     Ok(x)
 }
 
-pub fn put_u64(x: u64, mut out: Bytes) {
+pub fn put_u64(mut out: Bytes, x: u64) {
     list.put_word_le(mut out, x)
 }
 
@@ -260,7 +260,7 @@ pub fn take_u64(b: Bytes, mut at: u64) -> Result[u64, DecodeError] {
     Ok(x)
 }
 
-pub fn put_i8(x: i8, mut out: Bytes) {
+pub fn put_i8(mut out: Bytes, x: i8) {
     put_byte(mut out, int.truncate(x))
 }
 
@@ -269,9 +269,9 @@ pub fn take_i8(b: Bytes, mut at: u64) -> Result[i8, DecodeError] {
     Ok(int.truncate(x))
 }
 
-pub fn put_i16(x: i16, mut out: Bytes) {
+pub fn put_i16(mut out: Bytes, x: i16) {
     let bits: u16 = int.truncate(x)
-    put_u16(bits, mut out)
+    put_u16(mut out, bits)
 }
 
 pub fn take_i16(b: Bytes, mut at: u64) -> Result[i16, DecodeError] {
@@ -279,9 +279,9 @@ pub fn take_i16(b: Bytes, mut at: u64) -> Result[i16, DecodeError] {
     Ok(int.truncate(x))
 }
 
-pub fn put_i32(x: i32, mut out: Bytes) {
+pub fn put_i32(mut out: Bytes, x: i32) {
     let bits: u32 = int.truncate(x)
-    put_u32(bits, mut out)
+    put_u32(mut out, bits)
 }
 
 pub fn take_i32(b: Bytes, mut at: u64) -> Result[i32, DecodeError] {
@@ -289,7 +289,7 @@ pub fn take_i32(b: Bytes, mut at: u64) -> Result[i32, DecodeError] {
     Ok(int.truncate(x))
 }
 
-pub fn put_i64(x: i64, mut out: Bytes) {
+pub fn put_i64(mut out: Bytes, x: i64) {
     let bits: u64 = int.truncate(x)
     list.put_word_le(mut out, bits)
 }
@@ -300,8 +300,8 @@ pub fn take_i64(b: Bytes, mut at: u64) -> Result[i64, DecodeError] {
 }
 
 /// SEM-2's one NaN is 0x7fc00000; any other NaN pattern is no f32's bytes.
-pub fn put_f32(x: f32, mut out: Bytes) {
-    put_u32(float.to_bits32(x), mut out)
+pub fn put_f32(mut out: Bytes, x: f32) {
+    put_u32(mut out, float.to_bits32(x))
 }
 
 pub fn take_f32(b: Bytes, mut at: u64) -> Result[f32, DecodeError] {
@@ -314,7 +314,7 @@ pub fn take_f32(b: Bytes, mut at: u64) -> Result[f32, DecodeError] {
 }
 
 /// SEM-2's one NaN is 0x7ff8000000000000; any other NaN pattern is no f64's bytes.
-pub fn put_f64(x: f64, mut out: Bytes) {
+pub fn put_f64(mut out: Bytes, x: f64) {
     list.put_word_le(mut out, float.to_bits64(x))
 }
 
@@ -329,8 +329,8 @@ pub fn take_f64(b: Bytes, mut at: u64) -> Result[f64, DecodeError] {
     Ok(float.from_bits64(x))
 }
 
-pub fn put_char(x: char, mut out: Bytes) {
-    put_u32(char.to_u32(x), mut out)
+pub fn put_char(mut out: Bytes, x: char) {
+    put_u32(mut out, char.to_u32(x))
 }
 
 pub fn take_char(b: Bytes, mut at: u64) -> Result[char, DecodeError] {
@@ -342,7 +342,7 @@ pub fn take_char(b: Bytes, mut at: u64) -> Result[char, DecodeError] {
     }
 }
 
-pub fn put_string(x: String, mut out: Bytes) -> Result[(), EncodeError] {
+pub fn put_string(mut out: Bytes, x: String) -> Result[(), EncodeError] {
     let raw = string.as_bytes(x)
     let mut bits = codec_sink.checked_count(list.len(raw))?
     // Keep prefix and payload in one encoder; put_count's growth body prevents inlining.
@@ -382,8 +382,8 @@ pub fn take_string(b: Bytes, mut at: u64) -> Result[String, DecodeError] {
 
 /// A variant tag: the declared index of the variant, below `count`, else Invalid at it.
 /// Written as a u32 whatever the number of variants (SEM-10).
-pub fn put_tag(x: u32, mut out: Bytes) {
-    put_u32(x, mut out)
+pub fn put_tag(mut out: Bytes, x: u32) {
+    put_u32(mut out, x)
 }
 
 pub fn take_tag(b: Bytes, mut at: u64, count: u32) -> Result[u32, DecodeError] {
@@ -503,16 +503,16 @@ pub fn take_option[T](b: Bytes, mut at: u64, c: Codec[T]) -> Result[Option[T], D
     Ok(Some(take v))
 }
 
-pub fn put_result[T, E](x: Result[T, E], ct: Codec[T], ce: Codec[E], mut out: Bytes) -> Result[(),
+pub fn put_result[T, E](mut out: Bytes, x: Result[T, E], ct: Codec[T], ce: Codec[E]) -> Result[(),
     EncodeError] {
     match x {
         Ok(v) => {
-            put_tag(0, mut out);
-            encode(ct, v, mut out)
+            put_tag(mut out, 0);
+            encode(ct, mut out, v)
         },
         Error(e) => {
-            put_tag(1, mut out);
-            encode(ce, e, mut out)
+            put_tag(mut out, 1);
+            encode(ce, mut out, e)
         }
     }
 }
@@ -655,9 +655,9 @@ pub fn of_bytes() -> Codec[Bytes] {
 
 /// The count, then the bytes. out grows as pushing them one by one grows it, by one
 /// growth at a time, so a Capacity leaves the same prefix and the same capacity.
-pub fn put_bytes(xs: Bytes, mut out: Bytes) -> Result[(), EncodeError] {
-    codec_sink.put_count(list.len(xs), mut out)?
-    codec_sink.append_octets(xs, mut out)
+pub fn put_bytes(mut out: Bytes, xs: Bytes) -> Result[(), EncodeError] {
+    codec_sink.put_count(mut out, list.len(xs))?
+    codec_sink.append_octets(mut out, xs)
     Ok(())
 }
 
@@ -1022,7 +1022,7 @@ fn opcode(mut s: Schema, x: u8) {
 }
 
 fn name(mut s: Schema, n: String) -> Result[(), EncodeError] {
-    put_string(n, mut s.cur)
+    put_string(mut s.cur, n)
 }
 
 fn storage_builder(key: bool) -> Schema {
@@ -1073,8 +1073,8 @@ fn storage_external(mut s: Schema, digest: Option[Inline[u8, 32]]) {
 }
 
 fn storage_family(mut data: Bytes, family: String, version: u32) {
-    result.unwrap(put_string(family, mut data))
-    put_u32(version, mut data)
+    result.unwrap(put_string(mut data, family))
+    put_u32(mut data, version)
 }
 
 fn schema_atom(mut s: Schema, tag: u8, family: String, version: u32, key_family: String,
@@ -1097,7 +1097,7 @@ fn storage_nominal(mut s: Schema, family: String, version: u32) {
     }
     if let Some(g) = s.storage {
         let path = codec_storage.path(g)
-        result.unwrap(codec_sink.put_count(list.len(path), mut s.cur))
+        result.unwrap(codec_sink.put_count(mut s.cur, list.len(path)))
         list.append(mut s.cur, path)
     }
 }
@@ -1300,7 +1300,7 @@ const KEY_TUPLE_RULE: u32 = 1
 /// A tuple of n components; schema_of each follows.
 pub fn schema_tuple(mut s: Schema, n: u64) -> Result[(), EncodeError] {
     schema_atom(mut s, 18, "tuple", TUPLE_RULE, "key.tuple", KEY_TUPLE_RULE)
-    codec_sink.put_count(n, mut s.cur)
+    codec_sink.put_count(mut s.cur, n)
 }
 
 /// Starts the definition of a nominal type at its path; then its type arguments
@@ -1312,7 +1312,7 @@ pub fn define(mut s: Schema, path: String, arguments: u64) -> Result[(), EncodeE
     let parent = replace(mut s.cur, list.new())
     push_own(mut s.saved, take parent)
     name(mut s, path)?
-    codec_sink.put_count(arguments, mut s.cur)
+    codec_sink.put_count(mut s.cur, arguments)
 }
 
 /// One type argument of the definition begun by `define`.
@@ -1330,7 +1330,7 @@ const RECORD_RULE: u32 = 1
 pub fn record(mut s: Schema, n: u64) -> Result[bool, EncodeError] {
     if storage_mode(s) {
         storage_nominal(mut s, "record", RECORD_RULE)
-        codec_sink.put_count(n, mut s.cur)?
+        codec_sink.put_count(mut s.cur, n)?
         return Ok(false)
     }
     body(mut s, 0, n)
@@ -1342,7 +1342,7 @@ const SUM_RULE: u32 = 1
 pub fn sum(mut s: Schema, n: u64) -> Result[bool, EncodeError] {
     if storage_mode(s) {
         storage_nominal(mut s, "sum", SUM_RULE)
-        codec_sink.put_count(n, mut s.cur)?
+        codec_sink.put_count(mut s.cur, n)?
         return Ok(false)
     }
     body(mut s, 1, n)
@@ -1386,14 +1386,14 @@ fn body(mut s: Schema, kind: u8, n: u64) -> Result[bool, EncodeError] {
     referenced?
     opcode(mut s, kind)
     if kind != 2 {
-        codec_sink.put_count(n, mut s.cur)?
+        codec_sink.put_count(mut s.cur, n)?
     }
     Ok(false)
 }
 
 fn reference(mut b: Bytes, index: u64) -> Result[(), EncodeError] {
     put_byte(mut b, 19)
-    codec_sink.put_count(index, mut b)
+    codec_sink.put_count(mut b, index)
 }
 
 // The enclosing type's bytes become current again.
@@ -1436,15 +1436,15 @@ pub fn field_default[F](mut s: Schema, path: String, c: Codec[F], v: F) -> Resul
     schema_of(mut s, c)?
     if storage_mode(s) {
         let mut value: Bytes = list.new()
-        encode(c, v, mut value)?
+        encode(c, mut value, v)?
         put_byte(mut s.cur, 1)
-        codec_sink.put_count(list.len(value), mut s.cur)?
+        codec_sink.put_count(mut s.cur, list.len(value))?
         list.append(mut s.cur, value)
         return Ok(())
     }
     let def = s.open[list.len(s.open) - 1]
     let mut value: Bytes = list.new()
-    encode(c, v, mut value)?
+    encode(c, mut value, v)?
     let copied = string.from(path)
     list.push(mut s.defaults, SchemaDefault(def, field: take copied, value: take value))
     Ok(())
@@ -1461,14 +1461,14 @@ pub fn removed_field(mut s: Schema, path: String) -> Result[(), EncodeError] {
 pub fn removed_variant(mut s: Schema, path: String, n: u64) -> Result[(), EncodeError] {
     opcode(mut s, 1)
     name(mut s, path)?
-    codec_sink.put_count(n, mut s.cur)
+    codec_sink.put_count(mut s.cur, n)
 }
 
 /// A live variant of the sum being defined, with n fields; schema_of each follows.
 pub fn variant(mut s: Schema, path: String, n: u64) -> Result[(), EncodeError] {
     opcode(mut s, 0)
     name(mut s, path)?
-    codec_sink.put_count(n, mut s.cur)
+    codec_sink.put_count(mut s.cur, n)
 }
 
 fn push_own[T](mut xs: List[T], take x: T) {
@@ -1498,7 +1498,7 @@ fn finish(s: Schema, version: u8, mut out: Bytes) -> Result[(), EncodeError] {
     }
     list.reserve(mut out, size)
     put_byte(mut out, version)
-    result.unwrap(codec_sink.put_count(list.len(s.defs), mut out))
+    result.unwrap(codec_sink.put_count(mut out, list.len(s.defs)))
     for d in s.defs {
         list.append(mut out, d)
     }
@@ -1661,7 +1661,7 @@ pub type MismatchKind = codec_mismatch.MismatchKind
 
 fn type_text(p: Plan, at: u64) -> String {
     let mut out = string.new()
-    let _ = codec_mismatch.push_type(p.all, p.wlen, p.wdefs, p.rdefs, at, mut out)
+    let _ = codec_mismatch.push_type(mut out, p.all, p.wlen, p.wdefs, p.rdefs, at)
     take out
 }
 
@@ -2516,14 +2516,14 @@ fn leaf(code: u64, b: Bytes, mut at: u64, mut out: Bytes) -> Result[(), DecodeEr
 
 fn word(mut o: Out, x: u64, at: u64) -> Result[(), DecodeError] {
     let lo = list.len(o.raw)
-    codec_sink.put_count(x, mut o.raw) ?=> |_| Invalid(at)
+    codec_sink.put_count(mut o.raw, x) ?=> |_| Invalid(at)
     grow(mut o, lo)
     Ok(())
 }
 
 fn tag_word(mut o: Out, x: u32) {
     let lo = list.len(o.raw)
-    put_tag(x, mut o.raw)
+    put_tag(mut o.raw, x)
     grow(mut o, lo)
 }
 
@@ -2818,8 +2818,8 @@ pub fn key_make[T](e: StaticFn[fn(T, KeySink) -> ()], d: StaticFn[fn(Bytes, mut 
 }
 
 /// Appends x's key bytes to out. Fails: Capacity; out then holds a prefix of them.
-pub fn encode_key[T](k: Key[T], x: T, mut out: Bytes) {
-    key_sink.append(k.encoder, x, mut out)
+pub fn encode_key[T](k: Key[T], mut out: Bytes, x: T) {
+    key_sink.append(k.encoder, mut out, x)
 }
 
 /// The exact length of this key's ordered encoding.
@@ -2828,13 +2828,13 @@ pub fn encoded_key_len[T](k: Key[T], x: T) -> u64 {
 }
 
 /// Append within the key budget and the existing capacity.
-pub fn encode_key_bounded[T](k: Key[T], x: T, mut out: Bytes, max: u64) -> Result[(),
+pub fn encode_key_bounded[T](k: Key[T], mut out: Bytes, x: T, max: u64) -> Result[(),
     BoundedEncodeError] {
     let n = encoded_key_len(k, x)
     if n > max || n > list.capacity(out) - list.len(out) {
         return Error(InsufficientSpace(n))
     }
-    encode_key(k, x, mut out)
+    encode_key(k, mut out, x)
     Ok(())
 }
 

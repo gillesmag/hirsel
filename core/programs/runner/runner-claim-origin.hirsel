@@ -9,8 +9,8 @@ fn claim_origin(db: store.Db) -> Bytes {
     let (hi, lo) = store.identity_words(db)
     let mut prefix: Bytes = list.with_capacity(17)
     list.push(mut prefix, 0u8)
-    std.codec.put_u64(hi, mut prefix)
-    std.codec.put_u64(lo, mut prefix)
+    std.codec.put_u64(mut prefix, hi)
+    std.codec.put_u64(mut prefix, lo)
     take prefix
 }
 
@@ -28,7 +28,7 @@ fn claim_operation(prefix: Bytes, name: Bytes) -> Bytes {
                 at += 1
             }
         }
-        std.codec.put_u16(packed, mut stored)
+        std.codec.put_u16(mut stored, packed)
     }
     take stored
 }

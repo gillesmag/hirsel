@@ -117,7 +117,7 @@ pub fn count(take name: String, mode: Mode, clock: bool, digest: bool, ran: bool
 pub fn own[T: codec](x: T) -> T {
     let c: std.codec.Codec[T] = std.codec.of()
     let mut b: Bytes = list.new()
-    result.unwrap(std.codec.encode(c, x, mut b))
+    result.unwrap(std.codec.encode(c, mut b, x))
     result.unwrap(std.codec.decode(c, b))
 }
 
@@ -125,7 +125,7 @@ pub fn from_runner(x: runner.Outcome) -> Outcome {
     let cr: std.codec.Codec[runner.Outcome] = std.codec.of()
     let co: std.codec.Codec[Outcome] = std.codec.of()
     let mut b: Bytes = list.new()
-    result.unwrap(std.codec.encode(cr, x, mut b))
+    result.unwrap(std.codec.encode(cr, mut b, x))
     result.unwrap(std.codec.decode(co, b))
 }
 
@@ -286,9 +286,9 @@ pub fn wire_state() -> State {
 
 pub fn key(conn: u64, stream: Bytes, p: u64) -> Bytes {
     let mut b: Bytes = list.new()
-    std.codec.put_u64(conn, mut b)
-    result.unwrap(std.codec.encode(std.codec.of_bytes(), stream, mut b))
-    std.codec.put_u64(p, mut b)
+    std.codec.put_u64(mut b, conn)
+    result.unwrap(std.codec.encode(std.codec.of_bytes(), mut b, stream))
+    std.codec.put_u64(mut b, p)
     b
 }
 
@@ -538,7 +538,7 @@ fn write_assessment(err: Stderr, take events: List[Obs], end: Obs, wire: bool) -
     let a = Assessment(conn: conn, verdicts: take v)
     let c: std.codec.Codec[Assessment] = std.codec.of()
     let mut b: Bytes = list.new()
-    result.unwrap(std.codec.encode(c, a, mut b))
+    result.unwrap(std.codec.encode(c, mut b, a))
     result.unwrap(stderr.write_bytes(err, b))
 }
 

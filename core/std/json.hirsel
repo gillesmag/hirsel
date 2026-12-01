@@ -1441,7 +1441,7 @@ pub type SchemaWriteError = json_schema.SchemaWriteError
 /// An annotation error leaves out intact.
 pub fn schema[T](mut out: Bytes, format: Format[T], annotations: List[(String, String)]) -> Result[
     (), SchemaWriteError] {
-    json_schema.write(format.plan, annotations, mut out)
+    json_schema.write(format.plan, mut out, annotations)
 }
 
 fn prepare[T: codec](profile: Profile) -> Result[Format[T], TypedError] {
@@ -1763,7 +1763,7 @@ fn put_typed_count(n: u64, mut out: Bytes) -> Result[(), TypedError] {
     if n > 4294967295 {
         return Error(LengthOverflow)
     }
-    codec.put_u32(int.truncate(n), mut out)
+    codec.put_u32(mut out, int.truncate(n))
     Ok(())
 }
 
@@ -1797,10 +1797,10 @@ fn read_shape(plan: JsonPlan, shape: u64, s: String, depth: u64, mut d: ReadType
         Optional(item) => {
             if at(s, d.pos) == b'n' {
                 read_error(s, literal(s, mut d.pos, "null"), d)?
-                codec.put_tag(0, mut out)
+                codec.put_tag(mut out, 0)
                 Ok(())
             } else {
-                codec.put_tag(1, mut out)
+                codec.put_tag(mut out, 1)
                 read_shape(plan, item, s, depth, mut d, mut out)
             }
         },
@@ -1828,7 +1828,7 @@ fn read_sequence(plan: JsonPlan, item: u64, value: Option[u64], s: String, depth
     mut d: ReadTyped, mut out: Bytes) -> Result[(), TypedError] {
     open_typed(s, depth, b'[', mut d)?
     let start = list.len(out)
-    codec.put_u32(0, mut out)
+    codec.put_u32(mut out, 0)
     let mut n: u64 = 0
     let mut keys: Map[Bytes, ()] = map.new()
     let atom = if plan.facts[item].form == item {
@@ -1897,7 +1897,7 @@ fn read_string_map(plan: JsonPlan, value: u64, s: String, depth: u64, mut d: Rea
     mut out: Bytes) -> Result[(), TypedError] {
     open_typed(s, depth, b'{', mut d)?
     let start = list.len(out)
-    codec.put_u32(0, mut out)
+    codec.put_u32(mut out, 0)
     let mut n: u64 = 0
     let mut seen: Map[String, ()] = map.new()
     let path = list.len(d.path)
@@ -1911,7 +1911,7 @@ fn read_string_map(plan: JsonPlan, value: u64, s: String, depth: u64, mut d: Rea
             if d.mode != DecodeInput {
                 remember_member(s, mut seen, string.from(name), pos, d)?
             }
-            codec.put_string(name, mut out) ?=> |_| LengthOverflow
+            codec.put_string(mut out, name) ?=> |_| LengthOverflow
             read_shape(plan, value, s, depth + 1, mut d, mut out)?
             truncate_path(mut d, path)
             n += 1
@@ -1948,10 +1948,10 @@ fn read_outcome(plan: JsonPlan, ok: u64, err: u64, s: String, depth: u64, mut d:
     let path = list.len(d.path)
     push_path(mut d, InputMember(start))
     if name == "ok" {
-        codec.put_tag(0, mut out)
+        codec.put_tag(mut out, 0)
         read_shape(plan, ok, s, depth + 1, mut d, mut out)?
     } else if name == "error" {
-        codec.put_tag(1, mut out)
+        codec.put_tag(mut out, 1)
         read_shape(plan, err, s, depth + 1, mut d, mut out)?
     } else {
         return Error(typed_input_issue(s, d, start, UnknownMember))
@@ -2054,7 +2054,7 @@ fn reorder_record(plan: JsonPlan, definition: u64, fields: List[Field], s: Strin
                 source_mark(mut d, list.len(out), false)
                 truncate_path(mut d, path)
             }
-            codec.put_tag(0, mut out)
+            codec.put_tag(mut out, 0)
         } else {
             declared_path(mut d, fields[i].name)
             return Error(typed_input_issue(s, d, d.pos - 1, MissingMember))
@@ -2130,7 +2130,7 @@ fn read_atom(profile: Profile, op: u8, s: String, mut d: ReadTyped, mut out: Byt
                 "false"
             })
             read_error(s, take parsed, d)?
-            codec.put_bool(yes, mut out)
+            codec.put_bool(mut out, yes)
             Ok(())
         },
         2 => {
@@ -2142,19 +2142,19 @@ fn read_atom(profile: Profile, op: u8, s: String, mut d: ReadTyped, mut out: Byt
             if end != string.byte_len(text) {
                 return Error(typed_input_issue(s, d, start, ExpectedValue))
             }
-            codec.put_char(scalar, mut out)
+            codec.put_char(mut out, scalar)
             Ok(())
         },
         3 => {
-            codec.put_u8(int.truncate(read_small_unsigned(s, 255, mut d)?), mut out)
+            codec.put_u8(mut out, int.truncate(read_small_unsigned(s, 255, mut d)?))
             Ok(())
         },
         4 => {
-            codec.put_u16(int.truncate(read_small_unsigned(s, 65535, mut d)?), mut out)
+            codec.put_u16(mut out, int.truncate(read_small_unsigned(s, 65535, mut d)?))
             Ok(())
         },
         5 => {
-            codec.put_u32(int.truncate(read_small_unsigned(s, 4294967295, mut d)?), mut out)
+            codec.put_u32(mut out, int.truncate(read_small_unsigned(s, 4294967295, mut d)?))
             Ok(())
         },
         11 => read_float(profile, op, s, mut d, mut out),
@@ -2162,7 +2162,7 @@ fn read_atom(profile: Profile, op: u8, s: String, mut d: ReadTyped, mut out: Byt
         13 => {
             let mut input = text_input(s)
             let text = typed_string(mut input, false, mut d)?
-            codec.put_string(text, mut out) ?=> |_| LengthOverflow
+            codec.put_string(mut out, text) ?=> |_| LengthOverflow
             Ok(())
         },
         20 => Error(typed_input_issue(s, d, start, ExpectedValue)),
@@ -2250,26 +2250,26 @@ fn put_integer(s: String, op: u8, spelling: String, start: u64, d: ReadTyped, mu
         6 => {
             let n = read_integer_value(s, (int.parse(spelling) : Result[u64, ParseError]), start,
                 d)?
-            codec.put_u64(n, mut out)
+            codec.put_u64(mut out, n)
         },
         7 => {
             let n = read_integer_value(s, (int.parse(spelling) : Result[i8, ParseError]), start, d)?
-            codec.put_i8(n, mut out)
+            codec.put_i8(mut out, n)
         },
         8 => {
             let n = read_integer_value(s, (int.parse(spelling) : Result[i16, ParseError]), start,
                 d)?
-            codec.put_i16(n, mut out)
+            codec.put_i16(mut out, n)
         },
         9 => {
             let n = read_integer_value(s, (int.parse(spelling) : Result[i32, ParseError]), start,
                 d)?
-            codec.put_i32(n, mut out)
+            codec.put_i32(mut out, n)
         },
         _ => {
             let n = read_integer_value(s, (int.parse(spelling) : Result[i64, ParseError]), start,
                 d)?
-            codec.put_i64(n, mut out)
+            codec.put_i64(mut out, n)
         },
     }
     Ok(())
@@ -2305,10 +2305,10 @@ fn read_float(profile: Profile, op: u8, s: String, mut d: ReadTyped, mut out: By
             } else {
                 0
             }
-            codec.put_f32(float.from_bits32(negative | 0x7f800000 | nan), mut out)
+            codec.put_f32(mut out, float.from_bits32(negative | 0x7f800000 | nan))
             return Ok(())
         }
-        codec.put_f64(float.from_bits64(bits), mut out)
+        codec.put_f64(mut out, float.from_bits64(bits))
         return Ok(())
     }
     if op == 12 {
@@ -2318,13 +2318,13 @@ fn read_float(profile: Profile, op: u8, s: String, mut d: ReadTyped, mut out: By
         }
         let parsed = read_number(s, mut d.pos)
         let value = read_error(s, take parsed, d)?
-        codec.put_f64(value, mut out)
+        codec.put_f64(mut out, value)
         return Ok(())
     }
     let end = bare_number(s, mut d)?
     match float.parse32(string.slice(s, start, end)) {
         Ok(v) => {
-            codec.put_f32(v, mut out)
+            codec.put_f32(mut out, v)
             Ok(())
         },
         Error(Invalid(i)) => Error(typed_input_issue(s, d, start + i, ExpectedValue)),
@@ -2411,7 +2411,7 @@ pub fn encode_wire[T](mut out: Bytes, format: Format[T], value: T) -> Result[Arc
 }
 
 fn encode_binary[T](format: Format[T], value: T, mut binary: Bytes) -> Result[(), TypedWriteError] {
-    codec.encode(format.binary, value, mut binary) ?=> |_| LengthOverflow
+    codec.encode(format.binary, mut binary, value) ?=> |_| LengthOverflow
     Ok(())
 }
 

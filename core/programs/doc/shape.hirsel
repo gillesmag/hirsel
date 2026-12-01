@@ -170,7 +170,7 @@ fn emit_shape(plan: std.json.JsonPlan, node: u64, raw: Bytes, mut pos: u64, mut 
 
 pub fn encode[T](s: Shape[T], x: T, l: Limits) -> Result[Doc, ShapeError] {
     let mut raw: Bytes = list.new()
-    std.codec.encode(s.binary, x, mut raw) ?=> |e| Encode(e)
+    std.codec.encode(s.binary, mut raw, x) ?=> |e| Encode(e)
     let mut b = builder(l)
     let mut pos = 0u64
     emit_shape(s.plan, s.plan.root, raw, mut pos, mut b, 0)?

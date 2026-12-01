@@ -373,7 +373,7 @@ fn refresh_once(cl: std.http_client.Client, issuer: Issuer, source: RemoteSource
     root: Latest[Seed]) -> bool waits {
     let deadline = int.saturating_add(host.mono_ns(clock), ms_ns(source.fetch_ms))
     let mut body: Bytes = list.with_capacity(65536u64)
-    match std.http_client.get(cl, source.url, mut body, deadline) {
+    match std.http_client.get(cl, mut body, source.url, deadline) {
         Ok(200u16) => (),
         _ => return false,
     }
@@ -384,7 +384,8 @@ fn refresh_once(cl: std.http_client.Client, issuer: Issuer, source: RemoteSource
         return false
     }
     let at = host.mono_ns(clock)
-    let Ok(keys) = std.rotate.admit(take parsed, holds_usable_key, 18446744073709551615u64, at) else {
+    let Ok(keys) = std.rotate.admit(take parsed, holds_usable_key, 18446744073709551615u64,
+        at) else {
         return false
     }
     let confirmed = int.saturating_add(int.saturating_add(source.every_ms, source.every_ms / 10u64),

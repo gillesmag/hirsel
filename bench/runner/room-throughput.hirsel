@@ -102,7 +102,7 @@ pub fn room_throughput_main(argv: Args, input: Stdin, out: Stdout) -> Result[(),
     }
     let width: u64 = int.widen(message)
     let mut payload: Bytes = list.with_capacity(width)
-    std.codec.put_u32(int.narrow(width - 4u64), mut payload)
+    std.codec.put_u32(mut payload, int.narrow(width - 4u64))
     list.fill(mut payload, width - 4u64, 0x5au8)
     let mut ready = string.from("READY")
     throughput_print(out, mut ready)

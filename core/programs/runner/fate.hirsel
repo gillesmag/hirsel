@@ -290,7 +290,7 @@ pub fn push_report(mut line: String, report: HeldReport) {
 pub fn encode(f: Fates) -> Option[Bytes] {
     let codec: std.codec.Codec[Fates] = std.codec.of()
     let mut raw: Bytes = list.new()
-    match std.codec.encode(codec, f, mut raw) {
+    match std.codec.encode(codec, mut raw, f) {
         Ok(()) => Some(take raw),
         Error(_) => None,
     }

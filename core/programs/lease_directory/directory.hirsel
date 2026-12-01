@@ -221,7 +221,7 @@ fn validate_drift(cfg: DirectoryConfig, row: LeaseRow, same_open: bool, dir_boot
 
 fn encode_key[K](key_codec: std.codec.Key[K], key: K) -> Bytes {
     let mut out: Bytes = list.new()
-    std.codec.encode_key(key_codec, key, mut out)
+    std.codec.encode_key(key_codec, mut out, key)
     take out
 }
 

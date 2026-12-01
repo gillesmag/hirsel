@@ -19,7 +19,7 @@ fn at_base[G: send, H: shareable + inert + send](mut b: Board[G, H], who: u64, s
 // a binding is to its fresh anonymous one (issuer 1).
 fn law_caller(who: u64) -> Caller {
     let mut subject: Bytes = list.new()
-    std.codec.put_u64(who, mut subject)
+    std.codec.put_u64(mut subject, who)
     store.Caller(issuer: 1u8, subject: take subject)
 }
 
@@ -392,7 +392,7 @@ fn trigger_law_entry_key() -> Result[Bytes, std.codec.EncodeError] {
 
 fn trigger_law_argument(n: u64) -> Result[Bytes, Capacity] {
     let mut raw: Bytes = list.new()
-    std.codec.put_u64(n, mut raw)
+    std.codec.put_u64(mut raw, n)
     Ok(take raw)
 }
 

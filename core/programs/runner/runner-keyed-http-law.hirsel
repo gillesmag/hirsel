@@ -352,7 +352,7 @@ fn keyed_http_seed_admitted(dir: Dir, clock: Clock, random: Random, tasks: Tasks
     let entry = http_law_key(reg.t.exported[0u64])
     let codec: std.codec.Codec[HttpOpInput] = std.codec.of()
     let mut raw: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, HttpOpInput(name: "saved"), mut raw))
+    result.unwrap(std.codec.encode(codec, mut raw, HttpOpInput(name: "saved")))
     let Some(KeyedRegistration(policy: Some(policy), ..)) = map.get(reg.t.keyed,
         b"increment") else {
         fail("the keyed op has no policy")

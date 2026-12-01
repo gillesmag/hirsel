@@ -42,7 +42,7 @@ fn group_policy(spec: operator.Registration) -> operator.Registration {
 fn plan_bytes[T: codec](value: T) -> Bytes {
     let codec: std.codec.Codec[T] = std.codec.of()
     let mut raw: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, value, mut raw))
+    result.unwrap(std.codec.encode(codec, mut raw, value))
     raw
 }
 

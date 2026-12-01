@@ -266,7 +266,7 @@ fn run(a: Args, n: Net, web: Dir, clock: Clock, random: Random, tasks: Tasks, ou
         webrtc_sfu.signal.PoolReport]) = channel.new(int.widen(c.pool.rooms))
     for i in 0u32 .. c.pool.rooms {
         let mut arg: Bytes = list.with_capacity(config.ROOM_ARG_BYTES)
-        std.codec.put_u32(i, mut arg)
+        std.codec.put_u32(mut arg, i)
         let name = webrtc_sfu.signal.room_name(arg)
         let supplied: Bytes = clone(service_credential)
         let dial = runner.room_client.Dial(tasks, budget: runner.client.worker_cost(

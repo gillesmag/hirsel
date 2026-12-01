@@ -156,8 +156,8 @@ fn append_emission[K: codec, P](mut draft: EventDraft, number: u32, topic: K, pa
     }
     let mut key_bytes: Bytes = list.with_capacity(key_len)
     let mut body_bytes: Bytes = list.with_capacity(body_len)
-    std.codec.encode_bounded(key_codec, topic, mut key_bytes, key_len) ?=> |_| Encoding
-    std.codec.encode_bounded(payload_codec, payload, mut body_bytes, body_len) ?=> |_| Encoding
+    std.codec.encode_bounded(key_codec, mut key_bytes, topic, key_len) ?=> |_| Encoding
+    std.codec.encode_bounded(payload_codec, mut body_bytes, payload, body_len) ?=> |_| Encoding
     let prev = replace(mut draft.last, None)
     draft.last = Some(arc.new(Emission(prior: take prev, feed_id: number, topic: take key_bytes,
         payload: take body_bytes)))

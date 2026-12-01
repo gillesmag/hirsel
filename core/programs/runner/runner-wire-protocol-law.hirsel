@@ -117,7 +117,8 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     }
     // One session's work fits a pool far below the Place default.
     config.n_pool = order.min(config.n_pool, 3145728u64)
-    let (take listener, address) = result.unwrap(host.listen(network, std.net.localhost(0u16), 1u16))
+    let (take listener, address) = result.unwrap(host.listen(network, std.net.localhost(0u16),
+        1u16))
     let deadline = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock),
         config.socket.upgrade_ms))
     let client = result.unwrap(host.connect(network, address, deadline))
@@ -127,8 +128,8 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
         clock: clock), protocol_answer_time)
     // The serving bytes, plus room for the task's own registry and closures.
     let allowance = result.unwrap(serve_wire_bytes(config, 1u64, 0u64)) + 1048576u64
-    let job = ProtocolServing(listener: take listener, tasks, clock, random,
-        post: take pub_input, head: take head, config: clone(config))
+    let job = ProtocolServing(listener: take listener, tasks, clock, random, post: take pub_input,
+        head: take head, config: clone(config))
     let mut request: Bytes = clone(
         b"GET /hirsel HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n")
     if list.len(offered) != 0u64 {
@@ -142,15 +143,15 @@ fn protocol_exchange(d: Dir, tasks: Tasks, clock: Clock, random: Random, network
     for _ in 0u64 .. 28u64 {
         list.push(mut hello, 0u8)
     }
-    result.unwrap(std.websocket.encode(mut encoder, true, 2u8, hello,[1u8, 2u8, 3u8, 4u8],
-        mut request))
+    result.unwrap(std.websocket.encode(mut encoder, mut request, true, 2u8, hello,[1u8, 2u8, 3u8,
+        4u8]))
     if bad_call {
         let codec: std.codec.Codec[Frame] = std.codec.of()
         let mut call_payload: Bytes = list.new()
-        result.unwrap(std.codec.encode(codec, single_call(store.StreamId(t: 0u64, n: 0u64), 0u64,
-            0u32, 1000u32, b"x"), mut call_payload))
-        result.unwrap(std.websocket.encode(mut encoder, true, 2u8, call_payload,[1u8, 2u8, 3u8,
-            4u8], mut request))
+        result.unwrap(std.codec.encode(codec, mut call_payload, single_call(store.StreamId(t: 0u64,
+            n: 0u64), 0u64, 0u32, 1000u32, b"x")))
+        result.unwrap(std.websocket.encode(mut encoder, mut request, true, 2u8, call_payload,[1u8,
+            2u8, 3u8, 4u8]))
     }
     let (take input, take output) = net.split(take client)
     let mut writer = take output
@@ -315,7 +316,8 @@ fn test_unique_conflict_wire(clock: Clock, random: Random) -> Result[(), String]
         operator.upkeep_defaults()))
     let (to, heard): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let request = head_request(store.Caller(issuer: 1u8, subject: list.new()), store.StreamId(
-        t: store.keyed_time(head.db), n: 1u64), 0u64, take key, clone(b"\x07\x00\x00\x00"), wire_port(take to))
+        t: store.keyed_time(head.db), n: 1u64), 0u64, take key, clone(b"\x07\x00\x00\x00"),
+        wire_port(take to))
     result.unwrap(head_arrival(mut head, take request, false, false))
     result.unwrap(gate(mut head))
     let Command(take message) = result.unwrap(channel.receive(plain_messages(releases)))
@@ -335,7 +337,7 @@ fn test_unique_conflict_wire(clock: Clock, random: Random) -> Result[(), String]
     let mut wire_reply: Bytes = list.new()
     let codec: std.codec.Codec[Outcome] = std.codec.of()
     if let CallAnswer(_, DeliveryRow(outcome: outcome, ..)) = answers[0u64] {
-        result.unwrap(std.codec.encode(codec, unpack_outcome(clone(outcome)), mut wire_reply))
+        result.unwrap(std.codec.encode(codec, mut wire_reply, unpack_outcome(clone(outcome))))
     } else {
         return Error("expected a wire answer")
     }

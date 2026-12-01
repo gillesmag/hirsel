@@ -384,7 +384,7 @@ fn request_marker_credit(mut reader: std.wsock.Reader, mut writer: std.wsock.Wri
     let demand = wire_client.report_window(mut credit, head, head)
     let codec: std.codec.Codec[runner.Frame] = std.codec.of()
     let mut payload: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, demand, mut payload))
+    result.unwrap(std.codec.encode(codec, mut payload, demand))
     result.unwrap(wire_client.send(mut writer, mut outgoing, 2u8, payload, time))
     while !wire_client.can_send(credit, 44u64) {
         let packet = result.unwrap(wire_client.receive(mut reader, mut writer, mut outgoing, time,
@@ -409,7 +409,7 @@ fn accepted_session(dialer: std.wsock.Dialer, time: Clock, random: Random, entry
     let call = runner.single_call(stream, 0u64, 2u32, 1000u32, u64_arg(0u64))
     let frame_codec: std.codec.Codec[runner.Frame] = std.codec.of()
     let mut payload: Bytes = list.new()
-    result.unwrap(std.codec.encode(frame_codec, call, mut payload))
+    result.unwrap(std.codec.encode(frame_codec, mut payload, call))
     result.unwrap(wire_client.send(mut writer, mut outgoing, 2u8, payload, time))
     let id = loop {
         let packet = result.unwrap(wire_client.receive(mut reader, mut writer, mut outgoing, time,
@@ -507,7 +507,7 @@ fn held_admission(dialer: std.wsock.Dialer, time: Clock, random: Random, entry_k
         runner.WindowWant(calls: 1u32, byte_count: 44u64, head_bytes: 44u32))
     let codec: std.codec.Codec[runner.Frame] = std.codec.of()
     let mut encoded: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, hello, mut encoded))
+    result.unwrap(std.codec.encode(codec, mut encoded, hello))
     result.unwrap(wire_client.send(mut writer, mut outgoing, 2u8, encoded, time))
     let release = result.unwrap(channel.receive(held))
     let observe_until = clock.deadline_after_ms(host.mono_ns(time), 10u64)
@@ -573,7 +573,7 @@ fn lifecycle_deny_before_service(time: Clock, random: Random, tasks: Tasks, net:
     let codec: std.codec.Codec[runner.Frame] = std.codec.of()
     for packet in frames {
         let mut raw: Bytes = list.new()
-        result.unwrap(std.codec.encode(codec, packet, mut raw))
+        result.unwrap(std.codec.encode(codec, mut raw, packet))
         result.unwrap(wire_client.send(mut writer, mut outgoing, 2u8, raw, time))
     }
     let resume = result.unwrap(channel.receive(waiting))
@@ -777,7 +777,7 @@ fn close_with_admitted_work(mark: u8, time: Clock, random: Random, tasks: Tasks,
         } else {
             0u64
         }
-        std.codec.put_u64(expiry, mut token)
+        std.codec.put_u64(mut token, expiry)
         let (take input, take output, take encoder, _, stream, window) = result.unwrap(
             wire_client.open(net, address, b"localhost", time, random, entry_keys, Some(take token),
             socket, 5000u64))
@@ -791,7 +791,7 @@ fn close_with_admitted_work(mark: u8, time: Clock, random: Random, tasks: Tasks,
         let key: u64 = int.widen(mark)
         let call = runner.single_call(stream, 0u64, 0u32, 5000u32, u64_arg(key + 200u64))
         let mut raw: Bytes = list.new()
-        result.unwrap(std.codec.encode(codec, call, mut raw))
+        result.unwrap(std.codec.encode(codec, mut raw, call))
         result.unwrap(wire_client.send(mut writer, mut outgoing, 2u8, raw, time))
         let resume = result.unwrap(channel.receive(held))
         if mark == 2u8 {
@@ -971,12 +971,12 @@ fn close_while_opening(mark: u8, c: Clock, r: Random, t: Tasks, n: Net) -> Resul
     } else {
         0u64
     }
-    std.codec.put_u64(expires, mut token)
+    std.codec.put_u64(mut token, expires)
     let hello: runner.Frame = Hello(Some(take token), list.new(), runner.WindowWant(calls: 1u32,
         byte_count: 44u64, head_bytes: 44u32))
     let mut raw: Bytes = list.new()
-    result.unwrap(std.codec.encode((std.codec.of() : std.codec.Codec[runner.Frame]), hello,
-        mut raw))
+    result.unwrap(std.codec.encode((std.codec.of() : std.codec.Codec[runner.Frame]), mut raw,
+        hello))
     result.unwrap(wire_client.send(mut writer, mut outbound, 2u8, raw, c))
     let resume = result.unwrap(channel.receive(held))
     if mark == 10u8 {
@@ -1092,8 +1092,8 @@ fn watch_close_call(mut writer: std.wsock.Writer, mut outgoing: std.wsock.Outbou
     stream: store.StreamId, row: u64) waits {
     let codec: std.codec.Codec[runner.Frame] = std.codec.of()
     let mut raw: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, runner.single_call(stream, 0u64, 0u32, 5000u32, u64_arg(
-        row)), mut raw))
+    result.unwrap(std.codec.encode(codec, mut raw, runner.single_call(stream, 0u64, 0u32, 5000u32,
+        u64_arg(row))))
     result.unwrap(wire_client.send(mut writer, mut outgoing, 2u8, raw, c))
 }
 

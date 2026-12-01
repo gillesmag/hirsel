@@ -85,7 +85,7 @@ fn export_bytes(stamp: ExportStamp) -> Result[Bytes, Error] {
         lo: stamp.store_lo)), role: 5, seq: stamp.opened)
     let mut raw = failure_result_from_rep(types.capacity(format.disk_header_bytes(ctx, 0, 0)))?
     let mut body: Bytes = list.new()
-    std.codec.encode(codec, stamp, mut body) ?=> |_| Limit(Value)
+    std.codec.encode(codec, mut body, stamp) ?=> |_| Limit(Value)
     list.append(mut raw, failure_result_from_rep(types.capacity(format.disk_seal(ctx, 72, 0x0080, 1,
         body)))?)
     Ok(take raw)

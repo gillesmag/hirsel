@@ -239,7 +239,7 @@ pub fn start_text(problem: StartError) -> String {
             string.push(mut line, "session cleanup failed at ")
             let codec: std.codec.Key[SessionId] = std.codec.key_of()
             let mut raw: Bytes = list.new()
-            std.codec.encode_key(codec, id, mut raw)
+            std.codec.encode_key(codec, mut raw, id)
             std.hex.encode(mut line, raw)
             string.push(mut line, match cause {
                 Clean => " (Clean) ",

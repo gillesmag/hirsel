@@ -144,14 +144,14 @@ fn encode_room_schema(value: Bytes, declarations: List[SlotSchema], definition: 
     Result[Bytes, RegisterError] {
     let slot_codec: std.codec.Codec[List[SlotSchema]] = std.codec.of()
     let mut encoded_slots: Bytes = list.new()
-    std.codec.encode(slot_codec, declarations, mut encoded_slots) ?=> |_| Bounds
+    std.codec.encode(slot_codec, mut encoded_slots, declarations) ?=> |_| Bounds
     let codec: std.codec.Codec[(Bytes, Bytes, Bytes, Bytes, u32, u32, u32, u32)] = std.codec.of()
     let mut result: Bytes = list.new()
     let fields: (Bytes, Bytes, Bytes, Bytes, u32, u32, u32, u32) = (clone(value),
         take encoded_slots, clone(definition.state_schema), clone(definition.message_schema),
         definition.bounds.peers, definition.bounds.spokes, definition.bounds.state,
         definition.bounds.message)
-    std.codec.encode(codec, fields, mut result) ?=> |_| Bounds
+    std.codec.encode(codec, mut result, fields) ?=> |_| Bounds
     Ok(take result)
 }
 

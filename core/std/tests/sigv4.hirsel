@@ -55,7 +55,7 @@ fn rotate(take job: Rotation) waits {
 
 fn correct(keys: sigv4.SigningKeys, now: u64, r: sigv4.Request, expected: String,
     mut scratch: Bytes, mut out: Bytes) -> bool {
-    result.unwrap(sigv4.authorize(keys, now, SIGNED_AT, "AKIDEXAMPLE", r, mut scratch, mut out))
+    result.unwrap(sigv4.authorize(keys, mut out, mut scratch, now, SIGNED_AT, "AKIDEXAMPLE", r))
     out == string.as_bytes(expected)
 }
 
@@ -85,13 +85,13 @@ fn aws_signatures_and_key_rotation(tasks: Tasks) -> bool waits {
     let mut compatible = string.from(prefix)
     string.push(mut compatible, "tid_example-1")
     string.push(mut compatible, suffix)
-    result.unwrap(sigv4.authorize(keys, SIGNED_AT, SIGNED_AT, "tid_example-1", vanilla, mut scratch,
-        mut out))
+    result.unwrap(sigv4.authorize(keys, mut out, mut scratch, SIGNED_AT, SIGNED_AT, "tid_example-1",
+        vanilla))
     if out != string.as_bytes(compatible) {
         return false
     }
-    if let Error(InvalidRequest) = sigv4.authorize(keys, SIGNED_AT, SIGNED_AT, "bad/id", vanilla,
-        mut scratch, mut out) {} else {
+    if let Error(InvalidRequest) = sigv4.authorize(keys, mut out, mut scratch, SIGNED_AT, SIGNED_AT,
+        "bad/id", vanilla) {} else {
         return false
     }
     // Independent Python hashlib.sha256 and hmac.digest over the AWS key
@@ -100,8 +100,8 @@ fn aws_signatures_and_key_rotation(tasks: Tasks) -> bool waits {
         mut out) {
         return false
     }
-    match sigv4.authorize(keys, SIGNED_AT, SIGNED_AT, "AKIDEXAMPLE", request(true, true, false),
-        mut scratch, mut out) {
+    match sigv4.authorize(keys, mut out, mut scratch, SIGNED_AT, SIGNED_AT, "AKIDEXAMPLE", request(
+        true, true, false)) {
         Error(MissingChecksum) => {},
         _ => return false,
     }
@@ -146,7 +146,7 @@ fn presign(keys: sigv4.SigningKeys, method: sigv4.UrlMethod, uri: String, query:
     expires: u64, token: String, mut scratch: Bytes, mut out: Bytes) -> Result[(), sigv4.Error] {
     let p = sigv4.Presign(method, origin: "https://examplebucket.s3.amazonaws.com", uri: clone(uri),
         query: clone(query), expires, token: clone(token))
-    sigv4.presign(keys, PRESIGNED_AT, PRESIGNED_AT, "AKIAIOSFODNN7EXAMPLE", p, mut scratch, mut out)
+    sigv4.presign(keys, mut out, mut scratch, PRESIGNED_AT, PRESIGNED_AT, "AKIAIOSFODNN7EXAMPLE", p)
 }
 
 // expect: run presigned_urls() = true

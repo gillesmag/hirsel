@@ -770,9 +770,9 @@ fn walk_fixture(c: Clock) -> Result[WalkFixture, Error] waits {
 // row's primary for a Many index.
 fn walk_entry(j: u64, primary: Option[u64]) -> Bytes {
     let mut out: Bytes = list.new()
-    std.codec.encode_key(std.codec.key_u64(), j, mut out)
+    std.codec.encode_key(std.codec.key_u64(), mut out, j)
     if let Some(p) = primary {
-        std.codec.encode_key(std.codec.key_u64(), p, mut out)
+        std.codec.encode_key(std.codec.key_u64(), mut out, p)
     }
     take out
 }

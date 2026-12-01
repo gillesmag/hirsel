@@ -37,10 +37,10 @@ const HTTP_POSITION_BYTES: u64 = 28
 /// B-13: unpadded base64url of store hi, store lo, branch and version, little-endian.
 fn http_position(held: store.StoreId, version: u64) -> String {
     let mut raw: Bytes = list.with_capacity(HTTP_POSITION_BYTES)
-    std.codec.put_u64(held.hi, mut raw)
-    std.codec.put_u64(held.lo, mut raw)
-    std.codec.put_u32(0u32, mut raw)
-    std.codec.put_u64(version, mut raw)
+    std.codec.put_u64(mut raw, held.hi)
+    std.codec.put_u64(mut raw, held.lo)
+    std.codec.put_u32(mut raw, 0u32)
+    std.codec.put_u64(mut raw, version)
     let mut text = string.new()
     std.base64.encode_url(mut text, raw, false)
     take text
@@ -267,10 +267,10 @@ fn http_join(owner: HttpOwner, take ports: HttpJoinPorts, take input: Subscripti
     take credit: Option[HttpBatchCredit]) -> Result[(), Refusal] {
     let HttpJoinPorts(telling: take telling, marked: take marked, closed: take closed,
         progress: take progress) = take ports
-    let join = Join(to: copy_port(wire_port(channel.sender(owner.to))), told: take telling, mark: Some(take marked),
-        closed: Some(take closed), identity: None, fence: Some(latest.handle(owner.fence)),
-        progress: Some(take progress), taken: None, first: Some(JoinSubscribe(sub: 0u32,
-        generation: 1u64, input: take input)), http_credit: take credit)
+    let join = Join(to: copy_port(wire_port(channel.sender(owner.to))), told: take telling,
+        mark: Some(take marked), closed: Some(take closed), identity: None, fence: Some(
+        latest.handle(owner.fence)), progress: Some(take progress), taken: None, first: Some(
+        JoinSubscribe(sub: 0u32, generation: 1u64, input: take input)), http_credit: take credit)
     try_input(owner.publisher, Joined(take join)) ?=> |_| Overloaded
     Ok(())
 }
@@ -280,16 +280,15 @@ fn http_join(owner: HttpOwner, take ports: HttpJoinPorts, take input: Subscripti
 fn http_subscription_input(take caller: Caller, take key: Bytes, take arg: Bytes, budget: u64,
     read_bytes: u64, frame_limit: u64) -> Result[SubscriptionInput, Refusal] {
     let mut quota = subscription_room(budget, 1u64, read_bytes, order.min(frame_limit,
-        budget)) ?=> |c| Budget(
-        capacity_room(c))
+        budget)) ?=> |c| Budget(capacity_room(c))
     Ok(subscription_hold_for(mut quota, take caller, take key, take arg, true) ?=> |c| Budget(
         capacity_room(c)))
 }
 
 fn http_subscribe(access: HttpReadAccess, take caller: Caller, take key: Bytes, take arg: Bytes,
     budget: u64) -> Result[HttpOwner, Refusal] {
-    let input = http_subscription_input(take caller, take key, take arg, budget,
-        access.read_bytes, access.frame_limit)?
+    let input = http_subscription_input(take caller, take key, take arg, budget, access.read_bytes,
+        access.frame_limit)?
     let (take owner, take ports) = http_owner(access.publisher, 3u64)?
     http_join(owner, take ports, take input, None)?
     Ok(take owner)
@@ -319,7 +318,8 @@ fn http_frame(take notice: Notice) -> Option[HttpFrame] {
             Content(take content) => {
                 let OweContent(groups: take groups, ended: take ended, ..) = take content
                 for take terminal in take ended {
-                    let TerminalUpdate(version: at, outcome: take outcome, over: refused, ..) = take terminal
+                    let TerminalUpdate(version: at, outcome: take outcome, over: refused, ..) =
+                        take terminal
                     if let Some(over) = refused {
                         return Some(HttpOver(at, over))
                     }
@@ -580,8 +580,8 @@ fn serve_http_planned[G: send, H: shareable + inert + send](take front: std.http
         }
         Some(HttpStreamSite(session: take session, publisher: share_post(reads.publisher),
             tables: arc.share(reads.tables), frame_limit: reads.frame_limit,
-            read_bytes: reads.read_bytes, err: reads.err, outcome: arc.share(
-            outcome), inbox_size: inbox_size, routes: arc.share(plans), held: reads.held))
+            read_bytes: reads.read_bytes, err: reads.err, outcome: arc.share(outcome),
+            inbox_size: inbox_size, routes: arc.share(plans), held: reads.held))
     }
     let make_connection: scoped[view] fn() -> std.http.ConnectionPlan[HttpConnection[G, H],
         HttpConnectionRetirement] = fn() -> std.http.ConnectionPlan[HttpConnection[G, H],
@@ -764,9 +764,8 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
             HttpStream(Staged(take packet, at)) if now < pre_head && http_stream_open(ending) => {
                 let HttpStreamSeed(route, path: take route_path, binding: selected,
                     caller: take caller, key: take key, arg: take arg, budget: limit,
-                    expires_at_ms: _, at_least: floor) = result.unwrap(
-                    (std.stream.managed_state(packet, at) : Result[HttpStreamSeed,
-                    std.codec.DecodeError]))
+                    expires_at_ms: _, at_least: floor) = result.unwrap((std.stream.managed_state(
+                    packet, at) : Result[HttpStreamSeed, std.codec.DecodeError]))
                 binding = selected
                 at_least = floor
                 operation_index = route - 1u64

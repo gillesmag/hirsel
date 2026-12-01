@@ -185,7 +185,7 @@ fn image_law_sub(mut b: Board[(), ImageLawHandles], key: Bytes, session: u64, te
     Owe waits {
     let mut input: Bytes = list.new()
     let codec: std.codec.Codec[ImageLawCase] = std.codec.of()
-    result.unwrap(std.codec.encode(codec, test, mut input))
+    result.unwrap(std.codec.encode(codec, mut input, test))
     at_base(mut b, session, 1u32, clone(key), take input)
 }
 

@@ -17,8 +17,8 @@ pub fn declare_tables(mut d: store.Declare) -> Result[Tables, store.Error] {
 
 pkg fn row_key(id: reservation.ReservationId) -> Result[Bytes, store.Error] {
     let mut out: Bytes = list.new()
-    std.codec.encode((std.codec.of() : std.codec.Codec[reservation.ReservationId]), id,
-        mut out) ?=> |_| Limit(Key)
+    std.codec.encode((std.codec.of() : std.codec.Codec[reservation.ReservationId]), mut out,
+        id) ?=> |_| Limit(Key)
     Ok(take out)
 }
 

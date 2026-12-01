@@ -9,7 +9,7 @@ type SchemaWriter {
 
 /// Appends one JSON Schema draft 2020-12 document for the format's wire shape.
 /// An annotation error leaves out intact.
-pub fn write(plan: json.JsonPlan, annotations: List[(String, String)], mut out: Bytes) -> Result[(),
+pub fn write(plan: json.JsonPlan, mut out: Bytes, annotations: List[(String, String)]) -> Result[(),
     SchemaWriteError] {
     let mut descriptions: Map[String, String] = map.new()
     for (path, description) in annotations {

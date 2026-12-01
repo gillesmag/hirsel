@@ -25,7 +25,7 @@ fn write_result[T: codec](value: T, max: u64, mut output: Bytes, mut detail: u64
         return 5
     }
     output = list.with_capacity(length)
-    match std.codec.encode(c, value, mut output) {
+    match std.codec.encode(c, mut output, value) {
         Ok(()) => 0,
         Error(CountOverflow(n)) => {
             detail = n

@@ -21,13 +21,13 @@ fn take_atom(op: u8, v: DocView, mut s: Shred) -> Result[(), ShapeError] {
         let Some(x) = as_bool(v) else {
             return Error(wrong(s))
         }
-        std.codec.put_bool(x, mut s.raw)
+        std.codec.put_bool(mut s.raw, x)
     } else if op == 2 || op == 13 {
         let Some(text) = as_string(v) else {
             return Error(wrong(s))
         }
         if op == 13 {
-            std.codec.put_string(text, mut s.raw) ?=> |e| Encode(e)
+            std.codec.put_string(mut s.raw, text) ?=> |e| Encode(e)
         } else {
             let Some((c, stop)) = string.next_scalar(text, 0) else {
                 return Error(outside(s))
@@ -35,7 +35,7 @@ fn take_atom(op: u8, v: DocView, mut s: Shred) -> Result[(), ShapeError] {
             if stop != string.byte_len(text) {
                 return Error(outside(s))
             }
-            std.codec.put_char(c, mut s.raw)
+            std.codec.put_char(mut s.raw, c)
         }
     } else if op <= 10 {
         if kind(v) != Int {
@@ -70,13 +70,13 @@ fn take_atom(op: u8, v: DocView, mut s: Shred) -> Result[(), ShapeError] {
             return Error(outside(s))
         }
         if op == 12 {
-            std.codec.put_f64(x, mut s.raw)
+            std.codec.put_f64(mut s.raw, x)
         } else {
             let narrow = float.narrow(x)
             if float.to_bits64(float.widen(narrow)) != float.to_bits64(x) {
                 return Error(outside(s))
             }
-            std.codec.put_f32(narrow, mut s.raw)
+            std.codec.put_f32(mut s.raw, narrow)
         }
     } else {
         return Error(wrong(s))
@@ -124,9 +124,9 @@ fn take_shape(plan: std.json.JsonPlan, node: u64, v: DocView, mut s: Shred, dept
         Atom(op) => take_atom(op, v, mut s)?,
         Optional(item) => {
             if kind(v) == Null {
-                std.codec.put_tag(0, mut s.raw)
+                std.codec.put_tag(mut s.raw, 0)
             } else {
-                std.codec.put_tag(1, mut s.raw)
+                std.codec.put_tag(mut s.raw, 1)
                 take_shape(plan, item, v, mut s, depth)?
             }
         },
@@ -135,13 +135,13 @@ fn take_shape(plan: std.json.JsonPlan, node: u64, v: DocView, mut s: Shred, dept
                 let Some(raw) = as_bytes(v) else {
                     return Error(wrong(s))
                 }
-                std.codec.put_bytes(raw, mut s.raw) ?=> |e| Encode(e)
+                std.codec.put_bytes(mut s.raw, raw) ?=> |e| Encode(e)
             } else {
                 if kind(v) != Array {
                     return Error(wrong(s))
                 }
                 let n = contents(v)
-                std.codec.put_u32(int.narrow(n.count), mut s.raw)
+                std.codec.put_u32(mut s.raw, int.narrow(n.count))
                 for i in 0u64 .. n.count {
                     array_child(plan, item, child(v, n, i), i, mut s, depth + 1)?
                 }
@@ -182,7 +182,7 @@ fn take_shape(plan: std.json.JsonPlan, node: u64, v: DocView, mut s: Shred, dept
                 } else if let Some(raw) = std.codec.schema_default(plan.description, id, f.name) {
                     list.append(mut s.raw, raw)
                 } else if let Optional(_) = plan.shapes[plan.facts[f.shape].form] {
-                    std.codec.put_tag(0, mut s.raw)
+                    std.codec.put_tag(mut s.raw, 0)
                 } else {
                     return Error(member_problem(s, f.name, true))
                 }
@@ -194,12 +194,12 @@ fn take_shape(plan: std.json.JsonPlan, node: u64, v: DocView, mut s: Shred, dept
                 return Error(wrong(s))
             }
             let n = contents(v)
-            std.codec.put_u32(int.narrow(n.count), mut s.raw)
+            std.codec.put_u32(mut s.raw, int.narrow(n.count))
             for i in 0u64 .. n.count {
                 let found = child(v, n, i)
                 if named {
                     let name = option.unwrap(string.view_utf8(name_at(v, n, i)))
-                    std.codec.put_string(name, mut s.raw) ?=> |e| Encode(e)
+                    std.codec.put_string(mut s.raw, name) ?=> |e| Encode(e)
                     named_child(plan, item, found, name, mut s, depth + 1)?
                 } else {
                     if kind(found) != Array || len(found) != Some(2u64) {
@@ -218,10 +218,10 @@ fn take_shape(plan: std.json.JsonPlan, node: u64, v: DocView, mut s: Shred, dept
                 return Error(wrong(s))
             }
             if let Some(found) = get(v, "ok") {
-                std.codec.put_tag(0, mut s.raw)
+                std.codec.put_tag(mut s.raw, 0)
                 named_child(plan, ok, found, "ok", mut s, depth + 1)?
             } else if let Some(found) = get(v, "error") {
-                std.codec.put_tag(1, mut s.raw)
+                std.codec.put_tag(mut s.raw, 1)
                 named_child(plan, err, found, "error", mut s, depth + 1)?
             } else {
                 return Error(wrong(s))
@@ -235,13 +235,13 @@ fn take_shape(plan: std.json.JsonPlan, node: u64, v: DocView, mut s: Shred, dept
                     if count == 0 {
                         if let Some(name) = as_string(v) {
                             if name == variant.name {
-                                std.codec.put_tag(int.narrow(i), mut s.raw)
+                                std.codec.put_tag(mut s.raw, int.narrow(i))
                                 return Ok(())
                             }
                         }
                     } else if len(v) == Some(1u64) {
                         if let Some(found) = get(v, variant.name) {
-                            std.codec.put_tag(int.narrow(i), mut s.raw)
+                            std.codec.put_tag(mut s.raw, int.narrow(i))
                             if count == 1 {
                                 return named_child(plan, variant.fields[0], found, variant.name,
                                     mut s, depth + 1)

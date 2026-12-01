@@ -4,8 +4,8 @@ fn encode_event_schema(take value: Bytes, take declarations: List[SlotSchema],
     take payload: Bytes) -> Result[Bytes, std.codec.EncodeError] {
     let codec: std.codec.Codec[EventSchema] = std.codec.of()
     let mut raw_value: Bytes = list.new()
-    std.codec.encode(codec, ("hirsel.event.v1", take value, take declarations, take payload),
-        mut raw_value)?
+    std.codec.encode(codec, mut raw_value, ("hirsel.event.v1", take value, take declarations,
+        take payload))?
     Ok(take raw_value)
 }
 

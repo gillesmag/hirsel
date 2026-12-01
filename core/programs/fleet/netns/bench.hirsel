@@ -43,7 +43,7 @@ type BenchWire: codec + send = BenchAssume(u64, u64, u64) | BenchOffer(compute.p
 fn bench_send(mut hub: host_links.HostLinks, dst: u64, nonce: u64, msg: BenchWire) {
     let co: std.codec.Codec[BenchWire] = std.codec.of()
     let mut raw: Bytes = list.new()
-    result.unwrap(std.codec.encode(co, msg, mut raw))
+    result.unwrap(std.codec.encode(co, mut raw, msg))
     result.unwrap(host_links.rpc(mut hub, dst, nonce, take raw))
 }
 

@@ -99,7 +99,7 @@ fn union_postings[K](tx: store.Tx, ix: store.Postings[Term, K], scans: List[Term
         if !right_done && vacant(right) {
             if let Some((_, take k)) = store.next_posting(mut cur)? {
                 let mut raw: Bytes = list.new()
-                std.codec.encode_key(codec, k, mut raw)
+                std.codec.encode_key(codec, mut raw, k)
                 right = Some((take raw, take k))
             } else {
                 right_done = true

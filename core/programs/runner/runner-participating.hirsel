@@ -115,7 +115,7 @@ fn run_takeover[H: shareable + inert + send, S, E](mut tx: store.Tx, env: (Takeo
     match (code.callable(env.0 .hook))(mut tx, env.1, env.2) {
         Ok(session) => {
             let mut out: Bytes = list.new()
-            match std.codec.encode(env.0 .session, session, mut out) {
+            match std.codec.encode(env.0 .session, mut out, session) {
                 Ok(()) => Ok(take out),
                 Error(_) => Error(()),
             }

@@ -395,28 +395,28 @@ fn fragmented_credit_at_floor() -> bool {
     let item_bytes = max - CALL_FRAME_HEADER_BYTES
     let arg_len = item_bytes - CALL_ITEM_HEADER_BYTES
     let mut payload: Bytes = list.with_capacity(max)
-    std.codec.put_u32(1u32, mut payload)
-    std.codec.put_u32(1u32, mut payload)
-    std.codec.put_u64(1u64, mut payload)
-    std.codec.put_u64(2u64, mut payload)
-    std.codec.put_u64(0u64, mut payload)
-    std.codec.put_u32(0u32, mut payload)
-    std.codec.put_u32(100u32, mut payload)
-    std.codec.put_u32(int.narrow(arg_len), mut payload)
+    std.codec.put_u32(mut payload, 1u32)
+    std.codec.put_u32(mut payload, 1u32)
+    std.codec.put_u64(mut payload, 1u64)
+    std.codec.put_u64(mut payload, 2u64)
+    std.codec.put_u64(mut payload, 0u64)
+    std.codec.put_u32(mut payload, 0u32)
+    std.codec.put_u32(mut payload, 100u32)
+    std.codec.put_u32(mut payload, int.narrow(arg_len))
     for _ in 0u64 .. arg_len {
         list.push(mut payload, 42u8)
     }
-    std.codec.put_u32(0u32, mut payload)
+    std.codec.put_u32(mut payload, 0u32)
     let mut encoder = std.websocket.encoder(Client, max)
     let mut input: Bytes = list.new()
     let mask: Inline[u8, 4] =[6u8, 9u8, 4u8, 7u8]
-    result.unwrap(std.websocket.encode(mut encoder, false, 2u8, list.slice(payload, 0u64, 3u64),
-        mask, mut input))
-    result.unwrap(std.websocket.encode(mut encoder, false, 0u8, list.slice(payload, 3u64, 7u64),
-        mask, mut input))
-    result.unwrap(std.websocket.encode(mut encoder, true, 9u8, b"x", mask, mut input))
-    result.unwrap(std.websocket.encode(mut encoder, true, 0u8, list.slice(payload, 7u64, max), mask,
-        mut input))
+    result.unwrap(std.websocket.encode(mut encoder, mut input, false, 2u8, list.slice(payload, 0u64,
+        3u64), mask))
+    result.unwrap(std.websocket.encode(mut encoder, mut input, false, 0u8, list.slice(payload, 3u64,
+        7u64), mask))
+    result.unwrap(std.websocket.encode(mut encoder, mut input, true, 9u8, b"x", mask))
+    result.unwrap(std.websocket.encode(mut encoder, mut input, true, 0u8, list.slice(payload, 7u64,
+        max), mask))
     let mut decoder = std.websocket.decoder(Server, max)
     let mut at = 0u64
     let available = CreditAmount(calls: 1u64, byte_count: item_bytes)
@@ -529,7 +529,7 @@ fn reclaim_law_serve(take job: ReclaimLawServe) -> () waits {
 fn reclaim_law_send(mut peer: ReclaimLawPeer, clock: Clock, take frame: Frame) -> () waits {
     let codec: std.codec.Codec[Frame] = std.codec.of()
     let mut payload: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, frame, mut payload))
+    result.unwrap(std.codec.encode(codec, mut payload, frame))
     result.unwrap(wire_client.send(mut peer.writer, mut peer.outgoing, 2u8, payload, clock))
 }
 
@@ -556,7 +556,7 @@ fn reclaim_law_connect(law: ReclaimLaw, source: Ip, seed: u64, keys: List[Bytes]
     let hello: Frame = Hello(None, wire_client.wants(keys), want)
     let mut payload: Bytes = list.new()
     let codec: std.codec.Codec[Frame] = std.codec.of()
-    result.unwrap(std.codec.encode(codec, hello, mut payload))
+    result.unwrap(std.codec.encode(codec, mut payload, hello))
     result.unwrap(wire_client.send(mut output, mut outgoing, 2u8, payload, law.clock))
     let Welcome(take caller, epoch, grant, _, _, _, _, _, birth, _) = result.unwrap(
         wire_client.receive(mut input, mut output, mut outgoing, law.clock, Never)) else {

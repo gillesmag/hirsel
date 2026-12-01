@@ -6,9 +6,9 @@ pub fn describe[G: send, H: shareable + inert + send](r: Registry[G, H], mut out
     if count > 0xffffffffu64 {
         return Error(CountOverflow(count))
     }
-    std.codec.put_u32(int.truncate(count), mut out)
+    std.codec.put_u32(mut out, int.truncate(count))
     for entry in r.t.exported {
-        std.codec.encode(c, entry.described, mut out)?
+        std.codec.encode(c, mut out, entry.described)?
     }
     Ok(())
 }
@@ -23,7 +23,7 @@ pub type Exported: codec + shareable + send {
 pub fn release_digest(exported: List[Exported]) -> Result[Bytes, std.codec.EncodeError] {
     let codec: std.codec.Codec[List[Exported]] = std.codec.of_list()
     let mut payload: Bytes = list.new()
-    std.codec.encode(codec, exported, mut payload)?
+    std.codec.encode(codec, mut payload, exported)?
     let mut hash = std.sha256.start()
     let domain = string.as_bytes("hirsel.release.v1")
     std.sha256.add_byte(mut hash, int.truncate(list.len(domain)))
@@ -65,7 +65,7 @@ fn http_release_digest(exported: List[Exported], bindings: List[HttpDescribe]) -
     }
     let codec: std.codec.Codec[List[HttpDescribe]] = std.codec.of_list()
     let mut payload: Bytes = list.new()
-    std.codec.encode(codec, bindings, mut payload)?
+    std.codec.encode(codec, mut payload, bindings)?
     let mut hash = std.sha256.start()
     let domain = string.as_bytes("hirsel.release.http.v1")
     std.sha256.add_byte(mut hash, int.truncate(list.len(domain)))
@@ -87,7 +87,7 @@ fn contract_release(exported: List[Exported], bindings: List[HttpDescribe], hook
         return Ok(take base)
     }
     let mut payload: Bytes = list.new()
-    std.codec.encode((std.codec.of() : std.codec.Codec[List[HookContract]]), hooks, mut payload)?
+    std.codec.encode((std.codec.of() : std.codec.Codec[List[HookContract]]), mut payload, hooks)?
     let domain = string.as_bytes("hirsel.release.hooks.v1")
     let mut hash = std.sha256.start()
     std.sha256.add_byte(mut hash, int.narrow(list.len(domain)))
@@ -147,8 +147,8 @@ fn encode_preview(take description: Describe, take answers: List[Entry]) -> Resu
 
 pub fn encode_preview_value(preview: Preview) -> Result[Bytes, std.codec.EncodeError] {
     let mut out = encode_describe(preview.describe)?
-    std.codec.encode(std.codec.of_bytes(), preview.release, mut out)?
-    std.codec.encode((std.codec.of() : std.codec.Codec[List[Entry]]), preview.answers, mut out)?
+    std.codec.encode(std.codec.of_bytes(), mut out, preview.release)?
+    std.codec.encode((std.codec.of() : std.codec.Codec[List[Entry]]), mut out, preview.answers)?
     Ok(take out)
 }
 
@@ -173,20 +173,20 @@ fn launch_emit(data: Bytes) -> bool {
 
 pub fn encode_describe(description: Describe) -> Result[Bytes, std.codec.EncodeError] {
     let mut out: Bytes = list.new()
-    std.codec.put_u32(DESCRIBE_MAGIC, mut out)
-    std.codec.put_u32(describe_version(), mut out)
-    std.codec.encode(std.codec.of_bytes(), description.digest, mut out)?
-    std.codec.encode(std.codec.of_string(), description.target, mut out)?
-    std.codec.put_u64(description.n_place, mut out)
-    std.codec.encode(std.codec.of_bytes(), description.revision, mut out)?
-    std.codec.encode((std.codec.of() : std.codec.Codec[List[Exported]]), description.exported,
-        mut out)?
-    std.codec.encode((std.codec.of() : std.codec.Codec[List[store.DeclaredCollection]]),
-        description.tables, mut out)?
-    std.codec.encode((std.codec.of() : std.codec.Codec[List[HttpDescribe]]), description.bindings,
-        mut out)?
-    std.codec.encode((std.codec.of() : std.codec.Codec[List[HookContract]]), description.hooks,
-        mut out)?
+    std.codec.put_u32(mut out, DESCRIBE_MAGIC)
+    std.codec.put_u32(mut out, describe_version())
+    std.codec.encode(std.codec.of_bytes(), mut out, description.digest)?
+    std.codec.encode(std.codec.of_string(), mut out, description.target)?
+    std.codec.put_u64(mut out, description.n_place)
+    std.codec.encode(std.codec.of_bytes(), mut out, description.revision)?
+    std.codec.encode((std.codec.of() : std.codec.Codec[List[Exported]]), mut out,
+        description.exported)?
+    std.codec.encode((std.codec.of() : std.codec.Codec[List[store.DeclaredCollection]]), mut out,
+        description.tables)?
+    std.codec.encode((std.codec.of() : std.codec.Codec[List[HttpDescribe]]), mut out,
+        description.bindings)?
+    std.codec.encode((std.codec.of() : std.codec.Codec[List[HookContract]]), mut out,
+        description.hooks)?
     Ok(take out)
 }
 
@@ -276,7 +276,7 @@ fn describe_launch[G: send, H: shareable + inert + send](launch: LaunchEnv, plac
             }
             let codec: std.codec.Codec[DescribeError] = std.codec.of()
             let mut out: Bytes = list.new()
-            match std.codec.encode(codec, error, mut out) {
+            match std.codec.encode(codec, mut out, error) {
                 Ok(()) => {
                     let _ = launch_emit(out)
                 },

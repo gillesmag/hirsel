@@ -70,7 +70,7 @@ fn try_down(cn: Conn) -> Result[runner.Down, ReceiveError] waits {
 fn subscribe(cn: Conn, sub: u32, take key: Bytes) -> () waits {
     let ca: std.codec.Codec[u32] = std.codec.of()
     let mut arg: Bytes = list.new()
-    result.unwrap(std.codec.encode(ca, 0u32, mut arg))
+    result.unwrap(std.codec.encode(ca, mut arg, 0u32))
     match cn {
         Socket(wire, _, _) => wire_client.send_frame(wire, Subscribe(sub, wire_client.slot(
             client_keys(), key), take arg, None)),
@@ -164,14 +164,14 @@ fn row_key(k: u64) -> Bytes {
     for x in[0u8, 0u8, 0u8, 1u8] {
         list.push(mut out, x)
     }
-    std.codec.encode_key(std.codec.key_u64(), k, mut out)
+    std.codec.encode_key(std.codec.key_u64(), mut out, k)
     out
 }
 
 // write(k)'s value: the u64 codec's 8 bytes, little-endian.
 fn row_value(k: u64) -> Bytes {
     let mut out: Bytes = list.new()
-    std.codec.put_u64(k, mut out)
+    std.codec.put_u64(mut out, k)
     out
 }
 

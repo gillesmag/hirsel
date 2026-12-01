@@ -114,7 +114,7 @@ fn padded_manifest(n: u64) -> operator.Input {
         required_entries: list.new(), files: list.new())
     let codec: std.codec.Codec[launcher.Manifest] = std.codec.of()
     let mut out: Bytes = list.new()
-    let _ = std.codec.encode(codec, m, mut out)
+    let _ = std.codec.encode(codec, mut out, m)
     expect(list.len(out) == n, "limits: the padded manifest length is wrong")
     SourceInput(take out)
 }
@@ -145,7 +145,7 @@ fn manifest_input(take grants: List[String], files: List[(String, Bytes)]) -> op
         required_entries: list.new(), files: take named)
     let codec: std.codec.Codec[launcher.Manifest] = std.codec.of()
     let mut out: Bytes = list.new()
-    let _ = std.codec.encode(codec, m, mut out)
+    let _ = std.codec.encode(codec, mut out, m)
     SourceInput(take out)
 }
 

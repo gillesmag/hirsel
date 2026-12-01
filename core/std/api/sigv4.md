@@ -42,8 +42,8 @@ Access key IDs may contain ASCII letters, digits, underscores and hyphens.
 pub type UrlMethod: send = Get | Put
 pub type Presign: send { method: UrlMethod, origin: String, uri: String, query: String,
     expires: u64, token: String }
-pub fn presign(keys: SigningKeys, now_ms: u64, timestamp_ms: u64, access_key: String,
-    p: Presign, mut scratch: Bytes, mut out: Bytes) -> Result[(), Error]
+pub fn presign(keys: SigningKeys, mut out: Bytes, mut scratch: Bytes, now_ms: u64,
+    timestamp_ms: u64, access_key: String, p: Presign) -> Result[(), Error]
 ```
 
 `presign` lets a key holder hand a client a short-lived URL for one `GET`
@@ -82,7 +82,7 @@ fn download_url(keys: std.sigv4.SigningKeys, now: u64, access_key: String) -> Re
         uri: "/reports/2026.csv", query: "", expires: 900, token: "")
     let mut scratch: Bytes = list.with_capacity(512)
     let mut url: Bytes = list.with_capacity(1024)
-    std.sigv4.presign(keys, now, now, access_key, p, mut scratch, mut url)?
+    std.sigv4.presign(keys, mut url, mut scratch, now, now, access_key, p)?
     // https://bucket.store.example/reports/2026.csv?X-Amz-Algorithm=AWS4-HMAC-SHA256
     // &X-Amz-Credential=...&X-Amz-Expires=900&X-Amz-SignedHeaders=host&X-Amz-Signature=...
     Ok(url)

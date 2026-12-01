@@ -115,7 +115,7 @@ pub fn row(tx: store.Tx, tables: Tables, slot: Bytes) -> Result[Option[Row], sto
 
 pkg fn encode_key[A: codec](value: A) -> Result[Bytes, store.Error] {
     let mut raw: Bytes = list.new()
-    std.codec.encode((std.codec.of() : std.codec.Codec[A]), value, mut raw) ?=> |_| Limit(Key)
+    std.codec.encode((std.codec.of() : std.codec.Codec[A]), mut raw, value) ?=> |_| Limit(Key)
     Ok(take raw)
 }
 

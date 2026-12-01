@@ -691,14 +691,14 @@ fn profile_encode[T](f: json.Format[T], v: T) -> String {
 fn profile_law[T: codec](f: json.Format[T], v: T, alternative: String, canonical: String) -> bool {
     let c: codec.Codec[T] = codec.of()
     let mut expected: Bytes = list.new()
-    result.unwrap(codec.encode(c, v, mut expected))
+    result.unwrap(codec.encode(c, mut expected, v))
     let actual = profile_encode(f, v)
     if actual != canonical {
         return false
     }
     let round_trip = result.unwrap(json.decode_typed(f, typed_input(actual), 65536))
     let mut round_trip_bytes: Bytes = list.new()
-    result.unwrap(codec.encode(c, round_trip, mut round_trip_bytes))
+    result.unwrap(codec.encode(c, mut round_trip_bytes, round_trip))
     let parsed = result.unwrap(json.decode_typed(f, typed_input(alternative), 65536))
     round_trip_bytes == expected && profile_encode(f, parsed) == canonical
 }
@@ -804,7 +804,7 @@ fn typed_json_profile_round_trips() -> bool {
     map.insert(mut lookup, 10u64, string.from("ten"))
     map.insert(mut lookup, 2u64, string.from("two"))
     let mut payload: Bytes = list.new()
-    codec.put_u8(77, mut payload)
+    codec.put_u8(mut payload, 77)
     let mut series: List[u16] = list.new()
     list.push(mut series, 2u16)
     list.push(mut series, 0u16)
@@ -905,7 +905,7 @@ fn typed_json_profile_refusals() -> bool {
         nested = Next(take items)
     }
     let mut wire_value: Bytes = list.new()
-    result.unwrap(codec.encode(c, nested, mut wire_value))
+    result.unwrap(codec.encode(c, mut wire_value, nested))
     let good_depth = result.unwrap(json.typed_length(f_deep, wire_value)) == 358
     let mut items: List[ProfileDepth] = list.new()
     list.push(mut items, take nested)

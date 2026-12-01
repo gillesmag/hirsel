@@ -68,7 +68,7 @@ pub fn write_prepared(mut source: Preparation, staged: StagedMigration, d: Dir,
         inventory))
     let metadata_codec: std.codec.Codec[transfer.PreparedMeta] = std.codec.of()
     let mut encoded_meta: Bytes = list.new()
-    std.codec.encode(metadata_codec, meta, mut encoded_meta) ?=> |_| Scratch(Limit(Value))
+    std.codec.encode(metadata_codec, mut encoded_meta, meta) ?=> |_| Scratch(Limit(Value))
     if list.len(encoded_meta) > 1048832 {
         return Error(Scratch(Limit(Value)))
     }

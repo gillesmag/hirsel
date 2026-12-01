@@ -39,7 +39,7 @@ fn string_arg(n: u64, trailing: bool) -> Bytes {
         list.push(mut s, 97u8)
     }
     let mut b: Bytes = list.new()
-    result.unwrap(std.codec.put_string(result.unwrap(string.from_utf8(take s)), mut b))
+    result.unwrap(std.codec.put_string(mut b, result.unwrap(string.from_utf8(take s))))
     if trailing {
         list.push(mut b, 0u8)
     }

@@ -33,7 +33,7 @@ pub fn mint_scoped(signer: std.jwt.Signer, alg: std.jwt.Alg, scope: Scope, sessi
         session))
     let codec: std.codec.Codec[Grant] = std.codec.of()
     let mut payload: Bytes = list.new()
-    std.codec.encode(codec, grant, mut payload) ?=> |_| Rejected
+    std.codec.encode(codec, mut payload, grant) ?=> |_| Rejected
     let mut header = string.from("{\"typ\":\"hirsel-scope-v1\",\"alg\":\"")
     string.push(mut header, std.jwt.alg_name(alg))
     string.push(mut header, "\"}")
@@ -118,7 +118,7 @@ pub fn bind_scoped(access: Scoped, issuer: u8, service: Sender[std.stream_watch.
     let notice = Invalidation(origin: access.session.origin, id: clone(access.session.id))
     let codec: std.codec.Codec[(Scope, Invalidation)] = std.codec.of()
     let mut raw: Bytes = list.new()
-    std.codec.encode(codec, (clone(access.scope), clone(notice)), mut raw) ?=> |_| Unavailable
+    std.codec.encode(codec, mut raw, (clone(access.scope), clone(notice))) ?=> |_| Unavailable
     let digest = std.sha256.hash(raw)
     let mut identity: Bytes = list.with_capacity(32)
     for i in 0u64 .. 32u64 {

@@ -67,7 +67,7 @@ fn fake_receives(take request: Request, take decoded: Request) -> bool {
 fn vector_request(take value: Request, expected: String) -> bool {
     let c: std.codec.Codec[Request] = std.codec.of()
     let mut out: Bytes = list.new()
-    if let Error(_) = std.codec.encode(c, value, mut out) {
+    if let Error(_) = std.codec.encode(c, mut out, value) {
         return false
     }
     let mut want: Bytes = list.new()
@@ -78,7 +78,7 @@ fn vector_request(take value: Request, expected: String) -> bool {
     match decode_request(want) {
         Ok(back) => {
             let mut again: Bytes = list.new()
-            if let Error(_) = std.codec.encode(c, back, mut again) {
+            if let Error(_) = std.codec.encode(c, mut again, back) {
                 return false
             }
             again == want && fake_receives(take value, take back)
@@ -92,18 +92,18 @@ fn install_envelope_size(n: u64) -> Result[Request, RequestDecodeError] {
     let mut frame: Bytes = list.new()
     assert(std.hex.decode(mut frame,
         b"030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f020000002f7701000000010000006100000000010000000000000000000000"))
-    std.codec.put_u32(int.narrow(n), mut frame)
+    std.codec.put_u32(mut frame, int.narrow(n))
     for _ in 0u64 .. n {
         list.push(mut frame, 0xffu8)
     }
-    std.codec.put_u32(0u32, mut frame)
+    std.codec.put_u32(mut frame, 0u32)
     decode_request(frame)
 }
 
 fn vector_event(take value: Event, expected: String) -> bool {
     let c: std.codec.Codec[Event] = std.codec.of()
     let mut out: Bytes = list.new()
-    if let Error(_) = std.codec.encode(c, value, mut out) {
+    if let Error(_) = std.codec.encode(c, mut out, value) {
         return false
     }
     let mut want: Bytes = list.new()
@@ -114,7 +114,7 @@ fn vector_event(take value: Event, expected: String) -> bool {
     match std.codec.decode(c, want) {
         Ok(back) => {
             let mut again: Bytes = list.new()
-            if let Error(_) = std.codec.encode(c, back, mut again) {
+            if let Error(_) = std.codec.encode(c, mut again, back) {
                 return false
             }
             again == want
@@ -126,7 +126,7 @@ fn vector_event(take value: Event, expected: String) -> bool {
 fn vector_tree(take value: Tree, expected: String) -> bool {
     let c: std.codec.Codec[Tree] = std.codec.of()
     let mut out: Bytes = list.new()
-    if let Error(_) = std.codec.encode(c, value, mut out) {
+    if let Error(_) = std.codec.encode(c, mut out, value) {
         return false
     }
     let mut want: Bytes = list.new()
@@ -140,7 +140,7 @@ fn vector_tree(take value: Tree, expected: String) -> bool {
 fn vector_manifest(take value: Manifest, expected: String) -> bool {
     let c: std.codec.Codec[Manifest] = std.codec.of()
     let mut out: Bytes = list.new()
-    if let Error(_) = std.codec.encode(c, value, mut out) {
+    if let Error(_) = std.codec.encode(c, mut out, value) {
         return false
     }
     let mut want: Bytes = list.new()

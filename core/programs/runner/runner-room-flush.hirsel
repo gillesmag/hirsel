@@ -129,7 +129,7 @@ fn room_write_joins(relay: RoomRelay, roster: RoomRoster, member: RoomMember, hu
     selected: List[Option[u32]], mut out: Bytes) {
     let peers = view roster.peers
     let count_at = list.len(out)
-    std.codec.put_u32(0u32, mut out)
+    std.codec.put_u32(mut out, 0u32)
     let mut count = 0u32
     for i in 0u64 .. list.len(peers) {
         if none(selected[i]) {
@@ -145,9 +145,9 @@ fn room_write_joins(relay: RoomRelay, roster: RoomRoster, member: RoomMember, hu
             continue
         }
         let source_caller: View[Caller] = seat.member.caller
-        std.codec.put_u32(seat.member.peer, mut out)
+        std.codec.put_u32(mut out, seat.member.peer)
         list.push(mut out, source_caller.issuer)
-        std.codec.put_u32(int.narrow(list.len(source_caller.subject)), mut out)
+        std.codec.put_u32(mut out, int.narrow(list.len(source_caller.subject)))
         list.append(mut out, source_caller.subject)
         count += 1u32
     }
@@ -157,7 +157,7 @@ fn room_write_joins(relay: RoomRelay, roster: RoomRoster, member: RoomMember, hu
 fn room_write_states(relay: RoomRelay, peers: List[Option[RoomPeer]], selected: List[Option[u32]],
     mut out: Bytes) {
     let count_at = list.len(out)
-    std.codec.put_u32(0u32, mut out)
+    std.codec.put_u32(mut out, 0u32)
     let mut count = 0u32
     for i in 0u64 .. list.len(peers) {
         if none(selected[i]) {
@@ -169,13 +169,13 @@ fn room_write_states(relay: RoomRelay, peers: List[Option[RoomPeer]], selected: 
         let Some(seat) = room_desk_slot(relay, peer.session, peer.seat) else {
             continue
         }
-        std.codec.put_u32(seat.member.peer, mut out)
+        std.codec.put_u32(mut out, seat.member.peer)
         if seat.member.state_present {
-            std.codec.put_u32(1u32, mut out)
-            std.codec.put_u32(int.narrow(list.len(seat.member.state)), mut out)
+            std.codec.put_u32(mut out, 1u32)
+            std.codec.put_u32(mut out, int.narrow(list.len(seat.member.state)))
             list.append(mut out, seat.member.state)
         } else {
-            std.codec.put_u32(0u32, mut out)
+            std.codec.put_u32(mut out, 0u32)
         }
         count += 1u32
     }
@@ -185,7 +185,7 @@ fn room_write_states(relay: RoomRelay, peers: List[Option[RoomPeer]], selected: 
 fn room_write_left(roster: RoomRoster, member: RoomMember, hub: Option[u64], selected: List[Option[
     u32]], mut out: Bytes) {
     let count_at = list.len(out)
-    std.codec.put_u32(0u32, mut out)
+    std.codec.put_u32(mut out, 0u32)
     let mut count = 0u32
     for i in 0u64 .. list.len(selected) {
         let Some(current) = selected[i] else {
@@ -193,7 +193,7 @@ fn room_write_left(roster: RoomRoster, member: RoomMember, hub: Option[u64], sel
         }
         let previous = room_told(roster, member, hub, i)
         if previous != 0u32 && previous != current {
-            std.codec.put_u32(previous, mut out)
+            std.codec.put_u32(mut out, previous)
             count += 1u32
         }
     }
@@ -204,7 +204,7 @@ fn room_write_messages(relay: RoomRelay, roster: RoomRoster, member: RoomMember,
     selected: List[Option[u32]], mut ring: RoomRing, mut out: Bytes, mut available: u64,
     mut dropped: u32) {
     let count_at = list.len(out)
-    std.codec.put_u32(0u32, mut out)
+    std.codec.put_u32(mut out, 0u32)
     let mut count = 0u32
     let mut at = 0u64
     while at < ring.used {

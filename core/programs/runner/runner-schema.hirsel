@@ -449,8 +449,8 @@ fn finish_install(take result: Result[u64, StartError]) -> Result[Ended, StartEr
     if let Error(Open(Store(Superseded(actual)))) = result {
         let codec: std.codec.Codec[HostReply] = std.codec.of()
         let mut out: Bytes = list.new()
-        if let Ok(()) = std.codec.encode(codec, PlaceDeposed(actual.epoch, clone(actual.holder)),
-            mut out) {
+        if let Ok(()) = std.codec.encode(codec, mut out, PlaceDeposed(actual.epoch, clone(
+            actual.holder))) {
             let _ = launch_emit(out)
         }
         return Ok(Deposed(clone(actual)))
@@ -477,7 +477,7 @@ fn finish_install(take result: Result[u64, StartError]) -> Result[Ended, StartEr
     if let Some(take value) = take reply {
         let codec: std.codec.Codec[HostReply] = std.codec.of()
         let mut answer: Bytes = list.with_capacity(16u64)
-        let _ = std.codec.encode(codec, value, mut answer) ?=> |_| Missing("install answer")
+        let _ = std.codec.encode(codec, mut answer, value) ?=> |_| Missing("install answer")
         if !launch_emit(answer) {
             return Error(Missing("install answer"))
         }

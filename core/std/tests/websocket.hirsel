@@ -339,19 +339,19 @@ fn encode_vectors() -> bool {
     let mut client = websocket.encoder(Client, 256)
     let mut out: Bytes = list.new()
     let mask: Inline[u8, 4] =[0x37, 0xfa, 0x21, 0x3d]
-    let masked = websocket.encode(mut client, true, 2, b"Hello", mask, mut out) == Ok(()) && out ==
+    let masked = websocket.encode(mut client, mut out, true, 2, b"Hello", mask) == Ok(()) && out ==
         unhex("82 85 37 fa 21 3d 7f 9f 4d 51 58")
     let mut server = websocket.encoder(Server, 256)
     list.clear(mut out)
     let no_mask: Inline[u8, 4] =[0; 4]
-    let ping = websocket.encode(mut server, true, 9, unhex("04 05"), no_mask, mut out) == Ok(())
-    let pong = websocket.encode(mut server, true, 10, unhex("01"), no_mask, mut out) == Ok(()) &&
+    let ping = websocket.encode(mut server, mut out, true, 9, unhex("04 05"), no_mask) == Ok(())
+    let pong = websocket.encode(mut server, mut out, true, 10, unhex("01"), no_mask) == Ok(()) &&
         out == unhex("89 02 04 05 8a 01 01")
     list.clear(mut out)
-    let closed = websocket.encode(mut server, true, 8, unhex("03 e8"), no_mask, mut out) == Ok(
+    let closed = websocket.encode(mut server, mut out, true, 8, unhex("03 e8"), no_mask) == Ok(
         ()) && out == unhex("88 02 03 e8")
-    masked && ping && pong && closed && websocket.encode(mut server, true, 2, b"x", no_mask,
-        mut out) == Error(1002)
+    masked && ping && pong && closed && websocket.encode(mut server, mut out, true, 2, b"x",
+        no_mask) == Error(1002)
 }
 
 // The sender has the same fragmentation, text and size contract as the reader.
@@ -361,12 +361,12 @@ fn encode_validation() -> bool {
     let mut e = websocket.encoder(Server, 4)
     let mut out: Bytes = list.new()
     let mask: Inline[u8, 4] =[0; 4]
-    let start = websocket.encode(mut e, false, 1, unhex("e2"), mask, mut out) == Ok(())
-    let ping = websocket.encode(mut e, true, 9, b"p", mask, mut out) == Ok(())
-    let finished = websocket.encode(mut e, true, 0, unhex("82 ac"), mask, mut out) == Ok(())
-    let invalid = websocket.encode(mut e, true, 8, unhex("00"), mask, mut out) == Error(1002)
+    let start = websocket.encode(mut e, mut out, false, 1, unhex("e2"), mask) == Ok(())
+    let ping = websocket.encode(mut e, mut out, true, 9, b"p", mask) == Ok(())
+    let finished = websocket.encode(mut e, mut out, true, 0, unhex("82 ac"), mask) == Ok(())
+    let invalid = websocket.encode(mut e, mut out, true, 8, unhex("00"), mask) == Error(1002)
     let before = list.len(out)
-    let long = websocket.encode(mut e, true, 2, b"fives", mask, mut out) == Error(1009) && list.len(
+    let long = websocket.encode(mut e, mut out, true, 2, b"fives", mask) == Error(1009) && list.len(
         out) == before
     start && ping && finished && invalid && long
 }
@@ -465,7 +465,7 @@ fn mask_word_tail() -> bool {
     let mask: Inline[u8, 4] =[0x37, 0xfa, 0x21, 0x3d]
     let mut enc = websocket.encoder(Client, 256)
     let mut out: Bytes = list.new()
-    if websocket.encode(mut enc, true, 2, plain, mask, mut out) != Ok(()) || out != wire {
+    if websocket.encode(mut enc, mut out, true, 2, plain, mask) != Ok(()) || out != wire {
         return false
     }
     for cut in 0u64 .. list.len(wire) {

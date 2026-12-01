@@ -199,7 +199,7 @@ pub fn control_bytes(db: store.Db, c: Control) -> Result[Bytes, MoveError] waits
     let mut out: Bytes = list.new()
     for i in 0u64 .. PLACES {
         let row = store.get(reader, snap, c.table, i + 1) ?=> |_| Storage
-        std.codec.encode(co, row, mut out) ?=> |_| Storage
+        std.codec.encode(co, mut out, row) ?=> |_| Storage
     }
     Ok(take out)
 }

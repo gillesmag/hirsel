@@ -87,7 +87,8 @@ fn edit_stamp_cost[Event: inert + shareable + send](tx: TxState[Event], edit: in
 
 fn write_stamp_cost[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) -> Result[u64,
     types.Failure] {
-    if let None = page_layout.collection_slot(tx_roots(tx).collections.root, list.slice(key, 0, 4)) {
+    if let None = page_layout.collection_slot(tx_roots(tx).collections.root, list.slice(key, 0,
+        4)) {
         return Error(Stale(list.word_be(key, 0)))
     }
     Ok(6 * transaction_write_height(tx, key)? + 2)
@@ -183,7 +184,7 @@ pub fn encoded_row[V](schema: u16, codec: std.codec.Codec[V], v: V) -> Result[By
     }
     types.capacity(bytebuf.try_reserve_hint(mut raw, least, hint))?
     types.capacity(format.le(mut raw, int.widen(schema), 2))?
-    std.codec.encode(codec, v, mut raw) ?=> |_| Limit(Value)
+    std.codec.encode(codec, mut raw, v) ?=> |_| Limit(Value)
     Ok(take raw)
 }
 
@@ -430,7 +431,7 @@ pub fn read_totals[Event: inert + shareable + send, G](tx: TxState[Event],
     types.Failure] {
     check_index_read(tx, store_key, catalog_key, catalog_page, id, visible)?
     let mut encoded = catalog.prefix(id)?
-    std.codec.encode_key(key, group, mut encoded)
+    std.codec.encode_key(key, mut encoded, group)
     read_group(tx, CountSum, take encoded, notify)
 }
 

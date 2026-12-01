@@ -98,7 +98,7 @@ fn key_of(id: View[Bytes]) -> Bytes {
 
 fn u64_bytes(x: u64) -> Bytes {
     let mut b: Bytes = list.new()
-    std.codec.put_u64(x, mut b)
+    std.codec.put_u64(mut b, x)
     b
 }
 
@@ -190,14 +190,14 @@ fn same(a: runner.Outcome, b: runner.Outcome) -> bool {
     let co: std.codec.Codec[runner.Outcome] = std.codec.of()
     let mut x: Bytes = list.new()
     let mut y: Bytes = list.new()
-    result.unwrap(std.codec.encode(co, a, mut x))
-    result.unwrap(std.codec.encode(co, b, mut y))
+    result.unwrap(std.codec.encode(co, mut x, a))
+    result.unwrap(std.codec.encode(co, mut y, b))
     x == y
 }
 
 fn returned(r: Result[u64, u32]) -> runner.Outcome {
     let mut b: Bytes = list.new()
-    result.unwrap(std.codec.put_result(r, std.codec.of_u64(), std.codec.of_u32(), mut b))
+    result.unwrap(std.codec.put_result(mut b, r, std.codec.of_u64(), std.codec.of_u32()))
     Returned(take b)
 }
 

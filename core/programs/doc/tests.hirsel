@@ -10,9 +10,9 @@ type Row: codec {
 fn reject_field(raw: Bytes) -> bool {
     let c: std.codec.Codec[Row] = std.codec.of()
     let mut payload: Bytes = list.new()
-    std.codec.put_u64(42, mut payload)
-    std.codec.put_u32(1, mut payload)
-    result.unwrap(std.codec.put_bytes(raw, mut payload))
+    std.codec.put_u64(mut payload, 42)
+    std.codec.put_u32(mut payload, 1)
+    result.unwrap(std.codec.put_bytes(mut payload, raw))
     match std.codec.decode(c, payload) {
         Error(Value(12)) => true,
         _ => false,
@@ -25,7 +25,7 @@ fn d3_derived_row_validates_document() -> Result[(), ()] {
     let original = b"\x10\x01\x01a\x14\x01\x00\x01\xa1"
     let row = Row(id: 42, status: Published, extra: result.unwrap(doc.admit(clone(original))))
     let mut payload: Bytes = list.new()
-    result.unwrap(std.codec.encode(c, row, mut payload))
+    result.unwrap(std.codec.encode(c, mut payload, row))
     let Ok(decoded) = std.codec.decode(c, payload) else {
         return Error(())
     }
@@ -119,10 +119,10 @@ fn d7_numeric_key_order() -> Result[(), ()] {
     let codec: std.codec.Key[doc.Num] = std.codec.key_of()
     for i in 0u64 .. 23 {
         let mut x: Bytes = list.new()
-        std.codec.encode_key(codec, rows[i], mut x)
+        std.codec.encode_key(codec, mut x, rows[i])
         for j in 0u64 .. 23 {
             let mut y: Bytes = list.new()
-            std.codec.encode_key(codec, rows[j], mut y)
+            std.codec.encode_key(codec, mut y, rows[j])
             let expected: Order = if i < j {
                 Less
             } else if i == j {
@@ -241,7 +241,7 @@ fn d10_open_current_payload() -> Result[(), ()] {
     list.push(mut prefix, "ef")
     let row = VariableRow(code: 17, prefix: take prefix, id: 287, data: b"xyz", extra: take value)
     let mut payload: Bytes = list.new()
-    result.unwrap(std.codec.encode(c, row, mut payload))
+    result.unwrap(std.codec.encode(c, mut payload, row))
     if let Ok(_) = doc.field(c, "data") {
         return Error(())
     }

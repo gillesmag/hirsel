@@ -53,7 +53,7 @@ fn sim_release_tx(mut tx: store.Tx, h: Qh, author: Caller, take value: u64) -> R
 
 fn sim_release_bytes[T](codec: std.codec.Codec[T], value: T) -> Bytes {
     let mut out: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, value, mut out))
+    result.unwrap(std.codec.encode(codec, mut out, value))
     take out
 }
 

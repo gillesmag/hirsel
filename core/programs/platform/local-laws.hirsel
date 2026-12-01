@@ -704,7 +704,7 @@ fn key_of[A, R](id: View[Bytes], ca: std.codec.Codec[A], cr: std.codec.Codec[R])
 
 fn u64_arg(x: u64) -> Bytes {
     let mut b: Bytes = list.new()
-    std.codec.put_u64(x, mut b)
+    std.codec.put_u64(mut b, x)
     b
 }
 

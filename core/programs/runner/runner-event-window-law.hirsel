@@ -164,7 +164,7 @@ fn encoded_byte(n: u64) -> Bytes {
 fn window_request(mut hd: Head[(), Qh], key: Bytes, stream: StreamId, deny: bool, owner: Sender[
     WireEvent]) -> Result[(), store.Error] waits {
     let mut arg: Bytes = list.new()
-    result.unwrap(std.codec.encode(std.codec.of_bool(), deny, mut arg))
+    result.unwrap(std.codec.encode(std.codec.of_bool(), mut arg, deny))
     head_arrival(mut hd, head_request(law_caller(1u64), stream, 0u64, clone(key), take arg,
         wire_port(channel.sender(owner))), false, false)
 }
@@ -456,8 +456,7 @@ fn window_trial(d: Dir, c: Clock, r: Random, tasks: Tasks, mode: WindowCase) -> 
                 list.push(mut stamps, (1u32, 1u64))
                 stalled = Some((take check, take stamps, take frame))
             } else {
-                let (take check, take stamps, take held) = option.unwrap(replace(mut stalled,
-                    None))
+                let (take check, take stamps, take held) = option.unwrap(replace(mut stalled, None))
                 let reset = decide_held_packet(config, take check, take stamps, held, mut service,
                     mut work, true)?
                 let Reset(v, done, local) = view reset else {

@@ -50,7 +50,7 @@ fn read_control(mut input: ReadHalf, maximum: u64) -> Option[HostCommand] waits 
 fn send_control(mut output: WriteHalf, host_result: HostReply) -> bool waits {
     let codec: std.codec.Codec[HostReply] = std.codec.of()
     let mut body: Bytes = list.new()
-    if let Error(_) = std.codec.encode(codec, host_result, mut body) {
+    if let Error(_) = std.codec.encode(codec, mut body, host_result) {
         return false
     }
     send_frame(mut output, body, 4294967295u64, Never)

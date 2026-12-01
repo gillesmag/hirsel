@@ -72,7 +72,7 @@ fn ran_result[R, E](res: Result[R, E], reply: std.codec.Codec[R], error: std.cod
         Error(_) => false
     }
     let mut out: Bytes = list.new()
-    match std.codec.put_result(res, reply, error, mut out) {
+    match std.codec.put_result(mut out, res, reply, error) {
         Ok(()) => {
             let length = list.len(out)
             if length > available {
@@ -455,7 +455,7 @@ fn run_fenced_entry[H: shareable + inert + send, Env: inert + send, A, R](mut tx
         let answer = (entry.body)(mut tx, env.5, env.2, take decoded,
             entry.env) ?=> |problem| Refusal(Store(take problem))
         let mut raw: Bytes = list.new()
-        std.codec.encode(entry.reply, answer, mut raw) ?=> |_| Refusal(Store(Limit(Value)))
+        std.codec.encode(entry.reply, mut raw, answer) ?=> |_| Refusal(Store(Limit(Value)))
         match limited_reply(take raw, entry.room) {
             Returned(take bounded) => Ok(Returned(take bounded)),
             take problem => Error(BodyOutcome(take problem)),

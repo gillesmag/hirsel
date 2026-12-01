@@ -33,7 +33,7 @@ pub fn due_rows(roots: pages.Roots, owner: indexes.IndexOwner, now: u64, rows: u
             catalog.prefix(record.id + 1)?
         } else {
             let mut k = catalog.prefix(record.id)?
-            std.codec.encode_key(std.codec.key_u64(), now + 1, mut k)
+            std.codec.encode_key(std.codec.key_u64(), mut k, now + 1)
             take k
         }
         let mut due = read.byte_cursor(roots.collections, Included(catalog.prefix(record.id)?),
@@ -63,7 +63,7 @@ pub fn expiry_entries(id: u32, at: Option[u64], primary: Bytes) -> Result[indexe
     let mut keys: List[Bytes] = list.new()
     if let Some(time) = at {
         let mut row = catalog.prefix(id)?
-        std.codec.encode_key(std.codec.key_u64(), time, mut row)
+        std.codec.encode_key(std.codec.key_u64(), mut row, time)
         list.append(mut row, primary)
         if list.len(row) > 4096 {
             return Error(Limit(Key))

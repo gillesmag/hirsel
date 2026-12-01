@@ -83,7 +83,7 @@ fn posting_values[J](id: u32, terms: List[J], term_key: std.codec.Key[J], raw: B
     let mut encoded: List[Bytes] = list.new()
     for term in terms {
         let mut key = failure_result_from_rep(catalog.prefix(id))?
-        std.codec.encode_key(term_key, term, mut key)
+        std.codec.encode_key(term_key, mut key, term)
         list.append(mut key, base)
         if list.len(key) > 4096 {
             return Error(Limit(Key))
@@ -166,7 +166,7 @@ pub fn posting_keys[J, K](tx: Tx, p: Postings[J, K], take term: J, base: Bytes) 
     check_posting_read(tx, p.groups)?
     check_posting_base(base, p.dense)?
     let mut group = failure_result_from_rep(catalog.prefix(p.groups.id))?
-    std.codec.encode_key(p.term, term, mut group)
+    std.codec.encode_key(p.term, mut group, term)
     list.append(mut group, base)
     let (members, mask) = failure_result_from_rep(txn.read_group(tx.inner, p.groups.encoding,
         take group, point_event))?

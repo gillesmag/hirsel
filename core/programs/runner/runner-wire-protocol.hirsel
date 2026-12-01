@@ -342,22 +342,22 @@ fn encode_published_frame(out: std.wsock.Outbound, frame: Frame, tapes: List[Owe
     let size = wire_output_size(frame) + cached_groups_size(tapes)
     let mut b: Bytes = list.new()
     std.wsock.encode_parts(out, mut b, size, scoped fn(mut bytes_out: Bytes) -> Result[(), u16] {
-        std.codec.put_u32(6u32, mut bytes_out)
-        std.codec.put_u64(version, mut bytes_out)
-        std.codec.put_u32(int.truncate(list.len(tapes)), mut bytes_out)
+        std.codec.put_u32(mut bytes_out, 6u32)
+        std.codec.put_u64(mut bytes_out, version)
+        std.codec.put_u32(mut bytes_out, int.truncate(list.len(tapes)))
         for group in tapes {
-            std.codec.put_u32(if group.complete {
+            std.codec.put_u32(mut bytes_out, if group.complete {
                 0u32
             } else {
                 1u32
-            }, mut bytes_out)
-            std.codec.put_u32(group.sub, mut bytes_out)
+            })
+            std.codec.put_u32(mut bytes_out, group.sub)
             list.append(mut bytes_out, group.payload)
         }
         let outcomes: std.codec.Codec[List[Done]] = std.codec.of_list()
-        std.codec.encode(outcomes, done, mut bytes_out) ?=> |_| 1011u16
+        std.codec.encode(outcomes, mut bytes_out, done) ?=> |_| 1011u16
         let locals: std.codec.Codec[List[LocalDone]] = std.codec.of_list()
-        std.codec.encode(locals, local, mut bytes_out) ?=> |_| 1011u16
+        std.codec.encode(locals, mut bytes_out, local) ?=> |_| 1011u16
         Ok(())
     })?
     Ok(take b)

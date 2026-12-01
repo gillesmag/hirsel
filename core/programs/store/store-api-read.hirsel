@@ -251,7 +251,7 @@ pub fn get[K, V](r: Reader, s: Snapshot, t: Table[K, V], k: K) -> Result[Option[
     }
     failure_result_from_rep(catalog.readable(s.roots, t.catalog_key, t.catalog_page, t.id))?
     let mut key = failure_result_from_rep(catalog.prefixed(t.id, 8, false))?
-    std.codec.encode_key(t.key, k, mut key)
+    std.codec.encode_key(t.key, mut key, k)
     snapshot_point(r, s, key, scoped fn(stored: Option[View[Bytes]]) -> Result[Option[V], Error] {
         match stored {
             Some(raw) => Ok(Some(row_value(t.readers, t.id, raw)?)),
@@ -326,8 +326,8 @@ pub fn find[J, K, V, P](r: Reader, s: Snapshot, ix: Index[J, K, V, P], lo: Bound
 }
 
 fn snapshot_scan_step[K, V](r: Reader, rows: Rows[K, V], tree: pages.PageTree,
-    inventory: pages.TieredReadInventory, edge: page_layout.Slot, descriptor: Bytes) -> Result[Option[(
-    Bytes, (K, V))], Error] waits {
+    inventory: pages.TieredReadInventory, edge: page_layout.Slot, descriptor: Bytes) -> Result[
+    Option[(Bytes, (K, V))], Error] waits {
     failure_result_from_rep(read.snapshot_scan_step(r.inner, rows.capture.lease, tree, inventory,
         rows.capture.open, rows.capture.branch, edge, descriptor, rows.source, rows.low, rows.high,
         rows.last, rows.reverse, rows.decoder, read_row_value))
@@ -531,8 +531,8 @@ fn step_tx_walk[K, V](tx: Tx, reads: Option[View[core.Log[Read]]], decoder: RowD
 fn next_tx_page[K, V](mut walk: page_layout.Cursor, leading: Bytes, decoder: RowDecoder[K, V],
     reads: Option[View[core.Log[Read]]], low: Bytes, high: Bytes, reverse: bool) -> Option[(Option[
     Bytes], Result[(K, V), Error])] {
-    page_layout.cursor_read(mut walk, scoped fn(suffix: Bytes, raw: Bytes) -> (Option[Bytes], Result[(
-        K, V), Error]) {
+    page_layout.cursor_read(mut walk, scoped fn(suffix: Bytes, raw: Bytes) -> (Option[Bytes],
+        Result[(K, V), Error]) {
         let boundary = match reads {
             Some(logged) => {
                 let mut key = pages.collection_row_key(leading, suffix)
@@ -892,8 +892,8 @@ fn finish_row[K, V](r: RowDecoder[K, V], take key: K, row_key: Bytes, raw: Bytes
     }))
 }
 
-fn next_memory_snapshot[K, V](mut walk: page_layout.Cursor, leading: Bytes, decoder: RowDecoder[K, V],
-    data: pages.PageTree) -> Option[Result[(K, V), Error]] {
+fn next_memory_snapshot[K, V](mut walk: page_layout.Cursor, leading: Bytes, decoder: RowDecoder[K,
+    V], data: pages.PageTree) -> Option[Result[(K, V), Error]] {
     let selected = read.next_memory_snapshot(mut walk, leading, decoder, data, read_row_value)
     match take selected {
         Some(take row) => Some(failure_result_from_rep(take row)),

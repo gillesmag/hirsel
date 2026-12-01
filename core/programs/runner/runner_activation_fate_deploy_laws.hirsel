@@ -34,8 +34,8 @@ fn refuse_newer_prepared(mut db: store.Db, scratch: Dir, clock: Clock, tasks: Ta
         limits: options.settings.limits)))
     let codec: std.codec.Codec[Settlement] = std.codec.of()
     let mut fates: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, Settlement(choices: fate.none(), rows: list.new()),
-        mut fates))
+    result.unwrap(std.codec.encode(codec, mut fates, Settlement(choices: fate.none(),
+        rows: list.new())))
     // A closed inbox makes any attempted reservation fail instead of waiting for a reply.
     let (head, _): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     match host_import(head, exported, description, release, digest, fates) {
@@ -128,7 +128,7 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     let quiet = TriggerReport(rows: list.new(), unmatched: list.new())
     let codec: std.codec.Codec[TriggerReport] = std.codec.of()
     let mut forged: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, quiet, mut forged))
+    result.unwrap(std.codec.encode(codec, mut forged, quiet))
     result.unwrap(write_trigger_scan(exported.dir, take forged))
     if trigger_report_unsettled(trigger_scan_report(exported.dir)) {
         fail("L70 (e): the forged report holds")

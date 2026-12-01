@@ -68,8 +68,8 @@ fn declare_groups[K, V, F, D](mut d: Declare, t: TableDecl[K, V], name: String, 
     let mut proposed = indexes.Catalog(record: CatalogIndex(indexes.IndexRecord(shape: Groups(
         encoding), payload_schemas: list.new(), projection: None, state: Backfilling(None))),
         id: d.plan.schema.next_table, owner: t.handle.id, epoch: 1, key: take key_schema,
-        schemas: list.new(), next: 0, by: failure_result_from_rep(
-        types.copied(code.identity(by)))?, revision: take revision)
+        schemas: list.new(), next: 0, by: failure_result_from_rep(types.copied(code.identity(by)))?,
+        revision: take revision)
     let existing = existing_index_record(d, lookup_key, name)?
     let rebuilt_for = settle_index_record(mut d, lookup_key, name, take existing, mut proposed,
         ends)?
@@ -174,7 +174,7 @@ pub fn totals_at[G](r: Reader, s: Snapshot, a: Aggregate[G], g: G) -> Result[Tot
     read_access(r, s)?
     groups_ready(s, a)?
     let mut key = failure_result_from_rep(catalog.prefix(a.groups.id))?
-    std.codec.encode_key(a.key, g, mut key)
+    std.codec.encode_key(a.key, mut key, g)
     let encoding = a.groups.encoding
     snapshot_point(r, s, key, scoped fn(stored: Option[View[Bytes]]) -> Result[Totals, Error] {
         match stored {
@@ -244,7 +244,7 @@ pub fn published_group[G](a: Aggregate[G], c: Change) -> Result[Option[Bytes], E
     }
     let totals_codec: std.codec.Codec[Totals] = std.codec.of()
     let mut out: Bytes = list.with_capacity(16)
-    std.codec.encode(totals_codec, stored_totals(a.groups.encoding, raw)?, mut out) ?=> |_| Limit(
+    std.codec.encode(totals_codec, mut out, stored_totals(a.groups.encoding, raw)?) ?=> |_| Limit(
         Value)
     Ok(Some(take out))
 }
@@ -291,7 +291,7 @@ fn extract_aggregate[G, K, V](extractor: AggregateExtractor[G, K, V], raw: Bytes
     let mut parts: List[indexes.GroupPart] = list.new()
     for (g, value) in pairs {
         let mut row = failure_result_from_rep(catalog.prefix(extractor.id))?
-        std.codec.encode_key(extractor.key, g, mut row)
+        std.codec.encode_key(extractor.key, mut row, g)
         if list.len(row) > 4096 {
             return Error(Limit(Key))
         }

@@ -13,8 +13,8 @@ fn one[T](take x: T) -> List[T] {
 
 fn row(chunk: u32) -> runner.Row {
     let mut key: Bytes = list.new()
-    std.codec.encode_key(std.codec.key_u32(), 0x01020304u32, mut key)
-    std.codec.encode_key(std.codec.key_u32(), chunk, mut key)
+    std.codec.encode_key(std.codec.key_u32(), mut key, 0x01020304u32)
+    std.codec.encode_key(std.codec.key_u32(), mut key, chunk)
     let mut value: Bytes = list.new()
     let mut payload: Bytes = list.new()
     for i in 0u64 .. 64u64 {
@@ -26,7 +26,7 @@ fn row(chunk: u32) -> runner.Row {
         list.push(mut payload, x)
     }
     let c: std.codec.Codec[Bytes] = std.codec.of()
-    result.unwrap(std.codec.encode(c, payload, mut value))
+    result.unwrap(std.codec.encode(c, mut value, payload))
     runner.Row(slot: 0u16, key: take key, value: Some(take value))
 }
 
@@ -87,14 +87,14 @@ fn batch_replaced() -> runner.Frame {
 
 fn vector[T](c: std.codec.Codec[T], x: T, expected: Bytes) -> bool {
     let mut actual: Bytes = list.new()
-    result.unwrap(std.codec.encode(c, x, mut actual))
+    result.unwrap(std.codec.encode(c, mut actual, x))
     if actual != expected {
         return false
     }
     match std.codec.decode(c, expected) {
         Ok(take y) => {
             let mut again: Bytes = list.new()
-            result.unwrap(std.codec.encode(c, y, mut again))
+            result.unwrap(std.codec.encode(c, mut again, y))
             again == expected
         },
         _ => false,

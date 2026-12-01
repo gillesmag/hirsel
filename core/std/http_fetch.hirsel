@@ -999,21 +999,21 @@ fn read_all(take r: Response, mut into: Bytes, body_max: u64) -> Result[http_cli
     Ok(take h)
 }
 
-/// Fetches and reads the whole decoded body into `into`.
-pub fn fetch_all(cl: Client, req: http_client.Fetch, mut into: Bytes, deadline_ns: u64) -> Result[
+/// Fetches and appends the whole decoded body to `out`.
+pub fn fetch_all(cl: Client, mut out: Bytes, req: http_client.Fetch, deadline_ns: u64) -> Result[
     http_client.ResponseHead, http_client.FetchError] waits {
     let r = fetch(cl, req, deadline_ns)?
-    read_all(take r, mut into, cl.limits.body_max)
+    read_all(take r, mut out, cl.limits.body_max)
 }
 
-/// GETs a URL into `into` and returns the final status.
-pub fn get(cl: Client, url: String, mut into: Bytes, deadline_ns: u64) -> Result[u16,
+/// GETs a URL, appends its body to `out` and returns the final status.
+pub fn get(cl: Client, mut out: Bytes, url: String, deadline_ns: u64) -> Result[u16,
     http_client.FetchError] waits {
     let first = parse_url(string.from(url))?
     let headers: List[http_client.Header] = list.new()
     let body: List[http_client.Segment] = list.new()
     let r = run(cl, take first, "GET", headers, body, false, deadline_ns)?
-    let h = read_all(take r, mut into, cl.limits.body_max)?
+    let h = read_all(take r, mut out, cl.limits.body_max)?
     Ok(http_client.status(h))
 }
 
@@ -1053,7 +1053,7 @@ pub fn read(mut r: Response, mut into: Bytes) -> Result[u64, http_client.FetchEr
     let mut lease = take live
     let polled = if let Some(kind) = r.coding {
         if let Some(mut b) = r.body {
-            http_coding.read_coded(mut b, kind, mut lease.conn, mut into)
+            http_coding.read_coded(mut b, mut lease.conn, mut into, kind)
         } else {
             Error(Http(State))
         }

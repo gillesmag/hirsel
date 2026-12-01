@@ -13,7 +13,7 @@ fn cookie_pairs_round_trip() -> bool {
         return false
     }
     let mut pairs: List[http_cookie.Pair] = list.new()
-    result.unwrap(http_cookie.parse_cookie(out, 2, mut pairs))
+    result.unwrap(http_cookie.parse_cookie(mut pairs, out, 2))
     list.len(pairs) == 2 && piece(out, pairs[0].name) == b"SID" && piece(out, pairs[0].value) ==
         b"31d4d96e407aad42" && piece(out, pairs[1].name) == b"lang" && piece(out, pairs[1].value) ==
         b"en-US"
@@ -47,7 +47,7 @@ fn set_cookie_serialize_attributes() -> bool {
 // expect: run cookie_pair_cap() = true
 fn cookie_pair_cap() -> bool {
     let mut pairs: List[http_cookie.Pair] = list.new()
-    match http_cookie.parse_cookie(b"a=1; b=2; c=3", 2, mut pairs) {
+    match http_cookie.parse_cookie(mut pairs, b"a=1; b=2; c=3", 2) {
         Error(TooMany) => true,
         _ => false,
     }

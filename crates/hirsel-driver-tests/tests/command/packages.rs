@@ -458,7 +458,7 @@ fn package_generic_codec_uses_callers_type() {
         r#"
 pub fn make[T: codec](x: T, mut out: Bytes) {
     let c: std.codec.Codec[T] = std.codec.of()
-    result.unwrap(std.codec.encode(c, x, mut out))
+    result.unwrap(std.codec.encode(c, mut out, x))
 }
 "#,
         r#"dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],"#,

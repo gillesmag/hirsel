@@ -240,7 +240,7 @@ fn aborted_candidate_never_receives_a_serving_route(c: Clock, rnd: Random) -> Re
         }
         let codec: std.codec.Codec[runner.PlaceRead] = std.codec.of()
         let mut raw: Bytes = list.new()
-        result.unwrap(std.codec.encode(codec, read, mut raw))
+        result.unwrap(std.codec.encode(codec, mut raw, read))
         let report = runner.PlaceReady(version: 2u64, store_hi: 1u64, store_lo: 2u64,
             release: release_two(), ready_ns: 0u64, read: take raw)
         let requests = apply(mut trial, Got(Placed(clone(candidate), PlaceOpened(take report))))

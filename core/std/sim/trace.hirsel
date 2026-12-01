@@ -32,9 +32,9 @@ pub fn record[E: codec, A: codec, S: codec](mut capture: Option[Tape[E, A, S]], 
     actions: List[A], state: S) -> Result[(), Error] {
     if let Some(mut tape) = capture {
         let mut bytes_out: Bytes = list.new()
-        codec.encode((codec.of() : codec.Codec[E]), event, mut bytes_out) ?=> EncodeCodec
-        codec.encode((codec.of() : codec.Codec[List[A]]), actions, mut bytes_out) ?=> EncodeCodec
-        codec.encode((codec.of() : codec.Codec[S]), state, mut bytes_out) ?=> EncodeCodec
+        codec.encode((codec.of() : codec.Codec[E]), mut bytes_out, event) ?=> EncodeCodec
+        codec.encode((codec.of() : codec.Codec[List[A]]), mut bytes_out, actions) ?=> EncodeCodec
+        codec.encode((codec.of() : codec.Codec[S]), mut bytes_out, state) ?=> EncodeCodec
         list.push(mut tape.rows, take bytes_out)
     }
     Ok(())

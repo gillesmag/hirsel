@@ -209,8 +209,8 @@ fn entry[F, A: codec](f: StaticFn[F], carries_grants: bool) -> Result[Entry[A],
     let codec: std.codec.Codec[A] = std.codec.of()
     let mut schema: Bytes = list.new()
     std.codec.schema(codec, mut schema)?
-    Ok(Entry(ref: EntryRef(path: path(f), schema: take schema,
-        granted: carries_grants), codec: codec))
+    Ok(Entry(ref: EntryRef(path: path(f), schema: take schema, granted: carries_grants),
+        codec: codec))
 }
 
 pub fn transact[H, A: codec, R, E](f: StaticFn[fn(mut store.Tx, H, store.Caller, take A) -> Result[
@@ -341,7 +341,7 @@ fn write_at[A](mut tx: store.Tx, t: Tables, target: Entry[A], id: Id, arg: A, wh
         At(due) => due
     }
     let mut encoded: Bytes = list.new()
-    std.codec.encode(target.codec, arg, mut encoded) ?=> |_| Store(Limit(Value))
+    std.codec.encode(target.codec, mut encoded, arg) ?=> |_| Store(Limit(Value))
     let row = SubRow(path: copy_bytes(target.ref.path)?, schema: copy_bytes(target.ref.schema)?,
         arg: take encoded, due: due, after_commit: when == AfterCommit, observer: take observer,
         granted: target.ref.granted, attempt: 0u64, revision: list.new(), state: Waiting,
@@ -462,7 +462,7 @@ pub fn waiting(p: Pending) -> bool {
 pub fn row_value(p: Pending) -> Result[Bytes, std.codec.EncodeError] {
     let codec: std.codec.Codec[SubRow] = std.codec.of()
     let mut raw: Bytes = list.new()
-    std.codec.encode(codec, p.row, mut raw)?
+    std.codec.encode(codec, mut raw, p.row)?
     Ok(take raw)
 }
 
@@ -499,7 +499,7 @@ pub fn settled_value(p: Pending, value: Bytes, restamp: bool, image: Bytes) -> O
     }
     let codec: std.codec.Codec[SubRow] = std.codec.of()
     let mut raw: Bytes = clone(list.slice(value, 0u64, 2u64))
-    if let Error(_) = std.codec.encode(codec, row, mut raw) {
+    if let Error(_) = std.codec.encode(codec, mut raw, row) {
         return None
     }
     Some(take raw)

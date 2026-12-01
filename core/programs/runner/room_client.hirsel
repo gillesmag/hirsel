@@ -391,7 +391,7 @@ pub fn send[S: codec, M: codec](mut room: Membership[S, M], take out: RoomOut[S,
         Set(take state) => return set(mut room, take state),
     }
     let mut raw: Bytes = list.new()
-    std.codec.encode(room.message, value, mut raw) ?=> |e| Encode(e)
+    std.codec.encode(room.message, mut raw, value) ?=> |e| Encode(e)
     let Some(conn) = replace(mut room.conn, None) else {
         return Error(Closed)
     }
@@ -410,7 +410,7 @@ pub fn set[S: codec, M](mut room: Membership[S, M], take state: Option[S]) -> Re
     let value: Option[Bytes] = match take state {
         Some(take v) => {
             let mut raw: Bytes = list.new()
-            std.codec.encode(room.state, v, mut raw) ?=> |e| Encode(e)
+            std.codec.encode(room.state, mut raw, v) ?=> |e| Encode(e)
             Some(take raw)
         },
         None => None,

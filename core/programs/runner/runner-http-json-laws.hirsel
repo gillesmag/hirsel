@@ -233,8 +233,8 @@ fn http_law_key_projection(c: Clock) waits {
     let other_codec: std.codec.Codec[HttpPartitionKey] = std.codec.of()
     let mut first: Bytes = list.new()
     let mut other: Bytes = list.new()
-    std.codec.encode_key(first_key, HttpAccountKey(account: 9u32), mut first)
-    std.codec.encode_key(other_key, HttpPartitionKey(partition: 9u32), mut other)
+    std.codec.encode_key(first_key, mut first, HttpAccountKey(account: 9u32))
+    std.codec.encode_key(other_key, mut other, HttpPartitionKey(partition: 9u32))
     if first != b"\x00\x00\x00\x09" || first != other {
         fail("L13 ordered key oracle disagrees")
     }
@@ -283,8 +283,8 @@ fn http_law_key_projection(c: Clock) waits {
     let display_key: std.codec.Key[HttpDisplayKey] = std.codec.key_of()
     let display_codec: std.codec.Codec[HttpDisplayKey] = std.codec.of()
     let mut ordered: Bytes = list.new()
-    std.codec.encode_key(display_key, HttpDisplayKey(sort: "ignored", label: "displayed"),
-        mut ordered)
+    std.codec.encode_key(display_key, mut ordered, HttpDisplayKey(sort: "ignored",
+        label: "displayed"))
     list.clear(mut canonical)
     result.unwrap(canonical_http_key(display_key, display_codec, ordered, mut canonical))
     if http_law_emit(c, http_law_json_plan(display_codec), canonical).payload != b"\"displayed\"" {

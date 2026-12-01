@@ -81,10 +81,10 @@ fn next_mention[V](tx: store.Tx, fold: Fold[V], inputs: List[u32], last: Option[
 fn row_size[V: codec](name: String, generation: u32, key: Bytes, value: Option[V]) -> Result[u64,
     store.Error] {
     let mut encoded: Bytes = list.new()
-    std.codec.encode_key((std.codec.key_of() : std.codec.Key[(String, u32, Bytes)]), image_key(name,
-        generation, key), mut encoded)
-    std.codec.encode((std.codec.of() : std.codec.Codec[Option[V]]), value,
-        mut encoded) ?=> |_| Limit(Value)
+    std.codec.encode_key((std.codec.key_of() : std.codec.Key[(String, u32, Bytes)]), mut encoded,
+        image_key(name, generation, key))
+    std.codec.encode((std.codec.of() : std.codec.Codec[Option[V]]), mut encoded,
+        value) ?=> |_| Limit(Value)
     Ok(list.len(encoded))
 }
 

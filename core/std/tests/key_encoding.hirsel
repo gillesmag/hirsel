@@ -18,7 +18,7 @@ fn describe(mut s: codec.Schema) -> Result[(), codec.EncodeError] {
 
 fn same_encoding[T](k: codec.Key[T], x: T) -> bool {
     let mut expected: Bytes = list.new()
-    codec.encode_key(k, x, mut expected)
+    codec.encode_key(k, mut expected, x)
     let n = list.len(expected)
     let count = bound bytes 0 {
         codec.encoded_key_len(k, x)
@@ -33,7 +33,7 @@ fn same_encoding[T](k: codec.Key[T], x: T) -> bool {
     list.push(mut out, 0x5au8)
     if n > 0 {
         let short = bound bytes 0 {
-            codec.encode_key_bounded(k, x, mut out, n - 1)
+            codec.encode_key_bounded(k, mut out, x, n - 1)
         }
         let Ok(Error(InsufficientSpace(required))) = short else {
             return false
@@ -43,7 +43,7 @@ fn same_encoding[T](k: codec.Key[T], x: T) -> bool {
         }
     }
     let fit = bound bytes 0 {
-        codec.encode_key_bounded(k, x, mut out, n)
+        codec.encode_key_bounded(k, mut out, x, n)
     }
     let Ok(Ok(())) = fit else {
         return false
@@ -59,7 +59,7 @@ fn exact_key_encoding() -> bool {
     let x: codec.Desc[Bytes] = codec.Desc(value: clone(b"\x00A"))
     let mut raw: Bytes = list.with_capacity(5)
     let exact = bound bytes 0 {
-        codec.encode_key_bounded(desc, x, mut raw, 5)
+        codec.encode_key_bounded(desc, mut raw, x, 5)
     }
     let Ok(Ok(())) = exact else {
         return false

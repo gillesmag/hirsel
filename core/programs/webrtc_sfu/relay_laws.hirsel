@@ -406,7 +406,7 @@ fn relay_only_over(stream: bool, seed: u64) {
     }
     let co: std.codec.Codec[signal.RelayRevoke] = std.codec.of()
     let mut wire: Bytes = list.new()
-    result.unwrap(std.codec.encode(co, rv, mut wire))
+    result.unwrap(std.codec.encode(co, mut wire, rv))
     let arrived = result.unwrap(std.codec.decode(co, wire))
     if result.unwrap(signal.apply_revoke(mut rl, arrived, revoked_at)) != 1 || turn.relay_counts(
         rl).allocations != 0 {

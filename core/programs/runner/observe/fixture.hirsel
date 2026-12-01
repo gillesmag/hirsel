@@ -27,8 +27,8 @@ pub fn digest(key: Bytes, args: Bytes) -> Bytes {
     let mut input: Bytes = list.new()
     list.push(mut input, 17u8)
     list.append(mut input, string.as_bytes("hirsel.request.v1"))
-    result.unwrap(std.codec.encode(std.codec.of_bytes(), key, mut input))
-    result.unwrap(std.codec.encode(std.codec.of_bytes(), args, mut input))
+    result.unwrap(std.codec.encode(std.codec.of_bytes(), mut input, key))
+    result.unwrap(std.codec.encode(std.codec.of_bytes(), mut input, args))
     let sum = std.sha256.hash(input)
     let mut out_digest: Bytes = list.new()
     for byte in sum {
@@ -40,7 +40,7 @@ pub fn digest(key: Bytes, args: Bytes) -> Bytes {
 pub fn encoded(a: Request) -> Bytes {
     let c: std.codec.Codec[Request] = std.codec.of()
     let mut b: Bytes = list.new()
-    result.unwrap(std.codec.encode(c, a, mut b))
+    result.unwrap(std.codec.encode(c, mut b, a))
     b
 }
 
@@ -107,7 +107,7 @@ pub fn law_record(out: Stdout, c: Clock, r: Random) -> bool waits {
                 digest: digest(entry(), encoded(saved)), version: store.version(held)))
             let co: std.codec.Codec[observe.Obs] = std.codec.of()
             let mut b: Bytes = list.new()
-            result.unwrap(std.codec.encode(co, e, mut b))
+            result.unwrap(std.codec.encode(co, mut b, e))
             result.unwrap(stdout.write_bytes(out, b))
             saved.p == a.p && saved.arg == a.arg
         },

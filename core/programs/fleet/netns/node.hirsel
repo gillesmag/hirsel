@@ -30,7 +30,7 @@ fn publish_seed(mut root: TestHost, mut db: store.Db, cell: store.Cell[fleet_ker
     let seed = result.unwrap(host_links.admit(mut root.hub, mut db, cell, own))
     let co: std.codec.Codec[fleet_kernel.roster.Member] = std.codec.of()
     let mut raw: Bytes = list.new()
-    result.unwrap(std.codec.encode(co, seed, mut raw))
+    result.unwrap(std.codec.encode(co, mut raw, seed))
     let mut line = string.new()
     std.hex.encode(mut line, raw)
     string.push(mut line, "\n")
@@ -76,7 +76,7 @@ fn run_controller(mut root: TestHost, mut db: store.Db, cell: store.Cell[
                         let row = lease(dir_db)
                         let wire: std.codec.Codec[lease_directory.LeaseRow] = std.codec.of()
                         let mut response: Bytes = list.new()
-                        result.unwrap(std.codec.encode(wire, row, mut response))
+                        result.unwrap(std.codec.encode(wire, mut response, row))
                         result.unwrap(host_links.rpc(mut root.hub, node, nonce, take response))
                     } else if list.compare_bytes(data, b"done") == Equal {
                         finished[node] = true

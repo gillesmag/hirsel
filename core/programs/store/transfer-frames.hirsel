@@ -72,7 +72,7 @@ pub fn open_frames(d: Dir, name: String, ctx: format.DiskContext, batch: u64) ->
 pub fn write_prepared_frame[T](mut out: FrameFile, kind: u16, codec: std.codec.Codec[T],
     value: T) -> Result[(), types.Failure] waits {
     let mut encoded: Bytes = list.new()
-    std.codec.encode(codec, value, mut encoded) ?=> |_| Limit(Value)
+    std.codec.encode(codec, mut encoded, value) ?=> |_| Limit(Value)
     write_prepared_payload(mut out, kind, encoded)
 }
 

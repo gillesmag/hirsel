@@ -1,5 +1,5 @@
-type ReplyTarget: send = WireReply(WirePort, Option[CreditPart]) | RelayReply(
-    RelayRecipient) | SessionWire(Box[(WirePort, Option[CreditPart], SessionWork)])
+type ReplyTarget: send = WireReply(WirePort, Option[CreditPart]) | RelayReply(RelayRecipient)
+    | SessionWire(Box[(WirePort, Option[CreditPart], SessionWork)])
 
 type CallWaiter: send {
     owner: u64,
@@ -146,18 +146,18 @@ fn encode_delivery_frame(out: std.wsock.Outbound, frame: Frame, groups: List[Owe
     let size = BATCH_HEADER_BYTES + wire_local_done_bytes(local) + encoded_done_bytes(rows)
     let mut b: Bytes = list.new()
     std.wsock.encode_parts(out, mut b, size, scoped fn(mut dst: Bytes) -> Result[(), u16] {
-        std.codec.put_u32(6u32, mut dst)
-        std.codec.put_u64(version, mut dst)
-        std.codec.put_u32(0u32, mut dst)
-        std.codec.put_u32(int.truncate(list.len(rows)), mut dst)
+        std.codec.put_u32(mut dst, 6u32)
+        std.codec.put_u64(mut dst, version)
+        std.codec.put_u32(mut dst, 0u32)
+        std.codec.put_u32(mut dst, int.truncate(list.len(rows)))
         for row in rows {
-            std.codec.put_u64(row.stream.t, mut dst)
-            std.codec.put_u64(row.stream.n, mut dst)
-            std.codec.put_u64(row.p, mut dst)
+            std.codec.put_u64(mut dst, row.stream.t)
+            std.codec.put_u64(mut dst, row.stream.n)
+            std.codec.put_u64(mut dst, row.p)
             list.append(mut dst, row.raw)
         }
         let codec: std.codec.Codec[List[LocalDone]] = std.codec.of_list()
-        std.codec.encode(codec, local, mut dst) ?=> |_| 1011u16
+        std.codec.encode(codec, mut dst, local) ?=> |_| 1011u16
         Ok(())
     })?
     Ok(take b)
@@ -187,6 +187,6 @@ fn call_answer_with_expiry(take waiter: CallWaiter, stream: Bytes, p: u64,
 fn encode_runner_reply(o: Outcome) -> Result[Bytes, store.Error] {
     let co: std.codec.Codec[Outcome] = std.codec.of()
     let mut b: Bytes = list.with_capacity(wire_done_size(o) - DONE_POSITION_BYTES)
-    std.codec.encode(co, o, mut b) ?=> |_| Limit(Value)
+    std.codec.encode(co, mut b, o) ?=> |_| Limit(Value)
     Ok(take b)
 }

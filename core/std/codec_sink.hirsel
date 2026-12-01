@@ -3,7 +3,7 @@ pub opaque scoped type Sink {
     emit: scoped fn(u64, scoped fn(mut Bytes))
 }
 
-pub fn append[T](e: StaticFn[fn(T, Sink) -> Result[(), codec.EncodeError]], x: T, mut out: Bytes) ->
+pub fn append[T](e: StaticFn[fn(T, Sink) -> Result[(), codec.EncodeError]], mut out: Bytes, x: T) ->
     Result[(), codec.EncodeError] {
     let s = Sink(emit: scoped fn(_n: u64, write: scoped fn(mut Bytes)) {
         write(mut out)
@@ -19,7 +19,7 @@ pub fn checked_count(n: u64) -> Result[u32, codec.EncodeError] {
     Ok(int.truncate(n))
 }
 
-pub fn put_count(n: u64, mut out: Bytes) -> Result[(), codec.EncodeError] {
+pub fn put_count(mut out: Bytes, n: u64) -> Result[(), codec.EncodeError] {
     let mut bits = checked_count(n)?
     list.fill(mut out, 4, 0u8)
     let end = list.len(out)
@@ -30,7 +30,7 @@ pub fn put_count(n: u64, mut out: Bytes) -> Result[(), codec.EncodeError] {
     Ok(())
 }
 
-pub fn append_octets(xs: Bytes, mut out: Bytes) {
+pub fn append_octets(mut out: Bytes, xs: Bytes) {
     let n = list.len(xs)
     let mut i: u64 = 0
     while i < n {
@@ -55,73 +55,73 @@ pub fn unit(x: (), s: Sink) {}
 
 pub fn write_bool(x: bool, s: Sink) {
     (s.emit)(1, scoped fn(mut b: Bytes) {
-        codec.put_bool(x, mut b)
+        codec.put_bool(mut b, x)
     })
 }
 
 pub fn write_char(x: char, s: Sink) {
     (s.emit)(4, scoped fn(mut b: Bytes) {
-        codec.put_char(x, mut b)
+        codec.put_char(mut b, x)
     })
 }
 
 pub fn write_u8(x: u8, s: Sink) {
     (s.emit)(1, scoped fn(mut b: Bytes) {
-        codec.put_u8(x, mut b)
+        codec.put_u8(mut b, x)
     })
 }
 
 pub fn write_u16(x: u16, s: Sink) {
     (s.emit)(2, scoped fn(mut b: Bytes) {
-        codec.put_u16(x, mut b)
+        codec.put_u16(mut b, x)
     })
 }
 
 pub fn write_u32(x: u32, s: Sink) {
     (s.emit)(4, scoped fn(mut b: Bytes) {
-        codec.put_u32(x, mut b)
+        codec.put_u32(mut b, x)
     })
 }
 
 pub fn write_u64(x: u64, s: Sink) {
     (s.emit)(8, scoped fn(mut b: Bytes) {
-        codec.put_u64(x, mut b)
+        codec.put_u64(mut b, x)
     })
 }
 
 pub fn write_i8(x: i8, s: Sink) {
     (s.emit)(1, scoped fn(mut b: Bytes) {
-        codec.put_i8(x, mut b)
+        codec.put_i8(mut b, x)
     })
 }
 
 pub fn write_i16(x: i16, s: Sink) {
     (s.emit)(2, scoped fn(mut b: Bytes) {
-        codec.put_i16(x, mut b)
+        codec.put_i16(mut b, x)
     })
 }
 
 pub fn write_i32(x: i32, s: Sink) {
     (s.emit)(4, scoped fn(mut b: Bytes) {
-        codec.put_i32(x, mut b)
+        codec.put_i32(mut b, x)
     })
 }
 
 pub fn write_i64(x: i64, s: Sink) {
     (s.emit)(8, scoped fn(mut b: Bytes) {
-        codec.put_i64(x, mut b)
+        codec.put_i64(mut b, x)
     })
 }
 
 pub fn write_f32(x: f32, s: Sink) {
     (s.emit)(4, scoped fn(mut b: Bytes) {
-        codec.put_f32(x, mut b)
+        codec.put_f32(mut b, x)
     })
 }
 
 pub fn write_f64(x: f64, s: Sink) {
     (s.emit)(8, scoped fn(mut b: Bytes) {
-        codec.put_f64(x, mut b)
+        codec.put_f64(mut b, x)
     })
 }
 
@@ -138,7 +138,7 @@ pub fn write_bytes(xs: Bytes, out: Sink) -> Result[(), codec.EncodeError] {
     let n = checked_count(list.len(xs))?
     write_u32(n, out)
     (out.emit)(list.len(xs), scoped fn(mut b: Bytes) {
-        append_octets(xs, mut b)
+        append_octets(mut b, xs)
     })
     Ok(())
 }
@@ -159,8 +159,8 @@ pub fn count[T](e: StaticFn[fn(T, Sink) -> Result[(), codec.EncodeError]], x: T)
     Ok(size)
 }
 
-pub fn append_bounded[T](e: StaticFn[fn(T, Sink) -> Result[(), codec.EncodeError]], x: T,
-    mut out: Bytes, max: u64) -> Result[(), codec.BoundedEncodeError] {
+pub fn append_bounded[T](e: StaticFn[fn(T, Sink) -> Result[(), codec.EncodeError]], mut out: Bytes,
+    x: T, max: u64) -> Result[(), codec.BoundedEncodeError] {
     let n = match count(e, x) {
         Ok(size) => size,
         Error(err) => return Error(Unencodable(take err))
@@ -168,7 +168,7 @@ pub fn append_bounded[T](e: StaticFn[fn(T, Sink) -> Result[(), codec.EncodeError
     if n > max || n > list.capacity(out) - list.len(out) {
         return Error(InsufficientSpace(n))
     }
-    match append(e, x, mut out) {
+    match append(e, mut out, x) {
         Ok(()) => Ok(()),
         Error(err) => Error(Unencodable(take err))
     }

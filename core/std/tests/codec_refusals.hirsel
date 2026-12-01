@@ -14,10 +14,10 @@ fn value_determined() -> bool {
     let mut a: Bytes = list.with_capacity(16)
     let mut b: Bytes = list.with_capacity(32)
     let left = bound bytes 0 {
-        codec.encode(c, "long", mut a)
+        codec.encode(c, mut a, "long")
     }
     let right = bound bytes 0 {
-        codec.encode(c, "long", mut b)
+        codec.encode(c, mut b, "long")
     }
     match (left, right) {
         (Ok(Ok(())), Ok(Ok(()))) => a == b && a == b"\x04\x00\x00\x00long",

@@ -3,7 +3,7 @@ pub opaque scoped type Sink {
     word: scoped fn(u64, u8)
 }
 
-pub fn append[T](walk: StaticFn[fn(T, Sink)], x: T, mut out: Bytes) {
+pub fn append[T](walk: StaticFn[fn(T, Sink)], mut out: Bytes, x: T) {
     let s = Sink(word: scoped fn(bits: u64, width: u8) {
         match width {
             1u8 => {

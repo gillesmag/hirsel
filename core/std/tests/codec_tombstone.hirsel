@@ -12,7 +12,7 @@ type DSelfCut: codec = Leaf(u64) | removed Old(List[DSelfCut])
 
 fn bytes_of[T](c: codec.Codec[T], x: T) -> Bytes {
     let mut out: Bytes = list.new()
-    result.unwrap(codec.encode(c, x, mut out))
+    result.unwrap(codec.encode(c, mut out, x))
     take out
 }
 

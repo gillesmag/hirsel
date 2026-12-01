@@ -1,4 +1,3 @@
-
 // The native twin of a compute instance. The host sends the wire cap and the
 // byte and step limits, then each frame of one trace: its export ID, its
 // length and its unchanged argument frame. `main` answers one record per
@@ -8,18 +7,18 @@
 // detail word. A failure that ends the process leaves its frame without a
 // record. Only `main` owns the transport capabilities.
 fn returned(kind: u32, detail: u64, output: Bytes, mut header: Bytes) {
-    std.codec.put_u32(kind, mut header)
+    std.codec.put_u32(mut header, kind)
     if kind == 0 {
-        std.codec.put_u64(list.len(output), mut header)
+        std.codec.put_u64(mut header, list.len(output))
     } else if kind != 5 {
-        std.codec.put_u64(detail, mut header)
+        std.codec.put_u64(mut header, detail)
     }
 }
 
 fn stopped(cause: u32, mut header: Bytes) {
-    std.codec.put_u32(2, mut header)
-    std.codec.put_u32(cause, mut header)
-    std.codec.put_u32(0, mut header)
+    std.codec.put_u32(mut header, 2)
+    std.codec.put_u32(mut header, cause)
+    std.codec.put_u32(mut header, 0)
 }
 
 fn cause_kind(cause: Cause) -> u32 {

@@ -81,7 +81,7 @@ pub fn exchange_oidc(reader: store.Reader, snap: store.Snapshot, t: Tables, stat
     limits.waiters_max = 1
     let pool = std.http_client.pool(n, clock, tasks, take trust, limits) ?=> |_| Unavailable
     let mut body: Bytes = list.new()
-    let head = std.http_client.fetch_all(std.http_client.handle(pool), request, mut body,
+    let head = std.http_client.fetch_all(std.http_client.handle(pool), mut body, request,
         deadline_ns) ?=> |_| Unavailable
     if std.http_client.status(head) != 200 {
         return Error(Rejected)

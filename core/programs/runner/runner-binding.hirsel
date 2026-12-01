@@ -162,7 +162,7 @@ pub fn send_frame(mut output: WriteHalf, body: Bytes, maximum: u64, until: Until
         return false
     }
     let mut header: Bytes = list.new()
-    std.codec.put_u32(int.narrow(list.len(body)), mut header)
+    std.codec.put_u32(mut header, int.narrow(list.len(body)))
     let mut offset = 0u64
     while offset < 4u64 + list.len(body) {
         match host.send_pair(mut output, list.slice(header, std.order.min(offset, 4u64), 4u64),
@@ -397,8 +397,8 @@ fn emit_embed_tag(tag: u8) {
 fn emit_embed_capacity(cap: Capacity) {
     let mut out: Bytes = list.with_capacity(17u64)
     list.push(mut out, 4u8)
-    std.codec.put_u64(cap.requested, mut out)
-    std.codec.put_u64(cap.available, mut out)
+    std.codec.put_u64(mut out, cap.requested)
+    std.codec.put_u64(mut out, cap.available)
     let _ = launch_emit(out)
 }
 
@@ -438,7 +438,7 @@ fn embed_on_ready(launch: LaunchEnv, max_frame: u64) {
     if launch.embedded {
         let mut out: Bytes = list.with_capacity(9u64)
         list.push(mut out, 2u8)
-        std.codec.put_u64(max_frame, mut out)
+        std.codec.put_u64(mut out, max_frame)
         let _ = launch_emit(out)
     }
 }

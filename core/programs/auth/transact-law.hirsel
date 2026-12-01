@@ -40,7 +40,7 @@ fn call_protected(d: Drive, issuer: u8, subject: Bytes, n: u64, remove: bool) ->
     let key = result.unwrap(runner.transact_key(code.describe(use_session), Recovered,
         std.codec.of_bool(), reply_codec))
     let mut arg: Bytes = list.new()
-    result.unwrap(std.codec.encode(std.codec.of_bool(), remove, mut arg))
+    result.unwrap(std.codec.encode(std.codec.of_bool(), mut arg, remove))
     let (to, from): (Sender[runner.WireEvent], Receiver[runner.WireEvent]) = channel.new(1)
     let req = runner.head_request(store.Caller(issuer, subject: clone(subject)), store.StreamId(
         t: d.birth, n), 0, take key, take arg, runner.wire_port(take to))

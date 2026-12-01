@@ -49,7 +49,7 @@ fn transmit(mut h: HostLinks, dst: u64, take body: Body) -> Result[(), LinkError
     let co: std.codec.Codec[Envelope] = std.codec.of()
     let msg = Envelope(node: h.local.node, incarnation: h.local.incarnation, body: take body)
     let mut raw: Bytes = list.new()
-    std.codec.encode(co, msg, mut raw) ?=> |_| BadFrame
+    std.codec.encode(co, mut raw, msg) ?=> |_| BadFrame
     let framed = quic.framed_from(quic.payload_whole(shared.new(take raw)))
     quic.send_datagram(mut h.ep, link.handle, take framed, quic.Priority(urgency: 0, then_high: 0,
         order: 0, then: 0), quic.DatagramTag(owner: dst, tag: 0)) ?=> |e| Transport(e)
@@ -94,7 +94,7 @@ pub fn place_send_to(mut h: HostLinks, dst: u64, incarnation: u64, nonce: u64,
     }
     let place_codec: std.codec.Codec[PlaceWire] = std.codec.of()
     let mut raw: Bytes = list.new()
-    std.codec.encode(place_codec, msg, mut raw) ?=> |_| BadFrame
+    std.codec.encode(place_codec, mut raw, msg) ?=> |_| BadFrame
     if list.len(raw) > RPC_BODY_MAX {
         return Error(BadFrame)
     }

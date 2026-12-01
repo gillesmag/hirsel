@@ -64,13 +64,13 @@ fn owner_of(k: u64) -> Result[String, Capacity] {
 fn run[T](c: std.codec.Codec[T], xs: T, mode: u64, r: u64, check: fn(T) -> u64) -> Result[u64,
     BenchError] {
     let mut out: Bytes = list.new()
-    std.codec.encode(c, xs, mut out) ?=> Encode
+    std.codec.encode(c, mut out, xs) ?=> Encode
     let mut sum: u64 = list.len(out)
     let mut i: u64 = 0
     while i < r {
         if mode == 1 {
             list.clear(mut out)
-            std.codec.encode(c, xs, mut out) ?=> Encode
+            std.codec.encode(c, mut out, xs) ?=> Encode
             sum += list.len(out)
         } else if mode == 2 {
             match std.codec.decode(c, out) {
