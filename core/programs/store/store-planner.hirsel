@@ -628,7 +628,7 @@ fn writer_state_bytes() -> u64 {
     // The five empty pages at genesis are the collection, stream and catalog
     // roots, the empty collection child and the pack-list root.
     // The inline Db and the provider's file bookkeeping take no allocations.
-    let page = option.unwrap(charge.counted(bytes[std.page.Page]))
+    let page = option.unwrap(charge.counted(bytes[page_layout.Page]))
     // An empty format-3 image consists of its 24-byte header.
     let image = option.unwrap(charge.seq(bytes[u8], 24))
     5 * (page + image) + option.unwrap(charge.seq(bytes[pages.Head], 4))

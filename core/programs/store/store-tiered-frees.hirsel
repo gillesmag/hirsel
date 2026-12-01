@@ -5,8 +5,8 @@ pub type DeferredFree: shareable + send {
 
 pub fn deferred_free_value(row: DeferredFree) -> Bytes {
     let (tag, take payload): (u8, Bytes) = match row.target {
-        TieredPage(ptr) => (0, std.page.encode_ptr(ptr)),
-        TieredBlob(reference) => (1, std.page.encode_ref(reference)),
+        TieredPage(ptr) => (0, page_layout.encode_ptr(ptr)),
+        TieredBlob(reference) => (1, page_layout.encode_ref(reference)),
     }
     let mut value: Bytes = list.with_capacity(5 + list.len(payload))
     list.push(mut value, tag)
@@ -15,10 +15,10 @@ pub fn deferred_free_value(row: DeferredFree) -> Bytes {
     take value
 }
 
-pub fn deferred_free_entry(seq: u64, row: DeferredFree) -> std.page.Entry {
+pub fn deferred_free_entry(seq: u64, row: DeferredFree) -> page_layout.Entry {
     let mut key: Bytes = list.with_capacity(8)
     list.put_word_be(mut key, seq)
-    std.page.Entry(key: take key, cell: InlineValue(deferred_free_value(row)))
+    page_layout.Entry(key: take key, cell: InlineValue(deferred_free_value(row)))
 }
 
 pub fn decode_deferred_free(file: String, at: u64, key: Bytes, value: Bytes,
@@ -33,12 +33,12 @@ pub fn decode_deferred_free(file: String, at: u64, key: Bytes, value: Bytes,
     }
     let target: format.TieredTarget = match value[0u64] {
         0 if list.len(value) == 41 => {
-            let ptr = std.page.decode_ptr(list.slice(value, 5, 41)) ?=> |_| format.disk_fault(file,
+            let ptr = page_layout.decode_ptr(list.slice(value, 5, 41)) ?=> |_| format.disk_fault(file,
                 at, Malformed)
             TieredPage(ptr)
         },
         1 if list.len(value) == 47 => {
-            let reference = std.page.decode_ref(list.slice(value, 5, 47)) ?=> |_| format.disk_fault(
+            let reference = page_layout.decode_ref(list.slice(value, 5, 47)) ?=> |_| format.disk_fault(
                 file, at, Malformed)
             TieredBlob(reference)
         },
@@ -105,15 +105,15 @@ pub fn no_cut_queue() -> CutQueue {
 pub fn queued_free(value: Bytes) -> DeferredFree {
     let branch_id: u32 = list.word_le(value, 1)
     let target: format.TieredTarget = match value[0u64] {
-        0 => TieredPage(result.unwrap(std.page.decode_ptr(list.slice(value, 5, 41)))),
-        _ => TieredBlob(result.unwrap(std.page.decode_ref(list.slice(value, 5, 47)))),
+        0 => TieredPage(result.unwrap(page_layout.decode_ptr(list.slice(value, 5, 41)))),
+        _ => TieredBlob(result.unwrap(page_layout.decode_ref(list.slice(value, 5, 47)))),
     }
     DeferredFree(branch_id: branch_id, target: take target)
 }
 
 // Installed rewrites and drains are each in sequence order. Drains of new
 // rows cancel their insert, including children appended during this drain.
-pub fn edit_deferred_list(mut root: Arc[std.page.Page], first: u64, queue: CutQueue,
+pub fn edit_deferred_list(mut root: Arc[page_layout.Page], first: u64, queue: CutQueue,
     issued: core.Cell[u64]) -> Result[u64, types.Failure] {
     let Some(end) = int.checked_add(first, list.len(queue.added)) else {
         return Error(Limit(Ids))

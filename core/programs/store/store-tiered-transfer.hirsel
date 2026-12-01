@@ -78,14 +78,14 @@ fn stream_flush_chunk(mut db: Db, mut builder: transfer.StreamBuilder,
 }
 
 fn stream_push_row(mut db: Db, mut builder: transfer.StreamBuilder, mut collections: pages.PageTree,
-    take row: std.page.Row) -> Result[(), Error] waits {
+    take row: page_layout.Row) -> Result[(), Error] waits {
     let key_len = list.len(row.key)
     let val_len = list.len(row.value)
     let width = transfer.stream_leaf_row_width(key_len, val_len, builder.inline)
     let mut fits = true
     let mut next_prefix = key_len
     if list.len(builder.leaf_rows) != 0 {
-        next_prefix = std.page.common_prefix(builder.leaf_rows[0u64].key, row.key)
+        next_prefix = page_layout.common_prefix(builder.leaf_rows[0u64].key, row.key)
         fits = transfer.stream_compressed(builder.leaf_sum + width, list.len(builder.leaf_rows) + 1,
             next_prefix) <= 4096
     }
@@ -172,7 +172,7 @@ fn build_tiered_import_pass2(mut db: Db, d: Dir, ranges: List[transfer.ImportedR
             let row_charge = txn.entry(key, encoded)
             let suffix = deploy_result(failure_result_from_rep(types.copied(list.slice(key, 4,
                 list.len(key)))))?
-            deploy_result(stream_push_row(mut db, mut builder, mut collections, std.page.Row(
+            deploy_result(stream_push_row(mut db, mut builder, mut collections, page_layout.Row(
                 key: take suffix, value: take encoded, charge: row_charge)))?
         }
         if std.check.finish(digest) != target.digest {

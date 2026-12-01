@@ -7,7 +7,7 @@ pub fn manifest_limit(l: types.LimitsRep) -> u64 {
     MANIFEST_FIXED_BYTES + l.meta
 }
 
-pub const PAGE_LIMIT: u64 = std.page.PAGE_MAX
+pub const PAGE_LIMIT: u64 = page_layout.PAGE_MAX
 
 pub const BLOB_LIMIT: u64 = types.VALUE_LIMIT + bytes[u64]
 
@@ -493,10 +493,10 @@ pub fn index_pack_frames(path: String, ctx: format.DiskContext, pack: pages.Page
 
 // A zero child stamp is either an empty collection or an edge owned by the
 // Tiered descriptor. Neither creates an incoming edge in PageLocations.
-pub type ReadFrame = ReadPage(std.page.Image, List[u64], List[u64]) | ReadBlob(Bytes)
+pub type ReadFrame = ReadPage(page_layout.Image, List[u64], List[u64]) | ReadBlob(Bytes)
 
 pub type PageGraph {
-    stamps: Map[u64, std.page.PagePtr],
+    stamps: Map[u64, page_layout.PagePtr],
     frames: Map[u64, ReadFrame],
     postorder: List[u64]
 }
@@ -511,12 +511,12 @@ pub fn graph_add(mut graph: PageGraph, stamp: u64, take frame: ReadFrame) -> Res
 }
 
 fn resolve_blob(packs: Map[u64, LoadedPack], inventory: RecoveryInventory, settled: SettledPacks,
-    reference: std.page.BlobRef, mut pending: List[std.page.BlobRef], mut graph: PageGraph) ->
+    reference: page_layout.BlobRef, mut pending: List[page_layout.BlobRef], mut graph: PageGraph) ->
     Result[(), types.Failure] {
     let path = types.capacity(disk_path("p-", reference.pack, ""))?
     let Some(pack) = map.get(packs, reference.pack) else {
         let width = 8 + reference.len
-        let loc = std.page.PagePtr(pack: reference.pack, offset: reference.offset,
+        let loc = page_layout.PagePtr(pack: reference.pack, offset: reference.offset,
             len: int.truncate(width), checksum: reference.checksum, stamp: reference.stamp)
         let class = match map.get(inventory.packs, reference.pack) {
             Some(row) if row.class == 4 => 4u8,
@@ -536,10 +536,10 @@ fn resolve_blob(packs: Map[u64, LoadedPack], inventory: RecoveryInventory, settl
     resolve_blob_frame(path, pack, reference, mut graph)
 }
 
-pub fn resolve_blob_frame(path: String, pack: LoadedPack, reference: std.page.BlobRef,
+pub fn resolve_blob_frame(path: String, pack: LoadedPack, reference: page_layout.BlobRef,
     mut graph: PageGraph) -> Result[(), types.Failure] {
     let value = verified_blob_body(path, pack, reference)?
-    let loc = std.page.PagePtr(pack: reference.pack, offset: reference.offset, len: int.truncate(8 +
+    let loc = page_layout.PagePtr(pack: reference.pack, offset: reference.offset, len: int.truncate(8 +
         reference.len), checksum: reference.checksum, stamp: reference.stamp)
     if !mark_reached(mut graph.stamps, path, loc)? {
         return Ok(())
@@ -547,7 +547,7 @@ pub fn resolve_blob_frame(path: String, pack: LoadedPack, reference: std.page.Bl
     graph_add(mut graph, loc.stamp, ReadBlob(take value))
 }
 
-pub fn verified_blob_body(path: String, pack: LoadedPack, reference: std.page.BlobRef) -> Result[
+pub fn verified_blob_body(path: String, pack: LoadedPack, reference: page_layout.BlobRef) -> Result[
     Bytes, types.Failure] {
     if pack.class != 1 && pack.class != 4 {
         return Error(format.disk_fault(path, reference.offset, Malformed))
@@ -582,7 +582,7 @@ pub scoped type SettledPacks {
 // frame's class, and the published record map must hold the frame at exactly
 // this place.
 fn settled_frame(inventory: RecoveryInventory, settled: SettledPacks, path: String,
-    ptr: std.page.PagePtr, class: u8, mut graph: PageGraph) -> Result[(), types.Failure] {
+    ptr: page_layout.PagePtr, class: u8, mut graph: PageGraph) -> Result[(), types.Failure] {
     if ptr.pack >= settled.below {
         return Error(format.disk_fault(path, ptr.offset, Dangling(ptr.stamp)))
     }
@@ -608,7 +608,7 @@ pub scoped type RecoveryInventory {
     allow_tiered: bool
 }
 
-pub fn validate_cold_root(inventory: RecoveryInventory, ptr: std.page.PagePtr) -> Result[(),
+pub fn validate_cold_root(inventory: RecoveryInventory, ptr: page_layout.PagePtr) -> Result[(),
     types.Failure] {
     if ptr.stamp == 0 {
         return Ok(())
@@ -626,9 +626,9 @@ pub fn validate_cold_root(inventory: RecoveryInventory, ptr: std.page.PagePtr) -
 }
 
 fn resolve_data_page(packs: Map[u64, LoadedPack], inventory: RecoveryInventory,
-    settled: SettledPacks, ptr: std.page.PagePtr, domain: std.page.Domain, expected_level: Option[
-    u8], collect_cold: bool, mut cold_roots: List[std.page.PagePtr], mut pending: List[
-    std.page.BlobRef], mut graph: PageGraph) -> Result[(), types.Failure] {
+    settled: SettledPacks, ptr: page_layout.PagePtr, domain: page_layout.Domain, expected_level: Option[
+    u8], collect_cold: bool, mut cold_roots: List[page_layout.PagePtr], mut pending: List[
+    page_layout.BlobRef], mut graph: PageGraph) -> Result[(), types.Failure] {
     if ptr.stamp == 0 {
         return Ok(())
     }
@@ -650,11 +650,11 @@ fn resolve_data_page(packs: Map[u64, LoadedPack], inventory: RecoveryInventory,
     if !mark_reached(mut graph.stamps, path, ptr)? {
         let existing = map.get(graph.frames, ptr.stamp)
         if let Some(ReadPage(image, _, _)) = existing {
-            if std.page.key_domain(image) != domain {
+            if page_layout.key_domain(image) != domain {
                 return Error(format.disk_fault(path, ptr.offset, Malformed))
             }
             if let Some(wanted) = expected_level {
-                if std.page.level(image) != wanted {
+                if page_layout.level(image) != wanted {
                     return Error(format.disk_fault(path, ptr.offset, Malformed))
                 }
             }
@@ -664,7 +664,7 @@ fn resolve_data_page(packs: Map[u64, LoadedPack], inventory: RecoveryInventory,
     }
     let image = decode_manifest_page(path, ptr.offset, types.copied(payload)?, domain,
         inventory.allow_tiered)?
-    let height = std.page.level(image)
+    let height = page_layout.level(image)
     if let Some(wanted) = expected_level {
         if height != wanted {
             return Error(format.disk_fault(path, ptr.offset, Malformed))
@@ -672,13 +672,13 @@ fn resolve_data_page(packs: Map[u64, LoadedPack], inventory: RecoveryInventory,
     }
     let mut kids: List[u64] = list.new()
     let mut blobs: List[u64] = list.new()
-    for slot in 0u64 .. std.page.count(image) {
-        match std.page.owning_edge(image, slot) {
+    for slot in 0u64 .. page_layout.count(image) {
+        match page_layout.owning_edge(image, slot) {
             Some(PageEdge(child)) => {
                 if child.stamp != 0 {
                     format.page_edge_order(path, ptr, child)?
                 }
-                if let Some(_) = std.page.tiered_root_at(image, slot) {
+                if let Some(_) = page_layout.tiered_root_at(image, slot) {
                     validate_cold_root(inventory, child)?
                     if collect_cold && child.stamp != 0 {
                         types.capacity(list.try_reserve(mut cold_roots, 1))?
@@ -708,7 +708,7 @@ fn resolve_data_page(packs: Map[u64, LoadedPack], inventory: RecoveryInventory,
 
 pub fn resolve_data_roots(packs: Map[u64, LoadedPack], inventory: RecoveryInventory,
     settled: SettledPacks, roots: pages.LocatedRoots, collect_cold: bool, mut cold_roots: List[
-    std.page.PagePtr], mut pending: List[std.page.BlobRef], mut graph: PageGraph) -> Result[(),
+    page_layout.PagePtr], mut pending: List[page_layout.BlobRef], mut graph: PageGraph) -> Result[(),
     types.Failure] {
     resolve_data_page(packs, inventory, settled, roots.collections, CollectionMap, None,
         collect_cold, mut cold_roots, mut pending, mut graph)?

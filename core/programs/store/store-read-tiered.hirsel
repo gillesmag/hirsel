@@ -23,7 +23,7 @@ fn read_tiered_point_witnessed[R](take backend: pager.TieredPageBackend, packs: 
     if list.len(logical) < 4 {
         return decode_row(None)
     }
-    let Some((edge, descriptor)) = std.page.collection_slot(tree.root, list.slice(logical, 0,
+    let Some((edge, descriptor)) = page_layout.collection_slot(tree.root, list.slice(logical, 0,
         4)) else {
         return decode_row(None)
     }
@@ -177,7 +177,7 @@ pub fn tiered_snapshot_row[K, V, R: shareable + send](attempt: core.Cell[pager.T
         Ok(())
     }
     if let Some(primary) = view owner {
-        let Some((edge, descriptor)) = std.page.collection_slot(tree.root, list.slice(primary, 0,
+        let Some((edge, descriptor)) = page_layout.collection_slot(tree.root, list.slice(primary, 0,
             4)) else {
             return Error(Stale(decoder.table))
         }
@@ -197,7 +197,7 @@ pub fn tiered_snapshot_row[K, V, R: shareable + send](attempt: core.Cell[pager.T
 
 pub fn read_tiered_scan[K, V, R: shareable + send](source: pager.TieredPageSource, witness: Option[
     ColdWitness], grant: Arc[pager.TieredReaderGrant], root: pager.TieredPinRoot,
-    tree: pages.PageTree, edge: std.page.Slot, descriptor: Bytes, collection: u32, take low: Bytes,
+    tree: pages.PageTree, edge: page_layout.Slot, descriptor: Bytes, collection: u32, take low: Bytes,
     take high: Bytes, reverse: bool, decoder: RowDecoder[K, R], decode: fn(R, u32, Bytes) -> Result[
     V, types.Failure]) -> Result[Option[(Bytes, (K, V))], types.Failure] waits {
     let (take start, take stop) = pager.tiered_scan_bounds(descriptor, collection, take low,
@@ -240,7 +240,7 @@ pub fn read_tiered_scan[K, V, R: shareable + send](source: pager.TieredPageSourc
 
 pub fn snapshot_scan_step[K, V, R: shareable + send](r: ReaderState, lease: Option[Arc[
     pages.CaptureLease]], tree: pages.PageTree, inventory: pages.TieredReadInventory, opened: u64,
-    branch: u32, edge: std.page.Slot, descriptor: Bytes, collection: u32, low: Bytes, high: Bytes,
+    branch: u32, edge: page_layout.Slot, descriptor: Bytes, collection: u32, low: Bytes, high: Bytes,
     previous_key: Option[Bytes], reverse: bool, decoder: RowDecoder[K, R], decode: fn(R, u32,
     Bytes) -> Result[V, types.Failure]) -> Result[Option[(Bytes, (K, V))], types.Failure] waits {
     let mut start = types.copied(low)?

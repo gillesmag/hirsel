@@ -8,34 +8,34 @@ fn test_l62_slots() -> Result[(), ()] {
     list.push(mut hi, 2u8)
     let mut value: Bytes = list.with_capacity(1025)
     list.fill(mut value, 1025, 106u8)
-    let blob_location = std.page.PagePtr(pack: 11, offset: 72, len: 1033, checksum: 101, stamp: 1)
-    let left = std.page.PagePtr(pack: 12, offset: 72, len: 72, checksum: 102, stamp: 2)
-    let right = std.page.PagePtr(pack: 12, offset: 160, len: 33, checksum: 103, stamp: 3)
-    let initial = std.page.BlobRef(stamp: 1, len: 1025, checksum: 101, pack: 0, offset: 0, body: 0)
-    let mut left_rows: List[std.page.Entry] = list.new()
-    list.push(mut left_rows, std.page.Entry(key: clone(lo), cell: BlobValue(initial)))
-    let left_image = result.unwrap(std.page.encode(left_rows, 0, 2, Collection))
-    let mut bodies: List[std.page.BlobSlot] = list.new()
+    let blob_location = page_layout.PagePtr(pack: 11, offset: 72, len: 1033, checksum: 101, stamp: 1)
+    let left = page_layout.PagePtr(pack: 12, offset: 72, len: 72, checksum: 102, stamp: 2)
+    let right = page_layout.PagePtr(pack: 12, offset: 160, len: 33, checksum: 103, stamp: 3)
+    let initial = page_layout.BlobRef(stamp: 1, len: 1025, checksum: 101, pack: 0, offset: 0, body: 0)
+    let mut left_rows: List[page_layout.Entry] = list.new()
+    list.push(mut left_rows, page_layout.Entry(key: clone(lo), cell: BlobValue(initial)))
+    let left_image = result.unwrap(page_layout.encode(left_rows, 0, 2, Collection))
+    let mut bodies: List[page_layout.BlobSlot] = list.new()
     list.push(mut bodies, HotBlob(arc.new(clone(value))))
-    let low = result.unwrap(std.page.attach(take left_image, list.new(), take bodies))
+    let low = result.unwrap(page_layout.attach(take left_image, list.new(), take bodies))
     let mut small: Bytes = list.new()
     list.push(mut small, 7u8)
-    let mut right_rows: List[std.page.Entry] = list.new()
-    list.push(mut right_rows, std.page.Entry(key: clone(hi), cell: InlineValue(take small)))
-    let right_image = result.unwrap(std.page.encode(right_rows, 0, 3, Collection))
-    let high = result.unwrap(std.page.attach(take right_image, list.new(), list.new()))
-    let mut branch_rows: List[std.page.Entry] = list.new()
-    list.push(mut branch_rows, std.page.Entry(key: list.new(), cell: Child(std.page.Branch(
-        child: std.page.unlocated(2), rows: 1, charge: 1102))))
-    list.push(mut branch_rows, std.page.Entry(key: clone(hi), cell: Child(std.page.Branch(
-        child: std.page.unlocated(3), rows: 1, charge: 78))))
-    let root_image = result.unwrap(std.page.encode(branch_rows, 1, 4, Collection))
-    let mut kids: List[std.page.Slot] = list.new()
+    let mut right_rows: List[page_layout.Entry] = list.new()
+    list.push(mut right_rows, page_layout.Entry(key: clone(hi), cell: InlineValue(take small)))
+    let right_image = result.unwrap(page_layout.encode(right_rows, 0, 3, Collection))
+    let high = result.unwrap(page_layout.attach(take right_image, list.new(), list.new()))
+    let mut branch_rows: List[page_layout.Entry] = list.new()
+    list.push(mut branch_rows, page_layout.Entry(key: list.new(), cell: Child(page_layout.Branch(
+        child: page_layout.unlocated(2), rows: 1, charge: 1102))))
+    list.push(mut branch_rows, page_layout.Entry(key: clone(hi), cell: Child(page_layout.Branch(
+        child: page_layout.unlocated(3), rows: 1, charge: 78))))
+    let root_image = result.unwrap(page_layout.encode(branch_rows, 1, 4, Collection))
+    let mut kids: List[page_layout.Slot] = list.new()
     list.push(mut kids, HotPage(arc.share(low)))
     list.push(mut kids, HotPage(take high))
-    let captured = result.unwrap(std.page.attach(take root_image, take kids, list.new()))
-    let locate: scoped[view] fn(u64) -> std.page.PagePtr = scoped fn(stamp: u64) ->
-        std.page.PagePtr {
+    let captured = result.unwrap(page_layout.attach(take root_image, take kids, list.new()))
+    let locate: scoped[view] fn(u64) -> page_layout.PagePtr = scoped fn(stamp: u64) ->
+        page_layout.PagePtr {
         match stamp {
             1 => blob_location,
             2 => left,
@@ -45,30 +45,30 @@ fn test_l62_slots() -> Result[(), ()] {
     }
     let cut = result.unwrap(failure_result_from_rep(pager.sealed_tiered_root(captured, locate)))
     let cut_leaf = result.unwrap(failure_result_from_rep(pager.sealed_tiered_root(low, locate)))
-    let expected = std.page.BlobRef(stamp: 1, len: 1025, checksum: 101, pack: 11, offset: 72,
+    let expected = page_layout.BlobRef(stamp: 1, len: 1025, checksum: 101, pack: 11, offset: 72,
         body: 0)
-    let Some(ColdPage(a)) = std.page.child_slot(cut, 0) else {
+    let Some(ColdPage(a)) = page_layout.child_slot(cut, 0) else {
         return Error(())
     }
-    let Some(ColdPage(b)) = std.page.child_slot(cut, 1) else {
+    let Some(ColdPage(b)) = page_layout.child_slot(cut, 1) else {
         return Error(())
     }
-    let Some(ColdBlob(c)) = std.page.blob_slot(cut_leaf, 0) else {
+    let Some(ColdBlob(c)) = page_layout.blob_slot(cut_leaf, 0) else {
         return Error(())
     }
-    if a != left || b != right || c != expected || std.page.totals(cut) != (2u64, 1180u64) {
+    if a != left || b != right || c != expected || page_layout.totals(cut) != (2u64, 1180u64) {
         return Error(())
     }
-    let Some(head) = std.page.child(captured, 0) else {
+    let Some(head) = page_layout.child(captured, 0) else {
         return Error(())
     }
-    let Some(retained) = std.page.body(head, 0) else {
+    let Some(retained) = page_layout.body(head, 0) else {
         return Error(())
     }
-    let Some(found) = std.page.lookup(captured, lo) else {
+    let Some(found) = page_layout.lookup(captured, lo) else {
         return Error(())
     }
-    if list.compare_bytes(retained, value) != Equal || found != value || std.page.rank(captured, hi,
+    if list.compare_bytes(retained, value) != Equal || found != value || page_layout.rank(captured, hi,
         true) != 2 {
         return Error(())
     }
@@ -141,7 +141,7 @@ fn l65_page_wire(child_pack: u64, bound_digest: u64) -> Bytes {
 }
 
 fn l65_check_page(owner: StoreId) -> Result[(), ()] {
-    let mut ptr = std.page.PagePtr(pack: 8, offset: 72, len: 80, checksum: 0xc3a9635c753cb40c,
+    let mut ptr = page_layout.PagePtr(pack: 8, offset: 72, len: 80, checksum: 0xc3a9635c753cb40c,
         stamp: 40)
     let raw = l65_page_wire(7, 0x37bed3f9c4f620ba)
     let cached = result.unwrap(failure_result_from_rep(manifest.read_tiered_frame("p-8",
@@ -149,11 +149,11 @@ fn l65_check_page(owner: StoreId) -> Result[(), ()] {
     let TieredImage(ready) = cached.payload else {
         return Error(())
     }
-    let Some(ColdPage(referring)) = std.page.child_slot(ready, 0) else {
+    let Some(ColdPage(referring)) = page_layout.child_slot(ready, 0) else {
         return Error(())
     }
     // Parent stamp 40 may name child stamp 41. Only locations order the edge.
-    if referring != std.page.PagePtr(pack: 7, offset: 72, len: 33, checksum: 333, stamp: 41) {
+    if referring != page_layout.PagePtr(pack: 7, offset: 72, len: 33, checksum: 333, stamp: 41) {
         return Error(())
     }
     ptr.checksum = 0xebf10455d6dc2bc3
@@ -169,7 +169,7 @@ fn l65_check_page(owner: StoreId) -> Result[(), ()] {
 @test
 fn test_l65_tiered_edges() -> Result[(), ()] {
     let owner = StoreId(hi: 3, lo: 4)
-    let reference = std.page.BlobRef(stamp: 2, len: 1025, checksum: 0x8234157262b2bd3d, pack: 7,
+    let reference = page_layout.BlobRef(stamp: 2, len: 1025, checksum: 0x8234157262b2bd3d, pack: 7,
         offset: 72, body: 0)
     // A range starting at 64, followed by the AP8 blob vector at offset 72.
     // Both checksums are frozen from libxxhash over the §2.1 and AP8 bytes.
@@ -205,7 +205,7 @@ fn test_l65_tiered_edges() -> Result[(), ()] {
     if !l65_wrong_edge(TieredBlob(wrong), cached) {
         return Error(())
     }
-    let wrong_kind = std.page.PagePtr(pack: 7, offset: 72, len: 1033, checksum: reference.checksum,
+    let wrong_kind = page_layout.PagePtr(pack: 7, offset: 72, len: 1033, checksum: reference.checksum,
         stamp: 2)
     if !l65_wrong_edge(TieredPage(wrong_kind), cached) {
         return Error(())
@@ -221,7 +221,7 @@ fn test_l65_tiered_edges() -> Result[(), ()] {
 }
 
 fn l84_page(offset: u64, direction: pager.TieredDirection) -> pager.TieredDemand {
-    pager.TieredDemand(target: TieredPage(std.page.PagePtr(pack: 7, offset: offset, len: 72,
+    pager.TieredDemand(target: TieredPage(page_layout.PagePtr(pack: 7, offset: offset, len: 72,
         checksum: 1, stamp: 2)), direction: direction)
 }
 
@@ -262,7 +262,7 @@ fn test_l84_bucket_window(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
         TieredForward).target, 500000, TieredForward))?
     let whole = failure_result_from_rep(pager.tiered_bucket_range("p-7", l84_page(72,
         TieredPoint).target, 50000, TieredPoint))?
-    let large_blob: format.TieredTarget = TieredBlob(std.page.BlobRef(stamp: 1, len: 300000,
+    let large_blob: format.TieredTarget = TieredBlob(page_layout.BlobRef(stamp: 1, len: 300000,
         checksum: 1, pack: 7, offset: 720, body: 0))
     let large = failure_result_from_rep(pager.tiered_bucket_range("p-7", large_blob, 500000,
         TieredForward))?
@@ -281,7 +281,7 @@ fn test_l84_bucket_window(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
 }
 
 fn l70_cache_target(stamp: u64) -> format.TieredTarget {
-    TieredBlob(std.page.BlobRef(stamp: stamp, len: 1025, checksum: 101, pack: 7, offset: 72 + 2048 *
+    TieredBlob(page_layout.BlobRef(stamp: stamp, len: 1025, checksum: 101, pack: 7, offset: 72 + 2048 *
         stamp, body: 0))
 }
 
@@ -448,7 +448,7 @@ fn l65_pager_exchange(requests: Sender[pager.TieredPagerMessage], ready: pager.T
         fail("L65: the pager read the wrong frame")
     }
     let mut misdirected: pager.TieredPagerTarget = clone(ready)
-    misdirected.edge = TieredPage(std.page.PagePtr(pack: 8, offset: 72, len: 80, checksum: 1,
+    misdirected.edge = TieredPage(page_layout.PagePtr(pack: 8, offset: 72, len: 80, checksum: 1,
         stamp: 40))
     match l65_ask_pager(requests, misdirected) {
         Error(Corrupt(Fault(offset: 72, why: Checksum, ..))) => (),
@@ -473,7 +473,7 @@ fn test_l65_pager_directory(d: Dir, tasks: Tasks) -> Result[(), Error] waits {
     let owner = StoreId(hi: 3, lo: 4)
     let inventory = pages.PagePack(foreign: None, class: 3, frames: 1, live: 80, payload_bytes: 196,
         index: 168)
-    let ptr = std.page.PagePtr(pack: 8, offset: 72, len: 80, checksum: 0xc3a9635c753cb40c,
+    let ptr = page_layout.PagePtr(pack: 8, offset: 72, len: 80, checksum: 0xc3a9635c753cb40c,
         stamp: 40)
     let demand = pager.TieredPagerTarget(edge: TieredPage(ptr), direction: TieredPoint,
         inventory: inventory, object: None, next_stamp: 42, deadline: 0)
@@ -610,7 +610,7 @@ fn test_l62_root_scoped_pins() -> Result[(), Error] {
         l70_cache_frame(4)))? || pins.retained != 2098 {
         fail("L62: the full partition evicted touched pins")
     }
-    let lost = std.page.BlobRef(stamp: 4, len: 1025, checksum: 0, pack: 7, offset: 8264, body: 0)
+    let lost = page_layout.BlobRef(stamp: 4, len: 1025, checksum: 0, pack: 7, offset: 8264, body: 0)
     let mut pending: Option[(format.TieredTarget, types.Failure)] = Some((TieredBlob(lost), Io(
         Closed)))
     txn.refresh_call_pins(mut pins, mut pending, old_root)
@@ -657,16 +657,16 @@ fn l68_collection_map_wire() -> Bytes {
 @test
 fn test_l68_lazy_collection_root() -> Result[(), Error] {
     let raw = l68_collection_map_wire()
-    let disk_image = failure_result_from_rep(pages.page_result(std.page.decode(clone(raw),
+    let disk_image = failure_result_from_rep(pages.page_result(page_layout.decode(clone(raw),
         CollectionMap)))?
-    let ptr = std.page.PagePtr(pack: 8, offset: 72, len: 80, checksum: 0xc3a9635c753cb40c,
+    let ptr = page_layout.PagePtr(pack: 8, offset: 72, len: 80, checksum: 0xc3a9635c753cb40c,
         stamp: 40)
-    let mut slots: List[std.page.Slot] = list.new()
+    let mut slots: List[page_layout.Slot] = list.new()
     list.push(mut slots, ColdPage(ptr))
-    let root = failure_result_from_rep(pages.page_result(std.page.attach(take disk_image,
+    let root = failure_result_from_rep(pages.page_result(page_layout.attach(take disk_image,
         take slots, list.new())))?
     let logical = failure_result_from_rep(catalog.prefix(9))?
-    let Some((ColdPage(found), descriptor)) = std.page.collection_slot(root, logical) else {
+    let Some((ColdPage(found), descriptor)) = page_layout.collection_slot(root, logical) else {
         fail("L68: lazy attach lost the table root's location")
     }
     let rows: u64 = list.word_le(descriptor, 36)
@@ -682,7 +682,7 @@ fn test_l68_lazy_collection_root() -> Result[(), Error] {
 }
 
 fn l68_page_pack(owner: StoreId, seq: u64, stamp: u64, payload_bytes: Bytes) -> Result[(Bytes,
-    std.page.PagePtr), Error] {
+    page_layout.PagePtr), Error] {
     let context = format.DiskContext(store: store_key_to_rep(owner), role: 3, seq: seq)
     let width: u32 = int.truncate(list.len(payload_bytes))
     let frame = failure_result_from_rep(types.capacity(format.disk_seal(context, 72, 0x0021, 1,
@@ -690,12 +690,12 @@ fn l68_page_pack(owner: StoreId, seq: u64, stamp: u64, payload_bytes: Bytes) -> 
     let mut pack_bytes = failure_result_from_rep(types.capacity(format.disk_header_bytes(context, 0,
         0)))?
     list.append(mut pack_bytes, frame)
-    Ok((take pack_bytes, std.page.PagePtr(pack: seq, offset: 72, len: width,
+    Ok((take pack_bytes, page_layout.PagePtr(pack: seq, offset: 72, len: width,
         checksum: std.check.xxh3(payload_bytes, 0, list.len(payload_bytes)), stamp: stamp)))
 }
 
 fn l68_write_page_pack(d: Dir, owner: StoreId, seq: u64, stamp: u64, payload_bytes: Bytes) ->
-    Result[std.page.PagePtr, Error] waits {
+    Result[page_layout.PagePtr, Error] waits {
     let (take pack_bytes, pointer) = l68_page_pack(owner, seq, stamp, payload_bytes)?
     failure_result_from_rep(manifest.disk_write_synced(d, failure_result_from_rep(
         manifest.paged_pack_path(seq))?, pack_bytes))?
@@ -703,18 +703,18 @@ fn l68_write_page_pack(d: Dir, owner: StoreId, seq: u64, stamp: u64, payload_byt
 }
 
 fn l68_inventory_wire(class_three_end: u64) -> Result[Bytes, Error] {
-    let mut records: List[std.page.Entry] = list.with_capacity(2)
+    let mut records: List[page_layout.Entry] = list.with_capacity(2)
     let cold = pages.PagePack(foreign: None, class: 3, frames: 1, live: 80, payload_bytes: 220,
         index: class_three_end)
     let warm = pages.PagePack(foreign: None, class: 0, frames: 1, live: 91, payload_bytes: 91,
         index: 0)
-    list.push(mut records, std.page.Entry(key: types.key_word(8), cell: InlineValue(
+    list.push(mut records, page_layout.Entry(key: types.key_word(8), cell: InlineValue(
         manifest.encode_pack_row(cold))))
-    list.push(mut records, std.page.Entry(key: types.key_word(9), cell: InlineValue(
+    list.push(mut records, page_layout.Entry(key: types.key_word(9), cell: InlineValue(
         manifest.encode_pack_row(warm))))
-    let image = failure_result_from_rep(pages.page_result(std.page.encode(records, 0, 101,
+    let image = failure_result_from_rep(pages.page_result(page_layout.encode(records, 0, 101,
         Unprefixed)))?
-    failure_result_from_rep(types.copied(std.page.payload(image)))
+    failure_result_from_rep(types.copied(page_layout.payload(image)))
 }
 
 @test
@@ -733,12 +733,12 @@ fn test_l68_lazy_directory_inventory(d: Dir) -> Result[(), Error] waits {
     // the Memory map and list pages.
     let verified = validate_directory_graph(fixtures, owner, clone(page_record), true)?
     let loaded = failure_result_from_rep(history.rebuild_page_store(take verified, None))?
-    let Some((ColdPage(ptr), row)) = std.page.collection_slot(loaded.holders[0u64].collections.root,
+    let Some((ColdPage(ptr), row)) = page_layout.collection_slot(loaded.holders[0u64].collections.root,
         failure_result_from_rep(catalog.prefix(9))?) else {
         fail("L68: recovery forced or discarded the Cold root")
     }
     let rows: u64 = list.word_le(row, 36)
-    if ptr != std.page.PagePtr(pack: 8, offset: 72, len: 80, checksum: 0xc3a9635c753cb40c,
+    if ptr != page_layout.PagePtr(pack: 8, offset: 72, len: 80, checksum: 0xc3a9635c753cb40c,
         stamp: 40) || rows != 1 {
         fail("L68: recovery did not preserve the root pointer and row count")
     }
@@ -766,13 +766,13 @@ fn l68_replay_base() -> Result[pager.JournalReplay, Error] {
     let mut raw = l68_collection_map_wire()
     list.set_word_le(mut raw, 69, 2u64)
     list.set_word_le(mut raw, 77, 172u64)
-    let image = failure_result_from_rep(pages.page_result(std.page.decode(take raw,
+    let image = failure_result_from_rep(pages.page_result(page_layout.decode(take raw,
         CollectionMap)))?
-    let mut slots: List[std.page.Slot] = list.new()
-    list.push(mut slots, ColdPage(std.page.PagePtr(pack: 8, offset: 72, len: 80,
+    let mut slots: List[page_layout.Slot] = list.new()
+    list.push(mut slots, ColdPage(page_layout.PagePtr(pack: 8, offset: 72, len: 80,
         checksum: 0xc3a9635c753cb40c, stamp: 40)))
     let mut roots = pages.empty_roots()
-    roots.collections.root = failure_result_from_rep(pages.page_result(std.page.attach(take image,
+    roots.collections.root = failure_result_from_rep(pages.page_result(page_layout.attach(take image,
         take slots, list.new())))?
     let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
     page_record.account_tiered = 172
@@ -792,7 +792,7 @@ fn l68_replay_put(branch_id: u32, head: u64, prior: u32, value: String) -> Resul
 
 fn l68_check_replay_root(tree: pages.PageTree, rows: u64, charge: u64, expected_value: String) ->
     Result[(), Error] {
-    let Some((ColdPage(ptr), descriptor)) = std.page.collection_slot(tree.root,
+    let Some((ColdPage(ptr), descriptor)) = page_layout.collection_slot(tree.root,
         failure_result_from_rep(catalog.prefix(9))?) else {
         fail("L68: replay forced the base page")
     }
@@ -881,7 +881,7 @@ fn test_l87_replay_fork_raises_stamp_counter() -> Result[(), Error] {
 }
 
 fn l68_object_pack(mut source: history.ObjectPackRead, owner: StoreId, seq: u64, stamp: u64,
-    payload_bytes: Bytes) -> Result[std.page.PagePtr, Error] waits {
+    payload_bytes: Bytes) -> Result[page_layout.PagePtr, Error] waits {
     let (take raw, ptr) = l68_page_pack(owner, seq, stamp, payload_bytes)?
     let mut object_bytes = take raw
     failure_result_from_rep(history.history_copy_header(mut object_bytes, format.DiskContext(
@@ -915,7 +915,7 @@ fn l68_bucket_restore(tasks: Tasks, model: BucketSim) -> Result[(), Error] waits
         true, None))?
     let loaded = failure_result_from_rep(history.rebuild_page_store(take verified, Some(
         view source.locator)))?
-    let Some((ColdPage(ptr), _)) = std.page.collection_slot(loaded.holders[0].collections.root,
+    let Some((ColdPage(ptr), _)) = page_layout.collection_slot(loaded.holders[0].collections.root,
         failure_result_from_rep(catalog.prefix(9))?) else {
         fail("L68: Bucket recovery did not preserve the Cold slot")
     }

@@ -4,7 +4,7 @@
 pub type ResidentChunk {
     holder: u64,
     key: Bytes,
-    reference: std.page.BlobRef,
+    reference: page_layout.BlobRef,
     body: Arc[Bytes]
 }
 
@@ -13,17 +13,17 @@ pub type ResidentChunks {
     packs: Map[u64, ()]
 }
 
-fn resident_chunk_page(mut found: ResidentChunks, holder: u64, id: u32, page: Arc[std.page.Page],
+fn resident_chunk_page(mut found: ResidentChunks, holder: u64, id: u32, page: Arc[page_layout.Page],
     inventory: Option[Arc[pages.TieredReadInventory]], installed: manifest.PackDiskState) -> Result[
     (), types.Failure] {
-    let image = std.page.image_of(page)
-    for slot in 0u64 .. std.page.count(image) {
-        if std.page.level(image) != 0 {
-            resident_chunk_page(mut found, holder, id, option.unwrap(std.page.child(page, slot)),
+    let image = page_layout.image_of(page)
+    for slot in 0u64 .. page_layout.count(image) {
+        if page_layout.level(image) != 0 {
+            resident_chunk_page(mut found, holder, id, option.unwrap(page_layout.child(page, slot)),
                 inventory, installed)?
             continue
         }
-        let Some(BlobEdge(ref)) = std.page.owning_edge(image, slot) else {
+        let Some(BlobEdge(ref)) = page_layout.owning_edge(image, slot) else {
             continue
         }
         if ref.pack == 0 {
@@ -46,12 +46,12 @@ fn resident_chunk_page(mut found: ResidentChunks, holder: u64, id: u32, page: Ar
                 continue
             }
         }
-        let suffix = option.unwrap(std.page.key_at(image, slot))
+        let suffix = option.unwrap(page_layout.key_at(image, slot))
         let key = catalog.logical_key(id, suffix)?
         if !format.direct_chunk_key(key) {
             return Error(format.disk_fault("Blobs", ref.offset, Malformed))
         }
-        let body = option.unwrap(std.page.body(page, ref.body))
+        let body = option.unwrap(page_layout.body(page, ref.body))
         types.capacity(map.try_reserve(mut found.packs, 1))?
         types.capacity(list.try_reserve(mut found.rows, 1))?
         map.insert(mut found.packs, ref.pack, ())
@@ -63,37 +63,37 @@ fn resident_chunk_page(mut found: ResidentChunks, holder: u64, id: u32, page: Ar
 
 // Keep immutable class-4 edges on the promoted holder. Other holders still
 // own their Memory pages and their resident copies of the same chunks.
-pub fn adopt_residency_chunks(take page: Arc[std.page.Page], id: u32, inventory: Option[Arc[
+pub fn adopt_residency_chunks(take page: Arc[page_layout.Page], id: u32, inventory: Option[Arc[
     pages.TieredReadInventory]], installed: manifest.PackDiskState, mut next_stamp: u64) -> Result[
-    Arc[std.page.Page], types.Failure] {
+    Arc[page_layout.Page], types.Failure] {
     let mut found = ResidentChunks(rows: list.new(), packs: map.new())
     resident_chunk_page(mut found, 0, id, page, inventory, installed)?
     let mut root = take page
     let first = next_stamp
     for row in found.rows {
-        pages.page_result(std.page.insert_blob_ref(mut root, list.slice(row.key, 4, list.len(
-            row.key)), row.reference, None, first, mut next_stamp, fn(_ptr: std.page.PagePtr) ->
-            Result[Arc[std.page.Page], std.page.Error] {
+        pages.page_result(page_layout.insert_blob_ref(mut root, list.slice(row.key, 4, list.len(
+            row.key)), row.reference, None, first, mut next_stamp, fn(_ptr: page_layout.PagePtr) ->
+            Result[Arc[page_layout.Page], page_layout.Error] {
             Error(MalformedPage)
         }))?
     }
     Ok(take root)
 }
 
-fn resident_chunk_map(mut found: ResidentChunks, holder: u64, root: Arc[std.page.Page],
+fn resident_chunk_map(mut found: ResidentChunks, holder: u64, root: Arc[page_layout.Page],
     inventory: Option[Arc[pages.TieredReadInventory]], installed: manifest.PackDiskState) -> Result[
     (), types.Failure] {
-    let image = std.page.image_of(root)
-    for slot in 0u64 .. std.page.count(image) {
-        if std.page.level(image) != 0 {
-            resident_chunk_map(mut found, holder, option.unwrap(std.page.child(root, slot)),
+    let image = page_layout.image_of(root)
+    for slot in 0u64 .. page_layout.count(image) {
+        if page_layout.level(image) != 0 {
+            resident_chunk_map(mut found, holder, option.unwrap(page_layout.child(root, slot)),
                 inventory, installed)?
         } else {
-            let desc = pages.unwrap_collection_descriptor(std.page.value_at(root, slot))
+            let desc = pages.unwrap_collection_descriptor(page_layout.value_at(root, slot))
             if desc.kind == BlobsCollection && desc.residency != ResidentTiered {
-                let key = option.unwrap(std.page.key_at(image, slot))
+                let key = option.unwrap(page_layout.key_at(image, slot))
                 let collection: u32 = list.word_be(key, 0)
-                resident_chunk_page(mut found, holder, collection, option.unwrap(std.page.child(
+                resident_chunk_page(mut found, holder, collection, option.unwrap(page_layout.child(
                     root, slot)), inventory, installed)?
             }
         }
@@ -114,11 +114,11 @@ pub fn resident_chunks(roots: List[pages.Roots], installed: manifest.PackDiskSta
 // A selected PACK_INDEX prefix cannot acquire an edge behind its cursor.
 // Delisted historical bytes are copied from the Snapshot's immutable body.
 pub fn relocate_resident_chunks(found: ResidentChunks, installed: manifest.PackDiskState,
-    probes: Map[u64, TieredProbeCursor], retiring: List[u64], emitted: Map[u64, std.page.PagePtr],
+    probes: Map[u64, TieredProbeCursor], retiring: List[u64], emitted: Map[u64, page_layout.PagePtr],
     mut roots: List[pages.Roots], mut next_stamp: u64, mut next_pack: u64, mut written: List[
     TieredCutPack]) -> Result[bool, types.Failure] {
     let mut moved = false
-    let mut copies: Map[u64, std.page.BlobRef] = map.new()
+    let mut copies: Map[u64, page_layout.BlobRef] = map.new()
     let mut retired: Map[u64, ()] = map.new()
     for seq in retiring {
         types.capacity(map.try_reserve(mut retired, 1))?
@@ -141,8 +141,8 @@ pub fn relocate_resident_chunks(found: ResidentChunks, installed: manifest.PackD
                 continue
             }
         }
-        let prior: Option[std.page.BlobRef] = if let Some(ptr) = map.get(emitted, ref.stamp) {
-            Some(std.page.BlobRef(stamp: ptr.stamp, len: ref.len, checksum: ptr.checksum,
+        let prior: Option[page_layout.BlobRef] = if let Some(ptr) = map.get(emitted, ref.stamp) {
+            Some(page_layout.BlobRef(stamp: ptr.stamp, len: ref.len, checksum: ptr.checksum,
                 pack: ptr.pack, offset: ptr.offset, body: 0))
         } else {
             match map.get(copies, ref.stamp) {
@@ -161,10 +161,10 @@ pub fn relocate_resident_chunks(found: ResidentChunks, installed: manifest.PackD
                 types.capacity(list.try_reserve(mut frames, 1))?
                 list.push(mut frames, take frame)
                 let run = layout_tiered_packs(take frames, 4, next_pack, 0)?
-                let mut places: Map[u64, std.page.PagePtr] = map.new()
+                let mut places: Map[u64, page_layout.PagePtr] = map.new()
                 plan_tiered_run(take run, mut places, mut written)?
                 let ptr = tiered_child_place(places, next_stamp)
-                let fixed = std.page.BlobRef(stamp: ptr.stamp, len: list.len(row.body),
+                let fixed = page_layout.BlobRef(stamp: ptr.stamp, len: list.len(row.body),
                     checksum: ptr.checksum, pack: ptr.pack, offset: ptr.offset, body: 0)
                 next_stamp = catalog.stamp_after(next_stamp)?
                 next_pack = catalog.stamp_after(next_pack)?

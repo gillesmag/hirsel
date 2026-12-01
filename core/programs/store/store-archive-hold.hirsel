@@ -157,8 +157,8 @@ fn disk_start_selected(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: Arc
                 take validated))?
             // §13.8: a catalog with a Tiered collection opens only on a funded
             // plan, refused before the journal is read or a task is started.
-            if !tiered_open_funded(options) && (pages.holders_tiered(loaded.all) || std.page.count(
-                std.page.image_of(loaded.lists.deferred)) != 0) {
+            if !tiered_open_funded(options) && (pages.holders_tiered(loaded.all) || page_layout.count(
+                page_layout.image_of(loaded.lists.deferred)) != 0) {
                 return Error(Missing("cache_bytes"))
             }
             (take loaded, take prefix, take holds)
@@ -225,7 +225,7 @@ fn disk_start_selected(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: Arc
     let (resident_pages, pager_plan) = disk_allocation(scoped fn() -> Result[(u64, Option[
         pager.TieredPagerFunding]), Error] {
         let roots = failure_result_from_rep(types.capacity(pages.state_roots(state)))?
-        let plan = if pages.holders_tiered(roots) || std.page.count(std.page.image_of(
+        let plan = if pages.holders_tiered(roots) || page_layout.count(page_layout.image_of(
             loaded.lists.deferred)) != 0 {
             Some(writer_pager_funding(options))
         } else {

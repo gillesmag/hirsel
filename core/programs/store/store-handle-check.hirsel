@@ -9,14 +9,14 @@ pub fn catalog_key_handle(take key: Bytes) -> Result[Arc[Bytes], types.Failure] 
 // when the root is a branch or holds a BLOB cell, whose lookup reads more than
 // the root's bytes.
 pub fn catalog_page(catalog: pages.PageTree) -> Result[Arc[Bytes], types.Failure] {
-    let image = std.page.image_of(catalog.root)
-    if std.page.level(image) != 0 {
+    let image = page_layout.image_of(catalog.root)
+    if page_layout.level(image) != 0 {
         return Ok(arc.new(list.new()))
     }
-    if let Some(_) = std.page.body(catalog.root, 0) {
+    if let Some(_) = page_layout.body(catalog.root, 0) {
         return Ok(arc.new(list.new()))
     }
-    Ok(arc.new(types.copied(std.page.payload(image))?))
+    Ok(arc.new(types.copied(page_layout.payload(image))?))
 }
 
 // I3's catalog check. `page` is the catalog root page the handle was resolved
@@ -27,7 +27,7 @@ pub fn catalog_page(catalog: pages.PageTree) -> Result[Arc[Bytes], types.Failure
 // record is the one the handle saw, so the handle's flag answers.
 pub fn index_readable(roots: pages.Roots, key: Bytes, page: Bytes, id: u32, public: bool) -> Result[
     (), types.Failure] {
-    if std.page.payload(std.page.image_of(roots.catalog.root)) == page {
+    if page_layout.payload(page_layout.image_of(roots.catalog.root)) == page {
         if public {
             return Ok(())
         }
@@ -49,7 +49,7 @@ pub fn index_readable(roots: pages.Roots, key: Bytes, page: Bytes, id: u32, publ
 }
 
 pub fn readable(roots: pages.Roots, key: Bytes, page: Bytes, id: u32) -> Result[(), types.Failure] {
-    if std.page.payload(std.page.image_of(roots.catalog.root)) == page {
+    if page_layout.payload(page_layout.image_of(roots.catalog.root)) == page {
         return Ok(())
     }
     match pages.get_page_row(roots.catalog, key) {

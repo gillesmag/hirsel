@@ -1,5 +1,5 @@
 pub opaque type OpenClaimCursor {
-    rows: Option[std.page.Cursor]
+    rows: Option[page_layout.Cursor]
 }
 
 pub fn open_claim_cursor(db: Db) -> OpenClaimCursor {
@@ -8,7 +8,7 @@ pub fn open_claim_cursor(db: Db) -> OpenClaimCursor {
         None
     } else {
         let slot: u64 = int.widen(txn.CLAIM_OPEN)
-        Some(std.page.cursor_open(roots.keyed[slot].root, None, true, false))
+        Some(page_layout.cursor_open(roots.keyed[slot].root, None, true, false))
     })
 }
 
@@ -16,7 +16,7 @@ pub fn next_open_claim(mut cursor: OpenClaimCursor) -> Option[Bytes] {
     match cursor.rows {
         Some(mut rows) => {
             let no_prefix: Bytes = list.new()
-            match std.page.cursor_next_key(mut rows, no_prefix) {
+            match page_layout.cursor_next_key(mut rows, no_prefix) {
                 Some((take encoded, _)) => Some(take encoded),
                 None => None,
             }
@@ -93,10 +93,10 @@ fn check_keyed_open(db: Db, bound_op: scoped[view] fn(Bytes) -> bool) -> Result[
         return Ok((None, None))
     }
     let slot: u64 = int.widen(txn.KEYED_OPS)
-    let mut ops = std.page.cursor_open(roots.keyed[slot].root, None, true, false)
+    let mut ops = page_layout.cursor_open(roots.keyed[slot].root, None, true, false)
     let no_prefix: Bytes = list.new()
     let mut sampled: Option[u64] = None
-    while let Some((take encoded, _)) = std.page.cursor_next_key(mut ops, no_prefix) {
+    while let Some((take encoded, _)) = page_layout.cursor_next_key(mut ops, no_prefix) {
         let op = list.slice(encoded, 1, list.len(encoded))
         if bound_op(op) {
             continue

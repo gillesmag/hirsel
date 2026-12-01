@@ -23,20 +23,20 @@ fn compact_cold_table_of(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, 
     let id = failure_result_from_rep(catalog.prefix(rows.id))?
     let mut tree = pages.share_page_tree(pages.holder_heads(db.holders)[0u64].roots.collections)
     let (take root, take descriptor) = {
-        let Some((here, before)) = std.page.collection_entry(tree.root, id) else {
+        let Some((here, before)) = page_layout.collection_entry(tree.root, id) else {
             fail("L87 (b): the fixture has no table")
         }
         (arc.share(here), failure_result_from_rep(pages.rooted_collection_record(here,
             before[52u64], ResidentTiered))?)
     }
-    if std.page.level(std.page.image_of(root)) == 0 {
+    if page_layout.level(page_layout.image_of(root)) == 0 {
         fail("L87 (b): the fixture table must span more than one leaf")
     }
     let mut draw = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?
     let first = draw
-    failure_result_from_rep(pages.page_result(std.page.insert(mut tree.root, id, descriptor, Some(
+    failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, id, descriptor, Some(
         arc.share(root)), tree.inline, first, mut draw)))?
-    failure_result_from_rep(pages.page_result(std.page.install_tiered_root(mut tree.root, id,
+    failure_result_from_rep(pages.page_result(page_layout.install_tiered_root(mut tree.root, id,
         HotPage(take root), mut draw)))?
     pages.set_head_collection(mut db.holders, 0u64, take tree)
     pages.set_next_node(mut db.holders, draw - 1)
@@ -46,25 +46,25 @@ fn compact_cold_table_of(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, 
 }
 
 fn l88_probe_pack(d: Dir, owner: StoreId, seq: u64, first_stamp: u64, frame_count: u64) -> Result[(
-    pages.PagePack, std.page.PagePtr), Error] waits {
+    pages.PagePack, page_layout.PagePtr), Error] waits {
     let mut draft = failure_result_from_rep(pager.begin_tiered_pack(store_key_to_rep(owner), seq, 3,
         4096))?
-    let mut first = std.page.unlocated(0)
+    let mut first = page_layout.unlocated(0)
     for slot in 0u64 .. frame_count {
-        let mut rows: List[std.page.Entry] = list.with_capacity(1)
-        list.push(mut rows, std.page.Entry(key: types.key_word(slot), cell: InlineValue(
+        let mut rows: List[page_layout.Entry] = list.with_capacity(1)
+        list.push(mut rows, page_layout.Entry(key: types.key_word(slot), cell: InlineValue(
             types.key_word(slot))))
-        let image = failure_result_from_rep(pages.page_result(std.page.encode(rows, 0, first_stamp +
+        let image = failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0, first_stamp +
             slot, Collection)))?
-        let page = failure_result_from_rep(pages.page_result(std.page.attach(take image, list.new(),
+        let page = failure_result_from_rep(pages.page_result(page_layout.attach(take image, list.new(),
             list.new())))?
-        let width = std.page.sealed_size(std.page.image_of(page))
+        let width = page_layout.sealed_size(page_layout.image_of(page))
         let frame = manifest.PackFrame(stamp: first_stamp + slot, size: width, body: PageBody(
             take page))
         let key = failure_result_from_rep(catalog.logical_key(9, types.key_word(slot)))?
         let Some(ptr) = failure_result_from_rep(pager.add_tiered_pack_frame(mut draft, frame, 9,
-            key, fn(stamp: u64) -> std.page.PagePtr {
-            std.page.unlocated(stamp)
+            key, fn(stamp: u64) -> page_layout.PagePtr {
+            page_layout.unlocated(stamp)
         }))? else {
             fail("L88(f): the leaves must fit the fixture pack")
         }

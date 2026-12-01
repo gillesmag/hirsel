@@ -18,8 +18,8 @@ type HotBuild {
 // A source's share of W₀: its `row_bytes` + 8 × `rows` on main's head. A
 // source this call builds (a migrate target) is not on the head; its own
 // source was counted.
-fn hot_source_bytes(head: Arc[std.page.Page], id: u32) -> Result[u64, Error] {
-    let Some(raw) = std.page.lookup(head, failure_result_from_rep(catalog.prefix(id))?) else {
+fn hot_source_bytes(head: Arc[page_layout.Page], id: u32) -> Result[u64, Error] {
+    let Some(raw) = page_layout.lookup(head, failure_result_from_rep(catalog.prefix(id))?) else {
         return Ok(0u64)
     }
     let fields = pages.collection_descriptor(raw)
@@ -121,7 +121,7 @@ fn hot_reserve(mut db: Db, mut builder: transfer.StreamBuilder) -> Result[(), Er
 }
 
 fn hot_push(mut db: Db, mut builder: transfer.StreamBuilder, mut map: pages.PageTree,
-    take row: std.page.Row) -> Result[(), Error] waits {
+    take row: page_layout.Row) -> Result[(), Error] waits {
     hot_reserve(mut db, mut builder)?
     stream_push_row(mut db, mut builder, mut map, take row)
 }
@@ -208,21 +208,21 @@ fn hot_target(db: Db, map: pages.PageTree, id: u32, scratch_id: u32, kind: u8, n
 }
 
 // Sorts one run and settles its rows of one key by the target's rule.
-fn hot_settle(take pending: List[std.page.Row], keys: HotKeys, name: String) -> Result[List[
-    std.page.Row], Error] {
+fn hot_settle(take pending: List[page_layout.Row], keys: HotKeys, name: String) -> Result[List[
+    page_layout.Row], Error] {
     let mut rows = take pending
     failure_result_from_rep(maintenance.sort_bulk_rows(mut rows))?
-    let mut kept: List[std.page.Row] = list.new()
+    let mut kept: List[page_layout.Row] = list.new()
     failure_result_from_rep(types.capacity(list.try_reserve(mut kept, list.len(rows))))?
     for take row in take rows {
-        let std.page.Row(key: take key, value: take value, charge: charge) = take row
+        let page_layout.Row(key: take key, value: take value, charge: charge) = take row
         let n = list.len(kept)
         if n > 0 && kept[n - 1u64].key == key {
             let held = replace(mut kept[n - 1u64].value, list.new())
             kept[n - 1u64].value = hot_combine(keys, name, take held, value)?
             continue
         }
-        list.push(mut kept, std.page.Row(key: take key, value: take value, charge: charge))
+        list.push(mut kept, page_layout.Row(key: take key, value: take value, charge: charge))
     }
     Ok(take kept)
 }
@@ -230,7 +230,7 @@ fn hot_settle(take pending: List[std.page.Row], keys: HotKeys, name: String) -> 
 // Sorts one run and streams it into the target, or appends it to the
 // scratch runs once the build has turned to the merge.
 fn hot_run(mut db: Db, mut map: pages.PageTree, mut target: HotTarget, mut pending: List[
-    std.page.Row]) -> Result[(), Error] waits {
+    page_layout.Row]) -> Result[(), Error] waits {
     if list.len(pending) == 0 {
         return Ok(())
     }
@@ -265,11 +265,11 @@ fn hot_run(mut db: Db, mut map: pages.PageTree, mut target: HotTarget, mut pendi
     let mut scratch = scratch0
     let number = target.runs
     for take row in take rows {
-        let std.page.Row(key: take key, value: take value, charge: charge) = take row
+        let page_layout.Row(key: take key, value: take value, charge: charge) = take row
         let mut keyed: Bytes = list.with_capacity(4 + list.len(key))
         list.put_word_be(mut keyed, number)
         list.append(mut keyed, key)
-        hot_push(mut db, mut scratch, mut map, std.page.Row(key: take keyed, value: take value,
+        hot_push(mut db, mut scratch, mut map, page_layout.Row(key: take keyed, value: take value,
             charge: charge))?
     }
     target.scratch = Some(take scratch)
@@ -356,7 +356,7 @@ fn hot_emit(mut db: Db, mut map: pages.PageTree, id: u32, mut out: transfer.Stre
         },
         None => take key,
     }
-    hot_push(mut db, mut out, mut map, std.page.Row(key: take keyed, value: take value,
+    hot_push(mut db, mut out, mut map, page_layout.Row(key: take keyed, value: take value,
         charge: charge))
 }
 
@@ -484,7 +484,7 @@ fn hot_build_migrate(mut db: Db, mut work: HotBuild, mut plan: SchemaPlan,
     let target_prefix = failure_result_from_rep(catalog.prefix(job.to_id))?
     let mut target = hot_target(db, work.map, job.to_id, job.to_id + 1u32, 1u8, job.to_name,
         MigrateKeys)
-    let mut kept: List[std.page.Row] = list.new()
+    let mut kept: List[page_layout.Row] = list.new()
     let mut charge = 0u64
     // A source this call built (the middle of a chain A -> B -> C) is read
     // from the working map; any other from main's head (F1).
@@ -513,7 +513,7 @@ fn hot_build_migrate(mut db: Db, mut work: HotBuild, mut plan: SchemaPlan,
                 let row_charge = txn.entry(full, value)
                 charge = int.saturating_add(charge, row_charge + 8u64)
                 hot_grow(db, mut work, charge)?
-                list.push(mut kept, std.page.Row(key: take key, value: take value,
+                list.push(mut kept, page_layout.Row(key: take key, value: take value,
                     charge: row_charge))
                 if charge >= dirty {
                     hot_run(mut db, mut work.map, mut target, mut kept)?
@@ -577,7 +577,7 @@ fn hot_build_index(mut db: Db, mut work: HotBuild, mut plan: SchemaPlan,
     let low = failure_result_from_rep(catalog.prefix(record.owner))?
     let high = failure_result_from_rep(catalog.prefix(record.owner + 1u32))?
     let mut previous: Option[Bytes] = None
-    let mut kept: List[std.page.Row] = list.new()
+    let mut kept: List[page_layout.Row] = list.new()
     let mut charge = 0u64
     loop {
         let (take rows, done) = if from_work {
@@ -608,7 +608,7 @@ fn hot_build_index(mut db: Db, mut work: HotBuild, mut plan: SchemaPlan,
                 let row_charge = txn.entry(entry_key, value)
                 charge = int.saturating_add(charge, row_charge + 8u64)
                 hot_grow(db, mut work, charge)?
-                list.push(mut kept, std.page.Row(key: failure_result_from_rep(types.copied(
+                list.push(mut kept, page_layout.Row(key: failure_result_from_rep(types.copied(
                     list.slice(entry_key, 4, list.len(entry_key))))?, value: take value,
                     charge: row_charge))
                 if charge >= dirty {
@@ -631,7 +631,7 @@ fn hot_build_index(mut db: Db, mut work: HotBuild, mut plan: SchemaPlan,
     failure_result_from_rep(maintenance.put_index_record(mut plan.schema, job.catalog_key,
         published))?
     pages.set_next_node(mut db.holders, plan.schema.next_node)
-    if let Some(_) = std.page.collection_slot(plan.staged_map.root, failure_result_from_rep(
+    if let Some(_) = page_layout.collection_slot(plan.staged_map.root, failure_result_from_rep(
         catalog.prefix(record.id))?) {
         if !list.contains(plan.schema.superseded, record.id) {
             failure_result_from_rep(types.capacity(list.try_reserve(mut plan.schema.superseded,
@@ -681,7 +681,7 @@ fn hot_memory_index(mut db: Db, mut plan: SchemaPlan, take job: transfer.Deferre
     } else {
         false
     }
-    let mut extracted: List[std.page.Row] = list.new()
+    let mut extracted: List[page_layout.Row] = list.new()
     let mut workspace = plan.schema.live
     let mut read = 0u64
     loop {
@@ -707,10 +707,10 @@ fn hot_memory_index(mut db: Db, mut plan: SchemaPlan, take job: transfer.Deferre
     Ok(())
 }
 
-fn same_edge(a: std.page.Slot, b: std.page.Slot) -> bool {
+fn same_edge(a: page_layout.Slot, b: page_layout.Slot) -> bool {
     match a {
         HotPage(x) => match b {
-            HotPage(y) => std.page.stamp(std.page.image_of(x)) == std.page.stamp(std.page.image_of(
+            HotPage(y) => page_layout.stamp(page_layout.image_of(x)) == page_layout.stamp(page_layout.image_of(
                 y)),
             ColdPage(_) => false,
         },
@@ -722,31 +722,31 @@ fn same_edge(a: std.page.Slot, b: std.page.Slot) -> bool {
 }
 
 // Whether `key` has the same slot and descriptor in both maps.
-fn same_collection(a: Arc[std.page.Page], b: Arc[std.page.Page], key: Bytes) -> bool {
-    let Some((left, left_descriptor)) = std.page.collection_slot(a, key) else {
+fn same_collection(a: Arc[page_layout.Page], b: Arc[page_layout.Page], key: Bytes) -> bool {
+    let Some((left, left_descriptor)) = page_layout.collection_slot(a, key) else {
         return false
     }
-    let Some((right, right_descriptor)) = std.page.collection_slot(b, key) else {
+    let Some((right, right_descriptor)) = page_layout.collection_slot(b, key) else {
         return false
     }
     left_descriptor == right_descriptor && same_edge(left, right)
 }
 
 // Puts `from`'s entry for `key` into `tree` with its descriptor as it is.
-fn graft_collection(mut tree: pages.PageTree, from: Arc[std.page.Page], key: Bytes,
+fn graft_collection(mut tree: pages.PageTree, from: Arc[page_layout.Page], key: Bytes,
     private_from: u64, mut ids: u64) -> Result[(), Error] {
-    let Some((slot, descriptor)) = std.page.collection_slot(from, key) else {
+    let Some((slot, descriptor)) = page_layout.collection_slot(from, key) else {
         return Error(Missing("collection"))
     }
     let record = failure_result_from_rep(types.copied(descriptor))?
     match slot {
-        HotPage(child) => failure_result_from_rep(pages.page_result(std.page.insert(mut tree.root,
+        HotPage(child) => failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root,
             key, record, Some(arc.share(child)), tree.inline, private_from, mut ids))),
         ColdPage(ptr) => {
-            let stand_in = std.page.empty(0, ptr.stamp, Collection)
-            failure_result_from_rep(pages.page_result(std.page.insert(mut tree.root, key, record,
+            let stand_in = page_layout.empty(0, ptr.stamp, Collection)
+            failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, key, record,
                 Some(take stand_in), tree.inline, private_from, mut ids)))?
-            failure_result_from_rep(pages.page_result(std.page.install_tiered_root(mut tree.root,
+            failure_result_from_rep(pages.page_result(page_layout.install_tiered_root(mut tree.root,
                 key, ColdPage(ptr), mut ids)))
         },
     }
@@ -765,21 +765,21 @@ fn hot_graft(mut db: Db, mut plan: SchemaPlan, work: HotBuild) -> Result[(), Err
     let no_prefix: Bytes = list.new()
     let plan_root = arc.share(plan.schema.roots.collections.root)
     let staged = arc.share(plan.staged_map.root)
-    let mut changed = std.page.cursor_open(arc.share(plan_root), None, true, false)
-    while let Some((take key, _)) = std.page.cursor_next_key(mut changed, no_prefix) {
+    let mut changed = page_layout.cursor_open(arc.share(plan_root), None, true, false)
+    while let Some((take key, _)) = page_layout.cursor_next_key(mut changed, no_prefix) {
         if list.contains(work.built, list.word_be(key, 0)) || same_collection(plan_root, staged,
             key) {
             continue
         }
         graft_collection(mut h, plan_root, key, private_from, mut draw)?
     }
-    let mut before = std.page.cursor_open(arc.share(staged), None, true, false)
-    while let Some((take key, _)) = std.page.cursor_next_key(mut before, no_prefix) {
+    let mut before = page_layout.cursor_open(arc.share(staged), None, true, false)
+    while let Some((take key, _)) = page_layout.cursor_next_key(mut before, no_prefix) {
         let id: u32 = list.word_be(key, 0)
         if list.contains(work.built, id) {
             continue
         }
-        if let None = std.page.collection_slot(plan_root, key) {
+        if let None = page_layout.collection_slot(plan_root, key) {
             let _ = failure_result_from_rep(catalog.drop_collection(mut h, id, private_from,
                 mut draw))?
             failure_result_from_rep(transfer.discard_replayed_collection(mut h, id))?

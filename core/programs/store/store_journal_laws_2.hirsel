@@ -291,14 +291,14 @@ fn journal_test_fork_pack_lists(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     let mut db = open_funded(tasks, child, c, r, options)?
     law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
-    let mut values: List[std.page.Row] = list.with_capacity(12000)
+    let mut values: List[page_layout.Row] = list.with_capacity(12000)
     for key in 0u64 .. 12000 {
         let mut raw: Bytes = list.with_capacity(1030)
         failure_result_from_rep(types.capacity(format.le(mut raw, 0, 2)))?
         failure_result_from_rep(types.capacity(format.le(mut raw, 1024, 4)))?
         failure_result_from_rep(types.capacity(format.le(mut raw, key, 8)))?
         list.fill(mut raw, 1016, 0u8)
-        list.push(mut values, std.page.Row(key: types.key_word(key), value: take raw, charge: 1108))
+        list.push(mut values, page_layout.Row(key: types.key_word(key), value: take raw, charge: 1108))
     }
     pages.edit_head_collection_with_stamp(mut db.holders, 0, scoped fn(mut tree: pages.PageTree,
         mut stamp: u64) -> Result[(), Error] {
@@ -311,7 +311,7 @@ fn journal_test_fork_pack_lists(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     let page_record = failure_result_from_rep(manifest.disk_read_file(child, "MANIFEST",
         manifest.PAGE_MANIFEST_FILE_LIMIT))?
     let main_payload = manifest.MANIFEST_FIXED_BYTES + pages.branch_record_bytes("main")
-    if format.read_le(page_record, 76, 4) != main_payload || std.page.level(std.page.image_of(
+    if format.read_le(page_record, 76, 4) != main_payload || page_layout.level(page_layout.image_of(
         manifest.pack_lists(disk_state(db).packs).packs)) < 2 {
         return Error(Foreign)
     }
@@ -335,7 +335,7 @@ fn journal_test_fork_pack_lists(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Re
     failure_result_from_rep(manifest.disk_write_synced(child, orphan, orphan_wire))?
     let reopened = open_funded(tasks, child, c, r, options)?
     if failure_result_from_rep(journal.disk_exists(child, orphan))? || option.unwrap(branch(
-        reopened, "beta")).id != 1 || std.page.level(std.page.image_of(manifest.pack_lists(
+        reopened, "beta")).id != 1 || page_layout.level(page_layout.image_of(manifest.pack_lists(
         disk_state(reopened).packs).packs)) < 2 {
         return Error(Foreign)
     }
@@ -824,13 +824,13 @@ fn journal_crash_fork_read(mut db: Db, rows: Table[u64, u64], minimum: u64, fork
 
 fn journal_bank_value(db: Db, rows: Table[u64, u64], key: u64) -> Result[Option[u64], Error] {
     let head = pages.holder_heads(db.holders)[0]
-    let root = option.unwrap(std.page.collection_child(head.roots.collections.root,
+    let root = option.unwrap(page_layout.collection_child(head.roots.collections.root,
         failure_result_from_rep(catalog.prefix(rows.id))?))
     let Some((leaf, slot, _)) = head_directory.lookup(head.bank, root, rows.id, types.key_word(
         key)) else {
         return Ok(None)
     }
-    let Some(raw) = std.page.value_at(leaf, slot) else {
+    let Some(raw) = page_layout.value_at(leaf, slot) else {
         return Error(Missing("directory value"))
     }
     Ok(Some(row_value(rows.readers, rows.id, raw)?))

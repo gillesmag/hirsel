@@ -160,8 +160,8 @@ pub fn history_reader(take client: std.object.Client, deadline: u64) -> ObjectPa
 }
 
 pub fn history_list_page(mut client: std.object.Client, locator: HistoryLocator, deadline: u64,
-    cache: Option[pager.ObjectsCache], id: types.StoreKey, ptr: std.page.PagePtr) -> Result[(String,
-    std.page.Image), types.Failure] waits {
+    cache: Option[pager.ObjectsCache], id: types.StoreKey, ptr: page_layout.PagePtr) -> Result[(String,
+    page_layout.Image), types.Failure] waits {
     let Some(item) = map.get(locator.rows, ptr.pack) else {
         let file = manifest.paged_pack_path(ptr.pack)?
         return Error(format.disk_fault(file, ptr.offset, Dangling(ptr.stamp)))
@@ -347,8 +347,8 @@ pub fn history_scan_list_pack(mut client: std.object.Client, deadline: u64, path
         live: live_bytes, payload_bytes: checked_pack.payload_bytes, index: 0))
 }
 
-pub type LocatedNeed = NeedPage(std.page.PagePtr, std.page.Domain, Option[u8]) | NeedBlob(
-    std.page.BlobRef)
+pub type LocatedNeed = NeedPage(page_layout.PagePtr, page_layout.Domain, Option[u8]) | NeedBlob(
+    page_layout.BlobRef)
 
 fn history_want(mut pending: Map[u64, List[LocatedNeed]], seq: u64, need: LocatedNeed) -> Result[(),
     types.Failure] {
@@ -390,7 +390,7 @@ pub fn history_want_roots(mut pending: Map[u64, List[LocatedNeed]], roots: pages
 }
 
 fn history_resolve_page(path: String, pack: manifest.LoadedPack,
-    inventory: manifest.RecoveryInventory, ptr: std.page.PagePtr, domain: std.page.Domain,
+    inventory: manifest.RecoveryInventory, ptr: page_layout.PagePtr, domain: page_layout.Domain,
     expected_level: Option[u8], mut pending: Map[u64, List[LocatedNeed]],
     mut graph: manifest.PageGraph) -> Result[(), types.Failure] {
     if pack.class != 0 {
@@ -408,11 +408,11 @@ fn history_resolve_page(path: String, pack: manifest.LoadedPack,
         let Some(ReadPage(image, _, _)) = map.get(graph.frames, ptr.stamp) else {
             return Error(format.disk_fault(path, ptr.offset, Malformed))
         }
-        if std.page.key_domain(image) != domain {
+        if page_layout.key_domain(image) != domain {
             return Error(format.disk_fault(path, ptr.offset, Malformed))
         }
         if let Some(wanted) = expected_level {
-            if std.page.level(image) != wanted {
+            if page_layout.level(image) != wanted {
                 return Error(format.disk_fault(path, ptr.offset, Malformed))
             }
         }
@@ -423,7 +423,7 @@ fn history_resolve_page(path: String, pack: manifest.LoadedPack,
     })?
     let image = manifest.decode_manifest_page(path, ptr.offset, take body, domain,
         inventory.allow_tiered)?
-    let height = std.page.level(image)
+    let height = page_layout.level(image)
     if let Some(wanted) = expected_level {
         if height != wanted {
             return Error(format.disk_fault(path, ptr.offset, Malformed))
@@ -431,13 +431,13 @@ fn history_resolve_page(path: String, pack: manifest.LoadedPack,
     }
     let mut kids: List[u64] = list.new()
     let mut blobs: List[u64] = list.new()
-    for slot in 0u64 .. std.page.count(image) {
-        match std.page.owning_edge(image, slot) {
+    for slot in 0u64 .. page_layout.count(image) {
+        match page_layout.owning_edge(image, slot) {
             Some(PageEdge(child)) => {
                 if child.stamp != 0 {
                     format.page_edge_order(path, ptr, child)?
                 }
-                if let Some(_) = std.page.tiered_root_at(image, slot) {
+                if let Some(_) = page_layout.tiered_root_at(image, slot) {
                     manifest.validate_cold_root(inventory, child)?
                     types.capacity(list.try_reserve(mut kids, 1))?
                     list.push(mut kids, 0u64)

@@ -48,7 +48,7 @@ fn draft_tiered_index_chunk(attempt: core.Cell[pager.TieredTouchSet], visible: M
     extractor: indexes.RegisteredIndex, rows: List[(Bytes, Bytes)], first: u64) -> Result[
     TieredIndexChunk, Error] {
     let shape = catalog_index(record)?.shape
-    let Some((edge, _)) = std.page.collection_slot(tree.root, failure_result_from_rep(
+    let Some((edge, _)) = page_layout.collection_slot(tree.root, failure_result_from_rep(
         catalog.prefix(record.id))?) else {
         return Error(Stale(record.id))
     }
@@ -120,7 +120,7 @@ fn draft_tiered_index_chunk(attempt: core.Cell[pager.TieredTouchSet], visible: M
 }
 
 fn tiered_chunk_prior(attempt: core.Cell[pager.TieredTouchSet], visible: Map[pager.TieredCacheKey,
-    Arc[format.TieredFrame]], edge: std.page.Slot, staged: pages.DataOps, key: Bytes) -> Result[
+    Arc[format.TieredFrame]], edge: page_layout.Slot, staged: pages.DataOps, key: Bytes) -> Result[
     Option[Arc[Bytes]], Error] {
     if let Some(slot) = pages.op_slot(staged, key) {
         let raw = pages.data_row(staged.rows, slot).value

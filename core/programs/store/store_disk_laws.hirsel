@@ -14,16 +14,16 @@ fn law_leaf_range_stop(c: Clock) -> bool waits {
     }
     let s = snapshot(db)
     let sh = view t
-    let root = option.unwrap(std.page.collection_child(s.roots.collections.root, result.unwrap(
+    let root = option.unwrap(page_layout.collection_child(s.roots.collections.root, result.unwrap(
         failure_result_from_rep(catalog.prefix(sh.id)))))
-    let Some(first) = std.page.child(root, 0) else {
+    let Some(first) = page_layout.child(root, 0) else {
         return false
     }
-    let leaf = std.page.image_of(first)
-    let n = std.page.count(leaf)
-    let edge = result.unwrap(std.codec.decode_key(format, option.unwrap(std.page.key_at(leaf, n -
+    let leaf = page_layout.image_of(first)
+    let n = page_layout.count(leaf)
+    let edge = result.unwrap(std.codec.decode_key(format, option.unwrap(page_layout.key_at(leaf, n -
         1))))
-    let middle = result.unwrap(std.codec.decode_key(format, option.unwrap(std.page.key_at(leaf, n /
+    let middle = result.unwrap(std.codec.decode_key(format, option.unwrap(page_layout.key_at(leaf, n /
         2))))
     for reverse in[false, true] {
         if !scan_matches_rows(s, sh, 0, edge, Excluded(edge), reverse) || !scan_matches_rows(s, sh,
@@ -403,10 +403,10 @@ pub fn disk_law_frames() -> bool {
     list.append(mut pack, page_frame)
     let read_back = result.unwrap(failure_result_from_rep(manifest.disk_read_frame("p-3", page_ctx,
         pack, 72)))
-    let image = result.unwrap(std.page.decode(result.unwrap(failure_result_from_rep(types.copied(
+    let image = result.unwrap(page_layout.decode(result.unwrap(failure_result_from_rep(types.copied(
         list.slice(pack, read_back.payload, read_back.end)))), Collection))
-    read_back.kind == 0x0021 && read_back.end == 147 && std.page.stamp(image) == 5 &&
-        std.page.level(image) == 0 && std.page.count(image) == 2 && fork_frame_vector(id)
+    read_back.kind == 0x0021 && read_back.end == 147 && page_layout.stamp(image) == 5 &&
+        page_layout.level(image) == 0 && page_layout.count(image) == 2 && fork_frame_vector(id)
 }
 
 // L37: AP19's beta vector, with the outer checksum from libxxhash.
@@ -777,7 +777,7 @@ pub fn disk_law_opening(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits
     let mut damaged = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
     damaged.next_pack = 2
     damaged.next_stamp = 2
-    damaged.pack_root = std.page.PagePtr(pack: 1, offset: 72, len: 60, checksum: 0, stamp: 1)
+    damaged.pack_root = page_layout.PagePtr(pack: 1, offset: 72, len: 60, checksum: 0, stamp: 1)
     result.unwrap(failure_result_from_rep(manifest.disk_publish_manifest(d, id, damaged)))
     let empty: Bytes = list.new()
     result.unwrap(failure_result_from_rep(manifest.disk_write_synced(d, "p-1", empty)))

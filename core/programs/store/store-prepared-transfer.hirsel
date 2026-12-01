@@ -199,7 +199,7 @@ fn validate_prepared_inner(owner: Option[View[Db]], d: Dir) -> Result[ValidatedI
         list.new()
     }
     transfer_result(transfer.validate_source_map(source_map, delta, meta.base.next_table))?
-    let residencies: List[std.page_descriptor.Residency] = if meta.ranges == 0 {
+    let residencies: List[page_descriptor.Residency] = if meta.ranges == 0 {
         list.new()
     } else {
         let base_descs = match owner {
@@ -305,7 +305,7 @@ pub fn reserve_import(mut db: Db, take validated: ValidatedImport) -> Result[Imp
         let mut has_cold_rewrite = false
         for row in payload.rewrites {
             let id_key = deploy_result(failure_result_from_rep(catalog.prefix(row.id)))?
-            if let Some((_, desc)) = std.page.collection_slot(lease.collections.root, id_key) {
+            if let Some((_, desc)) = page_layout.collection_slot(lease.collections.root, id_key) {
                 if pages.collection_descriptor(desc).residency != ResidentMemory {
                     has_cold_rewrite = true
                 }
@@ -404,7 +404,7 @@ pub fn import_trees(take work: ImportWork) -> Result[Imported, DeployError] {
                 digest: checked_range.digest, residency: ResidentTiered))
             continue
         }
-        let built = deploy_result(failure_result_from_rep(pages.page_result(std.page.bulk(
+        let built = deploy_result(failure_result_from_rep(pages.page_result(page_layout.bulk(
             checked_range.rows, Collection, inline, mut ids))))?
         if ids - 1 > high {
             return Error(IdBound)

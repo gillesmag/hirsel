@@ -140,7 +140,7 @@ fn cold_table(take opened: Db, table_id: u32) -> Result[(), Error] waits {
     let id = failure_result_from_rep(catalog.prefix(table_id))?
     let mut tree = pages.share_page_tree(pages.holder_heads(db.holders)[0u64].roots.collections)
     let (take root, take descriptor) = {
-        let Some((here, before)) = std.page.collection_entry(tree.root, id) else {
+        let Some((here, before)) = page_layout.collection_entry(tree.root, id) else {
             fail("cold table: the fixture has its table")
         }
         (arc.share(here), failure_result_from_rep(pages.rooted_collection_record(here,
@@ -148,9 +148,9 @@ fn cold_table(take opened: Db, table_id: u32) -> Result[(), Error] waits {
     }
     let mut draw = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?
     let first = draw
-    failure_result_from_rep(pages.page_result(std.page.insert(mut tree.root, id, descriptor, Some(
+    failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, id, descriptor, Some(
         arc.share(root)), tree.inline, first, mut draw)))?
-    failure_result_from_rep(pages.page_result(std.page.install_tiered_root(mut tree.root, id,
+    failure_result_from_rep(pages.page_result(page_layout.install_tiered_root(mut tree.root, id,
         HotPage(take root), mut draw)))?
     pages.set_head_collection(mut db.holders, 0u64, take tree)
     pages.set_next_node(mut db.holders, draw - 1)

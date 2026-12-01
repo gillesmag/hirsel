@@ -132,7 +132,7 @@ fn inline_meter_arm(c: Clock, held: bool, neighbours: u64) -> Result[(u64, u64),
         return Error(Missing("admit at both boundaries"))
     }
     let planned_data = match ran.inline_plan {
-        Some(plan) => std.page.inline_preserves_slots(plan.data),
+        Some(plan) => page_layout.inline_preserves_slots(plan.data),
         None => return Error(Missing("isolated transfer was not planned inline")),
     }
     if !planned_data {
@@ -143,8 +143,8 @@ fn inline_meter_arm(c: Clock, held: bool, neighbours: u64) -> Result[(u64, u64),
         return Error(Missing("ready transfer"))
     }
     let copies = match accepted.inline_plan {
-        Some(plan) => std.page.inline_shadow_pages(plan.data) + (match plan.streams {
-            InlineStreams(streams) => std.page.inline_shadow_pages(streams),
+        Some(plan) => page_layout.inline_shadow_pages(plan.data) + (match plan.streams {
+            InlineStreams(streams) => page_layout.inline_shadow_pages(streams),
             MaterializedStreams(_) => return Error(Missing(
                 "established reply lost its inline plan")),
         }),

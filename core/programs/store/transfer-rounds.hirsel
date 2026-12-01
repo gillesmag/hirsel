@@ -13,7 +13,7 @@
 pub type KeptRange: send {
     id: u32,
     kind: u8,
-    residency: std.page_descriptor.Residency
+    residency: page_descriptor.Residency
 }
 
 type RangeTotal: codec + send {
@@ -94,7 +94,7 @@ pub fn shipped_ranges(collections: pages.PageTree, ranges: List[RangeChange]) ->
             Some(raw) => {
                 let k = pages.descriptor_kind_byte(range_kind(shipped_range.id,
                     indexes.decode_catalog(raw)?))
-                let res = match std.page.lookup(collections.root, catalog.prefix(
+                let res = match page_layout.lookup(collections.root, catalog.prefix(
                     shipped_range.id)?) {
                     Some(desc) => pages.collection_descriptor(desc).residency,
                     None => ResidentMemory,
@@ -186,7 +186,7 @@ pub fn range_totals(tree: pages.PageTree, ranges: List[KeptRange]) -> Result[Lis
 }
 
 pub fn range_rows(tree: pages.PageTree, id: u32) -> Result[u64, types.Failure] {
-    match std.page.lookup(tree.root, catalog.prefix(id)?) {
+    match page_layout.lookup(tree.root, catalog.prefix(id)?) {
         Some(raw) => Ok(pages.collection_descriptor(raw).rows),
         None => Ok(0u64),
     }
@@ -203,14 +203,14 @@ pub fn kept_ranges(collections: pages.PageTree, ranges: List[KeptRange]) -> Resu
             continue
         }
         let key = deploy_result(catalog.prefix(shipped_range.id))?
-        let Some((slot, desc)) = std.page.collection_slot(collections.root, key) else {
+        let Some((slot, desc)) = page_layout.collection_slot(collections.root, key) else {
             return Error(Store(Missing("import range")))
         }
         let fields = pages.collection_descriptor(desc)
         if fields.residency == ResidentMemory {
-            let tree: Option[Arc[std.page.Page]] = match slot {
+            let tree: Option[Arc[page_layout.Page]] = match slot {
                 HotPage(child) => {
-                    let (rows, _) = std.page.totals(child)
+                    let (rows, _) = page_layout.totals(child)
                     if rows == 0 {
                         None
                     } else {
@@ -223,7 +223,7 @@ pub fn kept_ranges(collections: pages.PageTree, ranges: List[KeptRange]) -> Resu
                 tree: take tree, slot: None, rows: fields.rows, charge: fields.row_bytes,
                 count: fields.rows, digest: 0, residency: ResidentMemory))
         } else {
-            let installed_slot: Option[std.page.Slot] = if fields.rows == 0 {
+            let installed_slot: Option[page_layout.Slot] = if fields.rows == 0 {
                 None
             } else {
                 Some(clone(slot))

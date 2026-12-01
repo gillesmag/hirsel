@@ -22,6 +22,10 @@ pkg_v1.Package(
     version: "1.0.0",
     charge: ChargeV1,
     sources: [
+        ("page_layout.hirsel", "page_layout"),
+        ("page_descriptor.hirsel", "page_descriptor"),
+        ("page_inline.hirsel", "page_inline"),
+        ("page_walk.hirsel", "page_walk"),
         ("store-postings.hirsel", "store"),
         ("archive-restore-upload.hirsel", "store"),
         ("archive-restore-release.hirsel", "store"),
@@ -351,6 +355,7 @@ pkg_v1.Package(
     program: Some(Program(module: Some("main"))),
     tests: Some(Tests(
         sources: [
+            ("page_layout_laws.hirsel", "page_layout_laws"),
             ("archive-preview-laws.hirsel", "store"),
             ("archive-expiry-laws.hirsel", "store"),
             ("archive-restore-bucket-laws.hirsel", "store"),

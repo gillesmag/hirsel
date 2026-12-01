@@ -17,10 +17,10 @@ fn tiered_staged_value(op: format.DataOp) -> Result[pages.ReplayValue, types.Fai
 
 fn tiered_stage_collection_edit(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey,
     Arc[format.TieredFrame]], staged: pages.PageTree, logical: format.DataOp, prior: u32,
-    private_from: u64, mut next_stamp: u64) -> Result[(Arc[std.page.Page], Bytes,
+    private_from: u64, mut next_stamp: u64) -> Result[(Arc[page_layout.Page], Bytes,
     format.TieredDataDelta), types.Failure] {
     let id = list.slice(logical.key, 0, 4)
-    let Some((root, descriptor)) = std.page.collection_slot(staged.root, id) else {
+    let Some((root, descriptor)) = page_layout.collection_slot(staged.root, id) else {
         return Error(Stale(list.word_be(id, 0)))
     }
     let Some(empty_root) = view staged.empty_collection else {
@@ -85,7 +85,7 @@ pub fn prepare_tiered_writes(attempt: core.Cell[TieredTouchSet], visible: Map[Ti
     for slot in 0u64 .. pages.data_row_count(operations) {
         let op = ordered_row(operations, order, slot)
         let id = list.slice(op.key, 0, 4)
-        let Some(descriptor) = std.page.lookup(base.root, id) else {
+        let Some(descriptor) = page_layout.lookup(base.root, id) else {
             return Error(Stale(list.word_be(id, 0)))
         }
         if pages.collection_descriptor(descriptor).residency == ResidentMemory {
@@ -103,7 +103,7 @@ pub fn prepare_tiered_writes(attempt: core.Cell[TieredTouchSet], visible: Map[Ti
         }
         let (take ready, take revised, delta) = tiered_stage_collection_edit(attempt, visible,
             staged, op, prior, first_stamp, mut draw)?
-        pages.page_result(std.page.insert(mut staged.root, id, revised, Some(take ready), inline,
+        pages.page_result(page_layout.insert(mut staged.root, id, revised, Some(take ready), inline,
             first_stamp, mut draw))?
         let whole = match op.trim {
             Some(_) => true,
@@ -125,7 +125,7 @@ pub fn prepare_tiered_writes(attempt: core.Cell[TieredTouchSet], visible: Map[Ti
 // A loaded Cold page the edit left unchanged goes back to its location, as
 // the fold's restore does, so the cut never re-emits a stamp it already has.
 // `key` is the row the edit put or removed, inside collection `id`.
-pub fn restore_planned_root(mut root: Arc[std.page.Page], id: Bytes, key: Bytes, first_stamp: u64,
+pub fn restore_planned_root(mut root: Arc[page_layout.Page], id: Bytes, key: Bytes, first_stamp: u64,
     visible: Map[TieredCacheKey, Arc[format.TieredFrame]], mut draw: u64) -> Result[(),
     types.Failure] {
     let edges = pinned_page_edges(visible)?
@@ -134,21 +134,21 @@ pub fn restore_planned_root(mut root: Arc[std.page.Page], id: Bytes, key: Bytes,
 
 // A point edit restores its key's path; a trim, which has no one key,
 // restores the whole collection.
-fn restore_planned_edges(mut root: Arc[std.page.Page], id: Bytes, key: Bytes, whole: bool,
-    first_stamp: u64, edges: Map[u64, std.page.PagePtr], mut draw: u64) -> Result[(),
+fn restore_planned_edges(mut root: Arc[page_layout.Page], id: Bytes, key: Bytes, whole: bool,
+    first_stamp: u64, edges: Map[u64, page_layout.PagePtr], mut draw: u64) -> Result[(),
     types.Failure] {
-    let held: Option[Arc[std.page.Page]] = match std.page.collection_slot(root, id) {
+    let held: Option[Arc[page_layout.Page]] = match page_layout.collection_slot(root, id) {
         Some((HotPage(page), _)) => Some(arc.share(page)),
         _ => None,
     }
     let Some(take page) = take held else {
         return Ok(())
     }
-    let restored = std.page.restore_cold_slots(take page, first_stamp, key, whole, scoped fn(
-        stamp: u64) -> Option[std.page.PagePtr] {
+    let restored = page_layout.restore_cold_slots(take page, first_stamp, key, whole, scoped fn(
+        stamp: u64) -> Option[page_layout.PagePtr] {
         pinned_page_edge(edges, stamp)
     })
-    pages.page_result(std.page.install_tiered_root(mut root, id, restored, mut draw))
+    pages.page_result(page_layout.install_tiered_root(mut root, id, restored, mut draw))
 }
 
 // Operations come in key order, so one collection's edits are adjacent.
@@ -180,10 +180,10 @@ fn planned_freed(base: pages.PageTree, staged: pages.PageTree, touched: List[Pla
     types.Failure] {
     let mut freed = no_tiered_freed()
     for collection in touched {
-        let Some((before, _)) = std.page.collection_slot(base.root, collection.id) else {
+        let Some((before, _)) = page_layout.collection_slot(base.root, collection.id) else {
             continue
         }
-        let Some((after, _)) = std.page.collection_slot(staged.root, collection.id) else {
+        let Some((after, _)) = page_layout.collection_slot(staged.root, collection.id) else {
             continue
         }
         let effects = folded_step_effects(before, after, first_stamp, visible, collection.trimmed)?

@@ -2,7 +2,7 @@
 // Pass 2 streaming bottom-up Tiered page builder with chunked hold_import cuts
 // ---------------------------------------------------------------------------
 pub type StreamNode {
-    slot: std.page.Slot,
+    slot: page_layout.Slot,
     stamp: u64,
     level: u8,
     first: Bytes,
@@ -17,7 +17,7 @@ pub type StreamBuilder {
     inline: u64,
     dirty_bytes: u64,
     hot_bytes: u64,
-    leaf_rows: List[std.page.Row],
+    leaf_rows: List[page_layout.Row],
     leaf_sum: u64,
     leaf_prefix: u64,
     levels: List[List[StreamNode]],
@@ -61,11 +61,11 @@ fn stream_draw_stamp(mut cursor: u64, high: u64) -> Result[u64, types.Failure] {
     Ok(drawn)
 }
 
-pub fn stream_encode_leaf(take leaf_rows: List[std.page.Row], inline: u64, mut cursor: u64,
+pub fn stream_encode_leaf(take leaf_rows: List[page_layout.Row], inline: u64, mut cursor: u64,
     high: u64) -> Result[(StreamNode, u64), types.Failure] {
     let n = list.len(leaf_rows)
-    let mut page_entries: List[std.page.Entry] = list.with_capacity(n)
-    let mut blobs: List[std.page.BlobSlot] = list.new()
+    let mut page_entries: List[page_layout.Entry] = list.with_capacity(n)
+    let mut blobs: List[page_layout.BlobSlot] = list.new()
     let mut rows = 0u64
     let mut charge = 0u64
     let mut hot = 0u64
@@ -73,7 +73,7 @@ pub fn stream_encode_leaf(take leaf_rows: List[std.page.Row], inline: u64, mut c
     let mut last_key: Bytes = list.new()
     let mut idx = 0u64
     for take row in take leaf_rows {
-        let std.page.Row(key: take key, value: take value, charge: row_charge) = take row
+        let page_layout.Row(key: take key, value: take value, charge: row_charge) = take row
         if idx == 0 {
             first = types.copied(key)?
         }
@@ -85,23 +85,23 @@ pub fn stream_encode_leaf(take leaf_rows: List[std.page.Row], inline: u64, mut c
         charge = int.saturating_add(charge, row_charge)
         let width = list.len(value)
         if width <= inline {
-            list.push(mut page_entries, std.page.Entry(key: take key, cell: InlineValue(
+            list.push(mut page_entries, page_layout.Entry(key: take key, cell: InlineValue(
                 take value)))
         } else {
             let ordinal: u16 = int.truncate(list.len(blobs))
             let blob_stamp = stream_draw_stamp(mut cursor, high)?
             let checksum = std.check.xxh3(value, 0, width)
-            let reference = std.page.BlobRef(stamp: blob_stamp, len: width, checksum: checksum,
+            let reference = page_layout.BlobRef(stamp: blob_stamp, len: width, checksum: checksum,
                 pack: 0, offset: 0, body: ordinal)
             hot = int.saturating_add(hot, 8 + width)
             list.push(mut blobs, HotBlob(arc.new(take value)))
-            list.push(mut page_entries, std.page.Entry(key: take key, cell: BlobValue(reference)))
+            list.push(mut page_entries, page_layout.Entry(key: take key, cell: BlobValue(reference)))
         }
     }
     let id = stream_draw_stamp(mut cursor, high)?
-    let image = pages.page_result(std.page.encode(page_entries, 0u8, id, Collection))?
-    hot = int.saturating_add(hot, std.page.sealed_size(image))
-    let page = pages.page_result(std.page.attach(take image, list.new(), take blobs))?
+    let image = pages.page_result(page_layout.encode(page_entries, 0u8, id, Collection))?
+    hot = int.saturating_add(hot, page_layout.sealed_size(image))
+    let page = pages.page_result(page_layout.attach(take image, list.new(), take blobs))?
     Ok((StreamNode(slot: HotPage(take page), stamp: id, level: 0u8, first: take first,
         last: take last_key, rows: rows, charge: charge), hot))
 }
@@ -109,8 +109,8 @@ pub fn stream_encode_leaf(take leaf_rows: List[std.page.Row], inline: u64, mut c
 fn stream_encode_branch(nodes: List[StreamNode], lo: u64, hi: u64, mut cursor: u64, high: u64) ->
     Result[(StreamNode, u64), types.Failure] {
     let n = hi - lo
-    let mut page_entries: List[std.page.Entry] = list.with_capacity(n)
-    let mut kids: List[std.page.Slot] = list.with_capacity(n)
+    let mut page_entries: List[page_layout.Entry] = list.with_capacity(n)
+    let mut kids: List[page_layout.Slot] = list.with_capacity(n)
     let mut rows = 0u64
     let mut charge = 0u64
     let lvl = nodes[lo].level + 1u8
@@ -121,20 +121,20 @@ fn stream_encode_branch(nodes: List[StreamNode], lo: u64, hi: u64, mut cursor: u
         let sep: Bytes = if i == lo {
             list.new()
         } else {
-            pages.page_result(std.page.separator(nodes[i - 1u64].last, node.first))?
+            pages.page_result(page_layout.separator(nodes[i - 1u64].last, node.first))?
         }
         let ptr = match node.slot {
             ColdPage(place) => place,
-            HotPage(_) => std.page.unlocated(node.stamp),
+            HotPage(_) => page_layout.unlocated(node.stamp),
         }
-        list.push(mut page_entries, std.page.Entry(key: take sep, cell: Child(std.page.Branch(
+        list.push(mut page_entries, page_layout.Entry(key: take sep, cell: Child(page_layout.Branch(
             child: ptr, rows: node.rows, charge: node.charge))))
         list.push(mut kids, clone(node.slot))
     }
     let id = stream_draw_stamp(mut cursor, high)?
-    let image = pages.page_result(std.page.encode(page_entries, lvl, id, Collection))?
-    let hot = std.page.sealed_size(image)
-    let page = pages.page_result(std.page.attach(take image, take kids, list.new()))?
+    let image = pages.page_result(page_layout.encode(page_entries, lvl, id, Collection))?
+    let hot = page_layout.sealed_size(image)
+    let page = pages.page_result(page_layout.attach(take image, take kids, list.new()))?
     let first = types.copied(nodes[lo].first)?
     let last_key = types.copied(nodes[hi - 1u64].last)?
     Ok((StreamNode(slot: HotPage(take page), stamp: id, level: lvl, first: take first,
@@ -149,13 +149,13 @@ fn stream_branch_fits(nodes: List[StreamNode], lo: u64, hi: u64) -> Result[bool,
     let mut first_sep: Bytes = list.new()
     let mut common = 0u64
     for i in lo + 1u64 .. hi {
-        let sep = pages.page_result(std.page.separator(nodes[i - 1u64].last, nodes[i].first))?
+        let sep = pages.page_result(page_layout.separator(nodes[i - 1u64].last, nodes[i].first))?
         sum += 4 + 52 + list.len(sep)
         if i == lo + 1u64 {
             common = list.len(sep)
             first_sep = take sep
         } else {
-            common = std.page.common_prefix(first_sep, sep)
+            common = page_layout.common_prefix(first_sep, sep)
         }
     }
     Ok(stream_compressed(sum, hi - lo, common) <= 4096)

@@ -9,13 +9,13 @@ pub type CheckTotals: key + send {
 
 pub type CheckError: send = CheckStore(Error) | CheckBudget(Capacity) | CheckRepeats(Capacity)
 
-fn check_blob(mut walk: capture.CheckWalk, reference: std.page.BlobRef, class: u8) -> Result[(),
+fn check_blob(mut walk: capture.CheckWalk, reference: page_layout.BlobRef, class: u8) -> Result[(),
     Error] waits {
     let path = failure_result_from_rep(manifest.paged_pack_path(reference.pack))?
     if reference.len > manifest.BLOB_LIMIT - 8 {
         return Error(failure_from_rep(format.disk_fault(path, reference.offset, Malformed)))
     }
-    let ptr = std.page.PagePtr(pack: reference.pack, offset: reference.offset, len: int.truncate(8 +
+    let ptr = page_layout.PagePtr(pack: reference.pack, offset: reference.offset, len: int.truncate(8 +
         reference.len), checksum: reference.checksum, stamp: reference.stamp)
     let slot = failure_result_from_rep(capture.check_pack_slot(walk.packs, path, ptr, class,
         walk.next_stamp))?
@@ -49,8 +49,8 @@ fn check_blob(mut walk: capture.CheckWalk, reference: std.page.BlobRef, class: u
     Ok(())
 }
 
-fn check_page(mut walk: capture.CheckWalk, ptr: std.page.PagePtr, class: u8,
-    domain: std.page.Domain, expected_level: Option[u8]) -> Result[(), Error] waits {
+fn check_page(mut walk: capture.CheckWalk, ptr: page_layout.PagePtr, class: u8,
+    domain: page_layout.Domain, expected_level: Option[u8]) -> Result[(), Error] waits {
     if ptr.stamp == 0 {
         return Ok(())
     }
@@ -79,7 +79,7 @@ fn check_page(mut walk: capture.CheckWalk, ptr: std.page.PagePtr, class: u8,
         let mut input = failure_result_from_rep(journal.journal_input(take file, false))?
         failure_result_from_rep(capture.check_at_head(mut input, mut walk.packs[slot], path, ptr))?
         format.with_journal_file(mut input, scoped fn(mut opened: HostFile) -> Result[
-            std.page.Image, Error] waits {
+            page_layout.Image, Error] waits {
             failure_result_from_rep(capture.capture_read_page_mode(mut opened, path, walk.id, ptr,
                 domain, expected_level, allow_tiered))
         })?
@@ -88,19 +88,19 @@ fn check_page(mut walk: capture.CheckWalk, ptr: std.page.PagePtr, class: u8,
         return Ok(())
     }
     walk.visits.pages += 1
-    let height = std.page.level(image)
+    let height = page_layout.level(image)
     let blob_class = if class == 3 {
         4u8
     } else {
         1u8
     }
-    for i in 0u64 .. std.page.count(image) {
-        match std.page.owning_edge(image, i) {
+    for i in 0u64 .. page_layout.count(image) {
+        match page_layout.owning_edge(image, i) {
             Some(PageEdge(child)) => {
                 if child.stamp != 0 {
                     failure_result_from_rep(format.page_edge_order(path, ptr, child))?
                 }
-                if let Some(_) = std.page.tiered_root_at(image, i) {
+                if let Some(_) = page_layout.tiered_root_at(image, i) {
                     check_page(mut walk, child, 3, Collection, None)?
                 } else if height == 0 {
                     check_page(mut walk, child, class, Collection, None)?
@@ -138,7 +138,7 @@ fn check_reachable(p: PreparedCapture, mut walk: capture.CheckWalk) -> Result[()
         failure_result_from_rep(capture.capture_walk_pages(mut packs, m.deferred_frees, 2, None,
             mut walk, mut pages, scoped fn(mut _packs: capture.CapturePacks,
             mut current: capture.CheckWalk, path: String, at: u64, key: Bytes,
-            cell_value: std.page.Cell) -> Result[(), types.Failure] waits {
+            cell_value: page_layout.Cell) -> Result[(), types.Failure] waits {
             let InlineValue(raw) = view cell_value else {
                 return Error(format.disk_fault(path, at, Malformed))
             }

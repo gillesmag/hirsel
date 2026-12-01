@@ -53,7 +53,7 @@ fn tx_tiered_stage_rows(tree: pages.PageTree, rows: pages.DataRows, only: Option
 }
 
 pub fn tiered_staged_key(tree: pages.PageTree, key: Bytes) -> bool {
-    let Some(descriptor) = std.page.lookup(tree.root, list.slice(key, 0, 4)) else {
+    let Some(descriptor) = page_layout.lookup(tree.root, list.slice(key, 0, 4)) else {
         return false
     }
     let fields = pages.collection_descriptor(descriptor)
@@ -89,7 +89,7 @@ pub fn next_tiered_in(tree: pages.PageTree, attempt_record: Option[core.Cell[pag
     pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]], collection: u32,
     staged: std.omap.OMap[Bytes, Option[Arc[Bytes]]], mut from: Bytes, mut to: Bytes,
     reverse: bool) -> Result[Option[(Bytes, Arc[Bytes])], types.Failure] {
-    let Some((edge, descriptor)) = std.page.collection_slot(tree.root, catalog.prefix(
+    let Some((edge, descriptor)) = page_layout.collection_slot(tree.root, catalog.prefix(
         collection)?) else {
         return Error(Stale(collection))
     }
@@ -199,10 +199,10 @@ pub fn read_tiered_tail[C, T](input: TieredReadInput, base: pages.PageTree, base
     } else {
         view resume
     }
-    let Some((_, old_descriptor)) = std.page.collection_slot(base.root, prefix) else {
+    let Some((_, old_descriptor)) = page_layout.collection_slot(base.root, prefix) else {
         return Error(Stale(id))
     }
-    let Some((_, new_descriptor)) = std.page.collection_slot(head.root, prefix) else {
+    let Some((_, new_descriptor)) = page_layout.collection_slot(head.root, prefix) else {
         return Error(Stale(id))
     }
     let old = pages.collection_descriptor(old_descriptor)

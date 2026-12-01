@@ -13,8 +13,8 @@ pub type ListedPages {
     live_graph: PageGraph
 }
 
-pub fn read_list_page(mut d: Dir, id: types.StoreKey, ptr: std.page.PagePtr) -> Result[(String,
-    std.page.Image), types.Failure] waits {
+pub fn read_list_page(mut d: Dir, id: types.StoreKey, ptr: page_layout.PagePtr) -> Result[(String,
+    page_layout.Image), types.Failure] waits {
     let path = paged_pack_path(ptr.pack)?
     let mut opened = match host.open(d, path, Read) {
         Ok(take file) => take file,
@@ -32,8 +32,8 @@ pub fn read_list_page(mut d: Dir, id: types.StoreKey, ptr: std.page.PagePtr) -> 
     Ok((take path, take image))
 }
 
-pub fn decode_list_page(path: String, id: types.StoreKey, ptr: std.page.PagePtr,
-    take input: Bytes) -> Result[std.page.Image, types.Failure] {
+pub fn decode_list_page(path: String, id: types.StoreKey, ptr: page_layout.PagePtr,
+    take input: Bytes) -> Result[page_layout.Image, types.Failure] {
     let context = format.DiskContext(store: id, role: 3, seq: ptr.pack)
     let width: u64 = int.widen(ptr.len)
     let mut raw = take input
@@ -52,7 +52,7 @@ pub fn decode_list_page(path: String, id: types.StoreKey, ptr: std.page.PagePtr,
     decode_located_page(path, ptr.offset, take raw, Unprefixed)
 }
 
-pub fn check_page_pointer(path: String, ptr: std.page.PagePtr, raw: Bytes) -> Result[(),
+pub fn check_page_pointer(path: String, ptr: page_layout.PagePtr, raw: Bytes) -> Result[(),
     types.Failure] {
     if list.len(raw) < 16 || list.len(raw) != int.widen(ptr.len) {
         return Error(format.disk_fault(path, ptr.offset, Checksum))
@@ -64,25 +64,25 @@ pub fn check_page_pointer(path: String, ptr: std.page.PagePtr, raw: Bytes) -> Re
     Ok(())
 }
 
-pub fn decode_located_page(path: String, offset: u64, take raw: Bytes, domain: std.page.Domain) ->
-    Result[std.page.Image, types.Failure] {
+pub fn decode_located_page(path: String, offset: u64, take raw: Bytes, domain: page_layout.Domain) ->
+    Result[page_layout.Image, types.Failure] {
     decode_manifest_page(path, offset, take raw, domain, false)
 }
 
-pub fn decode_manifest_page(path: String, offset: u64, take raw: Bytes, domain: std.page.Domain,
-    allow_tiered: bool) -> Result[std.page.Image, types.Failure] {
-    let image = std.page.decode(take raw, domain) ?=> |problem| match problem {
+pub fn decode_manifest_page(path: String, offset: u64, take raw: Bytes, domain: page_layout.Domain,
+    allow_tiered: bool) -> Result[page_layout.Image, types.Failure] {
+    let image = page_layout.decode(take raw, domain) ?=> |problem| match problem {
         UnsupportedPage => Unsupported(0x0021),
         _ => format.disk_fault(path, offset, Malformed),
     }
     // The eager opener cannot attach a Tiered root, even if that root is empty.
-    if !allow_tiered && std.page.has_tiered_roots(image) {
+    if !allow_tiered && page_layout.has_tiered_roots(image) {
         return Error(Unsupported(0x0021))
     }
     Ok(take image)
 }
 
-pub fn mark_reached(mut stamps: Map[u64, std.page.PagePtr], path: String, ptr: std.page.PagePtr) ->
+pub fn mark_reached(mut stamps: Map[u64, page_layout.PagePtr], path: String, ptr: page_layout.PagePtr) ->
     Result[bool, types.Failure] {
     if let Some(other) = map.get(stamps, ptr.stamp) {
         if other.pack != ptr.pack || other.offset != ptr.offset {
@@ -99,9 +99,9 @@ pub fn mark_reached(mut stamps: Map[u64, std.page.PagePtr], path: String, ptr: s
 }
 
 pub fn read_page_list[S](mut source: S, id: types.StoreKey, manifest: PageManifest,
-    ptr: std.page.PagePtr, expected_level: Option[u8], kind: ListKind, mut final_item: Option[u64],
+    ptr: page_layout.PagePtr, expected_level: Option[u8], kind: ListKind, mut final_item: Option[u64],
     mut lists: ListedPages, load_list_image: scoped[view] fn(mut S, types.StoreKey,
-    std.page.PagePtr) -> Result[(String, std.page.Image), types.Failure] waits) -> Result[(),
+    page_layout.PagePtr) -> Result[(String, page_layout.Image), types.Failure] waits) -> Result[(),
     types.Failure] waits {
     if ptr.stamp == 0 {
         return Ok(())
@@ -111,7 +111,7 @@ pub fn read_page_list[S](mut source: S, id: types.StoreKey, manifest: PageManife
         return Error(format.disk_fault(path, ptr.offset, Malformed))
     }
     let (take path, take image) = load_list_image(mut source, id, ptr)?
-    let height = std.page.level(image)
+    let height = page_layout.level(image)
     if let Some(expected) = expected_level {
         if height != expected {
             return Error(format.disk_fault(path, ptr.offset, Malformed))
@@ -137,9 +137,9 @@ pub fn read_page_list[S](mut source: S, id: types.StoreKey, manifest: PageManife
         }
     }
     let mut kids: List[u64] = list.new()
-    for slot in 0u64 .. std.page.count(image) {
-        let row = disk_allocation(scoped fn() -> Result[std.page.Entry, types.Failure] {
-            Ok(option.unwrap(std.page.entry(image, slot)))
+    for slot in 0u64 .. page_layout.count(image) {
+        let row = disk_allocation(scoped fn() -> Result[page_layout.Entry, types.Failure] {
+            Ok(option.unwrap(page_layout.entry(image, slot)))
         })?
         match row.cell {
             Child(edge) => {

@@ -123,7 +123,7 @@ fn replication_check(node: String, seed: u64, tip: pages.Tip, held: u64, expecte
         replication_failure(node, seed, held, "unexpected applied position")
     }
     let tree = view tip.roots.streams
-    let (rows, _) = std.page.totals(tree.root)
+    let (rows, _) = page_layout.totals(tree.root)
     if rows != 2 * held {
         replication_failure(node, seed, held, "missing or extraneous applied rows")
     }

@@ -43,12 +43,12 @@ pub fn open_lookup[Event: inert + shareable + send](tx: TxState[Event], id: u32,
     Ok(IndexRange(tree: take tree, cursor: take cursor, cold: cold, tiered: take tiered))
 }
 
-pub fn next_index_page[K, V, R: shareable + send](mut walk: std.page.Cursor, leading: Bytes,
+pub fn next_index_page[K, V, R: shareable + send](mut walk: page_layout.Cursor, leading: Bytes,
     decoder: read.RowDecoder[K, R], data: pages.PageTree, tiered: Option[IndexTieredView],
     low: Bytes, high: Bytes, decode: fn(R, u32, Bytes) -> Result[V, types.Failure],
     record_span: scoped[view] fn(take Bytes, take Bytes), record_point: scoped[view] fn(
     take Bytes)) -> Option[Result[(Bytes, Result[Option[(K, V)], types.Failure]), types.Failure]] {
-    std.page.cursor_read(mut walk, scoped fn(suffix: Bytes, raw: Bytes) -> Result[(Bytes, Result[
+    page_layout.cursor_read(mut walk, scoped fn(suffix: Bytes, raw: Bytes) -> Result[(Bytes, Result[
         Option[(K, V)], types.Failure]), types.Failure] {
         let key = pages.collection_row_key(leading, suffix)
         let mut boundary: Bytes = clone(low)

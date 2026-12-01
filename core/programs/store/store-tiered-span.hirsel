@@ -7,10 +7,10 @@ pub fn tiered_span_row(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCa
         return Ok(None)
     }
     let beginning = list.slice(low, 0, order.min(4, list.len(low)))
-    let mut collections = std.page.cursor_open(data.root, Some(types.copied(beginning)?), true,
+    let mut collections = page_layout.cursor_open(data.root, Some(types.copied(beginning)?), true,
         false)
     let no_prefix: Bytes = list.new()
-    while let Some((take id, _)) = std.page.cursor_next_key(mut collections, no_prefix) {
+    while let Some((take id, _)) = page_layout.cursor_next_key(mut collections, no_prefix) {
         if id >= high {
             break
         }
@@ -26,7 +26,7 @@ pub fn tiered_span_row(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCa
         } else {
             view collection_end
         }
-        let (edge, descriptor) = option.unwrap(std.page.collection_slot(data.root, id))
+        let (edge, descriptor) = option.unwrap(page_layout.collection_slot(data.root, id))
         if let Some(take row) = tiered_span_collection(attempt, visible, data, edge, descriptor,
             collection, from, until)? {
             return Ok(Some(take row))
@@ -36,7 +36,7 @@ pub fn tiered_span_row(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCa
 }
 
 pub fn tiered_span_collection(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
-    format.TieredFrame]], data: pages.PageTree, edge: std.page.Slot, descriptor: Bytes,
+    format.TieredFrame]], data: pages.PageTree, edge: page_layout.Slot, descriptor: Bytes,
     collection: u32, low: Bytes, high: Bytes) -> Result[Option[(Bytes, Arc[Bytes])],
     types.Failure] {
     if low >= high {

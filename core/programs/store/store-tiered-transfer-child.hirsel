@@ -137,7 +137,7 @@ fn catch_up_tiered_diffs(d: Dir, id: StoreId, writer_pin_bytes: u64, before: Sna
 // inventory to resolve its Cold slots.
 fn catch_up_side_unread(snap: Snapshot, collection_id: u32) -> Result[bool, Error] {
     let key = failure_result_from_rep(catalog.prefix(collection_id))?
-    let Some((_, desc)) = std.page.collection_slot(snap.roots.collections.root, key) else {
+    let Some((_, desc)) = page_layout.collection_slot(snap.roots.collections.root, key) else {
         return Ok(false)
     }
     Ok(pages.collection_descriptor(desc).residency != ResidentMemory && !snapshot_paged(snap))
@@ -147,7 +147,7 @@ fn catch_up_next_row(d: Dir, id: StoreId, writer_pin_bytes: u64, snap: Snapshot,
     low: Bytes, high: Bytes, previous: Option[Bytes]) -> Result[Option[(Bytes, Arc[Bytes], Bytes)],
     Error] waits {
     let key = failure_result_from_rep(catalog.prefix(collection_id))?
-    let Some((_, desc)) = std.page.collection_slot(snap.roots.collections.root, key) else {
+    let Some((_, desc)) = page_layout.collection_slot(snap.roots.collections.root, key) else {
         return Ok(None)
     }
     if pages.collection_descriptor(desc).residency != ResidentMemory {
@@ -196,7 +196,7 @@ fn apply_one_tiered_round_op(mut db: Db, mut tree: pages.PageTree, key: Bytes, t
             let mut staged = pages.share_page_tree(tree)
             let staged_inline = staged.inline
             let (take ready, kind_byte, draw0) = {
-                let Some((edge, desc)) = std.page.collection_slot(staged.root,
+                let Some((edge, desc)) = page_layout.collection_slot(staged.root,
                     collection_bytes) else {
                     return Ok(Error(ImportMalformed))
                 }
@@ -228,7 +228,7 @@ fn apply_one_tiered_round_op(mut db: Db, mut tree: pages.PageTree, key: Bytes, t
             let mut draw = draw0
             let revised = failure_result_from_rep(pages.rooted_collection_record(ready, kind_byte,
                 ResidentTiered))?
-            failure_result_from_rep(pages.page_result(std.page.insert(mut staged.root,
+            failure_result_from_rep(pages.page_result(page_layout.insert(mut staged.root,
                 collection_bytes, revised, Some(take ready), staged_inline, private_from,
                 mut draw)))?
             failure_result_from_rep(pager.restore_planned_root(mut staged.root, collection_bytes,
@@ -317,7 +317,7 @@ fn check_queued_rewrites(take backend: pager.TieredPageBackend, writer_pin_bytes
                     ReplayAbsent => None,
                 }
             } else {
-                let Some((edge, _)) = std.page.collection_slot(tree.root, list.slice(qr.logical, 0,
+                let Some((edge, _)) = page_layout.collection_slot(tree.root, list.slice(qr.logical, 0,
                     4)) else {
                     return Error(Missing("row"))
                 }
@@ -388,7 +388,7 @@ fn validate_rewrite_base_tiered(db: Db, rewrites: List[transfer.ActivationRewrit
             return Error(ImportMalformed)
         }
         let id_key = deploy_result(failure_result_from_rep(catalog.prefix(row.id)))?
-        let Some((_, desc)) = std.page.collection_slot(tree.root, id_key) else {
+        let Some((_, desc)) = page_layout.collection_slot(tree.root, id_key) else {
             return Error(ImportMalformed)
         }
         let fields = pages.collection_descriptor(desc)
@@ -435,7 +435,7 @@ fn validate_rewrite_base_tiered(db: Db, rewrites: List[transfer.ActivationRewrit
                     ReplayAbsent => return Ok(false),
                 }
             }
-            let Some((edge, _)) = std.page.collection_slot(tree.root, failure_result_from_rep(
+            let Some((edge, _)) = page_layout.collection_slot(tree.root, failure_result_from_rep(
                 catalog.prefix(cid))?) else {
                 return Ok(false)
             }
@@ -483,7 +483,7 @@ fn apply_import_rewrites_tiered(db: Db, mut plan: SchemaPlan, rewrites: List[
         let (take updated, rows, charge, kind_byte, draw0) = {
             let cut = deploy_result(failure_result_from_rep(pager.tx_page_source(pager_link,
                 plan.schema.roots.collections)))?
-            let Some((edge, desc)) = std.page.collection_slot(plan.schema.roots.collections.root,
+            let Some((edge, desc)) = page_layout.collection_slot(plan.schema.roots.collections.root,
                 id_key) else {
                 return Error(ImportMalformed)
             }
@@ -499,7 +499,7 @@ fn apply_import_rewrites_tiered(db: Db, mut plan: SchemaPlan, rewrites: List[
                 take raw))), plan.schema.roots.collections.inline, false, first, mut stamp_draw,
                 mut effects)))?
             let (rows, charge) = match view updated {
-                HotPage(p) => std.page.totals(p),
+                HotPage(p) => page_layout.totals(p),
                 ColdPage(_) => (desc_fields.rows, desc_fields.row_bytes),
             }
             (take updated, rows, charge, kind_byte, stamp_draw)

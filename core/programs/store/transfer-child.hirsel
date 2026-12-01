@@ -19,7 +19,7 @@ pub fn child_cut_tiered(mut tree: pages.PageTree, d: Dir, id: types.StoreKey, mu
     let page_run = pager.layout_tiered_packs(take staged_page_frames, 3, blob_run.next_pack,
         pack_bytes)?
     let following = page_run.next_pack
-    let mut emitted: Map[u64, std.page.PagePtr] = map.new()
+    let mut emitted: Map[u64, page_layout.PagePtr] = map.new()
     let mut packs: List[pager.TieredCutPack] = list.new()
     pager.plan_tiered_run(take blob_run, mut emitted, mut packs)?
     pager.plan_tiered_run(take page_run, mut emitted, mut packs)?
@@ -86,7 +86,7 @@ pub fn child_apply_tiered_op(d: Dir, id: types.StoreKey, writer_pin_bytes: u64, 
         let mut staged = pages.share_page_tree(tree)
         let staged_inline = staged.inline
         let (take ready, kind_byte, draw0) = {
-            let Some((edge, desc)) = std.page.collection_slot(staged.root, collection_bytes) else {
+            let Some((edge, desc)) = page_layout.collection_slot(staged.root, collection_bytes) else {
                 return Error(Stale(list.word_be(collection_bytes, 0)))
             }
             let fields = pages.collection_descriptor(desc)
@@ -103,7 +103,7 @@ pub fn child_apply_tiered_op(d: Dir, id: types.StoreKey, writer_pin_bytes: u64, 
         }
         let mut draw = draw0
         let revised = pages.rooted_collection_record(ready, kind_byte, ResidentTiered)?
-        pages.page_result(std.page.insert(mut staged.root, collection_bytes, revised, Some(
+        pages.page_result(page_layout.insert(mut staged.root, collection_bytes, revised, Some(
             take ready), staged_inline, private_from, mut draw))?
         pager.restore_planned_root(mut staged.root, collection_bytes, suffix, private_from,
             visible, mut draw)?
@@ -168,7 +168,7 @@ fn apply_tiered_rewrite_backend(take backend: pager.TieredPageBackend, id: types
         let mut staged = pages.share_page_tree(tree)
         let staged_inline = staged.inline
         let (take ready, kind_byte, draw0) = {
-            let Some((edge, desc)) = std.page.collection_slot(staged.root, collection_bytes) else {
+            let Some((edge, desc)) = page_layout.collection_slot(staged.root, collection_bytes) else {
                 return Error(Missing("row"))
             }
             let fields = pages.collection_descriptor(desc)
@@ -185,7 +185,7 @@ fn apply_tiered_rewrite_backend(take backend: pager.TieredPageBackend, id: types
         }
         let mut draw = draw0
         let revised = pages.rooted_collection_record(ready, kind_byte, ResidentTiered)?
-        pages.page_result(std.page.insert(mut staged.root, collection_bytes, revised, Some(
+        pages.page_result(page_layout.insert(mut staged.root, collection_bytes, revised, Some(
             take ready), staged_inline, private_from, mut draw))?
         pager.restore_planned_root(mut staged.root, collection_bytes, suffix, private_from,
             visible, mut draw)?

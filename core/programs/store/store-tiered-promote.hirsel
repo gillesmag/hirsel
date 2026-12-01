@@ -1,6 +1,6 @@
 // A collection's lookup roots include the candidate queue and every earlier
 // promotion of this cut. A queued subtree starts at its own root.
-pub type TieredPromotionRoot: send = PromotionPage(std.page.Slot) | PromotionBlob(std.page.BlobRef)
+pub type TieredPromotionRoot: send = PromotionPage(page_layout.Slot) | PromotionBlob(page_layout.BlobRef)
 
 pub type TieredPromotion {
     installed: TieredPageSource,
@@ -11,13 +11,13 @@ pub type TieredPromotion {
 
 type TieredPromotionNeed: key = PromotionPageStamp(u64) | PromotionBlobStamp(u64)
 
-type TieredPromotionHit: shareable + send = PromotedPage(std.page.Slot) | PromotedBlob(
-    std.page.BlobSlot)
+type TieredPromotionHit: shareable + send = PromotedPage(page_layout.Slot) | PromotedBlob(
+    page_layout.BlobSlot)
 
 pub fn promotion_collection_root(tree: pages.PageTree, collection: u32) -> Result[Option[
-    std.page.Slot], types.Failure] {
+    page_layout.Slot], types.Failure] {
     let key = catalog.prefix(collection)?
-    let Some((edge, descriptor)) = std.page.collection_slot(tree.root, key) else {
+    let Some((edge, descriptor)) = page_layout.collection_slot(tree.root, key) else {
         return Ok(None)
     }
     if pages.collection_descriptor(descriptor).residency != ResidentTiered {
@@ -26,14 +26,14 @@ pub fn promotion_collection_root(tree: pages.PageTree, collection: u32) -> Resul
     Ok(Some(clone(edge)))
 }
 
-fn promotion_page_stamp(edge: std.page.Slot) -> u64 {
+fn promotion_page_stamp(edge: page_layout.Slot) -> u64 {
     match edge {
         ColdPage(ptr) => ptr.stamp,
-        HotPage(page) => std.page.stamp(std.page.image_of(page)),
+        HotPage(page) => page_layout.stamp(page_layout.image_of(page)),
     }
 }
 
-fn promotion_load_page(source: TieredPageSource, edge: std.page.Slot) -> Result[Arc[std.page.Page],
+fn promotion_load_page(source: TieredPageSource, edge: page_layout.Slot) -> Result[Arc[page_layout.Page],
     types.Failure] waits {
     match edge {
         ColdPage(ptr) => {
@@ -44,24 +44,24 @@ fn promotion_load_page(source: TieredPageSource, edge: std.page.Slot) -> Result[
     }
 }
 
-fn promotion_find_path(cut: TieredPageSource, root: std.page.Slot, need: TieredPromotionNeed,
+fn promotion_find_path(cut: TieredPageSource, root: page_layout.Slot, need: TieredPromotionNeed,
     key: Bytes) -> Result[Option[TieredPromotionHit], types.Failure] waits {
-    let mut edge: std.page.Slot = clone(root)
+    let mut edge: page_layout.Slot = clone(root)
     loop {
         if need == PromotionPageStamp(promotion_page_stamp(edge)) {
             return Ok(Some(PromotedPage(take edge)))
         }
         let page = promotion_load_page(cut, edge)?
-        let image = std.page.image_of(page)
-        if let Some(slot) = std.page.descend(image, key) {
-            edge = clone(option.unwrap(std.page.child_slot(page, slot)))
+        let image = page_layout.image_of(page)
+        if let Some(slot) = page_layout.descend(image, key) {
+            edge = clone(option.unwrap(page_layout.child_slot(page, slot)))
             continue
         }
-        let (slot, found) = std.page.search(image, key)
+        let (slot, found) = page_layout.search(image, key)
         if found {
-            if let Some(BlobEdge(reference)) = std.page.owning_edge(image, slot) {
+            if let Some(BlobEdge(reference)) = page_layout.owning_edge(image, slot) {
                 if need == PromotionBlobStamp(reference.stamp) {
-                    let own_body = option.unwrap(std.page.blob_slot(page, reference.body))
+                    let own_body = option.unwrap(page_layout.blob_slot(page, reference.body))
                     return Ok(Some(PromotedBlob(clone(own_body))))
                 }
             }
@@ -98,8 +98,8 @@ fn promotion_can_keep(cut: TieredPromotion, pack: u64, offset: u64) -> bool {
     offset > map.get_or(cut.probed_through, pack, 0u64)
 }
 
-fn promotion_resolve_blob(cut: TieredPromotion, reference: std.page.BlobRef,
-    current: std.page.BlobSlot, key: Bytes) -> Result[std.page.BlobSlot, types.Failure] waits {
+fn promotion_resolve_blob(cut: TieredPromotion, reference: page_layout.BlobRef,
+    current: page_layout.BlobSlot, key: Bytes) -> Result[page_layout.BlobSlot, types.Failure] waits {
     if let Some(PromotedBlob(take found)) = promotion_find(cut, PromotionBlobStamp(reference.stamp),
         key)? {
         return Ok(take found)
@@ -110,7 +110,7 @@ fn promotion_resolve_blob(cut: TieredPromotion, reference: std.page.BlobRef,
             let TieredValue(body) = view frame.payload else {
                 fail("store: a BLOB reference resolved to a PAGE")
             }
-            return manifest.disk_allocation(scoped fn() -> Result[std.page.BlobSlot,
+            return manifest.disk_allocation(scoped fn() -> Result[page_layout.BlobSlot,
                 types.Failure] {
                 Ok(HotBlob(arc.new(types.copied(body)?)))
             })
@@ -119,20 +119,20 @@ fn promotion_resolve_blob(cut: TieredPromotion, reference: std.page.BlobRef,
     Ok(clone(current))
 }
 
-fn promotion_ref(reference: std.page.BlobRef, mut slot: std.page.BlobSlot, ordinal: u16) ->
-    std.page.BlobRef {
+fn promotion_ref(reference: page_layout.BlobRef, mut slot: page_layout.BlobSlot, ordinal: u16) ->
+    page_layout.BlobRef {
     match slot {
         ColdBlob(mut ptr) => {
             ptr.body = ordinal
             ptr
         },
-        HotBlob(_) => std.page.BlobRef(stamp: reference.stamp, len: reference.len,
+        HotBlob(_) => page_layout.BlobRef(stamp: reference.stamp, len: reference.len,
             checksum: reference.checksum, pack: 0, offset: 0, body: ordinal),
     }
 }
 
-pub fn promotion_resolve_page(cut: TieredPromotion, collection: u32, root: std.page.Slot) -> Result[
-    std.page.Slot, types.Failure] waits {
+pub fn promotion_resolve_page(cut: TieredPromotion, collection: u32, root: page_layout.Slot) -> Result[
+    page_layout.Slot, types.Failure] waits {
     let stamp = promotion_page_stamp(root)
     if stamp == 0 {
         return Ok(clone(root))
@@ -140,7 +140,7 @@ pub fn promotion_resolve_page(cut: TieredPromotion, collection: u32, root: std.p
     let need = PromotionPageStamp(stamp)
     let page = {
         let source = promotion_load_page(cut.captured, root)?
-        let key = tiered_page_index_key(collection, std.page.image_of(source))?
+        let key = tiered_page_index_key(collection, page_layout.image_of(source))?
         if let Some(PromotedPage(take found)) = promotion_find(cut, need, list.slice(key, 4,
             list.len(key)))? {
             return Ok(take found)
@@ -148,34 +148,34 @@ pub fn promotion_resolve_page(cut: TieredPromotion, collection: u32, root: std.p
         // The walk itself owns the ancestor image. Do not hold a cut pin
         // across the visits to its children.
         match root {
-            ColdPage(_) => manifest.disk_allocation(scoped fn() -> Result[Arc[std.page.Page],
+            ColdPage(_) => manifest.disk_allocation(scoped fn() -> Result[Arc[page_layout.Page],
                 types.Failure] {
-                Ok(std.page.copy_with_stamp(source, stamp))
+                Ok(page_layout.copy_with_stamp(source, stamp))
             })?,
             HotPage(_) => arc.share(source),
         }
     }
-    let image = std.page.image_of(page)
-    let height = std.page.level(image)
-    let mut children: List[std.page.Slot] = list.new()
-    let mut bodies: List[std.page.BlobSlot] = list.new()
-    let mut rows: List[std.page.Entry] = list.new()
+    let image = page_layout.image_of(page)
+    let height = page_layout.level(image)
+    let mut children: List[page_layout.Slot] = list.new()
+    let mut bodies: List[page_layout.BlobSlot] = list.new()
+    let mut rows: List[page_layout.Entry] = list.new()
     let mut reemit = match root {
         ColdPage(ptr) => !promotion_can_keep(cut, ptr.pack, ptr.offset),
         HotPage(_) => true,
     }
-    for slot in 0u64 .. std.page.count(image) {
-        let mut row = manifest.disk_allocation(scoped fn() -> Result[std.page.Entry,
+    for slot in 0u64 .. page_layout.count(image) {
+        let mut row = manifest.disk_allocation(scoped fn() -> Result[page_layout.Entry,
             types.Failure] {
-            Ok(option.unwrap(std.page.entry(image, slot)))
+            Ok(option.unwrap(page_layout.entry(image, slot)))
         })?
         match row.cell {
             Child(mut child) => {
-                let original = option.unwrap(std.page.child_slot(page, slot))
+                let original = option.unwrap(page_layout.child_slot(page, slot))
                 let resolved = promotion_resolve_page(cut, collection, original)?
                 let place = match resolved {
                     ColdPage(ptr) => ptr,
-                    HotPage(_) => std.page.unlocated(child.child.stamp),
+                    HotPage(_) => page_layout.unlocated(child.child.stamp),
                 }
                 reemit = reemit || place != child.child
                 child.child = place
@@ -183,7 +183,7 @@ pub fn promotion_resolve_page(cut: TieredPromotion, collection: u32, root: std.p
                 list.push(mut children, take resolved)
             },
             BlobValue(mut reference) => {
-                let original = option.unwrap(std.page.blob_slot(page, reference.body))
+                let original = option.unwrap(page_layout.blob_slot(page, reference.body))
                 let mut resolved = promotion_resolve_blob(cut, reference, original, row.key)?
                 let place = promotion_ref(reference, mut resolved, int.truncate(list.len(bodies)))
                 reemit = reemit || place != reference
@@ -199,9 +199,9 @@ pub fn promotion_resolve_page(cut: TieredPromotion, collection: u32, root: std.p
     if !reemit {
         return Ok(clone(root))
     }
-    manifest.disk_allocation(scoped fn() -> Result[std.page.Slot, types.Failure] {
-        let ready = pages.page_result(std.page.encode(rows, height, stamp, Collection))?
-        let winner = pages.page_result(std.page.attach(take ready, clone(children), clone(bodies)))?
+    manifest.disk_allocation(scoped fn() -> Result[page_layout.Slot, types.Failure] {
+        let ready = pages.page_result(page_layout.encode(rows, height, stamp, Collection))?
+        let winner = pages.page_result(page_layout.attach(take ready, clone(children), clone(bodies)))?
         Ok(HotPage(take winner))
     })
 }
@@ -215,22 +215,22 @@ pub fn share_page_source(source: TieredPageSource) -> TieredPageSource {
 }
 
 // Each Tiered collection of a collection map, with its root slot.
-pub fn promotion_tiered_collections(root: Arc[std.page.Page], mut found: List[(u32,
-    std.page.Slot)]) -> Result[(), types.Failure] {
-    let image = std.page.image_of(root)
-    for slot in 0u64 .. std.page.count(image) {
-        if std.page.level(image) != 0 {
-            promotion_tiered_collections(option.unwrap(std.page.child(root, slot)), mut found)?
+pub fn promotion_tiered_collections(root: Arc[page_layout.Page], mut found: List[(u32,
+    page_layout.Slot)]) -> Result[(), types.Failure] {
+    let image = page_layout.image_of(root)
+    for slot in 0u64 .. page_layout.count(image) {
+        if page_layout.level(image) != 0 {
+            promotion_tiered_collections(option.unwrap(page_layout.child(root, slot)), mut found)?
             continue
         }
-        if pages.unwrap_collection_descriptor(std.page.value_at(root, slot)).residency !=
+        if pages.unwrap_collection_descriptor(page_layout.value_at(root, slot)).residency !=
             ResidentTiered {
             continue
         }
-        let key = option.unwrap(std.page.key_at(image, slot))
+        let key = option.unwrap(page_layout.key_at(image, slot))
         let collection: u32 = list.word_be(key, 0)
         types.capacity(list.try_reserve(mut found, 1))?
-        list.push(mut found, (collection, clone(option.unwrap(std.page.child_slot(root, slot)))))
+        list.push(mut found, (collection, clone(option.unwrap(page_layout.child_slot(root, slot)))))
     }
     Ok(())
 }
@@ -259,7 +259,7 @@ pub fn promotion_queue_root(source: TieredPageSource, row: manifest.DeferredFree
 // the Snapshot's own branch already queued what the overlay detaches and
 // filed what it replaces (mandatory candidate steps 2 and 3).
 pub fn promotion_materialize(captured: TieredPageSource, installed: TieredPageSource,
-    captured_root: Arc[std.page.Page], resolved_bases: Map[u32, std.page.Slot],
+    captured_root: Arc[page_layout.Page], resolved_bases: Map[u32, page_layout.Slot],
     mut tree: pages.PageTree, mut next_stamp: u64) -> Result[bool, types.Failure] waits {
     let replayed: Option[Arc[pages.ReplayBranch]] = clone(tree.replay)
     let Some(take overlay) = take replayed else {
@@ -294,27 +294,27 @@ pub fn promotion_materialize(captured: TieredPageSource, installed: TieredPageSo
 }
 
 fn promotion_materialize_collection(captured: TieredPageSource, installed: TieredPageSource,
-    captured_root: Arc[std.page.Page], resolved_bases: Map[u32, std.page.Slot], root: Arc[
-    std.page.Page], empty_root: Arc[std.page.Page], id: u32, edits: Arc[pages.ReplayOverlay],
+    captured_root: Arc[page_layout.Page], resolved_bases: Map[u32, page_layout.Slot], root: Arc[
+    page_layout.Page], empty_root: Arc[page_layout.Page], id: u32, edits: Arc[pages.ReplayOverlay],
     inherited: Option[View[Arc[pages.ReplayOverlay]]], inline: u64, mut next_stamp: u64) -> Result[
-    Arc[std.page.Page], types.Failure] waits {
+    Arc[page_layout.Page], types.Failure] waits {
     let key = manifest.disk_allocation(scoped fn() -> Result[Bytes, types.Failure] {
         catalog.prefix(id)
     })?
-    let location = match option.unwrap(std.page.collection_slot(captured_root, key)) {
+    let location = match option.unwrap(page_layout.collection_slot(captured_root, key)) {
         (ColdPage(ptr), _) => ptr,
-        (HotPage(_), _) => std.page.unlocated(0),
+        (HotPage(_), _) => page_layout.unlocated(0),
     }
-    let base: std.page.Slot = match map.get(resolved_bases, id) {
+    let base: page_layout.Slot = match map.get(resolved_bases, id) {
         Some(slot) => clone(slot),
         None => {
-            let (slot, _) = option.unwrap(std.page.collection_slot(root, key))
+            let (slot, _) = option.unwrap(page_layout.collection_slot(root, key))
             clone(slot)
         },
     }
     let mut ignored: Option[List[TieredFoldEffect]] = None
     verify_tiered_fold(captured, location, edits)?
-    let mut starting: std.page.Slot = clone(base)
+    let mut starting: page_layout.Slot = clone(base)
     if let Some(previous) = inherited {
         verify_tiered_fold(captured, location, previous)?
         starting = fold_apply_overlay(installed, base, empty_root, previous, None, inline,
@@ -323,10 +323,10 @@ fn promotion_materialize_collection(captured: TieredPageSource, installed: Tiere
     let ready = fold_apply_overlay(installed, starting, empty_root, edits, inherited, inline,
         mut next_stamp, mut ignored)?
     let (take mapped, following) = manifest.disk_allocation(scoped fn() -> Result[(Arc[
-        std.page.Page], u64), types.Failure] {
+        page_layout.Page], u64), types.Failure] {
         let mut candidate = arc.share(root)
         let mut draw = next_stamp
-        pages.page_result(std.page.install_tiered_root(mut candidate, key, ready, mut draw))?
+        pages.page_result(page_layout.install_tiered_root(mut candidate, key, ready, mut draw))?
         Ok((take candidate, draw))
     })?
     next_stamp = following

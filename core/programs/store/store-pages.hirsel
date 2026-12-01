@@ -1,8 +1,8 @@
 pub type PageTree: shareable + send {
-    root: Arc[std.page.Page],
+    root: Arc[page_layout.Page],
     inline: u64,
     // The collection map keeps its empty child shared even while every collection has rows.
-    empty_collection: Option[Arc[std.page.Page]]
+    empty_collection: Option[Arc[page_layout.Page]]
     replay: Option[Arc[ReplayBranch]],
     paging: Option[Arc[TieredReadInventory]]
 }
@@ -32,11 +32,11 @@ pub fn share_keyed_pages(trees: List[PageTree]) -> List[PageTree] {
     take shared
 }
 
-pub fn attach_page_tree(pages: Map[u64, Arc[std.page.Page]], ptr: std.page.PagePtr,
-    domain: std.page.Domain, inline: u64, take empty_collection: Option[Arc[std.page.Page]]) ->
+pub fn attach_page_tree(pages: Map[u64, Arc[page_layout.Page]], ptr: page_layout.PagePtr,
+    domain: page_layout.Domain, inline: u64, take empty_collection: Option[Arc[page_layout.Page]]) ->
     PageTree {
     let root = if ptr.stamp == 0 {
-        std.page.empty(0, 0, domain)
+        page_layout.empty(0, 0, domain)
     } else {
         let Some(found) = map.get(pages, ptr.stamp) else {
             fail("store: missing validated root")
@@ -47,8 +47,8 @@ pub fn attach_page_tree(pages: Map[u64, Arc[std.page.Page]], ptr: std.page.PageP
         paging: None)
 }
 
-pub fn attach_page_roots(pages: Map[u64, Arc[std.page.Page]], roots: LocatedRoots, inline: u64,
-    empty_collection: Arc[std.page.Page]) -> PageRoots {
+pub fn attach_page_roots(pages: Map[u64, Arc[page_layout.Page]], roots: LocatedRoots, inline: u64,
+    empty_collection: Arc[page_layout.Page]) -> PageRoots {
     let mut keyed: List[PageTree] = list.with_capacity(list.len(roots.keyed))
     for ptr in roots.keyed {
         list.push(mut keyed, attach_page_tree(pages, ptr, Unprefixed, inline, None))
@@ -59,13 +59,13 @@ pub fn attach_page_roots(pages: Map[u64, Arc[std.page.Page]], roots: LocatedRoot
         keyed: take keyed)
 }
 
-pub fn new_page_tree(domain: std.page.Domain, inline: u64) -> PageTree {
+pub fn new_page_tree(domain: page_layout.Domain, inline: u64) -> PageTree {
     let empty_collection = if domain == CollectionMap {
-        Some(std.page.empty(0, 0, Collection))
+        Some(page_layout.empty(0, 0, Collection))
     } else {
         None
     }
-    PageTree(root: std.page.empty(0, 0, domain), inline: inline,
+    PageTree(root: page_layout.empty(0, 0, domain), inline: inline,
         empty_collection: take empty_collection, replay: None, paging: None)
 }
 
@@ -79,24 +79,24 @@ pub fn share_page_tree(tree: PageTree) -> PageTree {
         tree.paging))
 }
 
-pub fn tree_domain(tree: PageTree) -> std.page.Domain {
-    std.page.key_domain(std.page.image_of(tree.root))
+pub fn tree_domain(tree: PageTree) -> page_layout.Domain {
+    page_layout.key_domain(page_layout.image_of(tree.root))
 }
 
 pub fn tree_stamp(tree: PageTree) -> u64 {
-    std.page.stamp(std.page.image_of(tree.root))
+    page_layout.stamp(page_layout.image_of(tree.root))
 }
 
 fn install_page_tree(mut tree: PageTree, take replacement: PageTree) {
     let PageTree(root: take ready, inline: width, replay: take layers, paging: take inventory, ..) =
         take replacement
-    std.page.install_planned(mut tree.root, take ready)
+    page_layout.install_planned(mut tree.root, take ready)
     tree.inline = width
     tree.replay = take layers
     tree.paging = take inventory
 }
 
-pub fn page_error(problem: std.page.Error) -> types.Failure {
+pub fn page_error(problem: page_layout.Error) -> types.Failure {
     match problem {
         StampLimit => Limit(Ids),
         PageLimit => Limit(Value),
@@ -105,17 +105,17 @@ pub fn page_error(problem: std.page.Error) -> types.Failure {
     }
 }
 
-pub fn page_result[T](take value: Result[T, std.page.Error]) -> Result[T, types.Failure] {
+pub fn page_result[T](take value: Result[T, page_layout.Error]) -> Result[T, types.Failure] {
     match take value {
         Ok(take ready) => Ok(take ready),
         Error(problem) => Error(page_error(problem)),
     }
 }
 
-pub type CollectionDescriptor = std.page_descriptor.CollectionDescriptor
+pub type CollectionDescriptor = page_descriptor.CollectionDescriptor
 
 pub fn collection_descriptor(raw: Bytes) -> CollectionDescriptor {
-    result.unwrap(std.page_descriptor.collection_descriptor(raw))
+    result.unwrap(page_descriptor.collection_descriptor(raw))
 }
 
 pub fn unwrap_collection_descriptor(take raw: Option[View[Bytes]]) -> CollectionDescriptor {
@@ -125,18 +125,18 @@ pub fn unwrap_collection_descriptor(take raw: Option[View[Bytes]]) -> Collection
 
 // Collection ids are four big-endian bytes. Interior separators may end
 // before the fourth byte, and sort before a full id with the same prefix.
-pub fn collection_by_id(root: Arc[std.page.Page], id: u32) -> Option[CollectionDescriptor] {
-    let image = std.page.image_of(root)
-    let branch = std.page.level(image) != 0
+pub fn collection_by_id(root: Arc[page_layout.Page], id: u32) -> Option[CollectionDescriptor] {
+    let image = page_layout.image_of(root)
+    let branch = page_layout.level(image) != 0
     let mut lo = if branch {
         1u64
     } else {
         0u64
     }
-    let mut hi = std.page.count(image)
+    let mut hi = page_layout.count(image)
     while lo < hi {
         let at = lo + (hi - lo) / 2
-        let (prefix, suffix) = std.page_inline.leaf_key_parts(image, at)
+        let (prefix, suffix) = page_inline.leaf_key_parts(image, at)
         let mut number = 0u32
         for byte in prefix {
             number = (number << 8) | int.widen(byte)
@@ -149,26 +149,26 @@ pub fn collection_by_id(root: Arc[std.page.Page], id: u32) -> Option[CollectionD
         if number < id || (number == id && (branch || width < 4)) {
             lo = at + 1
         } else if number == id {
-            return Some(unwrap_collection_descriptor(std.page.value_at(root, at)))
+            return Some(unwrap_collection_descriptor(page_layout.value_at(root, at)))
         } else {
             hi = at
         }
     }
     if branch {
-        collection_by_id(option.unwrap(std.page.child(root, lo - 1)), id)
+        collection_by_id(option.unwrap(page_layout.child(root, lo - 1)), id)
     } else {
         None
     }
 }
 
 pub fn collection_by_key(tree: PageTree, key: Bytes) -> Option[CollectionDescriptor] {
-    match std.page.lookup(tree.root, key) {
+    match page_layout.lookup(tree.root, key) {
         Some(raw) => Some(collection_descriptor(raw)),
         None => None,
     }
 }
 
-pub fn descriptor_kind_byte(kind: std.page_descriptor.CollectionKind) -> u8 {
+pub fn descriptor_kind_byte(kind: page_descriptor.CollectionKind) -> u8 {
     match kind {
         TableCollection => 1,
         IndexCollection => 2,
@@ -179,28 +179,28 @@ pub fn descriptor_kind_byte(kind: std.page_descriptor.CollectionKind) -> u8 {
 }
 
 pub fn collection_header(stamp: u64, rows: u64, charge: u64, kind: u8,
-    residency: std.page_descriptor.Residency) -> Result[Bytes, types.Failure] {
-    let mut record = std.page.encode_ptr(std.page.unlocated(stamp))
+    residency: page_descriptor.Residency) -> Result[Bytes, types.Failure] {
+    let mut record = page_layout.encode_ptr(page_layout.unlocated(stamp))
     types.capacity(format.le(mut record, rows, 8))?
     types.capacity(format.le(mut record, charge, 8))?
     list.push(mut record, kind)
     list.fill(mut record, 3, 0u8)
-    std.page_descriptor.set_collection_residency(mut record, residency)
+    page_descriptor.set_collection_residency(mut record, residency)
     Ok(take record)
 }
 
-pub fn rooted_collection_record(root: Arc[std.page.Page], kind: u8,
-    residency: std.page_descriptor.Residency) -> Result[Bytes, types.Failure] {
-    let (rows, charge) = std.page.totals(root)
+pub fn rooted_collection_record(root: Arc[page_layout.Page], kind: u8,
+    residency: page_descriptor.Residency) -> Result[Bytes, types.Failure] {
+    let (rows, charge) = page_layout.totals(root)
     let stamp = if rows == 0 {
         0u64
     } else {
-        std.page.stamp(std.page.image_of(root))
+        page_layout.stamp(page_layout.image_of(root))
     }
     collection_header(stamp, rows, charge, kind, residency)
 }
 
-pub fn cell_record(root: Arc[std.page.Page], inline: Option[View[Bytes]]) -> Result[Bytes,
+pub fn cell_record(root: Arc[page_layout.Page], inline: Option[View[Bytes]]) -> Result[Bytes,
     types.Failure] {
     if let Some(value) = inline {
         let mut record = collection_header(0, 1, 70 + format.round8(list.len(value)), 3,
@@ -214,15 +214,15 @@ pub fn cell_record(root: Arc[std.page.Page], inline: Option[View[Bytes]]) -> Res
     Ok(take record)
 }
 
-pub fn log_record(root: Arc[std.page.Page], first_seq: u64, next_seq: u64,
-    residency: std.page_descriptor.Residency) -> Result[Bytes, types.Failure] {
+pub fn log_record(root: Arc[page_layout.Page], first_seq: u64, next_seq: u64,
+    residency: page_descriptor.Residency) -> Result[Bytes, types.Failure] {
     let mut record = rooted_collection_record(root, 4, residency)?
     list.put_word_le(mut record, next_seq)
     list.put_word_le(mut record, first_seq)
     Ok(take record)
 }
 
-pub fn put_collection(mut tree: PageTree, key: Bytes, built: Option[Arc[std.page.Page]], kind: u8,
+pub fn put_collection(mut tree: PageTree, key: Bytes, built: Option[Arc[page_layout.Page]], kind: u8,
     private_from: u64, mut ids: u64) -> Result[(), types.Failure] {
     let root = match built {
         Some(ready) => arc.share(ready),
@@ -238,11 +238,11 @@ pub fn put_collection(mut tree: PageTree, key: Bytes, built: Option[Arc[std.page
         4 => log_record(root, 0, 0, ResidentMemory)?,
         _ => rooted_collection_record(root, kind, ResidentMemory)?,
     }
-    page_result(std.page.insert(mut tree.root, key, record, Some(take root), tree.inline,
+    page_result(page_layout.insert(mut tree.root, key, record, Some(take root), tree.inline,
         private_from, mut ids))
 }
 
-pub fn collection_rank(root: Arc[std.page.Page], id_key: Bytes, boundary: Bytes, total: u64) ->
+pub fn collection_rank(root: Arc[page_layout.Page], id_key: Bytes, boundary: Bytes, total: u64) ->
     u64 {
     let n = list.len(boundary)
     if n < 4 || list.slice(boundary, 0, 4) < id_key {
@@ -254,21 +254,21 @@ pub fn collection_rank(root: Arc[std.page.Page], id_key: Bytes, boundary: Bytes,
     if n == 4 {
         return 0
     }
-    std.page.rank(root, list.slice(boundary, 4, n), false)
+    page_layout.rank(root, list.slice(boundary, 4, n), false)
 }
 
 pub fn one_page_account(roots: PageRoots) -> u64 {
-    let (_, streams) = std.page.totals(roots.streams.root)
-    let (_, catalog) = std.page.totals(roots.catalog.root)
+    let (_, streams) = page_layout.totals(roots.streams.root)
+    let (_, catalog) = page_layout.totals(roots.catalog.root)
     let mut charge = int.saturating_add(streams, catalog)
     for tree in roots.keyed {
-        let (_, rows) = std.page.totals(tree.root)
+        let (_, rows) = page_layout.totals(tree.root)
         charge = int.saturating_add(charge, rows)
     }
-    let mut listed = std.page.cursor_open(roots.collections.root, None, true, false)
+    let mut listed = page_layout.cursor_open(roots.collections.root, None, true, false)
     let leading: Bytes = list.new()
-    while let Some((_, slot)) = std.page.cursor_next_key(mut listed, leading) {
-        let descriptor = unwrap_collection_descriptor(std.page.cursor_value(listed, slot))
+    while let Some((_, slot)) = page_layout.cursor_next_key(mut listed, leading) {
+        let descriptor = unwrap_collection_descriptor(page_layout.cursor_value(listed, slot))
         let bytes_charge: u64 = if descriptor.residency == ResidentMemory {
             descriptor.row_bytes
         } else {
@@ -279,23 +279,23 @@ pub fn one_page_account(roots: PageRoots) -> u64 {
     charge
 }
 
-pub fn page_image_charge(node: Arc[std.page.Page], mut seen: Map[u64, ()]) -> u64 {
-    let image = std.page.image_of(node)
-    let stamp = std.page.stamp(image)
+pub fn page_image_charge(node: Arc[page_layout.Page], mut seen: Map[u64, ()]) -> u64 {
+    let image = page_layout.image_of(node)
+    let stamp = page_layout.stamp(image)
     if stamp == 0 || map.contains(seen, stamp) {
         return 0
     }
     map.insert(mut seen, stamp, ())
-    let mut total = list.capacity(std.page.payload(image))
-    for slot in 0u64 .. std.page.count(image) {
-        match std.page.owning_edge(image, slot) {
+    let mut total = list.capacity(page_layout.payload(image))
+    for slot in 0u64 .. page_layout.count(image) {
+        match page_layout.owning_edge(image, slot) {
             Some(PageEdge(_)) => {
-                if let HotPage(child) = option.unwrap(std.page.child_slot(node, slot)) {
+                if let HotPage(child) = option.unwrap(page_layout.child_slot(node, slot)) {
                     total = int.saturating_add(total, page_image_charge(child, mut seen))
                 }
             },
             Some(BlobEdge(body_ref)) => {
-                if let HotBlob(_) = option.unwrap(std.page.blob_slot(node, body_ref.body)) {
+                if let HotBlob(_) = option.unwrap(page_layout.blob_slot(node, body_ref.body)) {
                     if !map.contains(seen, body_ref.stamp) {
                         map.insert(mut seen, body_ref.stamp, ())
                         total = int.saturating_add(total, body_ref.len)
@@ -308,27 +308,27 @@ pub fn page_image_charge(node: Arc[std.page.Page], mut seen: Map[u64, ()]) -> u6
     total
 }
 
-fn account_frontier(mut ready: Heap[(Bytes, u64)], walks: List[std.page_walk.Walk], slot: u64) {
-    if let Some(take key) = std.page_walk.key(walks[slot]) {
+fn account_frontier(mut ready: Heap[(Bytes, u64)], walks: List[page_walk.Walk], slot: u64) {
+    if let Some(take key) = page_walk.key(walks[slot]) {
         heap.push(mut ready, (take key, slot))
     }
 }
 
-pub fn compare_row_versions(first: std.page_walk.Walk, second: std.page_walk.Walk) -> Order {
-    let stamp = std.page_walk.blob_stamp(first)
-    if stamp != 0 && stamp == std.page_walk.blob_stamp(second) {
+pub fn compare_row_versions(first: page_walk.Walk, second: page_walk.Walk) -> Order {
+    let stamp = page_walk.blob_stamp(first)
+    if stamp != 0 && stamp == page_walk.blob_stamp(second) {
         return Equal
     }
-    let Some(a) = std.page_walk.value(first) else {
+    let Some(a) = page_walk.value(first) else {
         fail("store: missing row version")
     }
-    let Some(b) = std.page_walk.value(second) else {
+    let Some(b) = page_walk.value(second) else {
         fail("store: missing row version")
     }
     list.compare_bytes(a, b)
 }
 
-fn count_row_versions(walks: List[std.page_walk.Walk], mut group: List[u64], key_width: u64) ->
+fn count_row_versions(walks: List[page_walk.Walk], mut group: List[u64], key_width: u64) ->
     u64 {
     list.sort(mut group, scoped fn(a: u64, b: u64) -> Order {
         compare_row_versions(walks[a], walks[b])
@@ -339,7 +339,7 @@ fn count_row_versions(walks: List[std.page_walk.Walk], mut group: List[u64], key
         if slot != 0 && compare_row_versions(walks[current], walks[group[slot - 1]]) == Equal {
             continue
         }
-        let Some(raw) = std.page_walk.value(walks[current]) else {
+        let Some(raw) = page_walk.value(walks[current]) else {
             fail("store: missing row version")
         }
         charge = int.saturating_add(charge, 62 + format.round8(key_width) + format.round8(list.len(
@@ -348,18 +348,18 @@ fn count_row_versions(walks: List[std.page_walk.Walk], mut group: List[u64], key
     charge
 }
 
-fn row_version_union(roots: List[Arc[std.page.Page]], prefix_width: u64) -> u64 {
-    let mut walks: List[std.page_walk.Walk] = list.with_capacity(list.len(roots))
+fn row_version_union(roots: List[Arc[page_layout.Page]], prefix_width: u64) -> u64 {
+    let mut walks: List[page_walk.Walk] = list.with_capacity(list.len(roots))
     let mut ready: Heap[(Bytes, u64)] = heap.new()
     let mut seen: Map[u64, ()] = map.new()
     for root in roots {
-        let stamp = std.page.stamp(std.page.image_of(root))
+        let stamp = page_layout.stamp(page_layout.image_of(root))
         if stamp == 0 || map.contains(seen, stamp) {
             continue
         }
         map.insert(mut seen, stamp, ())
         let slot = list.len(walks)
-        list.push(mut walks, std.page_walk.begin(root))
+        list.push(mut walks, page_walk.begin(root))
         account_frontier(mut ready, walks, slot)
     }
     let mut group: List[u64] = list.new()
@@ -378,10 +378,10 @@ fn row_version_union(roots: List[Arc[std.page.Page]], prefix_width: u64) -> u64 
             let (_, slot) = option.unwrap(heap.pop(mut ready))
             list.push(mut group, slot)
         }
-        let mut shared = std.page_walk.subtree(walks[first])
+        let mut shared = page_walk.subtree(walks[first])
         let mut highest: Option[u8] = None
         for slot in group {
-            if let Some(span) = std.page_walk.subtree(walks[slot]) {
+            if let Some(span) = page_walk.subtree(walks[slot]) {
                 if let Some(common) = shared {
                     if common.stamp != span.stamp {
                         shared = None
@@ -397,15 +397,15 @@ fn row_version_union(roots: List[Arc[std.page.Page]], prefix_width: u64) -> u64 
             }
         }
         if let Some(_) = shared {
-            let high = option.unwrap(std.page_walk.subtree_high(walks[first]))
+            let high = option.unwrap(page_walk.subtree_high(walks[first]))
             let overlaps = match heap.peek(ready) {
                 Some((following, _)) => following <= high,
                 None => false
             }
             if !overlaps {
-                charge = int.saturating_add(charge, std.page_walk.subtree_charge(walks[first]))
+                charge = int.saturating_add(charge, page_walk.subtree_charge(walks[first]))
                 for slot in group {
-                    std.page_walk.next(mut walks[slot])
+                    page_walk.next(mut walks[slot])
                     account_frontier(mut ready, walks, slot)
                 }
                 continue
@@ -413,9 +413,9 @@ fn row_version_union(roots: List[Arc[std.page.Page]], prefix_width: u64) -> u64 
         }
         if let Some(top_level) = highest {
             for slot in group {
-                if let Some(span) = std.page_walk.subtree(walks[slot]) {
+                if let Some(span) = page_walk.subtree(walks[slot]) {
                     if span.level == top_level {
-                        std.page_walk.expand(mut walks[slot])
+                        page_walk.expand(mut walks[slot])
                     }
                 }
                 account_frontier(mut ready, walks, slot)
@@ -424,7 +424,7 @@ fn row_version_union(roots: List[Arc[std.page.Page]], prefix_width: u64) -> u64 
             charge = int.saturating_add(charge, count_row_versions(walks, mut group, prefix_width +
                 list.len(key)))
             for slot in group {
-                std.page_walk.next(mut walks[slot])
+                page_walk.next(mut walks[slot])
                 account_frontier(mut ready, walks, slot)
             }
         }
@@ -433,34 +433,34 @@ fn row_version_union(roots: List[Arc[std.page.Page]], prefix_width: u64) -> u64 
 }
 
 // The collection descriptors live in Memory even when their data is Tiered.
-fn account_collection_key(mut listed: std.page_walk.Walk) -> Option[Bytes] {
-    while let Some(_) = std.page_walk.subtree(listed) {
-        std.page_walk.expand(mut listed)
+fn account_collection_key(mut listed: page_walk.Walk) -> Option[Bytes] {
+    while let Some(_) = page_walk.subtree(listed) {
+        page_walk.expand(mut listed)
     }
-    std.page_walk.key(listed)
+    page_walk.key(listed)
 }
 
 pub fn page_row_account(roots: List[PageRoots]) -> u64 {
     if list.len(roots) == 1 {
         return one_page_account(roots[0u64])
     }
-    let mut streams: List[Arc[std.page.Page]] = list.with_capacity(list.len(roots))
-    let mut catalog: List[Arc[std.page.Page]] = list.with_capacity(list.len(roots))
-    let mut collections: Map[u32, List[Arc[std.page.Page]]] = map.new()
+    let mut streams: List[Arc[page_layout.Page]] = list.with_capacity(list.len(roots))
+    let mut catalog: List[Arc[page_layout.Page]] = list.with_capacity(list.len(roots))
+    let mut collections: Map[u32, List[Arc[page_layout.Page]]] = map.new()
     let mut cells: Map[u32, List[Arc[Bytes]]] = map.new()
     let mut descriptors: Map[u32, ()] = map.new()
     for participating in roots {
         list.push(mut streams, arc.share(participating.streams.root))
         list.push(mut catalog, arc.share(participating.catalog.root))
-        let mut listed = std.page_walk.begin(participating.collections.root)
+        let mut listed = page_walk.begin(participating.collections.root)
         while let Some(take key) = account_collection_key(mut listed) {
             let id: u32 = list.word_be(key, 0)
             map.insert(mut descriptors, id, ())
             {
-                let descriptor = option.unwrap(std.page_walk.value(listed))
+                let descriptor = option.unwrap(page_walk.value(listed))
                 let fields = collection_descriptor(descriptor)
                 if fields.residency == ResidentMemory {
-                    let child = std.page_walk.collection(listed)
+                    let child = page_walk.collection(listed)
                     if fields.kind == CellCollection {
                         let value = owned_cell(child, descriptor)
                         if let Some(raw) = value {
@@ -471,13 +471,13 @@ pub fn page_row_account(roots: List[PageRoots]) -> u64 {
                         }
                     } else {
                         map.update_or_insert(mut collections, id, list.new(), fn(mut group: List[
-                            Arc[std.page.Page]]) {
+                            Arc[page_layout.Page]]) {
                             list.push(mut group, arc.share(child))
                         })
                     }
                 }
             }
-            std.page_walk.next(mut listed)
+            page_walk.next(mut listed)
         }
     }
     let mut charge = int.saturating_add(row_version_union(streams, 0), row_version_union(catalog,
@@ -485,7 +485,7 @@ pub fn page_row_account(roots: List[PageRoots]) -> u64 {
     if std.list.any(roots, fn(root: PageRoots) -> bool {
         list.len(root.keyed) != 0
     }) {
-        let mut versions: List[Arc[std.page.Page]] = list.with_capacity(list.len(roots))
+        let mut versions: List[Arc[page_layout.Page]] = list.with_capacity(list.len(roots))
         for slot in 0u64 .. KEYED_TREE_COUNT {
             for root in roots {
                 if list.len(root.keyed) != 0 {
@@ -516,12 +516,12 @@ pub fn page_row_account(roots: List[PageRoots]) -> u64 {
 
 pub fn get_page_row(tree: PageTree, key: Bytes) -> Option[View[Bytes]] in tree {
     if tree_domain(tree) != CollectionMap {
-        return std.page.lookup(tree.root, key)
+        return page_layout.lookup(tree.root, key)
     }
     if list.len(key) < 4 {
         return None
     }
-    let Some((root, descriptor)) = std.page.collection_entry(tree.root, list.slice(key, 0,
+    let Some((root, descriptor)) = page_layout.collection_entry(tree.root, list.slice(key, 0,
         4)) else {
         return None
     }
@@ -533,10 +533,10 @@ pub fn get_page_row(tree: PageTree, key: Bytes) -> Option[View[Bytes]] in tree {
             return Some(raw)
         }
     }
-    std.page.lookup(root, list.slice(key, 4, list.len(key)))
+    page_layout.lookup(root, list.slice(key, 4, list.len(key)))
 }
 
-pub fn collection_kind(tree: PageTree, key: Bytes) -> Option[std.page_descriptor.CollectionKind] {
+pub fn collection_kind(tree: PageTree, key: Bytes) -> Option[page_descriptor.CollectionKind] {
     match collection_by_key(tree, key) {
         Some(descriptor) => Some(descriptor.kind),
         None => None,
@@ -546,52 +546,52 @@ pub fn collection_kind(tree: PageTree, key: Bytes) -> Option[std.page_descriptor
 pub fn put_page_row(mut tree: PageTree, key: Bytes, value: Bytes, private_from: u64,
     mut ids: u64) -> Result[(), types.Failure] {
     if tree_domain(tree) != CollectionMap {
-        return page_result(std.page.insert(mut tree.root, key, value, None, tree.inline,
+        return page_result(page_layout.insert(mut tree.root, key, value, None, tree.inline,
             private_from, mut ids))
     }
     if list.len(key) < 4 {
         return Error(Limit(Key))
     }
     let collection_key = list.slice(key, 0, 4)
-    if let None = std.page.collection_child(tree.root, collection_key) {
+    if let None = page_layout.collection_child(tree.root, collection_key) {
         return Error(Stale(list.word_be(key, 0)))
     }
     let inline = tree.inline
     let suffix = list.slice(key, 4, list.len(key))
-    page_result(std.page.edit_collection(mut tree.root, collection_key, private_from, mut ids,
-        scoped fn(mut root: Arc[std.page.Page], mut stamps: u64) -> Result[(), std.page.Error] {
-        std.page.insert(mut root, suffix, value, None, inline, private_from, mut stamps)
+    page_result(page_layout.edit_collection(mut tree.root, collection_key, private_from, mut ids,
+        scoped fn(mut root: Arc[page_layout.Page], mut stamps: u64) -> Result[(), page_layout.Error] {
+        page_layout.insert(mut root, suffix, value, None, inline, private_from, mut stamps)
     }))
 }
 
 pub fn blob_row_prior(tree: PageTree, key: Bytes) -> u32 {
-    let Some(root) = std.page.collection_child(tree.root, list.slice(key, 0, 4)) else {
+    let Some(root) = page_layout.collection_child(tree.root, list.slice(key, 0, 4)) else {
         return 0
     }
     blob_leaf_prior(root, list.slice(key, 4, list.len(key)))
 }
 
-fn blob_leaf_prior(page: Arc[std.page.Page], key: Bytes) -> u32 {
-    let image = std.page.image_of(page)
-    if let Some(slot) = std.page.descend(image, key) {
-        return blob_leaf_prior(option.unwrap(std.page.child(page, slot)), key)
+fn blob_leaf_prior(page: Arc[page_layout.Page], key: Bytes) -> u32 {
+    let image = page_layout.image_of(page)
+    if let Some(slot) = page_layout.descend(image, key) {
+        return blob_leaf_prior(option.unwrap(page_layout.child(page, slot)), key)
     }
-    let (slot, hit) = std.page.search(image, key)
+    let (slot, hit) = page_layout.search(image, key)
     if hit {
-        std.page.slot_prior(image, slot)
+        page_layout.slot_prior(image, slot)
     } else {
         0
     }
 }
 
-pub fn put_direct_page_row(mut tree: PageTree, key: Bytes, reference: std.page.BlobRef,
+pub fn put_direct_page_row(mut tree: PageTree, key: Bytes, reference: page_layout.BlobRef,
     resident: Option[Arc[Bytes]], private_from: u64, mut ids: u64) -> Result[(), types.Failure] {
     let suffix = list.slice(key, 4, list.len(key))
-    page_result(std.page.edit_collection(mut tree.root, list.slice(key, 0, 4), private_from,
-        mut ids, scoped fn(mut root: Arc[std.page.Page], mut stamps: u64) -> Result[(),
-        std.page.Error] {
-        std.page.insert_blob_ref(mut root, suffix, reference, resident, private_from, mut stamps,
-            fn(_ptr: std.page.PagePtr) -> Result[Arc[std.page.Page], std.page.Error] {
+    page_result(page_layout.edit_collection(mut tree.root, list.slice(key, 0, 4), private_from,
+        mut ids, scoped fn(mut root: Arc[page_layout.Page], mut stamps: u64) -> Result[(),
+        page_layout.Error] {
+        page_layout.insert_blob_ref(mut root, suffix, reference, resident, private_from, mut stamps,
+            fn(_ptr: page_layout.PagePtr) -> Result[Arc[page_layout.Page], page_layout.Error] {
             return Error(MalformedPage)
         })
     }))
@@ -600,7 +600,7 @@ pub fn put_direct_page_row(mut tree: PageTree, key: Bytes, reference: std.page.B
 pub fn put_shared_page_row(mut tree: PageTree, key: Bytes, value: Arc[Bytes], private_from: u64,
     mut ids: u64) -> Result[(), types.Failure] {
     if tree_domain(tree) != CollectionMap {
-        return page_result(std.page.insert_shared(mut tree.root, key, value, tree.inline,
+        return page_result(page_layout.insert_shared(mut tree.root, key, value, tree.inline,
             private_from, mut ids))
     }
     if list.len(key) < 4 {
@@ -609,16 +609,16 @@ pub fn put_shared_page_row(mut tree: PageTree, key: Bytes, value: Arc[Bytes], pr
     let collection_key = list.slice(key, 0, 4)
     let inline = tree.inline
     let suffix = list.slice(key, 4, list.len(key))
-    page_result(std.page.edit_collection(mut tree.root, collection_key, private_from, mut ids,
-        scoped fn(mut root: Arc[std.page.Page], mut stamps: u64) -> Result[(), std.page.Error] {
-        std.page.insert_shared(mut root, suffix, value, inline, private_from, mut stamps)
+    page_result(page_layout.edit_collection(mut tree.root, collection_key, private_from, mut ids,
+        scoped fn(mut root: Arc[page_layout.Page], mut stamps: u64) -> Result[(), page_layout.Error] {
+        page_layout.insert_shared(mut root, suffix, value, inline, private_from, mut stamps)
     }))
 }
 
 pub fn remove_page_row(mut tree: PageTree, key: Bytes, private_from: u64, mut ids: u64) -> Result[
     bool, types.Failure] {
     if tree_domain(tree) != CollectionMap {
-        return page_result(std.page.remove(mut tree.root, key, private_from, mut ids))
+        return page_result(page_layout.remove(mut tree.root, key, private_from, mut ids))
     }
     let present = if collection_kind(tree, list.slice(key, 0, 4)) == Some(BlobsCollection) {
         blob_row_prior(tree, key) != 0
@@ -636,16 +636,16 @@ pub fn remove_page_row(mut tree: PageTree, key: Bytes, private_from: u64, mut id
     let Some(empty_root) = view tree.empty_collection else {
         fail("store: missing empty collection page")
     }
-    page_result(std.page.edit_collection(mut tree.root, collection_key, private_from, mut ids,
-        scoped fn(mut root: Arc[std.page.Page], mut stamps: u64) -> Result[(), std.page.Error] {
-        let _ = std.page.remove_with_empty(mut root, suffix, empty_root, private_from, mut stamps)?
+    page_result(page_layout.edit_collection(mut tree.root, collection_key, private_from, mut ids,
+        scoped fn(mut root: Arc[page_layout.Page], mut stamps: u64) -> Result[(), page_layout.Error] {
+        let _ = page_layout.remove_with_empty(mut root, suffix, empty_root, private_from, mut stamps)?
         Ok(())
     }))?
     Ok(true)
 }
 
 pub type CollectionCursor: send {
-    walk: std.page.Cursor,
+    walk: page_layout.Cursor,
     leading: Bytes
 }
 
@@ -657,9 +657,9 @@ pub fn collection_row_key(leading: Bytes, suffix: Bytes) -> Bytes {
 }
 
 pub type PageRange: send {
-    listed: std.page.Cursor,
+    listed: page_layout.Cursor,
     nested: bool,
-    active: List[std.page.Cursor],
+    active: List[page_layout.Cursor],
     collection: u32,
     start: Option[Bytes],
     stop: Option[Bytes],
@@ -702,7 +702,7 @@ pub fn open_page_range(tree: PageTree, start: Option[Bytes], inclusive: bool, re
         None => false,
     }
     let outer_inclusive = inclusive || (nested && (!reverse || within_collection))
-    let listed = std.page.cursor_open_bounded(tree.root, initial, outer_inclusive, reverse,
+    let listed = page_layout.cursor_open_bounded(tree.root, initial, outer_inclusive, reverse,
         take outer_stop)
     Ok(PageRange(listed: take listed, nested: nested, active: list.new(), collection: 0,
         start: clone(start), stop: take stop, inclusive: inclusive, reverse: reverse))
@@ -728,7 +728,7 @@ pub fn range_has_cell(rows: PageRange, key: Bytes) -> bool {
     }
 }
 
-pub fn open_page_collection(mut rows: PageRange, key: Bytes, root: Arc[std.page.Page]) -> Result[(),
+pub fn open_page_collection(mut rows: PageRange, key: Bytes, root: Arc[page_layout.Page]) -> Result[(),
     types.Failure] {
     rows.collection = list.word_be(key, 0)
     let start: Option[Bytes] = match rows.start {
@@ -747,7 +747,7 @@ pub fn open_page_collection(mut rows: PageRange, key: Bytes, root: Arc[std.page.
         },
         None => None,
     }
-    list.push(mut rows.active, std.page.cursor_open_bounded(root, start, rows.inclusive,
+    list.push(mut rows.active, page_layout.cursor_open_bounded(root, start, rows.inclusive,
         rows.reverse, take stop))
     Ok(())
 }

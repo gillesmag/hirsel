@@ -79,8 +79,8 @@ fn cold_record_reached(mut walk: ColdWalk, frame: format.TieredFrameId) -> Resul
     }
 }
 
-fn walk_cold_blob(mut walk: ColdWalk, packs: Map[u64, pages.PagePack], reference: std.page.BlobRef,
-    mut stamps: Map[u64, std.page.PagePtr]) -> Result[(), types.Failure] waits {
+fn walk_cold_blob(mut walk: ColdWalk, packs: Map[u64, pages.PagePack], reference: page_layout.BlobRef,
+    mut stamps: Map[u64, page_layout.PagePtr]) -> Result[(), types.Failure] waits {
     let path = manifest.paged_pack_path(reference.pack)?
     if reference.stamp == 0 || reference.stamp >= walk.next_stamp || reference.len >
         manifest.BLOB_LIMIT - 8 {
@@ -94,7 +94,7 @@ fn walk_cold_blob(mut walk: ColdWalk, packs: Map[u64, pages.PagePack], reference
         pack.index - reference.offset {
         return Error(format.disk_fault(path, reference.offset, Malformed))
     }
-    let loc = std.page.PagePtr(pack: reference.pack, offset: reference.offset, len: int.truncate(
+    let loc = page_layout.PagePtr(pack: reference.pack, offset: reference.offset, len: int.truncate(
         width), checksum: reference.checksum, stamp: reference.stamp)
     if !manifest.mark_reached(mut stamps, path, loc)? {
         return Ok(())
@@ -120,8 +120,8 @@ fn walk_cold_blob(mut walk: ColdWalk, packs: Map[u64, pages.PagePack], reference
     cold_record_reached(mut walk, format.tiered_frame_id(TieredBlob(reference)))
 }
 
-fn walk_cold_page(mut walk: ColdWalk, packs: Map[u64, pages.PagePack], ptr: std.page.PagePtr,
-    expected_level: Option[u8], mut stamps: Map[u64, std.page.PagePtr]) -> Result[(),
+fn walk_cold_page(mut walk: ColdWalk, packs: Map[u64, pages.PagePack], ptr: page_layout.PagePtr,
+    expected_level: Option[u8], mut stamps: Map[u64, page_layout.PagePtr]) -> Result[(),
     types.Failure] waits {
     if ptr.stamp == 0 {
         return Ok(())
@@ -158,22 +158,22 @@ fn walk_cold_page(mut walk: ColdWalk, packs: Map[u64, pages.PagePack], ptr: std.
         }
         let raw = manifest.read_disk_bytes(mut opened, path, ptr.offset, 16 + width)?
         manifest.disk_io(host.close(take opened))?
-        manifest.disk_allocation(scoped fn() -> Result[(u8, List[std.page.PagePtr], List[
-            std.page.BlobRef]), types.Failure] {
+        manifest.disk_allocation(scoped fn() -> Result[(u8, List[page_layout.PagePtr], List[
+            page_layout.BlobRef]), types.Failure] {
             let frame = manifest.read_tiered_frame(path, walk.id, TieredPage(ptr), raw, ptr.offset,
                 walk.next_stamp)?
             let page = manifest.fold_page(frame)
-            let image = std.page.image_of(page)
-            let h = std.page.level(image)
+            let image = page_layout.image_of(page)
+            let h = page_layout.level(image)
             if let Some(wanted) = expected_level {
                 if h != wanted {
                     return Error(format.disk_fault(path, ptr.offset, Malformed))
                 }
             }
-            let mut pages_out: List[std.page.PagePtr] = list.new()
-            let mut blobs_out: List[std.page.BlobRef] = list.new()
-            for slot in 0u64 .. std.page.count(image) {
-                match std.page.owning_edge(image, slot) {
+            let mut pages_out: List[page_layout.PagePtr] = list.new()
+            let mut blobs_out: List[page_layout.BlobRef] = list.new()
+            for slot in 0u64 .. page_layout.count(image) {
+                match page_layout.owning_edge(image, slot) {
                     Some(PageEdge(child)) => {
                         if child.stamp != 0 {
                             format.page_edge_order(path, ptr, child)?
@@ -320,8 +320,8 @@ fn verify_cold_pack_index(d: Dir, id: types.StoreKey, seq: u64, pack: pages.Page
 }
 
 pub fn walk_cold_reachable(d: Dir, id: types.StoreKey, packs: Map[u64, pages.PagePack],
-    next_stamp: u64, settled_below: u64, cold_roots: List[std.page.PagePtr], deferred: List[
-    manifest.DeferredFree], mut stamps: Map[u64, std.page.PagePtr]) -> Result[(),
+    next_stamp: u64, settled_below: u64, cold_roots: List[page_layout.PagePtr], deferred: List[
+    manifest.DeferredFree], mut stamps: Map[u64, page_layout.PagePtr]) -> Result[(),
     types.Failure] waits {
     if list.len(cold_roots) == 0 && list.len(deferred) == 0 {
         return Ok(())

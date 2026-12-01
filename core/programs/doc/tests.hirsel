@@ -828,7 +828,7 @@ fn near_limit_payload(n: u64) -> doc.Builder {
 
 @test
 fn d3_store_value_limit() -> Result[(), ()] {
-    let max_doc = std.page.VALUE_MAX - 6
+    let max_doc = store.page_layout.VALUE_MAX - 6
     // Empty dictionary, binary tag and four-byte length take seven bytes.
     let ok = {
         let d = result.unwrap(doc.finish(near_limit_payload(max_doc - 7)))

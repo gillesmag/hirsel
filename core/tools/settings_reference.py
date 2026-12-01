@@ -39,7 +39,7 @@ DECLARATIONS = (
     "core/programs/webrtc_sfu/peer_repair.hirsel", "core/programs/webrtc_sfu/router_profile.hirsel",
     "core/programs/webrtc_sfu/signal_funding.hirsel", "core/programs/webrtc_sfu/signal_timing.hirsel",
     "core/programs/webtransport/endpoint.hirsel", "core/std/cred.hirsel", "core/std/http_client.hirsel",
-    "core/std/page.hirsel", "crates/hirsel-config-schema/schemas/host_v1.hirsel",
+    "core/programs/store/page_layout.hirsel", "crates/hirsel-config-schema/schemas/host_v1.hirsel",
     "crates/hirsel-config-schema/schemas/product_v1.hirsel", "crates/hirsel-core-ids/src/foreign_settings.rs",
     "crates/hirsel-core-ids/src/prof_settings.rs", "crates/hirsel-core-layout/src/stack.rs",
     "crates/hirsel-core-net/src/udp/send.rs", "crates/hirsel-sdk/src/swift/EmbeddedPlace.swift",
@@ -93,7 +93,7 @@ def store_reference():
     for path in ("core/programs/store/store-limits.hirsel", "core/programs/store/store-types.hirsel"):
         constants.update(re.findall(r"^pub const (\w+): u64 = (\d+)$", declaration(path), re.M))
     constants["VALUE_LIMIT"] = re.search(r"^pub const VALUE_MAX: u64 = (\d+)$",
-                                         declaration("core/std/page.hirsel"), re.M)[1]
+                                         declaration("core/programs/store/page_layout.hirsel"), re.M)[1]
     constants["LIMIT_FRAME_ROOM"] = str(int(constants["FRAME_LIMIT"]) - int(constants["VALUE_LIMIT"]))
     sections = []
 

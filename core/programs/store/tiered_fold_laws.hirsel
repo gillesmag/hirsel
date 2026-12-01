@@ -1,32 +1,32 @@
-fn l79_fold_base(d: Dir, owner: StoreId) -> Result[std.page.PagePtr, Error] waits {
-    let mut rows: List[std.page.Entry] = list.with_capacity(3)
+fn l79_fold_base(d: Dir, owner: StoreId) -> Result[page_layout.PagePtr, Error] waits {
+    let mut rows: List[page_layout.Entry] = list.with_capacity(3)
     for seq in 0u64 .. 3 {
-        list.push(mut rows, std.page.Entry(key: types.key_word(seq), cell: InlineValue(
+        list.push(mut rows, page_layout.Entry(key: types.key_word(seq), cell: InlineValue(
             string.into_bytes(string.from("stored")))))
     }
-    let image = failure_result_from_rep(pages.page_result(std.page.encode(rows, 0, 40,
+    let image = failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0, 40,
         Collection)))?
-    l68_write_page_pack(d, owner, 8, 40, std.page.payload(image))
+    l68_write_page_pack(d, owner, 8, 40, page_layout.payload(image))
 }
 
-fn l79_fold_parent(d: Dir, owner: StoreId, left: std.page.PagePtr) -> Result[(std.page.PagePtr,
-    std.page.PagePtr), Error] waits {
-    let mut rows: List[std.page.Entry] = list.with_capacity(2)
+fn l79_fold_parent(d: Dir, owner: StoreId, left: page_layout.PagePtr) -> Result[(page_layout.PagePtr,
+    page_layout.PagePtr), Error] waits {
+    let mut rows: List[page_layout.Entry] = list.with_capacity(2)
     for seq in 3u64 .. 5 {
-        list.push(mut rows, std.page.Entry(key: types.key_word(seq), cell: InlineValue(
+        list.push(mut rows, page_layout.Entry(key: types.key_word(seq), cell: InlineValue(
             string.into_bytes(string.from("stored")))))
     }
-    let right_leaf = failure_result_from_rep(pages.page_result(std.page.encode(rows, 0, 41,
+    let right_leaf = failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0, 41,
         Collection)))?
-    let right = l68_write_page_pack(d, owner, 6, 41, std.page.payload(right_leaf))?
-    let mut children: List[std.page.Entry] = list.with_capacity(2)
-    list.push(mut children, std.page.Entry(key: list.new(), cell: Child(std.page.Branch(child: left,
+    let right = l68_write_page_pack(d, owner, 6, 41, page_layout.payload(right_leaf))?
+    let mut children: List[page_layout.Entry] = list.with_capacity(2)
+    list.push(mut children, page_layout.Entry(key: list.new(), cell: Child(page_layout.Branch(child: left,
         rows: 3, charge: 258))))
-    list.push(mut children, std.page.Entry(key: types.key_word(3), cell: Child(std.page.Branch(
+    list.push(mut children, page_layout.Entry(key: types.key_word(3), cell: Child(page_layout.Branch(
         child: right, rows: 2, charge: 172))))
-    let branch_image = failure_result_from_rep(pages.page_result(std.page.encode(children, 1, 42,
+    let branch_image = failure_result_from_rep(pages.page_result(page_layout.encode(children, 1, 42,
         Collection)))?
-    let root = l68_write_page_pack(d, owner, 10, 42, std.page.payload(branch_image))?
+    let root = l68_write_page_pack(d, owner, 10, 42, page_layout.payload(branch_image))?
     Ok((root, right))
 }
 
@@ -40,7 +40,7 @@ fn l79_fold_trims(first_charge: u64, final_charge: u64) -> Result[Arc[pages.Repl
     Ok(take overlay)
 }
 
-fn l79_fold_checks(source: pager.TieredPageSource, base: std.page.PagePtr) -> Result[(),
+fn l79_fold_checks(source: pager.TieredPageSource, base: page_layout.PagePtr) -> Result[(),
     Error] waits {
     // Each of the three rows costs 62 + round8(12) + round8(6) = 86.
     failure_result_from_rep(pager.verify_tiered_fold(source, base, l79_fold_trims(172, 86)?))?
@@ -64,7 +64,7 @@ fn l79_fold_checks(source: pager.TieredPageSource, base: std.page.PagePtr) -> Re
     l79_fold_materializes(source, base)
 }
 
-fn l79_fold_materializes(source: pager.TieredPageSource, base: std.page.PagePtr) -> Result[(),
+fn l79_fold_materializes(source: pager.TieredPageSource, base: page_layout.PagePtr) -> Result[(),
     Error] waits {
     let mut overlay = pager.empty_replay_overlay(Some(3u64))
     let initial = pager.ReplayLogHead(first: 0, next: 3, cold_next: 3, row_bytes: 258)
@@ -75,7 +75,7 @@ fn l79_fold_materializes(source: pager.TieredPageSource, base: std.page.PagePtr)
         ReplayPut(arc.new(string.into_bytes(string.from("next"))))))?
     failure_result_from_rep(pager.verify_tiered_fold(source, base, overlay))?
     let limits = pages.LogBoundsRep(first: 0, next: 3)
-    let empty = std.page.empty(0, 0, Collection)
+    let empty = page_layout.empty(0, 0, Collection)
     let mut stamp = 41u64
     let mut ignored: Option[List[pager.TieredFoldEffect]] = None
     let kept = failure_result_from_rep(pager.fold_materialize_trim(source, ColdPage(base), empty,
@@ -85,35 +85,35 @@ fn l79_fold_materializes(source: pager.TieredPageSource, base: std.page.PagePtr)
         empty, next_key, appended, 1024, true, 41, mut stamp, mut ignored))? else {
         fail("L79: the overlay append must make a fresh leaf")
     }
-    if std.page.totals(ready) != (2u64, 172u64) || std.page.lookup(ready, types.key_word(0)) !=
-        None || std.page.lookup(ready, types.key_word(1)) != None || std.page.lookup(ready,
-        types.key_word(2)) != Some(string.as_bytes("stored")) || std.page.lookup(ready,
+    if page_layout.totals(ready) != (2u64, 172u64) || page_layout.lookup(ready, types.key_word(0)) !=
+        None || page_layout.lookup(ready, types.key_word(1)) != None || page_layout.lookup(ready,
+        types.key_word(2)) != Some(string.as_bytes("stored")) || page_layout.lookup(ready,
         types.key_word(3)) != Some(string.as_bytes("next")) {
         fail("L79: only the retained Cold row and the replay append belong to the fold")
     }
     Ok(())
 }
 
-fn l79_cut_table(base: std.page.PagePtr, total_rows: u64, row_bytes: u64, mut next_stamp: u64) ->
+fn l79_cut_table(base: page_layout.PagePtr, total_rows: u64, row_bytes: u64, mut next_stamp: u64) ->
     Result[pages.Roots, Error] {
     let key = failure_result_from_rep(catalog.prefix(9))?
     let mut descriptor = failure_result_from_rep(pages.collection_header(base.stamp, total_rows,
         row_bytes, 1, ResidentTiered))?
-    list.copy_from_slice(mut descriptor, 0, std.page.encode_ptr(base))
-    let mut rows: List[std.page.Entry] = list.with_capacity(1)
-    list.push(mut rows, std.page.Entry(key: take key, cell: InlineValue(take descriptor)))
-    let image = failure_result_from_rep(pages.page_result(std.page.encode(rows, 0, next_stamp,
+    list.copy_from_slice(mut descriptor, 0, page_layout.encode_ptr(base))
+    let mut rows: List[page_layout.Entry] = list.with_capacity(1)
+    list.push(mut rows, page_layout.Entry(key: take key, cell: InlineValue(take descriptor)))
+    let image = failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0, next_stamp,
         CollectionMap)))?
     next_stamp += 1
-    let mut kids: List[std.page.Slot] = list.with_capacity(1)
+    let mut kids: List[page_layout.Slot] = list.with_capacity(1)
     list.push(mut kids, ColdPage(base))
     let mut roots = pages.empty_roots()
-    roots.collections.root = failure_result_from_rep(pages.page_result(std.page.attach(take image,
+    roots.collections.root = failure_result_from_rep(pages.page_result(page_layout.attach(take image,
         take kids, list.new())))?
     Ok(take roots)
 }
 
-fn l79_cut_candidate(source: pager.TieredPageSource, base: std.page.PagePtr, body: Bytes,
+fn l79_cut_candidate(source: pager.TieredPageSource, base: page_layout.PagePtr, body: Bytes,
     mut next_stamp: u64) -> Result[pages.Roots, Error] waits {
     let mut roots = l79_cut_table(base, 3, 258, mut next_stamp)?
     let mut account = pager.ReplayTieredAccount(total: 258, exact: true)
@@ -126,7 +126,7 @@ fn l79_cut_candidate(source: pager.TieredPageSource, base: std.page.PagePtr, bod
     Ok(take roots)
 }
 
-fn l79_cut_emits_folded_tree(source: pager.TieredPageSource, base: std.page.PagePtr,
+fn l79_cut_emits_folded_tree(source: pager.TieredPageSource, base: page_layout.PagePtr,
     owner: StoreId) -> Result[(), Error] waits {
     let mut body: Bytes = list.with_capacity(1025)
     list.fill(mut body, 1025, 77u8)
@@ -145,7 +145,7 @@ fn l79_cut_emits_folded_tree(source: pager.TieredPageSource, base: std.page.Page
     let blob_run = failure_result_from_rep(pager.layout_tiered_packs(take cut_blobs, 4, 11, 4096))?
     let page_run = failure_result_from_rep(pager.layout_tiered_packs(take cut_pages, 3,
         blob_run.next_pack, 4096))?
-    let mut emitted: Map[u64, std.page.PagePtr] = map.new()
+    let mut emitted: Map[u64, page_layout.PagePtr] = map.new()
     let mut plans: List[pager.TieredCutPack] = list.new()
     failure_result_from_rep(pager.plan_tiered_run(take blob_run, mut emitted, mut plans))?
     failure_result_from_rep(pager.plan_tiered_run(take page_run, mut emitted, mut plans))?
@@ -162,7 +162,7 @@ fn l79_cut_emits_folded_tree(source: pager.TieredPageSource, base: std.page.Page
         fail("T6: publishing a physical location must keep the Memory map's planned stamp")
     }
     let key = failure_result_from_rep(catalog.prefix(9))?
-    let Some((ColdPage(ptr), descriptor)) = std.page.collection_slot(sealed.root, key) else {
+    let Some((ColdPage(ptr), descriptor)) = page_layout.collection_slot(sealed.root, key) else {
         fail("L79: the prepared holder must name the emitted Tiered root")
     }
     let rows: u64 = list.word_le(descriptor, 36)
@@ -174,7 +174,7 @@ fn l79_cut_emits_folded_tree(source: pager.TieredPageSource, base: std.page.Page
     let page = failure_result_from_rep(manifest.read_tiered_frame("p-12", store_key_to_rep(owner),
         TieredPage(ptr), page_wire, 0, stamp))?
     let leaf = manifest.fold_page(page)
-    let Some(ColdBlob(reference)) = std.page.blob_slot(leaf, 0) else {
+    let Some(ColdBlob(reference)) = page_layout.blob_slot(leaf, 0) else {
         fail("L79: the emitted leaf must point to the new Cold BLOB")
     }
     if reference.pack != 11 || reference.len != 1025 {
@@ -194,8 +194,8 @@ fn l79_cut_emits_folded_tree(source: pager.TieredPageSource, base: std.page.Page
     Ok(())
 }
 
-fn l64_fold_with_writer_pin(source: pager.TieredPageSource, base: std.page.PagePtr,
-    parent: std.page.PagePtr, right: std.page.PagePtr) -> Result[(), Error] waits {
+fn l64_fold_with_writer_pin(source: pager.TieredPageSource, base: page_layout.PagePtr,
+    parent: page_layout.PagePtr, right: page_layout.PagePtr) -> Result[(), Error] waits {
     // The fixture's leaf frame occupies all writer room:
     // 16 + 24 + 7 + 3 * (2 + 1 + 1 + 2 + 6 + 2) = 89.
     let demand = pager.TieredPointDemand(target: TieredPage(base), key: types.key_word(2),
@@ -205,7 +205,7 @@ fn l64_fold_with_writer_pin(source: pager.TieredPageSource, base: std.page.PageP
     let held = failure_result_from_rep(pager.tiered_point_delivery(option.unwrap(
         pager.share_page_requests(source)), take demand))?
     l79_fold_checks(source, base)?
-    let empty = std.page.empty(0, 0, Collection)
+    let empty = page_layout.empty(0, 0, Collection)
     let mut stamp = 43u64
     let mut dropped: Option[List[pager.TieredFoldEffect]] = Some(list.new())
     let ColdPage(survivor) = failure_result_from_rep(pager.fold_materialize_trim(source, ColdPage(
@@ -267,8 +267,8 @@ fn test_l79_fold_checks_cold_evidence(d: Dir, tasks: Tasks) -> Result[(), Error]
     checked
 }
 
-fn l79_fold_and_emit(source: pager.TieredPageSource, base: std.page.PagePtr,
-    parent: std.page.PagePtr, right: std.page.PagePtr, queued_blob: std.page.BlobRef,
+fn l79_fold_and_emit(source: pager.TieredPageSource, base: page_layout.PagePtr,
+    parent: page_layout.PagePtr, right: page_layout.PagePtr, queued_blob: page_layout.BlobRef,
     owner: StoreId) -> Result[(), Error] waits {
     l87_probe_queue_roots(source, parent, right, queued_blob)?
     l88_memory_load_restamps(source, parent, queued_blob)?
@@ -354,7 +354,7 @@ fn test_l70_tiered_sizes_include_cut_quota(d: Dir, tasks: Tasks) -> Result[(), E
     Ok(())
 }
 
-fn l87_probe_blob(d: Dir, owner: StoreId) -> Result[(std.page.BlobRef, pages.PagePack),
+fn l87_probe_blob(d: Dir, owner: StoreId) -> Result[(page_layout.BlobRef, pages.PagePack),
     Error] waits {
     let body = arc.new(string.into_bytes(string.from("queued without a leaf")))
     let frame = manifest.PackFrame(stamp: 39, size: 8 + list.len(body), body: BlobBody(arc.share(
@@ -362,17 +362,17 @@ fn l87_probe_blob(d: Dir, owner: StoreId) -> Result[(std.page.BlobRef, pages.Pag
     let mut draft = failure_result_from_rep(pager.begin_tiered_pack(store_key_to_rep(owner), 7, 4,
         4096))?
     let place = option.unwrap(failure_result_from_rep(pager.add_tiered_pack_frame(mut draft, frame,
-        9, failure_result_from_rep(pager.log_key(9, 0))?, fn(stamp: u64) -> std.page.PagePtr {
+        9, failure_result_from_rep(pager.log_key(9, 0))?, fn(stamp: u64) -> page_layout.PagePtr {
         fail("L87(c): a BLOB has no children")
     }))?)
     let (take raw, packed) = failure_result_from_rep(pager.finish_tiered_pack(take draft))?
     failure_result_from_rep(manifest.disk_write_synced(d, "p-7", raw))?
-    Ok((std.page.BlobRef(stamp: 39, len: list.len(body), checksum: place.checksum, pack: 7,
+    Ok((page_layout.BlobRef(stamp: 39, len: list.len(body), checksum: place.checksum, pack: 7,
         offset: 72, body: 0), packed))
 }
 
-fn l87_probe_queue_roots(source: pager.TieredPageSource, parent: std.page.PagePtr,
-    leaf: std.page.PagePtr, queued_blob: std.page.BlobRef) -> Result[(), Error] waits {
+fn l87_probe_queue_roots(source: pager.TieredPageSource, parent: page_layout.PagePtr,
+    leaf: page_layout.PagePtr, queued_blob: page_layout.BlobRef) -> Result[(), Error] waits {
     let direct = manifest.blob_index_row(queued_blob, 9, failure_result_from_rep(pager.log_key(9,
         0))?)
     let Some(pager.TieredProbePath(target: TieredBlob(found_blob), slots: blob_slots)) =
@@ -405,7 +405,7 @@ fn l87_probe_queue_roots(source: pager.TieredPageSource, parent: std.page.PagePt
     Ok(())
 }
 
-fn l87_fold_fork_shape(source: pager.TieredPageSource, base: std.page.PagePtr) -> Result[(),
+fn l87_fold_fork_shape(source: pager.TieredPageSource, base: page_layout.PagePtr) -> Result[(),
     Error] waits {
     let mut stamp = 51u64
     let roots = l79_cut_table(base, 5, 430, mut stamp)?
@@ -442,26 +442,26 @@ fn l87_fold_fork_shape(source: pager.TieredPageSource, base: std.page.PagePtr) -
         fail("L87(d): only the parent records both Cold leaves and the Cold parent")
     }
     let map_key = failure_result_from_rep(catalog.prefix(9))?
-    let Some((HotPage(parent_rows), _)) = std.page.collection_slot(parent_tree.root, map_key) else {
+    let Some((HotPage(parent_rows), _)) = page_layout.collection_slot(parent_tree.root, map_key) else {
         fail("L87(d): the parent's fold must materialize the merged leaf")
     }
-    let Some((HotPage(child_rows), _)) = std.page.collection_slot(child_tree.root, map_key) else {
+    let Some((HotPage(child_rows), _)) = page_layout.collection_slot(child_tree.root, map_key) else {
         fail("L87(d): the child must materialize its own inherited leaf")
     }
-    let parent_image = std.page.image_of(parent_rows)
-    let child_image = std.page.image_of(child_rows)
+    let parent_image = page_layout.image_of(parent_rows)
+    let child_image = page_layout.image_of(child_rows)
     // Deleting the last key in the left leaf merges the two underfull leaves.
     // Restoring that key in the child stays in its copy of the merged leaf.
-    if std.page.level(parent_image) != 0 || std.page.level(child_image) != 0 || std.page.totals(
-        parent_rows) != (4u64, 344u64) || std.page.totals(child_rows) != (5u64, 430u64) ||
-        std.page.stamp(parent_image) == std.page.stamp(child_image) {
+    if page_layout.level(parent_image) != 0 || page_layout.level(child_image) != 0 || page_layout.totals(
+        parent_rows) != (4u64, 344u64) || page_layout.totals(child_rows) != (5u64, 430u64) ||
+        page_layout.stamp(parent_image) == page_layout.stamp(child_image) {
         fail("L87(d): the child must apply its own edit after materializing the fork-time merge")
     }
     Ok(())
 }
 
-fn l87_drain_skips_moved_row(source: pager.TieredPageSource, parent: std.page.PagePtr,
-    older: std.page.PagePtr, queued_blob: std.page.BlobRef) -> Result[(), Error] waits {
+fn l87_drain_skips_moved_row(source: pager.TieredPageSource, parent: page_layout.PagePtr,
+    older: page_layout.PagePtr, queued_blob: page_layout.BlobRef) -> Result[(), Error] waits {
     let mut queue = manifest.TieredDeferredQueue(rows: std.omap.new(), issued: 0, next_seq: 0)
     let seq = enqueue_tiered_free(mut queue, manifest.DeferredFree(branch_id: 0, target: TieredPage(
         parent)))?
@@ -480,7 +480,7 @@ fn l87_drain_skips_moved_row(source: pager.TieredPageSource, parent: std.page.Pa
         let Some(held) = std.omap.get(queue.rows, seq) else {
             fail("L87(a): a rewritten row must remain in the queue")
         }
-        let std.page.Entry(key: order_key, cell: InlineValue(contents)) =
+        let page_layout.Entry(key: order_key, cell: InlineValue(contents)) =
             manifest.deferred_free_entry(seq, held) else {
             fail("L87(a): a queue row must contain its own PAGE reference")
         }
@@ -510,17 +510,17 @@ fn l87_drain_skips_moved_row(source: pager.TieredPageSource, parent: std.page.Pa
     Ok(())
 }
 
-fn l88_memory_load_restamps(source: pager.TieredPageSource, root: std.page.PagePtr,
-    body: std.page.BlobRef) -> Result[(), Error] waits {
+fn l88_memory_load_restamps(source: pager.TieredPageSource, root: page_layout.PagePtr,
+    body: page_layout.BlobRef) -> Result[(), Error] waits {
     let mut next_stamp = 100u64
     let mut release = pager.ResidencyRelease(branch: 2, queue: list.new(), replaced: list.new())
     let (take first, _) = failure_result_from_rep(pager.resident_page_from_tiered(source, ColdPage(
         root), false, mut next_stamp, mut release))?
-    let Some(HotPage(found)) = std.page.child_slot(first, 0) else {
+    let Some(HotPage(found)) = page_layout.child_slot(first, 0) else {
         fail("L88(g): the new Memory tree must have resident children")
     }
-    if std.page.stamp(std.page.image_of(found)) != 100 || std.page.stamp(std.page.image_of(
-        first)) != 102 || next_stamp != 103 || std.page.totals(first) != (5u64, 430u64) {
+    if page_layout.stamp(page_layout.image_of(found)) != 100 || page_layout.stamp(page_layout.image_of(
+        first)) != 102 || next_stamp != 103 || page_layout.totals(first) != (5u64, 430u64) {
         fail("L88(g): the old Cold tree must receive new stamps without changing its rows")
     }
     if list.len(release.queue) != 1 {
@@ -533,20 +533,20 @@ fn l88_memory_load_restamps(source: pager.TieredPageSource, root: std.page.PageP
     if released != root {
         fail("L88(g): the old Cold location must remain a probe root")
     }
-    let mut rows: List[std.page.Entry] = list.new()
-    list.push(mut rows, std.page.Entry(key: types.key_word(0), cell: BlobValue(body)))
-    let image = failure_result_from_rep(pages.page_result(std.page.encode(rows, 0, 60,
+    let mut rows: List[page_layout.Entry] = list.new()
+    list.push(mut rows, page_layout.Entry(key: types.key_word(0), cell: BlobValue(body)))
+    let image = failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0, 60,
         Collection)))?
-    let mut bodies: List[std.page.BlobSlot] = list.new()
+    let mut bodies: List[page_layout.BlobSlot] = list.new()
     list.push(mut bodies, ColdBlob(body))
-    let dirty_root = failure_result_from_rep(pages.page_result(std.page.attach(take image,
+    let dirty_root = failure_result_from_rep(pages.page_result(page_layout.attach(take image,
         list.new(), take bodies)))?
     let (take second, _) = failure_result_from_rep(pager.resident_page_from_tiered(source, HotPage(
         arc.share(dirty_root)), false, mut next_stamp, mut release))?
-    let Some(BlobEdge(moved)) = std.page.owning_edge(std.page.image_of(second), 0) else {
+    let Some(BlobEdge(moved)) = page_layout.owning_edge(page_layout.image_of(second), 0) else {
         fail("L88(g): the resident leaf must retain its value body")
     }
-    if moved.stamp != 103 || moved.pack != 0 || std.page.stamp(std.page.image_of(second)) != 104 ||
+    if moved.stamp != 103 || moved.pack != 0 || page_layout.stamp(page_layout.image_of(second)) != 104 ||
         next_stamp != 105 {
         fail("L88(g): a dirty Tiered leaf and its body must receive fresh stamps")
     }
@@ -565,11 +565,11 @@ fn l88_tiered_emission_restamps(owner: StoreId) -> Result[(), Error] {
     list.fill(mut body, 1025, 77u8)
     let stored: Arc[Bytes] = arc.new(clone(body))
     let mut stamps = 60u64
-    let mut memory_root = std.page.empty(0, 0, Collection)
-    failure_result_from_rep(pages.page_result(std.page.insert_shared(mut memory_root,
+    let mut memory_root = page_layout.empty(0, 0, Collection)
+    failure_result_from_rep(pages.page_result(page_layout.insert_shared(mut memory_root,
         types.key_word(1), stored, 1024, 60, mut stamps)))?
-    let old_page = std.page.stamp(std.page.image_of(memory_root))
-    let Some(BlobEdge(original)) = std.page.owning_edge(std.page.image_of(memory_root), 0) else {
+    let old_page = page_layout.stamp(page_layout.image_of(memory_root))
+    let Some(BlobEdge(original)) = page_layout.owning_edge(page_layout.image_of(memory_root), 0) else {
         fail("L88(g): the Memory leaf must own the large value")
     }
     let mut draw = 200u64
@@ -577,7 +577,7 @@ fn l88_tiered_emission_restamps(owner: StoreId) -> Result[(), Error] {
         memory_root)), 9, mut draw))?
     let root_stamp = restamped.pages[0u64].frame.stamp
     let body_stamp = restamped.blobs[0u64].frame.stamp
-    if root_stamp != 201 || body_stamp != 200 || draw != 202 || std.page.stamp(std.page.image_of(
+    if root_stamp != 201 || body_stamp != 200 || draw != 202 || page_layout.stamp(page_layout.image_of(
         memory_root)) != old_page {
         fail("L88(g): T2 must draw fresh stamps without altering the old Memory holder")
     }
@@ -591,7 +591,7 @@ fn l88_tiered_emission_restamps(owner: StoreId) -> Result[(), Error] {
     let blob_run = failure_result_from_rep(pager.layout_tiered_packs(take cut_blobs, 4, 11, 4096))?
     let page_run = failure_result_from_rep(pager.layout_tiered_packs(take cut_pages, 3,
         blob_run.next_pack, 4096))?
-    let mut emitted: Map[u64, std.page.PagePtr] = map.new()
+    let mut emitted: Map[u64, page_layout.PagePtr] = map.new()
     let mut plans: List[pager.TieredCutPack] = list.new()
     failure_result_from_rep(pager.plan_tiered_run(take blob_run, mut emitted, mut plans))?
     failure_result_from_rep(pager.plan_tiered_run(take page_run, mut emitted, mut plans))?
@@ -604,7 +604,7 @@ fn l88_tiered_emission_restamps(owner: StoreId) -> Result[(), Error] {
     let location = option.unwrap(map.get(emitted, old_page))
     let page = failure_result_from_rep(manifest.read_tiered_frame("p-12", store_key_to_rep(owner),
         TieredPage(location), page_wire, 0, draw))?
-    let Some(ColdBlob(reference)) = std.page.blob_slot(manifest.fold_page(page), 0) else {
+    let Some(ColdBlob(reference)) = page_layout.blob_slot(manifest.fold_page(page), 0) else {
         fail("L88(g): the Tiered leaf must carry its BLOB's fresh stamp")
     }
     if reference.stamp != body_stamp || reference.stamp == original.stamp || reference.pack != 11 {

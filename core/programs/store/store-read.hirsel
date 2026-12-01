@@ -213,7 +213,7 @@ pub fn resume_data(data: pages.PageTree, low: Bytes, high: Bytes, final_item: Op
 }
 
 pub fn collection_is_tiered(data: pages.PageTree, key: Bytes) -> bool {
-    match std.page.lookup(data.root, key) {
+    match page_layout.lookup(data.root, key) {
         Some(descriptor) => pages.collection_descriptor(descriptor).residency == ResidentTiered,
         None => false,
     }
@@ -227,7 +227,7 @@ pub fn open_index_cursor(tree: pages.PageTree, id: u32, low: Bytes, high: Bytes)
     // Below `high`, `low` starts with the index's prefix: `prefix_after` only
     // leaves it at or past the next id, and `high` never passes that id.
     let leading = catalog.prefix(id)?
-    let Some((edge, residency)) = std.page.collection_residency(tree.root, leading) else {
+    let Some((edge, residency)) = page_layout.collection_residency(tree.root, leading) else {
         return Ok((None, false))
     }
     if residency != 0 {
@@ -242,7 +242,7 @@ pub fn open_index_cursor(tree: pages.PageTree, id: u32, low: Bytes, high: Bytes)
     } else {
         None
     }
-    let walk = std.page.cursor_open_bounded(root, start, true, false, take stop)
+    let walk = page_layout.cursor_open_bounded(root, start, true, false, take stop)
     Ok((Some(pages.CollectionCursor(walk: take walk, leading: take leading)), false))
 }
 
@@ -339,10 +339,10 @@ pub fn finish_row[K, V, R: shareable + send](r: RowDecoder[K, R], take key: K, r
     Ok(Some(((take key, take value), size)))
 }
 
-pub fn next_memory_snapshot[K, V, R: shareable + send](mut walk: std.page.Cursor, leading: Bytes,
+pub fn next_memory_snapshot[K, V, R: shareable + send](mut walk: page_layout.Cursor, leading: Bytes,
     decoder: RowDecoder[K, R], data: pages.PageTree, decode: fn(R, u32, Bytes) -> Result[V,
     types.Failure]) -> Option[Result[(K, V), types.Failure]] {
-    std.page.cursor_read(mut walk, scoped fn(suffix: Bytes, raw: Bytes) -> Result[(K, V),
+    page_layout.cursor_read(mut walk, scoped fn(suffix: Bytes, raw: Bytes) -> Result[(K, V),
         types.Failure] {
         if let None = decoder.skip {
             return decode_table_row(decoder, suffix, raw, decode)
@@ -372,7 +372,7 @@ pub fn snapshot_point[R](r: ReaderState, lease: Option[Arc[pages.CaptureLease]],
     tree: pages.PageTree, opened: u64, branch: u32, logical: Bytes, decode_row: scoped[view] fn(
     Option[View[Bytes]]) -> Result[R, types.Failure]) -> Result[R, types.Failure] waits {
     if let Some(inventory) = view tree.paging {
-        if let Some((_, descriptor)) = std.page.collection_slot(tree.root, list.slice(logical, 0,
+        if let Some((_, descriptor)) = page_layout.collection_slot(tree.root, list.slice(logical, 0,
             4)) {
             if pages.collection_descriptor(descriptor).residency == ResidentTiered {
                 let (take source, take witness, take grant, root) = snapshot_pager(r, lease,

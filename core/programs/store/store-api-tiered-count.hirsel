@@ -1,5 +1,5 @@
 fn read_tiered_count(source: pager.TieredPageSource, witness: Option[read.ColdWitness], grant: Arc[
-    pager.TieredReaderGrant], root: pager.TieredPinRoot, tree: pages.PageTree, edge: std.page.Slot,
+    pager.TieredReaderGrant], root: pager.TieredPinRoot, tree: pages.PageTree, edge: page_layout.Slot,
     descriptor: Bytes, id: Bytes, low: Bytes, high: Bytes) -> Result[u64, Error] waits {
     let start = list.slice(low, 4, list.len(low))
     let end = list.slice(high, 4, list.len(high))

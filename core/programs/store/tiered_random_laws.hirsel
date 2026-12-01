@@ -175,7 +175,7 @@ fn random_reads_both(read_handle: Reader, s: Snapshot, rows: Table[u64, Bytes], 
 
 fn random_walk_root(d: Dir, db: Db, s: Snapshot, rows: Table[u64, Bytes], mut walk: CompactWalk) ->
     Result[(), Error] waits {
-    match std.page.collection_slot(s.roots.collections.root, failure_result_from_rep(catalog.prefix(
+    match page_layout.collection_slot(s.roots.collections.root, failure_result_from_rep(catalog.prefix(
         rows.id))?) {
         Some((ColdPage(root), _)) => compact_walk_frame(d, db, root, mut walk),
         _ => fail("L69 random: a cut leaves every published root Cold"),
@@ -283,20 +283,20 @@ fn random_tables(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan) -
     let id = failure_result_from_rep(catalog.prefix(rows.id))?
     let mut tree = pages.share_page_tree(pages.holder_heads(db.holders)[0u64].roots.collections)
     let (take root, take descriptor) = {
-        let Some((here, before)) = std.page.collection_entry(tree.root, id) else {
+        let Some((here, before)) = page_layout.collection_entry(tree.root, id) else {
             fail("L69 random: the fixture has no rows table")
         }
         (arc.share(here), failure_result_from_rep(pages.rooted_collection_record(here,
             before[52u64], ResidentTiered))?)
     }
-    if std.page.level(std.page.image_of(root)) == 0 {
+    if page_layout.level(page_layout.image_of(root)) == 0 {
         fail("L69 random: the rows table spans more than one leaf")
     }
     let mut draw = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?
     let first = draw
-    failure_result_from_rep(pages.page_result(std.page.insert(mut tree.root, id, descriptor, Some(
+    failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, id, descriptor, Some(
         arc.share(root)), tree.inline, first, mut draw)))?
-    failure_result_from_rep(pages.page_result(std.page.install_tiered_root(mut tree.root, id,
+    failure_result_from_rep(pages.page_result(page_layout.install_tiered_root(mut tree.root, id,
         HotPage(take root), mut draw)))?
     pages.set_head_collection(mut db.holders, 0u64, take tree)
     pages.set_next_node(mut db.holders, draw - 1)

@@ -32,7 +32,7 @@ pub fn step_entry[T, E](mut cursor: EntryCursor, input: TieredReadInput, note_sp
         }
     }
     let stepped = match cursor {
-        Open(mut walking) => std.page.cursor_read(mut walking.walk, scoped fn(suffix: Bytes,
+        Open(mut walking) => page_layout.cursor_read(mut walking.walk, scoped fn(suffix: Bytes,
             raw: Bytes) -> (Bytes, Result[T, E]) {
             let mut after: Bytes = list.with_capacity(5 + list.len(suffix))
             list.put_word_be(mut after, id)

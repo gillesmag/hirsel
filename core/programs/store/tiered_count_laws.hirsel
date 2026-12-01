@@ -1,14 +1,14 @@
-fn l62_write_count_page(d: Dir, owner: StoreId, seq: u64, collection: u32, page: Arc[std.page.Page],
-    mut packs: std.omap.OMap[u64, pages.TieredPagerPack], mut ids: u64) -> Result[std.page.PagePtr,
+fn l62_write_count_page(d: Dir, owner: StoreId, seq: u64, collection: u32, page: Arc[page_layout.Page],
+    mut packs: std.omap.OMap[u64, pages.TieredPagerPack], mut ids: u64) -> Result[page_layout.PagePtr,
     Error] waits {
     let mut draft = failure_result_from_rep(pager.begin_tiered_pack(store_key_to_rep(owner), seq, 3,
         4096))?
-    let image = std.page.image_of(page)
-    let frame = manifest.PackFrame(stamp: std.page.stamp(image), size: std.page.sealed_size(image),
+    let image = page_layout.image_of(page)
+    let frame = manifest.PackFrame(stamp: page_layout.stamp(image), size: page_layout.sealed_size(image),
         body: PageBody(arc.share(page)))
     let Some(ptr) = failure_result_from_rep(pager.add_tiered_pack_frame(mut draft, frame,
         collection, failure_result_from_rep(pager.tiered_page_index_key(collection, image))?,
-        scoped fn(stamp: u64) -> std.page.PagePtr {
+        scoped fn(stamp: u64) -> page_layout.PagePtr {
         fail("L62: count fixture's child locations are already Cold")
     }))? else {
         fail("L62: a first data frame must fit")
@@ -29,28 +29,28 @@ fn l62_prepare_count_snapshot(mut db: Db, d: Dir, collection: u32) -> Result[(),
         40)?, mut packs, mut ids)?
     let right = l62_write_count_page(d, db.store, 9, collection, l63_edit_leaf(3, 1, (6u64, 6u64),
         41)?, mut packs, mut ids)?
-    let mut branches: List[std.page.Entry] = list.with_capacity(2)
-    list.push(mut branches, std.page.Entry(key: list.new(), cell: Child(std.page.Branch(child: left,
+    let mut branches: List[page_layout.Entry] = list.with_capacity(2)
+    list.push(mut branches, page_layout.Entry(key: list.new(), cell: Child(page_layout.Branch(child: left,
         rows: 1, charge: 86))))
-    list.push(mut branches, std.page.Entry(key: types.key_word(3), cell: Child(std.page.Branch(
+    list.push(mut branches, page_layout.Entry(key: types.key_word(3), cell: Child(page_layout.Branch(
         child: right, rows: 1, charge: 86))))
-    let image = failure_result_from_rep(pages.page_result(std.page.encode(branches, 1, 42,
+    let image = failure_result_from_rep(pages.page_result(page_layout.encode(branches, 1, 42,
         Collection)))?
-    let branch_page = failure_result_from_rep(pages.page_result(std.page.attach_cold(take image)))?
+    let branch_page = failure_result_from_rep(pages.page_result(page_layout.attach_cold(take image)))?
     let ptr = l62_write_count_page(d, db.store, 10, collection, branch_page, mut packs, mut ids)?
     let mut row = failure_result_from_rep(pages.collection_header(42, 2, 172, 1, ResidentTiered))?
-    list.copy_from_slice(mut row, 0, std.page.encode_ptr(ptr))
+    list.copy_from_slice(mut row, 0, page_layout.encode_ptr(ptr))
     let id = failure_result_from_rep(catalog.prefix(collection))?
-    let mut descriptors: List[std.page.Entry] = list.with_capacity(1)
-    list.push(mut descriptors, std.page.Entry(key: take id, cell: InlineValue(take row)))
+    let mut descriptors: List[page_layout.Entry] = list.with_capacity(1)
+    list.push(mut descriptors, page_layout.Entry(key: take id, cell: InlineValue(take row)))
     let map_stamp = failure_result_from_rep(catalog.stamp_after(order.max(pages.holder_next_node(
         db.holders), 100)))?
-    let map_image = failure_result_from_rep(pages.page_result(std.page.encode(descriptors, 0,
+    let map_image = failure_result_from_rep(pages.page_result(page_layout.encode(descriptors, 0,
         map_stamp, CollectionMap)))?
-    let mut children: List[std.page.Slot] = list.with_capacity(1)
+    let mut children: List[page_layout.Slot] = list.with_capacity(1)
     list.push(mut children, ColdPage(ptr))
     let mut roots = pages.share_page_tree(pages.holder_heads(db.holders)[0u64].roots.collections)
-    roots.root = failure_result_from_rep(pages.page_result(std.page.attach(take map_image,
+    roots.root = failure_result_from_rep(pages.page_result(page_layout.attach(take map_image,
         take children, list.new())))?
     roots.paging = Some(arc.new(pages.TieredReadInventory(checkpoint: None, directory: None,
         packs: take packs, generation: 1, next_stamp: 1u64 << 62)))

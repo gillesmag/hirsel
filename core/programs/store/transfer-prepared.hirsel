@@ -23,24 +23,24 @@ type RangeChange: send {
 pub type ValidatedRange: send {
     id: u32,
     kind: u8,
-    rows: List[std.page.Row],
+    rows: List[page_layout.Row],
     count: u64,
     digest: u64,
     row_bytes: u64,
     over_inline: u64,
-    residency: std.page_descriptor.Residency
+    residency: page_descriptor.Residency
 }
 
 pub type ImportedRange: send {
     id: u32,
     kind: u8,
-    tree: Option[Arc[std.page.Page]],
-    slot: Option[std.page.Slot],
+    tree: Option[Arc[page_layout.Page]],
+    slot: Option[page_layout.Slot],
     rows: u64,
     charge: u64,
     count: u64,
     digest: u64,
-    residency: std.page_descriptor.Residency
+    residency: page_descriptor.Residency
 }
 
 // OLD's checks of a PREPARED file's catalog delta (STORE-SPEC §3.5a, M1-M3):
@@ -331,7 +331,7 @@ pub fn validate_delta(change: CatalogChange, initial: u32) -> Result[(), DeployF
     Ok(())
 }
 
-fn range_kind(id: u32, record: indexes.Catalog) -> std.page_descriptor.CollectionKind {
+fn range_kind(id: u32, record: indexes.Catalog) -> page_descriptor.CollectionKind {
     if let CatalogSeqTable(counter) = record.record {
         if id == counter {
             return CellCollection
@@ -341,7 +341,7 @@ fn range_kind(id: u32, record: indexes.Catalog) -> std.page_descriptor.Collectio
 }
 
 pub fn read_valid_range(mut input: PreparedInput, expected: RangeChange, desc: Inventory,
-    residency: std.page_descriptor.Residency, inline_threshold: u64, codec: std.codec.Codec[
+    residency: page_descriptor.Residency, inline_threshold: u64, codec: std.codec.Codec[
     PreparedRow], mut charge: u64) -> Result[ValidatedRange, DeployFailure] waits {
     if desc.id != expected.id {
         return Error(ImportMalformed)
@@ -371,7 +371,7 @@ pub fn read_valid_range(mut input: PreparedInput, expected: RangeChange, desc: I
         return Error(ImportMalformed)
     }
     let keep_rows = residency == ResidentMemory
-    let mut rows: List[std.page.Row] = list.new()
+    let mut rows: List[page_layout.Row] = list.new()
     let mut prev_suffix: Option[Bytes] = None
     let mut digest = std.check.start()
     let mut range_row_bytes = 0u64
@@ -420,7 +420,7 @@ pub fn read_valid_range(mut input: PreparedInput, expected: RangeChange, desc: I
         }
         if keep_rows {
             charge = int.saturating_add(charge, row_charge)
-            list.push(mut rows, std.page.Row(key: deploy_result(types.copied(suffix))?,
+            list.push(mut rows, page_layout.Row(key: deploy_result(types.copied(suffix))?,
                 value: take encoded, charge: row_charge))
         } else {
             prev_suffix = Some(deploy_result(types.copied(suffix))?)
@@ -504,7 +504,7 @@ pub fn planned_ranges(mut plan: catalog.SchemaPlan, imported: List[ImportedRange
                 private_from, mut next_stamp))?
         } else {
             let key = deploy_result(catalog.prefix(replaced.id))?
-            let slot: Option[std.page.Slot] = if replaced.residency == ResidentMemory {
+            let slot: Option[page_layout.Slot] = if replaced.residency == ResidentMemory {
                 match view replaced.tree {
                     Some(page) => Some(HotPage(arc.share(page))),
                     None => None,

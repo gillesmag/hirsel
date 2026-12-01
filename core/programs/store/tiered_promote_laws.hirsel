@@ -1,16 +1,16 @@
-fn l88_leaf_pack(d: Dir, owner: StoreId, seq: u64) -> Result[std.page.PagePtr, Error] waits {
-    let mut rows: List[std.page.Entry] = list.with_capacity(3)
+fn l88_leaf_pack(d: Dir, owner: StoreId, seq: u64) -> Result[page_layout.PagePtr, Error] waits {
+    let mut rows: List[page_layout.Entry] = list.with_capacity(3)
     for row in 0u64 .. 3 {
-        list.push(mut rows, std.page.Entry(key: types.key_word(row), cell: InlineValue(
+        list.push(mut rows, page_layout.Entry(key: types.key_word(row), cell: InlineValue(
             string.into_bytes(string.from("stored")))))
     }
-    let image = failure_result_from_rep(pages.page_result(std.page.encode(rows, 0, 40,
+    let image = failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0, 40,
         Collection)))?
-    l68_write_page_pack(d, owner, seq, 40, std.page.payload(image))
+    l68_write_page_pack(d, owner, seq, 40, page_layout.payload(image))
 }
 
-fn l88_converges_locations(captured: pager.TieredPageSource, parent: std.page.PagePtr,
-    old: std.page.PagePtr, moved: std.page.PagePtr, sibling: std.page.PagePtr) -> Result[(),
+fn l88_converges_locations(captured: pager.TieredPageSource, parent: page_layout.PagePtr,
+    old: page_layout.PagePtr, moved: page_layout.PagePtr, sibling: page_layout.PagePtr) -> Result[(),
     Error] waits {
     let mut map_stamp = 80u64
     let head = l79_cut_table(moved, 3, 258, mut map_stamp)?
@@ -27,14 +27,14 @@ fn l88_converges_locations(captured: pager.TieredPageSource, parent: std.page.Pa
         ColdPage(parent)))? else {
         fail("L88(a): moving one child must re-emit the captured parent")
     }
-    let image = std.page.image_of(revised)
-    let Some(ColdPage(found)) = std.page.child_slot(revised, 0) else {
+    let image = page_layout.image_of(revised)
+    let Some(ColdPage(found)) = page_layout.child_slot(revised, 0) else {
         fail("L88(a): the resolved parent must retain a Cold edge")
     }
-    let Some(ColdPage(unchanged)) = std.page.child_slot(revised, 1) else {
+    let Some(ColdPage(unchanged)) = page_layout.child_slot(revised, 1) else {
         fail("L88(a): the other child was still listed")
     }
-    if found != moved || unchanged != sibling || std.page.stamp(image) != parent.stamp {
+    if found != moved || unchanged != sibling || page_layout.stamp(image) != parent.stamp {
         fail("L88(a): the parent must keep its stamp and name the installed copy")
     }
     let input = failure_result_from_rep(pager.fold_frame_at(captured, TieredPage(old)))?
@@ -62,7 +62,7 @@ fn l88_converges_locations(captured: pager.TieredPageSource, parent: std.page.Pa
     if let Ok(_) = arc.try_unwrap(take first) {
         fail("L88(d): both promotions must share the first copy")
     }
-    if std.page.stamp(std.page.image_of(second)) != 40 {
+    if page_layout.stamp(page_layout.image_of(second)) != 40 {
         fail("L88(d): promotion must keep the copied page's stamp")
     }
     let mut prefix_only = pager.TieredPromotion(installed: pager.share_page_source(captured),
@@ -72,7 +72,7 @@ fn l88_converges_locations(captured: pager.TieredPageSource, parent: std.page.Pa
         prefix_only, 9, ColdPage(old)))? else {
         fail("L88(b): a listed page behind the installed cursor must still be copied")
     }
-    if std.page.stamp(std.page.image_of(copied_leaf)) != old.stamp || map.get_or(
+    if page_layout.stamp(page_layout.image_of(copied_leaf)) != old.stamp || map.get_or(
         prefix_only.probed_through, old.pack, 0u64) != old.offset {
         fail("L88(b): promotion must retain the stamp and leave the installed cursor in place")
     }
@@ -85,7 +85,7 @@ fn l88_converges_locations(captured: pager.TieredPageSource, parent: std.page.Pa
     if let Ok(_) = arc.try_unwrap(take copied_leaf) {
         fail("L88(e): captures from two generations must share the same promoted copy")
     }
-    if std.page.stamp(std.page.image_of(later_leaf)) != old.stamp {
+    if page_layout.stamp(page_layout.image_of(later_leaf)) != old.stamp {
         fail("L88(e): the second capture must keep the shared stamp")
     }
     Ok(())
@@ -128,7 +128,7 @@ fn test_l88_promotion_converges_tiered_stamps(d: Dir, tasks: Tasks) -> Result[()
 }
 
 fn l88_probe_keeps_progress(captured: pager.TieredPageSource, pack: pages.PagePack,
-    original: std.page.PagePtr) -> Result[(), Error] waits {
+    original: page_layout.PagePtr) -> Result[(), Error] waits {
     let mut cursor = pager.start_tiered_probe(pack)
     let mut promotion = pager.TieredPromotion(installed: pager.share_page_source(captured),
         captured: pager.share_page_source(captured), lookup: list.new(), probed_through: map.new())
@@ -160,11 +160,11 @@ fn l88_probe_keeps_progress(captured: pager.TieredPageSource, pack: pages.PagePa
 }
 
 fn l88_assert_current_pin(mut db: Db, name: String, captured: Snapshot,
-    current: std.page.PagePtr) -> Result[(), Error] waits {
+    current: page_layout.PagePtr) -> Result[(), Error] waits {
     let _ = pin(mut db, name, captured)?
     let retained = option.unwrap(pinned(db, name))
     let key = failure_result_from_rep(catalog.prefix(9))?
-    let (edge, _) = option.unwrap(std.page.collection_slot(retained.roots.collections.root, key))
+    let (edge, _) = option.unwrap(page_layout.collection_slot(retained.roots.collections.root, key))
     let ColdPage(found) = edge else {
         fail("L88(h): a stamp-equal pin must use the sealed head, even when the capture is Hot")
     }
@@ -181,8 +181,8 @@ fn l88_assert_current_pin(mut db: Db, name: String, captured: Snapshot,
 fn test_l88_stamp_equal_pin_takes_current_head(c: Clock) -> Result[(), Error] waits {
     let mut db = memory_at(c, StoreId(hi: 3, lo: 4), result.unwrap(bind_settings(Memory,
         1074790400u64, default_settings())))
-    let old = std.page.PagePtr(pack: 7, offset: 72, len: 128, checksum: 19, stamp: 40)
-    let current_location = std.page.PagePtr(pack: 11, offset: 72, len: 128, checksum: 19, stamp: 40)
+    let old = page_layout.PagePtr(pack: 7, offset: 72, len: 128, checksum: 19, stamp: 40)
+    let current_location = page_layout.PagePtr(pack: 11, offset: 72, len: 128, checksum: 19, stamp: 40)
     let mut draw = 80u64
     let cut = l79_cut_table(old, 3, 258, mut draw)?
     let old_bytes_cut = manifest.keyed_root_record_bytes(pages.holder_heads(
@@ -205,18 +205,18 @@ fn test_l88_stamp_equal_pin_takes_current_head(c: Clock) -> Result[(), Error] wa
     pages.replace_head(mut db.holders, 0u64, take shared, head_shared, at_shared, old_bytes_shared,
         count_bytes_shared)
     l88_assert_current_pin(mut db, "relocated", old_capture, current_location)?
-    let mut rows: List[std.page.Entry] = list.with_capacity(3)
+    let mut rows: List[page_layout.Entry] = list.with_capacity(3)
     for slot in 0u64 .. 3 {
-        list.push(mut rows, std.page.Entry(key: types.key_word(slot), cell: InlineValue(
+        list.push(mut rows, page_layout.Entry(key: types.key_word(slot), cell: InlineValue(
             string.into_bytes(string.from("stored")))))
     }
-    let image = failure_result_from_rep(pages.page_result(std.page.encode(rows, 0, old.stamp,
+    let image = failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0, old.stamp,
         Collection)))?
-    let page = failure_result_from_rep(pages.page_result(std.page.attach(take image, list.new(),
+    let page = failure_result_from_rep(pages.page_result(page_layout.attach(take image, list.new(),
         list.new())))?
     draw = 80
     let mut tree = pages.share_page_tree(pages.holder_heads(db.holders)[0u64].roots.collections)
-    failure_result_from_rep(pages.page_result(std.page.install_tiered_root(mut tree.root,
+    failure_result_from_rep(pages.page_result(page_layout.install_tiered_root(mut tree.root,
         failure_result_from_rep(catalog.prefix(9))?, HotPage(take page), mut draw)))?
     pages.set_head_collection(mut db.holders, 0, take tree)
     let hot_capture = snapshot(db)

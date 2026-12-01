@@ -4,7 +4,7 @@ pub const FRAME_LIMIT: u64 = 16777296
 
 pub const VALUE_LIMIT: u64 = FORMAT_VALUE_MAX
 
-pub const FORMAT_VALUE_MAX: u64 = std.page.VALUE_MAX
+pub const FORMAT_VALUE_MAX: u64 = page_layout.VALUE_MAX
 
 /// Today's ceilings, the limits of a store made without any.
 pub fn default_limits() -> LimitsRep {

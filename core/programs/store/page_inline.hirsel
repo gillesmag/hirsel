@@ -31,13 +31,13 @@ pub type Fit {
     needed: u64
 }
 
-pub fn leaf_fit(image: page.Image, key: Bytes, data: Bytes, slot: u64, hit: bool, previous_at: u64,
+pub fn leaf_fit(image: page_layout.Image, key: Bytes, data: Bytes, slot: u64, hit: bool, previous_at: u64,
     has_sibling: bool, target: u64, private_max: u64) -> Option[Fit] {
-    let raw = page.payload(image)
+    let raw = page_layout.payload(image)
     let p = u16_at(raw, 4)
     let key_width = list.len(key)
     let value_width = list.len(data)
-    let charge = page.row_charge(key_width + (if page.key_domain(image) == Collection {
+    let charge = page_layout.row_charge(key_width + (if page_layout.key_domain(image) == Collection {
         4u64
     } else {
         0u64
@@ -57,7 +57,7 @@ pub fn leaf_fit(image: page.Image, key: Bytes, data: Bytes, slot: u64, hit: bool
             target / 4 {
             return None
         }
-        (value - at + 3 + previous, 1u64, page.row_charge(key_width + (if page.key_domain(image) ==
+        (value - at + 3 + previous, 1u64, page_layout.row_charge(key_width + (if page_layout.key_domain(image) ==
             Collection {
             4u64
         } else {
@@ -67,14 +67,14 @@ pub fn leaf_fit(image: page.Image, key: Bytes, data: Bytes, slot: u64, hit: bool
         (0u64, 0u64, 0u64)
     }
     // An empty leaf's first key takes the whole key as its prefix.
-    if key_width < p || page.count(image) == 0 {
+    if key_width < p || page_layout.count(image) == 0 {
         return None
     }
-    if list.compare_bytes(list.slice(raw, page.HEADER, page.HEADER + p), list.slice(key, 0, p)) !=
+    if list.compare_bytes(list.slice(raw, page_layout.HEADER, page_layout.HEADER + p), list.slice(key, 0, p)) !=
         Equal {
         return None
     }
-    let total = page.count(image) + (if hit {
+    let total = page_layout.count(image) + (if hit {
         0u64
     } else {
         1u64
@@ -83,7 +83,7 @@ pub fn leaf_fit(image: page.Image, key: Bytes, data: Bytes, slot: u64, hit: bool
     // the entry's new width in place of its old one.
     let suffix = key_width - p
     let needed = u32_at(raw, 16) + 5 + suffix + value_width + 2 * total - old_size
-    if needed > private_max || !page.legal(0, total, needed) {
+    if needed > private_max || !page_layout.legal(0, total, needed) {
         return None
     }
     Some(Fit(slot: slot, hit: hit, rewrite: false, old_size: old_size, old_rows: old_rows,
@@ -157,13 +157,13 @@ pub fn write(mut raw: Bytes, key: Bytes, data: Bytes, fit: Fit) {
 }
 
 /// Borrow the common prefix and suffix at a valid leaf slot.
-pub fn leaf_key_parts(image: page.Image, slot: u64) -> (View[Bytes], View[Bytes]) in image {
-    let raw = page.payload(image)
+pub fn leaf_key_parts(image: page_layout.Image, slot: u64) -> (View[Bytes], View[Bytes]) in image {
+    let raw = page_layout.payload(image)
     let width = u16_at(raw, 4)
-    let slots = list.len(raw) - 2 * page.count(image)
+    let slots = list.len(raw) - 2 * page_layout.count(image)
     let at = u16_at(raw, slots + 2 * slot)
     let suffix = u16_at(raw, at)
-    (list.slice(raw, page.HEADER, page.HEADER + width), list.slice(raw, at + 2, at + 2 + suffix))
+    (list.slice(raw, page_layout.HEADER, page_layout.HEADER + width), list.slice(raw, at + 2, at + 2 + suffix))
 }
 
 /// A hint for a later inline edit. Zero selects the normal key search.
@@ -185,12 +185,12 @@ pub fn row_path(route: u64, slot: u64) -> RowPath {
 pub type Location = NoLocation | Below(u64, bool, Option[RowPath]) | AtRow(u64, bool)
 
 /// Resolve one step of an inline edit in its collection map or row tree.
-pub fn locate(image: page.Image, collection: Bytes, key: Bytes, path: Option[RowPath]) -> Location {
-    if page.key_domain(image) == CollectionMap {
-        if let Some(slot) = page.descend(image, collection) {
-            return Below(slot, page.count(image) > 1, path)
+pub fn locate(image: page_layout.Image, collection: Bytes, key: Bytes, path: Option[RowPath]) -> Location {
+    if page_layout.key_domain(image) == CollectionMap {
+        if let Some(slot) = page_layout.descend(image, collection) {
+            return Below(slot, page_layout.count(image) > 1, path)
         }
-        let (slot, hit) = page.search(image, collection)
+        let (slot, hit) = page_layout.search(image, collection)
         if hit {
             return Below(slot, false, path)
         }
@@ -199,23 +199,23 @@ pub fn locate(image: page.Image, collection: Bytes, key: Bytes, path: Option[Row
     if let Some(held) = path {
         if held.slots != 0 {
             let slot = (held.slots & 65535) - 1
-            if page.level(image) != 0 {
+            if page_layout.level(image) != 0 {
                 let rest = held.slots >> 16
                 if rest == 0 {
                     return NoLocation
                 }
-                return Below(slot, page.count(image) > 1, Some(RowPath(slots: rest)))
+                return Below(slot, page_layout.count(image) > 1, Some(RowPath(slots: rest)))
             }
-            if page.leaf_key_matches(image, slot, key) {
+            if page_layout.leaf_key_matches(image, slot, key) {
                 return AtRow(slot, true)
             }
             return NoLocation
         }
     }
-    if let Some(slot) = page.descend(image, key) {
-        return Below(slot, page.count(image) > 1, None)
+    if let Some(slot) = page_layout.descend(image, key) {
+        return Below(slot, page_layout.count(image) > 1, None)
     }
-    let (slot, hit) = page.search(image, key)
+    let (slot, hit) = page_layout.search(image, key)
     AtRow(slot, hit)
 }
 
@@ -257,7 +257,7 @@ pub fn prior_at(raw: Bytes, at: u64) -> u32 {
 pub fn compare_key(raw: Bytes, count: u64, slot: u64, key: Bytes) -> Order {
     let width = u16_at(raw, 4)
     let head = order.min(width, list.len(key))
-    let compared = list.compare_bytes(list.slice(raw, page.HEADER, page.HEADER + head), list.slice(
+    let compared = list.compare_bytes(list.slice(raw, page_layout.HEADER, page_layout.HEADER + head), list.slice(
         key, 0, head))
     if compared != Equal {
         return compared
@@ -271,11 +271,11 @@ pub fn compare_key(raw: Bytes, count: u64, slot: u64, key: Bytes) -> Order {
         key)))
 }
 
-pub scoped type RowValue = ResidentValue(View[Bytes]) | ExternalValue(page.BlobRef)
+pub scoped type RowValue = ResidentValue(View[Bytes]) | ExternalValue(page_layout.BlobRef)
 
 /// Read the installed leaf cell once, leaving a nonresident body to its resolver.
-pub fn read_row(leaf: Arc[page.Page], slot: u64) -> Option[RowValue] in leaf {
-    let raw = page.payload(page.image_of(leaf))
+pub fn read_row(leaf: Arc[page_layout.Page], slot: u64) -> Option[RowValue] in leaf {
+    let raw = page_layout.payload(page_layout.image_of(leaf))
     let n = u16_at(raw, 2)
     if raw[0u64] != 0 || slot >= n {
         return None
@@ -287,7 +287,7 @@ pub fn read_row(leaf: Arc[page.Page], slot: u64) -> Option[RowValue] in leaf {
         return Some(ResidentValue(list.slice(raw, value + 3, value + 3 + width)))
     }
     let body_slot: u16 = list.word_le(raw, value + 1 + 40)
-    match page.blob_slot(leaf, body_slot)? {
+    match page_layout.blob_slot(leaf, body_slot)? {
         HotBlob(contents) => Some(ResidentValue(view contents)),
         ColdBlob(ptr) => Some(ExternalValue(ptr)),
     }
@@ -303,7 +303,7 @@ pub fn matches_key(raw: Bytes, slot: u64, key: Bytes) -> bool {
     let prefix = (image_header >> 32) & 65535
     let at = u16_at(raw, list.len(raw) - 2 * (n - slot))
     let suffix = u16_at(raw, at)
-    list.len(key) == prefix + suffix && list.compare_bytes(list.slice(raw, page.HEADER,
-        page.HEADER + prefix), list.slice(key, 0, prefix)) == Equal && list.compare_bytes(
+    list.len(key) == prefix + suffix && list.compare_bytes(list.slice(raw, page_layout.HEADER,
+        page_layout.HEADER + prefix), list.slice(key, 0, prefix)) == Equal && list.compare_bytes(
         list.slice(raw, at + 2, at + 2 + suffix), list.slice(key, prefix, list.len(key))) == Equal
 }

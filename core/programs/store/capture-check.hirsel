@@ -24,10 +24,10 @@ pub fn check_inventory(d: Dir, id: types.StoreKey, m: manifest.PageManifest, slo
     for (kind, root) in[(manifest.list_kind_pack(), m.pack_root), (manifest.list_kind_deferred(),
         m.deferred_frees), (manifest.list_kind_lineage(), m.lineage)] {
         capture_walk_list(mut packs, root, 2, None, mut inventory, mut pages, fn(mut rows: List[
-            CheckPack], ptr: std.page.PagePtr) {
+            CheckPack], ptr: page_layout.PagePtr) {
             list.push(mut rows, check_pack_row(ptr.pack, 2, 0, 0, 0))
         }, scoped fn(mut _packs: CapturePacks, mut rows: List[CheckPack], path: String, at: u64,
-            key: Bytes, cell_value: std.page.Cell) -> Result[(), types.Failure] {
+            key: Bytes, cell_value: page_layout.Cell) -> Result[(), types.Failure] {
             match kind {
                 PackList => {
                     let raw = match cell_value {
@@ -106,7 +106,7 @@ pub fn check_envelope(p: PreparedState, mut pack: CheckPack, target: Option[Dir]
     Ok(())
 }
 
-pub fn check_pack_slot(packs: List[CheckPack], path: String, ptr: std.page.PagePtr, class: u8,
+pub fn check_pack_slot(packs: List[CheckPack], path: String, ptr: page_layout.PagePtr, class: u8,
     next_stamp: u64) -> Result[u64, types.Failure] {
     if ptr.stamp == 0 || ptr.stamp >= next_stamp || ptr.offset < 72 {
         return Error(format.disk_fault(path, ptr.offset, Malformed))
@@ -138,7 +138,7 @@ pub fn check_pack_slot(packs: List[CheckPack], path: String, ptr: std.page.PageP
 // The envelope pass checked the complete chain. Follow heads from a known
 // boundary to rule out a frame-shaped byte string inside another payload.
 pub fn check_at_head(mut input: format.JournalInput, mut pack: CheckPack, path: String,
-    ptr: std.page.PagePtr) -> Result[(), types.Failure] waits {
+    ptr: page_layout.PagePtr) -> Result[(), types.Failure] waits {
     if ptr.offset >= pack.size {
         return Error(format.disk_fault(path, ptr.offset, Dangling(ptr.stamp)))
     }
@@ -192,7 +192,7 @@ pub type CheckWalk {
     next_stamp: u64
 }
 
-pub fn check_arrive(mut walk: CheckWalk, path: String, ptr: std.page.PagePtr, location: u64) ->
+pub fn check_arrive(mut walk: CheckWalk, path: String, ptr: page_layout.PagePtr, location: u64) ->
     Result[bool, types.Failure] {
     let stamp = ptr.stamp
     let seen = check_bit(walk.visits.visited, stamp)

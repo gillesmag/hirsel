@@ -274,12 +274,12 @@ pub fn read_tiered_frame(path: String, id: types.StoreKey, target: format.Tiered
     let payload: format.TieredPayload = match target {
         TieredPage(ptr) => {
             let image = decode_located_page(path, offset, types.copied(body_bytes)?, Collection)?
-            for slot in 0u64 .. std.page.count(image) {
-                if let Some(PageEdge(child_ptr)) = std.page.owning_edge(image, slot) {
+            for slot in 0u64 .. page_layout.count(image) {
+                if let Some(PageEdge(child_ptr)) = page_layout.owning_edge(image, slot) {
                     format.page_edge_order(path, ptr, child_ptr)?
                 }
             }
-            TieredImage(std.page.attach_cold(take image) ?=> |_| format.disk_fault(path, offset,
+            TieredImage(page_layout.attach_cold(take image) ?=> |_| format.disk_fault(path, offset,
                 Malformed))
         },
         TieredBlob(_) => TieredValue(arc.new(types.copied(list.slice(body_bytes, 8, size))?)),
@@ -567,7 +567,7 @@ pub fn retired_pack_disk(layout: PagedCutLayout, holders: List[HeldPage],
     PackDiskState {
     let mut owners: Map[IncomingEdge, u64] = map.new()
     for held in holders {
-        let stamp = std.page.stamp(std.page.image_of(held.root))
+        let stamp = page_layout.stamp(page_layout.image_of(held.root))
         if stamp != 0 {
             map.insert(mut owners, held.source, stamp)
         }
@@ -907,16 +907,16 @@ pub type ReplacedFrame: key {
     stamp: u64
 }
 
-pub fn replaced_page(ptr: std.page.PagePtr) -> ReplacedFrame {
+pub fn replaced_page(ptr: page_layout.PagePtr) -> ReplacedFrame {
     ReplacedFrame(pack: ptr.pack, len: ptr.len, stamp: ptr.stamp)
 }
 
-pub fn replaced_blob(reference: std.page.BlobRef) -> ReplacedFrame {
+pub fn replaced_blob(reference: page_layout.BlobRef) -> ReplacedFrame {
     ReplacedFrame(pack: reference.pack, len: int.truncate(8 + reference.len),
         stamp: reference.stamp)
 }
 
-pub fn fold_page(frame: format.TieredFrame) -> View[Arc[std.page.Page]] in frame {
+pub fn fold_page(frame: format.TieredFrame) -> View[Arc[page_layout.Page]] in frame {
     let TieredImage(page) = view frame.payload else {
         fail("store: expected a PAGE on the fold's path")
     }

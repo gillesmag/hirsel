@@ -1,11 +1,11 @@
 fn page_row_count(tree: pages.PageTree) -> u64 {
     if pages.tree_domain(tree) != CollectionMap {
-        let (rows, _) = std.page.totals(tree.root)
+        let (rows, _) = page_layout.totals(tree.root)
         return rows
     }
     let mut rows = 0u64
-    let mut cursor = std.page.cursor_open(tree.root, None, true, false)
-    while let Some(item) = std.page.cursor_next(mut cursor) {
+    let mut cursor = page_layout.cursor_open(tree.root, None, true, false)
+    while let Some(item) = page_layout.cursor_next(mut cursor) {
         let count_in_collection: u64 = list.word_le(item.value, 36)
         rows = int.saturating_add(rows, count_in_collection)
     }
@@ -90,25 +90,25 @@ fn test_paged_collection_paths() -> Result[(), Error] {
             return Error(Missing("head directory"))
         }
         let prefix = failure_result_from_rep(catalog.prefix(7))?
-        let collection = option.unwrap(std.page.collection_child(tree.root, prefix))
+        let collection = option.unwrap(page_layout.collection_child(tree.root, prefix))
         let Some((leaf, slot, location)) = head_directory.lookup(bank, collection, 7,
             types.key_word(100)) else {
             return Error(Missing("directory overflow row"))
         }
-        if std.page.value_at(leaf, slot) != Some(view large) || std.page.slot_prior(
-            std.page.image_of(leaf), slot) != 1026 {
+        if page_layout.value_at(leaf, slot) != Some(view large) || page_layout.slot_prior(
+            page_layout.image_of(leaf), slot) != 1026 {
             return Error(Missing("directory overflow value and prior"))
         }
-        let image = std.page.image_of(collection)
+        let image = page_layout.image_of(collection)
         let inner = types.key_word(100)
-        let Some(child) = std.page.descend(image, inner) else {
+        let Some(child) = page_layout.descend(image, inner) else {
             return Error(Missing("branched collection"))
         }
-        let Below(located, _, Some(remaining_path)) = std.page_inline.locate(image, prefix, inner,
+        let Below(located, _, Some(remaining_path)) = page_inline.locate(image, prefix, inner,
             Some(location.path)) else {
             return Error(Missing("directory ancestor route"))
         }
-        let AtRow(row, true) = std.page_inline.locate(std.page.image_of(leaf), prefix, inner, Some(
+        let AtRow(row, true) = page_inline.locate(page_layout.image_of(leaf), prefix, inner, Some(
             remaining_path)) else {
             return Error(Missing("directory row route"))
         }
@@ -117,12 +117,12 @@ fn test_paged_collection_paths() -> Result[(), Error] {
         }
     }
     {
-        let Some(subtree) = std.page.collection_child(tree.root, failure_result_from_rep(
+        let Some(subtree) = page_layout.collection_child(tree.root, failure_result_from_rep(
             catalog.prefix(7))?) else {
             return Error(Missing("collection"))
         }
-        let (row_count, _) = std.page.totals(subtree)
-        if row_count != 120 || std.page.rank(subtree, types.key_word(110), true) != 71 {
+        let (row_count, _) = page_layout.totals(subtree)
+        if row_count != 120 || page_layout.rank(subtree, types.key_word(110), true) != 71 {
             return Error(Foreign)
         }
     }
@@ -171,7 +171,7 @@ fn test_paged_collection_paths() -> Result[(), Error] {
     if !failure_result_from_rep(catalog.drop_collection(mut tree, 9, floor, mut stamps))? {
         return Error(Missing("empty index"))
     }
-    if let None = std.page.collection_child(earlier.root, failure_result_from_rep(catalog.prefix(
+    if let None = page_layout.collection_child(earlier.root, failure_result_from_rep(catalog.prefix(
         9))?) {
         return Error(Missing("held index"))
     }
@@ -207,13 +207,13 @@ fn head_directory_collision(_collection: u32, _prefix: Bytes, _suffix: Bytes) ->
 
 fn check_head_directory_value(tree: pages.PageTree, bank: head_directory.Bank, collection: u32,
     key: Bytes, expected: Bytes, prior: u32) -> Result[(), Error] {
-    let root = option.unwrap(std.page.collection_child(tree.root, failure_result_from_rep(
+    let root = option.unwrap(page_layout.collection_child(tree.root, failure_result_from_rep(
         catalog.prefix(collection))?))
     let Some((leaf, slot, _)) = head_directory.lookup_hashed(bank, root, collection, key, 42) else {
         return Error(Missing("colliding directory key"))
     }
-    if std.page.value_at(leaf, slot) != Some(view expected) || std.page.slot_prior(
-        std.page.image_of(leaf), slot) != prior {
+    if page_layout.value_at(leaf, slot) != Some(view expected) || page_layout.slot_prior(
+        page_layout.image_of(leaf), slot) != prior {
         return Error(Missing("colliding directory value and prior"))
     }
     Ok(())
@@ -247,7 +247,7 @@ fn check_head_directory_collisions() -> Result[(), Error] {
     check_head_directory_value(original, old_bank, 7, a, string.as_bytes("a"), 2)?
     check_head_directory_value(original, old_bank, 7, b, string.as_bytes("old"), 4)?
     check_head_directory_value(original, old_bank, 9, a, string.as_bytes("ccc"), 4)?
-    let old_bank_root = option.unwrap(std.page.collection_child(original.root,
+    let old_bank_root = option.unwrap(page_layout.collection_child(original.root,
         failure_result_from_rep(catalog.prefix(7))?))
     if let Some(_) = head_directory.lookup_hashed(old_bank, old_bank_root, 7, string.as_bytes(
         "prefix-c"), 42) {
@@ -274,7 +274,7 @@ fn check_head_directory_collisions() -> Result[(), Error] {
         head_directory_collision) else {
         return Error(Missing("directory after deletion"))
     }
-    let after_delete_root = option.unwrap(std.page.collection_child(tree.root,
+    let after_delete_root = option.unwrap(page_layout.collection_child(tree.root,
         failure_result_from_rep(catalog.prefix(7))?))
     if let Some(_) = head_directory.lookup_hashed(after_delete, after_delete_root, 7, a, 42) {
         return Error(Missing("deleted directory key remained visible"))
@@ -287,12 +287,12 @@ fn check_shrunk_collection(mut db: Db, rows: Table[u64, Bytes], wide: Bytes, sho
     Result[(), Error] waits {
     {
         let tree = pages.holder_heads(db.holders)[0u64].roots.collections
-        let Some(root) = std.page.collection_child(tree.root, failure_result_from_rep(
+        let Some(root) = page_layout.collection_child(tree.root, failure_result_from_rep(
             catalog.prefix(rows.id))?) else {
             return Error(Missing("collection"))
         }
-        let image = std.page.image_of(root)
-        if std.page.level(image) != 0 || std.page.count(image) != 5 || std.page.sealed_size(
+        let image = page_layout.image_of(root)
+        if page_layout.level(image) != 0 || page_layout.count(image) != 5 || page_layout.sealed_size(
             image) != 3758 {
             return Error(Missing("merged root leaf"))
         }
@@ -370,19 +370,19 @@ fn test_paged_shrinking_overwrite(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
         return Error(Missing("middle insert"))
     }
     {
-        let Some(root) = std.page.collection_child(pages.holder_heads(
+        let Some(root) = page_layout.collection_child(pages.holder_heads(
             db.holders)[0u64].roots.collections.root, failure_result_from_rep(catalog.prefix(
             rows.id))?) else {
             return Error(Missing("collection"))
         }
-        let image = std.page.image_of(root)
-        if std.page.level(image) != 1 || std.page.count(image) != 2 {
+        let image = page_layout.image_of(root)
+        if page_layout.level(image) != 1 || page_layout.count(image) != 2 {
             return Error(Missing("two-leaf tree"))
         }
-        let left = option.unwrap(std.page.child(root, 0))
-        let right = option.unwrap(std.page.child(root, 1))
-        if std.page.sealed_size(std.page.image_of(left)) != 1887 || std.page.sealed_size(
-            std.page.image_of(right)) != 2815 {
+        let left = option.unwrap(page_layout.child(root, 0))
+        let right = option.unwrap(page_layout.child(root, 1))
+        if page_layout.sealed_size(page_layout.image_of(left)) != 1887 || page_layout.sealed_size(
+            page_layout.image_of(right)) != 2815 {
             return Error(Missing("2/3 split"))
         }
     }

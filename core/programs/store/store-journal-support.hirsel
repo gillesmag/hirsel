@@ -243,8 +243,8 @@ pub fn apply_log_append(mut tree: pages.PageTree, key: Bytes, value: Bytes, shar
     let collection = list.slice(key, 0, 4)
     let suffix = list.slice(key, 4, list.len(key))
     let inline = tree.inline
-    pages.page_result(std.page.edit_collection(mut tree.root, collection, first, mut ids, scoped fn(
-        mut root: Arc[std.page.Page], mut stamps: u64) -> Result[(), std.page.Error] {
-        std.page.append_row(mut root, suffix, value, shared, inline, first, mut stamps)
+    pages.page_result(page_layout.edit_collection(mut tree.root, collection, first, mut ids, scoped fn(
+        mut root: Arc[page_layout.Page], mut stamps: u64) -> Result[(), page_layout.Error] {
+        page_layout.append_row(mut root, suffix, value, shared, inline, first, mut stamps)
     }))
 }

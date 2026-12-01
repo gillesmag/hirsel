@@ -447,12 +447,12 @@ fn this_open(db: Db, s: Snapshot) -> Result[(), Error] {
 // A cut-made operation reserves its holder storage before the cut and
 // changes the installed holder records only after publication.
 fn cut_install(mut db: Db, take delta: HolderDelta) -> Result[Ticket, Error] waits {
-    let mut emitted: Option[Map[u64, std.page.PagePtr]] = None
+    let mut emitted: Option[Map[u64, page_layout.PagePtr]] = None
     cut_install_emitted(mut db, take delta, mut emitted)
 }
 
 fn cut_install_emitted(mut db: Db, take delta: HolderDelta, mut emitted: Option[Map[u64,
-    std.page.PagePtr]]) -> Result[Ticket, Error] waits {
+    page_layout.PagePtr]]) -> Result[Ticket, Error] waits {
     if is_disk(db) {
         let mut timing: Option[CutTiming] = None
         let target = db_target(db)
@@ -1295,16 +1295,16 @@ fn migrate_build[K, V, K2, V2](source: pages.PageTree, take base: pages.Roots, m
     let mut live_bytes = int.saturating_add(start, 126 + txn.entry(target, table_raw))
     let mut workspace = live_bytes
     failure_result_from_rep(catalog.over_ceiling(workspace, ceiling))?
-    let Some(source_root) = std.page.collection_child(source.root, failure_result_from_rep(
+    let Some(source_root) = page_layout.collection_child(source.root, failure_result_from_rep(
         catalog.prefix(from.id))?) else {
         return Error(Stale(from.id))
     }
-    let (source_rows, _) = std.page.totals(source_root)
-    let mut original = std.page.cursor_open(source_root, None, true, false)
-    let mut new_rows: List[std.page.Row] = list.new()
+    let (source_rows, _) = page_layout.totals(source_root)
+    let mut original = page_layout.cursor_open(source_root, None, true, false)
+    let mut new_rows: List[page_layout.Row] = list.new()
     loop {
         // Decode each source row from the page in place, with no owned copy.
-        let read = std.page.cursor_read(mut original, scoped fn(key: Bytes, raw: Bytes) -> Result[(
+        let read = page_layout.cursor_read(mut original, scoped fn(key: Bytes, raw: Bytes) -> Result[(
             K, V, u64), Error] {
             let decoded_key = failure_result_from_rep(catalog.decoded(std.codec.decode_key(from.key,
                 key)))?
@@ -1332,7 +1332,7 @@ fn migrate_build[K, V, K2, V2](source: pages.PageTree, take base: pages.Roots, m
             workspace = int.saturating_add(workspace, charge + 8)
             failure_result_from_rep(catalog.over_ceiling(workspace, ceiling))?
             live_bytes = int.saturating_add(live_bytes, charge)
-            list.push(mut new_rows, std.page.Row(key: take encoded, value: take raw,
+            list.push(mut new_rows, page_layout.Row(key: take encoded, value: take raw,
                 charge: charge))
         }
     }
@@ -1562,7 +1562,7 @@ fn disk_cut_timed(mut db: Db, take delta: HolderDelta, write_seal: scoped fn(mut
 fn disk_cut_with_limit(mut db: Db, take requested: HolderDelta, write_seal: scoped fn(mut Bytes,
     format.DiskContext, u32) -> Result[(), Error] waits, target: Option[manifest.TargetLimits],
     pack_bytes: u64, limit: u64, mut timing: Option[CutTiming]) -> Result[Ticket, Error] waits {
-    let mut emitted: Option[Map[u64, std.page.PagePtr]] = None
+    let mut emitted: Option[Map[u64, page_layout.PagePtr]] = None
     disk_cut_with_limit_emitted(mut db, take requested, write_seal, target, pack_bytes, limit,
         mut timing, mut emitted)
 }
@@ -1570,7 +1570,7 @@ fn disk_cut_with_limit(mut db: Db, take requested: HolderDelta, write_seal: scop
 fn disk_cut_with_limit_emitted(mut db: Db, take requested: HolderDelta, write_seal: scoped fn(
     mut Bytes, format.DiskContext, u32) -> Result[(), Error] waits, target: Option[
     manifest.TargetLimits], pack_bytes: u64, limit: u64, mut timing: Option[CutTiming],
-    mut emitted_out: Option[Map[u64, std.page.PagePtr]]) -> Result[Ticket, Error] waits {
+    mut emitted_out: Option[Map[u64, page_layout.PagePtr]]) -> Result[Ticket, Error] waits {
     let mut delta = take requested
     if let NoHolderChange = delta {
         delta = orphan_owner3_delta(db)
@@ -1903,12 +1903,12 @@ pub fn law_call_reserve(c: Clock) -> bool waits {
 
 // Build the pinned tree directly so its size does not make the setup a call.
 fn reserve_pinned_data(mut db: Db, t: Table[u64, u64], rows: u64) -> () {
-    let mut input: List[std.page.Row] = list.with_capacity(rows)
+    let mut input: List[page_layout.Row] = list.with_capacity(rows)
     let mut raw: Bytes = list.with_capacity(10)
     result.unwrap(format.le(mut raw, 0, 2))
     result.unwrap(format.le(mut raw, 1, 8))
     for i in 0u64 .. rows {
-        list.push(mut input, std.page.Row(key: types.key_word(i), value: result.unwrap(
+        list.push(mut input, page_layout.Row(key: types.key_word(i), value: result.unwrap(
             failure_result_from_rep(types.copied(raw))), charge: 94))
     }
     result.unwrap(pages.edit_head_collection_with_stamp(mut db.holders, 0, scoped fn(

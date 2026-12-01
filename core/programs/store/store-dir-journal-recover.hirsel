@@ -224,13 +224,13 @@ pub fn journal_collection_batch(file: String, mut tree: pages.PageTree, ops: Lis
 }
 
 pub fn visit_journal_edit(ops: List[format.JournalOp], slot: u64, visit: scoped fn(
-    std.page.SourceEdit) -> Result[(), std.page.Error]) -> Result[(), std.page.Error] {
+    page_layout.SourceEdit) -> Result[(), page_layout.Error]) -> Result[(), page_layout.Error] {
     let op = view ops[slot]
     let value: Option[(View[Bytes], Option[View[Arc[Bytes]]])] = match view op.value {
         Some(raw) => Some((raw, None)),
         None => None,
     }
-    visit(std.page.SourceEdit(key: list.slice(op.key, 4, list.len(op.key)), value: value,
+    visit(page_layout.SourceEdit(key: list.slice(op.key, 4, list.len(op.key)), value: value,
         prior: Some(op.prior)))
 }
 

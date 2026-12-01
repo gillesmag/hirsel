@@ -90,16 +90,16 @@ pub fn stream_control_slot(ops: DataRows) -> Option[u64] {
 }
 
 pub fn apply_collection_batch[T](mut tree: PageTree, collection: Bytes, source: T,
-    edit_at: std.page.EditSource[T], start: u64, end: u64, first: u64, mut draw: u64) -> Result[(),
-    std.page.Error] {
+    edit_at: page_layout.EditSource[T], start: u64, end: u64, first: u64, mut draw: u64) -> Result[(),
+    page_layout.Error] {
     let inline = tree.inline
     let Some(empty_root) = view tree.empty_collection else {
         fail("store: missing empty collection page")
     }
-    std.page.edit_collection(mut tree.root, collection, first, mut draw, scoped fn(mut root: Arc[
-        std.page.Page], mut stamps: u64) -> Result[(), std.page.Error] {
-        std.page.apply_sorted_source(mut root, source, edit_at, start, end, inline, mut stamps)?
-        if std.page.count(std.page.image_of(root)) == 0 {
+    page_layout.edit_collection(mut tree.root, collection, first, mut draw, scoped fn(mut root: Arc[
+        page_layout.Page], mut stamps: u64) -> Result[(), page_layout.Error] {
+        page_layout.apply_sorted_source(mut root, source, edit_at, start, end, inline, mut stamps)?
+        if page_layout.count(page_layout.image_of(root)) == 0 {
             root = arc.share(empty_root)
         }
         Ok(())

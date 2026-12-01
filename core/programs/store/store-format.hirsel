@@ -498,7 +498,7 @@ pub fn disk_fault(file: String, at: u64, why: types.WhyRep) -> types.Failure {
 
 pub const CLAIM_BYTES: u64 = 24
 
-pub fn page_edge_order(path: String, parent: std.page.PagePtr, child: std.page.PagePtr) -> Result[
+pub fn page_edge_order(path: String, parent: page_layout.PagePtr, child: page_layout.PagePtr) -> Result[
     (), types.Failure] {
     if child.pack > parent.pack || (child.pack == parent.pack && child.offset >= parent.offset) {
         return Error(disk_fault(path, parent.offset, Order))

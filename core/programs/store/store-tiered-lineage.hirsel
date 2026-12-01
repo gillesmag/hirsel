@@ -15,7 +15,7 @@ pub type LineageCell: key {
 
 pub type LineageRow: send = ForkRow(LineageFork) | CellRow(LineageCell, u64)
 
-pub fn lineage_row(row: LineageRow) -> std.page.Row {
+pub fn lineage_row(row: LineageRow) -> page_layout.Row {
     let (take key, take value) = match row {
         ForkRow(fork_row) => {
             let mut encoded_key: Bytes = list.with_capacity(5)
@@ -45,7 +45,7 @@ pub fn lineage_row(row: LineageRow) -> std.page.Row {
         },
     }
     let charge = 62 + list.len(key) + list.len(value)
-    std.page.Row(key: take key, value: take value, charge: charge)
+    page_layout.Row(key: take key, value: take value, charge: charge)
 }
 
 pub fn decode_lineage_row(file: String, at: u64, key: Bytes, value: Bytes) -> Result[LineageRow,
@@ -395,9 +395,9 @@ fn same_lineage(a: Lineage, b: Lineage) -> bool {
 
 // The published `lineage` tree, rebuilt whole whenever its rows change.
 // Keys sort fork rows (0x01) before cells (0x02).
-fn build_lineage_tree(rows: Lineage, mut next_stamp: u64) -> Result[Arc[std.page.Page],
+fn build_lineage_tree(rows: Lineage, mut next_stamp: u64) -> Result[Arc[page_layout.Page],
     types.Failure] {
-    let mut built: List[std.page.Row] = list.new()
+    let mut built: List[page_layout.Row] = list.new()
     types.capacity(list.try_reserve(mut built, map.len(rows.forks) + map.len(rows.cells)))?
     for (_, fork_row) in rows.forks {
         list.push(mut built, lineage_row(ForkRow(fork_row)))
@@ -405,25 +405,25 @@ fn build_lineage_tree(rows: Lineage, mut next_stamp: u64) -> Result[Arc[std.page
     for (cell, live_bytes) in rows.cells {
         list.push(mut built, lineage_row(CellRow(cell, live_bytes)))
     }
-    list.sort(mut built, fn(a: std.page.Row, b: std.page.Row) -> Order {
+    list.sort(mut built, fn(a: page_layout.Row, b: page_layout.Row) -> Order {
         order.compare(a.key, b.key)
     })
-    let tree = pages.page_result(std.page.bulk(built, Unprefixed, 1024, mut next_stamp))?
+    let tree = pages.page_result(page_layout.bulk(built, Unprefixed, 1024, mut next_stamp))?
     match take tree {
         Some(take root) => Ok(take root),
-        None => Ok(std.page.empty(0, 0, Unprefixed)),
+        None => Ok(page_layout.empty(0, 0, Unprefixed)),
     }
 }
 
-pub fn queued_branch_ids(root: Arc[std.page.Page], mut out: List[u32]) -> Result[(),
+pub fn queued_branch_ids(root: Arc[page_layout.Page], mut out: List[u32]) -> Result[(),
     types.Failure] {
-    let image = std.page.image_of(root)
-    for slot in 0u64 .. std.page.count(image) {
-        if std.page.level(image) != 0 {
-            queued_branch_ids(option.unwrap(std.page.child(root, slot)), mut out)?
+    let image = page_layout.image_of(root)
+    for slot in 0u64 .. page_layout.count(image) {
+        if page_layout.level(image) != 0 {
+            queued_branch_ids(option.unwrap(page_layout.child(root, slot)), mut out)?
             continue
         }
-        let value = option.unwrap(std.page.value_at(root, slot))
+        let value = option.unwrap(page_layout.value_at(root, slot))
         let owner: u32 = list.word_le(value, 1)
         types.capacity(list.try_reserve(mut out, 1))?
         list.push(mut out, owner)

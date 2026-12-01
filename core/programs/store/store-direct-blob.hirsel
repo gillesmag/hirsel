@@ -28,8 +28,8 @@ pub fn direct_chunk_suffix(suffix: Bytes) -> bool {
     list.len(suffix) == 17 && suffix[0] == 2 && word_be(suffix, 1) != 0
 }
 
-pub fn direct_ref(place: DirectBlob) -> std.page.BlobRef {
-    std.page.BlobRef(stamp: place.stamp, len: place.len, checksum: place.checksum, pack: place.pack,
+pub fn direct_ref(place: DirectBlob) -> page_layout.BlobRef {
+    page_layout.BlobRef(stamp: place.stamp, len: place.len, checksum: place.checksum, pack: place.pack,
         offset: place.offset, body: 0)
 }
 

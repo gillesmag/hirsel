@@ -1,16 +1,16 @@
 // Build the replacement root from the same sealed image the cut writes.
 // The old root and its Hot slots still belong to prior captures.
-pub fn sealed_tiered_root(root: Arc[std.page.Page], locate: scoped[view] fn(u64) ->
-    std.page.PagePtr) -> Result[Arc[std.page.Page], types.Failure] {
-    let image = std.page.image_of(root)
-    if std.page.count(image) == 0 {
+pub fn sealed_tiered_root(root: Arc[page_layout.Page], locate: scoped[view] fn(u64) ->
+    page_layout.PagePtr) -> Result[Arc[page_layout.Page], types.Failure] {
+    let image = page_layout.image_of(root)
+    if page_layout.count(image) == 0 {
         return Ok(arc.share(root))
     }
-    let size = std.page.sealed_size(image)
+    let size = page_layout.sealed_size(image)
     let mut sealed: Bytes = list.with_capacity(size)
-    pages.page_result(std.page.seal_located(mut sealed, root, size, locate))?
-    let ready = pages.page_result(std.page.decode(take sealed, Collection))?
-    pages.page_result(std.page.attach_cold(take ready))
+    pages.page_result(page_layout.seal_located(mut sealed, root, size, locate))?
+    let ready = pages.page_result(page_layout.decode(take sealed, Collection))?
+    pages.page_result(page_layout.attach_cold(take ready))
 }
 
 // §13.8: each replaced-list row is charged 24 bytes (`branch u32, pack u64,
@@ -76,7 +76,7 @@ pub fn admit_tiered_commit(mut dirty: TieredDirty, br: u32, take freed: TieredFr
 // The deciding and proposed collection maps are Memory. Settling a commit
 // needs only their descriptors and its final staged puts (§13.1, §13.8).
 pub fn tiered_data_key(tree: pages.PageTree, key: Bytes) -> bool {
-    let Some(descriptor) = std.page.lookup(tree.root, list.slice(key, 0, 4)) else {
+    let Some(descriptor) = page_layout.lookup(tree.root, list.slice(key, 0, 4)) else {
         return false
     }
     pages.collection_descriptor(descriptor).residency == ResidentTiered

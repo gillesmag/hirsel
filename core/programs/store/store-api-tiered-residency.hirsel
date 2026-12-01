@@ -8,7 +8,7 @@ pub fn set_residency(mut db: Db, id: u32, r: Residency) -> Result[(), Error] wai
         return Error(Tiered(Memory))
     }
     healthy(db)?
-    let Some(std.page_descriptor.CollectionDescriptor(kind, residency, ..)) =
+    let Some(page_descriptor.CollectionDescriptor(kind, residency, ..)) =
         pages.collection_by_id(pages.holder_heads(db.holders)[0u64].roots.collections.root,
         id) else {
         return Error(Stale(id))
@@ -172,11 +172,11 @@ fn publish_tiered_residency(mut db: Db, id: u32, take key: Bytes) -> Result[(), 
     let mut changed = take roots
     let mut tree = pages.share_page_tree(changed.collections)
     let (take root, take descriptor) = {
-        let Some((here, before)) = std.page.collection_entry(tree.root, key) else {
+        let Some((here, before)) = page_layout.collection_entry(tree.root, key) else {
             return Error(Stale(id))
         }
         let mut record = failure_result_from_rep(types.copied(before))?
-        std.page_descriptor.set_collection_residency(mut record, ResidentTiered)
+        page_descriptor.set_collection_residency(mut record, ResidentTiered)
         (arc.share(here), take record)
     }
     let first = failure_result_from_rep(catalog.stamp_after(ids))?
@@ -187,9 +187,9 @@ fn publish_tiered_residency(mut db: Db, id: u32, take key: Bytes) -> Result[(), 
     } else {
         arc.share(root)
     }
-    failure_result_from_rep(pages.page_result(std.page.insert(mut tree.root, clone(key),
+    failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, clone(key),
         take descriptor, Some(take root), tree.inline, first, mut draw)))?
-    failure_result_from_rep(pages.page_result(std.page.install_tiered_root(mut tree.root, key,
+    failure_result_from_rep(pages.page_result(page_layout.install_tiered_root(mut tree.root, key,
         HotPage(take sealed_chunks), mut draw)))?
     changed.collections = take tree
     let head = pages.holder_heads(db.holders)[0u64].head + 1
@@ -210,7 +210,7 @@ fn publish_tiered_residency(mut db: Db, id: u32, take key: Bytes) -> Result[(), 
 // of the schema commit's cut (`load_memory_residency`), so a refused or
 // failed load publishes nothing and the collection stays Tiered.
 fn residency_to_memory(mut db: Db, id: u32, take key: Bytes) -> Result[(), Error] waits {
-    let charge = match std.page.lookup(pages.holder_heads(db.holders)[0u64].roots.collections.root,
+    let charge = match page_layout.lookup(pages.holder_heads(db.holders)[0u64].roots.collections.root,
         key) {
         Some(descriptor) => pages.collection_descriptor(descriptor).row_bytes,
         None => return Error(Stale(id)),

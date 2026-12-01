@@ -13,8 +13,8 @@ fn diff_oracle_value(seed: u64) -> Bytes {
 }
 
 fn diff_oracle_pair(seed: u64) -> Result[(), Error] {
-    let mut before: List[std.page.Row] = list.new()
-    let mut after: List[std.page.Row] = list.new()
+    let mut before: List[page_layout.Row] = list.new()
+    let mut after: List[page_layout.Row] = list.new()
     let mut expected: List[(Bytes, Option[Bytes])] = list.new()
     let end = 650 + seed % 90
     let low = diff_oracle_key(seed % 19)
@@ -34,10 +34,10 @@ fn diff_oracle_pair(seed: u64) -> Result[(), Error] {
             _ => clone(old),
         }
         if let Some(value) = view old {
-            list.push(mut before, std.page.Row(key: clone(key), value: clone(value), charge: 0))
+            list.push(mut before, page_layout.Row(key: clone(key), value: clone(value), charge: 0))
         }
         if let Some(value) = view new {
-            list.push(mut after, std.page.Row(key: clone(key), value: clone(value), charge: 0))
+            list.push(mut after, page_layout.Row(key: clone(key), value: clone(value), charge: 0))
         }
         if old != new && key >= low && key < high {
             list.push(mut expected, (take key, take new))
@@ -46,9 +46,9 @@ fn diff_oracle_pair(seed: u64) -> Result[(), Error] {
     // Distinct page layouts put unchanged 12-byte rows inline on one side
     // and out of line on the other.
     let mut stamp = 1u64
-    let a = option.unwrap(failure_result_from_rep(pages.page_result(std.page.bulk(before,
+    let a = option.unwrap(failure_result_from_rep(pages.page_result(page_layout.bulk(before,
         Unprefixed, 16, mut stamp)))?)
-    let b = option.unwrap(failure_result_from_rep(pages.page_result(std.page.bulk(after, Unprefixed,
+    let b = option.unwrap(failure_result_from_rep(pages.page_result(page_layout.bulk(after, Unprefixed,
         8, mut stamp)))?)
     let mut resume: Option[Bytes] = Some(clone(low))
     let mut seen = 0u64

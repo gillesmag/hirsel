@@ -84,12 +84,12 @@ fn local_batch_pack(owner: types.StoreKey, seq: u64, first: u64) -> Result[(Byte
         let frame = manifest.PackFrame(stamp, size: 41, body: BlobBody(arc.new(take payload)))
         let Some(ptr) = failure_result_from_rep(pager.add_tiered_pack_frame(mut draft, frame, 9,
             failure_result_from_rep(pager.log_key(9, stamp))?, fn(expected: u64) ->
-            std.page.PagePtr {
+            page_layout.PagePtr {
             fail("local batch: a BLOB has no child page")
         }))? else {
             fail("local batch: fixture frame fits")
         }
-        list.push(mut refs, TieredBlob(std.page.BlobRef(stamp, len: 33, checksum: ptr.checksum,
+        list.push(mut refs, TieredBlob(page_layout.BlobRef(stamp, len: 33, checksum: ptr.checksum,
             pack: seq, offset: ptr.offset, body: 0)))
     }
     let (take raw, inventory) = failure_result_from_rep(pager.finish_tiered_pack(take draft))?
@@ -166,7 +166,7 @@ fn test_local_tiered_pager_batch_opens(tasks: Tasks, out: Stdout) -> Result[(), 
     let TieredBlob(reference) = view first[0u64] else {
         fail("local batch: the first frame is a BLOB")
     }
-    let bad = std.page.BlobRef(stamp: 55, len: reference.len, checksum: reference.checksum,
+    let bad = page_layout.BlobRef(stamp: 55, len: reference.len, checksum: reference.checksum,
         pack: reference.pack, offset: reference.offset, body: 0)
     list.push(mut demand.siblings, TieredBlob(bad))
     let invalid = local_batch_deliver(dir, mut cache, owner, demand)?
@@ -267,7 +267,7 @@ fn la14_mixed_pager_batch(dir: Dir, owner: types.StoreKey, preview: pager.Previe
     }
     let stamp = format.read_le(raw, 88, 8)
     let parent_payload = list.slice(raw, 96, 88 + width)
-    let foreign: format.TieredTarget = TieredBlob(std.page.BlobRef(stamp: stamp, len: list.len(
+    let foreign: format.TieredTarget = TieredBlob(page_layout.BlobRef(stamp: stamp, len: list.len(
         parent_payload), checksum: std.check.xxh3(parent_payload, 0, list.len(parent_payload)),
         pack: seq, offset: 72, body: 0))
     let (take left, first_pack, take first) = local_batch_pack(owner, seq + 1, stamp + 1)?

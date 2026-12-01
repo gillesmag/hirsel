@@ -12,12 +12,12 @@ fn l84_write_blob_pack(mut client: std.object.Client, owner: StoreId, pack_seq: 
             take value)))
         let Some(ptr) = failure_result_from_rep(pager.add_tiered_pack_frame(mut draft, frame, 9,
             failure_result_from_rep(pager.log_key(9, stamp))?, scoped fn(expected: u64) ->
-            std.page.PagePtr {
+            page_layout.PagePtr {
             fail("L84: a BLOB has no owning page edge")
         }))? else {
             fail("L84: the fixture BLOBs fit in one pack")
         }
-        let reference = std.page.BlobRef(stamp: stamp, len: value_bytes, checksum: ptr.checksum,
+        let reference = page_layout.BlobRef(stamp: stamp, len: value_bytes, checksum: ptr.checksum,
             pack: pack_seq, offset: ptr.offset, body: 0)
         list.push(mut written, TieredBlob(reference))
     }
@@ -137,28 +137,28 @@ fn l84_bucket_pager_values(model: BucketSim, tasks: Tasks) -> Result[(), Error] 
     let owner = StoreId(hi: 1, lo: 2)
     let mut client = bucket_law_client_lanes(model, tasks, "s3.test", 802, true, 2)?
     let (blobs, blob_pack, take refs) = l84_write_blob_pack(mut client, owner, 8, 40, 3, 1025)?
-    let mut rows: List[std.page.Entry] = list.with_capacity(3)
+    let mut rows: List[page_layout.Entry] = list.with_capacity(3)
     for row in 0u64 .. 3 {
         let TieredBlob(reference) = view refs[row] else {
             fail("L84: the fixture writes BLOBs")
         }
         // A leaf numbers its BLOB bodies in slot order.
-        let numbered = std.page.BlobRef(stamp: reference.stamp, len: reference.len,
+        let numbered = page_layout.BlobRef(stamp: reference.stamp, len: reference.len,
             checksum: reference.checksum, pack: reference.pack, offset: reference.offset,
             body: int.truncate(row))
-        list.push(mut rows, std.page.Entry(key: types.key_word(row + 1), cell: BlobValue(numbered)))
+        list.push(mut rows, page_layout.Entry(key: types.key_word(row + 1), cell: BlobValue(numbered)))
     }
-    let image = failure_result_from_rep(pages.page_result(std.page.encode(rows, 0, 43,
+    let image = failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0, 43,
         Collection)))?
-    let page = failure_result_from_rep(pages.page_result(std.page.attach_cold(take image)))?
+    let page = failure_result_from_rep(pages.page_result(page_layout.attach_cold(take image)))?
     let mut draft = failure_result_from_rep(pager.begin_tiered_pack(store_key_to_rep(owner), 9, 3,
         8192))?
-    let width = std.page.sealed_size(std.page.image_of(page))
+    let width = page_layout.sealed_size(page_layout.image_of(page))
     let frame = manifest.PackFrame(stamp: 43, size: width, body: PageBody(take page))
     let Some(leaf) = failure_result_from_rep(pager.add_tiered_pack_frame(mut draft, frame, 9,
         failure_result_from_rep(catalog.logical_key(9, types.key_word(1)))?, fn(stamp: u64) ->
-        std.page.PagePtr {
-        std.page.unlocated(stamp)
+        page_layout.PagePtr {
+        page_layout.unlocated(stamp)
     }))? else {
         fail("L84: the leaf fits its pack")
     }
@@ -220,22 +220,22 @@ fn l84_bucket_pager_values(model: BucketSim, tasks: Tasks) -> Result[(), Error] 
 }
 
 fn l84_branch_scan_demands(reverse: bool) -> Result[(), Error] {
-    let mut children: List[std.page.Entry] = list.new()
+    let mut children: List[page_layout.Entry] = list.new()
     for child in 0u64 .. 3 {
         let separator: Bytes = if child == 0 {
             list.new()
         } else {
             types.key_word(child + 1)
         }
-        let ptr = std.page.PagePtr(pack: 8 + child, offset: 72, len: 80, checksum: child,
+        let ptr = page_layout.PagePtr(pack: 8 + child, offset: 72, len: 80, checksum: child,
             stamp: 40 + child)
-        list.push(mut children, std.page.Entry(key: take separator, cell: Child(std.page.Branch(
+        list.push(mut children, page_layout.Entry(key: take separator, cell: Child(page_layout.Branch(
             child: ptr, rows: 1, charge: 86))))
     }
-    let image = failure_result_from_rep(pages.page_result(std.page.encode(children, 1, 43,
+    let image = failure_result_from_rep(pages.page_result(page_layout.encode(children, 1, 43,
         Collection)))?
-    let root: std.page.Slot = HotPage(failure_result_from_rep(pages.page_result(
-        std.page.attach_cold(take image)))?)
+    let root: page_layout.Slot = HotPage(failure_result_from_rep(pages.page_result(
+        page_layout.attach_cold(take image)))?)
     let visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
     let attempt = pager.tiered_attempt(4096, 8)
     let failed = failure_result_from_rep(pager.tiered_scan_edge(attempt, visible, root, None,

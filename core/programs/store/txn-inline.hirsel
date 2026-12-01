@@ -1,11 +1,11 @@
 // Same-width table and index batches preserve the batch reducer's shape.
 // A single inline row may also grow or shrink when it fits the same leaf.
 pub type InlineDraft {
-    data: std.page.InlinePlan,
+    data: page_layout.InlinePlan,
     streams: StreamPages
 }
 
-pub type StreamPages = InlineStreams(std.page.InlinePlan) | MaterializedStreams(Arc[std.page.Page])
+pub type StreamPages = InlineStreams(page_layout.InlinePlan) | MaterializedStreams(Arc[page_layout.Page])
 
 pub fn reserve_stream_pages(mut tree: pages.PageTree, mut streams: StreamPages) -> Result[(),
     Capacity] {
@@ -26,7 +26,7 @@ pub fn install_stream_pages(mut tree: pages.PageTree, mut streams: StreamPages,
 }
 
 fn inline_rows(tree: pages.PageTree, rows: pages.DataRows, order: format.DataOrder,
-    mut node: std.page.InlinePlan, mut charge_bytes: u64) -> bool {
+    mut node: page_layout.InlinePlan, mut charge_bytes: u64) -> bool {
     let collection_map = pages.tree_domain(tree) == CollectionMap
     let count = pages.data_row_count(rows)
     let mut end = 0u64
@@ -74,7 +74,7 @@ fn inline_rows(tree: pages.PageTree, rows: pages.DataRows, order: format.DataOrd
         } else {
             None
         }
-        if !std.page.plan_inline_row(mut node, tree.root, collection, list.slice(row.key, prefix,
+        if !page_layout.plan_inline_row(mut node, tree.root, collection, list.slice(row.key, prefix,
             list.len(row.key)), format.staged_bytes(raw), tree.inline, i, batch, false, path,
             mut charge_bytes) {
             return false
@@ -91,19 +91,19 @@ fn plan_inline_draft(prepared: Prepared, base: pages.Roots, mut next: u64) -> Re
     if let Some(_) = prepared.keyed {
         return Ok(None)
     }
-    let mut data = std.page.inline_plan(0)
-    let mut streams = std.page.inline_plan(0)
+    let mut data = page_layout.inline_plan(0)
+    let mut streams = page_layout.inline_plan(0)
     let mut charge_bytes = 0u64
     if !inline_rows(base.collections, prepared.ops, prepared.order, mut data, mut charge_bytes) {
         return Ok(None)
     }
-    pages.page_result(std.page.stamp_inline_plan(mut data, mut next))?
+    pages.page_result(page_layout.stamp_inline_plan(mut data, mut next))?
     // A first reply can create caller and quota rows. Their tree can change shape
     // while the account edits still preserve every collection key and slot.
     let data_charge = charge_bytes
     let prepared_streams = if inline_rows(base.streams, prepared.stream_ops, InOrder, mut streams,
         mut charge_bytes) {
-        pages.page_result(std.page.stamp_inline_plan(mut streams, mut next))?
+        pages.page_result(page_layout.stamp_inline_plan(mut streams, mut next))?
         InlineStreams(take streams)
     } else {
         charge_bytes = data_charge
@@ -118,19 +118,19 @@ fn plan_inline_draft(prepared: Prepared, base: pages.Roots, mut next: u64) -> Re
     Ok(Some(InlineDraft(data: take data, streams: take prepared_streams)))
 }
 
-pub fn reserve_inline_tree(mut tree: pages.PageTree, mut node: std.page.InlinePlan) -> Result[(),
+pub fn reserve_inline_tree(mut tree: pages.PageTree, mut node: page_layout.InlinePlan) -> Result[(),
     Capacity] {
-    std.page.reserve_inline_plan(mut tree.root, mut node)
+    page_layout.reserve_inline_plan(mut tree.root, mut node)
 }
 
-pub fn install_inline_tree(mut tree: pages.PageTree, mut node: std.page.InlinePlan,
+pub fn install_inline_tree(mut tree: pages.PageTree, mut node: page_layout.InlinePlan,
     rows: pages.DataRows, order: format.DataOrder) {
     let prefix = if pages.tree_domain(tree) == CollectionMap {
         4u64
     } else {
         0u64
     }
-    std.page.apply_inline_plan(mut tree.root, mut node, scoped fn(slot: u64, visit: scoped fn(Bytes,
+    page_layout.apply_inline_plan(mut tree.root, mut node, scoped fn(slot: u64, visit: scoped fn(Bytes,
         Bytes)) {
         let row = pager.ordered_row(rows, order, slot)
         let Some(raw) = view row.value else {

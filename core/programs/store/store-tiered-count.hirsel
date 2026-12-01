@@ -1,15 +1,15 @@
 pub fn tiered_page_rank(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
-    format.TieredFrame]], edge: std.page.Slot, expected: Option[u8], sought: Bytes) -> Result[u64,
+    format.TieredFrame]], edge: page_layout.Slot, expected: Option[u8], sought: Bytes) -> Result[u64,
     types.Failure] {
     let page = tiered_point_page(attempt, visible, edge, expected)?
-    let image = std.page.image_of(page)
-    let Some(selected) = std.page.descend(image, sought) else {
-        let (rank, _) = std.page.search(image, sought)
+    let image = page_layout.image_of(page)
+    let Some(selected) = page_layout.descend(image, sought) else {
+        let (rank, _) = page_layout.search(image, sought)
         return Ok(rank)
     }
     let mut skipped = 0u64
     for slot in 0u64 .. selected {
-        let row = option.unwrap(std.page.entry(image, slot))
+        let row = option.unwrap(page_layout.entry(image, slot))
         let Child(link) = view row.cell else {
             fail("store: a verified interior page has only branches")
         }
@@ -18,8 +18,8 @@ pub fn tiered_page_rank(attempt: core.Cell[TieredTouchSet], visible: Map[TieredC
         }
         skipped = total
     }
-    let child = option.unwrap(std.page.child_slot(page, selected))
-    let rank = tiered_page_rank(attempt, visible, child, Some(std.page.level(image) - 1), sought)?
+    let child = option.unwrap(page_layout.child_slot(page, selected))
+    let rank = tiered_page_rank(attempt, visible, child, Some(page_layout.level(image) - 1), sought)?
     let Some(total) = int.checked_add(skipped, rank) else {
         return Error(pages.malformed(0))
     }

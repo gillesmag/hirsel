@@ -9,16 +9,16 @@ fn be(n: u64) -> Bytes {
     raw
 }
 
-fn inline_row(take key: Bytes, take value: Bytes) -> page.Entry {
-    page.Entry(key: take key, cell: InlineValue(take value))
+fn inline_row(take key: Bytes, take value: Bytes) -> page_layout.Entry {
+    page_layout.Entry(key: take key, cell: InlineValue(take value))
 }
 
-fn branch_row(take key: Bytes, ptr: page.PagePtr) -> page.Entry {
-    page.Entry(key: take key, cell: Child(page.Branch(child: ptr, rows: 2, charge: 172)))
+fn branch_row(take key: Bytes, ptr: page_layout.PagePtr) -> page_layout.Entry {
+    page_layout.Entry(key: take key, cell: Child(page_layout.Branch(child: ptr, rows: 2, charge: 172)))
 }
 
-fn unpacked(image: page.Image, slot: u64, key: Bytes, value: Bytes) -> bool {
-    match page.entry(image, slot) {
+fn unpacked(image: page_layout.Image, slot: u64, key: Bytes, value: Bytes) -> bool {
+    match page_layout.entry(image, slot) {
         Some(row) => match row.cell {
             InlineValue(b) => row.key == key && b == value,
             _ => false,
@@ -27,36 +27,33 @@ fn unpacked(image: page.Image, slot: u64, key: Bytes, value: Bytes) -> bool {
     }
 }
 
-fn check_leaf(expected: Bytes, id: u64, domain: page.Domain, k0: u64, v0: Bytes, k1: u64,
+fn check_leaf(expected: Bytes, id: u64, domain: page_layout.Domain, k0: u64, v0: Bytes, k1: u64,
     v1: Bytes) -> bool {
-    let mut rows: List[page.Entry] = list.with_capacity(2)
+    let mut rows: List[page_layout.Entry] = list.with_capacity(2)
     list.push(mut rows, inline_row(be(k0), clone(v0)))
     list.push(mut rows, inline_row(be(k1), clone(v1)))
-    let encoded = result.unwrap(page.encode(rows, 0, id, domain))
-    let decoded = result.unwrap(page.decode(clone(expected), domain))
-    page.payload(encoded) == expected && page.stamp(decoded) == id && page.level(decoded) == 0 &&
-        page.count(decoded) == 2 && unpacked(decoded, 0, be(k0), v0) && unpacked(decoded, 1, be(k1),
+    let encoded = result.unwrap(page_layout.encode(rows, 0, id, domain))
+    let decoded = result.unwrap(page_layout.decode(clone(expected), domain))
+    page_layout.payload(encoded) == expected && page_layout.stamp(decoded) == id && page_layout.level(decoded) == 0 &&
+        page_layout.count(decoded) == 2 && unpacked(decoded, 0, be(k0), v0) && unpacked(decoded, 1, be(k1),
         v1)
 }
 
-// expect: run leaf_a() = true
-fn leaf_a() -> bool {
+fn leaf_a_holds() -> bool {
     let expected = hex(
         "000002000700000005000000000000003700000000000000000000000000000100010006000000070000000100020006000000090000001f002b00")
     check_leaf(expected, 5, Collection, 1, hex("000007000000"), 2, hex("000009000000")) &&
         check.xxh3(expected, 0, 59) == 0x7ea83212bab36260
 }
 
-// expect: run leaf_b() = true
-fn leaf_b() -> bool {
+fn leaf_b_holds() -> bool {
     let expected = hex(
         "0000020007000000070000000000000037000000000000000000000000000001000300060000000b00000001000400060000000d0000001f002b00")
     check_leaf(expected, 7, Collection, 3, hex("00000b000000"), 4, hex("00000d000000")) &&
         check.xxh3(expected, 0, 59) == 0x5b7778306daed154
 }
 
-// expect: run pack_list_leaf() = true
-fn pack_list_leaf() -> bool {
+fn pack_list_leaf_holds() -> bool {
     let expected = hex(
         "00000200070000000c000000000000005500000000000000000000000000000100030015000003000000060100000000000006010000000000000100040015000101000000090400000000000009040000000000001f003a00")
     check_leaf(expected, 12, Unprefixed, 3, hex("000300000006010000000000000601000000000000"), 4,
@@ -72,7 +69,7 @@ fn keyed(suffix: String) -> Bytes {
 
 // Oracle: the first slot at or above key is the number of stored keys below it
 // in byte order, and it is a hit when one equals it.
-fn bisects(image: page.Image, stored: List[Bytes], key: Bytes) -> bool {
+fn bisects(image: page_layout.Image, stored: List[Bytes], key: Bytes) -> bool {
     let mut below = 0u64
     let mut hit = false
     for k in stored {
@@ -86,22 +83,21 @@ fn bisects(image: page.Image, stored: List[Bytes], key: Bytes) -> bool {
             Greater => (),
         }
     }
-    page.search(image, key) == (below, hit)
+    page_layout.search(image, key) == (below, hit)
 }
 
 // Suffixes after an eight-byte page prefix that differ only in trailing zero
 // bytes or in width, at most eight bytes and past eight.
-// expect: run search_short_suffixes() = true
-fn search_short_suffixes() -> bool {
+fn search_short_suffixes_holds() -> bool {
     let suffixes =["", "00", "0000", "01", "0100", "0102030405060708", "010203040506070809", "ff",
         "ff00ff"]
-    let mut rows: List[page.Entry] = list.new()
+    let mut rows: List[page_layout.Entry] = list.new()
     let mut stored: List[Bytes] = list.new()
     for s in suffixes {
         list.push(mut rows, inline_row(keyed(string.from(s)), hex("00")))
         list.push(mut stored, keyed(string.from(s)))
     }
-    let image = result.unwrap(page.decode(clone(page.payload(result.unwrap(page.encode(rows, 0, 1,
+    let image = result.unwrap(page_layout.decode(clone(page_layout.payload(result.unwrap(page_layout.encode(rows, 0, 1,
         Collection)))), Collection))
     let probes =["", "00", "000000", "0000", "0001", "01", "0101", "0100", "00ff", "02",
         "0102030405060707", "0102030405060708", "0102030405060709", "01020304050607",
@@ -119,18 +115,17 @@ fn search_short_suffixes() -> bool {
 
 // The ten-byte keys disagree in both bytes after the first word. The first of
 // those bytes decides their order. Trailing zeroes still distinguish widths.
-// expect: run search_word_boundaries() = true
-fn search_word_boundaries() -> bool {
+fn search_word_boundaries_holds() -> bool {
     let fixtures =["", "0001", "0100", "010000", "010203040506070809ff", "01020304050607080a00"]
-    let mut rows: List[page.Entry] = list.new()
+    let mut rows: List[page_layout.Entry] = list.new()
     let mut stored: List[Bytes] = list.new()
     for s in fixtures {
         let key = hex(string.from(s))
         list.push(mut rows, inline_row(clone(key), list.new()))
         list.push(mut stored, take key)
     }
-    let encoded = result.unwrap(page.encode(rows, 0, 1, Unprefixed))
-    let image = result.unwrap(page.decode(clone(page.payload(encoded)), Unprefixed))
+    let encoded = result.unwrap(page_layout.encode(rows, 0, 1, Unprefixed))
+    let image = result.unwrap(page_layout.decode(clone(page_layout.payload(encoded)), Unprefixed))
     let probes =["", "00", "0001", "000100", "010000", "01000000", "01020304050607",
         "010203040506070809fe", "010203040506070809ff", "010203040506070809ff00",
         "01020304050607080a00", "01020304050607080a01"]
@@ -142,35 +137,34 @@ fn search_word_boundaries() -> bool {
     true
 }
 
-fn branch_ok(image: page.Image, slot: u64, key: Bytes, ptr: page.PagePtr) -> bool {
-    let row = option.unwrap(page.entry(image, slot))
+fn branch_ok(image: page_layout.Image, slot: u64, key: Bytes, ptr: page_layout.PagePtr) -> bool {
+    let row = option.unwrap(page_layout.entry(image, slot))
     match row.cell {
         Child(b) => b.child == ptr && b.rows == 2 && b.charge == 172 && row.key == key,
         _ => false,
     }
 }
 
-// expect: run branch() = true
-fn branch() -> bool {
+fn branch_holds() -> bool {
     let expected = hex(
         "010002000800000009000000000000008c0000000000000000000000000000030000030000000000000048000000000000003b0000006062b3ba1232a87e05000000000000000200000000000000ac000000000000000000030000000000000093000000000000003b00000054d1ae6d3078775b07000000000000000200000000000000ac0000000000000020005600")
-    let a = page.PagePtr(pack: 3, offset: 72, len: 59, checksum: 0x7ea83212bab36260, stamp: 5)
-    let b = page.PagePtr(pack: 3, offset: 147, len: 59, checksum: 0x5b7778306daed154, stamp: 7)
+    let a = page_layout.PagePtr(pack: 3, offset: 72, len: 59, checksum: 0x7ea83212bab36260, stamp: 5)
+    let b = page_layout.PagePtr(pack: 3, offset: 147, len: 59, checksum: 0x5b7778306daed154, stamp: 7)
     let ptr = hex("030000000000000048000000000000003b0000006062b3ba1232a87e0500000000000000")
-    let mut rows: List[page.Entry] = list.with_capacity(2)
+    let mut rows: List[page_layout.Entry] = list.with_capacity(2)
     list.push(mut rows, branch_row(list.new(), a))
-    list.push(mut rows, branch_row(result.unwrap(page.separator(be(2), be(3))), b))
-    let encoded = result.unwrap(page.encode(rows, 1, 9, Collection))
-    let decoded = result.unwrap(page.decode(clone(expected), Collection))
-    page.payload(encoded) == expected && page.level(decoded) == 1 && page.stamp(decoded) == 9 &&
-        page.count(decoded) == 2 && branch_ok(decoded, 0, list.new(), a) && branch_ok(decoded, 1,
-        be(3), b) && page.descend(decoded, list.new()) == Some(0) && page.descend(decoded, be(2)) ==
-        Some(0) && page.descend(decoded, be(3)) == Some(1) && page.descend(decoded, be(4)) == Some(
-        1) && page.encode_ptr(a) == ptr && result.unwrap(page.decode_ptr(ptr)) == a
+    list.push(mut rows, branch_row(result.unwrap(page_layout.separator(be(2), be(3))), b))
+    let encoded = result.unwrap(page_layout.encode(rows, 1, 9, Collection))
+    let decoded = result.unwrap(page_layout.decode(clone(expected), Collection))
+    page_layout.payload(encoded) == expected && page_layout.level(decoded) == 1 && page_layout.stamp(decoded) == 9 &&
+        page_layout.count(decoded) == 2 && branch_ok(decoded, 0, list.new(), a) && branch_ok(decoded, 1,
+        be(3), b) && page_layout.descend(decoded, list.new()) == Some(0) && page_layout.descend(decoded, be(2)) ==
+        Some(0) && page_layout.descend(decoded, be(3)) == Some(1) && page_layout.descend(decoded, be(4)) == Some(
+        1) && page_layout.encode_ptr(a) == ptr && result.unwrap(page_layout.decode_ptr(ptr)) == a
 }
 
-fn reference_blob() -> page.BlobRef {
-    page.BlobRef(stamp: 11, len: 1025, checksum: 0x15f1400e215dacb1, pack: 4, offset: 72, body: 0)
+fn reference_blob() -> page_layout.BlobRef {
+    page_layout.BlobRef(stamp: 11, len: 1025, checksum: 0x15f1400e215dacb1, pack: 4, offset: 72, body: 0)
 }
 
 fn value_bytes() -> Bytes {
@@ -187,48 +181,45 @@ fn blob_ref_bytes() -> Bytes {
     hex("0b000000000000000104000000000000b1ac5d210e40f115040000000000000048000000000000000000")
 }
 
-// expect: run blob_payload() = true
-fn blob_payload() -> bool {
+fn blob_payload_holds() -> bool {
     let value = value_bytes()
     let mut expected = hex("0b00000000000000")
     list.append(mut expected, value)
-    let decoded = result.unwrap(page.decode_blob(clone(expected)))
+    let decoded = result.unwrap(page_layout.decode_blob(clone(expected)))
     let ref_bytes = blob_ref_bytes()
     let r = reference_blob()
-    result.unwrap(page.encode_blob(11, value)) == expected && list.len(expected) == 1033 &&
+    result.unwrap(page_layout.encode_blob(11, value)) == expected && list.len(expected) == 1033 &&
         decoded.stamp == 11 && decoded.value == value && check.xxh3(decoded.value, 0, 1025) ==
-        r.checksum && page.encode_ref(r) == ref_bytes && result.unwrap(page.decode_ref(
+        r.checksum && page_layout.encode_ref(r) == ref_bytes && result.unwrap(page_layout.decode_ref(
         ref_bytes)) == r
 }
 
-// expect: run blob_leaf() = true
-fn blob_leaf() -> bool {
+fn blob_leaf_holds() -> bool {
     let r = reference_blob()
     let mut expected = hex("00000100010000000d00000000000000460000000000000078000001")
     list.append(mut expected, blob_ref_bytes())
     list.append(mut expected, hex("1900"))
-    let mut rows: List[page.Entry] = list.new()
-    list.push(mut rows, page.Entry(key: hex("78"), cell: BlobValue(r)))
-    let decoded = result.unwrap(page.decode(clone(expected), Unprefixed))
-    let actual = result.unwrap(page.encode(rows, 0, 13, Unprefixed))
-    let row = option.unwrap(page.entry(decoded, 0))
+    let mut rows: List[page_layout.Entry] = list.new()
+    list.push(mut rows, page_layout.Entry(key: hex("78"), cell: BlobValue(r)))
+    let decoded = result.unwrap(page_layout.decode(clone(expected), Unprefixed))
+    let actual = result.unwrap(page_layout.encode(rows, 0, 13, Unprefixed))
+    let row = option.unwrap(page_layout.entry(decoded, 0))
     match row.cell {
-        BlobValue(b) => b == r && row.key == hex("78") && page.payload(actual) == expected &&
-            page.stamp(decoded) == 13 && page.count(decoded) == 1,
+        BlobValue(b) => b == r && row.key == hex("78") && page_layout.payload(actual) == expected &&
+            page_layout.stamp(decoded) == 13 && page_layout.count(decoded) == 1,
         _ => false,
     }
 }
 
-fn malformed(raw: Bytes, domain: page.Domain) -> bool {
-    if let Error(MalformedPage) = page.decode(clone(raw), domain) {
+fn malformed(raw: Bytes, domain: page_layout.Domain) -> bool {
+    if let Error(MalformedPage) = page_layout.decode(clone(raw), domain) {
         true
     } else {
         false
     }
 }
 
-// expect: run malformed_slots() = true
-fn malformed_slots() -> bool {
+fn malformed_slots_holds() -> bool {
     let good = hex(
         "000002000700000005000000000000003700000000000000000000000000000100010006000000070000000100020006000000090000001f002b00")
     let mut alias: Bytes = clone(good)
@@ -247,7 +238,7 @@ fn malformed_slots() -> bool {
 }
 
 // Build packed AP3 payloads from their field widths so the decoder's oracle
-// does not depend on what page.encode emits.
+// does not depend on what page_layout.encode emits.
 fn sealed_pair(level: u8, stamp: u64, prefix: Bytes, first: Bytes, second: Bytes) -> Bytes {
     let start = 24 + list.len(prefix)
     let next = start + list.len(first)
@@ -298,11 +289,11 @@ fn sealed_branch(suffix: Bytes, stamp: u64) -> Bytes {
 // Every one-byte edit of a well-formed image must decode or report one of the
 // local outcomes AP3 names, without a trap; only a collection map may report
 // UnsupportedPage.
-fn decodes_locally(raw: Bytes, domain: page.Domain, flip: u8) -> bool {
+fn decodes_locally(raw: Bytes, domain: page_layout.Domain, flip: u8) -> bool {
     for i in 0u64 .. list.len(raw) {
         let mut edited: Bytes = clone(raw)
         edited[i] = edited[i] ^ flip
-        match page.decode(take edited, domain) {
+        match page_layout.decode(take edited, domain) {
             Ok(_) => (),
             Error(MalformedPage) => (),
             Error(UnsupportedPage) => if domain != CollectionMap {
@@ -328,7 +319,7 @@ fn sealed_page_trial(sample: (u64, (u64, u64))) -> Result[(), String] {
     // Both slots share another prefix byte. An edit to the first key reverses
     // their order without invalidating the payload's local structure.
     leaf[at + 3] = 2
-    let decoded = match page.decode(clone(leaf), Collection) {
+    let decoded = match page_layout.decode(clone(leaf), Collection) {
         Ok(take image) => take image,
         _ => return Error(string.from("AP3 accepts a shorter prefix and does not check key order")),
     }
@@ -336,7 +327,7 @@ fn sealed_page_trial(sample: (u64, (u64, u64))) -> Result[(), String] {
     let mut low_key: Bytes = clone(prefix)
     list.append(mut high_key, high)
     list.append(mut low_key, low)
-    if page.stamp(decoded) != stamp || page.count(decoded) != 2 || !unpacked(decoded, 0, high_key,
+    if page_layout.stamp(decoded) != stamp || page_layout.count(decoded) != 2 || !unpacked(decoded, 0, high_key,
         value) || !unpacked(decoded, 1, low_key, value) {
         return Error(string.from("the well-formed leaf changed its slots"))
     }
@@ -358,9 +349,9 @@ fn sealed_page_trial(sample: (u64, (u64, u64))) -> Result[(), String] {
     }
     let mut branch_image = sealed_pair(1, stamp, prefix, sealed_branch(list.new(), stamp),
         sealed_branch(low, stamp + 1))
-    let ptr = page.PagePtr(pack: 0, offset: 0, len: 0, checksum: 0, stamp: stamp + 1)
-    if let Ok(take image) = page.decode(clone(branch_image), Unprefixed) {
-        if page.level(image) != 1 || !branch_ok(image, 1, low_key, ptr) {
+    let ptr = page_layout.PagePtr(pack: 0, offset: 0, len: 0, checksum: 0, stamp: stamp + 1)
+    if let Ok(take image) = page_layout.decode(clone(branch_image), Unprefixed) {
+        if page_layout.level(image) != 1 || !branch_ok(image, 1, low_key, ptr) {
             return Error(string.from("the well-formed branch changed its separator or child"))
         }
     } else {
@@ -379,7 +370,7 @@ fn sealed_page_trial(sample: (u64, (u64, u64))) -> Result[(), String] {
     second_blob[2u64] = 2
     list.set_word_le(mut second_blob, 44, 1u16)
     let mut blobs = sealed_pair(0, stamp, prefix, first_blob, second_blob)
-    if let Error(_) = page.decode(clone(blobs), Collection) {
+    if let Error(_) = page_layout.decode(clone(blobs), Collection) {
         return Error(string.from("AP3 refused consecutive blob body numbers"))
     }
     if !decodes_locally(blobs, Collection, flip) {
@@ -394,7 +385,7 @@ fn sealed_page_trial(sample: (u64, (u64, u64))) -> Result[(), String] {
     list.append(mut descriptor, hex("01000000"))
     let mut descriptors = sealed_pair(0, stamp, hex("000000"), sealed_inline(hex("01"), descriptor),
         sealed_inline(hex("02"), descriptor))
-    if let Error(_) = page.decode(clone(descriptors), CollectionMap) {
+    if let Error(_) = page_layout.decode(clone(descriptors), CollectionMap) {
         return Error(string.from("AP3 refused four-byte collection keys with table descriptors"))
     }
     if !decodes_locally(descriptors, CollectionMap, flip) {
@@ -403,7 +394,7 @@ fn sealed_page_trial(sample: (u64, (u64, u64))) -> Result[(), String] {
     }
     let layout = 24u64 + 3 + 2 + 1 + 1 + 2 + 54
     descriptors[layout] = 1
-    if let Error(UnsupportedPage) = page.decode(clone(descriptors), CollectionMap) {} else {
+    if let Error(UnsupportedPage) = page_layout.decode(clone(descriptors), CollectionMap) {} else {
         return Error(string.from("an unsupported collection layout must report UnsupportedPage"))
     }
     descriptors[layout] = 0
@@ -414,13 +405,12 @@ fn sealed_page_trial(sample: (u64, (u64, u64))) -> Result[(), String] {
     Ok(())
 }
 
-// expect: run malformed_sealed_page_property() = true
-fn malformed_sealed_page_property() -> bool {
-    let mut config = prop.config()
+fn malformed_sealed_page_property_holds() -> bool {
+    let mut config = std.prop.config()
     config.cases = 64
-    let sample = prop.pair(prop.u64_in(1, 65535), prop.pair(prop.u64_in(0, 12), prop.u64_in(0,
+    let sample = std.prop.pair(std.prop.u64_in(1, 65535), std.prop.pair(std.prop.u64_in(0, 12), std.prop.u64_in(0,
         255)))
-    if let Ok(()) = prop.check(config, take sample, sealed_page_trial) {
+    if let Ok(()) = std.prop.check(config, take sample, sealed_page_trial) {
         true
     } else {
         false
@@ -460,25 +450,25 @@ fn model_value(value: u64) -> Bytes {
     raw
 }
 
-fn matches_model(image: page.Image, rows: List[(u64, u64)]) -> bool {
+fn matches_model(image: page_layout.Image, rows: List[(u64, u64)]) -> bool {
     let n = list.len(rows)
-    if page.count(image) != n || page.stamp(image) != 17 {
+    if page_layout.count(image) != n || page_layout.stamp(image) != 17 {
         return false
     }
     for i in 0u64 .. n {
         let pair = rows[i]
         let key = model_key(pair.0)
-        if page.search(image, key) != (i, true) || !unpacked(image, i, key, model_value(pair.1)) {
+        if page_layout.search(image, key) != (i, true) || !unpacked(image, i, key, model_value(pair.1)) {
             return false
         }
     }
     true
 }
 
-fn compare_sealed(holder: Arc[page.Page], rows: List[(u64, u64)]) -> bool {
-    let (take sealed, _) = result.unwrap(page.seal(holder))
-    let decoded = result.unwrap(page.decode(clone(page.payload(sealed)), Collection))
-    let raw = page.payload(sealed)
+fn compare_sealed(holder: Arc[page_layout.Page], rows: List[(u64, u64)]) -> bool {
+    let (take sealed, _) = result.unwrap(page_layout.seal(holder))
+    let decoded = result.unwrap(page_layout.decode(clone(page_layout.payload(sealed)), Collection))
+    let raw = page_layout.payload(sealed)
     let n = list.len(rows)
     // All keys have width eight. With both domains represented their first bytes
     // differ. On one side the keys vary only in the last byte.
@@ -496,11 +486,10 @@ fn compare_sealed(holder: Arc[page.Page], rows: List[(u64, u64)]) -> bool {
         matches_model(decoded, rows)
 }
 
-// expect: run edit_model() = true
-fn edit_model() -> bool {
+fn edit_model_holds() -> bool {
     for seed in 1u64 .. 5 {
         let mut rng = seed
-        let mut holder = page.empty(0, 17, Collection)
+        let mut holder = page_layout.empty(0, 17, Collection)
         let mut next = 18u64
         let mut rows: List[(u64, u64)] = list.new()
         for step in 0u64 .. 240 {
@@ -515,15 +504,15 @@ fn edit_model() -> bool {
                         expected = true
                     }
                 }
-                if result.unwrap(page.remove(mut holder, wire_key, 1, mut next)) != expected {
+                if result.unwrap(page_layout.remove(mut holder, wire_key, 1, mut next)) != expected {
                     return false
                 }
             } else {
-                result.unwrap(page.insert(mut holder, wire_key, model_value(step), None, 1024, 1,
+                result.unwrap(page_layout.insert(mut holder, wire_key, model_value(step), None, 1024, 1,
                     mut next))
             }
             rows = model(rows, key, step, deleting)
-            if !matches_model(page.image_of(holder), rows) {
+            if !matches_model(page_layout.image_of(holder), rows) {
                 return false
             }
             if step % 19 == 0 && list.len(rows) > 0 && !compare_sealed(holder, rows) {
@@ -534,8 +523,8 @@ fn edit_model() -> bool {
     true
 }
 
-fn body_number(image: page.Image, slot: u64, id: u64) -> u16 {
-    let row = option.unwrap(page.entry(image, slot))
+fn body_number(image: page_layout.Image, slot: u64, id: u64) -> u16 {
+    let row = option.unwrap(page_layout.entry(image, slot))
     match row.cell {
         BlobValue(blob) => if blob.stamp == id {
             blob.body
@@ -546,34 +535,33 @@ fn body_number(image: page.Image, slot: u64, id: u64) -> u16 {
     }
 }
 
-// expect: run private_blob_slots() = true
-fn private_blob_slots() -> bool {
-    let mut holder = page.empty(0, 19, Collection)
+fn private_blob_slots_holds() -> bool {
+    let mut holder = page_layout.empty(0, 19, Collection)
     let mut next = 20u64
     let first = arc.new(hex("f1"))
     let last = arc.new(hex("f3"))
     let middle = arc.new(hex("f2"))
-    result.unwrap(page.insert_shared(mut holder, be(1), first, 0, 1, mut next))
-    result.unwrap(page.insert_shared(mut holder, be(3), last, 0, 1, mut next))
-    result.unwrap(page.insert_shared(mut holder, be(2), middle, 0, 1, mut next))
+    result.unwrap(page_layout.insert_shared(mut holder, be(1), first, 0, 1, mut next))
+    result.unwrap(page_layout.insert_shared(mut holder, be(3), last, 0, 1, mut next))
+    result.unwrap(page_layout.insert_shared(mut holder, be(2), middle, 0, 1, mut next))
     let held = arc.share(holder)
-    if !result.unwrap(page.remove(mut holder, be(1), 1, mut next)) || page.count(page.image_of(
-        held)) != 3 || body_number(page.image_of(held), 0, 20) != 0 {
+    if !result.unwrap(page_layout.remove(mut holder, be(1), 1, mut next)) || page_layout.count(page_layout.image_of(
+        held)) != 3 || body_number(page_layout.image_of(held), 0, 20) != 0 {
         return false
     }
     drop(take held)
-    if body_number(page.image_of(holder), 0, 22) != 0 || body_number(page.image_of(holder), 1,
-        21) != 1 || page.body(holder, 2) != None {
+    if body_number(page_layout.image_of(holder), 0, 22) != 0 || body_number(page_layout.image_of(holder), 1,
+        21) != 1 || page_layout.body(holder, 2) != None {
         return false
     }
     // Replace one live blob with an inline row, then append another out of slot order.
-    result.unwrap(page.insert(mut holder, be(2), hex("aa"), None, 1, 1, mut next))
+    result.unwrap(page_layout.insert(mut holder, be(2), hex("aa"), None, 1, 1, mut next))
     let replacement_stamp = next
-    result.unwrap(page.insert_shared(mut holder, be(0), first, 0, 1, mut next))
-    let (take image, take order) = result.unwrap(page.seal(holder))
-    let disk = result.unwrap(page.decode(clone(page.payload(image)), Collection))
-    let zero = option.unwrap(page.body(holder, 0))
-    let one = option.unwrap(page.body(holder, 1))
+    result.unwrap(page_layout.insert_shared(mut holder, be(0), first, 0, 1, mut next))
+    let (take image, take order) = result.unwrap(page_layout.seal(holder))
+    let disk = result.unwrap(page_layout.decode(clone(page_layout.payload(image)), Collection))
+    let zero = option.unwrap(page_layout.body(holder, 0))
+    let one = option.unwrap(page_layout.body(holder, 1))
     list.len(order) == 2 && order[0u64] == 1 && order[1u64] == 0 && body_number(disk, 0,
         replacement_stamp) == 0 && body_number(disk, 2, 21) == 1 && zero == last && one == first
 }
@@ -590,64 +578,62 @@ fn long_key(byte: u8, common: bool) -> Bytes {
     key
 }
 
-fn bulk_rows(n: u64, common: bool) -> List[page.Row] {
-    let mut rows: List[page.Row] = list.with_capacity(n)
+fn bulk_rows(n: u64, common: bool) -> List[page_layout.Row] {
+    let mut rows: List[page_layout.Row] = list.with_capacity(n)
     for i in 0u64 .. n {
         let mut value: Bytes = list.with_capacity(1024)
         list.fill(mut value, 1024, 255)
-        list.push(mut rows, page.Row(key: long_key(int.narrow(i), common), value: take value,
+        list.push(mut rows, page_layout.Row(key: long_key(int.narrow(i), common), value: take value,
             charge: 5182))
     }
     rows
 }
 
-fn child_stamp(root: Arc[page.Page], at: u64) -> u64 {
-    let node = option.unwrap(page.child(root, at))
-    page.stamp(page.image_of(node))
+fn child_stamp(root: Arc[page_layout.Page], at: u64) -> u64 {
+    let node = option.unwrap(page_layout.child(root, at))
+    page_layout.stamp(page_layout.image_of(node))
 }
 
-// expect: run bulk_merge_tail() = true
-fn bulk_merge_tail() -> bool {
+fn bulk_merge_tail_holds() -> bool {
     let mut next = 100u64
-    let root = option.unwrap(result.unwrap(page.bulk(bulk_rows(3, true), Unprefixed, 1024,
+    let root = option.unwrap(result.unwrap(page_layout.bulk(bulk_rows(3, true), Unprefixed, 1024,
         mut next)))
-    let image = page.image_of(root)
-    if next != 107 || page.stamp(image) != 103 || page.level(image) != 1 || page.count(image) !=
-        3 || list.len(page.payload(image)) != 4289 {
+    let image = page_layout.image_of(root)
+    if next != 107 || page_layout.stamp(image) != 103 || page_layout.level(image) != 1 || page_layout.count(image) !=
+        3 || list.len(page_layout.payload(image)) != 4289 {
         return false
     }
     for i in 0u64 .. 3 {
-        let leaf = option.unwrap(page.child(root, i))
-        let data = page.image_of(leaf)
+        let leaf = option.unwrap(page_layout.child(root, i))
+        let data = page_layout.image_of(leaf)
         let key = long_key(int.narrow(i), true)
-        if page.stamp(data) != 100 + i || page.count(data) != 1 || list.len(page.payload(data)) !=
-            5151 || page.search(data, key) != (0, true) || page.descend(image, key) != Some(i) {
+        if page_layout.stamp(data) != 100 + i || page_layout.count(data) != 1 || list.len(page_layout.payload(data)) !=
+            5151 || page_layout.search(data, key) != (0, true) || page_layout.descend(image, key) != Some(i) {
             return false
         }
     }
     true
 }
 
-// expect: run bulk_borrow_tail() = true
-fn bulk_borrow_tail() -> bool {
+fn bulk_borrow_tail_holds() -> bool {
     // With one-byte separators, 24 + 56n + (n - 1) fits 71 children.
     let mut next = 100u64
-    let root = option.unwrap(result.unwrap(page.bulk(bulk_rows(72, false), Unprefixed, 1024,
+    let root = option.unwrap(result.unwrap(page_layout.bulk(bulk_rows(72, false), Unprefixed, 1024,
         mut next)))
-    let a = option.unwrap(page.child(root, 0))
-    let b = option.unwrap(page.child(root, 1))
-    let image = page.image_of(root)
-    let right_first = option.unwrap(page.entry(page.image_of(b), 0))
-    let root_second = option.unwrap(page.entry(image, 1))
-    if next != 245 || page.level(image) != 2 || page.stamp(image) != 174 || page.count(image) !=
-        2 || page.count(page.image_of(a)) != 70 || page.count(page.image_of(b)) != 2 || child_stamp(
+    let a = option.unwrap(page_layout.child(root, 0))
+    let b = option.unwrap(page_layout.child(root, 1))
+    let image = page_layout.image_of(root)
+    let right_first = option.unwrap(page_layout.entry(page_layout.image_of(b), 0))
+    let root_second = option.unwrap(page_layout.entry(image, 1))
+    if next != 245 || page_layout.level(image) != 2 || page_layout.stamp(image) != 174 || page_layout.count(image) !=
+        2 || page_layout.count(page_layout.image_of(a)) != 70 || page_layout.count(page_layout.image_of(b)) != 2 || child_stamp(
         a, 69) != 169 || child_stamp(b, 0) != 170 || list.len(right_first.key) != 0 ||
         root_second.key != hex("46") {
         return false
     }
     match root_second.cell {
         Child(desc) => desc.child.stamp == 173 && desc.rows == 2 && desc.charge == 10364 &&
-            page.descend(image, long_key(69, false)) == Some(0) && page.descend(image, long_key(70,
+            page_layout.descend(image, long_key(69, false)) == Some(0) && page_layout.descend(image, long_key(70,
             false)) == Some(1),
         _ => false,
     }
@@ -659,13 +645,12 @@ fn bulk_borrow_tail() -> bool {
 // 2 bytes) and 0x79 as a blob cell at 32 (2+1 key, tag 1, 42-byte ref), then
 // the slots 24 and 32. The blob draws stamp 100 before the leaf draws 101.
 // Catches a blob cell written with the wrong ref or at the wrong offset.
-// expect: run bulk_blob_leaf() = true
-fn bulk_blob_leaf() -> bool {
-    let mut rows: List[page.Row] = list.new()
-    list.push(mut rows, page.Row(key: hex("78"), value: hex("6162"), charge: 1))
-    list.push(mut rows, page.Row(key: hex("79"), value: hex("78797a"), charge: 1))
+fn bulk_blob_leaf_holds() -> bool {
+    let mut rows: List[page_layout.Row] = list.new()
+    list.push(mut rows, page_layout.Row(key: hex("78"), value: hex("6162"), charge: 1))
+    list.push(mut rows, page_layout.Row(key: hex("79"), value: hex("78797a"), charge: 1))
     let mut next = 100u64
-    let root = option.unwrap(result.unwrap(page.bulk(rows, Unprefixed, 2, mut next)))
+    let root = option.unwrap(result.unwrap(page_layout.bulk(rows, Unprefixed, 2, mut next)))
     let mut expected = hex("000002000000000065000000000000004e00000000000000")
     list.append(mut expected, hex("01007800020061620100790164000000000000000300000000000000"))
     let mut sum: Bytes = list.with_capacity(8)
@@ -673,50 +658,48 @@ fn bulk_blob_leaf() -> bool {
     list.set_word_le(mut sum, 0, check.xxh3(hex("78797a"), 0, 3))
     list.append(mut expected, sum)
     list.append(mut expected, hex("00000000000000000000000000000000000018002000"))
-    page.payload(page.image_of(root)) == expected && option.unwrap(page.lookup(root, hex("79"))) ==
-        hex("78797a") && option.unwrap(page.lookup(root, hex("78"))) == hex("6162")
+    page_layout.payload(page_layout.image_of(root)) == expected && option.unwrap(page_layout.lookup(root, hex("79"))) ==
+        hex("78797a") && option.unwrap(page_layout.lookup(root, hex("78"))) == hex("6162")
 }
 
-// expect: run split_and_branch_delete() = true
-fn split_and_branch_delete() -> bool {
+fn split_and_branch_delete_holds() -> bool {
     let mut next = 100u64
-    let mut root = option.unwrap(result.unwrap(page.bulk(bulk_rows(3, true), Unprefixed, 1024,
+    let mut root = option.unwrap(result.unwrap(page_layout.bulk(bulk_rows(3, true), Unprefixed, 1024,
         mut next)))
     let mut value: Bytes = list.with_capacity(1024)
     list.fill(mut value, 1024, 255)
     // Four oversize leaves require a 2/2 branch split under AP3.
-    result.unwrap(page.insert(mut root, long_key(3, true), value, None, 1024, 1, mut next))
-    if page.level(page.image_of(root)) != 2 || page.count(page.image_of(root)) != 2 {
+    result.unwrap(page_layout.insert(mut root, long_key(3, true), value, None, 1024, 1, mut next))
+    if page_layout.level(page_layout.image_of(root)) != 2 || page_layout.count(page_layout.image_of(root)) != 2 {
         return false
     }
     for slot in 0u64 .. 2 {
-        let piece = option.unwrap(page.child(root, slot))
-        if page.count(page.image_of(piece)) != 2 {
+        let piece = option.unwrap(page_layout.child(root, slot))
+        if page_layout.count(page_layout.image_of(piece)) != 2 {
             return false
         }
     }
     // Removing child zero leaves a unary branch. Merging restores the
     // separator before key 2, and the now-unary root collapses.
-    if !result.unwrap(page.remove(mut root, long_key(0, true), 1, mut next)) || page.level(
-        page.image_of(root)) != 1 || page.count(page.image_of(root)) != 3 {
+    if !result.unwrap(page_layout.remove(mut root, long_key(0, true), 1, mut next)) || page_layout.level(
+        page_layout.image_of(root)) != 1 || page_layout.count(page_layout.image_of(root)) != 3 {
         return false
     }
-    let slot0 = option.unwrap(page.entry(page.image_of(root), 0))
-    let slot1 = option.unwrap(page.entry(page.image_of(root), 1))
+    let slot0 = option.unwrap(page_layout.entry(page_layout.image_of(root), 0))
+    let slot1 = option.unwrap(page_layout.entry(page_layout.image_of(root), 1))
     if list.len(slot0.key) != 0 || slot1.key != long_key(2, true) || child_stamp(root, 0) != 101 {
         return false
     }
-    if !result.unwrap(page.remove(mut root, long_key(3, true), 1, mut next)) || !result.unwrap(
-        page.remove(mut root, long_key(2, true), 1, mut next)) {
+    if !result.unwrap(page_layout.remove(mut root, long_key(3, true), 1, mut next)) || !result.unwrap(
+        page_layout.remove(mut root, long_key(2, true), 1, mut next)) {
         return false
     }
-    let (take sealed, _) = result.unwrap(page.seal(root))
-    page.level(sealed) == 0 && page.count(sealed) == 1 && list.len(page.payload(sealed)) == 5151 &&
-        page.stamp(sealed) == 101 && option.unwrap(page.lookup(root, long_key(1, true))) == value
+    let (take sealed, _) = result.unwrap(page_layout.seal(root))
+    page_layout.level(sealed) == 0 && page_layout.count(sealed) == 1 && list.len(page_layout.payload(sealed)) == 5151 &&
+        page_layout.stamp(sealed) == 101 && option.unwrap(page_layout.lookup(root, long_key(1, true))) == value
 }
 
-// expect: run collection_map_leaf() = true
-fn collection_map_leaf() -> bool {
+fn collection_map_leaf_holds() -> bool {
     // u32 key 1, empty CollectionRoot, table, Memory, B+ pages.
     let mut descriptor: Bytes = list.with_capacity(56)
     list.fill(mut descriptor, 52, 0)
@@ -724,19 +707,19 @@ fn collection_map_leaf() -> bool {
     let mut expected = hex("00000100040000000e000000000000005900000000000000000000010000003800")
     list.append(mut expected, descriptor)
     list.append(mut expected, hex("1c00"))
-    let mut rows: List[page.Entry] = list.new()
+    let mut rows: List[page_layout.Entry] = list.new()
     list.push(mut rows, inline_row(hex("00000001"), clone(descriptor)))
-    let encoded = result.unwrap(page.encode(rows, 0, 14, CollectionMap))
-    let decoded = result.unwrap(page.decode(clone(expected), CollectionMap))
-    if page.payload(encoded) != expected || !unpacked(decoded, 0, hex("00000001"), descriptor) {
+    let encoded = result.unwrap(page_layout.encode(rows, 0, 14, CollectionMap))
+    let decoded = result.unwrap(page_layout.decode(clone(expected), CollectionMap))
+    if page_layout.payload(encoded) != expected || !unpacked(decoded, 0, hex("00000001"), descriptor) {
         return false
     }
-    let mut kids: List[page.Slot] = list.new()
-    list.push(mut kids, HotPage(page.empty(0, 0, Collection)))
-    let root = result.unwrap(page.attach(take decoded, take kids, list.new()))
+    let mut kids: List[page_layout.Slot] = list.new()
+    list.push(mut kids, HotPage(page_layout.empty(0, 0, Collection)))
+    let root = result.unwrap(page_layout.attach(take decoded, take kids, list.new()))
     let mut wrong: Bytes = clone(expected)
     wrong[87u64] = 1
-    child_stamp(root, 0) == 0 && (if let Error(UnsupportedPage) = page.decode(take wrong,
+    child_stamp(root, 0) == 0 && (if let Error(UnsupportedPage) = page_layout.decode(take wrong,
         CollectionMap) {
         true
     } else {
@@ -746,6 +729,142 @@ fn collection_map_leaf() -> bool {
 
 fn hex_bytes(text: Bytes) -> Bytes {
     let mut out: Bytes = list.new()
-    assert(hex.decode(mut out, text))
+    assert(std.hex.decode(mut out, text))
     out
+}
+
+@test
+fn leaf_a() -> Result[(), ()] {
+    if !leaf_a_holds() {
+        fail("leaf_a")
+    }
+    Ok(())
+}
+
+@test
+fn leaf_b() -> Result[(), ()] {
+    if !leaf_b_holds() {
+        fail("leaf_b")
+    }
+    Ok(())
+}
+
+@test
+fn pack_list_leaf() -> Result[(), ()] {
+    if !pack_list_leaf_holds() {
+        fail("pack_list_leaf")
+    }
+    Ok(())
+}
+
+@test
+fn search_short_suffixes() -> Result[(), ()] {
+    if !search_short_suffixes_holds() {
+        fail("search_short_suffixes")
+    }
+    Ok(())
+}
+
+@test
+fn search_word_boundaries() -> Result[(), ()] {
+    if !search_word_boundaries_holds() {
+        fail("search_word_boundaries")
+    }
+    Ok(())
+}
+
+@test
+fn branch() -> Result[(), ()] {
+    if !branch_holds() {
+        fail("branch")
+    }
+    Ok(())
+}
+
+@test
+fn blob_payload() -> Result[(), ()] {
+    if !blob_payload_holds() {
+        fail("blob_payload")
+    }
+    Ok(())
+}
+
+@test
+fn blob_leaf() -> Result[(), ()] {
+    if !blob_leaf_holds() {
+        fail("blob_leaf")
+    }
+    Ok(())
+}
+
+@test
+fn malformed_slots() -> Result[(), ()] {
+    if !malformed_slots_holds() {
+        fail("malformed_slots")
+    }
+    Ok(())
+}
+
+@test
+fn malformed_sealed_page_property() -> Result[(), ()] {
+    if !malformed_sealed_page_property_holds() {
+        fail("malformed_sealed_page_property")
+    }
+    Ok(())
+}
+
+@test
+fn edit_model() -> Result[(), ()] {
+    if !edit_model_holds() {
+        fail("edit_model")
+    }
+    Ok(())
+}
+
+@test
+fn private_blob_slots() -> Result[(), ()] {
+    if !private_blob_slots_holds() {
+        fail("private_blob_slots")
+    }
+    Ok(())
+}
+
+@test
+fn bulk_merge_tail() -> Result[(), ()] {
+    if !bulk_merge_tail_holds() {
+        fail("bulk_merge_tail")
+    }
+    Ok(())
+}
+
+@test
+fn bulk_borrow_tail() -> Result[(), ()] {
+    if !bulk_borrow_tail_holds() {
+        fail("bulk_borrow_tail")
+    }
+    Ok(())
+}
+
+@test
+fn bulk_blob_leaf() -> Result[(), ()] {
+    if !bulk_blob_leaf_holds() {
+        fail("bulk_blob_leaf")
+    }
+    Ok(())
+}
+
+@test
+fn split_and_branch_delete() -> Result[(), ()] {
+    if !split_and_branch_delete_holds() {
+        fail("split_and_branch_delete")
+    }
+    Ok(())
+}
+
+@test
+fn collection_map_leaf() -> Result[(), ()] {
+    if !collection_map_leaf_holds() {
+        fail("collection_map_leaf")
+    }
+    Ok(())
 }

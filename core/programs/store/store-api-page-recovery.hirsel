@@ -25,9 +25,9 @@ pub fn rebuild_page_store(take validated: manifest.ValidatedPageManifest, locato
     let manifest.ValidatedPageManifest(manifest: take page_record, graph: take resolved,
         lineage: take rows, allow_tiered, ..) = take validated
     let mut graph = take resolved
-    let empty_collection = manifest.disk_allocation(fn() -> Result[Arc[std.page.Page],
+    let empty_collection = manifest.disk_allocation(fn() -> Result[Arc[page_layout.Page],
         types.Failure] {
-        Ok(std.page.empty(0, 0, Collection))
+        Ok(page_layout.empty(0, 0, Collection))
     })?
     let page_nodes = manifest.attach_page_graph(mut graph, empty_collection)?
     let (take holders, take lists) = manifest.disk_allocation(scoped fn() -> Result[(List[
@@ -55,7 +55,7 @@ pub fn rebuild_page_store(take validated: manifest.ValidatedPageManifest, locato
             None)
         let pages.PageTree(root: take packs, ..) = take list_tree
         let deferred = if page_record.deferred_frees.stamp == 0 {
-            std.page.empty(0, 0, Unprefixed)
+            page_layout.empty(0, 0, Unprefixed)
         } else {
             let pages.PageTree(root: take queue, ..) = pages.attach_page_tree(page_nodes,
                 page_record.deferred_frees, Unprefixed, 1024, None)
@@ -64,7 +64,7 @@ pub fn rebuild_page_store(take validated: manifest.ValidatedPageManifest, locato
         let lineage = if page_record.lineage.stamp == 0 && page_record.deferred_frees.stamp == 0 {
             arc.share(deferred)
         } else if page_record.lineage.stamp == 0 {
-            std.page.empty(0, 0, Unprefixed)
+            page_layout.empty(0, 0, Unprefixed)
         } else {
             let pages.PageTree(root: take tree, ..) = pages.attach_page_tree(page_nodes,
                 page_record.lineage, Unprefixed, 1024, None)

@@ -165,7 +165,7 @@ fn check_pack_membership_selection() -> Result[(), Error] {
             live_bytes, payload_bytes: 16 * frames, index: 0), manifest.pack_edge_charge)))?
         for slot in 0u64 .. live_bytes {
             let stamp = law_pack_stamp(seed, seq, slot)
-            let ptr = std.page.PagePtr(pack: seq, offset: 72 + 32 * slot, len: 16, checksum: stamp,
+            let ptr = page_layout.PagePtr(pack: seq, offset: 72 + 32 * slot, len: 16, checksum: stamp,
                 stamp: stamp)
             failure_result_from_rep(manifest.add_location(mut installed, ptr, class, 0,
                 list.new()))?

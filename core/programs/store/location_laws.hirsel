@@ -7,7 +7,7 @@ type LawLocationSource: key = LawPage(u64) | LawBranch(u64, u8) | LawPin(pages.P
 type LawLocationTree: key = LawCollections | LawData | LawPacks | LawRows | LawFrees
 
 type LawLocationFrame {
-    place: std.page.PagePtr,
+    place: page_layout.PagePtr,
     class: u8,
     outgoing: List[u64]
 }
@@ -15,15 +15,15 @@ type LawLocationFrame {
 type LawLocationGraph {
     next_pack: u64,
     next_stamp: u64,
-    physical: Map[(u64, u64), std.page.PagePtr],
+    physical: Map[(u64, u64), page_layout.PagePtr],
     packs: Map[u64, pages.PagePack],
     listed: Map[u64, pages.PagePack],
     frames: Map[u64, LawLocationFrame],
     incoming: Map[(u64, LawLocationSource), u64]
 }
 
-fn law_read_location_ptr(raw: Bytes, at: u64) -> std.page.PagePtr {
-    std.page.PagePtr(pack: list.word_le(raw, at), offset: list.word_le(raw, at + 8),
+fn law_read_location_ptr(raw: Bytes, at: u64) -> page_layout.PagePtr {
+    page_layout.PagePtr(pack: list.word_le(raw, at), offset: list.word_le(raw, at + 8),
         len: list.word_le(raw, at + 16), checksum: list.word_le(raw, at + 20), stamp: list.word_le(
         raw, at + 28))
 }
@@ -81,7 +81,7 @@ fn law_scan_location_pack(mut graph: LawLocationGraph, seq: u64, class: u8, raw:
         } else {
             body
         }, end)
-        let ptr = std.page.PagePtr(pack: seq, offset: at, len: width, checksum: checksum,
+        let ptr = page_layout.PagePtr(pack: seq, offset: at, len: width, checksum: checksum,
             stamp: stamp)
         map.insert(mut graph.physical, (seq, at), ptr)
         pack.frames += 1
@@ -138,8 +138,8 @@ fn law_check_location_indexes(raw: Bytes, first: u64, frames: u32) {
     }
 }
 
-fn law_location_blob(page: Bytes, body: u64) -> std.page.PagePtr {
-    std.page.PagePtr(pack: list.word_le(page, body + 24), offset: list.word_le(page, body + 32),
+fn law_location_blob(page: Bytes, body: u64) -> page_layout.PagePtr {
+    page_layout.PagePtr(pack: list.word_le(page, body + 24), offset: list.word_le(page, body + 32),
         len: int.truncate(8 + format.read_le(page, body + 8, 8)), checksum: list.word_le(page,
         body + 16), stamp: list.word_le(page, body))
 }
@@ -174,7 +174,7 @@ fn law_read_location_list_row(mut graph: LawLocationGraph, tree: LawLocationTree
     map.insert(mut graph.listed, seq, pack)
 }
 
-fn law_follow_location(d: Dir, mut graph: LawLocationGraph, ptr: std.page.PagePtr, class: u8,
+fn law_follow_location(d: Dir, mut graph: LawLocationGraph, ptr: page_layout.PagePtr, class: u8,
     tree: LawLocationTree, source: LawLocationSource) -> Result[(), Error] waits {
     law_follow_bounded(d, mut graph, ptr, class, tree, source, None, None)
 }
@@ -217,11 +217,11 @@ fn law_bound(b: Option[Bytes]) -> Result[Option[Bytes], Error] {
     }
 }
 
-fn law_follow_bounded(d: Dir, mut graph: LawLocationGraph, ptr: std.page.PagePtr, class: u8,
+fn law_follow_bounded(d: Dir, mut graph: LawLocationGraph, ptr: page_layout.PagePtr, class: u8,
     tree: LawLocationTree, source: LawLocationSource, lo: Option[Bytes], hi: Option[Bytes]) ->
     Result[(), Error] waits {
     if ptr.stamp == 0 {
-        if ptr != std.page.PagePtr(pack: 0, offset: 0, len: 0, checksum: 0, stamp: 0) {
+        if ptr != page_layout.PagePtr(pack: 0, offset: 0, len: 0, checksum: 0, stamp: 0) {
             fail("location law: empty pointer")
         }
         return Ok(())
@@ -559,7 +559,7 @@ fn law_location_collection(graph: LawLocationGraph, source: LawLocationSource) -
     fail("location law: holder has no collection map")
 }
 
-fn law_location_of(graph: LawLocationGraph, stamp: u64) -> std.page.PagePtr {
+fn law_location_of(graph: LawLocationGraph, stamp: u64) -> page_layout.PagePtr {
     option.unwrap(map.get(graph.frames, stamp)).place
 }
 

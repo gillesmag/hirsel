@@ -327,7 +327,7 @@ fn lcu_check(db: Db, model: List[Option[u64]], by_v: u32, by_id: u32, unique: bo
 // A leaf the import pin reaches, by the published record map: from the pin's
 // collection-map root, follow each page's last page child until a page has
 // none.
-fn lcu_import_leaf(db: Db) -> Result[std.page.PagePtr, DeployError] {
+fn lcu_import_leaf(db: Db) -> Result[page_layout.PagePtr, DeployError] {
     let mut stamp = 0u64
     for held in pages.holder_pins(db.holders) {
         if held.owner == ImportPin {

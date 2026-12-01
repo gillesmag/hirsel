@@ -18,7 +18,7 @@ pub fn settled_tiered_bytes(total: u64, retained: bool, base: pages.PageTree,
     for slot in 0u64 .. pages.data_row_count(operations) {
         let op = pager.ordered_row(operations, order, slot)
         let id = list.slice(op.key, 0, 4)
-        let Some(before) = std.page.lookup(base.root, id) else {
+        let Some(before) = page_layout.lookup(base.root, id) else {
             continue
         }
         let fields = pages.collection_descriptor(before)
@@ -34,7 +34,7 @@ pub fn settled_tiered_bytes(total: u64, retained: bool, base: pages.PageTree,
             let collection: u32 = list.word_be(id, 0)
             if prior_collection != Some(collection) {
                 prior_collection = Some(collection)
-                let after = option.unwrap(std.page.lookup(proposed.root, id))
+                let after = option.unwrap(page_layout.lookup(proposed.root, id))
                 charged = pager.replay_charge("MANIFEST", charged, fields.row_bytes,
                     pages.collection_descriptor(after).row_bytes)?
             }
@@ -140,8 +140,8 @@ fn materialize_collection_batch(mut tree: pages.PageTree, operations: pages.Data
     order: format.DataOrder, start: u64, end: u64, first: u64, mut draw: u64) -> Result[(),
     types.Failure] {
     let collection = list.slice(pager.ordered_row(operations, order, start).key, 0, 4)
-    let edit_at = scoped fn(_unused: (), slot: u64, visit: scoped fn(std.page.SourceEdit) -> Result[
-        (), std.page.Error]) -> Result[(), std.page.Error] {
+    let edit_at = scoped fn(_unused: (), slot: u64, visit: scoped fn(page_layout.SourceEdit) -> Result[
+        (), page_layout.Error]) -> Result[(), page_layout.Error] {
         visit_materialized_edit(operations, order, slot, visit)
     }
     pages.page_result(pages.apply_collection_batch(mut tree, collection, (), edit_at, start, end,
@@ -149,8 +149,8 @@ fn materialize_collection_batch(mut tree: pages.PageTree, operations: pages.Data
 }
 
 fn visit_materialized_edit(operations: pages.DataRows, order: format.DataOrder, slot: u64,
-    visit: scoped fn(std.page.SourceEdit) -> Result[(), std.page.Error]) -> Result[(),
-    std.page.Error] {
+    visit: scoped fn(page_layout.SourceEdit) -> Result[(), page_layout.Error]) -> Result[(),
+    page_layout.Error] {
     let op = pager.ordered_row(operations, order, slot)
     let value: Option[(View[Bytes], Option[View[Arc[Bytes]]])] = match view op.value {
         Some(PendingChunk(raw)) => Some((view raw, Some(raw))),
@@ -159,7 +159,7 @@ fn visit_materialized_edit(operations: pages.DataRows, order: format.DataOrder, 
         Some(BlobBody(raw)) => Some((view raw, Some(raw))),
         None => None,
     }
-    visit(std.page.SourceEdit(key: list.slice(op.key, 4, list.len(op.key)), value: value,
+    visit(page_layout.SourceEdit(key: list.slice(op.key, 4, list.len(op.key)), value: value,
         prior: None))
 }
 

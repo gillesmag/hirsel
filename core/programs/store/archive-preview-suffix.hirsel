@@ -93,7 +93,7 @@ fn directory_replay_event(d: Dir, id: StoreId, state: pager.JournalReplay, previ
                             continue
                         }
                         let key = view commit.data[i].key
-                        let Some(raw) = std.page.lookup(tip.roots.collections.root, list.slice(key,
+                        let Some(raw) = page_layout.lookup(tip.roots.collections.root, list.slice(key,
                             0, 4)) else {
                             return Error(Lost)
                         }

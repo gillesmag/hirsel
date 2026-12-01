@@ -96,14 +96,14 @@ fn test_migration_list_collections(c: Clock, tasks: Tasks) -> Result[(), Error] 
     let key = failure_result_from_rep(catalog.prefix(log_id))?
     let mut tree = pages.share_page_tree(pages.holder_heads(db.holders)[0].roots.collections)
     let (take root, take descriptor) = {
-        let (root, desc) = option.unwrap(std.page.collection_entry(tree.root, key))
+        let (root, desc) = option.unwrap(page_layout.collection_entry(tree.root, key))
         (arc.share(root), failure_result_from_rep(types.copied(desc))?)
     }
     let mut record = take descriptor
-    std.page_descriptor.set_collection_residency(mut record, ResidentTiered)
+    page_descriptor.set_collection_residency(mut record, ResidentTiered)
     let first = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?
     let mut stamp = first
-    failure_result_from_rep(pages.page_result(std.page.insert(mut tree.root, key, take record, Some(
+    failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, key, take record, Some(
         take root), tree.inline, first, mut stamp)))?
     pages.set_head_collection(mut db.holders, 0, take tree)
     let _ = stage_migration(db, tasks, code.describe(migration_list_baseline))?

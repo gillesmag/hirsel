@@ -315,8 +315,8 @@ fn publish_schema_plan_binding(mut db: Db, take staged: SchemaPlan, activation: 
         step_drift: step_drift)
     let low = failure_result_from_rep(catalog.named_key(SequencePrefix, ""))?
     let high = failure_result_from_rep(catalog.prefix_after(low))?
-    let required_fence = if std.page.rank(replacement.roots.catalog.root, low, false) !=
-        std.page.rank(replacement.roots.catalog.root, high, false) {
+    let required_fence = if page_layout.rank(replacement.roots.catalog.root, low, false) !=
+        page_layout.rank(replacement.roots.catalog.root, high, false) {
         order.max(minimum_fence, 2u32)
     } else {
         minimum_fence
@@ -408,7 +408,7 @@ fn leased_table_rows(db: Db, tree: pages.PageTree, id: u32) -> Result[List[(Byte
     let low = deploy_result(failure_result_from_rep(catalog.prefix(id)))?
     let high = deploy_result(failure_result_from_rep(catalog.prefix(id + 1)))?
     let mut base: List[(Bytes, Bytes)] = list.new()
-    let Some((_, desc)) = std.page.collection_slot(tree.root, low) else {
+    let Some((_, desc)) = page_layout.collection_slot(tree.root, low) else {
         return Ok(take base)
     }
     if pages.collection_descriptor(desc).residency == ResidentMemory {

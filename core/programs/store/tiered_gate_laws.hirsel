@@ -13,7 +13,7 @@
 // at exactly one (pack, offset), in a listed pack on disk (L88).
 fn gate_walk_roots(d: Dir, db: Db, roots: pages.Roots, collection: u32, mut walk: CompactWalk) ->
     Result[(), Error] waits {
-    match std.page.collection_slot(roots.collections.root, failure_result_from_rep(catalog.prefix(
+    match page_layout.collection_slot(roots.collections.root, failure_result_from_rep(catalog.prefix(
         collection))?) {
         Some((ColdPage(root), _)) => compact_walk_frame(d, db, root, mut walk),
         _ => fail("L88: a cut leaves every published holder's Tiered root Cold"),
@@ -110,7 +110,7 @@ fn gate_published(crash: GateCrash) -> bool {
 
 // L87 (pin materialization adds no queue row): one row, seq 0, main's
 // detached first Cold leaf.
-fn gate_one_queued_leaf(db: Db, leaf: std.page.PagePtr) -> Result[(), Error] {
+fn gate_one_queued_leaf(db: Db, leaf: page_layout.PagePtr) -> Result[(), Error] {
     let queued = l87_queue(db)?
     if list.len(queued) != 1 || manifest.pack_lists(disk_state(db).packs).deferred_next != 1 {
         fail("L87: a pin's materialization adds no queue row")
@@ -303,7 +303,7 @@ fn test_l87_each_promoted_holder_crash_after_rename(d: Dir, c: Clock, r: Random,
 }
 
 // A Cold page's frame, read from its pack.
-fn gate_page(d: Dir, db: Db, ptr: std.page.PagePtr) -> Result[Arc[std.page.Page], Error] waits {
+fn gate_page(d: Dir, db: Db, ptr: page_layout.PagePtr) -> Result[Arc[page_layout.Page], Error] waits {
     let path = failure_result_from_rep(manifest.paged_pack_path(ptr.pack))?
     let wire = failure_result_from_rep(manifest.disk_read_file(d, path, 4194304))?
     let frame = failure_result_from_rep(manifest.read_tiered_frame(path, store_key_to_rep(db.store),
@@ -315,30 +315,30 @@ fn gate_page(d: Dir, db: Db, ptr: std.page.PagePtr) -> Result[Arc[std.page.Page]
 // A Cold leaf of a two-level table tree: its location, its row count and
 // its first key.
 type GateLeaf {
-    at: std.page.PagePtr,
+    at: page_layout.PagePtr,
     rows: u64,
     first: u64
 }
 
-fn gate_leaves(d: Dir, db: Db, slot: u64, collection: u32) -> Result[(std.page.PagePtr, List[
+fn gate_leaves(d: Dir, db: Db, slot: u64, collection: u32) -> Result[(page_layout.PagePtr, List[
     GateLeaf]), Error] waits {
     let root = compact_branch_root(db, slot, collection)?
     let page = gate_page(d, db, root)?
-    if std.page.level(std.page.image_of(page)) != 1 {
+    if page_layout.level(page_layout.image_of(page)) != 1 {
         fail("L87 (d): the fixture table is a root over leaves")
     }
     let mut leaves: List[GateLeaf] = list.new()
-    for k in 0u64 .. std.page.count(std.page.image_of(page)) {
-        let Some(ColdPage(child)) = std.page.child_slot(page, k) else {
+    for k in 0u64 .. page_layout.count(page_layout.image_of(page)) {
+        let Some(ColdPage(child)) = page_layout.child_slot(page, k) else {
             fail("L87 (d): every leaf of the fixture is Cold")
         }
         let leaf = gate_page(d, db, child)?
-        let image = std.page.image_of(leaf)
-        let Some(key) = std.page.key_at(image, 0) else {
+        let image = page_layout.image_of(leaf)
+        let Some(key) = page_layout.key_at(image, 0) else {
             fail("L87 (d): a leaf holds rows")
         }
         let first: u64 = list.word_be(key, 0)
-        list.push(mut leaves, GateLeaf(at: child, rows: std.page.count(image), first: first))
+        list.push(mut leaves, GateLeaf(at: child, rows: page_layout.count(image), first: first))
     }
     Ok((root, take leaves))
 }
@@ -723,7 +723,7 @@ fn gate_queue_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, crash: GateCrash) 
     draining.probe_budget = 0
     let mut db_drained = open_funded(tasks, d, c, r, draining)?
     let mut rounds = 0u64
-    while std.page.count(std.page.image_of(manifest.pack_lists(disk_state(
+    while page_layout.count(page_layout.image_of(manifest.pack_lists(disk_state(
         db_drained).packs).deferred)) != 0 {
         if rounds == 16 {
             fail("L87 (c): the drain consumes every moved row")

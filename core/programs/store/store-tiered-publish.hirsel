@@ -35,7 +35,7 @@ pub type TieredCutStage: send {
     // The probes this cut leaves running and the inventories it leases.
     compaction: TieredCompaction,
     // Stamp -> PagePtr emitted by this cut's Tiered stage (for Pass-2 chunk cuts).
-    emitted: Map[u64, std.page.PagePtr],
+    emitted: Map[u64, page_layout.PagePtr],
     direct: Map[u64, ()],
     promoted_direct: Map[u64, ()],
     journal_holders: Map[u64, u32]
@@ -45,7 +45,7 @@ pub fn tiered_cut_stage_empty(cut_stage: TieredCutStage) -> bool {
     list.len(cut_stage.packs) == 0 && !cut_stage.folded && list.len(cut_stage.queue.retiring) == 0
 }
 
-fn tiered_child_place(emitted: Map[u64, std.page.PagePtr], stamp: u64) -> std.page.PagePtr {
+fn tiered_child_place(emitted: Map[u64, page_layout.PagePtr], stamp: u64) -> page_layout.PagePtr {
     let Some(place) = map.get(emitted, stamp) else {
         fail("store: missing emitted Tiered child")
     }
@@ -54,7 +54,7 @@ fn tiered_child_place(emitted: Map[u64, std.page.PagePtr], stamp: u64) -> std.pa
 
 // Planning retains the input images and coordinates for retries. Only a
 // PAGE needs scratch to compute its located payload checksum.
-pub fn plan_tiered_run(take run: TieredPackRun, mut emitted: Map[u64, std.page.PagePtr],
+pub fn plan_tiered_run(take run: TieredPackRun, mut emitted: Map[u64, page_layout.PagePtr],
     mut packs: List[TieredCutPack]) -> Result[(), types.Failure] {
     if list.len(run.packs) == 0 {
         return Ok(())
@@ -75,12 +75,12 @@ pub fn plan_tiered_run(take run: TieredPackRun, mut emitted: Map[u64, std.page.P
                     list.clear(mut scratch)
                     types.capacity(list.try_reserve(mut scratch, item.frame.size))?
                     manifest.emit_located_page(mut scratch, page, item.frame.size, item.frame.stamp,
-                        scoped fn(stamp: u64) -> std.page.PagePtr {
+                        scoped fn(stamp: u64) -> page_layout.PagePtr {
                         tiered_child_place(emitted, stamp)
                     })?
                 },
             }
-            map.insert(mut emitted, item.stamp_in_image, std.page.PagePtr(pack: laid.seq,
+            map.insert(mut emitted, item.stamp_in_image, page_layout.PagePtr(pack: laid.seq,
                 offset: offset, len: int.truncate(item.frame.size), checksum: checksum,
                 stamp: item.frame.stamp))
             offset += 16 + item.frame.size
@@ -100,7 +100,7 @@ pub fn tiered_output_width(packs: List[TieredCutPack]) -> u64 {
 }
 
 pub fn write_tiered_body(id: types.StoreKey, pack: TieredCutPack, emitted: Map[u64,
-    std.page.PagePtr], mut out: Bytes) -> Result[(), types.Failure] {
+    page_layout.PagePtr], mut out: Bytes) -> Result[(), types.Failure] {
     let mut draft = begin_tiered_pack(id, pack.seq, pack.pack.class, pack.extent.size)?
     list.clear(mut out)
     types.capacity(list.try_reserve(mut out, pack.pack.payload_bytes))?
@@ -109,7 +109,7 @@ pub fn write_tiered_body(id: types.StoreKey, pack: TieredCutPack, emitted: Map[u
     for slot in pack.extent.first .. pack.extent.end {
         let item = view pack.layout.frames[slot]
         let Some(_) = add_tiered_pack_frame(mut draft, item.frame, item.collection, item.key,
-            scoped fn(stamp: u64) -> std.page.PagePtr {
+            scoped fn(stamp: u64) -> page_layout.PagePtr {
             tiered_child_place(emitted, stamp)
         })? else {
             fail("store: Tiered pack layout omitted a frame")
@@ -278,20 +278,20 @@ pub fn write_tiered_cut(d: Dir, id: types.StoreKey, cut_stage: TieredCutStage,
 // Holders that share a root by stamp count it once. The figure is exact for
 // one holder; across holders whose distinct roots share subtrees it is an
 // upper bound, which replay already treats as conservative (§13.1).
-fn tiered_map_account(root: Arc[std.page.Page], mut seen: Map[u64, ()], mut total: u64) -> Result[
+fn tiered_map_account(root: Arc[page_layout.Page], mut seen: Map[u64, ()], mut total: u64) -> Result[
     (), types.Failure] {
-    let image = std.page.image_of(root)
-    for slot in 0u64 .. std.page.count(image) {
-        if std.page.level(image) != 0 {
-            tiered_map_account(option.unwrap(std.page.child(root, slot)), mut seen, mut total)?
+    let image = page_layout.image_of(root)
+    for slot in 0u64 .. page_layout.count(image) {
+        if page_layout.level(image) != 0 {
+            tiered_map_account(option.unwrap(page_layout.child(root, slot)), mut seen, mut total)?
             continue
         }
-        let descriptor = pages.unwrap_collection_descriptor(std.page.value_at(root, slot))
+        let descriptor = pages.unwrap_collection_descriptor(page_layout.value_at(root, slot))
         if descriptor.residency != ResidentTiered {
             continue
         }
-        let stamp = match option.unwrap(std.page.child_slot(root, slot)) {
-            HotPage(page) => std.page.stamp(std.page.image_of(page)),
+        let stamp = match option.unwrap(page_layout.child_slot(root, slot)) {
+            HotPage(page) => page_layout.stamp(page_layout.image_of(page)),
             ColdPage(place) => place.stamp,
             _ => 0,
         }
@@ -338,10 +338,10 @@ pub fn direct_cut_stamps(installed: manifest.PackDiskState, pending: TieredCutFr
         let PageBody(page) = view item.frame.body else {
             continue
         }
-        let image = std.page.image_of(page)
-        for i in 0u64 .. std.page.count(image) {
-            if let Some(BlobEdge(reference)) = std.page.owning_edge(image, i) {
-                if let Some(ColdBlob(_)) = std.page.blob_slot(page, reference.body) {
+        let image = page_layout.image_of(page)
+        for i in 0u64 .. page_layout.count(image) {
+            if let Some(BlobEdge(reference)) = page_layout.owning_edge(image, i) {
+                if let Some(ColdBlob(_)) = page_layout.blob_slot(page, reference.body) {
                     types.capacity(map.try_reserve(mut reached, 1))?
                     map.insert(mut reached, reference.stamp, ())
                     if item.frame.stamp != item.stamp_in_image {

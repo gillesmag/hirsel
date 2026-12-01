@@ -3,18 +3,18 @@ fn l62_prepare_snapshot_pages(mut db: Db, d: Dir, collection: u32, pack_seq: u64
     let id = failure_result_from_rep(catalog.prefix(collection))?
     let mut tree = pages.share_page_tree(pages.holder_heads(db.holders)[0u64].roots.collections)
     let (take raw, inventory, place, take leaf, take descriptor) = {
-        let Some((here, before)) = std.page.collection_entry(tree.root, id) else {
+        let Some((here, before)) = page_layout.collection_entry(tree.root, id) else {
             fail("L62: fixture has no collection")
         }
-        let image = std.page.image_of(here)
+        let image = page_layout.image_of(here)
         let mut draft = failure_result_from_rep(pager.begin_tiered_pack(store_key_to_rep(db.store),
             pack_seq, 3, 4096))?
-        let frame = manifest.PackFrame(stamp: std.page.stamp(image), size: std.page.sealed_size(
+        let frame = manifest.PackFrame(stamp: page_layout.stamp(image), size: page_layout.sealed_size(
             image), body: PageBody(arc.share(here)))
         let first_key = failure_result_from_rep(catalog.logical_key(collection, option.unwrap(
-            std.page.key_at(image, 0))))?
+            page_layout.key_at(image, 0))))?
         let Some(place) = failure_result_from_rep(pager.add_tiered_pack_frame(mut draft, frame,
-            collection, first_key, scoped fn(stamp: u64) -> std.page.PagePtr {
+            collection, first_key, scoped fn(stamp: u64) -> page_layout.PagePtr {
             fail("L62: the fixture leaf has no owning edge")
         }))? else {
             fail("L62: fixture PAGE did not fit")
@@ -34,9 +34,9 @@ fn l62_prepare_snapshot_pages(mut db: Db, d: Dir, collection: u32, pack_seq: u64
         manifest.paged_pack_path(pack_seq))?, raw))?
     let mut draw = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?
     let first = draw
-    failure_result_from_rep(pages.page_result(std.page.insert(mut tree.root, id, descriptor, Some(
+    failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, id, descriptor, Some(
         take leaf), tree.inline, first, mut draw)))?
-    failure_result_from_rep(pages.page_result(std.page.install_tiered_root(mut tree.root, id,
+    failure_result_from_rep(pages.page_result(page_layout.install_tiered_root(mut tree.root, id,
         ColdPage(place), mut draw)))?
     let mut ids = pack_seq * 8
     let initial = match tree.paging {
@@ -170,26 +170,26 @@ fn l62_borrowed_rows_survive_later_touches() -> Result[(), Error] {
     let mut contents: Bytes = list.with_capacity(1025)
     list.fill(mut contents, 1025, 0xa7u8)
     let digest = std.check.xxh3(contents, 0, 1025)
-    let reference = std.page.BlobRef(stamp: 39, len: 1025, checksum: digest, pack: 9, offset: 72,
+    let reference = page_layout.BlobRef(stamp: 39, len: 1025, checksum: digest, pack: 9, offset: 72,
         body: 0)
-    let mut leaf_entries: List[std.page.Entry] = list.new()
-    list.push(mut leaf_entries, std.page.Entry(key: types.key_word(1), cell: InlineValue(
+    let mut leaf_entries: List[page_layout.Entry] = list.new()
+    list.push(mut leaf_entries, page_layout.Entry(key: types.key_word(1), cell: InlineValue(
         string.into_bytes(string.from("inline")))))
-    list.push(mut leaf_entries, std.page.Entry(key: types.key_word(2), cell: BlobValue(reference)))
-    let image = failure_result_from_rep(pages.page_result(std.page.encode(leaf_entries, 0, 40,
+    list.push(mut leaf_entries, page_layout.Entry(key: types.key_word(2), cell: BlobValue(reference)))
+    let image = failure_result_from_rep(pages.page_result(page_layout.encode(leaf_entries, 0, 40,
         Collection)))?
     let ptr = {
-        let payload = std.page.payload(image)
-        std.page.PagePtr(pack: 8, offset: 72, len: int.truncate(list.len(payload)),
+        let payload = page_layout.payload(image)
+        page_layout.PagePtr(pack: 8, offset: 72, len: int.truncate(list.len(payload)),
             checksum: std.check.xxh3(payload, 0, list.len(payload)), stamp: 40)
     }
-    let leaf = failure_result_from_rep(pages.page_result(std.page.attach_cold(take image)))?
+    let leaf = failure_result_from_rep(pages.page_result(page_layout.attach_cold(take image)))?
     let mut visible: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
     map.insert(mut visible, (8, 72), arc.new(format.TieredFrame(identity: format.tiered_frame_id(
         TieredPage(ptr)), payload: TieredImage(take leaf))))
     map.insert(mut visible, (9, 72), arc.new(format.TieredFrame(identity: format.tiered_frame_id(
         TieredBlob(reference)), payload: TieredValue(arc.new(take contents)))))
-    let root_edge: std.page.Slot = ColdPage(ptr)
+    let root_edge: page_layout.Slot = ColdPage(ptr)
     let backing = pager.TieredBorrowedRoot(edge: view root_edge, pins: view visible)
     let attempt = pager.tiered_attempt(4096, 0)
     let Some(first) = pager.tiered_point_bytes(attempt, backing, types.key_word(

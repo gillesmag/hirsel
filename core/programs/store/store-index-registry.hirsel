@@ -112,7 +112,7 @@ pub type IndexRecord {
     state: BuildState
 }
 
-pub fn catalog_kind(record: CatalogRecord) -> std.page_descriptor.CollectionKind {
+pub fn catalog_kind(record: CatalogRecord) -> page_descriptor.CollectionKind {
     match record {
         CatalogTable => TableCollection,
         CatalogSeqTable(_) => TableCollection,
@@ -424,7 +424,7 @@ pub fn index_catalog_in(catalog_tree: pages.PageTree, id: u32) -> Result[List[Ca
     let high = catalog.index_prefix(id + 1)?
     // The catalog is resident and flat, so its ranks count the table's index
     // records without a cursor; a table with none, the common case, opens none.
-    if std.page.rank(catalog_tree.root, high, false) == std.page.rank(catalog_tree.root, low,
+    if page_layout.rank(catalog_tree.root, high, false) == page_layout.rank(catalog_tree.root, low,
         false) {
         return Ok(list.new())
     }

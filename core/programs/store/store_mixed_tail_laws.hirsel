@@ -101,7 +101,7 @@ fn mixed_check(db: Db, fixture: MixedFixture, expected: MixedRows) -> Result[(),
     let slot = option.unwrap(pages.tail_base(bases, fixture.decl.name, image.slot, image.position,
         s.branch))
     let key = failure_result_from_rep(catalog.prefix(fixture.source.id))?
-    let Some((ColdPage(_), _)) = std.page.collection_slot(bases[slot].roots.collections.root,
+    let Some((ColdPage(_), _)) = page_layout.collection_slot(bases[slot].roots.collections.root,
         key) else {
         fail("mixed tail: the pin must hold a Cold source")
     }
@@ -353,7 +353,7 @@ fn mixed_budget_capture(directory: Dir, c: Clock, r: Random, tasks: Tasks, optio
 // length plus the 16-byte frame.
 fn mixed_leaf_charge(tree: pages.PageTree, id: u32) -> Result[u64, Error] {
     let prefix = failure_result_from_rep(catalog.prefix(id))?
-    let Some((slot, _)) = std.page.collection_slot(tree.root, prefix) else {
+    let Some((slot, _)) = page_layout.collection_slot(tree.root, prefix) else {
         fail("L105 budget: each side holds the source")
     }
     let ColdPage(ptr) = view slot else {

@@ -153,7 +153,7 @@ pub fn build_declared_index(mut plan: catalog.SchemaPlan, key: Bytes, record: in
     } else {
         false
     }
-    let mut extracted: List[std.page.Row] = list.new()
+    let mut extracted: List[page_layout.Row] = list.new()
     let mut read_count = 0u64
     let mut workspace = plan.live
     {
@@ -169,7 +169,7 @@ pub fn build_declared_index(mut plan: catalog.SchemaPlan, key: Bytes, record: in
 
 // One row's entries for a bottom-up build, each charged to `workspace` as it
 // is kept.
-pub fn extract_entries(mut extracted: List[std.page.Row], mut workspace: u64, ceiling: u64,
+pub fn extract_entries(mut extracted: List[page_layout.Row], mut workspace: u64, ceiling: u64,
     extractor: indexes.RegisteredIndex, logical: Bytes, raw: Bytes) -> Result[(), types.Failure] {
     let primary = list.slice(logical, 4, list.len(logical))
     let values = indexes.extract_row(extractor, raw, primary)?
@@ -181,7 +181,7 @@ pub fn extract_entries(mut extracted: List[std.page.Row], mut workspace: u64, ce
         workspace = int.saturating_add(workspace, charge + 8)
         catalog.over_ceiling(workspace, ceiling)?
         types.capacity(list.try_reserve(mut extracted, 1))?
-        list.push(mut extracted, std.page.Row(key: types.copied(list.slice(row, 4, list.len(row)))?,
+        list.push(mut extracted, page_layout.Row(key: types.copied(list.slice(row, 4, list.len(row)))?,
             value: types.copied(values.payload)?, charge: charge))
     }
     Ok(())
@@ -190,7 +190,7 @@ pub fn extract_entries(mut extracted: List[std.page.Row], mut workspace: u64, ce
 // Sorts the extracted entries and builds the collection from them, which
 // replaces the one the record had (AP13).
 pub fn bulk_declared_index(mut plan: catalog.SchemaPlan, key: Bytes, record: indexes.Catalog,
-    unique: bool, take found: List[std.page.Row], read: u64, preview: bool) -> Result[(Option[(
+    unique: bool, take found: List[page_layout.Row], read: u64, preview: bool) -> Result[(Option[(
     Bytes, Bytes)], u64, u64), types.Failure] {
     let mut extracted = take found
     // The sort keeps rows of one key in primary order, so the first is the
@@ -198,7 +198,7 @@ pub fn bulk_declared_index(mut plan: catalog.SchemaPlan, key: Bytes, record: ind
     // primary order meets first: the least repeating primary key.
     sort_bulk_rows(mut extracted)?
     let mut duplicate: Option[(Bytes, Bytes)] = None
-    let mut kept: List[std.page.Row] = list.new()
+    let mut kept: List[page_layout.Row] = list.new()
     types.capacity(list.try_reserve(mut kept, list.len(extracted)))?
     for take row in take extracted {
         if let Some(previous) = list.last(kept) {
@@ -284,10 +284,10 @@ fn chunked_declared_index(mut plan: catalog.SchemaPlan, key: Bytes, record: inde
             break
         }
     }
-    let written = match std.page.collection_child(plan.roots.collections.root, catalog.prefix(
+    let written = match page_layout.collection_child(plan.roots.collections.root, catalog.prefix(
         record.id)?) {
         Some(root) => {
-            let (rows, _) = std.page.totals(root)
+            let (rows, _) = page_layout.totals(root)
             rows
         },
         None => 0u64,
@@ -366,7 +366,7 @@ fn key_word_at(key: Bytes, at: u64) -> u64 {
 // reads two rows' keys only where both words tie: comparing through each
 // row's own key buffer missed the cache on every step, and that grew with
 // the rows (store 2660).
-pub fn sort_bulk_rows(mut rows: List[std.page.Row]) -> Result[(), types.Failure] {
+pub fn sort_bulk_rows(mut rows: List[page_layout.Row]) -> Result[(), types.Failure] {
     let mut order_keys: List[(u64, u64, u64)] = list.new()
     let n = list.len(rows)
     types.capacity(list.try_reserve(mut order_keys, n))?
@@ -498,7 +498,7 @@ pub fn define_empty_tiered_index(mut tree: pages.PageTree, id: u32, mut final_it
     }
     let first = catalog.stamp_after(final_item)?
     let mut draw = first
-    pages.page_result(std.page.insert(mut tree.root, catalog.prefix(id)?, record, Some(take root),
+    pages.page_result(page_layout.insert(mut tree.root, catalog.prefix(id)?, record, Some(take root),
         tree.inline, first, mut draw))?
     pages.canonical_tree(mut tree)?
     final_item = draw - 1

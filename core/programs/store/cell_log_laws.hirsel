@@ -27,21 +27,21 @@ fn descriptor_page(wire: Bytes) -> Bytes {
 }
 
 fn valid_descriptor(wire: Bytes) -> bool {
-    match std.page.decode(descriptor_page(wire), CollectionMap) {
+    match page_layout.decode(descriptor_page(wire), CollectionMap) {
         Ok(_) => true,
         _ => false,
     }
 }
 
 fn malformed_descriptor(wire: Bytes) -> bool {
-    match std.page.decode(descriptor_page(wire), CollectionMap) {
+    match page_layout.decode(descriptor_page(wire), CollectionMap) {
         Error(MalformedPage) => true,
         _ => false,
     }
 }
 
 fn cell_descriptor_cases() -> bool {
-    let empty = std.page.empty(0, 0, Collection)
+    let empty = page_layout.empty(0, 0, Collection)
     let empty_wire = descriptor_fixture(3, 2, 0, 0, 0)
     if !valid_descriptor(empty_wire) || result.unwrap(failure_result_from_rep(pages.cell_record(
         empty, None))) != empty_wire {
@@ -82,7 +82,7 @@ fn cell_descriptor_cases() -> bool {
 }
 
 fn log_descriptor_cases() -> bool {
-    let empty = std.page.empty(0, 0, Collection)
+    let empty = page_layout.empty(0, 0, Collection)
     let mut wire = descriptor_fixture(4, 16, 0, 0, 0)
     list.set_word_le(mut wire, 56, 257u64)
     list.set_word_le(mut wire, 64, 257u64)
@@ -374,7 +374,7 @@ fn cell_elision_and_inline_boundary(d: Dir, c: Clock, r: Random, tasks: Tasks) -
         let old = snapshot(db)
         let receipt = cell_law_commit(mut db, cell, value)?
         let current = snapshot(db)
-        let descriptor = option.unwrap(std.page.lookup(current.roots.collections.root, key))
+        let descriptor = option.unwrap(page_layout.lookup(current.roots.collections.root, key))
         let expected = if width <= 256 {
             58 + width
         } else {
@@ -486,21 +486,21 @@ fn log_rollback_law(mut db: Db, target: Log[Bytes]) -> Result[(), Error] waits {
 
 fn append_fill_law(s: Snapshot, id: u32) -> Result[(), Error] {
     let map_key = failure_result_from_rep(catalog.prefix(id))?
-    let Some(root) = std.page.collection_child(s.roots.collections.root, map_key) else {
+    let Some(root) = page_layout.collection_child(s.roots.collections.root, map_key) else {
         return Error(Missing("log root"))
     }
-    let root_image = std.page.image_of(root)
+    let root_image = page_layout.image_of(root)
     // Stored 30-byte values, 4 bytes of slots and suffix length, 3 bytes of
     // value tag and length, and (8 - prefix) bytes of sequence suffix.
     let counts: Inline[u64, 4] =[106, 106, 104, 1]
     let starts: Inline[u64, 4] =[0, 106, 212, 316]
-    cell_law_require(std.page.level(root_image) == 1 && std.page.count(root_image) == 4,
+    cell_law_require(page_layout.level(root_image) == 1 && page_layout.count(root_image) == 4,
         "append branch shape")?
     for slot in 0u64 .. 4 {
-        let leaf = option.unwrap(std.page.child(root, slot))
-        let image = std.page.image_of(leaf)
-        let lo = option.unwrap(std.page.key_at(image, 0))
-        cell_law_require(std.page.count(image) == counts[slot] && decode_word(lo) == starts[slot],
+        let leaf = option.unwrap(page_layout.child(root, slot))
+        let image = page_layout.image_of(leaf)
+        let lo = option.unwrap(page_layout.key_at(image, 0))
+        cell_law_require(page_layout.count(image) == counts[slot] && decode_word(lo) == starts[slot],
             "append leaf boundary")?
     }
     Ok(())
@@ -561,16 +561,16 @@ fn trim_law_receipt(take outcome: Outcome[(), Error]) -> Result[Ticket, Error] {
     }
 }
 
-fn trim_law_min_children(root: Arc[std.page.Page]) -> bool {
-    let image = std.page.image_of(root)
-    if std.page.level(image) == 0 {
+fn trim_law_min_children(root: Arc[page_layout.Page]) -> bool {
+    let image = page_layout.image_of(root)
+    if page_layout.level(image) == 0 {
         return true
     }
-    if std.page.count(image) < 2 {
+    if page_layout.count(image) < 2 {
         return false
     }
-    for slot in 0u64 .. std.page.count(image) {
-        if !trim_law_min_children(option.unwrap(std.page.child(root, slot))) {
+    for slot in 0u64 .. page_layout.count(image) {
+        if !trim_law_min_children(option.unwrap(page_layout.child(root, slot))) {
             return false
         }
     }
@@ -608,15 +608,15 @@ fn log_trim_bounded_and_dense(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     durable(mut db, trim_law_receipt(take written)?)?
     let id_key = failure_result_from_rep(catalog.prefix(target.binding.id))?
     let held = snapshot(db)
-    let Some(before) = std.page.collection_child(held.roots.collections.root, id_key) else {
+    let Some(before) = page_layout.collection_child(held.roots.collections.root, id_key) else {
         return Error(Missing("pretrim root"))
     }
-    let before_image = std.page.image_of(before)
-    cell_law_require(std.page.level(before_image) == 2, "trim join fixture needs a branch donor")?
-    let left = option.unwrap(std.page.child(before, 0))
-    let left_image = std.page.image_of(left)
-    let final_leaf = option.unwrap(std.page.child(left, std.page.count(left_image) - 1))
-    let trim_key = option.unwrap(std.page.key_at(std.page.image_of(final_leaf), 0))
+    let before_image = page_layout.image_of(before)
+    cell_law_require(page_layout.level(before_image) == 2, "trim join fixture needs a branch donor")?
+    let left = option.unwrap(page_layout.child(before, 0))
+    let left_image = page_layout.image_of(left)
+    let final_leaf = option.unwrap(page_layout.child(left, page_layout.count(left_image) - 1))
+    let trim_key = option.unwrap(page_layout.key_at(page_layout.image_of(final_leaf), 0))
     let floor = decode_word(trim_key)
     let offset = file_end(db)
     let changed = run(mut db, None, (copy_env(target), floor), fn(mut tx: Tx, env: (Log[Bytes],
@@ -627,7 +627,7 @@ fn log_trim_bounded_and_dense(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     durable(mut db, trim_law_receipt(take changed)?)?
     cell_law_require(file_end(db) == offset + 63, "replacement trims seal one op")?
     let captured = snapshot(db)
-    let Some(root) = std.page.collection_child(captured.roots.collections.root, id_key) else {
+    let Some(root) = page_layout.collection_child(captured.roots.collections.root, id_key) else {
         return Error(Missing("trim root"))
     }
     cell_law_require(trim_law_min_children(root), "trim left no unary branch")?
@@ -881,7 +881,7 @@ fn log_retain_sweep(c: Clock) -> Result[(), Error] waits {
 fn collection_descriptor_invalid_residency() -> Result[(), Error] {
     let mut wire = descriptor_fixture(1, 0, 0, 0, 0)
     wire[53] = 2
-    match failure_result_from_rep(pages.page_result(std.page.decode(descriptor_page(wire),
+    match failure_result_from_rep(pages.page_result(page_layout.decode(descriptor_page(wire),
         CollectionMap))) {
         Error(Corrupt(Fault(why: Malformed, ..))) => Ok(()),
         _ => Error(Missing("collection descriptor residency refusal")),
@@ -913,7 +913,7 @@ fn seq_check_counter[V](r: Reader, s: Snapshot, seq: SeqTable[V], next_id: u64) 
 }
 
 fn seq_check_residency[V](r: Reader, s: Snapshot, seq: SeqTable[V],
-    mode: std.page_descriptor.Residency, next_id: u64) -> Result[(), Error] waits {
+    mode: page_descriptor.Residency, next_id: u64) -> Result[(), Error] waits {
     let Some(rows) = pages.collection_by_key(s.roots.collections, failure_result_from_rep(
         catalog.prefix(seq.rows.id))?) else {
         fail("sequence Snapshot lost its row descriptor")

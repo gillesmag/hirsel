@@ -79,7 +79,7 @@ pub fn journal_apply_ops(file: String, mut ids: u64, mut tree: pages.PageTree, o
                 return Error(format.disk_fault(file, 0, Malformed))
             }
             let (kind, tiered_descriptor, row_count) = {
-                let Some(descriptor) = std.page.lookup(tree.root, list.slice(op.key, 0, 4)) else {
+                let Some(descriptor) = page_layout.lookup(tree.root, list.slice(op.key, 0, 4)) else {
                     return Error(format.disk_fault(file, 0, Malformed))
                 }
                 pager.journal_collection_descriptor(descriptor)
@@ -252,7 +252,7 @@ pub fn replay_tiered_op(file: String, mut tree: pages.PageTree, mut next_stamp: 
     Result[(), types.Failure] {
     let id: u32 = list.word_be(op.key, 0)
     let (take ready_root, take next_branch_overlay, following_stamp, total) =
-        manifest.disk_allocation(scoped fn() -> Result[(Arc[std.page.Page], Arc[pages.ReplayBranch],
+        manifest.disk_allocation(scoped fn() -> Result[(Arc[page_layout.Page], Arc[pages.ReplayBranch],
         u64, u64), types.Failure] {
         let previous = match tree.replay {
             Some(existing) => arc.share(existing),
@@ -282,7 +282,7 @@ pub fn replay_tiered_op(file: String, mut tree: pages.PageTree, mut next_stamp: 
         }
         let mut root = arc.share(tree.root)
         let mut stamp = next_stamp
-        pages.page_result(std.page.replay_collection_totals(mut root, list.slice(op.key, 0, 4),
+        pages.page_result(page_layout.replay_collection_totals(mut root, list.slice(op.key, 0, 4),
             after.rows, after.row_bytes, seq_bounds, mut stamp))?
         let charged = previous.charged - previous_charge + overlay.charged
         let mut ids = previous.ids

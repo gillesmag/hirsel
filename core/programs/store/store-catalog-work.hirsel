@@ -1,5 +1,5 @@
 pub fn tiered_source(roots: pages.Roots, id: u32) -> Result[bool, types.Failure] {
-    let Some(descriptor) = std.page.lookup(roots.collections.root, prefix(id)?) else {
+    let Some(descriptor) = page_layout.lookup(roots.collections.root, prefix(id)?) else {
         return Ok(false)
     }
     Ok(pages.collection_descriptor(descriptor).residency == ResidentTiered)
@@ -13,7 +13,7 @@ pub fn define_collection(mut tree: pages.PageTree, id: u32, kind: u8, private_fr
 pub fn remove_store_collection(mut tree: pages.PageTree, id: u32, mut final_item: u64) -> Result[
     u64, types.Failure] {
     let key = prefix(id)?
-    let charge = match std.page.lookup(tree.root, key) {
+    let charge = match page_layout.lookup(tree.root, key) {
         Some(descriptor) => {
             let fields = pages.collection_descriptor(descriptor)
             if fields.residency == ResidentTiered {
@@ -32,16 +32,16 @@ pub fn remove_store_collection(mut tree: pages.PageTree, id: u32, mut final_item
     Ok(charge)
 }
 
-pub fn bulk_collection(mut tree: pages.PageTree, id: u32, kind: u8, rows: List[std.page.Row],
+pub fn bulk_collection(mut tree: pages.PageTree, id: u32, kind: u8, rows: List[page_layout.Row],
     private_from: u64, mut ids: u64) -> Result[(), types.Failure] {
-    let bulk = pages.page_result(std.page.bulk(rows, Collection, tree.inline, mut ids))?
+    let bulk = pages.page_result(page_layout.bulk(rows, Collection, tree.inline, mut ids))?
     pages.put_collection(mut tree, prefix(id)?, bulk, kind, private_from, mut ids)
 }
 
 pub fn count_page_rows(tree: pages.PageTree, id: u32, low: Bytes, high: Bytes) -> Result[u64,
     types.Failure] {
     let collection_key = prefix(id)?
-    let Some((root, descriptor)) = std.page.collection_entry(tree.root, collection_key) else {
+    let Some((root, descriptor)) = page_layout.collection_entry(tree.root, collection_key) else {
         return Ok(0u64)
     }
     let total: u64 = pages.collection_descriptor(descriptor).rows
@@ -52,7 +52,7 @@ pub fn count_page_rows(tree: pages.PageTree, id: u32, low: Bytes, high: Bytes) -
 
 pub fn drop_collection(mut tree: pages.PageTree, id: u32, private_from: u64, mut ids: u64) ->
     Result[bool, types.Failure] {
-    pages.page_result(std.page.remove(mut tree.root, prefix(id)?, private_from, mut ids))
+    pages.page_result(page_layout.remove(mut tree.root, prefix(id)?, private_from, mut ids))
 }
 
 pub fn collection_cursor(tree: pages.PageTree, id: u32, low: Bytes, high: Bytes, reverse: bool) ->
@@ -63,7 +63,7 @@ pub fn collection_cursor(tree: pages.PageTree, id: u32, low: Bytes, high: Bytes,
     if high <= low || high_prefix < leading || low_prefix > leading {
         return Ok(None)
     }
-    let Some(root) = std.page.collection_child(tree.root, leading) else {
+    let Some(root) = page_layout.collection_child(tree.root, leading) else {
         return Ok(None)
     }
     let start = if low_prefix == leading {
@@ -77,9 +77,9 @@ pub fn collection_cursor(tree: pages.PageTree, id: u32, low: Bytes, high: Bytes,
         None
     }
     let walk = if reverse {
-        std.page.cursor_open_bounded(root, stop, false, true, take start)
+        page_layout.cursor_open_bounded(root, stop, false, true, take start)
     } else {
-        std.page.cursor_open_bounded(root, start, true, false, take stop)
+        page_layout.cursor_open_bounded(root, start, true, false, take stop)
     }
     Ok(Some(pages.CollectionCursor(walk: take walk, leading: take leading)))
 }
@@ -87,24 +87,24 @@ pub fn collection_cursor(tree: pages.PageTree, id: u32, low: Bytes, high: Bytes,
 pub fn next_page_range(mut rows: pages.PageRange) -> Result[Option[(Bytes, Arc[Bytes])],
     types.Failure] {
     if !rows.nested {
-        if let Some(take item) = std.page.cursor_next(mut rows.listed) {
-            let std.page.CursorRow(key: take key, value: take value, ..) = take item
+        if let Some(take item) = page_layout.cursor_next(mut rows.listed) {
+            let page_layout.CursorRow(key: take key, value: take value, ..) = take item
             return Ok(Some((take key, take value)))
         }
         return Ok(None)
     }
     loop {
         if list.len(rows.active) != 0 {
-            if let Some(take item) = std.page.cursor_next(mut rows.active[0u64]) {
-                let std.page.CursorRow(key: take key, value: take value, ..) = take item
+            if let Some(take item) = page_layout.cursor_next(mut rows.active[0u64]) {
+                let page_layout.CursorRow(key: take key, value: take value, ..) = take item
                 return Ok(Some((logical_key(rows.collection, key)?, take value)))
             }
             let _ = list.pop(mut rows.active)
         }
-        let Some(take found) = std.page.cursor_next(mut rows.listed) else {
+        let Some(take found) = page_layout.cursor_next(mut rows.listed) else {
             return Ok(None)
         }
-        let std.page.CursorRow(key: take key, value: take descriptor, collection: take subtree) =
+        let page_layout.CursorRow(key: take key, value: take descriptor, collection: take subtree) =
             take found
         let Some(take root) = take subtree else {
             return Error(pages.malformed(0))
@@ -287,7 +287,7 @@ pub fn define_store_collection(mut tree: pages.PageTree, id: u32, kind: u8, mut 
     Ok(())
 }
 
-pub fn bulk_store_collection(mut tree: pages.PageTree, id: u32, kind: u8, rows: List[std.page.Row],
+pub fn bulk_store_collection(mut tree: pages.PageTree, id: u32, kind: u8, rows: List[page_layout.Row],
     mut final_item: u64) -> Result[(), types.Failure] {
     let first = stamp_after(final_item)?
     let mut next_stamp = first
@@ -331,7 +331,7 @@ pub fn insert_row(mut ids: u64, mut roots: pages.Roots, take p: Bytes, take raw:
     let first = stamp_after(ids)?
     let mut next_stamp = first
     let collection_key = list.slice(p, 0, 4)
-    let exists = match std.page.collection_child(roots.collections.root, collection_key) {
+    let exists = match page_layout.collection_child(roots.collections.root, collection_key) {
         Some(_) => true,
         None => false,
     }

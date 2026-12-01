@@ -1,26 +1,26 @@
-fn cell_walk_value(walking: std.page_walk.Walk) -> Option[Arc[Bytes]] {
-    let descriptor = option.unwrap(std.page_walk.value(walking))
-    pages.owned_cell(std.page_walk.collection(walking), descriptor)
+fn cell_walk_value(walking: page_walk.Walk) -> Option[Arc[Bytes]] {
+    let descriptor = option.unwrap(page_walk.value(walking))
+    pages.owned_cell(page_walk.collection(walking), descriptor)
 }
 
-pub fn diff_advance(mut left: std.page_walk.Walk, mut right: std.page_walk.Walk,
+pub fn diff_advance(mut left: page_walk.Walk, mut right: page_walk.Walk,
     comparison: Order) {
     if comparison != Greater {
-        std.page_walk.next(mut left)
+        page_walk.next(mut left)
     }
     if comparison != Less {
-        std.page_walk.next(mut right)
+        page_walk.next(mut right)
     }
 }
 
-pub fn start_diff(root: Option[View[Arc[std.page.Page]]], low: Option[Bytes]) ->
-    std.page_walk.Walk {
+pub fn start_diff(root: Option[View[Arc[page_layout.Page]]], low: Option[Bytes]) ->
+    page_walk.Walk {
     let Some(page) = root else {
-        return std.page_walk.empty()
+        return page_walk.empty()
     }
     match low {
-        None => std.page_walk.begin(page),
-        Some(key) => std.page_walk.seek(page, key),
+        None => page_walk.begin(page),
+        Some(key) => page_walk.seek(page, key),
     }
 }
 
@@ -60,15 +60,15 @@ pub fn admit_change[C, T](mut out: ChangeOutput[C, T], key: Bytes, width: u64) -
     Ok(true)
 }
 
-pub fn page_change_rows[C, T](mut out: ChangeOutput[C, T], id: u32, mut left: std.page_walk.Walk,
-    mut right: std.page_walk.Walk, high: Option[Bytes]) -> Result[bool, types.Failure] {
-    while let Some((take key, comparison)) = std.page_walk.diff_position(mut left, mut right,
+pub fn page_change_rows[C, T](mut out: ChangeOutput[C, T], id: u32, mut left: page_walk.Walk,
+    mut right: page_walk.Walk, high: Option[Bytes]) -> Result[bool, types.Failure] {
+    while let Some((take key, comparison)) = page_walk.diff_position(mut left, mut right,
         high) {
         let logical = catalog.logical_key(id, key)?
         let value_width = if comparison == Less {
             0u64
         } else {
-            list.len(option.unwrap(std.page_walk.value(right)))
+            list.len(option.unwrap(page_walk.value(right)))
         }
         if !admit_change(mut out, logical, int.saturating_add(list.len(logical), value_width))? {
             return Ok(false)
@@ -76,7 +76,7 @@ pub fn page_change_rows[C, T](mut out: ChangeOutput[C, T], id: u32, mut left: st
         let replacement: Option[Arc[Bytes]] = if comparison == Less {
             None
         } else {
-            std.page_walk.owned_value(right)
+            page_walk.owned_value(right)
         }
         list.push(mut out.rows, (out.row)(take logical, take replacement))
         diff_advance(mut left, mut right, comparison)
@@ -84,8 +84,8 @@ pub fn page_change_rows[C, T](mut out: ChangeOutput[C, T], id: u32, mut left: st
     Ok(true)
 }
 
-fn page_change_cell[C, T](mut out: ChangeOutput[C, T], key: Bytes, left: std.page_walk.Walk,
-    right: std.page_walk.Walk, comparison: Order, low: Option[Bytes]) -> Result[bool,
+fn page_change_cell[C, T](mut out: ChangeOutput[C, T], key: Bytes, left: page_walk.Walk,
+    right: page_walk.Walk, comparison: Order, low: Option[Bytes]) -> Result[bool,
     types.Failure] {
     if let Some(lower) = low {
         if key < lower {
@@ -136,18 +136,18 @@ fn page_change_trim[C, T](mut out: ChangeOutput[C, T], take first: Bytes, take e
     Ok(true)
 }
 
-fn page_change_log[C, T](mut out: ChangeOutput[C, T], key: Bytes, left: std.page_walk.Walk,
-    right: std.page_walk.Walk, comparison: Order, low: Option[Bytes], high: Option[Bytes]) ->
+fn page_change_log[C, T](mut out: ChangeOutput[C, T], key: Bytes, left: page_walk.Walk,
+    right: page_walk.Walk, comparison: Order, low: Option[Bytes], high: Option[Bytes]) ->
     Result[bool, types.Failure] {
     let before: Option[View[Bytes]] = if comparison == Greater {
         None
     } else {
-        std.page_walk.value(left)
+        page_walk.value(left)
     }
     let after: Option[View[Bytes]] = if comparison == Less {
         None
     } else {
-        std.page_walk.value(right)
+        page_walk.value(right)
     }
     let old_bounds = match before {
         Some(raw) => Some(pager.descriptor_bounds(raw)),
@@ -204,30 +204,30 @@ fn page_change_log[C, T](mut out: ChangeOutput[C, T], key: Bytes, left: std.page
     collection_row_changes(mut out, id, left, right, comparison, start, stop)
 }
 
-fn collection_row_changes[C, T](mut out: ChangeOutput[C, T], id: u32, left: std.page_walk.Walk,
-    right: std.page_walk.Walk, comparison: Order, start: Option[Bytes], stop: Option[Bytes]) ->
+fn collection_row_changes[C, T](mut out: ChangeOutput[C, T], id: u32, left: page_walk.Walk,
+    right: page_walk.Walk, comparison: Order, start: Option[Bytes], stop: Option[Bytes]) ->
     Result[bool, types.Failure] {
     // A Tiered side's Cold pages need the pager, which waits, so the walk
     // stops here and `tiered_changes` diffs these rows outside it.
     let before = comparison != Greater
     let after = comparison != Less
-    if (before && pages.unwrap_collection_descriptor(std.page_walk.value(left)).residency !=
-        ResidentMemory) || (after && pages.unwrap_collection_descriptor(std.page_walk.value(
+    if (before && pages.unwrap_collection_descriptor(page_walk.value(left)).residency !=
+        ResidentMemory) || (after && pages.unwrap_collection_descriptor(page_walk.value(
         right)).residency != ResidentMemory) {
         out.deferred = Some(pager.TieredRowDiff(id, start: clone(start), stop: clone(stop), before,
             after))
         return Ok(false)
     }
     let mut from = if comparison == Greater {
-        std.page_walk.empty()
+        page_walk.empty()
     } else {
-        let root = std.page_walk.collection(left)
+        let root = page_walk.collection(left)
         start_diff(Some(view root), start)
     }
     let mut until = if comparison == Less {
-        std.page_walk.empty()
+        page_walk.empty()
     } else {
-        let root = std.page_walk.collection(right)
+        let root = page_walk.collection(right)
         start_diff(Some(view root), start)
     }
     page_change_rows(mut out, id, mut from, mut until, stop)
@@ -240,17 +240,17 @@ pub fn walk_page_changes[C, T](mut out: ChangeOutput[C, T], before: Option[View[
         Some(key) => Some(clone(list.slice(key, 0, order.min(4, list.len(key))))),
     }
     let mut left = match before {
-        None => std.page_walk.empty(),
+        None => page_walk.empty(),
         Some(tree) => start_diff(Some(view tree.root), low_id)
     }
     let mut right = start_diff(Some(view after.root), low_id)
-    while let Some((take key, comparison)) = std.page_walk.diff_position(mut left, mut right,
+    while let Some((take key, comparison)) = page_walk.diff_position(mut left, mut right,
         high) {
         let kind = {
             let descriptor = if comparison == Less {
-                std.page_walk.value(left)
+                page_walk.value(left)
             } else {
-                std.page_walk.value(right)
+                page_walk.value(right)
             }
             pages.unwrap_collection_descriptor(descriptor).kind
         }
@@ -332,7 +332,7 @@ pub fn catch_up_compare_collections[C, T](before: pages.PageTree, after: pages.P
     let mut deferred: List[pager.TieredRowDiff] = list.new()
     let mut left = start_diff(Some(view before.root), None)
     let mut right = start_diff(Some(view after.root), None)
-    while let Some((take key, comparison)) = std.page_walk.diff_position(mut left, mut right,
+    while let Some((take key, comparison)) = page_walk.diff_position(mut left, mut right,
         None) {
         let id: u32 = list.word_be(key, 0)
         if list_contains_u32(skip_ids, id) {
@@ -341,9 +341,9 @@ pub fn catch_up_compare_collections[C, T](before: pages.PageTree, after: pages.P
         }
         let kind = {
             let descriptor = if comparison == Less {
-                std.page_walk.value(left)
+                page_walk.value(left)
             } else {
-                std.page_walk.value(right)
+                page_walk.value(right)
             }
             pages.unwrap_collection_descriptor(descriptor).kind
         }
@@ -388,11 +388,11 @@ fn defer_replay_overlays(tree: pages.PageTree, before: pages.PageTree, after: pa
             continue
         }
         let key = catalog.prefix(id)?
-        let has_before = match std.page.lookup(before.root, key) {
+        let has_before = match page_layout.lookup(before.root, key) {
             Some(_) => true,
             None => false,
         }
-        let has_after = match std.page.lookup(after.root, key) {
+        let has_after = match page_layout.lookup(after.root, key) {
             Some(_) => true,
             None => false,
         }

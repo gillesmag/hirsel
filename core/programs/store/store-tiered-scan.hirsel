@@ -1,11 +1,11 @@
 type TieredScanLeaf {
     key: Bytes,
-    page: Arc[std.page.Page],
+    page: Arc[page_layout.Page],
     slot: u64
 }
 
 pub fn tiered_scan_edge(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
-    format.TieredFrame]], edge: std.page.Slot, expected: Option[u8], low: Bytes, high: Option[View[
+    format.TieredFrame]], edge: page_layout.Slot, expected: Option[u8], low: Bytes, high: Option[View[
     Bytes]], reverse: bool) -> Result[Option[TieredScanLeaf], types.Failure] {
     // The scan's top edge arms its read-ahead, so a miss at any level names
     // the scan's leaves (§13.3).
@@ -13,20 +13,20 @@ pub fn tiered_scan_edge(attempt: core.Cell[TieredTouchSet], visible: Map[TieredC
         tiered_scanning(attempt, reverse)
     }
     let page = tiered_point_page(attempt, visible, edge, expected)?
-    let image = std.page.image_of(page)
-    let n = std.page.count(image)
+    let image = page_layout.image_of(page)
+    let n = page_layout.count(image)
     if n == 0 {
         return Ok(None)
     }
-    let height = std.page.level(image)
+    let height = page_layout.level(image)
     let stop = if let Some(upper) = high {
-        let (slot, _) = std.page.search(image, upper)
+        let (slot, _) = page_layout.search(image, upper)
         slot
     } else {
         n
     }
     if height == 0 {
-        let (start, _) = std.page.search(image, low)
+        let (start, _) = page_layout.search(image, low)
         if stop <= start {
             return Ok(None)
         }
@@ -35,17 +35,17 @@ pub fn tiered_scan_edge(attempt: core.Cell[TieredTouchSet], visible: Map[TieredC
         } else {
             start
         }
-        let key = option.unwrap(std.page.key_at(image, selected))
+        let key = option.unwrap(page_layout.key_at(image, selected))
         return Ok(Some(TieredScanLeaf(key: take key, page: arc.share(page), slot: selected)))
     }
-    let start = option.unwrap(std.page.descend(image, low))
+    let start = option.unwrap(page_layout.descend(image, low))
     for offset in 0u64 .. int.saturating_sub(stop, start) {
         let selected = if reverse {
             stop - 1 - offset
         } else {
             start + offset
         }
-        let child = option.unwrap(std.page.child_slot(page, selected))
+        let child = option.unwrap(page_layout.child_slot(page, selected))
         let walked = tiered_scan_edge(attempt, visible, child, Some(height - 1), low, high, reverse)
         tiered_scan_siblings(attempt, page, child, selected, reverse)
         let answer = (take walked)?
@@ -59,15 +59,15 @@ pub fn tiered_scan_edge(attempt: core.Cell[TieredTouchSet], visible: Map[TieredC
 // Siblings are hints computed after the latch, named here when the missed
 // page is a leaf whose parent the attempt holds. A miss above the leaves is
 // named by the pager when its descent reads the leaf's parent (§13.3).
-fn tiered_scan_siblings(attempt: core.Cell[TieredTouchSet], page: Arc[std.page.Page],
-    edge: std.page.Slot, selected: u64, reverse: bool) {
+fn tiered_scan_siblings(attempt: core.Cell[TieredTouchSet], page: Arc[page_layout.Page],
+    edge: page_layout.Slot, selected: u64, reverse: bool) {
     let Some((missing, window)) = tiered_missed_page(attempt) else {
         return
     }
     let ColdPage(wanted) = view edge else {
         return
     }
-    if missing != wanted || std.page.level(std.page.image_of(page)) != 1 {
+    if missing != wanted || page_layout.level(page_layout.image_of(page)) != 1 {
         return
     }
     tiered_set_siblings(attempt, tiered_ahead_siblings(page, selected, window, reverse))
@@ -76,9 +76,9 @@ fn tiered_scan_siblings(attempt: core.Cell[TieredTouchSet], page: Arc[std.page.P
 // The Cold leaves of a scan's window: up to `window` children of the leaf
 // parent `page` beyond slot `selected`, in the scan's direction. A list that
 // cannot be reserved is empty: a prefetch never fails the read.
-pub fn tiered_ahead_siblings(page: Arc[std.page.Page], selected: u64, window: u64, reverse: bool) ->
+pub fn tiered_ahead_siblings(page: Arc[page_layout.Page], selected: u64, window: u64, reverse: bool) ->
     List[format.TieredTarget] {
-    let n = std.page.count(std.page.image_of(page))
+    let n = page_layout.count(page_layout.image_of(page))
     let remaining = if reverse {
         selected
     } else {
@@ -95,7 +95,7 @@ pub fn tiered_ahead_siblings(page: Arc[std.page.Page], selected: u64, window: u6
         } else {
             selected + distance
         }
-        if let Some(ColdPage(ptr)) = std.page.child_slot(page, slot) {
+        if let Some(ColdPage(ptr)) = page_layout.child_slot(page, slot) {
             list.push(mut found, TieredPage(ptr))
         }
     }
@@ -121,7 +121,7 @@ fn tiered_scan_overlay(edits: Arc[pages.ReplayOverlay], low: Bytes, high: Bytes,
 // The closest overlay put caps the Cold search. A Cold key present in the
 // overlay is masked before its value is touched.
 pub fn tiered_scan_row(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
-    format.TieredFrame]], edge: std.page.Slot, collection: u32, overlay: Option[View[Arc[
+    format.TieredFrame]], edge: page_layout.Slot, collection: u32, overlay: Option[View[Arc[
     pages.ReplayOverlay]]], low: Bytes, high: Bytes, reverse: bool) -> Result[Option[(Bytes, Arc[
     Bytes])], types.Failure] {
     let staged = if let Some(edits) = overlay {
@@ -185,7 +185,7 @@ pub fn tiered_scan_row(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCa
 }
 
 pub fn tiered_snapshot_primary(attempt: core.Cell[TieredTouchSet], visible: Map[TieredCacheKey, Arc[
-    format.TieredFrame]], tree: pages.PageTree, edge: std.page.Slot, primary: Bytes, owner: u32) ->
+    format.TieredFrame]], tree: pages.PageTree, edge: page_layout.Slot, primary: Bytes, owner: u32) ->
     Result[Arc[Bytes], types.Failure] {
     if let Some(row) = tiered_replayed_row(tree, primary) {
         let ReplayPut(value) = view row.now else {

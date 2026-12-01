@@ -1,10 +1,10 @@
 fn check_page_emission() -> Result[(), types.Failure] {
     let id = types.StoreKey(hi: 1, lo: 2)
-    let mut tree = std.page.empty(0, 0, Unprefixed)
+    let mut tree = page_layout.empty(0, 0, Unprefixed)
     let mut stamp = 1u64
     let mut key: Bytes = list.with_capacity(1)
     list.push(mut key, 16u8)
-    pages.page_result(std.page.insert(mut tree, key, string.as_bytes("x"), None, 1024, 1,
+    pages.page_result(page_layout.insert(mut tree, key, string.as_bytes("x"), None, 1024, 1,
         mut stamp))?
     let mut known = new_page_locations()
     record_fresh_tree(mut known, tree, 0)?

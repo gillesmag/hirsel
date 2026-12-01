@@ -132,7 +132,7 @@ fn hold_import(mut db: Db, take collections: pages.PageTree) -> Result[pages.Pag
 }
 
 fn hold_import_emitted(mut db: Db, take collections: pages.PageTree) -> Result[(pages.PageTree, Map[
-    u64, std.page.PagePtr]), DeployError] waits {
+    u64, page_layout.PagePtr]), DeployError] waits {
     deploy_result(hold_owner3_emitted(mut db, IMPORT_PIN, take collections))
 }
 
@@ -141,7 +141,7 @@ fn hold_import_emitted(mut db: Db, take collections: pages.PageTree) -> Result[(
 // packed tree with the stamps the cut emitted. A kept import's keep and round
 // cuts and a hot build's build cuts are this cut.
 fn hold_owner3_emitted(mut db: Db, name: String, take collections: pages.PageTree) -> Result[(
-    pages.PageTree, Map[u64, std.page.PagePtr]), Error] waits {
+    pages.PageTree, Map[u64, page_layout.PagePtr]), Error] waits {
     let mut held = pages.empty_roots()
     held.collections = take collections
     let watermark = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(
@@ -157,7 +157,7 @@ fn hold_owner3_emitted(mut db: Db, name: String, take collections: pages.PageTre
         Some(stale) => ReplacePin(stale, take held_pin),
         None => AddPin(take held_pin),
     }
-    let mut emitted: Option[Map[u64, std.page.PagePtr]] = Some(map.new())
+    let mut emitted: Option[Map[u64, page_layout.PagePtr]] = Some(map.new())
     let _ = cut_install_emitted(mut db, take change, mut emitted)?
     let Some(slot) = owner3_pin_slot(db, name) else {
         return Error(Missing("owner-3 pin"))

@@ -154,7 +154,7 @@ fn describe_collect(mut packs: CapturePacks, p: PreparedState) -> Result[Describ
     let mut pages = 0u64
     capture_walk_pages(mut packs, m.branches[0].roots.catalog, 0, None, mut walk, mut pages,
         scoped fn(mut source: CapturePacks, mut found: DescribeCatalogWalk, path: String, at: u64,
-        key: Bytes, value: std.page.Cell) -> Result[(), types.Failure] waits {
+        key: Bytes, value: page_layout.Cell) -> Result[(), types.Failure] waits {
         let cat = capture_catalog_cell(mut source, path, at, key, value)?
         if cat.id >= m.next_table {
             return Error(format.disk_fault(path, at, Malformed))
@@ -175,7 +175,7 @@ fn describe_collect(mut packs: CapturePacks, p: PreparedState) -> Result[Describ
     Ok(take walk)
 }
 
-pub fn describe_descriptor(mut packs: CapturePacks, root: std.page.PagePtr, id: u32) -> Result[
+pub fn describe_descriptor(mut packs: CapturePacks, root: page_layout.PagePtr, id: u32) -> Result[
     Option[Bytes], types.Failure] waits {
     capture_lookup(mut packs, root, CollectionMap, catalog.prefix(id)?)
 }

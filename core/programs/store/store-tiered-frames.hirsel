@@ -1,5 +1,5 @@
-pub type TieredTarget: shareable + send = TieredPage(std.page.PagePtr) | TieredBlob(
-    std.page.BlobRef)
+pub type TieredTarget: shareable + send = TieredPage(page_layout.PagePtr) | TieredBlob(
+    page_layout.BlobRef)
 
 pub type TieredFrameId: key {
     pack: u64,
@@ -10,7 +10,7 @@ pub type TieredFrameId: key {
     stamp: u64
 }
 
-pub type TieredPayload: shareable + send = TieredImage(Arc[std.page.Page]) | TieredValue(Arc[Bytes])
+pub type TieredPayload: shareable + send = TieredImage(Arc[page_layout.Page]) | TieredValue(Arc[Bytes])
 
 pub type TieredFrame: shareable + send {
     identity: TieredFrameId,

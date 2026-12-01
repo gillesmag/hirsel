@@ -63,7 +63,7 @@ pub fn catalog_entries(s: Snapshot) -> Result[List[CatalogEntry], Error] {
                 }
                 (string.from(own), take own, form, Public)
             }
-            let (rows, charge, tiered) = match std.page.collection_slot(s.roots.collections.root,
+            let (rows, charge, tiered) = match page_layout.collection_slot(s.roots.collections.root,
                 failure_result_from_rep(catalog.prefix(record.id))?) {
                 Some((_, map_value)) => {
                     let descriptor = pages.collection_descriptor(map_value)

@@ -49,8 +49,8 @@ fn test_lineage_fork_row_through_replay(d: Dir, c: Clock, r: Random, tasks: Task
     close(take deleted)
 }
 
-fn l69_cold_root(db: Db, collection: u32) -> Result[std.page.PagePtr, Error] {
-    match std.page.collection_slot(pages.holder_heads(db.holders)[0u64].roots.collections.root,
+fn l69_cold_root(db: Db, collection: u32) -> Result[page_layout.PagePtr, Error] {
+    match page_layout.collection_slot(pages.holder_heads(db.holders)[0u64].roots.collections.root,
         failure_result_from_rep(catalog.prefix(collection))?) {
         Some((ColdPage(located), _)) => Ok(located),
         _ => fail("L69: the cut leaves the Tiered table root Cold"),

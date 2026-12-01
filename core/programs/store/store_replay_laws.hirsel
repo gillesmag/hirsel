@@ -1,17 +1,17 @@
 // Collection-map values start with a 36-byte PagePtr. Its location and stamp
 // can differ after replay. Everything after it, including the row charge,
 // an inline Cell value and a Log's bounds, remains part of the comparison.
-fn replay_law_same_rows(a: Arc[std.page.Page], b: Arc[std.page.Page], collection_map: bool) ->
+fn replay_law_same_rows(a: Arc[page_layout.Page], b: Arc[page_layout.Page], collection_map: bool) ->
     bool {
-    let mut source = std.page.cursor_open(a, None, true, false)
-    let mut replayed = std.page.cursor_open(b, None, true, false)
+    let mut source = page_layout.cursor_open(a, None, true, false)
+    let mut replayed = page_layout.cursor_open(b, None, true, false)
     let start = if collection_map {
         36u64
     } else {
         0u64
     }
-    while let Some(row) = std.page.cursor_next(mut source) {
-        let Some(other) = std.page.cursor_next(mut replayed) else {
+    while let Some(row) = page_layout.cursor_next(mut source) {
+        let Some(other) = page_layout.cursor_next(mut replayed) else {
             return false
         }
         if row.key != other.key || list.slice(row.value, start, list.len(row.value)) != list.slice(
@@ -30,7 +30,7 @@ fn replay_law_same_rows(a: Arc[std.page.Page], b: Arc[std.page.Page], collection
             }
         }
     }
-    if let Some(_) = std.page.cursor_next(mut replayed) {
+    if let Some(_) = page_layout.cursor_next(mut replayed) {
         return false
     }
     true

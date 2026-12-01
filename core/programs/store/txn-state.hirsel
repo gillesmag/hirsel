@@ -513,8 +513,8 @@ pub fn stage_chunk[Event: inert + shareable + send](mut tx: TxState[Event], take
 pub type TxCollection {
     id: u32,
     map_stamp: u64,
-    root: Arc[std.page.Page],
-    kind: std.page_descriptor.CollectionKind
+    root: Arc[page_layout.Page],
+    kind: page_descriptor.CollectionKind
 }
 
 fn cache_collection[Event: inert + shareable + send](mut tx: TxState[Event], key: Bytes) -> Result[
@@ -527,7 +527,7 @@ fn cache_collection[Event: inert + shareable + send](mut tx: TxState[Event], key
         }
     }
     let collection = {
-        let Some((root, descriptor)) = std.page.collection_entry(tx_roots(tx).collections.root,
+        let Some((root, descriptor)) = page_layout.collection_entry(tx_roots(tx).collections.root,
             list.slice(key, 0, 4)) else {
             return Error(Stale(id))
         }
@@ -540,7 +540,7 @@ fn cache_collection[Event: inert + shareable + send](mut tx: TxState[Event], key
 
 fn cached_write_height[Event: inert + shareable + send](tx: TxState[Event], held: TxCollection) ->
     u64 {
-    let child_depth: u64 = int.widen(std.page.level(std.page.image_of(held.root)))
+    let child_depth: u64 = int.widen(page_layout.level(page_layout.image_of(held.root)))
     tree_height(tx_roots(tx).collections) + child_depth + 1
 }
 
@@ -569,11 +569,11 @@ fn put_charge[Event: inert + shareable + send](mut tx: TxState[Event], key: Byte
         None => {
             let lookup: (u32, Option[head_directory.Location]) = match tx.bank {
                 Some(bank) => match head_directory.lookup(bank, held.root, held.id, inner) {
-                    Some((leaf, slot, path)) => (std.page.slot_prior(std.page.image_of(leaf), slot),
+                    Some((leaf, slot, path)) => (page_layout.slot_prior(page_layout.image_of(leaf), slot),
                         Some(path)),
                     None => (0u32, None),
                 },
-                None => (format.stored_prior(std.page.lookup(held.root, inner)), None),
+                None => (format.stored_prior(page_layout.lookup(held.root, inner)), None),
             }
             let (stored, route) = take lookup
             let price = if stored == 0 {
@@ -636,7 +636,7 @@ pub fn delete_refund[Event: inert + shareable + send](tx: TxState[Event], key: B
                 return Ok(Some(row_refund(tx, key, format.staged_bytes(raw))))
             }
             let id: u32 = list.word_be(key, 0)
-            let Some(root) = std.page.collection_child(tx_roots(tx).collections.root, list.slice(
+            let Some(root) = page_layout.collection_child(tx_roots(tx).collections.root, list.slice(
                 key, 0, 4)) else {
                 return Ok(None)
             }
@@ -644,7 +644,7 @@ pub fn delete_refund[Event: inert + shareable + send](tx: TxState[Event], key: B
                 list.len(key))) else {
                 return Ok(None)
             }
-            let prior = std.page.slot_prior(std.page.image_of(leaf), slot)
+            let prior = page_layout.slot_prior(page_layout.image_of(leaf), slot)
             let previous = capture.stored_row_charge(list.len(key), int.widen(prior - 1))
             let charge = if tx.retain_old {
                 0u64
@@ -699,10 +699,10 @@ pub fn pop_tx_view_edge(mut cached: TxView, collection: u32, prefix_key: Bytes, 
     }
     let first = cached.first
     let mut row: Option[(Bytes, Arc[Bytes])] = None
-    pages.page_result(std.page.edit_collection(mut cached.tree.root, prefix_key, first,
-        mut cached.draw, scoped fn(mut root: Arc[std.page.Page], mut draw: u64) -> Result[(),
-        std.page.Error] {
-        row = std.page.pop_edge_with_empty(mut root, empty_root, reverse, first, mut draw)?
+    pages.page_result(page_layout.edit_collection(mut cached.tree.root, prefix_key, first,
+        mut cached.draw, scoped fn(mut root: Arc[page_layout.Page], mut draw: u64) -> Result[(),
+        page_layout.Error] {
+        row = page_layout.pop_edge_with_empty(mut root, empty_root, reverse, first, mut draw)?
         Ok(())
     }))?
     match take row {
@@ -713,16 +713,16 @@ pub fn pop_tx_view_edge(mut cached: TxView, collection: u32, prefix_key: Bytes, 
 }
 
 pub fn tree_height(tree: pages.PageTree) -> u64 {
-    let height: u64 = int.widen(std.page.level(std.page.image_of(tree.root)))
+    let height: u64 = int.widen(page_layout.level(page_layout.image_of(tree.root)))
     height + 1
 }
 
 fn collection_write_height(tree: pages.PageTree, key: Bytes) -> u64 {
     let map_height = tree_height(tree)
-    let Some(root) = std.page.collection_child(tree.root, list.slice(key, 0, 4)) else {
+    let Some(root) = page_layout.collection_child(tree.root, list.slice(key, 0, 4)) else {
         return map_height
     }
-    let height: u64 = int.widen(std.page.level(std.page.image_of(root)))
+    let height: u64 = int.widen(page_layout.level(page_layout.image_of(root)))
     map_height + height + 1
 }
 
@@ -736,7 +736,7 @@ fn transaction_write_height[Event: inert + shareable + send](tx: TxState[Event],
     if pager.tiered_stopped(attempt) {
         return Error(Missed)
     }
-    let Some((edge, descriptor)) = std.page.collection_slot(tree.root, list.slice(key, 0, 4)) else {
+    let Some((edge, descriptor)) = page_layout.collection_slot(tree.root, list.slice(key, 0, 4)) else {
         return Error(Stale(list.word_be(key, 0)))
     }
     if pages.collection_descriptor(descriptor).residency == ResidentMemory {
@@ -745,7 +745,7 @@ fn transaction_write_height[Event: inert + shareable + send](tx: TxState[Event],
     pager.tiered_seek(attempt, SeekKey(types.copied(list.slice(key, 4, list.len(key)))?))
     let root = pager.tiered_point_page(attempt, tx.pins, edge, None)?
     pager.tiered_seek(attempt, SeekOperation)
-    Ok(tree_height(tree) + int.widen(std.page.level(std.page.image_of(root))) + 1)
+    Ok(tree_height(tree) + int.widen(page_layout.level(page_layout.image_of(root))) + 1)
 }
 
 pub fn transaction_row[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) -> Result[

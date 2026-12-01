@@ -30,14 +30,14 @@ fn probe_routing_key(pack: u64, row: manifest.PackIndexRow) -> Result[View[Bytes
     Ok(list.slice(row.key, 4, list.len(row.key)))
 }
 
-fn probe_tiered_path(cut: TieredPageSource, root: std.page.Slot, pack: u64,
+fn probe_tiered_path(cut: TieredPageSource, root: page_layout.Slot, pack: u64,
     row: manifest.PackIndexRow) -> Result[Option[TieredProbePath], types.Failure] waits {
     let key = probe_routing_key(pack, row)?
-    let mut edge: std.page.Slot = clone(root)
+    let mut edge: page_layout.Slot = clone(root)
     let mut expected_level: Option[u8] = None
     let mut slots: List[u64] = list.new()
     loop {
-        let (take page, matched): (Arc[std.page.Page], Option[std.page.PagePtr]) = match take edge {
+        let (take page, matched): (Arc[page_layout.Page], Option[page_layout.PagePtr]) = match take edge {
             ColdPage(ptr) => {
                 let target: format.TieredTarget = TieredPage(ptr)
                 let matched = if probe_frame_matches(pack, row, target)? {
@@ -50,8 +50,8 @@ fn probe_tiered_path(cut: TieredPageSource, root: std.page.Slot, pack: u64,
             },
             HotPage(take page) => (take page, None),
         }
-        let image = std.page.image_of(page)
-        let height = std.page.level(image)
+        let image = page_layout.image_of(page)
+        let height = page_layout.level(image)
         if let Some(wanted) = expected_level {
             if height != wanted {
                 return Error(format.disk_fault(manifest.paged_pack_path(pack)?, row.offset,
@@ -61,8 +61,8 @@ fn probe_tiered_path(cut: TieredPageSource, root: std.page.Slot, pack: u64,
         if let Some(ptr) = matched {
             return Ok(Some(TieredProbePath(target: TieredPage(ptr), slots: take slots)))
         }
-        if let Some(slot) = std.page.descend(image, key) {
-            let child = option.unwrap(std.page.child_slot(page, slot))
+        if let Some(slot) = page_layout.descend(image, key) {
+            let child = option.unwrap(page_layout.child_slot(page, slot))
             types.capacity(list.try_reserve(mut slots, 1))?
             list.push(mut slots, slot)
             edge = clone(child)
@@ -70,10 +70,10 @@ fn probe_tiered_path(cut: TieredPageSource, root: std.page.Slot, pack: u64,
             continue
         }
         if row.kind == 0x22 {
-            let (slot, found) = std.page.search(image, key)
+            let (slot, found) = page_layout.search(image, key)
             if found {
-                if let Some(BlobEdge(reference)) = std.page.owning_edge(image, slot) {
-                    if let Some(ColdBlob(ptr)) = std.page.blob_slot(page, reference.body) {
+                if let Some(BlobEdge(reference)) = page_layout.owning_edge(image, slot) {
+                    if let Some(ColdBlob(ptr)) = page_layout.blob_slot(page, reference.body) {
                         if probe_frame_matches(pack, row, TieredBlob(ptr))? {
                             let _ = fold_frame_at(cut, TieredBlob(ptr))?
                             types.capacity(list.try_reserve(mut slots, 1))?

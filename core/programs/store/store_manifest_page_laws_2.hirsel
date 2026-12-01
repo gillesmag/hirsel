@@ -34,7 +34,7 @@ fn check_paged_inventory(d: Dir) -> Result[(), Error] waits {
     let inline = validated.manifest.inline
     let manifest.ValidatedPageManifest(graph: take resolved, ..) = take validated
     let mut graph = take resolved
-    let empty_collection = std.page.empty(0, 0, Collection)
+    let empty_collection = page_layout.empty(0, 0, Collection)
     let page_nodes = failure_result_from_rep(manifest.attach_page_graph(mut graph,
         empty_collection))?
     let roots = pages.attach_page_roots(page_nodes, root_ptrs, inline, empty_collection)

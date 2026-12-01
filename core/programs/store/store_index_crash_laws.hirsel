@@ -256,7 +256,7 @@ fn d7_demote_input(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: D7Seed) -> R
         schema.by_v.id))?)?
     {
         let base = pages.holder_heads(db.holders)[0].roots.collections
-        let Some((ColdPage(_), descriptor)) = std.page.collection_slot(base.root,
+        let Some((ColdPage(_), descriptor)) = page_layout.collection_slot(base.root,
             failure_result_from_rep(catalog.prefix(schema.by_v.id))?) else {
             fail("L68: the checkpoint must store the index in a Cold leaf")
         }
@@ -306,13 +306,13 @@ fn d7_check_demoted(db: Db, schema: IndexBuildSchema, primary: u64) -> Result[()
         fail("L68: the schema cut must publish Backfilling(None)")
     }
     let tree = pages.holder_heads(db.holders)[0].roots.collections
-    let Some((HotPage(root), fields)) = std.page.collection_slot(tree.root, failure_result_from_rep(
+    let Some((HotPage(root), fields)) = page_layout.collection_slot(tree.root, failure_result_from_rep(
         catalog.prefix(schema.by_v.id))?) else {
         fail("L68: the schema cut must publish the empty index root")
     }
     let descriptor = pages.collection_descriptor(fields)
     if descriptor.residency != ResidentTiered || descriptor.rows != 0 || descriptor.row_bytes !=
-        0 || std.page.totals(root) != (0u64, 0u64) {
+        0 || page_layout.totals(root) != (0u64, 0u64) {
         fail("L68: superseded entries must not reappear in the rebuilt root")
     }
     if let Some(_) = pager.tiered_replayed_row(tree, law_read_key(schema.by_v.id, 20u64, Some(

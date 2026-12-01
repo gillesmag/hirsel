@@ -1,14 +1,14 @@
-fn l63_tiered_table_base(ptr: std.page.PagePtr) -> Result[pages.PageTree, Error] {
+fn l63_tiered_table_base(ptr: page_layout.PagePtr) -> Result[pages.PageTree, Error] {
     let mut raw = l68_collection_map_wire()
-    list.copy_from_slice(mut raw, 33, std.page.encode_ptr(ptr))
+    list.copy_from_slice(mut raw, 33, page_layout.encode_ptr(ptr))
     list.set_word_le(mut raw, 69, 2u64)
     list.set_word_le(mut raw, 77, 172u64)
-    let image = failure_result_from_rep(pages.page_result(std.page.decode(take raw,
+    let image = failure_result_from_rep(pages.page_result(page_layout.decode(take raw,
         CollectionMap)))?
-    let mut slots: List[std.page.Slot] = list.with_capacity(1)
+    let mut slots: List[page_layout.Slot] = list.with_capacity(1)
     list.push(mut slots, ColdPage(ptr))
     let mut tree = pages.new_page_tree(CollectionMap, 1024)
-    tree.root = failure_result_from_rep(pages.page_result(std.page.attach(take image, take slots,
+    tree.root = failure_result_from_rep(pages.page_result(page_layout.attach(take image, take slots,
         list.new())))?
     Ok(take tree)
 }
@@ -16,7 +16,7 @@ fn l63_tiered_table_base(ptr: std.page.PagePtr) -> Result[pages.PageTree, Error]
 @test
 fn test_l63_tiered_plan_writes_deciding_priors() -> Result[(), Error] {
     let leaf = l63_edit_leaf(1, 2, (6u64, 6u64), 40)?
-    let ptr = std.page.PagePtr(pack: 8, offset: 72, len: 59, checksum: 111, stamp: 40)
+    let ptr = page_layout.PagePtr(pack: 8, offset: 72, len: 59, checksum: 111, stamp: 40)
     let base = l63_tiered_table_base(ptr)?
     let source = arc.new(format.TieredFrame(identity: format.tiered_frame_id(TieredPage(ptr)),
         payload: TieredImage(arc.share(leaf))))
@@ -66,7 +66,7 @@ fn test_l63_tiered_plan_writes_deciding_priors() -> Result[(), Error] {
         format.word_be(wire, 82) != 3 || format.read_le(wire, 90, 4) != 0 {
         fail("L63: the encoder must use the deciding root's priors in key order")
     }
-    let Some((HotPage(ready), descriptor)) = std.page.collection_slot(plan.tree.root,
+    let Some((HotPage(ready), descriptor)) = page_layout.collection_slot(plan.tree.root,
         failure_result_from_rep(catalog.prefix(9))?) else {
         fail("L63: the plan must prepare the changed collection")
     }
@@ -74,13 +74,13 @@ fn test_l63_tiered_plan_writes_deciding_priors() -> Result[(), Error] {
         tiered_attempt_state(attempt).touched_bytes != 75 {
         fail("L63: planning changed the wrong row, charge, or pin usage")
     }
-    let Some(revised) = std.page.lookup(ready, types.key_word(2)) else {
+    let Some(revised) = page_layout.lookup(ready, types.key_word(2)) else {
         fail("L63: staged overwrite is missing")
     }
     if list.compare_bytes(revised, string.as_bytes("update")) != Equal {
         fail("L63: the staged overwrite does not match the wire edit")
     }
-    let Some((ColdPage(unchanged), _)) = std.page.collection_slot(base.root,
+    let Some((ColdPage(unchanged), _)) = page_layout.collection_slot(base.root,
         failure_result_from_rep(catalog.prefix(9))?) else {
         fail("L63: planning changed its deciding base")
     }

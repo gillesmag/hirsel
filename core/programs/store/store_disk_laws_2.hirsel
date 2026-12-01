@@ -728,7 +728,7 @@ fn law_resident_scan(db: Db) -> bool {
         manifest.pack_locations(disk_state(db).packs)))
 }
 
-fn law_empty_collection_pages() -> Result[List[Arc[std.page.Page]], Error] {
+fn law_empty_collection_pages() -> Result[List[Arc[page_layout.Page]], Error] {
     let mut tree = pages.new_page_tree(CollectionMap, 1024)
     let mut stamps = 1u64
     for id in 1u32 .. 5 {
@@ -744,15 +744,15 @@ fn law_empty_collection_pages() -> Result[List[Arc[std.page.Page]], Error] {
             return Error(Foreign)
         }
     }
-    let mut children: List[Arc[std.page.Page]] = list.with_capacity(6)
+    let mut children: List[Arc[page_layout.Page]] = list.with_capacity(6)
     for id in 1u32 .. 7 {
-        let Some((page, descriptor)) = std.page.collection_entry(tree.root, failure_result_from_rep(
+        let Some((page, descriptor)) = page_layout.collection_entry(tree.root, failure_result_from_rep(
             catalog.prefix(id))?) else {
             return Error(Foreign)
         }
-        let image = std.page.image_of(page)
-        if std.page.stamp(image) != 0 || std.page.count(image) != 0 || list.slice(descriptor, 0,
-            36) != std.page.encode_ptr(std.page.unlocated(0)) {
+        let image = page_layout.image_of(page)
+        if page_layout.stamp(image) != 0 || page_layout.count(image) != 0 || list.slice(descriptor, 0,
+            36) != page_layout.encode_ptr(page_layout.unlocated(0)) {
             return Error(Foreign)
         }
         list.push(mut children, arc.share(page))
@@ -766,7 +766,7 @@ fn law_empty_collection_resident() -> bool {
     // The fixture has dropped the map. Only the last handle to each distinct
     // allocation unwraps, so its image capacity contributes exactly once.
     while let Some(take page) = list.pop(mut pages) {
-        let image_capacity = list.capacity(std.page.payload(std.page.image_of(page)))
+        let image_capacity = list.capacity(page_layout.payload(page_layout.image_of(page)))
         if let Ok(_) = arc.try_unwrap(take page) {
             resident += image_capacity
         }
@@ -803,7 +803,7 @@ fn law_resident_name(lead: String, slot: u64) -> String {
 fn law_location_cow_charge() -> Result[bool, Error] {
     let mut installed = manifest.new_page_locations()
     for stamp in 1u64 .. 3 {
-        failure_result_from_rep(manifest.add_location(mut installed, std.page.unlocated(stamp), 0,
+        failure_result_from_rep(manifest.add_location(mut installed, page_layout.unlocated(stamp), 0,
             0, list.new()))?
     }
     let mut candidate = manifest.share_page_locations(installed)

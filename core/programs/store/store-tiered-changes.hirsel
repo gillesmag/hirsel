@@ -15,7 +15,7 @@ pub const TIERED_DIFF_BATCH: u64 = 256
 // A page edge of one side's collection tree and the suffix span [lo, hi) its
 // subtree covers there (hi None: the collection's end).
 pub type TieredDiffEdge {
-    slot: std.page.Slot,
+    slot: page_layout.Slot,
     stamp: u64,
     level: u8,
     lo: Bytes,
@@ -28,42 +28,42 @@ pub const TIERED_DIFF_UNREAD: u8 = 255
 // Edges one pager attempt expands.
 pub const TIERED_DIFF_EXPAND: u64 = 16
 
-pub fn tiered_slot_stamp(slot: std.page.Slot) -> u64 {
+pub fn tiered_slot_stamp(slot: page_layout.Slot) -> u64 {
     match slot {
-        HotPage(page) => std.page.stamp(std.page.image_of(page)),
+        HotPage(page) => page_layout.stamp(page_layout.image_of(page)),
         ColdPage(ptr) => ptr.stamp,
     }
 }
 
 pub fn tiered_diff_root(tree: pages.PageTree, key: Bytes) -> List[TieredDiffEdge] {
     let mut edges: List[TieredDiffEdge] = list.new()
-    let (edge, _) = option.unwrap(std.page.collection_slot(tree.root, key))
-    let slot: std.page.Slot = clone(edge)
+    let (edge, _) = option.unwrap(page_layout.collection_slot(tree.root, key))
+    let slot: page_layout.Slot = clone(edge)
     let stamp = tiered_slot_stamp(slot)
     list.push(mut edges, TieredDiffEdge(slot: take slot, stamp, level: TIERED_DIFF_UNREAD,
         lo: list.new(), hi: None))
     take edges
 }
 
-pub fn tiered_diff_children(edge: TieredDiffEdge, page: Arc[std.page.Page], mut out: List[
+pub fn tiered_diff_children(edge: TieredDiffEdge, page: Arc[page_layout.Page], mut out: List[
     TieredDiffEdge]) -> Result[(), types.Failure] {
-    let image = std.page.image_of(page)
-    let height = std.page.level(image)
+    let image = page_layout.image_of(page)
+    let height = page_layout.level(image)
     if height == 0 {
         list.push(mut out, TieredDiffEdge(slot: clone(edge.slot), stamp: edge.stamp, level: 0,
             lo: types.copied(edge.lo)?, hi: clone(edge.hi)))
         return Ok(())
     }
-    let n = std.page.count(image)
+    let n = page_layout.count(image)
     for at in 0u64 .. n {
-        let child: std.page.Slot = clone(option.unwrap(std.page.child_slot(page, at)))
+        let child: page_layout.Slot = clone(option.unwrap(page_layout.child_slot(page, at)))
         let lo = if at == 0 {
             types.copied(edge.lo)?
         } else {
-            option.unwrap(std.page.key_at(image, at))
+            option.unwrap(page_layout.key_at(image, at))
         }
         let hi = if at + 1 < n {
-            std.page.key_at(image, at + 1)
+            page_layout.key_at(image, at + 1)
         } else {
             clone(edge.hi)
         }

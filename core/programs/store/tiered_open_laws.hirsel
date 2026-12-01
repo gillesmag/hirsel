@@ -106,7 +106,7 @@ fn test_l68_cut_emits_hot_tiered_write(d: Dir, c: Clock, r: Random, tasks: Tasks
     }
     let id = failure_result_from_rep(catalog.prefix(rows.id))?
     let memory_leaf = {
-        let Some((here, _)) = std.page.collection_entry(pages.holder_heads(
+        let Some((here, _)) = page_layout.collection_entry(pages.holder_heads(
             db.holders)[0u64].roots.collections.root, id) else {
             fail("L68: the fixture has no collection")
         }
@@ -122,9 +122,9 @@ fn test_l68_cut_emits_hot_tiered_write(d: Dir, c: Clock, r: Random, tasks: Tasks
     l62_prepare_snapshot_pages(mut db, d, rows.id, pack_seq)?
     let _ = cut_install(mut db, NoHolderChange)?
     // put(3, 31): the same-width value keeps the descriptor's totals.
-    let image = std.page.image_of(memory_leaf)
-    let row_key = option.unwrap(std.page.key_at(image, 1))
-    let mut written: Bytes = clone(option.unwrap(std.page.value_at(memory_leaf, 1)))
+    let image = page_layout.image_of(memory_leaf)
+    let row_key = option.unwrap(page_layout.key_at(image, 1))
+    let mut written: Bytes = clone(option.unwrap(page_layout.value_at(memory_leaf, 1)))
     let mut changed = 0u64
     for at in 0u64 .. list.len(written) {
         if written[at] == 30u8 {
@@ -138,10 +138,10 @@ fn test_l68_cut_emits_hot_tiered_write(d: Dir, c: Clock, r: Random, tasks: Tasks
     let mut hot = arc.share(memory_leaf)
     let mut draw = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?
     let first = draw
-    failure_result_from_rep(pages.page_result(std.page.insert(mut hot, row_key, take written, None,
+    failure_result_from_rep(pages.page_result(page_layout.insert(mut hot, row_key, take written, None,
         1024, first, mut draw)))?
     let mut tree = pages.share_page_tree(pages.holder_heads(db.holders)[0u64].roots.collections)
-    failure_result_from_rep(pages.page_result(std.page.install_tiered_root(mut tree.root, id,
+    failure_result_from_rep(pages.page_result(page_layout.install_tiered_root(mut tree.root, id,
         HotPage(arc.share(hot)), mut draw)))?
     pages.set_head_collection(mut db.holders, 0u64, take tree)
     pages.set_next_node(mut db.holders, draw - 1)

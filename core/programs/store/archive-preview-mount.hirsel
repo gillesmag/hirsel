@@ -1,11 +1,11 @@
 fn read_preview_list(source: pager.PreviewRead, m: manifest.PageManifest, parent: types.StoreKey,
-    ptr: std.page.PagePtr, kind: manifest.ListKind, mut lists: manifest.ListedPages) -> Result[(),
+    ptr: page_layout.PagePtr, kind: manifest.ListKind, mut lists: manifest.ListedPages) -> Result[(),
     Error] waits {
     let mut previous: Option[u64] = None
     let mut unused = ()
     failure_result_from_rep(manifest.read_page_list(mut unused, parent, m, ptr, None, kind,
         mut previous, mut lists, scoped fn(mut _unit: (), id: types.StoreKey,
-        p: std.page.PagePtr) -> Result[(String, std.page.Image), types.Failure] waits {
+        p: page_layout.PagePtr) -> Result[(String, page_layout.Image), types.Failure] waits {
         let row = pager.preview_pack_ref(source, p.pack)?
         let path = pager.preview_pack_key(source, p.pack, row)?
         let width: u64 = int.widen(p.len)

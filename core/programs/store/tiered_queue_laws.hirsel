@@ -32,21 +32,21 @@ fn l87_cold_log_padded(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, ap
     let id = failure_result_from_rep(catalog.prefix(events.binding.id))?
     let mut tree = pages.share_page_tree(pages.holder_heads(db.holders)[0u64].roots.collections)
     let (take root, take descriptor) = {
-        let Some((here, before)) = std.page.collection_entry(tree.root, id) else {
+        let Some((here, before)) = page_layout.collection_entry(tree.root, id) else {
             fail("L87: the fixture has no Log")
         }
         let limits = pager.descriptor_bounds(before)
         (arc.share(here), failure_result_from_rep(pages.log_record(here, limits.first, limits.next,
             ResidentTiered))?)
     }
-    if std.page.level(std.page.image_of(root)) == 0 {
+    if page_layout.level(page_layout.image_of(root)) == 0 {
         fail("L87: the fixture Log must span more than one leaf")
     }
     let mut draw = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?
     let first = draw
-    failure_result_from_rep(pages.page_result(std.page.insert(mut tree.root, id, descriptor, Some(
+    failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, id, descriptor, Some(
         arc.share(root)), tree.inline, first, mut draw)))?
-    failure_result_from_rep(pages.page_result(std.page.install_tiered_root(mut tree.root, id,
+    failure_result_from_rep(pages.page_result(page_layout.install_tiered_root(mut tree.root, id,
         HotPage(take root), mut draw)))?
     pages.set_head_collection(mut db.holders, 0u64, take tree)
     pages.set_next_node(mut db.holders, draw - 1)
@@ -57,9 +57,9 @@ fn l87_cold_log_padded(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, ap
 
 // The Cold root's first child, read from its class-3 pack: the leaf a floor
 // past that child's last row detaches, and the floor that does it.
-fn l87_first_leaf(d: Dir, db: Db, collection: u32) -> Result[(std.page.PagePtr, u64), Error] waits {
+fn l87_first_leaf(d: Dir, db: Db, collection: u32) -> Result[(page_layout.PagePtr, u64), Error] waits {
     let id = failure_result_from_rep(catalog.prefix(collection))?
-    let Some((ColdPage(root), _)) = std.page.collection_slot(pages.holder_heads(
+    let Some((ColdPage(root), _)) = page_layout.collection_slot(pages.holder_heads(
         db.holders)[0u64].roots.collections.root, id) else {
         fail("L87: the cut must leave the Log root Cold")
     }
@@ -69,10 +69,10 @@ fn l87_first_leaf(d: Dir, db: Db, collection: u32) -> Result[(std.page.PagePtr, 
         TieredPage(root), wire, 0, failure_result_from_rep(catalog.stamp_after(
         pages.holder_next_node(db.holders)))?))?
     let page = manifest.fold_page(frame)
-    let Some(ColdPage(leaf)) = std.page.child_slot(page, 0) else {
+    let Some(ColdPage(leaf)) = page_layout.child_slot(page, 0) else {
         fail("L87: the root's first child is a Cold leaf")
     }
-    let Some(separator) = std.page.key_at(std.page.image_of(page), 1) else {
+    let Some(separator) = page_layout.key_at(page_layout.image_of(page), 1) else {
         fail("L87: the root has a second child")
     }
     let following: u64 = list.word_be(separator, 0)
@@ -82,15 +82,15 @@ fn l87_first_leaf(d: Dir, db: Db, collection: u32) -> Result[(std.page.PagePtr, 
 fn l87_queue(db: Db) -> Result[List[(u64, manifest.DeferredFree)], Error] {
     let lists = manifest.pack_lists(disk_state(db).packs)
     let mut rows: List[(u64, manifest.DeferredFree)] = list.new()
-    let mut cursor = std.page.cursor_open(arc.share(lists.deferred), None, true, false)
-    while let Some(row) = std.page.cursor_next(mut cursor) {
+    let mut cursor = page_layout.cursor_open(arc.share(lists.deferred), None, true, false)
+    while let Some(row) = page_layout.cursor_next(mut cursor) {
         let seq: u64 = list.word_be(row.key, 0)
         let owner: u32 = list.word_le(row.value, 1)
         let target: format.TieredTarget = if row.value[0u64] == 0 {
-            TieredPage(std.page.decode_ptr(list.slice(row.value, 5, 41)) ?=> |_| Missing(
+            TieredPage(page_layout.decode_ptr(list.slice(row.value, 5, 41)) ?=> |_| Missing(
                 "L87 queued Page row"))
         } else {
-            TieredBlob(std.page.decode_ref(list.slice(row.value, 5, 47)) ?=> |_| Missing(
+            TieredBlob(page_layout.decode_ref(list.slice(row.value, 5, 47)) ?=> |_| Missing(
                 "L87 queued Blob row"))
         }
         list.push(mut rows, (seq, manifest.DeferredFree(branch_id: owner, target: take target)))
@@ -128,7 +128,7 @@ fn drain_directory(d: Dir, mut db: Db) -> Result[List[u64], Error] waits {
         // A cut can replace the retirement-list pack at the same footprint.
         let current = drain_pack_sizes(d)?
         let page_ptrs = disk_state(db).packs
-        let (queued, _) = std.page.totals(manifest.pack_lists(page_ptrs).deferred)
+        let (queued, _) = page_layout.totals(manifest.pack_lists(page_ptrs).deferred)
         if current == previous && queued == 0 && map.len(pager.disk_compaction(disk_state(
             db).tiered).probes) == 0 {
             return Ok(take current)
@@ -150,7 +150,7 @@ fn test_directory_drain_to_baseline(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     let before = snapshot(loaded)
     let (held, _) = fork(mut loaded, "retained", before)?
     let _ = checkpoint(mut loaded)?
-    let (lineage_rows, _) = std.page.totals(manifest.pack_lists(disk_state(loaded).packs).lineage)
+    let (lineage_rows, _) = page_layout.totals(manifest.pack_lists(disk_state(loaded).packs).lineage)
     if lineage_rows == 0 {
         fail("drain fixture did not publish lineage")
     }
@@ -162,7 +162,7 @@ fn test_directory_drain_to_baseline(d: Dir, c: Clock, r: Random, tasks: Tasks) -
         fail("drain fixture did not trim its rows")
     }
     let _ = delete_branch(mut loaded, held)?
-    let (queued, _) = std.page.totals(manifest.pack_lists(disk_state(loaded).packs).deferred)
+    let (queued, _) = page_layout.totals(manifest.pack_lists(disk_state(loaded).packs).deferred)
     if queued == 0 {
         fail("drain fixture did not publish deferred frees")
     }
@@ -329,12 +329,12 @@ fn test_l87_live_trims_queue_detached_subtrees(d: Dir, c: Clock, r: Random, task
     }
     let _ = checkpoint(mut db)?
     let id = failure_result_from_rep(catalog.prefix(collection))?
-    let root = match std.page.collection_slot(pages.holder_heads(
+    let root = match page_layout.collection_slot(pages.holder_heads(
         db.holders)[0u64].roots.collections.root, id) {
         Some((ColdPage(located), _)) => located,
         _ => fail("L87: the cut leaves the trimmed Log root Cold"),
     }
-    let mut detached: List[std.page.PagePtr] = list.new()
+    let mut detached: List[page_layout.PagePtr] = list.new()
     list.push(mut detached, root)
     {
         let path = failure_result_from_rep(manifest.paged_pack_path(root.pack))?
@@ -343,12 +343,12 @@ fn test_l87_live_trims_queue_detached_subtrees(d: Dir, c: Clock, r: Random, task
             db.store), TieredPage(root), wire, 0, failure_result_from_rep(catalog.stamp_after(
             pages.holder_next_node(db.holders)))?))?
         let page = manifest.fold_page(frame)
-        let image = std.page.image_of(page)
-        if std.page.level(image) != 1 || std.page.count(image) < 3 {
+        let image = page_layout.image_of(page)
+        if page_layout.level(image) != 1 || page_layout.count(image) < 3 {
             fail("L87: the trimmed root keeps at least three Cold leaves")
         }
-        for slot in 0u64 .. std.page.count(image) {
-            let Some(ColdPage(child)) = std.page.child_slot(page, slot) else {
+        for slot in 0u64 .. page_layout.count(image) {
+            let Some(ColdPage(child)) = page_layout.child_slot(page, slot) else {
                 fail("L87: the cut leaves every leaf Cold")
             }
             list.push(mut detached, child)
@@ -362,7 +362,7 @@ fn test_l87_live_trims_queue_detached_subtrees(d: Dir, c: Clock, r: Random, task
     })? else {
         fail("L87: the whole-Log trim commits")
     }
-    let mut dropped: List[std.page.PagePtr] = list.new()
+    let mut dropped: List[page_layout.PagePtr] = list.new()
     let mut lost = 0u64
     for frames in pager.dirty_cut(disk_state(db).tiered).replaced {
         for frame in frames.frames {
@@ -455,8 +455,8 @@ fn test_l87_cuts_drain_queued_pages(d: Dir, c: Clock, r: Random, tasks: Tasks) -
     let mut db = open(tasks, d, c, r, writer_opening(Directory, 2147483648, settings))?
     let mut before_trim = Some(snapshot(db))
     let root = l69_cold_root(db, events.binding.id)?
-    let mut page_ptrs: List[std.page.PagePtr] = list.new()
-    let mut blobs: List[(std.page.PagePtr, std.page.BlobRef)] = list.new()
+    let mut page_ptrs: List[page_layout.PagePtr] = list.new()
+    let mut blobs: List[(page_layout.PagePtr, page_layout.BlobRef)] = list.new()
     list.push(mut page_ptrs, root)
     let mut walk = 0u64
     while walk < list.len(page_ptrs) {
@@ -468,9 +468,9 @@ fn test_l87_cuts_drain_queued_pages(d: Dir, c: Clock, r: Random, tasks: Tasks) -
             db.store), TieredPage(ptr), wire, 0, failure_result_from_rep(catalog.stamp_after(
             pages.holder_next_node(db.holders)))?))?
         let page = manifest.fold_page(frame)
-        let image = std.page.image_of(page)
-        for slot in 0u64 .. std.page.count(image) {
-            match std.page.owning_edge(image, slot) {
+        let image = page_layout.image_of(page)
+        for slot in 0u64 .. page_layout.count(image) {
+            match page_layout.owning_edge(image, slot) {
                 Some(PageEdge(child)) => list.push(mut page_ptrs, child),
                 Some(BlobEdge(body)) => list.push(mut blobs, (ptr, body)),
                 None => fail("L87: every fixture row is a blob"),
@@ -609,9 +609,9 @@ fn test_l87_cuts_drain_queued_pages(d: Dir, c: Clock, r: Random, tasks: Tasks) -
 @test
 fn test_l70_dirty_admission() -> Result[(), ()] {
     let mut dirty = pager.clean_tiered_cut()
-    let one = std.page.PagePtr(pack: 12, offset: 72, len: 72, checksum: 102, stamp: 2)
-    let two = std.page.BlobRef(stamp: 1, len: 1025, checksum: 101, pack: 11, offset: 72, body: 0)
-    let three = std.page.PagePtr(pack: 12, offset: 160, len: 80, checksum: 103, stamp: 3)
+    let one = page_layout.PagePtr(pack: 12, offset: 72, len: 72, checksum: 102, stamp: 2)
+    let two = page_layout.BlobRef(stamp: 1, len: 1025, checksum: 101, pack: 11, offset: 72, body: 0)
+    let three = page_layout.PagePtr(pack: 12, offset: 160, len: 80, checksum: 103, stamp: 3)
     let mut edited: List[manifest.ReplacedFrame] = list.new()
     list.push(mut edited, manifest.replaced_page(one))
     list.push(mut edited, manifest.replaced_blob(two))
@@ -626,7 +626,7 @@ fn test_l70_dirty_admission() -> Result[(), ()] {
     // 2 × 24 + 3 × 48 = 192.
     let mut blobs: List[format.TieredTarget] = list.new()
     list.push(mut blobs, TieredBlob(two))
-    list.push(mut blobs, TieredBlob(std.page.BlobRef(stamp: 4, len: 900, checksum: 104, pack: 11,
+    list.push(mut blobs, TieredBlob(page_layout.BlobRef(stamp: 4, len: 900, checksum: 104, pack: 11,
         offset: 1120, body: 0)))
     let second = pager.TieredFreed(replaced: list.new(), dropped: take blobs)
     if let Error(_) = failure_result_from_rep(pager.reserve_tiered_commit(mut dirty, second, 200)) {
@@ -660,8 +660,8 @@ fn test_l70_dirty_admission() -> Result[(), ()] {
     Ok(())
 }
 
-fn l87_snapshot_root(s: Snapshot, collection: u32) -> Result[std.page.PagePtr, Error] {
-    match std.page.collection_slot(s.roots.collections.root, failure_result_from_rep(catalog.prefix(
+fn l87_snapshot_root(s: Snapshot, collection: u32) -> Result[page_layout.PagePtr, Error] {
+    match page_layout.collection_slot(s.roots.collections.root, failure_result_from_rep(catalog.prefix(
         collection))?) {
         Some((ColdPage(located), _)) => Ok(located),
         _ => fail("L87 (e2): a cut leaves every published root Cold"),
@@ -669,7 +669,7 @@ fn l87_snapshot_root(s: Snapshot, collection: u32) -> Result[std.page.PagePtr, E
 }
 
 // The class-3 frames a root reaches outside pack `old`, and their payload.
-fn l87_fresh_frames(d: Dir, db: Db, root: std.page.PagePtr, old: u64) -> Result[(u64, u64),
+fn l87_fresh_frames(d: Dir, db: Db, root: page_layout.PagePtr, old: u64) -> Result[(u64, u64),
     Error] waits {
     let walk = compact_walk_from(d, db, root)?
     let mut fresh_pack = 0u64

@@ -493,8 +493,8 @@ fn current_manifest_vector_law() -> Result[(), Error] {
     m.prev_first = 3
     m.account_memory = 37
     m.account_tiered = 83
-    m.lineage = std.page.PagePtr(pack: 3, offset: 80, len: 111, checksum: 12, stamp: 41)
-    m.deferred_frees = std.page.PagePtr(pack: 4, offset: 90, len: 112, checksum: 13, stamp: 42)
+    m.lineage = page_layout.PagePtr(pack: 3, offset: 80, len: 111, checksum: 12, stamp: 41)
+    m.deferred_frees = page_layout.PagePtr(pack: 4, offset: 90, len: 112, checksum: 13, stamp: 42)
     m.deferred_next = 55
     m.sweep = manifest.SweepCursor(position: 88, epoch: 99, digest: 101)
     let roots: pages.LocatedRoots = clone(m.branches[0].roots)
@@ -597,8 +597,8 @@ fn format14_index_law() -> Result[(), Error] {
     list.append(mut key, string.as_bytes("ax"))
     let mut other = failure_result_from_rep(types.copied(key))?
     let _ = list.set(mut other, 5, 121u8)
-    let first = std.page.BlobRef(stamp: 17, len: 1025, checksum: 0, pack: 6, offset: 72, body: 0)
-    let second = std.page.BlobRef(stamp: 19, len: 65, checksum: 0, pack: 6, offset: 1121, body: 1)
+    let first = page_layout.BlobRef(stamp: 17, len: 1025, checksum: 0, pack: 6, offset: 72, body: 0)
+    let second = page_layout.BlobRef(stamp: 19, len: 65, checksum: 0, pack: 6, offset: 1121, body: 1)
     let mut rows: List[manifest.PackIndexRow] = list.new()
     list.push(mut rows, manifest.blob_index_row(first, 7, failure_result_from_rep(types.copied(
         key))?))
@@ -612,7 +612,7 @@ fn format14_index_law() -> Result[(), Error] {
     }
     let second_at = list.len(out)
     let mut remaining: List[manifest.PackIndexRow] = list.new()
-    let third = std.page.BlobRef(stamp: 21, len: 4, checksum: 0, pack: 6, offset: 1210, body: 2)
+    let third = page_layout.BlobRef(stamp: 21, len: 4, checksum: 0, pack: 6, offset: 1210, body: 2)
     list.push(mut remaining, manifest.blob_index_row(third, 7, failure_result_from_rep(types.copied(
         key))?))
     failure_result_from_rep(manifest.append_pack_index_frame(mut out, ctx, at, remaining, 0, 1,
@@ -648,7 +648,7 @@ fn format14_index_law() -> Result[(), Error] {
         return Error(Foreign)
     }
     let page_ctx = format.DiskContext(store: store_key_to_rep(id), role: 3, seq: 7)
-    let ptr = std.page.PagePtr(pack: 7, offset: 72, len: 47, checksum: 0, stamp: 23)
+    let ptr = page_layout.PagePtr(pack: 7, offset: 72, len: 47, checksum: 0, stamp: 23)
     let mut page_key: Bytes = list.new()
     list.put_word_be(mut page_key, 9u32)
     list.push(mut page_key, 122u8)

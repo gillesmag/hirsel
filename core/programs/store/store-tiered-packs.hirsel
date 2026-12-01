@@ -9,14 +9,14 @@ type TieredPackDraft {
     live: u64
 }
 
-pub fn tiered_page_index_key(collection: u32, image: std.page.Image) -> Result[Bytes,
+pub fn tiered_page_index_key(collection: u32, image: page_layout.Image) -> Result[Bytes,
     types.Failure] {
-    let slot = if std.page.level(image) == 0 {
+    let slot = if page_layout.level(image) == 0 {
         0u64
     } else {
         1u64
     }
-    if let Some(suffix) = std.page.key_at(image, slot) {
+    if let Some(suffix) = page_layout.key_at(image, slot) {
         return catalog.logical_key(collection, suffix)
     }
     catalog.prefix(collection)
@@ -60,8 +60,8 @@ fn tiered_frame_extent(bytes_written: u64, index_room: u64, size: u64, key_size:
 }
 
 pub fn add_tiered_pack_frame(mut draft: TieredPackDraft, frame: manifest.PackFrame, collection: u32,
-    key: Bytes, locate: scoped[view] fn(u64) -> std.page.PagePtr) -> Result[Option[
-    std.page.PagePtr], types.Failure] {
+    key: Bytes, locate: scoped[view] fn(u64) -> page_layout.PagePtr) -> Result[Option[
+    page_layout.PagePtr], types.Failure] {
     let (class, kind): (u8, u8) = match frame.body {
         PageBody(_) => (3, 0x21),
         BlobBody(_) => (4, 0x22),
@@ -122,7 +122,7 @@ pub fn seal_direct_chunk(id: types.StoreKey, seq: u64, stamp: u64, epoch: u64, a
         body)))
     let collection: u32 = list.word_be(key, 0)
     let Some(ptr) = add_tiered_pack_frame(mut draft, frame, collection, key, fn(_stamp: u64) ->
-        std.page.PagePtr {
+        page_layout.PagePtr {
         fail("store: a BLOB has no child locations")
     })? else {
         fail("store: a fresh pack accepts its first frame")

@@ -90,10 +90,10 @@ fn walk_directory_preview(d: Dir, id: StoreId, take page_record: manifest.PageMa
             allow_tiered: allow_tiered), queued.target))?
     }
     let (take resolved_graph, take cold_roots, take pending) = disk_allocation(scoped fn() ->
-        Result[(manifest.PageGraph, List[std.page.PagePtr], List[std.page.BlobRef]), Error] {
+        Result[(manifest.PageGraph, List[page_layout.PagePtr], List[page_layout.BlobRef]), Error] {
         let mut candidate: manifest.PageGraph = clone(lists.live_graph)
-        let mut needed: List[std.page.BlobRef] = list.new()
-        let mut collected: List[std.page.PagePtr] = list.new()
+        let mut needed: List[page_layout.BlobRef] = list.new()
+        let mut collected: List[page_layout.PagePtr] = list.new()
         let inventory = manifest.RecoveryInventory(packs: view lists.packs,
             next_stamp: page_record.next_stamp, allow_tiered: allow_tiered)
         for item in page_record.branches {

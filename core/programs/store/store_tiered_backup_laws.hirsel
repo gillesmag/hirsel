@@ -472,7 +472,7 @@ fn l96_find_bytes(haystack: Bytes, needle: Bytes) -> Option[u64] {
 // Re-seals the class-0 CollectionMap frame and updates MANIFEST so the class-0
 // pack and MANIFEST are completely valid, while the incoming Cold PagePtr
 // mismatches the internally consistent class-3 frame (either checksum or stamp).
-fn l96_corrupt_cold_incoming_ptr(dir: Dir, id: StoreId, target_ptr: std.page.PagePtr,
+fn l96_corrupt_cold_incoming_ptr(dir: Dir, id: StoreId, target_ptr: page_layout.PagePtr,
     mutate_stamp: bool) -> Result[(), Error] waits {
     let raw_manifest = failure_result_from_rep(manifest.read_page_manifest_bytes(dir))?
     let (_, page_record) = disk_read_page_manifest("MANIFEST", raw_manifest)?
@@ -482,7 +482,7 @@ fn l96_corrupt_cold_incoming_ptr(dir: Dir, id: StoreId, target_ptr: std.page.Pag
     let width: u64 = int.widen(col_ptr.len)
     let mut page_payload = failure_result_from_rep(types.copied(list.slice(pack_raw,
         col_ptr.offset + 16, col_ptr.offset + 16 + width)))?
-    let needle = std.page.encode_ptr(target_ptr)
+    let needle = page_layout.encode_ptr(target_ptr)
     let Some(at) = l96_find_bytes(page_payload, needle) else {
         fail("L96 (d): could not locate Cold PagePtr inside CollectionMap page")
     }
@@ -492,7 +492,7 @@ fn l96_corrupt_cold_incoming_ptr(dir: Dir, id: StoreId, target_ptr: std.page.Pag
     } else {
         broken.checksum = target_ptr.checksum ^ 1u64
     }
-    let patched = std.page.encode_ptr(broken)
+    let patched = page_layout.encode_ptr(broken)
     list.copy_from_slice(mut page_payload, at, patched)
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: 3, seq: col_ptr.pack)
     let resealed = failure_result_from_rep(types.capacity(format.disk_seal(ctx, col_ptr.offset,
@@ -501,8 +501,8 @@ fn l96_corrupt_cold_incoming_ptr(dir: Dir, id: StoreId, target_ptr: std.page.Pag
     failure_result_from_rep(manifest.disk_write_synced(dir, col_path, pack_raw))?
     let mut updated_col = col_ptr
     updated_col.checksum = std.check.xxh3(page_payload, 0, list.len(page_payload))
-    let old_col_bytes = std.page.encode_ptr(col_ptr)
-    let new_col_bytes = std.page.encode_ptr(updated_col)
+    let old_col_bytes = page_layout.encode_ptr(col_ptr)
+    let new_col_bytes = page_layout.encode_ptr(updated_col)
     let Some(m_at) = l96_find_bytes(raw_manifest, old_col_bytes) else {
         fail("L96 (d): could not locate CollectionMap pointer in MANIFEST")
     }
@@ -563,12 +563,12 @@ fn test_l96_f_cold_walk_allocation(d: Dir) -> Result[(), Error] waits {
     for stamp in 1u64 .. frame_total + 1 {
         let frame = manifest.PackFrame(stamp: stamp, size: 12, body: BlobBody(arc.share(body)))
         let Some(ptr) = failure_result_from_rep(pager.add_tiered_pack_frame(mut draft, frame, 1,
-            b"key", scoped fn(_stamp: u64) -> std.page.PagePtr {
+            b"key", scoped fn(_stamp: u64) -> page_layout.PagePtr {
             fail("L96 (f): a BLOB cannot have a child")
         }))? else {
             fail("L96 (f): fixture did not fit one pack")
         }
-        let reference = std.page.BlobRef(stamp: stamp, len: 4, checksum: ptr.checksum, pack: seq,
+        let reference = page_layout.BlobRef(stamp: stamp, len: 4, checksum: ptr.checksum, pack: seq,
             offset: ptr.offset, body: 0)
         list.push(mut deferred, manifest.DeferredFree(branch_id: 0, target: TieredBlob(reference)))
     }
@@ -579,7 +579,7 @@ fn test_l96_f_cold_walk_allocation(d: Dir) -> Result[(), Error] waits {
     failure_result_from_rep(manifest.disk_write_synced(d, path, raw))?
     let mut packs: Map[u64, pages.PagePack] = map.new()
     map.insert(mut packs, seq, pack)
-    let mut stamps: Map[u64, std.page.PagePtr] = map.new()
+    let mut stamps: Map[u64, page_layout.PagePtr] = map.new()
     map.reserve(mut stamps, frame_total)
     let next_stamp = frame_total + 1
     // AP21's stamp storage is pre-funded. Under charge-v1 the reached list
@@ -597,7 +597,7 @@ fn test_l96_f_cold_walk_allocation(d: Dir) -> Result[(), Error] waits {
     if map.len(stamps) != frame_total {
         fail("L96 (f): the walk did not reach all BLOBs")
     }
-    let mut short_stamps: Map[u64, std.page.PagePtr] = map.new()
+    let mut short_stamps: Map[u64, page_layout.PagePtr] = map.new()
     map.reserve(mut short_stamps, frame_total)
     match (bound bytes 5120 {
         pager.walk_cold_reachable(d, id, packs, next_stamp, 0, list.new(), deferred,

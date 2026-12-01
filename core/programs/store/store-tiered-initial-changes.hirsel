@@ -3,14 +3,14 @@ fn tiered_initial_changes(attempt: core.Cell[pager.TieredTouchSet], visible: Map
     limits: Limits) -> Result[ChangePage, Error] {
     let mut out = change_output(Some(limits))
     let beginning = list.slice(low, 0, order.min(4, list.len(low)))
-    let mut collections = std.page.cursor_open(data.root, Some(failure_result_from_rep(types.copied(
+    let mut collections = page_layout.cursor_open(data.root, Some(failure_result_from_rep(types.copied(
         beginning))?), true, false)
     let no_prefix: Bytes = list.new()
-    while let Some((take id, _)) = std.page.cursor_next_key(mut collections, no_prefix) {
+    while let Some((take id, _)) = page_layout.cursor_next_key(mut collections, no_prefix) {
         if id >= high {
             break
         }
-        let (edge, descriptor) = option.unwrap(std.page.collection_slot(data.root, id))
+        let (edge, descriptor) = option.unwrap(page_layout.collection_slot(data.root, id))
         if pages.collection_descriptor(descriptor).kind == LogCollection && low <= id {
             if !admit_change(mut out, id, 4)? {
                 break

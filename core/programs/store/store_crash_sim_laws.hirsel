@@ -1358,12 +1358,12 @@ fn twin_files(dir: Dir) -> Result[Map[String, Bytes], String] waits {
 fn twin_walked(head: pages.Head, id: u32, k: u64) -> bool {
     let key = types.key_word(k)
     let prefix = result.unwrap(catalog.prefix(id))
-    let Some((HotPage(root), 0)) = std.page.collection_residency(head.roots.collections.root,
+    let Some((HotPage(root), 0)) = page_layout.collection_residency(head.roots.collections.root,
         prefix) else {
         return false
     }
     if let Some((leaf, slot, location)) = head_directory.lookup(head.bank, root, id, key) {
-        if location.walked && std.page.value_at(leaf, slot) != std.page.lookup(root, key) {
+        if location.walked && page_layout.value_at(leaf, slot) != page_layout.lookup(root, key) {
             fail("S4 throughput: stale binding returned a different row from the current head")
         }
         return location.walked

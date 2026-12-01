@@ -17,7 +17,7 @@ fn candidate_for_admission[R, A](mut db: Db, i: u64, mut draft: Ran[R, A]) -> Re
         return Ok(())
     }
     let mut plan = take inline_plan
-    draft.keep_slots = std.page.inline_preserves_slots(plan.data)
+    draft.keep_slots = page_layout.inline_preserves_slots(plan.data)
     failure_result_from_rep(types.capacity(txn.reserve_inline_tree(mut roots.collections,
         mut plan.data)))?
     failure_result_from_rep(types.capacity(txn.reserve_stream_pages(mut roots.streams,
@@ -32,7 +32,7 @@ fn prepare_draft_directory[R, A](mut db: Db, i: u64, mut draft: Ran[R, A], match
     Result[(), Error] {
     // Inserts change directory slots even when the row fits in the existing leaf.
     let insert = match draft.inline_plan {
-        Some(plan) => !std.page.inline_preserves_slots(plan.data),
+        Some(plan) => !page_layout.inline_preserves_slots(plan.data),
         None => false,
     }
     if insert {

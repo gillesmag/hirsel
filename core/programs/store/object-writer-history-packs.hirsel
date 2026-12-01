@@ -91,21 +91,21 @@ pub fn validate_bucket_preview(mut client: std.object.Client, locator: history.H
     let mut final_item: Option[u64] = None
     manifest.read_page_list(mut client, id, page_record, page_record.pack_root, None, PackList,
         mut final_item, mut lists, scoped fn(mut reader_client: std.object.Client,
-        store_id: types.StoreKey, ptr: std.page.PagePtr) -> Result[(String, std.page.Image),
+        store_id: types.StoreKey, ptr: page_layout.PagePtr) -> Result[(String, page_layout.Image),
         types.Failure] waits {
         history.history_list_page(mut reader_client, locator, deadline, cache, store_id, ptr)
     })?
     final_item = None
     manifest.read_page_list(mut client, id, page_record, page_record.deferred_frees, None,
         DeferredList, mut final_item, mut lists, scoped fn(mut reader_client: std.object.Client,
-        store_id: types.StoreKey, ptr: std.page.PagePtr) -> Result[(String, std.page.Image),
+        store_id: types.StoreKey, ptr: page_layout.PagePtr) -> Result[(String, page_layout.Image),
         types.Failure] waits {
         history.history_list_page(mut reader_client, locator, deadline, cache, store_id, ptr)
     })?
     final_item = None
     manifest.read_page_list(mut client, id, page_record, page_record.lineage, None, LineageList,
         mut final_item, mut lists, scoped fn(mut reader_client: std.object.Client,
-        store_id: types.StoreKey, ptr: std.page.PagePtr) -> Result[(String, std.page.Image),
+        store_id: types.StoreKey, ptr: page_layout.PagePtr) -> Result[(String, page_layout.Image),
         types.Failure] waits {
         history.history_list_page(mut reader_client, locator, deadline, cache, store_id, ptr)
     })?

@@ -240,11 +240,11 @@ pub fn tiered_pager_point(mut input: pager.TieredPagerInput, mut private_cache: 
         let Some(page) = pager.tiered_delivered_leaf(found[path][depth - 1]) else {
             continue
         }
-        let (slot, hit) = std.page.search(std.page.image_of(page), pager.tiered_demand_key(demand,
+        let (slot, hit) = page_layout.search(page_layout.image_of(page), pager.tiered_demand_key(demand,
             path))
         let read_now = match values {
             ValuesAt => hit,
-            _ => slot < std.page.count(std.page.image_of(page)),
+            _ => slot < page_layout.count(page_layout.image_of(page)),
         }
         if read_now {
             if let Some(take value) = pager.tiered_cold_value(page, slot) {

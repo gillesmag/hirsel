@@ -1,7 +1,7 @@
 // A sorted walk over a resident page tree (STORE-SPEC AP3) that can take a
-// complete remaining subtree at once. It reads pages through std.page only.
+// complete remaining subtree at once. It reads pages through page_layout only.
 type WalkFrame: send {
-    page: Arc[page.Page],
+    page: Arc[page_layout.Page],
     slot: u64,
     whole: bool
 }
@@ -15,29 +15,29 @@ pub type Subtree {
     level: u8
 }
 
-fn kid(frame: WalkFrame, slot: u64) -> Arc[page.Page] {
-    option.unwrap(page.child(frame.page, slot))
+fn kid(frame: WalkFrame, slot: u64) -> Arc[page_layout.Page] {
+    option.unwrap(page_layout.child(frame.page, slot))
 }
 
-pub fn begin(root: Arc[page.Page]) -> Walk {
+pub fn begin(root: Arc[page_layout.Page]) -> Walk {
     let mut path: List[WalkFrame] = list.new()
-    if page.count(page.image_of(root)) != 0 {
+    if page_layout.count(page_layout.image_of(root)) != 0 {
         list.push(mut path, WalkFrame(page: arc.share(root), slot: 0, whole: true))
     }
     Walk(path: take path)
 }
 
 /// Seek to the inclusive lower bound, retaining whole subtrees after the seek path.
-pub fn seek(root: Arc[page.Page], low: Bytes) -> Walk {
+pub fn seek(root: Arc[page_layout.Page], low: Bytes) -> Walk {
     let mut walk = empty()
-    if page.count(page.image_of(root)) == 0 {
+    if page_layout.count(page_layout.image_of(root)) == 0 {
         return take walk
     }
     let mut current = arc.share(root)
     let mut whole = 0u64
-    while page.level(page.image_of(current)) != 0 {
-        let slot = option.unwrap(page.descend(page.image_of(current), low))
-        let child = option.unwrap(page.child(current, slot))
+    while page_layout.level(page_layout.image_of(current)) != 0 {
+        let slot = option.unwrap(page_layout.descend(page_layout.image_of(current), low))
+        let child = option.unwrap(page_layout.child(current, slot))
         list.push(mut walk.path, WalkFrame(page: take current, slot: slot + 1, whole: false))
         if slot != 0 {
             whole = list.len(walk.path)
@@ -45,9 +45,9 @@ pub fn seek(root: Arc[page.Page], low: Bytes) -> Walk {
         current = take child
     }
     let (slot, exhausted) = {
-        let image = page.image_of(current)
-        let (at, _) = page.search(image, low)
-        (at, at == page.count(image))
+        let image = page_layout.image_of(current)
+        let (at, _) = page_layout.search(image, low)
+        (at, at == page_layout.count(image))
     }
     list.push(mut walk.path, WalkFrame(page: take current, slot, whole: slot == 0))
     if exhausted {
@@ -64,7 +64,7 @@ pub fn seek(root: Arc[page.Page], low: Bytes) -> Walk {
 }
 
 /// The child named by a collection-map row.
-pub fn collection(walk: Walk) -> Arc[page.Page] {
+pub fn collection(walk: Walk) -> Arc[page_layout.Page] {
     let top = option.unwrap(list.last(walk.path))
     kid(top, top.slot)
 }
@@ -78,9 +78,9 @@ pub fn key(walk: Walk) -> Option[Bytes] {
         return None
     }
     if top.whole {
-        return Some(page.extreme_key(top.page, false))
+        return Some(page_layout.extreme_key(top.page, false))
     }
-    page.key_at(page.image_of(top.page), top.slot)
+    page_layout.key_at(page_layout.image_of(top.page), top.slot)
 }
 
 // Separators bound a subtree from below and can precede its actual first key.
@@ -94,7 +94,7 @@ fn diff_key(walk: Walk) -> Option[Bytes] {
         at -= 1
         let parent = view walk.path[at]
         if parent.slot > 1 {
-            return page.key_at(page.image_of(parent.page), parent.slot - 1)
+            return page_layout.key_at(page_layout.image_of(parent.page), parent.slot - 1)
         }
     }
     Some(b"")
@@ -102,7 +102,7 @@ fn diff_key(walk: Walk) -> Option[Bytes] {
 
 fn diff_leaf_slot(walk: Walk) -> bool {
     if let Some(top) = list.last(walk.path) {
-        return !top.whole && page.key_domain(page.image_of(top.page)) != CollectionMap
+        return !top.whole && page_layout.key_domain(page_layout.image_of(top.page)) != CollectionMap
     }
     false
 }
@@ -110,15 +110,15 @@ fn diff_leaf_slot(walk: Walk) -> bool {
 fn skip_equal_leaf_rows(mut left: Walk, mut right: Walk) -> Option[Order] {
     let a = list.len(left.path) - 1
     let b = list.len(right.path) - 1
-    let (i, j, comparison) = page.diff_leaves(left.path[a].page, left.path[a].slot,
+    let (i, j, comparison) = page_layout.diff_leaves(left.path[a].page, left.path[a].slot,
         right.path[b].page, right.path[b].slot)
     left.path[a].slot = i
     right.path[b].slot = j
     if comparison == None {
-        if i == page.count(page.image_of(left.path[a].page)) {
+        if i == page_layout.count(page_layout.image_of(left.path[a].page)) {
             next(mut left)
         }
-        if j == page.count(page.image_of(right.path[b].page)) {
+        if j == page_layout.count(page_layout.image_of(right.path[b].page)) {
             next(mut right)
         }
     }
@@ -207,8 +207,8 @@ pub fn subtree(walk: Walk) -> Option[Subtree] {
     if !top.whole {
         return None
     }
-    let image = page.image_of(top.page)
-    Some(Subtree(stamp: page.stamp(image), level: page.level(image)))
+    let image = page_layout.image_of(top.page)
+    Some(Subtree(stamp: page_layout.stamp(image), level: page_layout.level(image)))
 }
 
 pub fn subtree_high(walk: Walk) -> Option[Bytes] {
@@ -216,7 +216,7 @@ pub fn subtree_high(walk: Walk) -> Option[Bytes] {
         return None
     }
     if top.whole {
-        Some(page.extreme_key(top.page, true))
+        Some(page_layout.extreme_key(top.page, true))
     } else {
         None
     }
@@ -226,7 +226,7 @@ pub fn subtree_charge(walk: Walk) -> u64 {
     let Some(top) = list.last(walk.path) else {
         return 0
     }
-    let (_, charge) = page.totals(top.page)
+    let (_, charge) = page_layout.totals(top.page)
     charge
 }
 
@@ -237,7 +237,7 @@ pub fn value(walk: Walk) -> Option[View[Bytes]] in walk {
     if top.whole {
         None
     } else {
-        page.value_at(top.page, top.slot)
+        page_layout.value_at(top.page, top.slot)
     }
 }
 
@@ -248,7 +248,7 @@ pub fn blob_stamp(walk: Walk) -> u64 {
     if top.whole {
         return 0
     }
-    if let Some(BlobEdge(edge)) = page.owning_edge(page.image_of(top.page), top.slot) {
+    if let Some(BlobEdge(edge)) = page_layout.owning_edge(page_layout.image_of(top.page), top.slot) {
         edge.stamp
     } else {
         0
@@ -262,10 +262,10 @@ pub fn owned_value(walk: Walk) -> Option[Arc[Bytes]] {
     if top.whole {
         return None
     }
-    if let Some(BlobEdge(edge)) = page.owning_edge(page.image_of(top.page), top.slot) {
-        return page.body(top.page, edge.body)
+    if let Some(BlobEdge(edge)) = page_layout.owning_edge(page_layout.image_of(top.page), top.slot) {
+        return page_layout.body(top.page, edge.body)
     }
-    let Some(held) = page.value_at(top.page, top.slot) else {
+    let Some(held) = page_layout.value_at(top.page, top.slot) else {
         return None
     }
     let owned: Bytes = clone(held)
@@ -279,7 +279,7 @@ pub fn expand(mut walk: Walk) {
     }
     let top = n - 1
     walk.path[top].whole = false
-    if page.level(page.image_of(walk.path[top].page)) != 0 {
+    if page_layout.level(page_layout.image_of(walk.path[top].page)) != 0 {
         let first = kid(walk.path[top], 0)
         walk.path[top].slot = 1
         list.push(mut walk.path, WalkFrame(page: take first, slot: 0, whole: true))
@@ -294,7 +294,7 @@ pub fn next(mut walk: Walk) {
     let top = n - 1
     if !walk.path[top].whole {
         walk.path[top].slot += 1
-        if walk.path[top].slot < page.count(page.image_of(walk.path[top].page)) {
+        if walk.path[top].slot < page_layout.count(page_layout.image_of(walk.path[top].page)) {
             return
         }
     }
@@ -302,7 +302,7 @@ pub fn next(mut walk: Walk) {
     while list.len(walk.path) != 0 {
         let parent = list.len(walk.path) - 1
         let slot = walk.path[parent].slot
-        if slot < page.count(page.image_of(walk.path[parent].page)) {
+        if slot < page_layout.count(page_layout.image_of(walk.path[parent].page)) {
             let descendant = kid(walk.path[parent], slot)
             walk.path[parent].slot += 1
             list.push(mut walk.path, WalkFrame(page: take descendant, slot: 0, whole: true))

@@ -1,4 +1,4 @@
-pub type FrameBody: shareable + send = PageBody(Arc[std.page.Page]) | BlobBody(Arc[Bytes])
+pub type FrameBody: shareable + send = PageBody(Arc[page_layout.Page]) | BlobBody(Arc[Bytes])
 
 pub type PackFrame: shareable + send {
     stamp: u64,
@@ -34,7 +34,7 @@ pub fn blob_frames(cut: CutFrames) -> List[PackFrame] {
 pub fn page_frames(cut: CutFrames) -> List[PackFrame] {
     let mut frames: List[PackFrame] = list.with_capacity(list.len(cut.pages))
     for item in cut.pages {
-        let width = std.page.sealed_size(std.page.image_of(item.body))
+        let width = page_layout.sealed_size(page_layout.image_of(item.body))
         list.push(mut frames, PackFrame(stamp: item.stamp, size: width, body: PageBody(arc.share(
             item.body))))
     }
@@ -81,10 +81,10 @@ pub fn apply_pack_layout(mut known: PageLocations, layout: PackRun) -> Result[()
         let mut offset = 72u64
         for slot in pack_plan.first .. pack_plan.end {
             let frame = layout.frames[slot]
-            let place = std.page.PagePtr(pack: pack_plan.seq, offset: offset, len: int.truncate(
+            let place = page_layout.PagePtr(pack: pack_plan.seq, offset: offset, len: int.truncate(
                 frame.size), checksum: 0, stamp: frame.stamp)
             let old = option.unwrap(types.capacity(disk_index_update(mut known.frames, frame.stamp,
-                frame_edge_charge, fn(mut location: FrameLocation) -> std.page.PagePtr {
+                frame_edge_charge, fn(mut location: FrameLocation) -> page_layout.PagePtr {
                 replace(mut location.place, place)
             }))?)
             if old.pack != 0 {
@@ -111,8 +111,8 @@ pub fn apply_pack_layout(mut known: PageLocations, layout: PackRun) -> Result[()
 // The place a parent records for a child. A child written earlier in the same
 // pack is installed only after the pack, so its checksum comes from `emitted`,
 // the pack's frames so far in offset order.
-fn child_place(known: PageLocations, seq: u64, emitted: List[std.page.PagePtr], stamp: u64) ->
-    std.page.PagePtr {
+fn child_place(known: PageLocations, seq: u64, emitted: List[page_layout.PagePtr], stamp: u64) ->
+    page_layout.PagePtr {
     let Some(location) = disk_index_get(known.frames, stamp) else {
         fail("store: missing emitted child")
     }
@@ -137,16 +137,16 @@ fn child_place(known: PageLocations, seq: u64, emitted: List[std.page.PagePtr], 
     }
 }
 
-pub fn emit_located_page(mut out: Bytes, page: Arc[std.page.Page], size: u64, stamp: u64,
-    locate: scoped[view] fn(u64) -> std.page.PagePtr) -> Result[u64, types.Failure] {
+pub fn emit_located_page(mut out: Bytes, page: Arc[page_layout.Page], size: u64, stamp: u64,
+    locate: scoped[view] fn(u64) -> page_layout.PagePtr) -> Result[u64, types.Failure] {
     let start = list.len(out)
-    pages.page_result(std.page.seal_located(mut out, page, size, locate))?
+    pages.page_result(page_layout.seal_located(mut out, page, size, locate))?
     list.set_word_le(mut out, start + 8, stamp)
     Ok(std.check.xxh3(out, start, list.len(out)))
 }
 
 pub fn emit_located_frame(mut out: Bytes, context: format.DiskContext, frame: PackFrame,
-    locate: scoped[view] fn(u64) -> std.page.PagePtr) -> Result[std.page.PagePtr, types.Failure] {
+    locate: scoped[view] fn(u64) -> page_layout.PagePtr) -> Result[page_layout.PagePtr, types.Failure] {
     let offset = list.len(out)
     let kind: u16 = match frame.body {
         BlobBody(_) => 0x0022,
@@ -170,7 +170,7 @@ pub fn emit_located_frame(mut out: Bytes, context: format.DiskContext, frame: Pa
             list.slice(out, offset + 16, list.len(out))))
     })?
     list.set_word_le(mut out, offset + 8, bound_checksum)
-    Ok(std.page.PagePtr(pack: context.seq, offset: offset, len: size, checksum: checksum,
+    Ok(page_layout.PagePtr(pack: context.seq, offset: offset, len: size, checksum: checksum,
         stamp: frame.stamp))
 }
 
@@ -181,15 +181,15 @@ pub fn encode_pack(id: types.StoreKey, layout: PackRun, pack: PlannedPack, mut k
     list.clear(mut out)
     let context = format.DiskContext(store: id, role: 3, seq: pack.seq)
     let (take header, take reserved) = disk_allocation(scoped fn() -> Result[(Bytes, List[
-        std.page.PagePtr]), types.Failure] {
-        let places: List[std.page.PagePtr] = list.with_capacity(pack.end - pack.first)
+        page_layout.PagePtr]), types.Failure] {
+        let places: List[page_layout.PagePtr] = list.with_capacity(pack.end - pack.first)
         Ok((types.capacity(format.disk_header_bytes(context, 0, 0))?, take places))
     })?
     let mut emitted = take reserved
     list.append(mut out, header)
     for slot in pack.first .. pack.end {
         let located = emit_located_frame(mut out, context, layout.frames[slot], scoped fn(
-            stamp: u64) -> std.page.PagePtr {
+            stamp: u64) -> page_layout.PagePtr {
             child_place(known, pack.seq, emitted, stamp)
         })?
         list.push(mut emitted, located)
@@ -349,8 +349,8 @@ fn add_manifest_edit(mut edits: ManifestEdits, seq: u64, value: Option[Bytes], p
     }
 }
 
-fn visit_manifest_edit(edits: ManifestEdits, at: u64, visit: scoped fn(std.page.SourceEdit) ->
-    Result[(), std.page.Error]) -> Result[(), std.page.Error] {
+fn visit_manifest_edit(edits: ManifestEdits, at: u64, visit: scoped fn(page_layout.SourceEdit) ->
+    Result[(), page_layout.Error]) -> Result[(), page_layout.Error] {
     let (start, prior) = edits.offsets[at]
     let end = if at + 1 < list.len(edits.offsets) {
         edits.offsets[at + 1].0
@@ -362,20 +362,20 @@ fn visit_manifest_edit(edits: ManifestEdits, at: u64, visit: scoped fn(std.page.
     } else {
         Some((list.slice(edits.data, start + 8, end), None))
     }
-    visit(std.page.SourceEdit(key: list.slice(edits.data, start, start + 8), value: value,
+    visit(page_layout.SourceEdit(key: list.slice(edits.data, start, start + 8), value: value,
         prior: prior))
 }
 
-fn draw_manifest_edits(mut stamp: u64, take batch: (Arc[std.page.Page], ManifestEdits)) -> Result[
-    Arc[std.page.Page], types.Failure] {
+fn draw_manifest_edits(mut stamp: u64, take batch: (Arc[page_layout.Page], ManifestEdits)) -> Result[
+    Arc[page_layout.Page], types.Failure] {
     let (take base, take edits) = take batch
     let mut root = take base
-    pages.page_result(std.page.apply_sorted_source(mut root, edits, visit_manifest_edit, 0,
+    pages.page_result(page_layout.apply_sorted_source(mut root, edits, visit_manifest_edit, 0,
         list.len(edits.offsets), 1024, mut stamp))?
     Ok(take root)
 }
 
-fn apply_manifest_edits(mut root: Arc[std.page.Page], take edits: ManifestEdits, issued: core.Cell[
+fn apply_manifest_edits(mut root: Arc[page_layout.Page], take edits: ManifestEdits, issued: core.Cell[
     u64]) -> Result[(), types.Failure] {
     if list.len(edits.offsets) != 0 {
         root = cell.with(issued, (arc.share(root), take edits), draw_manifest_edits)?
@@ -383,8 +383,8 @@ fn apply_manifest_edits(mut root: Arc[std.page.Page], take edits: ManifestEdits,
     Ok(())
 }
 
-fn next_installed_pack(mut cursor: std.page.Cursor) -> Option[(u64, u64)] {
-    let Some((key, slot)) = std.page.cursor_next_key(mut cursor, list.new()) else {
+fn next_installed_pack(mut cursor: page_layout.Cursor) -> Option[(u64, u64)] {
+    let Some((key, slot)) = page_layout.cursor_next_key(mut cursor, list.new()) else {
         return None
     }
     Some((list.word_be(key, 0), slot))
@@ -392,11 +392,11 @@ fn next_installed_pack(mut cursor: std.page.Cursor) -> Option[(u64, u64)] {
 
 // Both probe producers return retiring sequences in ascending order. Walk
 // them alongside the inventory and the installed rows, staging only changes.
-pub fn edit_pack_list(mut root: Arc[std.page.Page], known: PageLocations, retiring: List[u64],
+pub fn edit_pack_list(mut root: Arc[page_layout.Page], known: PageLocations, retiring: List[u64],
     issued: core.Cell[u64]) -> Result[List[u64], types.Failure] {
     let mut retired: List[u64] = list.new()
     let mut edits = ManifestEdits(data: list.new(), offsets: list.new())
-    let mut cursor = std.page.cursor_open(arc.share(root), None, true, false)
+    let mut cursor = page_layout.cursor_open(arc.share(root), None, true, false)
     let mut old = next_installed_pack(mut cursor)
     let mut retire = 0u64
     let mut inventory = std.omap.range(known.packs.values, Unbounded, Unbounded)
@@ -414,7 +414,7 @@ pub fn edit_pack_list(mut root: Arc[std.page.Page], known: PageLocations, retiri
             old = next_installed_pack(mut cursor)
         }
         let listed = match old {
-            Some((id, slot)) if id == seq => std.page.cursor_value(cursor, slot),
+            Some((id, slot)) if id == seq => page_layout.cursor_value(cursor, slot),
             _ => None,
         }
         if (pack.class < 3 && pack.live == 0) || (pack.class >= 3 && retire < list.len(retiring) &&
@@ -439,17 +439,17 @@ pub fn edit_pack_list(mut root: Arc[std.page.Page], known: PageLocations, retiri
 }
 
 pub type PagedLists: shareable + send {
-    packs: Arc[std.page.Page],
+    packs: Arc[page_layout.Page],
     // The deferred-free queue (§13.6), keyed by its sequence below `deferred_next`.
-    deferred: Arc[std.page.Page],
+    deferred: Arc[page_layout.Page],
     deferred_next: u64,
     // The `lineage` tree (§13.6) and the rows it holds.
-    lineage: Arc[std.page.Page],
+    lineage: Arc[page_layout.Page],
     rows: Lineage
 }
 
 pub fn empty_paged_lists() -> PagedLists {
-    let empty = std.page.empty(0, 0, Unprefixed)
+    let empty = page_layout.empty(0, 0, Unprefixed)
     let deferred = arc.share(empty)
     let lineage = arc.share(empty)
     PagedLists(packs: take empty, deferred: take deferred, deferred_next: 0, lineage: take lineage,
@@ -459,7 +459,7 @@ pub fn empty_paged_lists() -> PagedLists {
 // The rows are rebuilt into a fresh tree only when they change. A bulk
 // build of n rows issues fewer than 2n + 2 page stamps.
 pub fn plan_lineage_root(installed: PagedLists, rows: Lineage, issued: core.Cell[u64]) -> Result[
-    Arc[std.page.Page], types.Failure] {
+    Arc[page_layout.Page], types.Failure] {
     if same_lineage(rows, installed.rows) {
         return Ok(arc.share(installed.lineage))
     }

@@ -730,7 +730,7 @@ fn ap21_shared_segment(d: Dir, id: types.StoreKey) -> Result[u64, Error] waits {
         let frame = manifest.PackFrame(stamp: 31 + i, size: 8 + list.len(stored), body: BlobBody(
             arc.new(clone(stored))))
         let ptr = failure_result_from_rep(pager.add_tiered_pack_frame(mut draft, frame, 1,
-            blob_chunk_key(1, 1, i, false)?, fn(_stamp: u64) -> std.page.PagePtr {
+            blob_chunk_key(1, 1, i, false)?, fn(_stamp: u64) -> page_layout.PagePtr {
             fail("BLOB has no child")
         }))?
         list.push(mut offsets, option.unwrap(ptr).offset)

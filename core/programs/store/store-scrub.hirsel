@@ -23,7 +23,7 @@ pub type ScrubInput {
     path: String,
     context: format.DiskContext,
     checked_pack: PackScan,
-    expected: List[std.page.PagePtr],
+    expected: List[page_layout.PagePtr],
     slot: u64,
     named: ScrubNamed
 }
@@ -42,7 +42,7 @@ type ScrubNamed {
 }
 
 pub fn scrub_input(take input: format.JournalInput, take path: String, context: format.DiskContext,
-    take checked_pack: PackScan, take expected: List[std.page.PagePtr]) -> Result[ScrubInput,
+    take checked_pack: PackScan, take expected: List[page_layout.PagePtr]) -> Result[ScrubInput,
     types.Failure] {
     let scratch = disk_allocation(scoped fn() -> Result[Bytes, types.Failure] {
         let mut zeroed: Bytes = list.with_capacity(32)
@@ -100,9 +100,9 @@ fn scrub_index_frame(mut reading: ScrubInput, at: u64, mut spent: u64) -> Result
     Ok(at + 16 + frame.size)
 }
 
-pub fn scrub_pack_pointers(known: PageLocations, seq: u64) -> Result[List[std.page.PagePtr],
+pub fn scrub_pack_pointers(known: PageLocations, seq: u64) -> Result[List[page_layout.PagePtr],
     types.Failure] {
-    let mut expected: List[std.page.PagePtr] = list.new()
+    let mut expected: List[page_layout.PagePtr] = list.new()
     let mut members = std.omap.range(known.members.values, Included((seq, 0u64)), Included((seq,
         18446744073709551615u64)))
     while let Some(((_, stamp), _)) = std.omap.next(mut members) {
@@ -110,7 +110,7 @@ pub fn scrub_pack_pointers(known: PageLocations, seq: u64) -> Result[List[std.pa
         types.capacity(list.try_reserve(mut expected, 1))?
         list.push(mut expected, location.place)
     }
-    list.sort(mut expected, fn(a: std.page.PagePtr, b: std.page.PagePtr) -> Order {
+    list.sort(mut expected, fn(a: page_layout.PagePtr, b: page_layout.PagePtr) -> Order {
         order.compare(a.offset, b.offset)
     })
     Ok(take expected)

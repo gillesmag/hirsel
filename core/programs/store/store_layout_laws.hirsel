@@ -295,8 +295,8 @@ fn layout_commits(mut db: Db, held: bool) -> bool waits {
 // Every page a head reaches is in its canonical image and unmarked (AP3).
 fn heads_canonical(db: Db) -> bool {
     let roots = pages.holder_heads(db.holders)[0u64].roots
-    result.unwrap(std.page.canonical(roots.collections.root)) && result.unwrap(std.page.canonical(
-        roots.streams.root)) && result.unwrap(std.page.canonical(roots.catalog.root))
+    result.unwrap(page_layout.canonical(roots.collections.root)) && result.unwrap(page_layout.canonical(
+        roots.streams.root)) && result.unwrap(page_layout.canonical(roots.catalog.root))
 }
 
 // AP2/AP3: unpacking a cut and replaying a journal preserve the logical

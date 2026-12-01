@@ -80,13 +80,13 @@ fn binding_at[I: plain + shareable + send](bank: BlockBank[I], n: u64) -> (u64, 
 }
 
 fn bind_block_leaf[I: plain + shareable + send](mut bank: BlockBank[I], n: u64, collection: u32,
-    leaf: Arc[std.page.Page], first: u64) {
+    leaf: Arc[page_layout.Page], first: u64) {
     if n / LEAF_GROUP == directory_blocks.count(bank.leaves) {
         directory_blocks.push(mut bank.leaves, leaf_group())
     }
     directory_blocks.edit(mut bank.leaves, n / LEAF_GROUP, scoped fn(mut group: LeafGroup) {
-        group.leaves[n % LEAF_GROUP] = Binding(first: first, stamp_or_next: std.page.stamp(
-            std.page.image_of(leaf)))
+        group.leaves[n % LEAF_GROUP] = Binding(first: first, stamp_or_next: page_layout.stamp(
+            page_layout.image_of(leaf)))
         group.collections[n % LEAF_GROUP] = collection
     })
 }
@@ -124,7 +124,7 @@ fn link_block_row[I: plain + shareable + send](mut bank: BlockBank[I], row: u64,
     bank.row_count += 1
 }
 
-fn build_blocks[I: plain + shareable + send](root: Arc[std.page.Page], shape: Shape, capacity: u64,
+fn build_blocks[I: plain + shareable + send](root: Arc[page_layout.Page], shape: Shape, capacity: u64,
     hash_key: fn(u32, Bytes, Bytes) -> u64, encode: fn(u64) -> I) -> Option[Arc[BlockBank[I]]] {
     let zero = encode(0)
     let mut bank = new_block_bank(zero)
@@ -138,11 +138,11 @@ fn build_blocks[I: plain + shareable + send](root: Arc[std.page.Page], shape: Sh
         let n = bank.leaf_count
         bind_block_leaf(mut bank, n, collection, leaf, first)
         bank.leaf_count += 1
-        let image = std.page.image_of(leaf)
-        let mut slot = std.page.count(image)
+        let image = page_layout.image_of(leaf)
+        let mut slot = page_layout.count(image)
         while slot > 0 {
             slot -= 1
-            let (prefix, suffix) = std.page_inline.leaf_key_parts(image, slot)
+            let (prefix, suffix) = page_inline.leaf_key_parts(image, slot)
             let hash = hash_key(collection, prefix, suffix)
             let bucket = block_bucket(bank, hash)
             let row = bank.next_row
@@ -155,9 +155,9 @@ fn build_blocks[I: plain + shareable + send](root: Arc[std.page.Page], shape: Sh
     Some(arc.new(take bank))
 }
 
-fn block_value[I: plain + shareable + send](bank: BlockBank[I], root: Arc[std.page.Page],
+fn block_value[I: plain + shareable + send](bank: BlockBank[I], root: Arc[page_layout.Page],
     collection: u32, key: Bytes, hash: u64, decode: fn(I) -> u64) -> Option[(View[Arc[
-    std.page.Page]], u64, Location)] in root {
+    page_layout.Page]], u64, Location)] in root {
     let bucket = block_bucket(bank, hash)
     let mark = fingerprint(hash)
     let mut row = first_row(bank, bucket, decode)

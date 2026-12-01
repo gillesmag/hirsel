@@ -35,7 +35,7 @@ fn claim_roots_survive_checkpoint(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
         }
         let expected: Inline[u64, 7] =[1u64, 2u64, 1u64, 1u64, 1u64, 1u64, 1u64]
         for slot in 0u64 .. 7u64 {
-            let (rows, _) = std.page.totals(trees[slot].root)
+            let (rows, _) = page_layout.totals(trees[slot].root)
             if rows != expected[slot] {
                 fail("checkpoint changed keyed tree cardinality")
             }
@@ -342,10 +342,10 @@ fn claim_reclaims_expired_front(c: Clock) -> Result[(), Error] waits {
         fail("op reclaim")
     }
     let trees = pages.holder_heads(db.holders)[0u64].roots.keyed
-    let (rows, _) = std.page.totals(trees[1u64].root)
-    let (op_expiries, _) = std.page.totals(trees[2u64].root)
-    let (principal_expiries, _) = std.page.totals(trees[3u64].root)
-    let (principals, _) = std.page.totals(trees[5u64].root)
+    let (rows, _) = page_layout.totals(trees[1u64].root)
+    let (op_expiries, _) = page_layout.totals(trees[2u64].root)
+    let (principal_expiries, _) = page_layout.totals(trees[3u64].root)
+    let (principals, _) = page_layout.totals(trees[5u64].root)
     if rows != 1 || op_expiries != 0 || principal_expiries != 0 || principals != 1 {
         fail("reclaim left rows or counts in an expired scope")
     }
@@ -646,7 +646,7 @@ fn claim_crash_expect(db: Db, floor: u64, rows: Table[u64, u64]) -> Result[bool,
     }
     let expected = claim_crash_trees(head)
     for slot in 0u64 .. 7u64 {
-        let (seen, _) = std.page.totals(roots[slot].root)
+        let (seen, _) = page_layout.totals(roots[slot].root)
         if seen != expected[slot] {
             return Ok(false)
         }

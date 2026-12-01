@@ -33,7 +33,7 @@ pub fn open_base_binding_id(base: HistoryOpenBase) -> u64 {
 
 pub fn has_deferred_pages(base: Option[HistoryOpenBase]) -> bool {
     match base {
-        Some(b) => std.page.count(std.page.image_of(manifest.pack_lists(b.pages).deferred)) != 0,
+        Some(b) => page_layout.count(page_layout.image_of(manifest.pack_lists(b.pages).deferred)) != 0,
         None => false,
     }
 }

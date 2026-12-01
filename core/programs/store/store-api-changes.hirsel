@@ -25,8 +25,8 @@ fn walk_page_changes(mut out: ChangeOutput, before: Option[View[pages.PageTree]]
     failure_result_from_rep(read.walk_page_changes(mut out, before, after, low, high))
 }
 
-fn page_change_rows(mut out: ChangeOutput, id: u32, mut left: std.page_walk.Walk,
-    mut right: std.page_walk.Walk, high: Option[Bytes]) -> Result[bool, Error] {
+fn page_change_rows(mut out: ChangeOutput, id: u32, mut left: page_walk.Walk,
+    mut right: page_walk.Walk, high: Option[Bytes]) -> Result[bool, Error] {
     failure_result_from_rep(read.page_change_rows(mut out, id, mut left, mut right, high))
 }
 

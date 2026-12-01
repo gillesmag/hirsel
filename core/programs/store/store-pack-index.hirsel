@@ -18,12 +18,12 @@ type PackIndex {
     rows: List[PackIndexRow]
 }
 
-pub fn page_index_row(ptr: std.page.PagePtr, collection: u32, take key: Bytes) -> PackIndexRow {
+pub fn page_index_row(ptr: page_layout.PagePtr, collection: u32, take key: Bytes) -> PackIndexRow {
     PackIndexRow(offset: ptr.offset, len: ptr.len, kind: 0x21, collection: collection,
         stamp: ptr.stamp, key: take key)
 }
 
-pub fn blob_index_row(reference: std.page.BlobRef, collection: u32, take key: Bytes) ->
+pub fn blob_index_row(reference: page_layout.BlobRef, collection: u32, take key: Bytes) ->
     PackIndexRow {
     PackIndexRow(offset: reference.offset, len: int.truncate(8 + reference.len), kind: 0x22,
         collection: collection, stamp: reference.stamp, key: take key)
@@ -83,7 +83,7 @@ pub fn append_pack_index_frame(mut out: Bytes, context: format.DiskContext, prev
         let shared = if i == begin {
             0u64
         } else {
-            std.page.common_prefix(rows[i - 1].key, row.key)
+            page_layout.common_prefix(rows[i - 1].key, row.key)
         }
         let key_len = list.len(row.key)
         types.capacity(format.le(mut frame, row.offset, 8))?

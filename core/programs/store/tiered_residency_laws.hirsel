@@ -42,22 +42,22 @@ fn residency_check_rows(db: Db, s: Snapshot, rows: Table[u64, Bytes], row_count:
     Ok(())
 }
 
-fn residency_memory_stamps(page: Arc[std.page.Page], mut stamps: List[u64]) {
-    let image = std.page.image_of(page)
-    list.push(mut stamps, std.page.stamp(image))
-    for slot in 0u64 .. std.page.count(image) {
-        if let Some(HotPage(child)) = std.page.child_slot(page, slot) {
+fn residency_memory_stamps(page: Arc[page_layout.Page], mut stamps: List[u64]) {
+    let image = page_layout.image_of(page)
+    list.push(mut stamps, page_layout.stamp(image))
+    for slot in 0u64 .. page_layout.count(image) {
+        if let Some(HotPage(child)) = page_layout.child_slot(page, slot) {
             residency_memory_stamps(child, mut stamps)
-        } else if let Some(ColdPage(_)) = std.page.child_slot(page, slot) {
+        } else if let Some(ColdPage(_)) = page_layout.child_slot(page, slot) {
             fail("residency: a Memory holder's tree is resident")
-        } else if let Some(BlobEdge(body)) = std.page.owning_edge(image, slot) {
+        } else if let Some(BlobEdge(body)) = page_layout.owning_edge(image, slot) {
             list.push(mut stamps, body.stamp)
         }
     }
 }
 
-fn residency_mode(db: Db, id: u32) -> Result[(std.page_descriptor.CollectionKind,
-    std.page_descriptor.Residency), Error] {
+fn residency_mode(db: Db, id: u32) -> Result[(page_descriptor.CollectionKind,
+    page_descriptor.Residency), Error] {
     let Some(mode) = pages.collection_by_key(pages.holder_heads(db.holders)[0u64].roots.collections,
         failure_result_from_rep(catalog.prefix(id))?) else {
         fail("residency: the table is in main's collection map")
@@ -113,7 +113,7 @@ fn test_set_residency_moves_a_table_to_tiered(d: Dir, c: Clock, r: Random, tasks
     let _ = pin(mut db, "before", before)?
     let mut held_stamps: List[u64] = list.new()
     {
-        let Some((page, _)) = std.page.collection_entry(before.roots.collections.root,
+        let Some((page, _)) = page_layout.collection_entry(before.roots.collections.root,
             failure_result_from_rep(catalog.prefix(rows.id))?) else {
             fail("residency: the pinned holder has the table")
         }
@@ -206,7 +206,7 @@ fn test_set_residency_moves_a_table_back_to_memory(d: Dir, c: Clock, r: Random, 
     }
     let mut loaded: List[u64] = list.new()
     {
-        let Some((page, _)) = std.page.collection_entry(pages.holder_heads(
+        let Some((page, _)) = page_layout.collection_entry(pages.holder_heads(
             db.holders)[0u64].roots.collections.root, failure_result_from_rep(catalog.prefix(
             rows.id))?) else {
             fail("residency: main has the table")
@@ -300,7 +300,7 @@ fn test_set_residency_restamps_hot_pages_back_to_memory(d: Dir, c: Clock, r: Ran
     }
     let before = snapshot(db)
     {
-        let Some((HotPage(_), _)) = std.page.collection_slot(before.roots.collections.root,
+        let Some((HotPage(_), _)) = page_layout.collection_slot(before.roots.collections.root,
             failure_result_from_rep(catalog.prefix(rows.id))?) else {
             fail("residency: the Snapshot holds a Hot Tiered root")
         }
@@ -308,7 +308,7 @@ fn test_set_residency_restamps_hot_pages_back_to_memory(d: Dir, c: Clock, r: Ran
     set_residency(mut db, rows.id, Memory)?
     let mut loaded: List[u64] = list.new()
     {
-        let Some((page, _)) = std.page.collection_entry(pages.holder_heads(
+        let Some((page, _)) = page_layout.collection_entry(pages.holder_heads(
             db.holders)[0u64].roots.collections.root, failure_result_from_rep(catalog.prefix(
             rows.id))?) else {
             fail("residency: main has the table")
@@ -320,7 +320,7 @@ fn test_set_residency_restamps_hot_pages_back_to_memory(d: Dir, c: Clock, r: Ran
     let Some(held) = pinned(db, "hot") else {
         fail("residency: the pin publishes")
     }
-    let Some((ColdPage(sealed), _)) = std.page.collection_slot(held.roots.collections.root,
+    let Some((ColdPage(sealed), _)) = page_layout.collection_slot(held.roots.collections.root,
         failure_result_from_rep(catalog.prefix(rows.id))?) else {
         fail("residency: the pin's cut seals the Snapshot's Hot Tiered tree")
     }
@@ -485,12 +485,12 @@ fn test_tiered_log_range_reads_cold_leaves_and_staged_tail(d: Dir, c: Clock, r: 
     let _ = seal(mut db, take declaring)?
     log_append_entries(mut db, events, 0, 300)?
     {
-        let Some((root, _)) = std.page.collection_entry(pages.holder_heads(
+        let Some((root, _)) = page_layout.collection_entry(pages.holder_heads(
             db.holders)[0u64].roots.collections.root, failure_result_from_rep(catalog.prefix(
             events.binding.id))?) else {
             fail("Tiered Log: main has the Log")
         }
-        if std.page.level(std.page.image_of(root)) == 0 {
+        if page_layout.level(page_layout.image_of(root)) == 0 {
             fail("Tiered Log: the fixture Log spans more than one leaf")
         }
     }
@@ -499,7 +499,7 @@ fn test_tiered_log_range_reads_cold_leaves_and_staged_tail(d: Dir, c: Clock, r: 
         fail("Tiered Log: main's descriptor names the Log Tiered")
     }
     {
-        let Some((ColdPage(_), _)) = std.page.collection_slot(pages.holder_heads(
+        let Some((ColdPage(_), _)) = page_layout.collection_slot(pages.holder_heads(
             db.holders)[0u64].roots.collections.root, failure_result_from_rep(catalog.prefix(
             events.binding.id))?) else {
             fail("Tiered Log: the residency cut leaves the Log's root Cold")
@@ -610,7 +610,7 @@ fn l70_pack_room() -> Result[(), Error] {
         list.push(mut frames, pager.TieredEmitFrame(collection: 9, stamp_in_image: i + 1,
             key: take key, frame: take frame))
     }
-    let mut locations: Map[u64, std.page.PagePtr] = map.new()
+    let mut locations: Map[u64, page_layout.PagePtr] = map.new()
     let mut packs: List[pager.TieredCutPack] = list.new()
     let layout = failure_result_from_rep(pager.layout_tiered_packs(take frames, 4, 17, 65536))?
     let prepared_frames = bound bytes 65536 {
@@ -644,8 +644,8 @@ fn l70_pack_room() -> Result[(), Error] {
 }
 
 fn l70_collection_ids() -> Result[(), Error] {
-    let mut root = std.page.empty(0, 0, CollectionMap)
-    let empty = std.page.empty(0, 0, Collection)
+    let mut root = page_layout.empty(0, 0, CollectionMap)
+    let empty = page_layout.empty(0, 0, Collection)
     let mut stamp = 1u64
     for i in 1u64 .. 641 {
         let id: u32 = int.narrow(i * 65536)
@@ -655,11 +655,11 @@ fn l70_collection_ids() -> Result[(), Error] {
         } else {
             ResidentMemory
         }))?
-        failure_result_from_rep(pages.page_result(std.page.insert(mut root, take key, take desc,
+        failure_result_from_rep(pages.page_result(page_layout.insert(mut root, take key, take desc,
             Some(arc.share(empty)), 1024, 1, mut stamp)))?
     }
-    let image = std.page.image_of(root)
-    if std.page.level(image) == 0 || list.len(option.unwrap(std.page.key_at(image, 1))) >= 4 {
+    let image = page_layout.image_of(root)
+    if page_layout.level(image) == 0 || list.len(option.unwrap(page_layout.key_at(image, 1))) >= 4 {
         fail("collection map did not split at a shortened separator")
     }
     let checked = bound bytes 0 {
@@ -767,7 +767,7 @@ fn l70_bucket_cycle(sim: BucketSim, tasks: Tasks, r: Random, mode: u64, mut worl
         let _ = replace_projector_pin(mut db, "hirsel.projector.residency.0", before)?
     }
     if mode == 0 {
-        let Some((edge, _)) = std.page.collection_slot(before.roots.collections.root,
+        let Some((edge, _)) = page_layout.collection_slot(before.roots.collections.root,
             failure_result_from_rep(catalog.prefix(rows.id))?) else {
             fail("missing restamp fixture")
         }
@@ -926,7 +926,7 @@ fn l70_bucket_cycle(sim: BucketSim, tasks: Tasks, r: Random, mode: u64, mut worl
     }
     if mode == 2 {
         let pending = manifest.pack_lists(disk_state(again).packs).deferred
-        if !pager.has_requests(again.pager) || std.page.count(std.page.image_of(pending)) == 0 {
+        if !pager.has_requests(again.pager) || page_layout.count(page_layout.image_of(pending)) == 0 {
             fail("a deferred-only Bucket reopened without its queue and pager")
         }
     }
@@ -1171,10 +1171,10 @@ fn l70_direct_cycle(sim: BucketSim, tasks: Tasks, r: Random, checkpointed: bool)
         let source = failure_result_from_rep(pager.tx_page_source(Some(view requests),
             cold.roots.collections))?
         let frame = failure_result_from_rep(pager.fold_frame_at(source, TieredPage(root)))?
-        let image = std.page.image_of(manifest.fold_page(frame))
+        let image = page_layout.image_of(manifest.fold_page(frame))
         for row in original.rows {
-            let (slot, hit) = std.page.search(image, list.slice(row.key, 4, list.len(row.key)))
-            let Some(BlobEdge(edge)) = std.page.owning_edge(image, slot) else {
+            let (slot, hit) = page_layout.search(image, list.slice(row.key, 4, list.len(row.key)))
+            let Some(BlobEdge(edge)) = page_layout.owning_edge(image, slot) else {
                 fail("missing direct edge")
             }
             if !hit || edge.stamp != row.reference.stamp || edge.pack != row.reference.pack ||
@@ -1293,14 +1293,14 @@ fn l70_direct_cycle(sim: BucketSim, tasks: Tasks, r: Random, checkpointed: bool)
                 cold_pin.roots.collections))?
             let page = failure_result_from_rep(pager.fold_frame_at(source, TieredPage(
                 captured_cold_root(cold_pin, collection)?)))?
-            let image = std.page.image_of(manifest.fold_page(page))
+            let image = page_layout.image_of(manifest.fold_page(page))
             if list.len(hot_chunks.rows) != 2 {
                 fail("re-pinned Memory chunks lost their coordinates")
             }
             for item in hot_chunks.rows {
-                let (slot, hit) = std.page.search(image, list.slice(item.key, 4, list.len(
+                let (slot, hit) = page_layout.search(image, list.slice(item.key, 4, list.len(
                     item.key)))
-                let Some(BlobEdge(edge)) = std.page.owning_edge(image, slot) else {
+                let Some(BlobEdge(edge)) = page_layout.owning_edge(image, slot) else {
                     fail("re-pinned Cold edge missing")
                 }
                 if !hit || edge.pack == start || edge.pack == start + 1 || edge.pack !=

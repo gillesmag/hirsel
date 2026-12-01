@@ -29,7 +29,7 @@ pub type ReplayDescriptor {
     seq_bounds: Option[pages.LogBoundsRep]
 }
 
-pub fn journal_collection_descriptor(raw: Bytes) -> (std.page_descriptor.CollectionKind, Option[
+pub fn journal_collection_descriptor(raw: Bytes) -> (page_descriptor.CollectionKind, Option[
     ReplayDescriptor], u64) {
     let descriptor = pages.collection_descriptor(raw)
     let counts = if descriptor.residency == ResidentTiered {

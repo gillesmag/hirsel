@@ -144,8 +144,8 @@ pub fn read_directory_direct(dir: Dir, id: types.StoreKey, d: format.DirectBlob,
     }
     let header = disk_read_header(path, journal_prefix(mut input, path, 0, 72)?, 3, Some(d.pack),
         Some(id))?
-    let mut expected: List[std.page.PagePtr] = list.with_capacity(1)
-    list.push(mut expected, std.page.PagePtr(pack: d.pack, offset: d.offset, len: int.truncate(
+    let mut expected: List[page_layout.PagePtr] = list.with_capacity(1)
+    list.push(mut expected, page_layout.PagePtr(pack: d.pack, offset: d.offset, len: int.truncate(
         d.len + 8), checksum: d.checksum, stamp: d.stamp))
     let scan = pack_scan_indexed(4, 18446744073709551615u64, d.pack_len)
     let mut reading = scrub_input(take input, string.from(path), header.context, take scan,

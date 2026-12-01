@@ -418,14 +418,14 @@ fn directory_grows_past_default(c: Clock) -> Result[(), Error] {
     }
     let head = pages.holder_heads(db.holders)[0]
     let bank = head.bank
-    let root = option.unwrap(std.page.collection_child(head.roots.collections.root,
+    let root = option.unwrap(page_layout.collection_child(head.roots.collections.root,
         failure_result_from_rep(catalog.prefix(1))?))
     for k in 0u64 .. 16385 {
         let Some((leaf, slot, _)) = head_directory.lookup(bank, root, 1, types.key_word(k)) else {
             return Error(Missing("row missing from grown head directory"))
         }
         let expected = types.key_word(k + 1)
-        if std.page.value_at(leaf, slot) != Some(view expected) {
+        if page_layout.value_at(leaf, slot) != Some(view expected) {
             return Error(Missing("grown head directory returned the wrong row"))
         }
     }
@@ -737,7 +737,7 @@ fn structural_insert_bank_work(c: Clock) -> Result[(), Error] waits {
     for head in 0u64 .. 2 {
         let h = pages.holder_heads(inspected.holders)[head]
         let bank = h.bank
-        let root = option.unwrap(std.page.collection_child(h.roots.collections.root,
+        let root = option.unwrap(page_layout.collection_child(h.roots.collections.root,
             failure_result_from_rep(catalog.prefix(1))?))
         for i in 0u64 .. 10230 {
             let key = types.key_word(2 * i)
@@ -745,7 +745,7 @@ fn structural_insert_bank_work(c: Clock) -> Result[(), Error] waits {
                 return Error(Missing("unchanged even key missing"))
             }
             let expected = types.key_word(i + 1)
-            if std.page.value_at(leaf, slot) != Some(view expected) {
+            if page_layout.value_at(leaf, slot) != Some(view expected) {
                 return Error(Missing("unchanged even key value"))
             }
         }
@@ -757,7 +757,7 @@ fn structural_insert_bank_work(c: Clock) -> Result[(), Error] waits {
                     return Error(Missing("inserted odd key"))
                 }
                 let expected = types.key_word(key + 9)
-                if std.page.value_at(leaf, slot) != Some(view expected) {
+                if page_layout.value_at(leaf, slot) != Some(view expected) {
                     return Error(Missing("inserted odd key value"))
                 }
             } else if let Some(_) = row {
@@ -782,7 +782,7 @@ fn structural_insert_bank_work(c: Clock) -> Result[(), Error] waits {
     for head in 0u64 .. 2 {
         let h = pages.holder_heads(inspected.holders)[head]
         let bank = h.bank
-        let root = option.unwrap(std.page.collection_child(h.roots.collections.root,
+        let root = option.unwrap(page_layout.collection_child(h.roots.collections.root,
             failure_result_from_rep(catalog.prefix(1))?))
         for k in 0u64 .. 96 {
             for key in[k, k + 30000] {
@@ -796,7 +796,7 @@ fn structural_insert_bank_work(c: Clock) -> Result[(), Error] waits {
                     None
                 }
                 let actual = match entry {
-                    Some((leaf, slot, _)) => match std.page.value_at(leaf, slot) {
+                    Some((leaf, slot, _)) => match page_layout.value_at(leaf, slot) {
                         Some(raw) => Some(decode_word(raw)),
                         None => None,
                     },

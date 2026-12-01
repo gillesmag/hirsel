@@ -1,6 +1,6 @@
-pub fn attach_page_graph(mut graph: PageGraph, empty_collection: Arc[std.page.Page]) -> Result[Map[
-    u64, Arc[std.page.Page]], types.Failure] {
-    let mut page_nodes: Map[u64, Arc[std.page.Page]] = map.new()
+pub fn attach_page_graph(mut graph: PageGraph, empty_collection: Arc[page_layout.Page]) -> Result[Map[
+    u64, Arc[page_layout.Page]], types.Failure] {
+    let mut page_nodes: Map[u64, Arc[page_layout.Page]] = map.new()
     let mut bodies: Map[u64, Arc[Bytes]] = map.new()
     let stamps = replace(mut graph.postorder, list.new())
     for stamp in stamps {
@@ -20,13 +20,13 @@ pub fn attach_page_graph(mut graph: PageGraph, empty_collection: Arc[std.page.Pa
                 map.insert(mut bodies, stamp, take counted)
             },
             ReadPage(take image, take children, take refs) => {
-                let mut kids: List[std.page.Slot] = list.new()
-                let mut blobs: List[std.page.BlobSlot] = list.new()
+                let mut kids: List[page_layout.Slot] = list.new()
+                let mut blobs: List[page_layout.BlobSlot] = list.new()
                 types.capacity(list.try_reserve(mut kids, list.len(children)))?
                 types.capacity(list.try_reserve(mut blobs, list.len(refs)))?
                 for slot in 0u64 .. list.len(children) {
                     let child = children[slot]
-                    let attached: std.page.Slot = match std.page.tiered_root_at(image, slot) {
+                    let attached: page_layout.Slot = match page_layout.tiered_root_at(image, slot) {
                         Some(ptr) if ptr.stamp != 0 => ColdPage(ptr),
                         _ if child == 0 => HotPage(arc.share(empty_collection)),
                         _ => {
@@ -44,7 +44,7 @@ pub fn attach_page_graph(mut graph: PageGraph, empty_collection: Arc[std.page.Pa
                     }
                     list.push(mut blobs, HotBlob(arc.share(value)))
                 }
-                let page = pages.page_result(types.capacity(std.page.attach_fallible(take image,
+                let page = pages.page_result(types.capacity(page_layout.attach_fallible(take image,
                     take kids, take blobs))?)?
                 types.capacity(map.try_reserve(mut page_nodes, 1))?
                 map.insert(mut page_nodes, stamp, take page)
@@ -61,8 +61,8 @@ pub type LoadedPageStore: send {
     locations: PageLocations
 }
 
-pub fn attach_manifest_holders(manifest: PageManifest, page_nodes: Map[u64, Arc[std.page.Page]],
-    empty_collection: Arc[std.page.Page]) -> List[pages.PageRoots] {
+pub fn attach_manifest_holders(manifest: PageManifest, page_nodes: Map[u64, Arc[page_layout.Page]],
+    empty_collection: Arc[page_layout.Page]) -> List[pages.PageRoots] {
     let mut all: List[pages.PageRoots] = list.with_capacity(list.len(manifest.branches) + list.len(
         manifest.pins))
     for item in manifest.branches {

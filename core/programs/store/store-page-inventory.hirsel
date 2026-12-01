@@ -70,10 +70,10 @@ pub fn sealed_pack_bytes(class: u8, frames: u64, payload_bytes: u64) -> u64 {
 }
 
 pub type LocatedRoots: shareable + send {
-    collections: std.page.PagePtr,
-    streams: std.page.PagePtr,
-    catalog: std.page.PagePtr,
-    keyed: List[std.page.PagePtr]
+    collections: page_layout.PagePtr,
+    streams: page_layout.PagePtr,
+    catalog: page_layout.PagePtr,
+    keyed: List[page_layout.PagePtr]
 }
 
 pub type HistoryRef: key {

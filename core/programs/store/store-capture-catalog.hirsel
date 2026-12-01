@@ -28,13 +28,13 @@ pub fn capture_catalog_name(path: String, at: u64, key: Bytes) -> Result[String,
     catalog.catalog_collection_name(key)
 }
 
-fn capture_count_catalog(mut packs: CapturePacks, root: std.page.PagePtr) -> Result[(u64, u64),
+fn capture_count_catalog(mut packs: CapturePacks, root: page_layout.PagePtr) -> Result[(u64, u64),
     types.Failure] waits {
     let mut counted = CaptureCatalogCount(records: 0, name_bytes: 0, last: list.new())
     let mut pages = 0u64
     capture_walk_pages(mut packs, root, 0, None, mut counted, mut pages, fn(
         mut _packs: CapturePacks, mut tally: CaptureCatalogCount, path: String, at: u64, key: Bytes,
-        _value: std.page.Cell) -> Result[(), types.Failure] {
+        _value: page_layout.Cell) -> Result[(), types.Failure] {
         if list.len(tally.last) != 0 && order.compare(tally.last, key) != Less {
             return Error(format.disk_fault(path, at, Order))
         }
@@ -48,7 +48,7 @@ fn capture_count_catalog(mut packs: CapturePacks, root: std.page.PagePtr) -> Res
 }
 
 pub fn capture_catalog_cell(mut packs: CapturePacks, path: String, at: u64, key: Bytes,
-    value: std.page.Cell) -> Result[indexes.Catalog, types.Failure] waits {
+    value: page_layout.Cell) -> Result[indexes.Catalog, types.Failure] waits {
     match value {
         InlineValue(raw) => capture_catalog_record(path, at, key, raw),
         BlobValue(reference) => capture_catalog_blob(mut packs, key, reference),
@@ -70,7 +70,7 @@ fn capture_catalog_record(path: String, at: u64, key: Bytes, raw: Bytes) -> Resu
     Ok(take record)
 }
 
-fn capture_catalog_blob(mut packs: CapturePacks, key: Bytes, reference: std.page.BlobRef) -> Result[
+fn capture_catalog_blob(mut packs: CapturePacks, key: Bytes, reference: page_layout.BlobRef) -> Result[
     indexes.Catalog, types.Failure] waits {
     let path = manifest.paged_pack_path(reference.pack)?
     let id = packs.id

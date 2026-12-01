@@ -1,17 +1,17 @@
-pub fn tiered_collections(root: Arc[std.page.Page]) -> bool {
-    let image = std.page.image_of(root)
-    let slots = std.page.count(image)
-    if std.page.level(image) == 0 {
+pub fn tiered_collections(root: Arc[page_layout.Page]) -> bool {
+    let image = page_layout.image_of(root)
+    let slots = page_layout.count(image)
+    if page_layout.level(image) == 0 {
         for slot in 0u64 .. slots {
             // AP7 puts residency immediately after the collection kind.
-            if unwrap_collection_descriptor(std.page.value_at(root, slot)).residency ==
+            if unwrap_collection_descriptor(page_layout.value_at(root, slot)).residency ==
                 ResidentTiered {
                 return true
             }
         }
     } else {
         for slot in 0u64 .. slots {
-            if tiered_collections(option.unwrap(std.page.child(root, slot))) {
+            if tiered_collections(option.unwrap(page_layout.child(root, slot))) {
                 return true
             }
         }
@@ -206,28 +206,28 @@ pub fn inline_cell(descriptor: Bytes) -> Option[View[Bytes]] in descriptor {
     }
 }
 
-pub fn owned_cell(root: Arc[std.page.Page], descriptor: Bytes) -> Option[Arc[Bytes]] {
+pub fn owned_cell(root: Arc[page_layout.Page], descriptor: Bytes) -> Option[Arc[Bytes]] {
     if let Some(raw) = inline_cell(descriptor) {
         return Some(arc.new(result.unwrap(types.copied(raw))))
     }
-    let mut rows = std.page.cursor_open(root, None, true, false)
-    let Some(take item) = std.page.cursor_next(mut rows) else {
+    let mut rows = page_layout.cursor_open(root, None, true, false)
+    let Some(take item) = page_layout.cursor_next(mut rows) else {
         return None
     }
-    let std.page.CursorRow(value: take raw, ..) = take item
+    let page_layout.CursorRow(value: take raw, ..) = take item
     Some(take raw)
 }
 
 // Memory Blobs leaves retain resident payloads and their physical ownership
 // edges. Only a listed class-4 coordinate gives the holder a read lease.
-fn reaches_chunk(page: Arc[std.page.Page], listed: scoped fn(u64) -> bool) -> bool {
-    let image = std.page.image_of(page)
-    for slot in 0u64 .. std.page.count(image) {
-        if std.page.level(image) != 0 {
-            if reaches_chunk(option.unwrap(std.page.child(page, slot)), listed) {
+fn reaches_chunk(page: Arc[page_layout.Page], listed: scoped fn(u64) -> bool) -> bool {
+    let image = page_layout.image_of(page)
+    for slot in 0u64 .. page_layout.count(image) {
+        if page_layout.level(image) != 0 {
+            if reaches_chunk(option.unwrap(page_layout.child(page, slot)), listed) {
                 return true
             }
-        } else if let Some(BlobEdge(edge)) = std.page.owning_edge(image, slot) {
+        } else if let Some(BlobEdge(edge)) = page_layout.owning_edge(image, slot) {
             if edge.pack != 0 && listed(edge.pack) {
                 return true
             }
@@ -236,32 +236,32 @@ fn reaches_chunk(page: Arc[std.page.Page], listed: scoped fn(u64) -> bool) -> bo
     false
 }
 
-pub fn needs_read_inventory(root: Arc[std.page.Page], listed: scoped fn(u64) -> bool) -> bool {
+pub fn needs_read_inventory(root: Arc[page_layout.Page], listed: scoped fn(u64) -> bool) -> bool {
     inventory_reachable(root, false, listed)
 }
 
 // Recovery attaches Memory chunks Hot. A holder still leases their backing
 // for promotion. A follower needs a pager only for actual Cold demands.
-pub fn inventory_reachable(root: Arc[std.page.Page], cold_only: bool, listed: scoped fn(u64) ->
+pub fn inventory_reachable(root: Arc[page_layout.Page], cold_only: bool, listed: scoped fn(u64) ->
     bool) -> bool {
-    let image = std.page.image_of(root)
-    for slot in 0u64 .. std.page.count(image) {
-        if std.page.level(image) != 0 {
-            if inventory_reachable(option.unwrap(std.page.child(root, slot)), cold_only, listed) {
+    let image = page_layout.image_of(root)
+    for slot in 0u64 .. page_layout.count(image) {
+        if page_layout.level(image) != 0 {
+            if inventory_reachable(option.unwrap(page_layout.child(root, slot)), cold_only, listed) {
                 return true
             }
         } else {
-            let desc = unwrap_collection_descriptor(std.page.value_at(root, slot))
+            let desc = unwrap_collection_descriptor(page_layout.value_at(root, slot))
             if desc.residency == ResidentTiered {
                 if !cold_only {
                     return true
                 }
-                if let Some(child) = std.page.child_slot(root, slot) {
+                if let Some(child) = page_layout.child_slot(root, slot) {
                     if cold_data_slot(child) {
                         return true
                     }
                 }
-            } else if desc.kind == BlobsCollection && reaches_chunk(option.unwrap(std.page.child(
+            } else if desc.kind == BlobsCollection && reaches_chunk(option.unwrap(page_layout.child(
                 root, slot)), listed) {
                 return true
             }
@@ -270,24 +270,24 @@ pub fn inventory_reachable(root: Arc[std.page.Page], cold_only: bool, listed: sc
     false
 }
 
-pub fn cold_collection_root(root: Arc[std.page.Page]) -> bool {
+pub fn cold_collection_root(root: Arc[page_layout.Page]) -> bool {
     inventory_reachable(root, true, fn(_seq: u64) -> bool {
         false
     })
 }
 
-fn cold_data_slot(slot: std.page.Slot) -> bool {
+fn cold_data_slot(slot: page_layout.Slot) -> bool {
     let HotPage(page) = view slot else {
         return true
     }
-    let image = std.page.image_of(page)
-    for i in 0u64 .. std.page.count(image) {
-        if let Some(child) = std.page.child_slot(page, i) {
+    let image = page_layout.image_of(page)
+    for i in 0u64 .. page_layout.count(image) {
+        if let Some(child) = page_layout.child_slot(page, i) {
             if cold_data_slot(child) {
                 return true
             }
-        } else if let Some(BlobEdge(edge)) = std.page.owning_edge(image, i) {
-            if let Some(ColdBlob(_)) = std.page.blob_slot(page, edge.body) {
+        } else if let Some(BlobEdge(edge)) = page_layout.owning_edge(image, i) {
+            if let Some(ColdBlob(_)) = page_layout.blob_slot(page, edge.body) {
                 return true
             }
         }

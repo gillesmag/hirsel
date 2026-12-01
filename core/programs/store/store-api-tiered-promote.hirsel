@@ -20,7 +20,7 @@ fn promotion_has_overlay(tree: pages.PageTree, collection: u32) -> bool {
 fn promote_cut_holder(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMessage]]],
     mut roots: List[pages.Roots], at: u64, queued: List[manifest.DeferredFree],
     mut next_stamp: u64) -> Result[(bool, bool), Error] waits {
-    let mut collections: List[(u32, std.page.Slot)] = list.new()
+    let mut collections: List[(u32, page_layout.Slot)] = list.new()
     failure_result_from_rep(pager.promotion_tiered_collections(roots[at].collections.root,
         mut collections))?
     if list.len(collections) == 0 {
@@ -47,9 +47,9 @@ fn promote_cut_holder(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMe
         map.insert(mut probed_through, seq, cursor.next_data - 1)
     }
     let mut queue_roots: List[pager.TieredPromotionRoot] = list.new()
-    let mut rows = std.page.cursor_open(arc.share(manifest.pack_lists(installed).deferred), None,
+    let mut rows = page_layout.cursor_open(arc.share(manifest.pack_lists(installed).deferred), None,
         true, false)
-    while let Some(queue_row) = std.page.cursor_next(mut rows) {
+    while let Some(queue_row) = page_layout.cursor_next(mut rows) {
         failure_result_from_rep(pager.promotion_queue_root(source, manifest.queued_free(
             queue_row.value), mut queue_roots))?
     }
@@ -58,7 +58,7 @@ fn promote_cut_holder(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMe
     }
     let captured_root = arc.share(roots[at].collections.root)
     let mut map_root = arc.share(roots[at].collections.root)
-    let mut resolved_bases: Map[u32, std.page.Slot] = map.new()
+    let mut resolved_bases: Map[u32, page_layout.Slot] = map.new()
     let mut changed = false
     for (collection, edge) in collections {
         let mut against: List[pager.TieredPromotionRoot] = list.new()
@@ -97,11 +97,11 @@ fn promote_cut_holder(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMe
         }
         let key = failure_result_from_rep(catalog.prefix(collection))?
         let draw_from = next_stamp
-        let (take mapped, following) = disk_allocation(scoped fn() -> Result[(Arc[std.page.Page],
+        let (take mapped, following) = disk_allocation(scoped fn() -> Result[(Arc[page_layout.Page],
             u64), Error] {
             let mut candidate = arc.share(map_root)
             let mut draw = draw_from
-            failure_result_from_rep(pages.page_result(std.page.install_tiered_root(mut candidate,
+            failure_result_from_rep(pages.page_result(page_layout.install_tiered_root(mut candidate,
                 key, resolved, mut draw)))?
             Ok((take candidate, draw))
         })?

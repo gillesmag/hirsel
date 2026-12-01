@@ -1,10 +1,10 @@
 pub fn cell_page_row(tree: pages.PageTree, key: Bytes) -> Option[View[Bytes]] in tree {
-    let (root, descriptor) = std.page.collection_entry(tree.root, key)?
+    let (root, descriptor) = page_layout.collection_entry(tree.root, key)?
     if let Some(raw) = pages.inline_cell(descriptor) {
         return Some(raw)
     }
     // A spilled Cell stores its only row at the empty key.
-    std.page.lookup(root, list.new())
+    page_layout.lookup(root, list.new())
 }
 
 fn cell_wire_size(edit: Option[View[pages.CellEdit]]) -> u64 {
@@ -91,10 +91,10 @@ fn apply_cell(mut tree: pages.PageTree, key: Bytes, raw: Option[View[Bytes]], sh
         Some(value) if list.len(value) <= CELL_INLINE => Some(value),
         Some(value) => {
             if let Some(contents) = shared {
-                pages.page_result(std.page.insert_shared(mut root, list.new(), contents,
+                pages.page_result(page_layout.insert_shared(mut root, list.new(), contents,
                     tree.inline, first, mut ids))?
             } else {
-                pages.page_result(std.page.insert(mut root, list.new(), value, None, tree.inline,
+                pages.page_result(page_layout.insert(mut root, list.new(), value, None, tree.inline,
                     first, mut ids))?
             }
             None
@@ -102,7 +102,7 @@ fn apply_cell(mut tree: pages.PageTree, key: Bytes, raw: Option[View[Bytes]], sh
         None => None,
     }
     let descriptor = pages.cell_record(root, inline)?
-    pages.page_result(std.page.insert(mut tree.root, key, descriptor, Some(take root), tree.inline,
+    pages.page_result(page_layout.insert(mut tree.root, key, descriptor, Some(take root), tree.inline,
         first, mut ids))
 }
 
@@ -117,15 +117,15 @@ fn cell_edit[Event: inert + shareable + send](tx: TxState[Event], id: u32) -> Op
 fn base_cell[Event: inert + shareable + send](tx: TxState[Event], id: u32, key: Bytes) -> Option[
     View[Bytes]] in tx {
     let roots = tx_roots(tx)
-    let (root, descriptor) = std.page.collection_entry(roots.collections.root, key)?
+    let (root, descriptor) = page_layout.collection_entry(roots.collections.root, key)?
     if let Some(value) = pages.inline_cell(descriptor) {
         return Some(value)
     }
     if let Some(bank) = tx.bank {
         let (leaf, slot, _) = head_directory.lookup(bank, root, id, b"")?
-        return std.page.value_at(leaf, slot)
+        return page_layout.value_at(leaf, slot)
     }
-    std.page.lookup(root, b"")
+    page_layout.lookup(root, b"")
 }
 
 pub fn cell_current[Event: inert + shareable + send](tx: TxState[Event], id: u32, key: Bytes) ->

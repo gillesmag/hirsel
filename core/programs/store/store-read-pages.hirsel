@@ -15,12 +15,12 @@ pub fn read_snapshot_collection_page[K, V, R: shareable + send](r: ReaderState, 
     K, V], types.Failure] waits {
     if let Some(inventory) = view data.paging {
         let id = catalog.prefix(source)?
-        if let Some((edge, descriptor)) = std.page.collection_slot(data.root, id) {
+        if let Some((edge, descriptor)) = page_layout.collection_slot(data.root, id) {
             let tiered_rows = pages.collection_descriptor(descriptor).residency == ResidentTiered
             let tiered_owner = if source == decoder.table {
                 false
             } else {
-                let owner = std.page.lookup(data.root, catalog.prefix(decoder.table)?)
+                let owner = page_layout.lookup(data.root, catalog.prefix(decoder.table)?)
                 match owner {
                     Some(record) => pages.collection_descriptor(record).residency == ResidentTiered,
                     None => false
@@ -82,7 +82,7 @@ pub fn read_snapshot_collection_page[K, V, R: shareable + send](r: ReaderState, 
     read_snapshot_page(take high, row_limit, byte_limit, mut cursor, scoped fn(
         mut current: pages.CollectionCursor, previous: Option[Bytes], full: bool, remaining: Option[
         u64]) -> Result[SnapshotPageStep[K, V], types.Failure] {
-        let stepped = std.page.cursor_read(mut current.walk, scoped fn(suffix: Bytes, raw: Bytes) ->
+        let stepped = page_layout.cursor_read(mut current.walk, scoped fn(suffix: Bytes, raw: Bytes) ->
             Result[SnapshotPageStep[K, V], types.Failure] {
             if full {
                 return Ok(PageLimit)

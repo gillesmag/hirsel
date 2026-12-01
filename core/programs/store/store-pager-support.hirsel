@@ -1,10 +1,10 @@
 // A drained page hands its child pages, or a leaf its blobs, to the queue.
-pub fn queue_page_children(cut: TieredPageSource, ptr: std.page.PagePtr, branch_id: u32,
+pub fn queue_page_children(cut: TieredPageSource, ptr: page_layout.PagePtr, branch_id: u32,
     mut out: List[manifest.DeferredFree]) -> Result[(), types.Failure] waits {
     let frame = fold_frame_at(cut, TieredPage(ptr))?
-    let image = std.page.image_of(manifest.fold_page(frame))
-    for slot in 0u64 .. std.page.count(image) {
-        let edge: Option[format.TieredTarget] = match std.page.owning_edge(image, slot) {
+    let image = page_layout.image_of(manifest.fold_page(frame))
+    for slot in 0u64 .. page_layout.count(image) {
+        let edge: Option[format.TieredTarget] = match page_layout.owning_edge(image, slot) {
             Some(PageEdge(child)) => Some(TieredPage(child)),
             Some(BlobEdge(body)) => Some(TieredBlob(body)),
             None => None,
@@ -39,13 +39,13 @@ fn drain_queue_row(cut: TieredPageSource, seq: u64, prior: u32, row: manifest.De
 // A drained page's children join the end and may drain at this cut. A row
 // this cut's compaction moved (`moving`) stays queued under its new value,
 // so the drain never reads a frame the cut has just moved.
-pub fn drain_cut_queue(cut: TieredPageSource, installed: Arc[std.page.Page], next_seq: u64,
+pub fn drain_cut_queue(cut: TieredPageSource, installed: Arc[page_layout.Page], next_seq: u64,
     mut queue: manifest.CutQueue, moving: Map[u64, TieredQueueMove], budget: u64) -> Result[(),
     types.Failure] waits {
     let mut pages = 0u64
-    let mut cursor = std.page.cursor_open(arc.share(installed), None, true, false)
+    let mut cursor = page_layout.cursor_open(arc.share(installed), None, true, false)
     while pages < budget {
-        let Some(row) = std.page.cursor_next(mut cursor) else {
+        let Some(row) = page_layout.cursor_next(mut cursor) else {
             break
         }
         let seq: u64 = list.word_be(row.key, 0)

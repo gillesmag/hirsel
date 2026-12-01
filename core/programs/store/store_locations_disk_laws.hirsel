@@ -30,12 +30,12 @@ fn check_page_location_closure() -> Result[(), types.Failure] {
         frames: 1, live: 10, payload_bytes: 10, index: 0), pack_edge_charge))?
     types.capacity(disk_index_put(mut installed.packs, 2, pages.PagePack(foreign: None, class: 0,
         frames: 2, live: 66, payload_bytes: 66, index: 0), pack_edge_charge))?
-    add_location(mut installed, std.page.PagePtr(pack: 1, offset: 72, len: 10, checksum: 1,
+    add_location(mut installed, page_layout.PagePtr(pack: 1, offset: 72, len: 10, checksum: 1,
         stamp: 1), 1, 0, list.new())?
     for parent in 2u64 .. 4 {
         let mut outgoing: List[u64] = list.with_capacity(1)
         list.push(mut outgoing, 1)
-        let ptr = std.page.PagePtr(pack: 2, offset: 72 + 49 * (parent - 2), len: 33,
+        let ptr = page_layout.PagePtr(pack: 2, offset: 72 + 49 * (parent - 2), len: 33,
             checksum: parent, stamp: parent)
         add_location(mut installed, ptr, 0, 0, take outgoing)?
         add_page_source(mut installed, parent, HolderSource(0, parent, 0))?
@@ -50,7 +50,7 @@ fn check_page_location_closure() -> Result[(), types.Failure] {
     let mut candidate = share_page_locations(installed)
     let mut outgoing: List[u64] = list.with_capacity(1)
     list.push(mut outgoing, 1)
-    add_location(mut candidate, std.page.unlocated(4), 0, 0, take outgoing)?
+    add_location(mut candidate, page_layout.unlocated(4), 0, 0, take outgoing)?
     add_page_source(mut candidate, 4, HolderSource(0, 2, 0))?
     remove_page_source(mut candidate, 2, HolderSource(0, 2, 0))?
     let after = relocation_ancestors(candidate, moved)

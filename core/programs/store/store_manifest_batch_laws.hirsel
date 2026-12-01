@@ -1,10 +1,10 @@
 fn manifest_law_free(seq: u64) -> manifest.DeferredFree {
-    let ptr = std.page.PagePtr(pack: 7, offset: 72 + 128 * seq, len: 64, checksum: seq, stamp: seq +
+    let ptr = page_layout.PagePtr(pack: 7, offset: 72 + 128 * seq, len: 64, checksum: seq, stamp: seq +
         1)
     let target: format.TieredTarget = if seq % 2 == 0 {
         TieredPage(ptr)
     } else {
-        TieredBlob(std.page.BlobRef(stamp: ptr.stamp, len: 56, checksum: seq, pack: 8,
+        TieredBlob(page_layout.BlobRef(stamp: ptr.stamp, len: 56, checksum: seq, pack: 8,
             offset: ptr.offset, body: 0))
     }
     manifest.DeferredFree(branch_id: int.truncate(seq % 3), target: take target)
@@ -28,9 +28,9 @@ fn manifest_law_drain(mut queue: manifest.CutQueue, seq: u64, row: manifest.Defe
 
 // The model applies the old operations to a flat map, including inserts which
 // a later drain removes. Check every surviving key and the gaps in both scans.
-fn manifest_law_scan(root: Arc[std.page.Page], expected: Map[u64, Bytes], limit: u64) {
+fn manifest_law_scan(root: Arc[page_layout.Page], expected: Map[u64, Bytes], limit: u64) {
     for reverse in[false, true] {
-        let mut cursor = std.page.cursor_open(arc.share(root), None, true, reverse)
+        let mut cursor = page_layout.cursor_open(arc.share(root), None, true, reverse)
         for slot in 0u64 .. limit {
             let seq = if reverse {
                 limit - 1 - slot
@@ -38,15 +38,15 @@ fn manifest_law_scan(root: Arc[std.page.Page], expected: Map[u64, Bytes], limit:
                 slot
             }
             if let Some(value) = map.get(expected, seq) {
-                let Some(row) = std.page.cursor_next(mut cursor) else {
+                let Some(row) = page_layout.cursor_next(mut cursor) else {
                     fail("manifest scan ended early")
                 }
                 if row.key != types.key_word(seq) || list.compare_bytes(row.value, value) != Equal {
                     fail("manifest row differs from flat model")
                 }
-                let mut seek = std.page.cursor_open(arc.share(root), Some(types.key_word(seq)),
+                let mut seek = page_layout.cursor_open(arc.share(root), Some(types.key_word(seq)),
                     true, reverse)
-                let Some(hit) = std.page.cursor_next(mut seek) else {
+                let Some(hit) = page_layout.cursor_next(mut seek) else {
                     fail("manifest seek missed a row")
                 }
                 if hit.key != row.key {
@@ -54,7 +54,7 @@ fn manifest_law_scan(root: Arc[std.page.Page], expected: Map[u64, Bytes], limit:
                 }
             }
         }
-        if let Some(_) = std.page.cursor_next(mut cursor) {
+        if let Some(_) = page_layout.cursor_next(mut cursor) {
             fail("manifest scan has extra rows")
         }
     }
@@ -181,17 +181,17 @@ fn test_manifest_batch_refusal() -> Result[(), Error] {
     let retry_at = cell.get(issued)
     let mut root = arc.share(base.deferred)
     let end = failure_result_from_rep(manifest.edit_deferred_list(mut root, 0, queue, issued))?
-    if end != 256 || std.page.stamp(std.page.image_of(root)) < retry_at || std.page.count(
-        std.page.image_of(base.deferred)) != 0 {
+    if end != 256 || page_layout.stamp(page_layout.image_of(root)) < retry_at || page_layout.count(
+        page_layout.image_of(base.deferred)) != 0 {
         fail("refused manifest batch changed the installed root or reused its stamp")
     }
     let mut missing = manifest.no_cut_queue()
     list.push(mut missing.drained, (300u64, 42u32))
-    let held_stamp = std.page.stamp(std.page.image_of(root))
+    let held_stamp = page_layout.stamp(page_layout.image_of(root))
     if let Ok(_) = manifest.edit_deferred_list(mut root, 301, missing, issued) {
         fail("manifest batch accepted a missing installed delete")
     }
-    if std.page.stamp(std.page.image_of(root)) != held_stamp {
+    if page_layout.stamp(page_layout.image_of(root)) != held_stamp {
         fail("failed prior check replaced the installed root")
     }
     let mut overflow = manifest.no_cut_queue()

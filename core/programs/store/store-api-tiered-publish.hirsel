@@ -22,7 +22,7 @@ fn queue_superseded(db: Db, delta: HolderDelta, mut seen: Map[(u32, u64, u64), (
     }
     let head = pages.holder_heads(db.holders)[0]
     for id in replacement.superseded {
-        let Some((root, desc)) = std.page.collection_slot(head.roots.collections.root,
+        let Some((root, desc)) = page_layout.collection_slot(head.roots.collections.root,
             failure_result_from_rep(catalog.prefix(id))?) else {
             continue
         }
@@ -130,7 +130,7 @@ fn stage_tiered_cut(db: Db, delta: HolderDelta, take participants: List[pages.Ro
         queue, mut promoted_direct))?
     let pager.TieredCutFrames(pages: take staged_page_frames, blobs: take blobs, ..) = take pending
     let mut packs: List[pager.TieredCutPack] = list.new()
-    let mut emitted: Map[u64, std.page.PagePtr] = map.new()
+    let mut emitted: Map[u64, page_layout.PagePtr] = map.new()
     let blob_run = failure_result_from_rep(pager.layout_tiered_packs(take blobs, 4, first_pack,
         cap))?
     let mut first_page_pack = blob_run.next_pack
@@ -174,7 +174,7 @@ fn drain_cut(db: Db, pager_link: Option[View[Sender[pager.TieredPagerMessage]]],
         kills: list.new(), folded: take folded, moved: list.new(), retiring: list.new())
     let installed = disk_state(db).packs
     let budget = disk_state(db).options.free_budget
-    if budget == 0 || (std.page.count(std.page.image_of(manifest.pack_lists(installed).deferred)) ==
+    if budget == 0 || (page_layout.count(page_layout.image_of(manifest.pack_lists(installed).deferred)) ==
         0 && list.len(queue.added) == 0) {
         return Ok(take queue)
     }

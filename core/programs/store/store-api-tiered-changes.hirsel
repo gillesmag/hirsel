@@ -191,9 +191,9 @@ fn tiered_diff_spans(r: Reader, a: Snapshot, b: Snapshot, diff: pager.TieredRowD
         low, high))?
     failure_result_from_rep(read.tiered_diff_overlay_spans(mut spans, b.roots.collections, diff.id,
         low, high))?
-    let (_, before_descriptor) = option.unwrap(std.page.collection_slot(a.roots.collections.root,
+    let (_, before_descriptor) = option.unwrap(page_layout.collection_slot(a.roots.collections.root,
         key))
-    let (_, after_descriptor) = option.unwrap(std.page.collection_slot(b.roots.collections.root,
+    let (_, after_descriptor) = option.unwrap(page_layout.collection_slot(b.roots.collections.root,
         key))
     if pages.collection_descriptor(before_descriptor).kind == LogCollection &&
         pages.collection_descriptor(after_descriptor).kind == LogCollection {
@@ -211,7 +211,7 @@ fn tiered_diff_paged(s: Snapshot, key: Bytes) -> bool {
     let Some(_) = view s.roots.collections.paging else {
         return false
     }
-    match std.page.collection_slot(s.roots.collections.root, key) {
+    match page_layout.collection_slot(s.roots.collections.root, key) {
         Some((_, descriptor)) => pages.collection_descriptor(descriptor).residency !=
             ResidentMemory,
         None => false,
@@ -295,7 +295,7 @@ fn snapshot_collection_rows(r: Reader, s: Snapshot, id: u32, low: Bytes, high: B
     List[(Bytes, Arc[Bytes])], Error] waits {
     let tree = view s.roots.collections
     let key = failure_result_from_rep(catalog.prefix(id))?
-    let Some((_, descriptor)) = std.page.collection_slot(tree.root, key) else {
+    let Some((_, descriptor)) = page_layout.collection_slot(tree.root, key) else {
         return Ok(list.new())
     }
     if let Some(inventory) = view tree.paging {
@@ -306,7 +306,7 @@ fn snapshot_collection_rows(r: Reader, s: Snapshot, id: u32, low: Bytes, high: B
                 scoped fn(attempt: core.Cell[pager.TieredTouchSet], visible: Map[
                 pager.TieredCacheKey, Arc[format.TieredFrame]]) -> Result[List[(Bytes, Arc[Bytes])],
                 Error] {
-                let (edge, slot_descriptor) = option.unwrap(std.page.collection_slot(tree.root,
+                let (edge, slot_descriptor) = option.unwrap(page_layout.collection_slot(tree.root,
                     key))
                 let mut rows: List[(Bytes, Arc[Bytes])] = list.new()
                 let mut start = failure_result_from_rep(types.copied(low))?

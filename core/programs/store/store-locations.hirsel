@@ -3,7 +3,7 @@
 pub type IncomingEdge: key = PageSource(u64) | HolderSource(u8, u64, u8) | ListSource(u8)
 
 pub type FrameLocation: shareable + send {
-    place: std.page.PagePtr,
+    place: page_layout.PagePtr,
     class: u8,
     // A page's resident image capacity (AP15). A blob's charge is its
     // body length, place.len - 8, so this is 0 for class 1.
@@ -39,8 +39,8 @@ fn frame_charge(location: FrameLocation) -> u64 {
     int.widen(location.image)
 }
 
-fn image_width(image: std.page.Image) -> u16 {
-    let width = list.capacity(std.page.payload(image))
+fn image_width(image: page_layout.Image) -> u16 {
+    let width = list.capacity(page_layout.payload(image))
     assert(width <= 65535)
     int.truncate(width)
 }
@@ -83,14 +83,14 @@ pub fn live_pack_sequences(known: PageLocations) -> List[u64] {
     take result
 }
 
-pub fn published_page_pointer(known: PageLocations, root: pages.PageTree) -> std.page.PagePtr {
+pub fn published_page_pointer(known: PageLocations, root: pages.PageTree) -> page_layout.PagePtr {
     published_tree_pointer(known, root.root)
 }
 
-pub fn published_tree_pointer(known: PageLocations, root: Arc[std.page.Page]) -> std.page.PagePtr {
-    let stamp = std.page.stamp(std.page.image_of(root))
+pub fn published_tree_pointer(known: PageLocations, root: Arc[page_layout.Page]) -> page_layout.PagePtr {
+    let stamp = page_layout.stamp(page_layout.image_of(root))
     if stamp == 0 {
-        return std.page.unlocated(0)
+        return page_layout.unlocated(0)
     }
     let Some(record) = disk_index_get(known.frames, stamp) else {
         fail("store: missing published root")
@@ -99,7 +99,7 @@ pub fn published_tree_pointer(known: PageLocations, root: Arc[std.page.Page]) ->
 }
 
 pub fn published_page_roots(known: PageLocations, roots: pages.PageRoots) -> pages.LocatedRoots {
-    let mut keyed: List[std.page.PagePtr] = list.with_capacity(list.len(roots.keyed))
+    let mut keyed: List[page_layout.PagePtr] = list.with_capacity(list.len(roots.keyed))
     for tree in roots.keyed {
         list.push(mut keyed, published_page_pointer(known, tree))
     }
@@ -120,7 +120,7 @@ pub fn add_page_source(mut known: PageLocations, stamp: u64, source: IncomingEdg
     Ok(())
 }
 
-pub fn add_location(mut known: PageLocations, ptr: std.page.PagePtr, class: u8, image: u16,
+pub fn add_location(mut known: PageLocations, ptr: page_layout.PagePtr, class: u8, image: u16,
     take outgoing: List[u64]) -> Result[(), types.Failure] {
     // Its children already have records. The caller walks in postorder.
     for child in outgoing {
@@ -265,37 +265,37 @@ pub fn relocation_ancestors(known: PageLocations, bodies: List[u64]) -> Map[u64,
 }
 
 // A page may own an edge only as a branch, a collection-map page or a leaf
-// with a body: std.page admits a blob cell only when its body index is below
+// with a body: page_layout admits a blob cell only when its body index is below
 // the page's body count. Other leaves need no per-slot edge decode.
-fn may_own_edges(page: Arc[std.page.Page]) -> bool {
-    let image = std.page.image_of(page)
-    if std.page.level(image) != 0 || std.page.key_domain(image) == CollectionMap {
+fn may_own_edges(page: Arc[page_layout.Page]) -> bool {
+    let image = page_layout.image_of(page)
+    if page_layout.level(image) != 0 || page_layout.key_domain(image) == CollectionMap {
         return true
     }
-    let Some(_) = std.page.blob_slot(page, 0) else {
+    let Some(_) = page_layout.blob_slot(page, 0) else {
         return false
     }
     true
 }
 
-pub fn record_fresh_tree(mut known: PageLocations, root: Arc[std.page.Page], class: u8) -> Result[
+pub fn record_fresh_tree(mut known: PageLocations, root: Arc[page_layout.Page], class: u8) -> Result[
     (), types.Failure] {
-    let image = std.page.image_of(root)
-    let stamp = std.page.stamp(image)
+    let image = page_layout.image_of(root)
+    let stamp = page_layout.stamp(image)
     if stamp == 0 || map_has_location(known, stamp) {
         return Ok(())
     }
     let mut outgoing: List[u64] = list.new()
     let scanned = if may_own_edges(root) {
-        std.page.count(image)
+        page_layout.count(image)
     } else {
         0
     }
     for slot in 0u64 .. scanned {
-        match std.page.owning_edge(image, slot) {
+        match page_layout.owning_edge(image, slot) {
             Some(PageEdge(child)) => {
-                if child.stamp != 0 && std.page.tiered_root_at(image, slot) == None {
-                    let descendant = option.unwrap(std.page.child(root, slot))
+                if child.stamp != 0 && page_layout.tiered_root_at(image, slot) == None {
+                    let descendant = option.unwrap(page_layout.child(root, slot))
                     record_fresh_tree(mut known, descendant, class)?
                     list.push(mut outgoing, child.stamp)
                 }
@@ -304,14 +304,14 @@ pub fn record_fresh_tree(mut known: PageLocations, root: Arc[std.page.Page], cla
                 if !map_has_location(known, reference.stamp) {
                     // An unwritten blob's place carries its frame length, so
                     // its charge is known before the layout locates it.
-                    let mut place = std.page.unlocated(reference.stamp)
+                    let mut place = page_layout.unlocated(reference.stamp)
                     place.len = int.truncate(8 + reference.len)
                     let direct = match disk_index_get(known.packs, reference.pack) {
                         Some(pack) => pack.class == 4,
                         None => false,
                     }
                     if direct {
-                        let located = std.page.PagePtr(pack: reference.pack,
+                        let located = page_layout.PagePtr(pack: reference.pack,
                             offset: reference.offset, len: place.len, checksum: reference.checksum,
                             stamp: reference.stamp)
                         add_location(mut known, located, 4, 0, list.new())?
@@ -324,12 +324,12 @@ pub fn record_fresh_tree(mut known: PageLocations, root: Arc[std.page.Page], cla
             None => (),
         }
     }
-    add_location(mut known, std.page.unlocated(stamp), class, image_width(image), take outgoing)
+    add_location(mut known, page_layout.unlocated(stamp), class, image_width(image), take outgoing)
 }
 
 pub type HeldPage: shareable + send {
     source: IncomingEdge,
-    root: Arc[std.page.Page]
+    root: Arc[page_layout.Page]
 }
 
 fn candidate_page_locations(installed: PageLocations, before: Map[IncomingEdge, u64], after: List[
@@ -337,7 +337,7 @@ fn candidate_page_locations(installed: PageLocations, before: Map[IncomingEdge, 
     let mut candidate = share_page_locations(installed)
     let mut stamps: Map[IncomingEdge, u64] = map.new()
     for held in after {
-        let stamp = std.page.stamp(std.page.image_of(held.root))
+        let stamp = page_layout.stamp(page_layout.image_of(held.root))
         map.insert(mut stamps, held.source, stamp)
         if stamp != map.get_or(before, held.source, 0) {
             record_fresh_tree(mut candidate, held.root, 0)?
@@ -352,10 +352,10 @@ fn candidate_page_locations(installed: PageLocations, before: Map[IncomingEdge, 
     Ok(take candidate)
 }
 
-pub fn change_list_root(mut candidate: PageLocations, before: Arc[std.page.Page], after: Arc[
-    std.page.Page], which: u8) -> Result[(), types.Failure] {
-    let old_stamp = std.page.stamp(std.page.image_of(before))
-    let new_stamp = std.page.stamp(std.page.image_of(after))
+pub fn change_list_root(mut candidate: PageLocations, before: Arc[page_layout.Page], after: Arc[
+    page_layout.Page], which: u8) -> Result[(), types.Failure] {
+    let old_stamp = page_layout.stamp(page_layout.image_of(before))
+    let new_stamp = page_layout.stamp(page_layout.image_of(after))
     if old_stamp == new_stamp {
         return Ok(())
     }
@@ -373,7 +373,7 @@ pub fn map_has_location(known: PageLocations, stamp: u64) -> bool {
 
 type PageWrite: send {
     stamp: u64,
-    body: Arc[std.page.Page]
+    body: Arc[page_layout.Page]
 }
 
 type BlobWrite: send {
@@ -399,31 +399,31 @@ fn requires_emit(known: PageLocations, marked: Map[u64, ()], stamp: u64) -> bool
 
 // The marks include the whole ancestor closure. An installed, unmarked
 // page therefore has no selected descendant. Each marked frame emits once.
-pub fn plan_tree_frames(known: PageLocations, marked: Map[u64, ()], root: Arc[std.page.Page],
+pub fn plan_tree_frames(known: PageLocations, marked: Map[u64, ()], root: Arc[page_layout.Page],
     mut output: CutFrames) {
-    let image = std.page.image_of(root)
-    let stamp = std.page.stamp(image)
+    let image = page_layout.image_of(root)
+    let stamp = page_layout.stamp(image)
     if !requires_emit(known, marked, stamp) || map.contains(output.emitted, stamp) {
         return
     }
     map.insert(mut output.emitted, stamp, ())
     let scanned = if may_own_edges(root) {
-        std.page.count(image)
+        page_layout.count(image)
     } else {
         0
     }
     for slot in 0u64 .. scanned {
-        match std.page.owning_edge(image, slot) {
+        match page_layout.owning_edge(image, slot) {
             Some(PageEdge(child)) => {
-                if child.stamp != 0 && std.page.tiered_root_at(image, slot) == None {
-                    let body = option.unwrap(std.page.child(root, slot))
+                if child.stamp != 0 && page_layout.tiered_root_at(image, slot) == None {
+                    let body = option.unwrap(page_layout.child(root, slot))
                     plan_tree_frames(known, marked, body, mut output)
                 }
             },
             Some(BlobEdge(reference)) => {
                 if requires_emit(known, marked, reference.stamp) && !map.contains(output.emitted,
                     reference.stamp) {
-                    let body = option.unwrap(std.page.body(root, reference.body))
+                    let body = option.unwrap(page_layout.body(root, reference.body))
                     list.push(mut output.blobs, BlobWrite(stamp: reference.stamp, body: take body))
                     map.insert(mut output.emitted, reference.stamp, ())
                 }

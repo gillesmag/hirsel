@@ -493,7 +493,7 @@ fn residency_crash_seed(mut db: Db, rows: SeqTable[Bytes]) -> Result[(), Error] 
 }
 
 fn residency_check_recovered_sequence(db: Db, rows: SeqTable[Bytes], by_size: Index[u64, u64, Bytes,
-    ()], attached: bool, mode: std.page_descriptor.Residency, next_id: u64) -> Result[(),
+    ()], attached: bool, mode: page_descriptor.Residency, next_id: u64) -> Result[(),
     Error] waits {
     let r = reader(db, VALUE_LIMIT + 1048576)?
     let s = snapshot(db)
@@ -671,7 +671,7 @@ fn residency_crash_case(c: Clock, tasks: Tasks, promote: bool, after: u64, take 
     if version(snapshot(recovered)) != base && !changed || ack && !changed {
         fail("residency crash lost a schema acknowledgement or recovered the wrong version")
     }
-    let (wanted, descriptor): (Residency, std.page_descriptor.Residency) = if changed == promote {
+    let (wanted, descriptor): (Residency, page_descriptor.Residency) = if changed == promote {
         (Tiered, ResidentTiered)
     } else {
         (Memory, ResidentMemory)

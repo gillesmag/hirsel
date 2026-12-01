@@ -421,8 +421,8 @@ fn check_test_dir(d: Dir) -> Dir waits {
     result.unwrap(host.mkdtemp(d, mut label))
 }
 
-fn check_test_pack(d: Dir, id: StoreId, seq: u64, image: std.page.Image, stale: bool) -> Result[
-    std.page.PagePtr, Error] waits {
+fn check_test_pack(d: Dir, id: StoreId, seq: u64, image: page_layout.Image, stale: bool) -> Result[
+    page_layout.PagePtr, Error] waits {
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: 3, seq: seq)
     let mut raw = failure_result_from_rep(types.capacity(format.disk_header_bytes(ctx, 0, 0)))?
     let mut ptr = capture_test_page(mut raw, ctx, image)?
@@ -435,22 +435,22 @@ fn check_test_pack(d: Dir, id: StoreId, seq: u64, image: std.page.Image, stale: 
     Ok(ptr)
 }
 
-fn check_test_stamp(stamp: u64) -> Result[std.page.Image, Error] {
-    let mut rows: List[std.page.Entry] = list.with_capacity(1)
-    list.push(mut rows, std.page.Entry(key: types.key_word(1), cell: InlineValue(b"x")))
-    failure_result_from_rep(pages.page_result(std.page.encode(rows, 0, stamp, Unprefixed)))
+fn check_test_stamp(stamp: u64) -> Result[page_layout.Image, Error] {
+    let mut rows: List[page_layout.Entry] = list.with_capacity(1)
+    list.push(mut rows, page_layout.Entry(key: types.key_word(1), cell: InlineValue(b"x")))
+    failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0, stamp, Unprefixed)))
 }
 
-fn check_test_inventory(d: Dir, id: StoreId, second: bool, width: u64) -> Result[std.page.PagePtr,
+fn check_test_inventory(d: Dir, id: StoreId, second: bool, width: u64) -> Result[page_layout.PagePtr,
     Error] waits {
-    let mut rows: List[std.page.Entry] = list.with_capacity(2)
+    let mut rows: List[page_layout.Entry] = list.with_capacity(2)
     let packed = manifest.encode_pack_row(pages.PagePack(foreign: None, class: 0, frames: 1,
         live: width, payload_bytes: width, index: 0))
-    list.push(mut rows, std.page.Entry(key: types.key_word(1), cell: InlineValue(clone(packed))))
+    list.push(mut rows, page_layout.Entry(key: types.key_word(1), cell: InlineValue(clone(packed))))
     if second {
-        list.push(mut rows, std.page.Entry(key: types.key_word(2), cell: InlineValue(take packed)))
+        list.push(mut rows, page_layout.Entry(key: types.key_word(2), cell: InlineValue(take packed)))
     }
-    let image = failure_result_from_rep(pages.page_result(std.page.encode(rows, 0, 2, Unprefixed)))?
+    let image = failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0, 2, Unprefixed)))?
     check_test_pack(d, id, 3, image, false)
 }
 
@@ -462,8 +462,8 @@ fn check_test_packs(d: Dir, id: StoreId, mut m: manifest.PageManifest, damage: C
     m.next_pack = 4
     m.pack_root = check_test_inventory(d, id, damage == RepeatedStamp, int.widen(first.len))?
     if damage == KeyedPointer || damage == ForkKeyedMeta {
-        let zero = std.page.unlocated(0)
-        let mut keyed_roots: List[std.page.PagePtr] = list.with_capacity(7)
+        let zero = page_layout.unlocated(0)
+        let mut keyed_roots: List[page_layout.PagePtr] = list.with_capacity(7)
         list.push(mut keyed_roots, first)
         list.fill(mut keyed_roots, 6, zero)
         m.branches[0].roots.keyed = take keyed_roots
@@ -475,7 +475,7 @@ fn check_test_packs(d: Dir, id: StoreId, mut m: manifest.PageManifest, damage: C
     } else {
         first
     }
-    let roots = pages.LocatedRoots(collections: std.page.unlocated(0), streams: std.page.unlocated(
+    let roots = pages.LocatedRoots(collections: page_layout.unlocated(0), streams: page_layout.unlocated(
         0), catalog: held, keyed: list.new())
     list.push(mut m.pins, manifest.LocatedPin(owner: ApplicationPin, name: "held", branch: 0,
         version: 0, roots: take roots, watermark: 3))
@@ -492,9 +492,9 @@ fn check_test_lineage(d: Dir, id: StoreId, mut m: manifest.PageManifest) -> Resu
     let mut raw = failure_result_from_rep(types.capacity(format.disk_header_bytes(ctx, 0, 0)))?
     let edge = manifest.lineage_row(ForkRow(manifest.LineageFork(child: 1, parent: 0, watermark: 1,
         adopted: true)))
-    let mut rows: List[std.page.Entry] = list.with_capacity(1)
-    list.push(mut rows, std.page.Entry(key: clone(edge.key), cell: InlineValue(clone(edge.value))))
-    let image = failure_result_from_rep(pages.page_result(std.page.encode(rows, 0, 1, Unprefixed)))?
+    let mut rows: List[page_layout.Entry] = list.with_capacity(1)
+    list.push(mut rows, page_layout.Entry(key: clone(edge.key), cell: InlineValue(clone(edge.value))))
+    let image = failure_result_from_rep(pages.page_result(page_layout.encode(rows, 0, 1, Unprefixed)))?
     m.lineage = capture_test_page(mut raw, ctx, image)?
     let at = list.len(raw)
     let _ = capture_test_page(mut raw, ctx, check_test_stamp(2)?)?

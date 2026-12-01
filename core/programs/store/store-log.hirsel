@@ -239,7 +239,7 @@ fn window_insertions(r: Reader, mut out: ChangeOutput, after: Snapshot, id: u32,
     let high = failure_result_from_rep(pager.log_key(id, hi))?
     let tree = view after.roots.collections
     if let Some(inventory) = view tree.paging {
-        let descriptor = option.unwrap(std.page.lookup(tree.root, list.slice(low, 0, 4)))
+        let descriptor = option.unwrap(page_layout.lookup(tree.root, list.slice(low, 0, 4)))
         if pages.collection_descriptor(descriptor).residency == ResidentTiered {
             let rows = snapshot_tiered_span(r, after, inventory, low, high)?
             failure_result_from_rep(types.capacity(list.try_reserve(mut out.rows, list.len(rows))))?

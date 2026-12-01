@@ -50,20 +50,20 @@ pub type PageManifest: shareable + send {
     prev_first: u64,
     account_memory: u64,
     account_tiered: u64,
-    lineage: std.page.PagePtr,
-    deferred_frees: std.page.PagePtr,
+    lineage: page_layout.PagePtr,
+    deferred_frees: page_layout.PagePtr,
     deferred_next: u64,
     binding_id: u64,
     main_transition: bool,
     origin: Option[RestoreOrigin],
     sweep: SweepCursor,
-    pack_root: std.page.PagePtr,
+    pack_root: page_layout.PagePtr,
     branches: List[LocatedBranch],
     pins: List[LocatedPin]
 }
 
 pub fn page_manifest_empty(limits: types.LimitsRep, streams_max: u64) -> PageManifest {
-    let zero = std.page.unlocated(0)
+    let zero = page_layout.unlocated(0)
     let roots = pages.LocatedRoots(collections: zero, streams: zero, catalog: zero,
         keyed: list.new())
     let mut branches: List[LocatedBranch] = list.with_capacity(1)
@@ -97,7 +97,7 @@ pub fn page_manifest_file_size(payload: u64, fence: u32) -> u64 {
     })
 }
 
-pub fn put_page_ptr(mut out: Bytes, ptr: std.page.PagePtr) {
+pub fn put_page_ptr(mut out: Bytes, ptr: page_layout.PagePtr) {
     list.put_word_le(mut out, ptr.pack)
     list.put_word_le(mut out, ptr.offset)
     list.put_word_le(mut out, ptr.len)
@@ -197,11 +197,11 @@ fn append_page_manifest(mut raw: Bytes, m: PageManifest) -> Result[(), types.Fai
     Ok(())
 }
 
-fn read_page_ptr(file: String, raw: Bytes, mut at: u64) -> Result[std.page.PagePtr, types.Failure] {
+fn read_page_ptr(file: String, raw: Bytes, mut at: u64) -> Result[page_layout.PagePtr, types.Failure] {
     if at > list.len(raw) || list.len(raw) - at < 36 {
         return Error(format.disk_fault(file, at, Truncated))
     }
-    let ptr = std.page.decode_ptr(list.slice(raw, at, at + 36)) ?=> |_| format.disk_fault(file, at,
+    let ptr = page_layout.decode_ptr(list.slice(raw, at, at + 36)) ?=> |_| format.disk_fault(file, at,
         Malformed)
     at += 36
     Ok(ptr)
@@ -227,7 +227,7 @@ fn read_keyed_roots(file: String, raw: Bytes, mut at: u64, mut branches: List[Lo
             return Error(format.disk_fault(file, at - 4, Order))
         }
         next_holder = holder + 1
-        let mut keyed: List[std.page.PagePtr] = list.with_capacity(pages.KEYED_TREE_COUNT)
+        let mut keyed: List[page_layout.PagePtr] = list.with_capacity(pages.KEYED_TREE_COUNT)
         let mut any = false
         for _ in 0u64 .. pages.KEYED_TREE_COUNT {
             let ptr = read_page_ptr(file, raw, mut at)?

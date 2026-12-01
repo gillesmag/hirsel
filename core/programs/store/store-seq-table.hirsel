@@ -84,10 +84,10 @@ pub fn put_next[V](mut tx: Tx, t: SeqTable[V], v: V) -> Result[u64, Error] {
 
 fn seq_counter_value(roots: pages.Roots, key: Bytes) -> Result[Option[View[Bytes]],
     Error] in roots {
-    let Some(desc) = std.page.lookup(roots.collections.root, key) else {
+    let Some(desc) = page_layout.lookup(roots.collections.root, key) else {
         return Error(seq_malformed())
     }
-    let fields = std.page_descriptor.collection_descriptor(desc) ?=> |_| seq_malformed()
+    let fields = page_descriptor.collection_descriptor(desc) ?=> |_| seq_malformed()
     if fields.kind != CellCollection || fields.residency != ResidentMemory {
         return Error(seq_malformed())
     }

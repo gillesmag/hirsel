@@ -217,9 +217,9 @@ fn directory_generation(d: Dir) -> Result[u64, Error] waits {
 }
 
 // The Cold root of a captured Tiered table: the frame its first demand opens.
-fn captured_cold_root(s: Snapshot, collection: u32) -> Result[std.page.PagePtr, Error] {
+fn captured_cold_root(s: Snapshot, collection: u32) -> Result[page_layout.PagePtr, Error] {
     let id = failure_result_from_rep(catalog.prefix(collection))?
-    let Some((ColdPage(root), _)) = std.page.collection_slot(s.roots.collections.root, id) else {
+    let Some((ColdPage(root), _)) = page_layout.collection_slot(s.roots.collections.root, id) else {
         fail("the captured Tiered table has no Cold root")
     }
     Ok(root)

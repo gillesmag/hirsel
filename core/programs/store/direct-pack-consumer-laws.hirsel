@@ -9,10 +9,10 @@ fn direct_law_pack(id: types.StoreKey, key: Bytes, pack: u64, stamp: u64, epoch:
         failure_result_from_rep(types.capacity(format.history_append_header(mut raw, ctx, epoch,
             2)))?
     }
-    let payload = failure_result_from_rep(pages.page_result(std.page.encode_blob(stamp, stored)))?
+    let payload = failure_result_from_rep(pages.page_result(page_layout.encode_blob(stamp, stored)))?
     list.append(mut raw, failure_result_from_rep(types.capacity(format.disk_seal(ctx, 72, 0x0022, 1,
         payload)))?)
-    let ptr = std.page.BlobRef(stamp, len: list.len(stored), checksum: std.check.xxh3(stored, 0,
+    let ptr = page_layout.BlobRef(stamp, len: list.len(stored), checksum: std.check.xxh3(stored, 0,
         list.len(stored)), pack, offset: 72, body: 0)
     let mut rows: List[manifest.PackIndexRow] = list.with_capacity(1)
     list.push(mut rows, manifest.blob_index_row(ptr, list.word_be(key, 0), clone(key)))
@@ -312,7 +312,7 @@ fn direct_bucket_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[
     let forever = 18446744073709551615u64
     let _ = catch_up(mut f, forever)?
     let before = snapshot_follower(f, branch_id)?
-    let collision = std.page.stamp(std.page.image_of(before.roots.streams.root))
+    let collision = page_layout.stamp(page_layout.image_of(before.roots.streams.root))
     let key = blob_chunk_key(collection, 1, 0, false)?
     let mut stored: Bytes = list.new()
     assert(std.hex.decode(mut stored, b"010003000000616263"))
@@ -337,8 +337,8 @@ fn direct_bucket_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[
         fail("Bucket follower failed to catch up")
     }
     let after = snapshot_follower(f, branch_id)?
-    if std.page.stamp(std.page.image_of(after.roots.streams.root)) == collision || std.page.stamp(
-        std.page.image_of(before.roots.streams.root)) != collision {
+    if page_layout.stamp(page_layout.image_of(after.roots.streams.root)) == collision || page_layout.stamp(
+        page_layout.image_of(before.roots.streams.root)) != collision {
         fail("fixed stamp aliased a replayed page")
     }
     let view_handle = follower_reader(f, 0)?
@@ -348,7 +348,7 @@ fn direct_bucket_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[
         fail("rebased capture did not preserve both snapshots")
     }
     let reopened = replication_writer(tasks, r, sim, 405, Some(id))?
-    if reopened.replay.state.tips[0].head != v + 2 || std.page.stamp(std.page.image_of(
+    if reopened.replay.state.tips[0].head != v + 2 || page_layout.stamp(page_layout.image_of(
         reopened.replay.state.tips[0].roots.streams.root)) == collision {
         fail("claim catch-up reused the fixed stamp")
     }
@@ -541,7 +541,7 @@ fn direct_attached_law(sim: BucketSim, r: Random, tasks: Tasks) -> Result[(), Er
     let before = snapshot_follower(f, follower_main(f))?
     let (id, collection) = blobs_identity(blobs)
     let key = blob_chunk_key(collection, 1, 0, false)?
-    let collision = std.page.stamp(std.page.image_of(before.roots.collections.root))
+    let collision = page_layout.stamp(page_layout.image_of(before.roots.collections.root))
     let (h, _) = df_head_attach_live(sim, tasks, "spare.test", 504, prefix)?
     let mut bytes_in: Bytes = list.new()
     assert(std.hex.decode(mut bytes_in, b"010003000000313233"))

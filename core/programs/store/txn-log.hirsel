@@ -39,7 +39,7 @@ pub fn log_endpoint(limit: std.omap.Bound[u64], high: bool) -> u64 {
 pub fn trim_log_page(mut tree: pages.PageTree, key: Bytes, floor: u64, expected: Option[u64],
     first: u64, mut ids: u64) -> Result[u64, types.Failure] {
     let (take kept, next_seq, dropped) = {
-        let Some((old, descriptor)) = std.page.collection_entry(tree.root, key) else {
+        let Some((old, descriptor)) = page_layout.collection_entry(tree.root, key) else {
             return Error(pages.malformed(0))
         }
         let fields = pages.collection_descriptor(descriptor)
@@ -63,9 +63,9 @@ pub fn trim_log_page(mut tree: pages.PageTree, key: Bytes, floor: u64, expected:
             arc.share(empty)
         } else {
             let suffix = types.key_word(floor)
-            pages.page_result(std.page.cut_before(old, suffix, mut ids))?
+            pages.page_result(page_layout.cut_before(old, suffix, mut ids))?
         }
-        let (rows, charge) = std.page.totals(candidate)
+        let (rows, charge) = page_layout.totals(candidate)
         let removed = order.min(floor, limits.next) - limits.first
         if rows != limits.next - limits.first - removed || charge > previous {
             return Error(pages.malformed(0))
@@ -78,7 +78,7 @@ pub fn trim_log_page(mut tree: pages.PageTree, key: Bytes, floor: u64, expected:
         }
     }
     let descriptor = pages.log_record(kept, floor, next_seq, ResidentMemory)?
-    pages.page_result(std.page.insert(mut tree.root, key, descriptor, Some(take kept), tree.inline,
+    pages.page_result(page_layout.insert(mut tree.root, key, descriptor, Some(take kept), tree.inline,
         first, mut ids))?
     Ok(dropped)
 }
@@ -106,7 +106,7 @@ fn transaction_log_state[Event: inert + shareable + send](tx: TxState[Event], id
     let held = tx_roots(tx)
     let tree = view held.collections
     let key = catalog.prefix(id)?
-    let Some(descriptor) = std.page.lookup(tree.root, key) else {
+    let Some(descriptor) = page_layout.lookup(tree.root, key) else {
         return Error(Stale(id))
     }
     let head = pager.descriptor_bounds(descriptor)
@@ -264,7 +264,7 @@ pub fn append_log[Event: inert + shareable + send, V](mut tx: TxState[Event], id
 pub fn committed_log_bounds(tree: pages.PageTree, id: u32) -> Result[pages.LogBoundsRep,
     types.Failure] {
     let key = catalog.prefix(id)?
-    let Some(descriptor) = std.page.lookup(tree.root, key) else {
+    let Some(descriptor) = page_layout.lookup(tree.root, key) else {
         return Error(Stale(id))
     }
     let window = pager.descriptor_bounds(descriptor)
@@ -293,10 +293,10 @@ pub fn shared_cold_window[Row, Trim](mut out: read.ChangeOutput[Row, Trim], befo
     after: pages.PageTree, id: u32, lo: u64, hi: u64, change: fn(take Bytes, take Option[Arc[
     Bytes]]) -> Row) -> Result[bool, types.Failure] {
     let key = catalog.prefix(id)?
-    let Some((ColdPage(left), _)) = std.page.collection_slot(before.root, key) else {
+    let Some((ColdPage(left), _)) = page_layout.collection_slot(before.root, key) else {
         return Ok(false)
     }
-    let Some((ColdPage(right), _)) = std.page.collection_slot(after.root, key) else {
+    let Some((ColdPage(right), _)) = page_layout.collection_slot(after.root, key) else {
         return Ok(false)
     }
     if left != right {

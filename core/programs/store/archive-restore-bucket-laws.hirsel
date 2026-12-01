@@ -155,11 +155,11 @@ fn restore_bucket_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result
 
 type SeqArchiveBoundary {
     version: u64,
-    residency: std.page_descriptor.Residency,
+    residency: page_descriptor.Residency,
     model: SeqModel,
 }
 
-fn seq_archive_boundary(db: Db, residency: std.page_descriptor.Residency, model: SeqModel) ->
+fn seq_archive_boundary(db: Db, residency: page_descriptor.Residency, model: SeqModel) ->
     SeqArchiveBoundary {
     if fence_level(db) != 2 {
         fail("archive source lost sequence FENCE at a residency boundary")

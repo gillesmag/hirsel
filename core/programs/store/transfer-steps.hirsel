@@ -43,14 +43,14 @@ fn step_collections_covered(before: pages.PageTree, after: pages.PageTree, ids: 
     }
     let mut left = read.start_diff(Some(view before.root), None)
     let mut right = read.start_diff(Some(view after.root), None)
-    while let Some((take key, comparison)) = std.page_walk.diff_position(mut left, mut right,
+    while let Some((take key, comparison)) = page_walk.diff_position(mut left, mut right,
         None) {
         let id: u32 = list.word_be(key, 0)
         let changed = if comparison != Equal {
             true
         } else {
-            let a = std.page_walk.value(left)
-            let b = std.page_walk.value(right)
+            let a = page_walk.value(left)
+            let b = page_walk.value(right)
             match (a, b) {
                 (Some(va), Some(vb)) => va != vb,
                 _ => true,
@@ -160,8 +160,8 @@ pub fn apply_steps(file: String, mut replay: pager.JournalReplay, steps: List[Re
         }
         for id in step.superseded {
             let id_key = catalog.prefix(id)?
-            let had: Option[(std.page.Slot, pages.CollectionDescriptor)] =
-                match std.page.collection_slot(replay.state.tips[0u64].roots.collections.root,
+            let had: Option[(page_layout.Slot, pages.CollectionDescriptor)] =
+                match page_layout.collection_slot(replay.state.tips[0u64].roots.collections.root,
                 id_key) {
                 Some((root, desc)) => Some((clone(root), pages.collection_descriptor(desc))),
                 None => None,
@@ -293,7 +293,7 @@ pub fn export_step(before: pages.Roots, after: pages.Roots, version: u64, drifte
             Ok(take k) => take k,
             Error(_) => return StepDrift,
         }
-        let rows_after = match std.page.lookup(after.collections.root, id_key) {
+        let rows_after = match page_layout.lookup(after.collections.root, id_key) {
             Some(desc) => pages.collection_descriptor(desc).rows,
             None => return StepDrift,
         }

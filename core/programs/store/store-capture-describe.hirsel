@@ -23,8 +23,8 @@ pub type DescribeLine: key + shareable + send = DescribeHead(StoreId, u64) | Des
     | DescribeScrubRound(ScrubRound)
 
 fn describe_collection(mut packs: capture.CapturePacks, names: List[capture.DescribeName],
-    root: std.page.PagePtr, deltas: List[capture.DescribeDelta], path: String, at: u64, key: Bytes,
-    value: std.page.Cell) -> Result[DescribeEntry, Error] waits {
+    root: page_layout.PagePtr, deltas: List[capture.DescribeDelta], path: String, at: u64, key: Bytes,
+    value: page_layout.Cell) -> Result[DescribeEntry, Error] waits {
     let cat = failure_result_from_rep(capture.capture_catalog_cell(mut packs, path, at, key,
         value))?
     let name = failure_result_from_rep(capture.capture_catalog_name(path, at, key))?
@@ -55,7 +55,7 @@ fn describe_collection(mut packs: capture.CapturePacks, names: List[capture.Desc
     let is_log = indexes.catalog_kind(cat.record) == LogCollection
     let desc = failure_result_from_rep(capture.describe_descriptor(mut packs, root, cat.id))?
     let (rows, charge, log_first, log_next) = if let Some(record) = view desc {
-        let descriptor = std.page_descriptor.collection_descriptor(record) ?=> |_| failure_from_rep(
+        let descriptor = page_descriptor.collection_descriptor(record) ?=> |_| failure_from_rep(
             format.disk_fault(path, at, Malformed))
         if is_log && descriptor.kind != LogCollection {
             return Error(failure_from_rep(format.disk_fault(path, at, Malformed)))
@@ -151,7 +151,7 @@ fn describe_lines(p: PreparedCapture, mut packs: capture.CapturePacks, names: Li
     let mut ignored = ()
     failure_result_from_rep(capture.capture_walk_pages(mut packs, roots.catalog, 0, None,
         mut ignored, mut pages, scoped fn(mut source: capture.CapturePacks, mut _walk: (),
-        path: String, at: u64, key: Bytes, value: std.page.Cell) -> Result[(),
+        path: String, at: u64, key: Bytes, value: page_layout.Cell) -> Result[(),
         types.Failure] waits {
         let row = failure_result_to_rep(describe_collection(mut source, names, roots.collections,
             deltas, path, at, key, value))?
@@ -173,7 +173,7 @@ fn describe_lines(p: PreparedCapture, mut packs: capture.CapturePacks, names: Li
     failure_result_from_rep(capture.capture_walk_pages(mut packs, capture.prepared_manifest(
         p.state).pack_root, 2, None, mut ignored, mut pages, scoped fn(
         mut _source: capture.CapturePacks, mut _walk: (), path: String, at: u64, key: Bytes,
-        value: std.page.Cell) -> Result[(), types.Failure] waits {
+        value: page_layout.Cell) -> Result[(), types.Failure] waits {
         let raw = match value {
             InlineValue(found) => found,
             _ => return Error(format.disk_fault(path, at, Malformed)),

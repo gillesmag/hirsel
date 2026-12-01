@@ -601,8 +601,8 @@ fn read_only_checkpoint(take validated: manifest.ValidatedPageManifest, director
     let manifest.ValidatedPageManifest(manifest: take selected, inventory: take inventory,
         graph: take resolved, ..) = take validated
     let mut graph = take resolved
-    let empty_collection = disk_allocation(fn() -> Result[Arc[std.page.Page], Error] {
-        Ok(std.page.empty(0, 0, Collection))
+    let empty_collection = disk_allocation(fn() -> Result[Arc[page_layout.Page], Error] {
+        Ok(page_layout.empty(0, 0, Collection))
     })?
     let page_nodes = failure_result_from_rep(manifest.attach_page_graph(mut graph,
         empty_collection))?

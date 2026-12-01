@@ -87,7 +87,7 @@ fn edit_stamp_cost[Event: inert + shareable + send](tx: TxState[Event], edit: in
 
 fn write_stamp_cost[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) -> Result[u64,
     types.Failure] {
-    if let None = std.page.collection_slot(tx_roots(tx).collections.root, list.slice(key, 0, 4)) {
+    if let None = page_layout.collection_slot(tx_roots(tx).collections.root, list.slice(key, 0, 4)) {
         return Error(Stale(list.word_be(key, 0)))
     }
     Ok(6 * transaction_write_height(tx, key)? + 2)

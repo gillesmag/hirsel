@@ -272,7 +272,7 @@ pub fn count_at[K, V](r: Reader, s: Snapshot, t: Table[K, V], lo: Bound[K], hi: 
     let tree = view s.roots.collections
     if let Some(inventory) = view tree.paging {
         let id = failure_result_from_rep(catalog.prefix(t.id))?
-        if let Some((edge, descriptor)) = std.page.collection_slot(tree.root, id) {
+        if let Some((edge, descriptor)) = page_layout.collection_slot(tree.root, id) {
             let fields = pages.collection_descriptor(descriptor)
             if fields.residency == ResidentTiered {
                 if high <= low {
@@ -326,7 +326,7 @@ pub fn find[J, K, V, P](r: Reader, s: Snapshot, ix: Index[J, K, V, P], lo: Bound
 }
 
 fn snapshot_scan_step[K, V](r: Reader, rows: Rows[K, V], tree: pages.PageTree,
-    inventory: pages.TieredReadInventory, edge: std.page.Slot, descriptor: Bytes) -> Result[Option[(
+    inventory: pages.TieredReadInventory, edge: page_layout.Slot, descriptor: Bytes) -> Result[Option[(
     Bytes, (K, V))], Error] waits {
     failure_result_from_rep(read.snapshot_scan_step(r.inner, rows.capture.lease, tree, inventory,
         rows.capture.open, rows.capture.branch, edge, descriptor, rows.source, rows.low, rows.high,
@@ -366,7 +366,7 @@ pub fn next[K, V](r: Reader, mut rows: Rows[K, V]) -> Result[Option[(K, V)], Err
     let selected = {
         let data = view rows.capture.roots.collections
         if let Some(inventory) = view data.paging {
-            if let Some((edge, descriptor)) = std.page.collection_slot(data.root,
+            if let Some((edge, descriptor)) = page_layout.collection_slot(data.root,
                 failure_result_from_rep(catalog.prefix(rows.source))?) {
                 if pages.collection_descriptor(descriptor).residency == ResidentTiered {
                     let Some((take key, take result)) = snapshot_scan_step(r, rows, data, inventory,
@@ -528,10 +528,10 @@ fn step_tx_walk[K, V](tx: Tx, reads: Option[View[core.Log[Read]]], decoder: RowD
     }
 }
 
-fn next_tx_page[K, V](mut walk: std.page.Cursor, leading: Bytes, decoder: RowDecoder[K, V],
+fn next_tx_page[K, V](mut walk: page_layout.Cursor, leading: Bytes, decoder: RowDecoder[K, V],
     reads: Option[View[core.Log[Read]]], low: Bytes, high: Bytes, reverse: bool) -> Option[(Option[
     Bytes], Result[(K, V), Error])] {
-    std.page.cursor_read(mut walk, scoped fn(suffix: Bytes, raw: Bytes) -> (Option[Bytes], Result[(
+    page_layout.cursor_read(mut walk, scoped fn(suffix: Bytes, raw: Bytes) -> (Option[Bytes], Result[(
         K, V), Error]) {
         let boundary = match reads {
             Some(logged) => {
@@ -741,7 +741,7 @@ pub fn next_indexed[K, V](mut r: IndexRows[K, V]) -> Result[Option[(K, V)], Erro
     Ok(None)
 }
 
-fn next_index_page[K, V](mut walk: std.page.Cursor, leading: Bytes, decoder: RowDecoder[K, V],
+fn next_index_page[K, V](mut walk: page_layout.Cursor, leading: Bytes, decoder: RowDecoder[K, V],
     data: pages.PageTree, tiered: Option[TxIndexTiered], reads: Option[View[core.Log[Read]]],
     low: Bytes, high: Bytes) -> Option[Result[(Bytes, Result[Option[(K, V)], Error]), Error]] {
     let context = match tiered {
@@ -892,7 +892,7 @@ fn finish_row[K, V](r: RowDecoder[K, V], take key: K, row_key: Bytes, raw: Bytes
     }))
 }
 
-fn next_memory_snapshot[K, V](mut walk: std.page.Cursor, leading: Bytes, decoder: RowDecoder[K, V],
+fn next_memory_snapshot[K, V](mut walk: page_layout.Cursor, leading: Bytes, decoder: RowDecoder[K, V],
     data: pages.PageTree) -> Option[Result[(K, V), Error]] {
     let selected = read.next_memory_snapshot(mut walk, leading, decoder, data, read_row_value)
     match take selected {

@@ -5,7 +5,7 @@ fn fetch_base[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) -
     if list.len(key) < 4 {
         return Ok(None)
     }
-    let Some((edge, descriptor)) = std.page.collection_slot(tree.root, list.slice(key, 0, 4)) else {
+    let Some((edge, descriptor)) = page_layout.collection_slot(tree.root, list.slice(key, 0, 4)) else {
         return Ok(None)
     }
     let fields = pages.collection_descriptor(descriptor)
@@ -39,7 +39,7 @@ fn fetch_base[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) -
             inner) else {
             return Ok(None)
         }
-        match std.page_inline.read_row(leaf, slot) {
+        match page_inline.read_row(leaf, slot) {
             None => return Ok(None),
             Some(ResidentValue(data)) => return Ok(Some(data)),
             Some(ExternalValue(ptr)) => {
@@ -53,7 +53,7 @@ fn fetch_base[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) -
             },
         }
     }
-    Ok(std.page.lookup(root, inner))
+    Ok(page_layout.lookup(root, inner))
 }
 
 fn tx_page_row[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) -> Result[Option[
@@ -63,7 +63,7 @@ fn tx_page_row[Event: inert + shareable + send](tx: TxState[Event], key: Bytes) 
     if list.len(key) < 4 {
         return Ok(None)
     }
-    let Some((edge, descriptor)) = std.page.collection_slot(tree.root, list.slice(key, 0, 4)) else {
+    let Some((edge, descriptor)) = page_layout.collection_slot(tree.root, list.slice(key, 0, 4)) else {
         return Ok(None)
     }
     let fields = pages.collection_descriptor(descriptor)
@@ -160,7 +160,7 @@ pub fn tx_tiered_descriptor[Event: inert + shareable + send](tx: TxState[Event],
     if let None = tx.attempt {
         return Ok(false)
     }
-    let Some(descriptor) = std.page.lookup(tx_roots(tx).collections.root, catalog.prefix(
+    let Some(descriptor) = page_layout.lookup(tx_roots(tx).collections.root, catalog.prefix(
         collection)?) else {
         return Ok(false)
     }
@@ -188,7 +188,7 @@ pub fn tx_tiered_count[Event: inert + shareable + send](tx: TxState[Event], coll
     let held = tx_roots(tx)
     let tree = view held.collections
     let id = catalog.prefix(collection)?
-    let Some((edge, descriptor)) = std.page.collection_slot(tree.root, id) else {
+    let Some((edge, descriptor)) = page_layout.collection_slot(tree.root, id) else {
         return Error(Stale(collection))
     }
     let Some(attempt) = tx.attempt else {
@@ -281,7 +281,7 @@ pub fn tx_tiered_index_row[K, V, R: shareable + send](tiered: IndexTieredView, r
     let Some(primary) = view owner else {
         return read.finish_row(r, take k, row_key, raw, None, decode, seen)
     }
-    let Some((edge, descriptor)) = std.page.collection_slot(data.root, list.slice(primary, 0,
+    let Some((edge, descriptor)) = page_layout.collection_slot(data.root, list.slice(primary, 0,
         4)) else {
         return Error(Stale(r.table))
     }

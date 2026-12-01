@@ -1,12 +1,12 @@
 fn cursor_law_rows(mut db: Db, t: Table[u64, u64], row_count: u64) -> Result[(), Error] {
-    let mut rows: List[std.page.Row] = list.with_capacity(row_count)
+    let mut rows: List[page_layout.Row] = list.with_capacity(row_count)
     for i in 0u64 .. row_count {
         let key = types.key_word(2 * i)
         let mut raw: Bytes = list.with_capacity(10)
         list.put_word_le(mut raw, t.readers.current)
         list.put_word_le(mut raw, 2 * i + 1)
         let charge = txn.entry(key, raw)
-        list.push(mut rows, std.page.Row(key: take key, value: take raw, charge: charge))
+        list.push(mut rows, page_layout.Row(key: take key, value: take raw, charge: charge))
     }
     let first = pages.holder_next_node(db.holders) + 1
     let mut ids = first
@@ -144,7 +144,7 @@ fn test_cursor_carries_in_collection_bound(c: Clock) -> Result[(), Error] {
             fail("the shortened upper bound includes this collection")
         }
         let mut rows = take opened
-        let item = std.page.cursor_read(mut rows.walk, scoped fn(suffix: Bytes, raw: Bytes) ->
+        let item = page_layout.cursor_read(mut rows.walk, scoped fn(suffix: Bytes, raw: Bytes) ->
             bool {
             suffix == b"\xff" && raw == b"row"
         })

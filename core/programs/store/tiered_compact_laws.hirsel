@@ -10,7 +10,7 @@ type CompactWalk {
     places: Map[u64, (u64, u64)]
 }
 
-fn compact_walk_frame(d: Dir, db: Db, ptr: std.page.PagePtr, mut walk: CompactWalk) -> Result[(),
+fn compact_walk_frame(d: Dir, db: Db, ptr: page_layout.PagePtr, mut walk: CompactWalk) -> Result[(),
     Error] waits {
     if let Some(seen) = map.get(walk.places, ptr.stamp) {
         if seen != (ptr.pack, ptr.offset) {
@@ -29,11 +29,11 @@ fn compact_walk_frame(d: Dir, db: Db, ptr: std.page.PagePtr, mut walk: CompactWa
         TieredPage(ptr), wire, 0, failure_result_from_rep(catalog.stamp_after(
         pages.holder_next_node(db.holders)))?))?
     let page = manifest.fold_page(frame)
-    let image = std.page.image_of(page)
-    for slot in 0u64 .. std.page.count(image) {
-        if let Some(ColdPage(child)) = std.page.child_slot(page, slot) {
+    let image = page_layout.image_of(page)
+    for slot in 0u64 .. page_layout.count(image) {
+        if let Some(ColdPage(child)) = page_layout.child_slot(page, slot) {
             compact_walk_frame(d, db, child, mut walk)?
-        } else if let Some(BlobEdge(body)) = std.page.owning_edge(image, slot) {
+        } else if let Some(BlobEdge(body)) = page_layout.owning_edge(image, slot) {
             compact_walk_blob(d, db, body, mut walk)?
         }
     }
@@ -41,7 +41,7 @@ fn compact_walk_frame(d: Dir, db: Db, ptr: std.page.PagePtr, mut walk: CompactWa
 }
 
 // A BLOB frame's payload is its 8-byte length word and the value (§13.8).
-fn compact_walk_blob(d: Dir, db: Db, body: std.page.BlobRef, mut walk: CompactWalk) -> Result[(),
+fn compact_walk_blob(d: Dir, db: Db, body: page_layout.BlobRef, mut walk: CompactWalk) -> Result[(),
     Error] waits {
     if let Some(seen) = map.get(walk.places, body.stamp) {
         if seen != (body.pack, body.offset) {
@@ -64,14 +64,14 @@ fn compact_walk_blob(d: Dir, db: Db, body: std.page.BlobRef, mut walk: CompactWa
 
 fn compact_walk(d: Dir, db: Db, collection: u32) -> Result[CompactWalk, Error] waits {
     let id = failure_result_from_rep(catalog.prefix(collection))?
-    let Some((ColdPage(root), _)) = std.page.collection_slot(pages.holder_heads(
+    let Some((ColdPage(root), _)) = page_layout.collection_slot(pages.holder_heads(
         db.holders)[0u64].roots.collections.root, id) else {
         fail("L88 (h): each cut leaves the Log root Cold")
     }
     compact_walk_from(d, db, root)
 }
 
-fn compact_walk_from(d: Dir, db: Db, root: std.page.PagePtr) -> Result[CompactWalk, Error] waits {
+fn compact_walk_from(d: Dir, db: Db, root: page_layout.PagePtr) -> Result[CompactWalk, Error] waits {
     let mut walk = CompactWalk(live: map.new(), places: map.new())
     compact_walk_frame(d, db, root, mut walk)?
     Ok(take walk)
@@ -251,8 +251,8 @@ fn compact_branch_rows(db: Db, b: Branch, rows: Table[u64, Bytes], row_count: u6
     Ok(())
 }
 
-fn compact_branch_root(db: Db, slot: u64, collection: u32) -> Result[std.page.PagePtr, Error] {
-    match std.page.collection_slot(pages.holder_heads(db.holders)[slot].roots.collections.root,
+fn compact_branch_root(db: Db, slot: u64, collection: u32) -> Result[page_layout.PagePtr, Error] {
+    match page_layout.collection_slot(pages.holder_heads(db.holders)[slot].roots.collections.root,
         failure_result_from_rep(catalog.prefix(collection))?) {
         Some((ColdPage(located), _)) => Ok(located),
         _ => fail("L87 (b): each cut leaves every branch's root Cold"),
@@ -552,7 +552,7 @@ fn test_l88_refused_probe_publishes_mandatory_steps(d: Dir, c: Clock, r: Random,
             break
         }
         // The probes were refused. Each root is the one staged before them.
-        let Some((ColdPage(kept), _)) = std.page.collection_slot(roots[0u64].collections.root,
+        let Some((ColdPage(kept), _)) = page_layout.collection_slot(roots[0u64].collections.root,
             id) else {
             fail("L88 (h): a refused probe leaves no moved path in a root")
         }
@@ -716,7 +716,7 @@ fn test_l88_crash_after_publication_resumes_remove(d: Dir, c: Clock, r: Random, 
 }
 
 fn l100_one_row_tiered(d: Dir, c: Clock, r: Random, tasks: Tasks, floor: u64, v1: Bytes) -> Result[(
-    Table[u64, Bytes], std.page.PagePtr), Error] waits {
+    Table[u64, Bytes], page_layout.PagePtr), Error] waits {
     let mut options = l70_open_options(floor)?
     options.probe_budget = 0
     options.compact_permille = 500
@@ -824,7 +824,7 @@ fn l100_a_run(d: Dir, c: Clock, r: Random, tasks: Tasks, demote_main: bool) -> R
         fail("L100 (a): the probe retires P")
     }
     l100_pin_check_reads(settled, clone(rows), clone(v1), clone(v2))?
-    let pin_root = match std.page.collection_slot(pages.holder_pins(
+    let pin_root = match page_layout.collection_slot(pages.holder_pins(
         settled.holders)[0u64].roots.collections.root, failure_result_from_rep(catalog.prefix(
         rows.id))?) {
         Some((ColdPage(located), _)) => located,

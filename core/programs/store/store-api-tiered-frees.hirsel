@@ -14,7 +14,7 @@ fn enqueue_tiered_free(mut queue: manifest.TieredDeferredQueue, take row: manife
     Ok(seq)
 }
 
-fn tiered_drain_page(cut: pager.TieredPageSource, ptr: std.page.PagePtr, branch_id: u32,
+fn tiered_drain_page(cut: pager.TieredPageSource, ptr: page_layout.PagePtr, branch_id: u32,
     mut queue: manifest.TieredDeferredQueue) -> Result[(), Error] waits {
     let mut children: List[manifest.DeferredFree] = list.new()
     failure_result_from_rep(pager.queue_page_children(cut, ptr, branch_id, mut children))?
