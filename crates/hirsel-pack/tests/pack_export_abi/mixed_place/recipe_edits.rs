@@ -280,9 +280,7 @@ fn run(sources: bool) {
                 })
                 .collect();
             let actual_reads = reads(&trace);
-            if edit == 1 {
-                eprintln!("Place first leaf trace sources={sources} {phases}");
-            }
+            eprintln!("Place leaf trace sources={sources} edit={edit} {phases}");
             let emitted = records(&trace, "hirsel-build-work ")
                 .into_iter()
                 .find_map(|r| r["native"]["objects_compiled"].as_u64())

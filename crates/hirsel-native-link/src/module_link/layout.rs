@@ -10,6 +10,8 @@ pub struct Layout {
     linked: Option<Linked>,
     text: Vec<u8>,
     data: Vec<u8>,
+    /// Why the link that made this layout could not edit the one before it.
+    pub(super) refused: Option<&'static str>,
 }
 
 impl Layout {
@@ -25,8 +27,25 @@ impl Layout {
             linked: None,
             text: text.to_owned(),
             data: data.to_owned(),
+            refused: None,
         }
     }
+
+    /// Why the last link through this layout was a full link. `None` after
+    /// an edit of the retained image.
+    pub fn refusal(&self) -> Option<&'static str> {
+        self.refused
+    }
+}
+
+/// The global names of a link. A member may rename a symbol only when no
+/// other member's resolution can read the old or the new name.
+#[derive(Default)]
+pub(super) struct Names {
+    /// The definition every global name resolved to.
+    pub(super) defined: BTreeMap<Box<[u8]>, (usize, usize)>,
+    /// The names a member leaves undefined or more than one member defines.
+    pub(super) shared: BTreeSet<Box<[u8]>>,
 }
 
 struct Linked {
@@ -35,6 +54,7 @@ struct Linked {
     at: Placement,
     references: Vec<Reference>,
     applied: BTreeMap<Part, Applied>,
+    names: Names,
 }
 
 #[derive(PartialEq)]
@@ -68,6 +88,7 @@ impl Layout {
         at: Placement,
         references: Vec<Reference>,
         applied: BTreeMap<Part, Applied>,
+        names: Names,
     ) {
         self.linked = Some(Linked {
             roots: roots.iter().map(RootSpec::from).collect(),
@@ -75,6 +96,7 @@ impl Layout {
             at,
             references,
             applied,
+            names,
         });
     }
 
@@ -85,23 +107,47 @@ impl Layout {
     /// relocations takes them again at the retained placement, and its
     /// fixups replace the ones it had. Roots and binding tables come from the
     /// new verified publication.
+    ///
+    /// A replacement may rename a symbol it defines (an emitter names an
+    /// object's statics and code sections by the object's key). A local name
+    /// reaches no resolution. A global one is taken only when it resolved to
+    /// this member alone and no member, root or callable row reads the old or
+    /// the new name, so the full link would resolve every reference as before.
     pub(super) fn edit(
         &self,
         header: Header,
         members: &[Arc<LinkMember>],
         roots: &[Root<'_>],
-    ) -> Option<Image> {
-        let linked = self.linked.as_ref()?;
+    ) -> Result<Image, &'static str> {
+        let linked = self.linked.as_ref().ok_or("no retained link")?;
         if linked.image.header.target != header.target
             || roots.len() != linked.roots.len()
             || roots
                 .iter()
                 .zip(&linked.roots)
                 .any(|(root, prior)| RootSpec::from(root) != *prior)
-            || members.len() != self.members.len()
         {
-            return None;
+            return Err("the target or the roots changed");
         }
+        if members.len() != self.members.len() {
+            return Err("the member count changed");
+        }
+        let suffix = hirsel_core_ir::PACK_CALLABLE_SUFFIX.as_bytes();
+        let rooted = |name: &[u8]| {
+            roots.iter().any(|root| {
+                root.symbol.as_bytes() == name
+                    || match root.descriptor {
+                        Some(descriptor) => descriptor.as_bytes() == name,
+                        None => name
+                            .strip_suffix(b"$static")
+                            .is_some_and(|symbol| symbol == root.symbol.as_bytes()),
+                    }
+            })
+        };
+        let read = |name: &[u8]| {
+            linked.names.shared.contains(name) || name.ends_with(suffix) || rooted(name)
+        };
+        let mut renamed = BTreeSet::new();
         let mut patches = Vec::new();
         for (object, (prior, next)) in self.members.iter().zip(members).enumerate() {
             if Arc::ptr_eq(prior, next) {
@@ -109,13 +155,50 @@ impl Layout {
             }
             if prior.format != next.format
                 || prior.arch != next.arch
-                || prior.symbols != next.symbols
+                || prior.symbols.len() != next.symbols.len()
                 || prior.sections.len() != next.sections.len()
             {
-                return None;
+                return Err("a member's format, symbol count or section count changed");
+            }
+            for ((&index, old), (&at, new)) in prior.symbols.iter().zip(&next.symbols) {
+                if index != at
+                    || old.global != new.global
+                    || old.weak != new.weak
+                    || old.undefined != new.undefined
+                    || old.home != new.home
+                    || old.address != new.address
+                {
+                    return Err("a member's symbol changed");
+                }
+                if old.name == new.name {
+                    continue;
+                }
+                // A sized function's name is its span's name in the image.
+                if old.undefined
+                    || prior.sections.values().any(|section| {
+                        section
+                            .functions
+                            .iter()
+                            .any(|f| f.size != 0 && f.name.0 == index)
+                    })
+                {
+                    return Err("a member renamed a reference or a function");
+                }
+                if old.global
+                    && (linked.names.defined.get(&*old.name) != Some(&(object, index))
+                        || linked.names.defined.contains_key(&*new.name)
+                        || read(&old.name)
+                        || read(&new.name)
+                        || !renamed.insert(&*new.name))
+                {
+                    return Err("a member renamed a global another resolution reads");
+                }
             }
             for (&index, old) in &prior.sections {
-                let section = next.sections.get(&index)?;
+                let section = next
+                    .sections
+                    .get(&index)
+                    .ok_or("a member's section moved")?;
                 if section.name != old.name
                     || section.kind != old.kind
                     || section.address != old.address
@@ -124,13 +207,15 @@ impl Layout {
                     || section.functions != old.functions
                     || section.relocations != old.relocations
                 {
-                    return None;
+                    return Err("a member's section shape or relocations changed");
                 }
                 let key = (Arc::as_ptr(prior) as usize, index);
                 let Some((band, range)) = self.ranges.get(&key) else {
                     continue;
                 };
-                let raw = section.bytes().ok()?;
+                let raw = section
+                    .bytes()
+                    .map_err(|_| "a member's section has no bytes")?;
                 let original = match band {
                     Band::Text => &self.text[range.clone()],
                     Band::Data => &self.data[range.clone()],
@@ -140,16 +225,23 @@ impl Layout {
                 }
                 // A changed zero-filled section takes the full linker.
                 if raw.len() != range.len() {
-                    return None;
+                    return Err("a zero-filled section changed");
                 }
                 let relocated = if section.relocations.is_empty() {
                     None
                 } else {
                     match next.format {
-                        ObjectFormat::Elf => Some(linked.applied.get(&(object, index))?),
+                        ObjectFormat::Elf => Some(
+                            linked
+                                .applied
+                                .get(&(object, index))
+                                .ok_or("a changed section has no retained references")?,
+                        ),
                         // A Mach-O relocation reads its addend from the bytes it
                         // relocates, so the retained references name the old ones.
-                        ObjectFormat::MachO => return None,
+                        ObjectFormat::MachO => {
+                            return Err("a Mach-O relocated section changed");
+                        }
                     }
                 };
                 patches.push((*band, range.clone(), raw, relocated));
@@ -184,20 +276,20 @@ impl Layout {
                 linked
                     .at
                     .apply(header.target.arch(), members, slots, reference, &mut out)
-                    .ok()?;
+                    .map_err(|_| "a retained reference no longer applies")?;
             }
             if text_fixups.len() != applied.text_fixups.len()
                 || data_fixups.len() != applied.data_fixups.len()
             {
-                return None;
+                return Err("a changed section's fixup count changed");
             }
             image.text_fixups[applied.text_fixups.clone()].copy_from_slice(&text_fixups);
             image.data_fixups[applied.data_fixups.clone()].copy_from_slice(&data_fixups);
         }
         if text_align != u64::from(image.header.text_align) {
-            return None;
+            return Err("the text alignment changed");
         }
-        Some(image)
+        Ok(image)
     }
 }
 

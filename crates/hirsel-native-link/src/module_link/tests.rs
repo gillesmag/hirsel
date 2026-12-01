@@ -657,13 +657,13 @@ fn leaf_edits_reuse_only_an_unchanged_relocation_plan() {
     let members = [Arc::new(LinkMember::read(&changed).unwrap())];
     let mut h = header();
     h.coreir = ContentHash([9; 32]);
-    assert!(layout.edit(h, &members, &root()).is_some());
+    assert!(layout.edit(h, &members, &root()).is_ok());
     let actual = link_members(h, &members, &root(), vec![2], None, Some(&mut layout)).unwrap();
     let expected = link(h, &[&changed], &root(), vec![2], None).unwrap();
     assert_eq!(actual.encode(), expected.encode());
     let mut different = root();
     different[0].signature = ContentHash([3; 32]);
-    assert!(layout.edit(h, &members, &different).is_none());
+    assert!(layout.edit(h, &members, &different).is_err());
 
     let branch = |addend: i64| {
         let mut obj = x86();
@@ -684,7 +684,7 @@ fn leaf_edits_reuse_only_an_unchanged_relocation_plan() {
     .unwrap();
     let replacement = branch(-3);
     let members = [Arc::new(LinkMember::read(&replacement).unwrap())];
-    assert!(layout.edit(h, &members, &root()).is_none());
+    assert!(layout.edit(h, &members, &root()).is_err());
     let actual = link_members(h, &members, &root(), vec![], None, Some(&mut layout)).unwrap();
     let expected = link(h, &[&replacement], &root(), vec![], None).unwrap();
     assert_eq!(actual.encode(), expected.encode());
@@ -726,9 +726,46 @@ fn leaf_edits_reuse_only_an_unchanged_relocation_plan() {
     for value in [2, 3] {
         let replacement = relocated(value);
         let members = [Arc::new(LinkMember::read(&replacement).unwrap())];
-        assert!(layout.edit(h, &members, &root()).is_some());
+        assert!(layout.edit(h, &members, &root()).is_ok());
         let actual = link_members(h, &members, &root(), vec![], None, Some(&mut layout)).unwrap();
         let expected = link(h, &[&replacement], &root(), vec![], None).unwrap();
         assert_eq!(actual.encode(), expected.encode());
+    }
+
+    // An emitter names a rebuilt object's private symbols by the object's key.
+    // A rename no resolution reads keeps the edit. One another member reads
+    // does not: a stale edit would keep the caller's branch to a symbol the
+    // new members no longer define.
+    let keyed = |value: u8, key: &str| {
+        let mut obj = x86();
+        let code = [0xb0, value, 0xc3];
+        let text = section(&mut obj, ".text.keyed", SectionKind::Text, &code, 1);
+        symbol(&mut obj, "work", Some((text, 0)), true);
+        symbol(&mut obj, &format!("code_{key}"), Some((text, 0)), true);
+        symbol(&mut obj, &format!("static_{key}"), Some((text, 0)), false);
+        obj.write().unwrap()
+    };
+    let caller = |callee: &str| {
+        let mut obj = x86();
+        let text = section(&mut obj, ".text", SectionKind::Text, &[0xe9, 0, 0, 0, 0], 1);
+        symbol(&mut obj, ENTRY, Some((text, 5)), true);
+        let target = symbol(&mut obj, callee, None, true);
+        relocate(&mut obj, text, 1, target, elf::R_X86_64_PLT32, -4);
+        obj.write().unwrap()
+    };
+    for (callee, renames) in [("work", true), ("code_a", false)] {
+        let entry = caller(callee);
+        let original = keyed(1, "a");
+        let kept = Arc::new(LinkMember::read(&entry).unwrap());
+        let before = [kept.clone(), Arc::new(LinkMember::read(&original).unwrap())];
+        link_members(h, &before, &root(), vec![], None, Some(&mut layout)).unwrap();
+        let replacement = keyed(2, "b");
+        let after = [kept, Arc::new(LinkMember::read(&replacement).unwrap())];
+        assert_eq!(layout.edit(h, &after, &root()).is_ok(), renames);
+        let actual =
+            link_members(h, &after, &root(), vec![], None, Some(&mut layout)).map(Image::encode);
+        let expected = link(h, &[&entry, &replacement], &root(), vec![], None).map(Image::encode);
+        assert_eq!(actual, expected);
+        assert_eq!(expected.is_ok(), renames);
     }
 }

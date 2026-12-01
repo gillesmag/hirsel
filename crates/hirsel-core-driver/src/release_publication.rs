@@ -466,6 +466,7 @@ impl CheckProduct {
     ) -> Result<Released, NativeStop> {
         let _phase = crate::meter::trace::span("release units");
         let entry = &roots[0];
+        let phase = crate::meter::trace::span("release unit sources");
         let anchored = instances
             .iter()
             .map(|i| materialized.get(i).anchored_items())
@@ -474,6 +475,7 @@ impl CheckProduct {
         let map = self.native_sources(&items)?;
         let sources = map.positions();
         let files = index.map(|_| file_digests(&map)).transpose()?;
+        drop(phase);
         let local = index.filter(|_| store.is_cache() && crate::working_sets::retaining());
         let mut units = BTreeMap::new();
         let mut memos = BTreeMap::new();
@@ -583,6 +585,7 @@ impl CheckProduct {
             );
         }
         let invalid = || NativeStop::Entry("incomplete or inconsistent recipe closure".into());
+        let _phase = crate::meter::trace::span("release unit groups");
         let (mut groups, addresses) = if let Some(index) = local {
             let remembered = crate::working_sets::RECIPE_GROUPS
                 .get_or(Some(index.key), || Ok::<_, io::Error>(Arc::default()))?;

@@ -1,6 +1,8 @@
 //! Object products retained across admitted Place recipes in the dev compiler.
 use super::*;
-use hirsel_native_link::module_link::{Layout, LinkMember};
+use crate::native::module::activation;
+use hirsel_core_ir::extent::{ViewContracts, ViewUses};
+use hirsel_native_link::module_link::{Binding, Layout, LinkMember};
 
 type Member = Arc<LinkMember>;
 type Definitions = BTreeMap<ContentHash, Member>;
@@ -13,6 +15,17 @@ struct Product {
     definitions: Definitions,
 }
 
+/// What a unit's body decides alone. An equal body hash decodes to an equal
+/// module, so these are kept by that hash.
+pub(super) struct Facts {
+    uses: ViewUses,
+    pub(super) bindings: Binding,
+    view: bool,
+}
+
+/// The contracts of the view-defining units, named by identity and body.
+type Contracts = (Vec<(Identity, ContentHash)>, Arc<ViewContracts>);
+
 /// A single generation. A new recipe only takes products whose full emission
 /// inputs match. The linker resolves all symbols against the new selection.
 #[derive(Default)]
@@ -20,6 +33,8 @@ pub struct PlaceLink {
     pub(super) admission: crate::code_admission::DevFrames,
     units: BTreeMap<ContentHash, Product>,
     shapes: BTreeMap<ContentHash, ContentHash>,
+    facts: BTreeMap<ContentHash, Arc<Facts>>,
+    contracts: Option<Contracts>,
     support: BTreeMap<ContentHash, Member>,
     pub(super) sources: Option<ProjectionSources>,
     revisions: Option<(super::place_revisions::Carriers, Member)>,
@@ -124,6 +139,8 @@ impl ProjectionSources {
 pub(super) struct Members {
     units: BTreeMap<ContentHash, Product>,
     shapes: BTreeMap<ContentHash, ContentHash>,
+    facts: BTreeMap<ContentHash, Arc<Facts>>,
+    contracts: Option<Contracts>,
     support: BTreeMap<ContentHash, Member>,
     definitions: BTreeMap<(bool, ContentHash), Member>,
     pub(super) glue: Definitions,
@@ -194,6 +211,62 @@ impl hirsel_core_ir::source::CleanupObjects for Cleanup<'_> {
 }
 
 impl Members {
+    /// The facts of the unit whose body is `body`, read from `module` only
+    /// when the previous recipe had no unit of that body.
+    pub(super) fn facts(
+        &mut self,
+        prior: Option<&PlaceLink>,
+        body: ContentHash,
+        module: &hirsel_core_ir::Module,
+    ) -> Result<Arc<Facts>, NativeStop> {
+        let facts = match prior.and_then(|p| p.facts.get(&body)) {
+            Some(hit) => hit.clone(),
+            None => {
+                let mut bindings = Binding::default();
+                activation::collect_bindings(module, &mut bindings)?;
+                Arc::new(Facts {
+                    uses: ViewUses::of(module, &module.link_symbols()),
+                    bindings,
+                    view: crate::instances::view_results::defines_view(module),
+                })
+            }
+        };
+        self.facts.insert(body, facts.clone());
+        Ok(facts)
+    }
+
+    /// The view contracts of `units`. They are a function of the units that
+    /// define a view, so an equal set of those keeps the previous contracts.
+    pub(super) fn contracts(
+        &mut self,
+        prior: Option<&PlaceLink>,
+        units: &BTreeMap<
+            Identity,
+            crate::code_admission::AssemblyUnit<crate::code_admission::AdmittedModule>,
+        >,
+        facts: &[Arc<Facts>],
+    ) -> Result<Arc<ViewContracts>, NativeStop> {
+        let views = || {
+            units
+                .iter()
+                .zip(facts)
+                .filter(|(_, facts)| facts.view)
+                .map(|(unit, _)| unit)
+        };
+        let key: Vec<_> = views()
+            .map(|(id, unit)| (id.clone(), unit.code.body.hash))
+            .collect();
+        let contracts = match prior.and_then(|p| p.contracts.as_ref()) {
+            Some((held, contracts)) if *held == key => contracts.clone(),
+            _ => Arc::new(crate::instances::view_results::recipe_contracts(
+                views().map(|(id, u)| (id, std::borrow::Cow::Borrowed(u.module.module()))),
+            )?),
+        };
+        self.contracts = Some((key, contracts.clone()));
+        Ok(contracts)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn unit(
         &mut self,
         prior: Option<&PlaceLink>,
@@ -201,13 +274,12 @@ impl Members {
         identity: &Identity,
         unit: crate::code_admission::AssemblyUnit<crate::code_admission::AdmittedModule>,
         options: &NativeOptions,
-        contracts: &hirsel_core_ir::extent::ViewContracts,
+        contracts: &ViewContracts,
+        facts: &Facts,
     ) -> Result<(Member, Arc<binding::Bound>), NativeStop> {
         // The annex binds unit-local site ordinals. Their final locations and
         // all transitive revision words are supplied by this recipe's support.
-        let module = unit.module.module();
-        let symbols = module.link_symbols();
-        let imports = contracts.imports(module, &symbols);
+        let imports = contracts.bind(&facts.uses);
         let annex = unit.code.annex.hash;
         let shape = match prior.and_then(|p| p.shapes.get(&annex)) {
             Some(shape) => *shape,
@@ -234,6 +306,7 @@ impl Members {
                 ..hit.clone()
             },
             None => {
+                let _phase = crate::meter::trace::span("Place unit emit");
                 let mut cleanup = Cleanup {
                     optimized,
                     prior: prior
@@ -351,6 +424,8 @@ impl Members {
         next.definitions = self.definitions;
         next.units = self.units;
         next.shapes = self.shapes;
+        next.facts = self.facts;
+        next.contracts = self.contracts;
         next.support = self.support;
     }
 }

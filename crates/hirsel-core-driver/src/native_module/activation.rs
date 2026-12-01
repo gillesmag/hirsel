@@ -151,6 +151,35 @@ pub(in crate::native) fn collect_bindings(
     Ok(())
 }
 
+/// Add one unit's collected bindings to `found`, as collecting that unit
+/// after the units already in `found` would.
+pub(in crate::native) fn merge_bindings(
+    found: &mut link::Binding,
+    unit: &link::Binding,
+) -> Result<(), NativeStop> {
+    for (at, accessor) in unit.accessors.iter().enumerate() {
+        if accessor.is_some() {
+            found.accessors[at] = *accessor;
+            if at == 0 {
+                found.table = unit.table;
+                found.table_type = unit.table_type;
+            }
+        }
+    }
+    if let Some(handoff) = unit.handoff
+        && found
+            .handoff
+            .replace(handoff)
+            .is_some_and(|prior| prior != handoff)
+    {
+        return Err(build_error(
+            "serving factory references conflicting handoffs",
+        ));
+    }
+    found.candidates.extend_from_slice(&unit.candidates);
+    Ok(())
+}
+
 /// Seed the ordinary instance walk with the closed arguments the checked
 /// adapter uses. These include the concrete grant and Store handle types.
 pub(super) fn dependencies(

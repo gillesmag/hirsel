@@ -450,14 +450,21 @@ pub fn link_members(
     let activation_root = roots
         .iter()
         .any(|root| root.role == hirsel_mod::EntryRole::Activation);
-    if let Some(mut image) = layout
+    let refused = match layout
         .as_deref()
-        .and_then(|prior| prior.edit(header, objects, roots))
+        .map(|prior| prior.edit(header, objects, roots))
     {
-        image.sites = sites;
-        finish_bindings(&mut image, activation_root, binding)?;
-        return Ok(image);
-    }
+        Some(Ok(mut image)) => {
+            image.sites = sites;
+            finish_bindings(&mut image, activation_root, binding)?;
+            if let Some(layout) = layout {
+                layout.refused = None;
+            }
+            return Ok(image);
+        }
+        Some(Err(reason)) => Some(reason),
+        None => None,
+    };
     let arch = header.target.arch();
     let mut link = Link {
         objects,
@@ -486,12 +493,17 @@ pub fn link_members(
     }
     // A strong definition replaces a weak one; among weak ones the first holds.
     let mut strong = BTreeSet::new();
+    // The names more than one member can read, kept for a retained layout.
+    let mut shared = BTreeSet::new();
     for (i, file) in link.objects.iter().enumerate() {
         for (&index, symbol) in &file.symbols {
+            let name = &*symbol.name;
+            if layout.is_some() && (symbol.undefined || link.globals.contains_key(name)) {
+                shared.insert(name);
+            }
             if !symbol.global || symbol.undefined {
                 continue;
             }
-            let name = &*symbol.name;
             if !symbol.weak && !strong.insert(name) {
                 return refuse(format_args!(
                     "{} is defined twice",
@@ -843,7 +855,16 @@ pub fn link_members(
     }
     local_callables(&link, &mut image)?;
     if let Some(next) = &mut next_layout {
-        next.remember(roots, &image, link.at, uses, applied);
+        let names = layout::Names {
+            defined: link
+                .globals
+                .iter()
+                .map(|(&name, &(object, symbol))| (name.into(), (object, symbol.0)))
+                .collect(),
+            shared: shared.into_iter().map(Into::into).collect(),
+        };
+        next.refused = refused;
+        next.remember(roots, &image, link.at, uses, applied, names);
     }
     image.sites = sites;
     finish_bindings(&mut image, activation.is_some(), binding)?;

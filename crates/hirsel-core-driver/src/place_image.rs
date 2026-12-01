@@ -206,14 +206,20 @@ impl VerifiedRelease {
         };
         let phase = crate::meter::trace::span("Place member emission");
         let mut objects = Vec::with_capacity(export.units.len());
-        let contracts = crate::instances::view_results::recipe_contracts(
-            export
-                .units
-                .iter()
-                .map(|(id, u)| (id, std::borrow::Cow::Borrowed(u.module.module()))),
-        )?;
-        for (identity, unit) in export.units {
-            activation::collect_bindings(unit.module.module(), &mut table)?;
+        let facts = export
+            .units
+            .values()
+            .map(|unit| {
+                members.facts(
+                    retained.as_deref(),
+                    unit.code.body.hash,
+                    unit.module.module(),
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let contracts = members.contracts(retained.as_deref(), &export.units, &facts)?;
+        for ((identity, unit), facts) in export.units.into_iter().zip(&facts) {
+            activation::merge_bindings(&mut table, &facts.bindings)?;
             let (member, sites) = members.unit(
                 retained.as_deref(),
                 environment,
@@ -221,6 +227,7 @@ impl VerifiedRelease {
                 unit,
                 &options,
                 &contracts,
+                facts,
             )?;
             objects.push(member);
             bound.insert(identity, sites);
@@ -272,6 +279,10 @@ impl VerifiedRelease {
         .map_err(NativeStop::Module)?
         .encode();
         drop(phase);
+        if let Some(reason) = retained.as_deref().and_then(|link| link.layout.refusal()) {
+            crate::meter::trace::mark("Place full link, because:");
+            crate::meter::trace::mark(reason);
+        }
         let phase = crate::meter::trace::span("Place parse and digest");
         let module = hirsel_mod::Module::parse(&image).map_err(|e| error(format!("{e:?}")))?;
         let summary = crate::native::placement::ModulePlacement::place(&module, &placement);
