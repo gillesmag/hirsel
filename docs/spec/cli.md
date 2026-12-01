@@ -1125,7 +1125,7 @@ the same requests.
 
 ## Store commands
 
-Directory Store commands grant the installed `store_tool` the source and destination directories. Archive commands grant the installed `archive_tool` a work directory and credentials for the requested operation. [STORE-SPEC §15](../../core/programs/store/STORE-SPEC.md) has the full contract.
+Directory Store commands grant the installed `store_tool` the source and destination directories. `inspect`, `stats` and `rows` grant the installed `store_desk` the source directory read-only and read through the desk's frames ([STORE-SPEC §15.9](../../core/programs/store/STORE-SPEC.md#159-store-desk)). Archive commands grant the installed `archive_tool` a work directory and credentials for the requested operation. [STORE-SPEC §15](../../core/programs/store/STORE-SPEC.md) has the full contract.
 
 | Form | Does |
 |---|---|
@@ -1134,8 +1134,9 @@ Directory Store commands grant the installed `store_tool` the source and destina
 | `hirsel store archive describe ARCHIVE [--json]` | reads the binding, holder, intervals, gap and floor from the archive head and index. |
 | `hirsel store archive verify ARCHIVE [--deep] [--json]` | checks retained objects and journal history. Deep verification also walks page graphs. |
 | `hirsel store archive expire ARCHIVE (--keep-from BASE or --at MS) [--json]` | returns the proposed floor and reviewed head. An approved typed decision uses the expiry credential to advance that floor and reclaim unreachable objects. |
-| `hirsel store inspect DIR` | captures the store beside a live writer and prints its identity and head, then each table and index with its state, revision and exact row count |
-| `hirsel store stats DIR` | the `inspect` lines with each collection's charged bytes, plus the journal's segments and bytes, the account at the cut, pins and pack rows |
+| `hirsel store inspect SOURCE [--at SELECTOR] [--schema]` | opens the store read-only beside a live writer and prints its identity and head, then each table and index with its state, revision and exact row count. `--schema` prints every retained value schema as generated declarations |
+| `hirsel store stats SOURCE [--at SELECTOR]` | the `inspect` lines with each collection's charged bytes, plus the journal's segments and bytes, the last complete scrub round, the account at the cut, pins and pack rows |
+| `hirsel store rows SOURCE COLLECTION [--at SELECTOR] [--key KEY] [--lo KEY] [--hi KEY] [--limit N] [--json]` | prints the collection's rows in key order from `--lo` (inclusive) to `--hi` (exclusive), or the one row at `--key`, as `KEY VALUE` lines. An integer, `bool` or `String` key is written as its value, any other as `0x` hex. With `--limit N` it stops after N rows and prints `next KEY` to continue from. `--json` prints one object per row |
 | `hirsel store rehearse DIR --release EXE [--json]` | Runs the candidate migration on a private copy of the offline store and prints its evolution plan: each step, a `refuse` line for each refusal, and the `rollback:` line. |
 | `hirsel store rehearse --snapshot FILE --release EXE [--json]` | Prints the candidate's evolution plan against a catalog snapshot instead of a store, with no `store sizes` line. A Unique conflict and a backfill's counts are decided by rows, so it reports no SE301 and reads and writes 0. |
 | `hirsel store snapshot [DIR] --release EXE -o FILE` | Writes the catalog snapshot (catalog rows and row counts, no row) of a private copy of the offline store at DIR, or with no DIR of the release's own schema on an empty store, to FILE. For a point in a Place's archive, mount it with `hirsel preview create PLACE --at POINT` and snapshot the child's directory. |
@@ -1148,10 +1149,9 @@ Directory Store commands grant the installed `store_tool` the source and destina
 For offline replay of served calls, see
 [Recording a serving Place](../recording.md#recording-a-serving-place).
 
-`inspect` and `stats` do not open the store. They reserve the prepared capture's computed need
-inside the tool's [build-time root allowance](../operator-settings.md#build-store-tool-root-bytes), and print `hirsel store <verb> needs N bytes` on stderr
-when they succeed. A `Full` refusal prints the need's parts; its remedy line names the need and
-the build setting for a larger tool image.
+SOURCE is a store directory. `--at` other than `latest` needs an archive; a directory has none, so it is refused with `NoArchive`. `stats` takes its sizes from a prepared Describe capture, bounded by its computed need inside the
+helper's [build-time root allowance](../operator-settings.md#build-store-tool-root-bytes); a
+refusal prints `hirsel store: refused: NAME`.
 
 A backup opens the store as its writer, so a store another process holds exits 75 and is not
 changed. A store a place serves is backed up through its host, which is not built yet. A

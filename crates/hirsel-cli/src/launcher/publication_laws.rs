@@ -34,32 +34,77 @@ unsafe impl hirsel_code::Signature for Answer {
     ]);
 }
 
-fn store_tool(work: &Path) -> (PathBuf, PathBuf, PathBuf) {
+/// The repository root, the dev driver, the `store_tool` helper and the `store_desk` helper.
+fn store_tool(work: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
         .unwrap();
     let driver = root.join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").unwrap());
+    let tool = build_helper(
+        &root,
+        &driver,
+        work,
+        "platform@1/store_tool/main",
+        &[
+            "--grant",
+            "Clock",
+            "--grant",
+            "Random",
+            "--grant",
+            "Tasks",
+            "--grant",
+            "Stdout",
+            "--grant",
+            "Stderr",
+            "--dir",
+            "/dev/fd/8",
+            "--dir",
+            "/dev/fd/9",
+        ],
+        "store-tool",
+    );
+    let desk = build_helper(
+        &root,
+        &driver,
+        work,
+        "platform@1/store_desk/main",
+        &[
+            "--grant",
+            "Clock",
+            "--grant",
+            "Stdin",
+            "--grant",
+            "Stdout",
+            "--grant",
+            "Stderr",
+            "--grant",
+            "ReadOnlyDir=/dev/fd/8",
+        ],
+        "store-desk",
+    );
+    (root, driver, tool, desk)
+}
+
+fn build_helper(
+    root: &Path,
+    driver: &Path,
+    work: &Path,
+    entry: &str,
+    grants: &[&str],
+    name: &str,
+) -> PathBuf {
     let options = native_options(hirsel_compiler_id::IDENTITY, Backend::Cranelift, work);
-    let tool = work.join("store-tool");
-    let output = Command::new(&driver)
+    let tool = work.join(name);
+    let output = Command::new(driver)
         .arg("build")
         .arg(root.join("core/programs/platform"))
-        .args([
-            "--entry",
-            "platform@1/store_tool/main",
-            "--source-core",
-            "--source-std",
-        ])
+        .args(["--entry", entry, "--source-core", "--source-std"])
         .arg("--libraries")
         .arg(root.join("core"))
         .arg("--runtime")
         .arg(&options.runtime)
-        .args([
-            "--grant", "Clock", "--grant", "Random", "--grant", "Tasks", "--grant", "Stdout",
-            "--grant", "Stderr",
-        ])
-        .args(["--dir", "/dev/fd/8", "--dir", "/dev/fd/9"])
+        .args(grants)
         .args(["--set", "build.root_limit=2147483648", "--store"])
         .arg(work.join("build-cache"))
         .arg("-o")
@@ -71,7 +116,7 @@ fn store_tool(work: &Path) -> (PathBuf, PathBuf, PathBuf) {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    (root, driver, tool)
+    tool
 }
 
 #[test]
@@ -79,7 +124,7 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
     crate::openat2_required::require();
     let work = tempfile::tempdir().unwrap();
     let work = work.path();
-    let (root, driver, tool) = store_tool(work);
+    let (root, driver, tool, desk) = store_tool(work);
     let store = work.join("store");
     fs::create_dir(&store).unwrap();
     let options = native_options(hirsel_compiler_id::IDENTITY, Backend::Cranelift, work);
@@ -193,7 +238,7 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
         (held, request.unwrap())
     };
     let (old_hold, old_request) = publish(&old, &old_entry, true, old_key);
-    let before = store_account(&tool, &store);
+    let before = store_account(&desk, &store);
     let denied = publications
         .publish(
             &new,
@@ -210,7 +255,7 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
         )
         .unwrap_err();
     assert_eq!(denied.to_string(), "Publish authority denied");
-    assert_eq!(store_account(&tool, &store), before);
+    assert_eq!(store_account(&desk, &store), before);
 
     let omitted = *old_rows.keys().find(|&&key| key != old_key).unwrap();
     let mut missing = old_rows.clone();
@@ -247,7 +292,7 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
     );
     let reopened =
         OwnerPublications::open_with_tool(&store, 1 << 29, tool.clone(), helper.clone()).unwrap();
-    assert_eq!(store_account(&tool, &store), before);
+    assert_eq!(store_account(&desk, &store), before);
     assert_inventory(
         &reopened.resolve(&old_hold, &limits).unwrap(),
         old_key,
@@ -546,9 +591,9 @@ fn refuse_bundle(
     );
 }
 
-fn store_account(tool: &Path, store: &Path) -> [String; 2] {
+fn store_account(desk: &Path, store: &Path) -> [String; 2] {
     let directory = fs::File::open(store).unwrap();
-    let output = crate::operator_cli::store_process::command_for(tool, &directory, &directory)
+    let output = crate::operator_cli::store_process::desk_command_for(desk, &directory)
         .unwrap()
         .arg("stats")
         .output()

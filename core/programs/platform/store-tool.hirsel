@@ -6,9 +6,8 @@
 // The backup entry captures fd 8 to fd 9. PITR planning reads fd 8.
 // Publication takes a pinned boundary and attempt and writes fd 9.
 //
-// `inspect` and `stats` (§15.6) capture fd 8, beside a live
-// writer. `verify` locks the image on fd 8 and checks its packs and journal.
-// Each ignores fd 9, which the driver points at fd 8.
+// `verify` locks the image on fd 8 and checks its packs and journal. It ignores fd 9, which
+// the driver points at fd 8.
 fn id_hex(hi: u64, lo: u64) -> String {
     let mut raw: Bytes = list.with_capacity(16)
     for word in[hi, lo] {
@@ -119,115 +118,6 @@ fn say(out: Stdout, line: String) -> Result[(), Exit] waits {
     }
 }
 
-fn form_text(form: store.EntryForm) -> String {
-    match form {
-        TableForm => "table",
-        SeqTableForm => "seq_table",
-        IndexForm(Many) => "index Many",
-        IndexForm(Unique) => "index Unique",
-        AggregateForm => "aggregate",
-        CellForm => "cell",
-        LogForm => "log",
-        BlobsForm => "blobs",
-    }
-}
-
-fn state_text(state: u8) -> String {
-    match state {
-        0 => "Public",
-        3 => "Failed",
-        _ => "Backfilling",
-    }
-}
-
-fn describe_entry(entry: store.DescribeEntry, stats: bool) -> String {
-    let mut text = string.from(form_text(entry.form))
-    string.push(mut text, " ")
-    if entry.table != entry.name {
-        string.push(mut text, entry.table)
-        string.push(mut text, ".")
-    }
-    string.push(mut text, entry.name)
-    let derived = match entry.form {
-        IndexForm(_) => true,
-        AggregateForm => true,
-        _ => false,
-    }
-    if derived {
-        string.push(mut text, " ")
-        string.push(mut text, state_text(entry.state))
-        if list.len(entry.revision) != 0 {
-            string.push(mut text, " identity ")
-            std.hex.encode(mut text, entry.revision)
-        }
-    }
-    string.push(mut text, ": \(entry.rows) rows")
-    if stats {
-        string.push(mut text, ", \(entry.charge) bytes")
-    }
-    take text
-}
-
-fn format_scrub_round(round: store.ScrubRound) -> String {
-    let mut text = string.from("last complete round: versions ")
-    string.push(mut text,
-        "\(round.start_version)..\(round.end_version), \(round.examined) bytes, \(round.faults) errors")
-    take text
-}
-
-fn describe_fact(fact: store.DescribeLine, stats: bool, out: Stdout, err: Stderr) -> Result[(),
-    store.Error] waits {
-    let rendered = match fact {
-        DescribeHead(id, head) => {
-            let mut text = string.from("store ")
-            string.push(mut text, "\(id_hex(id.hi, id.lo)) head \(head)")
-            take text
-        },
-        DescribeCollection(entry) => describe_entry(entry, stats),
-        DescribeOpenPacks(held) => {
-            let mut text = string.from("hirsel store: ")
-            string.push(mut text, "\(held) open packs\n")
-            let _ = stderr.write(err, text)
-            return Ok(())
-        },
-        _ if !stats => return Ok(()),
-        DescribeAccount(generation, amount) => {
-            let mut text = string.from("account at cut ")
-            string.push(mut text, "\(generation): \(amount)")
-            take text
-        },
-        DescribeJournal(summary) => {
-            let mut text = string.from("journal: ")
-            string.push(mut text,
-                "\(summary.segments) segments, \(summary.journal_bytes) bytes, \(summary.frames) frames")
-            take text
-        },
-        DescribeScrubRound(round) => format_scrub_round(round),
-        DescribePin(owner, name, branch_id, version) => {
-            let mut text = string.from("pin ")
-            string.push(mut text, match owner {
-                1 => "application ",
-                2 => "projector ",
-                _ => "import ",
-            })
-            string.push(mut text, "\(name) branch \(branch_id) version \(version)")
-            take text
-        },
-        DescribePack(seq, class, frames, live, amount) => {
-            let mut text = string.from("p-")
-            string.push(mut text,
-                "\(seq) class \(class) frames \(frames) live \(live) bytes \(amount)")
-            take text
-        },
-    }
-    let mut text = take rendered
-    string.push(mut text, "\n")
-    match stdout.write(out, text) {
-        Ok(_) => Ok(()),
-        Error(_) => Error(Io(Closed)),
-    }
-}
-
 fn capture_shortage(err: Stderr, verb: String, c: Capacity, parts: List[store.Part]) -> Result[(),
     Exit] waits {
     let mut text = string.from("hirsel store: refused: ")
@@ -255,41 +145,6 @@ fn capture_shortage(err: Stderr, verb: String, c: Capacity, parts: List[store.Pa
         let _ = stderr.write(err, remedy)
     }
     Error(Exit(status: 1u8))
-}
-
-fn describe(d: Dir, c: Clock, verb: String, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
-    let stats = verb == "stats"
-    loop {
-        let prepared = match store.prepare(d, c, Describe) {
-            Ok(take selected) => take selected,
-            Error(Full(Allocation(cause))) => {
-                let mut parts: List[store.Part] = list.with_capacity(1)
-                list.push(mut parts, store.Part(name: "bootstrap", amount: cause.requested))
-                return capture_shortage(err, verb, cause, parts)
-            },
-            Error(Io(Other(24))) => return refused(err, "Io(Other(24)): EMFILE, 0 open packs"),
-            Error(e) => return refused(err, store_refusal(e)),
-        }
-        let budget = store.capture_need(prepared)
-        let result = bound bytes budget.total {
-            store.describe_capture(take prepared, scoped fn(fact: store.DescribeLine) -> Result[(),
-                store.Error] waits {
-                describe_fact(fact, stats, out, err)
-            })
-        }
-        match take result {
-            Error(cause) => return capture_shortage(err, verb, cause, budget.parts),
-            Ok(Error(Changed(file))) if file == "MANIFEST" => continue,
-            Ok(Error(Io(Other(24)))) => return refused(err, "Io(Other(24)): EMFILE"),
-            Ok(Error(e)) => return refused(err, store_refusal(e)),
-            Ok(Ok(_)) => {
-                let mut text = string.from("hirsel store ")
-                string.push(mut text, "\(verb) needs \(budget.total) bytes\n")
-                let _ = stderr.write(err, text)
-                return Ok(())
-            },
-        }
-    }
 }
 
 fn backup_fault(err: Stderr, fault: store.Fault) -> Result[(), Exit] waits {
@@ -397,9 +252,6 @@ pub fn main(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, 
     argv: Args) -> Result[(), Exit] waits {
     let Some(verb) = args.get(argv, 0u64) else {
         return Error(Exit(status: 2u8))
-    }
-    if verb == "inspect" || verb == "stats" {
-        return describe(from, c, verb, out, err)
     }
     if verb == "verify" {
         return verify_image(from, c, out, err)

@@ -1,7 +1,7 @@
-//! `hirsel store backup DIR TARGET`, `hirsel store backup --state DIR --group NAME TARGET`,
-//! and `hirsel store inspect DIR`,
-//! `hirsel store stats DIR` and `hirsel store verify DIR` (§15.6): open the directories and
-//! run the installed `libexec/hirsel/store_tool` with them as fds 8 and 9. Online backup
+//! `hirsel store backup DIR TARGET`, `hirsel store backup --state DIR --group NAME TARGET`
+//! and `hirsel store verify DIR` (§15.6): open the directories and run the installed
+//! `libexec/hirsel/store_tool` with them as fds 8 and 9. `hirsel store inspect`, `stats` and
+//! `rows` (§15.8) open SOURCE read-only and run `libexec/hirsel/store_desk` on it. Online backup
 //! routes through the running host's `STATE/operator.sock` so the serving place runs
 //! `begin_backup`/`export_copy`/`release_export` without stopping, then materializes the
 //! image into `TARGET` with `EXPORT` last.
@@ -206,16 +206,24 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
     if invocation.command.name == "store restore" {
         return Ok(crate::operator_cli::pitr::restore(invocation));
     }
+    if matches!(
+        invocation.command.name,
+        "store inspect" | "store stats" | "store rows"
+    ) {
+        return desk(invocation);
+    }
     let (verb, usage) = match invocation.command.name {
         "store backup" => (
             "backup",
             "store backup DIR TARGET | store backup --state DIR --group NAME TARGET",
         ),
-        "store inspect" => ("inspect", "store inspect DIR"),
-        "store stats" => ("stats", "store stats DIR"),
         "store verify" => ("verify", "store verify DIR [--release EXE]"),
         "store repair" => ("repair", "store repair DIR --from SRC"),
-        _ => return Err("usage: hirsel store <inspect|stats|verify|repair|backup|restore>".into()),
+        _ => {
+            return Err(
+                "usage: hirsel store <inspect|stats|rows|verify|repair|backup|restore>".into(),
+            );
+        }
     };
     if verb == "backup" && !invocation.options.is_empty() {
         let mut state: Option<PathBuf> = None;
@@ -253,20 +261,16 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
     let Some(from) = invocation.positional.as_deref() else {
         return Err(format!("usage: hirsel {usage}").into());
     };
-    if matches!(verb, "inspect" | "stats" | "verify") {
+    if verb == "verify" {
         if !invocation.arguments.is_empty() {
             return Err(format!("usage: hirsel {usage}").into());
         }
         let image = tempfile::tempdir()?;
-        let source = if verb == "verify" {
-            if !copy_store(Path::new(from), image.path())? {
-                eprintln!("hirsel store: the store is held by a writer");
-                return Ok(75);
-            }
-            open_dir(image.path())?
-        } else {
-            open_dir(from)?
-        };
+        if !copy_store(Path::new(from), image.path())? {
+            eprintln!("hirsel store: the store is held by a writer");
+            return Ok(75);
+        }
+        let source = open_dir(image.path())?;
         let same = source.try_clone()?;
         return store_tool(verb, source, same);
     }
@@ -281,6 +285,57 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
     }
     let target = open_dir(to)?;
     store_tool(verb, source, target)
+}
+
+/// `store inspect`, `stats` and `rows` over a Directory SOURCE: the desk helper reads it
+/// through a read-only descriptor at `latest`. Another selector needs an archive.
+fn desk(invocation: Request<Opt>) -> Result<i32, Error> {
+    let verb = invocation.command.name.trim_start_matches("store ");
+    let usage = match verb {
+        "rows" => {
+            "store rows SOURCE COLLECTION [--at SELECTOR] [--key KEY] [--lo KEY] [--hi KEY] [--limit N] [--json]"
+        }
+        "inspect" => "store inspect SOURCE [--at SELECTOR] [--schema]",
+        _ => "store stats SOURCE [--at SELECTOR]",
+    };
+    let mut argv: Vec<String> = vec![verb.to_owned()];
+    if verb == "rows" {
+        let [collection] = &invocation.arguments[..] else {
+            return Err(format!("usage: hirsel {usage}").into());
+        };
+        argv.push(collection.clone());
+    } else if !invocation.arguments.is_empty() {
+        return Err(format!("usage: hirsel {usage}").into());
+    }
+    for option in invocation.options {
+        let (flag, value) = match option {
+            Opt::DeskAt(selector) if selector == "latest" => continue,
+            Opt::DeskAt(selector) => {
+                eprintln!(
+                    "hirsel store: refused: NoArchive: --at {selector} needs an archive, and a Directory source has only latest"
+                );
+                return Ok(1);
+            }
+            Opt::DeskKey(key) => ("--key", Some(key)),
+            Opt::DeskLo(key) => ("--lo", Some(key)),
+            Opt::DeskHi(key) => ("--hi", Some(key)),
+            Opt::DeskLimit(n) => ("--limit", Some(n)),
+            Opt::DeskSchema => ("--schema", None),
+            Opt::Json => ("--json", None),
+            _ => return Err(format!("usage: hirsel {usage}").into()),
+        };
+        argv.push(flag.to_owned());
+        argv.extend(value);
+    }
+    let Some(from) = invocation.positional.as_deref() else {
+        return Err(format!("usage: hirsel {usage}").into());
+    };
+    let source = open_dir(from)?;
+    let status = crate::operator_cli::store_process::desk_command(&source)?
+        .args(&argv)
+        .status()?;
+    drop(source);
+    Ok(status.code().unwrap_or(1))
 }
 
 fn store_tool(verb: &str, source: File, target: File) -> Result<i32, Error> {

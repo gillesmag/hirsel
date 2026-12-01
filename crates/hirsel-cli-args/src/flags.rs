@@ -205,6 +205,12 @@ flags! {
     RepairFrom ["--from"] "SRC" => "Repair damaged packs from this stamped backup image of the store.";
     StoreSnapshot ["--snapshot"] "FILE" => "Plan against this catalog snapshot instead of a store.";
     CheckAgainst ["--against"] "REV|live[:GROUP]" => "Plan the package's schema against a Store written by the package at this Git revision, or against the served group's live Store. Exits nonzero on a refusal.";
+    DeskAt ["--at"] "SELECTOR" => "Read the store at latest, version:BRANCH,V, at:BRANCH,MS or boundary:TOKEN. A Directory has only latest.";
+    DeskKey ["--key"] "KEY" => "Read only this key: an integer, bool or String key by its value, any other key as 0x and its ordered key bytes in hex.";
+    DeskLo ["--lo"] "KEY" => "Read from this key, inclusive, written as --key takes it.";
+    DeskHi ["--hi"] "KEY" => "Read below this key, written as --key takes it.";
+    DeskLimit ["--limit"] "N" => "Print at most N rows, then `next` and the first unread key.";
+    DeskSchema ["--schema"] => "Print the Hirsel declarations of every retained value schema.";
     Inputs ["--inputs"] "MANIFEST" => "Read an explicit CorpusManifest JSON file.";
     ComputeExport ["--export"] "DEFINITION" => "Select a public export by its full definition path.";
     ComputeInput ["--input"] "HEX" => "Call each selected export with this hex-encoded argument tuple.";

@@ -30,6 +30,17 @@ pub(crate) fn command_for(helper: &Path, source: &File, destination: &File) -> i
     with_descriptors(helper, [source, destination])
 }
 
+/// The Store desk's Directory source: `source`, opened read-only, in the first inherited slot,
+/// which the helper's grant names ReadOnlyDir.
+pub(crate) fn desk_command(source: &File) -> Result<Command, Box<dyn std::error::Error>> {
+    Ok(desk_command_for(&super::installed("store_desk")?, source)?)
+}
+
+/// The `store_desk` helper at `helper` over the Directory `source`, granted read-only at fd 8.
+pub(crate) fn desk_command_for(helper: &Path, source: &File) -> io::Result<Command> {
+    with_descriptors(helper, [source])
+}
+
 /// `store` in the first inherited slot.
 pub(crate) fn retain_command(helper: &Path, store: &File) -> io::Result<Command> {
     with_descriptors(helper, [store])

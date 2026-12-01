@@ -5588,12 +5588,14 @@ The case uses a log@1 store with two tables, one of them with a `Many` index. It
 
 ### 15.6 `hirsel store inspect`, `stats`, `verify` and `repair`
 
-Two kinds of command read a store for an operator. `inspect`, `stats` and `verify DIR` need no release: they run in `store_tool` (§15.4) and read only what the store holds. `verify --release` and `repair --release` need the release, because only its code holds the extractors that say what each index should contain. Those two run in the release's own executable, started by the driver with `--hirsel-store-verify DIR`<!-- doc-ref: external --> or `--hirsel-store-repair DIR`<!-- doc-ref: external --> (launch word 20, docs/spec/launch.md), as `hirsel store rehearse` runs.
+Two kinds of command read a store for an operator. `inspect`, `stats`, `rows` and `verify DIR` need no release: `verify DIR` runs in `store_tool` (§15.4), and `inspect`, `stats` and `rows` are clients of the Store desk (§15.9). They read only what the store holds. `verify --release` and `repair --release` need the release, because only its code holds the extractors that say what each index should contain. Those two run in the release's own executable, started by the driver with `--hirsel-store-verify DIR`<!-- doc-ref: external --> or `--hirsel-store-repair DIR`<!-- doc-ref: external --> (launch word 20, docs/spec/launch.md), as `hirsel store rehearse` runs.
 
 | Form | Runs | Does |
 |---|---|---|
-| `hirsel store inspect DIR` | `store_tool`, a prepared Directory capture | prints `store <id> head <H>`, then one line per collection: its form, name, exact row count and, for indexes and aggregates, state and composite identity (§1.2) |
-| `hirsel store stats DIR` | `store_tool`, a prepared Directory capture | the `inspect` lines with each collection's charged bytes, plus the journal prefix, the last complete scrub round (if any), the account at the cut, pins and pack rows |
+| `hirsel store inspect SOURCE` | `store_desk`, the `Catalog` frame | prints `store <id> head <H>`, then one line per collection: its form, name, exact row count and, for indexes and aggregates, state and composite identity (§1.2) |
+| `hirsel store inspect SOURCE --schema` | `store_desk`, the `Catalog` frame | every retained value schema as generated declarations (`std.codec_source`), each module headed `// package.module` |
+| `hirsel store stats SOURCE` | `store_desk`, the `Stats` frame (a Directory answers it from a prepared Describe capture) | the `inspect` lines with each collection's charged bytes, plus the journal prefix, the last complete scrub round (if any), the account at the cut, pins and pack rows |
+| `hirsel store rows SOURCE COLLECTION` | `store_desk`, `Page` frames | the collection's rows in key order, one `KEY VALUE` line each (§15.9) |
 | `hirsel store verify DIR` | `store_tool`, a prepared Check on a copy | checks the listed packs, the checkpoint graph and the selected journal; prints each fault and the Check totals below |
 | `hirsel store verify DIR --release EXE` | the release, on a copy | the checks below, in `Report` mode |
 | `hirsel store repair DIR --release EXE` | the release, in place | the repair below |
@@ -5804,3 +5806,51 @@ The following are product qualification cases. The bounded retention projection 
 | L-A13 (direct BLOBs, specified) | On Directory, Bucket and attached Place, cut before pack completion, after sealing/before COMMIT, on uncertain COMMIT and after durable attachment/before any cut. Reopen, take a follower or shared capture, back up, and archive/restore an interior journal-only chunk offline. Compare actual bytes to the independent upload input. Overwrite/delete, retain a Snapshot and a pin or DeferredFree reference, then cut, release and reclaim. Exercise checked pack/stamp allocation beside ordinary writes, fresh allocation after crash, D6, receipt-budget release and delayed abort/erase. Verify an intact COMMIT with a missing or corrupt pack refuses. Observe the archive CAS and follower position before and after the individual pack fetch/upload. |
 | L-A14 (foreign packs, specified) | Mount a held boundary with a journal-only BLOB and a multi-pack base. Record elapsed time, range/whole GETs, bytes copied and destination writes. First, last and interior ranges match the parent oracle. Check class, foreign seal, wrong-but-existing key outside the hold, two incarnations reusing ordinals, missing promised bytes, permanent expiry, local mutation, cut/crash, Snapshot and pin across compaction. Deep scrub detects foreign damage. Backup, deploy export and archive binding refuse before side effects. Instrument the child eraser: every delete is in the child namespace and a second Preview still reads the parent pack. |
 | L-A12 (specified, not built) | Admit two Previews whose closures share a pack, with archiver publications between every pair of steps. Send an extension, pass the deadline and the grace, apply a retirement, then deliver the extension: it is refused and the child reads `PreviewExpired`. In the other order the retirement is refused and the child reads on. A floor plan stops at the kept hold's founding base. After the first child is retired and its keys erased, the second reads every byte of its boundary. Admit the first child's ID again: the old child still reads `PreviewExpired`. With a retirer clock ahead by more than the grace, a hold ends early as `PreviewExpired` and no read returns a wrong byte. Release every hold, erase every archive object and let the unchanged source create the archive again: the head carries another incarnation, a write issued against the erased head is refused, and after the first child's ID is admitted again at the same `rev` the old child still reads `PreviewExpired`. Apply a floor whose frontier is past the first index ordinal and pause its eraser before its LIST. Erase every archive object, let the unchanged source create the archive again and admit a Preview. Resume the eraser: every key the new head and the hold name is still stored, and the eraser's LIST and DELETE requests name only the erased incarnation's directory. |
+
+### 15.9 Store desk
+
+The desk reads a store's rows without the release that wrote them. Every source answers one
+frame protocol, `std.desk_frame`, and every client sends it: `hirsel store rows`, `inspect` and
+`stats` today; `eval --store` and a served Place's host service later, which reuse these types.
+
+**Frames.** A request is one of six reads. None writes.
+
+| Request | Reply | Reads |
+|---|---|---|
+| `Catalog` | `Cataloged(identity, collections)` | the store id and head, and each collection's name, table, form, state, revision, key schema, every retained value schema (number, fingerprint, description bytes), exact rows and charge |
+| `Get(source, keys)` | `Got(values)` | the stored value of each key, in order, `None` when absent; more than `GET_KEYS_MAX` (1,024) keys refuses `Limits` |
+| `Page(source, lo, hi, limits, resume)` | `Paged(rows, next)` | rows in `[lo, hi)` by key from `resume` (inclusive) when present; at most `limits.rows` rows and, after the first, `limits.byte_limit` key and value bytes. `next` is the first key not returned, or `None` at the end |
+| `Count(source, lo, hi)` | `Counted(n)` | the rows in `[lo, hi)` |
+| `ChangesPage(source, lo, hi, limits)` | `Changed(changes, next)` | the §11 change page between the session's base and its snapshot, as `Upserted`, `Deleted` and `Trimmed` by key bytes; a session with no base gives every row as `Upserted` |
+| `Stats` | `Sized(identity, sizes, lines)` | each collection's rows and charge, and the source's storage lines |
+
+`source` names a collection by its catalog name. Bounds are `Unbounded`, `Included(key)` or
+`Excluded(key)` over ordered key bytes (§3), without the collection prefix. A value travels as
+its stored bytes: a little-endian u16 schema number, then the codec bytes that number describes.
+The client decodes with the catalog's schemas through the `std.codec` walker; the desk never
+invents a field a schema lacks. A zero limit refuses `Limits`, an unknown source
+`Unknown(name)`, a body that is not a `Request` `Malformed`, and a Store refusal
+`Store(name)`. On a stream each frame is a big-endian u32 length followed by its codec bytes.
+
+A session answers every frame at one Snapshot. `Page` and `ChangesPage` are `changes_page`
+(§11) over the collection's span, so the page edges are its edges and pages followed through
+`next` concatenate to the uncapped result (L-D6, `projector_bounded`).
+
+**Directory source.** `libexec/hirsel/store_desk` holds the store directory as fd 8 under a
+`ReadOnlyDir` grant. It opens a `ReadOnly` with `open_read_only` (§11.19), beside a live writer
+or with none, and answers at that capture's Snapshot; a Tiered Directory reads Cold pages under
+the Reader's `pin_bytes`. `Stats` is the prepared Describe capture (§15.6). `store_desk serve`
+answers request frames on stdin with reply frames on stdout until stdin ends. `rows`, `inspect`
+and `stats` run in the same helper and send each request through the same encoded bytes
+(`store.desk_local`), so there is one read path. The helper writes nothing: the fd refuses a
+write, and every verb leaves the directory's files, sizes and modification times unchanged
+(L-D7, `desk_verbs_write_nothing`).
+
+**`hirsel store rows SOURCE COLLECTION [--at SELECTOR] [--key KEY] [--lo KEY] [--hi KEY] [--limit N] [--json]`.**
+It reads `[--lo, --hi)`, or the one key `--key`, through `Page` frames of 1,024 rows and 1 MiB.
+An atom key (an integer, `bool` or `String`) is written and printed as its value; any other key
+as `0x` and its key bytes in hex. A value is printed as JSON through the walker, or as `0x` hex
+when its schema number is not retained. `--limit N` stops after N rows and prints
+`next KEY`, the key to pass as `--lo` to continue. `--json` prints one
+`{"key":..,"value":..}` object per row and `{"next":..}`. `--at latest` is the default; any other
+selector needs an archive, and a Directory source has none, so it refuses `NoArchive`.

@@ -24,6 +24,7 @@ Code Hirsel adapts into its own sources is listed in [third-party/NOTICES.md](th
 | `libexec/hirsel/bucket_tool` | the Hirsel Bucket restore tool, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/archive_tool` | the Hirsel archive inspection and recovery tool, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/store_tool` | the Hirsel store backup and restore tool, linked with the shipped runtime archive | Hirsel |
+| `libexec/hirsel/store_desk` | the Hirsel Store desk's read-only Directory source, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/store_retain` | the permitted Store publication receiver and statically linked Hirsel Store entry | Hirsel |
 | `libexec/hirsel/.hirsel-debug/*.debug` | detached debug information for the platform executables | Hirsel |
 | `libexec/hirsel/darwin-foreign/*` | Hirsel's Darwin foreign archive scripts, input pins and link stubs | Hirsel |
@@ -2553,6 +2554,10 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
   {
    "contents": "the Hirsel store backup and restore tool, linked with the shipped runtime archive",
    "path": "libexec/hirsel/store_tool"
+  },
+  {
+   "contents": "the Hirsel Store desk's read-only Directory source, linked with the shipped runtime archive",
+   "path": "libexec/hirsel/store_desk"
   },
   {
    "contents": "the permitted Store publication receiver and statically linked Hirsel Store entry",

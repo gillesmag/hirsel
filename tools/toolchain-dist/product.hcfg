@@ -143,6 +143,10 @@ product_v1.Product(
             entry: "store_tool/main",
             grants: [Clock, Random, Tasks, Stdout, Stderr, Dir("{fd}/8"), Dir("{fd}/9")],
         )),
+        ("store_desk", Helper(
+            entry: "store_desk/main",
+            grants: [Clock, Stdin, Stdout, Stderr, ReadOnlyDir("{fd}/8")],
+        )),
         ("store_retain", Helper(
             entry: "store_tool/retain",
             grants: [Clock, Random, Tasks, Dir("{fd}/8")],

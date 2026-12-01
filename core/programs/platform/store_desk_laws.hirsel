@@ -1,0 +1,208 @@
+fn desk_law_ticket(mut db: store.Db, outcome: store.Outcome[(), store.Error]) -> Result[(),
+    store.Error] waits {
+    if let Committed(done) = outcome {
+        return store.durable(mut db, done.ticket)
+    }
+    fail("desk fixture did not commit")
+}
+
+// Every path below `d` with its kind, size, modification time and file bytes, in walk order.
+fn desk_law_tree(d: Dir) -> Bytes waits {
+    let mut out: Bytes = list.new()
+    let mut walker = std.dir.walk(d, None)
+    loop {
+        let entry = match std.dir.next(mut walker) {
+            Ok(Some(take e)) => take e,
+            Ok(None) => break,
+            Error(_) => fail("desk law could not list the store"),
+        }
+        list.append(mut out, string.as_bytes(entry.name))
+        let Ok(found) = host.stat(d, entry.name) else {
+            fail("desk law could not stat a store file")
+        }
+        list.append(mut out, string.as_bytes(" \(found.size) \(found.modified_ns) "))
+        if let File = entry.kind {
+            if let Error(_) = std.file.read(d, mut out, entry.name) {
+                fail("desk law could not read a store file")
+            }
+        } else {
+            list.push(mut out, 1u8)
+        }
+    }
+    take out
+}
+
+// A store of 40 rows, a cell and a log, checkpointed and closed: a Directory source.
+fn desk_law_store(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[Dir, store.Error] waits {
+    let mut name = string.with_capacity(64)
+    string.push(mut name, "desk-")
+    let dir = result.unwrap(host.mkdtemp(d, mut name))
+    let options = store.writer_opening(Directory, 268435456, store.default_settings())
+    let mut db = store.open(tasks, dir, c, r, options)?
+    let mut schema = store.declare(db, Migrate)?
+    let created = store.declare_table(mut schema, "items", std.codec.key_u64(), std.codec.of_u64())?
+    let items = store.finish(mut schema, take created)?
+    let single = store.declare_cell(mut schema, "cell", std.codec.of_u64())?
+    let history = store.declare_log(mut schema, "history", std.codec.of_bytes(), Forever)?
+    let _ = store.seal(mut db, take schema)?
+    let wrote = store.run(mut db, None, (items, single, history), fn(mut tx, env) -> Result[(),
+        store.Error] {
+        for k in 0u64 .. 40u64 {
+            store.put(mut tx, env.0, k, k * 7u64)?
+        }
+        store.cell_set(mut tx, env.1, 9u64)?
+        let _ = store.append(mut tx, env.2, b"desk")?
+        Ok(())
+    })?
+    desk_law_ticket(mut db, wrote)?
+    let _ = store.checkpoint(mut db)?
+    store.close(take db)?
+    Ok(dir)
+}
+
+// L-D7 (Directory half): every S2 verb, and every frame `serve` answers, succeeds against a
+// read-only directory fd and writes nothing. Oracles: the fd refuses a create, and the file
+// tree (paths, sizes, modification times and bytes) is the same before and after.
+@test
+fn desk_verbs_write_nothing(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    store.Error] waits {
+    let dir = desk_law_store(d, c, r, tasks)?
+    let before = desk_law_tree(dir)
+    let ro = host.read_only(dir)
+    if let Ok(_) = host.open(ro, "desk-probe", CreateNew) {
+        fail("a read-only directory fd accepted a create")
+    }
+    let source = open_source(ro, c)?
+    let printed: core.Cell[u64] = cell.new(0)
+    let out = scoped fn(line: String) -> Result[(), Exit] {
+        cell.set(printed, cell.get(printed) + string.byte_len(line))
+        Ok(())
+    }
+    let err = scoped fn(line: String) {
+        cell.set(printed, cell.get(printed) + string.byte_len(line))
+    }
+    let every = RowsArgs(collection: "items", key: None, lo: None, hi: None, limit: None,
+        json: false)
+    let mut verbs: List[Result[(), Exit]] = list.new()
+    list.push(mut verbs, rows(ro, c, source, clone(every), out, err))
+    list.push(mut verbs, rows(ro, c, source, RowsArgs(collection: "items", key: Some("3"), lo: None,
+        hi: None, limit: None, json: true), out, err))
+    list.push(mut verbs, rows(ro, c, source, RowsArgs(collection: "items", key: None, lo: Some("5"),
+        hi: Some("30"), limit: Some(4), json: false), out, err))
+    list.push(mut verbs, inspect(ro, c, source, false, out, err))
+    list.push(mut verbs, inspect(ro, c, source, true, out, err))
+    list.push(mut verbs, stats(ro, c, source, out, err))
+    for verb in verbs {
+        if let Error(_) = verb {
+            fail("a desk verb refused a read-only Directory")
+        }
+    }
+    let mut key: Bytes = list.new()
+    list.put_word_be(mut key, 3u64)
+    let page = std.desk_frame.PageLimits(rows: 8, byte_limit: 64)
+    let mut keys: List[Bytes] = list.new()
+    list.push(mut keys, clone(key))
+    let mut requests: List[std.desk_frame.Request] = list.new()
+    list.push(mut requests, Catalog)
+    list.push(mut requests, Get(source: "items", keys: take keys))
+    list.push(mut requests, Page(source: "items", lo: Unbounded, hi: Unbounded, limits: page,
+        resume: None))
+    list.push(mut requests, Count(source: "items", lo: Included(clone(key)), hi: Unbounded))
+    list.push(mut requests, ChangesPage(source: "history", lo: Unbounded, hi: Unbounded,
+        limits: page))
+    list.push(mut requests, Stats)
+    for request in requests {
+        let mut sent: Bytes = list.new()
+        if let Error(_) = std.desk_frame.put_request(mut sent, request) {
+            fail("desk law could not encode a request")
+        }
+        let mut back: Bytes = list.new()
+        if let Error(_) = store.desk_frame_reply(source.session, list.slice(sent, 4, list.len(
+            sent)), mut back, scoped fn() -> std.desk_frame.Reply waits {
+            directory_stats(ro, c)
+        }) {
+            fail("desk law could not encode a reply")
+        }
+        match std.desk_frame.decode_reply(list.slice(back, 4, list.len(back))) {
+            Ok(Refused(_)) => fail("serve refused a read on a read-only Directory"),
+            Ok(_) => {},
+            Error(_) => fail("serve answered a frame that is not a Reply"),
+        }
+    }
+    if cell.get(printed) == 0 {
+        fail("the desk verbs printed nothing")
+    }
+    if desk_law_tree(dir) != before {
+        fail("a desk verb changed the store directory")
+    }
+    Ok(())
+}
+
+// T13: persisted scrub-round history appears in `hirsel store stats` with the exact operator
+// receipt line `last complete round: versions a..b, N bytes, E errors`.
+@test
+fn stats_prints_persisted_scrub_round(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    store.Error] waits {
+    let mut name = string.with_capacity(64)
+    string.push(mut name, "scrub-stats-")
+    let dir = result.unwrap(host.mkdtemp(d, mut name))
+    let mut settings = store.default_settings()
+    settings.scrub = Some(store.ScrubSettings(target_ms: Some(10000u64), min_rate_bps: Some(
+        100000u64), max_rate_bps: Some(1000000u64), slice_bytes: Some(65536u64),
+        round_history: Some(0u64), repair: None))
+    let options = store.writer_opening(Directory, 268435456, settings)
+    let mut db = store.open(tasks, dir, c, r, options)?
+    let mut schema = store.declare(db, Migrate)?
+    let created = store.declare_table(mut schema, "items", std.codec.key_u64(), std.codec.of_u64())?
+    let items = store.finish(mut schema, take created)?
+    let _ = store.seal(mut db, take schema)?
+    let wrote = store.run(mut db, None, items, fn(mut tx, t) -> Result[(), store.Error] {
+        for k in 0u64 .. 20u64 {
+            store.put(mut tx, t, k, k * 3u64)?
+        }
+        Ok(())
+    })?
+    desk_law_ticket(mut db, wrote)?
+    let _ = store.checkpoint(mut db)?
+    let mut pacer = store.begin_scrub_pacer(db, 1000u64)?
+    let mut now = 1000u64
+    let mut completed_round: Option[store.ScrubRound] = None
+    while let None = completed_round {
+        let step = store.scrub_pacer_step(mut pacer, mut db, now)?
+        if let Some(round) = step.completed {
+            completed_round = Some(round)
+        } else {
+            now = step.status.next_due_ms
+        }
+    }
+    let Some(round) = completed_round else {
+        fail("paced scrub did not finish")
+    }
+    let Some(history) = store.scrub_history(db)? else {
+        fail("zero recent rounds lost the clean round")
+    }
+    if list.len(history.rounds) != 0 || history.last_clean_round != Some(round) {
+        fail("zero recent rounds must retain only the last clean round")
+    }
+    store.close(take db)?
+    let ro = host.read_only(dir)
+    let source = open_source(ro, c)?
+    let printed: core.Cell[List[String]] = cell.new(list.new())
+    let stated = stats(ro, c, source, scoped fn(line: String) -> Result[(), Exit] {
+        cell.with(printed, clone(line), fn(mut all: List[String], take one: String) {
+            list.push(mut all, take one)
+        })
+        Ok(())
+    }, scoped fn(line: String) {
+        let _ = string.byte_len(line)
+    })
+    if let Error(_) = stated {
+        fail("store stats refused the scrubbed store")
+    }
+    let expected =
+        "last complete round: versions \(round.start_version)..\(round.end_version), \(round.examined) bytes, 0 errors\n"
+    if !list.contains(cell.into_inner(take printed), expected) {
+        fail("store stats scrub round line differed from persisted round")
+    }
+    Ok(())
+}

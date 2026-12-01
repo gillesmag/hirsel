@@ -1,0 +1,671 @@
+// Module store_desk: `libexec/hirsel/store_desk`, the Directory source of the Store desk
+// (STORE-SPEC §15.9). The driver opens the store directory and passes it as fd 8, the first
+// inherited slot; the grant names it ReadOnlyDir, so no write reaches the store. The helper
+// captures the store with `open_read_only` and answers the desk's read frames
+// (`std.desk_frame`) at that one Snapshot.
+//
+// - `serve`: request frames on stdin, one reply frame each on stdout, until stdin ends.
+// - `rows`, `inspect` and `stats`: clients of the same frames in this process. Each request
+//   is encoded and answered through `store.desk_local`, the bytes a socket would carry.
+/// Rows a `store rows` page asks for, and the bytes after its first row.
+const PAGE_ROWS: u64 = 1024
+
+const PAGE_BYTES: u64 = 1048576
+
+/// One Directory source: its capture, a session over the capture's Snapshot, and the
+/// directory its Stats describe.
+type Source {
+    capture: store.ReadOnly,
+    session: store.DeskSession
+}
+
+fn open_source(d: Dir, c: Clock) -> Result[Source, store.Error] waits {
+    let capture = store.open_read_only(d, c, store.writer_opening(Directory, 2147483648u64,
+        store.default_settings()))?
+    let reader = store.read_only_reader(capture, store.READER_PIN_MIN)?
+    let session = store.desk_session(take reader, store.read_only_snapshot(capture))?
+    Ok(Source(capture: take capture, session: take session))
+}
+
+fn id_hex(hi: u64, lo: u64) -> String {
+    let mut raw: Bytes = list.with_capacity(16)
+    list.put_word_be(mut raw, hi)
+    list.put_word_be(mut raw, lo)
+    let mut text = string.new()
+    std.hex.encode(mut text, raw)
+    text
+}
+
+fn hex_text(raw: Bytes) -> String {
+    let mut text = string.from("0x")
+    std.hex.encode(mut text, raw)
+    text
+}
+
+/// Where a verb writes: its output lines, and the line that says why it refused.
+fn refused(err: scoped fn(String) waits, name: String) -> Result[(), Exit] waits {
+    err("hirsel store: refused: \(name)\n")
+    Error(Exit(status: 1u8))
+}
+
+fn refusal_text(r: std.desk_frame.Refusal) -> String {
+    match r {
+        Unknown(name) => {
+            let mut text = string.from("Unknown: no collection ")
+            string.push(mut text, name)
+            take text
+        },
+        Limits => "Limits",
+        Malformed => "Malformed",
+        Store(name) => clone(name),
+    }
+}
+
+fn say(out: Stdout, line: String) -> Result[(), Exit] waits {
+    match stdout.write(out, line) {
+        Ok(_) => Ok(()),
+        Error(_) => Error(Exit(status: 1u8)),
+    }
+}
+
+// Stats is the Directory's own: the describe capture's collection sizes and storage lines.
+fn directory_stats(d: Dir, c: Clock) -> std.desk_frame.Reply waits {
+    loop {
+        let prepared = match store.prepare(d, c, Describe) {
+            Ok(take selected) => take selected,
+            Error(e) => return Refused(Store(store.refusal_name(e))),
+        }
+        let budget = store.capture_need(prepared)
+        let identity: core.Cell[std.desk_frame.Identity] = cell.new(std.desk_frame.Identity(
+            store_hi: 0, store_lo: 0, head: 0))
+        let sizes: core.Cell[List[std.desk_frame.CollectionStats]] = cell.new(list.new())
+        let lines: core.Cell[List[String]] = cell.new(list.new())
+        let result = bound bytes budget.total {
+            store.describe_capture(take prepared, scoped fn(fact: store.DescribeLine) -> Result[(),
+                store.Error] {
+                match fact {
+                    DescribeHead(id, head) => cell.set(identity, std.desk_frame.Identity(
+                        store_hi: id.hi, store_lo: id.lo, head: head)),
+                    DescribeCollection(entry) => cell.with(sizes, std.desk_frame.CollectionStats(
+                        name: clone(entry.name), form: store.desk_form(entry.form),
+                        state: describe_state(entry.state), revision: clone(entry.revision),
+                        rows: entry.rows, charge: entry.charge, tiered: false), fn(mut all: List[
+                        std.desk_frame.CollectionStats], take one: std.desk_frame.CollectionStats) {
+                        list.push(mut all, take one)
+                    }),
+                    DescribeOpenPacks(_) => {},
+                    other => cell.with(lines, storage_line(other), fn(mut all: List[String],
+                        take one: String) {
+                        list.push(mut all, take one)
+                    }),
+                }
+                Ok(())
+            })
+        }
+        match take result {
+            Error(cause) => return Refused(Store(store.full_refusal(Allocation(cause)))),
+            Ok(Error(Changed(file))) if file == "MANIFEST" => continue,
+            Ok(Error(e)) => return Refused(Store(store.refusal_name(e))),
+            Ok(Ok(_)) => return Sized(cell.get(identity), cell.into_inner(take sizes),
+                cell.into_inner(take lines)),
+        }
+    }
+}
+
+fn describe_state(state: u8) -> std.desk_frame.State {
+    match state {
+        0 => Public,
+        3 => Failed,
+        _ => Backfilling,
+    }
+}
+
+fn storage_line(fact: store.DescribeLine) -> String {
+    match fact {
+        DescribeAccount(generation, amount) => "account at cut \(generation): \(amount)",
+        DescribeJournal(summary) =>
+            "journal: \(summary.segments) segments, \(summary.journal_bytes) bytes, \(summary.frames) frames",
+        DescribeScrubRound(round) =>
+            "last complete round: versions \(round.start_version)..\(round.end_version), \(round.examined) bytes, \(round.faults) errors",
+        DescribePin(owner, name, branch_id, version) => {
+            let mut text = string.from("pin ")
+            string.push(mut text, match owner {
+                1 => "application ",
+                2 => "projector ",
+                _ => "import ",
+            })
+            string.push(mut text, "\(name) branch \(branch_id) version \(version)")
+            take text
+        },
+        DescribePack(seq, class, frames, live, amount) =>
+            "p-\(seq) class \(class) frames \(frames) live \(live) bytes \(amount)",
+        _ => string.new(),
+    }
+}
+
+/// One exchange with the Directory source in this process.
+fn exchange(d: Dir, c: Clock, source: Source, request: std.desk_frame.Request) -> Result[
+    std.desk_frame.Reply, std.desk_frame.Refusal] waits {
+    store.desk_local(source.session, request, scoped fn() -> std.desk_frame.Reply waits {
+        directory_stats(d, c)
+    })
+}
+
+fn form_text(form: std.desk_frame.Form) -> String {
+    match form {
+        Table => "table",
+        SeqTable => "seq_table",
+        ManyIndex => "index Many",
+        UniqueIndex => "index Unique",
+        Aggregate => "aggregate",
+        Cell => "cell",
+        Log => "log",
+        Blobs => "blobs",
+    }
+}
+
+fn state_text(state: std.desk_frame.State) -> String {
+    match state {
+        Public => "Public",
+        Backfilling => "Backfilling",
+        Failed => "Failed",
+    }
+}
+
+// One collection line, as `store inspect` and `store stats` have printed it.
+fn collection_line(form: std.desk_frame.Form, table: String, name: String,
+    state: std.desk_frame.State, revision: Bytes, count: u64, charge: Option[u64]) -> String {
+    let mut text = string.from(form_text(form))
+    string.push(mut text, " ")
+    if table != name {
+        string.push(mut text, table)
+        string.push(mut text, ".")
+    }
+    string.push(mut text, name)
+    let derived = match form {
+        ManyIndex => true,
+        UniqueIndex => true,
+        Aggregate => true,
+        _ => false,
+    }
+    if derived {
+        string.push(mut text, " ")
+        string.push(mut text, state_text(state))
+        if list.len(revision) != 0 {
+            string.push(mut text, " identity ")
+            std.hex.encode(mut text, revision)
+        }
+    }
+    string.push(mut text, ": \(count) rows")
+    if let Some(bytes_held) = charge {
+        string.push(mut text, ", \(bytes_held) bytes")
+    }
+    string.push(mut text, "\n")
+    take text
+}
+
+fn identity_line(identity: std.desk_frame.Identity) -> String {
+    let mut text = string.from("store ")
+    string.push(mut text, "\(id_hex(identity.store_hi, identity.store_lo)) head \(identity.head)\n")
+    take text
+}
+
+fn catalog(d: Dir, c: Clock, source: Source, err: scoped fn(String) waits) -> Result[(
+    std.desk_frame.Identity, List[std.desk_frame.Collection]), Exit] waits {
+    match exchange(d, c, source, Catalog) {
+        Ok(Cataloged(identity, take collections)) => Ok((identity, take collections)),
+        Ok(Refused(take r)) => {
+            refused(err, refusal_text(r))?
+            Error(Exit(status: 1u8))
+        },
+        Ok(_) => {
+            refused(err, "Malformed")?
+            Error(Exit(status: 1u8))
+        },
+        Error(take r) => {
+            refused(err, refusal_text(r))?
+            Error(Exit(status: 1u8))
+        },
+    }
+}
+
+fn inspect(d: Dir, c: Clock, source: Source, schema: bool, out: scoped fn(String) -> Result[(),
+    Exit] waits, err: scoped fn(String) waits) -> Result[(), Exit] waits {
+    let (identity, collections) = catalog(d, c, source, err)?
+    if !schema {
+        out(identity_line(identity))?
+        for col in collections {
+            out(collection_line(col.form, col.table, col.name, col.state, col.revision, col.rows,
+                None))?
+        }
+        return Ok(())
+    }
+    let mut schemas: List[std.codec.Schema] = list.new()
+    for col in collections {
+        for v in col.values {
+            match std.codec.restore_schema(v.schema, list.new()) {
+                Ok(take s) => list.push(mut schemas, take s),
+                Error(_) => return refused(err, "Corrupt: a retained value schema does not decode"),
+            }
+        }
+    }
+    match std.codec_source.source(schemas) {
+        Ok(modules) => {
+            for m in modules {
+                out("// \(m.package).\(m.module)\n")?
+                out(m.text)?
+            }
+            Ok(())
+        },
+        Error(Generic(path)) => refused(err, "Generic: \(path)"),
+        Error(Clash(path)) => refused(err, "Clash: \(path)"),
+        Error(Empty(path)) => refused(err, "Empty: \(path)"),
+    }
+}
+
+fn stats(d: Dir, c: Clock, source: Source, out: scoped fn(String) -> Result[(), Exit] waits,
+    err: scoped fn(String) waits) -> Result[(), Exit] waits {
+    match exchange(d, c, source, Stats) {
+        Ok(Sized(identity, sizes, lines)) => {
+            out(identity_line(identity))?
+            for s in sizes {
+                out(collection_line(s.form, s.name, s.name, s.state, s.revision, s.rows, Some(
+                    s.charge)))?
+            }
+            for line in lines {
+                out("\(line)\n")?
+            }
+            Ok(())
+        },
+        Ok(Refused(r)) => refused(err, refusal_text(r)),
+        Ok(_) => refused(err, "Malformed"),
+        Error(r) => refused(err, refusal_text(r)),
+    }
+}
+
+// The key forms `store rows` reads and prints. A key schema is version 4, a four-byte
+// definition count, then its root type; an atom root of no definitions is one opcode.
+type KeyForm = Unsigned(u8) | Signed(u8) | Truth | Text | Raw
+
+fn key_form(schema: Bytes) -> KeyForm {
+    if list.len(schema) != 6 || schema[0] != 4 || schema[1] != 0 || schema[2] != 0 || schema[3] !=
+        0 || schema[4] != 0 {
+        return Raw
+    }
+    match schema[5] {
+        1 => Truth,
+        3 => Unsigned(1),
+        4 => Unsigned(2),
+        5 => Unsigned(4),
+        6 => Unsigned(8),
+        7 => Signed(1),
+        8 => Signed(2),
+        9 => Signed(4),
+        10 => Signed(8),
+        13 => Text,
+        _ => Raw,
+    }
+}
+
+// A key's text: an atom by its value, any other key as `0x` and its ordered key bytes.
+fn key_text(form: KeyForm, raw: Bytes, json: bool) -> String {
+    let text = match form {
+        Unsigned(_) => match std.codec.decode_key(std.codec.key_u64(), raw) {
+            Ok(n) => Some("\(n)"),
+            Error(_) => key_narrow(form, raw),
+        },
+        Signed(_) => key_narrow(form, raw),
+        Truth => match std.codec.decode_key(std.codec.key_bool(), raw) {
+            Ok(b) => return if b {
+                "true"
+            } else {
+                "false"
+            },
+            Error(_) => None,
+        },
+        Text => match std.codec.decode_key(std.codec.key_string(), raw) {
+            Ok(take s) => {
+                if !json {
+                    return take s
+                }
+                let mut quoted = string.new()
+                std.json.write(mut quoted, false, scoped fn(w: std.json.Writer, mut o: String) {
+                    std.json.write_string_value(w, mut o, s)
+                })
+                return take quoted
+            },
+            Error(_) => None,
+        },
+        Raw => None,
+    }
+    let shown = match take text {
+        Some(take t) => take t,
+        None => hex_text(raw),
+    }
+    if json {
+        "\"\(shown)\""
+    } else {
+        take shown
+    }
+}
+
+fn key_narrow(form: KeyForm, raw: Bytes) -> Option[String] {
+    match form {
+        Unsigned(1) => match std.codec.decode_key(std.codec.key_u8(), raw) {
+            Ok(n) => Some("\(n)"),
+            Error(_) => None,
+        },
+        Unsigned(2) => match std.codec.decode_key(std.codec.key_u16(), raw) {
+            Ok(n) => Some("\(n)"),
+            Error(_) => None,
+        },
+        Unsigned(4) => match std.codec.decode_key(std.codec.key_u32(), raw) {
+            Ok(n) => Some("\(n)"),
+            Error(_) => None,
+        },
+        Signed(1) => match std.codec.decode_key(std.codec.key_i8(), raw) {
+            Ok(n) => Some("\(n)"),
+            Error(_) => None,
+        },
+        Signed(2) => match std.codec.decode_key(std.codec.key_i16(), raw) {
+            Ok(n) => Some("\(n)"),
+            Error(_) => None,
+        },
+        Signed(4) => match std.codec.decode_key(std.codec.key_i32(), raw) {
+            Ok(n) => Some("\(n)"),
+            Error(_) => None,
+        },
+        Signed(8) => match std.codec.decode_key(std.codec.key_i64(), raw) {
+            Ok(n) => Some("\(n)"),
+            Error(_) => None,
+        },
+        _ => None,
+    }
+}
+
+// A key the operator typed, as ordered key bytes: an atom key's value, or `0x` and hex.
+fn key_bytes(form: KeyForm, text: String) -> Option[Bytes] {
+    let mut out: Bytes = list.new()
+    let raw = string.as_bytes(text)
+    if list.len(raw) >= 2 && raw[0] == 48 && raw[1] == 120 {
+        if let Text = form {} else {
+            if !std.hex.decode(mut out, list.slice(raw, 2, list.len(raw))) {
+                return None
+            }
+            return Some(take out)
+        }
+    }
+    match form {
+        Unsigned(width) => {
+            let Ok(n) = std.int.parse_uint(text, 10) else {
+                return None
+            }
+            if width == 8 {
+                std.codec.encode_key(std.codec.key_u64(), mut out, n)
+            } else if width == 4 && n <= 4294967295 {
+                std.codec.encode_key(std.codec.key_u32(), mut out, int.truncate(n))
+            } else if width == 2 && n <= 65535 {
+                std.codec.encode_key(std.codec.key_u16(), mut out, int.truncate(n))
+            } else if width == 1 && n <= 255 {
+                std.codec.encode_key(std.codec.key_u8(), mut out, int.truncate(n))
+            } else {
+                return None
+            }
+        },
+        Signed(width) => {
+            let Ok(n) = std.int.parse_int(text, 10) else {
+                return None
+            }
+            if width == 8 {
+                std.codec.encode_key(std.codec.key_i64(), mut out, n)
+            } else if width == 4 && n >= -2147483648 && n <= 2147483647 {
+                std.codec.encode_key(std.codec.key_i32(), mut out, int.truncate(n))
+            } else if width == 2 && n >= -32768 && n <= 32767 {
+                std.codec.encode_key(std.codec.key_i16(), mut out, int.truncate(n))
+            } else if width == 1 && n >= -128 && n <= 127 {
+                std.codec.encode_key(std.codec.key_i8(), mut out, int.truncate(n))
+            } else {
+                return None
+            }
+        },
+        Truth => {
+            if text == "true" {
+                std.codec.encode_key(std.codec.key_bool(), mut out, true)
+            } else if text == "false" {
+                std.codec.encode_key(std.codec.key_bool(), mut out, false)
+            } else {
+                return None
+            }
+        },
+        Text => std.codec.encode_key(std.codec.key_string(), mut out, text),
+        Raw => return None,
+    }
+    Some(take out)
+}
+
+// A stored value as JSON: the codec bytes walked by the schema its number names, or `0x` and
+// the stored bytes when the catalog keeps no such schema (an index payload).
+fn value_json(col: std.desk_frame.Collection, stored: Bytes) -> Result[String, ()] {
+    if list.len(stored) < 2 {
+        return Error(())
+    }
+    let low: u16 = int.widen(stored[0])
+    let high: u16 = int.widen(stored[1])
+    let number = low | (high << 8)
+    for v in col.values {
+        if v.number == number {
+            let described = std.codec.restore_schema(v.schema, list.new()) ?=> |_| ()
+            let mut text: Bytes = list.new()
+            std.json.write_walked(described, list.slice(stored, 2, list.len(stored)),
+                mut text) ?=> |_| ()
+            return Ok(string.from_utf8(take text) ?=> |_| ())
+        }
+    }
+    Ok("\"\(hex_text(stored))\"")
+}
+
+type RowsArgs {
+    collection: String,
+    key: Option[String],
+    lo: Option[String],
+    hi: Option[String],
+    limit: Option[u64],
+    json: bool
+}
+
+fn rows_args(argv: Args) -> Option[RowsArgs] {
+    let Some(collection) = args.get(argv, 1u64) else {
+        return None
+    }
+    let mut parsed = RowsArgs(collection: clone(collection), key: None, lo: None, hi: None,
+        limit: None, json: false)
+    let mut i = 2u64
+    while let Some(flag) = args.get(argv, i) {
+        if flag == "--json" {
+            parsed.json = true
+            i += 1
+            continue
+        }
+        let Some(value) = args.get(argv, i + 1) else {
+            return None
+        }
+        if flag == "--key" {
+            parsed.key = Some(clone(value))
+        } else if flag == "--lo" {
+            parsed.lo = Some(clone(value))
+        } else if flag == "--hi" {
+            parsed.hi = Some(clone(value))
+        } else if flag == "--limit" {
+            let Ok(n) = std.int.parse_uint(value, 10) else {
+                return None
+            }
+            parsed.limit = Some(n)
+        } else {
+            return None
+        }
+        i += 2
+    }
+    Some(take parsed)
+}
+
+fn bound_of(form: KeyForm, take text: Option[String], inclusive: bool) -> Result[
+    std.desk_frame.KeyBound, String] {
+    let Some(t) = text else {
+        return Ok(Unbounded)
+    }
+    let Some(raw) = key_bytes(form, t) else {
+        return Error(clone(t))
+    }
+    Ok(if inclusive {
+        Included(take raw)
+    } else {
+        Excluded(take raw)
+    })
+}
+
+fn rows(d: Dir, c: Clock, source: Source, a: RowsArgs, out: scoped fn(String) -> Result[(),
+    Exit] waits, err: scoped fn(String) waits) -> Result[(), Exit] waits {
+    let (_, collections) = catalog(d, c, source, err)?
+    let mut found: Option[std.desk_frame.Collection] = None
+    for col in collections {
+        if col.name == a.collection {
+            found = Some(clone(col))
+        }
+    }
+    let Some(col) = found else {
+        return refused(err, "Unknown: no collection \(a.collection)")
+    }
+    let form = key_form(col.key)
+    let (lo, hi): (std.desk_frame.KeyBound, std.desk_frame.KeyBound) = if let Some(k) = a.key {
+        let Some(raw) = key_bytes(form, k) else {
+            return refused(err, "Malformed: key \(k)")
+        }
+        (Included(clone(raw)), Excluded(next_key(raw)))
+    } else {
+        let lo = match bound_of(form, clone(a.lo), true) {
+            Ok(take b) => take b,
+            Error(t) => return refused(err, "Malformed: key \(t)"),
+        }
+        let hi = match bound_of(form, clone(a.hi), false) {
+            Ok(take b) => take b,
+            Error(t) => return refused(err, "Malformed: key \(t)"),
+        }
+        (take lo, take hi)
+    }
+    let printed: core.Cell[bool] = cell.new(true)
+    let next = std.desk_frame.page_rows(clone(a.collection), lo, hi, std.desk_frame.PageLimits(
+        rows: PAGE_ROWS, byte_limit: PAGE_BYTES), a.limit, scoped fn(
+        request: std.desk_frame.Request) -> Result[std.desk_frame.Reply,
+        std.desk_frame.Refusal] waits {
+        exchange(d, c, source, request)
+    }, scoped fn(row: std.desk_frame.Row) -> Result[(), std.desk_frame.Refusal] waits {
+        let Ok(value) = value_json(col, row.value) else {
+            return Error(Store("Decode"))
+        }
+        let line = if a.json {
+            "{\"key\":\(key_text(form, row.key, true)),\"value\":\(value)}\n"
+        } else {
+            "\(key_text(form, row.key, false)) \(value)\n"
+        }
+        if let Error(_) = out(line) {
+            cell.set(printed, false)
+            return Error(Store("Io"))
+        }
+        Ok(())
+    })
+    match next {
+        Ok(Some(k)) => {
+            let line = if a.json {
+                "{\"next\":\(key_text(form, k, true))}\n"
+            } else {
+                "next \(key_text(form, k, false))\n"
+            }
+            out(line)
+        },
+        Ok(None) => Ok(()),
+        Error(_) if !cell.get(printed) => Error(Exit(status: 1u8)),
+        Error(r) => refused(err, refusal_text(r)),
+    }
+}
+
+// The least key bytes above `k`: k and a 0 byte, since ordered key bytes compare as byte
+// strings. `--key K` reads [K, this).
+fn next_key(k: Bytes) -> Bytes {
+    let mut out: Bytes = list.with_capacity(list.len(k) + 1)
+    list.append(mut out, k)
+    list.push(mut out, 0u8)
+    take out
+}
+
+// `serve`: each request frame on stdin is answered by one reply frame on stdout.
+fn serve(d: Dir, c: Clock, source: Source, input: Stdin, out: Stdout) -> Result[(), Exit] waits {
+    let mut buffer: Bytes = list.new()
+    let mut chunk: Bytes = list.with_capacity(65536)
+    loop {
+        while list.len(buffer) >= 4 && list.len(buffer) - 4 >= std.desk_frame.frame_length(buffer,
+            0) {
+            let end = 4 + std.desk_frame.frame_length(buffer, 0)
+            let mut reply: Bytes = list.new()
+            if let Error(_) = store.desk_frame_reply(source.session, list.slice(buffer, 4, end),
+                mut reply, scoped fn() -> std.desk_frame.Reply waits {
+                directory_stats(d, c)
+            }) {
+                return Error(Exit(status: 1u8))
+            }
+            if let Error(_) = stdout.write_bytes(out, reply) {
+                return Error(Exit(status: 1u8))
+            }
+            let mut rest: Bytes = list.with_capacity(list.len(buffer) - end)
+            list.append(mut rest, list.slice(buffer, end, list.len(buffer)))
+            buffer = take rest
+        }
+        list.clear(mut chunk)
+        match stdin.read(input, mut chunk, Never) {
+            Ok(0) => return if list.len(buffer) == 0 {
+                Ok(())
+            } else {
+                Error(Exit(status: 1u8))
+            },
+            Ok(_) => list.append(mut buffer, chunk),
+            Error(_) => return Error(Exit(status: 1u8)),
+        }
+    }
+}
+
+pub fn main(d: Dir, c: Clock, input: Stdin, out: Stdout, err: Stderr, argv: Args) -> Result[(),
+    Exit] waits {
+    let Some(verb) = args.get(argv, 0u64) else {
+        return Error(Exit(status: 2u8))
+    }
+    let source = match open_source(d, c) {
+        Ok(take s) => take s,
+        Error(e) => {
+            let _ = stderr.write(err, "hirsel store: refused: \(store.refusal_name(e))\n")
+            return Error(Exit(status: 1u8))
+        },
+    }
+    if verb == "serve" {
+        return serve(d, c, source, input, out)
+    }
+    let print = scoped fn(line: String) -> Result[(), Exit] waits {
+        say(out, line)
+    }
+    let complain = scoped fn(line: String) waits {
+        let _ = stderr.write(err, line)
+    }
+    if verb == "rows" {
+        let Some(a) = rows_args(argv) else {
+            complain(
+                "usage: hirsel store rows SOURCE COLLECTION [--key KEY] [--lo KEY] [--hi KEY] [--limit N] [--json]\n")
+            return Error(Exit(status: 2u8))
+        }
+        return rows(d, c, source, a, print, complain)
+    }
+    if verb == "inspect" {
+        return inspect(d, c, source, args.get(argv, 1u64) == Some("--schema"), print, complain)
+    }
+    if verb == "stats" {
+        return stats(d, c, source, print, complain)
+    }
+    Error(Exit(status: 2u8))
+}

@@ -43,7 +43,7 @@ pkg_v1.Package(
             package: "platform",
             major: 1,
             path: "../platform",
-            authority: [Dir, Net, Clock, Random, Stdout, Stderr, Tasks, Args, Secret, Cred],
+            authority: [Dir, Net, Clock, Random, Stdin, Stdout, Stderr, Tasks, Args, Secret, Cred],
         )),
     ],
     tests: Some(Tests(

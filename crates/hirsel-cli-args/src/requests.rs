@@ -332,6 +332,12 @@ pub enum StoreOption {
     RepairFrom(String),
     StoreSnapshot(String),
     Output(String),
+    DeskAt(String),
+    DeskKey(String),
+    DeskLo(String),
+    DeskHi(String),
+    DeskLimit(String),
+    DeskSchema,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
