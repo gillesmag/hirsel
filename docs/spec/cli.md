@@ -126,10 +126,12 @@ host. The physical generation is
 `$HIRSEL_HOME/toolchains/<canonical-tag>/<host>/<archive-sha256>/`.
 
 A warm pin uses authenticated local bytes. A cold pin may fetch its exact
-record and host archive under `--locked`. A compiler-owned `--frozen` or
-`HIRSEL_OFFLINE=1` forbids all transport, including discovery, DNS, freshness
-checks and self-update. An unknown argument boundary also forbids transport.
-A frozen miss names the requested release, host and preinstallation command.
+record and host archive, including under `--locked`. A compiler-owned `--offline` or
+`--frozen` (which is `--locked --offline`, [packages §8](packages.md#8-hirsellock)), a manager
+command's `--offline`, or `HIRSEL_OFFLINE=1` forbids all transport, including discovery, DNS,
+freshness checks and self-update. An unknown argument boundary also forbids transport.
+An offline miss names the requested release, host and preinstallation command. Manager
+commands have no lock, so they take `--offline` and refuse `--locked` and `--frozen`.
 
 | Manager command | Effect |
 |---|---|
@@ -161,10 +163,10 @@ as an option.
 
 ```text
 hirsel [-C WORKDIR] toolchain setup resolve [--version SELECTOR] [--checkout-root DIR]
-       [--targets T1,T2] [--catalog DIR] [--frozen] [--json]
+       [--targets T1,T2] [--catalog DIR] [--offline] [--json]
 hirsel toolchain setup install --record SHA256 [--targets T1,T2] [--checksum SHA256]
        [--verify signature|signature+attestation] [--archive FILE] [--export-archive FILE]
-       [--frozen] [--json]
+       [--offline] [--json]
 ```
 
 `setup resolve` installs nothing. It selects from `--version` or from the checkout's inline
@@ -815,7 +817,8 @@ store: `GET`, `HEAD` and `PUT` of `o/<sha256>` blobs and of
 A CI job can set the private user configuration's `cache.url` to
 `file:///absolute/path` under a job-private parent directory. The build reads
 and publishes the same signed records and blobs there as at an HTTP endpoint.
-A frozen request skips both endpoints.
+A file endpoint makes no connection, so an `--offline` or `--frozen` request still reads and
+publishes there; such a request skips an HTTP endpoint.
 
 `hirsel cache info --json` reports the file endpoint location, bundle format,
 signed-record version, compiler identity, host, record kinds, transfer limits,
@@ -903,10 +906,11 @@ register these archives with `--observed-runtime ARCHIVE` and
 `--observed-recording-runtime ARCHIVE`. An explicit `--runtime` must name a
 charge observation archive.
 
-A `--frozen` request reads, offers and uploads nothing remote: its transport permission
-([packages §8](packages.md#8-hirsellock)) is absent, so the remote cache is skipped for that
-request as if none were configured, with no connection attempt, no name lookup and no
-endpoint marked down.
+An `--offline` or `--frozen` request reads, offers and uploads nothing over the network: its
+transport permission ([packages §8](packages.md#8-hirsellock)) is absent, so an HTTP remote cache
+is skipped for that request as if none were configured, with no connection attempt, no name
+lookup and no endpoint marked down. A `file://` remote cache needs no transport and is used as
+in any other request.
 
 ## Resident compiler
 
@@ -995,7 +999,7 @@ to be accepted are served by the restarted server. A one-shot compile has
 no CPU budget: it runs in the client's own process, under its terminal.
 
 A resident compiler takes each request's transport permission from that request
-([packages §8](packages.md#8-hirsellock)). While it serves a `--frozen` request it makes no
+([packages §8](packages.md#8-hirsellock)). While it serves an `--offline` or `--frozen` request it makes no
 connection and no name lookup on that request's behalf, even while it serves an ordinary
 request at the same time; there is no process-wide offline switch.
 
@@ -1718,7 +1722,7 @@ version bypasses age only. A retired pin whose sole fix is younger blocks update
 exact upgrade command. An edit that expands reachable authority within the declared ceiling
 requires a decision. Save its JSON receipt to pass it to
 `hirsel op decide @RECEIPT.json --decision FILE`<!-- doc-ref: planned -->.
-Update refuses `--locked` and `--frozen`, and its exit statuses are
+Update refuses `--locked` and `--frozen`, takes `--offline`, and its exit statuses are
 `add`'s except 4. [Packages](packages.md#updating-dependencies)
 
 ## Auditing dependencies

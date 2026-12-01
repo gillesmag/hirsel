@@ -747,11 +747,7 @@ fn run_compiler(
         }
     }
     let checks_source = matches!(command, "check" | "build" | "run");
-    let config = if transport.is_offline() && !checks_source {
-        None
-    } else {
-        hirsel_pkg::user_config::load()?
-    };
+    let config = hirsel_pkg::user_config::load()?;
     if checks_source
         && let Some(data) = config
             .as_ref()
@@ -776,9 +772,7 @@ fn run_compiler(
             config.as_ref().and_then(|c| c.foreign.as_ref()),
         )?;
     }
-    let cache = config
-        .and_then(|c| c.cache)
-        .filter(|_| !transport.is_offline());
+    let cache = config.and_then(|c| c.cache);
     let remote =
         hirsel_core_driver::store::remote::for_request(&transport, cache, remote_settings)?;
     let json = invocation.options.contains(&Opt::Json);

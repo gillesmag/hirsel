@@ -28,7 +28,7 @@ pub enum ToolchainOption {
     SetupArchive(String),
     SetupExportArchive(String),
     SetupCatalog(String),
-    Frozen,
+    Offline,
     Json,
 }
 
@@ -65,6 +65,7 @@ pub enum AddOption {
     Frozen,
     Json,
     Locked,
+    Offline,
     PackageStore(String),
 }
 
@@ -75,6 +76,7 @@ pub enum UpdateOption {
     Frozen,
     Json,
     Locked,
+    Offline,
     PackageStore(String),
 }
 
@@ -91,6 +93,8 @@ pub enum AuditOption {
     Setting(String),
     AuditSince(String),
     Frozen,
+    Locked,
+    Offline,
     Json,
     PackageStore(String),
 }
@@ -364,6 +368,7 @@ pub enum SdkOption {
     Inputs(String),
     Libraries(String),
     Locked,
+    Offline,
     Output(String),
     PackageStore(String),
     Release,
@@ -456,6 +461,7 @@ pub enum CompilerOption {
     LinkKit(String),
     LinkOnly,
     Locked,
+    Offline,
     LogicalChargeReport(String),
     Metrics(String),
     Name(String),

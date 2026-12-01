@@ -319,7 +319,7 @@ impl EditorSession {
             let root = workspace.directory.clone();
             // Frozen resolution checks the lock against the effective manifest
             // graph before checking any source buffers.
-            let mode = Mode::Frozen;
+            let mode = Mode::FROZEN;
             let lock_path = root.join(package_lock::NAME);
             let remedy = format!(
                 "Run hirsel lock in {} to refresh package analysis.",
@@ -342,7 +342,7 @@ impl EditorSession {
             };
             let resolved = PackageStore::with_transport(None, mode.transport())
                 .map_err(Box::<dyn std::error::Error>::from)
-                .and_then(|store| Resolution::resolve(workspace, store, mode == Mode::Frozen));
+                .and_then(|store| Resolution::resolve(workspace, store, mode.offline));
             let resolved = match resolved {
                 Ok(resolved) => resolved,
                 Err(error) => {

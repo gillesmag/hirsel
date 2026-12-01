@@ -808,7 +808,7 @@ charges by the logical charges on every build
 meaning of the program.
 A package's dependencies are fixed before the compiler runs ([packages](packages.md)): a
 published library by its root, a workspace member by its captured files, and a toolchain
-package by the toolchain, so `--locked` and `--frozen` decide only whether a command
+package by the toolchain, so `--locked`, `--offline` and `--frozen` decide only whether a command
 proceeds.
 
 A program is checked identically for every target. The target of a build enters a program

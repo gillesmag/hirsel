@@ -288,17 +288,23 @@ pub(crate) fn execute(
     let plan_only = request.options.contains(&UpdateOption::PackagePlan);
     let mut settings = crate::launch_settings::Assignments::default();
     let mut path = None;
+    let mut offline = false;
     for option in request.options {
         match option {
             UpdateOption::Setting(value) => settings.insert(&value)?,
             UpdateOption::Locked => return Err("hirsel update refuses --locked".into()),
             UpdateOption::Frozen => return Err("hirsel update refuses --frozen".into()),
+            UpdateOption::Offline => offline = true,
             UpdateOption::PackagePlan | UpdateOption::Json => {}
             UpdateOption::PackageStore(store) => path = Some(PathBuf::from(store)),
         }
     }
     let target = Target::parse(request.positional.as_deref())?;
-    let store = PackageStore::new(path)?.bind_registry(settings)?;
+    let mode = Mode {
+        locked: false,
+        offline,
+    };
+    let store = PackageStore::with_transport(path, mode.transport())?.bind_registry(settings)?;
     let scope = lock_scope(cwd)?;
     let workspace = current_scope(cwd, &scope, "update")?;
     receipt.target(
@@ -559,7 +565,7 @@ pub(crate) fn execute(
             .unwrap_or_default(),
         &checked.cards,
     );
-    let lock = Lock::compare_captured(&trial, Mode::Update, before_lock.as_ref())?;
+    let lock = Lock::compare_captured(&trial, Mode::UPDATE, before_lock.as_ref())?;
     let mut plan = plan::Plan::new(
         &workspace,
         &trial,

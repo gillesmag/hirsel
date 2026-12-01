@@ -56,22 +56,29 @@ pub(super) fn options(
     invocation: &mut Request<Opt>,
     command: &str,
 ) -> (Mode, Option<PathBuf>, Option<PathBuf>) {
-    let mut package_mode = Mode::default();
+    let (mut locked, mut offline, mut frozen) = (false, false, false);
     let mut package_store = None;
     let mut package_out = None;
     for option in invocation.options.extract_if(.., |option| {
-        matches!(option, Opt::Locked | Opt::Frozen | Opt::PackageStore(_))
-            || (command == "pack" && matches!(option, Opt::Output(_)))
+        matches!(
+            option,
+            Opt::Locked | Opt::Offline | Opt::Frozen | Opt::PackageStore(_)
+        ) || (command == "pack" && matches!(option, Opt::Output(_)))
     }) {
         match option {
-            Opt::Locked if package_mode != Mode::Frozen => package_mode = Mode::Locked,
-            Opt::Frozen => package_mode = Mode::Frozen,
+            Opt::Locked => locked = true,
+            Opt::Offline => offline = true,
+            Opt::Frozen => frozen = true,
             Opt::PackageStore(value) => package_store = Some(PathBuf::from(value)),
             Opt::Output(value) => package_out = Some(PathBuf::from(value)),
             _ => {}
         }
     }
-    (package_mode, package_store, package_out)
+    (
+        Mode::of_flags(locked, offline, frozen),
+        package_store,
+        package_out,
+    )
 }
 
 pub(super) fn run(
@@ -82,13 +89,13 @@ pub(super) fn run(
     remote: Option<Arc<Remote>>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
     let dir = Path::new(invocation.positional.as_deref().unwrap_or("."));
-    let frozen = mode == Mode::Frozen;
+    let offline = mode.offline;
     if invocation.command.name == "pack" {
         let output = output.ok_or("pack requires --output FILE")?;
         let workspace = Workspace::discover_pack(dir)?
             .ok_or_else(|| format!("{} has no workspace manifest", dir.display()))?;
         let selected = workspace.selected()?.clone();
-        let mut resolution = Resolution::resolve_pack(workspace, store, frozen, &selected)?;
+        let mut resolution = Resolution::resolve_pack(workspace, store, offline, &selected)?;
         let lock = Lock::compare(&resolution, mode)?;
         let check = hirsel_cli_args::COMMANDS
             .iter()
@@ -152,7 +159,7 @@ pub(super) fn run(
     } else {
         let workspace = Workspace::discover_for(dir, false)?
             .ok_or_else(|| format!("{} has no workspace manifest", dir.display()))?;
-        let resolution = Resolution::resolve(workspace, store, frozen)?;
+        let resolution = Resolution::resolve(workspace, store, offline)?;
         Lock::compare(&resolution, mode)?.commit(&resolution.workspace)?;
     }
     launch::conclude_with_remote(Outcome::Exit(0), remote.as_deref())

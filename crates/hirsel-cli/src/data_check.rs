@@ -878,10 +878,10 @@ fn compile(
     use hirsel_pkg::package_lock::{Lock, Mode};
     let resolution = hirsel_pkg::package_resolve::Resolution::resolve(
         workspace,
-        hirsel_pkg::package_store::PackageStore::with_transport(None, Mode::Frozen.transport())?,
+        hirsel_pkg::package_store::PackageStore::with_transport(None, Mode::FROZEN.transport())?,
         true,
     )?;
-    Lock::compare(&resolution, Mode::Frozen)?;
+    Lock::compare(&resolution, Mode::FROZEN)?;
     let app = resolution.package_dir(
         member,
         false,

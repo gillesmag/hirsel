@@ -194,7 +194,7 @@ fn install(
     if attested && invocation.offline {
         return Err(Failure::input(
             "verify",
-            "signature+attestation needs the network; drop HIRSEL_OFFLINE and --frozen",
+            "signature+attestation needs the network; drop HIRSEL_OFFLINE and --offline",
         ));
     }
     let token = attested.then(credential).transpose()?;

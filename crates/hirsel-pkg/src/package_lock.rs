@@ -12,28 +12,48 @@ pub const NAME: &str = "hirsel.lock";
 pub const FROZEN_FLAG: &str = "--frozen";
 const PREFIX: &str = "# hirsel.lock: written by hirsel; do not edit.\nversion = 2\n";
 
-#[derive(Clone, Copy, Default, Eq, PartialEq)]
-pub enum Mode {
-    #[default]
-    Update,
-    Locked,
-    Frozen,
+/// A request's package mode, with Cargo's meaning: `--locked` refuses a missing or stale lock and
+/// writes none, `--offline` makes no network connection and fetches nothing into the package
+/// store, and `--frozen` is exactly `--locked --offline`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Mode {
+    pub locked: bool,
+    pub offline: bool,
 }
 
 impl Mode {
+    pub const UPDATE: Self = Self {
+        locked: false,
+        offline: false,
+    };
+    pub const FROZEN: Self = Self {
+        locked: true,
+        offline: true,
+    };
+
+    /// The mode a request's `--locked`, `--offline` and `--frozen` flags give, in any order and
+    /// any number.
+    pub fn of_flags(locked: bool, offline: bool, frozen: bool) -> Self {
+        Self {
+            locked: locked || frozen,
+            offline: offline || frozen,
+        }
+    }
+
+    /// The flag a lock refusal names: `--frozen` when the request is both locked and offline.
     pub fn flag(self) -> Option<&'static str> {
-        match self {
-            Self::Update => None,
-            Self::Locked => Some("--locked"),
-            Self::Frozen => Some(FROZEN_FLAG),
+        match (self.locked, self.offline) {
+            (true, true) => Some(FROZEN_FLAG),
+            (true, false) => Some("--locked"),
+            (false, _) => None,
         }
     }
 
     pub fn transport(self) -> crate::package_store::Transport {
         use crate::package_store::Transport;
-        match self {
-            Self::Frozen => Transport::offline(),
-            Self::Locked | Self::Update => Transport::online(),
+        match self.offline {
+            true => Transport::offline(),
+            false => Transport::online(),
         }
     }
 

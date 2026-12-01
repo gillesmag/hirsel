@@ -69,7 +69,7 @@ fn revision(base: &str, mut inputs: Inputs) -> Result<Snapshot, Box<dyn Error>> 
     });
     let _captured = captured(base, &mut inputs.request)?;
     let store = inputs.store.ok_or("comparison requires a source package")?;
-    let mode = hirsel_pkg::package_lock::Mode::Update;
+    let mode = hirsel_pkg::package_lock::Mode::UPDATE;
     let mut snapshot = None;
     let exit = run_compiler_request(
         inputs.request,

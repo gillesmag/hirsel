@@ -342,7 +342,7 @@ Reach is reported only: it never changes a verdict or the exit status. `--locked
 package meaning.
 
 Additional CLI commands cover package workflows (`add`, `update`, `audit`, `lock`, `fetch`,
-`pack`, `publish`<!-- doc-ref: planned -->, `--locked`, `--frozen`; [Packages](spec/packages.md)), inspection and
+`pack`, `publish`<!-- doc-ref: planned -->, `--locked`, `--offline`, `--frozen`; [Packages](spec/packages.md)), inspection and
 profiling (`inspect`, `prof`, `explain primer`; [Profiling](spec/profiling.md)), resident builds
 (`serve`, `--resident`), SDK generation and RPC calls (`sdk ts`, `sdk json`, `sdk swift`,
 `call`), and platform hosting (`host`, `launcher`, `deploy`, `op decide`,

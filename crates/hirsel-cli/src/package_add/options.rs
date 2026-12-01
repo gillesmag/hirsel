@@ -95,6 +95,7 @@ impl Options {
         let mut workspace = false;
         let mut plan = false;
         let mut allow = 0;
+        let mut offline = false;
         for option in invocation.options {
             match option {
                 Opt::Locked | Opt::Frozen => {
@@ -123,6 +124,7 @@ impl Options {
                 Opt::AddAllow(value) => allow = allow_mask(&value)?,
                 Opt::AddWorkspace => workspace = true,
                 Opt::PackagePlan => plan = true,
+                Opt::Offline => offline = true,
                 Opt::Json => {}
                 Opt::PackageStore(value) => store = Some(PathBuf::from(value)),
             }
@@ -152,7 +154,11 @@ impl Options {
             expected,
             store: PackageStore::with_transport(
                 store,
-                hirsel_pkg::package_lock::Mode::Update.transport(),
+                hirsel_pkg::package_lock::Mode {
+                    locked: false,
+                    offline,
+                }
+                .transport(),
             )?
             .bind_registry(settings)?,
             alias,

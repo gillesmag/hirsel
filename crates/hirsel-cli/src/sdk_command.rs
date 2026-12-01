@@ -49,6 +49,7 @@ impl Options {
                         Opt::Inputs(value) => ("--inputs", Some(value)),
                         Opt::PackageStore(value) => ("--package-store", Some(value)),
                         Opt::Locked => ("--locked", None),
+                        Opt::Offline => ("--offline", None),
                         Opt::Frozen => ("--frozen", None),
                         Opt::Libraries(value) => ("--libraries", Some(value)),
                         Opt::Entry(value) => ("--entry", Some(value)),

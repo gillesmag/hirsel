@@ -219,7 +219,7 @@ fn run_compiler_request(
                     hirsel_pkg::package_resolve::Resolution::resolve(
                         workspace,
                         package_store?,
-                        historical || package_mode == Mode::Frozen,
+                        historical || package_mode.offline,
                     )
                 })?;
                 if let Some((path, _)) = inspect_foreign {
@@ -235,7 +235,7 @@ fn run_compiler_request(
                 }
                 let mut deferred_lock = None;
                 if historical && vector.is_none() {
-                    Lock::compare(&resolved, Mode::Frozen)?;
+                    Lock::compare(&resolved, Mode::FROZEN)?;
                 } else if vector.is_none() && (!test_explain || package_mode.flag().is_some()) {
                     deferred_lock =
                         package_stages.lock(&resolved, package_mode, explicit_definition)?;

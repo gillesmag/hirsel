@@ -171,7 +171,7 @@ pub fn connect(
 ) -> Result<Remote, Failure> {
     let agent = transport
         .agent()
-        .ok_or_else(|| cause("--frozen does not fetch"))?;
+        .ok_or_else(|| cause("--offline does not fetch"))?;
     let mut url = format!("{git}/info/refs?{QUERY}");
     let mut base = git.to_string();
     let mut redirects = 0;

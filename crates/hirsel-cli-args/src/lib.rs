@@ -103,20 +103,20 @@ commands! {
         [Upgrade] Upgrade(UpgradeOption), None: HELP, UpgradeCheck as Once, UpgradeDryRun as Once, UpgradeVersion as Once, UpgradeChannel as Once, Json as Once;
     "toolchain", "toolchain COMMAND", "Select and manage a Hirsel compiler.";
         Simple(NoOption), Namespace: HELP;
-    "toolchain install", "toolchain install SPEC [--frozen]", "Install a verified generation alongside the default.";
-        Toolchain(ToolchainOption), One: HELP, Frozen as Once;
-    "toolchain default", "toolchain default SPEC [--frozen]", "Record an exact user default.";
-        Toolchain(ToolchainOption), One: HELP, Frozen as Once;
-    "toolchain pin", "toolchain pin (SPEC | --update) [--frozen]", "Write or refresh the owning manifest's toolchain pin.";
-        Toolchain(ToolchainOption), One: HELP, PinUpdate as Once, Frozen as Once;
+    "toolchain install", "toolchain install SPEC [--offline]", "Install a verified generation alongside the default.";
+        Toolchain(ToolchainOption), One: HELP, Offline as Once;
+    "toolchain default", "toolchain default SPEC [--offline]", "Record an exact user default.";
+        Toolchain(ToolchainOption), One: HELP, Offline as Once;
+    "toolchain pin", "toolchain pin (SPEC | --update) [--offline]", "Write or refresh the owning manifest's toolchain pin.";
+        Toolchain(ToolchainOption), One: HELP, PinUpdate as Once, Offline as Once;
     "toolchain show", "toolchain show [--json]", "Inspect the effective selection locally.";
         [ToolchainRead] Toolchain(ToolchainOption), None: HELP, Json as Once;
     "toolchain setup", "toolchain setup resolve|install", "Select and install one exact release for an automation job.";
         Simple(NoOption), Namespace: HELP;
-    "toolchain setup resolve", "toolchain setup resolve [--version SELECTOR] [--checkout-root DIR] [--targets LIST] [--catalog DIR] [--frozen] [--json]", "Resolve the job's release and retain its signed decision.";
-        Toolchain(ToolchainOption), None: HELP, SetupVersion as Once, SetupCheckoutRoot as Once, SetupTargets as Once, SetupCatalog as Once, Frozen as Once, Json as Once;
-    "toolchain setup install", "toolchain setup install --record SHA256 [--targets LIST] [--checksum SHA256] [--verify MODE] [--archive FILE] [--export-archive FILE] [--frozen] [--json]", "Install one retained decision after every requested check.";
-        Toolchain(ToolchainOption), None: HELP, SetupRecord as Once, SetupTargets as Once, SetupChecksum as Once, SetupVerify as Once, SetupArchive as Once, SetupExportArchive as Once, Frozen as Once, Json as Once;
+    "toolchain setup resolve", "toolchain setup resolve [--version SELECTOR] [--checkout-root DIR] [--targets LIST] [--catalog DIR] [--offline] [--json]", "Resolve the job's release and retain its signed decision.";
+        Toolchain(ToolchainOption), None: HELP, SetupVersion as Once, SetupCheckoutRoot as Once, SetupTargets as Once, SetupCatalog as Once, Offline as Once, Json as Once;
+    "toolchain setup install", "toolchain setup install --record SHA256 [--targets LIST] [--checksum SHA256] [--verify MODE] [--archive FILE] [--export-archive FILE] [--offline] [--json]", "Install one retained decision after every requested check.";
+        Toolchain(ToolchainOption), None: HELP, SetupRecord as Once, SetupTargets as Once, SetupChecksum as Once, SetupVerify as Once, SetupArchive as Once, SetupExportArchive as Once, Offline as Once, Json as Once;
     "toolchain list", "toolchain list", "List the installed toolchain generations.";
         Toolchain(ToolchainOption), None: HELP;
     "toolchain override", "toolchain override set|unset", "Manage this directory's private toolchain binding.";
@@ -157,15 +157,15 @@ commands! {
         DataCheck(DataCheckOption), One: HELP, DataSchema as Once, DataPackage as Once, Json as Once;
     "check", "check [package-dir] [options]", "Check a package or an explicit input manifest.";
         [Check] Compiler(CompilerOption), One: Setting as Repeatable,
-            PackageStore, Locked, Frozen, HELP, Json, SourceCore, SourceStd, CoreProduct, Entry, Libraries,
+            PackageStore, Locked, Offline, Frozen, HELP, Json, SourceCore, SourceStd, CoreProduct, Entry, Libraries,
             Store, Inputs, Metrics, ProfileFront, Image, CheckAgainst as Once;
     "fix", "fix [package-dir] [--maybe] [--placeholder] [options]", "Apply the safe fixes of a package's diagnostics and check it again.";
         [Fix] Compiler(CompilerOption), One: Setting as Repeatable,
-            PackageStore, Locked, Frozen, HELP, Json, FixMaybe, FixPlaceholder, Libraries, Store;
+            PackageStore, Locked, Offline, Frozen, HELP, Json, FixMaybe, FixPlaceholder, Libraries, Store;
     "lsp", "lsp", "Serve editor diagnostics over the Language Server Protocol on stdio.";
         Lsp(NoOption), None: HELP;
     "lock", "lock [package-dir] [options]", "Resolve a workspace and write or verify its lock.";
-        Compiler(CompilerOption), One: PackageStore, Locked, Frozen, HELP;
+        Compiler(CompilerOption), One: PackageStore, Locked, Offline, Frozen, HELP;
     "lean", "lean <extract|status|probe>", "Extract checked functions for optional Lean proofs.";
         Simple(NoOption), Namespace: HELP;
     "lean extract", "lean extract MODULE [--coreir] --inputs MANIFEST --store DIRECTORY -o FILE -- FUNCTION...", "Generate Lean definitions or export a checked CoreIR closure.";
@@ -175,7 +175,7 @@ commands! {
     "lean probe", "lean probe DEFINITION --inputs MANIFEST --store DIRECTORY", "Report instructions the Lean extractor excludes.";
         Lean(LeanOption), One: HELP, Store as Once, Inputs as Once;
     "fetch", "fetch [package-dir] [options]", "Fetch the pinned libraries a workspace uses.";
-        Compiler(CompilerOption), One: PackageStore, Locked, Frozen, HELP;
+        Compiler(CompilerOption), One: PackageStore, Locked, Offline, Frozen, HELP;
     "cache", "cache <info|export|import>", "Inspect or transfer signed compilation records.";
         Simple(NoOption), Namespace: HELP;
     "cache info", "cache info --json [-C DIR] [--target TRIPLE] [--release] [--backend ENGINE] [--set KEY=VALUE]", "Show the portable cache directory, signer and trusted builders.";
@@ -190,19 +190,19 @@ commands! {
         Vendor(VendorOption), One: HELP, Json as Once;
     "vendor import", "vendor import [DIR] --archive FILE --package-store STORE", "Verify a closure archive against the lock and admit it into a new store.";
         Vendor(VendorOption), One: HELP, VendorArchive as Once, PackageStore as Once;
-    "add", "add SOURCE [--as ALIAS] [--allow KIND,...] [--root sha256:HEX] [--workspace] [--plan] [--package-store DIR] [--json]", "Bind a verified library in the current package.";
-        [PackageEdit] Add(AddOption), One: Setting as Repeatable, AddAs, AddAllow, AddRoot, AddWorkspace, PackagePlan, PackageStore, Locked, Frozen, HELP, Json;
-    "update", "update [ALIAS|ID[@VERSION]] [--plan] [--package-store DIR] [--json]", "Refresh dependency bindings and select compatible roots.";
-        [PackageEdit] Update(UpdateOption), One: Setting as Repeatable, PackagePlan, PackageStore, Locked, Frozen, HELP, Json;
-    "audit", "audit [DIR] [--since REV] [--frozen] [--package-store DIR] [--json]", "Report the authority reached by dependencies, or what the workspace's own packages gained since a revision.";
-        Audit(AuditOption), One: Setting as Repeatable, AuditSince as Once, PackageStore, Frozen, HELP, Json;
+    "add", "add SOURCE [--as ALIAS] [--allow KIND,...] [--root sha256:HEX] [--workspace] [--plan] [--offline] [--package-store DIR] [--json]", "Bind a verified library in the current package.";
+        [PackageEdit] Add(AddOption), One: Setting as Repeatable, AddAs, AddAllow, AddRoot, AddWorkspace, PackagePlan, PackageStore, Locked, Offline, Frozen, HELP, Json;
+    "update", "update [ALIAS|ID[@VERSION]] [--plan] [--offline] [--package-store DIR] [--json]", "Refresh dependency bindings and select compatible roots.";
+        [PackageEdit] Update(UpdateOption), One: Setting as Repeatable, PackagePlan, PackageStore, Locked, Offline, Frozen, HELP, Json;
+    "audit", "audit [DIR] [--since REV] [--locked] [--offline] [--frozen] [--package-store DIR] [--json]", "Report the authority reached by dependencies, or what the workspace's own packages gained since a revision.";
+        Audit(AuditOption), One: Setting as Repeatable, AuditSince as Once, PackageStore, Locked, Offline, Frozen, HELP, Json;
     "registry", "registry <publish>", "Publish packages to their routed registry.";
         Simple(NoOption), Namespace: HELP;
     "registry publish", "registry publish [package-dir] [--workspace] [--key PATH | --agent-key FINGERPRINT] [options]", "Check, sign and upload library content to its routed registry.";
         RegistryPublish(RegistryPublishOption), One:
             PublishWorkspace, SignerKey as Once, SignerAgentKey as Once, PublishSourceCommit, PackageStore, Libraries, HELP;
     "pack", "pack [package-dir] -o FILE [options]", "Publish a library and its dependency closure to an archive.";
-        Compiler(CompilerOption), One: PackageStore, Locked, Frozen, Libraries, HELP, Output;
+        Compiler(CompilerOption), One: PackageStore, Locked, Offline, Frozen, Libraries, HELP, Output;
     "prepare-closure", "prepare-closure ARCHIVE --output FILE --max-bytes N --max-packages N", "Verify an archive and prepare its libraries for guest compilation.";
         PrepareClosure(PrepareClosureOption), One: HELP, Output as Once, MaxBytes as Once, ClosureMaxPackages as Once;
     "compute", "compute <parity>", "Check freestanding compute exports.";
@@ -211,7 +211,7 @@ commands! {
         ComputeParity(ComputeParityOption), One: HELP, ComputeExport as Repeatable, ComputeInput as Repeatable, ComputeInputs as Once, ComputeState as Once;
     "build", "build [package-dir | --workspace [DIR] | --recipe HASH] [options]", "Build native or freestanding Wasm output, or publish a release recipe.";
         [Build] Compiler(CompilerOption), One: Setting as Repeatable,
-            PackageStore, Locked, Frozen, Recipe, CodeStore, ReleaseManifest,
+            PackageStore, Locked, Offline, Frozen, Recipe, CodeStore, ReleaseManifest,
             HELP, Resident, Workspace, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release,
             DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Output, Entry, Libraries,
             Store, Inputs, Metrics, ProfileFront, Image, Emit, ComputeState;
@@ -324,7 +324,7 @@ commands! {
             Release, Backend, Runtime, Libraries, Store;
     "run", "run [package-dir] [options] [-- arguments...]", "Build and run a native executable.";
         [Execute] Compiler(CompilerOption), Tail: Setting as Repeatable, SettingsFile as Once,
-            PackageStore, Locked, Frozen, Record, HELP, Resident, Json, SourceCore, SourceStd, CoreProduct,
+            PackageStore, Locked, Offline, Frozen, Record, HELP, Resident, Json, SourceCore, SourceStd, CoreProduct,
             Dir as Repeatable, Grant as Repeatable, Release, DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Emulator,
             Sysroot, Output, Entry, Libraries, Store, Inputs, Metrics, ProfileFront, Image, Emit;
     "serve", "serve [--settings FILE] [--set KEY=VALUE] [--stop]", "Serve this toolchain's build, run and test requests from every directory.";
@@ -337,13 +337,13 @@ commands! {
         Lean(LeanOption), Tail: HELP, Output as Once, Store as Once, Inputs as Once;
     "prof run", "prof run [package-dir] [build-opts] [--tasks] [--mem[=sampled]] [--out FILE.hprof] [--set KEY=VALUE] [--pmu LIST] [--kernel] [-- args...]", "Build and sample a native executable from exec until exit.";
         [Execute] Compiler(CompilerOption), Tail: Setting as Repeatable,
-            PackageStore, Locked, Frozen, Record, HELP, Resident, ProfTasks, ProfMem, ProfOut,
+            PackageStore, Locked, Offline, Frozen, Record, HELP, Resident, ProfTasks, ProfMem, ProfOut,
             ProfPmu, ProfKernel, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release,
             DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Emulator, Sysroot, Entry,
             Libraries, Store, Inputs, Metrics, ProfileFront, Image, Emit;
     "prof replay", "prof replay [package-dir | --inputs MANIFEST] --tape TAPE [--entry DEFINITION] [--tasks] [--mem[=exact|sampled]] [--set KEY=VALUE] [--out FILE.hprof]", "Profile serial replay through the recording and profiling runtime.";
         Compiler(CompilerOption), One: Setting as Repeatable,
-            PackageStore, Locked, Frozen, Tape, ReplayUnit, HELP, ProfTasks, ProfMem, ProfOut, SourceCore,
+            PackageStore, Locked, Offline, Frozen, Tape, ReplayUnit, HELP, ProfTasks, ProfMem, ProfOut, SourceCore,
             SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release, DebugLines, Backend, Runtime, LogicalChargeReport,
             Cc, Target, Output, Entry, Libraries, Store, Inputs, Metrics, Image, Emit;
     "prof attach", "prof attach <PID> [--duration SECS] [--set KEY=VALUE] [--pmu LIST] [--kernel] [--debug PATH] [--source-root DIR] [--out FILE.hprof]", "Snapshot mappings, then sample a running Linux process without stopping it.";
@@ -378,13 +378,13 @@ commands! {
         Coverage(CoverageOption), Pair: HELP, Json, CoverageTest;
     "tape replay", "tape replay FILE [--candidate DIR|IMAGE] [--entry NAME] | tape replay PACKAGE --tape TAPE [options]", "Replay a recorded program with no host grants.";
         [Execute] Compiler(CompilerOption), One: Setting as Repeatable,
-            Candidate, PackageStore, Locked, Frozen, HostState, Tape, ReplayUnit, ReplayOutputs, Diagnose, HELP, Json, SourceCore,
+            Candidate, PackageStore, Locked, Offline, Frozen, HostState, Tape, ReplayUnit, ReplayOutputs, Diagnose, HELP, Json, SourceCore,
             SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release, DebugLines, Backend, Runtime, LogicalChargeReport,
             Cc, Target, Emulator, Sysroot, Output, Entry, Libraries, Store, Inputs, Metrics, Image, Emit;
     "debug", "debug <bundle>", "Write what a debugger reads about a build.";
         Simple(NoOption), Namespace: HELP;
     "debug bundle", "debug bundle [package-dir] --out FILE [--entry DEFINITION] [--target TRIPLE]", "Write the debug bundle of an entry: its CoreIR, debug map and source.";
-        Compiler(CompilerOption), One: PackageStore, Locked, Frozen, DebugOut, Entry, Target, Libraries, Store, HELP;
+        Compiler(CompilerOption), One: PackageStore, Locked, Offline, Frozen, DebugOut, Entry, Target, Libraries, Store, HELP;
     "tape", "tape <export|inspect|replay>", "Export or replay recordings.";
         Simple(NoOption), Namespace: HELP;
     "tape export", "tape export TAPE --out FILE [--state DIR] [--json]", "Seal a recording with the key in HIRSEL_TAPE_KEY_FILE.";
@@ -393,7 +393,7 @@ commands! {
         [TapeExport] Tape(TapeOption), One: IncludeCredentials, TapeOut, Json, HELP;
     "test", "test [package-dir | --workspace [DIR]] [options]", "Run each discovered @test in an independent process. When hirsel.hcfg declares tests, set limit, dirs and grants there.";
         Compiler(CompilerOption), One: Setting as Repeatable,
-            PackageStore, Locked, Frozen, Replay, Tape, ExpectVerdict, Laws, TestDebug, HELP,
+            PackageStore, Locked, Offline, Frozen, Replay, Tape, ExpectVerdict, Laws, TestDebug, HELP,
             Resident, Workspace, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Filter, TestExact as Repeatable, Entry as Repeatable, TestJobs,
             LinkOnly, TestTimeout, Rerun, TestFailed, FailFast, ListTests, TestCache, TestOutputs, ExplainTests, TestSince, PropertyCorpus, Sim, SimSeeds, SimSeed, Release,
             DebugLines, TestBackend, Runtime, LogicalChargeReport, Cc, Target, Emulator, Sysroot, Output,
@@ -401,7 +401,7 @@ commands! {
             CoverageRuns, SeedBase, Emit;
     "inspect", "inspect [package-dir | ARCHIVE.hpkg | DEPENDENCY | --core | --std] [--interface [--module MODULE] [--filter TEXT] [--json] | --foreign-header MODULE | --foreign-abi MODULE | --dependents DEF [--transitive] | --unused [--library]]", "Inspect a package's declarations and dependencies. The default is --interface.";
         Compiler(CompilerOption), One:
-            PackageStore, Locked, Frozen, Interface, InspectModule, InspectFilter, ForeignHeader, ForeignAbi,
+            PackageStore, Locked, Offline, Frozen, Interface, InspectModule, InspectFilter, ForeignHeader, ForeignAbi,
             Dependents, Transitive, Unused, InspectLibrary, InspectStd, InspectCore, HELP,
             Json, SourceCore, Libraries, Store;
     "image", "image [library-root] [options]", "Publish checked core and std source libraries.";
@@ -426,27 +426,27 @@ commands! {
         Simple(NoOption), Namespace: HELP;
     "sdk ts", "sdk ts <program> -o DIR [options]", "Generate TypeScript bindings for a Place or the selected freestanding Wasm exports.";
         Sdk(SdkOption), One: Setting as Repeatable,
-            PackageStore, Locked, Frozen, HELP, SourceCore, SourceStd, CoreProduct,
+            PackageStore, Locked, Offline, Frozen, HELP, SourceCore, SourceStd, CoreProduct,
             Release, DebugLines, Backend, Runtime, Cc, Target, Output, Entry, Libraries, Store,
             Inputs, Emit, ComputeState;
     "sdk ts-protocol", "sdk ts-protocol -o DIR", "Generate the shared TypeScript protocol codecs.";
         Sdk(SdkOption), None: HELP, Output;
     "sdk json", "sdk json <program> [options]", "Write the SDK schema manifest to stdout.";
         Sdk(SdkOption), One: Setting as Repeatable,
-            PackageStore, Locked, Frozen, HELP, SourceCore, SourceStd, CoreProduct,
+            PackageStore, Locked, Offline, Frozen, HELP, SourceCore, SourceStd, CoreProduct,
             Release, DebugLines, Backend, Runtime, Cc, Target, Entry, Libraries, Store, Inputs, Emit;
     "sdk swift", "sdk swift <program> -o DIR [options]", "Generate Swift bindings and an Apple XCFramework.";
         Sdk(SdkOption), One: Setting as Repeatable,
-            PackageStore, Locked, Frozen, HELP, SourceCore, SourceStd, CoreProduct,
+            PackageStore, Locked, Offline, Frozen, HELP, SourceCore, SourceStd, CoreProduct,
             Release, DebugLines, Backend, Runtime, Cc, Target, Output, Entry, Libraries, Store,
             Inputs, Emit;
     "sdk swift-remote", "sdk swift-remote <program> -o DIR [options]", "Generate source-only Swift remote bindings for a Place.";
         Sdk(SdkOption), One: Setting as Repeatable,
-            PackageStore, Locked, Frozen, HELP, SourceCore, SourceStd, CoreProduct,
+            PackageStore, Locked, Offline, Frozen, HELP, SourceCore, SourceStd, CoreProduct,
             Release, DebugLines, Backend, Runtime, Cc, Target, Output, Entry, Libraries, Store;
     "sdk rust-remote", "sdk rust-remote <program> -o DIR [options]", "Generate source-only Rust remote bindings for a Place.";
         Sdk(SdkOption), One: Setting as Repeatable,
-            PackageStore, Locked, Frozen, HELP, SourceCore, SourceStd, CoreProduct,
+            PackageStore, Locked, Offline, Frozen, HELP, SourceCore, SourceStd, CoreProduct,
             Release, DebugLines, Backend, Runtime, Cc, Target, Output, Entry, Libraries, Store;
     "sdk rust-protocol", "sdk rust-protocol -o DIR", "Generate the Rust kernel's protocol module.";
         Sdk(SdkOption), None: HELP, Output;

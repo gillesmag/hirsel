@@ -254,7 +254,7 @@ fn fill_sources<'a>(
 fn acquire(
     graph: &Graph,
     store: &PackageStore,
-    frozen: bool,
+    offline: bool,
     mut cached: Libraries,
     fetch: &mut Fetch<'_>,
 ) -> Result<(Libraries, Declarations), Failure> {
@@ -344,10 +344,10 @@ fn acquire(
                 }
             }
         }
-        if frozen {
+        if offline {
             if let Some((id, root, status)) = pending.first() {
                 let toolchain = toolchain_bound(graph.members, &libraries);
-                return Err(format!("{id} {root} {status} the package store, and --frozen does not fetch (source {})",
+                return Err(format!("{id} {root} {status} the package store, and --offline does not fetch (source {})",
                     source(&declared, &libraries, &toolchain, *root)).into());
             }
             if opened {
@@ -771,12 +771,12 @@ impl Resolution {
     pub fn resolve(
         workspace: Workspace,
         store: PackageStore,
-        frozen: bool,
+        offline: bool,
     ) -> Result<Self, Failure> {
         Self::resolve_cached(
             workspace,
             store,
-            frozen,
+            offline,
             BTreeMap::new(),
             &mut BTreeSet::new(),
         )
@@ -785,23 +785,23 @@ impl Resolution {
     pub fn resolve_cached(
         workspace: Workspace,
         store: PackageStore,
-        frozen: bool,
+        offline: bool,
         cached: Libraries,
         fetched: &mut BTreeSet<String>,
     ) -> Result<Self, Failure> {
-        Self::resolve_with(workspace, store, frozen, cached, fetched, None)
+        Self::resolve_with(workspace, store, offline, cached, fetched, None)
     }
 
     pub fn resolve_pack(
         workspace: Workspace,
         store: PackageStore,
-        frozen: bool,
+        offline: bool,
         selected: &Id,
     ) -> Result<Self, Failure> {
         Self::resolve_with(
             workspace,
             store,
-            frozen,
+            offline,
             BTreeMap::new(),
             &mut BTreeSet::new(),
             Some(selected),
@@ -811,7 +811,7 @@ impl Resolution {
     fn resolve_with(
         mut workspace: Workspace,
         store: PackageStore,
-        frozen: bool,
+        offline: bool,
         cached: Libraries,
         fetched: &mut BTreeSet<String>,
         packing: Option<&Id>,
@@ -833,7 +833,7 @@ impl Resolution {
                 }
                 FetchRequest::Frames(frames) => store.fetch_frames(frames, fetched),
             };
-            acquire(&graph, &store, frozen, cached, &mut fetch)?
+            acquire(&graph, &store, offline, cached, &mut fetch)?
         };
         let mut encoded = BTreeMap::new();
         let pins = guest_archives::expand(

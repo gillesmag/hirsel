@@ -289,7 +289,7 @@ pub fn requires_offline(args: &[std::ffi::OsString]) -> bool {
     }
     let tail = matches!(command.schema.positionals(), Positionals::Tail);
     for arg in rest {
-        if arg == "--frozen" {
+        if arg == "--offline" || arg == "--frozen" {
             return true;
         }
         if arg == "--" {

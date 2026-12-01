@@ -134,10 +134,10 @@ def signed_launcher_law(root, target, launcher, fault, worker, versions):
     opaque = "future: Extension(42)"
     original = f"pkg_v1.Package({opaque})"
     manifest.write_text(original)
-    run("toolchain","pin",A,"--frozen",cwd=edit)
+    run("toolchain","pin",A,"--offline",cwd=edit)
     first_pin = manifest.read_text()
     assert first_pin.replace(f'toolchain: Some(ToolchainPin(request: "v{A}", release: "{A}", record_sha256: "{digests[A]}")), ', "") == original
-    run("toolchain","pin","--update","--frozen",cwd=edit)
+    run("toolchain","pin","--update","--offline",cwd=edit)
     assert manifest.read_text() == first_pin
     manifest.write_text(original.replace(opaque,
         f'toolchain: Some(ToolchainPin(request: "0.4.2-pre", release: "0.4.2-pre", record_sha256: "{"0"*64}")), {opaque}'))
@@ -201,7 +201,7 @@ def signed_launcher_law(root, target, launcher, fault, worker, versions):
             resident.wait(timeout=10)
     command([worker,"prune","--quiesced","--prefix",prefix])
     assert not readers[0][1].exists() and readers[1][1].exists()
-    run("toolchain","install",A,"--frozen")
+    run("toolchain","install",A,"--offline")
     assert readers[0][1].is_dir()
     assert run("--version",cwd=projects[A]).stdout.splitlines()[0] == "hirsel " + A
     candidate = prefix / ".install" / f"record-{digests[A]}.json"

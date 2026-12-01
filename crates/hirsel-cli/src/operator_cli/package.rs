@@ -114,6 +114,7 @@ impl<'a> EditReceipt<'a> {
             AddOption::PackageStore(value) => pair(args, "--package-store", value),
             AddOption::AddWorkspace => args.push("--workspace".into()),
             AddOption::Locked => args.push("--locked".into()),
+            AddOption::Offline => args.push("--offline".into()),
             AddOption::Frozen => args.push("--frozen".into()),
         }));
     }
@@ -124,6 +125,7 @@ impl<'a> EditReceipt<'a> {
             UpdateOption::Setting(value) => pair(args, "--set", value),
             UpdateOption::PackageStore(value) => pair(args, "--package-store", value),
             UpdateOption::Locked => args.push("--locked".into()),
+            UpdateOption::Offline => args.push("--offline".into()),
             UpdateOption::Frozen => args.push("--frozen".into()),
         }));
     }

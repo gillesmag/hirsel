@@ -259,7 +259,7 @@ impl PackageStore {
         receive: impl FnMut(usize) -> io::Result<()>,
     ) -> Result<(Library, String), Box<dyn std::error::Error + Send + Sync>> {
         if self.transport.is_offline() {
-            return Err("--frozen does not fetch".into());
+            return Err("--offline does not fetch".into());
         }
         let carrier = self.registry(&frame.carrier.name, Some(frame.origin))?;
         let routed;
@@ -562,7 +562,7 @@ pub fn fetch_https(
     receive: &mut dyn FnMut(usize) -> Result<(), String>,
     who: &str,
 ) -> Result<(PackageArchive, usize), String> {
-    let agent = transport.agent().ok_or("--frozen does not fetch")?;
+    let agent = transport.agent().ok_or("--offline does not fetch")?;
     let mut response = agent
         .get(url)
         .config()
@@ -657,7 +657,7 @@ impl PackageStore {
         fetched: &mut BTreeSet<String>,
     ) -> Result<(PackageArchive, Option<FileId>), Box<dyn std::error::Error>> {
         if self.transport.is_offline() {
-            return Err("--frozen does not fetch".into());
+            return Err("--offline does not fetch".into());
         }
         let spelling = source.to_string();
         let (archive, identity) = match source {

@@ -871,7 +871,7 @@ fetched `C` whose minimum differs from its row refuses as `fetch mismatch`. A lo
 performs no selection and refuses an unsatisfied minimum from `C` alone.
 Report advisories with OSV IDs. Audit checks the effective graph and reports current statuses
 and advisories for affected roots, exiting nonzero on a retired, taken-down or affected
-unwithdrawn advisory pin (exit 2). A frozen audit can use an already complete, fresh verified replay
+unwithdrawn advisory pin (exit 2). An offline audit can use an already complete, fresh verified replay
 or must refuse before opening a socket. A locked build never performs named selection.
 
 Automatic selection requires verified age at least [`host.registry.min_age_s`](../launch-settings.md#host-registry-min-age-s). For age evidence verify the
@@ -896,7 +896,7 @@ Build/fetch of registry roots uses one `GET /c/<64hex>.zst` per missing root. Us
 Phase 0 pooled HTTP/1.1 agent with [`host.registry.fetch_workers`](../launch-settings.md#host-registry-fetch-workers) and the per-read timeout [`host.registry.worker_silence`](../launch-settings.md#host-registry-worker-silence), incremental bounded Zstd, framed
 streaming root hash and sharded `xx/<62hex>` store. Verify root, identity and canonical C
 before installing. Walk actual selected children. An unlogged exact child's bytes can be
-served by its registry carrier without conferring release history on it. Frozen uses the
+served by its registry carrier without conferring release history on it. Offline uses the
 existing request-scoped transport permission, including resident requests. Reuse immutable
 tiles, authenticated replay prefixes, unchanged frames and undamaged local entries. The G3
 target is a cold 30-package fetch in ≤1.0 s and ≤2.2 MB transferred. G4 is a one-package

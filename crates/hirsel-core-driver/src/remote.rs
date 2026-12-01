@@ -235,7 +235,8 @@ pub struct Remote {
     /// The builders whose package images this host uses (`trusted_checkers`).
     checkers: Vec<Builder>,
     signer: Option<Signer>,
-    agent: ureq::Agent,
+    /// The HTTP client; an offline request's `file://` endpoint has none.
+    agent: Option<ureq::Agent>,
     policy: Policy,
     /// The builders whose records this session used.
     used: Mutex<BTreeSet<ContentHash>>,
@@ -358,7 +359,10 @@ impl Remote {
         transport: &Transport,
         cli: Assignments,
     ) -> Result<Option<Self>, String> {
-        if transport.is_offline() {
+        // An offline request opens a `file://` endpoint, which makes no connection, and skips an
+        // HTTP one as if none were configured.
+        if transport.is_offline() && portable::directory(config.url.trim_end_matches('/')).is_none()
+        {
             return Ok(None);
         }
         let policy = Policy::resolve(&config, cli)?;
@@ -394,7 +398,7 @@ impl Remote {
                 "cache.remote url `{url}` requires HTTP(S) or file:///absolute/path"
             ));
         }
-        let agent = transport.agent().expect("online transport").clone();
+        let agent = transport.agent().cloned();
         let slots = Arc::new(Slots {
             limit: policy.requests,
             busy: Mutex::new(0),
@@ -618,7 +622,7 @@ impl Remote {
         }
         let slot = self.slots.take();
         let get = self
-            .request(self.agent.get(format!("{}/{path}", self.url)))
+            .request(self.http().get(format!("{}/{path}", self.url)))
             .call();
         match Answer::of(get) {
             (Answer::Status(200), response) => response.map(|response| (slot, response)),
@@ -696,6 +700,11 @@ impl Remote {
                 }
             }
         })
+    }
+
+    /// The HTTP client; only an HTTP endpoint's paths reach it.
+    fn http(&self) -> &ureq::Agent {
+        self.agent.as_ref().expect("an HTTP endpoint has an agent")
     }
 
     fn down(&self) -> bool {

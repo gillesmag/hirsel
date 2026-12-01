@@ -188,7 +188,7 @@ pub(in super::super) fn parity(request: Request<ComputeParityOption>) -> Result<
     let workspace = Workspace::discover(dir)?;
     let state = super::declared_state(state, workspace.as_ref())?;
     let (mut request, package, profile, pending_lock) =
-        prepare(dir, workspace, None, None, None, Mode::Update, false)?;
+        prepare(dir, workspace, None, None, None, Mode::UPDATE, false)?;
     request.capture_sources()?;
     let state = super::resolve_state(state, &request)?;
     if let Some((lock, workspace)) = pending_lock {

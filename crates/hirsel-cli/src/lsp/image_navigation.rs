@@ -60,7 +60,7 @@ fn image_definition_requires_available_source() {
     let text = "fn probe() -> u64 { lib.answer() }";
     write(&path, text);
     write(&app.join("hirsel.hcfg"), &manifest("local/app", "main"));
-    let mode = Mode::Frozen;
+    let mode = Mode::FROZEN;
     let workspace = Workspace::discover_for(&app, false).unwrap().unwrap();
     let resolved = Resolution::resolve(
         workspace,

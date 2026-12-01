@@ -217,7 +217,7 @@ impl<'a> Client<'a> {
         if self.transport.is_offline() {
             let (head, _) = log
                 .saved()?
-                .ok_or("--frozen needs a verified release checkpoint")?;
+                .ok_or("--offline needs a verified release checkpoint")?;
             head.check_fresh(now)?;
             return Ok(head);
         }
@@ -373,7 +373,7 @@ impl<'a> Client<'a> {
         if self.transport.is_offline() {
             replay
                 .checkpoint()
-                .ok_or("--frozen needs a verified status replay")?
+                .ok_or("--offline needs a verified status replay")?
                 .check_fresh(now)?;
             return Ok(replay);
         }
@@ -517,7 +517,7 @@ impl<'a> Client<'a> {
         let agent = self
             .transport
             .registry_agent(self.routes.policy.workers)
-            .ok_or("--frozen does not fetch")?;
+            .ok_or("--offline does not fetch")?;
         let url = format!("{}/{path}", self.route.origin());
         let response = agent
             .get(&url)

@@ -285,6 +285,7 @@ impl CompilerFlags {
                 | Opt::InspectStd
                 | Opt::Interface
                 | Opt::Locked
+                | Opt::Offline
                 | Opt::PackageStore(_)
                 | Opt::ProfKernel
                 | Opt::ProfMem(_)

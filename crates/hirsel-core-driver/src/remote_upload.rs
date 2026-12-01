@@ -337,7 +337,7 @@ impl Remote {
         }
         let _slot = self.slots.take();
         let head = self
-            .request(self.agent.head(format!("{}/{path}", self.url)))
+            .request(self.http().head(format!("{}/{path}", self.url)))
             .call();
         match Answer::of(head) {
             (Answer::Status(status), _) => status == 200,
@@ -355,7 +355,7 @@ impl Remote {
         }
         let _slot = self.slots.take();
         let put = self
-            .request(self.agent.put(format!("{}/{path}", self.url)))
+            .request(self.http().put(format!("{}/{path}", self.url)))
             .header("Content-Length", len.to_string())
             .send(body);
         match Answer::of(put) {

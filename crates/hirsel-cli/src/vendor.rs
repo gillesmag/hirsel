@@ -125,9 +125,9 @@ pub(crate) fn run(request: Request<VendorOption>) -> Result<i32, Failure> {
             let workspace = Workspace::discover_for(directory, false)?
                 .ok_or_else(|| format!("{} has no workspace manifest", directory.display()))?;
             let store =
-                PackageStore::with_transport(store.map(Into::into), Mode::Frozen.transport())?;
+                PackageStore::with_transport(store.map(Into::into), Mode::FROZEN.transport())?;
             let resolution = Resolution::resolve(workspace, store, true)?;
-            Lock::compare(&resolution, Mode::Frozen)?;
+            Lock::compare(&resolution, Mode::FROZEN)?;
             match (output, archive) {
                 (Some(output), None) => directory_store(&resolution, Path::new(&output))?,
                 (None, Some(archive)) => {
@@ -188,7 +188,7 @@ fn materialize(
     let io = |error: std::io::Error| error.to_string();
     let stage = tempfile::tempdir_in(parent).map_err(io)?;
     let store =
-        PackageStore::with_transport(Some(stage.path().to_owned()), Mode::Frozen.transport())?;
+        PackageStore::with_transport(Some(stage.path().to_owned()), Mode::FROZEN.transport())?;
     for (root, library) in libraries {
         store.install_entry(*root, &library.encoded).map_err(io)?;
     }

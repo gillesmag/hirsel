@@ -31,6 +31,7 @@ pub(super) fn sdk(request: Request<hirsel_cli_args::SdkOption>) -> Result<(), Er
             S::Store(v) => Opt::Store(v),
             S::PackageStore(v) => Opt::PackageStore(v),
             S::Locked => Opt::Locked,
+            S::Offline => Opt::Offline,
             S::Frozen => Opt::Frozen,
             S::Release => Opt::Release,
             S::SourceStd => Opt::SourceStd,
@@ -45,7 +46,7 @@ pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> 
     let diagnostic_paths = DiagnosticPaths::from_env(false)?;
     let (mut roots, mut state) = (Vec::new(), None);
     let (mut output, mut libraries, mut store, mut packages) = (None, None, None, None);
-    let mut mode = Mode::Update;
+    let (mut locked, mut offline, mut frozen) = (false, false, false);
     let mut source = false;
     for opt in options {
         match opt {
@@ -58,14 +59,15 @@ pub(super) fn build(directory: Option<String>, options: Vec<Opt>, sdk: bool) -> 
             Opt::Libraries(v) => libraries = Some(PathBuf::from(v)),
             Opt::Store(v) => store = Some(PathBuf::from(v)),
             Opt::PackageStore(v) => packages = Some(PathBuf::from(v)),
-            Opt::Locked if mode != Mode::Frozen => mode = Mode::Locked,
-            Opt::Locked => {}
-            Opt::Frozen => mode = Mode::Frozen,
+            Opt::Locked => locked = true,
+            Opt::Offline => offline = true,
+            Opt::Frozen => frozen = true,
             Opt::Entry(value) => roots.push(value),
             Opt::ComputeState(value) => state = Some(value),
             other => return Err(format!("unsupported compute build option {other:?}").into()),
         }
     }
+    let mode = Mode::of_flags(locked, offline, frozen);
     let output = match output {
         Some(path) => path,
         None if sdk => return Err("sdk ts requires --output DIR".into()),
@@ -199,7 +201,7 @@ fn prepare(
         let resolution = Resolution::resolve(
             workspace,
             PackageStore::with_transport(packages, mode.transport())?,
-            mode == Mode::Frozen,
+            mode.offline,
         )?;
         let lock = Lock::compare(&resolution, mode)?;
         let app = resolution.package_dir(

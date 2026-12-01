@@ -328,7 +328,7 @@ refusal stops it:
    the decoded package at the root the edge reaches, P or the selected root, must be
    `name@major`, whether it came from the store, an archive's head or another of its entries,
    and however many edges reached it first; otherwise the edge is refused as
-   `fetched identity`. Under `--frozen` steps 2 and 3 never run: the first pending root that
+   `fetched identity`. Under `--offline` (and so `--frozen`) steps 2 and 3 never run: the first pending root that
    the store cannot open is refused.
 4. **Binding.** Bind each `name@major` once. Builds never solve: every identity's root is
    fixed by the manifests alone, and this step only checks it.
@@ -512,7 +512,7 @@ The only entry name for P is `xx/<62 hex>`, splitting its lower-case hex after
 the first two digits. Its bytes are the decompressed `C`. A reader sees a whole
 entry or none. Installing an undamaged entry already present writes nothing.
 On each open, verify the hash against the name and decode under §1. Treat a hash
-or decoding failure as damage. A fetch may replace it. A frozen request reports
+or decoding failure as damage. A fetch may replace it. An offline request reports
 damage separately from absence.
 
 **Commit records.** The store answers a root that a `git` source declares only for
@@ -753,7 +753,7 @@ refusal anywhere, the outer root included, keeps nothing. The package count limi
 applies to the entire bundle. The nested fetch count and received byte limits
 include the outer fetch and every fetch it causes. Refuse the first excess fetch
 as `fetch count` or the first excess byte as `over the limit of <received byte limit> received`. Fetch a given (`git`, `rev`) only once per command,
-including when used for multiple directories. Under `--frozen` use §8.
+including when used for multiple directories. Under `--offline` use §8.
 
 A git dependency chooses hosts its consumers contact: the `url` and `git` declarations in its
 snapshot are fetched on a cold store, during `add`, `fetch`, `--locked` and plain builds,
@@ -861,8 +861,8 @@ root is a function of its locator: a warm store and an empty one give the same
 root or the same refusal. A store entry answers a Git binding only with the
 commit record of its `git`, `rev` and `dir` (section 7). After an edit of `rev` or
 `dir` that leaves `root` as it was, every command fetches the new commit and
-refuses as `fetch mismatch` unless it packs to the pinned root, `--frozen`
-refuses as `frozen, absent`, and `hirsel update <alias>` binds the new commit's
+refuses as `fetch mismatch` unless it packs to the pinned root, `--offline`
+refuses as `offline, absent`, and `hirsel update <alias>` binds the new commit's
 root. Beyond commit records the store retains verified `C` only. Another command needing the commit for a different `dir`
 must fetch it again if its required content is missing.
 
@@ -1004,20 +1004,33 @@ was given> has none` (or `--frozen`), and never fall back to the directory conve
 like `check`, honour the flags and the package store, and `sdk` passes them on to the build it
 runs.
 
+Three flags set a request's mode, with Cargo's meaning. They combine freely, in any order:
+
+| Flags | Network | Lock |
+|---|---|---|
+| none | allowed | written when the derived lock differs |
+| `--locked` | allowed | must exist and be current; never written |
+| `--offline` | none | written when the derived lock differs |
+| `--frozen`, or `--locked --offline` | none | must exist and be current; never written |
+
 **`--locked`.** Any of those commands refuses a missing or stale lock and writes nothing. It
 may still fetch pinned content that the store lacks, because a fetch only fills the store with
 verified bytes the manifests already pin.
 
-**`--frozen`.** This is `--locked`, and it also refuses to fetch. Every published root of the
-closure must already be in the store, undamaged, with the commit record of its declared `git`
-source if it has one. The refusal comes in resolution step 3,
-before any source is touched, so a `--frozen` command never opens a URL, an archive path or a
-git repository.
+**`--offline`.** The request refuses to fetch. Every published root of the closure must
+already be in the store, undamaged, with the commit record of its declared `git` source if it
+has one. The refusal comes in resolution step 3, before any source is touched, so an offline
+command never opens a URL, an archive path or a git repository. Without `--locked` it still
+writes a derived lock that differs, as in update mode.
 
-A frozen request makes zero network connections and zero DNS queries. This
-includes remote cache reads, offers and background uploads. The guarantee holds
-for one-shot builds and for work performed on the request's behalf by a resident
-compiler, including while that compiler serves ordinary requests.
+An offline request makes zero network connections and zero DNS queries. This includes HTTP
+remote cache reads, offers and background uploads; a `file://` remote cache makes no
+connection and stays in use ([CLI, portable compilation cache](cli.md#portable-compilation-cache)).
+The guarantee holds for one-shot builds and for work performed on the request's behalf by a
+resident compiler, including while that compiler serves ordinary requests.
+
+**`--frozen`.** This is exactly `--locked --offline`, and has no other meaning. A refusal names
+`--frozen` whenever the request is both locked and offline, however it was spelled.
 
 ## 9. Diagnostics
 
@@ -1088,8 +1101,8 @@ Roots are always written in full.
 | two roots for one version | `hirsel: <id> <version> is two roots:` then `  <path> = sha256:<A>` and `  <path> = sha256:<B>`, in path order |
 | missing lock | `hirsel: hirsel.lock is missing under --locked; run hirsel lock` (or `--frozen`) |
 | stale lock | `hirsel: hirsel.lock is stale under --locked:` (or `--frozen`) then the change lines of section 8 |
-| frozen, absent | `hirsel: <id> sha256:<P> is not in the package store, and --frozen does not fetch (source <source>)` |
-| frozen, damaged | `hirsel: <id> sha256:<P> is damaged in the package store, and --frozen does not fetch (source <source>)` |
+| offline, absent | `hirsel: <id> sha256:<P> is not in the package store, and --offline does not fetch (source <source>)` |
+| offline, damaged | `hirsel: <id> sha256:<P> is damaged in the package store, and --offline does not fetch (source <source>)` |
 | bad compressed entry | `hirsel: <id>: <source> is not a package archive: bad compressed entry <i>: <rule>`, the rule one of `not one Zstandard frame`, `no content size`, `content size <n> over <content byte limit>`, `window <n> over <window limit>`, `needs a dictionary`, `checksum mismatch`, `inflates to <n> bytes, not <m>`, `entries inflate past <archive byte limit>` (section 7) |
 | pack, local | `hirsel: <manifest>: <name> is a local name and is never packed; give it a scoped name to publish it` |
 | pack, displaced edge | `hirsel: pack: <binder> binds <id> sha256:<P> exactly, but this workspace builds it with sha256:<Q>; republish <binder> against sha256:<Q> or select sha256:<P>` |
@@ -1417,7 +1430,7 @@ packages between a Git revision and the working tree (section 12).
 Inspect a dependency by its alias from the package that declares it.
 An archive supplies its head package and verified dependency closure.
 
-`--locked`, `--frozen` and `--package-store DIR` apply to `check`, `build`, `publish`, `run`,
+`--locked`, `--offline`, `--frozen` and `--package-store DIR` apply to `check`, `build`, `publish`, `run`,
 `test`, `inspect`, `replay`, `sdk`, `lock`, `fetch`, `pack` and `audit`, when the command is given a
 package directory. Section 8 defines lock checking and input-mode refusals.
 Executable recipes follow [Launch](launch.md#release-recipe-and-host-assembly).
@@ -1442,7 +1455,7 @@ root the archive must have (`Root::of` its head bytes, section 1), or the root t
 must pack to, and applies only to the URL, archive, `git+https://` and `github:` forms: it is
 a second witness for first use. `--plan` does
 everything before publication; verified archives may still enter the store. `--json` prints one
-object. `--locked` and `--frozen` refuse.
+object. `--locked` and `--frozen` refuse; under `--offline` add fetches nothing.
 
 **Which manifest.** Use the nearest package manifest walking up from the working
 directory. At a virtual workspace root require `--workspace`. For a registry
@@ -1668,7 +1681,7 @@ Only `update` writes selections. Use the same workspace transaction as `add`.
 
 `update` never edits an `authority` list, never adds or removes a dependency row, and never
 crosses a major: a new major is a new identity, which `add` binds. `--locked` and `--frozen`
-refuse. Update uses the same operator receipt and exit codes as add.
+refuse; under `--offline` update fetches nothing. Update uses the same operator receipt and exit codes as add.
 
 ### Auditing dependencies
 
@@ -1715,7 +1728,7 @@ give the input bytes and expected results. Each law links to its fixture owner.
 | L1 | §5 | [Diamond refusal, equal roots and distinct majors][test_run_native] |
 | L1b | §5 | [Floor selection and version collisions][laws_selection] |
 | L2 | §8 | [Stale locks, including transitive changes][test_run_native] |
-| L3 | §8 | [Absent and damaged content under locked and frozen modes][test_run_native] |
+| L3 | §8 | [Absent and damaged content under locked and offline modes][test_run_native] |
 | L4 | §1 | [Member source link containment][package_command_laws] |
 | L5 | §1 | [Test-only files in a library module][package_command_laws] |
 | L6 | §7 | [Self-contained archive closure and atomic refusal][test_run_native] |

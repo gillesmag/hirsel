@@ -572,7 +572,7 @@ fn package_l3_frozen_does_not_open_an_archive() {
     PackageLaw::pass(law.with_store(&["lock", "app"], "fixtures"));
     let refusal = |status: &str, source: &str| {
         format!(
-            "fixture.test/json@1 {PACKAGE_X} {status} the package store, and --frozen does not fetch (source {source})"
+            "fixture.test/json@1 {PACKAGE_X} {status} the package store, and --offline does not fetch (source {source})"
         )
     };
     PackageLaw::refuse(

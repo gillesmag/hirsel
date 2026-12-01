@@ -201,7 +201,7 @@ fn plan(
             let old = match side(
                 before,
                 "old",
-                PackageInput::Discover(Mode::Update, stores()),
+                PackageInput::Discover(Mode::UPDATE, stores()),
             )? {
                 Ok(path) => path,
                 Err(Outcome::Exit(exit)) => {

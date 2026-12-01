@@ -318,7 +318,7 @@ impl Registry {
             let release = release.map_err(boxed)?;
             if release.is_preview() && self.store.transport.is_offline() {
                 return Err(
-                    "--frozen cannot verify checkpoint freshness for preview (quorum 0)".into(),
+                    "--offline cannot verify checkpoint freshness for preview (quorum 0)".into(),
                 );
             }
             let statuses = statuses.map_err(boxed)?;

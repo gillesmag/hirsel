@@ -5,7 +5,7 @@ use hirsel_core_driver::reachability::authority::card::{
     Card, Cards, Reached, carried_names, names,
 };
 use hirsel_core_driver::{CheckRequest, Driver};
-use hirsel_pkg::package_lock::make_rows;
+use hirsel_pkg::package_lock::{Lock, Mode, make_rows};
 use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::package_workspace::Workspace;
@@ -288,12 +288,15 @@ fn card_json(card: &Card) -> serde_json::Value {
 /// The cards of the workspace's own packages at `directory`, and the rows they exceed.
 fn member_cards(
     directory: &Path,
-    frozen: bool,
+    mode: Mode,
     store: PackageStore,
 ) -> Result<(BTreeMap<Id, Card>, Vec<String>), Failure> {
     let workspace =
         Workspace::discover_for(directory, false)?.ok_or("audit requires a package manifest")?;
-    let resolution = Resolution::resolve(workspace, store, frozen)?;
+    let resolution = Resolution::resolve(workspace, store, mode.offline)?;
+    if mode.locked {
+        Lock::compare(&resolution, mode)?;
+    }
     let mut checked = check(&resolution, resolution.workspace.member.as_ref())?;
     let cards = resolution
         .workspace
@@ -310,15 +313,23 @@ fn since(
     directory: &Path,
     revision: &str,
     json: bool,
-    frozen: bool,
+    mode: Mode,
     store: impl Fn() -> Result<PackageStore, Failure>,
 ) -> Result<i32, Failure> {
     let package = directory.canonicalize()?;
-    let (head, exceeded) = member_cards(&package, frozen, store()?)?;
+    let (head, exceeded) = member_cards(&package, mode, store()?)?;
     let captured = crate::revision::Captured::of(&package, revision)
         .map_err(|error| format!("cannot read revision {revision}: {error}"))?;
-    let (base, _) = member_cards(&captured.place(&package)?, frozen, store()?)
-        .map_err(|error| format!("cannot audit revision {revision}: {error}"))?;
+    let (base, _) = member_cards(
+        &captured.place(&package)?,
+        // The revision's own lock is history: it is never refused as stale.
+        Mode {
+            locked: false,
+            ..mode
+        },
+        store()?,
+    )
+    .map_err(|error| format!("cannot audit revision {revision}: {error}"))?;
     let gone = Card::default();
     let mut refused = !exceeded.is_empty();
     let mut packages = Vec::new();
@@ -393,6 +404,16 @@ fn print_card(card: &Card) {
     println!("  verdict: {verdict}");
 }
 
+/// The package mode `audit`'s `--locked`, `--offline` and `--frozen` give.
+pub(crate) fn mode(options: &[AuditOption]) -> Mode {
+    let flag = |flag| options.contains(&flag);
+    Mode::of_flags(
+        flag(AuditOption::Locked),
+        flag(AuditOption::Offline),
+        flag(AuditOption::Frozen),
+    )
+}
+
 pub(crate) fn run(request: Request<AuditOption>) -> Result<i32, Failure> {
     let directory = request
         .positional
@@ -409,12 +430,7 @@ pub(crate) fn run(request: Request<AuditOption>) -> Result<i32, Failure> {
     let json = request.options.contains(&AuditOption::Json);
     let workspace =
         Workspace::discover_for(directory, false)?.ok_or("audit requires a package manifest")?;
-    let frozen = request.options.contains(&AuditOption::Frozen);
-    let mode = if frozen {
-        hirsel_pkg::package_lock::Mode::Frozen
-    } else {
-        hirsel_pkg::package_lock::Mode::Update
-    };
+    let mode = mode(&request.options);
     let open = || -> Result<PackageStore, Failure> {
         let mut settings = crate::launch_settings::Assignments::default();
         for option in &request.options {
@@ -431,11 +447,14 @@ pub(crate) fn run(request: Request<AuditOption>) -> Result<i32, Failure> {
         AuditOption::AuditSince(revision) => Some(revision),
         _ => None,
     }) {
-        return since(directory, revision, json, frozen, open);
+        return since(directory, revision, json, mode, open);
     }
     let store = open()?;
     let mut registry = hirsel_pkg::registry_select::Registry::new(&store)?;
-    let resolution = Resolution::resolve(workspace, store, frozen)?;
+    let resolution = Resolution::resolve(workspace, store, mode.offline)?;
+    if mode.locked {
+        Lock::compare(&resolution, mode)?;
+    }
     let selected = resolution.workspace.member.as_ref();
     let findings = registry.graph(&resolution, selected)?;
     let affected = findings

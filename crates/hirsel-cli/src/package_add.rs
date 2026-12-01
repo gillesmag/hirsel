@@ -272,7 +272,7 @@ fn settle(
     let resolved =
         Resolution::resolve_cached(actual, store, false, libraries, &mut report.fetched)?;
     let prior = Lock::capture(&resolved.workspace)?;
-    let lock = Lock::compare_captured(&resolved, Mode::Update, prior.as_ref())?;
+    let lock = Lock::compare_captured(&resolved, Mode::UPDATE, prior.as_ref())?;
     if let Some(planned) = planned_lock
         && lock
             .pending()
@@ -863,7 +863,7 @@ fn add(
         }
         checked = Some(audit);
     }
-    let lock = Lock::compare_captured(&trial, Mode::Update, old_lock.as_ref())?;
+    let lock = Lock::compare_captured(&trial, Mode::UPDATE, old_lock.as_ref())?;
     let baseline = workspace
         .with_manifests(cwd, &[], false)?
         .and_then(|before| {

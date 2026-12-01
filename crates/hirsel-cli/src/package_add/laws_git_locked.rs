@@ -177,7 +177,7 @@ fn l34_locked_builds_use_the_commit() {
     empty(&law, "s");
     PackageLaw::refuse(
         server.run(&law, &["check", "app", "--frozen"], "s"),
-        "fixture.test/wrap@1 sha256:0964d488f67621104362224e048ed22ec94fe5de0831cf86df2606037a591494 is not in the package store, and --frozen does not fetch (source git:https://alpha.test/r1#10db31da08f6c22e51d217d4502d215ca1b54582/wrap)",
+        "fixture.test/wrap@1 sha256:0964d488f67621104362224e048ed22ec94fe5de0831cf86df2606037a591494 is not in the package store, and --offline does not fetch (source git:https://alpha.test/r1#10db31da08f6c22e51d217d4502d215ca1b54582/wrap)",
     );
     assert_eq!(server.log(), Vec::<String>::new());
 
@@ -239,7 +239,7 @@ fn l34_locked_builds_use_the_commit() {
 /// that holds the old root, so `lock`, `lock --locked` and `check` pass and build the old
 /// commit where an empty store refuses; and an update that cannot take the new commit's root.
 /// oracle: C1 and C2 from Git 2.43.0, W and W2 from section 6; the refusals are section 9's
-/// `fetch mismatch` and `frozen, absent` rows written by hand.
+/// `fetch mismatch` and `offline, absent` rows written by hand.
 #[test]
 fn l54_warm_and_cold_stores_agree() {
     let law = PackageLaw::new();
@@ -282,7 +282,7 @@ fn l54_warm_and_cold_stores_agree() {
         PackageLaw::refuse(
             server.run(&law, &["check", "app", "--frozen"], store),
             &format!(
-                "fixture.test/wrap@1 {PACKAGE_W} is not in the package store, and --frozen does not fetch (source {source})"
+                "fixture.test/wrap@1 {PACKAGE_W} is not in the package store, and --offline does not fetch (source {source})"
             ),
         );
     }

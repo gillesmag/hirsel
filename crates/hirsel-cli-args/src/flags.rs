@@ -40,8 +40,9 @@ flags! {
     WorkingDirectory ["-C"] "DIR" => "Resolve the cache workspace from this directory.";
     MaxBytes ["--max-bytes"] "N" => "Bound the complete transfer in bytes.";
     ClosureMaxPackages ["--max-packages"] "N" => "Bound the number of libraries, including the head.";
-    Locked ["--locked"] => "Require a current workspace lock.";
-    Frozen ["--frozen"] => "Require a current workspace lock, use only the package store and disable compiler network access.";
+    Locked ["--locked"] => "Require a current workspace lock and write none.";
+    Offline ["--offline"] => "Make no network connection: use only the package store, and only file:// remote caches.";
+    Frozen ["--frozen"] => "Same as --locked --offline.";
     Interface ["--interface"] => "Print public declarations.";
     InspectModule ["--module"] "MODULE" => "Restrict --interface to declarations in MODULE (for example json or sim/fs).";
     InspectFilter ["--filter"] "TEXT" => "Restrict --interface to declarations whose path, signature or doc contains TEXT.";

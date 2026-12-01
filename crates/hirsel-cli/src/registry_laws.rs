@@ -665,7 +665,7 @@ fn builds(server: &Server, dir: &Path, target: Root, child: Root, target_c: &[u8
             assert_eq!(status, Some(code), "{error}");
             assert_eq!(error.contains("hirsel-request-phases"), resident, "{error}");
             if code != 0 {
-                assert!(error.contains("--frozen does not fetch"), "{error}");
+                assert!(error.contains("--offline does not fetch"), "{error}");
             }
             assert_eq!(
                 server.take(),
