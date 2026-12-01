@@ -9,8 +9,8 @@ pub type Challenge: codec + send {
     challenge: String
 }
 
-type Purpose: codec = Oidc(String, String) | Enroll(String, String, Bytes, u64) | Assert(String,
-    String)
+type Purpose: codec = Oidc(String, String) | OAuth2(Client) | Enroll(String, String, Bytes, u64)
+    | Assert(String, String)
 
 type Ceremony: codec {
     origin: store.StoreId,

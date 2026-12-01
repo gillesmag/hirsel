@@ -5,7 +5,7 @@ pub type Scope: codec + key + send {
 }
 
 // The token's own end, distinct from the Session's expiry, which rides unmodified.
-type Grant: codec {
+type ScopedGrant: codec {
     scope: Scope,
     issued_at_ms: u64,
     expires_at_ms: u64,
@@ -29,9 +29,9 @@ pub fn mint_scoped(signer: std.jwt.Signer, alg: std.jwt.Alg, scope: Scope, sessi
         session.id == "" || list.len(session.subject) == 0 {
         return Error(Rejected)
     }
-    let grant = Grant(scope: clone(scope), issued_at_ms: now_ms, expires_at_ms: end, session: clone(
-        session))
-    let codec: std.codec.Codec[Grant] = std.codec.of()
+    let grant = ScopedGrant(scope: clone(scope), issued_at_ms: now_ms, expires_at_ms: end,
+        session: clone(session))
+    let codec: std.codec.Codec[ScopedGrant] = std.codec.of()
     let mut payload: Bytes = list.new()
     std.codec.encode(codec, mut payload, grant) ?=> |_| Rejected
     let mut header = string.from("{\"typ\":\"hirsel-scope-v1\",\"alg\":\"")
@@ -65,7 +65,7 @@ pub fn verify_scoped(token: String, key: std.jwt.Key, alg: std.jwt.Alg, scope: S
     if verified.header.typ != Some("hirsel-scope-v1") || !scope_valid(scope) {
         return Error(Rejected)
     }
-    let codec: std.codec.Codec[Grant] = std.codec.of()
+    let codec: std.codec.Codec[ScopedGrant] = std.codec.of()
     let grant = std.codec.decode(codec, verified.payload) ?=> |_| Rejected
     let end = grant.expires_at_ms
     if grant.scope != scope || !permitted_lifetime(grant.issued_at_ms, end) || now_ms <
@@ -73,7 +73,7 @@ pub fn verify_scoped(token: String, key: std.jwt.Key, alg: std.jwt.Alg, scope: S
         grant.session.id == "" || list.len(grant.session.subject) == 0 {
         return Error(Rejected)
     }
-    let Grant(scope: _, issued_at_ms: _, expires_at_ms: _, session: take active) = take grant
+    let ScopedGrant(scope: _, issued_at_ms: _, expires_at_ms: _, session: take active) = take grant
     Ok(Scoped(scope: clone(scope), expires_at_ms: end, session: take active))
 }
 

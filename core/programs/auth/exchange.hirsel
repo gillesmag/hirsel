@@ -1,15 +1,89 @@
-fn token_response(s: String, mut cursor: std.json.Cursor) -> Result[Option[String],
+/// An RFC 6749 §5.2 `error` code. A code outside §5.2 is `Unrecognized`.
+pub type ErrorCode: codec + send = InvalidRequest | InvalidClient | InvalidGrant
+    | UnauthorizedClient | UnsupportedGrantType | InvalidScope | Unrecognized
+
+/// `Provider` carries the token endpoint's §5.2 error. `Local` is a refusal
+/// before or after the call (`Rejected`) or a Store or transport failure
+/// (`Unavailable`).
+pub type OAuth2Error: codec + send = Provider(ErrorCode) | Local(Error)
+
+/// One RFC 6749 §5.1 token response, every field read once.
+type Reply {
+    access_token: Option[String],
+    token_type: Option[String],
+    expires_in: Option[u64],
+    refresh_token: Option[String],
+    scope: Option[String],
+    id_token: Option[String]
+}
+
+fn read_text(s: String, mut c: std.json.Cursor) -> Result[String, std.json.Error] {
+    let mut decoded = string.new()
+    std.json.read_string(mut decoded, s, mut c)?
+    Ok(take decoded)
+}
+
+fn text_once(mut slot: Option[String], s: String, mut c: std.json.Cursor) -> Result[(),
     std.json.Error] {
-    let seed: Option[String] = None
+    if slot != None {
+        return Error(Syntax(0))
+    }
+    slot = std.json.read_option(s, mut c, read_text)?
+    Ok(())
+}
+
+fn token_response(s: String, mut cursor: std.json.Cursor) -> Result[Reply, std.json.Error] {
+    let seed = Reply(access_token: None, token_type: None, expires_in: None, refresh_token: None,
+        scope: None, id_token: None)
     std.json.record_of(s, mut cursor, take seed, fn(k: String, text: String, mut v: std.json.Cursor,
-        mut token: Option[String]) -> Result[(), std.json.Error] {
-        if k == "id_token" {
-            if token != None {
+        mut out: Reply) -> Result[(), std.json.Error] {
+        if k == "access_token" {
+            text_once(mut out.access_token, text, mut v)?
+        } else if k == "token_type" {
+            text_once(mut out.token_type, text, mut v)?
+        } else if k == "refresh_token" {
+            text_once(mut out.refresh_token, text, mut v)?
+        } else if k == "scope" {
+            text_once(mut out.scope, text, mut v)?
+        } else if k == "id_token" {
+            text_once(mut out.id_token, text, mut v)?
+        } else if k == "expires_in" {
+            if let Some(_) = out.expires_in {
                 return Error(Syntax(0))
             }
-            let mut decoded = string.new()
-            std.json.read_string(mut decoded, text, mut v)?
-            token = Some(take decoded)
+            out.expires_in = std.json.read_option(text, mut v, std.json.read_u64)?
+        } else {
+            std.json.skip_value(text, mut v)?
+        }
+        Ok(())
+    })
+}
+
+fn error_response(s: String, mut cursor: std.json.Cursor) -> Result[Option[ErrorCode],
+    std.json.Error] {
+    let seed: Option[ErrorCode] = None
+    std.json.record_of(s, mut cursor, take seed, fn(k: String, text: String, mut v: std.json.Cursor,
+        mut out: Option[ErrorCode]) -> Result[(), std.json.Error] {
+        if k == "error" {
+            if let Some(_) = out {
+                return Error(Syntax(0))
+            }
+            let word = read_text(text, mut v)?
+            out = Some(if word == "invalid_request" {
+                InvalidRequest
+            } else if word == "invalid_client" {
+                InvalidClient
+            } else if word == "invalid_grant" {
+                InvalidGrant
+            } else if word == "unauthorized_client" {
+                UnauthorizedClient
+            } else if word == "unsupported_grant_type" {
+                UnsupportedGrantType
+            } else if word == "invalid_scope" {
+                InvalidScope
+            } else {
+                Unrecognized
+            })
         } else {
             std.json.skip_value(text, mut v)?
         }
@@ -37,8 +111,115 @@ fn tls_send_use(url: String) -> Result[String, Error] {
     Ok(take uses)
 }
 
-/// Reads the issuing Store before disclosing the code. The pool never follows
-/// redirects and sends the code and PKCE verifier only as protected TLS segments.
+/// A token request body: public pairs as plain segments, credentials as
+/// sealed segments the pool writes only into protected TLS records.
+type Form: send {
+    writer: std.uri.FormWriter,
+    open: Bytes,
+    segments: List[std.http_client.Segment],
+    uses: String
+}
+
+fn form_pair(mut f: Form, key: Bytes, value: Bytes) {
+    std.uri.write_form_pair(mut f.writer, mut f.open, key, value)
+}
+
+fn form_close(mut f: Form, key: Bytes) {
+    std.uri.write_form_pair(mut f.writer, mut f.open, key, b"")
+    let open = replace(mut f.open, list.new())
+    list.push(mut f.segments, Plain(take open))
+}
+
+fn form_secret(mut f: Form, key: Bytes, value: String) -> Result[(), Error] {
+    let sealed = secret.seal(clone(string.as_bytes(value)), f.uses) ?=> |_| Rejected
+    form_close(mut f, key)
+    list.push(mut f.segments, Sealed(take sealed, Form))
+    Ok(())
+}
+
+/// RFC 6749 §2.3.1 `client_secret` in the body. The Secret must already allow
+/// `tls_send` to the token endpoint's name; its bytes reach only that stream.
+fn form_client(mut f: Form, client_secret: Option[Secret]) -> Result[(), Error] {
+    let Some(s) = view client_secret else {
+        return Ok(())
+    }
+    let narrowed = secret.narrow(s, f.uses) ?=> |_| Rejected
+    form_close(mut f, b"client_secret")
+    list.push(mut f.segments, Sealed(take narrowed, Form))
+    Ok(())
+}
+
+fn token_form(endpoint: String, grant_type: Bytes, client_id: String) -> Result[Form, Error] {
+    if !https(endpoint) || client_id == "" {
+        return Error(Rejected)
+    }
+    let mut f = Form(writer: std.uri.form_writer(), open: list.new(), segments: list.new(),
+        uses: tls_send_use(endpoint)?)
+    form_pair(mut f, b"grant_type", grant_type)
+    form_pair(mut f, b"client_id", string.as_bytes(client_id))
+    Ok(take f)
+}
+
+/// POSTs one token request. The pool never follows redirects. A 400 or 401
+/// with a §5.2 body is the provider's typed error.
+fn token_call(endpoint: String, take form: Form, n: Net, tasks: Tasks, clock: Clock,
+    take trust: Trust, deadline_ns: u64) -> Result[Reply, OAuth2Error] waits {
+    let Form(open: take open, segments: take segments, ..) = take form
+    let mut body_segments = take segments
+    if list.len(open) != 0 {
+        list.push(mut body_segments, Plain(take open))
+    }
+    let mut headers: List[std.http_client.Header] = list.new()
+    list.push(mut headers, std.http_client.Header(name: "Content-Type", value: Public(
+        b"application/x-www-form-urlencoded")))
+    list.push(mut headers, std.http_client.Header(name: "Accept", value: Public(
+        b"application/json")))
+    let request = std.http_client.Fetch(method: "POST", url: clone(endpoint), headers: take headers,
+        body: take body_segments)
+    let mut limits = std.http_client.limits(std.jwt.MAX_TOKEN * 2)
+    limits.redirects = Return
+    limits.conns_max = 1
+    limits.waiters_max = 1
+    let pool = std.http_client.pool(n, clock, tasks, take trust, limits) ?=> |_| Local(Unavailable)
+    let mut body: Bytes = list.new()
+    let head = std.http_client.fetch_all(std.http_client.handle(pool), mut body, request,
+        deadline_ns) ?=> |_| Local(Unavailable)
+    let status = std.http_client.status(head)
+    if status >= 500 {
+        return Error(Local(Unavailable))
+    }
+    let text = string.from_utf8(take body) ?=> |_| Local(Rejected)
+    if status == 400 || status == 401 {
+        let Some(code) = std.json.decode(text, error_response) ?=> |_| Local(Rejected) else {
+            return Error(Local(Rejected))
+        }
+        return Error(Provider(code))
+    }
+    if status != 200 {
+        return Error(Local(Rejected))
+    }
+    let reply: Reply = std.json.decode(text, token_response) ?=> |_| Local(Rejected)
+    Ok(take reply)
+}
+
+/// RFC 6749 §4.1.3 with the RFC 7636 verifier. The code and verifier travel
+/// only as sealed segments.
+fn code_grant(endpoint: String, client_id: String, redirect_uri: String, code_text: String,
+    verifier: String, client_secret: Option[Secret], n: Net, tasks: Tasks, clock: Clock,
+    take trust: Trust, deadline_ns: u64) -> Result[Reply, OAuth2Error] waits {
+    if code_text == "" {
+        return Error(Local(Rejected))
+    }
+    let mut f = token_form(endpoint, b"authorization_code", client_id) ?=> |e| Local(e)
+    form_pair(mut f, b"redirect_uri", string.as_bytes(redirect_uri))
+    form_secret(mut f, b"code", code_text) ?=> |e| Local(e)
+    form_secret(mut f, b"code_verifier", verifier) ?=> |e| Local(e)
+    form_client(mut f, client_secret) ?=> |e| Local(e)
+    token_call(endpoint, take f, n, tasks, clock, take trust, deadline_ns)
+}
+
+/// Reads the issuing Store before disclosing the code. `finish_oidc` consumes
+/// the state once the ID token verifies.
 pub fn exchange_oidc(reader: store.Reader, snap: store.Snapshot, t: Tables, state: String,
     browser: String, code_text: String, n: Net, tasks: Tasks, clock: Clock, take trust: Trust,
     deadline_ns: u64) -> Result[String, Error] waits {
@@ -52,42 +233,17 @@ pub fn exchange_oidc(reader: store.Reader, snap: store.Snapshot, t: Tables, stat
     let Some(p) = view entry else {
         return Error(Rejected)
     }
-    if now >= p.good_until_ms || client != p.config.client_id || code_text == "" {
+    if now >= p.good_until_ms || client != p.config.client_id {
         return Error(Rejected)
     }
-    let uses = tls_send_use(p.config.token_endpoint)?
-    let code_key = secret.seal(clone(string.as_bytes(code_text)), uses) ?=> |_| Rejected
-    let verifier = secret.seal(clone(string.as_bytes(browser)), uses) ?=> |_| Rejected
-    let mut form: Bytes = list.new()
-    let mut writer = std.uri.form_writer()
-    std.uri.write_form_pair(mut writer, mut form, b"grant_type", b"authorization_code")
-    std.uri.write_form_pair(mut writer, mut form, b"client_id", string.as_bytes(client))
-    std.uri.write_form_pair(mut writer, mut form, b"redirect_uri", string.as_bytes(
-        p.config.redirect_uri))
-    std.uri.write_form_pair(mut writer, mut form, b"code", b"")
-    let mut segments: List[std.http_client.Segment] = list.new()
-    list.push(mut segments, Plain(take form))
-    list.push(mut segments, Sealed(take code_key, Form))
-    list.push(mut segments, Plain(b"&code_verifier="))
-    list.push(mut segments, Sealed(take verifier, Form))
-    let mut headers: List[std.http_client.Header] = list.new()
-    list.push(mut headers, std.http_client.Header(name: "Content-Type", value: Public(
-        b"application/x-www-form-urlencoded")))
-    let request = std.http_client.Fetch(method: "POST", url: clone(p.config.token_endpoint),
-        headers: take headers, body: take segments)
-    let mut limits = std.http_client.limits(std.jwt.MAX_TOKEN * 2)
-    limits.redirects = Return
-    limits.conns_max = 1
-    limits.waiters_max = 1
-    let pool = std.http_client.pool(n, clock, tasks, take trust, limits) ?=> |_| Unavailable
-    let mut body: Bytes = list.new()
-    let head = std.http_client.fetch_all(std.http_client.handle(pool), mut body, request,
-        deadline_ns) ?=> |_| Unavailable
-    if std.http_client.status(head) != 200 {
-        return Error(Rejected)
+    let none: Option[Secret] = None
+    let reply = code_grant(p.config.token_endpoint, client, p.config.redirect_uri, code_text,
+        browser, none, n, tasks, clock, take trust, deadline_ns) ?=> |e| match e {
+        Local(inner) => inner,
+        Provider(_) => Rejected,
     }
-    let text = string.from_utf8(take body) ?=> |_| Rejected
-    let Some(take token) = std.json.decode(text, token_response) ?=> |_| Rejected else {
+    let Reply(id_token: take id_token, ..) = take reply
+    let Some(take token) = take id_token else {
         return Error(Rejected)
     }
     Ok(take token)

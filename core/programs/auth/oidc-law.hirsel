@@ -5,13 +5,19 @@ const CLIENT: String = "client +~"
 const JWKS: String =
     "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"}]}"
 
+/// A fake token endpoint at issuer.test. It answers one request with `reply`
+/// and returns whether the request carried `secrets` sealed values and every
+/// `expect` text.
 type ExchangePeer: send {
     net: Served[NetOp],
-    reply: String
+    reply: String,
+    expect: List[String],
+    secrets: u64
 }
 
 fn token_peer(take peer: ExchangePeer) -> bool waits {
-    let ExchangePeer(net: take port, reply: take response) = take peer
+    let ExchangePeer(net: take port, reply: take response, expect: take expect, secrets: want) =
+        take peer
     let mut service = take port
     let mut slots: u64 = 0
     let mut headers: Bytes = list.with_capacity(4096)
@@ -63,10 +69,13 @@ fn token_peer(take peer: ExchangePeer) -> bool waits {
                 let n = provide.fill(mut service, mut c, string.as_bytes(response))
                 result.unwrap(provide.reply(mut service, take c, provide.net_reply(Count(n))))
                 let txt = result.unwrap(string.from_utf8(take headers))
-                return slots == 2 && string.find(txt, 0, "POST /token HTTP/1.1") != None &&
-                    string.find(txt, 0,
-                    "grant_type=authorization_code&client_id=client+%2B%7E&redirect_uri=https%3A%2F%2Fclient.test%2Fcb&code=") !=
-                    None && string.find(txt, 0, "&code_verifier=") != None
+                let mut seen = slots == want && string.find(txt, 0, "POST /token HTTP/1.1") != None
+                for e in expect {
+                    if string.find(txt, 0, e) == None {
+                        seen = false
+                    }
+                }
+                return seen
             },
             Released(..) => Done,
             _ => fail("unexpected issuer operation"),
@@ -128,8 +137,12 @@ fn oidc_exchange_and_consume(r: Random, tasks: Tasks) -> Result[(), store.Error]
     string.push(mut reply, "\r\n\r\n")
     string.push(mut reply, json)
     let (n, port) = provide.net(bytes 65536)
-    let remote = task.spawn(tasks, bytes 1048576, ExchangePeer(net: take port, reply: take reply),
-        token_peer)
+    let mut expect: List[String] = list.new()
+    list.push(mut expect, string.from(
+        "grant_type=authorization_code&client_id=client+%2B%7E&redirect_uri=https%3A%2F%2Fclient.test%2Fcb&code="))
+    list.push(mut expect, string.from("&code_verifier="))
+    let remote = task.spawn(tasks, bytes 1048576, ExchangePeer(net: take port, reply: take reply,
+        expect: take expect, secrets: 2), token_peer)
     let token = result.unwrap(auth.exchange_oidc(store.reader(db, store.READER_PIN_MIN)?,
         store.snapshot(db), t, prompt.challenge.state, browser, "code", n, tasks, c, System,
         1000000000))

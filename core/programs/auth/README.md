@@ -69,3 +69,41 @@ The verifier checks the signature, scope and exclusive expiry. A failed check
 returns `Rejected`, which the Runner sends as J5 (WebSocket Close 1008) before
 Welcome. The token's end (`auth.scoped_expiry`) bounds only when the token is accepted.
 The returned Session keeps its own expiry, so a bound wire lives until the source session ends.
+
+## OAuth 2.0 authorization code
+
+For third-party APIs (GitHub, Google and the like) that grant an access token without an ID
+token: RFC 6749 §4.1 with RFC 7636 PKCE S256. OIDC sign-in is this flow plus ID-token
+verification: `exchange_oidc` sends the same token request and reads the same response.
+
+1. `auth.fresh_challenge(r)` gives the verifier for the browser's HttpOnly pre-auth cookie and
+   a seed. `auth.begin_oauth2(mut tx, t, client, seed, ttl_ms) -> Result[String, Error]` stores
+   a challenge row keyed by `state` (with the client and its scopes, and only the verifier's
+   S256 digest) and returns the authorization URL with `response_type=code`, `client_id`,
+   `redirect_uri`, `scope` (space-joined), `state`, `code_challenge` and
+   `code_challenge_method=S256`. The endpoints must be `https`.
+2. On the redirect, `auth.claim_oauth2(mut tx, t, state, browser) -> Result[Claim, Error]`
+   deletes the row. A second claim of the same state, a foreign browser or an expired state is
+   `Rejected`. The state is spent before the code is disclosed.
+3. Outside the transaction, `auth.exchange_oauth2(take claim, code, client_secret, n, tasks,
+   clock, take trust, deadline_ns) -> Result[Grant, OAuth2Error]` POSTs `grant_type`,
+   `client_id`, `redirect_uri`, `code`, `code_verifier` and, for a confidential client,
+   `client_secret` (RFC 6749 §2.3.1 body form). The code, verifier and secret travel only as
+   sealed segments to the token endpoint's TLS name, and the pool follows no redirect.
+4. `auth.refresh_oauth2(client, refresh_token, client_secret, n, tasks, clock, take trust,
+   deadline_ns) -> Result[Grant, OAuth2Error]` (RFC 6749 §6) sends `grant_type=refresh_token`.
+
+`client_secret` is an `Option[Secret]` whose uses allow `tls_send` to the token endpoint's
+name, from the same per-Place grant as the rest of the client configuration. It is never
+written to a table or a log; `None` is a public client.
+
+A `Grant` holds `access_token`, `token_type`, `expires_at_ms: Option[u64]` (receipt time plus
+`expires_in`), `refresh_token: Option[String]` and `scope` (the requested scope when the
+provider omits it). After a refresh, `refresh_token` is the rotated token, or the one sent
+when the provider keeps it. Storing the Grant is the caller's job.
+
+`OAuth2Error` is `Provider(ErrorCode)` for a 400 or 401 with an RFC 6749 §5.2 body, where
+`ErrorCode` is `InvalidRequest`, `InvalidClient`, `InvalidGrant`, `UnauthorizedClient`,
+`UnsupportedGrantType`, `InvalidScope` or `Unrecognized`, or `Local(Error)`: `Rejected` for a
+refused state, a malformed or incomplete response or another status, `Unavailable` for a
+transport failure or a 5xx.

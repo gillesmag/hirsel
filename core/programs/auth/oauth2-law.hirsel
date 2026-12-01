@@ -1,0 +1,180 @@
+// OAuth 2.0 authorization code laws. They share `token_peer` with the OIDC laws.
+fn app_client() -> auth.Client {
+    let mut scopes: List[String] = list.new()
+    list.push(mut scopes, string.from("repo"))
+    list.push(mut scopes, string.from("read:user"))
+    auth.Client(client_id: "app", authorize_endpoint: "https://issuer.test/authorize",
+        token_endpoint: "https://issuer.test/token", redirect_uri: "https://client.test/cb",
+        scopes: take scopes)
+}
+
+fn http_reply(status: String, json: String) -> String {
+    let mut reply = string.from("HTTP/1.1 ")
+    string.push(mut reply, status)
+    string.push(mut reply,
+        "\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ")
+    std.string.push_uint(mut reply, string.byte_len(json), 10, 0, '0')
+    string.push(mut reply, "\r\n\r\n")
+    string.push(mut reply, json)
+    take reply
+}
+
+fn app_secret() -> Secret {
+    result.unwrap(secret.seal(clone(b"s3cret"), "tls_send(issuer.test)"))
+}
+
+// RFC 7636 Appendix B: these octets are the verifier
+// dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk, whose S256 challenge is
+// E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM.
+fn rfc7636_tape() -> Random {
+    let mut tape: Bytes = list.new()
+    assert(std.hex.decode(mut tape,
+        b"7418dfb49799e0254ffa607dd8adbbba16d4254d69d6bff05b58055853848d79"))
+    list.fill(mut tape, 64, 7u8)
+    provide.random_tape(take tape)
+}
+
+type Begun {
+    db: store.Db,
+    t: auth.Tables,
+    browser: String,
+    url: String
+}
+
+fn begun(c: Clock, r: Random, seeds: Random) -> Result[Begun, store.Error] waits {
+    let mut db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 268435456,
+        store.default_settings())))
+    let t = store.bind_declaration(mut db, Migrate, auth.declare)?
+    let (take browser, take seed) = auth.fresh_challenge(seeds)
+    let start: (auth.Tables, auth.ChallengeSeed) = (clone(t), take seed)
+    let issued = store.run(mut db, None, start, fn(mut tx, env) -> Result[String, auth.Error] {
+        auth.begin_oauth2(mut tx, env.0, app_client(), env.1, 60000)
+    })?
+    let Committed(take create) = take issued else {
+        fail("OAuth2 begin")
+    }
+    Ok(Begun(db: take db, t: take t, browser: take browser, url: clone(create.value)))
+}
+
+fn state_of(url: String) -> String {
+    let Some(at) = string.find(url, 0, "&state=") else {
+        fail("no state")
+    }
+    string.from(string.slice(url, at + 7, at + 50))
+}
+
+fn claimed(mut b: Begun) -> Result[Result[auth.Claim, auth.Error], store.Error] waits {
+    let env: (auth.Tables, String, String) = (clone(b.t), state_of(b.url), clone(b.browser))
+    let out = store.run(mut b.db, None, env, fn(mut tx, e) -> Result[auth.Claim, auth.Error] {
+        auth.claim_oauth2(mut tx, e.0, e.1, e.2)
+    })?
+    match take out {
+        Committed(take done) => {
+            let store.Done(value: take claim, ..) = take done
+            Ok(Ok(take claim))
+        },
+        Aborted(take undone) => {
+            let store.Undone(value: take refusal, ..) = take undone
+            Ok(Error(take refusal))
+        },
+        _ => fail("claim outcome"),
+    }
+}
+
+@test
+fn oauth2_code_exchange_pkce(r: Random, tasks: Tasks) -> Result[(), store.Error] waits {
+    let (c, take hand) = provide.clock(0, 1000000)
+    let mut b = begun(c, r, rfc7636_tape())?
+    if b.browser != "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk" {
+        fail("verifier tape")
+    }
+    let state = state_of(b.url)
+    let mut prefix = string.from(
+        "https://issuer.test/authorize?response_type=code&client_id=app&redirect_uri=https%3A%2F%2Fclient.test%2Fcb&scope=repo+read%3Auser&state=")
+    string.push(mut prefix, state)
+    string.push(mut prefix,
+        "&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256")
+    if b.url != prefix {
+        fail("authorize URL")
+    }
+    let claim = result.unwrap(claimed(mut b)?)
+    let reply = http_reply("200 OK",
+        "{\"access_token\":\"gho_A\",\"token_type\":\"bearer\",\"expires_in\":3600,\"refresh_token\":\"r1\",\"scope\":\"repo\"}")
+    let mut expect: List[String] = list.new()
+    list.push(mut expect, string.from(
+        "grant_type=authorization_code&client_id=app&redirect_uri=https%3A%2F%2Fclient.test%2Fcb&code="))
+    list.push(mut expect, string.from("&code_verifier="))
+    list.push(mut expect, string.from("&client_secret="))
+    let (n, port) = provide.net(bytes 65536)
+    let remote = task.spawn(tasks, bytes 1048576, ExchangePeer(net: take port, reply: take reply,
+        expect: take expect, secrets: 3), token_peer)
+    let grant = result.unwrap(auth.exchange_oauth2(take claim, "code", Some(app_secret()), n, tasks,
+        c, System, 1000000000))
+    if !result.unwrap(task.join(take remote)) {
+        fail("token request form")
+    }
+    if grant.access_token != "gho_A" || grant.token_type != "bearer" || grant.expires_at_ms != Some(
+        4600000) || grant.refresh_token != Some(string.from("r1")) || grant.scope != "repo" {
+        fail("grant")
+    }
+    let _ = take hand
+    Ok(())
+}
+
+@test
+fn oauth2_state_is_one_shot(r: Random) -> Result[(), store.Error] waits {
+    let (c, take hand) = provide.clock(0, 1000000)
+    let mut b = begun(c, r, r)?
+    let Ok(_) = claimed(mut b)? else {
+        fail("first claim")
+    }
+    let Error(Rejected) = claimed(mut b)? else {
+        fail("replayed state")
+    }
+    let _ = take hand
+    Ok(())
+}
+
+@test
+fn oauth2_invalid_grant_is_typed(r: Random, tasks: Tasks) -> Result[(), store.Error] waits {
+    let (c, take hand) = provide.clock(0, 1000000)
+    let mut b = begun(c, r, r)?
+    let claim = result.unwrap(claimed(mut b)?)
+    let reply = http_reply("400 Bad Request",
+        "{\"error\":\"invalid_grant\",\"error_description\":\"code expired\"}")
+    let (n, port) = provide.net(bytes 65536)
+    let remote = task.spawn(tasks, bytes 1048576, ExchangePeer(net: take port, reply: take reply,
+        expect: list.new(), secrets: 2), token_peer)
+    let none: Option[Secret] = None
+    let Error(Provider(InvalidGrant)) = auth.exchange_oauth2(take claim, "code", none, n, tasks, c,
+        System, 1000000000) else {
+        fail("invalid_grant")
+    }
+    let _ = task.join(take remote)
+    let _ = take hand
+    Ok(())
+}
+
+@test
+fn oauth2_refresh_rotates(tasks: Tasks) -> Result[(), store.Error] waits {
+    let (c, take hand) = provide.clock(0, 1000000)
+    let reply = http_reply("200 OK",
+        "{\"access_token\":\"a2\",\"token_type\":\"Bearer\",\"refresh_token\":\"r2\"}")
+    let mut expect: List[String] = list.new()
+    list.push(mut expect, string.from("grant_type=refresh_token&client_id=app&refresh_token="))
+    list.push(mut expect, string.from("&client_secret="))
+    let (n, port) = provide.net(bytes 65536)
+    let remote = task.spawn(tasks, bytes 1048576, ExchangePeer(net: take port, reply: take reply,
+        expect: take expect, secrets: 2), token_peer)
+    let grant = result.unwrap(auth.refresh_oauth2(app_client(), "r1", Some(app_secret()), n, tasks,
+        c, System, 1000000000))
+    if !result.unwrap(task.join(take remote)) {
+        fail("refresh form")
+    }
+    if grant.access_token != "a2" || grant.refresh_token != Some(string.from("r2")) ||
+        grant.expires_at_ms != None || grant.scope != "repo read:user" {
+        fail("rotated refresh")
+    }
+    let _ = take hand
+    Ok(())
+}
