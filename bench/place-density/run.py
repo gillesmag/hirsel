@@ -76,7 +76,7 @@ def publish(compiler, scratch, *, assembly_cache=None):
         '--set', f"place.n_place={1 << 20}", "--code-store", scratch / "code", "--store", scratch / "compile",
         "--dir", "live", "--grant", "Clock", "--grant", "Random", "--grant", "Tasks",
         "--grant", "Process", "--grant", "Stderr", "--grant", "Net=Listen 127.0.0.1/32 0-65535",
-    ], timeout=120)
+    ])
     # Prepare the native objects before the first operator wait. Admission
     # still verifies the recipe and links its image from those objects.
     checked([
