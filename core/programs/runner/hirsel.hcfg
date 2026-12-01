@@ -6,6 +6,7 @@ pkg_v1.Package(
         ("runner-claim-origin.hirsel", "runner"),
         ("runner-restored-release.hirsel", "runner"),
         ("runner.hirsel", "runner"),
+        ("runner-place-setup.hirsel", "runner"),
         ("runner-launch.hirsel", "runner"),
         ("runner-startup.hirsel", "runner"),
         ("runner-head-triggers.hirsel", "runner"),

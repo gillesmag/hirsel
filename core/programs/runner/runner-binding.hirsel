@@ -586,12 +586,6 @@ fn store_launch[G: send, H: shareable + inert + send, S: send](launch: LaunchEnv
             None => None
         },
     }
-    if let Some(take problem) = serving_grant_refusal(shape, p) {
-        if let Some(_) = install {
-            return finish_install(Error(Open(take problem)))
-        }
-        return Error(Open(take problem))
-    }
     store_op_header(launch.store_op)?
     let sized_store = reserve_place_store(shape, settings, p, n_place, kept, true, scoped fn(
         short: store.Shortage, cap: Capacity) -> () waits {

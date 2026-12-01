@@ -1,8 +1,9 @@
 // The prepare child of a hot deploy (docs/spec/launch.md "Preparing the pending
 // trigger report"; RUNNER-SPEC §14.6 "The activation fate").
-pub fn prepare_place[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S],
+pub fn prepare_place[G: send, H: shareable + inert + send](take setup: PlaceSetup[G, H],
     take attempt: Bytes, take image: Bytes, take fates: places.Fates, errors: Stderr) -> Result[
     Ended, StartError] waits {
+    let p = store_config(take setup)
     let (take options, _, _, _, _) = reserve_place_store(shape_of(placed(p.place, launch_n_place(
         p))), operator.defaults(), p, launch_n_place(p), launch_n_place(p), true, scoped fn(
         short: store.Shortage, cap: Capacity) -> () waits {

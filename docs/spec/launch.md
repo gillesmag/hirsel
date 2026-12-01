@@ -267,8 +267,11 @@ both handle sets, commits the activation under the store lock, closes the store
 and exits. Start the executable again to serve.
 
 An install reads no serving argument. `runner.main` takes the place's
-`configure` callback, which builds the `PlaceConfig` an install and serving share,
-and its `serve` callback, which reads the arguments only serving needs and serves.
+`configure` callback, which builds the `runner.PlaceSetup` an install and serving
+share, and its `serve` callback, which reads the arguments only serving needs, adds
+the binding and the mints with `runner.place_config(setup, wire, grants)` and serves. The
+trigger list is in the setup, since a prepare scans pending rows against it; the
+`wire` and `grants` are not, so setting them in `configure` is refused at check.
 A launch that only works on the store, that is a standalone, hosted or predecessor
 install, a store operation (launch word 20) or a prepare, runs `configure` and
 never `serve`. A place whose `serve` requires `--listen ADDR` therefore installs
@@ -286,10 +289,10 @@ code's) with the record's allowance first and the install last, for example
 ./place --hirsel-n-place=1048576 --hirsel-install
 ```
 
-The install then registers and writes its `Describe` at that allowance, not at `PlaceConfig.n_place`.
+The install then registers and writes its `Describe` at that allowance, not at `PlaceSetup.n_place`.
 Written in another order (`./place --hirsel-install --hirsel-n-place=1048576`), the first
 argument ends the private prefix, so the allowance is a user `Arg` that `launch_selection`
-skips: the install runs at `PlaceConfig.n_place`, it exits 0, and its identity matches no
+skips: the install runs at `PlaceSetup.n_place`, it exits 0, and its identity matches no
 record when the two allowances differ.
 The group's `Status.failing[].last` names those candidates with their identity digests and
 allowances when the host finds no match, and keeps that cause ahead of each retry's own refusal or exit status

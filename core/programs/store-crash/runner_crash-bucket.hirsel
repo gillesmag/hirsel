@@ -46,7 +46,7 @@ fn operator_adopt(r: Random) -> store.ClaimAuth {
 }
 
 fn bucket_config(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: Net,
-    trace_sink: Telemetry) -> Result[runner.PlaceConfig[(), Hd, ()], Exit] {
+    trace_sink: Telemetry) -> Result[runner.PlaceSetup[(), Hd], Exit] {
     let spot = std.object.Bucket(endpoint: bucket_endpoint(argv), aws_region: "us-east-1",
         bucket: "bucket-t1", prefix: "", style: Path)
     let credentials = std.cred.from_secret(string.from(BUCKET_ACCESS), secret.share(key), "")
@@ -61,7 +61,7 @@ fn bucket_config(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: 
     } else {
         None
     }
-    Ok(runner.PlaceConfig(startup: None, backing: runner.bucket_backing(take backing), sizes: {
+    Ok(runner.PlaceSetup(startup: None, backing: runner.bucket_backing(take backing), sizes: {
         let mut supplied_store = store.default_settings()
         supplied_store.group_bytes = Some(65536u64)
         supplied_store.group_commits = groups
@@ -70,9 +70,7 @@ fn bucket_config(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: 
         schema: code.describe(schema), session: wire, max_sessions: 4u64, proxies: list.new(),
         publisher_bytes: Some(3145728u64), listen: Tcp(std.net.localhost(0u16)), net: n,
         tasks: tasks, clock: c, random: r, telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64,
-        grace_ms: 1000u64), wire: Some(runner_fixtures.ingress.binding()), grants: Some(
-        runner_fixtures.ingress.bind_grants()), triggers: None, idle: None, http: None,
-        members: None))
+        grace_ms: 1000u64), triggers: None, idle: None, http: None, members: None))
 }
 
 fn say(out: Stdout, take line: String) waits {
@@ -166,7 +164,8 @@ fn say_ended(out: Stdout, take running: Task[Result[runner.Ended, runner.StartEr
 
 fn bucket_hold(argv: Args, key: Secret, c: Clock, r: Random, tasks: Tasks, n: Net, input: Stdin,
     out: Stdout, trace_sink: Telemetry) -> Result[(), Exit] waits {
-    let config = bucket_config(argv, key, c, r, tasks, n, trace_sink)?
+    let config = runner_fixtures.ingress.serving(bucket_config(argv, key, c, r, tasks, n,
+        trace_sink)?)
     let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (watch, watching): (Sender[Receiver[runner.Phase]], Receiver[Receiver[runner.Phase]]) =
         channel.new(1u64)
@@ -316,13 +315,13 @@ pub fn bucket_main(c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, proces
     if has_flag(argv, "--hold") {
         return bucket_hold(argv, key, c, r, tasks, n, input, out, trace_sink)
     }
-    let configure = scoped fn() -> Result[runner.PlaceConfig[(), Hd, ()], runner.MainError] {
+    let configure = scoped fn() -> Result[runner.PlaceSetup[(), Hd], runner.MainError] {
         Ok(bucket_config(argv, key, c, r, tasks, n, trace_sink) ?=> Usage)
     }
-    let serve = scoped fn(take config: runner.PlaceConfig[(), Hd, ()], take stopping: Receiver[
-        ()]) -> Result[runner.Ended, runner.MainError] waits {
-        let ended = runner.operate_report(take config, take stopping, result.unwrap(
-            runner.status_root()), None, errors) ?=> Start
+    let serve = scoped fn(take setup: runner.PlaceSetup[(), Hd], take stopping: Receiver[()]) ->
+        Result[runner.Ended, runner.MainError] waits {
+        let ended = runner.operate_report(runner_fixtures.ingress.serving(take setup),
+            take stopping, result.unwrap(runner.status_root()), None, errors) ?=> Start
         Ok(ended)
     }
     runner.main(argv, process, errors, tasks, c, code.describe(bucket_place), code.describe(schema),
@@ -338,10 +337,10 @@ pub fn stop_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Std
     if scenario == "runner-stop-early" {
         result.unwrap(stdout.write(out, "EARLY"))
         host.stopped(process)
-        let configure = scoped fn() -> Result[runner.PlaceConfig[(), Hd, ()], runner.MainError] {
+        let configure = scoped fn() -> Result[runner.PlaceSetup[(), Hd], runner.MainError] {
             let mut wire = runner.wire_defaults(131072u64, std.http_origin.native_origin())
             wire.n_pool = 4194304u64
-            let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(startup: None,
+            let config: runner.PlaceSetup[(), Hd] = runner.PlaceSetup(startup: None,
                 backing: runner.disk_backing(d), sizes: {
                 let mut supplied_store = store.default_settings()
                 supplied_store.resident_limit = Some(1048576u64)
@@ -355,15 +354,13 @@ pub fn stop_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, out: Std
                 proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(
                 std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: r,
                 telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-                wire: Some(runner_fixtures.ingress.binding()), grants: Some(
-                runner_fixtures.ingress.bind_grants()), triggers: None, idle: None, http: None,
-                members: None)
+                triggers: None, idle: None, http: None, members: None)
             Ok(take config)
         }
-        let start = scoped fn(take config: runner.PlaceConfig[(), Hd, ()], take stopping: Receiver[
-            ()]) -> Result[runner.Ended, runner.MainError] waits {
-            let ended = runner.operate_report(take config, take stopping, result.unwrap(
-                runner.status_root()), None, errors) ?=> Start
+        let start = scoped fn(take setup: runner.PlaceSetup[(), Hd], take stopping: Receiver[()]) ->
+            Result[runner.Ended, runner.MainError] waits {
+            let ended = runner.operate_report(runner_fixtures.ingress.serving(take setup),
+                take stopping, result.unwrap(runner.status_root()), None, errors) ?=> Start
             Ok(ended)
         }
         return runner.main(argv, process, errors, tasks, c, code.describe(place), code.describe(

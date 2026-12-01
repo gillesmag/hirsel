@@ -48,13 +48,17 @@ across reconnects needs a binding that names the Caller.
 ## Running a place
 
 `runner.main(args, process, errors, tasks, clock, place, schema, configure, serve)`
-takes two callbacks. `configure` builds the `PlaceConfig` that an install and
-serving share. `serve` gets that config and a stop receiver, reads the arguments only
-serving needs (a listen address, allowed origins, ingress proxies), sets them on
-the config and serves it. When a launcher started the place to serve, the config
-`serve` gets already carries that launch's serving startup: the place serves through its
-Front stream and opens no listener of its own. A launch that only works on the store runs `configure`
-and never `serve`: an install, a store dry run, verify or repair, or a prepare. So
+takes two callbacks. `configure` builds the `PlaceSetup` that an install and
+serving share, the trigger list included. `serve` gets that setup and a stop
+receiver, reads the arguments only serving needs (a listen address, allowed origins,
+ingress proxies), sets them on the setup, adds the binding and the mints with
+`runner.place_config(setup, wire, grants)` and serves the resulting `PlaceConfig`. A
+`PlaceSetup` has no `wire` or `grants`, so a binding or mint set in `configure` is
+refused at check. When a launcher started the place to serve, the setup `serve` gets
+already carries that launch's serving startup: the place serves through its Front
+stream and opens no listener of its own. A launch that only works on the store runs
+`configure` and never `serve`: an install, a store dry run, verify or repair, or a
+prepare. So
 `./place --hirsel-install` needs no serving arguments, and a missing one is still
 refused when the place starts to serve. A place that names its factory answers
 describe through `runner.launch_factory` and then calls `runner.store_place(process,
@@ -65,7 +69,7 @@ The first [process stop](process.md) closes the channel and starts a graceful dr
 Describe mode runs `place` before either callback or the stop task starts.
 
 **Restart and upgrade.** In `configure`, pass `runner.launch_selection(args)` as
-`PlaceConfig.selection`. A launch without options selects `Reopen`: the first start
+`PlaceSetup.selection`. A launch without options selects `Reopen`: the first start
 on an empty store runs genesis, and every later start of the same executable reopens
 the store at its current activation. A store is bound to the image that activated
 it, so another executable, the same source rebuilt in another mode included, is

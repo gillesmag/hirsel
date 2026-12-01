@@ -67,32 +67,31 @@ pub fn cold_replay() -> runner.ReplayEntry[(), ColdHandles] {
 
 pub fn cold_wake_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net,
     process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
-    let configure = scoped fn() -> Result[runner.PlaceConfig[(), ColdHandles, ()],
-        runner.MainError] {
+    let configure = scoped fn() -> Result[runner.PlaceSetup[(), ColdHandles], runner.MainError] {
         let mut wire = runner.wire_defaults(131072u64, std.http_origin.native_origin())
         wire.n_pool = 4194304u64
         wire.socket.max_frame = 131072u64
         let mut disk = options()
         disk.settings.lock_wait_ms = Some(10000u64)
-        let config: runner.PlaceConfig[(), ColdHandles, ()] = runner.PlaceConfig(startup: None,
+        let config: runner.PlaceSetup[(), ColdHandles] = runner.PlaceSetup(startup: None,
             backing: runner.disk_backing(d), sizes: {
             clone(disk.settings)
         }, selection: (runner.launch_selection(argv) ?=> Usage), place: code.describe(cold_place),
             n_place: N_PLACE, schema: code.describe(cold_schema), session: wire, max_sessions: 4u64,
             proxies: list.new(), publisher_bytes: Some(3145728u64), listen: Tcp(std.net.localhost(
             0u16)), net: n, tasks: tasks, clock: c, random: r, telemetry: trace_sink,
-            stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: Some(
-            runner.Grants(attempt: Some(runner.Mint(seed: (), mint: cold_grants,
-            mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)), call: None, claim: None,
-            bind: None)), triggers: Some(runner.TriggerConfig(entries: cold_entries(),
-            author: store.Caller(issuer: 0u8, subject: list.new()))), idle: None, http: None,
-            members: None)
+            stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), triggers: Some(runner.TriggerConfig(
+            entries: cold_entries(), author: store.Caller(issuer: 0u8, subject: list.new()))),
+            idle: None, http: None, members: None)
         Ok(take config)
     }
-    let serve = scoped fn(take config: runner.PlaceConfig[(), ColdHandles, ()],
-        take stopping: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
-        let ended = runner.operate_report(take config, take stopping, result.unwrap(
-            runner.status_root()), None, errors) ?=> Start
+    let serve = scoped fn(take setup: runner.PlaceSetup[(), ColdHandles], take stopping: Receiver[
+        ()]) -> Result[runner.Ended, runner.MainError] waits {
+        let grants: runner.Grants[(), ColdHandles, ()] = runner.Grants(attempt: Some(runner.Mint(
+            seed: (), mint: cold_grants, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)),
+            call: None, claim: None, bind: None)
+        let ended = runner.operate_report(runner.place_config(take setup, None, Some(take grants)),
+            take stopping, result.unwrap(runner.status_root()), None, errors) ?=> Start
         Ok(ended)
     }
     runner.main(argv, process, errors, tasks, c, code.describe(cold_place), code.describe(

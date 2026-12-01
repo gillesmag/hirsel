@@ -50,21 +50,20 @@ pub fn main(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, pro
         return Ok(seed(d, c, random, tasks) ?=> |_| Exit(status: 1u8))
     }
     runner.main(a, process, errors, tasks, c, code.describe(place), code.describe(candidate_schema),
-        scoped fn() -> Result[runner.PlaceConfig[(), Handles, ()], runner.MainError] {
-        let configured: runner.PlaceConfig[(), Handles, ()] = runner.PlaceConfig(startup: None,
+        scoped fn() -> Result[runner.PlaceSetup[(), Handles], runner.MainError] {
+        let configured: runner.PlaceSetup[(), Handles] = runner.PlaceSetup(startup: None,
             backing: runner.disk_backing(d), sizes: store.default_settings(),
             selection: runner.launch_selection(a) ?=> Usage, place: code.describe(place),
             n_place: 1048576u64, schema: code.describe(candidate_schema),
             session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),
             max_sessions: 2u64, proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Tcp(
             std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: random,
-            telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
-            runner_fixtures.ingress.binding()), grants: Some(runner_fixtures.ingress.bind_grants()),
+            telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
             triggers: None, idle: None, http: None, members: None)
         Ok(take configured)
-    }, scoped fn(take configured: runner.PlaceConfig[(), Handles, ()], take stop: Receiver[()]) ->
+    }, scoped fn(take configured: runner.PlaceSetup[(), Handles], take stop: Receiver[()]) ->
         Result[runner.Ended, runner.MainError] waits {
-        Ok(runner.operate_report(take configured, take stop, result.unwrap(runner.status_root()),
-            None, errors) ?=> Start)
+        Ok(runner.operate_report(runner_fixtures.ingress.serving(take configured), take stop,
+            result.unwrap(runner.status_root()), None, errors) ?=> Start)
     })
 }

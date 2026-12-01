@@ -18,9 +18,14 @@ fn managed_address(status: runner.Status) -> Addr {
 
 fn managed_settings(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net, listen: Addr,
     stop: runner.Stop, trace_sink: Telemetry) -> runner.PlaceConfig[(), Hd, ()] {
+    ingress_fixture.serving(managed_setup(dir, clock, random, tasks, net, listen, stop, trace_sink))
+}
+
+fn managed_setup(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net, listen: Addr,
+    stop: runner.Stop, trace_sink: Telemetry) -> runner.PlaceSetup[(), Hd] {
     let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     wire.n_pool = 4194304u64
-    runner.PlaceConfig(startup: None, backing: runner.disk_backing(dir), sizes: {
+    runner.PlaceSetup(startup: None, backing: runner.disk_backing(dir), sizes: {
         let mut supplied_store = store.default_settings()
         supplied_store.resident_limit = Some(1048576u64)
         supplied_store.checkpoint_bytes = Some(4194304u64)
@@ -31,9 +36,8 @@ fn managed_settings(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: N
     }, selection: Current(0u64), place: code.describe(place), n_place: N_PLACE,
         schema: code.describe(schema), session: wire, max_sessions: 1u64, proxies: list.new(),
         publisher_bytes: Some(1048576u64), listen: Tcp(listen), net: net, tasks: tasks,
-        clock: clock, random: random, telemetry: trace_sink, stop: stop, wire: Some(
-        ingress_fixture.binding()), grants: Some(ingress_fixture.bind_grants()), triggers: None,
-        idle: None, http: None, members: None)
+        clock: clock, random: random, telemetry: trace_sink, stop: stop, triggers: None, idle: None,
+        http: None, members: None)
 }
 
 fn try_start_managed[G: send, S: send](tasks: Tasks, take settings: runner.PlaceConfig[G, Hd, S],

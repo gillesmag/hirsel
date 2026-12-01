@@ -185,38 +185,38 @@ fn checkbox_bind_mint(_seed: (), _handles: Handles, _input: ()) -> Result[(), Ca
 
 // What an install and serving share. The serving arguments come in `serving`.
 fn config(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tasks,
-    take selection: runner.Selection, trace_sink: Telemetry) -> runner.PlaceConfig[(), Handles,
-    ()] {
+    take selection: runner.Selection, trace_sink: Telemetry) -> runner.PlaceSetup[(), Handles] {
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     session.site = Some(std.wsock.Site(dir: web, find: asset, sdk: true))
-    let bind = runner.Mint(seed: (), mint: checkbox_bind_mint, mint_bytes: 4096u64,
-        mint_steps: runner.DEFAULT_STEPS)
-    runner.PlaceConfig(startup: None, backing: runner.disk_backing(directory),
+    runner.PlaceSetup(startup: None, backing: runner.disk_backing(directory),
         sizes: store.default_settings(), selection: take selection, place: code.describe(place),
         n_place: N_PLACE, schema: code.describe(schema), session: session,
         max_sessions: runner.WIRE_OWNER_LIMIT, proxies: list.new(), publisher_bytes: Some(
         67108864u64), listen: Tcp(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c,
         random: random, telemetry: trace_sink, stop: runner.Stop(lag_ms: 0u64,
-        grace_ms: STOP_GRACE_MS), wire: Some(runner.wire(code.describe(checkbox_caller), 4096u64,
-        65536u64)), grants: Some(runner.Grants(attempt: None, call: None, claim: None, bind: Some(
-        bind))), triggers: None, idle: None, http: None, members: None)
+        grace_ms: STOP_GRACE_MS), triggers: None, idle: None, http: None, members: None)
 }
 
-fn serving(mut p: runner.PlaceConfig[(), Handles, ()], a: Args) -> Result[(), Exit] {
+fn serving(take setup: runner.PlaceSetup[(), Handles], a: Args) -> Result[runner.PlaceConfig[(),
+    Handles, ()], Exit] {
+    let mut p = take setup
     let Settings(listen: listen, proxies: take proxies, origin: take origin) = settings(a)?
     p.listen = Tcp(listen)
     p.proxies = take proxies
     p.session.socket = std.wsock.defaults(take origin)
-    Ok(())
+    let bind = runner.Mint(seed: (), mint: checkbox_bind_mint, mint_bytes: 4096u64,
+        mint_steps: runner.DEFAULT_STEPS)
+    Ok(runner.place_config(take p, Some(runner.wire(code.describe(checkbox_caller), 4096u64,
+        65536u64)), Some(runner.Grants(attempt: None, call: None, claim: None, bind: Some(bind)))))
 }
 
 pub fn main(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: Tasks, a: Args,
     process: Process, errors: Stderr, trace_sink: Telemetry) -> Result[(), Exit] waits {
     runner.main(a, process, errors, tasks, c, code.describe(place), code.describe(schema),
-        scoped fn() -> Result[runner.PlaceConfig[(), Handles, ()], runner.MainError] {
+        scoped fn() -> Result[runner.PlaceSetup[(), Handles], runner.MainError] {
         Ok(config(n, directory, web, c, random, tasks, runner.launch_selection(a) ?=> Usage,
             trace_sink))
-    }, scoped fn(take configured: runner.PlaceConfig[(), Handles, ()], take stop: Receiver[()]) ->
+    }, scoped fn(take configured: runner.PlaceSetup[(), Handles], take stop: Receiver[()]) ->
         Result[runner.Ended, runner.MainError] waits {
         let mut p = take configured
         if let Some(take candidate) = runner.launch_prepare_args(a) ?=> Usage {
@@ -225,9 +225,9 @@ pub fn main(n: Net, directory: Dir, web: Dir, c: Clock, random: Random, tasks: T
             return Ok(runner.prepare_place(take p, take attempt, take digest, take fates,
                 errors) ?=> Start)
         }
-        serving(mut p, a) ?=> Usage
-        let ended = runner.operate_report(take p, take stop, result.unwrap(runner.status_root()),
-            None, errors) ?=> Start
+        let served = serving(take p, a) ?=> Usage
+        let ended = runner.operate_report(take served, take stop, result.unwrap(
+            runner.status_root()), None, errors) ?=> Start
         Ok(ended)
     })
 }

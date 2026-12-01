@@ -121,8 +121,8 @@ pub type Stop: codec + send {
     grace_ms: u64
 }
 
-// An objects@1 place (RUNNER-SPEC v2.50). `credentials.secret` is a sealed
-// grant. The head starts the client and opens it through `open_authority`.
+// A serving objects@1 place (RUNNER-SPEC v2.50): its setup and the serving-only
+// arguments, the binding and the mints, which `serve` supplies through `place_config`.
 pub type PlaceConfig[G: send, H: shareable + inert + send, S: send]: send {
     startup: Option[ServingStartup],
     backing: Backing,

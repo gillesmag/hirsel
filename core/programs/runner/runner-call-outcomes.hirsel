@@ -39,18 +39,18 @@ fn due_place(parent: Dir, wall: Clock, random: Random, tasks: Tasks, network: Ne
 pub fn wake_report_main(a: Args, process: Process, err: Stderr, d: Dir, c: Clock, r: Random,
     tasks: Tasks, n: Net, trace_sink: Telemetry) -> Result[(), Exit] waits {
     // The mode is the place's serving argument: an install needs none.
-    let configure = scoped fn() -> Result[runner.PlaceConfig[(), Hd, ()], runner.MainError] {
-        let mut settings = managed_settings(d, c, r, tasks, n, std.net.localhost(0u16), runner.Stop(
+    let configure = scoped fn() -> Result[runner.PlaceSetup[(), Hd], runner.MainError] {
+        let mut settings = managed_setup(d, c, r, tasks, n, std.net.localhost(0u16), runner.Stop(
             lag_ms: 0u64, grace_ms: 1000u64), trace_sink)
         settings.selection = runner.launch_selection(a) ?=> Usage
         Ok(take settings)
     }
-    let run = scoped fn(take settings: runner.PlaceConfig[(), Hd, ()], take stop: Receiver[()]) ->
+    let run = scoped fn(take settings: runner.PlaceSetup[(), Hd], take stop: Receiver[()]) ->
         Result[runner.Ended, runner.MainError] waits {
         match args.get(a, 0u64) {
             Some(mode) if mode == "clean" => {
-                let ended = runner.operate(take settings, take stop, result.unwrap(
-                    runner.status_root()), None) ?=> Start
+                let ended = runner.operate(ingress_fixture.serving(take settings), take stop,
+                    result.unwrap(runner.status_root()), None) ?=> Start
                 Ok(ended)
             },
             Some(mode) if mode == "due" => due_place(d, c, r, tasks, n, take stop, trace_sink),

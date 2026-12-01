@@ -1,0 +1,57 @@
+// What an install and serving share (launch.md "Place activation"): `runner.main`'s
+// `configure` returns it, and a launch that only works on the store runs on it alone.
+// `credentials.secret` is a sealed grant. The head starts the client and opens it
+// through `open_authority`.
+pub type PlaceSetup[G: send, H: shareable + inert + send]: send {
+    startup: Option[ServingStartup],
+    backing: Backing,
+    sizes: store.Settings,
+    selection: Selection,
+    place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
+    n_place: u64,
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    session: WireConfig,
+    max_sessions: u64,
+    proxies: List[std.net.Prefix],
+    publisher_bytes: Option[u64],
+    listen: Listen,
+    net: Net,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    /// The Place's telemetry sink; the Runner reaches the same points with or without a reader.
+    telemetry: Telemetry,
+    stop: Stop,
+    /// The trigger entries; a prepare scans pending rows against the same list.
+    triggers: Option[TriggerConfig],
+    idle: Option[u64],
+    /// App HTTP routes on the Place's own listener. None serves only the Wire.
+    http: Option[PlaceHttp[G, H]],
+    /// Room handles for the Place's own tasks (RUNNER-SPEC §4 "In-process members").
+    members: Option[LocalMembers[G, H]],
+}
+
+// The serving config of `setup` with its binding and mints (`runner.main`'s `serve`).
+pub fn place_config[G: send, H: shareable + inert + send, S: send](take setup: PlaceSetup[G, H],
+    take served_wire: Option[Wire[G]], take served_grants: Option[Grants[G, H, S]]) -> PlaceConfig[
+    G, H, S] {
+    let PlaceSetup(startup: take startup, backing: take backing, sizes: take sizes,
+        selection: take selection, place: place, n_place: n_place, schema: schema,
+        session: take session, max_sessions: max_sessions, proxies: take proxies,
+        publisher_bytes: publisher_bytes, listen: take listen, net: net, tasks: tasks, clock: clock,
+        random: random, telemetry: telemetry, stop: stop, triggers: take triggers, idle: idle,
+        http: take http, members: take members) = take setup
+    PlaceConfig(startup: take startup, backing: take backing, sizes: take sizes,
+        selection: take selection, place: place, n_place: n_place, schema: schema,
+        session: take session, max_sessions: max_sessions, proxies: take proxies,
+        publisher_bytes: publisher_bytes, listen: take listen, net: net, tasks: tasks, clock: clock,
+        random: random, telemetry: telemetry, stop: stop, wire: take served_wire,
+        grants: take served_grants, triggers: take triggers, idle: idle, http: take http,
+        members: take members)
+}
+
+// A launch that only works on the store: it binds no session and mints nothing.
+fn store_config[G: send, H: shareable + inert + send](take setup: PlaceSetup[G, H]) -> PlaceConfig[
+    G, H, ()] {
+    place_config(take setup, None, None)
+}
