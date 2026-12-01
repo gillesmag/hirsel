@@ -28,6 +28,7 @@ impl NameIndex {
             root,
             dependencies: Rows::default(),
             toolchain,
+            stated_loops: false,
         });
         self.package_ids.insert((name, version), id);
         id
@@ -46,6 +47,10 @@ impl NameIndex {
         };
         self.package(name, version)
             .is_some_and(|key| self.packages[key.0 as usize].toolchain)
+    }
+    /// Whether `module`'s package requires a stated bound on each loop (LANG-16).
+    pub fn stated_loops(&self, module: ModuleId) -> bool {
+        self.packages[self.module_package(module).0 as usize].stated_loops
     }
     /// Sets `p`'s dependencies, each with the alias its source names it by.
     pub fn set_dependencies(

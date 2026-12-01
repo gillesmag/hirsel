@@ -265,6 +265,7 @@ First-party libraries outside the toolchain inventory use the `hirsel.ai/` scope
 | `version` | `String` | The [version](packages.md#1-canonical-library-content) supplies the major. |
 | `min_hirsel` | `String` | The [minimum Hirsel](packages.md#minimum-hirsel) the package needs, as `MAJOR.MINOR.PATCH` with no suffix. Required for a scoped or local name and refused on a toolchain package. It enters canonical library content. |
 | `description` | `Option[String]` | The registry release's one-line summary. The loader refuses blank strings and control characters. Omission publishes an empty description. This field is outside canonical library content. |
+| `stated_loops` | `Option[bool]` | With `Some(true)`, refuses a `loop` or `while` without `limit` or `forever` in this package's sources and `tests.sources` ([LANG-16](language.md#lang-16-loops)). It never applies to a dependency. This field is outside canonical library content. |
 | `charge` | `Charge` | `ChargeV1` selects the [charge policy](programs.md#prog-1-packages). `WorkspaceCharge` inherits the workspace's charge. |
 | `sources` | `Map[String, String]` | Package-relative source file to module path. Several files may form one module. At least one source is required. Published content uses the same source inventory. The [path and file rules](packages.md#1-canonical-library-content) apply. |
 | `dependencies` | `Map[String, Dependency]` | Source alias to [dependency binding](#dependency-bindings). Use `[]` when the package declares no bindings. |

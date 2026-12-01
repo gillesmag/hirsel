@@ -452,7 +452,7 @@ pub(crate) fn environment(
                 package
                     .namespace
                     .as_ref()
-                    .map(|ns| (&ns.version, &ns.aliases, ns.root, ns.foreign)),
+                    .map(|n| (&n.version, &n.aliases, n.root, n.foreign, n.stated_loops)),
                 package.toolchain,
             )
         })

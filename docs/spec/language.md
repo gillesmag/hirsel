@@ -691,7 +691,10 @@ and `limit 0` fails at the first entry. The limit is not a result and cannot be 
 except through `isolate` ([FAIL-16](failure.md#fail-16-isolation)); it is independent of a
 step bound ([MEM-30](budgets.md#mem-30-step-bounds)), and whichever trips first wins.
 `loop forever` and `while c forever` state that the loop has no limit and change nothing
-else. A `for` takes neither: its sources are finite (SEM-6).
+else. A `for` takes neither: its sources are finite (SEM-6). In a package whose manifest
+sets `stated_loops` ([hcfg](hcfg.md#package-fields)), a `loop` or `while` with neither in
+the package's own sources, its `tests.sources` included, is refused here at its keyword.
+The key never reaches a dependency, whose loops compile as its own manifest says.
 
 ```hirsel
 fn find(xs: List[u64], want: u64) -> Option[u64] {

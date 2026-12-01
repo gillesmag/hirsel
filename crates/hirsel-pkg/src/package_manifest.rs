@@ -140,6 +140,9 @@ pub struct Package {
     pub min_hirsel: Option<Core>,
     /// The one-line summary a registry release of this package carries.
     pub description: Option<String>,
+    /// LANG-16: every `loop` and `while` in this package's own sources states
+    /// `limit` or `forever`. Outside canonical library content.
+    pub stated_loops: bool,
     pub inherit_charge: bool,
     pub sources: BTreeMap<String, Vec<String>>,
     pub test_sources: BTreeMap<String, Vec<String>>,
@@ -562,6 +565,7 @@ impl Manifest {
             version,
             min_hirsel,
             description: package.description,
+            stated_loops: package.stated_loops.unwrap_or(false),
             inherit_charge,
             sources,
             test_sources,

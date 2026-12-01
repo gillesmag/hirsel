@@ -231,6 +231,7 @@ fn only_selected_closed_compute_roots_are_admitted() {
         aliases: BTreeMap::new(),
         foreign_inputs: BTreeMap::new(),
         program_exports: BTreeMap::new(),
+        stated_loops: false,
         authority: vec![(package("local/app"), "app dependencies.unused".into(), 1)],
     });
     broad.inputs.packages[0]

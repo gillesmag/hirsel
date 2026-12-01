@@ -67,6 +67,7 @@ pub(super) fn install(
             published_bindings: BTreeMap::new(),
             foreign_inputs: BTreeMap::new(),
             program_exports: BTreeMap::new(),
+            stated_loops: false,
             aliases: [("subject".into(), subject.clone()), ("std".into(), std)].into(),
         }),
         toolchain: false,

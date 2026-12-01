@@ -104,6 +104,7 @@ pub(crate) fn source_manifest(
         core: package("core"),
         packages,
     };
+    fixture_packages(source, &mut inputs);
     if source
         .lines()
         .any(|line| line == "// library: numeric-oracle")
@@ -111,6 +112,101 @@ pub(crate) fn source_manifest(
         numeric_oracle::add_dependency(&mut inputs, &repo().join("core"));
     }
     inputs
+}
+
+/// Whether `name` is the case's own package: `app`, or one a `// fixture: source`
+/// section declares.
+#[cfg(test)]
+pub(crate) fn case_package(source: &str, name: &str) -> bool {
+    name == "app"
+        || source
+            .lines()
+            .filter_map(|l| l.strip_prefix("// fixture: source ")?.split(' ').next())
+            .any(|package| package == name)
+}
+
+/// A case may hold several packages' sources. `// fixture: source PACKAGE MODULE [test]`
+/// starts a section; the lines before the first are `app`'s `main`, and a section
+/// whose package is not `app` is a package `app` depends on. `test` marks a
+/// `tests.sources` file. `// fixture: stated_loops` sets that `hirsel.hcfg` key on `app`.
+/// Each section keeps its lines' numbers in the case file, so a site is the case's
+/// own `LINE:COL` whichever section holds it.
+fn fixture_packages(source: &str, inputs: &mut CorpusManifest) {
+    let stated_loops = source.lines().any(|l| l == "// fixture: stated_loops");
+    let lines: Vec<&str> = source.split_inclusive('\n').collect();
+    let starts: Vec<(usize, Vec<&str>)> = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, l)| {
+            let words = l.trim_end().strip_prefix("// fixture: source ")?;
+            Some((i, words.split(' ').collect()))
+        })
+        .collect();
+    if starts.is_empty() && !stated_loops {
+        return;
+    }
+    let app = inputs.packages.last_mut().unwrap();
+    let main = app.sources[0].file.clone();
+    let dir = main.parent().unwrap().to_path_buf();
+    // Lines outside a section are blank in it, so its numbering is the case's.
+    let section = |from: usize, to: usize| -> String {
+        (0..lines.len())
+            .map(|i| {
+                if (from..to).contains(&i) {
+                    lines[i]
+                } else {
+                    "\n"
+                }
+            })
+            .collect()
+    };
+    let first = starts.first().map_or(lines.len(), |(i, _)| *i);
+    std::fs::write(&main, section(0, first)).unwrap();
+    app.namespace = stated_loops.then(|| hirsel_core_resolve::PackageNamespace {
+        stated_loops,
+        ..Default::default()
+    });
+    for (k, (at, words)) in starts.iter().enumerate() {
+        let end = starts.get(k + 1).map_or(lines.len(), |(i, _)| *i);
+        let (name, module, test) = match words.as_slice() {
+            [name, module] => (*name, *module, false),
+            [name, module, "test"] => (*name, *module, true),
+            _ => panic!("// fixture: source PACKAGE MODULE [test], not {words:?}"),
+        };
+        let file = dir.join(format!("fixture-{k}.hirsel"));
+        let text = section(at + 1, end);
+        std::fs::write(&file, &text).unwrap();
+        let row = ModuleSource {
+            foreign: None,
+            captured: Some(hirsel_core_resolve::CapturedSource {
+                bytes: text.into_bytes().into(),
+                name: None,
+                on_disk: true,
+                package_path: None,
+                test,
+            }),
+            file,
+            modules: vec![module.into()],
+            signatures: false,
+        };
+        let id = package(name);
+        if !inputs.packages.iter().any(|p| p.package == id) {
+            let app = inputs
+                .packages
+                .iter_mut()
+                .rfind(|p| p.package == package("app"));
+            app.unwrap().dependencies.push(id.clone());
+            inputs.packages.push(PackageManifest {
+                namespace: None,
+                package: id.clone(),
+                dependencies: vec![package("core")],
+                sources: vec![],
+                toolchain: false,
+            });
+        }
+        let owner = inputs.packages.iter_mut().find(|p| p.package == id);
+        owner.unwrap().sources.push(row);
+    }
 }
 
 /// A source request and its immutable products, keeping their private store alive.
@@ -181,6 +277,8 @@ mod bytes_charge;
 mod cases;
 #[cfg(test)]
 mod float_simd;
+#[cfg(test)]
+mod loops;
 
 #[cfg(test)]
 mod spec_tests;

@@ -799,6 +799,7 @@ fn dependency_syntax_refusal_keeps_its_span_across_targets() {
             aliases: Default::default(),
             foreign_inputs: Default::default(),
             program_exports: Default::default(),
+            stated_loops: false,
         });
         if let Err(error) = driver.check(with_policy.clone(), &mut meter) {
             assert!(error.to_string().contains(&expected), "{error}");

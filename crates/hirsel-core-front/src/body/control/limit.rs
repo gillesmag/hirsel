@@ -10,15 +10,49 @@ pub(in crate::body) struct LoopLimit {
 }
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    /// A loop's body, and its `limit` evaluated once before the first condition test.
-    /// `forever` and no bound evaluate nothing.
-    pub(in crate::body) fn bounded(&mut self, kids: &[NodeId]) -> (NodeId, Option<LoopLimit>) {
+    /// Loop `n`'s body, and its `limit` evaluated once before the first condition test.
+    /// `forever` and no bound evaluate nothing; no bound is refused in a package
+    /// whose manifest sets `stated_loops`.
+    pub(in crate::body) fn bounded(
+        &mut self,
+        n: NodeId,
+        kids: &[NodeId],
+    ) -> (NodeId, Option<LoopLimit>) {
         match *kids {
             [bound, body] if self.kind(bound) == NodeKind::LoopLimit => {
                 (body, self.loop_limit(bound))
             }
-            _ => (*kids.last().unwrap(), None),
+            [_, _] => (kids[1], None),
+            _ => {
+                self.stated(n);
+                (kids[0], None)
+            }
         }
+    }
+
+    /// A bare `loop` or `while` in a package that states its loops is refused at
+    /// its keyword.
+    fn stated(&mut self, n: NodeId) {
+        let module = self.p.modules[self.at.module as usize].id;
+        if !self.p.index.stated_loops(module) {
+            return;
+        }
+        let word = if self.kind(n) == NodeKind::Loop {
+            "loop"
+        } else {
+            "while"
+        };
+        let start = self.span(n).start;
+        self.refuse_at(
+            "LANG-16",
+            Span {
+                start,
+                end: start + word.len() as u32,
+            },
+            format!(
+                "this package sets `stated_loops`, so this `{word}` states `limit n` or `forever`"
+            ),
+        );
     }
 
     /// A loop body is checked against unit (LANG-15, LANG-11). A limited loop counts

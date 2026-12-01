@@ -1,0 +1,30 @@
+// fixture: stated_loops
+// LANG-16: in a package whose manifest sets `stated_loops`, each `loop` and `while` in
+// its own sources, `tests.sources` included, states `limit n` or `forever`; a bare one
+// is refused at its keyword. A `for` takes neither. A dependency without the key
+// compiles unchanged under a root that sets it.
+// Bug: the switch skips `tests.sources` (the `while` in `drain` is accepted), or leaks
+// into a dependency (the `loop` in `dep.spin` is refused).
+// expect: refuse LANG-16 at 17:5
+// expect: message LANG-16 at 17:5 | stated_loops
+// expect: refuse LANG-16 at 22:5
+pub fn total() -> u64 {
+    let mut n: u64 = 0
+    loop limit 3 { n += 1; if n == 2 { break } }
+    loop forever { n += 1; if n == 4 { break } }
+    while n < 6 limit 2 { n += 1 }
+    for _ in 0u64 .. 3u64 { n += 1 }
+    loop { break }
+    n + dep.spin()
+}
+// fixture: source app checks test
+pub fn drain(mut n: u64) -> u64 {
+    while n > 0 { n -= 1 }
+    n
+}
+// fixture: source dep dep
+pub fn spin() -> u64 {
+    let mut n: u64 = 0
+    loop { n += 1; if n == 3 { break } }
+    n
+}

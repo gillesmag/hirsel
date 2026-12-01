@@ -78,7 +78,7 @@ pub struct PackageManifest {
     pub toolchain: bool,
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct PackageNamespace {
     #[serde(default)]
     pub version: Option<String>,
@@ -100,6 +100,12 @@ pub struct PackageNamespace {
     /// The selected package's declarations. Like entry grants, these do not enter C.
     #[serde(skip)]
     pub program_exports: std::collections::BTreeMap<String, ProgramExport>,
+    /// `hirsel.hcfg` `stated_loops`: every `loop` and `while` in this package's own
+    /// sources, its `tests.sources` too, states `limit` or `forever` (LANG-16). Like
+    /// `description`, it is outside canonical library content: a published copy and a
+    /// dependency never carry it.
+    #[serde(skip)]
+    pub stated_loops: bool,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -435,6 +441,8 @@ impl NameIndex {
             })
             .collect();
         for (m, &p) in manifests.iter().zip(&packages) {
+            self.packages[p.0 as usize].stated_loops =
+                m.namespace.as_ref().is_some_and(|n| n.stated_loops);
             let mut deps = Vec::with_capacity(m.dependencies.len());
             for d in &m.dependencies {
                 let key = self

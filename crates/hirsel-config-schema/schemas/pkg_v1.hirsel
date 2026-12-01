@@ -11,6 +11,7 @@ pub type Package: codec {
     /// The least Hirsel release that can build this package, `MAJOR.MINOR.PATCH`. Required for a scoped or local name and omitted by a toolchain package; the empty default is no declaration. Every later package schema keeps this field, name and spelling at the top level of its package record.
     min_hirsel: String = "",
     description: Option[String],
+    stated_loops: Option[bool],
     charge: Charge,
     sources: Map[String, String],
     dependencies: Map[String, Dependency],

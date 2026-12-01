@@ -454,7 +454,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         want: Option<Want>,
         label: Option<String>,
     ) -> (TyId, Option<ValueId>) {
-        let (body, limit) = self.bounded(self.kids(n));
+        let (body, limit) = self.bounded(n, self.kids(n));
         self.push_frame(label, FrameKind::Loop, want);
         self.frames.last_mut().unwrap().body = Some(body);
         if self.live() {
@@ -482,7 +482,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if self.kind(c[0]) == NodeKind::ConditionLet {
             return self.while_let(n, label);
         }
-        let (body, limit) = self.bounded(&c[1..]);
+        let (body, limit) = self.bounded(n, &c[1..]);
         let mut condition = c[0];
         while self.kind(condition) == NodeKind::Group {
             condition = self.kids(condition)[0];

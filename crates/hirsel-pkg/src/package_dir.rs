@@ -502,6 +502,7 @@ impl PackageDir {
                 foreign: content.foreign_stamp(),
                 foreign_inputs: content.foreign.clone(),
                 program_exports: BTreeMap::new(),
+                stated_loops: false,
                 published_bindings,
                 aliases,
             }),
@@ -645,6 +646,11 @@ impl crate::package_resolve::Resolution {
             }
             if let Some(rows) = ceilings.remove(&id) {
                 package.namespace.as_mut().unwrap().authority = rows;
+            }
+            if let Some(member) = self.workspace.members.get(&id) {
+                // A member's own sources follow its own manifest; a published copy
+                // carries no `stated_loops` (LANG-16).
+                package.namespace.as_mut().unwrap().stated_loops = member.package.stated_loops;
             }
             if &id == selected {
                 if let Some(member) = selected_member {

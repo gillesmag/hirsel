@@ -1510,7 +1510,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     ) -> (TyId, Option<ValueId>) {
         let c = self.kids(n);
         let condition = self.kids(c[0]);
-        let (body, limit) = self.bounded(&c[1..]);
+        let (body, limit) = self.bounded(n, &c[1..]);
         self.push_frame(label, FrameKind::While { condition: None }, expect(UNIT));
         let fi = self.frames.len() - 1;
         let header = self.live().then(|| self.new_block(&[]));

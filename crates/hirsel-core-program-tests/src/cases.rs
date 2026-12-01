@@ -187,7 +187,7 @@ fn run_source_case(path: &Path, source: String) -> Vec<String> {
     let product = &checked.product;
     let relevant = |site: &Site| {
         let path = product.index.module_path(site.module);
-        path.package.name == "app"
+        crate::case_package(&source, &path.package.name)
             || (path.package.name == "core"
                 && matches!(path.modules.as_slice(), [m] if matches!(m.as_str(), "map" | "string" | "list")))
     };

@@ -252,6 +252,9 @@ pub struct Package {
     /// The manifest's `toolchain` mark: the installed toolchain supplied this
     /// package. It decides the runner's private launch bindings, never the name.
     pub toolchain: bool,
+    /// The manifest's `stated_loops`: each `loop` and `while` in the package's own
+    /// sources states `limit` or `forever` (LANG-16).
+    pub stated_loops: bool,
 }
 /// One compilation's flat header index. No body or owning path is stored here.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
