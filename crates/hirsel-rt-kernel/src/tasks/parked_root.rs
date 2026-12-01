@@ -7,7 +7,9 @@ pub(super) struct ParkedRoot {
     frame: Option<frame::FrameHomes>,
     pub(super) resume: Resume,
     state: State,
-    polls_left: u32,
+    // The scheduler resets this to POLLS_PER_TURN (64).
+    polls_left: u8,
+    pub(super) abi: crate::context::AbiControl,
     arc_runtime: bool,
     arc_hooks: bool,
     #[cfg(feature = "record")]
@@ -79,7 +81,11 @@ impl ParkedRoot {
             frame,
             resume,
             state: root.state,
-            polls_left: running.polls_left,
+            polls_left: {
+                debug_assert!(running.polls_left <= POLLS_PER_TURN);
+                running.polls_left as u8
+            },
+            abi: Default::default(),
             arc_runtime: running.arc_runtime,
             arc_hooks: running.arc_hooks,
             #[cfg(feature = "record")]
@@ -119,7 +125,7 @@ impl ParkedRoot {
         let running = RunningTask {
             id: 0,
             context: ptr::null_mut(),
-            polls_left: self.polls_left,
+            polls_left: self.polls_left.into(),
             arc_hooks: self.arc_hooks,
             arc_runtime: self.arc_runtime,
             #[cfg(feature = "record")]

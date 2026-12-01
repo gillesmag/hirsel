@@ -128,16 +128,37 @@ fn unit_take_releases_the_retired_payers_last_page() {
 
 #[test]
 fn parked_abi_settles_the_startup_payer_on_remount_and_abandonment() {
-    use hirsel_rt_kernel::{HelperAbi, cause_data::CauseData, causes, unit::files::HostFiles};
+    use hirsel_rt_kernel::{
+        HelperAbi, HelperBindings,
+        cause_data::CauseData,
+        causes,
+        context::{AbiControl, AbiScopes},
+        unit::files::HostFiles,
+    };
 
-    struct Detached(Box<HelperAbi>);
+    struct Detached {
+        abi: Box<HelperAbi>,
+        launch: Arc<HelperBindings>,
+        control: AbiControl,
+        scopes: Option<Box<AbiScopes>>,
+    }
     // SAFETY: the spawning worker detaches the heap and transfers sole custody.
     unsafe impl Send for Detached {}
 
     impl Detached {
         fn finish(self, abandon: bool, nested: bool, site: usize) {
-            if !abandon {
-                let mut context = self.0.mount().unwrap();
+            let Self {
+                abi,
+                launch,
+                control,
+                scopes,
+            } = self;
+            if abandon {
+                // SAFETY: park returned these for this ABI and launch.
+                unsafe { abi.abandon(control, scopes, &launch) };
+            } else {
+                // SAFETY: as above.
+                let mut context = unsafe { abi.mount(control, scopes, &launch) };
                 context.current.bind();
                 assert_eq!(context.site_owner.addr(), site);
                 if nested {
@@ -146,7 +167,7 @@ fn parked_abi_settles_the_startup_payer_on_remount_and_abandonment() {
                 }
                 drop(context);
             }
-            drop(self);
+            drop(abi);
             Funding::unbind();
         }
     }
@@ -165,16 +186,22 @@ fn parked_abi_settles_the_startup_payer_on_remount_and_abandonment() {
             }
             let site = context.site_owner.addr();
             let bindings = context.helper_bindings(4096, None, None);
-            let abi = Box::new(HelperAbi::new(bindings));
+            // SAFETY: Detached keeps the bindings through the ABI's last use.
+            let abi = Box::new(unsafe { HelperAbi::new(&bindings) });
             context.host_files = HostFiles::Helper(&abi.files);
             // SAFETY: no guest runs and the file slot stays pinned in abi.
-            unsafe {
+            let (control, scopes) = unsafe {
                 context.share_heap(hirsel_rt_kernel::task_heap::executing::new_heap());
                 context.detach_shared_heap();
-                abi.park(context);
-            }
+                abi.park(context, &bindings)
+            };
             Funding::unbind();
-            let parked = Detached(abi);
+            let parked = Detached {
+                abi,
+                launch: bindings,
+                control,
+                scopes,
+            };
             std::thread::spawn(move || parked.finish(abandon, nested, site))
                 .join()
                 .unwrap();

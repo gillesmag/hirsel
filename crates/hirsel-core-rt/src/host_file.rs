@@ -610,7 +610,7 @@ unsafe fn unit_grants(context: *const Context) -> Option<hirsel_rt_kernel::unit:
     // SAFETY: the spawning Unit owns its file slot.
     let source = unsafe { (*context).host_files };
     if let HostFiles::Helper(slot) = source
-        && let Some(grants) = unsafe { &(*slot).launch.as_ref().grants }
+        && let Some(grants) = unsafe { (*slot).launch() }.and_then(|launch| launch.grants.as_ref())
     {
         return Some(grants.clone());
     }
@@ -647,7 +647,7 @@ unsafe fn unit_hand_over(
     slot: &hirsel_rt_kernel::unit::files::UnitFiles,
     payer: hirsel_rt_kernel::funding::Payer,
 ) -> hirsel_rt_kernel::funding::charge::HandedOver {
-    if let Some(grants) = &slot.launch.grants {
+    if let Some(grants) = slot.launch().and_then(|launch| launch.grants.as_ref()) {
         return grants
             .0
             .downcast_ref::<RunGrants>()
@@ -655,8 +655,7 @@ unsafe fn unit_hand_over(
             .hand_over(payer);
     }
     // SAFETY: handover runs before the helper closes its file registry.
-    let opened = unsafe { hirsel_rt_kernel::unit::files::HostFiles::Helper(slot).existing() };
-    unsafe { Files::from_handle(opened).as_ref() }
+    unsafe { Files::from_handle(slot.opened()).as_ref() }
         .map_or_else(Vec::new, |files| files.registry.run.hand_over(payer))
 }
 

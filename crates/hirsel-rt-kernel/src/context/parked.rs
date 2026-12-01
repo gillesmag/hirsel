@@ -7,46 +7,117 @@ use std::{
     sync::Arc,
 };
 
-/// A stack-free helper owns its funding and live native resources between
-/// worker turns. The next worker installs these in its own aligned Context.
+/// A stack-free helper owns its funding between worker turns. The next worker
+/// installs it in its own aligned Context. The launch bindings come from the
+/// spawn layout the helper pins, and the custody bits wait in its parked root.
+/// Its owner settles parked custody with `abandon`; dropping never does.
 pub struct HelperAbi {
     pub files: crate::unit::files::UnitFiles,
-    parked: Cell<Option<Custody>>,
+    current: std::cell::UnsafeCell<mem::MaybeUninit<Funding>>,
+    primary: Cell<Option<causes::OwnedCell>>,
+    steps: Cell<i64>,
 }
 
+/// The custody bits of a parked ABI. The default value holds no custody.
+#[derive(Clone, Copy, Default)]
+pub struct AbiControl {
+    allocation_custody: u8,
+    flags: u8,
+}
+
+impl AbiControl {
+    const PARKED: u8 = 1;
+    const RECORD_ON_CURRENT: u8 = 2;
+    const CANCEL_REQUESTED: u8 = 4;
+
+    pub fn parked(self) -> bool {
+        self.flags & Self::PARKED != 0
+    }
+}
+
+/// Only a helper with outstanding scope or cleanup state retains this storage.
+pub struct AbiScopes(Scopes);
+
 impl HelperAbi {
-    pub fn new(bindings: Arc<HelperBindings>) -> Self {
+    /// # Safety
+    /// The helper pins `launch` until it closes its files.
+    pub unsafe fn new(launch: &HelperBindings) -> Self {
         Self {
-            files: crate::unit::files::UnitFiles::new(bindings),
-            parked: Cell::new(None),
+            files: unsafe { crate::unit::files::UnitFiles::new(launch) },
+            current: std::cell::UnsafeCell::new(mem::MaybeUninit::uninit()),
+            primary: Cell::new(None),
+            steps: Cell::new(0),
         }
     }
 
     /// Return ABI custody to the worker that claimed this Unit.
-    pub fn mount(&self) -> Option<Context> {
-        self.parked.take().map(|owner| owner.mount(&self.files))
+    /// # Safety
+    /// `control` and `scopes` are the ones `park` last returned for this ABI,
+    /// and `launch` is the binding it was created with.
+    pub unsafe fn mount(
+        &self,
+        control: AbiControl,
+        scopes: Option<Box<AbiScopes>>,
+        launch: &HelperBindings,
+    ) -> Context {
+        debug_assert!(control.parked());
+        let custody = Custody {
+            // SAFETY: park wrote this handle and the PARKED bit owns it.
+            current: unsafe { ptr::read(self.current.get().cast::<Funding>()) },
+            steps: self.steps.get(),
+            record_on_current: control.flags & AbiControl::RECORD_ON_CURRENT != 0,
+            allocation_custody: control.allocation_custody,
+            cancel_requested: control.flags & AbiControl::CANCEL_REQUESTED != 0,
+            primary: self.primary.take(),
+            scopes,
+        };
+        custody.mount(&self.files, launch)
     }
 
     /// # Safety
     /// The worker has detached its heap, and the helper pins every foreign
     /// binding and operation until the mounted context retires. The file slot
     /// also stays at its address through that context.
-    pub unsafe fn park(&self, context: Context) {
-        let owner = unsafe { context.park(&self.files) };
-        assert!(
-            self.parked.replace(Some(owner)).is_none(),
-            "Unit parked twice"
-        );
+    pub unsafe fn park(
+        &self,
+        context: Context,
+        launch: &HelperBindings,
+    ) -> (AbiControl, Option<Box<AbiScopes>>) {
+        let owner = unsafe { context.park(&self.files, launch) };
+        // SAFETY: the claim owner holds no mounted custody, so this slot is vacant.
+        unsafe { ptr::write(self.current.get().cast::<Funding>(), owner.current) };
+        self.steps.set(owner.steps);
+        self.primary.set(owner.primary);
+        let flags = AbiControl::PARKED
+            | if owner.record_on_current {
+                AbiControl::RECORD_ON_CURRENT
+            } else {
+                0
+            }
+            | if owner.cancel_requested {
+                AbiControl::CANCEL_REQUESTED
+            } else {
+                0
+            };
+        let control = AbiControl {
+            allocation_custody: owner.allocation_custody,
+            flags,
+        };
+        (control, owner.scopes)
     }
-}
 
-impl Drop for HelperAbi {
-    fn drop(&mut self) {
-        if let Some(mut context) = self.mount() {
-            // SAFETY: the last owner is abandoning this parked Unit. Its
-            // grants and loaded code still pin all registry close callbacks.
-            unsafe { self.files.close(&mut context) };
-        }
+    /// Settle an abandoned parked ABI: close its files while its grants and
+    /// loaded code still pin every registry close callback.
+    /// # Safety
+    /// As for `mount`. The last owner is abandoning this Unit.
+    pub unsafe fn abandon(
+        &self,
+        control: AbiControl,
+        scopes: Option<Box<AbiScopes>>,
+        launch: &HelperBindings,
+    ) {
+        let mut context = unsafe { self.mount(control, scopes, launch) };
+        unsafe { self.files.close(&mut context) };
     }
 }
 
@@ -75,10 +146,9 @@ struct Custody {
     allocation_custody: u8,
     cancel_requested: bool,
     primary: Option<causes::OwnedCell>,
-    scopes: Option<Box<Scopes>>,
+    scopes: Option<Box<AbiScopes>>,
 }
 
-/// Only a helper with outstanding scope or cleanup state retains this storage.
 #[derive(Default)]
 struct Scopes {
     site_owner: *const crate::cause_data::CauseData,
@@ -149,7 +219,11 @@ impl Context {
     /// and every remaining host operation borrows stable homes outside the ABI.
     /// The Unit pins `files`, the execution and any replacement host bindings
     /// until the returned context is mounted or dropped.
-    unsafe fn park(self, files: &crate::unit::files::UnitFiles) -> Custody {
+    unsafe fn park(
+        self,
+        files: &crate::unit::files::UnitFiles,
+        launch: &HelperBindings,
+    ) -> Custody {
         debug_assert!(self.events == 0 && !self.owns_heap && self.heap.get().is_none());
         debug_assert!(self.heap_heads.is_null() && !self.executable_entry);
         let mut c = ManuallyDrop::new(self);
@@ -157,8 +231,8 @@ impl Context {
             crate::unit::files::HostFiles::Helper(slot) if ptr::eq(slot, files) => None,
             other => Some(other),
         };
-        let bindings = (!files.launch.matches(&c, c.root_limit))
-            .then(|| c.helper_bindings(c.root_limit, files.launch.grants.clone(), None));
+        let bindings = (!launch.matches(&c, c.root_limit))
+            .then(|| c.helper_bindings(c.root_limit, launch.grants.clone(), None));
         let step_slice_tail = (c.step_slice_tail != steps::SLICE).then_some(c.step_slice_tail);
         let (record_on_current, record) = match c.task_record.take() {
             Some(record) => match record.park(unsafe { c.current.payer() }) {
@@ -189,7 +263,7 @@ impl Context {
         #[cfg(feature = "testing")]
         let has_scopes = has_scopes || c.step_observation.is_some();
         let scopes = has_scopes.then(|| {
-            Box::new(Scopes {
+            Box::new(AbiScopes(Scopes {
                 record,
                 site_owner: c.site_owner,
                 host_files,
@@ -212,7 +286,7 @@ impl Context {
                 root_refusal: c.root_refusal,
                 glue: mem::take(&mut c.glue),
                 scratch: c.scratch.take(),
-            })
+            }))
         });
         // An emptied nested bounds vector can still own backing.
         drop(mem::take(&mut c.step_bounds));
@@ -231,12 +305,12 @@ impl Context {
 }
 
 impl Custody {
-    fn mount(self, files: &crate::unit::files::UnitFiles) -> Context {
+    fn mount(self, files: &crate::unit::files::UnitFiles, launch: &HelperBindings) -> Context {
         let bindings = self
             .scopes
             .as_ref()
-            .and_then(|s| s.bindings.as_ref())
-            .unwrap_or(&files.launch);
+            .and_then(|s| s.0.bindings.as_deref())
+            .unwrap_or(launch);
         let (map_hash_key, map_fast_salt, map_strong_key) = bindings.keys;
         let (execution, run, foreign, root_limit, make_heap) = (
             bindings.execution,
@@ -245,7 +319,7 @@ impl Custody {
             bindings.root_limit,
             bindings.make_heap,
         );
-        let scopes = self.scopes.map(|s| *s).unwrap_or_else(|| Scopes {
+        let scopes = self.scopes.map(|s| s.0).unwrap_or_else(|| Scopes {
             // SAFETY: the Unit retains this generation through its last turn.
             frame_lists: crate::frame_list::FrameLists::new(
                 unsafe { execution.as_ref() }.and_then(crate::execution::Generation::frame_charges),

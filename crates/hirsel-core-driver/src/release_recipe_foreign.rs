@@ -345,10 +345,9 @@ fn bindings(
             });
             continue;
         }
-        let tag = hirsel_pkg::grant::kind_of_type(&param.ty)
-            .ok_or_else(|| {
-                NativeStop::Entry(format!("unsupported provider parameter {}", param.ty))
-            })?;
+        let tag = hirsel_pkg::grant::kind_of_type(&param.ty).ok_or_else(|| {
+            NativeStop::Entry(format!("unsupported provider parameter {}", param.ty))
+        })?;
         let kind = GrantKind::from_tag(tag).expect("runtime grant kind");
         if kind == GrantKind::Foreign {
             return Err(NativeStop::Entry(

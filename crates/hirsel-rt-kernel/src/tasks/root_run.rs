@@ -20,12 +20,20 @@ pub struct RunSpill {
     operations: Option<Box<RunOperations>>,
     parked: Option<Box<parked::Extensions>>,
     pub(crate) resources: Option<Box<crate::units_lang::HelperResources>>,
+    pub(crate) abi: Option<Box<crate::context::AbiScopes>>,
 }
 
 impl RunSpill {
     /// An abandoned run drops its operations before its root frame.
     pub(crate) fn take_operations(&mut self) -> Option<impl Sized> {
         self.operations.take()
+    }
+}
+
+impl RootRun {
+    /// The parked ABI's custody bits. Only a parked root keeps them.
+    pub fn abi_control(&mut self) -> Option<&mut crate::context::AbiControl> {
+        self.root.as_mut().map(|root| &mut root.abi)
     }
 }
 

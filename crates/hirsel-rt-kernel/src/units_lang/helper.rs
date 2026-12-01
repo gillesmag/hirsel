@@ -161,7 +161,8 @@ impl HelperRecord {
             state: std::cell::UnsafeCell::new(HelperState::Idle),
             language: std::cell::UnsafeCell::new(None),
             directory: tasks::Continuations::default(),
-            abi: crate::HelperAbi::new(layout.bindings.clone()),
+            // SAFETY: the launch, then the homes, then the join pin this layout.
+            abi: unsafe { crate::HelperAbi::new(&layout.bindings) },
             _pinned: std::marker::PhantomPinned,
         };
         let owner = crate::unit::ledger::PortRecord::new(
@@ -195,6 +196,20 @@ impl HelperRecord {
         // SAFETY: the worker claim grants exclusive access to this field.
         unsafe { &mut *self.0.state.get() }
     }
+
+    /// A parked run's ABI custody bits and the launch bindings its homes pin.
+    fn parked(
+        &mut self,
+    ) -> (
+        &mut crate::context::AbiControl,
+        *const crate::HelperBindings,
+    ) {
+        let HelperState::Running(helper) = self.state() else {
+            unreachable!("launched helper")
+        };
+        let launch: *const crate::HelperBindings = &*helper.homes.owner().0.bindings;
+        (helper.run.abi_control().expect("parked root"), launch)
+    }
 }
 
 impl Drop for HelperRecord {
@@ -205,13 +220,22 @@ impl Drop for HelperRecord {
         // before the root frame and homes, code pins and grants after them.
         unsafe {
             let slot: *mut HelperAllocation = self.0.0.get().cast();
-            std::ptr::drop_in_place(&raw mut (*slot).abi);
             let mut spill = self
                 .0
                 .header()
                 .installed_extensions()
                 .map(|extensions| std::mem::take(&mut *extensions.spill.get()))
                 .unwrap_or_default();
+            if let HelperState::Running(helper) = &mut *(*slot).state.get()
+                && let Some(control) = helper.run.abi_control()
+                && control.parked()
+            {
+                let launch = &helper.homes.owner().0.bindings;
+                (*slot)
+                    .abi
+                    .abandon(std::mem::take(control), spill.abi.take(), launch);
+            }
+            std::ptr::drop_in_place(&raw mut (*slot).abi);
             drop(spill.take_operations());
             std::ptr::drop_in_place(&raw mut (*slot).state);
             drop(spill);
@@ -330,12 +354,20 @@ impl HelperJob {
     fn dispatch(self, heap: Option<&Arc<crate::task_heap::Heap>>) -> Option<(Self, Option<u64>)> {
         let (mut record, mut context, first) = match self {
             Self::Launch(launch) => helper_begin(*launch, heap)?,
-            Self::Running(record) => {
-                // SAFETY: the previous worker released the Unit after detaching its heap.
-                let mut context = record.0.abi.mount().expect("claimed helper");
-                unsafe { record.0.directory.bind_helper_heap(&mut context, heap) };
+            Self::Running(mut record) => unsafe {
+                // SAFETY: the previous worker released the Unit after detaching
+                // its heap; its park left these bits and scopes.
+                let (control, launch) = record.parked();
+                let control = std::mem::take(control);
+                let scopes = record
+                    .0
+                    .header()
+                    .installed_extensions()
+                    .and_then(|extensions| (*extensions.spill.get()).abi.take());
+                let mut context = record.0.abi.mount(control, scopes, &*launch);
+                record.0.directory.bind_helper_heap(&mut context, heap);
                 (record, context, None)
-            }
+            },
         };
         // SAFETY: the claimed helper keeps its bound language inbox through END.
         let readies = unsafe {
@@ -374,7 +406,12 @@ impl HelperJob {
             tasks::Turn::Parked(deadline) => {
                 unsafe {
                     record.0.directory.bind_helper_heap(&mut context, None);
-                    record.0.abi.park(context);
+                    let (_, launch) = record.parked();
+                    let (control, scopes) = record.0.abi.park(context, &*launch);
+                    if scopes.is_some() {
+                        (*record.0.header().extensions().spill.get()).abi = scopes;
+                    }
+                    *record.parked().0 = control;
                 }
                 Some((Self::Running(record), deadline))
             }

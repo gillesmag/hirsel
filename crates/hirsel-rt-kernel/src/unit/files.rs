@@ -14,23 +14,47 @@ pub struct Grants(pub std::sync::Arc<dyn std::any::Any + Send + Sync>);
 
 /// A helper has an inherited grant and acquires its own descriptor registry
 /// at its first file operation. All its local tasks borrow this same slot.
-pub struct UnitFiles {
-    pub launch: std::sync::Arc<crate::HelperBindings>,
-    opened: std::cell::Cell<*mut Sockets>,
-}
+/// Until then the slot holds the launch bindings, tagged in the low bit.
+pub struct UnitFiles(std::cell::Cell<*const u8>);
 
 impl UnitFiles {
-    pub fn new(launch: std::sync::Arc<crate::HelperBindings>) -> Self {
-        Self {
-            launch,
-            opened: std::cell::Cell::new(std::ptr::null_mut()),
+    const UNOPENED: usize = 1;
+
+    /// # Safety
+    /// The helper pins `launch` until it closes its files.
+    pub unsafe fn new(launch: &crate::HelperBindings) -> Self {
+        let launch: *const crate::HelperBindings = launch;
+        Self(std::cell::Cell::new(
+            launch.cast::<u8>().map_addr(|a| a | Self::UNOPENED),
+        ))
+    }
+
+    /// The bindings an unopened slot inherits its grants from.
+    pub fn launch(&self) -> Option<&crate::HelperBindings> {
+        let word = self.0.get();
+        // SAFETY: new pins the bindings until the slot opens or closes.
+        (word.addr() & Self::UNOPENED != 0).then(|| unsafe {
+            &*word
+                .map_addr(|a| a & !Self::UNOPENED)
+                .cast::<crate::HelperBindings>()
+        })
+    }
+
+    /// The opened registry, null before the first file operation.
+    pub fn opened(&self) -> *mut Sockets {
+        let word = self.0.get();
+        if word.addr() & Self::UNOPENED != 0 {
+            std::ptr::null_mut()
+        } else {
+            word.cast_mut().cast()
         }
     }
 
     /// # Safety
     /// The helper is ending and every file operation has returned.
     pub unsafe fn close(&self, context: *mut Context) {
-        let files = self.opened.replace(std::ptr::null_mut());
+        let files = self.opened();
+        self.0.set(std::ptr::null());
         // Provider close callbacks may resolve files from the ending context.
         unsafe {
             (*context).host_files = HostFiles::Installed(files);
@@ -62,13 +86,13 @@ impl HostFiles {
             Self::Installed(ptr) => ptr,
             Self::Helper(slot) => {
                 let slot = unsafe { &*slot };
-                let files = slot.opened.get();
-                if files.is_null() {
-                    let files = open(slot.launch.grants.as_ref());
-                    slot.opened.set(files);
-                    files
-                } else {
-                    files
+                match slot.launch() {
+                    Some(launch) => {
+                        let files = open(launch.grants.as_ref());
+                        slot.0.set(files.cast_const().cast());
+                        files
+                    }
+                    None => slot.opened(),
                 }
             }
         }
@@ -79,7 +103,7 @@ impl HostFiles {
     pub unsafe fn existing(self) -> *mut Sockets {
         match self {
             Self::Installed(ptr) => ptr,
-            Self::Helper(slot) => unsafe { (*slot).opened.get() },
+            Self::Helper(slot) => unsafe { (*slot).opened() },
         }
     }
 }
