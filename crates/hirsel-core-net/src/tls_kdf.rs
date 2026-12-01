@@ -60,10 +60,9 @@ pub fn hkdf(
     info: &[&[u8]],
     out: &mut [u8],
 ) -> Result<(), ring::error::Unspecified> {
-    hkdf::Salt::new(hash.hkdf(), salt)
-        .extract(ikm)
-        .expand(info, OutputLen(out.len()))?
-        .fill(out)
+    // The pseudorandom key is derived from `ikm`, which may be a Secret's bytes.
+    let prk = crate::secret_kdf::Wiped::new(hkdf::Salt::new(hash.hkdf(), salt).extract(ikm));
+    prk.get().expand(info, OutputLen(out.len()))?.fill(out)
 }
 
 /// RFC 5246 P_hash, with a split seed so randoms need no concatenation.

@@ -2,7 +2,7 @@
 #[cfg(test)]
 use hirsel_test_platform::loopback;
 #[cfg(test)]
-hirsel_guard::install!();
+hirsel_guard::install!(secret_aead::FreedScan: secret_aead::FreedScan);
 
 use std::net::IpAddr;
 

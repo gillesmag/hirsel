@@ -4,6 +4,7 @@ use crate::{
     SecretUse,
     key_wrap::KeyFailure,
     packet_cipher::{PacketCipher, TAG_LEN},
+    secret_kdf::Wiped,
 };
 use ring::aead;
 use std::{mem::MaybeUninit, ops::Deref, sync::OnceLock};
@@ -75,9 +76,10 @@ pub struct AeadInput<'a> {
 /// Owned bytes shared by the designations of a Secret. Cache an expanded key
 /// only when an authorized sink first uses that algorithm. The cache belongs
 /// to the bytes, so narrowing and sharing a designation do not expand again.
+/// The expanded key is zeroed with the bytes: ring wipes neither.
 pub struct SecretBytes {
     bytes: Zeroizing<Vec<u8>>,
-    aead: [OnceLock<Result<Box<PacketCipher>, KeyFailure>>; 3],
+    aead: [OnceLock<Result<Box<Wiped<PacketCipher>>, KeyFailure>>; 3],
 }
 
 impl SecretBytes {
@@ -95,8 +97,9 @@ impl SecretBytes {
 
     fn key(&self, alg: AeadAlg) -> Result<&PacketCipher, KeyFailure> {
         self.aead[usize::from(alg.case())]
-            .get_or_init(|| expand(alg, &self.bytes).map(Box::new))
+            .get_or_init(|| expand(alg, &self.bytes).map(|key| Box::new(Wiped::new(key))))
             .as_deref()
+            .map(Wiped::get)
             .map_err(|&failure| failure)
     }
 }
@@ -199,4 +202,72 @@ fn seal_and_open_expand_one_key() {
     let opened = opened.map(|byte| unsafe { byte.assume_init() });
     assert_eq!(opened, plain);
     assert_eq!(EXPANSIONS.get(), 1);
+}
+
+/// The test binary's allocator under the guard: while a thread watches a key, every block
+/// it frees is scanned for the key's bytes first.
+#[cfg(test)]
+pub(crate) struct FreedScan;
+
+#[cfg(test)]
+thread_local! {
+    static WATCHED: std::cell::Cell<Option<[u8; 16]>> = const { std::cell::Cell::new(None) };
+    static FREED_WITH_KEY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+unsafe impl std::alloc::GlobalAlloc for FreedScan {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        unsafe { std::alloc::System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: std::alloc::Layout) -> *mut u8 {
+        unsafe { std::alloc::System.alloc_zeroed(layout) }
+    }
+
+    // `realloc` keeps the default, which frees a moved block through `dealloc`.
+    unsafe fn dealloc(&self, block: *mut u8, layout: std::alloc::Layout) {
+        if let Ok(Some(key)) = WATCHED.try_with(std::cell::Cell::get) {
+            // SAFETY: the block is live until the call below and `layout.size()` long.
+            let bytes = unsafe { std::slice::from_raw_parts(block, layout.size()) };
+            if bytes.windows(key.len()).any(|window| window == key) {
+                FREED_WITH_KEY.with(|count| count.set(count.get() + 1));
+            }
+        }
+        unsafe { std::alloc::System.dealloc(block, layout) }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_released_secret_frees_no_block_holding_its_aes_key() {
+    // FIPS-197 A.1: round key 0 of the AES-128 schedule is the cipher key itself.
+    const KEY: [u8; 16] = [
+        0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6, 0xab, 0xf7, 0x15, 0x88, 0x09, 0xcf, 0x4f,
+        0x3c,
+    ];
+    WATCHED.set(Some(KEY));
+    let key = SecretBytes::new(Zeroizing::new(KEY.to_vec()));
+    let plain = [0x6b; 16];
+    let nonce = [7; 12];
+    let mut op = AeadInput {
+        alg: AeadAlg::Aes128Gcm,
+        mode: AeadMode::Seal,
+        nonce: &nonce,
+        aad: b"aad",
+        bytes: &plain,
+    };
+    let mut sealed = [MaybeUninit::uninit(); 32];
+    op.apply(&key, &mut sealed).unwrap();
+    // SAFETY: apply initialized all 32 bytes of the output on success.
+    let sealed = sealed.map(|byte| unsafe { byte.assume_init() });
+    op.mode = AeadMode::Open;
+    op.bytes = &sealed;
+    let mut opened = [MaybeUninit::uninit(); 16];
+    op.apply(&key, &mut opened).unwrap();
+    // SAFETY: apply initialized all 16 bytes of the output on success.
+    assert_eq!(opened.map(|byte| unsafe { byte.assume_init() }), plain);
+    drop(key);
+    WATCHED.set(None);
+    assert_eq!(FREED_WITH_KEY.get(), 0);
 }

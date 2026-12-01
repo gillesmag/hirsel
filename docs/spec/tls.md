@@ -411,6 +411,21 @@ parent's class and `cred.fetch` against the fetched key (TLS-7), each below.
   with `SecretSource` (exit 103). The diagnostic quotes only the designation.
   Only the selected bytes enter the Secret. The reader wipes the file buffer on success
   and refusal.
+
+  Startup refuses a grant through which the program could read a Secret's source as
+  plain data:
+
+  - An `Env` grant whose patterns cover the variable of an `env:` source refuses startup
+    with `EnvSecretOverlap`, naming the variable.
+  - A Dir grant (`--dir` or `ReadOnlyDir=`) whose root is the file of a `file:` or
+    `dotenv:` source, or a directory above that file, refuses startup with
+    `DirSecretOverlap`, naming the Dir. The check compares the root's file identity
+    (device and inode) with the identities of the file and of each directory above it,
+    so a symlink or another spelling of the path does not escape it.
+
+  A hardlink to the source file that sits outside the Dir root has no ancestor in the
+  root, and the check does not catch it. An `Exec` grant is ambient authority: a process
+  it starts can read a Secret's source file, and this rule does not stop it.
 - **`secret.seal`.** This takes bytes the program already holds, such as a token a
   server minted during the run, together with a policy in canonical spelling (no `to`
   sugar). It moves them into
@@ -451,8 +466,13 @@ and never waits. Dropping a `Secret` removes its holder. When the last holder of
 designation is dropped, the designation is **released**: the charge that `narrow` or
 `provide.secret` admitted for it is refunded. The bytes of a sealed secret stay while
 any designation of them is held, since `narrow` and `provide.secret` designate the same
-bytes. When the last of them is released, the runtime zeroes the bytes and refunds the
-charge that `seal` or the derivation admitted.
+bytes. When the last of them is released, the runtime zeroes the bytes and every value
+derived from them, and refunds the charge that `seal` or the derivation admitted. The
+derived values are the expanded AEAD keys cached for the bytes, and the HMAC, HKDF and
+key-wrap keys built from them. A key built for one operation is zeroed when that
+operation returns. A child of a derivation is a separate secret with its own release.
+RSA and Ed25519 key pairs are not zeroed: `secret.sign` parses them into heap memory that
+the cryptography library does not clear.
 
 A release is not a provider operation: it passes no replay point, takes no step and cannot
 fail. Its refund is a `refund` take in the stream of the unit that pays the charge, at the

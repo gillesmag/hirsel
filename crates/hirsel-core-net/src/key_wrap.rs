@@ -2,7 +2,7 @@
 //! operations). No cryptography of our own: HKDF-SHA256, ChaCha20-Poly1305
 //! and the signature schemes are ring's.
 
-use crate::SecretPolicy;
+use crate::{SecretPolicy, secret_kdf::Wiped};
 use ring::{aead, hkdf, rand, signature};
 
 /// The shortest key-encryption key `wrap` and `unwrap` accept.
@@ -89,12 +89,14 @@ fn header(blob: &[u8]) -> Option<(usize, &str)> {
     (blob.len() >= end + TAG).then_some((end, policy))
 }
 
-fn key(kek: &[u8], salt: &[u8]) -> aead::LessSafeKey {
-    let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, salt).extract(kek);
+/// The KEK's key for one salt. Both values derived from the KEK are zeroed on drop.
+fn key(kek: &[u8], salt: &[u8]) -> Wiped<aead::LessSafeKey> {
+    let prk = Wiped::new(hkdf::Salt::new(hkdf::HKDF_SHA256, salt).extract(kek));
     let okm = prk
+        .get()
         .expand(&[INFO], &aead::CHACHA20_POLY1305)
         .expect("one ChaCha20-Poly1305 key is within HKDF-SHA256's output");
-    aead::LessSafeKey::new(aead::UnboundKey::from(okm))
+    Wiped::new(aead::LessSafeKey::new(aead::UnboundKey::from(okm)))
 }
 
 fn ad(header: &[u8]) -> aead::Aad<Vec<u8>> {
@@ -129,6 +131,7 @@ pub fn wrap_with_salt(
     blob.extend_from_slice(secret);
     let (head, body) = blob.split_at_mut(header);
     let tag = key(kek, &salt)
+        .get()
         .seal_in_place_separate_tag(aead::Nonce::assume_unique_for_key([0; 12]), ad(head), body)
         .expect("a secret within ChaCha20-Poly1305's message limit");
     blob.extend_from_slice(tag.as_ref());
@@ -150,6 +153,7 @@ pub fn unwrap_into<'b>(
     out.extend_from_slice(&blob[end..]);
     let salt = &blob[end - SALT..end];
     let opened = key(kek, salt)
+        .get()
         .open_in_place(
             aead::Nonce::assume_unique_for_key([0; 12]),
             ad(&blob[..end]),

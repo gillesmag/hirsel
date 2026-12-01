@@ -655,16 +655,16 @@ impl HmacAlgorithm {
     }
 
     pub fn sign(self, key: &[u8], data: &[u8]) -> ring::hmac::Tag {
-        let key = ring::hmac::Key::new(self.algorithm(), key);
-        ring::hmac::sign(&key, data)
+        let key = Wiped::new(ring::hmac::Key::new(self.algorithm(), key));
+        ring::hmac::sign(key.get(), data)
     }
 
     pub fn verify(self, key: &[u8], data: &[u8], tag: &[u8]) -> bool {
         if tag.len() != self.tag_len() {
             return false;
         }
-        let key = ring::hmac::Key::new(self.algorithm(), key);
-        ring::hmac::verify(&key, data, tag).is_ok()
+        let key = Wiped::new(ring::hmac::Key::new(self.algorithm(), key));
+        ring::hmac::verify(key.get(), data, tag).is_ok()
     }
 }
 

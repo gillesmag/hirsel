@@ -1,9 +1,11 @@
 //! TLS-6 transcript validation shared by the host and the evaluator.
+use crate::secret_kdf::Wiped;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ring::{digest, hmac, pbkdf2};
 use std::{borrow::Cow, num::NonZeroU32};
 use stringprep::tables;
 use subtle::ConstantTimeEq;
+use zeroize::{Zeroize as _, Zeroizing};
 
 /// The stream's RFC 5929 server-end-point value. An empty value denotes absence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,20 +160,24 @@ impl<'a> Transcript<'a> {
 
     /// The returned proof is for the provider's send buffer. Report only the
     /// verdict of comparing the retained server signature to the final message.
+    /// Every value derived from the password is zeroed before it returns.
     pub fn derive(&self, password: &[u8]) -> (Vec<u8>, [u8; 32]) {
-        let password = normalize(password);
-        let mut salted = [0; 32];
+        let mut password = normalize(password);
+        let mut salted = Zeroizing::new([0; 32]);
         pbkdf2::derive(
             pbkdf2::PBKDF2_HMAC_SHA256,
             self.iterations,
             &self.salt,
             &password,
-            &mut salted,
+            salted.as_mut(),
         );
-        let salted = hmac::Key::new(hmac::HMAC_SHA256, &salted);
-        let client = hmac::sign(&salted, b"Client Key");
-        let stored = digest::digest(&digest::SHA256, client.as_ref());
-        let server = hmac::sign(&salted, b"Server Key");
+        if let Cow::Owned(prepared) = &mut password {
+            prepared.zeroize();
+        }
+        let salted = Wiped::new(hmac::Key::new(hmac::HMAC_SHA256, salted.as_ref()));
+        let client = Wiped::new(hmac::sign(salted.get(), b"Client Key"));
+        let stored = Wiped::new(digest::digest(&digest::SHA256, client.get().as_ref()));
+        let server = Wiped::new(hmac::sign(salted.get(), b"Server Key"));
 
         let mut cbind = Vec::with_capacity(self.header.len() + self.binding.len());
         cbind.extend_from_slice(self.header);
@@ -183,16 +189,16 @@ impl<'a> Transcript<'a> {
         message.extend_from_slice(self.nonce);
 
         let sign = |key: &[u8]| -> [u8; 32] {
-            let key = hmac::Key::new(hmac::HMAC_SHA256, key);
-            let mut auth = hmac::Context::with_key(&key);
+            let key = Wiped::new(hmac::Key::new(hmac::HMAC_SHA256, key));
+            let mut auth = Wiped::new(hmac::Context::with_key(key.get()));
             for part in [self.bare, b",", self.server, b",", &message] {
-                auth.update(part);
+                auth.get_mut().update(part);
             }
-            auth.sign().as_ref().try_into().unwrap()
+            auth.read().sign().as_ref().try_into().unwrap()
         };
-        let signature = sign(server.as_ref());
-        let mut proof = sign(stored.as_ref());
-        for (proof, client) in proof.iter_mut().zip(client.as_ref()) {
+        let signature = sign(server.get().as_ref());
+        let mut proof = sign(stored.get().as_ref());
+        for (proof, client) in proof.iter_mut().zip(client.get().as_ref()) {
             *proof ^= client;
         }
         message.extend_from_slice(b",p=");
