@@ -786,6 +786,8 @@ Swift ends as for a malformed close.
 A client sends Call items within the calls and bytes granted for its connection
 epoch. It sends a Window with its demand when the head does not fit. A
 WindowRefused for the current head ends that call with its size and the maximum.
+An item larger than `socket.max_frame − 12` ends its call the same way before it is
+sent, and the connection stays open.
 See RUNNER-SPEC §3, “Call credit,” for demand, credit and frame bounds.
 
 A recovered call leases a stream and persists its stream ID, position, argument

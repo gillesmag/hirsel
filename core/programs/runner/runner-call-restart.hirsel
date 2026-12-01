@@ -198,6 +198,67 @@ pub fn law_fixture_granted(clock: Clock, random: Random, tasks: Tasks, net: Net)
     put_durable && ping_ran && wired_stopped && ping_refused && bare_stopped && after_end
 }
 
+fn frame_argument(mut tx: store.Tx, h: Hd, author: runner.Caller, take b: Bytes) -> Result[u64,
+    u64] {
+    Ok(list.len(b))
+}
+
+fn frame_place(mut r: Calls) -> Result[(), runner.RegisterError] {
+    runner.transact_recovered(mut r, code.describe(frame_argument), FRAME_ARG_N,
+        runner.DEFAULT_STEPS)
+}
+
+// The largest Bytes argument one Call frame carries, from the spec constants: a 262,144 B
+// frame less the 12 B Call header, the 36 B recovered item header and the 4 B count.
+const FRAME_ARG_MAX: u64 = 262092
+
+// The entry allowance holds one decoded copy of that argument and not two.
+const FRAME_ARG_N: u64 = 393216
+
+/// bug: The packed serve path copies the call's encoded argument inside the entry's byte bound
+/// before decoding it, so a frame-sized argument fails with `OutOfBytes` under an allowance that
+/// holds it once; and a client reports an item over the frame as a closed connection.
+/// oracle: RUNNER-SPEC §1.1 rule 4 and §3.1: the body decodes from the call record's bytes, so
+/// 262,092 B returns under n = 393,216; one byte more is a 262,133 B item against the largest
+/// item 262,144 − 12 = 262,132, refused before sending with the connection still open.
+pub fn law_frame_argument_decodes_once(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
+    bool waits {
+    let entry = fixture.transact_entry(code.describe(frame_argument))
+    let mut settings = fixture_settings(clock, random, tasks, net, false, false)
+    settings.place = code.describe(frame_place)
+    let f = result.unwrap(fixture.start(take settings, 5000u64))
+    let mut c = result.unwrap(fixture.client(f, client.worker_cost(SocketWorkers), None, 5000u64))
+    let mut largest: Bytes = list.new()
+    list.fill(mut largest, FRAME_ARG_MAX, 7u8)
+    let mut over: Bytes = list.new()
+    list.fill(mut over, FRAME_ARG_MAX + 1u64, 7u8)
+    let fits = match fixture.call(mut c, entry, clone(largest), 5000u32) {
+        Ok(fixture.Replied(answer: Returned(Ok(got)), ..)) => got == FRAME_ARG_MAX,
+        _ => false
+    }
+    let refused = match fixture.call(mut c, entry, take over, 5000u32) {
+        Error(WindowRefused(262133u32, 262132u32)) => true,
+        _ => false
+    }
+    let still_open = match fixture.call(mut c, entry, take largest, 5000u32) {
+        Ok(fixture.Replied(answer: Returned(Ok(got)), ..)) => got == FRAME_ARG_MAX,
+        _ => false
+    }
+    fixture.close(take c)
+    let _ = fixture.end(take f, 5000u64)
+    fits && refused && still_open
+}
+
+@test
+fn test_frame_argument_decodes_once(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[
+    (), ()] waits {
+    if law_frame_argument_decodes_once(clock, random, tasks, net) {
+        Ok(())
+    } else {
+        Error(())
+    }
+}
+
 @test
 fn test_fixture_granted(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
     ()] waits {

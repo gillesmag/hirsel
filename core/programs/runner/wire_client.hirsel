@@ -629,26 +629,31 @@ pub fn send_call(c: Conn, name: store.StreamId, p: u64, index: u32, ms: u32, tak
     result.unwrap(try_send_call(c, name, p, index, ms, take arg))
 }
 
+// Why a Call was not sent. `WindowRefused(item, max)` names the encoded item bytes and the
+// largest item the session admits (RUNNER-SPEC §3.1); the connection stays open.
+pub type SendError: send = Gone | WindowRefused(u32, u32)
+
 pub fn try_send_call(c: Conn, name: store.StreamId, p: u64, index: u32, ms: u32, take arg: Bytes) ->
-    Result[(), std.wsock.Error] waits {
+    Result[(), SendError] waits {
     let amount = 36u64 + list.len(arg)
     let mut window = cell.get(c.window)
     let maximum: u64 = int.widen(window.frame_max)
     if amount + runner.CALL_FRAME_HEADER_BYTES > maximum {
-        return Error(Protocol(1009u16))
+        return Error(WindowRefused(int.narrow(order.min(amount, 4294967295u64)), int.narrow(
+            int.saturating_sub(maximum, runner.CALL_FRAME_HEADER_BYTES))))
     }
     let head = one_call(amount)
     if !can_send(window, amount) {
         let demand = report_window(mut window, head, head)
         cell.set(c.window, window)
         if let Error(_) = channel.send(c.to, Send(take demand)) {
-            return Error(Eof)
+            return Error(Gone)
         }
         while !can_send(window, amount) {
             match accept_wire(c, hear_wire(c)) {
-                Some(Gone) => return Error(Eof),
-                Some(Got(WindowRefused(epoch, size, _))) if epoch == window.epoch && size ==
-                    head.head_bytes => return Error(Protocol(1009u16)),
+                Some(Gone) => return Error(Gone),
+                Some(Got(WindowRefused(epoch, size, limit))) if epoch == window.epoch && size ==
+                    head.head_bytes => return Error(WindowRefused(size, limit)),
                 Some(take event) => cell.with(c.deferred, take event, fn(mut saved, take item) {
                     deque.push_back(mut saved, take item)
                 }),
@@ -660,14 +665,14 @@ pub fn try_send_call(c: Conn, name: store.StreamId, p: u64, index: u32, ms: u32,
     // Withdraw demand before the Call can release backing for a speculative refill.
     let empty = report_window(mut window, IDLE_WINDOW, head)
     if let Error(_) = channel.send(c.to, Send(take empty)) {
-        return Error(Eof)
+        return Error(Gone)
     }
     window.spent_calls += 1u64
     window.spent_bytes += amount
     cell.set(c.window, window)
     match channel.send(c.to, Send(runner.single_call(name, p, index, ms, take arg))) {
         Ok(()) => Ok(()),
-        Error(_) => Error(Eof),
+        Error(_) => Error(Gone),
     }
 }
 
