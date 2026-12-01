@@ -270,9 +270,15 @@ pub fn count_at[K, V](r: Reader, s: Snapshot, t: Table[K, V], lo: Bound[K], hi: 
     failure_result_from_rep(catalog.readable(s.roots, t.catalog_key, t.catalog_page, t.id))?
     let low = lower_bytes(t.id, typed_bound(t.key, lo)?, false)?
     let high = lower_bytes(t.id, typed_bound(t.key, hi)?, true)?
+    count_span(r, s, t.id, low, high)
+}
+
+// The rows of collection `collection` whose logical keys lie in [low, high).
+fn count_span(r: Reader, s: Snapshot, collection: u32, low: Bytes, high: Bytes) -> Result[u64,
+    Error] waits {
     let tree = view s.roots.collections
     if let Some(inventory) = view tree.paging {
-        let id = failure_result_from_rep(catalog.prefix(t.id))?
+        let id = failure_result_from_rep(catalog.prefix(collection))?
         if let Some((edge, descriptor)) = page_layout.collection_slot(tree.root, id) {
             let fields = pages.collection_descriptor(descriptor)
             if fields.residency == ResidentTiered {
@@ -288,7 +294,7 @@ pub fn count_at[K, V](r: Reader, s: Snapshot, t: Table[K, V], lo: Bound[K], hi: 
             }
         }
     }
-    failure_result_from_rep(catalog.count_page_rows(s.roots.collections, t.id, low, high))
+    failure_result_from_rep(catalog.count_page_rows(s.roots.collections, collection, low, high))
 }
 
 fn open_scan[K, V](r: Reader, s: Snapshot, t: Table[K, V], lo: Bound[K], hi: Bound[K],

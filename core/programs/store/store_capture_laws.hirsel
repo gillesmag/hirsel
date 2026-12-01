@@ -498,6 +498,30 @@ fn read_only_capture_reads_tiered_rows(d: Dir, c: Clock, r: Random, tasks: Tasks
     if read_only_get(captured, t, 5)? != get(writer_reader, at, live_rows, 5)? {
         fail("read_only_get of a Tiered store differs from its writer")
     }
+    // The desk over this capture reads every row, Cold pages included, in the frames' pages
+    // under the Reader's pin_bytes. Oracle: the fixture's puts.
+    let desk = desk_session(read_only_reader(captured, READER_PIN_MIN)?, clone(seen))?
+    let mut hi: Bytes = list.new()
+    list.put_word_be(mut hi, INSPECT_COLD_ROWS + 1)
+    let paged = desk_law_follow(desk, "rows", list.new(), hi, std.desk_frame.PageLimits(rows: 256,
+        byte_limit: 4096), None, scoped fn(n: u64, row: std.desk_frame.Row) -> bool {
+        let value = if n == 3 {
+            900u64
+        } else if n == INSPECT_COLD_ROWS {
+            7u64
+        } else {
+            n * 3
+        }
+        let mut key: Bytes = list.new()
+        list.put_word_be(mut key, n)
+        let mut stored: Bytes = list.new()
+        list.put_word_le(mut stored, 0u16)
+        let _ = std.codec.encode(std.codec.of_u64(), mut stored, value)
+        row.key == key && row.value == stored
+    })
+    if paged != Some(INSPECT_COLD_ROWS + 1) {
+        fail("the desk's pages over a Tiered capture differ from its rows")
+    }
     let cold = l96_listed_tiered_packs(live_db)
     close(take live_db)?
     let mut gone: List[String] = list.new()

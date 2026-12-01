@@ -1,0 +1,173 @@
+// The Store desk's read frames: one request type and one reply type that every desk source
+// answers (a Directory helper, the archive timeline, a served Place) and every desk client
+// sends (`hirsel store rows`, `inspect`, `stats`, `eval --store`, Studio). No request writes.
+// Keys travel as their ordered key bytes and values as stored bytes (a little-endian u16
+// schema number, then the codec bytes that number describes); the client decodes them with
+// the catalog's schemas. On a stream each frame is a big-endian u32 length and its codec bytes.
+/// The most keys one `Get` names.
+pub const GET_KEYS_MAX: u64 = 1024
+
+/// A bound on ordered key bytes, as the Store's `Bound` is on typed keys.
+pub type KeyBound: codec + send = Unbounded | Included(Bytes) | Excluded(Bytes)
+
+/// How much one page may hold: at most `rows` rows and, after the first, `byte_limit` key and
+/// value bytes. Both are at least 1.
+pub type PageLimits: codec + send {
+    rows: u64,
+    byte_limit: u64
+}
+
+/// One read. `source` names a collection by its catalog name; an index by its own name.
+/// - Catalog: the catalog with each collection's key and value schemas.
+/// - Get: the stored value of each key, in order, at most GET_KEYS_MAX keys.
+/// - Page: rows in [lo, hi) by key, from `resume` (inclusive) when present.
+/// - Count: how many rows lie in [lo, hi).
+/// - ChangesPage: the changes in [lo, hi) between the session's base and its snapshot; a
+///   session with no base gives every row as an upsert. `lo` resumes a page at its `next`.
+/// - Stats: each collection's rows and bytes, and the store's storage lines.
+pub type Request: codec + send = Catalog | Get(source: String, keys: List[Bytes]) | Page(
+    source: String, lo: KeyBound, hi: KeyBound, limits: PageLimits, resume: Option[Bytes]) | Count(
+    source: String, lo: KeyBound, hi: KeyBound) | ChangesPage(source: String, lo: KeyBound,
+    hi: KeyBound, limits: PageLimits) | Stats
+
+/// A catalog form, as `store inspect` names it.
+pub type Form: codec + send = Table | SeqTable | ManyIndex | UniqueIndex | Aggregate | Cell | Log
+    | Blobs
+
+/// A derived collection's state; a table is Public.
+pub type State: codec + send = Public | Backfilling | Failed
+
+/// One retained value schema: its number, fingerprint and description bytes.
+pub type ValueSchema: codec + send {
+    number: u16,
+    fingerprint: u64,
+    schema: Bytes
+}
+
+/// One catalog record. `table` is an index's table, else the name. `revision` is an index's
+/// composite identity, else empty. `key` is the key schema; `values` every retained value
+/// schema, oldest first. `rows` and `charge` are the collection's exact count and bytes.
+pub type Collection: codec + send {
+    name: String,
+    table: String,
+    form: Form,
+    state: State,
+    revision: Bytes,
+    key: Bytes,
+    values: List[ValueSchema],
+    rows: u64,
+    charge: u64,
+    tiered: bool
+}
+
+/// The snapshot a session reads: the store's id and the head version.
+pub type Identity: codec + send {
+    store_hi: u64,
+    store_lo: u64,
+    head: u64
+}
+
+/// A stored row: its key bytes and stored value bytes.
+pub type Row: codec + send {
+    key: Bytes,
+    value: Bytes
+}
+
+/// One change between two snapshots, by key bytes.
+pub type Change: codec + send = Upserted(Bytes, Bytes) | Deleted(Bytes) | Trimmed(Bytes, Bytes)
+
+/// A collection's size. A source states only what it holds exactly.
+pub type CollectionStats: codec + send {
+    name: String,
+    form: Form,
+    state: State,
+    revision: Bytes,
+    rows: u64,
+    charge: u64,
+    tiered: bool
+}
+
+/// Why a source refused a request. `Unknown` names a source the catalog lacks; `Limits` a
+/// zero limit or more than GET_KEYS_MAX keys; `Malformed` a frame that is not a Request;
+/// `Store` a refusal from the Store, by name.
+pub type Refusal: codec + send = Unknown(String) | Limits | Malformed | Store(String)
+
+/// One answer, in the shape of its request. `next` is the first key a page did not return.
+pub type Reply: codec + send = Cataloged(Identity, List[Collection]) | Got(List[Option[Bytes]])
+    | Paged(rows: List[Row], next: Option[Bytes]) | Counted(u64) | Changed(changes: List[Change],
+    next: Option[Bytes]) | Sized(Identity, List[CollectionStats], List[String]) | Refused(Refusal)
+
+/// Appends `request` as one stream frame.
+pub fn put_request(mut out: Bytes, request: Request) -> Result[(), codec.EncodeError] {
+    put_frame(codec.of(), mut out, request)
+}
+
+/// Appends `reply` as one stream frame.
+pub fn put_reply(mut out: Bytes, reply: Reply) -> Result[(), codec.EncodeError] {
+    put_frame(codec.of(), mut out, reply)
+}
+
+fn put_frame[T](c: codec.Codec[T], mut out: Bytes, x: T) -> Result[(), codec.EncodeError] {
+    let at = list.len(out)
+    list.put_word_be(mut out, 0u32)
+    codec.encode(c, mut out, x)?
+    let width: u32 = int.truncate(list.len(out) - at - 4)
+    list.set_word_be(mut out, at, width)
+    Ok(())
+}
+
+/// The body length of the frame whose 4-byte header is at `at` in b.
+pub fn frame_length(b: Bytes, at: u64) -> u64 {
+    let n: u32 = list.word_be(b, at)
+    int.widen(n)
+}
+
+/// Decodes a frame body as a Request.
+pub fn decode_request(body: Bytes) -> Result[Request, codec.DecodeError] {
+    codec.decode(codec.of(), body)
+}
+
+/// Decodes a frame body as a Reply.
+pub fn decode_reply(body: Bytes) -> Result[Reply, codec.DecodeError] {
+    codec.decode(codec.of(), body)
+}
+
+/// Reads `source` in [lo, hi) by key through Page frames of at most `page`, each from the
+/// last reply's `next`, and gives every row to `visit` in key order. With `limit` it reads at
+/// most that many rows, asking no page for more than are left. It returns the first unread
+/// key, or None when the range is read to its end, so a later call from that key continues
+/// where this one stopped.
+pub fn page_rows(source: String, lo: KeyBound, hi: KeyBound, page: PageLimits, limit: Option[u64],
+    exchange: scoped fn(Request) -> Result[Reply, Refusal] waits, visit: scoped fn(Row) -> Result[
+    (), Refusal] waits) -> Result[Option[Bytes], Refusal] waits {
+    let mut resume: Option[Bytes] = None
+    let mut left = limit
+    loop {
+        let mut rows = page.rows
+        if let Some(n) = left {
+            if n == 0 {
+                return Ok(take resume)
+            }
+            rows = order.min(rows, n)
+        }
+        let request = Page(source: clone(source), lo: clone(lo), hi: clone(hi), limits: PageLimits(
+            rows: rows, byte_limit: page.byte_limit), resume: take resume)
+        match exchange(request)? {
+            Paged(rows: take got, next: take next) => {
+                let read = list.len(got)
+                for take row in take got {
+                    visit(take row)?
+                }
+                if let Some(n) = left {
+                    left = Some(n - read)
+                }
+                let Some(k) = take next else {
+                    return Ok(None)
+                }
+                resume = Some(take k)
+            },
+            Refused(take refusal) => return Error(take refusal),
+            _ => return Error(Malformed),
+        }
+    }
+}

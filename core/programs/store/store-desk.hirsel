@@ -1,0 +1,241 @@
+// The Store side of the desk's read frames (STORE-SPEC §15.9, `std.desk_frame`): one Reader
+// at one Snapshot answers Catalog, Get, Page, Count and ChangesPage with key bytes and stored
+// bytes. Rows are `changes_page` from the empty snapshot, so a page here is a page there
+// (L23, L73). Nothing here writes; Stats is the source's own (a Directory's describe capture).
+/// One desk session: a Reader over one Snapshot and the catalog at that Snapshot.
+pub opaque type DeskSession: send {
+    reader: Reader,
+    at: Snapshot,
+    catalog: List[(CatalogEntry, CatalogSchemas)]
+}
+
+/// Opens a session over `s`, reading the catalog once.
+pub fn desk_session(take r: Reader, take s: Snapshot) -> Result[DeskSession, Error] {
+    let records = catalog_records(s, true)?
+    Ok(DeskSession(reader: take r, at: take s, catalog: take records))
+}
+
+/// The snapshot's store id and head.
+pub fn desk_identity(session: DeskSession) -> std.desk_frame.Identity {
+    std.desk_frame.Identity(store_hi: session.at.store.hi, store_lo: session.at.store.lo,
+        head: session.at.head)
+}
+
+/// A Store refusal by its variant name, as `hirsel store` prints it.
+pub fn refusal_name(e: Error) -> String {
+    match e {
+        Held => "Held",
+        NotFound => "NotFound",
+        Corrupt(_) => "Corrupt",
+        Unsupported(_) => "Unsupported",
+        Io(_) => "Io",
+        Full(cause) => full_refusal(cause),
+        Missing(_) => "Missing",
+        Stale(_) => "Stale",
+        Foreign => "Foreign",
+        Lost => "Lost",
+        Tiered(_) => "Tiered",
+        Remote(_) => "Remote",
+        Decode(_) => "Decode",
+        _ => "Refused",
+    }
+}
+
+/// The catalog form and state a desk frame names.
+pub fn desk_form(form: EntryForm) -> std.desk_frame.Form {
+    match form {
+        TableForm => Table,
+        SeqTableForm => SeqTable,
+        IndexForm(Many) => ManyIndex,
+        IndexForm(Unique) => UniqueIndex,
+        AggregateForm => Aggregate,
+        CellForm => Cell,
+        LogForm => Log,
+        BlobsForm => Blobs,
+    }
+}
+
+pub fn desk_state(state: IndexState) -> std.desk_frame.State {
+    match state {
+        Public => Public,
+        Backfilling(_) => Backfilling,
+        Failed(_, _) => Failed,
+    }
+}
+
+/// Answers one request frame body with one reply frame, the bytes a desk socket carries. A
+/// body that is not a Request is refused Malformed. `stats` answers `Stats`, which is the
+/// source's own and not a Snapshot read.
+pub fn desk_frame_reply(session: DeskSession, body: Bytes, mut out: Bytes, stats: scoped fn() ->
+    std.desk_frame.Reply waits) -> Result[(), std.codec.EncodeError] waits {
+    let reply = match std.desk_frame.decode_request(body) {
+        Ok(Stats) => stats(),
+        Ok(take request) => desk_answer(session, request),
+        Error(_) => Refused(Malformed),
+    }
+    std.desk_frame.put_reply(mut out, reply)
+}
+
+/// One exchange in this process over the same bytes a socket carries: `request` is encoded,
+/// answered by `desk_frame_reply` and its reply decoded. The in-process clients (`store rows`,
+/// `inspect`, `stats`) read through it, so they read what a socket client reads.
+pub fn desk_local(session: DeskSession, request: std.desk_frame.Request, stats: scoped fn() ->
+    std.desk_frame.Reply waits) -> Result[std.desk_frame.Reply, std.desk_frame.Refusal] waits {
+    let mut sent: Bytes = list.new()
+    std.desk_frame.put_request(mut sent, request) ?=> |_| Malformed
+    let mut back: Bytes = list.new()
+    desk_frame_reply(session, list.slice(sent, 4, list.len(sent)), mut back,
+        stats) ?=> |_| Malformed
+    Ok(std.desk_frame.decode_reply(list.slice(back, 4, list.len(back))) ?=> |_| Malformed)
+}
+
+/// Answers one request. `Stats` is not a Snapshot read: the session's source answers it.
+pub fn desk_answer(session: DeskSession, request: std.desk_frame.Request) ->
+    std.desk_frame.Reply waits {
+    match answer_read(session, request) {
+        Ok(take reply) => take reply,
+        Error(take refusal) => Refused(take refusal),
+    }
+}
+
+fn answer_read(session: DeskSession, request: std.desk_frame.Request) -> Result[
+    std.desk_frame.Reply, std.desk_frame.Refusal] waits {
+    match request {
+        Catalog => Ok(Cataloged(desk_identity(session), desk_catalog(session))),
+        Get(source, keys) => {
+            if list.len(keys) > std.desk_frame.GET_KEYS_MAX {
+                return Error(Limits)
+            }
+            let id = source_id(session, source)?
+            let mut out: List[Option[Bytes]] = list.with_capacity(list.len(keys))
+            for k in keys {
+                let mut logical = store_refused(failure_result_from_rep(catalog.prefixed(id,
+                    list.len(k), false)))?
+                list.append(mut logical, k)
+                let got = store_refused(snapshot_point(session.reader, session.at, logical,
+                    scoped fn(stored: Option[View[Bytes]]) -> Result[Option[Bytes], Error] {
+                    match stored {
+                        Some(raw) => Ok(Some(failure_result_from_rep(types.copied(raw))?)),
+                        None => Ok(None),
+                    }
+                }))?
+                list.push(mut out, take got)
+            }
+            Ok(Got(take out))
+        },
+        Page(source, lo, hi, limits, resume) => {
+            let id = source_id(session, source)?
+            let low = match resume {
+                Some(k) => span_bound(id, Included(clone(k)), false)?,
+                None => span_bound(id, clone(lo), false)?,
+            }
+            let high = span_bound(id, clone(hi), true)?
+            let page = span_page(session, low, high, limits)?
+            let mut rows: List[std.desk_frame.Row] = list.with_capacity(list.len(page.changes))
+            for change in page.changes {
+                let Some(raw) = view change.value else {
+                    return Error(Store("Corrupt"))
+                }
+                list.push(mut rows, std.desk_frame.Row(key: unprefixed(change.tree_key),
+                    value: clone(raw)))
+            }
+            Ok(Paged(rows: take rows, next: desk_resume(page.next)))
+        },
+        Count(source, lo, hi) => {
+            let id = source_id(session, source)?
+            let low = span_bound(id, clone(lo), false)?
+            let high = span_bound(id, clone(hi), true)?
+            if high <= low {
+                return Ok(Counted(0))
+            }
+            Ok(Counted(store_refused(count_span(session.reader, session.at, id, low, high))?))
+        },
+        ChangesPage(source, lo, hi, limits) => {
+            let id = source_id(session, source)?
+            let low = span_bound(id, clone(lo), false)?
+            let high = span_bound(id, clone(hi), true)?
+            let page = span_page(session, low, high, limits)?
+            let mut out: List[std.desk_frame.Change] = list.with_capacity(list.len(page.changes))
+            for change in page.changes {
+                list.push(mut out, match view change.value {
+                    Some(raw) => Upserted(unprefixed(change.tree_key), clone(raw)),
+                    None => Deleted(unprefixed(change.tree_key)),
+                })
+            }
+            for span in page.trimmed {
+                list.push(mut out, Trimmed(unprefixed(span.lo), unprefixed(span.hi)))
+            }
+            Ok(Changed(changes: take out, next: desk_resume(page.next)))
+        },
+        Stats => Error(Malformed),
+    }
+}
+
+fn desk_catalog(session: DeskSession) -> List[std.desk_frame.Collection] {
+    let mut out: List[std.desk_frame.Collection] = list.with_capacity(list.len(session.catalog))
+    for (entry, schemas) in session.catalog {
+        let mut values: List[std.desk_frame.ValueSchema] = list.with_capacity(list.len(
+            schemas.values))
+        for v in schemas.values {
+            list.push(mut values, std.desk_frame.ValueSchema(number: v.number,
+                fingerprint: v.fingerprint, schema: clone(v.schema)))
+        }
+        list.push(mut out, std.desk_frame.Collection(name: clone(entry.name), table: clone(
+            entry.table), form: desk_form(entry.form), state: desk_state(entry.state),
+            revision: clone(entry.revision), key: clone(schemas.key), values: take values,
+            rows: entry.rows, charge: entry.charge, tiered: entry.tiered))
+    }
+    take out
+}
+
+fn source_id(session: DeskSession, source: String) -> Result[u32, std.desk_frame.Refusal] {
+    for (entry, _) in session.catalog {
+        if entry.name == source {
+            return Ok(entry.id)
+        }
+    }
+    Error(Unknown(clone(source)))
+}
+
+fn store_refused[T](take r: Result[T, Error]) -> Result[T, std.desk_frame.Refusal] {
+    match r {
+        Ok(take x) => Ok(take x),
+        Error(e) => Error(Store(refusal_name(e))),
+    }
+}
+
+fn span_bound(id: u32, take edge: std.desk_frame.KeyBound, high: bool) -> Result[Bytes,
+    std.desk_frame.Refusal] {
+    let lowered: Bound[Bytes] = match edge {
+        Unbounded => Unbounded,
+        Included(take k) => Included(take k),
+        Excluded(take k) => Excluded(take k),
+    }
+    store_refused(lower_bytes(id, take lowered, high))
+}
+
+fn span_page(session: DeskSession, low: Bytes, high: Bytes, limits: std.desk_frame.PageLimits) ->
+    Result[ChangePage, std.desk_frame.Refusal] waits {
+    if limits.rows == 0 || limits.byte_limit == 0 {
+        return Error(Limits)
+    }
+    if high <= low {
+        return Ok(ChangePage(changes: list.new(), trimmed: list.new(), bounds: list.new(),
+            next: None))
+    }
+    store_refused(changes_page(session.reader, None, session.at, low, high, Limits(
+        rows: limits.rows, byte_limit: limits.byte_limit)))
+}
+
+fn unprefixed(tree_key: Bytes) -> Bytes {
+    let mut out: Bytes = list.with_capacity(list.len(tree_key) - 4)
+    list.append(mut out, list.slice(tree_key, 4, list.len(tree_key)))
+    take out
+}
+
+fn desk_resume(resume: Option[Bytes]) -> Option[Bytes] {
+    match resume {
+        Some(k) => Some(unprefixed(k)),
+        None => None,
+    }
+}

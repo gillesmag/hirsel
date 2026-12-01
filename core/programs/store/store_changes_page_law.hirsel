@@ -57,6 +57,67 @@ fn bounded_law_pages(s: Snapshot, first: u64, until: u64, rows: u64, byte_limit:
     key == until
 }
 
+// L-D6 (rows): a desk client reads [lo, hi) of `source` through Page frames over the frame
+// bytes, calling again from each returned `next` with `limit` rows a call, and gives every
+// row to `check` in order. It returns how many rows it read, or None if a check failed, a page
+// was refused, or a call that read fewer than `limit` rows still named a `next`.
+fn desk_law_follow(session: DeskSession, source: String, lo: Bytes, hi: Bytes,
+    page: std.desk_frame.PageLimits, limit: Option[u64], check: scoped fn(u64,
+    std.desk_frame.Row) -> bool) -> Option[u64] waits {
+    let read: core.Cell[u64] = cell.new(0u64)
+    let broken: core.Cell[bool] = cell.new(false)
+    let mut low: std.desk_frame.KeyBound = Included(clone(lo))
+    loop limit 64 {
+        let before = cell.get(read)
+        let resumed = std.desk_frame.page_rows(clone(source), clone(low), Excluded(clone(hi)), page,
+            limit, scoped fn(request: std.desk_frame.Request) -> Result[std.desk_frame.Reply,
+            std.desk_frame.Refusal] waits {
+            desk_local(session, request, scoped fn() -> std.desk_frame.Reply {
+                Refused(Malformed)
+            })
+        }, scoped fn(row: std.desk_frame.Row) -> Result[(), std.desk_frame.Refusal] {
+            let n = cell.get(read)
+            if !check(n, row) {
+                cell.set(broken, true)
+                return Error(Malformed)
+            }
+            cell.set(read, n + 1)
+            Ok(())
+        })
+        let got = cell.get(read) - before
+        match take resumed {
+            Ok(Some(take k)) => {
+                if limit != Some(got) {
+                    return None
+                }
+                low = Included(k)
+            },
+            Ok(None) => return if cell.get(broken) {
+                None
+            } else {
+                Some(cell.get(read))
+            },
+            Error(_) => return None,
+        }
+    }
+}
+
+// The L73 rows as a desk client sees them: key bytes without the collection prefix.
+fn desk_law_rows(session: DeskSession, first: u64, until: u64, page: std.desk_frame.PageLimits,
+    limit: Option[u64]) -> bool waits {
+    let mut lo: Bytes = list.new()
+    list.put_word_be(mut lo, first)
+    let mut hi: Bytes = list.new()
+    list.put_word_be(mut hi, until)
+    desk_law_follow(session, "source", lo, hi, page, limit, scoped fn(n: u64,
+        row: std.desk_frame.Row) -> bool {
+        let mut key: Bytes = list.new()
+        list.put_word_be(mut key, first + n)
+        first + n < until && row.key == key && row.value == view_law_stored(bounded_law_value(
+            first + n))
+    }) == Some(until - first)
+}
+
 @test
 fn projector_bounded(c: Clock) -> Result[(), ()] waits {
     let mut db = test_db(c, 1073741824)
@@ -80,6 +141,18 @@ fn projector_bounded(c: Clock) -> Result[(), ()] waits {
     }
     if !bounded_law_pages(base, 1, 11, 4, 1000, 4, 3) {
         return Error(())
+    }
+    // L-D6: the same partitions through the desk's frames, then capped calls that resume
+    // from `next`: every split of [lo, hi) concatenates to the uncapped range.
+    let session = result.unwrap(desk_session(law_reader(base), clone(base)))
+    for (first, until, rows, byte_limit, limit) in[(1u64, 11u64, 10u64, 100u64, (None : Option[
+        u64])), (0u64, 4u64, 10u64, 100u64, (None : Option[u64])), (1u64, 11u64, 4u64, 1000u64,
+        (None : Option[u64])), (0u64, 12u64, 1024u64, 1048576u64, Some(3u64)), (1u64, 11u64, 4u64,
+        1000u64, Some(5u64)), (2u64, 12u64, 1u64, 1u64, Some(1u64))] {
+        if !desk_law_rows(session, first, until, std.desk_frame.PageLimits(rows: rows,
+            byte_limit: byte_limit), limit) {
+            return Error(())
+        }
     }
     let changed = result.unwrap(run(mut db, None, t, fn(mut tx, call_env) -> Result[(), Error] {
         put(mut tx, call_env, 2, bounded_law_value(2))?

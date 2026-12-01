@@ -30,7 +30,25 @@ pub fn snapshot_identity(s: Snapshot) -> StoreId {
 /// Every catalog record at `s`, tables, cells and logs (system ones, named
 /// `hirsel.`, included) in name order, then each table's indexes.
 pub fn catalog_entries(s: Snapshot) -> Result[List[CatalogEntry], Error] {
+    let records = catalog_records(s, false)?
     let mut out: List[CatalogEntry] = list.new()
+    failure_result_from_rep(types.capacity(list.try_reserve(mut out, list.len(records))))?
+    for take (take entry, _) in take records {
+        list.push(mut out, take entry)
+    }
+    Ok(take out)
+}
+
+/// A catalog record's key schema and retained value schemas, oldest first.
+pub type CatalogSchemas: send {
+    key: Bytes,
+    values: List[catalog.ValueSchema]
+}
+
+/// The catalog as `catalog_entries` orders it, each record with its schemas when `schemas`.
+pub fn catalog_records(s: Snapshot, schemas: bool) -> Result[List[(CatalogEntry, CatalogSchemas)],
+    Error] {
+    let mut out: List[(CatalogEntry, CatalogSchemas)] = list.new()
     let mut names: Map[u32, String] = map.new()
     let prefixes: Inline[catalog.CatalogPrefix, 3] =[NamedPrefix, SequencePrefix, IndexPrefix]
     for tag in prefixes {
@@ -72,14 +90,27 @@ pub fn catalog_entries(s: Snapshot) -> Result[List[CatalogEntry], Error] {
                 },
                 None => (0u64, 0u64, false),
             }
+            let kept = if schemas {
+                let mut values: List[catalog.ValueSchema] = list.new()
+                for v in record.schemas {
+                    list.push(mut values, catalog.ValueSchema(number: v.number,
+                        fingerprint: v.fingerprint, schema: failure_result_from_rep(types.copied(
+                        v.schema))?))
+                }
+                CatalogSchemas(key: failure_result_from_rep(types.copied(record.key))?,
+                    values: take values)
+            } else {
+                CatalogSchemas(key: list.new(), values: list.new())
+            }
             failure_result_from_rep(types.capacity(list.try_reserve(mut out, 1)))?
-            list.push(mut out, CatalogEntry(name: take name, table: take owner_name, id: record.id,
+            list.push(mut out, (CatalogEntry(name: take name, table: take owner_name, id: record.id,
                 form: form, state: take state, revision: failure_result_from_rep(types.copied(
-                record.revision))?, rows: rows, charge: charge, tiered: tiered))
+                record.revision))?, rows: rows, charge: charge, tiered: tiered), take kept))
         }
         if tag == SequencePrefix && previous_count != 0 && list.len(out) != previous_count {
-            list.sort(mut out, fn(a: CatalogEntry, b: CatalogEntry) -> Order {
-                order.compare(a.name, b.name)
+            list.sort(mut out, fn(a: (CatalogEntry, CatalogSchemas), b: (CatalogEntry,
+                CatalogSchemas)) -> Order {
+                order.compare(a.0 .name, b.0 .name)
             })
         }
     }
