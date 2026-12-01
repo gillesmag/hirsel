@@ -79,7 +79,7 @@ fn l33_nothing_in_the_repository_runs() {
     PackageLaw::pass(result(command.output().unwrap()));
     let binding = wrap_binding("https://alpha.test/r4", R4, PACKAGE_W, Some("refs/tags/v1"));
     assert!(
-        manifest_text(&law, "app").contains(&binding),
+        holds(&manifest_text(&law, "app"), &binding),
         "{}",
         manifest_text(&law, "app")
     );
@@ -253,7 +253,7 @@ fn l54_warm_and_cold_stores_agree() {
     ));
     let bound = wrap_binding("https://alpha.test/r1", C1, PACKAGE_W, None);
     assert!(
-        manifest_text(&law, "app").contains(&bound),
+        holds(&manifest_text(&law, "app"), &bound),
         "{}",
         manifest_text(&law, "app")
     );
@@ -295,7 +295,7 @@ fn l54_warm_and_cold_stores_agree() {
     PackageLaw::pass(result(command.output().unwrap()));
     let rebound = wrap_binding("https://alpha.test/r1", C2, PACKAGE_W2, None);
     assert!(
-        manifest_text(&law, "app").contains(&rebound),
+        holds(&manifest_text(&law, "app"), &rebound),
         "{}",
         manifest_text(&law, "app")
     );

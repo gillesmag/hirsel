@@ -11,6 +11,22 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+/// `text` with every whitespace run removed: equal for two layouts of one token stream.
+fn compact(text: &str) -> String {
+    text.split_whitespace().collect()
+}
+
+/// What `hirsel fmt --data` writes for `text`: the oracle for every manifest `add` and `update`
+/// write.
+fn fmt_data(text: &str) -> String {
+    use hirsel_core_syntax::{ParseMode, Symbols, format_verified, parse_bytes};
+    let mut symbols = Symbols::default();
+    let parsed = parse_bytes(text.as_bytes(), ParseMode::Data, &mut symbols);
+    format_verified(&parsed, ParseMode::Data, &mut symbols)
+        .unwrap()
+        .unwrap_or_else(|| panic!("{text} is not data"))
+}
+
 fn add(law: &PackageLaw, dir: &str, args: &[&str]) -> Command {
     invocation_command(law, dir, "add", args)
 }
@@ -212,9 +228,11 @@ fn archive_capture_and_offline_build() {
         law.encoded(PACKAGE_X)
     );
     assert!(!law.path(&package_entry("packages", PACKAGE_Y)).exists());
-    let expected = before.replace("// Standard library", &format!(
+    // FORMAT: the edit, hand-placed by the editing rule, in `hirsel fmt --data`'s layout with
+    // every comment kept. bug: `add` writes its row on one line or drops a comment.
+    let expected = fmt_data(&before.replace("// Standard library", &format!(
         "(\"json\", Published(package: \"fixture.test/json\", major: 1, root: \"{PACKAGE_X}\", locator: Archive(\"../../vendor/pkg.hpkg\"), authority: [])),\n    // Standard library"
-    ));
+    )));
     assert_eq!(fs::read_to_string(&manifest).unwrap(), expected);
     PackageLaw::pass(law.run(&["build", "work/apps/ui", "--frozen"]));
     copy(&law, "vendor/jx.hpkg", "work/vendor/pkg.hpkg");
@@ -693,7 +711,7 @@ fn store_source_and_post_commit_failure() {
     );
     let manifest = fs::read_to_string(law.path("app/hirsel.hcfg")).unwrap();
     assert!(
-        manifest.contains(&format!(
+        holds(&manifest, &format!(
             "(\"json\", Published(package: \"fixture.test/json\", major: 1, root: \"{PACKAGE_X}\", locator: Store, authority: []))"
         )),
         "{manifest}"
@@ -754,16 +772,19 @@ fn forms_that_fetch_nothing() {
     );
     PackageLaw::refuse(
         invoke(&law, "work/apps/ui", &["../../vendor"]),
-        "../../vendor is not a member of this workspace",
+        &format!(
+            "../../vendor is not a member of this workspace\n{}",
+            hirsel_cli_args::ADD_SOURCES.trim_end()
+        ),
     );
     same();
 
     PackageLaw::pass(invoke(&law, "work/apps/ui", &["std@1"]));
     PackageLaw::pass(invoke(&law, "work/apps/ui/sub", &["../../../libs/a"]));
-    let expected = before.replace(
+    let expected = fmt_data(&before.replace(
         "dependencies: [],",
         "dependencies: [(\"a\", Path(package: \"local/a\", major: 1, path: \"../../libs/a\", authority: [])), (\"std\", Toolchain(package: \"std\", major: 1, authority: []))],",
-    );
+    ));
     assert_eq!(fs::read_to_string(&manifest).unwrap(), expected);
     let again: serde_json::Value = serde_json::from_str(&PackageLaw::pass(invoke(
         &law,

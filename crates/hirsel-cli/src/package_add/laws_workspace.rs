@@ -34,9 +34,9 @@ fn two_members(law: &PackageLaw) {
 }
 
 fn declared(root: &str, archive: &str) -> String {
-    format!(
+    fmt_data(&format!(
         "pkg_v1.Workspace(members: [\"apps/ui\", \"apps/api\"], dependencies: Some([(\"json\", Published(package: \"fixture.test/json\", major: 1, root: \"{root}\", locator: Archive(\"{archive}\"), authority: []))]))\n"
-    )
+    ))
 }
 
 const S8_CRASH_SELECT: &str = "HIRSEL_S8_ADD_CRASH_ARCHIVE";
@@ -62,7 +62,7 @@ fn s8_add_interrupted_child() {
 /// L8.1, L8.2 and the shared-binding rules: two members end with one root
 /// declaration, each source spelled relative to the manifest declaring it.
 fn inherits(before: &str) -> String {
-    before.replace("dependencies: []", "dependencies: [(\"json\", Inherit)]")
+    fmt_data(&before.replace("dependencies: []", "dependencies: [(\"json\", Inherit)]"))
 }
 
 fn members_share_one_binding() {
@@ -182,9 +182,9 @@ fn virtual_root_declares_only() {
     PackageLaw::pass(invoke(&law, "v", &["vendor/pkg.hpkg", "--workspace"]));
     assert_eq!(
         fs::read_to_string(law.path("v/hirsel.hcfg")).unwrap(),
-        format!(
+        fmt_data(&format!(
             "pkg_v1.Workspace(members: [\"m\"], dependencies: Some([(\"json\", Published(package: \"fixture.test/json\", major: 1, root: \"{PACKAGE_X}\", locator: Archive(\"vendor/pkg.hpkg\"), authority: []))]))\n"
-        )
+        ))
     );
     assert_eq!(fs::read(law.path("v/hirsel.lock")).unwrap(), lock);
 

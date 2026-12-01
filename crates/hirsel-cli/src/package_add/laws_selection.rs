@@ -211,9 +211,8 @@ fn l39_selection_rechecks_the_reader() {
         "{stdout}"
     );
     assert_eq!(
-        fs::read_to_string(law.path("app/hirsel.hcfg"))
-            .unwrap()
-            .matches(r#"("fixture.test/num@0", Selection("#)
+        compact(&fs::read_to_string(law.path("app/hirsel.hcfg")).unwrap())
+            .matches(r#"("fixture.test/num@0",Selection("#)
             .count(),
         1,
     );

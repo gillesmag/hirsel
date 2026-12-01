@@ -204,7 +204,9 @@ differing paths for a file or directory, and writing no formatted bytes for stdi
 reaches; `hirsel run DIR [-- arguments...]` builds it and runs it. Development builds
 default to Cranelift and `--release` to LLVM; `--backend cranelift|llvm` selects the
 engine explicitly. Release builds require a logical root limit in bytes from
-`--set build.root_limit=BYTES` or the manifest's `build.root_limit`. Native builds always emit debug rows
+`--set build.root_limit=BYTES` or the manifest's `build.root_limit`; without one the build is
+refused with both spellings and the development default as a starting value. The limit is an
+operator choice that is part of the executable's identity, so a release build never picks one. Native builds always emit debug rows
 and write detached DWARF alongside the executable; `--debug-lines on` additionally
 embeds DWARF in the executable (see [CLI specification](spec/cli.md)). Failure
 positions are reported either way.

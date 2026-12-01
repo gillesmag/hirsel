@@ -39,6 +39,14 @@ struct Editor {
     text: String,
 }
 impl Editor {
+    /// The edited manifest in the data formatter's layout: the bytes `hirsel fmt --data` writes.
+    fn finish(self) -> Result<String, Failure> {
+        use hirsel_core_syntax::{ParseMode, Symbols, format_verified, parse_bytes};
+        let mut symbols = Symbols::default();
+        let parsed = parse_bytes(self.text.as_bytes(), ParseMode::Data, &mut symbols);
+        Ok(format_verified(&parsed, ParseMode::Data, &mut symbols)?
+            .ok_or("the edited manifest does not parse as data")?)
+    }
     fn new(bytes: &[u8]) -> Result<Self, Failure> {
         Ok(Self {
             text: std::str::from_utf8(bytes)?.into(),
@@ -301,7 +309,7 @@ pub(crate) fn binding(
 ) -> Result<String, Failure> {
     let mut editor = Editor::new(input)?;
     editor.binding(false, alias, id, form)?;
-    Ok(editor.text)
+    editor.finish()
 }
 pub(crate) fn shared(
     input: &[u8],
@@ -315,12 +323,12 @@ pub(crate) fn shared(
     if inherit {
         editor.inherit(alias)?;
     }
-    Ok(editor.text)
+    editor.finish()
 }
 pub(super) fn inherit(input: &[u8], alias: &str) -> Result<String, Failure> {
     let mut editor = Editor::new(input)?;
     editor.inherit(alias)?;
-    Ok(editor.text)
+    editor.finish()
 }
 pub(crate) fn selections(
     input: &[u8],
@@ -354,7 +362,7 @@ pub(crate) fn selections(
             editor.locator(&row, source.as_ref())?;
         }
     }
-    Ok(editor.text)
+    editor.finish()
 }
 
 pub(super) fn check_source(

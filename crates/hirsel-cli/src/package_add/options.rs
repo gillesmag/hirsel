@@ -6,6 +6,11 @@ use hirsel_pkg::package_content::{Id, Root};
 use hirsel_pkg::package_store::PackageStore;
 use std::path::PathBuf;
 
+/// A refused SOURCE: `first`, then every accepted form with one example.
+pub(super) fn refused(first: &str) -> Failure {
+    format!("{first}\n{}", hirsel_cli_args::ADD_SOURCES.trim_end()).into()
+}
+
 pub(crate) enum Source {
     Registry(hirsel_pkg::registry_select::Query),
     Archive(String),
@@ -17,7 +22,7 @@ pub(crate) enum Source {
 }
 
 impl Source {
-    pub(super) fn parse(text: String) -> Result<Self, Failure> {
+    pub(crate) fn parse(text: String) -> Result<Self, Failure> {
         if text.starts_with("https://") {
             Ok(Self::Url(text))
         } else if text.starts_with("git+") {
@@ -25,14 +30,18 @@ impl Source {
         } else if text.starts_with("github:") {
             Ok(Self::Git(git::Request::parse_github(&text)?))
         } else if text.starts_with("sha256:") {
-            Ok(Self::Store(Root::parse(&text).ok_or(
-                "expected sha256: followed by 64 lowercase hex digits",
-            )?))
+            Ok(Self::Store(Root::parse(&text).ok_or_else(|| {
+                refused(&format!(
+                    "{text}: expected sha256: followed by 64 lowercase hex digits"
+                ))
+            })?))
         } else if text.contains("://") {
-            Err("add SOURCE requires an https:// URL, a git+https:// or github: source, a .hpkg path, a sha256: root, NAME@MAJOR, or a member directory".into())
+            Err(refused(&format!("{text} is not a SOURCE form")))
         } else if text.ends_with(".hpkg") {
             Ok(Self::Archive(text))
-        } else if let Some(query) = hirsel_pkg::registry_select::Query::parse(&text)? {
+        } else if let Some(query) = hirsel_pkg::registry_select::Query::parse(&text)
+            .map_err(|error| refused(&format!("{text}: {error}")))?
+        {
             Ok(Self::Registry(query))
         } else if let Some((name, major)) = text.split_once('@')
             && name.starts_with(|c: char| c.is_ascii_lowercase())
@@ -44,7 +53,7 @@ impl Source {
         {
             let major = major
                 .parse()
-                .map_err(|_| format!("{text}: the major does not fit in 32 bits"))?;
+                .map_err(|_| refused(&format!("{text}: the major does not fit in 32 bits")))?;
             Ok(Self::Toolchain(Id {
                 name: name.to_owned(),
                 major,

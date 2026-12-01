@@ -18,7 +18,7 @@ fn l30_git_package_with_sibling_path() {
     PackageLaw::pass(server.add(&law, "app", &[source]));
     let binding = wrap_binding("https://alpha.test/r1", C1, PACKAGE_W, Some("refs/tags/v1"));
     assert!(
-        manifest_text(&law, "app").contains(&binding),
+        holds(&manifest_text(&law, "app"), &binding),
         "{}",
         manifest_text(&law, "app")
     );
@@ -64,7 +64,7 @@ fn l30_git_package_with_sibling_path() {
         PackageLaw::pass(server.add(&law, name, &[&format!("git+{git}?dir=wrap#v1")]));
         let binding = wrap_binding(git, rev, PACKAGE_W, Some("refs/tags/v1"));
         assert!(
-            manifest_text(&law, name).contains(&binding),
+            holds(&manifest_text(&law, name), &binding),
             "{}",
             manifest_text(&law, name)
         );
@@ -486,7 +486,7 @@ fn l32_link_that_leaves_the_package() {
             Some("refs/tags/v1"),
         );
         assert!(
-            manifest_text(&law, name).contains(&binding),
+            holds(&manifest_text(&law, name), &binding),
             "{}",
             manifest_text(&law, name)
         );

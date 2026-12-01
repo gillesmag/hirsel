@@ -32,7 +32,7 @@ fn l23_github_reference_is_a_commit() {
     app_at(&law, "app");
     PackageLaw::pass(server.add(&law, "app", &["github:o/r/wrap@v1"]));
     assert!(
-        manifest_text(&law, "app").contains(L23_BINDING),
+        holds(&manifest_text(&law, "app"), L23_BINDING),
         "{}",
         manifest_text(&law, "app")
     );
@@ -49,7 +49,7 @@ fn l23_github_reference_is_a_commit() {
     let stdout = PackageLaw::pass(server.add(&law, "head", &["github:o/r/wrap"]));
     let head = L23_BINDING.replace("refs/tags/v1", "refs/heads/main");
     assert!(
-        manifest_text(&law, "head").contains(&head),
+        holds(&manifest_text(&law, "head"), &head),
         "{}",
         manifest_text(&law, "head")
     );
@@ -65,7 +65,7 @@ fn l23_github_reference_is_a_commit() {
     PackageLaw::pass(server.add(&law, "pinned", &[&format!("github:o/r/wrap@{C1}")]));
     let pinned = L23_BINDING.replace("Some(\"refs/tags/v1\")", "None");
     assert!(
-        manifest_text(&law, "pinned").contains(&pinned),
+        holds(&manifest_text(&law, "pinned"), &pinned),
         "{}",
         manifest_text(&law, "pinned")
     );
@@ -73,6 +73,70 @@ fn l23_github_reference_is_a_commit() {
         server.log(),
         [info("github.com", "o/r"), fetching("github.com", "o/r", C1)]
     );
+}
+
+/// SOURCE forms. bug: a form the spec lists that `add` refuses, or reads as another form (the
+/// reported `git:` and `git+https://…#REV/DIR` attempts); a help or refusal table that drops a
+/// form or shows an example `add` would not take; a refusal that names no accepted form.
+/// oracle: the SOURCE grammar of packages.md section 11 ("Git forms") and cli.md "Adding a
+/// dependency", written by hand, and GIT-forms 3: `github:O/R/D@F` is exactly
+/// `git+https://github.com/O/R?dir=D#F`.
+#[test]
+fn every_source_form_parses_and_a_refusal_lists_them() {
+    use crate::package_add::options::Source;
+    type Form = (&'static str, fn(&Source) -> bool);
+    let forms: [Form; 8] = [
+        ("https://HOST/PATH", |s| matches!(s, Source::Url(_))),
+        ("git+https://HOST/PATH[?dir=DIR][#REF]", |s| matches!(s, Source::Git(_))),
+        ("github:OWNER/REPO[/DIR][@REF]", |s| matches!(s, Source::Git(_))),
+        ("FILE.hpkg", |s| matches!(s, Source::Archive(_))),
+        ("sha256:HEX", |s| matches!(s, Source::Store(_))),
+        ("NAME@MAJOR", |s| matches!(s, Source::Toolchain(_))),
+        ("SCOPE/NAME[@MAJOR|@VERSION]", |s| matches!(s, Source::Registry(_))),
+        ("MEMBER_DIR", |s| matches!(s, Source::Member(_))),
+    ];
+    let table = hirsel_cli_args::ADD_SOURCES;
+    let rows: Vec<(&str, &str)> = table
+        .lines()
+        .skip(1)
+        .map(|row| row.trim().split_once("  ").map(|(f, e)| (f, e.trim())).unwrap())
+        .collect();
+    assert_eq!(
+        rows.iter().map(|row| row.0).collect::<Vec<_>>(),
+        forms.map(|form| form.0),
+        "{table}"
+    );
+    let git = |text: &str| match Source::parse(text.into()) {
+        Ok(Source::Git(request)) => (request.url, request.dir, request.reference),
+        _ => panic!("{text} is not a git source"),
+    };
+    for ((form, example), (_, is)) in rows.iter().zip(forms) {
+        let parsed = Source::parse((*example).into()).unwrap_or_else(|e| panic!("{example}: {e}"));
+        assert!(is(&parsed), "{form}: {example}");
+    }
+    assert_eq!(git(rows[1].1), git(rows[2].1));
+    assert_eq!(
+        git("git+https://alpha.test/r1?dir=wrap#v1"),
+        ("https://alpha.test/r1".into(), Some("wrap".into()), Some("v1".into()))
+    );
+
+    let law = PackageLaw::new();
+    let help = PackageLaw::pass(law.tool(&["add", "--help"]));
+    assert!(help.contains(table), "{help}");
+    app_at(&law, "app");
+    let before = manifest_text(&law, "app");
+    for (text, first) in [
+        ("git:https://alpha.test/r1", "git:https://alpha.test/r1 is not a SOURCE form"),
+        ("ssh://alpha.test/r1", "ssh://alpha.test/r1 is not a SOURCE form"),
+        ("git:alpha.test/r1", "git:alpha.test/r1 is not a member of this workspace"),
+        (
+            "sha256:00",
+            "sha256:00: expected sha256: followed by 64 lowercase hex digits",
+        ),
+    ] {
+        PackageLaw::refuse(invoke(&law, "app", &[text]), &format!("{first}\n{}", table.trim_end()));
+    }
+    assert_eq!(manifest_text(&law, "app"), before);
 }
 
 /// L24. bug: a source that is sniffed, and a short ref that picks one of two meanings.
@@ -102,8 +166,9 @@ fn l24_each_source_text_has_one_meaning() {
         let refusal = format!(
             "hirsel: {text} is not git+https://HOST/PATH[?dir=DIR][#REF] or github:OWNER/REPO[/DIR][@REF]: "
         );
+        let (first, forms) = stderr.split_once('\n').unwrap();
         assert!(
-            stderr.starts_with(&refusal) && stderr.lines().count() == 1,
+            first.starts_with(&refusal) && forms == hirsel_cli_args::ADD_SOURCES,
             "{text}: {stderr}"
         );
         assert_eq!(manifest_text(&law, "app"), before);
@@ -125,7 +190,7 @@ fn l24_each_source_text_has_one_meaning() {
     ));
     let binding = wrap_binding("https://alpha.test/r1", C1, PACKAGE_W, Some("refs/tags/v1"));
     assert!(
-        manifest_text(&law, "app").contains(&binding),
+        holds(&manifest_text(&law, "app"), &binding),
         "{}",
         manifest_text(&law, "app")
     );
@@ -180,7 +245,7 @@ to take it, run: hirsel update wrap",
         Some("refs/tags/v1"),
     );
     assert!(
-        manifest_text(&law, "app").contains(&binding),
+        holds(&manifest_text(&law, "app"), &binding),
         "{}",
         manifest_text(&law, "app")
     );
@@ -218,7 +283,7 @@ to take it, run: hirsel update wrap",
         Some("refs/tags/v2"),
     );
     assert!(
-        manifest_text(&law, "named").contains(&binding),
+        holds(&manifest_text(&law, "named"), &binding),
         "{}",
         manifest_text(&law, "named")
     );

@@ -612,9 +612,12 @@ pub fn root_limit(value: Option<u64>, scope: RootLimit) -> Result<u64, String> {
         (Some(value), RootLimit::AdHocTest) => TEST_ROOT.check(value),
         (Some(value), _) => BUILD_ROOT.check(value),
         (None, RootLimit::Development) => Ok(DEVELOPMENT_ROOT),
-        (None, RootLimit::Release) => {
-            Err(format!("{} is required for release builds", BUILD_ROOT.key))
-        }
+        (None, RootLimit::Release) => Err(format!(
+            "{key} is required for release builds\n  \
+             pass --set {key}={DEVELOPMENT_ROOT} or write build: Some(Build(root_limit: Some({DEVELOPMENT_ROOT}))) in hirsel.hcfg\n  \
+             (a development build defaults to {DEVELOPMENT_ROOT} bytes)",
+            key = BUILD_ROOT.key
+        )),
         (None, RootLimit::AdHocTest) => {
             Err(format!("{} is required for ad hoc tests", TEST_ROOT.key))
         }

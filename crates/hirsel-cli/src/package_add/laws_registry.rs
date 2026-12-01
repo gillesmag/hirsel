@@ -456,7 +456,8 @@ fn g6_cli_named_add_update_audit() {
     assert_eq!(hints, [&format!("{HOST}/versions/{child_name}")]);
     let text = fs::read_to_string(&manifest).unwrap();
     assert!(
-        text.contains("selections: Some([") && text.contains(&selected.to_string()),
+        text.split_whitespace().collect::<String>().contains("selections:Some([")
+            && text.contains(&selected.to_string()),
         "{text}"
     );
 

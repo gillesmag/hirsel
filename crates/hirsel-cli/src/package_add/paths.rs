@@ -36,7 +36,8 @@ pub(super) fn find_member<'a>(
     cwd: &Path,
     path: &str,
 ) -> Result<(&'a Id, &'a Member), Failure> {
-    let refuse = || -> Failure { format!("{path} is not a member of this workspace").into() };
+    let refuse =
+        || -> Failure { super::options::refused(&format!("{path} is not a member of this workspace")) };
     let typed = Path::new(path);
     let (from, rest) = if typed.is_absolute() {
         (

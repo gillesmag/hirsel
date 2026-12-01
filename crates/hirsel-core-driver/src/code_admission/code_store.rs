@@ -142,9 +142,13 @@ fn release_requires_a_root_limit_and_development_defaults() {
     };
     let (status, stdout, stderr) = publish(&["--release"]);
     assert_eq!(status, Some(2), "{stdout}\n{stderr}");
+    // Oracle: launch-settings.md `build.root_limit` (required for release, development default
+    // 67108864) and hcfg.md's `Build.root_limit`, the two spellings admitted below.
     assert_eq!(
         stderr,
-        "hirsel: build.root_limit is required for release builds\n"
+        "hirsel: build.root_limit is required for release builds\n  \
+         pass --set build.root_limit=67108864 or write build: Some(Build(root_limit: Some(67108864))) in hirsel.hcfg\n  \
+         (a development build defaults to 67108864 bytes)\n"
     );
     assert!(stdout.is_empty(), "{stdout}");
 

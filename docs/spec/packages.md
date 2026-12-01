@@ -1083,8 +1083,9 @@ hold verified entries):
 | add, root absent | `hirsel: sha256:<P> is not in the package store` |
 | add, toolchain | ``hirsel: no toolchain supplier for <id> in <search>. Install the Hirsel toolchain with `<installer>`.`` The command is the [standalone installation command](../building.md#the-installation). The search names the installed prefix or searched prefixes and includes `toolchain_sha256` when a verified installation receipt is available. |
 | add, local | `hirsel: <id> has a local name; only a workspace member can have one` |
-| add, not a member | `hirsel: <dir> is not a member of the workspace at <root manifest>` |
-| add, bad git source | `hirsel: <SOURCE> is not git+https://HOST/PATH[?dir=DIR][#REF] or github:OWNER/REPO[/DIR][@REF]: <which part>`, for a scheme after `git+` other than `https`, a query other than one `dir=`, a `dir` or `DIR` that breaks the path rules, user information, an `OWNER` that is not `[A-Za-z0-9-]+`, a `REPO` that is not `[A-Za-z0-9._-]+` or is `.` or `..`, a `HOST` that is not lower case, or an empty `REF` |
+| add, not a member | `hirsel: <dir> is not a member of this workspace`, then the SOURCE forms (§11) |
+| add, bad source | `hirsel: <SOURCE> is not a SOURCE form`, then the SOURCE forms (§11), for a `SCHEME://` other than `https://` and `git+https://`; a malformed `sha256:` root or registry version names the part instead |
+| add, bad git source | `hirsel: <SOURCE> is not git+https://HOST/PATH[?dir=DIR][#REF] or github:OWNER/REPO[/DIR][@REF]: <which part>`, for a scheme after `git+` other than `https`, a query other than one `dir=`, a `dir` or `DIR` that breaks the path rules, user information, an `OWNER` that is not `[A-Za-z0-9-]+`, a `REPO` that is not `[A-Za-z0-9._-]+` or is `.` or `..`, a `HOST` that is not lower case, or an empty `REF`; then the SOURCE forms (§11) |
 | add, no such ref | `hirsel: <git> has no branch or tag <REF>` |
 | add, ambiguous ref | `hirsel: <git>: <REF> names both refs/tags/<REF> and refs/heads/<REF>; write the full name` |
 | add, not a commit | `hirsel: <git>: <REF> names a <type>, not a commit` |
@@ -1437,6 +1438,23 @@ Follow the [HCFG editing rule](hcfg.md#editing). Record the URL as
 typed (or the constructed GitHub URL), never a redirect target. A new published
 row has an empty authority ceiling. On a violation, report the required list (§11).
 
+**SOURCE forms.** `hirsel add --help` lists every form with one example, and each refused
+`SOURCE` prints the same list after its first line:
+
+```text
+Sources:
+  https://HOST/PATH                      https://example.com/json-1.0.0.hpkg
+  git+https://HOST/PATH[?dir=DIR][#REF]  git+https://github.com/hirsel-lang/codecs?dir=image_core#v1
+  github:OWNER/REPO[/DIR][@REF]          github:hirsel-lang/codecs/image_core@v1
+  FILE.hpkg                              vendor/json-1.0.0.hpkg
+  sha256:HEX                             sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+  NAME@MAJOR                             std@1
+  SCOPE/NAME[@MAJOR|@VERSION]            hirsel.ai/sqlite@1.2.0
+  MEMBER_DIR                             ../libs/util
+```
+
+There is no `git:` form; `git:<git>#<rev>` is only the source spelling diagnostics use (GIT-1).
+
 **Git forms.** Each source text has one meaning, decided by its prefix alone:
 
 1. `https://…` is always one package archive fetched by one GET. A repository page such as
@@ -1602,12 +1620,12 @@ give the input bytes and expected results. Each law links to its fixture owner.
 | L16 (L6.2) | §12 | [Independent head root witness][laws] |
 | L17 (L6.3) | §8 | [Warm and cold use of the committed binding][laws] |
 | L18 (L6.4) | §12 | [Changed bytes at a bound source][laws_selection] |
-| L19 (L6.5) | [HCFG editing](hcfg.md#editing) | [Byte-preserving manifest insertion][laws] |
+| L19 (L6.5) | [HCFG editing](hcfg.md#editing) | [Comment-keeping manifest insertion in `fmt --data` layout][laws] |
 | L20 (L6.6) | §12 | [Single source capture, including a renamed head][laws] |
 | L21 (L6.7) | §7 | [Bounded admission and partial cache write][laws] |
 | L22 (L6.8) | §12 | [Concurrent edits and repair after rename][laws] |
 | L23 (L7.1) | GIT-10 | [GitHub reference and default branch selection][laws_git_add] |
-| L24 (L7.2) | §12 | [Source grammar and ambiguous references][laws_git_add] |
+| L24 (L7.2) | §11, §12 | [Source grammar, the listed SOURCE forms and ambiguous references][laws_git_add] |
 | L25 (L8.1) | §4 | [Shared workspace binding][laws_workspace] |
 | L26 (L8.2) | [HCFG locators](hcfg.md#dependency-bindings) | [Archive path relative to its declaration][laws_workspace] |
 | L27 (L8.3) | §4 | [Virtual-root declaration without an edge][laws_workspace] |

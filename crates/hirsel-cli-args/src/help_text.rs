@@ -27,6 +27,10 @@ pub fn help(command: Option<&CommandSpec>) -> String {
             command.usage, command.description
         );
         command.schema.write_help(&mut result);
+        if command.name == "add" {
+            result.push('\n');
+            result.push_str(super::ADD_SOURCES);
+        }
         if children(command).next().is_some() {
             result.push_str("\nSubcommands:\n");
             for (_, child) in children(command) {

@@ -1197,7 +1197,10 @@ holds the package's scoped name, major, root and source. `SOURCE` is an
 `https://` URL (one archive), a git source `git+https://HOST/PATH[?dir=DIR][#REF]` or its
 shorthand `github:OWNER/REPO[/DIR][@REF]` (a commit, bound by `git` and `rev`; untagged, the
 default branch's tip), a `.hpkg` path, a `sha256:` root already in the package store, a toolchain
-`NAME@MAJOR` (a bare name), a listed member's directory, or a scoped registry name with optional major or exact version. `add` never moves a root already
+`NAME@MAJOR` (a bare name), a listed member's directory, or a scoped registry name with optional major or exact version.
+`hirsel add --help` and every refused `SOURCE` list these forms with one example each. The
+edited manifest is written in `hirsel fmt --data` layout with its comments kept
+([HCFG editing](hcfg.md#editing)). `add` never moves a root already
 bound to the same source; that is `hirsel update`<!-- doc-ref: planned -->. `--workspace` declares it in the root's
 workspace's dependency table and binds the member with `Inherit`. It verifies any archive and
 resolves the workspace before publishing the manifest. `--plan` reports the proposed bindings,

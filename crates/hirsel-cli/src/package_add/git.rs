@@ -18,7 +18,7 @@ pub(crate) struct Request {
 }
 
 fn refuse(text: &str, part: impl std::fmt::Display) -> Failure {
-    format!("{text} is not {FORMS}: {part}").into()
+    super::options::refused(&format!("{text} is not {FORMS}: {part}"))
 }
 
 fn dir_part(text: &str, dir: &str) -> Result<Option<String>, Failure> {

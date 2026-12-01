@@ -443,6 +443,20 @@ commands! {
 /// The spelling used by CLI selectors for fully qualified definitions.
 pub const DEFINITION_PATH_FORM: &str = "<package>@<major>/<module>/<definition>";
 
+/// Every `hirsel add` SOURCE form with one example (packages.md section 11, "Git forms"),
+/// printed by `hirsel add --help` and after each refused SOURCE.
+pub const ADD_SOURCES: &str = "\
+Sources:
+  https://HOST/PATH                      https://example.com/json-1.0.0.hpkg
+  git+https://HOST/PATH[?dir=DIR][#REF]  git+https://github.com/hirsel-lang/codecs?dir=image_core#v1
+  github:OWNER/REPO[/DIR][@REF]          github:hirsel-lang/codecs/image_core@v1
+  FILE.hpkg                              vendor/json-1.0.0.hpkg
+  sha256:HEX                             sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+  NAME@MAJOR                             std@1
+  SCOPE/NAME[@MAJOR|@VERSION]            hirsel.ai/sqlite@1.2.0
+  MEMBER_DIR                             ../libs/util
+";
+
 mod help_text;
 pub use help_text::{describe, help, named};
 pub use parsing::{command_path, parse_detailed, requires_offline};
