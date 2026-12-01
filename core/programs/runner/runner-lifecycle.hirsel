@@ -634,13 +634,15 @@ fn current_http_phase(phase: HttpSessionPhase) -> HttpSessionPhase {
     phase
 }
 
+// Still armed at drop, the stream's task was cancelled, which only the drain's cut and the
+// serve group's stop do, so its session ends `Draining` (RUNNER-SPEC §3).
 resource type SessionStreamOwner: send {
     to: Sender[ServeInput],
     id: u64,
     armed: bool
 } drop(guard) {
     if guard.armed {
-        let _ = channel.try_send(guard.to, SessionEnding(guard.id, PeerLost))
+        let _ = channel.try_send(guard.to, SessionEnding(guard.id, Draining))
     }
 }
 

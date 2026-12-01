@@ -1291,8 +1291,9 @@ fn stream_close_record(mut tx: store.Tx, h: SseLawTables, _caller: Caller, id: S
         store.put(mut tx, h.unit_rows, 1u32, ())?
         return store.put(mut tx, h.option_rows, 2u32, None)
     }
+    // Each Place's first stream is still open at its stop.
     if let Draining = cause {
-        if id.version == 2u64 && store.fetch(tx, h.unit_rows, 1u32)? == Some(()) {
+        if id.version == 2u64 {
             return Ok(())
         }
     }
