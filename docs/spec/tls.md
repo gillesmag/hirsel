@@ -325,6 +325,7 @@ most once:
 | `seed(<alg>)` | `secret.sign_key_from_seed` with the secret as the seed of an `<alg>` key, `<alg>` one of `ed25519` and `mldsa65` (signing keys, below) |
 | `aead(<alg>)` | `secret.aead_seal` and `secret.aead_open` with `<alg>`, one of `chacha20-poly1305`, `aes128-gcm` and `aes256-gcm` (the AEAD sink, below) |
 | `open(<alg>)` | `secret.aead_open` only, with `<alg>` |
+| `nonce(<alg>)` | the secret as the `Sealed` nonce of `secret.aead_seal` and `secret.aead_open` with `<alg>`, and nothing else (sealed nonces, below; specified, not built) |
 | `wrap` | `secret.wrap` and `secret.unwrap` with the secret as the key-encryption key (KEK) |
 | `redact(<max bytes>)` | `secret.redactor` and `secret.redactor_add` with the secret as the bytes to hide (redaction, below). `<max bytes>` is the secret's **length class**, a decimal `u64` without a sign or leading zeros: a secret that holds the use is at most that many bytes long |
 | `srtp_import(<dir>)` | `schedule.import_srtp`, with the secret as SRTP master key and salt, making a schedule of direction `<dir>`, `send` or `receive` ([TLS-8](#tls-8-packet-ciphers-and-key-agreement)) |
@@ -927,16 +928,16 @@ and the ciphertext, and only when it holds appends the plaintext, answering
 The table fixes the supported key, nonce and tag lengths. The sink appends only
 to capacity supplied by the caller.
 
-**Nonces.** The caller must use a fresh nonce for each seal under the same key.
+**Nonces.** A nonce derived from key material is a sealed nonce (below; specified, not
+built). The caller must use a fresh nonce for each seal under the same key.
 The sink keeps no reuse state. Use a counter stored with the key or draw the nonce
 with `host.random`, using at most `2^32` random nonces per key under
 [NIST SP 800-38D §8.3](https://csrc.nist.gov/pubs/sp/800/38/d/final).
 Beyond that limit derive a fresh key per message or batch with HKDF and a fresh salt.
-The nonce is `Bytes`, not a `Secret`: a nonce is public, and AES-GCM and ChaCha20-Poly1305
-protect nothing by keeping it from the program. A protocol whose nonce is a function of
-a secret, such as RFC 8188's `NONCE` under an `agree` value, still needs those bytes. No
-derivation returns a readable prefix of its output, so a library cannot compute such a nonce
-today. That gap belongs to a sink for that record format, not to `aead_seal`'s operand.
+A nonce is public to the peers, and AES-GCM and ChaCha20-Poly1305 protect nothing by
+keeping it from the program. A nonce that is a function of a secret, such as RFC 8188's
+`NONCE` under an `agree` value, is sealed for another reason: no derivation returns a
+readable prefix of its output, because that prefix is also a prefix of a key.
 
 The results, decided in this order:
 
@@ -972,6 +973,137 @@ the combined length of `aad` and `plain` or `sealed`. Key state is run-owned.
 Timing and memory addresses are independent of key and plaintext values. Time may
 depend on public input lengths. Every CPU gives the same result.
 [MEM-30](budgets.md#mem-30-step-bounds).
+
+**Sealed nonces (specified, not built).** Some protocols derive the AEAD nonce from the
+key material and never transmit it: RFC 8188 content coding
+([§2.3](https://www.rfc-editor.org/rfc/rfc8188#section-2.3)) and the web push built on it
+([RFC 8291 §3.4](https://www.rfc-editor.org/rfc/rfc8291#section-3.4)), HPKE
+([RFC 9180 §5.2](https://www.rfc-editor.org/rfc/rfc9180#section-5.2)) and TLS 1.3
+([RFC 8446 §5.3](https://www.rfc-editor.org/rfc/rfc8446#section-5.3)). Such a nonce is 12
+HKDF output bytes, which is below the derivation floor, and it cannot be program bytes:
+HKDF output is a prefix stream, so 12 bytes derived with a key's `salt` and `info` are that
+key's first 12 bytes. A derived nonce is therefore a sealed secret that only the AEAD sink
+takes. This replaces the sink's signatures above. No `Bytes` nonce parameter remains, and a
+caller with a public nonce passes `Public(nonce)`.
+
+```hirsel core
+pub type Nonce = Public(Bytes) | Sealed(Secret, u64)
+pub fn aead_seal(key: Secret, alg: AeadAlg, nonce: Nonce, aad: Bytes, plain: Bytes, mut out: Bytes) -> Result[u64, KeyError]
+pub fn aead_open(key: Secret, alg: AeadAlg, nonce: Nonce, aad: Bytes, sealed: Bytes, mut out: Bytes) -> Result[u64, KeyError]
+```
+
+- **The two sources.** `Public(b)` is a nonce the program holds: one it drew, counted or
+  read from the wire. Its bytes are `b`. `Sealed(s, seq)` is a nonce the program does not
+  hold. Its bytes are the bytes of `s` with `seq` XORed, big-endian, into bytes 4..11. A
+  `seq` of 0 is the bytes of `s` unchanged, which is the single-record case of RFC 8291.
+- **The sequence XOR.** It is the construction of RFC 8188 §2.3 for a record sequence
+  number below `2^64`, of RFC 8446 §5.3, of RFC 9001 §5.3 and of RFC 9180 §5.2, and it is
+  the counter field of the TLS-8 profile table, at the same bytes. It is part of the sealed
+  arm because the program cannot XOR bytes it does not hold, and a derivation per record
+  would admit a designation per record. A `Public` nonce has no `seq`: the program XORs
+  its own bytes.
+- **The use.** `nonce(<alg>)` permits a secret as the `Sealed` nonce of `aead_seal` and
+  `aead_open` with `<alg>`, and nothing else. It stands alone, as an import use does: a
+  policy holding it holds no other use, a second `nonce` use included, and is otherwise
+  `Invalid` wherever a policy is given. So a nonce is never a MAC key, a derivation parent,
+  an AEAD key or bytes for `tls.send_secret`. The canonical text writes it after the `open`
+  uses and before `wrap`. `narrow` keeps it when both policies hold it for the same `<alg>`.
+- **Derivation.** `derive_hkdf_sha256` alone adds `nonce(<alg>)` to its child set. When
+  `uses` is `nonce(<alg>)`, `len` must be exactly the algorithm's nonce length, 12 for all
+  three; any other `len` is `Invalid` before issue. Every other `uses` keeps the 16-byte
+  floor. `derive_hmac_sha256`, `derive_digest`, `derive_argon2id`, `derive_base64`,
+  `sign_key_from_seed` and `agree` refuse `uses` holding a `nonce` use as `Invalid`. The child admits `round_up_8(12 + 32)` bytes and is opaque
+  exactly when its parent is, by the derivation rule.
+- **Other origins.** A grant, `seal` and `unwrap` take the policy as they take any other,
+  and `wrap` wraps such a secret under its usual rules. A nonce the program sealed is not
+  opaque and gives what `Public` gives.
+- **Results.** The sink's order above gains three cases. `Denied` before issue: the
+  `Sealed` secret lacks `nonce(<alg>)` for the call's `alg`. `Denied` before issue: the
+  `Sealed` secret is opaque and the key is not (below). `Invalid` as a delivery, with the
+  key's length check: the `Sealed` secret's length is not `alg`'s nonce length, which a
+  derived nonce's always is. A `Public` nonce that is not 12 bytes stays `Invalid` before
+  issue.
+
+**Nobody reads a sealed nonce.** No operation returns its bytes, and its use permits no
+sink but the AEAD nonce position. Three rules close the routes through that position:
+
+- **An opaque nonce needs an opaque key.** Under a key the program knows, the nonce is
+  computable from the output: AES-GCM's first keystream block is the cipher applied to
+  `nonce ‖ 0x00000002`, which the key inverts. So `Sealed(s, _)` with `s` opaque and a key
+  that is not opaque is `Denied`, as `wrap` denies an opaque secret under a KEK that is
+  not. Without this rule the call would be a 12-byte HKDF-to-`Bytes` operation, and a
+  nonce derived with a content key's `salt` and `info` would release 12 of that key's bytes.
+- **No keyed digest of it.** The use stands alone and joins no other derivation's child
+  set, so no tag over a 12-byte child exists to search offline.
+- **What remains is one comparison per call.** Under an opaque key, a seal with a
+  `Sealed` nonce and a seal with a guessed `Public` nonce give equal output exactly when
+  the guess is right. Each guess is one charged AEAD call against 96 unknown bits, and
+  nothing checks a guess offline. This is the bound a sealed nonce has, and it is below
+  the 128 bits the floor gives every other child.
+
+**Reuse.** The sink keeps no reuse state for either source. Sealing twice with one key,
+one sealed nonce and one `seq` repeats the nonce, as sealing twice with one `Public` nonce
+does. The caller counts `seq`, and derives the key and the nonce again, with a fresh salt,
+for each message ([RFC 8188 §4.3](https://www.rfc-editor.org/rfc/rfc8188#section-4.3)). A protocol whose labels a TLS-8 schedule holds uses that
+schedule instead: its sealers are move-only and refuse a repeated or lower counter. The
+schedules are not the route for other protocols because each fixes its protocol's labels
+and stages, so RFC 8188 and every later protocol would need a profile of its own in core.
+The sink is the layer for protocols core does not name, and it takes the schedules'
+nonce construction without their ledgers, as it takes no reuse state for `Public` nonces.
+
+**Recording and timing.** The issue holds `Public`'s bytes, or the `Sealed` secret's
+designation and `seq`, never a sealed nonce's bytes. A replay delivers the recorded
+result. Timing and memory addresses are independent of a sealed nonce's bytes.
+
+**RFC 8291, end to end.** With `ecdh` the `kdf` secret that `secret.agree` makes of the
+application server's share and `ua_public` (TLS-8), the sender of
+[Appendix A](https://www.rfc-editor.org/rfc/rfc8291#appendix-A) makes three derivations
+and one seal. `derive_hkdf_sha256` performs HKDF-Extract and HKDF-Expand in one call, so
+the RFC's `PRK_key` and `PRK` never exist as values.
+
+| RFC 8291 value | operation |
+| --- | --- |
+| `IKM` | `derive_hkdf_sha256(ecdh, auth_secret, "WebPush: info" ‖ 0x00 ‖ ua_public ‖ as_public, 32, "kdf")` |
+| `CEK` | `derive_hkdf_sha256(ikm, salt, "Content-Encoding: aes128gcm" ‖ 0x00, 16, "aead(aes128-gcm)")` |
+| `NONCE` | `derive_hkdf_sha256(ikm, salt, "Content-Encoding: nonce" ‖ 0x00, 12, "nonce(aes128-gcm)")` |
+| the record | `aead_seal(cek, Aes128Gcm, Sealed(nonce, 0), "", plaintext ‖ 0x02, mut out)` |
+
+The header, `salt ‖ rs ‖ idlen ‖ as_public`, is public bytes the program writes. These
+four calls were checked against Appendix A's values with an independent HKDF and AES-GCM:
+they give its `IKM`, `CEK`, `NONCE` and 58-byte ciphertext, and `Sealed(nonce, 1)` opens
+the second record of [RFC 8188 §3.2](https://www.rfc-editor.org/rfc/rfc8188#section-3.2).
+From a host share the whole chain is opaque: the agreed value, `IKM`, `CEK` and `NONCE`
+are never program bytes, and the opaque nonce meets an opaque key.
+
+**Build slices.**
+
+1. **The use and the HKDF length rule.** The policy grammar, canonical text, `narrow` and
+   the stand-alone rule gain `nonce(<alg>)`, and `derive_hkdf_sha256` takes `len = 12`
+   under it alone. Law, as cases in `kd2_length_floor` of
+   [HKDF vectors](../../core/core/tests/hkdf_vectors.hirsel): only a stand-alone `nonce`
+   use lifts the floor, and only to 12. A 12-byte `nonce(aes128-gcm)` child issues; 12
+   bytes under `mac`, 11 and 16 bytes under `nonce(aes128-gcm)`, and
+   `nonce(aes128-gcm) mac` at either length are `Invalid`, as is a `nonce` child of
+   `derive_hmac_sha256`. The oracle is this section. The bug it catches is a short child
+   that a MAC can read, review 2452's byte search.
+2. **`Nonce` and the sealed arm.** `aead_seal` and `aead_open` take `Nonce`, every caller
+   passes `Public`, the `Bytes` form is deleted, and the recording's canonical arguments
+   carry the designation and `seq`, all in one landing. Laws:
+   - In `agree_matches_rfc8291` of
+     [the agreement laws](../../core/std/tests/secret_agree.hirsel), the literal `NONCE`
+     becomes the derivation above, sealed with `Sealed(nonce, 0)`, to the RFC's ciphertext.
+     In HKDF vectors, RFC 8188 §3.2's two records open with `seq` 0 and 1 to the RFC's
+     plaintext. The oracle is the RFCs' bytes. They catch a wrong nonce length, a wrong
+     extract or expand input and a `seq` that is not XORed.
+   - In [the AEAD laws](../../core/core/tests/secret_aead.hirsel), AE1's RFC 8439 seal
+     through `Sealed(n, 0x0102030405060708)`, with `n` the RFC's nonce XORed by hand with
+     that `seq` at bytes 4..11, giving the RFC's ciphertext. It catches a wrong byte order
+     or field position, which `seq = 1` cannot. In `ae5_policy`, a `Sealed` secret without
+     `nonce(<alg>)`, or with another algorithm's, is `Denied`.
+   - In [the AEAD replay laws](../../crates/hirsel-core-rt/src/tape/aead_tests.rs), a
+     granted nonce under a program-sealed key is `Denied` with no frame, and under a
+     granted key it seals, with an issue frame that holds the designation and `seq` and
+     none of the nonce's bytes.
 
 **Redaction.**
 

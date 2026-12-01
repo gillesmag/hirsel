@@ -117,7 +117,7 @@ shipped schema does not take yet, and the spec test fails once it validates.
 The [Net socket declarations and ownership rules](net.md) define the network
 capability and its explicit grant syntax.
 The [TLS and secrets specification](tls.md) defines the client TLS provider
-operations and `Secret`.
+operations and `Secret` (TLS-5 sealed AEAD nonces specified, not built).
 The [DTLS and SRTP specification](dtls.md) defines the sans-IO DTLS 1.2 endpoint, its
 certificate fingerprints and SRTP exporter, and SRTP/SRTCP sessions (built; `dtls@1`, `srtp@1`).
 The [RTP and RTCP specification](rtp.md) defines the sans-IO `rtp` package: headers and
