@@ -786,8 +786,9 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                     deque.push_back(mut effects, RowEvent(id, wire_event(Sent)))
                 },
                 Closed(session, take cause) => {
-                    // The Front answers a peer's Close itself, so the cause is latched
-                    // here, before the row's own end can be read as a drain.
+                    // The cause is latched here, before the row's own end can be read as
+                    // a drain. A peer's Close reaches the row as its read side's end: it
+                    // writes what it owes, and its Close is the echo the Front writes.
                     let why = wire_front_cause(cause)
                     if let Some(id) = map.get(seats, session) {
                         if let Some(mut tracked) = session_owners {
@@ -801,8 +802,12 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
                             if none(closed_task.row) {
                                 closed_task.gone = true
                             } else {
-                                deque.push_back(mut effects, RowEvent(id, wire_event(FrontGone(
-                                    why))))
+                                let ended = match cause {
+                                    PeerClose(code) => ReadClosed(why, wire_close_control(code),
+                                        None),
+                                    _ => FrontGone(why),
+                                }
+                                deque.push_back(mut effects, RowEvent(id, wire_event(take ended)))
                             }
                             map.insert(mut owners, id, take closed_task)
                         }
