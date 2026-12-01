@@ -80,6 +80,8 @@ fn builtin_arity(module: &str, name: &str) -> Option<(usize, usize)> {
         ("telemetry", "open") => (0, 2),
         ("telemetry", "close") => (1, 4),
         ("telemetry", "add") => (0, 3),
+        ("telemetry", "dims") => (1, 1),
+        ("telemetry", "dim") => (1, 1),
         ("sha1", "blocks") | ("sha1" | "sha256" | "sha512", "block") => (0, 2),
         ("sha256" | "sha512", "blocks") | ("sha1" | "sha256" | "sha512", "compress") => (0, 4),
         ("argon2", "id") => (0, 7),
@@ -305,8 +307,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
         }
         if module == ["telemetry"] {
-            self.telemetry(f, name, types, vals, n)?;
-            return Some(None);
+            return match name {
+                "dims" => Some(self.key_operation(key_glue::KeyOp::Dims, types[0], &[], n)),
+                "dim" => Some(self.key_operation(key_glue::KeyOp::Dim, types[0], vals, n)),
+                _ => {
+                    self.telemetry(f, name, types, vals, n)?;
+                    Some(None)
+                }
+            };
         }
         if module == ["sha1"] && name == "blocks" {
             return Some(self.sha1_blocks(vals[0]?, vals[1]?, n));

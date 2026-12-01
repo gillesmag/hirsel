@@ -37,6 +37,7 @@ fn grant(g: G) -> String {
             }
         ),
         G::Clock => "Clock".into(),
+        G::Telemetry => "Telemetry".into(),
         G::Random => "Random".into(),
         G::Tasks => "Tasks".into(),
         G::Stdin => "Stdin".into(),

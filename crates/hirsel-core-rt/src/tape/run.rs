@@ -408,9 +408,10 @@ unsafe extern "C" fn invoke(
                     Ok(v) => (*files).registry.vector(v),
                     Err(f) => return stopped(run, f),
                 }
-            } else if req.kind == entry::FOREIGN {
+            } else if req.kind == entry::FOREIGN || req.kind == entry::TELEMETRY {
                 // A contained Foreign[I] is a marker with no provider; its
                 // calls are recomputed on replay (FFI-14), so nothing is taped.
+                // A Telemetry names the unit's sink, which no replay point reads.
                 source
             } else {
                 let (provider, handle) = if run.mode == 0 {

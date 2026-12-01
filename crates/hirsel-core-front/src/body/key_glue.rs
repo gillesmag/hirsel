@@ -6,7 +6,9 @@ mod runtime;
 use hirsel_core_ir::RtOp;
 use hirsel_core_layout::{Body as ShapeBody, FieldTy};
 
+mod names;
 mod walk;
+pub use names::{GLUE_OPERATIONS, is_glue};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum KeyOp {
@@ -25,6 +27,12 @@ pub enum KeyOp {
     Place,
     Strong,
     Class,
+    /// `telemetry.$dims[D]()`: how many cells a counter over `D` holds, the number of
+    /// `D`'s variants, or one for a type with none.
+    Dims,
+    /// `telemetry.$dim[D](d)`: the cell of `d`, the index of its variant in declared
+    /// order, or zero for a type with none.
+    Dim,
 }
 impl KeyOp {
     /// The operation's instance at closed row `ty`.
@@ -52,6 +60,8 @@ impl KeyOp {
             Self::Clone => "core.$clone",
             Self::Encode => "span.$encode",
             Self::NeedsDrop => "core.$needs_drop",
+            Self::Dims => "telemetry.$dims",
+            Self::Dim => "telemetry.$dim",
         })
     }
     fn signature(self, types: &[hirsel_core_layout::Row], ty: TypeId) -> Signature {
@@ -73,7 +83,10 @@ impl KeyOp {
             Self::Class => {
                 return Signature::new(vec![], vec![Ty::Scalar(Scalar::U8)], None);
             }
-            Self::Hash | Self::Place | Self::Strong => {}
+            Self::Dims => {
+                return Signature::new(vec![], vec![Ty::Scalar(Scalar::U64)], None);
+            }
+            Self::Hash | Self::Place | Self::Strong | Self::Dim => {}
             Self::Fold => params.push(Param::Value(Ty::Ptr)),
             Self::Equal | Self::Order | Self::Ordered(_) => params.push(view(ty)),
             Self::Clone | Self::Encode => {
@@ -255,10 +268,10 @@ impl KeyOp {
     pub(super) fn abi(self) -> scalar_abi::SignatureAbi {
         let (params, result) = match self {
             Self::Clone => (vec![false; 2], false),
-            Self::NeedsDrop | Self::Class => (vec![], true),
+            Self::NeedsDrop | Self::Class | Self::Dims => (vec![], true),
             Self::Encode => (vec![false; 3], false),
             Self::Equal | Self::Order | Self::Ordered(_) => (vec![true; 2], true),
-            Self::Hash | Self::Place | Self::Strong => (vec![true], true),
+            Self::Hash | Self::Place | Self::Strong | Self::Dim => (vec![true], true),
             Self::Fold => (vec![true], false),
         };
         scalar_abi::SignatureAbi { params, result }
@@ -280,65 +293,6 @@ pub(super) fn signature_id(module: &mut Module, sig: Signature) -> SigId {
     }
     module.signatures.push(sig);
     SigId(module.signatures.len() as u32 - 1)
-}
-
-/// The core path (module, name) of every glue operation [`KeyOp::named`] reads:
-/// the core operations a body reaches without a declaration (W5's inventory).
-pub const GLUE_OPERATIONS: [(&str, &str); 14] = [
-    ("map", "$key_hash"),
-    ("map", "$key_place"),
-    ("map", "$key_strong"),
-    ("map", "$key_class"),
-    ("map", "$key_fold"),
-    ("map", "$key_equal"),
-    ("order", "$compare"),
-    ("order", "$lt"),
-    ("order", "$le"),
-    ("order", "$gt"),
-    ("order", "$ge"),
-    ("core", "$clone"),
-    ("span", "$encode"),
-    ("core", "$needs_drop"),
-];
-
-impl KeyOp {
-    /// The glue operation instance row `key` names, if it is glue: its argument rows
-    /// name the operation's type.
-    pub fn of(key: &InstanceKey) -> Option<(Self, TypeId)> {
-        let op = Self::named(&key.definition)?;
-        Some((op, *key.arguments.first()?))
-    }
-    /// The operation `definition` names,.
-    fn named(definition: &DefPath) -> Option<Self> {
-        let d = &definition.0;
-        if d.package.name != "core" || !d.name.starts_with('$') {
-            return None;
-        }
-        Some(match (d.modules.as_slice(), d.name.as_str()) {
-            ([m], "$key_hash") if m == "map" => Self::Hash,
-            ([m], "$key_place") if m == "map" => Self::Place,
-            ([m], "$key_strong") if m == "map" => Self::Strong,
-            ([m], "$key_class") if m == "map" => Self::Class,
-            ([m], "$key_fold") if m == "map" => Self::Fold,
-            ([m], "$key_equal") if m == "map" => Self::Equal,
-            ([m], "$compare") if m == "order" => Self::Order,
-            ([m], "$lt") if m == "order" => Self::Ordered(CompareOp::Lt),
-            ([m], "$le") if m == "order" => Self::Ordered(CompareOp::Le),
-            ([m], "$gt") if m == "order" => Self::Ordered(CompareOp::Gt),
-            ([m], "$ge") if m == "order" => Self::Ordered(CompareOp::Ge),
-            ([m], "$clone") if m == "core" => Self::Clone,
-            ([m], "$encode") if m == "span" => Self::Encode,
-            ([m], "$needs_drop") if m == "core" => Self::NeedsDrop,
-            _ => return None,
-        })
-    }
-}
-
-/// Whether `definition` is a glue operation: an instance materialised from its
-/// arguments' closures alone ([`super::templates::materialize_glue`]), with no
-/// published definition.
-pub fn is_glue(definition: &DefPath) -> bool {
-    KeyOp::named(definition).is_some() || super::codec_glue::is_glue(definition)
 }
 
 pub(super) fn scalar_row(module: &Module, ty: TypeId) -> Option<Scalar> {
@@ -584,19 +538,27 @@ impl Derive<'_> {
         let (place, sealed) = op.sealed(self.module, ty);
         let old = signature_id(self.module, place);
         self.module.functions[row.index()].signature = old;
-        let mut c = Code::new(if matches!(op, KeyOp::NeedsDrop | KeyOp::Class) {
-            &[]
-        } else if matches!(op, KeyOp::Hash | KeyOp::Place | KeyOp::Strong) {
-            &[Ty::Ptr]
-        } else if op == KeyOp::Fold {
-            &[Ty::Ptr, Ty::Ptr]
-        } else if op == KeyOp::Encode {
-            &[Ty::Ptr, Ty::Ptr, Ty::Scalar(Scalar::U64)]
-        } else {
-            &[Ty::Ptr, Ty::Ptr]
-        });
-        if matches!(op, KeyOp::NeedsDrop | KeyOp::Class) {
-            let value = if op == KeyOp::Class {
+        let mut c = Code::new(
+            if matches!(op, KeyOp::NeedsDrop | KeyOp::Class | KeyOp::Dims) {
+                &[]
+            } else if matches!(op, KeyOp::Hash | KeyOp::Place | KeyOp::Strong | KeyOp::Dim) {
+                &[Ty::Ptr]
+            } else if op == KeyOp::Fold {
+                &[Ty::Ptr, Ty::Ptr]
+            } else if op == KeyOp::Encode {
+                &[Ty::Ptr, Ty::Ptr, Ty::Scalar(Scalar::U64)]
+            } else {
+                &[Ty::Ptr, Ty::Ptr]
+            },
+        );
+        if matches!(op, KeyOp::NeedsDrop | KeyOp::Class | KeyOp::Dims) {
+            let value = if op == KeyOp::Dims {
+                let cells = match &self.module.types[ty.index()].body {
+                    ShapeBody::Variant(cases) => cases.len() as u64,
+                    ShapeBody::Record(_) => 1,
+                };
+                c.constant(cells)
+            } else if op == KeyOp::Class {
                 let class = hirsel_core_layout::map_index::class(&self.module.types[ty.index()]);
                 let bits = match class {
                     hirsel_core_layout::map_index::Class::Composite => 0,
@@ -630,7 +592,7 @@ impl Derive<'_> {
         // rigid `T` and a concrete caller pass the same thing.
         if self.module.types[ty.index()].repr == LRepr::Region && !walks {
             let values = match op {
-                KeyOp::Fold => 1,
+                KeyOp::Fold | KeyOp::Dim => 1,
                 KeyOp::Equal | KeyOp::Order | KeyOp::Ordered(_) => 2,
                 _ => 0,
             };
@@ -663,7 +625,21 @@ impl Derive<'_> {
             return Ok(row);
         }
         let result = match op {
-            KeyOp::NeedsDrop | KeyOp::Class => unreachable!("type properties return above"),
+            KeyOp::NeedsDrop | KeyOp::Class | KeyOp::Dims => {
+                unreachable!("type properties return above")
+            }
+            KeyOp::Dim => Some(match &self.module.types[ty.index()].body {
+                ShapeBody::Variant(_) => {
+                    let at = c.address(ps[0], PlaceTy::Declared(ty));
+                    let tag = c.value(Ty::Scalar(Scalar::U32));
+                    c.inst(Inst::Case {
+                        result: tag,
+                        address: at,
+                    });
+                    c.widen(tag)
+                }
+                ShapeBody::Record(_) => c.constant(0),
+            }),
             KeyOp::Equal | KeyOp::Order | KeyOp::Fold if walks => self.walk(&mut c, ty, op, raw)?,
             KeyOp::Ordered(op) if walks => {
                 let f = self.function(ty, KeyOp::Order)?;

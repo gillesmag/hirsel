@@ -28,6 +28,7 @@ pub fn non_dir(g: O) -> G {
     match g {
         O::Loader(pool) => G::Loader(pool),
         O::Clock => G::Clock,
+        O::Telemetry => G::Telemetry,
         O::Random => G::Random,
         O::Tasks => G::Tasks,
         O::Stdin => G::Stdin,
@@ -127,6 +128,7 @@ pub(super) fn decode(values: impl IntoIterator<Item = G>) -> Result<Grants, Stri
         match value {
             G::Loader(pool) => out.loader(&pool)?,
             G::Clock => out.mask |= 1 << Kind::Clock as u8,
+            G::Telemetry => out.mask |= 1 << Kind::Telemetry as u8,
             G::Random => out.mask |= 1 << Kind::Random as u8,
             G::Tasks => out.mask |= 1 << Kind::Tasks as u8,
             G::Stdin => out.mask |= 1 << Kind::Stdin as u8,

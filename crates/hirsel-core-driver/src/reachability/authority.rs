@@ -61,6 +61,10 @@ impl Node {
             | RtOp::Cancel => &[GrantKind::Tasks],
             RtOp::CodeLoad | RtOp::CodeSlotNew => &[GrantKind::Loader],
             RtOp::SecretShare => &[GrantKind::Secret],
+            RtOp::TelemetryEmit
+            | RtOp::TelemetryOpen
+            | RtOp::TelemetryClose
+            | RtOp::TelemetryAdd => &[GrantKind::Telemetry],
             RtOp::Closed(i) if hirsel_core_ir::CLOSED.get(usize::from(i)).is_none() => {
                 self.unresolved = Some(format!(
                     "runtime function {i} is absent from the closed function table"
@@ -145,10 +149,6 @@ impl Node {
             | RtOp::Crc64Nvme
             | RtOp::Crc32cCombine
             | RtOp::Crc64NvmeCombine
-            | RtOp::TelemetryEmit
-            | RtOp::TelemetryOpen
-            | RtOp::TelemetryClose
-            | RtOp::TelemetryAdd
             | RtOp::Ed25519Verify
             | RtOp::P256Verify
             | RtOp::P256VerifyDer

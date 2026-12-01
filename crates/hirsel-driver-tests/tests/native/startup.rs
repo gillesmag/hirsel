@@ -154,6 +154,37 @@ fn startup_refusals(backend: Backend) {
         ),
     );
 
+    // CAP-11: a `Telemetry` grant is a configuration grant like `Clock`. Bug: a
+    // kind the launch loop does not hand to the entry, so a granted run does not
+    // start or enters with no capability. Granted, main runs and its sink calls
+    // return with no sink attached; not granted, it does not start.
+    let telemetry = r#"pub fn main(t: Telemetry, output: Stdout) -> Result[(), Exit] waits {
+        telemetry.emit(t, telemetry.Name(id: 1), 7u64)
+        telemetry.add(t, telemetry.Cell(index: 0), 1)
+        result.unwrap(stdout.write(output, "entered\n"))
+        Ok(())
+    }"#;
+    let mut request = source_request(telemetry, dir.path());
+    request.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let telemetry = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(telemetry.accepted());
+    options.grant_mask = kind("Telemetry") | kind("Stdout");
+    options.output = dir.path().join("telemetry-granted");
+    let built = telemetry.build(&entry, &options).unwrap();
+    let output = Command::new(&built.executable).output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"entered\n");
+    options.grant_mask = kind("Stdout");
+    options.output = dir.path().join("telemetry-missing");
+    let built = telemetry.build(&entry, &options).unwrap();
+    assert_not_started(
+        &Command::new(built.executable).output().unwrap(),
+        "not started: grant `t` is not in the run's configuration\n",
+    );
+
     // Only Linux exposes openat2 and allows its denial via seccomp.
     let host_target = hirsel_core_layout::Target::from_triple(host_triple()).unwrap();
     let launcher = match host_target.os() {

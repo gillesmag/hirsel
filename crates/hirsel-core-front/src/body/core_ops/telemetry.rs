@@ -2,6 +2,9 @@
 //! row: the runtime writes to the executing unit's sink.
 use super::*;
 
+/// The most bytes a record's body holds (CAP-11); the runtime drops a longer one.
+const RECORD_BYTES: u64 = 240;
+
 impl Cx<'_, '_, '_> {
     pub(in crate::body) fn telemetry(
         &mut self,
@@ -11,6 +14,9 @@ impl Cx<'_, '_, '_> {
         vals: &[Option<ValueId>],
         n: NodeId,
     ) -> Option<()> {
+        if matches!(name, "emit" | "close") {
+            self.telemetry_bound(types[0], n);
+        }
         if !self.live() {
             return None;
         }
@@ -37,6 +43,34 @@ impl Cx<'_, '_, '_> {
         let args: Vec<_> = args.into_iter().map(Arg::Value).collect();
         self.runtime_row(op, &args, n)?;
         Some(())
+    }
+
+    /// CAP-11: a record's type is closed and holds at most [`RECORD_BYTES`].
+    fn telemetry_bound(&mut self, ty: TyId, n: NodeId) {
+        if has_param(&self.t, ty) {
+            self.refuse(
+                "CAP-11",
+                n,
+                "a telemetry record's type names a type parameter, so its size is not known here",
+            );
+            return;
+        }
+        let bytes = match self.rep(ty) {
+            Ok(Rep::Scalar(Ty::Scalar(s))) => s.size(),
+            Ok(Rep::Scalar(Ty::Vector(v))) => v.size(),
+            Ok(Rep::Scalar(Ty::Ptr)) => hirsel_core_layout::POINTER,
+            Ok(Rep::Place(id)) => self.e.size(id),
+            // An empty record holds nothing; a type with no layout is reported where
+            // its size is read.
+            Ok(Rep::None) | Err(_) => 0,
+        };
+        if bytes > RECORD_BYTES {
+            self.refuse(
+                "CAP-11",
+                n,
+                format!("a telemetry record holds {bytes} bytes, past the limit of {RECORD_BYTES}"),
+            );
+        }
     }
 
     /// The address and held size of a plain record.

@@ -552,7 +552,7 @@ define the two subsets used by test overrides.
 | `Dir(String)` | Writable directory path. Directory grants are supplied in parameter order. |
 | `ReadOnlyDir(String)` | Read-only directory path. The directory must already exist. |
 | `ScopedDir` | Writable directory. `kind: DirectoryKind` is `ConfigDir`, `CacheDir`, `DataDir` or `StateDir`. `app: String` names the application. |
-| Bare cases | `Compiler`, `Clock`, `Random`, `Tasks`, `Stdin`, `Stdout`, `Stderr`, `Process`. |
+| Bare cases | `Compiler`, `Clock`, `Random`, `Tasks`, `Stdin`, `Stdout`, `Stderr`, `Process`, `Telemetry`. |
 | `Net(NetRule)` | A [network rule](#network-rules). |
 | `Env(List[String])` | Environment names. |
 | `Secret` | `parameter: String`, `source: Binding` and `policy: String`. `Binding` is `Environment(String)` or `File(String)`. |

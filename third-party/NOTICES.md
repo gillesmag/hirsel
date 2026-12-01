@@ -20,7 +20,6 @@ upstream license texts under the bundle's `notices/` directory; see
 | rustc_target | `compiler/rustc_target/src/callconv/{x86_64,aarch64}.rs` C return classification: SysV eightbyte class merging, AAPCS64 homogeneous floating aggregates and integer carriers, and the indirect return otherwise; Hirsel classifies only FORM's naturally aligned scalar fields | `crates/hirsel-llvm/src/core/abi.rs` | rust-lang/rust, revision not recorded when adapted (the pinned toolchain is 1.99.0 `b940084d7eb6a299eb4bfeb8e34901bc051e7ac4`) | MIT (Rust); upstream also Apache-2.0 |
 | Goose | `src/format.h` and its formatter: the file's own tokens and comments printed in order with the layout between them chosen afresh, token roles taken from the parser, and the result checked against the input's tokens before use; Hirsel combines it with its doc/trivia printer | `crates/hirsel-core-syntax/src/format.rs` | aardappel/goose `d5ae5bbda990923fa4129f969c7f853c20d4d1e6` | Apache-2.0 (text below, without the LLVM exception) |
 | Go standard library | Reflected IEEE slicing-by-8 construction and recurrence in `src/hash/crc32/crc32_generic.go:60-90` | `core/std/crc32.hirsel` | golang/go `ebe2feefc400f813aefdc8a036e66d2619da6649` | BSD-3-Clause (Go) |
-| OpenTelemetry Protocol | OTLP JSON examples and protoc descriptor field/enum projection | `tools/tests/fixtures/obs-export/{logs,metrics,trace,proto-json-schema}.json`, `tools/obs_export_schema.py` | open-telemetry/opentelemetry-proto `09769935deb8b2ebcf73ad1e2142b691d17bf70b` | Apache-2.0 (text below, without the LLVM exception; also `tools/tests/fixtures/obs-export/LICENSE`) |
 | Go standard library and vendored cryptobyte | `src/crypto/x509/parser.go:38-154,209-247,465-534,1395-1452`, `pkix/pkix.go:28-104`, `src/net/url/url.go:441-649`, vendored `golang.org/x/crypto/cryptobyte/asn1.go:755-835`; TestPKIXNameString (14 rows + input-preservation assertion), TestRDNSequenceString (1), TestParseASN1String (15), TestDomainNameValid (25) | `docs/x509-prior-art.md` | golang/go `ebe2feefc400f813aefdc8a036e66d2619da6649` | BSD-3-Clause (Go) |
 | Go standard library | `src/time/format.go:1556-1615,1634-1731`, `src/time/time.go:947-1067` duration parsing and formatting; `src/time/format_rfc3339.go:82-153` timestamp grammar; `src/time/format_test.go:77-81,274,283,652-674` RFC 3339 vectors; `src/time/time_test.go:614-641,945-1005,1016-1043` duration vectors | `core/std/time.hirsel`, `core/std/tests/time.hirsel` | golang/go `46b62495e1bf4d56e0313320772ae588d9119aed` | BSD-3-Clause (Go) |
 | jiff | `src/fmt/temporal/parser.rs:813-827` leap-second clamp and `src/fmt/temporal/parser.rs:1792-1825,2260-2271` timestamp vectors | `core/std/time.hirsel`, `core/std/tests/time.hirsel` | jiff 0.2.43 | MIT; upstream also Unlicense |
@@ -171,7 +170,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Apache License 2.0 with LLVM Exception (Cranelift, LLVM)
 
-Goose and OpenTelemetry are under the Apache License 2.0 alone: the text below
+Goose is under the Apache License 2.0 alone: the text below
 without the LLVM exceptions that follow it.
 
 ```

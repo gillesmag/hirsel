@@ -94,6 +94,10 @@ grants a `Seed`, so a program that declares one and is not a class child does no
 Both grants need the launcher's `places` service
 ([launcher services](launch.md#launcher-services)).
 
+A `Telemetry` parameter is granted like a `Clock`: the configuration names it and the host
+gives the run its unit's sink ([CAP-11](#cap-11-the-telemetry-sink)). No configuration
+grants a `TelemetrySource`, and an entry that declares one is refused (PROG-3).
+
 A `Dir` parameter is granted a writable path (`Dir`), a read-only path
 (`ReadOnlyDir`), or a writable directory relative to an XDG base (`ScopedDir`).
 The launcher creates missing writable directories after checking the other entry
@@ -424,3 +428,59 @@ The invariant binds the run's own code. Code behind a `Foreign[I]`
 ([FFI-4](foreign.md#ffi-4-the-foreign-capability)) and a child an `Exec` grant starts
 ([EXEC-1](exec.md#exec-1-an-exec-grant-confers-what-its-programs-can-do-and-hirsel-does-not-confine-them))
 are outside it: the grant confers what they can do.
+
+### CAP-11: The telemetry sink
+
+`Telemetry` is the capability to write to the telemetry sink of the unit that runs the
+code. It is an entry grant (CAP-4), plain like `Clock`, and nothing in a program makes one:
+it has no `provide` constructor and no attenuation. The four sink operations of core's
+`telemetry` module take it:
+
+```hirsel signatures core/telemetry
+pub fn emit[E: plain](t: Telemetry, name: Name, e: E) noalloc
+pub fn open(t: Telemetry, span: SpanId) noalloc
+pub fn close[E: plain](t: Telemetry, span: SpanId, name: Name, e: E) noalloc
+pub fn add(t: Telemetry, cell: Cell, n: u64) noalloc
+```
+
+**Write-only.** Each operation returns `()` whatever the sink did. No operation reports
+whether a record was kept, how full the sink is, a time or a count, and a run with no sink
+behaves as a run with one. So a sink operation passes nothing through the replay point
+(CAP-8) and is no observation (CAP-9): it charges no limit, admits nothing, takes no
+scheduler turn, is no cancellation point and is no provider operation (CAP-5).
+
+**Records.** A record is the held bytes of a `plain` value `e`, at most 240 of them. A call
+of `emit` or `close` whose `E` holds more than 240 bytes is refused at the call, and so is
+one whose `E` names a type parameter, whose size the call does not fix. A `plain` type
+holds no `String`, `Bytes`, `Secret` or other block, so a record cannot carry one
+([OWN-4](ownership.md#own-4-bounds)).
+
+```hirsel
+fn under(t: Telemetry, n: telemetry.Name, e: Inline[u8, 240]) { telemetry.emit(t, n, e) }
+fn over(t: Telemetry, n: telemetry.Name, e: Inline[u8, 241]) { telemetry.emit(t, n, e) }  // refused: CAP-11, 241 bytes
+fn open_type[E: plain](t: Telemetry, n: telemetry.Name, e: E) { telemetry.emit(t, n, e) }  // refused: CAP-11, E is a type parameter
+```
+
+**Names and spans.** A `Name` is a `u32` id that the program numbers itself; an id is below
+2^31, and bit 31 marks a record that reports a failed status. A `SpanId` is a span's eight
+bytes read in network order as one word, and zero names no span. `open` stamps a span's
+start and `close` appends one record for it; the times are the sink's and never program
+values.
+
+**Cells.** `add` adds `n`, wrapping, to the counter `cell` names, and an update is never
+dropped. The program numbers its cells itself. A `Counter[D]` names a block of cells keyed
+by `D`: `telemetry.dims(c)` is the number of cells it holds, the variant count of `D`, or 1
+for a type with no variants, and reads only `c`'s type; `telemetry.dim(d)` is the ordinal,
+in declaration order, of the outermost variant of `d`, or 0 for such a type. A variant's
+payload enters neither.
+
+```hirsel signatures core/telemetry
+pub fn dims[D: key](c: Counter[D]) -> u64 noalloc
+pub fn dim[D: key](d: D) -> u64 noalloc
+```
+
+**The read side.** `TelemetrySource` is the capability to read every unit's sink. It is a
+separate type, no entry grant makes one, and an entry that declares one is refused
+(PROG-3), so no run started from a configuration holds it; only the host gives it, to the
+unit that exports telemetry.
+

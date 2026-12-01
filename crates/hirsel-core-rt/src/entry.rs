@@ -7,7 +7,7 @@ mod config;
 pub use config::{
     ARGS, CLOCK, COMPILER, CRED, DIR, ENV, EXEC, FOREIGN, LOADER, LoaderGrants, NET, OsConfig,
     PLACES, PROCESS, RANDOM, SECRET, SEED, STDERR, STDIN, STDOUT, SocketActivation, TASKS,
-    hirsel_core_entry_grant, hirsel_core_entry_grants_present,
+    TELEMETRY, hirsel_core_entry_grant, hirsel_core_entry_grants_present,
 };
 #[path = "entry_grants.rs"]
 mod grants;
@@ -390,7 +390,7 @@ impl OsProcess {
                         });
                     }
                 }
-                for kind in (NET..=TASKS).chain([COMPILER]) {
+                for kind in (NET..=TASKS).chain([COMPILER, TELEMETRY]) {
                     if input.grant_mask & (1 << kind) != 0 {
                         metadata.push(Grant {
                             kind,

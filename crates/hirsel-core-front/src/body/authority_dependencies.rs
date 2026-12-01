@@ -168,7 +168,9 @@ impl Source<'_> {
                 | KeyOp::NeedsDrop
                 | KeyOp::Place
                 | KeyOp::Strong
-                | KeyOp::Class => {}
+                | KeyOp::Class
+                | KeyOp::Dims
+                | KeyOp::Dim => {}
             }
         } else if let Some((_, rows)) = CodecOp::of(key) {
             for part in rows.parts {

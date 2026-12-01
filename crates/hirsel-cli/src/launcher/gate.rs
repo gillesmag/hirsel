@@ -130,7 +130,12 @@ pub(super) fn authority(tree: &Tree) -> Result<(), Failure> {
     };
     fn check(test: &str, grant: &Grant) -> Result<(), Failure> {
         let kind = match grant {
-            Grant::Clock | Grant::Random | Grant::Stdout | Grant::Stderr | Grant::Tasks => {
+            Grant::Clock
+            | Grant::Random
+            | Grant::Stdout
+            | Grant::Stderr
+            | Grant::Tasks
+            | Grant::Telemetry => {
                 return Ok(());
             }
             Grant::Dir(dir) | Grant::ReadOnlyDir(dir) => {

@@ -5,6 +5,30 @@ use hirsel_core_resolve::Target;
 use hirsel_core_syntax::NodeKind;
 use std::collections::HashSet;
 
+/// The capability types the host grants (CAP-4). A test takes any of them; an entry
+/// takes these and `Args`.
+pub(crate) const GRANTS: [&str; 19] = [
+    "Dir",
+    "Net",
+    "Clock",
+    "Random",
+    "Stdout",
+    "Stderr",
+    "Stdin",
+    "Env",
+    "Process",
+    "Tasks",
+    "Secret",
+    "Foreign",
+    "Exec",
+    "Cred",
+    "Compiler",
+    "Loader",
+    "Places",
+    "Seed",
+    "Telemetry",
+];
+
 pub(crate) fn check(p: &mut Program<'_>) {
     let tests: HashSet<ItemRef> = (p.fns.base_len()..p.fns.len())
         .filter(|&f| p.fns[f].is_test)
@@ -42,17 +66,7 @@ pub(crate) fn check(p: &mut Program<'_>) {
             ));
         }
         for param in &fd.params {
-            if param.ty != ERROR
-                && (param.mode != Mode::View
-                    || core(
-                        param.ty,
-                        &[
-                            "Dir", "Net", "Clock", "Random", "Stdout", "Stderr", "Stdin", "Env",
-                            "Process", "Tasks", "Secret", "Foreign", "Exec", "Cred", "Compiler",
-                            "Loader", "Places", "Seed",
-                        ],
-                    )
-                    .is_none())
+            if param.ty != ERROR && (param.mode != Mode::View || core(param.ty, &GRANTS).is_none())
             {
                 p.refusals.push(refusal(
                     "PROG-4",

@@ -13,7 +13,7 @@ fn waits_without_waiting() -> Result[(), ()] waits {
 
 @test
 fn capabilities(out: Stdout, input: Stdin, errors: Stderr, d: Dir, net: Net, clock: Clock,
-    random: Random, env: Env, process: Process, tasks: Tasks) -> Result[(), ()] {
+    random: Random, env: Env, process: Process, tasks: Tasks, sink: Telemetry) -> Result[(), ()] {
     let cb: fn() -> Result[(), ()] = success
     let _ = cb()
     success()

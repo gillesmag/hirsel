@@ -161,7 +161,7 @@ takes no environment grant. Its environment reads then find every key absent, ne
   arguments"))`. Tokens beyond `max` stay unclaimed, so `finish` reports them as
   `Unexpected`. A second call returns an empty list.
 - **Log levels.** `log_level` reads `debug`, `info`, `warn` or `error`, exactly, as a
-  [`trace.Level`](trace.md#logs). Anything else is `Invalid("expected debug, info, warn
+  [`telemetry.Level`](telemetry.md#types). Anything else is `Invalid("expected debug, info, warn
   or error")`, and the placeholder is `Info`.
 
 ### Help and usage

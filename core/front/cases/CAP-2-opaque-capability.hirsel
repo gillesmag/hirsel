@@ -9,3 +9,12 @@ fn forge() -> Net { core.Net() }
 // `Dir` is also a variant of the prelude's DirReply: the expected type selects
 // the opaque type, and its construction is refused the same.
 fn forge_dir() -> Dir { Dir() }
+// CAP-11: the sink and its read side are made by the host alone.
+// expect: refuse PROG-2 at 19:32
+// expect: cause PROG-2 at 19:32 from core/core
+// expect: compared PROG-2 at 19:32 | opaque type | transparent type for construction outside its module
+// expect: refuse PROG-2 at 20:40
+// expect: cause PROG-2 at 20:40 from core/core
+// expect: compared PROG-2 at 20:40 | opaque type | transparent type for construction outside its module
+fn forge_sink() -> Telemetry { core.Telemetry() }
+fn forge_source() -> TelemetrySource { core.TelemetrySource() }

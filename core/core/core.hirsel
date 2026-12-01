@@ -116,6 +116,9 @@ pub opaque type Clock
 // The telemetry sink of the executing unit (module `telemetry`).
 pub opaque type Telemetry
 
+// The read side of every unit's telemetry sink. No entry grant makes one.
+pub opaque type TelemetrySource
+
 pub opaque type Random
 
 pub opaque type Stdout

@@ -1,0 +1,26 @@
+// CAP-11, LANG-12 (L3): a telemetry record is `plain`, so a record type holding a `Secret`,
+// `Bytes`, `String` or `HeaderValue` is refused at the call that would emit it. The bug
+// it catches: a sink row that loses its `plain` bound and copies a block pointer, or the
+// bytes behind it, into the ring.
+// library: std
+// expect: refuse LANG-12 at 21:81
+// expect: refuse LANG-12 at 22:80
+// expect: refuse LANG-12 at 23:81
+// expect: refuse LANG-12 at 24:81
+// expect: refuse LANG-12 at 25:106
+// expect: compared LANG-12 at 21:81 | app@1/main/HasSecret | plain
+// expect: compared LANG-12 at 22:80 | app@1/main/HasBytes | plain
+// expect: compared LANG-12 at 23:81 | app@1/main/HasString | plain
+// expect: compared LANG-12 at 24:81 | app@1/main/HasHeader | plain
+// expect: compared LANG-12 at 25:106 | app@1/main/HasString | plain
+type Count { n: u64 }
+type HasSecret { n: u64, s: Secret }
+type HasBytes { n: u64, b: Bytes }
+type HasString { n: u64, s: String }
+type HasHeader { n: u64, h: std.http_client.HeaderValue }
+fn secret(t: Telemetry, n: telemetry.Name, e: HasSecret) { telemetry.emit(t, n, e) }
+fn octets(t: Telemetry, n: telemetry.Name, e: HasBytes) { telemetry.emit(t, n, e) }
+fn string(t: Telemetry, n: telemetry.Name, e: HasString) { telemetry.emit(t, n, e) }
+fn header(t: Telemetry, n: telemetry.Name, e: HasHeader) { telemetry.emit(t, n, e) }
+fn closed(t: Telemetry, s: telemetry.SpanId, n: telemetry.Name, e: HasString) { telemetry.close(t, s, n, e) }
+fn plain(t: Telemetry, n: telemetry.Name, e: Count) { telemetry.emit(t, n, e) }

@@ -137,8 +137,12 @@ impl Grants {
             self.mask |= 1 << 7;
         } else {
             let kind = crate::grant::kind(value)
-                .filter(|kind| (1..=9).contains(kind) || *kind == hirsel_core_ir::release_recipe::GrantKind::Compiler as u8)
-                .ok_or("expected Net, Clock, Random, Stdout, Stderr, Stdin, Env, Process, Tasks or Compiler; use --dir for Dir; Args is always present")?;
+                .filter(|kind| {
+                    use hirsel_core_ir::release_recipe::GrantKind;
+                    (1..=9).contains(kind)
+                        || [GrantKind::Compiler as u8, GrantKind::Telemetry as u8].contains(kind)
+                })
+                .ok_or("expected Net, Clock, Random, Stdout, Stderr, Stdin, Env, Process, Tasks, Compiler or Telemetry; use --dir for Dir; Args is always present")?;
             self.mask |= 1 << kind;
         }
         Ok(())

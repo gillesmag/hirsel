@@ -1,0 +1,4 @@
+// CAP-11, PROG-3: no entry grant makes the read side of the sink, so an entry that
+// declares a `TelemetrySource` is refused at the parameter; `Telemetry` beside it is a grant.
+// expect: refuse PROG-3 at 4:27
+pub fn main(t: Telemetry, source: TelemetrySource) -> Result[(), ()] { Ok(()) }

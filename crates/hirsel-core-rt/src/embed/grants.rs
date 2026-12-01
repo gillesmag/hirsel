@@ -5,7 +5,7 @@
 //! inherited file descriptors.
 use crate::entry::{
     ARGS, CLOCK, COMPILER, CRED, DIR, ENV, EXEC, FOREIGN, NET, PROCESS, RANDOM, SECRET, STDERR,
-    STDIN, STDOUT, TASKS,
+    STDIN, STDOUT, TASKS, TELEMETRY,
 };
 use crate::os::directory_grant::{self, Directory};
 use hirsel_core_ids::launch::{XDG_FORMS, valid_app};
@@ -183,6 +183,7 @@ pub(crate) fn resolve_embedded_grants(
                 match token {
                     "Compiler" => grant_mask |= 1 << COMPILER,
                     "Clock" => grant_mask |= 1 << CLOCK,
+                    "Telemetry" => grant_mask |= 1 << TELEMETRY,
                     "Random" => grant_mask |= 1 << RANDOM,
                     "Tasks" => grant_mask |= 1 << TASKS,
                     "Process" => grant_mask |= 1 << PROCESS,
@@ -250,7 +251,7 @@ pub(crate) fn resolve_embedded_grants(
                     return Err(format!("GrantMissing(Net:{name})"));
                 }
             }
-            CLOCK | RANDOM | TASKS | STDOUT | STDERR | STDIN | FOREIGN | COMPILER => {
+            CLOCK | RANDOM | TASKS | STDOUT | STDERR | STDIN | FOREIGN | COMPILER | TELEMETRY => {
                 if grant_mask & (1 << req.kind) == 0 {
                     return Err(format!("GrantMissing({name})"));
                 }

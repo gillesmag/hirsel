@@ -3,7 +3,6 @@
 // program budget. It returns `()` whatever happened: a full ring, a full span
 // table and an absent sink all look the same to the program. It takes no step,
 // admits nothing, never waits and never fails.
-
 // A registered name. `id` is below 2^31; the top bit marks a record that
 // reports a failed status, which the ring admits into its reserved eighth.
 pub type Name {
@@ -33,3 +32,17 @@ pub fn close[E: plain](t: Telemetry, span: SpanId, name: Name, e: E) noalloc
 
 // Add n to cell, wrapping. An index past the sink's bound is counted.
 pub fn add(t: Telemetry, cell: Cell, n: u64) noalloc
+
+// A counter keyed by D: one cell for each variant of D, numbered from first.
+pub type Counter[D: key] {
+    name: Name,
+    first: Cell
+}
+
+// The number of cells c holds: D's variant count, or 1 for a type with no
+// variants. Only c's type is read.
+pub fn dims[D: key](c: Counter[D]) -> u64 noalloc
+
+// The cell of d within its counter: the ordinal of d's outermost variant in
+// declaration order, below the dims of a Counter[D]; 0 for a type with no variants.
+pub fn dim[D: key](d: D) -> u64 noalloc

@@ -82,7 +82,7 @@ FRAGMENTS = {
         "\nOk(())\n}\n",
     ),
     "trace.md:0": (
-        "fn recipe(c: Clock, err: Stderr, level: std.trace.Level, span: std.trace.Span, n: i64) -> Result[(), core.WriteError] waits {\n",
+        "fn recipe(c: Clock, err: Stderr, level: telemetry.Level, scope: telemetry.Scope, n: i64) -> Result[(), core.WriteError] waits {\n",
         "\nOk(())\n}\n",
     ),
 }
@@ -102,7 +102,7 @@ def consumer_module(key, source):
         # The documented application supplies `run`; the empty stderr write gives this
         # consumer wrapper the waits effect that the documented entry honestly declares.
         return (
-            "fn run(port: u16, verbose: bool, tags: List[String], level: std.trace.Level, inputs: List[String]) -> Result[(), String] { Ok(()) }\n"
+            "fn run(port: u16, verbose: bool, tags: List[String], level: telemetry.Level, inputs: List[String]) -> Result[(), String] { Ok(()) }\n"
             "fn recipe(e: Env, a: Args, err: Stderr) -> Result[(), String] waits {\n"
             "    let _ = stderr.write(err, \"\")\n"
             + config_main_body(source)

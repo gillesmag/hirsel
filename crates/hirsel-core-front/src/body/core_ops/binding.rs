@@ -324,6 +324,8 @@ operations! {
     ("telemetry", "open", Lane::Value, "A", "telemetry-t1-sink-9026", false),
     ("telemetry", "close", Lane::Value, "A", "telemetry-t1-sink-9026", false),
     ("telemetry", "add", Lane::Value, "A", "telemetry-t1-sink-9026", false),
+    ("telemetry", "dims", Lane::Value, "A", "telemetry-t2-types-6298", false),
+    ("telemetry", "dim", Lane::Value, "A", "telemetry-t2-types-6298", false),
     ("sha1", "blocks", Lane::Value, "A", "sha1-hardware", false),
     ("sha256", "blocks", Lane::Value, "A", "sha256-hardware", false),
     ("sha256", "block", Lane::Value, "A", "sha256-hardware", false),

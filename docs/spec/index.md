@@ -62,7 +62,7 @@ These goals decide between designs. A rule that would break one of them is wrong
 | [Budgets](budgets.md) | MEM-19 to MEM-28, MEM-30, MEM-33, MEM-34 |
 | [Failure](failure.md) | FAIL-1 to FAIL-17 |
 | [Tasks](tasks.md) | CONC-1 to CONC-15, CONC-17 |
-| [Capabilities](capabilities.md) | CAP-1 to CAP-10 |
+| [Capabilities](capabilities.md) | CAP-1 to CAP-11 |
 | [Semantics](semantics.md) | SEM-1 to SEM-11 |
 | [Programs](programs.md) | PROG-1 to PROG-6, PROG-9 to PROG-11 ([Map index](../internal/map-index.md) is an implementation document) |
 | [Diagnostics](diagnostics.md) | PROG-7 and PROG-8 |

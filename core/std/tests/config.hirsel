@@ -260,7 +260,7 @@ fn flag_case(a: Args, e: Env, row: u64) -> bool {
         13 => {
             let help = config.bool(mut r, "HELP")
             let level = config.log_level(mut r, "LEVEL")
-            help && level == (Error : trace.Level) && passed(take r)
+            help && level == (Error : telemetry.Level) && passed(take r)
         },
         14 => {
             let _ = config.string(mut r, "S")

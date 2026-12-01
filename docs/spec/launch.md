@@ -1965,7 +1965,7 @@ nothing:
 1. **The authority check, before any test runs.** Gate tests run as the launcher's OS user.
    The gate first reads the suite grants and per-test overrides from the tree's
    [`tests: Some(Tests(…))`](hcfg.md#tests) entry. A test may be granted only `Clock`,
-   `Random`, `Stdout`, `Stderr`, `Tasks`, `Dir` and `ReadOnlyDir`. A directory grant must
+   `Random`, `Stdout`, `Stderr`, `Tasks`, `Telemetry`, `Dir` and `ReadOnlyDir`. A directory grant must
    use a relative path with no `..` component that resolves inside the test's own fresh
    working directory (PROG-4). The gate stops with `Denied`, naming the test and the grant,
    and runs no test, when any of these holds:

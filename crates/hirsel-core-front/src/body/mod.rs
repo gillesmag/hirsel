@@ -927,12 +927,11 @@ impl Program<'_> {
             }
             _ => None,
         };
-        const GRANTS: [&str; 19] = [
-            "Args", "Dir", "Net", "Clock", "Random", "Stdout", "Stderr", "Stdin", "Env", "Process",
-            "Tasks", "Secret", "Foreign", "Exec", "Cred", "Compiler", "Loader", "Places", "Seed",
-        ];
         for param in &fd.params {
-            if param.ty != ERROR && (param.mode != Mode::View || core(param.ty, &GRANTS).is_none())
+            if param.ty != ERROR
+                && (param.mode != Mode::View
+                    || (core(param.ty, &["Args"]).is_none()
+                        && core(param.ty, &crate::test_functions::GRANTS).is_none()))
             {
                 refusals.push(refusal(
                     "PROG-3",

@@ -804,6 +804,7 @@ fn ceiling(kinds: &[cfg::Capability], field: &str) -> Result<u32, String> {
             C::Cred => G::Cred,
             C::Loader => G::Loader,
             C::Compiler => G::Compiler,
+            C::Telemetry => G::Telemetry,
         };
         let bit = 1u32 << tag as u8;
         if mask & bit != 0 {

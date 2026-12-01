@@ -1,0 +1,107 @@
+// test-of: std.telemetry
+// test-reason: an event's record reaches only the sink, which no program reads, so its layout is checked at the private encoder.
+// Contract tests for `telemetry` (core/std/telemetry.hirsel).
+fn w3c_example() -> Context {
+    result.unwrap(context(0x0af7651916cd43dd, 0x8448eb211c80319c, 0xb7ad6b7169203331, 1))
+}
+
+// W3C Trace Context, "traceparent" example
+// 00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01: the ids are the header's hex
+// digits read left to right, then the flags byte. A context kept in host byte order would
+// reverse each word here.
+// expect: run context_is_w3c_bytes() = true
+fn context_is_w3c_bytes() -> bool {
+    let want: Inline[u8, 25] =[0x0a, 0xf7, 0x65, 0x19, 0x16, 0xcd, 0x43, 0xdd, 0x84, 0x48, 0xeb,
+        0x21, 0x1c, 0x80, 0x31, 0x9c, 0xb7, 0xad, 0x6b, 0x71, 0x69, 0x20, 0x33, 0x31, 0x01]
+    let x = w3c_example()
+    let back = from_w3c(want) == Ok(x)
+    let (hi, lo) = trace_id(x)
+    w3c(x) == want && back && hi == 0x0af7651916cd43dd && lo == 0x8448eb211c80319c && span_id(
+        x).id == 0xb7ad6b7169203331 && flags(x) == 1
+}
+
+// W3C and OTLP: an all-zero trace id or span id is invalid. Only the whole 128-bit trace
+// id being zero makes it invalid, so a zero high word alone is accepted.
+// expect: run zero_ids_refused() = true
+fn zero_ids_refused() -> bool {
+    let zero_trace = context(0, 0, 5, 0) == Error(ZeroTrace)
+    let zero_span = context(1, 0, 0, 0) == Error(ZeroSpan)
+    let zeros: Inline[u8, 25] =[0; 25]
+    let all_zero = from_w3c(zeros) == Error(ZeroTrace)
+    let high_zero = match context(0, 7, 5, 0) {
+        Ok(x) => span_id(x).id == 5,
+        Error(_) => false,
+    }
+    zero_trace && zero_span && all_zero && high_zero
+}
+
+// CAP-11: a counter holds one cell for each variant of its key type and one for a type
+// with no variants, and a value's cell is its outermost variant's ordinal whatever its
+// payload. Level is Debug | Info | Warn | Error and Option is None | Some. Blocks follow
+// each other: Level takes cells 0 to 3, u64 takes cell 4. A count that read the payload,
+// or a block sized by anything else, overlaps its neighbour.
+// expect: run counters_take_consecutive_blocks() = true
+fn counters_take_consecutive_blocks() -> bool {
+    let mut r = names()
+    let first = name(mut r, "cart.checkout")
+    let again = name(mut r, "cart.checkout")
+    let levels: telemetry.Counter[Level] = counter(mut r, "cart.lines")
+    let plain: telemetry.Counter[u64] = counter(mut r, "cart.items")
+    let ids = first.id == 0 && again.id == 0 && levels.name.id == 1 && plain.name.id == 2
+    let placed = levels.first.index == 0 && plain.first.index == 4 && cells(r) == 4 + 1
+    let absent: Option[u64] = None
+    let ordinals = telemetry.dim((Debug : Level)) == 0 && telemetry.dim((Error : Level)) == 3 &&
+        telemetry.dim(absent) == 0 && telemetry.dim(Some(9u64)) == 1 && telemetry.dim(77u64) == 0
+    let listed = list.len(blocks(r)) == 2 && blocks(r)[0].cells == 4 && blocks(r)[1].cells == 1
+    ids && placed && ordinals && listed && failed(first).id == 0x80000000
+}
+
+fn bytes_at(out: Inline[u8, 240], at: u64, want: Bytes) -> bool {
+    for i in 0u64 .. list.len(want) {
+        if out[at + i] != want[i] {
+            return false
+        }
+    }
+    true
+}
+
+// api/telemetry.md, "Event record". Warn is 2; four fields kept, none dropped; the context
+// is the W3C example. Then Bool(true) is 00 01; Int(-2) is 01 and fe ff .. ff; Label(7) is
+// 04 07 00 00 00; Text("hé") is 05 03 68 c3 a9. 28 + 2 + 9 + 5 + 5 = 49 bytes.
+// expect: run event_record_layout() = true
+fn event_record_layout() -> bool {
+    let mut fields: List[Field] = list.new()
+    list.push(mut fields, Bool(true))
+    list.push(mut fields, Int(-2))
+    list.push(mut fields, Label(telemetry.Name(id: 7)))
+    let word = "hé"
+    list.push(mut fields, Text(disclose(view word)))
+    let mut out: Inline[u8, 240] =[0; 240]
+    let used = pack(mut out, Warn, Some(w3c_example()), view fields)
+    let head = bytes_at(out, 0,
+        b"\x02\x04\x00\x0a\xf7\x65\x19\x16\xcd\x43\xdd\x84\x48\xeb\x21\x1c\x80\x31\x9c\xb7\xad\x6b\x71\x69\x20\x33\x31\x01")
+    let body = bytes_at(out, 28,
+        b"\x00\x01\x01\xfe\xff\xff\xff\xff\xff\xff\xff\x04\x07\x00\x00\x00\x05\x03\x68\xc3\xa9")
+    used == 49 && head && body && out[49] == 0
+}
+
+// A record holds 240 bytes, so 210 remain for a Text's bytes after the 28-byte head and
+// the field's tag and length. 209 "a" then "é" then "z" is 212 bytes: byte 210 is the
+// second byte of "é", so the cut backs up to 209 and the tag is 6. The Uint after it is
+// dropped. With no context the 25 bytes stay zero. A cut inside the character would put
+// invalid UTF-8 in the record.
+// expect: run long_text_is_cut_at_a_character() = true
+fn long_text_is_cut_at_a_character() -> bool {
+    let mut text = string.new()
+    for _ in 0u64 .. 209 {
+        string.push(mut text, "a")
+    }
+    string.push(mut text, "éz")
+    let mut fields: List[Field] = list.new()
+    list.push(mut fields, Text(disclose(view text)))
+    list.push(mut fields, Uint(5))
+    let mut out: Inline[u8, 240] =[0; 240]
+    let used = pack(mut out, Error, None, view fields)
+    let head = out[0] == 3 && out[1] == 1 && out[2] == 1 && out[3] == 0 && out[27] == 0
+    used == 239 && head && out[28] == 6 && out[29] == 209 && out[238] == b'a' && out[239] == 0
+}

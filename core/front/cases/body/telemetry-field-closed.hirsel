@@ -1,0 +1,26 @@
+// CAP-11 (L3): `telemetry.Field` is closed and its only text case holds a `Disclosed`,
+// which only `telemetry.disclose` makes from text. The bug it catches: a `Field` case or a
+// conversion that admits a `String`, `Bytes`, `Secret` or `HeaderValue`, so heap bytes or
+// a credential reach an event without a `disclose` call. Hirsel has no string
+// interpolation; `sealed` is its nearest form, a `Secret` given where text is disclosed.
+// library: std
+// expect: refuse LANG-11 at 20:53
+// expect: refuse LANG-11 at 21:52
+// expect: refuse LANG-11 at 22:53
+// expect: refuse LANG-11 at 23:74
+// expect: refuse PROG-2 at 24:52
+// expect: refuse LANG-11 at 25:66
+// expect: cause PROG-2 at 24:52 from std/telemetry
+// expect: compared LANG-11 at 20:53 | core@1/core/String | std@1/telemetry/Disclosed
+// expect: compared LANG-11 at 21:52 | core@1/core/List[u8] | std@1/telemetry/Disclosed
+// expect: compared LANG-11 at 22:53 | core@1/core/Secret | std@1/telemetry/Disclosed
+// expect: compared LANG-11 at 23:74 | std@1/http_client/HeaderValue | std@1/telemetry/Disclosed
+// expect: compared PROG-2 at 24:52 | opaque type | transparent type for construction outside its module
+// expect: compared LANG-11 at 25:66 | core@1/core/Secret | View[core@1/core/String]
+fn string(take s: String) -> telemetry.Field { Text(s) }
+fn octets(take b: Bytes) -> telemetry.Field { Text(b) }
+fn secret(take s: Secret) -> telemetry.Field { Text(s) }
+fn header(take h: std.http_client.HeaderValue) -> telemetry.Field { Text(h) }
+fn forged(take s: String) -> telemetry.Disclosed { telemetry.Disclosed(text: s) }
+fn sealed(s: Secret) -> telemetry.Disclosed { telemetry.disclose(s) }
+fn disclosed(s: String) -> telemetry.Field { Text(telemetry.disclose(view s)) }

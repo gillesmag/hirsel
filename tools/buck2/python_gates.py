@@ -288,7 +288,5 @@ def python_gates(out, call, Raw, reads, root):
         ("test-langarena-service-build", "core/langarena/layout/test_service_build.py"),
     ]:
         out.append("\n" + call("hirsel_script_test", name=target, script=script, host=True, data=[]))
-    out.append("\n" + call("hirsel_script_test", name="test-obs-export", script="tools/tests/obs_export.py",
-                            data=Raw('glob(["tools/tests/fixtures/obs-export/*.json"]) + ["tools/obs_export.py", "tools/loopback_peer.py", "core/std/tests/vectors/trace/two_spans.json"]')))
     out.append("\n" + call("hirsel_script_test", name="bench-micro-http-instructions", script="bench/micro/http/test_instructions.py",
                             data=Raw('glob(["bench/micro/http/**"])')))

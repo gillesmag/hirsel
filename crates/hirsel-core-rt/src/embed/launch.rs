@@ -8,7 +8,7 @@ use super::{
 use crate::{
     entry::{
         ARGS, CLOCK, COMPILER, DIR, EXEC, FOREIGN, NET, PROCESS, RANDOM, SECRET, STDERR, STDIN,
-        STDOUT, TASKS,
+        STDOUT, TASKS, TELEMETRY,
     },
     os::{OsProvider, hirsel_core_os_directory_ops},
     provider::deliver,
@@ -426,7 +426,7 @@ fn build_embed_process(
         .map(|ops| (ops.bind)("/usr/local/bin/hirsel".into(), None, &[]))
         .transpose()
         .map_err(|e| e.to_string())?;
-    for kind in (NET..=TASKS).chain([COMPILER]) {
+    for kind in (NET..=TASKS).chain([COMPILER, TELEMETRY]) {
         if resolved.grant_mask & (1 << kind) != 0 {
             metadata.push(Grant {
                 kind,

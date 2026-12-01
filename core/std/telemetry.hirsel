@@ -1,0 +1,341 @@
+// Module `telemetry`: the app surface over the telemetry sink (CAP-11). Contract:
+// api/telemetry.md. Core has the four sink operations; this module adds trace context,
+// registered names, counters keyed by a closed type and point events. Nothing here reads
+// the sink: every call returns `()` whatever the sink did with it.
+/// Severity of an event or a log line, in increasing order.
+pub type Level: key = Debug | Info | Warn | Error
+
+/// OTLP Span.SpanKind 1 to 5.
+pub type SpanKind: key = Internal | Server | Client | Producer | Consumer
+
+/// OTLP Status.StatusCode 0 (UNSET), 1 (OK) and 2 (ERROR).
+pub type Status: key = Unset | Succeeded | Failed
+
+/// A span's place in a trace, as W3C Trace Context carries it: the 16-byte trace id, the
+/// 8-byte span id and the trace flags, 25 plain bytes in network order. Neither id is all
+/// zeros.
+pub opaque type Context: key {
+    trace: Inline[u8, 16],
+    span: Inline[u8, 8],
+    flags: u8
+}
+
+/// ZeroTrace and ZeroSpan: an all-zero id, which W3C and OTLP call invalid.
+pub type ContextError: key = ZeroTrace | ZeroSpan
+
+/// The sink capability and the context its records carry. `at` is None outside any trace.
+pub opaque type Scope {
+    t: Telemetry,
+    at: Option[Context]
+}
+
+/// Run-time text a program chose to put in telemetry. Only `disclose` makes one.
+pub opaque type Disclosed {
+    text: String
+}
+
+/// One positional value of an event. No case holds bytes.
+pub type Field = Bool(bool) | Int(i64) | Uint(u64) | Float(f64) | Label(telemetry.Name) | Text(
+    Disclosed)
+
+/// One counter's cells: `cells` consecutive cells from `first`, named `name`.
+pub type Block {
+    name: telemetry.Name,
+    first: telemetry.Cell,
+    cells: u32
+}
+
+/// The names and counters a program registers, numbered in registration order.
+pub opaque type Names {
+    texts: List[String],
+    blocks: List[Block],
+    cells: u32
+}
+
+/// The bytes of one event record: 240, or 64 when the packed event fits.
+const EVENT_BYTES: u64 = 240
+
+const SHORT_BYTES: u64 = 64
+
+/// Level, fields kept, fields dropped, then the 25 context bytes.
+const EVENT_HEAD: u64 = 28
+
+/// The context with these ids, each word in network order, and these flags.
+/// Fails: Error(ZeroTrace) when both trace words are 0, else Error(ZeroSpan) when span is 0.
+/// Alloc: nothing. Ex: `let parent = telemetry.context(hi, lo, span, 1)?`
+pub fn context(trace_hi: u64, trace_lo: u64, span: u64, bits: u8) -> Result[Context,
+    ContextError] noalloc {
+    if trace_hi == 0 && trace_lo == 0 {
+        return Error(ZeroTrace)
+    }
+    if span == 0 {
+        return Error(ZeroSpan)
+    }
+    let mut trace: Inline[u8, 16] =[0; 16]
+    inline.set_word_be(mut trace, 0, trace_hi)
+    inline.set_word_be(mut trace, 8, trace_lo)
+    let mut id: Inline[u8, 8] =[0; 8]
+    inline.set_word_be(mut id, 0, span)
+    Ok(Context(trace, span: id, flags: bits))
+}
+
+/// The context whose W3C bytes are b: trace id, span id, flags.
+/// Fails: as `context`. Alloc: nothing.
+pub fn from_w3c(b: Inline[u8, 25]) -> Result[Context, ContextError] noalloc {
+    let hi: u64 = inline.word_be(b, 0)
+    let lo: u64 = inline.word_be(b, 8)
+    let span: u64 = inline.word_be(b, 16)
+    context(hi, lo, span, b[24])
+}
+
+/// The 25 bytes W3C Trace Context orders: trace id, span id, flags. Alloc: nothing.
+pub fn w3c(x: Context) -> Inline[u8, 25] noalloc {
+    let mut b: Inline[u8, 25] =[0; 25]
+    for i in 0u64 .. 16u64 {
+        b[i] = x.trace[i]
+    }
+    for i in 0u64 .. 8u64 {
+        b[16 + i] = x.span[i]
+    }
+    b[24] = x.flags
+    b
+}
+
+/// The trace id as (hi, lo), each word read in network order. Alloc: nothing.
+pub fn trace_id(x: Context) -> (u64, u64) noalloc {
+    let hi: u64 = inline.word_be(x.trace, 0)
+    let lo: u64 = inline.word_be(x.trace, 8)
+    (hi, lo)
+}
+
+/// The span id as the sink takes it: the 8 bytes read in network order. Alloc: nothing.
+pub fn span_id(x: Context) -> telemetry.SpanId noalloc {
+    let id: u64 = inline.word_be(x.span, 0)
+    telemetry.SpanId(id)
+}
+
+/// The trace flags. Bit 0 is W3C's sampled flag. Alloc: nothing.
+pub fn flags(x: Context) -> u8 noalloc {
+    x.flags
+}
+
+/// n marked as reporting a failed status: the sink admits its records into the part of
+/// the ring it keeps for failures. Alloc: nothing.
+pub fn failed(n: telemetry.Name) -> telemetry.Name noalloc {
+    telemetry.Name(id: n.id | 0x80000000)
+}
+
+/// A scope writing to t's sink with context at. Alloc: nothing.
+pub fn scope(t: Telemetry, at: Option[Context]) -> Scope noalloc {
+    Scope(t, at)
+}
+
+/// The scope's sink capability. Alloc: nothing.
+pub fn sink(s: Scope) -> Telemetry noalloc {
+    s.t
+}
+
+/// The scope's context. Alloc: nothing.
+pub fn current(s: Scope) -> Option[Context] noalloc {
+    s.at
+}
+
+/// Marks run-time text as meant for telemetry. Every such text enters through this call.
+/// Alloc: a copy of s.
+pub fn disclose(s: View[String]) -> Disclosed {
+    Disclosed(text: string.from(s))
+}
+
+/// An empty registry. Alloc: nothing.
+pub fn names() -> Names {
+    Names(texts: list.new(), blocks: list.new(), cells: 0)
+}
+
+/// The name for s: the id s already has in r, else the next id. For registration only:
+/// Cost: O(names). Fails: Fail past 2^31 names. Alloc: a copy of a new s, GROWTH of r.
+pub fn name(mut r: Names, s: String) -> telemetry.Name {
+    let n = list.len(r.texts)
+    for i in 0u64 .. n {
+        if r.texts[i] == s {
+            return telemetry.Name(id: int.narrow(i))
+        }
+    }
+    if n >= 0x80000000 {
+        fail("telemetry.name: a registry holds at most 2^31 names")
+    }
+    list.push(mut r.texts, string.from(s))
+    telemetry.Name(id: int.narrow(n))
+}
+
+/// A counter named s with one cell for each variant of D, after the cells r has given out.
+/// A D with no variants has one cell. Each call reserves a new block.
+/// Fails: as `name`; Overflow past 2^32 cells. Alloc: as `name`, GROWTH of r.
+pub fn counter[D: key](mut r: Names, s: String) -> telemetry.Counter[D] {
+    let id = name(mut r, s)
+    let first = telemetry.Cell(index: r.cells)
+    let c: telemetry.Counter[D] = telemetry.Counter(name: id, first)
+    let width: u32 = int.narrow(telemetry.dims(c))
+    r.cells += width
+    list.push(mut r.blocks, Block(name: id, first, cells: width))
+    c
+}
+
+/// The registered texts: the text of telemetry.Name(id) is at index id. Alloc: nothing.
+pub fn texts(r: Names) -> View[List[String]] in r {
+    view r.texts
+}
+
+/// The registered counters in registration order. Alloc: nothing.
+pub fn blocks(r: Names) -> View[List[Block]] in r {
+    view r.blocks
+}
+
+/// The number of cells given out. Alloc: nothing.
+pub fn cells(r: Names) -> u32 {
+    r.cells
+}
+
+/// Adds n to the cell of c that dim's outermost variant selects. Never dropped.
+/// Alloc: nothing.
+pub fn count[D: key](s: Scope, c: telemetry.Counter[D], dim: D, n: u64) noalloc {
+    let ordinal: u32 = int.narrow(telemetry.dim(dim))
+    telemetry.add(s.t, telemetry.Cell(index: c.first.index + ordinal), n)
+}
+
+/// Writes field f at out[at ..] when it fits whole, or cut for a Text, and returns the
+/// bytes written and whether later fields may follow. (0, false) means f did not fit.
+fn put(mut out: Inline[u8, 240], at: u64, f: Field) -> (u64, bool) noalloc {
+    let room = EVENT_BYTES - at
+    match f {
+        Bool(b) => {
+            if room < 2 {
+                return (0, false)
+            }
+            out[at] = 0
+            out[at + 1] = if b {
+                1
+            } else {
+                0
+            }
+            (2, true)
+        },
+        Int(n) => {
+            if room < 9 {
+                return (0, false)
+            }
+            out[at] = 1
+            inline.set_word_le(mut out, at + 1, n)
+            (9, true)
+        },
+        Uint(n) => {
+            if room < 9 {
+                return (0, false)
+            }
+            out[at] = 2
+            inline.set_word_le(mut out, at + 1, n)
+            (9, true)
+        },
+        Float(x) => {
+            if room < 9 {
+                return (0, false)
+            }
+            out[at] = 3
+            inline.set_word_le(mut out, at + 1, float.to_bits64(x))
+            (9, true)
+        },
+        Label(n) => {
+            if room < 5 {
+                return (0, false)
+            }
+            out[at] = 4
+            inline.set_word_le(mut out, at + 1, n.id)
+            (5, true)
+        },
+        Text(d) => {
+            if room < 2 {
+                return (0, false)
+            }
+            let b = string.as_bytes(d.text)
+            let mut len = list.len(b)
+            let whole = len <= room - 2
+            if !whole {
+                len = room - 2
+                while len > 0 && (b[len] & 0xC0) == 0x80 {
+                    len -= 1
+                }
+            }
+            out[at] = if whole {
+                5
+            } else {
+                6
+            }
+            let short: u8 = int.narrow(len)
+            out[at + 1] = short
+            for i in 0u64 .. len {
+                out[at + 2 + i] = b[i]
+            }
+            (2 + len, whole)
+        },
+    }
+}
+
+/// Packs one event into out and returns the bytes used. Layout: api/telemetry.md.
+pkg fn pack(mut out: Inline[u8, 240], level: Level, at: Option[Context], fields: View[List[
+    Field]]) -> u64 noalloc {
+    out[0] = match level {
+        Debug => 0,
+        Info => 1,
+        Warn => 2,
+        Error => 3,
+    }
+    if let Some(x) = at {
+        let b = w3c(x)
+        for i in 0u64 .. 25u64 {
+            out[3 + i] = b[i]
+        }
+    }
+    let n = list.len(fields)
+    let mut used = EVENT_HEAD
+    let mut kept: u64 = 0
+    let mut open = true
+    while open && kept < n && kept < 255 {
+        let (wrote, more) = put(mut out, used, fields[kept])
+        if wrote > 0 {
+            used += wrote
+            kept += 1
+        }
+        open = more
+    }
+    let dropped_byte: u8 = if n - kept < 255 {
+        int.narrow(n - kept)
+    } else {
+        255
+    }
+    let kept_byte: u8 = int.narrow(kept)
+    out[1] = kept_byte
+    out[2] = dropped_byte
+    used
+}
+
+/// Appends one point record named id at level, carrying the scope's context and fields
+/// in order. A field that does not fit the record is dropped with those after it, and the
+/// record says how many; a Text is cut at a character boundary first. An Error event is
+/// marked failed. Nothing reports whether the sink kept the record. Alloc: nothing.
+/// Ex: `telemetry.event(s, Warn, slow, fields)`
+pub fn event(s: Scope, level: Level, id: telemetry.Name, fields: View[List[Field]]) noalloc {
+    let mut full: Inline[u8, 240] =[0; 240]
+    let used = pack(mut full, level, s.at, fields)
+    let named = match level {
+        Error => failed(id),
+        _ => id,
+    }
+    if used <= SHORT_BYTES {
+        let mut short: Inline[u8, 64] =[0; 64]
+        for i in 0u64 .. used {
+            short[i] = full[i]
+        }
+        telemetry.emit(s.t, named, short)
+    } else {
+        telemetry.emit(s.t, named, full)
+    }
+}

@@ -78,7 +78,7 @@ pub type Locator: codec = Store | Archive(String) | Url(String) | Git(url: Strin
     reference: Option[String], dir: Option[String]) | Registry(String)
 
 pub type Capability: codec = Args | Compiler | Clock | Random | Tasks | Stdin | Stdout | Stderr | Dir | Net
-    | Exec | Foreign | Secret | Cred | Env | Process | Loader
+    | Exec | Foreign | Secret | Cred | Env | Process | Loader | Telemetry
 
 pub type Build: codec {
     root_limit: Option[u64],
@@ -143,4 +143,4 @@ pub type Directory: codec = Dir(String) | ScopedDir(kind: DirectoryKind, app: St
 pub type NonDirGrant: codec = Compiler | Clock | Random | Tasks | Stdin | Stdout | Stderr | Process | Net(
     NetRule) | Env(List[String]) | Secret(parameter: String, source: Binding, policy: String)
     | Cred(parameter: String, source: String, policy: String) | Foreign(String) | Exec(
-    policy: String, profiles: List[String]) | Loader(String)
+    policy: String, profiles: List[String]) | Loader(String) | Telemetry

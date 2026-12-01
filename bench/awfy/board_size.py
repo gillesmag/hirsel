@@ -93,7 +93,9 @@ def size_changes(reference, candidate, *, sides=None):
 
 
 def check_runtime_split(reference, candidate):
-    for field in ("flags", "manifest_sha256", "workload_sources_sha256", "std_sha256", "clang_sha256"):
+    # The pair shares its workloads, flags and clang. Its core and std sources are the
+    # change under measurement, so `manifest_sha256` and `std_sha256` may differ.
+    for field in ("flags", "workload_sources_sha256", "clang_sha256"):
         before = reference.get("provenance", {}).get(field)
         if not before or before != candidate.get("provenance", {}).get(field):
             raise ValueError(f"split size provenance differs: {field}")
