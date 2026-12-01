@@ -32,7 +32,7 @@ fn fate_crash_unmount(take d: Dir, take server: Task[(std.sim.fs.Fs, std.sim.wor
     result.unwrap(task.join(take server))
 }
 
-fn fate_crash_flags() -> fate.Fates {
+fn fate_crash_flags() -> places.Fates {
     let mut entry_flag: String = clone("--hirsel-held-entry=")
     string.push(mut entry_flag, "runner@1/runner/fate_law_c")
     string.push(mut entry_flag, "=cancel")

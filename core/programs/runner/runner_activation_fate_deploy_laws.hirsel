@@ -114,8 +114,8 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
         fail("OLD applied fates to groups absent from the approved report")
     }
     // The operator approved Release for C; PREPARED cancels it.
-    if !settle_refused(settlement_check(db, validated, r2, Settlement(choices: fate.Fates(all: Some(
-        Release), entries: list.new()), rows: clone(report.rows)))) {
+    if !settle_refused(settlement_check(db, validated, r2, Settlement(choices: places.Fates(
+        all: Some(Release), entries: list.new()), rows: clone(report.rows)))) {
         fail("L70 (e): OLD accepts Cancel where Release was approved")
     }
     // No fates were approved, yet PREPARED's 0x0085 frame releases held runs.

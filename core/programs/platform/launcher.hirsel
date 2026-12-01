@@ -85,12 +85,13 @@ pub type Input: codec + send = Attested(Bytes) | Publication(Bytes) | Source(Byt
 
 // Submitted source: the files of a workspace whose root holds its `hirsel.hcfg` and
 // `hirsel.lock`, the package directory to publish within it, and the `--grant` and `--dir`
-// values its recipe binds. Paths are relative, `/`-separated and plain.
+// values its recipe binds. Paths are relative, `/`-separated and plain. A Hub's
+// `places.Tree` is this tree with no `dirs` and no `required_entries`, and shares its files.
 pub type Tree: codec + send {
     package: String,
     grants: List[String],
     dirs: List[String],
-    files: List[SourceFile],
+    files: List[places.TreeFile],
     // WIRE entries the host requires NEW to keep before import.
     required_entries: List[RequiredEntry]
 }
@@ -98,11 +99,6 @@ pub type Tree: codec + send {
 pub type RequiredEntry: codec + send {
     kind: runner.Kind,
     key: Bytes
-}
-
-pub type SourceFile: codec + send {
-    path: String,
-    content: Bytes
 }
 
 // A source named by content (launch.md "Source by content"): the Tree's fields with each file

@@ -24,18 +24,73 @@ pub type Child: codec + send {
 pub type Ensured: codec + send = Created(Reach) | Exists(Reach)
 
 pub type Limit: codec + send = Class(u32) | Tenant(u64) | KeyBytes(u32) | SeedBytes(u32)
+    | Templates(u32) | SourceBytes(u64) | ImageBytes(u64) | Memory(u64) | BuildMemory(u64)
+    | TenantBytes(u64) | Cpu | Wall | Rate
 
-pub type Refused: codec + send = Full(Limit) | Conflict | Gone | Denied | Unavailable
+pub type Refused: codec + send = Full(Limit) | Conflict | Gone | Denied | Unavailable | Unpublished
+
+// An open class's template (launch.md "Open classes"): the 32-byte hash of a recipe the
+// host admitted. A program gets one only from `publish`.
+pub opaque type Template: codec + key + send {
+    hash: Bytes
+}
+
+// Source a Hub publishes: the files of a workspace whose root holds its `hirsel.hcfg` and
+// `hirsel.lock`, the package directory to publish within it, and the grants its recipe
+// asks to bind. It is the launcher's `Tree` with no `--dir` binding and no required
+// entries, and its files are the launcher's. Paths are relative, `/`-separated and plain.
+pub type Tree: codec + send {
+    package: String,
+    grants: List[String],
+    files: List[TreeFile]
+}
+
+pub type TreeFile: codec + send {
+    path: String,
+    content: Bytes
+}
+
+// `describe` is the codec bytes of the template's describe answer.
+pub type Published: codec + send {
+    template: Template,
+    describe: Bytes
+}
+
+// `Uncompiled` and `Red` carry the launcher's own report of a refused check and of a red
+// gate, one row per test that was not green.
+pub type PublishRefused: codec + send = Uncompiled(String) | Red(List[String]) | Denied(String)
+    | Invalid(String) | Full(Limit) | Busy | Unavailable
+
+pub type Moved: codec + send = Moved | Current
+
+// `Unsettled` carries the codec bytes of the child's pending trigger report.
+pub type MoveRefused: codec + send = Unpublished | Unsettled(Bytes) | Failed(String) | Gone | Denied
+    | Full(Limit) | Busy | Unavailable
+
+// The fates of a deploy (RUNNER-SPEC §14.6): what settles each held run. An `entries`
+// element wins over `all`. `entries` is sorted by `path` and has no duplicates.
+pub type HeldFate: codec + key + send = Release | Cancel
+
+pub type EntryFate: codec + send {
+    path: Bytes,
+    fate: HeldFate
+}
+
+pub type Fates: codec + send {
+    all: Option[HeldFate],
+    entries: List[EntryFate]
+}
 
 // The private rows. `call` sends one request to the `places` service and writes the
 // answer's payload to the empty `reply`; it returns the answer's tag: 0 for `Ok`, then
-// 1 `Full`, 2 `Conflict`, 3 `Gone`, 4 `Denied` and 5 `Unavailable`. A call the grant's
-// narrowing excludes answers 4 before any host effect.
+// 1 `Full`, 2 `Conflict`, 3 `Gone`, 4 `Denied`, 5 `Unavailable`, 6 `Unpublished`,
+// 7 `Uncompiled`, 8 `Red`, 9 `Invalid`, 10 `Busy`, 11 `Unsettled` and 12 `Failed`. A call
+// the grant's narrowing excludes answers 4 before any host effect.
 fn call(p: Places, request: Bytes, mut reply: Bytes) -> u64 waits
 
-// A narrower designation of `p`: keys must also start with `prefix`, and a nonzero
-// `drop_remove` drops `remove`. No host effect.
-fn narrow(p: Places, prefix: Bytes, drop_remove: u64) -> Places
+// A narrower designation of `p`, with no host effect. `how` 0 keeps keys that also start
+// with `with`, 1 drops `remove`, and 2 keeps the template whose hash is `with`.
+fn narrow(p: Places, with: Bytes, how: u64) -> Places
 
 // Part 0 is the seed bytes, 1 the application key and 2 the PlaceKey text, written to
 // the empty `out`.
@@ -126,6 +181,111 @@ pub fn within(p: Places, prefix: Bytes) -> Places {
     narrow(p, prefix, 0)
 }
 
+// Narrows an open class's grant to one template: `ensure` registers children on it,
+// `upgrade` moves a child to it and `list` names only the children that run it.
+pub fn on(p: Places, template: Template) -> Places {
+    narrow(p, template.hash, 2)
+}
+
+// Publishes `tree` as a template of the grant's open class.
+pub fn publish(p: Places, tree: Tree) -> Result[Published, PublishRefused] waits {
+    let mut request: Bytes = list.new()
+    list.push(mut request, 5u8)
+    let mut body: Bytes = list.new()
+    put_text(mut body, tree.package)
+    list.put_word_le(mut body, list.len(tree.grants))
+    for g in tree.grants {
+        put_text(mut body, g)
+    }
+    list.put_word_le(mut body, list.len(tree.files))
+    for f in tree.files {
+        put_text(mut body, f.path)
+        put_bytes(mut body, f.content)
+    }
+    put_bytes(mut request, body)
+    let mut reply: Bytes = list.new()
+    let tag = call(p, request, mut reply)
+    let mut at: u64 = 0
+    match tag {
+        0 => {
+            let hash = read_bytes(reply, mut at)
+            let describe = read_bytes(reply, mut at)
+            Ok(Published(template: Template(hash: take hash), describe: take describe))
+        },
+        1 => Error(Full(full_limit(reply))),
+        4 => Error(Denied(text_or_empty(reply))),
+        7 => Error(Uncompiled(read_text(reply, mut at))),
+        8 => {
+            let n = word(reply, mut at)
+            let mut rows: List[String] = list.with_capacity(n)
+            for _ in 0u64 .. n {
+                list.push(mut rows, read_text(reply, mut at))
+            }
+            Error(Red(take rows))
+        },
+        9 => Error(Invalid(read_text(reply, mut at))),
+        10 => Error(Busy),
+        _ => Error(Unavailable),
+    }
+}
+
+// Moves the child of `key` to the template `p` is narrowed to, settling its held runs by
+// `fates`.
+pub fn upgrade(p: Places, key: Bytes, fates: Fates) -> Result[Moved, MoveRefused] waits {
+    let mut request: Bytes = list.with_capacity(64 + list.len(key))
+    list.push(mut request, 6u8)
+    put_bytes(mut request, key)
+    let mut body: Bytes = list.new()
+    list.push(mut body, fate_byte(fates.all))
+    list.put_word_le(mut body, list.len(fates.entries))
+    for e in fates.entries {
+        put_bytes(mut body, e.path)
+        list.push(mut body, fate_byte(Some(e.fate)))
+    }
+    put_bytes(mut request, body)
+    let mut reply: Bytes = list.new()
+    let tag = call(p, request, mut reply)
+    let mut at: u64 = 0
+    match tag {
+        0 => if reply[0] == 0u8 {
+            Ok(Moved)
+        } else {
+            Ok(Current)
+        },
+        1 => Error(Full(full_limit(reply))),
+        3 => Error(Gone),
+        4 => Error(Denied),
+        6 => Error(Unpublished),
+        10 => Error(Busy),
+        11 => Error(Unsettled(read_bytes(reply, mut at))),
+        12 => Error(Failed(read_text(reply, mut at))),
+        _ => Error(Unavailable),
+    }
+}
+
+// 0 for no fate, 1 `Release` and 2 `Cancel`.
+fn fate_byte(f: Option[HeldFate]) -> u8 {
+    match f {
+        None => 0u8,
+        Some(Release) => 1u8,
+        Some(Cancel) => 2u8,
+    }
+}
+
+fn put_text(mut out: Bytes, s: String) {
+    put_bytes(mut out, string.as_bytes(s))
+}
+
+// A `Denied` refusal's text: the host's, or empty when the grant's narrowing refused the
+// call before any host effect.
+fn text_or_empty(reply: Bytes) -> String {
+    if list.len(reply) == 0 {
+        return string.new()
+    }
+    let mut at: u64 = 0
+    read_text(reply, mut at)
+}
+
 fn put_bytes(mut out: Bytes, b: Bytes) {
     list.put_word_le(mut out, list.len(b))
     list.append(mut out, b)
@@ -155,21 +315,34 @@ fn read_reach(b: Bytes, mut at: u64) -> Reach {
     Reach(place: PlaceKey(text: take place), base: take base)
 }
 
+// A `Full` answer's payload: the limit's kind, then its bound.
+fn full_limit(reply: Bytes) -> Limit {
+    let mut at: u64 = 1
+    let n = word(reply, mut at)
+    match reply[0] {
+        0u8 => Class(int.narrow(n)),
+        1u8 => Tenant(n),
+        2u8 => KeyBytes(int.narrow(n)),
+        3u8 => SeedBytes(int.narrow(n)),
+        4u8 => Templates(int.narrow(n)),
+        5u8 => SourceBytes(n),
+        6u8 => ImageBytes(n),
+        7u8 => Memory(n),
+        8u8 => BuildMemory(n),
+        9u8 => TenantBytes(n),
+        10u8 => Cpu,
+        11u8 => Wall,
+        _ => Rate,
+    }
+}
+
 fn refusal(tag: u64, reply: Bytes) -> Refused {
     match tag {
-        1 => {
-            let mut at: u64 = 1
-            let n = word(reply, mut at)
-            Full(match reply[0] {
-                0u8 => Class(int.narrow(n)),
-                1u8 => Tenant(n),
-                2u8 => KeyBytes(int.narrow(n)),
-                _ => SeedBytes(int.narrow(n)),
-            })
-        },
+        1 => Full(full_limit(reply)),
         2 => Conflict,
         3 => Gone,
         4 => Denied,
+        6 => Unpublished,
         _ => Unavailable,
     }
 }

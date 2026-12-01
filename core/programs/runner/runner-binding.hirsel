@@ -582,7 +582,7 @@ fn store_launch[G: send, H: shareable + inert + send, S: send](launch: LaunchEnv
     let install = match launch.install {
         Some(version) => Some(InstallAt(version, fate.none())),
         None => match launch.predecessor {
-            Some(_) => Some(InstallFrom(fate.Fates(all: Some(Release), entries: list.new()))),
+            Some(_) => Some(InstallFrom(places.Fates(all: Some(Release), entries: list.new()))),
             None => None
         },
     }

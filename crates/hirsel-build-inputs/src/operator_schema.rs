@@ -85,7 +85,7 @@ impl<'a> Schema<'a> {
                     "launcher.Group" => "Group".into(),
                     "launcher.Grants" => "Grants".into(),
                     "launcher.Wanted" => "Needed".into(),
-                    "runner.fate.Fates" => "Fates".into(),
+                    "places.Fates" => "Fates".into(),
                     "runner.TriggerReport" => "TriggerReport".into(),
                     other => other.into(),
                 }

@@ -129,7 +129,7 @@ pub fn begin_parts(input: BeginInput) -> (Input, bool) {
 
 // The operator's verdict on a held request: an approval, with the fates of the held runs its
 // decision shows, or a refusal.
-pub type Verdict: codec + send = Approve(runner.fate.Fates) | Refuse
+pub type Verdict: codec + send = Approve(places.Fates) | Refuse
 
 pub type CatalogStore: codec + send {
     hi: u64,

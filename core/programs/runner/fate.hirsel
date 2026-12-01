@@ -1,18 +1,6 @@
 // The activation fate (RUNNER-SPEC v2.66 §14.6): the activation that would
-// hold a run settles it in its own commit, by the fate its operator gives it.
-pub type HeldFate: codec + key + send = Release | Cancel
-
-pub type EntryFate: codec + send {
-    path: Bytes,
-    fate: HeldFate
-}
-
-// `entries` is sorted by `path` and has no duplicates; an element wins over `all`.
-pub type Fates: codec + send {
-    all: Option[HeldFate],
-    entries: List[EntryFate]
-}
-
+// hold a run settles it in its own commit, by the fate its operator gives it. The fates
+// (`places.Fates`) are core's, so a Hub's `places.upgrade` names them without the runner.
 // `Cut` is a started run that is not parked; `same_code` is true when the row's
 // revision stamp equals NEW's identity digest.
 pub type HeldBy: codec + key + send = Cut | Revision(bool) | Request(bool) | InDoubt(bool)
@@ -21,7 +9,7 @@ pub type HeldGroup: codec + send {
     path: Bytes,
     schema: Bytes,
     hold: HeldBy,
-    fate: Option[HeldFate],
+    fate: Option[places.HeldFate],
     count: u64,
     earliest_due: u64
 }
@@ -31,12 +19,12 @@ pub type HeldReport: codec + send {
     unmatched: List[Bytes]
 }
 
-pub fn none() -> Fates {
-    Fates(all: None, entries: list.new())
+pub fn none() -> places.Fates {
+    places.Fates(all: None, entries: list.new())
 }
 
 /// The fate of a held row on `path`: its `entries` element, else `all`.
-pub fn resolve(f: Fates, path: Bytes) -> Option[HeldFate] {
+pub fn resolve(f: places.Fates, path: Bytes) -> Option[places.HeldFate] {
     for e in f.entries {
         if e.path == path {
             return Some(e.fate)
@@ -45,7 +33,7 @@ pub fn resolve(f: Fates, path: Bytes) -> Option[HeldFate] {
     f.all
 }
 
-fn parse_fate(text: String) -> Option[HeldFate] {
+fn parse_fate(text: String) -> Option[places.HeldFate] {
     if text == "release" {
         return Some(Release)
     }
@@ -57,7 +45,7 @@ fn parse_fate(text: String) -> Option[HeldFate] {
 
 /// Adds the value of one `--hirsel-held=` option to `f`. Refuses a bad value
 /// and a repeated `--hirsel-held`.
-pub fn add_held(mut f: Fates, value: String) -> Result[(), ()] {
+pub fn add_held(mut f: places.Fates, value: String) -> Result[(), ()] {
     if let Some(_) = f.all {
         return Error(())
     }
@@ -70,7 +58,7 @@ pub fn add_held(mut f: Fates, value: String) -> Result[(), ()] {
 
 /// Adds the `PATH=FATE` value of one `--hirsel-held-entry=` option to `f`.
 /// Refuses a bad value and a repeated entry path.
-pub fn add_held_entry(mut f: Fates, spec: String) -> Result[(), ()] {
+pub fn add_held_entry(mut f: places.Fates, spec: String) -> Result[(), ()] {
     // A path never holds '=', so the fate follows the last one.
     let raw = string.as_bytes(spec)
     let mut cut = list.len(raw)
@@ -98,7 +86,7 @@ pub fn add_held_entry(mut f: Fates, spec: String) -> Result[(), ()] {
             _ => {},
         }
     }
-    list.insert(mut f.entries, at, EntryFate(path: take path, fate: chosen))
+    list.insert(mut f.entries, at, places.EntryFate(path: take path, fate: chosen))
     Ok(())
 }
 
@@ -123,7 +111,7 @@ pub fn held_by(p: triggers.Pending, image: Bytes) -> HeldBy {
 /// Returns the report, and stages nothing, when a held row has no fate or an
 /// `entries` element is unmatched.
 pub fn settle(db: store.Db, mut staged: store.StagedMigration, t: triggers.Tables, image: Bytes,
-    registered: List[Bytes], f: Fates) -> Result[Option[HeldReport], store.Error] waits {
+    registered: List[Bytes], f: places.Fates) -> Result[Option[HeldReport], store.Error] waits {
     let snap = store.staged_install_snapshot(db, staged)
     let report = settle_read(store.reader(db, store.READER_PIN_MIN)?, snap, mut staged, t, image,
         registered, f)?
@@ -136,7 +124,7 @@ pub fn settle(db: store.Db, mut staged: store.StagedMigration, t: triggers.Table
 /// trigger report").
 pub fn settle_read(read_handle: store.Reader, snap: store.Snapshot,
     mut staged: store.StagedMigration, t: triggers.Tables, image: Bytes, registered: List[Bytes],
-    f: Fates) -> Result[Option[HeldReport], store.Error] waits {
+    f: places.Fates) -> Result[Option[HeldReport], store.Error] waits {
     let mut cursor = triggers.scan_pending(read_handle, snap, t)?
     let mut seen: List[bool] = list.new()
     for _ in f.entries {
@@ -205,8 +193,8 @@ pub fn settle_read(read_handle: store.Reader, snap: store.Snapshot,
 /// the value it must hold after the import, and whether `settle` changes it. None when a row
 /// does not decode, or a held row has no fate in `f`.
 pub fn expected_settlement(origin: store.StoreId, base: List[(Bytes, Bytes)], image: Bytes,
-    shown: Map[(bool, Bytes, Bytes, HeldBy), (HeldFate, u64, u64)]) -> Option[List[(Bytes, Bytes,
-    bool)]] {
+    shown: Map[(bool, Bytes, Bytes, HeldBy), (places.HeldFate, u64, u64)]) -> Option[List[(Bytes,
+    Bytes, bool)]] {
     let mut out: List[(Bytes, Bytes, bool)] = list.new()
     let mut actual: Map[(bool, Bytes, Bytes, HeldBy), (u64, u64)] = map.new()
     for (key, value) in base {
@@ -251,7 +239,7 @@ fn push_path(mut line: String, path: Bytes) {
     }
 }
 
-fn fate_name(chosen: Option[HeldFate]) -> String {
+fn fate_name(chosen: Option[places.HeldFate]) -> String {
     string.from(match chosen {
         Some(Release) => "release",
         Some(Cancel) => "cancel",
@@ -287,8 +275,8 @@ pub fn push_report(mut line: String, report: HeldReport) {
 
 /// The value-codec bytes of `f`: the prepare launch's fourth argument and the
 /// operator Begin's `held` (docs/spec/launch.md).
-pub fn encode(f: Fates) -> Option[Bytes] {
-    let codec: std.codec.Codec[Fates] = std.codec.of()
+pub fn encode(f: places.Fates) -> Option[Bytes] {
+    let codec: std.codec.Codec[places.Fates] = std.codec.of()
     let mut raw: Bytes = list.new()
     match std.codec.encode(codec, mut raw, f) {
         Ok(()) => Some(take raw),
@@ -298,8 +286,8 @@ pub fn encode(f: Fates) -> Option[Bytes] {
 
 /// Decodes `encode`'s bytes. None when they do not decode, or when `entries`
 /// is not sorted by path or repeats one.
-pub fn decode(raw: Bytes) -> Option[Fates] {
-    let codec: std.codec.Codec[Fates] = std.codec.of()
+pub fn decode(raw: Bytes) -> Option[places.Fates] {
+    let codec: std.codec.Codec[places.Fates] = std.codec.of()
     let Ok(take f) = std.codec.decode(codec, raw) else {
         return None
     }
@@ -310,7 +298,7 @@ pub fn decode(raw: Bytes) -> Option[Fates] {
 }
 
 /// `entries` is sorted by path with no path repeated.
-pub fn well_formed(f: Fates) -> bool {
+pub fn well_formed(f: places.Fates) -> bool {
     for i in 1u64 .. list.len(f.entries) {
         match list.compare_bytes(f.entries[i - 1u64].path, f.entries[i].path) {
             Less => {},

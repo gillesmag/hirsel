@@ -231,9 +231,9 @@ through the launcher's `places` service. Each waits, and its issue and delivery 
 replay point ([CAP-8](#cap-8-the-replay-point)). [Place classes](launch.md#place-classes)
 states what each one answers. An open class adds `places.publish` and `places.upgrade`, which
 are provider operations of the same grant, and the narrowing `places.on`
-([Open classes](launch.md#open-classes); planned). `publish` takes source and `on` takes
-the hash of a recipe the host admitted itself, so the sentence below still holds: no
-operation takes a recipe or a grant the host did not check.
+([Open classes](launch.md#open-classes); the host's part is planned). `publish` takes
+source and `on` takes the hash of a recipe the host admitted itself, so the sentence below
+still holds: no operation takes a recipe or a grant the host did not check.
 
 ```hirsel signatures core/places
 pub opaque type Places
@@ -242,14 +242,26 @@ pub opaque type PlaceKey: codec + key + send
 pub type Reach: codec + send { place: PlaceKey, base: String }
 pub type Child: codec + send { key: Bytes, reach: Reach }
 pub type Ensured: codec + send = Created(Reach) | Exists(Reach)
-pub type Limit: codec + send = Class(u32) | Tenant(u64) | KeyBytes(u32) | SeedBytes(u32)
-pub type Refused: codec + send = Full(Limit) | Conflict | Gone | Denied | Unavailable
+pub type Limit: codec + send = Class(u32) | Tenant(u64) | KeyBytes(u32) | SeedBytes(u32) | Templates(u32) | SourceBytes(u64) | ImageBytes(u64) | Memory(u64) | BuildMemory(u64) | TenantBytes(u64) | Cpu | Wall | Rate
+pub type Refused: codec + send = Full(Limit) | Conflict | Gone | Denied | Unavailable | Unpublished
+pub opaque type Template: codec + key + send
+pub type Tree: codec + send { package: String, grants: List[String], files: List[TreeFile] }
+pub type TreeFile: codec + send { path: String, content: Bytes }
+pub type Published: codec + send { template: Template, describe: Bytes }
+pub type PublishRefused: codec + send = Uncompiled(String) | Red(List[String]) | Denied(String) | Invalid(String) | Full(Limit) | Busy | Unavailable
+pub type Moved: codec + send = Moved | Current
+pub type MoveRefused: codec + send = Unpublished | Unsettled(Bytes) | Failed(String) | Gone | Denied | Full(Limit) | Busy | Unavailable
+pub type HeldFate: codec + key + send = Release | Cancel
+pub type EntryFate: codec + send { path: Bytes, fate: HeldFate }
+pub type Fates: codec + send { all: Option[HeldFate], entries: List[EntryFate] }
 ```
 
 ```hirsel signatures core/places
 pub fn ensure(p: Places, key: Bytes, seed: Bytes) -> Result[Ensured, Refused] waits
 pub fn remove(p: Places, key: Bytes) -> Result[(), Refused] waits
 pub fn list(p: Places, after: Option[PlaceKey], limit: u32) -> Result[List[Child], Refused] waits
+pub fn publish(p: Places, tree: Tree) -> Result[Published, PublishRefused] waits
+pub fn upgrade(p: Places, key: Bytes, fates: Fates) -> Result[Moved, MoveRefused] waits
 
 pub fn seed_bytes(s: Seed) -> Bytes
 pub fn seed_key(s: Seed) -> Bytes
@@ -287,7 +299,7 @@ combines two into more than either.
 
 `host.read_only(d: Dir) -> Dir` narrows a directory to read-only access without a host effect.
 
-A `Places` narrows in two ways. `ensure_only` drops `remove`, which then answers
+A `Places` narrows in three ways. `ensure_only` drops `remove`, which then answers
 `Error(Denied)` without a host effect. `within` keeps only application keys that
 start with `prefix`. On the narrowed value `ensure` and `remove` of any other key answer
 `Error(Denied)` without a host effect, and `list` returns only children whose key
@@ -297,11 +309,16 @@ key was built, so a caller that builds composite keys must make them prefix-free
 keys of the form tenant id followed by session id, `within(sessions, "ab")` also reaches
 the sessions of tenant `abc`. In `tenants@1`, keys are built only by `keys.join`, which
 writes each component length-prefixed, and `keys.prefix` returns the encoded leading
-components to narrow by ([TEN-1](tenants.md#ten-1-keys)). A `Seed` has no narrowing.
+components to narrow by ([TEN-1](tenants.md#ten-1-keys)). `on` keeps one template of an
+open class ([Open classes](launch.md#open-classes)): narrowing to two different templates
+leaves none, so `ensure`, `list` and `upgrade` then answer `Error(Denied)` without a host
+effect, as `upgrade` does through a grant with no template, and `within` limits the key of
+`upgrade` as it limits `ensure`'s. A `Seed` has no narrowing.
 
 ```hirsel signatures core/places
 pub fn ensure_only(p: Places) -> Places
 pub fn within(p: Places, prefix: Bytes) -> Places
+pub fn on(p: Places, template: Template) -> Places
 ```
 
 ### CAP-8: The replay point

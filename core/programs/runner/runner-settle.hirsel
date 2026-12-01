@@ -12,7 +12,7 @@ pub type ImportedMigration: codec + send {
 // Rows the operator saw and the choices made for them. OLD checks these keys
 // against its exported pending rows before reserving the import.
 pub type Settlement: codec + send {
-    choices: fate.Fates,
+    choices: places.Fates,
     rows: List[TriggerScanRow],
 }
 
@@ -86,7 +86,7 @@ fn import_image(description: Bytes) -> Result[Bytes, store.DeployError] {
 fn settlement_check(db: store.Db, imported: store.ValidatedImport, image: Bytes,
     approval: Settlement) -> Result[(), store.DeployError] waits {
     let applied = store.import_settlement(db, imported, "store.triggers.pending")?
-    let mut shown: Map[(bool, Bytes, Bytes, fate.HeldBy), (fate.HeldFate, u64, u64)] = map.new()
+    let mut shown: Map[(bool, Bytes, Bytes, fate.HeldBy), (places.HeldFate, u64, u64)] = map.new()
     for row in approval.rows {
         if let Held = row.class {
             let Some(hold) = row.hold else {

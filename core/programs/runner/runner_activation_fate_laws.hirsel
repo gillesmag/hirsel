@@ -89,7 +89,7 @@ fn fate_law_two(take a: String, take b: String) -> List[String] {
     take out
 }
 
-fn fate_law_flags(flags: List[String]) -> fate.Fates {
+fn fate_law_flags(flags: List[String]) -> places.Fates {
     let mut s = selecting()
     for flag in flags {
         if !is_selection_arg(flag) {
@@ -200,11 +200,12 @@ fn fate_law_unsettled(mut db: store.Db, t: triggers.Tables, rows: FateLawRows, f
 }
 
 fn fate_law_group(g: fate.HeldGroup, name: String, hold: fate.HeldBy, chosen: Option[
-    fate.HeldFate]) -> bool {
+    places.HeldFate]) -> bool {
     g.path == fate_law_path(name) && g.hold == hold && g.fate == chosen && g.count == 1u64
 }
 
-fn fate_law_report(report: fate.HeldReport, chosen: Option[fate.HeldFate], unmatched: List[Bytes]) {
+fn fate_law_report(report: fate.HeldReport, chosen: Option[places.HeldFate], unmatched: List[
+    Bytes]) {
     let held = view report.held
     if list.len(held) != 4u64 || report.unmatched != unmatched {
         fail("L70 (c): wrong held groups or unmatched paths")
@@ -390,7 +391,7 @@ fn resident_install_settles_held_at_staged_binding(d: Dir, c: Clock, r: Random, 
     }
     let store_id = store.identity_words(db)
     let predecessor_version = result.unwrap(activation_version(db))
-    let fates = fate.Fates(all: Some(Release), entries: list.new())
+    let fates = places.Fates(all: Some(Release), entries: list.new())
     let wrong_store = install_resident(mut db, next, h, (store_id.0, store_id.1 ^ 1u64),
         predecessor_version, old_binding, fates, payload, record, 0u64)
     if let Error(StoreMismatch(_, _)) = wrong_store {} else {
@@ -460,7 +461,7 @@ fn resident_install_releases_cold_held_run(d: Dir, c: Clock, r: Random, tasks: T
     let payload = result.unwrap(encode_describe(description))
     let predecessor_version = result.unwrap(activation_version(db))
     let next = result.unwrap(placed(code.describe(fate_law_r1), n_place))
-    let fates = fate.Fates(all: Some(Release), entries: list.new())
+    let fates = places.Fates(all: Some(Release), entries: list.new())
     let store_id = store.identity_words(db)
     let _ = result.unwrap(install_resident(mut db, next, h, store_id, predecessor_version,
         old_binding, fates, payload, record, 0u64))

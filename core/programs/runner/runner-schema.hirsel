@@ -174,7 +174,7 @@ fn stage_resident[G: send, H: shareable + inert + send](place: StaticFn[fn(mut R
 // The head serializes this call with its write turns. The predecessor identifies
 // the last activation, independent of ordinary commits since that activation.
 fn install_resident[G: send, H: shareable + inert + send](mut db: store.Db, reg: Registry[G, H],
-    h: H, expected: (u64, u64), activation: u64, predecessor: Bytes, fates: fate.Fates,
+    h: H, expected: (u64, u64), activation: u64, predecessor: Bytes, fates: places.Fates,
     description: Bytes, record: ReleaseRecord, witness: u64) -> Result[u64, OpenError] waits {
     let actual = store.identity_words(db)
     if actual != expected {
@@ -273,7 +273,7 @@ fn settle_held[G: send, H: shareable + inert + send](db: store.Db, mut stage: st
             list.push(mut registered, triggers.identity_path(entry.described.identity))
         }
     }
-    let chosen: fate.Fates = match selection {
+    let chosen: places.Fates = match selection {
         Install(f) => clone(f),
         InstallAt(_, f) => clone(f),
         InstallFrom(f) => clone(f),
@@ -322,7 +322,7 @@ pub fn is_selection_arg(arg: String) -> bool {
 
 type Selecting: send {
     selected: Option[Selection],
-    fates: fate.Fates,
+    fates: places.Fates,
     held: bool,
 }
 

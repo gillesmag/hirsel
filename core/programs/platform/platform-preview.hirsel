@@ -143,7 +143,7 @@ fn prepared_needs_decision(request: RequestRow, preview: operator.Preview) -> bo
 }
 
 // Each held path has one choice. A single all choice covers this exact report.
-fn exact_fates(report: runner.TriggerReport, choices: runner.fate.Fates) -> bool {
+fn exact_fates(report: runner.TriggerReport, choices: places.Fates) -> bool {
     if !runner.fate.well_formed(choices) {
         return false
     }
@@ -196,7 +196,7 @@ fn decide(mut h: Host, conn: u64, d: Bytes, submitted_digest: Bytes, verdict: op
         say(mut h, conn, PlanAnswer(take current_plan, take hash), true)
         return
     }
-    let fates: runner.fate.Fates = match verdict {
+    let fates: places.Fates = match verdict {
         Approve(f) => clone(f),
         Refuse => {
             let _ = map.remove(mut h.shown, d)
@@ -247,7 +247,7 @@ fn decide(mut h: Host, conn: u64, d: Bytes, submitted_digest: Bytes, verdict: op
             list.push(mut shown, clone(row))
         }
     }
-    let mut given: Option[runner.fate.Fates] = None
+    let mut given: Option[places.Fates] = None
     if fated {
         given = Some(clone(fates))
     }
@@ -414,7 +414,7 @@ fn trigger_report(b: Bytes) -> Option[runner.TriggerReport] {
 }
 
 // Only an approved Prepared decision supplies fates.
-fn deploy_held(h: Host, d: Bytes) -> Result[runner.fate.Fates, Refused] waits {
+fn deploy_held(h: Host, d: Bytes) -> Result[places.Fates, Refused] waits {
     let Some(row) = request_row(h, d)? else {
         return Error(Missing("deploy request"))
     }
@@ -508,7 +508,7 @@ fn previewed(b: Bytes, p: Prep, count: u64) -> Result[(Bytes, Bytes, List[runner
 
 // The fates OLD's settlement check settles held rows by (RUNNER-SPEC §14.3 "Preparing"). A
 // Fates that does not encode is sent empty, which OLD refuses.
-fn settlement_bytes(f: runner.fate.Fates, shown: List[runner.TriggerScanRow]) -> Bytes {
+fn settlement_bytes(f: places.Fates, shown: List[runner.TriggerScanRow]) -> Bytes {
     let codec: std.codec.Codec[runner.Settlement] = std.codec.of()
     let mut raw: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut raw, runner.Settlement(choices: clone(f), rows: clone(

@@ -5,17 +5,21 @@
 //
 // A request body is `request ‖ param ‖ scope` and a reply body `tag ‖ payload`, all words
 // u64 little-endian and every byte string a u64 length and its bytes:
-// - ensure `[1][key][seed]`, remove `[2][key]`, list `[3][0 | 1 after][limit]`, seed `[4]`;
-// - `param` is the position of the Hub's `Places` parameter, and `scope` is `n` followed by
-//   that many key prefixes;
-// - tags: 0 Ok, 1 Full `[kind][n]`, 2 Conflict, 3 Gone, 4 Denied, 5 Unavailable.
+// - ensure `[1][key][seed]`, remove `[2][key]`, list `[3][0 | 1 after][limit]`, seed `[4]`,
+//   publish `[5][tree]` and upgrade `[6][key][fates]` (core/places.hirsel writes both);
+// - `param` is the position of the Hub's `Places` parameter, `scope` is `n` followed by
+//   that many key prefixes, and `template` is `n`, 0 or 1, followed by that many template
+//   hashes: the template `places.on` narrowed the grant to;
+// - tags: 0 Ok, 1 Full `[kind][n]`, 2 Conflict, 3 Gone, 4 Denied, 5 Unavailable,
+//   6 Unpublished, 7 Uncompiled, 8 Red, 9 Invalid, 10 Busy, 11 Unsettled, 12 Failed.
 pub type PlaceAsk: send = AskEnsure(Bytes, Bytes) | AskRemove(Bytes) | AskList(Option[String], u64)
-    | AskSeed | AskUnknown
+    | AskSeed | AskPublish(Bytes) | AskUpgrade(Bytes, Bytes) | AskUnknown
 
 pub type PlaceFrame: send {
     ask: PlaceAsk,
     param: u64,
-    scope: List[Bytes]
+    scope: List[Bytes],
+    template: Option[Bytes]
 }
 
 const PLACE_OK: u8 = 0u8
@@ -93,7 +97,14 @@ pub fn place_frame(frame: Bytes) -> Option[PlaceFrame] {
             AskList(take after, limit)
         },
         4u8 => AskSeed,
-        _ => return Some(PlaceFrame(ask: AskUnknown, param: 0u64, scope: list.new())),
+        5u8 => AskPublish(place_field(frame, mut c)),
+        6u8 => {
+            let key = place_field(frame, mut c)
+            let fates = place_field(frame, mut c)
+            AskUpgrade(take key, take fates)
+        },
+        _ => return Some(PlaceFrame(ask: AskUnknown, param: 0u64, scope: list.new(),
+            template: None)),
     }
     let param = place_word(frame, mut c)
     let n = place_word(frame, mut c)
@@ -103,10 +114,20 @@ pub fn place_frame(frame: Bytes) -> Option[PlaceFrame] {
         list.push(mut scope, place_field(frame, mut c))
         i += 1u64
     }
+    let mut template: Option[Bytes] = None
+    match place_word(frame, mut c) {
+        0u64 => (),
+        1u64 => {
+            template = Some(place_field(frame, mut c))
+        },
+        _ => {
+            c.ok = false
+        },
+    }
     if !c.ok || c.at != list.len(frame) {
         return None
     }
-    Some(PlaceFrame(ask: take ask, param: param, scope: take scope))
+    Some(PlaceFrame(ask: take ask, param: param, scope: take scope, template: take template))
 }
 
 fn put_place_bytes(mut out: Bytes, b: Bytes) {
@@ -157,11 +178,27 @@ fn in_scope(key: Bytes, scope: List[Bytes]) -> bool {
     true
 }
 
+// A `Denied` reply that names its cause.
+fn place_denied(why: String) -> Bytes {
+    let mut out = place_tag(PLACE_DENIED)
+    put_place_bytes(mut out, string.as_bytes(why))
+    out
+}
+
 // The reply to `f` for `class`, with each launcher request the catalog decided pushed to
 // `out`. `origin` is the Front origin every `Reach.base` starts with. A seed request
 // answers `Denied`: a Hub holds no seed, and no class child is started with this stream.
+// Every class here is fixed (launch.md "Open classes"): `publish` answers `Denied("the
+// class is not open")`, and `upgrade` and every operation through `places.on` answer
+// `Denied`.
 pub fn place_serve(mut h: Host, class: ClassId, origin: String, f: PlaceFrame, mut out: List[
     launcher.Request]) -> Bytes waits {
+    if let AskPublish(_) = f.ask {
+        return place_denied("the class is not open")
+    }
+    if f.template != None {
+        return place_tag(PLACE_DENIED)
+    }
     match f.ask {
         AskEnsure(key, seed) => match place_ensure(mut h, class, key, seed) {
             Ok((got, take requests)) => {
@@ -190,6 +227,8 @@ pub fn place_serve(mut h: Host, class: ClassId, origin: String, f: PlaceFrame, m
         },
         AskList(after, limit) => place_listing(h, class, origin, clone(after), limit, f.scope),
         AskSeed => place_tag(PLACE_DENIED),
+        AskPublish(_) => place_denied("the class is not open"),
+        AskUpgrade(_, _) => place_tag(PLACE_DENIED),
         AskUnknown => place_tag(PLACE_DENIED),
     }
 }

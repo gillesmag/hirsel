@@ -338,9 +338,9 @@ fn session_vectors() -> Result[(), ()] {
         "1000000008070605040302011817161514131211050000000200000001000000610100000062") && ok
     ok = vector_event(AdmissionFailed(attempt(), GateLost("x")),
         "1000000008070605040302011817161514131211060000000100000078") && ok
-    ok = vector_tree(Tree(package: ".", grants: one("G"), dirs: one("d"), files: one(SourceFile(
-        path: "a", content: hex_bytes(b"0102"))), required_entries: one(RequiredEntry(kind: Query,
-        key: hex_bytes(b"aabb")))),
+    ok = vector_tree(Tree(package: ".", grants: one("G"), dirs: one("d"), files: one(
+        places.TreeFile(path: "a", content: hex_bytes(b"0102"))), required_entries: one(
+        RequiredEntry(kind: Query, key: hex_bytes(b"aabb")))),
         "010000002e010000000100000047010000000100000064010000000100000061020000000102010000000200000002000000aabb") &&
         ok
     ok = vector_manifest(Manifest(package: ".", grants: one("G"), dirs: one("d"),

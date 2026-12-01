@@ -72,8 +72,8 @@ pub type FoundActivation: shareable + cross = Empty | Active(u64, Bytes, Bytes)
 
 // `Reopen` opens the store at its current activation, or runs genesis on an empty
 // store; it is what a launch without `--hirsel-activation` selects (RUNNER-SPEC §6).
-pub type Selection: send = Current(u64) | Reopen | Install(fate.Fates) | InstallAt(u64, fate.Fates)
-    | InstallFrom(fate.Fates)
+pub type Selection: send = Current(u64) | Reopen | Install(places.Fates) | InstallAt(u64,
+    places.Fates) | InstallFrom(places.Fates)
 
 pub type OpenError: send = Store(store.Error) | Place(RegisterError) | Migrate(store.Error)
     | NotCurrent(FoundActivation) | IdentityUnknown | StoreMismatch((u64, u64), (u64, u64))

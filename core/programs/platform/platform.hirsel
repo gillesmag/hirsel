@@ -124,7 +124,7 @@ pub type RequestRow: codec + send {
     prepared_plan: Option[operator.Decision],
     entries: Option[List[operator.EntryLine]],
     approved_entries: Option[List[operator.EntryLine]],
-    fates: Option[runner.fate.Fates],
+    fates: Option[places.Fates],
     shown: List[runner.TriggerScanRow],
     gate: Option[launcher.Green]
 }
@@ -267,7 +267,7 @@ type Prep {
     old_binding: Option[Binding],
     // The Begin's `held`, or the fates an approved decision gave, which the prepare child
     // settles held runs by.
-    held: runner.fate.Fates,
+    held: places.Fates,
     // The deploy ends in a hold for the operator's decision, not a failure: OLD's export is
     // aborted once and the request awaits a Decide on the report.
     holding: bool

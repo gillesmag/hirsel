@@ -1,8 +1,8 @@
 // The prepare child of a hot deploy (docs/spec/launch.md "Preparing the pending
 // trigger report"; RUNNER-SPEC §14.6 "The activation fate").
 pub fn prepare_place[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S],
-    take attempt: Bytes, take image: Bytes, take fates: fate.Fates, errors: Stderr) -> Result[Ended,
-    StartError] waits {
+    take attempt: Bytes, take image: Bytes, take fates: places.Fates, errors: Stderr) -> Result[
+    Ended, StartError] waits {
     let (take options, _, _, _, _) = reserve_place_store(shape_of(placed(p.place, launch_n_place(
         p))), operator.defaults(), p, launch_n_place(p), launch_n_place(p), true, scoped fn(
         short: store.Shortage, cap: Capacity) -> () waits {
@@ -26,7 +26,7 @@ fn operate_prepare[G: send, H: shareable + inert + send, S: send](take p: PlaceC
 
 fn prepare_placed[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S],
     take options: store.Opening, n_place: u64, take attempt: Bytes, take image: Bytes,
-    take fates: fate.Fates) -> Result[Ended, StartError] waits {
+    take fates: places.Fates) -> Result[Ended, StartError] waits {
     let PlaceConfig(backing: take backing, place: place, schema: schema, clock: clock, tasks: tasks,
         triggers: take config, ..) = take p
     let Disk(scratch, ..) = backing else {
@@ -62,7 +62,7 @@ pub type PrepareConfig[G: send, H: shareable + inert + send] {
     place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
     triggers: triggers.Entries,
-    fates: fate.Fates
+    fates: places.Fates
 }
 
 pub type TriggerScanClass: codec + key + send = Cancelling | Held | Gone | Changed | Unchanged
@@ -75,7 +75,7 @@ pub type TriggerScanRow: codec + send {
     path: Bytes,
     schema: Bytes,
     hold: Option[fate.HeldBy],
-    fate: Option[fate.HeldFate],
+    fate: Option[places.HeldFate],
     count: u64,
     earliest_due: u64
 }
@@ -107,7 +107,7 @@ pub fn trigger_report_unsettled(report: TriggerReport) -> bool {
 pub type PrepareArgs {
     attempt: Bytes,
     digest: Bytes,
-    fates: fate.Fates
+    fates: places.Fates
 }
 
 pub fn launch_prepare_args(a: Args) -> Result[Option[PrepareArgs], Exit] {
@@ -276,7 +276,7 @@ fn trigger_scan_limit() -> PrepareError {
 // rows and no unmatched path.
 fn prepare_trigger_scan[G: send, H: shareable + inert + send](source: store.Preparation,
     snapshot: store.Snapshot, tables: Option[triggers.Tables], reg: Registry[G, H],
-    choices: triggers.Entries, old: List[Exported], digest: Bytes, f: fate.Fates,
+    choices: triggers.Entries, old: List[Exported], digest: Bytes, f: places.Fates,
     mut staged: store.StagedMigration) -> Result[TriggerReport, PrepareError] waits {
     let Some(table) = view tables else {
         return Ok(TriggerReport(rows: list.new(), unmatched: list.new()))
@@ -304,7 +304,7 @@ fn prepare_trigger_scan[G: send, H: shareable + inert + send](source: store.Prep
 
 fn collect_trigger_scan[G: send, H: shareable + inert + send](read_handle: store.Reader,
     take cursor: triggers.PendingRows, reg: Registry[G, H], choices: triggers.Entries, old: List[
-    Exported], digest: Bytes, f: fate.Fates) -> Result[List[TriggerScanRow], PrepareError] waits {
+    Exported], digest: Bytes, f: places.Fates) -> Result[List[TriggerScanRow], PrepareError] waits {
     let mut remaining = take cursor
     let mut grouped: Map[(TriggerScanClass, Kind, Bytes, Bytes, Option[fate.HeldBy]), (u64, u64)] =
         map.new()
@@ -331,7 +331,7 @@ fn collect_trigger_scan[G: send, H: shareable + inert + send](read_handle: store
     }
     let mut rows: List[TriggerScanRow] = list.with_capacity(map.len(grouped))
     for take ((class, kind, take path, take schema, hold), (count, earliest)) in take grouped {
-        let chosen: Option[fate.HeldFate] = if let Some(_) = hold {
+        let chosen: Option[places.HeldFate] = if let Some(_) = hold {
             fate.resolve(f, path)
         } else {
             None

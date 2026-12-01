@@ -60,7 +60,7 @@ impl HeldFate {
     }
 }
 
-/// A deploy's fates, Begin's `held` (`runner.fate.Fates`): `all`, and `entries` sorted by
+/// A deploy's fates, Begin's `held` (`places.Fates`): `all`, and `entries` sorted by
 /// path with no path repeated.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Fates {

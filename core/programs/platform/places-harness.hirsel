@@ -8,7 +8,9 @@
 // approved at its first request. A child is registered and never
 // started: there is no Front, so `Reach.base` is the child's Front route alone. A run that
 // holds a `places.Seed` would be a class child, which the harness never starts, so a seed
-// request answers `Denied`.
+// request answers `Denied`. Every class it approves is fixed, so `publish` answers
+// `Denied("the class is not open")`, and `upgrade` and every call through `places.on`
+// answer `Denied`, as a host answers them for a fixed class (launch.md "Open classes").
 //
 // It listens on `places.sock` in its working directory, writes `ready` to stdout once it
 // does, and then serves every connection, each one Hub run, until its caller ends it.

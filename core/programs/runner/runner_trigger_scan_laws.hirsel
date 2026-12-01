@@ -2,7 +2,7 @@
 // prepared under fates (d), and the image whose last entry is removed.
 // The report's `held` group on `name`, keyed by `hold`, carries `chosen`.
 fn trigger_scan_held(report: TriggerReport, name: String, hold: fate.HeldBy, chosen: Option[
-    fate.HeldFate]) -> bool {
+    places.HeldFate]) -> bool {
     let path = trigger_scan_path(name)
     for row in report.rows {
         if row.class == Held && row.path == path {
@@ -12,12 +12,12 @@ fn trigger_scan_held(report: TriggerReport, name: String, hold: fate.HeldBy, cho
     false
 }
 
-fn trigger_scan_fate(chosen: Option[fate.HeldFate], take entry: Option[(Bytes, fate.HeldFate)]) ->
-    fate.Fates {
+fn trigger_scan_fate(chosen: Option[places.HeldFate], take entry: Option[(Bytes,
+    places.HeldFate)]) -> places.Fates {
     let mut f = fate.none()
     f.all = chosen
     if let Some((take path, which)) = take entry {
-        list.push(mut f.entries, fate.EntryFate(path: take path, fate: which))
+        list.push(mut f.entries, places.EntryFate(path: take path, fate: which))
     }
     take f
 }

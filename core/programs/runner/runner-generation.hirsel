@@ -18,7 +18,7 @@ type StagedGeneration[G: send, H: shareable + inert + send]: send {
     expected: (u64, u64),
     activation: u64,
     predecessor: Bytes,
-    fates: fate.Fates,
+    fates: places.Fates,
     description: Bytes,
     record: ReleaseRecord,
     stamp: Bytes,
@@ -269,7 +269,7 @@ fn stage_candidate[G: send, H: shareable + inert + send](take activation: Servin
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), pause_ms)
     let candidate = StagedGeneration(head: take next, publisher: take reads, sessions: Some(
         take sessions), expected: expected, activation: version, predecessor: take predecessor,
-        fates: fate.Fates(all: Some(Release), entries: list.new()), description: take description,
+        fates: places.Fates(all: Some(Release), entries: list.new()), description: take description,
         record: take record, stamp: take stamp, deadline: deadline, answer: take answer,
         published: take published)
     if let Error(_) = channel.try_send(staged, box.new(take candidate)) {

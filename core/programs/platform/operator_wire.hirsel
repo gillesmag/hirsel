@@ -110,7 +110,7 @@ fn operator_vectors() -> Result[(), ()] {
         "050000001000000031313131313131313131313131313131") && ok
     ok = vector_ask(LookupAsk("g"), "060000000100000067") && ok
     ok = vector_ask(DecideAsk(hex_bytes(b"21212121212121212121212121212121"), hex_bytes(b"aa"),
-        Approve(runner.fate.Fates(all: Some(Release), entries: list.new()))),
+        Approve(places.Fates(all: Some(Release), entries: list.new()))),
         "08000000100000002121212121212121212121212121212101000000aa00000000010000000000000000000000") &&
         ok
     ok = vector_ask(RegisterAsk(hex_bytes(b"21212121212121212121212121212121"), registration(),

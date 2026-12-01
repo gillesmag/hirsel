@@ -57,7 +57,7 @@ fn decide_with(mut r: Rig, d: Bytes, take decision: operator.Decision,
 }
 
 // The prepare child's trigger report: one held Transact trigger with fate `chosen`.
-fn trigger_report_of(chosen: Option[runner.fate.HeldFate]) -> Bytes {
+fn trigger_report_of(chosen: Option[places.HeldFate]) -> Bytes {
     let c: std.codec.Codec[runner.TriggerReport] = std.codec.of()
     let mut rows: List[runner.TriggerScanRow] = list.new()
     list.push(mut rows, runner.TriggerScanRow(class: Held, kind: Transact, path: bytes_of(4u64,

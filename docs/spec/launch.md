@@ -2212,8 +2212,11 @@ narrowings, over the `places` stream), the harness provider of `hirsel dev` and
 §14.5 "The places relay"), the class line of a deploy, and its template's admission at
 approval with the executor note and the nesting refusal, and the open line of a deploy (its
 allow list, its preview line, its hold on change and the refusal of a change between a recipe
-and `Open`). Not built: the template's describe check, the seed of a class child, the Front's
-Place route, `retire: Delete` in a class line, and the rest of "Open classes".*
+and `Open`). Of "Open classes", the program side is also built: `places.publish`, `on` and
+`upgrade` and their types over the `places` stream, with the host and the harness answering
+them as for a fixed class. Not built: the template's describe check, the seed of a class
+child, the Front's Place route, `retire: Delete` in a class line, and every host part of
+"Open classes".*
 
 A **Place class** lets one group, the **Hub**, register Places from code. The operator
 approves the class once, in the Hub's deploy decision. Each Place of the class is a
@@ -2500,11 +2503,11 @@ The preview shows it as one grant line of the Hub:
 **The operations.** An open class adds three operations to `ensure`, `remove` and `list`:
 
 ```text
-pub type Template: codec + key + send
+pub opaque type Template: codec + key + send
 pub type Tree: codec + send { package: String, grants: List[String], files: List[TreeFile] }
-pub type TreeFile: codec + send { path: String, bytes: Bytes }
+pub type TreeFile: codec + send { path: String, content: Bytes }
 pub type Published: codec + send { template: Template, describe: Bytes }
-pub type PublishRefused: codec + send = Uncompiled(compiler.Report) | Red(List[String]) | Denied(String) | Invalid(String) | Full(Limit) | Busy | Unavailable
+pub type PublishRefused: codec + send = Uncompiled(String) | Red(List[String]) | Denied(String) | Invalid(String) | Full(Limit) | Busy | Unavailable
 pub type Moved: codec + send = Moved | Current
 pub type MoveRefused: codec + send = Unpublished | Unsettled(Bytes) | Failed(String) | Gone | Denied | Full(Limit) | Busy | Unavailable
 
@@ -2514,8 +2517,12 @@ pub fn upgrade(p: Places, key: Bytes, fates: Fates) -> Result[Moved, MoveRefused
 ```
 
 A `Template` is the 32-byte hash of an admitted recipe, the value a fixed line writes as
-its `template`. `Fates` is the fates value of a deploy (RUNNER-SPEC §14.6 "The
-activation fate"). `Limit` gains
+its `template`, and a program gets one only from `publish`. `Tree` is `launcher.Tree`
+without its `dirs` and required entries, and `TreeFile` is the launcher's own file type.
+`Uncompiled` and `Red` carry the launcher's report of a refused check and of a red gate,
+as its admission `Failure` does. `Fates` is the fates value of a deploy (RUNNER-SPEC §14.6
+"The activation fate"), declared in core's `places` module so that a Hub names it without
+the runner. `Limit` gains
 `Templates(u32)`, `SourceBytes(u64)`, `ImageBytes(u64)`, `Memory(u64)`, `BuildMemory(u64)`, `TenantBytes(u64)`,
 `Cpu`, `Wall` and `Rate`, and `Refused` gains `Unpublished`.
 
@@ -2525,7 +2532,11 @@ narrowed grant, `ensure` registers children on that template, `upgrade` moves a 
 it, and `list` names only the children that run it. `remove` is unchanged. `ensure` and
 `upgrade` through an open grant that is not narrowed answer `Error(Denied)`, and so does
 every operation through `on` of a fixed class's grant. `publish` through a fixed class's
-grant answers `Error(Denied("the class is not open"))`.
+grant answers `Error(Denied("the class is not open"))`. Narrowing twice keeps both
+templates, as `within` keeps both prefixes: through `on` of two different templates,
+`ensure`, `list` and `upgrade` answer `Error(Denied)` without a host effect, and so does
+`upgrade` through a grant with no template. `within` limits the key of `upgrade` as it
+limits `ensure`'s.
 
 **`publish`.** The Hub supplies source and nothing else. It never supplies a recipe, a
 code object, an image or a verdict ("What an untrusted author submits"), and the grant

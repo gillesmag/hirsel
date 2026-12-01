@@ -98,7 +98,7 @@ fn assembled_tree(h: Host, incarnation: u64, m: launcher.Manifest) -> Result[Byt
     String)] waits {
     let read_handle = result.unwrap(store.reader(h.db, 0u64))
     let s = store.snapshot(h.db)
-    let mut files: List[launcher.SourceFile] = list.new()
+    let mut files: List[places.TreeFile] = list.new()
     for f in m.files {
         let mut content: Bytes = list.new()
         if f.len > 0u64 {
@@ -116,7 +116,7 @@ fn assembled_tree(h: Host, incarnation: u64, m: launcher.Manifest) -> Result[Byt
             string.push(mut why, " does not match its digest")
             return Error((InvalidClass, take why))
         }
-        list.push(mut files, launcher.SourceFile(path: string.from(f.path), content: take content))
+        list.push(mut files, places.TreeFile(path: string.from(f.path), content: take content))
     }
     let tree = launcher.Tree(package: string.from(m.package), grants: clone(m.grants), dirs: clone(
         m.dirs), files: take files, required_entries: clone(m.required_entries))

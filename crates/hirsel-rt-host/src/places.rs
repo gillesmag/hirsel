@@ -1,12 +1,14 @@
 //! The `places` service client (CAP-4, CAP-5, CAP-7): one `HIRSEL_PLACES` stream
 //! per run, its root and narrowed `Places` designations, and the run's `Seed`.
 //!
-//! A request frame is `u64 len ‖ request ‖ param ‖ scope`: `param` is the position of
-//! the Hub's `Places` entry parameter, which names the class, and the scope is `u64 n`
-//! then `n` length-prefixed key prefixes, which the server applies to `list`. A reply frame is
-//! `u64 len ‖ tag u8 ‖ payload`. All words are little-endian. A designation refuses a
-//! key outside its prefixes, and `remove` when it is ensure-only, with `Denied`
-//! before any frame is written.
+//! A request frame is `u64 len ‖ request ‖ param ‖ scope ‖ template`: `param` is the
+//! position of the Hub's `Places` entry parameter, which names the class, the scope is
+//! `u64 n` then `n` length-prefixed key prefixes, which the server applies to `list`, and
+//! the template is `u64 n` (0 or 1) then that many length-prefixed template hashes, the
+//! template `places.on` narrowed to. A reply frame is `u64 len ‖ tag u8 ‖ payload`. All
+//! words are little-endian. A designation refuses with `Denied` before any frame is
+//! written: a key outside its prefixes, `remove` when it is ensure-only, `upgrade` with no
+//! template, and `ensure`, `list` and `upgrade` when narrowed to two different templates.
 use crate::{entry, host_file};
 use hirsel_rt_kernel::{
     Context,
@@ -23,11 +25,19 @@ use std::{
 const OK: u8 = 0;
 const DENIED: u64 = 4;
 const UNAVAILABLE: u8 = 5;
+/// The last answer tag, `Failed`.
+const LAST_TAG: u8 = 12;
 /// The largest reply frame the client reads; a longer one breaks the stream.
 const REPLY_LIMIT: u64 = 1 << 26;
 const ENSURE: u8 = 1;
 const REMOVE: u8 = 2;
+const LIST: u8 = 3;
 const SEED: u8 = 4;
+const UPGRADE: u8 = 6;
+/// `narrow`'s `how`: keep a key prefix, drop `remove`, or keep one template.
+const NARROW_PREFIX: u64 = 0;
+const NARROW_REMOVE: u64 = 1;
+const NARROW_TEMPLATE: u64 = 2;
 
 type Answer = (u8, Vec<u8>);
 
@@ -86,19 +96,20 @@ fn exchange(stream: &mut UnixStream, frame: &[u8]) -> std::io::Result<Answer> {
     let mut reply = vec![0; len as usize];
     stream.read_exact(&mut reply)?;
     let tag = reply.remove(0);
-    if tag > UNAVAILABLE {
+    if tag > LAST_TAG {
         return Err(std::io::ErrorKind::InvalidData.into());
     }
     Ok((tag, reply))
 }
 
-/// A `Places` grant: the service, whether `remove` is kept, and every prefix a
-/// key must start with.
+/// A `Places` grant: the service, whether `remove` is kept, every prefix a key must
+/// start with, and every template it was narrowed to.
 pub(crate) struct Designation {
     service: Arc<Service>,
     param: u64,
     removes: bool,
     prefixes: Vec<Vec<u8>>,
+    templates: Vec<Vec<u8>>,
 }
 
 impl Designation {
@@ -106,15 +117,25 @@ impl Designation {
         std::ptr::from_ref(self) as u64
     }
 
+    /// The one template every narrowing named: `Some(None)` when there was none, and None
+    /// when two named different templates, so that no template is left.
+    fn template(&self) -> Option<Option<&[u8]>> {
+        match self.templates.split_first() {
+            None => Some(None),
+            Some((first, rest)) => rest
+                .iter()
+                .all(|t| t == first)
+                .then_some(Some(first.as_slice())),
+        }
+    }
+
     fn admits(&self, request: &[u8]) -> bool {
+        let keyed = |key: &[u8]| self.prefixes.iter().all(|p| key.starts_with(p));
         match request.first() {
-            Some(&ENSURE) | Some(&REMOVE) => {
-                if request[0] == REMOVE && !self.removes {
-                    return false;
-                }
-                let key = field(request, 1);
-                self.prefixes.iter().all(|p| key.starts_with(p))
-            }
+            Some(&ENSURE) => self.template().is_some() && keyed(field(request, 1)),
+            Some(&REMOVE) => self.removes && keyed(field(request, 1)),
+            Some(&LIST) => self.template().is_some(),
+            Some(&UPGRADE) => matches!(self.template(), Some(Some(_))) && keyed(field(request, 1)),
             _ => true,
         }
     }
@@ -127,12 +148,26 @@ impl Designation {
             frame.extend_from_slice(&(prefix.len() as u64).to_le_bytes());
             frame.extend_from_slice(prefix);
         }
+        // Any template tells the server the grant is narrowed. A call that two different
+        // templates leave nothing to act on never gets here, and `remove` and `publish`
+        // ignore which template it is.
+        let template = self.templates.first();
+        frame.extend_from_slice(&u64::from(template.is_some()).to_le_bytes());
+        if let Some(t) = template {
+            frame.extend_from_slice(&(t.len() as u64).to_le_bytes());
+            frame.extend_from_slice(t);
+        }
         frame
     }
 
     fn charge(&self) -> u64 {
-        let bytes: u64 = self.prefixes.iter().map(|p| 24 + p.len() as u64).sum();
-        (64 + bytes + 7) & !7
+        let bytes: u64 = self
+            .prefixes
+            .iter()
+            .chain(&self.templates)
+            .map(|p| 24 + p.len() as u64)
+            .sum();
+        (88 + bytes + 7) & !7
     }
 }
 
@@ -236,6 +271,7 @@ impl Binding {
                         param,
                         removes: true,
                         prefixes: Vec::new(),
+                        templates: Vec::new(),
                     })
                 })
                 .collect()
@@ -375,30 +411,40 @@ pub unsafe extern "C" fn hirsel_core_places_call(
     }
 }
 
-/// A narrower designation of `grant`; no host effect.
+/// A narrower designation of `grant`; no host effect. `how` keeps the key prefix `with`
+/// (0), drops `remove` (1) or keeps the template whose hash is `with` (2).
 ///
 /// # Safety
-/// `grant` is a live Places. `prefix` borrows a live Bytes carrier for the call.
+/// `grant` is a live Places. `with` borrows a live Bytes carrier for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_places_narrow(
     context: *mut Context,
     grant: u64,
-    prefix: *const hirsel_rt_kernel::process::View,
-    drop_remove: u64,
+    with: *const hirsel_rt_kernel::process::View,
+    how: u64,
     _site: u64,
 ) -> Outcome {
     unsafe {
         let parent = designation(context, grant);
-        let prefix = *prefix;
+        let with = *with;
+        let with = if with.len == 0 {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(with.data, with.len).to_vec()
+        };
         let mut prefixes = parent.prefixes.clone();
-        if prefix.len != 0 {
-            prefixes.push(std::slice::from_raw_parts(prefix.data, prefix.len).to_vec());
+        let mut templates = parent.templates.clone();
+        match how {
+            NARROW_PREFIX if !with.is_empty() => prefixes.push(with),
+            NARROW_TEMPLATE => templates.push(with),
+            _ => {}
         }
         let narrowed = Box::new(Designation {
             service: parent.service.clone(),
             param: parent.param,
-            removes: parent.removes && drop_remove == 0,
+            removes: parent.removes && how != NARROW_REMOVE,
             prefixes,
+            templates,
         });
         let charge = narrowed.charge();
         let payer = (*context).current.payer();

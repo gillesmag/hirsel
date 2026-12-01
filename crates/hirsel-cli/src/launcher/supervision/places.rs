@@ -136,7 +136,11 @@ fn request_param(body: &[u8]) -> Option<Option<u64>> {
             field(&mut at)?;
             field(&mut at)?;
         }
-        2 => field(&mut at)?,
+        2 | 5 => field(&mut at)?,
+        6 => {
+            field(&mut at)?;
+            field(&mut at)?;
+        }
         3 => {
             match body.get(at)? {
                 0 => at += 1,

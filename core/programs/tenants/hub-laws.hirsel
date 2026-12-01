@@ -68,6 +68,58 @@ fn a_places_narrowed_to_one_tenant_is_denied_the_keys_of_another(p: places.Place
     require(registered(p) == expected, "the class does not hold exactly the two children")
 }
 
+// The shape of a `places.Template`, to name one the harness never published.
+type Hash: codec {
+    hash: Bytes
+}
+
+/// bug: a call through `places.on` reaches a fixed class's catalog and registers or removes a child, or `publish` on a fixed class compiles or answers another refusal.
+/// oracle: launch.md "Open classes", by hand: on a fixed class's grant `publish` answers `Denied("the class is not open")` and every operation through `on` answers `Denied`.
+@test
+fn a_fixed_class_refuses_every_open_class_operation(p: places.Places) -> Result[(), String] waits {
+    let tree = places.Tree(package: ".", grants: list.new(), files: list.new())
+    let closed = match places.publish(p, tree) {
+        Error(Denied(why)) => why == "the class is not open",
+        _ => false
+    }
+    require(closed, "publish on a fixed class was not Denied as not open")?
+    let mut image: Bytes = list.new()
+    let shape: std.codec.Codec[Hash] = std.codec.of()
+    let _ = std.codec.encode(shape, mut image, Hash(hash: b"0123456789abcdef0123456789abcdef"))
+    let as_template: std.codec.Codec[places.Template] = std.codec.of()
+    let Ok(template) = std.codec.decode(as_template, image) else {
+        fail("a template could not be named")
+    }
+    let on = places.on(p, template)
+    let key = child_key(b"t", b"s", 1)
+    let refused_ensure = match places.ensure(on, key, b"seed") {
+        Error(Denied) => true,
+        _ => false
+    }
+    require(refused_ensure, "ensure through `on` of a fixed class was not Denied")?
+    let listed = match places.list(on, None, 64) {
+        Error(Denied) => true,
+        _ => false
+    }
+    require(listed, "list through `on` of a fixed class was not Denied")?
+    let moved = match places.upgrade(on, key, places.Fates(all: None, entries: list.new())) {
+        Error(Denied) => true,
+        _ => false
+    }
+    require(moved, "upgrade through `on` of a fixed class was not Denied")?
+    let made = match places.ensure(p, key, b"seed") {
+        Ok(Created(_)) => true,
+        _ => false
+    }
+    require(made, "the wide grant did not create the child")?
+    let refused_remove = match places.remove(on, key) {
+        Error(Denied) => true,
+        _ => false
+    }
+    require(refused_remove, "remove through `on` of a fixed class was not Denied")?
+    require(list.len(registered(p)) == 1, "a call through `on` changed the class")
+}
+
 type Hub: shareable + send {
     triggers: runner.triggers.Tables,
     steps: runner.steps.Tables,
