@@ -504,7 +504,15 @@ window:
   (PKCS#8 P-256) and `cert.der`, and the Fleet's assignment key `assign.der` (PKCS#8
   Ed25519) with its 32-byte public key `assign.pub`, all of which the operator supplies.
   Only the controller holds the assignment key, and it refuses to start unless the pair
-  signs and verifies. `DIR/fleet.sock` is the operator socket, open to the
+  signs and verifies. The [`fleet.bucket.*`](../operator-settings.md#fleet-bucket-endpoint)
+  settings name the bucket the Fleet's Places live in: the coordinates come from the
+  process's environment and the secret key from `DIR/identity/bucket.key`, which the
+  operator supplies as it does the other keys. Place P's Store is the prefix
+  `<prefix>place/<P>/` of that bucket, and at start the controller opens one client per
+  Place there, which is all it reads a head with (FLT-2). It refuses to start when a
+  bucket is named and a coordinate or the key is missing. With no bucket named it reads
+  no head, so a deployed Place's row never binds to a Store and every move is refused
+  `NoHead`. `DIR/fleet.sock` is the operator socket, open to the
   owner's UID. Each start commits the next controller incarnation before it opens a link,
   so a receipt from an earlier process is stale. A first start enrolls node N under the
   identity's pin and `--listen`. A later start with another key refuses. The process

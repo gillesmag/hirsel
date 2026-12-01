@@ -5,7 +5,8 @@
 // directory: `store` holds the durable roster, the control table, the delivery table and
 // the controller incarnation, `identity` holds the link identity `key.der` and `cert.der`
 // and the Fleet's assignment key `assign.der` and `assign.pub`, and `fleet.sock` is the
-// operator socket. Each start commits the next controller incarnation before it opens a link, so a
+// operator socket. `identity/bucket.key` is the secret key of the Fleet's bucket when the
+// `fleet.bucket.*` settings name one. Each start commits the next controller incarnation before it opens a link, so a
 // receipt an earlier process issued never names the process that answers now.
 //
 // `ask` is `hirsel fleet status`, `drain`, `deploy` and `invite`. Every exchange is one
@@ -132,8 +133,38 @@ fn read_signer(d: Dir, r: Random) -> Option[live.Signer] waits {
     live.signer(take key, take public, r)
 }
 
-pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args,
-    err: Stderr) -> Result[(), Exit] waits {
+fn setting(vars: Env, name: String) -> Option[String] {
+    match env.get(vars, name) {
+        Ok(Some(text)) if string.byte_len(text) != 0u64 => Some(string.from(text)),
+        _ => None,
+    }
+}
+
+// The `fleet.bucket.*` settings as this process was given them: the coordinates from its
+// environment and the secret key from `bucket.key` in `keys` (`STATE/identity`).
+fn bucket_settings(vars: Env, keys: Dir) -> live.BucketSettings waits {
+    let mut raw: Bytes = list.new()
+    let _ = std.file.read(keys, mut raw, "bucket.key")
+    while list.len(raw) != 0u64 && (raw[list.len(raw) - 1u64] == 10u8 || raw[list.len(raw) -
+        1u64] == 13u8) {
+        let _ = list.pop(mut raw)
+    }
+    let key = if list.len(raw) == 0u64 {
+        None
+    } else {
+        match secret.seal(take raw, "kdf") {
+            Ok(take sealed) => Some(take sealed),
+            Error(_) => None,
+        }
+    }
+    live.BucketSettings(endpoint: setting(vars, "HIRSEL_FLEET_BUCKET_ENDPOINT"),
+        aws_region: setting(vars, "HIRSEL_FLEET_BUCKET_REGION"), name: setting(vars,
+        "HIRSEL_FLEET_BUCKET_NAME"), prefix: setting(vars, "HIRSEL_FLEET_BUCKET_PREFIX"),
+        access: setting(vars, "HIRSEL_FLEET_BUCKET_ACCESS"), key: take key)
+}
+
+pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args, err: Stderr,
+    vars: Env) -> Result[(), Exit] waits {
     let (Some(node_text), Some(listen_text)) = (args.get(argv, 0u64), args.get(argv, 1u64)) else {
         return Error(refuse(err, "control", "expected NODE and LISTEN", 64u8))
     }
@@ -150,6 +181,15 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
     let Ok(pin) = host_links.identity_pin(identity) else {
         return Error(refuse(err, "control", "STATE/identity/cert.der has no usable public key",
             66u8))
+    }
+    let places = match live.fleet_bucket(n, bucket_settings(vars, keys)) {
+        Ok(take found) => take found,
+        Error(name) => {
+            let mut why = string.from("Missing(\"")
+            string.push(mut why, name)
+            string.push(mut why, "\")")
+            return Error(refuse(err, "control", why, 64u8))
+        },
     }
     let Some(take signer) = read_signer(keys, r) else {
         return Error(refuse(err, "control",
@@ -203,12 +243,18 @@ pub fn main(d: Dir, keys: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: 
         return Error(refuse(err, "control",
             "the roster holds this node under another identity or as revoked", 65u8))
     }
-    let Ok(take opened_control) = live.control_open(db, node, take table,
+    let mut control = match live.control_start(db, node, take table,
         fleet_kernel.move_kernel.Settings(max_outbox: None, max_history: None,
-        barrier_window_ms: None)) else {
-        return Error(refuse(err, "control", "cannot read the control table", 74u8))
+        barrier_window_ms: None), take places, tasks, c, r) {
+        Ok(take started) => take started,
+        Error(NoHead) => {
+            return Error(refuse(err, "control",
+                "cannot start a client for the Fleet's bucket (fleet.bucket.*)", 69u8))
+        },
+        Error(_) => {
+            return Error(refuse(err, "control", "cannot read the control table", 74u8))
+        },
     }
-    let mut control = take opened_control
     let Ok(take opened_deliveries) = live.delivery_open(db, take sent, take signer) else {
         return Error(refuse(err, "control", "cannot read the delivery table", 74u8))
     }

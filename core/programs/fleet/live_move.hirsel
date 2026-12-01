@@ -36,6 +36,73 @@ pub type PlaceBucket {
     sizes: store.Settings
 }
 
+/// The `fleet.bucket.*` settings `hirsel fleet control` reads at start: its environment
+/// gives every field but `key`, which is the file `bucket.key` of `STATE/identity`.
+pub type BucketSettings {
+    /// No default. The S3 endpoint URL of the bucket the Fleet's Places live in, from HIRSEL_FLEET_BUCKET_ENDPOINT. Unset, the Fleet has no bucket: the controller reads no Place's head, every move is refused NoHead, and the other fleet.bucket settings are not read.
+    endpoint: Option[String],
+    /// No default. The bucket's signing region, from HIRSEL_FLEET_BUCKET_REGION. With an endpoint set, omission refuses the start with `Missing("fleet.bucket.aws_region")`.
+    aws_region: Option[String],
+    /// No default. The bucket's name, addressed path-style, from HIRSEL_FLEET_BUCKET_NAME. With an endpoint set, omission refuses the start with `Missing("fleet.bucket.name")`.
+    name: Option[String],
+    /// Defaults to the empty prefix. The Fleet's key prefix in the bucket, from HIRSEL_FLEET_BUCKET_PREFIX. Place P's Store is the prefix `<prefix>place/<P>/`, which the controller reads the Place's head from.
+    prefix: Option[String],
+    /// No default. The access key ID the controller signs head reads with, from HIRSEL_FLEET_BUCKET_ACCESS. With an endpoint set, omission refuses the start with `Missing("fleet.bucket.access")`.
+    access: Option[String],
+    /// No default. The secret access key, read from the file `bucket.key` in the controller's `STATE/identity` and never from the environment or a Fleet link. With an endpoint set, a missing or empty file refuses the start with `Missing("fleet.bucket.key")`.
+    key: Option[Secret],
+}
+
+/// The bucket a Fleet's Places live in, as the `fleet.bucket.*` settings name it
+/// (docs/operator-settings.md). `bucket.prefix` is the Fleet's own prefix.
+pub type FleetBucket {
+    net: Net,
+    bucket: std.object.Bucket,
+    access: String,
+    key: Secret
+}
+
+/// The Fleet's bucket as `settings` name it. `Ok(None)` with no endpoint; otherwise the
+/// error is the name of the first setting that is missing.
+pub fn fleet_bucket(net: Net, take settings: BucketSettings) -> Result[Option[FleetBucket],
+    String] {
+    let BucketSettings(endpoint: take endpoint, aws_region: take aws_region, name: take name,
+        prefix: take prefix, access: take access, key: take key) = take settings
+    let Some(take at) = take endpoint else {
+        return Ok(None)
+    }
+    let Some(take signing) = take aws_region else {
+        return Error("fleet.bucket.aws_region")
+    }
+    let Some(take bucket) = take name else {
+        return Error("fleet.bucket.name")
+    }
+    let Some(take id) = take access else {
+        return Error("fleet.bucket.access")
+    }
+    let Some(take sealed) = take key else {
+        return Error("fleet.bucket.key")
+    }
+    let root = match take prefix {
+        Some(take text) => take text,
+        None => string.from(""),
+    }
+    Ok(Some(FleetBucket(net: net, bucket: std.object.Bucket(endpoint: take at,
+        aws_region: take signing, bucket: take bucket, prefix: take root, style: Path),
+        access: take id, key: take sealed)))
+}
+
+/// Where Place `place` of a Fleet in `root` keeps its Store: the prefix
+/// `<root prefix>place/<place>/` (fleet.md FLT-4 "The controller process").
+pub fn place_store(root: std.object.Bucket, place: u64) -> std.object.Bucket {
+    let mut prefix = string.from(root.prefix)
+    string.push(mut prefix, "place/")
+    string.push_u64(mut prefix, place)
+    string.push(mut prefix, "/")
+    std.object.Bucket(endpoint: clone(root.endpoint), aws_region: clone(root.aws_region),
+        bucket: clone(root.bucket), prefix: take prefix, style: root.style)
+}
+
 // A Place this host serves: the writer it opened and the head pair that open installed.
 type Held {
     db: store.Db,

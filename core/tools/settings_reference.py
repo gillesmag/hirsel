@@ -25,6 +25,7 @@ PROBE = """pub fn main(out: Stdout) -> Result[(), Exit] waits {
 DECLARATIONS = (
     "core/programs/dtls/admit.hirsel", "core/programs/dtls/endpoint.hirsel", "core/programs/dtls/records.hirsel",
     "core/programs/fleet/compute_links.hirsel", "core/programs/fleet/links.hirsel",
+    "core/programs/fleet/live_move.hirsel",
     "core/programs/fleet_kernel/types.hirsel", "core/programs/moq/settings.hirsel",
     "core/programs/platform/local-shards.hirsel", "core/programs/platform/local.hirsel",
     "core/programs/quic/admission.hirsel", "core/programs/quic/connection.hirsel", "core/programs/quic/mtu.hirsel",
@@ -405,6 +406,8 @@ def transport_references():
          "at relay creation"),
         ("core/programs/fleet/links.hirsel", "TransportSettings", "host.fleet.transport", "Fleet",
          "when opening host links"),
+        ("core/programs/fleet/live_move.hirsel", "BucketSettings", "fleet.bucket",
+         "The Fleet controller", "at start"),
         ("core/programs/fleet/compute_links.hirsel", "ComputeTransportSettings",
          "host.compute.transport", "Compute", "when opening host links"),
         ("core/programs/telemetry/settings.hirsel", "Settings", "host.telemetry",

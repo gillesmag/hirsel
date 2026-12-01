@@ -69,13 +69,16 @@ fn move_cluster(network: Net, clock: Clock, random: Random, tasks: Tasks) -> Mov
     move_cluster_offering(network, clock, random, tasks, live.PLACES)
 }
 
-// Place `place` is the Store under prefix `p<place>/` of the loopback bucket.
+// The loopback bucket, with the Fleet's Places at its root.
+fn fleet_root(take endpoint: String) -> std.object.Bucket {
+    std.object.Bucket(endpoint: take endpoint, aws_region: "us-east-1", bucket: "fleet-move",
+        prefix: "", style: Path)
+}
+
+// Place `place` is the Store `live.place_store` names in the loopback bucket.
 fn place_bucket(network: Net, port: u16, key: Secret, place: u64) -> live.PlaceBucket {
     let mut endpoint = string.from("http://127.0.0.1:")
     string.push_u64(mut endpoint, int.widen(port))
-    let mut prefix = string.from("p")
-    string.push_u64(mut prefix, place)
-    string.push(mut prefix, "/")
     let mut sizes = store.default_settings()
     sizes.resident_limit = Some(1048576)
     sizes.checkpoint_bytes = Some(65536)
@@ -83,8 +86,7 @@ fn place_bucket(network: Net, port: u16, key: Secret, place: u64) -> live.PlaceB
     sizes.group_bytes = Some(65536)
     sizes.group_commits = Some(1)
     sizes.head_poll_ms = Some(600000)
-    live.PlaceBucket(net: network, bucket: std.object.Bucket(endpoint: take endpoint,
-        aws_region: "us-east-1", bucket: "fleet-move", prefix: take prefix, style: Path),
+    live.PlaceBucket(net: network, bucket: live.place_store(fleet_root(take endpoint), place),
         access: "AKIAFLEETMOVE", key: secret.share(key), lanes: std.object.LaneConfig(
         requested_lanes: 1u64, lane_bytes: 1048576u64), op_ms: 15000, share: 2147483648,
         sizes: take sizes)
@@ -593,6 +595,55 @@ fn fleet_move_deposes_previous_holder(network: Net, clock: Clock, random: Random
     check_acked(mut cl, clock, random, 1, acked)
     if head_of(cl, network, clock, random, 1) != head {
         fail("the refused commit changed the head")
+    }
+    move_done(take cl)
+}
+
+/// bug: The controller process opens its rows with no client for any Place's head, so it never reads a head: no row binds to its Store, and every move of a deployed Place is refused `NoHead`.
+/// oracle: FLT-2 and FLT-4 "The controller process". The controller is the one `live.control_start` returns for a Fleet whose bucket settings name the loopback bucket's root, as `hirsel fleet control` builds it, and the law attaches no client. Place 1 is group `a`, deployed to node 1 over the genesis head worker 1 wrote at `place/1/`. `request_move(1, 2)` is then answered with a permit attempt, and once it settles the bucket's head for place 1 is epoch 2, its origin that attempt under class `Permit`, and its pair the one worker 2 holds.
+@test
+fn fleet_move_under_started_controller(network: Net, clock: Clock, random: Random, tasks: Tasks) ->
+    Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let mut endpoint = string.from("http://127.0.0.1:")
+    string.push_u64(mut endpoint, int.widen(cl.port))
+    cl.control = result.unwrap(live.control_start(cl.db, 0, clone(cl.control.table),
+        fleet_kernel.move_kernel.Settings(max_outbox: None, max_history: None,
+        barrier_window_ms: None), Some(live.FleetBucket(net: network, bucket: fleet_root(
+        take endpoint), access: "AKIAFLEETMOVE", key: secret.share(cl.key))), tasks, clock, random))
+    let reported = host.mono_ns(clock)
+    while cl.control.witness[fleet_kernel.advisory.roster_slot(1)] == None ||
+        cl.control.witness[fleet_kernel.advisory.roster_slot(2)] == None {
+        move_step(mut cl, clock, random)
+        check_time(clock, reported, "workers did not report their slots")
+    }
+    cl.host2 = Some(fleet_host(clock, random, 2, 7, "a"))
+    let cfg = lease_directory.DirectoryConfig(partition_id: 1, drift_ppm: 200,
+        default_lease_ns: 50000000, max_lease_cap_ns: 60000000000, first_renew_ns: 50000000,
+        wait_unit: Nanoseconds)
+    let _ = result.unwrap(live.worker_genesis(mut cl.w1, clock, random, 1, cfg, 0u64, 999u64))
+    cl.answer1 = Some(Taken)
+    if live.deploy(mut cl.control, mut cl.deliveries, mut cl.db, cl.root.hub, 1, Some(1), "a") !=
+        Ok((1, 6)) {
+        fail("fixture: the controller did not deploy the Place to node 1")
+    }
+    let attempt = match live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 2) {
+        Ok(permit) => permit,
+        Error(NoHead) => fail("the started controller refused the move NoHead"),
+        Error(_) => fail("the started controller refused the move"),
+    }
+    let start = host.mono_ns(clock)
+    while routed(cl, 1) != (2, 2) || !live.settled(cl.control, 1) {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "the move did not settle from the head")
+    }
+    let head = head_of(cl, network, clock, random, 1)
+    let Some(origin) = head.origin else {
+        fail("the moved head has no origin")
+    }
+    if head.pair.epoch != 2 || origin.attempt != attempt || origin.class != Permit || Some(
+        head.pair) != live.holding(cl.w2, 1) {
+        fail("the move did not install the permit on the Place's head")
     }
     move_done(take cl)
 }

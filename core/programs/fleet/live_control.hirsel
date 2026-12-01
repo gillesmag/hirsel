@@ -152,6 +152,27 @@ pub fn control_attach(mut c: Control, place: u64, take client: std.object.Client
     Ok(())
 }
 
+/// The controller a `hirsel fleet control` process runs: the rows `control_open` loads
+/// and, on a Fleet whose Places live in `on`, the client that reads each Place's head
+/// (fleet.md FLT-2). With no bucket no Place has a client, and a move is refused `NoHead`.
+pub fn control_start(db: store.Db, me: u64, take table: store.Table[u64, PlaceRow],
+    settings: fleet_kernel.move_kernel.Settings, take on: Option[FleetBucket], tasks: Tasks,
+    clock: Clock, random: Random) -> Result[Control, MoveError] waits {
+    let mut c = control_open(db, me, take table, settings)?
+    let Some(take at) = take on else {
+        return Ok(take c)
+    }
+    for place in 1u64 .. PLACES + 1 {
+        let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), HEAD_OP_MS)
+        let client = std.object.start(at.net, tasks, place_store(at.bucket, place),
+            std.cred.from_secret(clone(at.access), secret.share(at.key), ""), None, System, clock,
+            random, std.object.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
+            deadline) ?=> |_| NoHead
+        control_attach(mut c, place, take client)?
+    }
+    Ok(take c)
+}
+
 fn save(mut c: Control, mut db: store.Db, i: u64, take row: PlaceRow) -> Result[(),
     MoveError] waits {
     let ran = store.run(mut db, None, (store.copy_env(c.table), i + 1, store.copy_env(row)), fn(
