@@ -34,7 +34,7 @@ fn forward_latched_journal(take inputs: FixtureJournalForward) waits {
     // Unbounded: serves until its channel closes.
     while let Ok(take message) = channel.receive(inputs.from) forever {
         if !saw_group {
-            if let Group(_, _, _, frames, _, _) = message {
+            if let Group(_, _, _, frames) = message {
                 result.unwrap(channel.send(inputs.submitted, frames))
                 let _ = channel.receive(inputs.release)
                 saw_group = true

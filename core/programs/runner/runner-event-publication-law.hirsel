@@ -132,8 +132,7 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
     serial: bool) -> Result[List[Bytes], String] waits {
     let mut path = string.with_capacity(64u64)
     let dir = result.unwrap(std.dir.create_temp(d, mut path))
-    let mut disk_settings = store.default_settings()
-    disk_settings.diagnostic = Some(store.DiagnosticSettings(journal_timing: Some(true)))
+    let disk_settings = store.default_settings()
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, store.writer_opening(Directory,
         134217728u64, disk_settings)))
     let handles = result.unwrap(install_subs_data(mut db))
@@ -233,7 +232,6 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
         result.unwrap(std.dir.remove_all(d, path))
         return Ok(list.new())
     }
-    let before = option.unwrap(result.unwrap(store.journal_stats(hd.db)))
     let store.FixtureSyncLatch(submitted: take submitted, release: take release,
         forwarder: take forwarding) = store.fixture_hold_group(mut hd.db, tasks)
     let observing = task.spawn(tasks, bytes 65536u64, BoardObservation(first_frames: if serial {
@@ -257,11 +255,6 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
     board_local(mut hd, mut peer, clock, identity, writer_key, 22u64, 0u64)?
     result.unwrap(gate(mut hd))
     let (take recorded, take released) = result.unwrap(task.join(take observing))
-    let after = option.unwrap(result.unwrap(store.journal_stats(hd.db)))
-    if (!serial && after.frames_per_group[2u64] != before.frames_per_group[2u64] + 1u64) ||
-        after.frames != before.frames + 3u64 {
-        return Error("Directory worker did not sync all three frames in one group")
-    }
     if let Ok(_) = channel.try_receive(recorded) {
         return Error("socket wrote while publisher held")
     }

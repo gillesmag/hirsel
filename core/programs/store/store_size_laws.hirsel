@@ -450,9 +450,6 @@ fn store_settings_removed_keys_refuse() -> Result[(), ()] {
         b"store.Settings(checkpoint_task_bytes: Some(65536), checkpoint_bytes: Some(65536))",
         b"store.Settings(retain: Some(2))", b"store.Settings(target_ms: Some(1))",
         b"store.Settings(target_ms: Some(1), scrub: Some(ScrubSettings(target_ms: Some(1))))",
-        b"store.Settings(journal_timing: Some(false))",
-        b"store.Settings(journal_timing: Some(false), diagnostic: Some(DiagnosticSettings(journal_timing: Some(false))))",
-        b"store.Settings(diagnostic: Some(DiagnosticSettings(journal_timing: Some(1))))",
         b"store.Settings(retained_checkpoints: Some(2), retain: Some(2))"] {
         match read_settings(source, budget) {
             Error(std.data.Report(outcome: Invalid, ..)) => (),
@@ -646,9 +643,7 @@ fn store_setting_refusals() -> Result[(), ()] {
         }
     }
     for (source, key) in[(b"store.Settings(scrub: Some(ScrubSettings(round_history: Some(0))))",
-        "store.scrub.round_history"), (
-        b"store.Settings(diagnostic: Some(DiagnosticSettings(journal_timing: Some(false))))",
-        "store.diagnostic.journal_timing")] {
+        "store.scrub.round_history")] {
         let input = result.unwrap(read_settings(source, budget))
         if invalid_store_setting(memory_kind, input) != Some(clone(key)) || invalid_store_setting(
             bucket_kind, input) != Some(clone(key)) || invalid_store_setting(Directory, input) !=

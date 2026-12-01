@@ -124,7 +124,6 @@ KEYED_REPLAY_CASES = {
         "test_upkeep_rest_at_max_store_time",
     ),
     "store": (
-        "journal_timing_observation",
         "claim_expires_from_its_reply",
         "dropped_claim_time_survives_reopen_before_sweep",
     ),
@@ -191,12 +190,6 @@ def check_keyed_clock(test):
         end = lines.index("mono 0 37472", begin + 1)
         if "read_at" in lines[begin:end] or "read_at" not in lines[end:]:
             raise RuntimeError(f"{name} expected zero idle reads and a subsequent manual read")
-    elif name == "journal_timing_observation":
-        # One managed group is sealed by its ticket wait. With immediate END
-        # cadence the only monotonic reads here are submit, durable and wait.
-        measured = [clock for kind, clock, value in events if kind == "mono" and value == 3747]
-        if measured != [1] * 4:
-            raise RuntimeError(f"{name} measurement reads {measured}, expected four on clock 1")
     elif name in STORE_WALL_READS:
         expect_wall_reads(name, events, STORE_WALL_READS[name])
     elif name == "keyed_http_webhook_history":

@@ -5,8 +5,6 @@ pub opaque type GroupHead {
     spare: core.Cell[Option[Bytes]],
     returned: Receiver[Bytes],
     max_bytes: u64,
-    clock: Clock,
-    sample: fn(Clock) -> u64,
     mark: core.Cell[GroupMark]
 }
 
@@ -27,25 +25,15 @@ pub fn group_storage(reserve: u64) -> u64 {
         bytes[GroupMark]))
 }
 
-pub fn group_head(group_bytes: u32, header: Bytes, clock: Clock, timing: bool,
-    take returned: Receiver[Bytes]) -> GroupHead {
+pub fn group_head(group_bytes: u32, header: Bytes, take returned: Receiver[Bytes]) -> GroupHead {
     let limit = group_payload(int.widen(group_bytes))
     let room = journal_group_room(limit)
     let (take first, take spare) = bytebuf.file_pair(room)
     let mut active = take first
     list.append(mut active, header)
-    let sample: fn(Clock) -> u64 = if timing {
-        host.mono_ns
-    } else {
-        unmeasured
-    }
     GroupHead(active: cell.new(take active), spare: cell.new(Some(take spare)),
-        returned: take returned, max_bytes: limit, clock, sample, mark: cell.new(GroupMark(
-        frames: 0, prefix: int.truncate(list.len(header)), size: 0, last_frame: 0)))
-}
-
-fn unmeasured(_clock: Clock) -> u64 {
-    0
+        returned: take returned, max_bytes: limit, mark: cell.new(GroupMark(frames: 0,
+        prefix: int.truncate(list.len(header)), size: 0, last_frame: 0)))
 }
 
 fn acquire_spare(group: GroupHead, wait: bool) -> Result[Option[Bytes], types.Failure] waits {
@@ -65,13 +53,13 @@ fn acquire_spare(group: GroupHead, wait: bool) -> Result[Option[Bytes], types.Fa
     }
 }
 
-pub fn seal_group(group: GroupHead, sender: Sender[DirJournalMsg], wait: bool,
-    reason: GroupClose) -> Result[(), types.Failure] waits {
-    seal_group_keep(group, sender, wait, 0, reason)
+pub fn seal_group(group: GroupHead, sender: Sender[DirJournalMsg], wait: bool) -> Result[(),
+    types.Failure] waits {
+    seal_group_keep(group, sender, wait, 0)
 }
 
-pub fn seal_group_keep(group: GroupHead, sender: Sender[DirJournalMsg], wait: bool, draft: u64,
-    reason: GroupClose) -> Result[(), types.Failure] waits {
+pub fn seal_group_keep(group: GroupHead, sender: Sender[DirJournalMsg], wait: bool, draft: u64) ->
+    Result[(), types.Failure] waits {
     let mark = cell.get(group.mark)
     if mark.frames == 0 {
         return Ok(())
@@ -88,8 +76,7 @@ pub fn seal_group_keep(group: GroupHead, sender: Sender[DirJournalMsg], wait: bo
     cell.set(group.active, take next)
     cell.set(group.mark, GroupMark(frames: 0, prefix: int.truncate(used % 4096), size: 0,
         last_frame: mark.last_frame))
-    match channel.send(sender, Group(take sealed, mark.last_frame, mark.size, mark.frames, reason,
-        (group.sample)(group.clock))) {
+    match channel.send(sender, Group(take sealed, mark.last_frame, mark.size, mark.frames)) {
         Ok(()) => Ok(()),
         Error(_) => Error(Poisoned(Closed)),
     }
@@ -133,7 +120,7 @@ pub fn append_frame(group: GroupHead, sender: Sender[DirJournalMsg], take raw: B
     number: u64) -> Result[(), types.Failure] waits {
     let size = list.len(raw)
     if cell.get(group.mark).size + size > group.max_bytes {
-        seal_group(group, sender, true, Size)?
+        seal_group(group, sender, true)?
     }
     if size > group.max_bytes {
         // The worker writes an oversized frame in aligned pieces and acks the last.
@@ -150,8 +137,7 @@ pub fn append_frame(group: GroupHead, sender: Sender[DirJournalMsg], take raw: B
         cell.set(group.active, take next)
         cell.set(group.mark, GroupMark(frames: 0, prefix: int.truncate(tail), size: 0,
             last_frame: number))
-        return match channel.send(sender, Oversized(take block, take raw, number, (group.sample)(
-            group.clock))) {
+        return match channel.send(sender, Oversized(take block, take raw, number)) {
             Ok(()) => Ok(()),
             Error(_) => Error(Poisoned(Closed)),
         }
@@ -167,7 +153,7 @@ pub fn publish_frame(group: GroupHead, sender: Sender[DirJournalMsg], size: u64,
         last_frame: number)
     cell.set(group.mark, mark)
     if mark.size >= group.max_bytes {
-        seal_group(group, sender, true, Size)?
+        seal_group(group, sender, true)?
     }
     Ok(())
 }

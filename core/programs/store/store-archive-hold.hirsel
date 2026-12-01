@@ -625,8 +625,7 @@ fn open_started(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan,
         creation: take creation, segment: take segment, end_file: take end_file,
         header: take header)
     let directory = failure_result_from_rep(journal.start_directory(tasks, d, c, store,
-        options.group_bytes, cadence_spec, zero_extension, options.journal_timing,
-        options.lock_poll_ns, take start))?
+        options.group_bytes, cadence_spec, zero_extension, options.lock_poll_ns, take start))?
     let archive_hold = manifest.recovered_archive_hold(binding_id, None, archive_prev_first,
         take held_receipts)
     db.disk = Some(DiskState(leases: None, scrub_reader: None, preview: take preview, random: r,

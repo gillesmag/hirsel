@@ -208,12 +208,6 @@ Store binds this `u64` at open. Disk writers. Defaults to 64. Positive. Reads of
 
 Store binds this `u64` at open. Disk writers. Defaults to 10000. Positive. Total deadline, in milliseconds, a scrub round may give its reads of repair sources.
 
-<a id="store-diagnostic-journal-timing"></a>
-
-## `store.diagnostic.journal_timing`
-
-Store binds this `bool` at open. Directory. Defaults to false. True collects group and ticket timing and the frame histogram for this open. False reports the observation as unavailable.
-
 <a id="store-resident-limit"></a>
 
 ## `store.resident_limit`

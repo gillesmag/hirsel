@@ -68,7 +68,7 @@ fn edit_accounting[R](mut state: DiskState, edit: scoped fn(mut journal.QueueAcc
 fn journal_barrier(state: DiskState) waits {
     match state.backend {
         DirBackend(directory) => {
-            let _ = journal.submit_group(directory, true, Boundary)
+            let _ = journal.submit_group(directory, true)
             let _ = channel.send(journal.dir_sender(directory), Barrier)
         },
         ObjectBackend(writer) => {
@@ -160,7 +160,7 @@ fn failed_handoff(mut db: Db) -> Result[(), Error] {
 pub fn submit_journal_group(mut db: Db, wait: bool) -> Result[bool, Error] waits {
     let sealed = match db.disk {
         Some(state) => match state.backend {
-            DirBackend(directory) => match journal.submit_group(directory, wait, EarlySync) {
+            DirBackend(directory) => match journal.submit_group(directory, wait) {
                 Ok(()) => Some(journal.group_sealed(directory)),
                 Error(_) => None
             },
@@ -189,7 +189,7 @@ fn wait_for_frame_room(mut db: Db, frame: Option[format.DraftFrame]) -> Result[(
                         Detached(_) => 0u64
                     }
                     match journal.seal_group_keep(journal.draft_group(directory),
-                        journal.dir_sender(directory), true, keep, Size) {
+                        journal.dir_sender(directory), true, keep) {
                         Ok(()) => false,
                         Error(_) => true,
                     }
@@ -234,8 +234,7 @@ fn durable_groups(mut db: Db, t: Ticket) -> Result[u64, Error] waits {
     if !is_disk(db) || covered(db, t.mark) {
         return Ok(groups)
     }
-    let wait = disk_state(db).options.wait_for_ticket
-    wait(mut db, t.mark, groups)
+    wait_ticket_groups(mut db, t.mark, groups)
 }
 
 fn wait_ticket_groups(mut db: Db, mark: Mark, prior: u64) -> Result[u64, Error] waits {
@@ -246,18 +245,6 @@ fn wait_ticket_groups(mut db: Db, mark: Mark, prior: u64) -> Result[u64, Error] 
         let ack = journal_receive(db)
         journal_ack(mut db, take ack) ?=> durable_latch_error
         groups += 1
-    }
-    Ok(groups)
-}
-
-fn measure_ticket_groups(mut db: Db, mark: Mark, prior: u64) -> Result[u64, Error] waits {
-    let started = host.mono_ns(db.clock)
-    let groups = wait_ticket_groups(mut db, mark, prior)?
-    let elapsed = host.mono_ns(db.clock) - started
-    if let Some(mut state) = db.disk {
-        if let DirBackend(mut directory) = state.backend {
-            journal.note_ticket_wait(mut directory, elapsed)
-        }
     }
     Ok(groups)
 }

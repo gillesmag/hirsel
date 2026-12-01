@@ -4,7 +4,6 @@ pub type Settings: cross {
     transfer: Option[TransferSettings],
     journal: Option[JournalSettings],
     scrub: Option[ScrubSettings],
-    diagnostic: Option[DiagnosticSettings],
     /// All writers. The planner assigns the largest funded resident allowance, with a 1 MiB floor. An explicit limit must fit the share. Reopen checks the credits of admitted keyed claims against the funded Memory-row allowance (AP15).
     resident_limit: Option[u64],
     /// Directory and Bucket. Defaults to checkpoint_bytes plus the effective frame limit. Both the sum and the uncovered bytes plus outstanding terminal frame credits must fit. Measured in bytes of accepted journal frames.
@@ -150,11 +149,6 @@ const DEFAULT_REPAIR_ROUND_OPS: u64 = 64
 
 const DEFAULT_REPAIR_ROUND_MS: u64 = 10000
 
-pub type DiagnosticSettings: cross {
-    /// Directory. Defaults to false. True collects group and ticket timing and the frame histogram for this open. False reports the observation as unavailable.
-    journal_timing: Option[bool],
-}
-
 const MAX_SCRUB_ROUNDS: u64 = 64
 
 const DEFAULT_BUCKET_CLAIM_MS: u64 = 30000
@@ -176,7 +170,7 @@ const DEFAULT_STREAMS_PER_CALLER: u64 = 256
 const DEFAULT_STREAM_RESIDENT_BYTES: u64 = 4096
 
 pub fn default_settings() -> Settings {
-    Settings(tiered_pager_queue: None, transfer: None, journal: None, scrub: None, diagnostic: None,
+    Settings(tiered_pager_queue: None, transfer: None, journal: None, scrub: None,
         resident_limit: None, journal_limit: None, checkpoint_bytes: None, pack_bytes: None,
         group_bytes: None, group_commits: None, lock_wait_ms: None, cache_bytes: None,
         writer_pin_bytes: None, dirty_bytes: None, pager_task_bytes: None, readers: None,
@@ -269,13 +263,6 @@ fn invalid_repair_setting(kind: Kind, input: Option[ScrubRepairSettings]) -> Opt
     None
 }
 
-fn journal_timing_field(input: Option[DiagnosticSettings]) -> Option[bool] {
-    match input {
-        Some(s) => s.journal_timing,
-        None => None,
-    }
-}
-
 fn invalid_scrub_setting(kind: Kind, s: ScrubSettings) -> Option[String] {
     if let Some(key) = invalid_repair_setting(kind, s.repair) {
         return Some(key)
@@ -366,12 +353,6 @@ fn invalid_store_setting(kind: Kind, o: Settings) -> Option[String] {
     let lifetime = snapshot_fields(o.snapshot)
     if let Some(key) = invalid_scrub_setting(kind, scrub_fields(o.scrub)) {
         return Some(key)
-    }
-    if journal_timing_field(o.diagnostic) != None {
-        match kind {
-            Directory => (),
-            _ => return Some("store.diagnostic.journal_timing"),
-        }
     }
     if let Some(bytes_in_group) = o.group_bytes {
         if bytes_in_group == 0 || bytes_in_group > 4294967295u64 {
@@ -556,11 +537,6 @@ pub fn overlay_settings(instance: Settings, template: Settings) -> Result[Settin
     let scrub = ScrubSettings(target_ms: own.target_ms, min_rate_bps: own.min_rate_bps,
         max_rate_bps: own.max_rate_bps, slice_bytes: own.slice_bytes, round_history: overlay_field(
         own.round_history, base.round_history), repair: overlay_repair(own.repair, base.repair))
-    let diagnostic = match overlay_field(journal_timing_field(instance.diagnostic),
-        journal_timing_field(template.diagnostic)) {
-        Some(on) => Some(DiagnosticSettings(journal_timing: Some(on))),
-        None => None,
-    }
     let j = journal_fields(instance.journal)
     let base_j = journal_fields(template.journal)
     Ok(Settings(
@@ -580,7 +556,6 @@ pub fn overlay_settings(instance: Settings, template: Settings) -> Result[Settin
             (None, None) => None,
             _ => Some(scrub),
         },
-        diagnostic,
         resident_limit: overlay_field(instance.resident_limit, template.resident_limit),
         journal_limit: overlay_field(instance.journal_limit, template.journal_limit),
         checkpoint_bytes: overlay_field(instance.checkpoint_bytes, template.checkpoint_bytes),

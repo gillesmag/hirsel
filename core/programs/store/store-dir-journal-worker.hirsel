@@ -19,7 +19,6 @@ pub type JournalWorker: send {
     returned: Sender[Bytes],
     group_bytes: u32,
     clock: Clock,
-    timing: bool,
     cadence: JournalCadence,
     zero_extension: bool,
     receive: Receiver[DirJournalMsg],
@@ -117,52 +116,8 @@ fn journal_write_aligned(mut segment: HostFile, at: u64, mut buffer: Bytes) -> R
     }
 }
 
-type EndReason = IdleEnd | DeadlineEnd | CapEnd | RotateEnd | CloseEnd
-
-type JournalObservation = SegmentWrite | WindowWrite | EndWrite(EndReason) | DurableGroup(u32,
-    GroupClose, u64) | ReportStats(Sender[JournalStats])
-
-fn collect_journal(mut stats: JournalStats, take event: JournalObservation) {
-    match take event {
-        SegmentWrite => {
-            stats.segment_writes += 1
-        },
-        WindowWrite => {
-            stats.segment_writes += 1
-            stats.window_writes += 1
-        },
-        DurableGroup(frames, reason, elapsed) => record_group(mut stats, frames, reason, elapsed),
-        ReportStats(to) => {
-            let _ = channel.try_send(to, clone(stats))
-        },
-        EndWrite(reason) => {
-            stats.end_writes += 1
-            match reason {
-                IdleEnd => {
-                    stats.end_idle += 1
-                },
-                DeadlineEnd => {
-                    stats.end_deadline += 1
-                },
-                CapEnd => {
-                    stats.end_cap += 1
-                },
-                RotateEnd => {
-                    stats.end_rotate += 1
-                },
-                CloseEnd => {
-                    stats.end_close += 1
-                },
-            }
-        },
-    }
-}
-
-fn ignore_journal(mut _state: (), take _event: JournalObservation) {}
-
-fn journal_write_oversized[S](mut segment: HostFile, block_at: u64, frame: Bytes, mut buffer: Bytes,
-    mut observation: S, record: fn(mut S, take JournalObservation)) -> Result[(),
-    types.Failure] waits {
+fn journal_write_oversized(mut segment: HostFile, block_at: u64, frame: Bytes, mut buffer: Bytes) ->
+    Result[(), types.Failure] waits {
     let room = list.capacity(buffer)
     let mut at = block_at
     let mut consumed = 0u64
@@ -170,9 +125,6 @@ fn journal_write_oversized[S](mut segment: HostFile, block_at: u64, frame: Bytes
         let width = order.min(room - list.len(buffer), list.len(frame) - consumed)
         list.append(mut buffer, list.slice(frame, consumed, consumed + width))
         journal_write_aligned(mut segment, at, mut buffer)?
-        if bytes[S] != 0 {
-            record(mut observation, SegmentWrite)
-        }
         consumed += width
         if consumed < list.len(frame) {
             at += room
@@ -184,23 +136,12 @@ fn journal_write_oversized[S](mut segment: HostFile, block_at: u64, frame: Bytes
 
 pub fn journal_loop(take input: JournalWorker, take scratch: JournalBuffers) -> Result[(),
     types.Failure] waits {
-    if input.timing {
-        return run_observed_worker(take input, take scratch, empty_journal_stats(), collect_journal)
-    }
-    run_observed_worker(take input, take scratch, (), ignore_journal)
-}
-
-// The plain instantiation has zero-sized observation state. bytes[S] is a
-// compile-time constant in each instantiation, including at oversized writes.
-fn run_observed_worker[S](take input: JournalWorker, take scratch: JournalBuffers, take initial: S,
-    record: fn(mut S, take JournalObservation)) -> Result[(), types.Failure] waits {
     let JournalWorker(store: id, seq: initial_seq, segment: take segment, end_file: take end_file,
-        returned: take returned, group_bytes: max_bytes, clock: clock, timing: _,
-        cadence: cadence_spec, zero_extension: zero_extension, receive: take receive,
-        send: take send, ready: _, written: take notices, synced: take synced) = take input
+        returned: take returned, group_bytes: max_bytes, clock: clock, cadence: cadence_spec,
+        zero_extension: zero_extension, receive: take receive, send: take send, ready: _,
+        written: take notices, synced: take synced) = take input
     let result = journal_run(id, initial_seq, take segment, take end_file, returned, max_bytes,
-        clock, cadence_spec, zero_extension, receive, send, notices, synced, take scratch,
-        take initial, record)
+        clock, cadence_spec, zero_extension, receive, send, notices, synced, take scratch)
     if let Error(Io(e)) = result {
         let _ = channel.try_send(notices, WriteFailed(e))
         let _ = channel.send(send, DirBroken(e))
@@ -209,12 +150,11 @@ fn run_observed_worker[S](take input: JournalWorker, take scratch: JournalBuffer
     take result
 }
 
-fn journal_run[S](id: types.StoreKey, initial_seq: u64, take segment: HostFile,
+fn journal_run(id: types.StoreKey, initial_seq: u64, take segment: HostFile,
     take end_file: HostFile, returned: Sender[Bytes], max_bytes: u32, clock: Clock,
     cadence_spec: JournalCadence, zero_extension: bool, receive: Receiver[DirJournalMsg],
     send: Sender[DirAck], notices: Sender[WriteNotice], synced: Sender[()],
-    take scratch: JournalBuffers, take initial: S, record: fn(mut S, take JournalObservation)) ->
-    Result[(), types.Failure] waits {
+    take scratch: JournalBuffers) -> Result[(), types.Failure] waits {
     let mut segment_file = take segment
     let mut end_handle = take end_file
     let mut seq = initial_seq
@@ -240,7 +180,6 @@ fn journal_run[S](id: types.StoreKey, initial_seq: u64, take segment: HostFile,
     // group that large amortizes its own extension, so zero steps wait until
     // the configured count of smaller groups in a row (§3.3a Bulk).
     let mut small_groups = cadence_spec.small_groups
-    let mut observation = take initial
     // Unbounded: the directory journal worker's service loop.
     loop forever {
         let mut next_message: Option[DirJournalMsg] = None
@@ -267,13 +206,6 @@ fn journal_run[S](id: types.StoreKey, initial_seq: u64, take segment: HostFile,
                         journal_write_end(id, seq, end, mut end_handle, mut end_bytes,
                             mut schema_binding)?
                         end_named = end
-                        if bytes[S] != 0 {
-                            record(mut observation, EndWrite(if interval_ns == 0 {
-                                IdleEnd
-                            } else {
-                                DeadlineEnd
-                            }))
-                        }
                     }
                     groups = 0
                     end_due = None
@@ -300,9 +232,6 @@ fn journal_run[S](id: types.StoreKey, initial_seq: u64, take segment: HostFile,
                         let width = order.min(JOURNAL_WINDOW_STEP, journal_align_up(end + target) -
                             window)
                         journal_window_step(mut segment_file, window, width)?
-                        if bytes[S] != 0 {
-                            record(mut observation, WindowWrite)
-                        }
                         window += width
                     },
                     Error(Closed) => break,
@@ -315,9 +244,6 @@ fn journal_run[S](id: types.StoreKey, initial_seq: u64, take segment: HostFile,
                     journal_write_end(id, seq, end, mut end_handle, mut end_bytes,
                         mut schema_binding)?
                     end_named = end
-                    if bytes[S] != 0 {
-                        record(mut observation, EndWrite(IdleEnd))
-                    }
                     groups = 0
                     end_due = None
                 }
@@ -332,26 +258,16 @@ fn journal_run[S](id: types.StoreKey, initial_seq: u64, take segment: HostFile,
         let mut last_frame = 0u64
         let block_at = end - end % 4096
         match take next_message {
-            Some(Group(take raw, number, size, frames, reason, submitted)) => {
+            Some(Group(take raw, number, size, _)) => {
                 let mut buffer = take raw
                 journal_write_aligned(mut segment_file, block_at, mut buffer)?
-                if bytes[S] != 0 {
-                    record(mut observation, SegmentWrite)
-                    record(mut observation, DurableGroup(frames, reason, host.mono_ns(clock) -
-                        submitted))
-                }
                 let _ = channel.try_send(returned, take buffer)
                 group_bytes = size
                 last_frame = number
             },
-            Some(Oversized(take raw, take frame, number, submitted)) => {
+            Some(Oversized(take raw, take frame, number)) => {
                 let mut buffer = take raw
-                journal_write_oversized(mut segment_file, block_at, frame, mut buffer,
-                    mut observation, record)?
-                if bytes[S] != 0 {
-                    record(mut observation, DurableGroup(1u32, Size, host.mono_ns(clock) -
-                        submitted))
-                }
+                journal_write_oversized(mut segment_file, block_at, frame, mut buffer)?
                 let _ = channel.try_send(returned, take buffer)
                 group_bytes = list.len(frame)
                 last_frame = number
@@ -361,11 +277,6 @@ fn journal_run[S](id: types.StoreKey, initial_seq: u64, take segment: HostFile,
             },
             Some(Barrier) => {
                 let _ = channel.try_send(notices, Written)
-            },
-            Some(ReadStats(to)) => {
-                if bytes[S] != 0 {
-                    record(mut observation, ReportStats(take to))
-                }
             },
             None => {
                 closing = true
@@ -403,26 +314,12 @@ fn journal_run[S](id: types.StoreKey, initial_seq: u64, take segment: HostFile,
         if (time_end || closing || rotate_now || load_end) && end != end_named {
             journal_write_end(id, seq, end, mut end_handle, mut end_bytes, mut schema_binding)?
             end_named = end
-            if bytes[S] != 0 {
-                record(mut observation, EndWrite(if load_end {
-                    CapEnd
-                } else if time_end {
-                    DeadlineEnd
-                } else if rotate_now {
-                    RotateEnd
-                } else {
-                    CloseEnd
-                }))
-            }
             groups = 0
             end_due = None
             let target = journal_window_target(end, window_limit)
             if load_end && small_groups >= cadence_spec.small_groups && window - end < target / 2 {
                 let width = order.min(JOURNAL_WINDOW_STEP, journal_align_up(end + target) - window)
                 journal_window_step(mut segment_file, window, width)?
-                if bytes[S] != 0 {
-                    record(mut observation, WindowWrite)
-                }
                 window += width
             }
         }
@@ -440,27 +337,6 @@ fn journal_run[S](id: types.StoreKey, initial_seq: u64, take segment: HostFile,
             manifest.disk_io(host.close(take end_handle))?
             return Ok(())
         }
-    }
-}
-
-fn record_group(mut stats: JournalStats, frames: u32, reason: GroupClose, elapsed: u64) {
-    let count: u64 = int.widen(frames)
-    stats.frames += count
-    stats.frames_per_group[order.min(count, 65u64) - 1] += 1u64
-    stats.group_durable_ns = int.saturating_add(stats.group_durable_ns, elapsed)
-    match reason {
-        Size => {
-            stats.group_size += 1u64
-        },
-        EarlySync => {
-            stats.group_early_sync += 1u64
-        },
-        Immediate => {
-            stats.group_immediate += 1u64
-        },
-        Boundary => {
-            stats.group_boundary += 1u64
-        },
     }
 }
 
