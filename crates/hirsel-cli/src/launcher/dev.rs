@@ -1,6 +1,7 @@
 use super::*;
 use hirsel_core_ids::launch::LAUNCH_IMAGE_ENV;
 use hirsel_launch::places::Harness;
+use ingress::{GROUP_OWNERS, Ingress, Notice};
 use session::{PlaceReady, write_frame};
 use std::io::Seek;
 use std::time::Instant;
@@ -19,8 +20,140 @@ pub(crate) struct DevChild {
     timing: DevTiming,
     child: RunningChild,
     endpoint: Option<Conn>,
-    _front: Option<UnixStream>,
     tape: Option<PathBuf>,
+    /// The Front end of a Place child's stream, held until the ingress has it.
+    front: Option<UnixStream>,
+}
+
+/// What a dev child is started for.
+enum Role<'a> {
+    /// A program that is not a Place inherits the listener as FD 3 with `LISTEN_FDS`.
+    Plain(&'a TcpListener),
+    /// A Place that serves its Front session over the Store at this descriptor.
+    Serving(&'a Path, RawFd),
+    /// A predecessor install over the Store at this descriptor.
+    Install(RawFd),
+}
+
+/// Dev's ingress Execution (docs/spec/launch.md "Ingress rights"). It holds the Front of
+/// the member's serving Place and accepts on a duplicate of the member's listener.
+pub(crate) struct DevIngress {
+    poll: Readiness,
+    ingress: Ingress,
+    _staged: Option<tempfile::TempDir>,
+    /// The attached child's transfer, until the ingress reports that it stopped accepting.
+    held: Option<u64>,
+}
+
+impl DevIngress {
+    /// Start the platform host at `program`, or the one embedded in this executable, as
+    /// the ingress.
+    pub(crate) fn start(program: Option<&Path>, cwd: &Path) -> io::Result<Self> {
+        let (staged, program) = match program {
+            Some(program) => (None, std::path::absolute(program)?),
+            None => match embedded_host::stage()? {
+                Some((directory, program)) => (Some(directory), program),
+                None => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotFound,
+                        "the executable has no embedded platform host",
+                    ));
+                }
+            },
+        };
+        // The host image opens its one Dir grant, `catalog`, before it reads its mode. An
+        // ingress never creates a store in it.
+        let cwd = cwd.join("ingress");
+        std::fs::create_dir_all(cwd.join("catalog"))?;
+        Ok(Self {
+            poll: Readiness::new()?,
+            ingress: Ingress::new(program, cwd),
+            _staged: staged,
+            held: None,
+        })
+    }
+
+    /// One turn of the ingress. Returns whether it was lost and what it reported.
+    fn turn(&mut self, wait: Duration) -> io::Result<(bool, Vec<Notice>)> {
+        let mut events = [ReadyEvent::EMPTY; 8];
+        let wait = self.ingress.timeout().map_or(wait, |due| due.min(wait));
+        let count = self.poll.wait(Some(wait), &mut events)?;
+        let mut notices = Vec::new();
+        let lost = self
+            .ingress
+            .turn(&self.poll, &events[..count], &mut notices)?;
+        let held = self.held.take().filter(|held| {
+            !lost
+                && !notices.iter().any(|notice| {
+                    matches!(notice, Notice::Withdrawn(t) | Notice::Refused(t) | Notice::Ended(t) if t == held)
+                })
+        });
+        self.held = held;
+        Ok((lost, notices))
+    }
+
+    /// Whether the attached child lost its Front since the last turn: the ingress ended,
+    /// and the child's stream ended with it.
+    pub(crate) fn lost(&mut self) -> io::Result<bool> {
+        let attached = self.held.is_some();
+        Ok(self.turn(Duration::ZERO)?.0 && attached)
+    }
+
+    /// Attach `listener` and a child's `front` at `generation`, after the last child's
+    /// group has stopped accepting. `front` stays open here until the ingress answers, so
+    /// an ingress lost on the way is replaced without the Place seeing its stream end.
+    fn attach(
+        &mut self,
+        listener: &TcpListener,
+        front: UnixStream,
+        generation: u64,
+        deadline: Instant,
+        poll: Duration,
+        stopped: &impl Fn() -> bool,
+    ) -> io::Result<Result<(), &'static str>> {
+        let (mut sent, mut withdrawing) = (None, false);
+        while !stopped() && Instant::now() < deadline {
+            let (lost, notices) =
+                self.turn(poll.min(deadline.saturating_duration_since(Instant::now())))?;
+            if lost {
+                (sent, withdrawing) = (None, false);
+            }
+            for notice in notices {
+                match notice {
+                    Notice::Attached(transfer) if sent == Some(transfer) => {
+                        self.held = sent;
+                        return Ok(Ok(()));
+                    }
+                    Notice::Refused(transfer) | Notice::Ended(transfer)
+                        if sent == Some(transfer) =>
+                    {
+                        return Ok(Err("the ingress refused the place's Front"));
+                    }
+                    _ => {}
+                }
+            }
+            if sent.is_some() || !self.ingress.ready() {
+                continue;
+            }
+            match self.held {
+                Some(_) if withdrawing => {}
+                Some(last) => {
+                    self.ingress.withdraw(last);
+                    withdrawing = true;
+                }
+                None => {
+                    sent = Some(self.ingress.attach(
+                        listener,
+                        &front,
+                        generation,
+                        GROUP_OWNERS,
+                        None,
+                    )?);
+                }
+            }
+        }
+        Ok(Err("the ingress did not attach the place's Front"))
+    }
 }
 
 impl DevChild {
@@ -37,6 +170,11 @@ impl DevChild {
             self.child.reap_leader()?;
         }
         Ok(self.child.status)
+    }
+
+    /// Ask the child to stop. Its exit is reported by `exited`.
+    pub(crate) fn stop(&self) {
+        let _ = self.child.signal(libc::SIGTERM);
     }
 }
 
@@ -101,9 +239,8 @@ pub(crate) fn newest_tape(state: &Path) -> io::Result<Option<PathBuf>> {
 fn spawn_child(
     mut command: Command,
     workdir: &Path,
-    listener: Option<&TcpListener>,
+    role: Role,
     stdout: RawFd,
-    store: Option<(&Path, RawFd)>,
     timing: DevTiming,
     tape: Option<&Path>,
     places: Option<&Harness>,
@@ -142,14 +279,16 @@ fn spawn_child(
         slots.push((above_launch_slots(places.stream()?.as_raw_fd())?, target));
         command.env(hirsel_core_ids::launch::PLACES_ENV, target.to_string());
     }
-    if let Some(listener) = listener {
-        slots.push((above_launch_slots(listener.as_raw_fd())?, 3));
-        command.env("LISTEN_FDS", "1");
+    match role {
+        Role::Plain(listener) => {
+            slots.push((above_launch_slots(listener.as_raw_fd())?, 3));
+            command.env("LISTEN_FDS", "1");
+        }
+        Role::Serving(_, store) | Role::Install(store) => {
+            slots.push((above_launch_slots(store)?, 5));
+        }
     }
-    if let Some((_, fd)) = store {
-        slots.push((above_launch_slots(fd)?, 5));
-    }
-    let endpoint = if let (Some(_), Some((scratch, _))) = (listener, store) {
+    let endpoint = if let Role::Serving(scratch, _) = role {
         let (ours, theirs) = UnixStream::pair()?;
         let control = if ceiling.needed() {
             ceiling.start(&mut command, Some(&theirs))?
@@ -169,7 +308,8 @@ fn spawn_child(
         }
         None
     };
-    let process = spawn::start(&command, workdir, &slots, None, listener.is_some())?;
+    let listening = matches!(role, Role::Plain(_));
+    let process = spawn::start(&command, workdir, &slots, None, listening)?;
     Ok(DevChild {
         timing,
         child: RunningChild {
@@ -178,20 +318,25 @@ fn spawn_child(
             status: None,
         },
         endpoint,
-        _front: front,
+        front,
         tape: tape.map(Path::to_owned),
     })
 }
 
+/// A Place child's command: it serves at `generation`, or installs over `predecessor`.
 pub(crate) fn command(
     executable: &Path,
     n_place: u64,
     store: Option<StoreId>,
+    generation: Option<u64>,
     predecessor: Option<[u8; 32]>,
     arguments: &[String],
 ) -> Command {
     let mut command = Command::new(executable);
     command.arg(format!("--hirsel-n-place={n_place}"));
+    if let Some(generation) = generation {
+        command.arg(format!("--hirsel-generation={generation}"));
+    }
     if let Some((hi, lo)) = store {
         command.arg(format!("--hirsel-store-id={hi:016x}{lo:016x}"));
     }
@@ -222,19 +367,20 @@ pub(crate) fn start_plain(
     spawn_child(
         command,
         workdir,
-        Some(listener),
+        Role::Plain(listener),
         libc::STDERR_FILENO,
-        None,
         timing,
         tape,
         places,
     )
 }
 
+/// Start a Place child and, once its Store is accepted, attach `listener` and the child's
+/// Front to `ingress` at `generation`, the one `command` names.
 pub(crate) fn open(
     command: Command,
     workdir: &Path,
-    listener: &TcpListener,
+    (ingress, listener, generation): (&mut DevIngress, &TcpListener, u64),
     scratch: &Path,
     store_fd: RawFd,
     validate: impl FnOnce(&PlaceReady) -> Result<(), Box<dyn std::error::Error>>,
@@ -246,9 +392,8 @@ pub(crate) fn open(
     let mut child = spawn_child(
         command,
         workdir,
-        Some(listener),
+        Role::Serving(scratch, store_fd),
         libc::STDERR_FILENO,
-        Some((scratch, store_fd)),
         timing,
         tape,
         places,
@@ -275,6 +420,13 @@ pub(crate) fn open(
                     )?;
                     write_frame(&mut endpoint.stream, &accepted)?;
                     endpoint.stream.set_nonblocking(true)?;
+                    let front = child.front.take().expect("serving Front");
+                    let poll = timing.poll;
+                    if let Err(why) =
+                        ingress.attach(listener, front, generation, deadline, poll, &stopped)?
+                    {
+                        return Ok(Open::Unproved(why.into()));
+                    }
                     if child.exited()?.is_some() {
                         return Ok(Open::Unproved("place exited after its open reply".into()));
                     }
@@ -314,9 +466,8 @@ pub(crate) fn install(
     let mut child = spawn_child(
         command,
         workdir,
-        None,
+        Role::Install(store_fd),
         proof.as_raw_fd(),
-        Some((scratch, store_fd)),
         timing,
         None,
         places,

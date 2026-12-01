@@ -98,6 +98,10 @@ exec sleep 30",
     write_frame(&mut bytes, &HostReply::Opened(ready)).unwrap();
     fs::write(work.join("opened"), bytes).unwrap();
     let timing = crate::launch_settings::DevTiming::resolve(&mut Default::default(), None).unwrap();
+    let program = work.join("ingress");
+    fs::write(&program, super::laws::INGRESS).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut ingress = dev::DevIngress::start(Some(&program), work).unwrap();
     for (version, id, allowance, binding, valid) in [
         (6, (11, 12), 4096, [3; 32], false),
         (7, (11, 13), 4096, [3; 32], false),
@@ -108,7 +112,7 @@ exec sleep 30",
         let result = dev::open(
             Command::new(&child),
             work,
-            &listener,
+            (&mut ingress, &listener, 1),
             work,
             store.as_raw_fd(),
             |report| report.check_registration(Some(version), Some(id), allowance, binding),

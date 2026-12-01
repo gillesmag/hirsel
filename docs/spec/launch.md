@@ -1320,13 +1320,20 @@ Rules:
    nothing, and starts the Place again only in the cycle of the next watched input edit (a
    source, manifest or grant change). One rule covers every child exit, at launch or later.
 10. **Listener.** Exactly one acceptor per phase. Dev's parent keeps the public listener open
-    continuously. Only a serving child inherits it, as FD 3 with `LISTEN_FDS`, and a child is
-    spawned only after its predecessor is reaped. A connection that arrives between OLD's reap
-    and NEW's start waits in the listener's backlog. When nothing will serve soon
-    (`Broken(start)`, `Broken(crashed)`, `RecoveryPending`, or `Broken(build)` or
-    `Broken(migration)` with no place), a dev worker accepts and closes each connection so that
-    clients back off instead of hanging; dev stops and joins that worker before it hands the
-    listener to a child.
+    continuously. A Place child inherits no listener. Dev starts the platform host embedded in
+    its executable, or the one `--platform-host FILE` names, as an ingress Execution
+    ("Ingress rights"). Once a serving child's Store is accepted, dev sends the ingress a
+    duplicate of the listener with the Front end of that child's stream, under the generation
+    the child was started with ("Runner startup"), and reports the child serving after
+    the ingress has attached it. Dev attaches a child only after its predecessor's group has
+    stopped accepting, and a child is spawned only after its predecessor is reaped. When the
+    ingress ends, dev stops the Place it served and starts both again (rule 9). A program
+    that is not a Place inherits the listener as FD 3 with `LISTEN_FDS`. A connection that
+    arrives between OLD's reap and NEW's start waits in the listener's backlog. When nothing
+    will serve soon (`Broken(start)`, `Broken(crashed)`, `RecoveryPending`, or `Broken(build)`
+    or `Broken(migration)` with no place), a dev worker accepts and closes each connection so
+    that clients back off instead of hanging; dev stops and joins that worker before a child
+    takes the listener.
 11. **Fresh.** `--fresh`<!-- doc-ref: planned --> creates `stores/<G+1>/` with its marker, writes `stores/current` and
     starts there. It deletes nothing at start. A later start removes an old generation only if
     all of these hold: it is under `.hirsel-dev/stores/`; it was opened with `O_NOFOLLOW` and is

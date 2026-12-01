@@ -148,6 +148,7 @@ fn dev_host_options_precede_the_store_boundary() {
         Path::new("place"),
         65536,
         Some((1, 2)),
+        Some(9),
         None,
         &arguments.map(String::from),
     );
@@ -158,6 +159,7 @@ fn dev_host_options_precede_the_store_boundary() {
             .collect::<Vec<_>>(),
         [
             "--hirsel-n-place=65536",
+            "--hirsel-generation=9",
             "--hirsel-store-id=00000000000000010000000000000002",
             "--hirsel-compiler-settings=/work/settings.hcfg",
             "--hirsel-compiler-set=host.compiler.workers=2",

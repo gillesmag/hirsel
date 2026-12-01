@@ -49,6 +49,16 @@ fn installed(law: &PackageLaw) -> std::path::PathBuf {
     prefix.join("hirsel")
 }
 
+/// The platform host that `hirsel dev` starts as its ingress.
+pub(super) fn platform_host() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(std::env::var_os("HIRSEL_PLACE_TEST_HOST").unwrap())
+        .join("platform_main")
+        .canonicalize()
+        .unwrap()
+}
+
 fn websocket_upgrade(address: &str, host: &str, origin: &str) -> String {
     let mut client = TcpStream::connect(address).unwrap();
     client
@@ -91,6 +101,7 @@ fn dev_compiles_guest_after_dependency_edit() {
         Command::new("python3")
             .arg(law.path("dev_guest.py"))
             .arg(hirsel)
+            .arg(platform_host())
             .current_dir(law.dir.path()),
     );
 }
@@ -106,7 +117,8 @@ fn workspace_serves_edits_and_restarts() {
     checked(
         Command::new("python3")
             .arg(law.path("workspace.py"))
-            .arg(hirsel),
+            .arg(hirsel)
+            .arg(platform_host()),
     );
 }
 
@@ -196,6 +208,8 @@ fn generated_place_serves_authenticated_rows() {
     let starting = Instant::now();
     let mut dev = Dev {
         child: command("dev")
+            .arg("--platform-host")
+            .arg(platform_host())
             .args([
                 "--link",
                 "--",

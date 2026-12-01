@@ -1,6 +1,6 @@
 use crate::launch_settings::DevTiming;
 use crate::launcher::{
-    dev::{self as launcher, DevChild, Open},
+    dev::{self as launcher, DevChild, DevIngress, Open},
     session::{HostReply, InstallRefusal, PlaceReady, Status},
     store_open::{CurrentStore, StoreId},
 };
@@ -232,6 +232,8 @@ struct Supervisor<'a> {
     options: &'a Options,
     directory: &'a directory::Directory,
     listener: TcpListener,
+    /// Started for the member's first Place.
+    ingress: Option<DevIngress>,
     public: SocketAddr,
     current: session::Current,
     active: Option<Serving>,
@@ -261,7 +263,7 @@ impl Supervisor<'_> {
     }
 
     fn open(
-        &self,
+        &mut self,
         image: &Image,
         store: Option<StoreId>,
         version: Option<u64>,
@@ -291,17 +293,31 @@ impl Supervisor<'_> {
             return Ok(Open::Ready(child, None));
         }
         self.directory.verify_path()?;
+        let generation = image.reference.number;
         let command = launcher::command(
             &executable,
             self.options.n_place,
             store,
+            Some(generation),
             None,
             &self.options.arguments,
         );
+        // The harness and the ingress are separate fields, borrowed apart below.
+        let places = match self.places(&executable)? {
+            Some(_) => self.places.get(),
+            None => None,
+        };
+        let ingress = match &mut self.ingress {
+            Some(ingress) => ingress,
+            ingress => ingress.insert(DevIngress::start(
+                self.options.platform_host.as_deref(),
+                &self.directory.root,
+            )?),
+        };
         Ok(launcher::open(
             command,
             &self.options.workdir,
-            &self.listener,
+            (ingress, &self.listener, generation),
             &self.directory.root.join("scratch"),
             self.directory.store_fd(),
             |ready| {
@@ -314,7 +330,7 @@ impl Supervisor<'_> {
             },
             self.options.timing,
             tape.as_deref(),
-            self.places(&executable)?,
+            places,
             stopped,
         )?)
     }
@@ -473,6 +489,13 @@ impl Supervisor<'_> {
     }
 
     fn reap(&mut self) -> Result<(), Error> {
+        // A Place whose ingress ended has no Front left. It is stopped and started again.
+        if let Some(ingress) = &mut self.ingress
+            && ingress.lost()?
+            && let Some(active) = &self.active
+        {
+            active.child.stop();
+        }
         if let Some(active) = self.active.as_mut()
             && let Some(status) = active.child.exited()?
         {
@@ -588,6 +611,7 @@ impl Supervisor<'_> {
             &executable,
             self.options.n_place,
             Some(current.id),
+            None,
             Some(current.binding),
             &self.options.arguments,
         );
@@ -891,6 +915,7 @@ fn serve_place(
         options: &options,
         directory: &directory,
         listener,
+        ingress: None,
         public: address,
         current,
         active: None,

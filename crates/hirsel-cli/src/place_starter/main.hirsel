@@ -132,21 +132,17 @@ fn websocket_origin(a: Args) -> Result[std.http_origin.OriginPolicy, Exit] {
     Ok(std.http_origin.origin_policy(take origins, false) ?=> |_error| invalid)
 }
 
+// Describe answers here, then the launches that only work on the store. A host serves
+// through `serve`.
 pub fn main(directory: Dir, web: Dir, net: Net, clock: Clock, random: Random, tasks: Tasks,
     args: Args, process: Process, errors: Stderr) -> Result[(), Exit] waits {
     let Some(_) = runner.launch_factory(clock, code.describe(register), code.describe(schema),
         code.describe(serve))? else {
         return Ok(())
     }
-    runner.serve_place(process, errors, tasks, scoped fn() -> Result[runner.PlaceConfig[
+    runner.store_place(process, errors, tasks, scoped fn() -> Result[runner.PlaceConfig[
         jwtbind.Grant, Tables, jwtbind.Grant], runner.MainError] waits {
         configuration(directory, web, net, clock, random, tasks, args)
-    }, scoped fn(take configured: runner.PlaceConfig[jwtbind.Grant, Tables, jwtbind.Grant],
-        take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
-        let mut config = take configured
-        serving(mut config, args)?
-        Ok(runner.operate_report(take config, take stop, result.unwrap(runner.status_root()), None,
-            errors) ?=> Start)
     })
 }
 

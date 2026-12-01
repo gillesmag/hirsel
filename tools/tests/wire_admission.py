@@ -884,7 +884,8 @@ def cli_dev_restores_subscription():
                         server / 'ingress_fixture.hirsel')
         command = [CLI['compiler'], 'dev', str(server),
                    '--libraries', str(libraries), '--source-core', '--source-std',
-                   '--backend', 'cranelift', '--runtime', CLI['runtime']]
+                   '--backend', 'cranelift', '--runtime', CLI['runtime'],
+                   '--platform-host', str(Path(os.environ['HIRSEL_PLACE_TEST_HOST']) / 'platform_main')]
         with (work / 'stderr').open('w+') as log:
             dev = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=log, text=True)
             try:

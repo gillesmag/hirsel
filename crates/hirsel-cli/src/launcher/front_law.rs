@@ -1,7 +1,7 @@
 /// A stand-in ingress Execution (launch.md "Ingress rights"): it answers the challenge,
 /// takes one transfer, serves one client of the listener it was given through the Place
 /// stream it was given, and exits when that client leaves.
-const INGRESS: &str = r#"#!/usr/bin/env python3
+pub(super) const INGRESS: &str = r#"#!/usr/bin/env python3
 import os, socket, struct
 _, rights, control = os.environ["HIRSEL_INGRESS"].split(":")
 rights = socket.socket(fileno=int(rights))

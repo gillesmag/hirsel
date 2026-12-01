@@ -102,7 +102,7 @@ pub fn main(net: Net, clock: Clock, tasks: Tasks, errors: Stderr, argv: Args) ->
 """
 
 
-def edge(cli, root):
+def edge(cli, host, root):
     """Bug: a dev edge request reaches the wrong member at a prefix boundary,
     the WebSocket upgrade does not pass through, or Origin(edge) names an
     address the edge is not on. Routing is hand-derived from the rule: the
@@ -113,7 +113,7 @@ def edge(cli, root):
     for name in ("a", "b"):
         (root / name).mkdir()
         (root / name / "hirsel.hcfg").write_text(f'''pkg_v1.Package(
-            name: "local/edge_{name}", version: "1.0.0", charge: ChargeV1,
+            name: "local/edge_{name}", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1,
             sources: [("main.hirsel", "main")],
             dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
             build: Some(Build(root_limit: Some(1610612736))),
@@ -129,7 +129,7 @@ def edge(cli, root):
                    ("b", DevPlace(arguments: Some([{origin}])))]),
         dev_edges: Some([("web", [("/", "a"), ("/b", "b")])]),
     )''')
-    child = subprocess.Popen([cli, "dev", ".", "--json"], cwd=root, env=env,
+    child = subprocess.Popen([cli, "dev", ".", "--platform-host", host, "--json"], cwd=root, env=env,
                              stdout=subprocess.PIPE, text=True)
     try:
         address, serving = None, set()
@@ -170,7 +170,7 @@ def edge(cli, root):
             child.wait(timeout=30)
 
 
-def exercise(cli, root):
+def exercise(cli, host, root):
     env = dict(os.environ, XDG_RUNTIME_DIR=str(root / "run"), XDG_CACHE_HOME=str(root / "cache"))
     env.pop(UNSET_SECRET, None)
     (root / "run").mkdir(mode=0o700)
@@ -224,7 +224,8 @@ def exercise(cli, root):
 
     def start(options, directory=root):
         arguments = ["--", "--origin", "{origin}"] if directory != root else []
-        process = subprocess.Popen([cli, "dev", ".", *options, "--json", *arguments], cwd=directory, env=env,
+        process = subprocess.Popen([cli, "dev", ".", "--platform-host", host, *options, "--json", *arguments],
+                                   cwd=directory, env=env,
                                    stdout=subprocess.PIPE, text=True)
         lines = Queue()
 
@@ -407,5 +408,6 @@ def exercise(cli, root):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
-        edge(str(Path(sys.argv[1]).resolve()), Path(directory) / "edge")
-        exercise(str(Path(sys.argv[1]).resolve()), Path(directory))
+        cli, host = (str(Path(argument).resolve()) for argument in sys.argv[1:3])
+        edge(cli, host, Path(directory) / "edge")
+        exercise(cli, host, Path(directory))

@@ -221,6 +221,8 @@ fn dev_fixture_print(d: Dir, c: Clock, random: Random, tasks: Tasks, errors: Std
     result.unwrap(store.close(take db))
 }
 
+// The fixture's own actions and describe answer here, then the launches that only work on
+// the store. A host serves through `dev_fixture_serve`.
 pub fn dev_fixture(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args,
     process: Process, errors: Stderr) -> Result[(), Exit] waits {
     if let Some(action) = args.get(a, 0u64) {
@@ -246,28 +248,42 @@ pub fn dev_fixture(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Ar
     }
     let reg = code.describe(dev_fixture_registration)
     let schema = code.describe(dev_fixture_schema)
-    main(a, process, errors, tasks, c, reg, schema, scoped fn() -> Result[PlaceConfig[
-        DevFixtureGrant, DevFixtureTables, ()], MainError] {
-        let grants: Grants[DevFixtureGrant, DevFixtureTables, ()] = Grants(attempt: Some(Mint(
-            seed: (), mint: dev_fixture_grant, mint_bytes: 65536u64, mint_steps: DEFAULT_STEPS)),
-            call: None, claim: None, bind: Some(Mint(seed: (), mint: dev_fixture_bind,
-            mint_bytes: 4096u64, mint_steps: DEFAULT_STEPS)))
-        let configured: PlaceConfig[DevFixtureGrant, DevFixtureTables, ()] = PlaceConfig(
-            startup: None, backing: runner.disk_backing(d), sizes: store.default_settings(),
-            selection: launch_selection(a) ?=> Usage, place: reg, n_place: 1048576u64,
-            schema: schema, session: wire_defaults(65536u64, std.http_origin.native_origin()),
-            max_sessions: 2u64, proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Tcp(
-            Addr(ip: V4(127, 0, 0, 1), port: 0u16)), net: n, tasks: tasks, clock: c, random: random,
-            stop: Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(wire(code.describe(
-            dev_fixture_caller), 4096u64, 65536u64)), grants: Some(take grants), triggers: Some(
-            TriggerConfig(entries: dev_fixture_entries(), author: store.Caller(issuer: 0u8,
-            subject: list.new()))), idle: None, http: None, members: None)
-        Ok(take configured)
-    }, scoped fn(take configured: PlaceConfig[DevFixtureGrant, DevFixtureTables, ()],
-        take stop: Receiver[()]) -> Result[Ended, MainError] waits {
-        Ok(operate_report(take configured, take stop, result.unwrap(status_root()), None,
+    let Some(_) = launch_factory(c, reg, schema, code.describe(dev_fixture_serve))? else {
+        return Ok(())
+    }
+    store_place(process, errors, tasks, scoped fn() -> Result[PlaceConfig[DevFixtureGrant,
+        DevFixtureTables, ()], MainError] {
+        dev_fixture_config(d, n, c, random, tasks, a)
+    })
+}
+
+fn dev_fixture_serve(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args,
+    process: Process, errors: Stderr) -> Result[(), Exit] waits {
+    serve_main(process, errors, tasks, scoped fn(take stop: Receiver[()]) -> Result[Ended,
+        MainError] waits {
+        let configured = dev_fixture_config(d, n, c, random, tasks, a)?
+        Ok(serve_installed(a, take configured, take stop, result.unwrap(status_root()),
             errors) ?=> Start)
     })
+}
+
+fn dev_fixture_config(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args) -> Result[
+    PlaceConfig[DevFixtureGrant, DevFixtureTables, ()], MainError] {
+    let reg = code.describe(dev_fixture_registration)
+    let schema = code.describe(dev_fixture_schema)
+    let grants: Grants[DevFixtureGrant, DevFixtureTables, ()] = Grants(attempt: Some(Mint(seed: (),
+        mint: dev_fixture_grant, mint_bytes: 65536u64, mint_steps: DEFAULT_STEPS)), call: None,
+        claim: None, bind: Some(Mint(seed: (), mint: dev_fixture_bind, mint_bytes: 4096u64,
+        mint_steps: DEFAULT_STEPS)))
+    Ok(PlaceConfig(startup: None, backing: runner.disk_backing(d), sizes: store.default_settings(),
+        selection: launch_selection(a) ?=> Usage, place: reg, n_place: 1048576u64, schema: schema,
+        session: wire_defaults(65536u64, std.http_origin.native_origin()), max_sessions: 2u64,
+        proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Tcp(Addr(ip: V4(127, 0, 0,
+        1), port: 0u16)), net: n, tasks: tasks, clock: c, random: random, stop: Stop(lag_ms: 0u64,
+        grace_ms: 1000u64), wire: Some(wire(code.describe(dev_fixture_caller), 4096u64, 65536u64)),
+        grants: Some(take grants), triggers: Some(TriggerConfig(entries: dev_fixture_entries(),
+        author: store.Caller(issuer: 0u8, subject: list.new()))), idle: None, http: None,
+        members: None))
 }
 
 pub fn dev_fixture_replay() -> ReplayEntry[DevFixtureGrant, DevFixtureTables] {

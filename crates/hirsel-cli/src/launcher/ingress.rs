@@ -18,6 +18,9 @@ use hirsel_core_net::ingress::{CONTROL_FD, INGRESS_ENV, IngressStart, RIGHTS_FD}
 
 const ATTACH: u8 = 1;
 const WITHDRAW: u8 = 2;
+/// Wire owners the ingress funds for one group. The Place holds its own session limit
+/// and refuses an open past it.
+pub(super) const GROUP_OWNERS: u64 = 256;
 /// The longest delay before a lost ingress is started again.
 const RESTART_MAX: Duration = Duration::from_secs(8);
 

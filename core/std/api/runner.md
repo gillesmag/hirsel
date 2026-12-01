@@ -48,9 +48,11 @@ serving needs (a listen address, allowed origins, ingress proxies), sets them on
 the config and serves it. A launch that only works on the store runs `configure`
 and never `serve`: an install, a store dry run, verify or repair, or a prepare. So
 `./place --hirsel-install` needs no serving arguments, and a missing one is still
-refused when the place starts to serve. A place that answers describe through
-`runner.launch_factory` calls `runner.serve_place(process, errors, tasks, configure,
-serve)`, which is `runner.main` after its describe branch.
+refused when the place starts to serve. A place that names its factory answers
+describe through `runner.launch_factory` and then calls `runner.store_place(process,
+errors, tasks, configure)`, which runs only those store launches. Its host serves it
+through the factory, so any other launch of its `main` is refused
+`Missing("serving startup")`.
 The first [process stop](process.md) closes the channel and starts a graceful drain.
 Describe mode runs `place` before either callback or the stop task starts.
 

@@ -161,6 +161,8 @@ impl Fixture {
             .arg(&self.runtime)
             .arg("--libraries")
             .arg(self.law.path("libraries"))
+            .arg("--platform-host")
+            .arg(place_starter::platform_host())
             .args(args)
             .current_dir(self.law.dir.path())
             .env("XDG_RUNTIME_DIR", self.law.path("run"))
@@ -233,10 +235,12 @@ impl Fixture {
         )
         .unwrap();
         let (_, binding) = hirsel_sdk::Describe::read_with_identity(&description).unwrap();
+        let mut ingress =
+            dev::DevIngress::start(Some(&place_starter::platform_host()), &scratch).unwrap();
         let Open::Ready(child, Some(proof)) = dev::open(
-            dev::command(executable, ALLOWANCE, expected, None, &[]),
+            dev::command(executable, ALLOWANCE, expected, Some(1), None, &[]),
             self.law.dir.path(),
-            &listener,
+            (&mut ingress, &listener, 1),
             &scratch,
             store.as_raw_fd(),
             |ready| ready.check_registration(Some(version), expected, ALLOWANCE, binding),
@@ -284,7 +288,7 @@ impl Fixture {
         let store = File::open(self.store()).unwrap();
         let scratch = self.law.path("runner/.hirsel-dev/scratch");
         let digest = serde_json::from_value(predecessor["identity"].clone()).unwrap();
-        let command = dev::command(image, ALLOWANCE, Some(id), Some(digest), &[]);
+        let command = dev::command(image, ALLOWANCE, Some(id), None, Some(digest), &[]);
         dev::install(
             command,
             self.law.dir.path(),

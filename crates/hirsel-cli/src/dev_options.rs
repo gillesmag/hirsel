@@ -17,6 +17,7 @@ pub(super) struct Options {
     pub(super) json: bool,
     pub(super) link: bool,
     pub(super) record: bool,
+    pub(super) platform_host: Option<PathBuf>,
 }
 
 impl Options {
@@ -68,6 +69,7 @@ impl Options {
             json: false,
             link: false,
             record: false,
+            platform_host: None,
         };
         for option in invocation.options.iter().cloned() {
             let (flag, value) = match option {
@@ -82,6 +84,10 @@ impl Options {
                 }
                 Opt::Link => {
                     options.link = true;
+                    continue;
+                }
+                Opt::PlatformHost(value) => {
+                    options.platform_host = Some(PathBuf::from(value));
                     continue;
                 }
                 Opt::Fresh => {

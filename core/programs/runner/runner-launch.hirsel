@@ -12,9 +12,37 @@ pub fn main[G: send, H: shareable + inert + send, S: send](_a: Args, process: Pr
     })
 }
 
-// `main` after its describe branch, for a place that answers describe itself
-// (`launch_factory`).
-pub fn serve_place[G: send, H: shareable + inert + send, S: send](process: Process, errors: Stderr,
+// `main` after `launch_factory` in a Place that names its factory: the launches that work
+// on the store and serve nothing (an install child, a dev predecessor's install, a prepare,
+// a store operation or dry run, a selected install). A host serves such a Place through
+// its Front, which enters the factory and never this, so any other launch is refused. It
+// opens no listener.
+pub fn store_place[G: send, H: shareable + inert + send, S: send](process: Process, errors: Stderr,
+    tasks: Tasks, configure: scoped fn() -> Result[PlaceConfig[G, H, S], MainError] waits) ->
+    Result[(), Exit] waits {
+    let launch = launch_env()
+    serve_main(process, errors, tasks, scoped fn(take _stop: Receiver[()]) -> Result[Ended,
+        MainError] waits {
+        let configured = configure()?
+        if !stores_only(launch, configured.selection) {
+            return Error(Start(Missing("serving startup")))
+        }
+        let mut made = activate(configured)
+        let held = launch_n_place(configured)
+        let shape = activation_shape(made)
+        let ended = store_launch(launch, shape, head_owner(activation_owners(mut made)),
+            take configured, Some(errors), held, operator.defaults())
+        release_activation(take made)
+        let funded: Result[Ended, StartError] = match take ended {
+            Error(Open(Store(Full(OpeningShare(cap))))) => Error(hosting_shortage(cap)),
+            take other => take other,
+        }
+        Ok((take funded) ?=> Start)
+    })
+}
+
+// `main` after its describe branch.
+fn serve_place[G: send, H: shareable + inert + send, S: send](process: Process, errors: Stderr,
     tasks: Tasks, configure: scoped fn() -> Result[PlaceConfig[G, H, S], MainError] waits,
     serve: scoped fn(take PlaceConfig[G, H, S], take Receiver[()]) -> Result[Ended,
     MainError] waits) -> Result[(), Exit] waits {
@@ -30,24 +58,13 @@ pub fn serve_place[G: send, H: shareable + inert + send, S: send](process: Proce
     })
 }
 
-// An install (standalone, hosted or a dev predecessor's), a store operation or a
-// prepare: the launches `operate` finishes without serving.
+// The store-only launches, and a predecessor install the package selected: `operate`
+// finishes these without the package's serving arguments.
 fn store_only(launch: LaunchEnv, selection: Selection) -> bool {
-    if let Some(_) = launch.install {
-        return true
-    }
-    if let Some(_) = launch.predecessor {
-        return true
-    }
-    if let Some(_) = launch.prepare {
-        return true
-    }
-    if operates(launch.store_op) {
+    if stores_only(launch, selection) {
         return true
     }
     match selection {
-        Install(_) => true,
-        InstallAt(_, _) => true,
         InstallFrom(_) => true,
         _ => false,
     }

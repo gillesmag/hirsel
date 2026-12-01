@@ -9,6 +9,7 @@ from threading import Thread
 from time import monotonic
 
 cli = Path(sys.argv[1]).resolve()
+host = Path(sys.argv[2]).resolve()
 root = Path.cwd()
 env = dict(os.environ, XDG_RUNTIME_DIR=str(root / "run"), XDG_CACHE_HOME=str(root / "cache"))
 (root / "run").mkdir(mode=0o700)
@@ -92,7 +93,7 @@ fn compile_guest(take input: (Compiler, Loader, Dir)) -> () waits {
 }
 ''')
 
-with subprocess.Popen([cli, "dev", ".", "--json"], env=env, stdout=subprocess.PIPE,
+with subprocess.Popen([cli, "dev", ".", "--platform-host", host, "--json"], env=env, stdout=subprocess.PIPE,
                       text=True) as process:
     records = Queue()
 

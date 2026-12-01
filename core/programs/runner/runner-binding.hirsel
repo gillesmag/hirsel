@@ -495,6 +495,66 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
     Status], take watching: Option[Sender[Receiver[Phase]]], take observer: Option[StatusObserver],
     report: Option[Stderr], kept: u64, settings: operator.BoundPlace) -> Result[Ended,
     StartError] waits {
+    if stores_only(launch, p.selection) {
+        let shape = activation_shape(made)
+        return store_launch(launch, shape, head_owner(activation_owners(mut made)), take p, report,
+            kept, settings)
+    }
+    let n_place = if launch.n_place_explicit {
+        launch.n_place
+    } else {
+        p.n_place
+    }
+    let shape = activation_shape(made)
+    if let Some(take problem) = serving_grant_refusal(shape, p) {
+        return Error(Open(take problem))
+    }
+    let (take options, _, store_bytes, take follower_plan, (claims, rooms)) = reserve_place_store(
+        shape, settings, p, n_place, kept, true, scoped fn(short: store.Shortage, cap: Capacity) ->
+        () waits {
+        report_store_shortage(report, short, cap)
+    })?
+    let supplied: ServingFields = match p.startup {
+        Some(startup) => clone(startup.fields),
+        None => standalone_fields(launch),
+    }
+    let ServingActivation(registries: take registries, ..) = activation_owners(
+        mut made) ?=> |problem| Open(Place(take problem))
+    serve_managed_place(take registries, settings, take p, take stop, status, take watching,
+        take observer, report, n_place, take supplied, take options, store_bytes,
+        take follower_plan, claims, rooms, scoped fn(frame_limit: u64) {
+        embed_on_ready(launch, frame_limit)
+    })
+}
+
+// The launches that work on the store and serve nothing, each by its own branch of
+// `store_launch`: an install child, a dev predecessor's install, a prepare, a store operation
+// or dry run, and an install the package selected.
+fn stores_only(launch: LaunchEnv, selection: Selection) -> bool {
+    if let Some(_) = launch.install {
+        return true
+    }
+    if let Some(_) = launch.predecessor {
+        return true
+    }
+    if let Some(_) = launch.prepare {
+        return true
+    }
+    if operates(launch.store_op) {
+        return true
+    }
+    match selection {
+        Install(_) => true,
+        InstallAt(_, _) => true,
+        _ => false,
+    }
+}
+
+// `head` is the registration's head owner; only an install reads it. It opens no listener
+// and takes no Front, so a factory that reaches it stays inside the serving mask (PACK-7).
+fn store_launch[G: send, H: shareable + inert + send, S: send](launch: LaunchEnv, shape: Shape[G],
+    take head: Result[Registry[G, H], RegisterError], take p: PlaceConfig[G, H, S], report: Option[
+    Stderr], kept: u64, settings: operator.BoundPlace) -> Result[Ended, StartError] waits {
     let n_place = if launch.n_place_explicit {
         launch.n_place
     } else {
@@ -508,7 +568,6 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
             None => None
         },
     }
-    let shape = activation_shape(made)
     if let Some(take problem) = serving_grant_refusal(shape, p) {
         if let Some(_) = install {
             return finish_install(Error(Open(take problem)))
@@ -524,8 +583,7 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
             report_store_shortage(report, short, cap)
         }
     })
-    let (take options, _, store_bytes, take follower_plan, (claims, rooms)) =
-        match take sized_store {
+    let (take options, _, _, _, _) = match take sized_store {
         Ok(take sized) => take sized,
         Error(take e) => {
             if let Some(_) = install {
@@ -543,31 +601,11 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send](launc
     if let Some(selection) = install {
         // A hosted `InstallAt` has no fates, so a held run refuses it `Unsettled`
         // (RUNNER-SPEC CHANGES-v2.72); dev's `InstallFrom` releases.
-        return finish_install(operate_install(head_owner(activation_owners(mut made)), take p,
-            take options, selection, n_place))
+        return finish_install(operate_install(take head, take p, take options, selection, n_place))
     }
-    let installing = match p.selection {
-        Install(_) => true,
-        InstallAt(_, _) => true,
-        _ => false
-    }
-    if installing {
-        let selection: Selection = clone(p.selection)
-        let _ = operate_install(head_owner(activation_owners(mut made)), take p, take options,
-            selection, n_place)?
-        return Ok(Unstarted)
-    }
-    let supplied: ServingFields = match p.startup {
-        Some(startup) => clone(startup.fields),
-        None => standalone_fields(launch),
-    }
-    let ServingActivation(registries: take registries, ..) = activation_owners(
-        mut made) ?=> |problem| Open(Place(take problem))
-    serve_managed_place(take registries, settings, take p, take stop, status, take watching,
-        take observer, report, n_place, take supplied, take options, store_bytes,
-        take follower_plan, claims, rooms, scoped fn(frame_limit: u64) {
-        embed_on_ready(launch, frame_limit)
-    })
+    let selection: Selection = clone(p.selection)
+    let _ = operate_install(take head, take p, take options, selection, n_place)?
+    Ok(Unstarted)
 }
 
 pub type HttpBindError: send = BindingRefused(BindRefusal) | BindingDeadline | BindingCapacity

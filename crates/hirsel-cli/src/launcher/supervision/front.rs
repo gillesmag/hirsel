@@ -2,7 +2,7 @@
 //! of each group, once its Store is accepted, has the Front end of its stream sent to
 //! the ingress Execution with a duplicate of the group's listener. A cutover withdraws
 //! the old generation and attaches the new one only after the ingress has answered.
-use super::super::ingress::{Ingress, Notice};
+use super::super::ingress::{GROUP_OWNERS, Ingress, Notice};
 use super::super::ready::{Readiness, ReadyEvent};
 use super::super::session::{Child, Group, Role};
 use super::ChildSupervisor;
@@ -10,10 +10,6 @@ use rustc_hash::FxHashMap;
 use std::io;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
-
-/// Wire owners the ingress funds for one group. The Place holds its own session limit
-/// and refuses an open past it.
-const GROUP_OWNERS: u64 = 256;
 
 /// The key under which a group's Place is reachable at `/place/<key>/hirsel`: its name,
 /// when the name is 1 to 128 bytes of ASCII letters, digits, `-`, `.`, `_` and `~`. A group
