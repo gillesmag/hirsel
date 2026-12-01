@@ -31,27 +31,7 @@ impl Catalog<'_> {
         time: u64,
         bindings: BTreeMap<String, (Id, Binding)>,
     ) -> Root {
-        let version = Version::parse(version).unwrap();
-        let id = Id {
-            name: name.into(),
-            major: version.major,
-        };
-        let module = name.rsplit('/').next().unwrap();
-        let content = Content {
-            id: id.clone(),
-            version: version.clone(),
-            bindings,
-            files: [(
-                format!("{module}.hirsel"),
-                Source {
-                    module: vec![module.into()],
-                    bytes: source.as_bytes().to_vec().into(),
-                },
-            )]
-            .into(),
-            foreign: BTreeMap::new(),
-        };
-        let (root, bytes) = content.inventory().unwrap().encode().unwrap();
+        let (id, version, root, bytes) = library(name, version, source, bindings);
         self.server
             .serve(HOST, &frame_path(root), compress(&bytes, 1, false));
         let row = json!([
@@ -96,6 +76,36 @@ impl Catalog<'_> {
     }
 }
 
+fn library(
+    name: &str,
+    version: &str,
+    source: &str,
+    bindings: BTreeMap<String, (Id, Binding)>,
+) -> (Id, Version, Root, Vec<u8>) {
+    let version = Version::parse(version).unwrap();
+    let id = Id {
+        name: name.into(),
+        major: version.major,
+    };
+    let module = name.rsplit('/').next().unwrap();
+    let content = Content {
+        id: id.clone(),
+        version: version.clone(),
+        bindings,
+        files: [(
+            format!("{module}.hirsel"),
+            Source {
+                module: vec![module.into()],
+                bytes: source.as_bytes().to_vec().into(),
+            },
+        )]
+        .into(),
+        foreign: BTreeMap::new(),
+    };
+    let (root, bytes) = content.inventory().unwrap().encode().unwrap();
+    (id, version, root, bytes)
+}
+
 fn serve_log(server: &Server, log: Log, rows: &[Vec<u8>], entries: bool) {
     let size = rows.len();
     let prefix = log.prefix();
@@ -121,12 +131,23 @@ fn serve_log(server: &Server, log: Log, rows: &[Vec<u8>], entries: bool) {
 }
 
 fn invoke(server: &Server, dir: &Path, now: u64, args: &[&str], expected: i32) -> String {
+    invoke_at(server, dir, dir, now, args, expected)
+}
+
+fn invoke_at(
+    server: &Server,
+    dir: &Path,
+    cwd: &Path,
+    now: u64,
+    args: &[&str],
+    expected: i32,
+) -> String {
     let mut command: Vec<String> = args.iter().map(ToString::to_string).collect();
     command.extend([
         "--package-store".into(),
         dir.join("packages").display().to_string(),
     ]);
-    let mut child = request_command_at(&std::env::current_exe().unwrap(), &command, dir);
+    let mut child = request_command_at(&std::env::current_exe().unwrap(), &command, cwd);
     server.route(&mut child, dir);
     child
         .env("XDG_CONFIG_HOME", dir.join("config"))
@@ -606,4 +627,86 @@ fn decimal_hints_skip_skew_and_unrelated_advisory_lag() {
     invoke(&server, dir, NOW, &["add", nested], 0);
     let audit = invoke(&server, dir, NOW, &["audit", "--frozen"], 2);
     assert!(audit.contains("OSV-LAG"), "{audit}");
+}
+
+/// Bug: a young-only refusal named no way forward, though an exact version bypasses the age wait
+/// (registry.md section 5). The refusal must name the newest eligible release, and that command
+/// must succeed.
+#[test]
+fn young_only_add_names_the_exact_add_that_works() {
+    let server = Server::start();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
+    config(dir, false);
+    fs::write(dir.join("hirsel.hcfg"), "pkg_v1.Package(name: \"local/app\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [])\n").unwrap();
+    fs::write(dir.join("main.hirsel"), APP).unwrap();
+    let mut catalog = Catalog {
+        server: &server,
+        rows: vec![],
+        hints: BTreeMap::new(),
+    };
+    catalog.publish(NAME, "0.3.0", LIB, NOW - 7200, BTreeMap::new());
+    let newest = catalog.publish(NAME, "0.3.1", LIB, NOW - 7200, BTreeMap::new());
+    serve_log(&server, Log::Status, &[], true);
+    let pristine = snapshot(dir);
+    let refusal = invoke(&server, dir, NOW, &["add", NAME, "--as", "j"], 75);
+    let hint = "fixture.test/json 0.3.1 was published 2 h ago.\nTo take it now: hirsel add fixture.test/json@0.3.1 --as j";
+    assert!(refusal.contains(hint), "{refusal}");
+    assert_eq!(snapshot(dir), pristine);
+    let command = hint.rsplit_once("hirsel ").unwrap().1;
+    let args: Vec<&str> = command.split(' ').collect();
+    invoke(&server, dir, NOW, &args, 0);
+    let manifest = fs::read_to_string(dir.join("hirsel.hcfg")).unwrap();
+    assert!(manifest.contains(&newest.to_string()), "{manifest}");
+}
+
+/// Bug: `add` verified every registry row of the workspace, so a row in an unrelated member
+/// whose root is local and absent from the registry failed the add with "no version hints".
+/// Rows the add does not change must not touch the registry.
+#[test]
+fn add_leaves_unrelated_member_rows_unverified() {
+    let server = Server::start();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
+    config(dir, false);
+    let local = "fixture.test/local";
+    let (_, _, local_root, local_bytes) = library(local, "1.0.0", LIB, BTreeMap::new());
+    hirsel_pkg::package_store::PackageStore::new(Some(dir.join("packages")))
+        .unwrap()
+        .install_entry(local_root, &local_bytes)
+        .unwrap();
+    fs::write(
+        dir.join("hirsel.hcfg"),
+        "pkg_v1.Workspace(members: [\"app\", \"ui\"])\n",
+    )
+    .unwrap();
+    for (member, dependencies) in [
+        ("app", String::new()),
+        (
+            "ui",
+            format!(
+                "(\"local\", Published(package: \"{local}\", major: 1, root: \"{local_root}\", locator: Registry(\"https://{HOST}\"), authority: []))"
+            ),
+        ),
+    ] {
+        fs::create_dir(dir.join(member)).unwrap();
+        fs::write(dir.join(member).join("hirsel.hcfg"), format!("pkg_v1.Package(name: \"local/{member}\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [{dependencies}])\n")).unwrap();
+        fs::write(dir.join(member).join("main.hirsel"), APP).unwrap();
+    }
+    let mut catalog = Catalog {
+        server: &server,
+        rows: vec![],
+        hints: BTreeMap::new(),
+    };
+    let added = catalog.publish(NAME, "1.0.0", LIB, NOW - WAIT, BTreeMap::new());
+    serve_log(&server, Log::Status, &[], true);
+    server.take();
+    invoke_at(&server, dir, &dir.join("app"), NOW, &["add", NAME], 0);
+    let (requests, _) = server.take();
+    assert!(
+        !requests.iter().any(|path| path.contains(local)),
+        "{requests:?}"
+    );
+    let manifest = fs::read_to_string(dir.join("app/hirsel.hcfg")).unwrap();
+    assert!(manifest.contains(&added.to_string()), "{manifest}");
 }

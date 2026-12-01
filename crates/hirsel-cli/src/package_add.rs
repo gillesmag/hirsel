@@ -557,13 +557,15 @@ fn add(
                 BTreeMap::new(),
                 &mut BTreeSet::new(),
             )?;
-            let chosen = registry.add_candidate(
-                query,
-                &libs,
-                options.alias.as_deref(),
-                options.workspace,
-                workspace,
-            )?;
+            let chosen = registry
+                .add_candidate(
+                    query,
+                    &libs,
+                    options.alias.as_deref(),
+                    options.workspace,
+                    workspace,
+                )
+                .map_err(|error| options.cooldown(error))?;
             let root = chosen.root;
             let len = chosen.library.encoded.len();
             let locator = SourceLocation::Registry(chosen.origin);
@@ -874,13 +876,15 @@ fn add(
         .resolve_add(entries, named_root, overlay, &mut report.fetched)
         .map_err(|error| report.with_fetches(error))?;
     let mut checked = None;
-    if matches!(options.source, Source::Registry(_)) {
+    if let (Source::Registry(_), Some(SourceLocation::Registry(origin)), Some(root)) =
+        (&options.source, &locator, root)
+    {
         let (findings, audit) = crate::package_audit::registry::check_add(
             registry,
             &trial,
             &id,
             root,
-            locator.as_ref(),
+            origin,
             shared.as_ref(),
             alias,
         )?;
@@ -889,10 +893,7 @@ fn add(
             let error =
                 EditFailure::negative("AuthorityDenied", &audit.authority.join("\n")).into();
             if matches!(&options.source, Source::Registry(query) if query.exact.is_none()) {
-                return Ok(Attempt::Denied(
-                    root.expect("named registry binding"),
-                    error,
-                ));
+                return Ok(Attempt::Denied(root, error));
             }
             return Err(error);
         }

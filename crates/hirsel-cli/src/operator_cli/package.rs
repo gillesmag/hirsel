@@ -152,9 +152,6 @@ impl<'a> EditReceipt<'a> {
         if let Err(error) = outcome {
             let failure = match error.downcast::<Failure>() {
                 Ok(failure) => *failure,
-                Err(error) if error.is::<hirsel_pkg::registry_select::RegistryCooldown>() => {
-                    Failure::blocked("RegistryCooldown", &error.to_string())
-                }
                 Err(error) => Failure::input("package", error),
             };
             self.envelope.fail(failure);

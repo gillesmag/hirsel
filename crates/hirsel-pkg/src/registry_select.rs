@@ -30,6 +30,8 @@ pub struct RegistryCooldown {
     pub origin: Origin,
     pub package: String,
     pub wait_seconds: u64,
+    /// The newest release every other check accepts, and its verified age.
+    pub youngest: (Version, u64),
 }
 impl std::fmt::Display for RegistryCooldown {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -42,6 +44,15 @@ impl std::fmt::Display for RegistryCooldown {
     }
 }
 impl std::error::Error for RegistryCooldown {}
+
+/// A verified publication age, in whole hours from one hour up.
+pub fn age_text(seconds: u64) -> String {
+    if seconds >= 3600 {
+        format!("{} h", seconds / 3600)
+    } else {
+        format!("{seconds} s")
+    }
+}
 
 pub fn wait_text(seconds: u64) -> String {
     if seconds.is_multiple_of(3600) {
@@ -438,11 +449,15 @@ impl Registry {
         } else {
             None
         };
-        if selected.is_none() && pin.is_none() && !young.is_empty() {
+        if selected.is_none()
+            && pin.is_none()
+            && let Some((candidate, age)) = young.first()
+        {
             return Err(RegistryCooldown {
                 origin,
                 package: name.clone(),
                 wait_seconds: wait,
+                youngest: (candidate.leaf.version().clone(), *age),
             }
             .into());
         }
@@ -636,13 +651,31 @@ impl Registry {
         res: &Resolution,
         selected: Option<&Id>,
     ) -> Result<BTreeMap<Id, Finding>, Failure> {
-        let mut work: Vec<(Id, Option<Origin>, bool)> = res
+        let work = res
             .workspace
             .members
             .keys()
             .filter(|id| selected.is_none_or(|member| member == *id))
             .map(|id| (id.clone(), None, false))
             .collect();
+        self.walk(res, work)
+    }
+
+    /// The closure of one logged registry row: rows outside it are not verified.
+    pub fn graph_of(
+        &mut self,
+        res: &Resolution,
+        id: &Id,
+        origin: &Origin,
+    ) -> Result<BTreeMap<Id, Finding>, Failure> {
+        self.walk(res, vec![(id.clone(), Some(origin.clone()), true)])
+    }
+
+    fn walk(
+        &mut self,
+        res: &Resolution,
+        mut work: Vec<(Id, Option<Origin>, bool)>,
+    ) -> Result<BTreeMap<Id, Finding>, Failure> {
         let source = |id: &Id, declared: Option<&SourceLocation>| {
             let source = res
                 .workspace

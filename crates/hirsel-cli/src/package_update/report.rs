@@ -375,11 +375,7 @@ pub(super) fn cooldown(retired: hirsel_pkg::registry_select::RetiredRelease) -> 
     let status = format!("{alias} {previous} is retired ({reason}: {message}).");
     match only_replacement {
         Some((fix, seconds)) => {
-            let age = if seconds >= 3600 {
-                format!("{} h", seconds / 3600)
-            } else {
-                format!("{seconds} s")
-            };
+            let age = hirsel_pkg::registry_select::age_text(seconds);
             format!(
                 "{status}\n{alias} {fix} was published {age} ago, inside the {wait} wait.\nTo take it now: hirsel update {alias}@{fix}"
             )

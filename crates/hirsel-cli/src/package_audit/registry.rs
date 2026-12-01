@@ -2,7 +2,6 @@ use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::{
     origin::Origin,
     package_content::{Id, Library, Root},
-    package_manifest::SourceLocation,
     package_workspace::Workspace,
     registry_select::{Finding, Registry, require_active},
 };
@@ -12,17 +11,17 @@ pub(crate) fn check_add(
     registry: &mut Registry,
     trial: &Resolution,
     id: &Id,
-    root: Option<Root>,
-    locator: Option<&SourceLocation>,
+    root: Root,
+    origin: &Origin,
     shared: Option<&hirsel_pkg::package_manifest::Workspace>,
     alias: &str,
 ) -> Result<(BTreeMap<String, Finding>, crate::package_audit::Checked), Failure> {
     use hirsel_pkg::package_manifest::Dependency;
-    let mut findings = registry.graph(trial, None)?;
+    // Rows the add does not change keep the evidence they were bound with.
+    let mut findings = registry.graph_of(trial, id, origin)?;
     require_active(&findings)?;
     let mut checked = crate::package_audit::check(trial, None)?;
-    if let (Some(SourceLocation::Registry(origin)), Some(root)) = (locator, root)
-        && shared.is_some()
+    if shared.is_some()
         && !trial.workspace.members.values().any(|m| {
             matches!(
                 m.package.dependencies.get(alias),

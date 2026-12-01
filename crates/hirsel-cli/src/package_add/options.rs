@@ -113,13 +113,21 @@ impl Options {
             }
         }
         let source = Source::parse(invocation.positional.ok_or("add requires SOURCE")?)?;
-        if expected.is_some()
-            && matches!(
-                source,
-                Source::Store(_) | Source::Toolchain(_) | Source::Member(_) | Source::Registry(_)
+        let instead = match &source {
+            Source::Registry(_) => Some(
+                "a registry release is bound to its logged root, so name it exactly as NAME@VERSION",
+            ),
+            Source::Store(_) => Some("a sha256: source already names its root"),
+            Source::Toolchain(_) | Source::Member(_) => {
+                Some("a toolchain package or member fetches nothing")
+            }
+            Source::Url(_) | Source::Archive(_) | Source::Git(_) => None,
+        };
+        if let (Some(_), Some(instead)) = (expected, instead) {
+            return Err(format!(
+                "--root applies to a fetched source: an https:// URL, a .hpkg archive, or a git+https:// or github: source; {instead}"
             )
-        {
-            return Err("--root applies to a fetched source".into());
+            .into());
         }
         Ok(Self {
             source,
@@ -133,5 +141,30 @@ impl Options {
             workspace,
             plan,
         })
+    }
+
+    /// A cooldown refusal names the exact add that takes its youngest eligible release now.
+    pub(super) fn cooldown(&self, error: Failure) -> Failure {
+        use hirsel_pkg::registry_select::{RegistryCooldown, age_text};
+        let Some(young) = error.downcast_ref::<RegistryCooldown>() else {
+            return error;
+        };
+        let (version, age) = &young.youngest;
+        let mut command = format!("hirsel add {}@{version}", young.package);
+        if let Some(alias) = &self.alias {
+            command.push_str(&format!(" --as {alias}"));
+        }
+        if self.workspace {
+            command.push_str(" --workspace");
+        }
+        crate::operator_cli::finite::Failure::blocked(
+            "RegistryCooldown",
+            &format!(
+                "{young}.\n{} {version} was published {} ago.\nTo take it now: {command}",
+                young.package,
+                age_text(*age)
+            ),
+        )
+        .into()
     }
 }
