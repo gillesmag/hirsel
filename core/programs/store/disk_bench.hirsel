@@ -22,12 +22,12 @@ fn disk_bench_upgrade(mut out: Seed, mut _look: Lookup, migrated: Target[u64, Di
 fn disk_bench_migrate(mut db: Db, indexed: bool) -> Result[Ticket, Error] waits {
     let dictionary: std.codec.Codec[DiskAccount] = std.codec.of()
     let mut d = declare(db, Migrate)?
-    let accounts = former_table(mut d, "accounts", std.codec.key_u64(), dictionary)?
+    let former_accounts = former_table(mut d, "accounts", std.codec.key_u64(), dictionary)?
     let migrated = seed_target(mut d, "migrated", std.codec.key_u64(), dictionary)?
     let mut filled: List[Owned] = list.new()
     list.push(mut filled, owns(migrated))
-    seed_from_former(mut d, "migrated-from-accounts", accounts, filled, read_list(0, list.new()),
-        migrated, code.describe(disk_bench_upgrade))?
+    seed_from_former(mut d, "migrated-from-accounts", former_accounts, filled, read_list(0,
+        list.new()), migrated, code.describe(disk_bench_upgrade))?
     let mut declared = declare_table(mut d, "migrated", std.codec.key_u64(), dictionary)?
     if indexed {
         let _ = index(mut d, mut declared, "bucket", Many, code.describe(disk_bench_bucket),

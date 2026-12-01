@@ -115,8 +115,9 @@ pub fn runner_name_texts() -> List[String] {
 /// How a served call ended, the dimension of the `wire.calls` counter and the first byte of
 /// its `wire.call` record.
 pub type CallTag: key = Returned | Raised | OutOfBytes | OutOfTime | Gone | Conflict | Refused
+    | ReplyMax
 
-/// The Runner's first counter, `wire.calls`: one cell per `CallTag`, cells 0 to 6.
+/// The Runner's first counter, `wire.calls`: one cell per `CallTag`, cells 0 to 7.
 pub const WIRE_CALLS_NAME: u32 = 8
 
 pub fn wire_calls() -> telemetry.Counter[CallTag] noalloc {
@@ -209,13 +210,14 @@ fn call_facts[G: send, H: shareable + inert + send](hd: Head[G, H], q: Request) 
 }
 
 // The tag and number of a body's stop: Raised with its reason, OutOfBytes, OutOfTime,
-// Conflict.
+// Conflict, ReplyMax.
 fn stop_tag(stop: store.Stop) -> (CallTag, u32) {
     match stop {
         Raised(reason) => (Raised, reason),
         OutOfBytes(_) => (OutOfBytes, 0),
         OutOfSteps(_) => (OutOfTime, 0),
         Conflict(_) => (Conflict, 0),
+        ReplyMax(_) => (ReplyMax, 0),
     }
 }
 
