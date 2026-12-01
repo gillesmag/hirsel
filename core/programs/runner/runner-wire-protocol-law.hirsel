@@ -313,8 +313,9 @@ fn test_unique_conflict_wire(clock: Clock, random: Random, trace_sink: Telemetry
         publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(clone(
         data)), out: take release_to, busy: map.new(), waiting: list.new(), group: list.new(),
         last: None, held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_defaults()), tel: head_telemetry(trace_sink, random, 1000000))
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
+        upkeep: upkeep(operator.upkeep_defaults()), tel: head_telemetry(trace_sink, random,
+        1000000))
     let (to, heard): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let request = head_request(store.Caller(issuer: 1u8, subject: list.new()), store.StreamId(
         t: store.keyed_time(head.db), n: 1u64), 0u64, take key, clone(b"\x07\x00\x00\x00"),

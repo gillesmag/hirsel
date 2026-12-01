@@ -58,8 +58,8 @@ fn runner_online_backup_copies_without_stopping_head(d: Dir, c: Clock, r: Random
         publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(()),
         out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
         held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_defaults()), tel: head_telemetry(trace_sink, r, 1000000))
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
+        upkeep: upkeep(operator.upkeep_defaults()), tel: head_telemetry(trace_sink, r, 1000000))
     let driving = task.spawn(tasks, bytes 16777216u64, (take to_head, scratch_dir),
         backup_law_drive)
     let mut no_triggers: Option[triggers.Tables] = None

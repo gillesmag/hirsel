@@ -132,6 +132,46 @@ Runner binds this setting at Place activation. The Place owner can override the 
 
 Sets the share of new trace roots the Runner marks sampled. A root is sampled when the low 56 bits of its trace id fall below this share of 2^56. A continued trace keeps its inbound flag, and records with a failed status are exported whatever the flag. Refuses values above 1000000.
 
+<a id="place-desk-rows-max"></a>
+
+## `place.desk.rows_max`
+
+Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in rows. The default is 1024 and the range is 1 through 65536.
+
+Limits the rows of one desk frame from the host's operator: a page ends earlier and names its next key, and a Get of more keys is refused Limits. Refuses zero and values above the range.
+
+<a id="place-desk-read-bytes-max"></a>
+
+## `place.desk.read_bytes_max`
+
+Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in key and value bytes. The default is 1048576 and the range is 1 through 4194304.
+
+Limits the key and value bytes of one desk frame. A page ends earlier and names its next key. A Get beyond it, and a page whose one row is larger, is refused Limits. Refuses zero and values above the range.
+
+<a id="place-desk-lease-ms"></a>
+
+## `place.desk.lease_ms`
+
+Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in milliseconds. The default is 60000 and the range is 1 through 3600000.
+
+Sets the lease of a desk pin. Each frame that names the pin starts it again, never past place.desk.pin_ms, and a frame after it ends is refused SnapshotExpired. Refuses zero and values above the range.
+
+<a id="place-desk-pins-max"></a>
+
+## `place.desk.pins_max`
+
+Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in pins. The default is 8 and the range is 0 through 64.
+
+Limits the desk pins the Place holds at once. One more is refused Busy. Zero refuses every pin, so the Place serves no desk read. Refuses values above the range.
+
+<a id="place-desk-pin-ms"></a>
+
+## `place.desk.pin_ms`
+
+Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in milliseconds. The default is 600000 and the range is 1 through 86400000.
+
+Sets the longest a desk pin lives from the frame that took it, however often it is named. A frame after that is refused SnapshotExpired. Refuses zero and values above the range.
+
 <a id="place-upkeep-jobs"></a>
 
 ## `place.upkeep.jobs`

@@ -34,6 +34,7 @@ pub(crate) mod preview_mount;
 mod receipt;
 pub(crate) mod retire;
 pub(crate) mod store_process;
+pub(crate) mod store_served;
 mod submit;
 pub(crate) use decision::decide;
 pub(crate) use submit::deploy;

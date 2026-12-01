@@ -185,8 +185,8 @@ pub fn staged_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, 
         publish_images: true, anonymous: anonymous_streams(), r: registry(), h: arc.new(()),
         out: take held_to, busy: map.new(), waiting: list.new(), group: list.new(), last: Some(
         ticket), held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_defaults()), tel: head_telemetry(trace_sink, r, 1000000))
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
+        upkeep: upkeep(operator.upkeep_defaults()), tel: head_telemetry(trace_sink, r, 1000000))
     result.unwrap(close_group(mut hd))
     let Ok(Command(Staged(take next))) = channel.try_receive(plain_messages(held)) else {
         fail("L61: effect did not stage")

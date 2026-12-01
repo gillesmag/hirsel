@@ -88,9 +88,13 @@ pub type CollectionStats: codec + send {
 }
 
 /// Why a source refused a request. `Unknown` names a source the catalog lacks; `Limits` a
-/// zero limit or more than GET_KEYS_MAX keys; `Malformed` a frame that is not a Request;
-/// `Store` a refusal from the Store, by name.
-pub type Refusal: codec + send = Unknown(String) | Limits | Malformed | Store(String)
+/// zero limit, more than GET_KEYS_MAX keys or a `Get` beyond a served source's bounds;
+/// `Malformed` a frame that is not a Request; `Store` a refusal from the Store, by name.
+/// `Reserved` names a reserved collection whose rows no desk reads. A served Place adds
+/// `Denied` (the asker is not its host's operator), `Busy` (it holds its most pins) and
+/// `SnapshotExpired` (the pin's lease ended, or this open never gave it).
+pub type Refusal: codec + send = Unknown(String) | Limits | Malformed | Store(String) | Reserved(
+    String) | Denied | Busy | SnapshotExpired
 
 /// One answer, in the shape of its request. `next` is the first key a page did not return.
 pub type Reply: codec + send = Cataloged(Identity, List[Collection]) | Got(List[Option[Bytes]])

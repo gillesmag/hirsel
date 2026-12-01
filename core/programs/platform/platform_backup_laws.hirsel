@@ -103,3 +103,89 @@ fn host_online_backup_routes_through_serving_place(c: Clock, rnd: Random) -> Res
     let _ = close(take h)
     Ok(())
 }
+
+// The `HostDesk` commands the rig's launcher was sent, as (ask, by the operator, pin, frame).
+fn desk_commands(r: Rig) -> List[(u64, bool, u64, Bytes)] {
+    let mut sent: List[(u64, bool, u64, Bytes)] = list.new()
+    for q in r.asked {
+        if let Command(_, HostDesk(ask, asker, pin, frame)) = q {
+            let by_operator = match asker {
+                DeskOperator => true,
+                DeskCaller(_) => false,
+            }
+            list.push(mut sent, (ask, by_operator, pin, clone(frame)))
+        }
+    }
+    take sent
+}
+
+// One frame from connection `conn` of the Fleet link listener.
+fn link_send(mut r: Rig, conn: u64, a: operator.Ask) waits {
+    let mut reqs = link_asked(mut r.h, conn, operator.ask_bytes(a), r.now)
+    hang_ups(mut r, mut reqs)
+    pump(mut r, take reqs)
+}
+
+// L-D12 (RUNNER-SPEC §14.13 "Authority"): the host stamps `DeskOperator` on a desk frame,
+// so it answers one only on the operator socket. The same frame on the Fleet link
+// listener, which the Fleet endpoint's relay holds, is refused `Denied` and reaches no
+// place. On the operator socket it goes to the serving place as the operator's, the
+// place's reply comes back on that connection, and two frames of one pin, collection and
+// plan are one log record with their counts added.
+@test
+fn host_desk_answers_only_the_operator_socket(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 2u64)
+    let spec = NewGroup(name: "g", tenant: "t", workdir: "g", author: Trusted,
+        listen: "127.0.0.1:0", front: None, store: "/var/hirsel/g", memory: None, assembly: image(),
+        activation: 1u64, args: list.new(), record: None)
+    let reqs = must(add_group(mut r.h, spec), "add_group")
+    pump(mut r, take reqs)
+    op_wake(mut r, "g")
+    let live = last(r, "g")
+    old_says(mut r, live, PlaceOpened(runner.PlaceReady(version: 1u64, store_hi: 11u64,
+        store_lo: 22u64, release: image(), ready_ns: SECOND_NS, read: list.new())))
+    let mut frame: Bytes = list.new()
+    list.append(mut frame, b"a desk frame")
+    r.conns += 1u64
+    let link_conn = r.conns
+    link_send(mut r, link_conn, DeskAsk("g", None, 0u64, clone(frame)))
+    expect(errored(r, link_conn, DeniedClass),
+        "a desk frame on the Fleet link listener was not Denied")
+    expect(list.len(desk_commands(r)) == 0u64,
+        "a desk frame on the Fleet link listener reached a place")
+    r.conns += 1u64
+    let node_conn = r.conns
+    link_send(mut r, node_conn, NodeAsk)
+    expect(!errored(r, node_conn, DeniedClass),
+        "the Fleet link listener refused its relay's NodeAsk")
+    let mut pin = 0u64
+    for (rows, read_bytes) in[(3u64, 40u64), (2u64, 25u64)] {
+        r.conns += 1u64
+        let conn = r.conns
+        send(mut r, conn, DeskAsk("g", None, pin, clone(frame)))
+        let sent = desk_commands(r)
+        let (ask, by_operator, named, carried) = sent[list.len(sent) - 1u64]
+        expect(by_operator && named == pin && carried == frame,
+            "the place was not sent the operator's frame at its pin")
+        let mut body: Bytes = list.new()
+        list.append(mut body, b"a desk reply")
+        old_says(mut r, live, PlaceDesk(ask, 7u64, clone(body), runner.DeskNote(collection: "rows",
+            plan: PagePlan, rows: rows, read_bytes: read_bytes, refused: false)))
+        let got = got_on(r, conn)
+        expect(list.len(got) == 1u64, "a desk frame should get one answer")
+        match got[0u64] {
+            DeskAnswer(grp, at, reply) => expect(grp.name == "g" && at == 7u64 && reply == body,
+                "DeskAnswer disagreed with PlaceDesk"),
+            _ => fail("a desk frame did not return DeskAnswer"),
+        }
+        pin = 7u64
+    }
+    expect(list.len(desk_commands(r)) == 2u64, "two desk frames did not send two HostDesk commands")
+    match r.h.events[list.len(r.h.events) - 1u64].kind {
+        DeskLifecycle(read) => expect(read.collection == "rows" && read.pin == 7u64 &&
+            read.frames == 2u64 && read.rows == 5u64 && read.read_bytes == 65u64 && read.refused ==
+            0u64, "the desk record does not add its two frames' counts"),
+        _ => fail("the newest lifecycle record is not the desk read"),
+    }
+    Ok(())
+}

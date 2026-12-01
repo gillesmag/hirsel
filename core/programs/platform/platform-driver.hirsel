@@ -9,6 +9,7 @@
 // answer frame's completion on connection `conn` with its byte length.
 pub type Input: send = Got(launcher.Event) | DueAt(u64) | RetryAt(u64) | CollectTick | Lost
     | Joined(Socket) | Asked(u64, Bytes) | HungUp(u64) | Flushed(u64) | Wrote(u64, u64)
+    | LinkJoined(Socket) | LinkAsked(u64, Bytes)
 
 type Armed {
     at: u64,
@@ -52,11 +53,13 @@ pub fn step(mut h: Host, mut d: Driver, take input: Input, now: Now) -> List[
             Error(_) => list.new()
         },
         Asked(conn, body) => asked(mut h, conn, body, now),
+        LinkAsked(conn, body) => link_asked(mut h, conn, body, now),
         HungUp(conn) => detach(mut h, conn),
         Flushed(conn) => detach(mut h, conn),
         Wrote(_, _) => list.new(),
         Lost => list.new(),
         Joined(_) => list.new(),
+        LinkJoined(_) => list.new(),
     }
     settle(mut d, h)
     take out

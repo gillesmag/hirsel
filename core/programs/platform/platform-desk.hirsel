@@ -1,0 +1,172 @@
+// The host's part of the desk service (RUNNER-SPEC §14.13). The operator sends
+// `DeskAsk(group, incarnation, pin, frame)` on operator.sock. When the group has a Ready
+// serving place and no deploy or backup in flight, the host sends that place
+// `HostDesk(ask, DeskOperator, pin, frame)` and relays its `PlaceDesk` as `DeskAnswer`. It
+// takes no slot, so desk frames of several connections are in flight together, each
+// under its own ask number. The host decodes neither the frame nor the reply.
+type DeskWait {
+    conn: u64,
+    name: String,
+    incarnation: u64,
+    gen: u64
+}
+
+fn desk_ask(mut h: Host, conn: u64, name: String, incarnation: Option[u64], pin: u64, frame: Bytes,
+    mut out: List[launcher.Request]) waits {
+    let g = match selected_group(h, name, incarnation) {
+        Ok(take row) => take row,
+        Error(Unknown) => {
+            refuse(mut h, conn, UnknownGroupClass, "no group has this name and incarnation")
+            return
+        },
+        Error(_) => {
+            refuse(mut h, conn, StoreClass, "the catalog could not be read")
+            return
+        },
+    }
+    if let Some(_) = g.retiring {
+        refuse(mut h, conn, ConflictClass, "the group is retiring")
+        return
+    }
+    let v = vol_read(h, name)
+    if !is_none(v.backup) || !is_none(v.prep) || !is_none(v.cut) {
+        refuse(mut h, conn, BusyClass, "a deploy or backup is in progress for this group")
+        return
+    }
+    match v.run {
+        Some(Run(gen: gen, phase: Ready(_), ..)) => {
+            let ask = h.next_desk
+            h.next_desk += 1u64
+            map.insert(mut h.desks, ask, DeskWait(conn: conn, name: string.from(name),
+                incarnation: g.incarnation, gen: gen))
+            list.push(mut out, Command(child_of(name, g.incarnation, gen), HostDesk(ask,
+                DeskOperator, pin, clone(frame))))
+        },
+        Some(_) => refuse(mut h, conn, BusyClass, "the group's serving place is starting"),
+        None => refuse(mut h, conn, ConflictClass,
+            "the group has no serving place; read its stopped store at \(g.store) offline"),
+    }
+}
+
+fn desk_plan(p: runner.DeskPlan) -> operator.DeskPlan {
+    match p {
+        NoPlan => UnreadDeskPlan,
+        CatalogPlan => CatalogDeskPlan,
+        GetPlan => GetDeskPlan,
+        PagePlan => PageDeskPlan,
+        CountPlan => CountDeskPlan,
+        ChangesPlan => ChangesDeskPlan,
+        StatsPlan => StatsDeskPlan,
+    }
+}
+
+fn plan_tag(p: operator.DeskPlan) -> u8 {
+    match p {
+        UnreadDeskPlan => 0u8,
+        CatalogDeskPlan => 1u8,
+        GetDeskPlan => 2u8,
+        PageDeskPlan => 3u8,
+        CountDeskPlan => 4u8,
+        ChangesDeskPlan => 5u8,
+        StatsDeskPlan => 6u8,
+    }
+}
+
+// The newest record with one more frame of its pin, collection and plan added, or None
+// when `newest` is not that record.
+fn desk_joined(newest: operator.LifecycleEvent, incarnation: u64, gen: u64, pin: u64,
+    note: runner.DeskNote, failed: u64) -> Option[operator.Lifecycle] {
+    if pin == 0u64 || newest.incarnation != incarnation || newest.generation != Some(gen) {
+        return None
+    }
+    match newest.kind {
+        DeskLifecycle(read) => {
+            if read.pin != pin || plan_tag(read.plan) != plan_tag(desk_plan(note.plan)) ||
+                read.collection != note.collection {
+                return None
+            }
+            Some(DeskLifecycle(operator.DeskRead(collection: clone(read.collection),
+                plan: desk_plan(note.plan), pin: pin, frames: read.frames + 1u64,
+                rows: int.saturating_add(read.rows, note.rows), read_bytes: int.saturating_add(
+                read.read_bytes, note.read_bytes), refused: read.refused + failed)))
+        },
+        _ => None,
+    }
+}
+
+// Records one answered frame. A frame of the pin, collection and plan of the newest
+// record of this incarnation and generation adds to that record, so a paged read is one
+// record and does not push the group's lifecycle out of the retained events.
+fn desk_record(mut h: Host, incarnation: u64, gen: u64, pin: u64, note: runner.DeskNote) {
+    let failed: u64 = if note.refused {
+        1
+    } else {
+        0
+    }
+    let held = list.len(h.events)
+    if held != 0u64 {
+        if let Some(take kind) = desk_joined(h.events[held - 1u64], incarnation, gen, pin, note,
+            failed) {
+            h.events[held - 1u64].kind = take kind
+            return
+        }
+    }
+    record_event(mut h, incarnation, Some(gen), None, None, DeskLifecycle(operator.DeskRead(
+        collection: clone(note.collection), plan: desk_plan(note.plan), pin: pin, frames: 1u64,
+        rows: note.rows, read_bytes: note.read_bytes, refused: failed)))
+}
+
+// A serving place's `PlaceDesk`: true when `reply` is one, whether or not its asker still
+// waits. An asker that hung up, or whose place this is not, gets no answer.
+fn desk_placed(mut h: Host, name: String, incarnation: u64, gen: u64, reply: runner.HostReply) ->
+    bool {
+    match reply {
+        PlaceDesk(ask, pin, body, note) => {
+            let Some(take w) = map.remove(mut h.desks, ask) else {
+                return true
+            }
+            if w.name != name || w.incarnation != incarnation || w.gen != gen {
+                refuse(mut h, w.conn, StoreClass, "desk: an answer from another place")
+                return true
+            }
+            desk_record(mut h, incarnation, gen, pin, note)
+            if list.len(body) == 0u64 {
+                refuse(mut h, w.conn, StoreClass, "desk: the place could not encode its reply")
+            } else {
+                say(mut h, w.conn, DeskAnswer(group_of(name, incarnation), pin, clone(body)), true)
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+fn desk_waits(h: Host, of: scoped fn(DeskWait) -> bool) -> List[u64] {
+    let mut asks: List[u64] = list.new()
+    for (ask, w) in h.desks {
+        if of(w) {
+            list.push(mut asks, ask)
+        }
+    }
+    take asks
+}
+
+fn desk_ended(mut h: Host, name: String, incarnation: u64, gen: u64) {
+    let over = desk_waits(h, scoped fn(w: DeskWait) -> bool {
+        w.name == name && w.incarnation == incarnation && w.gen == gen
+    })
+    for ask in over {
+        if let Some(w) = map.remove(mut h.desks, ask) {
+            refuse(mut h, w.conn, ConflictClass, "the serving place ended during the read")
+        }
+    }
+}
+
+fn desk_detach(mut h: Host, conn: u64) {
+    let gone = desk_waits(h, scoped fn(w: DeskWait) -> bool {
+        w.conn == conn
+    })
+    for ask in gone {
+        let _ = map.remove(mut h.desks, ask)
+    }
+}

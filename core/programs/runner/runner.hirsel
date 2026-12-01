@@ -1405,6 +1405,7 @@ type Head[G: send, H: shareable + inert + send] {
     parked: List[ParkedCall],
     recovery: Option[Box[RecoverClaims]],
     session: Option[Bytes],
+    desk: HeadDesk,
     upkeep: Upkeep,
     tel: HeadTelemetry
 }
@@ -1430,7 +1431,8 @@ pub type HeadInput: send = RunRequests(Requests) | OwnerLeft(u64) | RetireCaller
     | ReadStreamTime(Sender[StreamTime]) | ReadStreamLatest(LatestAsk) | BackupCommand(Box[
     BackupCommand]) | ReleaseExport(Bytes, Sender[()]) | OpenSession(Box[SessionOpen])
     | CloseSession(Box[SessionClose]) | StageGeneration | ClockWake(u64) | SnapshotCommand(Sender[
-    Result[Bytes, store.Error]])
+    Result[Bytes, store.Error]]) | DeskCommand(u64, Sender[Result[DeskGrant,
+    std.desk_frame.Refusal]])
 
 pub type CutoverWork: send {
     request: store.Cutover,
@@ -1459,7 +1461,7 @@ pub type KeepImport: send {
 pub type HostCommand: codec + send = HostExport(Bytes, bool) | HostImport(Bytes, Bytes, Bytes,
     Bytes) | HostCutover(Bytes, Bytes, u64, bool) | HostAbort(Bytes, Option[Bytes])
     | HostStoreAccepted | HostBackup(Bytes) | HostStage(Bytes, Bytes, String, u64, u64, u64, Bytes,
-    u64) | HostPublished | HostSnapshot
+    u64) | HostPublished | HostSnapshot | HostDesk(u64, DeskAsker, u64, Bytes)
 
 pub type PlaceReady: codec + send {
     version: u64,
@@ -1475,11 +1477,7 @@ pub type HostReply: codec + send = PlaceOpened(PlaceReady) | PlaceCurrent(u64, B
     | PlaceInstalled(u64, bool) | PlaceDrift | PlaceAborted | PlaceUncertain | PlaceWriteAck(u64)
     | PlaceStoreMismatch(u64, u64, u64, u64) | PlaceInstallRefused(InstallRefusal) | PlaceBackedUp(
     u64, u64, u64, String) | PlaceDeposed(u64, Bytes, Option[store.Origin]) | WakeReport(Option[
-    u64]) | PlaceSnapshot(Bytes)
-
-pub type InstallRefusal: codec + send = InstallHeld | InstallStore | InstallPlace | InstallMigration
-    | InstallCurrent | InstallIdentity | InstallCapacity | InstallConfig | InstallWrongVersion(u64)
-    | InstallPredecessor(Bytes) | InstallUnsettled
+    u64]) | PlaceSnapshot(Bytes) | PlaceDesk(u64, u64, Bytes, DeskNote)
 
 type HostControl {
     answer: Sender[HostReply],
@@ -1546,6 +1544,7 @@ fn host_reader(take reader: HostReader) -> () waits {
             },
             HostBackup(attempt) => host_backup(head, scratch, attempt),
             HostSnapshot => host_snapshot(head),
+            HostDesk(ask, asker, pin, frame) => host_desk(head, ask, asker, pin, frame),
             HostStage(revision, digest, target, store_hi, store_lo, activation, predecessor,
                 pause_ms) => {
                 let (publish_to, published): (Sender[()], Receiver[()]) = channel.new(1u64)

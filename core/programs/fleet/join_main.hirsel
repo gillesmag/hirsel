@@ -3,7 +3,7 @@
 //
 // `main` is `hirsel fleet join`. Its working directory is the platform host's state
 // directory: `fleet` holds the host's link identity `key.der` and `cert.der`, and
-// `operator.sock` is the host's operator socket. The endpoint reads the node number and
+// `fleet-link.sock` is the host's Fleet link listener. The endpoint reads the node number and
 // incarnation the host runs as, joins the roster under them, and relays each signed order
 // from the controller to the host and the host's answer back. It holds no Fleet key and
 // decides nothing: the host verifies every order under the key it pinned at enrollment.
@@ -47,7 +47,7 @@ fn read_identity(d: Dir) -> Option[quic.handshake.Identity] waits {
 
 fn ask_host(n: Net, c: Clock, ask: platform.operator.Ask) -> Option[
     platform.operator.Answer] waits {
-    platform.operator.exchange(n, "host", "operator.sock", ask, REPLY, At(c,
+    platform.operator.exchange(n, "host", "fleet-link.sock", ask, REPLY, At(c,
         std.clock.deadline_after_ms(host.mono_ns(c), HOST_MS)))
 }
 
@@ -110,7 +110,7 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
         return Error(refuse(err, "STATE/fleet needs key.der (PKCS#8 P-256) and cert.der", 66u8))
     }
     let Some((enrolled, incarnation, offered)) = host_node(n, c) else {
-        return Error(refuse(err, "no host answers on STATE/operator.sock", 75u8))
+        return Error(refuse(err, "no host answers on STATE/fleet-link.sock", 75u8))
     }
     let Some(node) = enrolled else {
         return Error(refuse(err,
@@ -190,7 +190,7 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
             None => {
                 misses += 1u64
                 if misses == HOST_MISSES {
-                    return Error(refuse(err, "the host stopped answering on STATE/operator.sock",
+                    return Error(refuse(err, "the host stopped answering on STATE/fleet-link.sock",
                         75u8))
                 }
             },

@@ -76,6 +76,8 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
     H]]]) -> Result[HeadWait, store.Error] waits {
     loop {
         check_store_health(head.db)?
+        // An ended desk pin is dropped before this turn's writes (§14.13).
+        store.desk_pins_sweep(mut head.desk.pins, head.db)
         report_attention(head.db, head.upkeep, drain, mut state.reported)
         if head.cut {
             return Ok(HeadDone(false))
@@ -318,6 +320,10 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                     }
                 }
                 let _ = channel.try_send(host_result, head_snapshot(head.db))
+                continue
+            },
+            Some(DeskCommand(pin, take host_result)) => {
+                let _ = channel.try_send(host_result, head_desk(mut head, pin))
                 continue
             },
             Some(BackupCommand(take command)) => {

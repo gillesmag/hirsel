@@ -6,7 +6,9 @@ use super::{
 };
 use crate::{
     launcher::session::{Group, Wire},
-    operator::{Answer, Ask, EventPosition, Health, Lifecycle, OperationPhase, Seed, Workload},
+    operator::{
+        Answer, Ask, DeskPlan, EventPosition, Health, Lifecycle, OperationPhase, Seed, Workload,
+    },
 };
 use hirsel_cli_args::{ObserveOption as O, Request};
 use hirsel_core_ids::{ContentHash, hex};
@@ -65,6 +67,18 @@ fn health_name(health: Health) -> &'static str {
         Health::Cold => "Cold",
         Health::Failed => "StartFailed",
         Health::Unknown => "Unknown",
+    }
+}
+
+fn plan_name(plan: DeskPlan) -> &'static str {
+    match plan {
+        DeskPlan::Unread => "Unread",
+        DeskPlan::Catalog => "Catalog",
+        DeskPlan::Get => "Get",
+        DeskPlan::Page => "Page",
+        DeskPlan::Count => "Count",
+        DeskPlan::Changes => "ChangesPage",
+        DeskPlan::Stats => "Stats",
     }
 }
 
@@ -448,12 +462,25 @@ fn logs(
             }
             stream.cursor = Some(at(event.sequence));
             stream.observed_at = Some(event.observed_at);
+            // A desk read is the operator's: the record holds its collection, plan and
+            // counts, and never a key, value or bound.
+            let mut desk = Value::Null;
             let kind = match event.kind {
                 Lifecycle::Ready => "Ready",
                 Lifecycle::Stopped => "Stopped",
                 Lifecycle::StartFailed => "StartFailed",
                 Lifecycle::Installed => "Installed",
                 Lifecycle::Operation(phase) => phase_name(phase),
+                Lifecycle::Desk(read) => {
+                    desk = json!({
+                        "caller":"operator","collection":read.collection,
+                        "plan":plan_name(read.plan),"pin":read.pin.to_string(),
+                        "frames":read.frames.to_string(),"rows":read.rows.to_string(),
+                        "read_bytes":read.read_bytes.to_string(),
+                        "refused":read.refused.to_string()
+                    });
+                    "DeskRead"
+                }
             };
             let operation = event.request.map_or(Value::Null, |d| {
                 json!({
@@ -465,7 +492,7 @@ fn logs(
                 operation,
                 json!({
                     "kind":kind,"activation":event.activation.map(|n| n.to_string()),
-                    "generation":event.generation.map(|n| n.to_string())
+                    "generation":event.generation.map(|n| n.to_string()),"desk":desk
                 }),
             )?;
         }

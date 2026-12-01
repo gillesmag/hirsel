@@ -317,6 +317,7 @@ pub enum StoreOption {
     Json,
     GroupName(String),
     HostState(String),
+    Context(String),
     StoreRelease(String),
     RepairFrom(String),
     StoreSnapshot(String),

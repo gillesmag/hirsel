@@ -24,6 +24,10 @@ pub(super) const OPERATOR_FD: i32 = 3;
 /// PID (the runtime checks it is the parent), the descriptor and the operator UID.
 pub(crate) const OPERATOR_ENV: &str = "HIRSEL_OPERATOR_LISTEN";
 
+/// The host's Fleet link listener in the state directory (launch.md "The Fleet link
+/// listener"). The host binds it; the launcher clears the last host's node.
+const LINK_SOCKET: &str = "fleet-link.sock";
+
 use crate::launch_settings::HostPolicy;
 
 /// What the launcher does once the host has ended.
@@ -126,6 +130,12 @@ impl Bootstrap {
     }
 
     fn start(&mut self, poll: &Readiness) -> io::Result<()> {
+        use std::os::unix::fs::FileTypeExt;
+        // No host runs here, so a link socket node is the last host's and has no listener.
+        let link = self.cwd.join(LINK_SOCKET);
+        if std::fs::symlink_metadata(&link).is_ok_and(|meta| meta.file_type().is_socket()) {
+            std::fs::remove_file(&link)?;
+        }
         let mut command = Command::new(&self.program);
         command.args(&self.args);
         // SAFETY: getpid has no failure.

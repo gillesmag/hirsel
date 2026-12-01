@@ -383,8 +383,9 @@ fn head_sweeps_expired_rows(random: Random, tasks: Tasks, trace_sink: Telemetry)
         publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(()),
         out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
         held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_policy(policy)), tel: head_telemetry(trace_sink, random, 1000000))
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
+        upkeep: upkeep(operator.upkeep_policy(policy)), tel: head_telemetry(trace_sink, random,
+        1000000))
     let driving = task.spawn(tasks, bytes 65536u64, (take control, take to_head), expiry_law_drive)
     let mut no_triggers: Option[triggers.Tables] = None
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None

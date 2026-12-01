@@ -358,6 +358,9 @@ pub opaque type Host {
     unsynced: Option[store.Ticket],
     failed: bool,
     next_backup: u64,
+    // The desk frames sent to serving places and not yet answered, by ask number.
+    desks: Map[u64, DeskWait],
+    next_desk: u64,
     // This open's node row: its incarnation is fixed for the life of the process.
     node: NodeRow,
 }
@@ -454,7 +457,7 @@ fn open_reserved(take opened: store.Db, random: Random, take t: Tables, first: P
         clock_s: 0u64, observed_ms: 0u64, observed_mono_ns: 0u64, event_sequence: 0u64,
         events: take events, collecting: Unfenced, owners: map.new(), shown: map.new(),
         outbox: list.new(), later: list.new(), unsynced: None, failed: false, next_backup: 1u64,
-        node: NodeRow(enrolled: None, incarnation: 0u64))
+        desks: map.new(), next_desk: 1u64, node: NodeRow(enrolled: None, incarnation: 0u64))
     let node = decided(mut h, take made)?
     h.node = node
     synced(mut h)?
@@ -467,14 +470,6 @@ fn open_reserved(take opened: store.Db, random: Random, take t: Tables, first: P
 pub fn close(take h: Host) -> store.Db {
     let Host(db: take db, ..) = take h
     take db
-}
-
-// A new control session in the same process: the launcher discards the old session's
-// unacted requests, so every launch not in the inventory will never run (§14.5).
-pub fn reconnect(h: Host) -> List[launcher.Request] {
-    let mut out: List[launcher.Request] = list.new()
-    list.push(mut out, Hello)
-    out
 }
 
 fn group_of(name: String, incarnation: u64) -> launcher.Group {
@@ -1003,6 +998,7 @@ fn ended(mut h: Host, c: launcher.Child, e: launcher.End, now: Now, mut out: Lis
     }
     let name = string.from(c.group.name)
     backup_ended(mut h, name, c.group.incarnation, gen)
+    desk_ended(mut h, name, c.group.incarnation, gen)
     // OLD's end ends its export and any kept import: a Preparing deploy fails with it.
     let preparing = prep_of(h, name)
     if let Some(take p) = take preparing {
@@ -2314,6 +2310,7 @@ fn confirm(mut h: Host, conn: u64, d: Bytes, a: launcher.Attempt, hash: Bytes, m
 // Begin repeats it under a fresh one. A complete input goes on without its observer.
 pub fn detach(mut h: Host, conn: u64) -> List[launcher.Request] waits {
     backup_detach(mut h, conn)
+    desk_detach(mut h, conn)
     let mut out: List[launcher.Request] = list.new()
     let mut mine: List[Bytes] = list.new()
     for (d, c) in h.owners {

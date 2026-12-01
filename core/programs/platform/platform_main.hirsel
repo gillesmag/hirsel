@@ -54,15 +54,21 @@ fn collect_periodically(take timer: (Clock, Sender[platform.Input], u64)) waits 
 
 type Accepter: send {
     listener: UnixListener,
+    link: bool,
     to: Sender[platform.Input]
 }
 
 // Posts each accepted operator connection; the listener admits only the operator's UID.
 fn accept_operators(take seed: Accepter) -> () waits {
-    let Accepter(listener: take listener, to: take to) = take seed
+    let Accepter(listener: take listener, link, to: take to) = take seed
     let mut l = take listener
     while let Ok(take s) = host.accept_unix(mut l, Never) {
-        if let Error(_) = channel.send(to, Joined(take s)) {
+        let joined: platform.Input = if link {
+            LinkJoined(take s)
+        } else {
+            Joined(take s)
+        }
+        if let Error(_) = channel.send(to, take joined) {
             return
         }
     }
@@ -70,16 +76,22 @@ fn accept_operators(take seed: Accepter) -> () waits {
 
 type Operator: send {
     conn: u64,
+    link: bool,
     input: ReadHalf,
     to: Sender[platform.Input]
 }
 
 // Posts each frame of connection `conn` in order, then its end.
 fn read_operator(take seed: Operator) -> () waits {
-    let Operator(conn: conn, input: take input, to: take to) = take seed
+    let Operator(conn: conn, link, input: take input, to: take to) = take seed
     let mut r = take input
     while let Some(take body) = operator.read_frame(mut r, Never) {
-        if let Error(_) = channel.send(to, Asked(conn, take body)) {
+        let frame: platform.Input = if link {
+            LinkAsked(conn, take body)
+        } else {
+            Asked(conn, take body)
+        }
+        if let Error(_) = channel.send(to, take frame) {
             return
         }
     }
@@ -106,6 +118,18 @@ fn write_operator(take seed: Writer) -> () waits {
         let _ = channel.send(to, Wrote(conn, size))
     }
     let _ = channel.send(to, Flushed(conn))
+}
+
+// The Fleet link listener's socket in the state directory (launch.md "The Fleet link
+// listener").
+const LINK_SOCKET: String = "fleet-link.sock"
+
+fn joining(i: platform.Input) -> bool {
+    match i {
+        Joined(_) => true,
+        LinkJoined(_) => true,
+        _ => false,
+    }
 }
 
 // A connection reader's allowance: one largest frame and its header, with room to spare.
@@ -307,8 +331,15 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
     let (to, from): (Sender[platform.Input], Receiver[platform.Input]) = channel.new(64u64)
     let reading = task.spawn(tasks, bytes 33554432u64, Reader(input: take input, to: channel.sender(
         to)), read_events)
+    // The Fleet link endpoint's own listener, bound after the operator's.
+    let link_listener = match host.listen_unix(n, root, LINK_SOCKET, 16u16) {
+        Ok(take l) => take l,
+        Error(_) => return Error(Exit(status: 74u8))
+    }
     let accepting = task.spawn(tasks, bytes 1048576u64, Accepter(listener: take listener,
-        to: channel.sender(to)), accept_operators)
+        link: false, to: channel.sender(to)), accept_operators)
+    let link_accepting = task.spawn(tasks, bytes 1048576u64, Accepter(listener: take link_listener,
+        link: true, to: channel.sender(to)), accept_operators)
     let collecting = task.spawn(tasks, bytes 4096u64, (c, channel.sender(to),
         platform.collection_interval_ns_of(policy)), collect_periodically)
     let operators = channel.sender(to)
@@ -324,14 +355,20 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
     while sent {
         let next = match channel.receive(from) {
             Ok(Lost) => break,
-            Ok(Joined(take s)) => {
+            Ok(take joined) if joining(joined) => {
+                let (take s, link): (Socket, bool) = match take joined {
+                    Joined(take s) => (take s, false),
+                    LinkJoined(take s) => (take s, true),
+                    _ => continue,
+                }
                 let conn = next_conn
                 next_conn += 1u64
                 let (take rd, take wr) = net.split(take s)
                 let (frames, queue): (Sender[Bytes], Receiver[Bytes]) = channel.new(1u64)
                 // A host without room for one more connection closes it; it never traps.
                 let Ok(take reader) = task.try_spawn(tasks, bytes READER_BYTES, Operator(conn: conn,
-                    input: take rd, to: channel.sender(operators)), read_operator) else {
+                    link: link, input: take rd, to: channel.sender(operators)),
+                    read_operator) else {
                     continue
                 }
                 let Ok(take writer) = task.try_spawn(tasks, bytes 1048576u64, Writer(conn: conn,
@@ -386,6 +423,7 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
     platform.stop(take driving)
     let _ = task.cancel_join(take collecting)
     let _ = task.cancel_join(take accepting)
+    let _ = task.cancel_join(take link_accepting)
     for take (_, take live) in take conns {
         let mut ending = take live
         stop_reading(mut ending)

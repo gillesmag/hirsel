@@ -7,10 +7,23 @@
 // - `serve`: request frames on stdin, one reply frame each on stdout, until stdin ends.
 // - `rows`, `inspect` and `stats`: clients of the same frames in this process. Each request
 //   is encoded and answered through `store.desk_local`, the bytes a socket would carry.
+// - `served-rows`, `served-inspect` and `served-stats`: the same clients over a served
+//   source (`group:NAME`). The helper opens no store: it writes each request frame to the
+//   driver, which asks the host on its operator socket and writes the reply frame to stdin.
+//   Stdout then carries records, a tag byte and a big-endian u32 length before each body:
+//   RECORD_TEXT is output for the driver's stdout and RECORD_ASK a request frame's body.
 /// Rows a `store rows` page asks for, and the bytes after its first row.
 const PAGE_ROWS: u64 = 1024
 
 const PAGE_BYTES: u64 = 1048576
+
+const RECORD_TEXT: u8 = 0
+
+const RECORD_ASK: u8 = 1
+
+/// One exchange with a source.
+type Ask = scoped fn(std.desk_frame.Request) -> Result[std.desk_frame.Reply,
+    std.desk_frame.Refusal] waits
 
 /// One Directory source: its capture, a session over the capture's Snapshot, and the
 /// directory its Stats describe.
@@ -58,6 +71,14 @@ fn refusal_text(r: std.desk_frame.Refusal) -> String {
         Limits => "Limits",
         Malformed => "Malformed",
         Store(name) => clone(name),
+        Reserved(name) => {
+            let mut text = string.from("Reserved: no desk reads the rows of ")
+            string.push(mut text, name)
+            take text
+        },
+        Denied => "Denied",
+        Busy => "Busy",
+        SnapshotExpired => "SnapshotExpired",
     }
 }
 
@@ -210,9 +231,9 @@ fn identity_line(identity: std.desk_frame.Identity) -> String {
     take text
 }
 
-fn catalog(d: Dir, c: Clock, source: Source, err: scoped fn(String) waits) -> Result[(
-    std.desk_frame.Identity, List[std.desk_frame.Collection]), Exit] waits {
-    match exchange(d, c, source, Catalog) {
+fn catalog(ask: Ask, err: scoped fn(String) waits) -> Result[(std.desk_frame.Identity, List[
+    std.desk_frame.Collection]), Exit] waits {
+    match ask(Catalog) {
         Ok(Cataloged(identity, take collections)) => Ok((identity, take collections)),
         Ok(Refused(take r)) => {
             refused(err, refusal_text(r))?
@@ -229,9 +250,9 @@ fn catalog(d: Dir, c: Clock, source: Source, err: scoped fn(String) waits) -> Re
     }
 }
 
-fn inspect(d: Dir, c: Clock, source: Source, schema: bool, out: scoped fn(String) -> Result[(),
-    Exit] waits, err: scoped fn(String) waits) -> Result[(), Exit] waits {
-    let (identity, collections) = catalog(d, c, source, err)?
+fn inspect(ask: Ask, schema: bool, out: scoped fn(String) -> Result[(), Exit] waits, err: scoped fn(
+    String) waits) -> Result[(), Exit] waits {
+    let (identity, collections) = catalog(ask, err)?
     if !schema {
         out(identity_line(identity))?
         for col in collections {
@@ -263,9 +284,9 @@ fn inspect(d: Dir, c: Clock, source: Source, schema: bool, out: scoped fn(String
     }
 }
 
-fn stats(d: Dir, c: Clock, source: Source, out: scoped fn(String) -> Result[(), Exit] waits,
-    err: scoped fn(String) waits) -> Result[(), Exit] waits {
-    match exchange(d, c, source, Stats) {
+fn stats(ask: Ask, out: scoped fn(String) -> Result[(), Exit] waits, err: scoped fn(
+    String) waits) -> Result[(), Exit] waits {
+    match ask(Stats) {
         Ok(Sized(identity, sizes, lines)) => {
             out(identity_line(identity))?
             for s in sizes {
@@ -523,9 +544,9 @@ fn bound_of(form: KeyForm, take text: Option[String], inclusive: bool) -> Result
     })
 }
 
-fn rows(d: Dir, c: Clock, source: Source, a: RowsArgs, out: scoped fn(String) -> Result[(),
-    Exit] waits, err: scoped fn(String) waits) -> Result[(), Exit] waits {
-    let (_, collections) = catalog(d, c, source, err)?
+fn rows(ask: Ask, a: RowsArgs, out: scoped fn(String) -> Result[(), Exit] waits, err: scoped fn(
+    String) waits) -> Result[(), Exit] waits {
+    let (_, collections) = catalog(ask, err)?
     let mut found: Option[std.desk_frame.Collection] = None
     for col in collections {
         if col.name == a.collection {
@@ -554,11 +575,8 @@ fn rows(d: Dir, c: Clock, source: Source, a: RowsArgs, out: scoped fn(String) ->
     }
     let printed: core.Cell[bool] = cell.new(true)
     let next = std.desk_frame.page_rows(clone(a.collection), lo, hi, std.desk_frame.PageLimits(
-        rows: PAGE_ROWS, byte_limit: PAGE_BYTES), a.limit, scoped fn(
-        request: std.desk_frame.Request) -> Result[std.desk_frame.Reply,
-        std.desk_frame.Refusal] waits {
-        exchange(d, c, source, request)
-    }, scoped fn(row: std.desk_frame.Row) -> Result[(), std.desk_frame.Refusal] waits {
+        rows: PAGE_ROWS, byte_limit: PAGE_BYTES), a.limit, ask, scoped fn(
+        row: std.desk_frame.Row) -> Result[(), std.desk_frame.Refusal] waits {
         let Ok(value) = value_json(col, row.value) else {
             return Error(Store("Decode"))
         }
@@ -632,10 +650,94 @@ fn serve(d: Dir, c: Clock, source: Source, input: Stdin, out: Stdout) -> Result[
     }
 }
 
+// One record on a served client's stdout.
+fn record(out: Stdout, tag: u8, body: Bytes) -> Result[(), Exit] waits {
+    let mut framed: Bytes = list.with_capacity(list.len(body) + 5)
+    list.push(mut framed, tag)
+    let width: u32 = int.truncate(list.len(body))
+    list.put_word_be(mut framed, width)
+    list.append(mut framed, body)
+    match stdout.write_bytes(out, framed) {
+        Ok(_) => Ok(()),
+        Error(_) => Error(Exit(status: 1u8)),
+    }
+}
+
+// The next reply frame's body from the driver; None when stdin ended or failed first.
+fn reply_frame(input: Stdin, mut buffer: Bytes) -> Option[Bytes] waits {
+    let mut chunk: Bytes = list.with_capacity(65536)
+    loop {
+        if list.len(buffer) >= 4 && list.len(buffer) - 4 >= std.desk_frame.frame_length(buffer, 0) {
+            let end = 4 + std.desk_frame.frame_length(buffer, 0)
+            let mut body: Bytes = list.with_capacity(end - 4)
+            list.append(mut body, list.slice(buffer, 4, end))
+            let mut rest: Bytes = list.with_capacity(list.len(buffer) - end)
+            list.append(mut rest, list.slice(buffer, end, list.len(buffer)))
+            buffer = take rest
+            return Some(take body)
+        }
+        list.clear(mut chunk)
+        match stdin.read(input, mut chunk, Never) {
+            Ok(0) => return None,
+            Ok(_) => list.append(mut buffer, chunk),
+            Error(_) => return None,
+        }
+    }
+}
+
+// A verb over a served source. The driver has printed why when it ends stdin instead of
+// answering, so that exit prints nothing more.
+fn served(verb: String, input: Stdin, out: Stdout, err: Stderr, argv: Args) -> Result[(),
+    Exit] waits {
+    let buffer: core.Cell[Bytes] = cell.new(list.new())
+    let ended: core.Cell[bool] = cell.new(false)
+    let ask = scoped fn(request: std.desk_frame.Request) -> Result[std.desk_frame.Reply,
+        std.desk_frame.Refusal] waits {
+        let codec: std.codec.Codec[std.desk_frame.Request] = std.codec.of()
+        let mut body: Bytes = list.new()
+        std.codec.encode(codec, mut body, request) ?=> |_| Malformed
+        let mut held = cell.replace(buffer, list.new())
+        let answer = match record(out, RECORD_ASK, body) {
+            Ok(_) => reply_frame(input, mut held),
+            Error(_) => None,
+        }
+        cell.set(buffer, take held)
+        let Some(raw) = answer else {
+            cell.set(ended, true)
+            return Error(Store("Io"))
+        }
+        Ok(std.desk_frame.decode_reply(raw) ?=> |_| Malformed)
+    }
+    let print = scoped fn(line: String) -> Result[(), Exit] waits {
+        record(out, RECORD_TEXT, string.as_bytes(line))
+    }
+    let complain = scoped fn(line: String) waits {
+        if !cell.get(ended) {
+            let _ = stderr.write(err, line)
+        }
+    }
+    if verb == "served-rows" {
+        let Some(a) = rows_args(argv) else {
+            return Error(Exit(status: 2u8))
+        }
+        return rows(ask, a, print, complain)
+    }
+    if verb == "served-inspect" {
+        return inspect(ask, args.get(argv, 1u64) == Some("--schema"), print, complain)
+    }
+    if verb == "served-stats" {
+        return stats(ask, print, complain)
+    }
+    Error(Exit(status: 2u8))
+}
+
 pub fn main(d: Dir, c: Clock, input: Stdin, out: Stdout, err: Stderr, argv: Args) -> Result[(),
     Exit] waits {
     let Some(verb) = args.get(argv, 0u64) else {
         return Error(Exit(status: 2u8))
+    }
+    if string.starts_with(verb, "served-") {
+        return served(verb, input, out, err, argv)
     }
     let source = match open_source(d, c) {
         Ok(take s) => take s,
@@ -646,6 +748,10 @@ pub fn main(d: Dir, c: Clock, input: Stdin, out: Stdout, err: Stderr, argv: Args
     }
     if verb == "serve" {
         return serve(d, c, source, input, out)
+    }
+    let ask = scoped fn(request: std.desk_frame.Request) -> Result[std.desk_frame.Reply,
+        std.desk_frame.Refusal] waits {
+        exchange(d, c, source, request)
     }
     let print = scoped fn(line: String) -> Result[(), Exit] waits {
         say(out, line)
@@ -659,13 +765,13 @@ pub fn main(d: Dir, c: Clock, input: Stdin, out: Stdout, err: Stderr, argv: Args
                 "usage: hirsel store rows SOURCE COLLECTION [--key KEY] [--lo KEY] [--hi KEY] [--limit N] [--json]\n")
             return Error(Exit(status: 2u8))
         }
-        return rows(d, c, source, a, print, complain)
+        return rows(ask, a, print, complain)
     }
     if verb == "inspect" {
-        return inspect(d, c, source, args.get(argv, 1u64) == Some("--schema"), print, complain)
+        return inspect(ask, args.get(argv, 1u64) == Some("--schema"), print, complain)
     }
     if verb == "stats" {
-        return stats(d, c, source, print, complain)
+        return stats(ask, print, complain)
     }
     Error(Exit(status: 2u8))
 }

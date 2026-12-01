@@ -165,8 +165,8 @@ fn trigger_law_head(take db: store.Db, c: Clock, tasks: Tasks, take to: Sender[H
         out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
         held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
         trigger_drive: Some(take drive), parked: list.new(), recovery: None, session: None,
-        upkeep: upkeep(operator.upkeep_defaults()), tel: HeadTelemetry(t: trace_sink,
-        ids: trace_ids(1, 1, 1000000)))
+        desk: no_desk(), upkeep: upkeep(operator.upkeep_defaults()), tel: HeadTelemetry(
+        t: trace_sink, ids: trace_ids(1, 1, 1000000)))
     (take head, take from, take running)
 }
 

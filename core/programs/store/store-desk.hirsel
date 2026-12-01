@@ -2,17 +2,210 @@
 // at one Snapshot answers Catalog, Get, Page, Count and ChangesPage with key bytes and stored
 // bytes. Rows are `changes_page` from the empty snapshot, so a page here is a page there
 // (L23, L73). Nothing here writes; Stats is the source's own (a Directory's describe capture).
-/// One desk session: a Reader over one Snapshot and the catalog at that Snapshot.
+/// One desk session: a Reader over one Snapshot and the catalog at that Snapshot. `bounds`
+/// are a served source's per-frame bounds; a Directory has none.
 pub opaque type DeskSession: send {
     reader: Reader,
     at: Snapshot,
-    catalog: List[(CatalogEntry, CatalogSchemas)]
+    catalog: List[(CatalogEntry, CatalogSchemas)],
+    bounds: Option[DeskBounds]
+}
+
+/// What one frame of a served source may read: at most `rows_max` rows and `read_bytes_max`
+/// key and value bytes (§15.9 "Served source").
+pub type DeskBounds: shareable + send {
+    rows_max: u64,
+    read_bytes_max: u64
 }
 
 /// Opens a session over `s`, reading the catalog once.
 pub fn desk_session(take r: Reader, take s: Snapshot) -> Result[DeskSession, Error] {
     let records = catalog_records(s, true)?
-    Ok(DeskSession(reader: take r, at: take s, catalog: take records))
+    Ok(DeskSession(reader: take r, at: take s, catalog: take records, bounds: None))
+}
+
+/// Opens a served session over `s`: every frame is answered within `most`.
+pub fn desk_session_bounded(take r: Reader, take s: Snapshot, most: DeskBounds) -> Result[
+    DeskSession, Error] {
+    let records = catalog_records(s, true)?
+    Ok(DeskSession(reader: take r, at: take s, catalog: take records, bounds: Some(most)))
+}
+
+// The audited reserved collections (§15.9 "Reserved collections"): for each name, the
+// fingerprint of its key schema and of the one value schema that was read and found to
+// hold no credential material.
+fn audited(name: String) -> Option[(u64, u64)] {
+    if name == "hirsel.runner.releases" {
+        return Some((4794552020063180876u64, 9810543381457737586u64))
+    }
+    if name == "hirsel.runner.activation" {
+        return Some((15978576403564154462u64, 11228398953797547855u64))
+    }
+    if name == "hirsel.runner.sessions" {
+        return Some((11586722409825122054u64, 880289309909149726u64))
+    }
+    if name == "hirsel.runner.session_contract" {
+        return Some((15978576403564154462u64, 14191852684681914926u64))
+    }
+    if name == "hirsel.publications" {
+        return Some((12343019717176883586u64, 8382837259998426510u64))
+    }
+    if name == "hirsel.projections" {
+        return Some((15181607972603128505u64, 1616418157130856839u64))
+    }
+    None
+}
+
+// The host catalog's tables that hold credential material: a tenant class's secret and a
+// class child's seed. No desk reads them, whatever their schema.
+fn desk_credentials(name: String) -> bool {
+    name == "platform.classes" || name == "platform.class_children"
+}
+
+// Whether a `hirsel.` collection's stored schemas are the audited ones: its key schema and
+// every retained value schema. The expiry index is audited by name: its key is a deadline
+// and the key of the application table it indexes, and it has no value.
+fn desk_audited(entry: CatalogEntry, schemas: CatalogSchemas) -> bool {
+    if entry.name == maintenance.EXPIRY_INDEX {
+        return list.len(schemas.values) == 0
+    }
+    let Some((key, value)) = audited(entry.name) else {
+        return false
+    }
+    if std.codec.fingerprint_of(schemas.key) != key {
+        return false
+    }
+    for v in schemas.values {
+        if v.fingerprint != value {
+            return false
+        }
+    }
+    true
+}
+
+// Whether no desk reads this collection's or index's rows: it holds credential material,
+// or it is in the reserved namespace without an audited schema, or it indexes such a table.
+fn desk_reserved(session: DeskSession, entry: CatalogEntry, schemas: CatalogSchemas) -> bool {
+    if desk_credentials(entry.name) || desk_credentials(entry.table) {
+        return true
+    }
+    if std.string.starts_with(entry.name, "hirsel.") && !desk_audited(entry, schemas) {
+        return true
+    }
+    if entry.table != entry.name && std.string.starts_with(entry.table, "hirsel.") {
+        for (other, theirs) in session.catalog {
+            if other.name == entry.table {
+                return !desk_audited(other, theirs)
+            }
+        }
+        return true
+    }
+    false
+}
+
+/// A served Place's desk pins (§15.9 "Served source"): each a Snapshot under a lease.
+pub opaque type DeskPins: send {
+    pins: List[DeskPin],
+    tag: u64,
+    next: u64,
+    most: u64,
+    lease_ns: u64,
+    age_ns: u64
+}
+
+type DeskPin: send {
+    number: u64,
+    at: Snapshot,
+    // When the lease ends, and when the pin ends whatever its lease.
+    ends: u64,
+    dies: u64
+}
+
+// The most pins one open numbers.
+const DESK_PIN_COUNT: u64 = 0xffffffff
+
+/// An empty table of at most `most` pins of db, each leased `lease_ns` and ended `age_ns`
+/// after it was taken. A pin's number holds this open's number in its high half, so a pin
+/// of an earlier open is not one of this open's; a store with no directory has no earlier
+/// open and takes that half from its clock.
+pub fn desk_pins(most: u64, lease_ns: u64, age_ns: u64, db: Db) -> DeskPins {
+    let tag = if is_disk(db) {
+        open_number(db)
+    } else {
+        splitmix64(host.mono_ns(db.clock))
+    }
+    DeskPins(pins: list.new(), tag: (tag & DESK_PIN_COUNT) << 32, next: 1, most: most,
+        lease_ns: lease_ns, age_ns: age_ns)
+}
+
+/// A table that holds no pin and refuses every one.
+pub fn desk_pins_none() -> DeskPins {
+    DeskPins(pins: list.new(), tag: 0, next: 1, most: 0, lease_ns: 0, age_ns: 0)
+}
+
+/// How many pins are held, ended or not.
+pub fn desk_pins_held(pins: DeskPins) -> u64 {
+    list.len(pins.pins)
+}
+
+/// Drops every pin whose lease or age has ended on db's clock.
+pub fn desk_pins_sweep(mut pins: DeskPins, db: Db) {
+    if list.len(pins.pins) == 0 {
+        return
+    }
+    let now = host.mono_ns(db.clock)
+    let mut i = 0u64
+    let held = list.len(pins.pins)
+    for _ in 0u64 .. held {
+        if pins.pins[i].ends <= now {
+            let _ = list.remove(mut pins.pins, i)
+        } else {
+            i += 1
+        }
+    }
+}
+
+/// The pin a frame naming `number` is answered at, and its Snapshot. 0 takes a new pin at
+/// db's head; any other number starts that pin's lease again, never past its age. Ended
+/// pins are dropped first. `SnapshotExpired`: no live pin has this number. `Busy`: the
+/// table holds its most pins, or this open has numbered all it can.
+pub fn desk_lease(mut pins: DeskPins, db: Db, number: u64) -> Result[(u64, Snapshot),
+    std.desk_frame.Refusal] {
+    desk_pins_sweep(mut pins, db)
+    let now = host.mono_ns(db.clock)
+    let ends = int.saturating_add(now, pins.lease_ns)
+    if number != 0 {
+        for i in 0u64 .. list.len(pins.pins) {
+            if pins.pins[i].number == number {
+                pins.pins[i].ends = order.min(ends, pins.pins[i].dies)
+                return Ok((number, clone(pins.pins[i].at)))
+            }
+        }
+        return Error(SnapshotExpired)
+    }
+    if list.len(pins.pins) >= pins.most || pins.next > DESK_PIN_COUNT {
+        return Error(Busy)
+    }
+    let taken = pins.tag | pins.next
+    pins.next += 1
+    let at = snapshot(db)
+    let dies = int.saturating_add(now, pins.age_ns)
+    list.push(mut pins.pins, DeskPin(number: taken, at: clone(at), ends: order.min(ends, dies),
+        dies: dies))
+    Ok((taken, take at))
+}
+
+/// Each collection's rows and charge at the session's Snapshot, with no storage line: a
+/// served source's `Stats`.
+pub fn desk_sizes(session: DeskSession) -> std.desk_frame.Reply {
+    let mut sizes: List[std.desk_frame.CollectionStats] = list.with_capacity(list.len(
+        session.catalog))
+    for (entry, _) in session.catalog {
+        list.push(mut sizes, std.desk_frame.CollectionStats(name: clone(entry.name),
+            form: desk_form(entry.form), state: desk_state(entry.state), revision: clone(
+            entry.revision), rows: entry.rows, charge: entry.charge, tiered: entry.tiered))
+    }
+    Sized(desk_identity(session), take sizes, list.new())
 }
 
 /// The snapshot's store id and head.
@@ -106,8 +299,14 @@ fn answer_read(session: DeskSession, request: std.desk_frame.Request) -> Result[
             if list.len(keys) > std.desk_frame.GET_KEYS_MAX {
                 return Error(Limits)
             }
+            if let Some(most) = session.bounds {
+                if list.len(keys) > most.rows_max {
+                    return Error(Limits)
+                }
+            }
             let id = source_id(session, source)?
             let mut out: List[Option[Bytes]] = list.with_capacity(list.len(keys))
+            let mut read = 0u64
             for k in keys {
                 let mut logical = store_refused(failure_result_from_rep(catalog.prefixed(id,
                     list.len(k), false)))?
@@ -119,6 +318,14 @@ fn answer_read(session: DeskSession, request: std.desk_frame.Request) -> Result[
                         None => Ok(None),
                     }
                 }))?
+                if let Some(value) = view got {
+                    read = int.saturating_add(read, list.len(k) + list.len(value))
+                }
+                if let Some(most) = session.bounds {
+                    if read > most.read_bytes_max {
+                        return Error(Limits)
+                    }
+                }
                 list.push(mut out, take got)
             }
             Ok(Got(take out))
@@ -132,13 +339,16 @@ fn answer_read(session: DeskSession, request: std.desk_frame.Request) -> Result[
             let high = span_bound(id, clone(hi), true)?
             let page = span_page(session, low, high, limits)?
             let mut rows: List[std.desk_frame.Row] = list.with_capacity(list.len(page.changes))
+            let mut read = 0u64
             for change in page.changes {
                 let Some(raw) = view change.value else {
                     return Error(Store("Corrupt"))
                 }
+                read = int.saturating_add(read, list.len(change.tree_key) - 4 + list.len(raw))
                 list.push(mut rows, std.desk_frame.Row(key: unprefixed(change.tree_key),
                     value: clone(raw)))
             }
+            within(session, read)?
             Ok(Paged(rows: take rows, next: desk_resume(page.next)))
         },
         Count(source, lo, hi) => {
@@ -156,12 +366,18 @@ fn answer_read(session: DeskSession, request: std.desk_frame.Request) -> Result[
             let high = span_bound(id, clone(hi), true)?
             let page = span_page(session, low, high, limits)?
             let mut out: List[std.desk_frame.Change] = list.with_capacity(list.len(page.changes))
+            let mut read = 0u64
             for change in page.changes {
+                read = int.saturating_add(read, list.len(change.tree_key) - 4)
                 list.push(mut out, match view change.value {
-                    Some(raw) => Upserted(unprefixed(change.tree_key), clone(raw)),
+                    Some(raw) => {
+                        read = int.saturating_add(read, list.len(raw))
+                        Upserted(unprefixed(change.tree_key), clone(raw))
+                    },
                     None => Deleted(unprefixed(change.tree_key)),
                 })
             }
+            within(session, read)?
             for span in page.trimmed {
                 list.push(mut out, Trimmed(unprefixed(span.lo), unprefixed(span.hi)))
             }
@@ -171,26 +387,49 @@ fn answer_read(session: DeskSession, request: std.desk_frame.Request) -> Result[
     }
 }
 
+// A page's first row is taken whatever it holds (§11), so a served page of one row larger
+// than the frame's bytes is refused: `desk.read_bytes_max` is the most any frame carries.
+fn within(session: DeskSession, read: u64) -> Result[(), std.desk_frame.Refusal] {
+    if let Some(most) = session.bounds {
+        if read > most.read_bytes_max {
+            return Error(Limits)
+        }
+    }
+    Ok(())
+}
+
 fn desk_catalog(session: DeskSession) -> List[std.desk_frame.Collection] {
     let mut out: List[std.desk_frame.Collection] = list.with_capacity(list.len(session.catalog))
     for (entry, schemas) in session.catalog {
         let mut values: List[std.desk_frame.ValueSchema] = list.with_capacity(list.len(
             schemas.values))
-        for v in schemas.values {
-            list.push(mut values, std.desk_frame.ValueSchema(number: v.number,
-                fingerprint: v.fingerprint, schema: clone(v.schema)))
+        // A reserved collection no desk reads is listed with its counts and no schema.
+        let reserved = desk_reserved(session, entry, schemas)
+        if !reserved {
+            for v in schemas.values {
+                list.push(mut values, std.desk_frame.ValueSchema(number: v.number,
+                    fingerprint: v.fingerprint, schema: clone(v.schema)))
+            }
+        }
+        let key: Bytes = if reserved {
+            list.new()
+        } else {
+            clone(schemas.key)
         }
         list.push(mut out, std.desk_frame.Collection(name: clone(entry.name), table: clone(
             entry.table), form: desk_form(entry.form), state: desk_state(entry.state),
-            revision: clone(entry.revision), key: clone(schemas.key), values: take values,
-            rows: entry.rows, charge: entry.charge, tiered: entry.tiered))
+            revision: clone(entry.revision), key: take key, values: take values, rows: entry.rows,
+            charge: entry.charge, tiered: entry.tiered))
     }
     take out
 }
 
 fn source_id(session: DeskSession, source: String) -> Result[u32, std.desk_frame.Refusal] {
-    for (entry, _) in session.catalog {
+    for (entry, schemas) in session.catalog {
         if entry.name == source {
+            if desk_reserved(session, entry, schemas) {
+                return Error(Reserved(clone(source)))
+            }
             return Ok(entry.id)
         }
     }
@@ -223,8 +462,14 @@ fn span_page(session: DeskSession, low: Bytes, high: Bytes, limits: std.desk_fra
         return Ok(ChangePage(changes: list.new(), trimmed: list.new(), bounds: list.new(),
             next: None))
     }
-    store_refused(changes_page(session.reader, None, session.at, low, high, Limits(
-        rows: limits.rows, byte_limit: limits.byte_limit)))
+    // A served source lowers the page to its bounds; the page then ends earlier at `next`.
+    let (rows, byte_limit) = match session.bounds {
+        Some(most) => (order.min(limits.rows, most.rows_max), order.min(limits.byte_limit,
+            most.read_bytes_max)),
+        None => (limits.rows, limits.byte_limit),
+    }
+    store_refused(changes_page(session.reader, None, session.at, low, high, Limits(rows: rows,
+        byte_limit: byte_limit)))
 }
 
 fn unprefixed(tree_key: Bytes) -> Bytes {

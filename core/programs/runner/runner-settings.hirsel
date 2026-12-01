@@ -20,6 +20,7 @@ pub type Place {
     keyed: Option[Keyed],
     call_window: Option[CallWindow],
     telemetry: Option[TelemetrySettings],
+    desk: Option[Desk],
 }
 
 /// `place.telemetry.*`: the Runner's own telemetry (RUNNER-SPEC §Telemetry).
@@ -96,6 +97,7 @@ pub opaque type BoundPlace: shareable + send {
     window: Window,
     window_origin: Option[WindowOrigin],
     sample_ppm: u64,
+    desk: DeskPolicy,
 }
 
 type Setting {
@@ -227,7 +229,7 @@ pub fn defaults() -> BoundPlace {
         max_refusals: int.narrow(recover_max().default_value), first_tick: None, window: Window(
         calls: window_calls().default_value, byte_count: window_bytes().default_value,
         reclaim_ns: reclaim_delay().default_value * NS_PER_MS), window_origin: None,
-        sample_ppm: sample_ppm_setting().default_value)
+        sample_ppm: sample_ppm_setting().default_value, desk: desk_defaults())
 }
 
 fn sample_ppm_setting() -> Setting {
@@ -334,7 +336,7 @@ pub fn resolve(settings: Settings, document: String, place: String, declared_pla
     let empty = Place(publisher_bytes: None, server_bytes: None, state_bytes: None,
         request_bytes: None, subscription_read_bytes: None, frame_bytes: None, stream_queue: None,
         room_msg_blocks: None, room_ring_bytes: None, upkeep: None, http: None, keyed: None,
-        call_window: None, telemetry: None)
+        call_window: None, telemetry: None, desk: None)
     let template: Place = match settings.place_template {
         Some(template) => clone(template),
         None => clone(empty),
@@ -393,9 +395,10 @@ pub fn resolve(settings: Settings, document: String, place: String, declared_pla
         sample_ppm_setting(), document, place)?
     let room = resolve_room((instance.room_msg_blocks, instance.room_ring_bytes), (
         template.room_msg_blocks, template.room_ring_bytes), document, place)?
+    let desk = resolve_desk(instance.desk, template.desk, document, place)?
     Ok(BoundPlace(template_funds: funds_of(template), instance_funds: funds_of(instance), room,
         upkeep: take upkeep, http, recovery_ns: period_ns, max_refusals: count, first_tick: Some(
-        first_tick), window, window_origin: Some(take origin), sample_ppm: ppm))
+        first_tick), window, window_origin: Some(take origin), sample_ppm: ppm, desk))
 }
 
 fn room_setting(instance: Option[u64], template: Option[u64]) -> (Option[u64], Source) {
@@ -544,7 +547,8 @@ pub fn reference() -> String {
     for setting in[recover_ms(), recover_max(), window_calls(), window_bytes(), reclaim_delay(),
         relay_principal_max(), refusal_retry_s(), binding_retry_s(), subscription_retry_ms(),
         upkeep_rows(), upkeep_sweep_bytes(), upkeep_projector_bytes(), upkeep_scrub_bytes(),
-        upkeep_rest_ms(), upkeep_project_commits(), sample_ppm_setting()] {
+        upkeep_rest_ms(), upkeep_project_commits(), sample_ppm_setting(), desk_rows_max(),
+        desk_read_bytes_max(), desk_lease_ms(), desk_pins_max(), desk_pin_ms()] {
         string.push(mut output, "\n<a id=\"\(setting.anchor)\"></a>\n\n## `\(setting.key)`\n\n")
         string.push(mut output,
             "Runner binds this setting at Place activation. The Place owner can override the default. The value is a `")

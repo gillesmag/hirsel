@@ -73,6 +73,10 @@ fn desk_verbs_write_nothing(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
         fail("a read-only directory fd accepted a create")
     }
     let source = open_source(ro, c)?
+    let ask = scoped fn(request: std.desk_frame.Request) -> Result[std.desk_frame.Reply,
+        std.desk_frame.Refusal] waits {
+        exchange(ro, c, source, request)
+    }
     let printed: core.Cell[u64] = cell.new(0)
     let out = scoped fn(line: String) -> Result[(), Exit] {
         cell.set(printed, cell.get(printed) + string.byte_len(line))
@@ -84,14 +88,14 @@ fn desk_verbs_write_nothing(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result
     let every = RowsArgs(collection: "items", key: None, lo: None, hi: None, limit: None,
         json: false)
     let mut verbs: List[Result[(), Exit]] = list.new()
-    list.push(mut verbs, rows(ro, c, source, clone(every), out, err))
-    list.push(mut verbs, rows(ro, c, source, RowsArgs(collection: "items", key: Some("3"), lo: None,
-        hi: None, limit: None, json: true), out, err))
-    list.push(mut verbs, rows(ro, c, source, RowsArgs(collection: "items", key: None, lo: Some("5"),
-        hi: Some("30"), limit: Some(4), json: false), out, err))
-    list.push(mut verbs, inspect(ro, c, source, false, out, err))
-    list.push(mut verbs, inspect(ro, c, source, true, out, err))
-    list.push(mut verbs, stats(ro, c, source, out, err))
+    list.push(mut verbs, rows(ask, clone(every), out, err))
+    list.push(mut verbs, rows(ask, RowsArgs(collection: "items", key: Some("3"), lo: None, hi: None,
+        limit: None, json: true), out, err))
+    list.push(mut verbs, rows(ask, RowsArgs(collection: "items", key: None, lo: Some("5"), hi: Some(
+        "30"), limit: Some(4), json: false), out, err))
+    list.push(mut verbs, inspect(ask, false, out, err))
+    list.push(mut verbs, inspect(ask, true, out, err))
+    list.push(mut verbs, stats(ask, out, err))
     for verb in verbs {
         if let Error(_) = verb {
             fail("a desk verb refused a read-only Directory")
@@ -187,8 +191,12 @@ fn stats_prints_persisted_scrub_round(d: Dir, c: Clock, r: Random, tasks: Tasks)
     store.close(take db)?
     let ro = host.read_only(dir)
     let source = open_source(ro, c)?
+    let ask = scoped fn(request: std.desk_frame.Request) -> Result[std.desk_frame.Reply,
+        std.desk_frame.Refusal] waits {
+        exchange(ro, c, source, request)
+    }
     let printed: core.Cell[List[String]] = cell.new(list.new())
-    let stated = stats(ro, c, source, scoped fn(line: String) -> Result[(), Exit] {
+    let stated = stats(ask, scoped fn(line: String) -> Result[(), Exit] {
         cell.with(printed, clone(line), fn(mut all: List[String], take one: String) {
             list.push(mut all, take one)
         })

@@ -310,7 +310,8 @@ fn activation_settles_held(d: Dir, c: Clock, r: Random, tasks: Tasks, trace_sink
         out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
         held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
         trigger_drive: Some(take drive), parked: list.new(), recovery: None, session: None,
-        upkeep: upkeep(operator.upkeep_defaults()), tel: head_telemetry(trace_sink, r, 1000000))
+        desk: no_desk(), upkeep: upkeep(operator.upkeep_defaults()), tel: head_telemetry(trace_sink,
+        r, 1000000))
     let selected = option.unwrap(replace(mut head.trigger_drive, None))
     let late = trigger_effect(mut head, selected.tables, selected.author, a1, result.unwrap(
         trigger_law_entry_key()), result.unwrap(trigger_law_argument(9u64)))

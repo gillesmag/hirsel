@@ -1,0 +1,357 @@
+// Served desk laws (RUNNER-SPEC §14.13). Each sends frames through `desk_frame`, which the
+// host-control reader answers `HostDesk` with, to a live `serve_head`. The oracle is the
+// fixture's own rows: `rows` and `few` hold key k with value 7k + 1, `wrapped` holds a
+// stand-in for a wrapped copy of the canary, and `platform.classes` holds the canary itself,
+// as a tenant class's secret does.
+const DESK_LAW_ROWS: u64 = 10000
+
+const DESK_LAW_FEW: u64 = 300
+
+const DESK_LAW_KEYS: u64 = 5000
+
+fn desk_law_canary() -> Bytes {
+    let mut out: Bytes = list.new()
+    list.append(mut out, b"desk-law-canary-5f0c2e7b91a4")
+    take out
+}
+
+// The canary under a fixed mask: what a row may hold of a secret, and not the canary.
+fn desk_law_wrapped() -> Bytes {
+    let mut out: Bytes = list.new()
+    for byte in desk_law_canary() {
+        list.push(mut out, byte ^ 0x5au8)
+    }
+    take out
+}
+
+// Whether `wanted` is a run of bytes in `all`.
+fn desk_law_holds(all: Bytes, wanted: Bytes) -> bool {
+    let (n, m) = (list.len(all), list.len(wanted))
+    let mut at = 0u64
+    while at + m <= n {
+        let Some(found) = list.find_byte(all, at, n, wanted[0u64]) else {
+            return false
+        }
+        if found + m > n {
+            return false
+        }
+        if list.compare_bytes(list.slice(all, found, found + m), wanted) == Equal {
+            return true
+        }
+        at = found + 1
+    }
+    false
+}
+
+fn desk_law_key(k: u64) -> Bytes {
+    let mut key: Bytes = list.new()
+    list.put_word_be(mut key, k)
+    take key
+}
+
+fn desk_law_all() -> std.desk_frame.KeyBound {
+    Unbounded
+}
+
+fn desk_law_ask(to_head: Sender[HeadInput], asker: DeskAsker, pin: u64,
+    request: std.desk_frame.Request) -> (u64, std.desk_frame.Reply, DeskNote) waits {
+    let mut sent: Bytes = list.new()
+    result.unwrap(std.desk_frame.put_request(mut sent, request))
+    desk_frame(to_head, asker, pin, list.slice(sent, 4, list.len(sent)))
+}
+
+// The six requests, each over `source`.
+fn desk_law_requests(source: String) -> List[std.desk_frame.Request] {
+    let mut keys: List[Bytes] = list.new()
+    list.push(mut keys, desk_law_key(0))
+    let mut all: List[std.desk_frame.Request] = list.new()
+    list.push(mut all, Catalog)
+    list.push(mut all, Get(source: clone(source), keys: take keys))
+    list.push(mut all, Page(source: clone(source), lo: desk_law_all(), hi: desk_law_all(),
+        limits: std.desk_frame.PageLimits(rows: 1024, byte_limit: 1048576), resume: None))
+    list.push(mut all, Count(source: clone(source), lo: desk_law_all(), hi: desk_law_all()))
+    list.push(mut all, ChangesPage(source: clone(source), lo: desk_law_all(), hi: desk_law_all(),
+        limits: std.desk_frame.PageLimits(rows: 1024, byte_limit: 1048576)))
+    list.push(mut all, Stats)
+    take all
+}
+
+// L-D12 (operator only): every frame from a Caller is refused `Denied` at pin 0. The Place
+// holds at most one pin, so the operator's first frame is answered only when no refused
+// frame took it. A Caller that names the operator's live pin is refused the same way.
+fn desk_law_denied(to_head: Sender[HeadInput]) -> Result[(), String] waits {
+    let other = DeskCaller(store.Caller(issuer: 1u8, subject: list.new()))
+    for request in desk_law_requests("few") {
+        let (leased, reply, note) = desk_law_ask(to_head, other, 0, request)
+        match reply {
+            Refused(Denied) => (),
+            _ => return Error(
+                "a frame from a Caller who is not the operator was not refused Denied"),
+        }
+        if leased != 0 || !note.refused {
+            return Error("a refused frame was answered at a pin")
+        }
+    }
+    let (held, reply, _) = desk_law_ask(to_head, DeskOperator, 0, Catalog)
+    match reply {
+        Cataloged(..) => (),
+        _ => return Error("the refused frames left the operator no pin"),
+    }
+    for request in desk_law_requests("few") {
+        let (leased, again, _) = desk_law_ask(to_head, other, held, request)
+        match again {
+            Refused(Denied) => (),
+            _ => return Error("a Caller read at the operator's pin"),
+        }
+        if leased != 0 {
+            return Error("a Caller's frame renewed the operator's pin")
+        }
+    }
+    Ok(())
+}
+
+// L-D8 (no secret) and L-D12 (reserved): the operator sends every request over every
+// collection the catalog lists. `platform.classes` is listed with its row count and no
+// schema, and each read of it is refused `Reserved`. Every reply frame and every note,
+// together, hold the wrapped copy and never the canary.
+fn desk_law_secret(to_head: Sender[HeadInput]) -> Result[(), String] waits {
+    let note_codec: std.codec.Codec[DeskNote] = std.codec.of()
+    let mut seen: Bytes = list.new()
+    let (held, reply, _) = desk_law_ask(to_head, DeskOperator, 0, Catalog)
+    let mut names: List[String] = list.new()
+    let mut listed = false
+    match reply {
+        Cataloged(_, collections) => {
+            for c in collections {
+                if c.name == "platform.classes" {
+                    listed = c.rows == 1 && list.len(c.key) == 0 && list.len(c.values) == 0
+                }
+                list.push(mut names, clone(c.name))
+            }
+        },
+        _ => return Error("the operator's Catalog was refused"),
+    }
+    if !listed {
+        return Error("platform.classes is not listed with its count and no schema")
+    }
+    for name in names {
+        for request in desk_law_requests(name) {
+            let (_, answer, note) = desk_law_ask(to_head, DeskOperator, held, request)
+            result.unwrap(std.desk_frame.put_reply(mut seen, answer))
+            result.unwrap(std.codec.encode(note_codec, mut seen, note))
+            if name != "platform.classes" {
+                continue
+            }
+            match answer {
+                Cataloged(..) => (),
+                Sized(..) => (),
+                Refused(Reserved(refused)) => if refused != name {
+                    return Error("a Reserved refusal names another collection")
+                },
+                _ => return Error("a read of platform.classes was not refused Reserved"),
+            }
+        }
+    }
+    if desk_law_holds(seen, desk_law_canary()) {
+        return Error("the desk's replies or notes hold the canary")
+    }
+    if !desk_law_holds(seen, desk_law_wrapped()) {
+        return Error("the desk's replies do not hold the row every scan must read")
+    }
+    Ok(())
+}
+
+// Reads all of `source` (keys 0 .. total, in order, each with value 7k + 1) through Page
+// frames of `page` at one pin. Returns how many frames it sent.
+fn desk_law_scan(to_head: Sender[HeadInput], source: String, total: u64,
+    page: std.desk_frame.PageLimits) -> Result[u64, String] waits {
+    let held: core.Cell[u64] = cell.new(0u64)
+    let frames: core.Cell[u64] = cell.new(0u64)
+    let read: core.Cell[u64] = cell.new(0u64)
+    let ended = std.desk_frame.page_rows(clone(source), desk_law_all(), desk_law_all(), page, None,
+        scoped fn(request: std.desk_frame.Request) -> Result[std.desk_frame.Reply,
+        std.desk_frame.Refusal] waits {
+        let (leased, reply, _) = desk_law_ask(to_head, DeskOperator, cell.get(held), request)
+        cell.set(frames, cell.get(frames) + 1)
+        if leased != 0 {
+            cell.set(held, leased)
+        }
+        Ok(take reply)
+    }, scoped fn(row: std.desk_frame.Row) -> Result[(), std.desk_frame.Refusal] {
+        let n = cell.get(read)
+        if row.key != desk_law_key(n) || list.len(row.value) < 2 {
+            return Error(Malformed)
+        }
+        match std.codec.decode(std.codec.of_u64(), list.slice(row.value, 2, list.len(row.value))) {
+            Ok(value) => if value != n * 7 + 1 {
+                return Error(Malformed)
+            },
+            Error(_) => return Error(Malformed),
+        }
+        cell.set(read, n + 1)
+        Ok(())
+    })
+    match ended {
+        Ok(None) => (),
+        _ => return Error("a scan of \(source) was refused or returned a row that is not next"),
+    }
+    if cell.get(read) != total {
+        return Error("a scan of \(source) read \(cell.get(read)) of \(total) rows")
+    }
+    Ok(cell.get(frames))
+}
+
+// E-L3 (served): whatever the page, in rows or bytes, a scan returns the same rows in the
+// same order. E-L7: under the default bounds a scan of 10,000 rows at the client's page
+// (1,024 rows, 1 MiB) takes at most 11 frames, and 5,000 keys asked GET_KEYS_MAX at a time
+// are answered in 5 frames, each key with its value.
+fn desk_law_pages(to_head: Sender[HeadInput]) -> Result[(), String] waits {
+    for (rows, byte_limit) in[(1u64, 1048576u64), (7u64, 1048576u64), (1024u64, 1048576u64), (
+        1024u64, 1u64), (1024u64, 100u64)] {
+        let _ = desk_law_scan(to_head, "few", DESK_LAW_FEW, std.desk_frame.PageLimits(rows: rows,
+            byte_limit: byte_limit))?
+    }
+    let frames = desk_law_scan(to_head, "rows", DESK_LAW_ROWS, std.desk_frame.PageLimits(rows: 1024,
+        byte_limit: 1048576))?
+    if frames > 11 {
+        return Error("a scan of 10,000 rows took \(frames) frames")
+    }
+    let mut held = 0u64
+    let mut asked = 0u64
+    let mut sent = 0u64
+    while asked < DESK_LAW_KEYS limit 8 {
+        let until = order.min(asked + std.desk_frame.GET_KEYS_MAX, DESK_LAW_KEYS)
+        let mut keys: List[Bytes] = list.new()
+        for k in asked .. until {
+            list.push(mut keys, desk_law_key(k))
+        }
+        let (leased, reply, _) = desk_law_ask(to_head, DeskOperator, held, Get(source: "rows",
+            keys: take keys))
+        held = leased
+        sent += 1
+        match reply {
+            Got(values) => {
+                if list.len(values) != until - asked {
+                    return Error("a Get answered another number of keys than it was asked")
+                }
+                let mut k = asked
+                for value in values {
+                    let Some(raw) = value else {
+                        return Error("a Get found no value for a stored key")
+                    }
+                    if list.len(raw) < 2 {
+                        return Error("a Get returned a value with no schema number")
+                    }
+                    match std.codec.decode(std.codec.of_u64(), list.slice(raw, 2, list.len(raw))) {
+                        Ok(got) => if got != k * 7 + 1 {
+                            return Error("a Get returned another key's value")
+                        },
+                        Error(_) => return Error("a Get returned a value that does not decode"),
+                    }
+                    k += 1
+                }
+            },
+            _ => return Error("a Get of GET_KEYS_MAX keys was refused under the default bounds"),
+        }
+        asked = until
+    }
+    if sent != 5 {
+        return Error("5,000 keys took \(sent) frames")
+    }
+    Ok(())
+}
+
+fn desk_law_drive_denied(take to_head: Sender[HeadInput]) -> Result[(), String] waits {
+    let verdict = desk_law_denied(to_head)
+    result.unwrap(channel.send(to_head, HeadFinish))
+    take verdict
+}
+
+fn desk_law_drive_secret(take to_head: Sender[HeadInput]) -> Result[(), String] waits {
+    let verdict = desk_law_secret(to_head)
+    result.unwrap(channel.send(to_head, HeadFinish))
+    take verdict
+}
+
+fn desk_law_drive_pages(take to_head: Sender[HeadInput]) -> Result[(), String] waits {
+    let verdict = desk_law_pages(to_head)
+    result.unwrap(channel.send(to_head, HeadFinish))
+    take verdict
+}
+
+// A head over the fixture store under `policy`, served while `drive` sends it frames.
+fn desk_law_served(random: Random, tasks: Tasks, trace_sink: Telemetry, policy: operator.DeskPolicy,
+    drive: fn(take Sender[HeadInput]) -> Result[(), String] waits) -> Result[(),
+    store.Error] waits {
+    let (time, take _clock_handle) = provide.clock(0, 100)
+    let mut db = result.unwrap(store.memory(time, random, store.writer_opening(Memory,
+        1073741824u64, store.default_settings())))
+    let mut d = store.declare(db, Migrate)?
+    let rows_def = store.declare_table(mut d, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let rows = store.finish(mut d, take rows_def)?
+    let few_def = store.declare_table(mut d, "few", std.codec.key_u64(), std.codec.of_u64())?
+    let few = store.finish(mut d, take few_def)?
+    let wrapped_def = store.declare_table(mut d, "wrapped", std.codec.key_u64(),
+        std.codec.of_bytes())?
+    let wrapped = store.finish(mut d, take wrapped_def)?
+    let classes_def = store.declare_table(mut d, "platform.classes", std.codec.key_string(),
+        std.codec.of_bytes())?
+    let classes = store.finish(mut d, take classes_def)?
+    let _ = store.seal(mut db, take d)?
+    let wrote = store.run(mut db, None, (store.copy_env(rows), few, wrapped, classes), fn(mut tx,
+        env) -> Result[(), store.Error] {
+        for k in 0u64 .. DESK_LAW_ROWS {
+            store.put(mut tx, env.0, k, k * 7 + 1)?
+        }
+        for k in 0u64 .. DESK_LAW_FEW {
+            store.put(mut tx, env.1, k, k * 7 + 1)?
+        }
+        store.put(mut tx, env.2, 0u64, desk_law_wrapped())?
+        store.put(mut tx, env.3, "tenant", desk_law_canary())?
+        Ok(())
+    })?
+    if let Committed(_) = wrote {} else {
+        fail("the desk law's fixture did not commit")
+    }
+    // The Place's own copy of the secret, as a `Secret` grant holds it.
+    let _granted = result.unwrap(secret.seal(desk_law_canary(), "verify"))
+    let entries: Registry[(), store.Table[u64, u64]] = registry()
+    let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
+    let (out, _published): (PublisherPost, PublisherInbox) = publisher_channel(128, RowsOnly)
+    let desk = head_desk_of(policy, db)
+    let mut head = Head(publisher_funded: store.reader_pins_active(db), db: take db,
+        publish_images: true, anonymous: anonymous_streams(), r: take entries, h: arc.new(
+        store.copy_env(rows)), out: take out, busy: map.new(), waiting: list.new(),
+        group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64,
+        ports: head_ports(), cut: false, trigger_drive: None, parked: list.new(), recovery: None,
+        session: None, desk: take desk, upkeep: upkeep(operator.upkeep_defaults()),
+        tel: head_telemetry(trace_sink, random, 1000000))
+    let driving = task.spawn(tasks, bytes 16777216u64, take to_head, drive)
+    let mut no_triggers: Option[triggers.Tables] = None
+    let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
+    let _ = serve_head(mut head, take from_head, None, mut no_triggers, mut failed_cleanup)?
+    if let Error(why) = result.unwrap(task.join(take driving)) {
+        fail("\(why)")
+    }
+    Ok(())
+}
+
+@test
+fn runner_desk_answers_only_the_operator(random: Random, tasks: Tasks, trace_sink: Telemetry) ->
+    Result[(), store.Error] waits {
+    let mut policy = operator.desk_defaults()
+    policy.pins_max = 1
+    desk_law_served(random, tasks, trace_sink, policy, desk_law_drive_denied)
+}
+
+@test
+fn runner_desk_reads_no_credential(random: Random, tasks: Tasks, trace_sink: Telemetry) -> Result[
+    (), store.Error] waits {
+    desk_law_served(random, tasks, trace_sink, operator.desk_defaults(), desk_law_drive_secret)
+}
+
+@test
+fn runner_desk_pages_alike(random: Random, tasks: Tasks, trace_sink: Telemetry) -> Result[(),
+    store.Error] waits {
+    desk_law_served(random, tasks, trace_sink, operator.desk_defaults(), desk_law_drive_pages)
+}

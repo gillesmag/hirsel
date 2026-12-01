@@ -403,8 +403,8 @@ pub fn run_due_triggers[G: send, H: shareable + inert + send](take db: store.Db,
         anonymous: anonymous_streams(), r: take r, h: arc.new(clone(h)), out: take out,
         busy: map.new(), waiting: list.new(), group: list.new(), last: None, held: list.new(),
         wakes: false, minted: 0u64, ports: head_ports(), cut: false, trigger_drive: Some(
-        take drive), parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_defaults()), tel)
+        take drive), parked: list.new(), recovery: None, session: None, desk: no_desk(),
+        upkeep: upkeep(operator.upkeep_defaults()), tel)
     let settled = run_due_rows(mut hd, tables, inbox, published)
     if let Some(take stopping) = replace(mut hd.trigger_drive, None) {
         let _ = stop_triggers(take stopping)
@@ -912,9 +912,9 @@ pub fn journal_attempt_gate[H: shareable + inert + send](take db: store.Db,
         publish_images: true, anonymous: anonymous_streams(), r: take registered, h: arc.new(
         take handles), out: take to, busy: map.new(), waiting: list.new(), group: list.new(),
         last: None, held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_defaults()), tel: HeadTelemetry(t: trace_sink, ids: trace_ids(1, 1,
-        1000000)))
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
+        upkeep: upkeep(operator.upkeep_defaults()), tel: HeadTelemetry(t: trace_sink,
+        ids: trace_ids(1, 1, 1000000)))
     let response = trigger_effect(mut head, t, store.Caller(issuer: 0u8, subject: list.new()), a,
         key, arg)
     let at = store.version(store.snapshot(head.db))

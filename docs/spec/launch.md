@@ -1594,7 +1594,8 @@ starts it with working directory S and the program-visible argv
 select an external host with `--platform-host FILE`. The host's grants are compiled into the image.
 Its `Dir` is `/proc/self/cwd/catalog` on Linux and `./catalog` on macOS. Its Net root `ctl`
 is `/proc/self/cwd` on Linux and `.` on macOS, with `UnixConnect ctl launcher.sock` and
-`UnixListen ctl operator.sock`, beside Clock, Random and Tasks. The offline pin reader
+`UnixListen ctl operator.sock` and `UnixListen ctl fleet-link.sock`, beside Clock, Random
+and Tasks. The offline pin reader
 uses the same `Dir` path. The store backup and restore helper's two `Dir` grants are the
 first inherited slots, `/proc/self/fd/8` and `/proc/self/fd/9` on Linux and `/dev/fd/8` and
 `/dev/fd/9` on macOS. The CLI starts each installed helper with the launcher services its
@@ -1666,6 +1667,19 @@ endpoint or its directory. (The host's handling is the `operator` module and
 `platform.asked`/`platform.detach`; `platform_main` runs the accept task over the inherited
 listener.)
 
+#### The Fleet link listener
+
+The Fleet link endpoint (fleet.md FLT-4) is a relay that faces the network, so it is not
+the operator and holds no grant on `operator.sock`. The host binds a second listener,
+`STATE/fleet-link.sock` (socket node 0600), after it adopts the operator's, and the
+endpoint connects there. Before it starts a host, the launcher removes the socket node the
+last host left. A connection on this listener carries the operator socket's frames and
+codec, and the host answers three requests on it: `NodeAsk`, `AssignAsk` and `MoveAsk`,
+each of which the host verifies itself or which reads only the node view. Every other
+request, a `PinnedAsk` included, is answered `Error(Denied, …)` before the host acts on it,
+so nothing sent there deploys, backs up, takes a snapshot or reads a desk frame
+(RUNNER-SPEC §14.13). (`platform.link_asked`.)
+
 One connection carries one exchange. Each frame is a little-endian u32 byte length followed
 by exactly one value-codec sum; the length excludes itself and is at most 16 MiB. Tags are
 u32 in each direction's own namespace, in the declared order of `operator.Ask` and
@@ -1689,7 +1703,7 @@ answered `Error(Protocol)` and closes only that exchange.
 | 10 Identify, 11 Pinned(hi, lo, request) | Identify the catalog and check its identity on the exchange. |
 | 12 ObserveGroup(name), 13 Plan(D) | Return the observed precondition or the operation’s current plan and digest. |
 | 22 Snapshot(group) | Take the catalog snapshot of the group's store at its Ready serving place's head (STORE-SPEC §1.2 "The catalog snapshot"). It holds the group's backup slot: a deploy or backup in flight is `Error(Busy)`, and a cold group is `Error(Conflict)` naming its store directory. |
-| 23 Desk(group, incarnation, pin, frame) | One Store desk read frame for the group's served store ([RUNNER-SPEC §14.13](../../core/programs/runner/RUNNER-SPEC.md#1413-the-host-desk-service)). `incarnation` is optional, `pin` is 0 to pin the head or a pin an earlier answer gave, and `frame` is a `std.desk_frame` request body. It takes no slot: a deploy or backup in flight is `Error(Busy)`, a cold group `Error(Conflict)` naming its store directory, another incarnation `Error(UnknownGroup)`. |
+| 24 Desk(group, incarnation, pin, frame) | One Store desk read frame for the group's served store ([RUNNER-SPEC §14.13](../../core/programs/runner/RUNNER-SPEC.md#1413-the-host-desk-service)). `incarnation` is optional, `pin` is 0 to pin the head or a pin an earlier answer gave, and `frame` is a `std.desk_frame` request body. It takes no slot: a deploy or backup in flight is `Error(Busy)`, a cold group `Error(Conflict)` naming its store directory, another incarnation `Error(UnknownGroup)`. |
 
 | Host → operator | Payload and rule |
 |---|---|

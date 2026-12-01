@@ -280,12 +280,12 @@ commands! {
         Store(StoreOption), One: HELP, StoreRelease as Once, Output as Once, HostState as Once, GroupName as Once;
     "store", "store <inspect|stats|rows|verify|repair|backup|restore|rehearse|snapshot|archive>", "Inspect, read, verify, repair, back up or restore a store.";
         Simple(NoOption), Namespace: HELP;
-    "store inspect", "store inspect SOURCE [--at SELECTOR] [--schema]", "List the store's tables, indexes (kind, state, revision), cells and logs, or with --schema the Hirsel declarations of its retained schemas, read-only beside a live writer.";
-        Store(StoreOption), One: HELP, DeskAt as Once, DeskSchema as Once;
-    "store stats", "store stats SOURCE [--at SELECTOR]", "Print each collection's rows and bytes and the store's journal and pack files, read-only beside a live writer.";
-        Store(StoreOption), One: HELP, DeskAt as Once;
-    "store rows", "store rows SOURCE COLLECTION [--at SELECTOR] [--key KEY] [--lo KEY] [--hi KEY] [--limit N] [--json]", "Print a collection's rows in key order, each decoded by the schema it was written with, read-only beside a live writer.";
-        Store(StoreOption), Pair: HELP, DeskAt as Once, DeskKey as Once, DeskLo as Once, DeskHi as Once, DeskLimit as Once, Json as Once;
+    "store inspect", "store inspect SOURCE [--state DIR | --context NAME] [--at SELECTOR] [--schema]", "List the store's tables, indexes (kind, state, revision), cells and logs, or with --schema the Hirsel declarations of its retained schemas, read-only beside a live writer. SOURCE is a store directory, or group:NAME[@INCARNATION] for a group its host serves.";
+        Store(StoreOption), One: HELP, DeskAt as Once, DeskSchema as Once, HostState as Once, Context as Once;
+    "store stats", "store stats SOURCE [--state DIR | --context NAME] [--at SELECTOR]", "Print each collection's rows and bytes and the store's journal and pack files, read-only beside a live writer. SOURCE is a store directory, or group:NAME[@INCARNATION] for a group its host serves.";
+        Store(StoreOption), One: HELP, DeskAt as Once, HostState as Once, Context as Once;
+    "store rows", "store rows SOURCE COLLECTION [--state DIR | --context NAME] [--at SELECTOR] [--key KEY] [--lo KEY] [--hi KEY] [--limit N] [--json]", "Print a collection's rows in key order, each decoded by the schema it was written with, read-only beside a live writer. SOURCE is a store directory, or group:NAME[@INCARNATION] for a group its host serves.";
+        Store(StoreOption), Pair: HELP, DeskAt as Once, DeskKey as Once, DeskLo as Once, DeskHi as Once, DeskLimit as Once, Json as Once, HostState as Once, Context as Once;
     "store verify", "store verify DIR [--release EXE]", "Scrub a copy of the store; with --release, also walk every index the release binds against its table.";
         Store(StoreOption), One: HELP, StoreRelease;
     "store repair", "store repair DIR --release EXE | store repair DIR --from SRC", "With the store stopped, demote each index the release proves wrong and rebuild every unbuilt index, or repair each damaged pack from the stamped backup SRC.";
@@ -312,7 +312,7 @@ commands! {
         Fleet(FleetOption), One: HELP, FleetState as Once, Wait as Once, Json as Once;
     "fleet invite", "fleet invite NODE --pin HEX --listen IP:PORT --state DIR [--json]", "Invite a host into the roster as NODE under its link certificate's pin and print the join seed and the Fleet's assignment public key.";
         Fleet(FleetOption), One: HELP, FleetState as Once, FleetPin as Once, FleetListen as Once, Json as Once;
-    "fleet join", "fleet join --state HOSTSTATE --listen IP:PORT --controller SEED", "Run an enrolled host's Fleet link endpoint in the foreground. It joins the roster as the host's node and incarnation and relays the controller's signed orders to the host's operator socket.";
+    "fleet join", "fleet join --state HOSTSTATE --listen IP:PORT --controller SEED", "Run an enrolled host's Fleet link endpoint in the foreground. It joins the roster as the host's node and incarnation and relays the controller's signed orders to the host's Fleet link listener.";
         Fleet(FleetOption), None: HELP, FleetState as Once, FleetListen as Once, FleetController as Once;
     "fleet deploy", "fleet deploy GROUP --place P [--host N] --state DIR [--wait[=DURATION]] [--json]", "Deploy a group the host has registered as Place P. The controller signs the order and delivers it to the host; --wait returns once the host answered.";
         Fleet(FleetOption), One: HELP, FleetState as Once, FleetPlace as Once, FleetHost as Once, Wait as Once, Json as Once;

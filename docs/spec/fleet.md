@@ -529,7 +529,7 @@ window:
   `libexec/hirsel/fleet_join`). SEED is the join seed an invitation printed.
   `HOSTSTATE/fleet` holds the host's link identity `key.der` (PKCS#8 P-256) and
   `cert.der`, whose SPKI pin the invitation named. The endpoint asks the host on
-  `HOSTSTATE/operator.sock` for its node number and incarnation (`NodeAsk`) and joins
+  `HOSTSTATE/fleet-link.sock` for its node number and incarnation (`NodeAsk`) and joins
   the roster under them. A host that is not enrolled is refused. Every 100 ms it reports
   the host's `max_places` to the controller as the slots the host offers, with progress 0,
   and it rereads that number with the node number. The endpoint holds no
@@ -1134,7 +1134,7 @@ The catalog host starts the link endpoint through the launcher, as it starts `ce
 - **The helper.** `fleet_link/main` in package `fleet`, installed as
   `libexec/hirsel/fleet_link`. Package `platform` imports nothing of `fleet` or `quic`:
   the host knows the helper by its name in the product's helper table and by the frames
-  it already answers on the operator socket.
+  it answers on its Fleet link listener.
 - **When it runs.** On an enrolled host with `host.fleet.listen` set, from the end of
   the host's reconciliation with its launcher until the host stops. The host passes the
   node number, its incarnation and the enrolled seed's roster row as launch words. When
@@ -1142,14 +1142,16 @@ The catalog host starts the link endpoint through the launcher, as it starts `ce
   finds the earlier incarnation's helper in the launcher's `Inventory`, ends it, and
   starts one under the new incarnation.
 - **Its grants.** A clock and randomness; UDP bind on `host.fleet.listen` and UDP send;
-  connect to `operator.sock`; and a read-only view of `STATE/fleet`, which holds the link
+  connect to `fleet-link.sock`, the host's Fleet link listener (launch.md "The Fleet link
+  listener"), and no grant on `operator.sock`; and a read-only view of `STATE/fleet`, which holds the link
   identity `key.der` and `cert.der`. It holds no Fleet key and no bucket right.
 - **What it does.** What `fleet_join/main` does: it joins the roster under the node and
   incarnation it was started with, passes each order to the host as `AssignAsk`,
   `MoveAsk` or `RemoveAsk` and returns the host's answer to an assignment, repeats its
   last answer to a resent order, and reports the host's `max_places`, which it reads with
-  `NodeAsk` once a second, every 100 ms. The host verifies every order, so the helper is
-  an untrusted relay like any other.
+  `NodeAsk` once a second, every 100 ms. The host verifies every order, and its
+  Fleet link listener answers no other request, so the helper is an untrusted relay like
+  any other: it can neither deploy, back up nor read a row.
 - **Failures.** With no link identity in `STATE/fleet` the helper ends and `hirsel host
   show` says `LinkIdentityMissing`. A helper crash changes no host state: the node's
   incarnation is the catalog's, so every assignment and reservation stands.

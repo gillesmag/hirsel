@@ -5870,56 +5870,71 @@ desk service in the group's serving Place answers the same six frames
 is the pin, the lease and the read.
 
 - **Pin.** A frame names a pin, or 0 to take one. A new pin is `snapshot(db)` at the head's
-  latest commit (§1.5), taken by the head between its writes, and it has a nonzero number that
-  this open never reuses. Every frame that names the pin is answered at that Snapshot, so
+  latest commit (§1.5), taken by the head between its writes. Its nonzero number holds the
+  open's number (§11.19) in its high 32 bits and a count this open never reuses in its low
+  32, so no pin of an earlier open is a pin of this one. Every frame that names the pin is answered at that Snapshot, so
   pages followed through `next` are the rows of one Snapshot however the writer commits
   between them (L-D9). A pin is a Snapshot and nothing else: it holds the pages its roots
   reach against reclaim, takes no lock, writes nothing and never delays a commit.
-- **Lease.** A pin's lease is [`desk.lease_ms`] (60 s) from the frame that took it, and every
-  later frame that names it starts the lease again. A frame that names a pin whose lease has
-  ended, a pin this open never gave, or a pin of an earlier open of the store is refused
-  `SnapshotExpired`, and the client takes a new pin and starts its scan again. The head drops
+- **Lease.** A pin's lease is [`place.desk.lease_ms`] (60 s) from the frame that took it,
+  and every later frame that names it starts the lease again, never past
+  [`place.desk.pin_ms`] (10 min) from the frame that took it. A frame that names a pin whose
+  lease or age has ended, a pin this open never gave, or a pin of an earlier open of the
+  store is refused `SnapshotExpired`, and the client takes a new pin and starts its scan again. The head drops
   every ended pin at the start of each of its turns, before it runs the turn's writes, so an
   ended pin holds no page that a later commit retires.
-- **Pins.** A Place holds at most [`desk.pins_max`] (8) live pins. A frame that asks for one
+- **Pins.** A Place holds at most [`place.desk.pins_max`] (8) live pins. A frame that asks for one
   more is refused `Busy` after the ended pins are dropped.
 - **Per frame.** `Page` and `ChangesPage` are answered with `limits.rows` lowered to
-  [`desk.rows_max`] (1,024) and `limits.byte_limit` lowered to [`desk.read_bytes_max`]
-  (1 MiB). A lowered page ends earlier and names its `next`; the rows a client reads by
-  following `next` are the same rows in the same order (E-L3). A `Get` that names more than
-  `desk.rows_max` keys, or whose values after the first exceed `desk.read_bytes_max`, is
-  refused `Limits`. `Catalog`, `Count` and `Stats` read no row. `Stats` gives each
+  [`place.desk.rows_max`] (1,024) and `limits.byte_limit` lowered to
+  [`place.desk.read_bytes_max`] (1 MiB). A lowered page ends earlier and names its `next`;
+  the rows a client reads by following `next` are the same rows in the same order (E-L3).
+  `place.desk.read_bytes_max` is the most key and value bytes any frame carries: a page
+  takes its first row whatever it holds (§11), so a page whose one row is larger is refused
+  `Limits`, as is a `Get` that names more than `place.desk.rows_max` keys or whose keys and
+  values found exceed the bytes. `Catalog`, `Count` and `Stats` read no row. `Stats` gives each
   collection's rows and charge at the pin and no storage line; the live account is
   `hirsel status`.
 - **No write.** The service holds a `Reader` and Snapshots. `Request` has no write, the
   service calls no Store function that takes a `Tx` or a `mut Db`, and a served read leaves
   the store's head and its files' contents unchanged.
 
-**Reserved collections.** A collection in the reserved `hirsel.` namespace (§1.2 "Names") is
-read through the desk only when its row schema is on the audited list below. Any other
-`hirsel.` collection is listed with its form, rows and charge, with an empty key schema and no
-value schema, so no client can decode it and `inspect --schema` prints nothing for it; `Get`,
-`Page`, `Count` and `ChangesPage` on it are refused `Reserved(name)`. The
-rule is the same for every source. A new reserved collection is therefore unreadable until
-its row schema is audited and its name added here.
+**Reserved collections.** The desk reads a reserved collection or index only when it is on
+the audited list below under the audited schemas. Two rules decide it, the same in every
+source, Directory included.
 
-| Reserved collection | Row | Credential material |
-|---|---|---|
-| `hirsel.runner.releases` | activation version to the release's description, digest, binding digest, `n_place` and prepared plan | none: a release holds grant names, never a grant's value (`Secret` has no codec, TLS-5) |
-| `hirsel.runner.activation` | slot to the activation record | none |
-| `hirsel.runner.sessions` | session id to the Caller (issuer and subject) that owes an `on_disconnect` | none: a Caller is an identity; no token or key is stored |
-| `hirsel.runner.session_contract` | the registered session contracts | none |
-| `hirsel.publications` | publication holds, members, object lengths and chunks of published release objects | none |
-| `hirsel.projections` | projector name to its binding, image, generations and passes | none |
-| `hirsel.expiry` | the expiry index: deadline and key | none |
+- **The `hirsel.` namespace** (§1.2 "Names"). A `hirsel.` collection is read only when its
+  name is in the table and the fingerprint (`std.codec.fingerprint_of`) of its key schema
+  and of every value schema it retains is the audited one. A name that is not in the table,
+  or a schema that was not audited, fails closed, so a new reserved collection and a changed
+  row are unreadable until the row is audited and its fingerprints entered here. An index is
+  read when the table it indexes is.
+- **Credential tables.** `platform.classes` holds a tenant class's `secret` and
+  `platform.class_children` a class child's `seed`. Neither, nor an index of either, is
+  read, whatever its schema.
 
-No reserved collection holds credential material today, so every one of them is readable by
-an operator and the refusal applies only to a name that is not in the table.
+A collection or index the rules refuse is listed with its form, rows and charge, with an
+empty key schema and no value schema, so no client can decode it and `inspect --schema`
+prints nothing for it; `Get`, `Page`, `Count` and `ChangesPage` on it are refused
+`Reserved(name)`.
 
-[`desk.lease_ms`]: ../../../docs/operator-settings.md
-[`desk.pins_max`]: ../../../docs/operator-settings.md
-[`desk.rows_max`]: ../../../docs/operator-settings.md
-[`desk.read_bytes_max`]: ../../../docs/operator-settings.md
+| Reserved collection | Row | Key, value fingerprint | Credential material |
+|---|---|---|---|
+| `hirsel.runner.releases` | activation version to the release's description, digest, binding digest, `n_place` and prepared plan | 4794552020063180876, 9810543381457737586 | none: a release holds grant names, never a grant's value (`Secret` has no codec, TLS-5) |
+| `hirsel.runner.activation` | slot to the activation record | 15978576403564154462, 11228398953797547855 | none |
+| `hirsel.runner.sessions` | session id to the Caller (issuer and subject) that owes an `on_disconnect` | 11586722409825122054, 880289309909149726 | none: a Caller is an identity; no token or key is stored |
+| `hirsel.runner.session_contract` | the registered session contracts | 15978576403564154462, 14191852684681914926 | none |
+| `hirsel.publications` | publication holds, members, object lengths and chunks of published release objects | 12343019717176883586, 8382837259998426510 | none |
+| `hirsel.projections` | projector name to its binding, image, generations and passes | 15181607972603128505, 1616418157130856839 | none |
+| `hirsel.expiry` | the expiry index: deadline and the key of the row it expires | no value schema | none |
+| `platform.classes` | class name to its tenant class | never read | the class `secret` |
+| `platform.class_children` | class child to its record | never read | the child `seed` |
+
+[`place.desk.lease_ms`]: ../../../docs/operator-settings.md#place-desk-lease-ms
+[`place.desk.pin_ms`]: ../../../docs/operator-settings.md#place-desk-pin-ms
+[`place.desk.pins_max`]: ../../../docs/operator-settings.md#place-desk-pins-max
+[`place.desk.rows_max`]: ../../../docs/operator-settings.md#place-desk-rows-max
+[`place.desk.read_bytes_max`]: ../../../docs/operator-settings.md#place-desk-read-bytes-max
 
 **`hirsel store rows SOURCE COLLECTION [--at SELECTOR] [--key KEY] [--lo KEY] [--hi KEY] [--limit N] [--json]`.**
 It reads `[--lo, --hi)`, or the one key `--key`, through `Page` frames of 1,024 rows and 1 MiB.

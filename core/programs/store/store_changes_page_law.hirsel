@@ -198,3 +198,183 @@ fn projector_bounded(c: Clock) -> Result[(), ()] waits {
         Error(())
     }
 }
+
+// One Page frame of `rows` rows at pin `number`, as a served Place answers it: the lease,
+// then a session over the Snapshot the lease gave.
+fn desk_pin_page(mut pins: DeskPins, db: Db, number: u64, rows: u64, take resume: Option[Bytes]) ->
+    Result[(List[std.desk_frame.Row], Option[Bytes]), std.desk_frame.Refusal] waits {
+    let (_, at) = desk_lease(mut pins, db, number)?
+    let session = match desk_session_bounded(result.unwrap(reader(db, 0u64)), take at, DeskBounds(
+        rows_max: 1024, read_bytes_max: 1048576)) {
+        Ok(take opened) => take opened,
+        Error(_) => return Error(Malformed),
+    }
+    let no_bound: std.desk_frame.KeyBound = Unbounded
+    match desk_answer(session, Page(source: "source", lo: clone(no_bound), hi: take no_bound,
+        limits: std.desk_frame.PageLimits(rows: rows, byte_limit: 1048576), resume: take resume)) {
+        Paged(rows: take got, next: take after) => Ok((take got, take after)),
+        Refused(take why) => Error(take why),
+        _ => Error(Malformed),
+    }
+}
+
+// Whether `got` is exactly the model's rows in key order.
+fn desk_pin_expect(model: List[Option[u64]], got: List[std.desk_frame.Row]) -> bool {
+    let mut at = 0u64
+    for k in 0u64 .. list.len(model) {
+        let Some(wanted) = model[k] else {
+            continue
+        }
+        if at >= list.len(got) {
+            return false
+        }
+        let mut key: Bytes = list.new()
+        list.put_word_be(mut key, k)
+        let stored = got[at].value
+        if got[at].key != key || list.len(stored) < 2 {
+            return false
+        }
+        match std.codec.decode(std.codec.of_u64(), list.slice(stored, 2, list.len(stored))) {
+            Ok(value) => if value != wanted {
+                return false
+            },
+            Error(_) => return false,
+        }
+        at += 1
+    }
+    at == list.len(got)
+}
+
+// L-D9 (served source, §15.9): a writer commits random puts and deletes between the pages
+// of a scan under one pin, and each page renews the lease just before it ends. The scan
+// returns exactly the rows the model held when the pin was taken; a pin taken afterwards
+// reads the model's rows now. Then the pin table's ends: a third pin is refused `Busy`, a
+// pin not named for its lease is `SnapshotExpired`, a pin named within every lease still
+// ends at its age, and a number another table gave is `SnapshotExpired` in this one.
+fn desk_pin_case(seed: u64) -> Result[(), Error] waits {
+    let (c, take hand) = provide.clock(1000, 100)
+    let mut ticks = take hand
+    let mut db = test_db(c, 1073741824)
+    let _ = law_table(mut db, "source", std.codec.key_u64(), std.codec.of_u64())?
+    let t = table(mut db, "source", std.codec.key_u64(), std.codec.of_u64())?
+    let mut state = seed
+    let mut model: List[Option[u64]] = list.new()
+    for k in 0u64 .. 48 {
+        state = lix_next(state)
+        let v: Option[u64] = if state % 3 != 0 {
+            Some(state % 1000)
+        } else {
+            None
+        }
+        if let Some(_) = v {
+            agg_write(mut db, t, k, v)?
+        }
+        list.push(mut model, v)
+    }
+    let (lease, age) = (1000u64, 100000u64)
+    let mut now = 1000u64
+    let mut pins = desk_pins(2, lease, age, db)
+    let Ok((number, _)) = desk_lease(mut pins, db, 0) else {
+        fail("L-D9: an empty pin table refused a pin")
+    }
+    let at_pin: List[Option[u64]] = clone(model)
+    now += 1
+    clock.advance_to(mut ticks, now)
+    let mut other = desk_pins(2, lease, age, db)
+    let Ok((theirs, _)) = desk_lease(mut other, db, 0) else {
+        fail("L-D9: an empty pin table refused a pin")
+    }
+    match desk_lease(mut other, db, number) {
+        Error(SnapshotExpired) => (),
+        _ => fail("L-D9: a pin table answered at a number another table gave"),
+    }
+    if theirs == number {
+        fail("L-D9: two pin tables gave one number")
+    }
+    let mut got: List[std.desk_frame.Row] = list.new()
+    let mut resume: Option[Bytes] = None
+    loop limit 64 {
+        state = lix_next(state)
+        let (take page, take after) = match desk_pin_page(mut pins, db, number, state % 7 + 1,
+            take resume) {
+            Ok(take paged) => take paged,
+            Error(_) => fail("L-D9: a page under a live lease was refused"),
+        }
+        for take row in take page {
+            list.push(mut got, take row)
+        }
+        state = lix_next(state)
+        for _ in 0u64 .. state % 3 + 1 {
+            state = lix_next(state)
+            let k = state % 48
+            state = lix_next(state)
+            let v: Option[u64] = if state % 4 == 0 {
+                None
+            } else {
+                Some(state % 1000 + 1000)
+            }
+            agg_write(mut db, t, k, v)?
+            model[k] = v
+        }
+        now += lease - 1
+        clock.advance_to(mut ticks, now)
+        let Some(k) = take after else {
+            break
+        }
+        resume = Some(take k)
+    }
+    if !desk_pin_expect(at_pin, got) {
+        fail("L-D9: a paged scan under one pin did not return the pinned Snapshot's rows")
+    }
+    let Ok((second, _)) = desk_lease(mut pins, db, 0) else {
+        fail("L-D9: a table of two pins refused its second")
+    }
+    let born = now
+    match desk_pin_page(mut pins, db, second, 1024, None) {
+        Ok((all, _)) => if !desk_pin_expect(model, all) {
+            fail("L-D9: a pin taken after the writes did not read them")
+        },
+        Error(_) => fail("L-D9: a page under a new pin was refused"),
+    }
+    match desk_lease(mut pins, db, 0) {
+        Error(Busy) => (),
+        _ => fail("L-D9: a table holding its most pins gave another"),
+    }
+    // The scan's pin was last named `lease - 1` ago. One nanosecond later its lease has ended.
+    now += 1
+    clock.advance_to(mut ticks, now)
+    match desk_pin_page(mut pins, db, number, 1, None) {
+        Error(SnapshotExpired) => (),
+        _ => fail("L-D9: a page after the lease ended was not refused SnapshotExpired"),
+    }
+    // The second pin, named one nanosecond ago, is live at the same instant.
+    if let Error(_) = desk_lease(mut pins, db, second) {
+        fail("L-D9: a pin named within its lease was refused")
+    }
+    let dies = born + age
+    loop limit 256 {
+        now = order.min(now + lease - 1, dies)
+        clock.advance_to(mut ticks, now)
+        match desk_lease(mut pins, db, second) {
+            Ok(_) => if now >= dies {
+                fail("L-D9: a pin outlived its age")
+            },
+            Error(SnapshotExpired) => {
+                if now < dies {
+                    fail("L-D9: a pin named within its lease ended before its age")
+                }
+                break
+            },
+            Error(_) => fail("L-D9: a renewal was refused for another reason"),
+        }
+    }
+    Ok(())
+}
+
+@test
+fn desk_pin_reads_its_snapshot() -> Result[(), Error] waits {
+    for seed in[3u64, 17u64, 4242u64, 90001u64] {
+        desk_pin_case(seed)?
+    }
+    Ok(())
+}

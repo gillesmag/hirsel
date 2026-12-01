@@ -1,6 +1,6 @@
 use super::{
-    ClaimClass, HostCommand, HostReply, InstallRefusal, Origin, PlaceReady, Reader, Wire, Writer,
-    malformed,
+    ClaimClass, DeskAsker, DeskNote, HostCommand, HostReply, InstallRefusal, Origin, PlaceReady,
+    Reader, Wire, Writer, malformed,
 };
 use std::io;
 
@@ -57,6 +57,20 @@ impl Wire for HostCommand {
             }
             Self::Published => w.u32(7),
             Self::Snapshot => w.u32(8),
+            Self::Desk(ask, asker, pin, frame) => {
+                w.u32(9);
+                w.u64(*ask);
+                match asker {
+                    DeskAsker::Operator => w.u32(0),
+                    DeskAsker::Caller(issuer, subject) => {
+                        w.u32(1);
+                        w.0.push(*issuer);
+                        w.bytes(subject);
+                    }
+                }
+                w.u64(*pin);
+                w.bytes(frame);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -78,6 +92,16 @@ impl Wire for HostCommand {
             },
             7 => Self::Published,
             8 => Self::Snapshot,
+            9 => Self::Desk(
+                r.u64()?,
+                match r.u32()? {
+                    0 => DeskAsker::Operator,
+                    1 => DeskAsker::Caller(r.u8()?, r.bytes()?),
+                    _ => return Err(malformed("desk asker tag")),
+                },
+                r.u64()?,
+                r.bytes()?,
+            ),
             _ => return Err(malformed("host command tag")),
         })
     }
@@ -151,6 +175,17 @@ impl Wire for HostReply {
                 w.option(origin, |w, origin| origin.put(w));
             }
             Self::Snapshot(bytes) => (w.u32(15), w.bytes(bytes)).1,
+            Self::Desk(ask, pin, reply, note) => {
+                w.u32(16);
+                w.u64(*ask);
+                w.u64(*pin);
+                w.bytes(reply);
+                w.bytes(note.collection.as_bytes());
+                w.u32(note.plan);
+                w.u64(note.rows);
+                w.u64(note.read_bytes);
+                w.bool(note.refused);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -181,6 +216,21 @@ impl Wire for HostReply {
             13 => Self::Deposed(r.u64()?, r.bytes()?, r.option(Origin::get)?),
             14 => Self::WakeReport(r.option(Reader::u64)?),
             15 => Self::Snapshot(r.bytes()?),
+            16 => Self::Desk(
+                r.u64()?,
+                r.u64()?,
+                r.bytes()?,
+                DeskNote {
+                    collection: r.string()?,
+                    plan: match r.u32()? {
+                        plan @ 0..=6 => plan,
+                        _ => return Err(malformed("desk plan tag")),
+                    },
+                    rows: r.u64()?,
+                    read_bytes: r.u64()?,
+                    refused: r.bool()?,
+                },
+            ),
             _ => return Err(malformed("host reply tag")),
         })
     }

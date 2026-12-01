@@ -103,6 +103,27 @@ pub(crate) enum HostCommand {
     Published,
     /// Take the catalog snapshot of the serving Store at its head.
     Snapshot,
+    /// One Store desk read frame (RUNNER-SPEC §14.13): the ask number, who asked, the pin
+    /// (0 for a new one) and the `std.desk_frame.Request` bytes.
+    Desk(u64, DeskAsker, u64, Vec<u8>),
+}
+
+/// `runner.DeskAsker`: the host's operator, or a Caller by issuer and subject.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DeskAsker {
+    Operator,
+    Caller(u8, Vec<u8>),
+}
+
+/// `runner.DeskNote`: what the host logs of one desk frame. `plan` is the codec tag of
+/// `runner.DeskPlan`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DeskNote {
+    pub(crate) collection: String,
+    pub(crate) plan: u32,
+    pub(crate) rows: u64,
+    pub(crate) read_bytes: u64,
+    pub(crate) refused: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -138,6 +159,9 @@ pub(crate) enum HostReply {
     WakeReport(Option<u64>),
     /// The codec bytes of the serving Store's catalog snapshot.
     Snapshot(Vec<u8>),
+    /// A desk frame's answer: the ask number, the pin it was answered at, the
+    /// `std.desk_frame.Reply` bytes and the note the host logs.
+    Desk(u64, u64, Vec<u8>, DeskNote),
 }
 
 pub(crate) use super::places::InstallRefusal;
@@ -318,6 +342,9 @@ impl<'a> Reader<'a> {
         let out = &self.bytes[self.at..end];
         self.at = end;
         Ok(out)
+    }
+    pub(crate) fn u8(&mut self) -> io::Result<u8> {
+        Ok(self.take(1)?[0])
     }
     pub(crate) fn u32(&mut self) -> io::Result<u32> {
         Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))

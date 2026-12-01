@@ -212,6 +212,11 @@ BeginAsk(Bytes, Precondition, BeginInput, List[String], List[String], Registrati
 // (RUNNER-SPEC §14.12.2), relayed as Assign is. The host verifies it, wakes the group under
 // the claim, and answers as Node.
     | MoveAsk(String, u64, u64, u64, Bytes, Bytes)
+// Desk(group, incarnation, pin, frame): one Store desk read frame for the group's served
+// store (RUNNER-SPEC §14.13), answered only on operator.sock. `incarnation` pins the
+// group's incarnation when present. `pin` is 0 for a new snapshot, else the pin an earlier
+// Desk answer gave. `frame` is the codec bytes of one `std.desk_frame.Request`.
+    | DeskAsk(String, Option[u64], u64, Bytes)
 
 // Place slots a move of `group` holds on this node at `generation` (§14.12.3).
 pub type NodeReservation: codec + send {
@@ -293,7 +298,24 @@ pub type EventPosition: codec + send {
 }
 
 pub type Lifecycle: codec + send = ReadyLifecycle | StoppedLifecycle | StartFailedLifecycle
-    | InstalledLifecycle | OperationLifecycle(OperationPhase)
+    | InstalledLifecycle | OperationLifecycle(OperationPhase) | DeskLifecycle(DeskRead)
+
+/// What a desk frame read, by plan.
+pub type DeskPlan: codec + send = UnreadDeskPlan | CatalogDeskPlan | GetDeskPlan | PageDeskPlan
+    | CountDeskPlan | ChangesDeskPlan | StatsDeskPlan
+
+/// The operator's desk reads of one collection by one plan at one pin (RUNNER-SPEC §14.13
+/// "Log"): how many frames, the rows and the key and value bytes they answered, and how
+/// many were refused. It holds no key, value or bound.
+pub type DeskRead: codec + send {
+    collection: String,
+    plan: DeskPlan,
+    pin: u64,
+    frames: u64,
+    rows: u64,
+    read_bytes: u64,
+    refused: u64
+}
 
 pub type RequestId: codec + send {
     first: u64,
@@ -479,6 +501,9 @@ StateAnswer(Bytes, launcher.Group, Input, Phase)
     | NodeAnswer(Node)
 // Snapshot(group, bytes): the codec bytes of the group's `store.CatalogSnapshot`.
     | SnapshotAnswer(launcher.Group, Bytes)
+// Desk(group, pin, reply): the pin the frame was answered at (0 when it was refused
+// without one) and the codec bytes of the `std.desk_frame.Reply`.
+    | DeskAnswer(launcher.Group, u64, Bytes)
 
 pub fn terminal(p: Phase) -> bool {
     match p {

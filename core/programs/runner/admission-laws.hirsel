@@ -464,8 +464,8 @@ fn w3c_rig_with_data(take backing: store.Db, take data: store.Table[u64, u32], t
         W3cHandles(data: data)), out: take to_pub, busy: map.new(), waiting: list.new(),
         group: list.new(), last: None, held: list.new(), wakes: false, minted: 0u64,
         ports: head_ports(), cut: false, trigger_drive: None, parked: list.new(), recovery: None,
-        session: None, upkeep: upkeep(operator.upkeep_defaults()), tel: head_telemetry(trace_sink,
-        random, 1000000))
+        session: None, desk: no_desk(), upkeep: upkeep(operator.upkeep_defaults()),
+        tel: head_telemetry(trace_sink, random, 1000000))
     W3cRig(head: take head, owner: take owner, work: wire_work(), requests: take requests,
         releases: take releases, inbox: take inbox, t: t)
 }

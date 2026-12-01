@@ -25,6 +25,7 @@ pkg_v1.Package(
         ("platform-plan.hirsel", "platform"),
         ("platform-admitted.hirsel", "platform"),
         ("platform-operator.hirsel", "platform"),
+        ("platform-desk.hirsel", "platform"),
         ("platform-groups.hirsel", "platform"),
         ("platform-classes.hirsel", "platform"),
         ("platform-places.hirsel", "platform"),

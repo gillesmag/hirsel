@@ -542,12 +542,14 @@ fn start_head[G: send, H: shareable + inert + send](take db: store.Db, take r: R
         let _ = close_store(take owned)
         return Error(Store(Full(Allocation(cap))))
     }
+    let desk = head_desk_of(operator.desk_policy(settings), owned)
     let hd = Head(publisher_funded: store.reader_pins_active(owned), db: take owned,
         publish_images: images, anonymous: anonymous_streams(), r: take reg, h: take shared,
         out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
         held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
         trigger_drive: take trigger_drive, parked: list.new(), recovery: take recovery,
-        session: take session, upkeep: upkeep(operator.upkeep_policy(settings)), tel: take tel)
+        session: take session, desk: take desk, upkeep: upkeep(operator.upkeep_policy(settings)),
+        tel: take tel)
     Ok((take hd, take publisher_task))
 }
 

@@ -65,8 +65,9 @@ fn event_full_handoff(clock: Clock, random: Random, tasks: Tasks, trace_sink: Te
         publish_images: true, anonymous: anonymous_streams(), r: take reg, h: arc.new(take handles),
         out: take out, busy: map.new(), waiting: list.new(), group: list.new(), last: None,
         held: list.new(), wakes: false, minted: 0u64, ports: head_ports(), cut: false,
-        trigger_drive: None, parked: list.new(), recovery: None, session: None, upkeep: upkeep(
-        operator.upkeep_defaults()), tel: head_telemetry(trace_sink, random, 1000000))
+        trigger_drive: None, parked: list.new(), recovery: None, session: None, desk: no_desk(),
+        upkeep: upkeep(operator.upkeep_defaults()), tel: head_telemetry(trace_sink, random,
+        1000000))
     let identity = latest.new(arc.new(OwnerNumber(number: 1u64)))
     let (client, _owner): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let port = Some(wire_port(channel.sender(client)))
