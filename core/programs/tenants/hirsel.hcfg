@@ -21,9 +21,9 @@ pkg_v1.Package(
         )),
     ],
     tests: Some(Tests(
-        sources: [("laws.hirsel", "laws")],
-        root_limit: Some(134217728),
-        grants: [Random],
+        sources: [("laws.hirsel", "laws"), ("hub-laws.hirsel", "laws")],
+        root_limit: Some(268435456),
+        grants: [Dir("."), Clock, Random, Tasks],
         runs: [],
     )),
 )

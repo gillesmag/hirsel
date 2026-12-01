@@ -188,6 +188,12 @@ pub opaque type Worker
 
 pub fn worker[G, R](steps: runner.steps.Tables, entry: StaticFn[fn(G, runner.Caller, take Job) ->
     Result[R, Capacity] waits]) -> Result[Worker, directory.Error]
+pub fn allow(mut entries: runner.triggers.Entries, w: Worker) -> Result[(), directory.Error]
+pub fn register[G: send, H: shareable + inert + send, App: inert + send, R: codec](
+    mut reg: runner.Registry[G, H], triggers: fn(H) -> runner.triggers.Tables, steps: fn(H) ->
+    runner.steps.Tables, app: fn(H) -> App, entry: StaticFn[fn(G, runner.Caller, take Job) ->
+    Result[R, Capacity] waits], fold: StaticFn[fn(mut store.Tx, App, Ack) -> Result[(), ()]],
+    encoded: u64, budget: u64) -> Result[(), runner.RegisterError]
 pub fn stage(mut tx: store.Tx, w: Worker, dir: directory.Directory, id: Bytes,
     effect: lifecycle.Effect) -> Result[(), directory.Error]
 pub fn drive[H: inert + send](mut ctx: runner.steps.Ctx[Grant], take job: Job, fold: StaticFn[fn(
@@ -201,7 +207,8 @@ pub fn settle(mut tx: store.Tx, dir: directory.Directory, ack: Ack) -> Result[()
 - **A job names a class key.** `stage` writes `Job(directory, key(id, e), call)`: `Ensure`
   with the entry's seed bytes for the effect `Ensure(e)`, `Remove` for `Remove(e)`, and
   nothing for `Nothing`. `worker` names the Hub's granted entry that the jobs run on, and
-  that entry calls `run` with a body that calls `drive`.
+  that entry calls `run` with a body that calls `drive`. The Hub hosts its place with
+  `register` in its registration and `allow` on its trigger entries.
 
 - **The grant names classes by directory.** `Grant.classes` maps a directory name to the
   `Places` of its class. A job for a directory the grant does not name answers

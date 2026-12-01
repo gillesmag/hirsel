@@ -37,6 +37,25 @@ pub fn worker[G, R](steps: runner.steps.Tables, entry: StaticFn[fn(G, runner.Cal
     Ok(Worker(steps: clone(steps), entries: take entries, target: take target))
 }
 
+/// Admits the worker's entry to the trigger entries the Hub's place is hosted with.
+pub fn allow(mut entries: runner.triggers.Entries, w: Worker) -> Result[(), directory.Error] {
+    runner.triggers.allow(mut entries, w.target) ?=> Trigger
+    Ok(())
+}
+
+/// Registers what the jobs need in the Hub's place: the trigger and step tables, `fold`
+/// as the fenced transaction and `entry` as the granted worker.
+pub fn register[G: send, H: shareable + inert + send, App: inert + send, R: codec](
+    mut reg: runner.Registry[G, H], triggers: fn(H) -> runner.triggers.Tables, steps: fn(H) ->
+    runner.steps.Tables, app: fn(H) -> App, entry: StaticFn[fn(G, runner.Caller, take Job) ->
+    Result[R, Capacity] waits], fold: StaticFn[fn(mut store.Tx, App, Ack) -> Result[(), ()]],
+    encoded: u64, budget: u64) -> Result[(), runner.RegisterError] {
+    runner.use_trigger_tables(mut reg, triggers)
+    runner.steps.register(mut reg, steps, encoded, budget)?
+    runner.steps.register_transaction(mut reg, fold, steps, app, encoded, budget)?
+    runner.granted(mut reg, entry, encoded, budget)
+}
+
 fn schedule(mut tx: store.Tx, w: Worker, take job: Job) -> Result[(), directory.Error] {
     let _ = runner.steps.schedule(mut tx, w.steps, w.entries, w.target, job, 2,
         AfterCommit) ?=> Trigger

@@ -1,0 +1,332 @@
+// The Hub laws: a real `Places` grant, served by the test run's harness, and the jobs
+// driven as Runner steps in a hosted place.
+fn child_key(tenant_name: Bytes, session: Bytes, epoch: u32) -> Bytes {
+    let mut parts: List[Bytes] = list.new()
+    list.push(mut parts, clone(tenant_name))
+    list.push(mut parts, clone(session))
+    directory.key(keys.join(parts), epoch)
+}
+
+fn session_id(tenant_name: Bytes, session: Bytes) -> Bytes {
+    let mut parts: List[Bytes] = list.new()
+    list.push(mut parts, clone(tenant_name))
+    list.push(mut parts, clone(session))
+    keys.join(parts)
+}
+
+// The registered keys of the class, ascending, read through the grant itself.
+fn registered(p: places.Places) -> List[Bytes] waits {
+    let Ok(page) = places.list(p, None, 64) else {
+        fail("the class could not be listed")
+    }
+    let mut out: List[Bytes] = list.new()
+    for held in page {
+        list.push(mut out, clone(held.key))
+    }
+    std.list.sort(mut out, fn(a: Bytes, b: Bytes) -> Order {
+        list.compare_bytes(a, b)
+    })
+    take out
+}
+
+/// bug: A join without lengths makes tenant `ab`'s prefix a byte prefix of tenant `abc`'s keys, so a `Places` narrowed to `ab` registers or removes a child of `abc`.
+/// oracle: CAP-7 and launch.md "Place classes", by hand: a call the narrowing excludes answers `Denied` before any host effect; `ab`/`s` is under the prefix of `ab` and `abc`/`s` is not.
+@test
+fn a_places_narrowed_to_one_tenant_is_denied_the_keys_of_another(p: places.Places) -> Result[(),
+    String] waits {
+    let mut lead: List[Bytes] = list.new()
+    list.push(mut lead, b"ab")
+    let own = places.within(p, keys.prefix(lead))
+    let other = child_key(b"abc", b"s", 1)
+    let theirs = match places.ensure(p, other, b"seed") {
+        Ok(Created(_)) => true,
+        _ => false
+    }
+    require(theirs, "the wide grant did not create the other tenant's child")?
+    let denied = match places.ensure(own, other, b"seed") {
+        Error(Denied) => true,
+        _ => false
+    }
+    require(denied, "ensure outside the narrowing was not Denied")?
+    let kept = match places.remove(own, other) {
+        Error(Denied) => true,
+        _ => false
+    }
+    require(kept, "remove outside the narrowing was not Denied")?
+    let mine = child_key(b"ab", b"s", 1)
+    let made = match places.ensure(own, mine, b"seed") {
+        Ok(Created(_)) => true,
+        _ => false
+    }
+    require(made, "ensure inside the narrowing did not create the child")?
+    let mut expected: List[Bytes] = list.new()
+    list.push(mut expected, take mine)
+    list.push(mut expected, take other)
+    std.list.sort(mut expected, fn(a: Bytes, b: Bytes) -> Order {
+        list.compare_bytes(a, b)
+    })
+    require(registered(p) == expected, "the class does not hold exactly the two children")
+}
+
+type Hub: shareable + send {
+    triggers: runner.triggers.Tables,
+    steps: runner.steps.Tables,
+    sessions: directory.Directory
+}
+
+fn hub_schema(mut d: store.Declare) -> Result[Hub, store.Error] {
+    let triggers = runner.triggers.declare_tables(mut d)?
+    let steps = runner.steps.declare_tables(mut d, clone(triggers))?
+    Ok(Hub(triggers: take triggers, steps: take steps, sessions: sessions(mut d)?))
+}
+
+type HubLink: send {
+    class: places.Places,
+    hub: Secret,
+    finished: Sender[bool]
+}
+
+type HubSeed: send {
+    context: runner.TriggerContext,
+    link: HubLink
+}
+
+fn hub_grant(class: places.Places, mac: Secret) -> effects.Grant {
+    let mut classes: Map[String, places.Places] = map.new()
+    map.insert(mut classes, "sessions", places.within(class, b""))
+    effects.Grant(classes: take classes, hub: secret.share(mac))
+}
+
+fn hub_mint(link: HubLink, _h: Hub, ctx: runner.TriggerContext) -> Result[HubSeed, Capacity] {
+    Ok(HubSeed(context: runner.share_trigger_context(ctx), link: HubLink(class: places.within(
+        link.class, b""), hub: secret.share(link.hub), finished: channel.sender(link.finished))))
+}
+
+fn hub_fold(mut tx: store.Tx, h: Hub, ack: effects.Ack) -> Result[(), ()] {
+    effects.settle(mut tx, h.sessions, ack) ?=> |_| ()
+    Ok(())
+}
+
+fn hub_body(mut ctx: runner.steps.Ctx[effects.Grant], take job: effects.Job) -> Result[(),
+    runner.steps.StepError[()]] waits {
+    effects.drive(mut ctx, take job, code.describe(hub_fold))
+}
+
+fn hub_worker(g: HubSeed, _caller: runner.Caller, take job: effects.Job) -> Result[(),
+    Capacity] waits {
+    let done = effects.run(g.context, hub_grant(g.link.class, g.link.hub), take job, hub_body)
+    let ok = match done {
+        Ok(()) => true,
+        Error(_) => false
+    }
+    let _ = channel.send(g.link.finished, ok)
+    Ok(())
+}
+
+fn hub_jobs(steps: runner.steps.Tables) -> effects.Worker {
+    let Ok(take w) = effects.worker(steps, code.describe(hub_worker)) else {
+        fail("the worker entry was refused")
+    }
+    take w
+}
+
+fn hub_register(mut reg: runner.Registry[HubSeed, Hub]) -> Result[(), runner.RegisterError] {
+    effects.register(mut reg, fn(h: Hub) -> runner.triggers.Tables {
+        clone(h.triggers)
+    }, fn(h: Hub) -> runner.steps.Tables {
+        clone(h.steps)
+    }, fn(h: Hub) -> Hub {
+        clone(h)
+    }, code.describe(hub_worker), code.describe(hub_fold), 262144, runner.DEFAULT_STEPS)
+}
+
+fn hub_settings() -> store.Opening {
+    let mut options = store.default_settings()
+    options.limits = Some(store.small_place_limits())
+    options.resident_limit = Some(2097152)
+    options.checkpoint_bytes = Some(262144)
+    options.pack_bytes = Some(262144)
+    options.group_bytes = Some(65536)
+    store.writer_opening(Directory, 67108864, options)
+}
+
+fn hub_http() -> std.http.Config {
+    std.http.Config(ingress: list.new(), sockets_max: 2u64, http_max: 2u64, upgrades_max: 0u64,
+        conns_max: 2u64, ip_sockets_max: 2u64, refuse_max: 1u64, refuse_ms: 1000u64,
+        inbox_cap: 8u64, head_max: 8192u64, fields_max: 64u64, pipeline_max: 8192u64,
+        body_inline: 16384u64, body_max: 16384, out_cap: 1024u64, handler_bytes: 1048576u64,
+        first_head_ms: 1000u64, idle_ms: 2000u64, head_ms: 1000u64, body_ms: 1000u64,
+        handler_ms: 2000u64, write_ms: 1000u64, drain_ms: 100u64, linger_ms: 5u64,
+        drain_max: 1024u64, streams_max: 0u64, state_max: 0u64, reads_max: 0u64, heartbeat_ms: 0u64,
+        lease: std.stream.DEFAULT_LEASE)
+}
+
+type HubHost: send {
+    config: runner.HttpPlaceConfig[HubSeed, Hub, HubLink],
+    stop: Receiver[()]
+}
+
+fn serve_hub(take hosted: HubHost) -> Result[(), runner.HttpPlaceError] waits {
+    let HubHost(config: take cfg, stop: take stop) = take hosted
+    runner.operate_http(take cfg, take stop)
+}
+
+type HubRun {
+    stop: Sender[()],
+    finished: Receiver[bool],
+    run: Task[Result[(), runner.HttpPlaceError]],
+    route_list: Receiver[List[(String, String)]],
+    exchanges: Sender[std.http_front.Exchange]
+}
+
+fn start_hub(dir: Dir, c: Clock, random: Random, tasks: Tasks, class: places.Places, mac: Secret,
+    steps: runner.steps.Tables) -> HubRun {
+    let (finished, seen): (Sender[bool], Receiver[bool]) = channel.new(4)
+    let auth = runner.Mint(seed: HubLink(class: places.within(class, b""), hub: secret.share(mac),
+        finished: take finished), mint: hub_mint, mint_bytes: 65536,
+        mint_steps: runner.DEFAULT_STEPS)
+    let mut entries = runner.triggers.empty_entries()
+    let Ok(()) = effects.allow(mut entries, hub_jobs(steps)) else {
+        fail("the worker entry was not admitted")
+    }
+    let drive = runner.TriggerConfig(entries: take entries, author: store.Caller(issuer: 0,
+        subject: b"hub"))
+    let (routes, route_list): (Sender[List[(String, String)]], Receiver[List[(String, String)]]) =
+        channel.new(1)
+    let (exchanges, incoming): (Sender[std.http_front.Exchange], Receiver[
+        std.http_front.Exchange]) = channel.new(1)
+    let (err, _) = provide.stderr(bytes 0, None)
+    let cfg: runner.HttpPlaceConfig[HubSeed, Hub, HubLink] = runner.HttpPlaceConfig(
+        backing: runner.disk_backing(dir), options: hub_settings(), selection: Reopen,
+        place: code.describe(hub_register), schema: code.describe(hub_schema),
+        front: std.http_front.Front(routes: take routes, exchanges: take incoming),
+        raw: std.router.builder(), managed: list.new(), http: hub_http(), err,
+        relay: runner.RelayConfig(http_max: 2, sends_max: 2, positions_max: 2, arg_max: 4096),
+        grants: None, triggers: Some(runner.HttpTriggers(drive: take drive, attempt: take auth)),
+        clock: c, tasks, random, n_place: 4194304, allowances: runner.HttpAllowances(
+        publisher_bytes: Some(8388608), server_bytes: Some(25165824), state_bytes: Some(4194304),
+        request_bytes: Some(1048576), subscription_read_bytes: None, frame_bytes: Some(65536),
+        stream_queue: Some(4)))
+    let (stop, ending): (Sender[()], Receiver[()]) = channel.new(1)
+    let run = task.spawn(tasks, bytes 134217728, HubHost(config: take cfg, stop: take ending),
+        serve_hub)
+    HubRun(stop: take stop, finished: take seen, run: take run, route_list: take route_list,
+        exchanges: take exchanges)
+}
+
+fn hub_committed[R, E](mut db: store.Db, take change: Result[store.Outcome[R, E], store.Error]) ->
+    R waits {
+    let Ok(Committed(store.Done(value: take value, ticket, ..))) = take change else {
+        fail("the transaction did not commit")
+    }
+    result.unwrap(store.durable(mut db, ticket))
+    take value
+}
+
+/// bug: A repair round leaves a registered child the directory does not intend, or never registers one it does, or the answer of the driven step does not reach the entry: a lost job is then lost for good and an orphan keeps its Place.
+/// oracle: TEN-5 by hand. Rows A and B are wanted; the class holds B's child and an orphan C. After one census, one repair and the staged jobs run, the class holds exactly A's and B's keys, and A is `Active` with the `Reach` the class lists for its key.
+@test
+fn one_repair_round_through_the_steps_registers_exactly_the_wanted_children(p: places.Places,
+    root: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), store.Error] waits {
+    let mut name = string.with_capacity(64)
+    string.push(mut name, "tenants-")
+    let dir = result.unwrap(host.mkdtemp(root, mut name))
+    let mac = result.unwrap(secret.seal(b"hub secret of the law", "mac"))
+    let a = session_id(b"ab", b"s")
+    let b = session_id(b"abc", b"s")
+    let orphan = child_key(b"abc", b"t", 1)
+    let mut db = store.open(tasks, dir, c, r, hub_settings())?
+    let h = store.bind_declaration(mut db, Migrate, hub_schema)?
+    let added = store.run(mut db, None, h, fn(mut tx, t) -> Result[(), directory.Error] {
+        let _ = directory.add(mut tx, t.sessions, session_id(b"ab", b"s"), b"seed")?
+        let _ = directory.add(mut tx, t.sessions, session_id(b"abc", b"s"), b"seed")?
+        Ok(())
+    })
+    hub_committed(mut db, take added)
+    let mut held_before: List[Bytes] = list.new()
+    list.push(mut held_before, directory.key(b, 1))
+    list.push(mut held_before, (clone(orphan) : Bytes))
+    for key in held_before {
+        let Ok(Created(_)) = places.ensure(p, key, b"seed") else {
+            fail("the class did not create a child before the round")
+        }
+    }
+    let grant = hub_grant(p, mac)
+    let Ok(children) = reconcile.census(grant, "sessions") else {
+        fail("the census was refused")
+    }
+    let inputs: (Hub, List[Bytes]) = (clone(h), take children)
+    let staged = store.run(mut db, None, inputs, fn(mut tx, t) -> Result[List[reconcile.Drift],
+        directory.Error] {
+        reconcile.repair(mut tx, hub_jobs(t.0 .steps), t.0 .sessions, t.1)
+    })
+    let drift = hub_committed(mut db, take staged)
+    let mut expected: List[reconcile.Drift] = list.new()
+    list.push(mut expected, Missing(clone(a), 1))
+    list.push(mut expected, Unwanted(clone(orphan)))
+    if drift != expected {
+        fail("the round did not name the missing child and the orphan")
+    }
+    store.close(take db)?
+    let hosted = start_hub(dir, c, r, tasks, p, mac, h.steps)
+    let HubRun(stop: take stop, finished: take completed, run: take run, route_list: take routes,
+        exchanges: take exchanges) = take hosted
+    for _ in 0u64 .. 2u64 {
+        match channel.receive_until(completed, At(c, std.clock.deadline_after_ms(host.mono_ns(c),
+            8000))) {
+            Ok(true) => {},
+            Ok(false) => fail("a staged job did not finish its steps"),
+            Error(_) => {
+                let _ = channel.try_send(stop, ())
+                match task.join(take run) {
+                    Ok(Error(PlaceStart(problem))) => fail(runner.start_text(problem)),
+                    Ok(Error(_)) => fail("the Hub's place did not start"),
+                    Error(_) => fail("the Hub's task faulted"),
+                    _ => fail("a staged job never ran"),
+                }
+            },
+        }
+    }
+    result.unwrap(channel.send(stop, ()))
+    result.unwrap(result.unwrap(task.join(take run)))
+    let _ = take routes
+    let _ = take exchanges
+    let Ok(listed) = places.list(p, None, 64) else {
+        fail("the class could not be listed after the round")
+    }
+    let mut wanted: List[Bytes] = list.new()
+    list.push(mut wanted, directory.key(a, 1))
+    list.push(mut wanted, directory.key(b, 1))
+    std.list.sort(mut wanted, fn(x: Bytes, y: Bytes) -> Order {
+        list.compare_bytes(x, y)
+    })
+    if registered(p) != wanted {
+        fail("the class does not hold exactly the wanted children after the round")
+    }
+    let mut reached: Option[places.Reach] = None
+    for held in listed {
+        if held.key == directory.key(a, 1) {
+            reached = Some(clone(held.reach))
+        }
+    }
+    let Some(listing) = reached else {
+        fail("the class does not list the missing entry's child")
+    }
+    let mut inspected = store.open(tasks, dir, c, r, hub_settings())?
+    let schema = store.bind_declaration(mut inspected, Open, hub_schema)?
+    let read = store.run(mut inspected, None, schema, fn(mut tx, t) -> Result[(lifecycle.State,
+        Option[places.Reach]), directory.Error] {
+        let held = option.unwrap(directory.row(tx, t.sessions, session_id(b"ab", b"s"))?)
+        Ok((clone(held.entry.state), directory.reach(tx, t.sessions, session_id(b"ab", b"s"))?))
+    })
+    let (state, known) = hub_committed(mut inspected, take read)
+    let Some(recorded) = known else {
+        fail("the missing entry holds no Reach after the round")
+    }
+    if state != (Active : lifecycle.State) || recorded.place != listing.place || recorded.base !=
+        listing.base {
+        fail("the missing entry is not Active with the Reach the class lists")
+    }
+    store.close(take inspected)?
+    Ok(())
+}
