@@ -598,7 +598,7 @@ fn lower_module(
         definition: first.definition.clone(),
         message,
     };
-    hirsel_core_ir::residue::specialize(&mut module, None).map_err(emit)?;
+    hirsel_core_ir::residue::specialize(&mut module, None);
     let codes: Vec<_> = ids.iter().map(|&f| module.code_identity(f)).collect();
     let summaries = hirsel_core_ir::step_contexts::specialize_library(&mut module, &ids);
     held::descriptors(&mut module);
@@ -613,7 +613,7 @@ fn lower_module(
     }
     let target =
         hirsel_core_layout::Target::from_triple(options.target).expect("supported native target");
-    hirsel_core_ir::residue::version(&mut module).map_err(emit)?;
+    hirsel_core_ir::residue::version(&mut module);
     // The last pass, as in a program (`emit_release_image`).
     if options.capture {
         hirsel_core_ir::capture::apply(&mut module).map_err(emit)?;

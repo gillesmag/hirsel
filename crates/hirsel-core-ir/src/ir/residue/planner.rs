@@ -290,20 +290,33 @@ fn rewrite(b: &mut Body, mut edits: BTreeMap<usize, Rewrite>) {
 
 /// `roots` names every external entry for a closed executable. Separately
 /// linkable units admit the full parameter ranges of every function.
-pub fn specialize(m: &mut Module, roots: Option<&[FuncId]>) -> Result<(), String> {
-    wf::module(m)?;
+pub fn specialize(m: &mut Module, roots: Option<&[FuncId]>) {
+    checked("specialize input", || wf::module(m));
     plan(m, roots);
-    wf::specialized_module(m)
+    checked("specialize output", || wf::specialized_module(m));
 }
 
 /// Plan a separately emitted unit whose view results are already specialized.
-pub fn specialize_unit(
-    m: &mut Module,
-    imported: &crate::extent::ViewImports,
-) -> Result<(), String> {
-    wf::specialized_unit(m, imported)?;
+pub fn specialize_unit(m: &mut Module, imported: &crate::extent::ViewImports) {
+    checked("specialize_unit input", || {
+        wf::specialized_unit(m, imported)
+    });
     plan(m, None);
-    wf::specialized_unit(m, imported)
+    checked("specialize_unit output", || {
+        wf::specialized_unit(m, imported)
+    });
+}
+
+/// Producer law for the residue passes: a well-formed module stays well
+/// formed. The compiler built this IR itself, so only checked builds (debug
+/// assertions, which every compiler test run uses) re-verify it; a release
+/// build trusts its own output.
+pub(super) fn checked(pass: &str, verify: impl FnOnce() -> Result<(), String>) {
+    if cfg!(debug_assertions)
+        && let Err(e) = verify()
+    {
+        panic!("{pass}: {e}");
+    }
 }
 
 fn plan(m: &mut Module, roots: Option<&[FuncId]>) {

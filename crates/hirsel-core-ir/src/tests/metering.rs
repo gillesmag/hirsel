@@ -135,7 +135,7 @@ fn sum_to_requires_its_user_loop_charge() {
     assert!(matches!(result, Err(wf::Error::Invalid(_))), "{result:?}");
 
     let mut counted = load("count", include_str!("../../samples/steps.core"));
-    residue::version(&mut counted).unwrap();
+    residue::version(&mut counted);
     // The planner's two window operations bypass the source metering law,
     // so canonical CoreIR must not carry them.
     assert!(matches!(
@@ -884,8 +884,8 @@ b6:
 #[test]
 fn fused_room_binds_the_copy_to_one_fill() {
     let mut module = load("fill", include_str!("../../samples/steps.core"));
-    residue::specialize(&mut module, None).unwrap();
-    residue::version(&mut module).unwrap();
+    residue::specialize(&mut module, None);
+    residue::version(&mut module);
     let refused = |m: &Module| wf::specialized_module(m).unwrap_err().contains("step room");
     let b = module.functions[10].body.as_ref().unwrap();
     let call = b

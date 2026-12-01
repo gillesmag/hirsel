@@ -237,7 +237,7 @@ fn samples_behave_as_derived_by_hand() {
     for (name, text) in SAMPLES {
         let mut runs = 0;
         let m = load(name, text);
-        let specialized = planner::plan(&m, name);
+        let specialized = planner::plan(&m);
         for line in text.lines() {
             // `; run [limit N] [refuse K[+]] [args a b]: fK(args) -> results | used N | trace a, b
             // | out text | err text`, or `-> fail Cause, ...`; each check after the

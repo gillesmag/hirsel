@@ -454,12 +454,7 @@ fn emit_release_image(
         roots.push(FuncId(function as u32));
     }
     let planner_roots = (closed_executable && !joined.external_call_sites).then_some(&roots[..]);
-    hirsel_core_ir::residue::specialize(&mut joined, planner_roots).map_err(|message| {
-        NativeStop::Emit {
-            definition: entry.clone(),
-            message,
-        }
-    })?;
+    hirsel_core_ir::residue::specialize(&mut joined, planner_roots);
     let recipes = hirsel_core_layout::compute(&joined.types).map_err(|e| NativeStop::Emit {
         definition: entry.clone(),
         message: format!("{e:?}"),
@@ -512,10 +507,7 @@ fn emit_release_image(
     if let Some(pass) = super::RELEASE_PASS.get() {
         pass(&mut joined);
     }
-    hirsel_core_ir::residue::version(&mut joined).map_err(|message| NativeStop::Emit {
-        definition: entry.clone(),
-        message,
-    })?;
+    hirsel_core_ir::residue::version(&mut joined);
     // The capture rewrite is the last pass: its sites and homes are named in
     // the bodies every other pass has finished (docs/capture-build.md). The
     // revision was taken before any of them, over the checked code.

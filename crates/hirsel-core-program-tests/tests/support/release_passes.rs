@@ -390,8 +390,8 @@ fn a_fused_copy_keeps_partial_stores_on_both_engines() {
 fn compare_loop_prefixes(inputs: &[(u32, u64, u64)]) {
     let checked = text::parse(include_str!("../../../hirsel-core-ir/samples/steps.core")).unwrap();
     let mut planned = checked.clone();
-    residue::specialize(&mut planned, None).unwrap();
-    residue::version(&mut planned).unwrap();
+    residue::specialize(&mut planned, None);
+    residue::version(&mut planned);
     let cases: Vec<_> = inputs
         .iter()
         .copied()

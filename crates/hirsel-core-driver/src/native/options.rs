@@ -386,8 +386,8 @@ pub(super) fn emit_bound(
     for body in functions.iter_mut().filter_map(|f| f.body.as_mut()) {
         hirsel_core_ir::extent::share_slots(body, signatures);
     }
-    hirsel_core_ir::residue::specialize_unit(&mut shared, imported)?;
-    hirsel_core_ir::residue::version_unit(&mut shared, imported)?;
+    hirsel_core_ir::residue::specialize_unit(&mut shared, imported);
+    hirsel_core_ir::residue::version_unit(&mut shared, imported);
     let module = &shared;
     match options.backend {
         Backend::Cranelift => {

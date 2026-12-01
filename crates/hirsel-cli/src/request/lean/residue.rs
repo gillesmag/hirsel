@@ -7,7 +7,6 @@ pub(super) fn write(
     output: &Path,
 ) -> R<()> {
     let (linked, roots) = coreir::link(product, module, names)?;
-    hirsel_core_ir::wf::module(&linked)?;
     let sources = product
         .native_sources(&linked.items)
         .map_err(|e| e.to_string())?;
@@ -44,8 +43,8 @@ pub(super) fn write(
         })
         .map_err(|e| e.to_string())?;
         let mut planned = linked.clone();
-        hirsel_core_ir::residue::specialize(&mut planned, Some(&roots))?;
-        hirsel_core_ir::residue::version(&mut planned)?;
+        hirsel_core_ir::residue::specialize(&mut planned, Some(&roots));
+        hirsel_core_ir::residue::version(&mut planned);
         for function in &planned.functions {
             let Some(body) = &function.body else { continue };
             for (checked, fast) in hirsel_core_ir::residue::guarded_loops(body) {

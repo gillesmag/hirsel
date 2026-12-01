@@ -858,15 +858,19 @@ fn insert(m: &mut Module, b: &mut Body) {
 
 /// Version counted loops only after call-context specialization has chosen
 /// the functions that actually charge steps.
-pub fn version(m: &mut Module) -> Result<(), String> {
+pub fn version(m: &mut Module) {
     version_unit(m, &crate::extent::ViewImports::new())
 }
 
 /// [`version`] for a separately emitted unit and its resolved view imports.
-pub fn version_unit(m: &mut Module, imported: &crate::extent::ViewImports) -> Result<(), String> {
-    if m.coverage.is_some() {
-        return wf::specialized_unit(m, imported);
+pub fn version_unit(m: &mut Module, imported: &crate::extent::ViewImports) {
+    if m.coverage.is_none() {
+        insert_all(m);
     }
+    super::planner::checked("version", || wf::specialized_unit(m, imported));
+}
+
+fn insert_all(m: &mut Module) {
     for i in 0..m.functions.len() {
         if !m.functions[i]
             .body
@@ -879,7 +883,6 @@ pub fn version_unit(m: &mut Module, imported: &crate::extent::ViewImports) -> Re
         insert(m, &mut body);
         m.functions[i].body = Some(body);
     }
-    wf::specialized_unit(m, imported)
 }
 
 pub(crate) fn has_window(b: &Body) -> bool {

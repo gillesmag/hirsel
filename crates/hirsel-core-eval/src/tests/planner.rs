@@ -1,9 +1,9 @@
 use super::{Module, eval::Report, residue};
 
-pub(super) fn plan(m: &Module, name: &str) -> Module {
+pub(super) fn plan(m: &Module) -> Module {
     let mut specialized = m.clone();
-    residue::specialize(&mut specialized, None).unwrap_or_else(|e| panic!("{name}: {e}"));
-    residue::version(&mut specialized).unwrap_or_else(|e| panic!("{name}: {e}"));
+    residue::specialize(&mut specialized, None);
+    residue::version(&mut specialized);
     specialized
 }
 
@@ -32,7 +32,7 @@ fn copy_and_count_preserve_the_prefix_refusal_and_slice() {
     let checked =
         hirsel_core_ir::text::parse(include_str!("../../../hirsel-core-ir/samples/steps.core"))
             .unwrap();
-    let planned = plan(&checked, "COPY before counted stores");
+    let planned = plan(&checked);
     for (phase, budget, prefix, site, slices) in [
         (0, 0, 99, Some(3), 0),
         (0, 1, 0, Some(10), 0),
