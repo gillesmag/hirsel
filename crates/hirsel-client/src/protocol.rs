@@ -29,6 +29,8 @@ crate::wire! {
         16 => SendCredit(f0: u64),
         17 => Ping(f0: u64),
         18 => Pong(f0: u64),
+        19 => Latest(f0: StreamId),
+        20 => LatestPosition(f0: StreamId, f1: Option<(u64, Vec<u8>,)>),
     }
 }
 

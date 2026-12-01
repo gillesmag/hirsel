@@ -235,6 +235,13 @@ pub enum Frame {
     /// Epoch, head bytes and the largest admissible item.
     WindowRefused(u64, u32, u32),
     SubjectTooLong(u64, u64),
+    /// Room `Send` frames the session may have sent since it opened.
+    SendCredit(u64),
+    Ping(u64),
+    Pong(u64),
+    Latest(StreamId),
+    /// The stream's latest completed position and its request digest.
+    LatestPosition(StreamId, Option<(u64, Vec<u8>)>),
 }
 
 impl Frame {
@@ -450,6 +457,8 @@ sum!(Frame {
     12 => Window(epoch, demand, spent_calls, spent_bytes), 13 => Credit(epoch, credit),
     14 => WindowRefused(epoch, head_bytes, maximum),
     15 => SubjectTooLong(limit, actual),
+    16 => SendCredit(total), 17 => Ping(nonce), 18 => Pong(nonce),
+    19 => Latest(stream), 20 => LatestPosition(stream, latest),
 });
 
 pub fn encode(frame: &Frame) -> Vec<u8> {

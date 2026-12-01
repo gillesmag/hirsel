@@ -388,8 +388,12 @@ Under RFC 6455 §4.2.2, standalone and routed WebSocket upgrades select `hirsel.
 | 16 | SendCredit | Total u64: the room `Send` frames the session may have sent since it opened (§4 "Send credit"). |
 | 17 | Ping | Nonce u64, from the client after Welcome. Before Welcome it closes the session with 1008. |
 | 18 | Pong | The nonce of the newest unanswered Ping. |
+| 19 | Latest | StreamId. Asks for the stream's latest completed position. |
+| 20 | LatestPosition | StreamId, `Option[(u64, Bytes)]`: the latest completed position and its 32-byte request digest, or `None`. |
 
 A session answers a Ping at its next writable poll, ahead of credit and content and with no head, Store or Room work. It owes only the newest nonce, so any number of Pings between two polls cost one Pong. The client times the pair for its round-trip estimate (`docs/spec/sdk.md`, "Round trip"). The pair is separate from the WebSocket ping, which a browser can neither send nor observe.
+
+**Latest.** A client sends `Latest(id)` after Welcome to read `stream_latest` (STORE-SPEC §1.8) for its own Caller's stream `id`. The session asks the head, which answers from its current state; the read admits, reserves, commits and runs nothing and consumes no call credit. The head may report a terminal commit that is not yet durable; if a crash loses it, a resend at that position is admitted fresh and still runs at most once. One `Latest` may be outstanding per session; a second closes the session with 1008, as does `Latest` before Welcome. A head that gives no answer closes the session with 1013.
 
 `WindowWant` is 16 B: calls u32, total bytes u64, head bytes u32. `CallCredit` carries granted calls u64, granted bytes u64, share calls u32 and share bytes u64.
 

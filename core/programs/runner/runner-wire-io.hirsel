@@ -145,10 +145,10 @@ fn port_send(port: WirePort, take sent: WireEvent) -> Result[(), Closed[WireEven
 type WireInput: send = CreditWake | CreditExpired(u64) | RegrantRoom | BellRoom(RoomBell)
     | RoomPassDone | Input(Frame, u64, Deque[CreditParts], Option[WireScratch]) | FromRunner(Notice)
     | HelloBound(Result[LiveBinding, BindRefusal], Option[StreamTime]) | GrantedDone(Tick, Outcome)
-    | JoinReady | HeadRetry | Decided | HelloExpired | AuthExpired | AuthRevoked | Published(Frame)
-    | Control(u8, Box[std.websocket.Control]) | Sent | Dropped | ReadClosed(CloseCause, Box[
-    std.websocket.Control], Option[Box[std.wsock.Reader]]) | FrontGone(CloseCause) | Ended(u16)
-    | DrainWake | RetireWire | HttpStream(std.stream.Delivery)
+    | LatestRead(Option[Frame]) | JoinReady | HeadRetry | Decided | HelloExpired | AuthExpired
+    | AuthRevoked | Published(Frame) | Control(u8, Box[std.websocket.Control]) | Sent | Dropped
+    | ReadClosed(CloseCause, Box[std.websocket.Control], Option[Box[std.wsock.Reader]]) | FrontGone(
+    CloseCause) | Ended(u16) | DrainWake | RetireWire | HttpStream(std.stream.Delivery)
 
 type WirePacket: send = Fragment | Decoded(Frame, u64, Deque[CreditParts], Option[WireScratch])
     | Pinged(Box[std.websocket.Control]) | Ponged | PeerClosed(Box[std.websocket.Control])
@@ -249,7 +249,7 @@ fn wire_apply_call[C: send](take job: WireCallJob[C], allocate: own[send] fn(mut
     take ServiceAllocation) -> Result[ServicePlan, u16]) -> AppliedCall[C] {
     let WireCallJob(service: take initial, state: take prior, input: take input) = take job
     let mut service = take initial
-    let mut work = WireWork(state: take prior, asking: None, granted: map.new())
+    let mut work = WireWork(state: take prior, asking: None, reading: None, granted: map.new())
     let status = wire_apply_call_input(mut service, mut work, take input, allocate)
     let WireWork(state: take state, ..) = take work
     AppliedCall(service: take service, state: take state, status: take status)

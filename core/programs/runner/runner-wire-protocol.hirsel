@@ -32,7 +32,8 @@ pub type Frame: codec + send = Hello(Option[Bytes], List[Want], WindowWant) | Ca
     List[Group], List[Done], List[LocalDone]) | Ended(u32, Outcome) | Reset(u64, List[Done], List[
     LocalDone]) | Set(u32, Option[Bytes]) | Send(u32, Option[u32], Bytes) | Live(List[Part])
     | Window(u64, WindowWant, u64, u64) | Credit(u64, CallCredit) | WindowRefused(u64, u32, u32)
-    | SubjectTooLong(u64, u64) | SendCredit(u64) | Ping(u64) | Pong(u64)
+    | SubjectTooLong(u64, u64) | SendCredit(u64) | Ping(u64) | Pong(u64) | Latest(StreamId)
+    | LatestPosition(StreamId, Option[(u64, Bytes)])
 
 pub const CALL_FRAME_HEADER_BYTES: u64 = 12u64
 
@@ -203,6 +204,12 @@ fn wire_output_size(f: Frame) -> u64 {
         SendCredit(_) => 12u64,
         Ping(_) => 12u64,
         Pong(_) => 12u64,
+        Latest(_) => 20u64,
+        LatestPosition(_, latest) => 24u64 + (if let Some((_, digest)) = latest {
+            12u64 + list.len(digest)
+        } else {
+            0u64
+        }),
     }
 }
 

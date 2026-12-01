@@ -1448,16 +1448,10 @@ pub type HeadInput: send = RunRequest(Req) | RunRequests(List[Req]) | RetireCall
     | AbortCutover(Bytes, Option[Bytes], Sender[()]) | PauseDeadline(u64) | ExportCommand(Box[
     ExportCommand]) | ReserveImport(Box[ReserveImport]) | KeepImport(Box[KeepImport])
     | CheckHeadIdle | SyncWake | ParkWake | RecoveryTick | StoreUnhealthy | InboxEnded
-    | ReadStreamTime(Sender[StreamTime]) | BackupCommand(Box[BackupCommand]) | ReleaseExport(Bytes,
-    Sender[()]) | OpenSession(Box[SessionOpen]) | CloseSession(Box[SessionClose]) | StageGeneration
-    | ClockWake(u64) | SnapshotCommand(Sender[Result[Bytes, store.Error]])
-
-pub type StreamTime: send {
-    now_ms: u64,
-    retention_ms: u64,
-    stream_max: u64,
-    caller_max: u64,
-}
+    | ReadStreamTime(Sender[StreamTime]) | ReadStreamLatest(LatestAsk) | BackupCommand(Box[
+    BackupCommand]) | ReleaseExport(Bytes, Sender[()]) | OpenSession(Box[SessionOpen])
+    | CloseSession(Box[SessionClose]) | StageGeneration | ClockWake(u64) | SnapshotCommand(Sender[
+    Result[Bytes, store.Error]])
 
 pub type CutoverWork: send {
     request: store.Cutover,

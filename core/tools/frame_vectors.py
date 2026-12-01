@@ -129,6 +129,12 @@ def vectors():
           'SubjectTooLong tag, limit and actual byte count', True)
     frame('ping', f'Ping({HV})', pack('<IQ', 17, V), 'Ping tag and nonce', True)
     frame('pong', f'Pong({HV})', pack('<IQ', 18, V), 'Pong tag and nonce', True)
+    frame('latest', f'Latest({HS})', u32(19) + stream, 'Latest tag and StreamId')
+    frame('latest_position_none', f'LatestPosition({HS}, None)', u32(20) + stream + u32(0),
+          'LatestPosition tag, StreamId and None')
+    frame('latest_position_some', f'LatestPosition({HS}, Some((0x{POSITION:016x}u64, b("{digest.hex()}"))))',
+          u32(20) + stream + u32(1) + pack('<Q', POSITION) + blob(digest),
+          'LatestPosition tag, StreamId, Some, position u64 and digest blob', True)
     for name, value, payload in entries:
         frame('placed_' + name, f'Placed({value})', u32(5) + payload, 'Placed tag and Entry bytes')
 

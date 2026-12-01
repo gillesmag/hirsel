@@ -522,6 +522,20 @@ fn wire_row_loop[C: send](mut row: WireRow[C], take initial: Box[Service[C]],
                 };
                 Some(take f)
             },
+            LatestRead(take answer) => {
+                let _ = replace(mut row.st.work.reading, None)
+                if row.st.closing {
+                    continue
+                }
+                match take answer {
+                    Some(take f) => Some(take f),
+                    // The head ended or its Store failed: the session cannot answer.
+                    None => {
+                        wire_owner_refuse(mut row.st, 1013u16)
+                        None
+                    },
+                }
+            },
             Control(op, payload) => match wire_owner_control(mut row.st, op, payload) {
                 Go(take next) => take next,
                 Again => continue,

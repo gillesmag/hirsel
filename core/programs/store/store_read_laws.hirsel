@@ -37,6 +37,10 @@ pub fn law_streams(c: Clock) -> bool waits {
         pages.holder_heads(db.holders)[0].roots.streams, key) != None {
         return false
     }
+    // A live reservation is not a completed position (§1.8 stream_latest).
+    if result.unwrap(stream_latest(db, name)) != None {
+        return false
+    }
     result.unwrap(release_stream_admit(mut db, name, 0u64))
     let Admitted(take winner) = result.unwrap(admit(mut db, name, 0u64, theirs)) else {
         return false
@@ -56,6 +60,9 @@ pub fn law_streams(c: Clock) -> bool waits {
         _ => return false,
     }
     if main_commit_version(db) != 1u64 || value_at(snapshot(db), 1u64) != 11u64 {
+        return false
+    }
+    if result.unwrap(stream_latest(db, name)) != Some((0u64, theirs)) {
         return false
     }
     if let RequestMismatch = result.unwrap(admit(mut db, name, 0u64, ours)) {} else {
@@ -88,6 +95,11 @@ pub fn law_streams(c: Clock) -> bool waits {
         }
     }
     if let Rejected(1u64) = result.unwrap(admit(mut db, name, 3u64, ours)) {} else {
+        return false
+    }
+    // A kept Error spends its position: latest is 1 with the failed request's digest, and
+    // reading it commits nothing.
+    if result.unwrap(stream_latest(db, name)) != Some((1u64, ours)) {
         return false
     }
     main_commit_version(db) == 2u64 && stream_reply_is(db, key, b"typed error")

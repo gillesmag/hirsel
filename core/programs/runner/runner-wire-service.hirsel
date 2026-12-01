@@ -19,6 +19,8 @@ type WireOwed: send {
 pub opaque type WireWork {
     state: WireState,
     asking: Option[Task[()]],
+    // The one outstanding Latest read: its task, until LatestRead arrives.
+    reading: Option[Task[()]],
     granted: Map[u64, Task[Outcome]],
 }
 
@@ -56,7 +58,7 @@ type WireState: send {
 }
 
 fn wire_work() -> WireWork {
-    WireWork(state: wire_state(), asking: None, granted: map.new())
+    WireWork(state: wire_state(), asking: None, reading: None, granted: map.new())
 }
 
 fn wire_state() -> WireState {
@@ -420,6 +422,49 @@ fn wire_begin_hello[G: send](s: WireSession[G], mut work: WireWork, take credent
     let h = task.spawn(s.tasks, bytes allowance, take job, run)
     work.asking = Some(take h)
     Ok(())
+}
+
+pub type StreamTime: send {
+    now_ms: u64,
+    retention_ms: u64,
+    stream_max: u64,
+    caller_max: u64,
+}
+
+// A Latest read for the head (RUNNER-SPEC §3 "Frames"): the stream, and where its latest
+// completed position and request digest go.
+pub type LatestAsk: send {
+    name: store.StreamKey,
+    to: Sender[Option[(u64, store.RequestDigest)]]
+}
+
+type WireLatest: send {
+    name: store.StreamKey,
+    to: WirePort,
+    head: WireHead
+}
+
+// Asks the head for the stream's latest position (STORE-SPEC §1.8) and hands the session its
+// LatestPosition frame, or None when the head gave no answer.
+fn wire_read_latest(take job: WireLatest) -> () waits {
+    let WireLatest(name: take name, to: take to, head: take head) = take job
+    let id = name.id
+    let LifecycleHead(head_to) = head
+    let (reply, answer): (Sender[Option[(u64, store.RequestDigest)]], Receiver[Option[(u64,
+        store.RequestDigest)]]) = channel.new(1u64)
+    let frame = match channel.send(head_to, ReadStreamLatest(LatestAsk(name: take name,
+        to: take reply))) {
+        Ok(()) => match channel.receive(answer) {
+            Ok(Some((p, digest))) => {
+                let raw = store.request_digest_bytes(digest)
+                Some(LatestPosition(id, Some((p, take raw))))
+            },
+            Ok(None) => Some(LatestPosition(id, None)),
+            Error(_) => None,
+        },
+        Error(_) => None,
+    }
+    let _ = port_send(to, wire_event(LatestRead(take frame)))
 }
 
 pub type CallRun: send = Computed(Outcome) | Launched | Durable | Uncallable
@@ -1119,6 +1164,23 @@ fn wire_owned_input[G: send](mut s: WireSession[G], mut work: WireWork, take inp
                 }
                 wire_stop_sub(mut s, mut work.state.output, sub)
                 wire_room_sync(s, mut work)
+            },
+            // One Latest at a time; a second while one is read is a protocol error.
+            Latest(id) => {
+                let Open(caller, entries: _) = view s.handshake else {
+                    return Error(1008u16)
+                }
+                if !none(work.reading) {
+                    return Error(1008u16)
+                }
+                let to = match s.me {
+                    Some(to) => copy_port(to),
+                    None => return Error(1008u16)
+                }
+                let job = WireLatest(name: store.StreamKey(caller: clone(caller), id: id),
+                    to: take to, head: copy_wire_head(s.head))
+                let run: fn(take WireLatest) -> () waits = wire_read_latest
+                work.reading = Some(task.spawn(s.tasks, bytes 4096u64, take job, run))
             },
             Set(sub, state) => wire_room_state(s, mut work, sub, state)?,
             Send(sub, to, payload) => wire_room_message(s, mut work, sub, to, payload)?,

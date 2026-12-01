@@ -133,6 +133,28 @@
       "wire_bytes": 14
     },
     {
+      "name": "latest",
+      "type": "Frame",
+      "value": "Latest(store.StreamId(t: 0x0102030405060708u64, n: 0x2122232425262728u64))",
+      "hex": "1300000008070605040302012827262524232221",
+      "derivation": "Latest tag and StreamId"
+    },
+    {
+      "name": "latest_position_none",
+      "type": "Frame",
+      "value": "LatestPosition(store.StreamId(t: 0x0102030405060708u64, n: 0x2122232425262728u64), None)",
+      "hex": "140000000807060504030201282726252423222100000000",
+      "derivation": "LatestPosition tag, StreamId and None"
+    },
+    {
+      "name": "latest_position_some",
+      "type": "Frame",
+      "value": "LatestPosition(store.StreamId(t: 0x0102030405060708u64, n: 0x2122232425262728u64), Some((0x3132333435363738u64, b(\"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\"))))",
+      "hex": "140000000807060504030201282726252423222101000000383736353433323120000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "derivation": "LatestPosition tag, StreamId, Some, position u64 and digest blob",
+      "wire_bytes": 70
+    },
+    {
       "name": "placed_ready",
       "type": "Frame",
       "value": "Placed(Ready(0x01020304u32))",

@@ -414,6 +414,28 @@ pub fn release_stream_admit(mut db: Db, name: StreamKey, p: u64) -> Result[(), E
     Ok(())
 }
 
+/// The digest's 32 bytes, as a streams value stores them.
+pub fn request_digest_bytes(d: RequestDigest) -> Bytes {
+    let mut out: Bytes = list.with_capacity(32u64)
+    for i in 0u64 .. 32u64 {
+        list.push(mut out, d.b[i])
+    }
+    take out
+}
+
+/// The stream's latest completed position and its request digest (STORE-SPEC §1.8, "Reading
+/// a stream's latest position"). It admits, reserves, commits and runs nothing, and applies no
+/// floor or age check; `admit` decides those.
+pub fn stream_latest(db: Db, stream: StreamKey) -> Result[Option[(u64, RequestDigest)], Error] {
+    healthy(db)?
+    let key = failure_result_from_rep(types.capacity(stream_key_bytes(stream)))?
+    let Some(raw) = pages.get_page_row(pages.holder_heads(db.holders)[0].roots.streams, key) else {
+        return Ok(None)
+    }
+    let state = failure_result_from_rep(txn.stream_state(raw))?
+    Ok(Some((state.p, RequestDigest(b: state.digest))))
+}
+
 pub fn admit(mut db: Db, stream: StreamKey, p: u64, d: RequestDigest) -> Result[Admission,
     Error] waits {
     admit_while(mut db, stream, p, d, b"", types.FORMAT_VALUE_MAX, fn(_name: StreamKey) -> bool {

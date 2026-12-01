@@ -295,6 +295,40 @@ pub fn law_frame_vectors() -> bool {
     if !wire(out, Pong(0x0102030405060708u64), b("820c120000000807060504030201")) {
         return false
     }
+    // latest: Latest tag and StreamId
+    let c_latest: std.codec.Codec[runner.Frame] = std.codec.of()
+    if !vector(c_latest, Latest(store.StreamId(t: 0x0102030405060708u64, n: 0x2122232425262728u64)),
+        b("1300000008070605040302012827262524232221")) {
+        return false
+    }
+    if !wire(out, Latest(store.StreamId(t: 0x0102030405060708u64, n: 0x2122232425262728u64)), b(
+        "82141300000008070605040302012827262524232221")) {
+        return false
+    }
+    // latest_position_none: LatestPosition tag, StreamId and None
+    let c_latest_position_none: std.codec.Codec[runner.Frame] = std.codec.of()
+    if !vector(c_latest_position_none, LatestPosition(store.StreamId(t: 0x0102030405060708u64,
+        n: 0x2122232425262728u64), None), b("140000000807060504030201282726252423222100000000")) {
+        return false
+    }
+    if !wire(out, LatestPosition(store.StreamId(t: 0x0102030405060708u64, n: 0x2122232425262728u64),
+        None), b("8218140000000807060504030201282726252423222100000000")) {
+        return false
+    }
+    // latest_position_some: LatestPosition tag, StreamId, Some, position u64 and digest blob
+    let c_latest_position_some: std.codec.Codec[runner.Frame] = std.codec.of()
+    if !vector(c_latest_position_some, LatestPosition(store.StreamId(t: 0x0102030405060708u64,
+        n: 0x2122232425262728u64), Some((0x3132333435363738u64, b(
+        "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")))), b(
+        "140000000807060504030201282726252423222101000000383736353433323120000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")) {
+        return false
+    }
+    if !wire(out, LatestPosition(store.StreamId(t: 0x0102030405060708u64, n: 0x2122232425262728u64),
+        Some((0x3132333435363738u64, b(
+        "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")))), b(
+        "8244140000000807060504030201282726252423222101000000383736353433323120000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")) {
+        return false
+    }
     // placed_ready: Placed tag and Entry bytes
     let c_placed_ready: std.codec.Codec[runner.Frame] = std.codec.of()
     if !vector(c_placed_ready, Placed(Ready(0x01020304u32)), b("050000000000000004030201")) {

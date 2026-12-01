@@ -103,6 +103,12 @@ fn frame(name: &str) -> Frame {
         "credit" => Frame::Credit(9, GRANT),
         "window_refused" => Frame::WindowRefused(9, 513, 512),
         "subject_too_long" => Frame::SubjectTooLong(64, 71),
+        "send_credit" => Frame::SendCredit(V),
+        "ping" => Frame::Ping(V),
+        "pong" => Frame::Pong(V),
+        "latest" => Frame::Latest(STREAM),
+        "latest_position_none" => Frame::LatestPosition(STREAM, None),
+        "latest_position_some" => Frame::LatestPosition(STREAM, Some((P, (0..32).collect()))),
         "local_update" => Frame::Batch(
             V,
             vec![],
