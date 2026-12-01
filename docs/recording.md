@@ -444,6 +444,9 @@ available expected and observed fields. Read capacities and sleep deadlines are 
 numbers. Other argument bytes and outcome payloads are redacted. With `--diagnose`, the
 line also includes the source position when one is available. Replay then exits 1. A
 `Sealed` replay exits 0.
+The line a failed task dropped unjoined writes to the stop log
+([CONC-8](spec/tasks.md#conc-8-abandoned-handles)) belongs to the recorded run, and its replay
+writes none.
 
 ### Export replayed output
 

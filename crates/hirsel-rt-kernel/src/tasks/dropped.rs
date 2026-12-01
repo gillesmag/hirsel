@@ -1,7 +1,9 @@
 //! A failed task whose handle is dropped unjoined writes its causes to the
 //! run's stop log, one line naming its spawn site, as Rust and Tokio print a
 //! panic nobody joins. The drop is the program's own discard, so the run goes
-//! on; a failure that the drop's own cancel caused stays quiet.
+//! on; a failure that the drop's own cancel caused stays quiet. A replay
+//! re-runs the drop but the line was the recorded run's: its stderr carries
+//! only the replay's verdict.
 use super::JOIN;
 use super::{State, Task, TaskHandle, before_commit, event, hirsel_core_cancel, park, retire};
 #[cfg(feature = "prof")]
@@ -33,6 +35,14 @@ unsafe fn report(context: *mut Context, spawn_site: u64, causes: &Causes) {
         .is_none_or(|cause| cause.kind() == CANCELLED)
     {
         return;
+    }
+    #[cfg(feature = "record")]
+    {
+        let dropper = super::current_task();
+        // SAFETY: CURRENT pins the dropping task through its cleanup.
+        if !dropper.is_null() && unsafe { (*dropper).running.replay } {
+            return;
+        }
     }
     // SAFETY: the dropper's run and site owner are live through its cleanup.
     let line = unsafe { format((*context).run, (*context).site_owner, spawn_site, causes) };
