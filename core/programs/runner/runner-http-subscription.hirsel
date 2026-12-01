@@ -8,17 +8,19 @@ pub opaque resource type HttpReadAccess: send {
     publisher: PublisherPost,
     tables: Arc[Map[u32, String]],
     frame_limit: u64,
+    read_bytes: u64,
+    err: Stderr,
 } drop(access) {
     let _ = try_input(access.publisher, Drained)
 }
 
 pub fn http_read_access(to: PublisherPost, declarations: List[store.DeclaredCollection],
-    frame_limit: u64) -> HttpReadAccess {
+    frame_limit: u64, read_bytes: u64, err: Stderr) -> HttpReadAccess {
     let mut tables: Map[u32, String] = map.new()
     for collection in declarations {
         http_table_label(mut tables, collection.id, collection.name)
     }
-    http_read_labels(to, take tables, frame_limit)
+    http_read_labels(to, take tables, frame_limit, read_bytes, err)
 }
 
 fn http_table_label(mut tables: Map[u32, String], id: u32, name: String) {
@@ -27,15 +29,16 @@ fn http_table_label(mut tables: Map[u32, String], id: u32, name: String) {
     map.insert(mut tables, id, take label)
 }
 
-fn http_read_labels(to: PublisherPost, take tables: Map[u32, String], frame_limit: u64) ->
-    HttpReadAccess {
+fn http_read_labels(to: PublisherPost, take tables: Map[u32, String], frame_limit: u64,
+    read_bytes: u64, err: Stderr) -> HttpReadAccess {
     result.unwrap(HttpReadAccess(publisher: share_post(to), tables: arc.new(take tables),
-        frame_limit: frame_limit))
+        frame_limit: frame_limit, read_bytes: read_bytes, err: err))
 }
 
 pub fn http_read_endpoint(original: HttpReadAccess) -> HttpReadAccess {
     result.unwrap(HttpReadAccess(publisher: share_post(original.publisher), tables: arc.share(
-        original.tables), frame_limit: original.frame_limit))
+        original.tables), frame_limit: original.frame_limit, read_bytes: original.read_bytes,
+        err: original.err))
 }
 
 resource type HttpRetirement: send {
@@ -132,9 +135,12 @@ fn http_join(owner: HttpOwner, take ports: HttpJoinPorts, take input: Subscripti
     Ok(())
 }
 
+// The request allowance `budget` holds the subscription's input record and its staged frames.
+// The view it holds while it lives is charged to `place.subscription_read_bytes`.
 fn http_subscription_input(take caller: Caller, take key: Bytes, take arg: Bytes, budget: u64,
-    frame_limit: u64) -> Result[SubscriptionInput, Refusal] {
-    let mut quota = subscription_room(budget, 1u64, budget, frame_limit) ?=> |c| Budget(
+    read_bytes: u64, frame_limit: u64) -> Result[SubscriptionInput, Refusal] {
+    let mut quota = subscription_room(budget, 1u64, read_bytes, order.min(frame_limit,
+        budget)) ?=> |c| Budget(
         capacity_room(c))
     Ok(subscription_hold_for(mut quota, take caller, take key, take arg, true) ?=> |c| Budget(
         capacity_room(c)))
@@ -143,13 +149,14 @@ fn http_subscription_input(take caller: Caller, take key: Bytes, take arg: Bytes
 fn http_subscribe(access: HttpReadAccess, take caller: Caller, take key: Bytes, take arg: Bytes,
     budget: u64) -> Result[HttpOwner, Refusal] {
     let input = http_subscription_input(take caller, take key, take arg, budget,
-        access.frame_limit)?
+        access.read_bytes, access.frame_limit)?
     let (take owner, take ports) = http_owner(access.publisher, 3u64)?
     http_join(owner, take ports, take input, None)?
     Ok(take owner)
 }
 
 type HttpFrame: send = HttpBatch(u64, List[OwedGroup]) | HttpEnded(u64, Outcome) | HttpReset(u64)
+    | HttpOver(u64, ReadOver)
 
 fn http_admitted(mut owner: HttpOwner) -> Result[(), Refusal] {
     let Admit(who: id, round: take register) = channel.try_receive(owner.admit) ?=> |_| Overloaded
@@ -165,11 +172,17 @@ fn http_frame(take notice: Notice) -> Option[HttpFrame] {
         ..))) = take notice {
         let Owe(body: take update_kind, ..) = take update_body
         match take update_kind {
-            Reset(_) => return Some(HttpReset(version)),
+            Reset(reset) => return Some(match reset.over {
+                Some(over) => HttpOver(version, over),
+                None => HttpReset(version),
+            }),
             Content(take content) => {
                 let OweContent(groups: take groups, ended: take ended, ..) = take content
                 for take terminal in take ended {
-                    let TerminalUpdate(outcome: take outcome, version: at, ..) = take terminal
+                    let TerminalUpdate(version: at, outcome: take outcome, over: refused, ..) = take terminal
+                    if let Some(over) = refused {
+                        return Some(HttpOver(at, over))
+                    }
                     return Some(HttpEnded(at, take outcome))
                 }
                 if list.len(groups) != 0u64 {
@@ -223,6 +236,9 @@ fn http_one_shot(req: std.http.Request, resp: std.http.Responder, access: HttpRe
         },
     }
     let answer = http_initial_frame(mut owner, clock, tasks, std.http.handler_deadline(req))
+    if let Ok(HttpOver(_, over)) = answer {
+        http_over_log(access.err, std.http.path(req), over)
+    }
     let mut reply = http_read_reply(owner, operation, access.tables, take answer, retry_s)?
     let mark = replace(mut owner.retirement.mark, None)
     std.http.hold_read(mut reply, take permit, take mark)
@@ -251,10 +267,37 @@ fn http_read_reply(owner: HttpOwner, operation: HttpQueryPlan, tables: Arc[Map[u
             std.http.guard_response(mut reply, register, owner.fence, version, retry_s)
             Ok(take reply)
         },
+        Ok(HttpOver(_, over)) => http_over_reply(over),
         Ok(_) => http_reply(503u16, "{\"refused\":\"reset\"}", false, Some(retry_s), false),
         Error(Deadline) => http_reply(503u16, "", false, Some(retry_s), false),
         Error(take why) => http_refusal(take why, retry_s),
     }
+}
+
+// A subscription whose view exceeds `place.subscription_read_bytes` (http.md B-9). Retrying
+// cannot succeed until the view shrinks or the operator raises the setting.
+fn http_over_reply(over: ReadOver) -> Result[std.http.Response, std.http.HandlerError] {
+    let mut text = string.from("{\"refused\":\"subscription_read_bytes\",\"limit\":")
+    string.push_u64(mut text, over.limit)
+    string.push(mut text, ",\"actual\":")
+    string.push_u64(mut text, over.actual)
+    string.push(mut text, "}")
+    http_reply(503u16, take text, false, None, false)
+}
+
+// One line per refusal. It names the route, never row content.
+fn http_over_log(err: Stderr, path: Bytes, over: ReadOver) waits {
+    let mut line = string.from("place: subscription ")
+    match string.from_utf8(clone(path)) {
+        Ok(take text) => string.push(mut line, text),
+        Error(_) => string.push(mut line, "<non-utf8 path>"),
+    }
+    string.push(mut line, " refused: place.subscription_read_bytes limit=")
+    string.push_u64(mut line, over.limit)
+    string.push(mut line, " actual=")
+    string.push_u64(mut line, over.actual)
+    string.push(mut line, "\n")
+    let _ = stderr.write(err, line)
 }
 
 fn http_ended_reply(take outcome: Outcome, retry_s: u64) -> Result[std.http.Response,
@@ -276,6 +319,7 @@ fn http_ended_reply(take outcome: Outcome, retry_s: u64) -> Result[std.http.Resp
 
 type HttpStreamSeed: codec + send {
     route: u64,
+    path: Bytes,
     binding: u64,
     caller: Caller,
     key: Bytes,
@@ -299,6 +343,8 @@ type HttpStreamSite: send {
     publisher: PublisherPost,
     tables: Arc[Map[u32, String]],
     frame_limit: u64,
+    read_bytes: u64,
+    err: Stderr,
     outcome: Arc[std.json.JsonPlan],
     inbox_size: u64,
     routes: Arc[HttpRoutes],
@@ -383,7 +429,8 @@ fn serve_http_planned[G: send, H: shareable + inert + send](take front: std.http
             }
         }
         Some(HttpStreamSite(session: take session, publisher: share_post(reads.publisher),
-            tables: arc.share(reads.tables), frame_limit: reads.frame_limit, outcome: arc.share(
+            tables: arc.share(reads.tables), frame_limit: reads.frame_limit,
+            read_bytes: reads.read_bytes, err: reads.err, outcome: arc.share(
             outcome), inbox_size: inbox_size, routes: arc.share(plans)))
     }
     let make_connection: scoped[view] fn() -> std.http.ConnectionPlan[HttpConnection[G, H],
@@ -473,6 +520,7 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
     let mut output = 0u64
     let mut operation_index = 0u64
     let mut budget = 0u64
+    let mut path: Bytes = list.new()
     let retry_s = site.routes.policy.refusal_retry_s
     let mut held = 0u64
     let mut sending = 0u64
@@ -563,16 +611,18 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                 heartbeat = true
             },
             HttpStream(Staged(take packet, at)) if now < pre_head && http_stream_open(ending) => {
-                let HttpStreamSeed(route, binding: selected, caller: take caller, key: take key,
-                    arg: take arg, budget: limit, expires_at_ms: _) = result.unwrap(
+                let HttpStreamSeed(route, path: take route_path, binding: selected,
+                    caller: take caller, key: take key, arg: take arg, budget: limit,
+                    expires_at_ms: _) = result.unwrap(
                     (std.stream.managed_state(packet, at) : Result[HttpStreamSeed,
                     std.codec.DecodeError]))
                 binding = selected
                 operation_index = route - 1u64
                 budget = limit
+                path = take route_path
                 let started = http_stream_join(owner, option.unwrap(replace(mut join_ports, None)),
-                    take caller, take key, take arg, limit, site.frame_limit, replace(mut credit,
-                    None))
+                    take caller, take key, take arg, limit, site.read_bytes, site.frame_limit,
+                    replace(mut credit, None))
                 match take started {
                     Ok(()) => {
                         awaiting_admit = true
@@ -606,6 +656,10 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                         },
                         HttpReset(at) => {
                             ending = Some((end_at, EndWithFrame(HttpReset(at))))
+                        },
+                        HttpOver(at, over) => {
+                            http_over_log(site.err, path, over)
+                            ending = Some((end_at, EndWithFrame(HttpOver(at, over))))
                         },
                         HttpEnded(at, take outcome) => {
                             ending = Some((end_at, EndWithFrame(HttpEnded(at, take outcome))))
@@ -676,6 +730,8 @@ fn http_stream_loop(writer: std.stream.ManagedWriter, mut owner: HttpOwner,
                         HttpEnded(at, take outcome) => std.stream.managed_failure(writer,
                             result.unwrap(http_ended_reply(take outcome, retry_s)),
                             http_stream_gate(owner, at, retry_s)),
+                        HttpOver(_, over) => std.stream.managed_failure(writer, result.unwrap(
+                            http_over_reply(over)), None),
                         _ => std.stream.managed_failure(writer, result.unwrap(http_reset_reply(
                             retry_s)), None),
                     },
@@ -817,9 +873,10 @@ fn matches_normal(ending: Option[(u64, HttpStreamEnd)]) -> bool {
 }
 
 fn http_stream_join(owner: HttpOwner, take ports: HttpJoinPorts, take caller: Caller,
-    take key: Bytes, take arg: Bytes, budget: u64, frame_limit: u64, take credit: Option[
-    HttpBatchCredit]) -> Result[(), Refusal] {
-    let input = http_subscription_input(take caller, take key, take arg, budget, frame_limit)?
+    take key: Bytes, take arg: Bytes, budget: u64, read_bytes: u64, frame_limit: u64,
+    take credit: Option[HttpBatchCredit]) -> Result[(), Refusal] {
+    let input = http_subscription_input(take caller, take key, take arg, budget, read_bytes,
+        frame_limit)?
     http_join(owner, take ports, take input, take credit)
 }
 

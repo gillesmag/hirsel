@@ -138,7 +138,7 @@ fn http_op_serve(take job: HttpOpListener) waits {
     } else {
         take generated_routes
     }
-    let reads = http_read_access(pub_to, list.new(), 65536u64)
+    let reads = http_read_access(pub_to, list.new(), 65536u64, 65536u64, http_law_log())
     let make: scoped[view] fn() -> HttpConnection[(), HttpLawHandles] = fn() -> HttpConnection[(),
         HttpLawHandles] {
         let registry_copy = result.unwrap(placed(definition, HTTP_LAW_PLACE_BYTES))

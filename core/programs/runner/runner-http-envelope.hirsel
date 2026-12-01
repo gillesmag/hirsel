@@ -382,6 +382,7 @@ fn http_sse_control(owner: HttpOwner, format: Arc[std.json.JsonPlan], take frame
     retry_s: u64) -> Result[std.stream.MeasuredEvent, std.json.TypedWriteError] {
     match take frame {
         HttpReset(at) => Ok(http_sse_reset(at)),
+        HttpOver(at, _) => Ok(http_sse_reset(at)),
         HttpEnded(at, take outcome) => {
             let coding: std.codec.Codec[Outcome] = std.codec.of()
             let mut bytes_out: Bytes = list.new()

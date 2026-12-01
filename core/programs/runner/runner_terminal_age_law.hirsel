@@ -17,7 +17,7 @@ fn terminal_age_owe(task: u64, at: u64, sub: u32) -> List[Owe] {
     let mut updates: List[Owe] = list.new()
     let row = owe(mut updates, task, at)
     owe_law_push_ended(mut updates[row], TerminalUpdate(sub: sub, generation: 1u64, version: at,
-        outcome: Refused(Overloaded)))
+        outcome: Refused(Overloaded), over: None))
     take updates
 }
 

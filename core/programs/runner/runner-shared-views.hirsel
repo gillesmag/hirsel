@@ -172,7 +172,8 @@ fn subscription_charge(subs: Subscriptions, who: u64, sub: u32, input: Subscript
     let Some(lease) = view input.room else {
         return Ok(0u64)
     }
-    let requested = int.saturating_add(lease.charge, size)
+    // The input record is charged to the subscription room; the ledger holds the view.
+    let requested = size
     let limit = lease.ledger
     let mut held = 0u64
     if let Some(members) = map.get(subs.by_session, who) {
@@ -207,6 +208,13 @@ fn view_image_rows[G: send, H: shareable + inert + send](b: Board[G, H], key: By
         Ok(Ok(Error(take problem))) => Error(finish_projection(take problem, clone(image.reads))),
         Ok(Error(limit)) => Error(Faulted(Failed(OutOfTime(limit.steps)), clone(image.reads))),
         Error(problem) => Error(Stopped(Refused(Budget(capacity_room(problem))))),
+    }
+}
+
+fn subscription_ledger(input: SubscriptionInput) -> u64 {
+    match input.room {
+        Some(lease) => lease.ledger,
+        None => 18446744073709551615u64,
     }
 }
 

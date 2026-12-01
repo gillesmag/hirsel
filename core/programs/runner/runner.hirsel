@@ -2305,7 +2305,7 @@ fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut wai
         if joiner_is_reset(joined[i]) || owe_is_reset(next) || !owe_frame_fits(next) {
             let failed = owe_read_failed(next) || joiner_read_failed(joined[i])
             let gap = gap_owe(next) || gap_waiting(joined[i])
-            next.body = Reset(reset_reasons(gap, failed))
+            next.body = Reset(reset_with(gap, failed, rejoined_over(next, joined[i])))
             end_session(mut subs, who)
             joined[i].due = false
         } else if list.len(old) > 0u64 {
@@ -2368,7 +2368,7 @@ fn settle_retiring[A](mut subs: Subscriptions, mut joined: List[Joiner], mut wai
                         joined[i].progressed = false
                         joined[i].due = false
                         joined[i].ended = list.new()
-                        joined[i].reset = Some(OweReset(reasons: GAP_RESET))
+                        joined[i].reset = Some(reset_reasons(true, false))
                     } else {
                         overloaded(mut subs, mut joined[i], take o)
                     }
@@ -2401,7 +2401,7 @@ fn overloaded(mut subs: Subscriptions, mut j: Joiner, take o: Owe) {
     match take body {
         Reset(reset) => {
             let failed = reset_failed(reset) || joiner_read_failed(j)
-            j.reset = Some(reset_reasons(reset_gap(reset) || gap_waiting(j), failed))
+            j.reset = Some(bounced_reset(reset, j, failed))
             j.ended = list.new()
         },
         Content(take content) => {

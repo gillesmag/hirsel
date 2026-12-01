@@ -221,7 +221,8 @@ fn wire_publisher_allowance(settings: operator.BoundPlace, supplied: Option[u64]
     let funds = operator.place_allowances(settings, publisher_allowance(
         supplied)) ?=> DuplicateSetting
     for (value, field) in[(funds.server_bytes, "place.server_bytes"), (funds.state_bytes,
-        "place.state_bytes"), (funds.request_bytes, "place.request_bytes"), (funds.frame_bytes,
+        "place.state_bytes"), (funds.request_bytes, "place.request_bytes"), (funds.subscription_read_bytes,
+        "place.subscription_read_bytes"), (funds.frame_bytes,
         "place.frame_bytes"), (funds.stream_queue, "place.stream_queue")] {
         if let Some(_) = value {
             return Error(InapplicableSetting(string.from(field)))

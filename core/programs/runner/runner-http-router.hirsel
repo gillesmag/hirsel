@@ -446,7 +446,8 @@ fn http_bound_read[G: send, H: shareable + inert + send](req: std.http.Request,
 
 fn http_bound_query_stream(req: std.http.Request, context: Admitted, route: u64, render_bytes: u64,
     take key: Bytes, take arg: Bytes) -> Result[std.stream.Spec, std.http.HandlerError] {
-    let seed = HttpStreamSeed(route, binding: std.http.route_tag(req), caller: clone(
+    let seed = HttpStreamSeed(route, path: clone(std.http.path(req)),
+        binding: std.http.route_tag(req), caller: clone(
         context.caller), key: take key, arg: take arg, budget: context.budget,
         expires_at_ms: context.expires_at_ms)
     http_stream_offer(req, take seed, render_bytes, std.stream_watch.copy_guard(context.guard))

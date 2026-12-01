@@ -346,7 +346,7 @@ fn retired_state(c: Clock, r: Random) -> bool waits {
     m_inbox = None
     let mut ended: List[TerminalUpdate] = list.new()
     list.push(mut ended, TerminalUpdate(sub: 1u32, generation: 0u64, version: at, outcome: Refused(
-        Overloaded)))
+        Overloaded), over: None))
     let mut joined: List[Joiner] = list.new()
     list.push(mut joined, Joiner(grants: None, who: 1u64, to: wire_port(take l_to), closed: None,
         ended: list.new(), reset: None, mark: Some(take l_mark), identity: None, fence: None,

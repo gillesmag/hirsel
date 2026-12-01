@@ -10,6 +10,7 @@ pub type Place {
     server_bytes: Option[u64],
     state_bytes: Option[u64],
     request_bytes: Option[u64],
+    subscription_read_bytes: Option[u64],
     frame_bytes: Option[u64],
     stream_queue: Option[u64],
     room_msg_blocks: Option[u64],
@@ -277,7 +278,8 @@ fn range(setting: Setting, value: u64, source: Source, document: String, place: 
 pub fn resolve(settings: Settings, document: String, place: String, declared_places: List[String],
     now_ns: u64) -> Result[BoundPlace, Refusal] {
     let empty = Place(publisher_bytes: None, server_bytes: None, state_bytes: None,
-        request_bytes: None, frame_bytes: None, stream_queue: None, room_msg_blocks: None,
+        request_bytes: None, subscription_read_bytes: None, frame_bytes: None, stream_queue: None,
+        room_msg_blocks: None,
         room_ring_bytes: None, upkeep: None, http: None, keyed: None, call_window: None)
     let template: Place = match settings.place_template {
         Some(template) => clone(template),
@@ -378,7 +380,7 @@ fn resolve_room(instance: (Option[u64], Option[u64]), template: (Option[u64], Op
 fn funds_of(place: Place) -> runner.HttpAllowances {
     runner.HttpAllowances(publisher_bytes: place.publisher_bytes, server_bytes: place.server_bytes,
         state_bytes: place.state_bytes, request_bytes: place.request_bytes,
-        frame_bytes: place.frame_bytes, stream_queue: place.stream_queue)
+        subscription_read_bytes: place.subscription_read_bytes, frame_bytes: place.frame_bytes, stream_queue: place.stream_queue)
 }
 
 fn at_open(direct: Option[u64], instance: Option[u64], template: Option[u64], key: String) ->
@@ -408,6 +410,9 @@ pub fn place_allowances(settings: BoundPlace, supplied: runner.HttpAllowances) -
             "place.state_bytes")?,
         request_bytes: at_open(supplied.request_bytes, own.request_bytes, base.request_bytes,
             "place.request_bytes")?,
+        subscription_read_bytes: at_open(supplied.subscription_read_bytes,
+            own.subscription_read_bytes, base.subscription_read_bytes,
+            "place.subscription_read_bytes")?,
         frame_bytes: at_open(supplied.frame_bytes, own.frame_bytes, base.frame_bytes,
             "place.frame_bytes")?,
         stream_queue: at_open(supplied.stream_queue, own.stream_queue, base.stream_queue,

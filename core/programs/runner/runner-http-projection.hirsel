@@ -116,7 +116,7 @@ fn http_project_owes[G: send, H: shareable + inert + send](mut b: Board[G, H], m
                         list.clear(mut content.rows)
                         content.group_bytes = 0u64
                         list.push(mut content.ended, TerminalUpdate(sub: sub,
-                            generation: generation, version: at, outcome: take problem))
+                            generation: generation, version: at, outcome: take problem, over: None))
                         end_entry(mut b.subs, who, sub)
                         break
                     },

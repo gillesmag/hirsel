@@ -636,7 +636,7 @@ fn wire_stage_update[G: send](mut s: WireSession[G], mut output: List[WireOutput
             external: source, check: check))
     }
     for take e in ended {
-        let TerminalUpdate(sub, generation, version: checked_at, outcome: take why) = take e
+        let TerminalUpdate(sub, generation, version: checked_at, outcome: take why, ..) = take e
         if sub_generation(s.subs, sub) == Some(generation) {
             wire_forget_sub(mut s, sub)
             wire_end_checked(mut s, mut output, sub, take why, Some(checked_at))

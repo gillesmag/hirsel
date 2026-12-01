@@ -4,7 +4,15 @@ type TerminalUpdate: send {
     sub: u32,
     generation: u64,
     version: u64,
-    outcome: Outcome
+    outcome: Outcome,
+    over: Option[ReadOver]
+}
+
+// A subscription refused because the view it would hold exceeds its read-set ledger: the
+// ledger's configured limit and the bytes the view needs (http.md B-9, RUNNER-SPEC §3).
+type ReadOver: shareable + send {
+    limit: u64,
+    actual: u64
 }
 
 type OweContent: send {
@@ -18,6 +26,7 @@ type OweContent: send {
 
 type OweReset: send {
     reasons: u8,
+    over: Option[ReadOver],
 }
 
 const GAP_RESET: u8 = 1u8
@@ -25,15 +34,21 @@ const GAP_RESET: u8 = 1u8
 const READ_RESET: u8 = 2u8
 
 fn reset_reasons(gap: bool, failed: bool) -> OweReset {
-    OweReset(reasons: (if gap {
+    reset_with(gap, failed, None)
+}
+
+fn reset_with(gap: bool, failed: bool, over: Option[ReadOver]) -> OweReset {
+    let gap_bit = if gap {
         GAP_RESET
     } else {
         0u8
-    }) | (if failed {
+    }
+    let read_bit = if failed {
         READ_RESET
     } else {
         0u8
-    }))
+    }
+    OweReset(reasons: gap_bit | read_bit, over: over)
 }
 
 fn reset_gap(reason: OweReset) -> bool {
@@ -106,10 +121,11 @@ fn joiner_read_failed(j: Joiner) -> bool {
 
 fn merge_owe(mut into: Owe, take from: Owe) {
     let Owe(session: _, version: v, body: take incoming) = take from
-    let prior = replace(mut into.body, Reset(OweReset(reasons: 0u8)))
+    let prior = replace(mut into.body, Reset(reset_reasons(false, false)))
     into.body = match take prior {
         Reset(reset) => match take incoming {
-            Reset(add) => Reset(OweReset(reasons: reset.reasons | add.reasons)),
+            Reset(add) => Reset(OweReset(reasons: reset.reasons | add.reasons,
+                over: first_over(reset.over, add.over))),
             _ => Reset(take reset),
         },
         Content(content0) => match take incoming {
@@ -145,6 +161,36 @@ fn merge_owe(mut into: Owe, take from: Owe) {
             },
         },
     }
+}
+
+fn first_over(a: Option[ReadOver], b: Option[ReadOver]) -> Option[ReadOver] {
+    match a {
+        Some(_) => a,
+        None => b,
+    }
+}
+
+fn owe_over(o: Owe) -> Option[ReadOver] {
+    match o.body {
+        Reset(reset) => reset.over,
+        _ => None,
+    }
+}
+
+fn joiner_over(j: Joiner) -> Option[ReadOver] {
+    match j.reset {
+        Some(reset) => reset.over,
+        None => None,
+    }
+}
+
+fn rejoined_over(o: Owe, j: Joiner) -> Option[ReadOver] {
+    first_over(owe_over(o), joiner_over(j))
+}
+
+// A bounced Reset keeps the joiner's waiting reasons and the first read-set refusal.
+fn bounced_reset(reset: OweReset, j: Joiner, failed: bool) -> OweReset {
+    reset_with(reset_gap(reset) || gap_waiting(j), failed, first_over(reset.over, joiner_over(j)))
 }
 
 fn gap_owe(o: Owe) -> bool {

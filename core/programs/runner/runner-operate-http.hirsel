@@ -20,6 +20,8 @@ pub type HttpAllowances: shareable + send {
     state_bytes: Option[u64],
     /// Required positive request grant in bytes, up to the HTTP handler's allowance.
     request_bytes: Option[u64],
+    /// Optional bytes that one HTTP subscription or one-shot read holds in the publisher while it lives: its view's read set, CoverSet and last value. The default is `place.publisher_bytes` divided by the subscription slots (`reads_max` plus the stream slots plus one retiring session), and a supplied value must be from 1 through that quotient. A view that needs more is refused with HTTP 503, naming this setting, its limit and the view's actual size.
+    subscription_read_bytes: Option[u64],
     /// Required positive maximum frame size in bytes. The publisher must fund every admitted read and subscription frame, including the retiring session.
     frame_bytes: Option[u64],
     /// Required queued stream deliveries, from zero through four.
@@ -28,7 +30,7 @@ pub type HttpAllowances: shareable + send {
 
 pub fn publisher_allowance(n: Option[u64]) -> HttpAllowances {
     HttpAllowances(publisher_bytes: n, server_bytes: None, state_bytes: None, request_bytes: None,
-        frame_bytes: None, stream_queue: None)
+        subscription_read_bytes: None, frame_bytes: None, stream_queue: None)
 }
 
 type HttpFunding: send {
@@ -36,6 +38,7 @@ type HttpFunding: send {
     server_bytes: u64,
     state_bytes: u64,
     request_bytes: u64,
+    subscription_read_bytes: Option[u64],
     frame_bytes: u64,
     stream_queue: u64,
 }
@@ -56,6 +59,7 @@ fn http_funding(input: HttpAllowances) -> Result[HttpFunding, StartError] {
         server_bytes: place_allowance(input.server_bytes, "place.server_bytes", 1u64)?,
         state_bytes: place_allowance(input.state_bytes, "place.state_bytes", 1u64)?,
         request_bytes: place_allowance(input.request_bytes, "place.request_bytes", 1u64)?,
+        subscription_read_bytes: input.subscription_read_bytes,
         frame_bytes: place_allowance(input.frame_bytes, "place.frame_bytes", 1u64)?,
         stream_queue: place_allowance(input.stream_queue, "place.stream_queue", 0u64)?,
     ))
@@ -219,6 +223,26 @@ fn check_http_place_grant(store_bytes: u64, n_place: u64, n_publisher: u64, n_se
     }
 }
 
+// Every read and stream slot, and one retiring session, can hold a view in the publisher.
+fn subscription_read_allowance(supplied: Option[u64], n_publisher: u64, reads: u64,
+    streams: u64) -> Result[u64, StartError] {
+    let holders = int.saturating_add(int.saturating_add(reads, streams), 1u64)
+    let most = n_publisher / holders
+    let n = match supplied {
+        Some(n) => n,
+        None => most,
+    }
+    if n < 1u64 {
+        return Error(Exceeds(Bound(name: "place.subscription_read_bytes",
+            value: 1u64, limit: n)))
+    }
+    if n > most {
+        return Error(Exceeds(Bound(name: "place.subscription_read_bytes", value: n,
+            limit: most)))
+    }
+    Ok(n)
+}
+
 // A just-retired session can hold its content until the next publisher sweep.
 fn publisher_frame_slots(reads: u64, streams: u64, queue: u64) -> Option[u64] {
     let per_stream = int.checked_add(queue, 1u64)?
@@ -243,7 +267,7 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
     let selected_funds = operator.http_allowances(settings, allowances) ?=> PlaceStart
     let funds = http_funding(selected_funds) ?=> PlaceStart
     let HttpFunding(publisher_bytes: n_publisher, server_bytes: n_server, state_bytes,
-        request_bytes, frame_bytes, stream_queue) = funds
+        request_bytes, subscription_read_bytes, frame_bytes, stream_queue) = funds
     let mut has_subscriptions = false
     for route in activation.t.bindings {
         if route.binding.mode == Subscribe {
@@ -281,6 +305,8 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
         return Error(PlaceStart(Exceeds(Bound(name: "place.frame_bytes", value: frame_bytes,
             limit: n_publisher / frame_slots))))
     }
+    let read_bytes = subscription_read_allowance(subscription_read_bytes, n_publisher,
+        read_slots, stream_slots) ?=> PlaceStart
     let mail = mailbox(PUBLISHER_INBOX, publication_mode(activation)) ?=> |cap| PlaceStart(
         hosting_shortage(cap))
     let (take drive_config, take attempt) = match take triggering {
@@ -389,6 +415,7 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
     }
     let prepared = prepare_http_place(mut owned, selection, persistent, n_place, take activation,
         take prior, on_migrate, schema, tasks, take raw, take managed, mail.to, frame_bytes,
+        read_bytes, err,
         operator.http_policy(settings), managed_bound)
     let (take registered, take handles, take routes, take plans, take reads) = match take prepared {
         Ok(take value) => take value,
@@ -549,7 +576,8 @@ fn prepare_http_place[G: send, H: shareable + inert + send](mut db: store.Db, se
     Describe], on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(),
     store.Error] waits]], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
     tasks: Tasks, take raw: std.router.Builder[HttpConnection[G, H]], take managed: List[
-    HttpHandlerRoute], pub_to: PublisherPost, frame_bytes: u64, policy: operator.HttpPolicy,
+    HttpHandlerRoute], pub_to: PublisherPost, frame_bytes: u64, read_bytes: u64, err: Stderr,
+    policy: operator.HttpPolicy,
     managed_bound: u64) -> Result[(Registry[G, H], H, std.router.Router[HttpConnection[G, H]], Arc[
     HttpRoutes], HttpReadAccess), HttpPlaceError] waits {
     let (take registered, take handles, _) = head_prepare_registered(mut db, selection, persistent,
@@ -573,7 +601,7 @@ fn prepare_http_place[G: send, H: shareable + inert + send](mut db: store.Db, se
     for entry in entries {
         http_table_label(mut labels, entry.id, entry.name)
     }
-    let reads = http_read_labels(pub_to, take labels, frame_bytes)
+    let reads = http_read_labels(pub_to, take labels, frame_bytes, read_bytes, err)
     Ok((take reg, take handles, take routes, take plans, take reads))
 }
 

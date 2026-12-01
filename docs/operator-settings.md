@@ -682,6 +682,12 @@ Runner binds this `u64` at Place open. Required positive factory grant per conne
 
 Runner binds this `u64` at Place open. Required positive request grant in bytes, up to the HTTP handler's allowance.
 
+<a id="place-subscription-read-bytes"></a>
+
+## `place.subscription_read_bytes`
+
+Runner binds this `u64` at Place open. Optional bytes that one HTTP subscription or one-shot read holds in the publisher while it lives: its view's read set, CoverSet and last value. The default is `place.publisher_bytes` divided by the subscription slots (`reads_max` plus the stream slots plus one retiring session), and a supplied value must be from 1 through that quotient. A view that needs more is refused with HTTP 503, naming this setting, its limit and the view's actual size.
+
 <a id="place-frame-bytes"></a>
 
 ## `place.frame_bytes`

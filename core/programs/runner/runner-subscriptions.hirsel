@@ -607,19 +607,23 @@ fn at_base_generation[G: send, H: shareable + inert + send](mut b: Board[G, H], 
                             }
                         },
                         Error(_) => {
-                            o.body = Reset(OweReset(reasons: 0u8))
+                            o.body = Reset(reset_reasons(false, false))
                         },
                     }
                 },
-                (Error(problem), _) => retain_initial_failure(mut b.subs, mut o, sub, generation,
-                    take input, Refused(Budget(capacity_room(problem))), clone(image.reads)),
+                (Error(problem), _) => {
+                    let over = Some(ReadOver(limit: subscription_ledger(input),
+                        actual: problem.requested))
+                    retain_initial_failure(mut b.subs, mut o, sub, generation, take input,
+                        Refused(Budget(capacity_room(problem))), clone(image.reads), over)
+                },
                 (_, Error(problem)) => retain_initial_failure(mut b.subs, mut o, sub, generation,
-                    take input, Refused(Budget(capacity_room(problem))), clone(image.reads)),
+                    take input, Refused(Budget(capacity_room(problem))), clone(image.reads), None),
             }
         },
         Error(Stopped(take why)) => append_terminal(mut o, sub, generation, take why),
         Error(Faulted(take why, take reads)) => retain_initial_failure(mut b.subs, mut o, sub,
-            generation, take input, take why, take reads),
+            generation, take input, take why, take reads, None),
         Error(Lost(problem, take dependencies)) => {
             let charge = subscription_charge(b.subs, who, sub, input, read_charge(dependencies))
             if let Ok(assigned) = charge {
@@ -633,26 +637,33 @@ fn at_base_generation[G: send, H: shareable + inert + send](mut b: Board[G, H], 
     take o
 }
 
-// A publisher-made Ended can only be sent with its read dependencies indexed.
+// A publisher-made Ended can only be sent with its read dependencies indexed. `over` names a
+// refusal by the subscription's read-set ledger, which its Ended or Reset carries.
 fn retain_initial_failure(mut subs: Subscriptions, mut out: Owe, sub: u32, generation: u64,
-    take input: SubscriptionInput, take why: Outcome, take reads: List[store.Read]) {
+    take input: SubscriptionInput, take why: Outcome, take reads: List[store.Read],
+    over: Option[ReadOver]) {
     let who = out.session
     let charge = subscription_charge(subs, who, sub, input, read_charge(reads))
     if let Ok(assigned) = charge {
         if let Ok(()) = add_subscription(mut subs, who, sub, generation, take input, None, assigned,
             take reads) {
-            append_terminal(mut out, sub, generation, take why)
+            append_terminal_over(mut out, sub, generation, take why, over)
             return
         }
     }
-    out.body = Reset(OweReset(reasons: 0u8))
+    out.body = Reset(reset_with(false, false, over))
 }
 
 fn append_terminal(mut out: Owe, sub: u32, generation: u64, take why: Outcome) {
+    append_terminal_over(mut out, sub, generation, take why, None)
+}
+
+fn append_terminal_over(mut out: Owe, sub: u32, generation: u64, take why: Outcome,
+    over: Option[ReadOver]) {
     let version = out.version
     if let Content(mut content) = out.body {
         list.push(mut content.ended, TerminalUpdate(sub: sub, generation: generation,
-            version: version, outcome: take why))
+            version: version, outcome: take why, over: over))
     }
 }
 

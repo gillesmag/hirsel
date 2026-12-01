@@ -114,7 +114,7 @@ fn webhook_trigger_config(c: Clock, r: Random, tasks: Tasks, take front: std.htt
         arg_max: 4096), grants: Some(take grants), triggers: Some(take triggering), clock: c, tasks,
         random: r, n_place: HTTP_LAW_PLACE_BYTES, allowances: HttpAllowances(publisher_bytes: Some(
         8388608), server_bytes: Some(8388608), state_bytes: Some(2097152), request_bytes: Some(
-        65536), frame_bytes: Some(65536), stream_queue: Some(4)))
+        65536), subscription_read_bytes: None, frame_bytes: Some(65536), stream_queue: Some(4)))
     take config
 }
 

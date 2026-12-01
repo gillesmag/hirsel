@@ -55,7 +55,7 @@ fn start_producer(dir: Dir, c: Clock, random: Random, tasks: Tasks, outside: Net
         positions_max: 2, arg_max: 4096), grants: None, triggers: Some(runner.HttpTriggers(
         drive: take drive, attempt: take auth)), clock: c, tasks, random, n_place: 4194304,
         allowances: runner.HttpAllowances(publisher_bytes: Some(8388608), server_bytes: Some(
-        25165824), state_bytes: Some(4194304), request_bytes: Some(1048576), frame_bytes: Some(
+        25165824), state_bytes: Some(4194304), request_bytes: Some(1048576), subscription_read_bytes: None, frame_bytes: Some(
         65536), stream_queue: Some(4)))
     let (stop, ending): (Sender[()], Receiver[()]) = channel.new(1)
     let run = task.spawn(tasks, bytes 134217728, ProducerHost(config: take cfg, stop: take ending),
