@@ -1715,9 +1715,7 @@ fn close_head_admission[G: send, H: shareable + inert + send](mut head: Head[G, 
     // A parked call is cancelled; its position stays Admitted and is re-admitted as Abandoned.
     let parked = replace(mut head.parked, list.new())
     for take entry in take parked {
-        let ParkedCall(req: take req, served: take parked_call) = take entry
-        let _ = store.cancel_parked(mut head.db, take parked_call)
-        commitless(mut head, take req, Refused(Overloaded))?
+        refuse_parked(mut head, take entry)?
     }
     let waiting = replace(mut head.waiting, list.new())
     for take entry in take waiting {

@@ -302,7 +302,7 @@ fn run_claim_recovery[G: send, H: shareable + inert + send](mut hd: Head[G, H],
     }
     if live {
         let plan = store.Plan(n_e: activation.n_e, s_e: activation.s_e, reply_max: order.min(
-            admitted_max, entry_reply_max(hd.r, entry) - DONE_POSITION_BYTES))
+            admitted_max, entry_reply_max(hd.r, entry) - DONE_POSITION_BYTES), trace: None)
         reserve_event_turn(mut hd, entry)?
         let decision: Effect = match registered_entry(hd.r, entry) {
             Some(Checked(Transact(_, _, _, go))) => OrdinaryDecision((go.serve)(mut hd.db,

@@ -1,0 +1,118 @@
+// Module store: the `store.txn` span of each served attempt (RUNNER-SPEC §Telemetry). The
+// Runner gives the call's scope in `Plan.trace`; each attempt is a child span whose id is
+// derived from the call's span id and the attempt number, so it is a run value with no draw.
+// Nothing here reads the sink.
+/// The id the Runner registers `store.txn` under: its second record name.
+pub const TXN_NAME: u32 = 1
+
+/// How an attempt ended, the first byte of its record.
+pub type TxnResult: key = Committed | Kept | Conflict | Rerun | Parked | Stopped | Abandoned
+
+// The attempt's result tag, attempt number from 1, and the version it committed (0 when
+// it committed nothing).
+type TxnRecord {
+    result: u8,
+    attempt: u32,
+    version: u64
+}
+
+// An open attempt span. Dropped on a failure or cancellation edge, it closes Abandoned.
+resource type AttemptSpan {
+    t: Telemetry,
+    id: u64,
+    attempt: u32
+} drop(s) {
+    telemetry.close(s.t, telemetry.SpanId(id: s.id), std.telemetry.failed(telemetry.Name(
+        id: TXN_NAME)), TxnRecord(result: result_tag(Abandoned), attempt: s.attempt, version: 0))
+}
+
+fn result_tag(r: TxnResult) -> u8 noalloc {
+    match r {
+        Committed => 0,
+        Kept => 1,
+        Conflict => 2,
+        Rerun => 3,
+        Parked => 4,
+        Stopped => 5,
+        Abandoned => 6,
+    }
+}
+
+// The scope of attempt n of the call traced by call: the call's trace and flags with a
+// span id derived from the call's span id and n, never zero.
+fn attempt_scope(call: Option[std.telemetry.Scope], n: u64) -> Option[std.telemetry.Context] {
+    let Some(s) = call else {
+        return None
+    }
+    let Some(parent) = std.telemetry.current(s) else {
+        return None
+    }
+    let (hi, lo) = std.telemetry.trace_id(parent)
+    let mut id = splitmix64(std.telemetry.span_id(parent).id ^ splitmix64(n))
+    if id == 0 {
+        id = 1
+    }
+    match std.telemetry.context(hi, lo, id, std.telemetry.flags(parent)) {
+        Ok(child) => Some(child),
+        Error(_) => None,
+    }
+}
+
+// The sink of a traced call's plan.
+fn plan_sink(plan: Plan) -> Option[Telemetry] noalloc {
+    match plan.trace {
+        Some(s) => Some(std.telemetry.sink(s)),
+        None => None,
+    }
+}
+
+// Opens attempt n's span, context at, on the plan's sink. A refused span block leaves the
+// attempt's record unwritten.
+fn open_attempt(plan: Plan, at: Option[std.telemetry.Context], n: u64) -> Option[AttemptSpan] {
+    let Some(t) = plan_sink(plan) else {
+        return None
+    }
+    let Some(x) = at else {
+        return None
+    }
+    let id = std.telemetry.span_id(x)
+    let attempt: u32 = if n > 0xFFFFFFFF {
+        0xFFFFFFFF
+    } else {
+        int.narrow(n)
+    }
+    match AttemptSpan(t, id: id.id, attempt) {
+        Ok(span) => {
+            telemetry.open(t, id)
+            Some(span)
+        },
+        Error(_) => None,
+    }
+}
+
+// Closes the attempt's span with how it ended.
+fn end_attempt(take span: Option[AttemptSpan], r: TxnResult, committed: u64) {
+    let Some(take s) = take span else {
+        return
+    }
+    let AttemptSpan(t: t, id: id, attempt: attempt) = take s
+    let name = telemetry.Name(id: TXN_NAME)
+    let named = match r {
+        Committed => name,
+        Kept => name,
+        Rerun => name,
+        Parked => name,
+        _ => std.telemetry.failed(name),
+    }
+    telemetry.close(t, telemetry.SpanId(id), named, TxnRecord(result: result_tag(r),
+        attempt: attempt, version: committed))
+}
+
+/// The scope of the attempt this transaction body runs in: its sink and the attempt's
+/// context. None for a body the Runner did not trace.
+pub fn tx_scope(tx: Tx) -> Option[std.telemetry.Scope] {
+    match tx.sink {
+        Some(t) => Some(std.telemetry.scope(t, tx.info.trace)),
+        None => None,
+    }
+}

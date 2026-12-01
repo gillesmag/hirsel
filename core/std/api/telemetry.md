@@ -50,6 +50,7 @@ pub fn blocks(r: Names) -> View[List[Block]] in r
 pub fn cells(r: Names) -> u32
 pub fn count[D: key](s: Scope, c: Counter[D], dim: D, n: u64) noalloc
 pub fn event(s: Scope, level: Level, id: Name, fields: View[List[Field]]) noalloc
+pub fn annotate(s: Scope, key: Name, value: Field) noalloc
 ```
 
 ```hirsel
@@ -92,6 +93,13 @@ fn checkout(s: telemetry.Scope, done: telemetry.Name, requests: telemetry.Counte
   the block has a fixed size and no cardinality to bound; use a type whose variants hold
   nothing. A `D` with no variants has one cell. `blocks` lists each counter's name, first
   cell and cell count for whoever exports them. An update is never dropped.
+- **Annotations.** `annotate` adds one keyed field to the wide record of the span the
+  scope's context names: one record under `key` in the event layout, level byte 4, one
+  field. The Runner's transact and query handles give a scope naming the attempt's span,
+  so a rerun attempt's fields stay with that attempt and never reach the call's record.
+  Nothing is buffered in the run and nothing is charged to the attempt's `n`: the record goes
+  to the sink when `annotate` is called, so a reader joins it to the attempt by span id. (A
+  buffer held by the transaction would put telemetry state and a `mut` borrow on every `Tx`.)
 - **Events.** `event` appends one point record. There is no span call: an interval the
   runtime does not already bound is two events. There is no `enabled`: a program cannot
   ask whether anything listens.
@@ -110,7 +118,7 @@ otherwise; unused bytes are zero. An `Error` event is emitted under `failed(name
 
 | Offset | Bytes | Meaning |
 |---|---|---|
-| 0 | 1 | Level: 0 `Debug`, 1 `Info`, 2 `Warn`, 3 `Error`. |
+| 0 | 1 | Level: 0 `Debug`, 1 `Info`, 2 `Warn`, 3 `Error`; 4 marks an `annotate` record. |
 | 1 | 1 | Fields kept. |
 | 2 | 1 | Fields dropped, saturating at 255. |
 | 3 | 25 | The scope's context in W3C order, or zeros for `None`. |
@@ -124,16 +132,16 @@ every field after it, so kept fields keep their positions. A `Text` that does no
 first cut at the last character boundary that fits, written with tag 6, and ends the
 record. At most 255 fields are kept.
 
-- **Authority.** `event` and `count` write through the scope's `Telemetry`. Everything
+- **Authority.** `event`, `annotate` and `count` write through the scope's `Telemetry`. Everything
   else needs none.
 - **Failures.** `context` and `from_w3c` return `ContextError`. `name` and `counter`
   raise `Capacity` on a refused allocation and fail past 2^31 names or 2^32 cells.
-  `event` and `count` do not fail.
-- **Charging.** `event` and `count` are `noalloc`, charge no limit and take no scheduler
+  `event`, `annotate` and `count` do not fail.
+- **Charging.** `event`, `annotate` and `count` are `noalloc`, charge no limit and take no scheduler
   turn. `disclose` admits a copy of its text; the registry admits its texts and blocks.
 - **Replay.** Nothing here passes a replay point: the sink returns nothing to the run.
 
 ## Left out
 
-Spans opened by app code, keyed fields, `annotate` and the scope an entry's handle gives
-(the Runner's), `traceparent` text, `tracestate`, sampling decisions, export.
+Spans opened by app code and the scope an entry's handle gives (the Runner's: RUNNER-SPEC
+§Telemetry), `traceparent` text, `tracestate`, sampling decisions, export.

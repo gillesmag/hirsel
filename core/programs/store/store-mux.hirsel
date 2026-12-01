@@ -157,34 +157,38 @@ fn drive_served(mut db: Db, take complete: Completion, plan: Plan, grant: CallRe
     let mut revoked = false
     // Unbounded: reruns the call after pinning each missed page.
     loop forever {
-        let ci = call_info(db.store, 0, pages.holder_heads(db.holders)[0].head + 1, at,
+        let mut ci = call_info(db.store, 0, pages.holder_heads(db.holders)[0].head + 1, at,
             pages.holder_heads(db.holders)[0].at)
         txn.refresh_call_pins(mut call.pins, mut call.pending, call_pin_root(db, 0))
         call.attempts += 1
+        ci.trace = attempt_scope(plan.trace, call.attempts)
+        let span = open_attempt(plan, ci.trace, call.attempts)
         let attempt = pager.call_attempt(call_captures_tiered(db, 0), pager.pin_partition(db.pager),
             pager.tiered_window(call.pins))
         let metered = metered_draft_with(db, complete, ci, plan, grant, attempt, call.pins.frames,
             body)
         let Some(state) = pager.call_attempt_finish(take attempt) else {
-            return decide_served(mut db, take complete, take metered)
+            return decide_traced(mut db, take complete, take metered, take span)
         }
         if let None = state.stopped {
-            return decide_served(mut db, take complete, take metered)
+            return decide_traced(mut db, take complete, take metered, take span)
         }
         match retry_served_attempt(mut db, take state, take call, mut revoked)? {
             RetryNow(take retry) => {
+                end_attempt(take span, Rerun, 0)
                 count_rerun(mut db, Some(plan.s_e))
                 call = take retry
             },
             ParkAt(id) => {
+                end_attempt(take span, Parked, 0)
                 count_rerun(mut db, Some(plan.s_e))
                 return Ok(Parked(Parked(id: id, completion: take complete, plan: plan, grant: grant,
                     at: ci.at)))
             },
             RefusedAttempt(problem) => {
                 let unchanged = pages.holder_next_node(db.holders)
-                return decide_served(mut db, take complete, Ok(DraftedCall(stage: Over(Refused(
-                    problem)), next_id: unchanged)))
+                return decide_traced(mut db, take complete, Ok(DraftedCall(stage: Over(Refused(
+                    problem)), next_id: unchanged)), take span)
             },
         }
     }
@@ -245,6 +249,25 @@ fn retry_served_attempt(mut db: Db, take state: pager.TieredTouchSet, take carry
 }
 
 // The deciding attempt's draft, settled as `serve` settles it.
+// decide_served, then the attempt's span closed with how the call ended.
+fn decide_traced(mut db: Db, take complete: Completion, take metered: Result[DraftedCall,
+    DraftRefusal], take span: Option[AttemptSpan]) -> Result[Served, ServeError] waits {
+    let served = decide_served(mut db, take complete, take metered)
+    let r = match served {
+        Ok(Committed(_)) => Committed,
+        Ok(Kept(_)) => Kept,
+        Ok(Failed(_, Conflict(_))) => Conflict,
+        Ok(Parked(_)) => Parked,
+        _ => Stopped,
+    }
+    let committed = match r {
+        Committed => main_commit_version(db),
+        _ => 0,
+    }
+    end_attempt(take span, r, committed)
+    served
+}
+
 fn decide_served(mut db: Db, take complete: Completion, take metered: Result[DraftedCall,
     DraftRefusal]) -> Result[Served, ServeError] waits {
     let DraftedCall(stage: take draft, next_id: next_id) = match take metered {

@@ -45,7 +45,7 @@ pub fn law_streams(c: Clock) -> bool waits {
     let Admitted(take winner) = result.unwrap(admit(mut db, name, 0u64, theirs)) else {
         return false
     }
-    let plan = Plan(n_e: 65536u64, s_e: 1048576u64, reply_max: 4096u64)
+    let plan = Plan(n_e: 65536u64, s_e: 1048576u64, reply_max: 4096u64, trace: None)
     match serve(mut db, take stale, plan, (), fn(mut tx, env) -> Result[Bytes, Bytes] {
         fail("the released reservation ran")
     }) {

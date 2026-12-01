@@ -79,3 +79,172 @@ pub fn head_telemetry(t: Telemetry, random: Random, ppm: u64) -> HeadTelemetry {
     host.random(random, mut seed)
     HeadTelemetry(t, ids: trace_ids(list.word_le(seed, 0), list.word_le(seed, 8), ppm))
 }
+
+// The Runner's record names, ids 0 to RUNNER_NAMES - 1 in this order (RUNNER-SPEC
+// §Telemetry). store.txn is the store's `TXN_NAME`.
+pub const WIRE_CALL: u32 = 0
+
+pub const STORE_TXN: u32 = 1
+
+pub const TRIGGER_FIRE: u32 = 2
+
+pub const CALL_PARK: u32 = 3
+
+pub const CALL_UNPARK: u32 = 4
+
+pub const ROOM_DROP: u32 = 5
+
+pub const PLACE_WAKE: u32 = 6
+
+pub const PLACE_END: u32 = 7
+
+/// The names `runner_names` registers first, in id order.
+pub fn runner_name_texts() -> List[String] {
+    let mut texts: List[String] = list.with_capacity(8)
+    list.push(mut texts, "wire.call")
+    list.push(mut texts, "store.txn")
+    list.push(mut texts, "trigger.fire")
+    list.push(mut texts, "call.park")
+    list.push(mut texts, "call.unpark")
+    list.push(mut texts, "room.drop")
+    list.push(mut texts, "place.wake")
+    list.push(mut texts, "place.end")
+    texts
+}
+
+/// How a served call ended, the dimension of the `wire.calls` counter and the first byte of
+/// its `wire.call` record.
+pub type CallTag: key = Returned | Raised | OutOfBytes | OutOfTime | Gone | Conflict | Refused
+
+/// The Runner's first counter, `wire.calls`: one cell per `CallTag`, cells 0 to 6.
+pub const WIRE_CALLS_NAME: u32 = 8
+
+pub fn wire_calls() -> telemetry.Counter[CallTag] noalloc {
+    telemetry.Counter(name: telemetry.Name(id: WIRE_CALLS_NAME), first: telemetry.Cell(index: 0))
+}
+
+/// A registry holding the Runner's names at their fixed ids. A Place's own names and
+/// counters are numbered after them.
+pub fn runner_names() -> std.telemetry.Names {
+    let mut r = std.telemetry.names()
+    for text in runner_name_texts() {
+        let _ = std.telemetry.name(mut r, text)
+    }
+    let calls: telemetry.Counter[CallTag] = std.telemetry.counter(mut r, "wire.calls")
+    if calls.name.id != WIRE_CALLS_NAME || calls.first.index != 0 {
+        fail("runner_names: wire.calls must be the first counter after the record names")
+    }
+    r
+}
+
+// The result tag a record closed by a finalizer carries.
+const ABANDONED: u8 = 255
+
+// What a span closed on a failure or cancellation edge records: its tag alone.
+type Dropped {
+    result: u8
+}
+
+// An open Runner span. Dropped on a failure or cancellation edge, it closes Abandoned under
+// its name with the failed bit.
+resource type CallSpan: send {
+    t: Telemetry,
+    id: u64,
+    name: u32
+} drop(s) {
+    telemetry.close(s.t, telemetry.SpanId(id: s.id), std.telemetry.failed(telemetry.Name(
+        id: s.name)), Dropped(result: ABANDONED))
+}
+
+// Opens a span named name with context at. A refused span block leaves it unrecorded.
+fn open_span(t: Telemetry, at: std.telemetry.Context, name: u32) -> Option[CallSpan] {
+    let id = std.telemetry.span_id(at)
+    match CallSpan(t, id: id.id, name) {
+        Ok(span) => {
+            telemetry.open(t, id)
+            Some(span)
+        },
+        Error(_) => None,
+    }
+}
+
+// Takes the span apart without its finalizer: its sink, id and name.
+fn end_span(take s: CallSpan) -> (Telemetry, telemetry.SpanId, telemetry.Name) {
+    let CallSpan(t: t, id: id, name: name) = take s
+    (t, telemetry.SpanId(id), telemetry.Name(id: name))
+}
+
+// A served call's wide record: its result and that result's number (the Raised reason, the
+// refusal's tag), the entry's registration ordinal, the argument's length, the version it
+// committed (0 for none), its deadline and whether the answer was a replay.
+type CallRecord {
+    result: u8,
+    number: u32,
+    entry: u32,
+    arg_bytes: u64,
+    version: u64,
+    deadline: u64,
+    replayed: bool
+}
+
+/// The scope of the attempt a transaction body runs in: the call's sink and the attempt's
+/// context. None for a body the Runner did not run (a store law's own transaction).
+pub fn scope(tx: store.Tx) -> Option[std.telemetry.Scope] {
+    store.tx_scope(tx)
+}
+
+// What a call's record says beyond how it ended, read from its request before it settles.
+type CallFacts {
+    entry: u32,
+    arg_bytes: u64,
+    deadline: u64
+}
+
+fn call_facts[G: send, H: shareable + inert + send](hd: Head[G, H], q: Request) -> CallFacts {
+    let entry: u32 = match registered_ordinal(hd.r, q.key) {
+        Some(at) if at < 0xFFFFFFFF => int.narrow(at),
+        _ => 0xFFFFFFFF,
+    }
+    CallFacts(entry, arg_bytes: list.len(q.arg), deadline: q.deadline)
+}
+
+// The tag and number of a body's stop: Raised with its reason, OutOfBytes, OutOfTime,
+// Conflict.
+fn stop_tag(stop: store.Stop) -> (CallTag, u32) {
+    match stop {
+        Raised(reason) => (Raised, reason),
+        OutOfBytes(_) => (OutOfBytes, 0),
+        OutOfSteps(_) => (OutOfTime, 0),
+        Conflict(_) => (Conflict, 0),
+    }
+}
+
+// Counts a settled call and closes its span with its record. number is the Raised reason
+// or the Refusal's variant ordinal. A call with no span is still counted.
+fn end_call(t: Telemetry, take span: Option[CallSpan], facts: CallFacts, tag: CallTag, number: u32,
+    version: u64) {
+    telemetry.add(t, telemetry.Cell(index: int.narrow(telemetry.dim(tag))), 1)
+    let Some(take s) = take span else {
+        return
+    }
+    let (sink, id, name) = end_span(take s)
+    let named = match tag {
+        Returned => name,
+        _ => std.telemetry.failed(name),
+    }
+    telemetry.close(sink, id, named, CallRecord(result: int.narrow(telemetry.dim(tag)), number,
+        entry: facts.entry, arg_bytes: facts.arg_bytes, version, deadline: facts.deadline,
+        replayed: false))
+}
+
+// A park or unpark point record: the call's span id and entry ordinal.
+type ParkRecord {
+    span: u64,
+    entry: u32
+}
+
+fn note_park(span: Option[CallSpan], name: u32, facts: CallFacts) {
+    if let Some(s) = span {
+        telemetry.emit(s.t, telemetry.Name(id: name), ParkRecord(span: s.id, entry: facts.entry))
+    }
+}

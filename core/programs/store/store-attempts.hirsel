@@ -160,6 +160,7 @@ fn draft_call_with(db: Db, complete: Completion, ci: CallInfo, plan: Plan, attem
                     db.holders)[0].roots, pages.holder_heads(db.holders)[0].bank, ci, keep, None,
                     issued, attempt, pins, scoped fn(mut draft: BodyDraft, writes: WriteIndexes) ->
                     Result[Bytes, ServeReply] {
+                    draft.sink = plan_sink(plan)
                     stage_reply(mut draft, writes, complete, plan.reply_max,
                         keyed_completion_credit(db, complete), db.call_streams.streams_max, body)
                 })
@@ -210,7 +211,8 @@ fn draft_call_with(db: Db, complete: Completion, ci: CallInfo, plan: Plan, attem
             if high > next_id {
                 next_id = high
             }
-            txn.finish_stage(CallInfo(id: ci.id, at: ci.at, seed: ci.seed), take result, list.new())
+            txn.finish_stage(CallInfo(id: ci.id, at: ci.at, seed: ci.seed, trace: None),
+                take result, list.new())
         },
     }
     // A fault or step stop drops the private roots, so none of their IDs escape.
@@ -360,8 +362,8 @@ fn look_attempt[E: inert, R](s: Snapshot, steps: Option[u64], env: E, body: fn(T
             let start = txn.TxStart(store: types.StoreKey(hi: s.store.hi, lo: s.store.lo), ids: 0,
                 resident: 0, retain_old: false, journaled: false, limits: types.default_limits())
             let tx = Tx(inner: txn.begin_tx(scope, s.bases, start), indexes: None, info: CallInfo(
-                id: CallId(store: s.store, branch: s.branch, version: s.head), at: 0, seed: 0),
-                reply_room: None, sent_by: None, clock: s.clock)
+                id: CallId(store: s.store, branch: s.branch, version: s.head), at: 0, seed: 0,
+                trace: None), reply_room: None, sent_by: None, clock: s.clock, sink: None)
             body(tx, env)
         }
         match steps {
@@ -418,7 +420,7 @@ fn draft_with[R, A](start: txn.TxStart, bases: pages.TailBases, tiered_bytes: u6
         issued: view issued, observed_info: view observed_info, attempt: view attempt,
         pins: view pins)
     let writes = write_index_service(registry)
-    let mut draft = BodyDraft(state: Some(txn.begin_tx(scope, bases, start)), info: ci)
+    let mut draft = BodyDraft(state: Some(txn.begin_tx(scope, bases, start)), info: ci, sink: None)
     let outcome = body(mut draft, writes)
     let BodyDraft(state: take completed, ..) = take draft
     let state = option.unwrap(take completed)

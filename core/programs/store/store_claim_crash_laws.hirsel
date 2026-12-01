@@ -367,7 +367,7 @@ fn claim_served_body_and_reply_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks)
     let first = claim_law_key(b"one")
     let second = claim_law_key(b"two")
     let third = claim_law_key(b"bad")
-    let plan = Plan(n_e: 1048576, s_e: 30000, reply_max: 64)
+    let plan = Plan(n_e: 1048576, s_e: 30000, reply_max: 64, trace: None)
     let Accepted(one) = admit_claim(mut db, first, digest, b"args", Some(clone(policy)))? else {
         fail("first admit")
     }
@@ -528,7 +528,7 @@ fn claim_crash_mark(mut db: Db, out: Stdout, marker: Ticket) -> Result[(), Error
 // which: 1 succeeds, 2 returns Error, 3 faults. Each increments its own row.
 fn claim_crash_execution(mut db: Db, rows: Table[u64, u64], take completion: ClaimCompletion,
     which: u64) -> Result[Ticket, Error] waits {
-    let plan = Plan(n_e: 1048576, s_e: 30000, reply_max: 64)
+    let plan = Plan(n_e: 1048576, s_e: 30000, reply_max: 64, trace: None)
     let tried = serve(mut db, keyed_completion(take completion, 8192), plan, (copy_env(rows),
         which), fn(mut tx: Tx, input: (Table[u64, u64], u64)) -> Result[Bytes, Bytes] {
         let before = match result.unwrap(fetch(tx, input.0, input.1)) {
@@ -910,7 +910,7 @@ fn claim_liveness_before_digest() -> Result[(), Error] waits {
 
 fn claim_reserve_run(mut db: Db, rows: Table[u64, Bytes], take completion: Completion,
     width: u64) -> Result[Served, ServeError] waits {
-    let plan = Plan(n_e: 33554432, s_e: 50000000, reply_max: 64)
+    let plan = Plan(n_e: 33554432, s_e: 50000000, reply_max: 64, trace: None)
     serve(mut db, take completion, plan, (copy_env(rows), width), fn(mut tx: Tx, input: (Table[u64,
         Bytes], u64)) -> Result[Bytes, Bytes] {
         // Rows of at most 64 KiB from key 1000, input.1 value bytes in all.

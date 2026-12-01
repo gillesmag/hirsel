@@ -164,7 +164,7 @@ fn l63_serve_rerun(mut db: Db, handles: (Table[u64, u32], Table[u64, u32])) -> R
     Error] waits {
     let stream = law_stream_bytes(types.key_word(23), keyed_time(db))
     let request = request_digest(stream, stream)
-    let plan = Plan(n_e: 1048576, s_e: 1048576, reply_max: 16)
+    let plan = Plan(n_e: 1048576, s_e: 1048576, reply_max: 16, trace: None)
     let body = fn(mut tx: Tx, env: (Table[u64, u32], Table[u64, u32])) -> Result[Bytes, Bytes] {
         match fetch(tx, env.0, 3u64) {
             Ok(Some(v)) => {
@@ -288,7 +288,7 @@ fn l63_moved_head(mut db: Db, handles: (Table[u64, u32], Table[u64, u32])) -> Re
     Error] waits {
     let stream = law_stream_bytes(types.key_word(29), keyed_time(db))
     let request = request_digest(stream, stream)
-    let plan = Plan(n_e: 1048576, s_e: 1048576, reply_max: 16)
+    let plan = Plan(n_e: 1048576, s_e: 1048576, reply_max: 16, trace: None)
     let Admitted(take first) = admit_law_stream(mut db, stream, 0, request)? else {
         fail("L63: the parking call is admitted")
     }
@@ -333,7 +333,7 @@ fn test_l63_parked_call_reruns_at_moved_head(d: Dir, c: Clock, tasks: Tasks) -> 
 // parks in its old place; then P and Q each rerun and commit once.
 fn l63_revoke_race(mut db: Db, handles: (Table[u64, u32], Table[u64, u32])) -> Result[(),
     Error] waits {
-    let plan = Plan(n_e: 1048576, s_e: 1048576, reply_max: 16)
+    let plan = Plan(n_e: 1048576, s_e: 1048576, reply_max: 16, trace: None)
     let p_stream = law_stream_bytes(types.key_word(31), keyed_time(db))
     let Admitted(take p_first) = admit_law_stream(mut db, p_stream, 0, request_digest(p_stream,
         p_stream))? else {
@@ -470,7 +470,7 @@ fn l63_parked_prior(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Err
     let mut db = take opened
     let stream = law_stream_bytes(types.key_word(41), keyed_time(db))
     let request = request_digest(stream, stream)
-    let plan = Plan(n_e: 1048576, s_e: 1048576, reply_max: 16)
+    let plan = Plan(n_e: 1048576, s_e: 1048576, reply_max: 16, trace: None)
     let Admitted(take first) = admit_law_stream(mut db, stream, 0, request)? else {
         fail("L63 (d): A is admitted")
     }
@@ -703,7 +703,7 @@ fn schedule_moved(db: Db, mut model: ScheduleModel, mutating: bool) {
 fn l63_schedule(mut db: Db, handles: (Table[u64, u32], Table[u64, u32]), seed: u64) -> Result[(),
     Error] waits {
     let mut g = std.rand.new(seed, 2609)
-    let plan = Plan(n_e: 1048576, s_e: 1048576, reply_max: 16)
+    let plan = Plan(n_e: 1048576, s_e: 1048576, reply_max: 16, trace: None)
     let mut model = ScheduleModel(rows: map.new(), marks: map.new(), head: version(snapshot(db)))
     map.insert(mut model.rows, 1u64, 10u32)
     map.insert(mut model.rows, 3u64, 30u32)
@@ -1004,7 +1004,7 @@ fn cold_output_case(mut db: Db, tables: (Table[u64, u32], Table[u64, u32])) -> R
     let Admitted(take token) = admit_law_stream(mut db, stream, 0u64, request)? else {
         fail("output law: admission")
     }
-    let plan = Plan(n_e: 1048576u64, s_e: 1048576u64, reply_max: 16u64)
+    let plan = Plan(n_e: 1048576u64, s_e: 1048576u64, reply_max: 16u64, trace: None)
     let Ok(WithoutOutput(Parked(take first))) = serve_with_output(mut db, take token, plan, tables,
         cold_output_body) else {
         fail("first Cold miss must park without output")

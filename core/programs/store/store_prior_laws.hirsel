@@ -869,7 +869,7 @@ fn directory_overwrite_images() -> Result[(), Error] {
         (page_layout.slot_prior(page_layout.image_of(leaf), slot), location.path)
     }
     let ci = CallInfo(id: CallId(store: StoreId(hi: 1, lo: 2), branch: 0, version: 2), at: 10,
-        seed: 0)
+        seed: 0, trace: None)
     let raw = types.key_word(99)
     let mut ops = pages.new_data_rows()
     pages.push_data_row(mut ops, format.DataOp(key: clone(key), value: Some(pages.stage_value(clone(
@@ -978,7 +978,7 @@ fn sorted_batch_equivalence() -> Result[(), Error] {
             batch_law_same_pages(held, previous)?
         }
         let ci = CallInfo(id: CallId(store: StoreId(hi: 1, lo: 2), branch: 0, version: round + 1),
-            at: round, seed: 0)
+            at: round, seed: 0, trace: None)
         let wire = failure_result_from_rep(types.capacity(encode_staged(ci, Some(view oracle), None,
             None, mut ops, order, pages.NO_FRAME_TAIL, pages.new_data_rows(), None, 1, 72,
             FRAME_LIMIT)))?

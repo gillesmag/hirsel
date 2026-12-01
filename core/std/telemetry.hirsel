@@ -339,3 +339,41 @@ pub fn event(s: Scope, level: Level, id: telemetry.Name, fields: View[List[Field
         telemetry.emit(s.t, named, full)
     }
 }
+
+/// Adds the field `key` = value to the wide record of the span the scope names. It is one
+/// record under `key` in the event layout with level byte 4 and one field, joined to that
+/// span by the scope's context. A scope from a transact or query handle names the attempt's
+/// span, so a rerun attempt's fields stay on that attempt and never reach the call's record.
+/// A scope with no context adds nothing to any span, and its record carries zeros.
+/// Alloc: nothing. Ex: `telemetry.annotate(runner.scope(tx), items, Uint(n))`
+pub fn annotate(s: Scope, key: telemetry.Name, value: Field) noalloc {
+    let mut full: Inline[u8, 240] =[0; 240]
+    full[0] = 4
+    if let Some(x) = s.at {
+        let b = w3c(x)
+        for i in 0u64 .. 25u64 {
+            full[3 + i] = b[i]
+        }
+    }
+    let (wrote, _) = put(mut full, EVENT_HEAD, value)
+    full[1] = if wrote > 0 {
+        1
+    } else {
+        0
+    }
+    full[2] = if wrote > 0 {
+        0
+    } else {
+        1
+    }
+    let used = EVENT_HEAD + wrote
+    if used <= SHORT_BYTES {
+        let mut short: Inline[u8, 64] =[0; 64]
+        for i in 0u64 .. used {
+            short[i] = full[i]
+        }
+        telemetry.emit(s.t, key, short)
+    } else {
+        telemetry.emit(s.t, key, full)
+    }
+}

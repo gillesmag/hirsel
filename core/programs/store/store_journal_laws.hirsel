@@ -209,7 +209,7 @@ pub fn journal_law_bootstrap(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool 
     let mut written: pages.DataRows = pages.new_data_rows()
     pages.push_data_row(mut written, format.DataOp(key: take key, value: Some(PageValue(
         take stored)), trim: None, prior: None))
-    let ci = CallInfo(id: CallId(store: id, branch: 0, version: 2), at: wall, seed: 0)
+    let ci = CallInfo(id: CallId(store: id, branch: 0, version: 2), at: wall, seed: 0, trace: None)
     let raw = result.unwrap(encode_commit(ci, mut written, seq, 72))
     if list.len(raw) != 77 {
         return false

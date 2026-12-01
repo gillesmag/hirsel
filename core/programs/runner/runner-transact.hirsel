@@ -564,7 +564,8 @@ pub scoped type PackedAttempt[H] {
 }
 
 fn check_call_reserve(n_e: u64, s_e: u64, reply_max: u64) -> Result[(), RegisterError] {
-    let plan = store.Plan(n_e: n_e, s_e: s_e, reply_max: reply_max - DONE_POSITION_BYTES)
+    let plan = store.Plan(n_e: n_e, s_e: s_e, reply_max: reply_max - DONE_POSITION_BYTES,
+        trace: None)
     match store.call_reserves(plan) {
         Some(_) => Ok(()),
         None => Error(Bounds)

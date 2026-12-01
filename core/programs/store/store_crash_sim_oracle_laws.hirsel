@@ -297,7 +297,7 @@ fn seq_reply_frame(mut db: Db, seq: SeqTable[u64], name: StreamKey, request: Req
     let Admitted(take complete) = admit(mut db, name, p, request)? else {
         fail("could not admit the sequence request")
     }
-    let plan = Plan(n_e: 1048576, s_e: 1048576, reply_max: 16)
+    let plan = Plan(n_e: 1048576, s_e: 1048576, reply_max: 16, trace: None)
     let job = (copy_env(seq), p)
     let served = serve(mut db, take complete, plan, job, fn(mut tx: Tx, env: (SeqTable[u64],
         u64)) -> Result[Bytes, Bytes] {

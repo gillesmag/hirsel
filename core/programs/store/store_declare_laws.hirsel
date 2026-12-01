@@ -574,7 +574,7 @@ fn test_unique_conflict_atomic(c: Clock) -> Result[(), Error] waits {
     let Admitted(take complete) = take admitted else {
         return Error(MigrationFault)
     }
-    let plan = Plan(n_e: 1048576, s_e: 1048576, reply_max: 16)
+    let plan = Plan(n_e: 1048576, s_e: 1048576, reply_max: 16, trace: None)
     let served = serve(mut db, take complete, plan, items, fn(mut tx, handle) -> Result[Bytes,
         Bytes] {
         result.unwrap(put_conflict_sequence(mut tx, handle))

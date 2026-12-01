@@ -1,6 +1,6 @@
 fn inline_transfer(db: Db, complete: Completion, n: u64, s: u64) -> DraftedCall {
-    draft_call(db, complete, next_call_info(db), Plan(n_e: n, s_e: s, reply_max: 64), None,
-        map.new(), fn(mut tx: Tx) -> Result[Bytes, Bytes] {
+    draft_call(db, complete, next_call_info(db), Plan(n_e: n, s_e: s, reply_max: 64, trace: None),
+        None, map.new(), fn(mut tx: Tx) -> Result[Bytes, Bytes] {
         for key in 1u64 .. 3 {
             let stored = txn.fetch_logical(tx.inner, result.unwrap(catalog.logical_key(1,
                 types.key_word(key))), point_event)

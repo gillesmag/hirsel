@@ -100,7 +100,7 @@ fn event_recovered_transfer(clock: Clock, random: Random) -> Result[(), String] 
     let stream = store.StreamKey(caller: store.Caller(issuer: 2u8, subject: b"event-law"),
         id: store.StreamId(t: store.keyed_time(db), n: 0u64))
     let digest = store.request_digest(b"event-law", b"input")
-    let plan = store.Plan(n_e: 131072u64, s_e: 1000000u64, reply_max: 16u64)
+    let plan = store.Plan(n_e: 131072u64, s_e: 1000000u64, reply_max: 16u64, trace: None)
     for pos in 0u64 .. 3u64 {
         let Admitted(take token) = result.unwrap(store.admit(mut db, stream, pos, digest)) else {
             return Error("fresh position refused")

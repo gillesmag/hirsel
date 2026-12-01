@@ -470,7 +470,7 @@ fn frame_boundary_points() -> bool {
         trim: None, prior: None))
     for i in 0u64 .. 5 {
         let ci = CallInfo(id: CallId(store: stores[i], branch: branches[i], version: versions[i]),
-            at: times[i], seed: 0)
+            at: times[i], seed: 0, trace: None)
         let raw = result.unwrap(encode_commit(ci, mut ops, segments[i], offsets[i]))
         if list.len(raw) != 101 {
             return false
@@ -634,7 +634,7 @@ fn cell_and_table_frame() -> bool {
         0, 0, 0, 1, 0, 0, 0, 0, 2, 12, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2,
         12, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0]
     let ci = CallInfo(id: CallId(store: StoreId(hi: 1, lo: 2), branch: 0, version: 1), at: 30,
-        seed: 0)
+        seed: 0, trace: None)
     let mut cells: Map[u32, pages.CellEdit] = map.new()
     map.insert(mut cells, 1, CellDelete)
     for offset in 0u64 .. 2 {
@@ -680,7 +680,7 @@ fn trim_and_table_frame(c: Clock) -> Result[(), Error] waits {
     let events = declare_log(mut schema, "events", std.codec.of_bytes(), Forever)?
     let _ = seal(mut db, take schema)?
     let ci = CallInfo(id: CallId(store: StoreId(hi: 1, lo: 2), branch: 0, version: 1), at: 30,
-        seed: 0)
+        seed: 0, trace: None)
     let reads: core.Log[Read] = log.new()
     let issued: core.Cell[u64] = cell.new(0)
     let keep: Option[fn(Error) -> bool] = None

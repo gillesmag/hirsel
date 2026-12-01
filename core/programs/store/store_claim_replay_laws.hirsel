@@ -61,7 +61,7 @@ fn claim_recovery_reads_upload_by_reference(d: Dir, c: Clock, r: Random, tasks: 
     let digest = request_digest(b"upload", reference)
     let policy = claim_law_policy()
     let first = claim_law_key(b"body")
-    let plan = Plan(n_e: 1048576, s_e: 1000000, reply_max: 64)
+    let plan = Plan(n_e: 1048576, s_e: 1000000, reply_max: 64, trace: None)
     let Accepted(one) = admit_claim(mut db, first, digest, reference, Some(clone(policy)))? else {
         fail("by-reference admit")
     }

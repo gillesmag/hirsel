@@ -399,6 +399,8 @@ A hop or fold reads other collections only through its statement's list: a table
 
 A Runner call's reply is bounded by its entry's `reply_max`, 8,192 B by default. A call whose reply can be larger is registered inside `runner.with_reply_max(mut r, 40960u64, register)` (at most `runner.REPLY_CEILING`); a reply over the bound answers `Failed(ReplyMax(ReplyOver{reply_max, size: reply size + 32}))`, which is distinct from `OutOfBytes`, the body's own memory running out. Keep views outside that scope, because each view's bound is reserved in every session that subscribes to it (RUNNER-SPEC §1.1).
 
+Each served `transact` call is a `wire.call` span with a `store.txn` child per attempt (RUNNER-SPEC §Telemetry). To add a field to the attempt, start the Place's names from `let mut names = runner.runner_names()`, so they are numbered after the Runner's, register `let items = std.telemetry.name(mut names, "cart.items")` and, in the body, `if let Some(s) = runner.scope(tx) { std.telemetry.annotate(s, items, Uint(n)) }`. The record holds `n`, never the argument or reply bytes, and a rerun attempt writes its own.
+
 ## 5. Task fan-out over channels and isolated units
 
 Tasks within a unit share nothing except values moved through `task.spawn`, channels, and

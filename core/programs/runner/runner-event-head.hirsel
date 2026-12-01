@@ -320,7 +320,7 @@ fn execute_event[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
         Some(Emitting(n, s, go)) if go.recovery == Recovered => {
             let before = store.snapshot(hd.db)
             let plan = store.Plan(n_e: n, s_e: s, reply_max: entry_reply_max(hd.r, q.key) -
-                DONE_POSITION_BYTES)
+                DONE_POSITION_BYTES, trace: None)
             let ran = (go.serve)(mut hd.db, take complete, plan, writer_directory(go), hd.h,
                 q.caller, reply_session(hd.r, q.origin), mut q.arg)
             EventDecision(take before, take ran)
@@ -330,7 +330,7 @@ fn execute_event[G: send, H: shareable + inert + send](mut hd: Head[G, H], take 
     match take tried {
         EventDecision(take before, take ran) => settle_event_call(mut hd, take q, take before,
             take ran),
-        OrdinaryDecision(take ran) => settle_served(mut hd, take q, take ran),
+        OrdinaryDecision(take ran) => settle_served(mut hd, take q, take ran, None),
         Unregistered(take pending_run) => reply_only(mut hd, take q, take pending_run, Failed(
             Gone)),
     }
@@ -361,8 +361,8 @@ fn settle_event_call[G: send, H: shareable + inert + send](mut hd: Head[G, H], t
             seal_event(mut hd, take tail)
         },
         Ok(CommittedOutput(take receipt, None)) => answered(mut hd, take req, take receipt),
-        Ok(WithoutOutput(take served)) => settle_served(mut hd, take req, Ok(take served)),
-        Error(take problem) => settle_served(mut hd, take req, Error(take problem)),
+        Ok(WithoutOutput(take served)) => settle_served(mut hd, take req, Ok(take served), None),
+        Error(take problem) => settle_served(mut hd, take req, Error(take problem), None),
     }
 }
 

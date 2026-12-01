@@ -192,7 +192,7 @@ fn stream_sweep_due_lowered_by_older_admission(d: Dir, c: Clock, r: Random, task
 }
 
 fn count_stream_effect(mut db: Db, take complete: Completion, effect: u64) -> Ticket waits {
-    let plan = Plan(n_e: 65536u64, s_e: 1048576u64, reply_max: 8u64)
+    let plan = Plan(n_e: 65536u64, s_e: 1048576u64, reply_max: 8u64, trace: None)
     let effect_result = result.unwrap(serve(mut db, take complete, plan, effect, fn(mut tx,
         value) -> Result[Bytes, Bytes] {
         let row = result.unwrap(failure_result_from_rep(catalog.logical_key(1u32, types.key_word(

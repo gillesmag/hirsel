@@ -491,8 +491,8 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
         fail("witness call admission")
     }
     let CommittedOutput(saved, Some(take tail)) = result.unwrap(store.serve_with_output(mut db,
-        take token, store.Plan(n_e: 131072u64, s_e: DEFAULT_STEPS, reply_max: 32u64), h,
-        witness_emit)) else {
+        take token, store.Plan(n_e: 131072u64, s_e: DEFAULT_STEPS, reply_max: 32u64, trace: None),
+        h, witness_emit)) else {
         fail("witness event commit")
     }
     result.unwrap(store.durable(mut db, saved.ticket))

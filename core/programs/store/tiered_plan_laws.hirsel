@@ -56,7 +56,8 @@ fn test_l63_tiered_plan_writes_deciding_priors() -> Result[(), Error] {
         fail("L63: exact and conservative Tiered totals follow the final ops")
     }
     let owner = StoreId(hi: 3, lo: 4)
-    let call = CallInfo(id: CallId(store: owner, branch: 0, version: 1), at: 1, seed: 0)
+    let call = CallInfo(id: CallId(store: owner, branch: 0, version: 1), at: 1, seed: 0,
+        trace: None)
     let wire = failure_result_from_rep(types.capacity(encode_staged(call, Some(view base), None,
         Some(view plan.deltas), mut operations, order, pages.NO_FRAME_TAIL, pages.new_data_rows(),
         None, 1, 72, FRAME_LIMIT)))?

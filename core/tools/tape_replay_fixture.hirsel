@@ -17,7 +17,7 @@ pub fn witness_fixture(c: Clock, r: Random, out: Stdout) -> Result[(), Exit] wai
         store.request_digest(b"witness", args))) else {
         fail("witness fixture admission")
     }
-    let plan = store.Plan(n_e: 131072u64, s_e: 65536u64, reply_max: 64u64)
+    let plan = store.Plan(n_e: 131072u64, s_e: 65536u64, reply_max: 64u64, trace: None)
     let Committed(take receipt) = result.unwrap(store.serve(mut db, take complete, plan, 41u64,
         witness_reply)) else {
         fail("witness fixture reply")

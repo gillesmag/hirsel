@@ -150,7 +150,7 @@ fn journal_test_cap_calls(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
         digest)) else {
         return Error(())
     }
-    let plan = Plan(n_e: 65536, s_e: 1048576, reply_max: 8)
+    let plan = Plan(n_e: 65536, s_e: 1048576, reply_max: 8, trace: None)
     let failed = result.unwrap(serve(mut db, take second, plan, (), fn(mut tx, unused_env) ->
         Result[Bytes, Bytes] {
         fail("body intentionally stopped before its reply")
@@ -445,8 +445,8 @@ pub fn law_reserve_latches(c: Clock) -> bool waits {
     let mut high = 65536u64
     while low < high limit int.saturating_sub(high, low) {
         let mid = (low + high) / 2
-        let drafted = draft_call(db, complete, ci, Plan(n_e: mid, s_e: s_e, reply_max: 64), None,
-            no_pins, scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
+        let drafted = draft_call(db, complete, ci, Plan(n_e: mid, s_e: s_e, reply_max: 64,
+            trace: None), None, no_pins, scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
             latch_body(mut tx, k, 0)
         })
         match drafted.stage {
@@ -458,7 +458,7 @@ pub fn law_reserve_latches(c: Clock) -> bool waits {
             },
         }
     }
-    let plan = Plan(n_e: low, s_e: s_e, reply_max: 64)
+    let plan = Plan(n_e: low, s_e: s_e, reply_max: 64, trace: None)
     let Some(grant) = call_reserves(plan) else {
         return false
     }
@@ -541,7 +541,7 @@ fn refused_reply(mut db: Db) -> bool waits {
     }
     // Fund the staged input, retained writes and frame workspace. The body
     // must return before the terminal frame's wire limit can refuse it.
-    let plan = Plan(n_e: 3 * db.limits.frame, s_e: 1048576u64, reply_max: 8u64)
+    let plan = Plan(n_e: 3 * db.limits.frame, s_e: 1048576u64, reply_max: 8u64, trace: None)
     match serve(mut db, take reserved, plan, (), fn(mut tx, unused_env) -> Result[Bytes, Bytes] {
         for k in 1u64 .. 17u64 {
             let size = if k == 16u64 {
@@ -717,7 +717,7 @@ fn window_law_commit(ctx: format.DiskContext, offset: u64, head: u64, width: u64
     pages.push_data_row(mut data, format.DataOp(key: take key, value: Some(PageValue(take value)),
         trim: None, prior: None))
     let ci = CallInfo(id: CallId(store: store_key_from_rep(ctx.store), branch: 0, version: head),
-        at: head + 100, seed: 0)
+        at: head + 100, seed: 0, trace: None)
     result.unwrap(encode_commit(ci, mut data, ctx.seq, offset))
 }
 
@@ -1244,7 +1244,7 @@ fn seq_journal_boundary(tasks: Tasks, root: Dir, c: Clock, r: Random) -> Result[
 fn sized_put(db: Db, complete: Completion, t: Table[u64, Bytes], size: u64, n: u64) -> bool {
     let no_pins: Map[pager.TieredCacheKey, Arc[format.TieredFrame]] = map.new()
     let drafted = draft_call(db, complete, next_call_info(db), Plan(n_e: n, s_e: 1073741824,
-        reply_max: 64), None, no_pins, scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
+        reply_max: 64, trace: None), None, no_pins, scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
         let mut value: Bytes = list.with_capacity(size)
         for _ in 0u64 .. size {
             list.push(mut value, 7u8)

@@ -238,7 +238,7 @@ fn law_history_call(mut db: store.Db, stream: store.StreamKey, position: u64) ->
     let Admitted(take token) = take admitted else {
         fail("step law: history setup")
     }
-    let plan = store.Plan(n_e: 65536u64, s_e: 65536u64, reply_max: 16u64)
+    let plan = store.Plan(n_e: 65536u64, s_e: 65536u64, reply_max: 16u64, trace: None)
     let served = store.serve(mut db, take token, plan, (), fn(mut tx, unused_env) -> Result[Bytes,
         Bytes] {
         Ok(list.new())

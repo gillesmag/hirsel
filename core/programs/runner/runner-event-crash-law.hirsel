@@ -153,7 +153,7 @@ pub fn event_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, o
     }
     let h = Qh(t: take data)
     let served = result.unwrap(store.serve_with_output(mut db, take token, store.Plan(
-        n_e: 131072u64, s_e: 2000000u64, reply_max: 32u64), h, crash_event_body))
+        n_e: 131072u64, s_e: 2000000u64, reply_max: 32u64, trace: None), h, crash_event_body))
     let CommittedOutput(take saved, Some(take tail)) = take served else {
         fail("missing deciding output")
     }

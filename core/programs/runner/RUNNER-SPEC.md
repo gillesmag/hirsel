@@ -869,6 +869,18 @@ Nothing that exists only to debug, replay, witness or audit a call runs or is st
 
   A replay adapter exists only in a registry built from a materialized `Replay` export (launch.md "Replay of a served call"). Tape replay re-runs the program itself and needs no adapter (recording.md).
 
+## Telemetry
+
+The Runner writes its telemetry to the Place's `Telemetry` sink (CAP-11). Every write is outside the run: it charges nothing, takes no turn, returns `()`, and writes no journal, checkpoint or row byte, so a run's journal is byte-equal with any sink or none (TEL-8).
+
+- **Ids.** The head draws one 16-byte seed from `Random` when it opens, its only telemetry provider operation per serving start, and makes every trace and span id from a generator over it, so a replay makes the same ids. A new root is sampled when the low 56 bits of its trace id are below floor(`place.telemetry.sample_ppm` × 2^56 / 10^6).
+- **Names.** The Runner's record names take ids 0 to 7 in this order: `wire.call`, `store.txn`, `trigger.fire`, `call.park`, `call.unpark`, `room.drop`, `place.wake`, `place.end`. Its counter `wire.calls` is name 8 and cells 0 to 6, one per `CallTag` (`Returned`, `Raised`, `OutOfBytes`, `OutOfTime`, `Gone`, `Conflict`, `Refused`). A Place's own names and counters are numbered after these.
+- **`wire.call`.** A served `transact` call is a server span on a new root, opened when the head runs it and closed when it settles, with its record: the `CallTag` ordinal; the `Raised` reason or the `Refusal` variant ordinal; the entry's registration ordinal; the argument length; the version it committed, 0 for none; its deadline; and `replayed`. A record that is not `Returned` carries the failed bit. A parked call keeps its span open across the park; a call cancelled at its deadline while parked closes `Refused` with `Deadline`. A call whose head stops with it open closes with the result tag 255 and the failed bit, from the span's finalizer. Every settled call adds 1 to its `wire.calls` cell, with a sink or without one.
+- **`store.txn`.** Each attempt of a traced call is a child span whose id is derived from the call's span id and the attempt number, so it needs no draw. Its record is the attempt's result (`Committed`, `Kept`, `Conflict`, `Rerun`, `Parked`, `Stopped`, `Abandoned` as 0 to 6), the attempt number from 1 and the version it committed. `Conflict`, `Stopped` and `Abandoned` carry the failed bit.
+- **`call.park`, `call.unpark`.** Point records holding the call's span id and entry ordinal, written when a served call parks and when the head reruns it.
+- **Scopes.** `runner.scope(tx)` is the `std.telemetry.Scope` of the attempt a transaction body runs in: the call's sink and the attempt's context, or `None` for a body the Runner did not run. A body's `std.telemetry.event`, `count` and `annotate` calls go through it. `annotate` writes one keyed record under the attempt's `store.txn` span at once; it is not buffered and charges nothing to the attempt's `n`.
+- **What records hold.** Records are closed `plain` types declared in the Runner's and Store's telemetry modules. None has a byte array: no argument, reply, header, URL, row or Caller byte. `tools/check_telemetry_records.py` (in `fmt.py --check`) refuses an `Inline[u8, _]` field in one and a record sent from any other module.
+
 ## 8. Laws
 
 The stream laws compare outcomes, effects and release order on both sides of Store crash cuts.

@@ -18,7 +18,7 @@ pub fn journal_law_call_vector() -> bool {
     pages.push_data_row(mut streams, format.DataOp(key: result.unwrap(failure_result_from_rep(
         types.copied(stream))), value: Some(PageValue(take stream_value)), trim: None, prior: None))
     let ci = CallInfo(id: CallId(store: StoreId(hi: 1, lo: 2), branch: 0, version: 257), at: 1234,
-        seed: 0)
+        seed: 0, trace: None)
     let raw = result.unwrap(encode_sections(ci, mut data, streams, 7, 72))
     // L29 (d): 101 bytes for data, then a 100-byte Streams section (AH3 value of 60).
     // Independently sealed with libxxhash XXH3.
@@ -194,7 +194,7 @@ fn journal_fold_case(dir: Dir, c: Clock, r: Random, tasks: Tasks, different: boo
         return false
     }
     let retry_frames = retry.frame_seq
-    let plan = Plan(n_e: 65536u64, s_e: 1048576u64, reply_max: 4096u64)
+    let plan = Plan(n_e: 65536u64, s_e: 1048576u64, reply_max: 4096u64, trace: None)
     let Committed(receipt) = result.unwrap(serve(mut retry, take restarted, plan, (), fn(mut tx,
         env) -> Result[Bytes, Bytes] {
         result.unwrap(put_bytes(mut tx, 1u32, types.key_word(1u64), types.key_word(21u64)))

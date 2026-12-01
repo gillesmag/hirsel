@@ -255,7 +255,9 @@ pub type CallId {
 pub type CallInfo {
     id: CallId,
     at: u64,
-    seed: u64
+    seed: u64,
+    // The attempt's trace context: a child of `Plan.trace`'s, or None for an untraced call.
+    trace: Option[std.telemetry.Context]
 }
 
 pub type Mark = Journal(u64, u32, u64) | Cut(u64)
@@ -337,7 +339,8 @@ fn call_info(id: StoreId, b: u32, v: u64, wall: u64, previous: u64) -> CallInfo 
         previous
     } else {
         wall
-    }, seed: splitmix64(splitmix64(splitmix64(splitmix64(id.hi) ^ id.lo) ^ int.widen(b)) ^ v))
+    }, seed: splitmix64(splitmix64(splitmix64(splitmix64(id.hi) ^ id.lo) ^ int.widen(b)) ^ v),
+        trace: None)
 }
 
 pub fn memory(c: Clock, r: Random, input: Opening) -> Result[Db, Error] {
@@ -598,7 +601,9 @@ pub type Stop = Raised(u32) | OutOfSteps(u64) | OutOfBytes(Capacity) | Conflict(
 pub type Plan {
     n_e: u64,
     s_e: u64,
-    reply_max: u64
+    reply_max: u64,
+    // The call's telemetry scope; each served attempt opens a `store.txn` span under it.
+    trace: Option[std.telemetry.Scope]
 }
 
 pub type CallReserve {
@@ -894,8 +899,8 @@ fn stage_with[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64], keep_repl
             None => Over(Failed(Raised(take cs))),
         },
         Ok(Ok(Error(e))) => Over(Stopped(e)),
-        Ok(Ok(Ok(take f))) => txn.finish_stage(CallInfo(id: ci.id, at: ci.at, seed: ci.seed),
-            take f, take seen),
+        Ok(Ok(Ok(take f))) => txn.finish_stage(CallInfo(id: ci.id, at: ci.at, seed: ci.seed,
+            trace: None), take f, take seen),
     }
 }
 
@@ -1779,7 +1784,7 @@ fn reserve_tx(mut tx: Tx, fault: bool) -> Result[Bytes, Bytes] {
 pub fn law_call_reserve(c: Clock) -> bool waits {
     let byte_total = 4128u64
     let step_total = 8199u64
-    let plan = Plan(n_e: 4096, s_e: 8192, reply_max: 4096)
+    let plan = Plan(n_e: 4096, s_e: 8192, reply_max: 4096, trace: None)
     let Some(grant) = call_reserves(plan) else {
         return false
     }
@@ -1876,7 +1881,7 @@ pub fn law_call_reserve(c: Clock) -> bool waits {
     let Admitted(take complete) = take admission else {
         return false
     }
-    let small = Plan(n_e: 1024, s_e: plan.s_e, reply_max: plan.reply_max)
+    let small = Plan(n_e: 1024, s_e: plan.s_e, reply_max: plan.reply_max, trace: None)
     // MEM-24: issued cell 8, info flag 8, view cell 136, staged reply cell 40.
     // Option[TxView] is 8 + PageTree 64 + four u64s 32 + two options 32.
     // An 800-byte reply leaves 32 of 1024. Its stored row needs round8(52 + 800) = 856.

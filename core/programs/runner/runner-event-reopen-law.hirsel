@@ -50,7 +50,7 @@ fn event_backup_restore(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     let Admitted(take token) = result.unwrap(store.admit(mut db, stream, 0u64, digest)) else {
         return Error("admission")
     }
-    let plan = store.Plan(n_e: 524288u64, s_e: 2000000u64, reply_max: 16u64)
+    let plan = store.Plan(n_e: 524288u64, s_e: 2000000u64, reply_max: 16u64, trace: None)
     let chosen = result.unwrap(store.serve_with_output(mut db, take token, plan, h.t, fn(mut raw,
         data) -> Result[(Bytes, EventTail), Bytes] {
         let definition = feed(code.describe(archive_feed_admit), std.codec.of_bytes())

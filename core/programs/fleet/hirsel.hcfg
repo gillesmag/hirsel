@@ -31,19 +31,18 @@ pkg_v1.Package(
             Secret])),
         ("compute", Path(package: "hirsel.ai/compute", major: 1, path: "../compute",
             authority: [])),
-        ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random,
-            Tasks])),
+        ("store", Path(package: "store", major: 1, path: "../store", authority: [Dir, Clock, Random, Telemetry, Tasks])),
         ("runner", Path(
             package: "runner",
             major: 1,
             path: "../runner",
-            authority: [Dir, Net, Clock, Random, Stderr, Process, Tasks, Args, Secret, Cred],
+            authority: [Dir, Net, Clock, Random, Telemetry, Stderr, Process, Tasks, Args, Secret, Cred],
         )),
         ("platform", Path(
             package: "platform",
             major: 1,
             path: "../platform",
-            authority: [Dir, Net, Clock, Random, Stdin, Stdout, Stderr, Tasks, Args, Secret, Cred],
+            authority: [Dir, Net, Clock, Random, Telemetry, Stdin, Stdout, Stderr, Tasks, Args, Secret, Cred],
         )),
     ],
     tests: Some(Tests(

@@ -37,6 +37,7 @@ from check_boundaries import check as check_boundaries
 from check_file_lengths import check_changed as check_file_lengths
 from check_spec_narration import check as check_spec_narration
 from check_target import check as check_target
+from check_telemetry_records import check as check_telemetry_records
 from check_workflows import check as check_workflows
 from check_test_runners import check as check_runners
 import apple_check
@@ -301,7 +302,8 @@ def run(argv):
     if argv == ['--darwin-import-law']:
         return check_darwin_import_law()
     if (not check_file_lengths(ROOT) or not check_spec_narration(ROOT, blocking=True)
-            or not check_boundaries(ROOT) or not check_target(ROOT) or not check_workflows(ROOT)):
+            or not check_boundaries(ROOT) or not check_target(ROOT) or not check_workflows(ROOT)
+            or not check_telemetry_records(ROOT)):
         return 1
     flags = [arg for arg in argv if arg != '--full-tree']
     changed_only = '--check' in flags and '--full-tree' not in argv

@@ -308,7 +308,7 @@ fn settled_callinfo_case(d: Dir, c: Clock, r: Random, tasks: Tasks, room_refusal
     }
     let original_at = keyed_time(db) + 60000u64
     pages.set_head_at(mut db.holders, 0, original_at)
-    let plan = Plan(n_e: 8192, s_e: 8192, reply_max: 4096)
+    let plan = Plan(n_e: 8192, s_e: 8192, reply_max: 4096, trace: None)
     if room_refusal {
         db.accounting.ceiling = db.accounting.resident
     }

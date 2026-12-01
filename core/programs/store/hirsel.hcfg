@@ -186,6 +186,7 @@ pkg_v1.Package(
         ("store-direct-writer.hirsel", "store"),
         ("store-commit-wire.hirsel", "format"),
         ("store-mux.hirsel", "store"),
+        ("store-telemetry.hirsel", "store"),
         ("store-serve-output.hirsel", "store"),
         ("store-settings.hirsel", "store"),
         ("store-archive-settings.hirsel", "store"),

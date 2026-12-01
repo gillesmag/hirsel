@@ -6,6 +6,8 @@ pub opaque scoped type Tx {
     sent_by: Option[CallId],
     // The commit time `is_due` compares against.
     clock: Option[u64],
+    // The call's telemetry sink, for `tx_scope`.
+    sink: Option[Telemetry],
 }
 
 /// Attach the caller's encoded result allowance to a transaction before invoking its body.
@@ -48,7 +50,9 @@ pub opaque scoped type WriteIndexes {
 // attempt owns the read log and issued IDs across a failed call.
 pub opaque scoped type BodyDraft {
     state: Option[txn.TxState[Read]],
-    info: CallInfo
+    info: CallInfo,
+    // The call's telemetry sink, set for a body the Runner traces.
+    sink: Option[Telemetry]
 }
 
 /// Gives `body` the draft's `Tx` for one call. The draft holds no state while
@@ -60,7 +64,7 @@ pub fn apply_body[R](mut draft: BodyDraft, writes: WriteIndexes, body: scoped[vi
         fail("store: transaction body has no active draft")
     }
     let mut tx = Tx(inner: take state, indexes: Some(writes), info: draft.info, reply_room: None,
-        sent_by: None, clock: Some(draft.info.at))
+        sent_by: None, clock: Some(draft.info.at), sink: draft.sink)
     let result = body(mut tx)
     let Tx(inner: take completed, ..) = take tx
     draft.state = Some(take completed)
@@ -126,7 +130,7 @@ pub fn rollback_writes_on_error[R, E](mut tx: Tx, body: scoped[view] fn(mut Tx) 
     txn.freeze(mut tx.inner)
     let staged = {
         let mut draft = Tx(inner: txn.fork_tx(tx.inner), indexes: tx.indexes, info: tx.info,
-            reply_room: tx.reply_room, sent_by: tx.sent_by, clock: tx.clock)
+            reply_room: tx.reply_room, sent_by: tx.sent_by, clock: tx.clock, sink: tx.sink)
         let result = body(mut draft)
         let Tx(inner: take ready, ..) = take draft
         txn.drafted_tx(take ready, take result)
@@ -140,7 +144,7 @@ pub fn rollback_writes_on_overrun[R, E](mut tx: Tx, steps: u64, body: scoped[vie
     txn.freeze(mut tx.inner)
     let ran: Result[txn.Drafted[R, E], OutOfTime] = {
         let work = Tx(inner: txn.fork_tx(tx.inner), indexes: tx.indexes, info: tx.info,
-            reply_room: tx.reply_room, sent_by: tx.sent_by, clock: tx.clock)
+            reply_room: tx.reply_room, sent_by: tx.sent_by, clock: tx.clock, sink: tx.sink)
         match (bound steps steps {
             let mut draft = take work
             let result = body(mut draft)
@@ -261,8 +265,8 @@ pub fn attempt_output[K, O, R, E](mut tx: Tx, take key: K, take initial: O, body
     mut OutputTx[K, O]) -> Result[R, E]) -> Result[(R, O), E] {
     txn.freeze(mut tx.inner)
     let staged = run_output_draft(Tx(inner: txn.fork_tx(tx.inner), indexes: tx.indexes,
-        info: tx.info, reply_room: tx.reply_room, sent_by: tx.sent_by, clock: tx.clock), take key,
-        take initial, body)
+        info: tx.info, reply_room: tx.reply_room, sent_by: tx.sent_by, clock: tx.clock,
+        sink: tx.sink), take key, take initial, body)
     txn.install(mut tx.inner, take staged)
 }
 
@@ -278,7 +282,7 @@ pub fn timed_child_output[K, O, R, E](mut draft: OutputTx[K, O], take key: K, ta
     let ran = {
         let child = Tx(inner: txn.fork_tx(draft.rows.inner), indexes: draft.rows.indexes,
             info: draft.rows.info, reply_room: draft.rows.reply_room, sent_by: draft.rows.sent_by,
-            clock: draft.rows.clock)
+            clock: draft.rows.clock, sink: draft.rows.sink)
         bound steps steps {
             run_output_draft(take child, take key, take initial, body)
         }
