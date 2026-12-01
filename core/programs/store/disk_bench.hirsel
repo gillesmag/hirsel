@@ -581,13 +581,13 @@ fn disk_bench_body(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, argv:
         result.unwrap(durable(mut holder[0], cut))
     }
     let elapsed = host.mono_ns(c) - started
-    let stored_rows = page_row_count(pages.holder_heads(holder[0].holders)[0].roots.collections)
+    let page_rows = page_row_count(pages.holder_heads(holder[0].holders)[0].roots.collections)
     let expected_count = if indexed {
         2 * n
     } else {
         n
     }
-    if stored_rows != expected_count {
+    if page_rows != expected_count {
         fail("disk bench row count")
     }
     let mut rendered = string.new()
