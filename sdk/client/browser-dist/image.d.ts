@@ -69,11 +69,13 @@ export interface Sub extends ImageState {
     active: boolean;
     codec: SubscriptionCodec<unknown, ImageSlots, ImageSlots>;
     event?: EventFeed;
+    restorable?: boolean;
 }
 export declare const key: (b: Uint8Array) => string;
 export type ImageValue = {
     raw: Uint8Array;
     decoded: unknown;
+    row?: SlotRow;
 };
 interface SlotImage {
     entries: Map<string, ImageValue>;
@@ -93,6 +95,7 @@ export interface ImageEdits {
 }
 export interface ImageState {
     image?: Image;
+    restored?: boolean;
 }
 export type BatchFrame = Extract<Frame, {
     tag: 'Batch';

@@ -1,6 +1,6 @@
 import { eventCallback } from './event.js';
 /**
- * @import {BatchFrame} from './image.js'
+ * @import {BatchFrame, Sub} from './image.js'
  */
 /**
  * @import {KernelEvent, KernelState, Transition} from './kernel.js'
@@ -58,7 +58,7 @@ export function codecFate({ intent, deliveryVersion, outcome, localRefusal }) {
  * @typedef {{ readonly fate: Fate; readonly call?: Waiter }} Delivery
  */
 /**
- * @typedef {{ phase(): Phase; state(): KernelState; owed(): RecoveryIdentity[]; run(event: Event): Promise<void>; reduce(event: KernelEvent): Transition; inspectOutcomes(done: readonly Done[], local: readonly LocalDone[]): ReadonlyMap<bigint, number> | undefined; storedAnswers(rows: readonly Done[], version: bigint, seen: Set<Lane>): Completion[]; complete(done: readonly Completion[]): Promise<void>; outcomes(rows: readonly Done[], version: bigint): Promise<void>; finishLocal(id: bigint, outcome: Outcome<Uint8Array>, version?: bigint): Promise<void>; incompatible(code: number, epoch: number): Promise<void>; resubscribe(): Promise<void>; pump(): void }} Session
+ * @typedef {{ phase(): Phase; state(): KernelState; owed(): RecoveryIdentity[]; run(event: Event): Promise<void>; reduce(event: KernelEvent): Transition; inspectOutcomes(done: readonly Done[], local: readonly LocalDone[]): ReadonlyMap<bigint, number> | undefined; storedAnswers(rows: readonly Done[], version: bigint, seen: Set<Lane>): Completion[]; complete(done: readonly Completion[]): Promise<void>; outcomes(rows: readonly Done[], version: bigint): Promise<void>; finishLocal(id: bigint, outcome: Outcome<Uint8Array>, version?: bigint): Promise<void>; incompatible(code: number, epoch: number): Promise<void>; resubscribe(): Promise<void>; pump(): void; published(subs: readonly Sub[]): void }} Session
  */
 export class PublicationDriver {
     subscriptions;
@@ -309,10 +309,11 @@ export class PublicationDriver {
             }
             await this.session.run({ tag: 'PublishedVersion', epoch, version });
             this.version = version;
-            const { content, seatLosses } = this.subscriptions.commit(staged);
+            const { content, seatLosses, subs } = this.subscriptions.commit(staged);
             for (const notify of seatLosses)
                 eventCallback(notify);
             this.publishBatch(version, content, staged.events, delivered, frame, staged.groups);
+            this.session.published(subs);
         }
         else if (frame.tag === 'Reset') {
             const [version, outcomes, local] = frame.values;

@@ -43,10 +43,13 @@ const clientFields = {
   'client.queue.bytes_max': [8388608, Number.MAX_SAFE_INTEGER],
   // Milliseconds a stored transact intent can wait before the client sends it. The default is 7 days. An intent that reaches it unsent ends with the local refusal QueueAge.
   'client.queue.age_ms': [604800000, Number.MAX_SAFE_INTEGER],
+  // Bytes of query image snapshots one installation stores. A write past it evicts the snapshot of the least recently published handle first, and an image larger than it is not stored.
+  'client.images.bytes_max': [67108864, Number.MAX_SAFE_INTEGER],
 } as const;
 export type ClientSettings = Partial<Record<keyof typeof clientFields, number>>;
 export interface BoundSettings extends RoomPacing {
   readonly deadlineMs: number; readonly queueIntents: number; readonly queueBytes: number; readonly queueAgeMs: number;
+  readonly imagesBytes: number;
 }
 
 export function resolveSettings(settings: ClientSettings = {}): BoundSettings {
@@ -62,7 +65,8 @@ export function resolveSettings(settings: ClientSettings = {}): BoundSettings {
     return value;
   }
   return {deadlineMs: resolve('client.call.deadline_ms'), checkMs: resolve('host.sdk.room_check_ms'), threshold: resolve('host.sdk.pending_byte_threshold'),
-    queueIntents: resolve('client.queue.intents_max'), queueBytes: resolve('client.queue.bytes_max'), queueAgeMs: resolve('client.queue.age_ms')};
+    queueIntents: resolve('client.queue.intents_max'), queueBytes: resolve('client.queue.bytes_max'), queueAgeMs: resolve('client.queue.age_ms'),
+    imagesBytes: resolve('client.images.bytes_max')};
 }
 
 export interface Options {

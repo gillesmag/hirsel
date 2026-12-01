@@ -1,5 +1,5 @@
 import {eventCallback} from './event.js';
-import type {BatchFrame} from './image.js';
+import type {BatchFrame, Sub} from './image.js';
 import {frameFits, type KernelEvent, type KernelState, type Transition} from './kernel.js';
 import type {Completion, Lane, Waiter} from './lanes.js';
 import type {Outcome} from './outcome.js';
@@ -44,6 +44,8 @@ interface Session {
   incompatible(code: number, epoch: number): Promise<void>;
   resubscribe(): Promise<void>;
   pump(): void;
+  // The handles whose images a publication changed, once it is published.
+  published(subs: readonly Sub[]): void;
 }
 
 export class PublicationDriver {
@@ -188,9 +190,10 @@ export class PublicationDriver {
       if (!current(this.session.phase(), {epoch}) || cleared !== this.cleared) { this.publishBatch(version, [], [], delivered); return; }
       await this.session.run({tag: 'PublishedVersion', epoch, version});
       this.version = version;
-      const {content, seatLosses} = this.subscriptions.commit(staged);
+      const {content, seatLosses, subs} = this.subscriptions.commit(staged);
       for (const notify of seatLosses) eventCallback(notify);
       this.publishBatch(version, content, staged.events, delivered, frame, staged.groups);
+      this.session.published(subs);
     } else if (frame.tag === 'Reset') {
       const [version, outcomes, local] = frame.values;
       const order = this.session.inspectOutcomes(outcomes, local);

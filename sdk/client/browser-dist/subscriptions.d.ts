@@ -4,6 +4,7 @@ import { type FindWant } from './bindings.js';
 import type { Content } from './publication.js';
 import { RoomMember, SendCredit, type LiveLink, type LiveRoom, type RoomCodec, type RoomHandlers } from './room.js';
 import type { Frame, Group, Part, Want } from './protocol/frame.js';
+import type { Snapshot } from './persistence.js';
 import type { StepEffect } from './protocol/step.js';
 export declare class Subscriptions {
     private readonly findWant;
@@ -32,6 +33,7 @@ export declare class Subscriptions {
     commit(batch: NonNullable<ReturnType<Subscriptions['stage']>>): {
         content: Content[];
         seatLosses: (() => void)[];
+        subs: Sub[];
     };
     receiveLive(parts: readonly Part[]): {
         parts: Part[];
@@ -39,6 +41,7 @@ export declare class Subscriptions {
         code: number;
     };
     find(id: number): Sub | undefined;
+    restore(sub: Sub, snapshot: Snapshot): Content | undefined;
     subscribe<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array, decode?: SubscriptionCodec<V, Slots, Keys>, payload?: DecodePayload<unknown>): Subscription<V, Slots, Keys>;
     private add;
     private reader;

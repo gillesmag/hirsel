@@ -344,24 +344,10 @@ def client_host_reference():
 
     sdk = declaration("sdk/client/client-api.ts")
     for desc, key, default, maximum in re.findall(
-            r"  // (.+)\n  '((?:host\.sdk|client\.call|client\.queue)\.[^']+)': \[(\d+), ([\w.]+)\]", sdk):
+            r"  // (.+)\n  '((?:host\.sdk|client\.call|client\.queue|client\.images)\.[^']+)': \[(\d+), ([\w.]+)\]", sdk):
         add(key, "number", default, "The TypeScript client",
             f"Accepts integers from 1 through `{maximum}`. {desc}")
-    for key, default, maximum, desc in UNBUILT_CLIENT_SETTINGS:
-        add(key, "number", default, "The TypeScript client",
-            f"Accepts integers from 1 through `{maximum}`. {desc} "
-            "Not built: the client refuses this key as an unknown setting.")
     return "".join(rows).encode()
-
-
-# Settings docs/spec/CLIENT-SPEC.md section 6 specifies and sdk/client does not bind.
-# A row moves to clientFields in sdk/client/client-api.ts with the code that reads it.
-UNBUILT_CLIENT_SETTINGS = (
-    ("client.images.bytes_max", 67108864, "Number.MAX_SAFE_INTEGER",
-     "Bytes of query image snapshots one installation stores. A write past it evicts the "
-     "snapshot of the least recently published handle first, and an image larger than it is "
-     "not stored."),
-)
 
 
 def network_reference():

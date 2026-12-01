@@ -67,6 +67,8 @@ browser_sources!(
     "session.d.ts",
     "signals.js",
     "signals.d.ts",
+    "snapshots.js",
+    "snapshots.d.ts",
     "state.js",
     "state.d.ts",
     "subscriptions.js",

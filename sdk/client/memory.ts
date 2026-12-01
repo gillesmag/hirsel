@@ -1,5 +1,5 @@
-import {applyQueue, matchesRecords, matchesScope, RECOVERY_VERSION, type Installation, type InstallationScope,
-  type Lease, type QueueEdits, type Storage, type StreamEdits} from './persistence.js';
+import {admitImage, applyQueue, matchesRecords, matchesScope, RECOVERY_VERSION, type Installation, type InstallationScope,
+  type ImageIndex, type Lease, type QueueEdits, type Storage, type StreamEdits} from './persistence.js';
 
 interface LockCell { held: boolean; queue: Array<() => void> }
 
@@ -7,6 +7,8 @@ export class MemoryStorage implements Storage {
   readonly version = RECOVERY_VERSION;
   private installation: Installation | null = null;
   private readonly locks = new Map<string, LockCell>();
+  private readonly images = new Map<string, Uint8Array>();
+  private index: ImageIndex = {seq: 0, entries: {}};
 
   async lock(name: string, wait: boolean): Promise<Lease | null> {
     const existing = this.locks.get(name);
@@ -56,5 +58,20 @@ export class MemoryStorage implements Storage {
     }
     applyQueue(state.queue, structuredClone(queue));
     return true;
+  }
+
+  async image(key: string): Promise<Uint8Array | null> {
+    return this.images.get(key)?.slice() ?? null;
+  }
+
+  async putImage(key: string, snapshot: Uint8Array, bytesMax: number): Promise<void> {
+    const {store, evict} = admitImage(this.index, key, snapshot.length, bytesMax);
+    for (const name of evict) this.images.delete(name);
+    if (store) this.images.set(key, snapshot.slice());
+  }
+
+  async clearImages(): Promise<void> {
+    this.images.clear();
+    this.index = {seq: 0, entries: {}};
   }
 }

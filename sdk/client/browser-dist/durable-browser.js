@@ -1,7 +1,7 @@
 /**
- * @import {Storage, Installation, InstallationScope, Lease, QueueEdits, StreamEdits} from './persistence.js'
+ * @import {ImageIndex, Storage, Installation, InstallationScope, Lease, QueueEdits, StreamEdits} from './persistence.js'
  */
-import { CorruptState, decodeRecord, decodeState, decodeStored, encodeState, matchesScope, RECOVERY_VERSION, sameCaller } from './persistence.js';
+import { admitImage, CorruptState, decodeRecord, decodeState, decodeStored, encodeState, matchesScope, RECOVERY_VERSION, sameCaller } from './persistence.js';
 // The three record kinds of the version 3 database. `images` holds the snapshots.
 const stores = (/**
  * @type {const}
@@ -251,7 +251,77 @@ export class BrowserStorage {
         });
     }
     /**
+     * @param {string} key
+     * @returns {Promise<Uint8Array | null>}
+     */
+    async image(key) {
+        const db = await this.database();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(['images'], 'readonly'), request = tx.objectStore('images').get(key);
+            tx.oncomplete = () => resolve(request.result instanceof Uint8Array ? request.result : null);
+            tx.onabort = () => reject(tx.error ?? new Error('IndexedDB read aborted'));
+        });
+    }
+    // A snapshot is not part of any settlement, so its write takes the default durability. The
+    // `index` record holds each snapshot's size and store order; an unreadable one drops them all.
+    /**
+     * @param {string} key
+     * @param {Uint8Array} snapshot
+     * @param {number} bytesMax
+     * @returns {Promise<void>}
+     */
+    async putImage(key, snapshot, bytesMax) {
+        const db = await this.database();
+        await (/**
+         * @type {Promise<void>}
+         */
+        (new Promise((resolve, reject) => {
+            const tx = db.transaction(['images'], 'readwrite'), store = tx.objectStore('images');
+            const read = store.get('index');
+            read.onsuccess = () => {
+                let index = (/**
+                 * @type {ImageIndex}
+                 */
+                (read.result));
+                if (!validIndex(index)) {
+                    store.clear();
+                    index = { seq: 0, entries: {} };
+                }
+                const admitted = admitImage(index, key, snapshot.length, bytesMax);
+                for (const name of admitted.evict)
+                    store.delete(name);
+                if (admitted.store)
+                    store.put(snapshot, key);
+                store.put(index, 'index');
+            };
+            tx.oncomplete = () => resolve();
+            tx.onabort = () => reject(tx.error ?? new Error('IndexedDB commit aborted'));
+        })));
+    }
+    /**
+     * @returns {Promise<void>}
+     */
+    async clearImages() {
+        const db = await this.database();
+        await (/**
+         * @type {Promise<void>}
+         */
+        (new Promise((resolve, reject) => {
+            const tx = db.transaction(['images'], 'readwrite', { durability: 'strict' });
+            tx.objectStore('images').clear();
+            tx.oncomplete = () => resolve();
+            tx.onabort = () => reject(tx.error ?? new Error('IndexedDB commit aborted'));
+        })));
+    }
+    /**
      * @returns {void}
      */
     close() { this.db?.close(); this.db = undefined; }
 }
+const validIndex = (/**
+ * @param {ImageIndex | undefined} index
+ * @returns {index is ImageIndex}
+ */
+(index) => !!index && typeof index === 'object' && Number.isSafeInteger(index.seq) && !!index.entries
+    && typeof index.entries === 'object' && Object.entries(index.entries).every(([key, entry]) => key !== 'index'
+    && Array.isArray(entry) && entry.length === 2 && entry.every(Number.isSafeInteger)));

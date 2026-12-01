@@ -73,7 +73,30 @@ export interface Storage {
     read(): Promise<Installation | null>;
     write(state: Installation): Promise<void>;
     patch(scope: InstallationScope, streams: StreamEdits, queue: QueueEdits): Promise<boolean>;
+    image(key: string): Promise<Uint8Array | null>;
+    putImage(key: string, snapshot: Uint8Array, bytesMax: number): Promise<void>;
+    clearImages(): Promise<void>;
 }
+export interface SnapshotRow {
+    readonly slot: number;
+    readonly key: Uint8Array;
+    readonly value: Uint8Array;
+}
+export interface Snapshot {
+    readonly value: Uint8Array;
+    readonly rows: readonly SnapshotRow[];
+}
+export declare function imageKey(caller: Caller, want: Want, args: Uint8Array): Promise<string>;
+export declare function encodeSnapshot(key: string, { value, rows }: Snapshot): Uint8Array;
+export declare function decodeSnapshot(bytes: Uint8Array, key: string): Snapshot | null;
+export interface ImageIndex {
+    seq: number;
+    entries: Record<string, [bytes: number, seq: number]>;
+}
+export declare function admitImage(index: ImageIndex, key: string, bytes: number, bytesMax: number): {
+    store: boolean;
+    evict: string[];
+};
 export declare const matchesScope: (state: InstallationScope, scope: InstallationScope) => boolean;
 export declare const matchesRecords: (state: Installation, edits: StreamEdits) => boolean;
 export declare const fresh: (installation?: bigint) => Installation;

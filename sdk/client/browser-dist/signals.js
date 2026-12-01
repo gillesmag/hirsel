@@ -289,11 +289,12 @@ export function signals(session, onError) {
             const reader = subscriptionReader(sub);
             if (!reader || views.has(sub.id))
                 throw new TypeError('Expected a new session subscription');
+            // A projection over a restored image is not current either.
             /**
              * @type {View}
              */
             const view = { committed: reader.state, codec: reader.codec, active: true, handle: sub.id,
-                notify: change => receive(signal, (/**
+                get restored() { return reader.state.restored; }, notify: change => receive(signal, (/**
                  * @type {Change<V, Slots>}
                  */
                 (change))) };

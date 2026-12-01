@@ -32,6 +32,7 @@ declare const clientFields: {
     readonly 'client.queue.intents_max': readonly [1024, 4294967295];
     readonly 'client.queue.bytes_max': readonly [8388608, number];
     readonly 'client.queue.age_ms': readonly [604800000, number];
+    readonly 'client.images.bytes_max': readonly [67108864, number];
 };
 export type ClientSettings = Partial<Record<keyof typeof clientFields, number>>;
 export interface BoundSettings extends RoomPacing {
@@ -39,6 +40,7 @@ export interface BoundSettings extends RoomPacing {
     readonly queueIntents: number;
     readonly queueBytes: number;
     readonly queueAgeMs: number;
+    readonly imagesBytes: number;
 }
 export declare function resolveSettings(settings?: ClientSettings): BoundSettings;
 export interface Options {

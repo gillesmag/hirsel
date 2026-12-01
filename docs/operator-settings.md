@@ -1442,7 +1442,7 @@ The TypeScript client binds this `number` at startup. Default: 604800000. Accept
 
 ## `client.images.bytes_max`
 
-The TypeScript client binds this `number` at startup. Default: 67108864. Accepts integers from 1 through `Number.MAX_SAFE_INTEGER`. Bytes of query image snapshots one installation stores. A write past it evicts the snapshot of the least recently published handle first, and an image larger than it is not stored. Not built: the client refuses this key as an unknown setting.
+The TypeScript client binds this `number` at startup. Default: 67108864. Accepts integers from 1 through `Number.MAX_SAFE_INTEGER`. Bytes of query image snapshots one installation stores. A write past it evicts the snapshot of the least recently published handle first, and an image larger than it is not stored.
 
 <a id="host-net-udp-batch"></a>
 

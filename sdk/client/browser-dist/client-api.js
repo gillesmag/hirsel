@@ -69,12 +69,14 @@ const clientFields = (/**
     'client.queue.bytes_max': [8388608, Number.MAX_SAFE_INTEGER],
     // Milliseconds a stored transact intent can wait before the client sends it. The default is 7 days. An intent that reaches it unsent ends with the local refusal QueueAge.
     'client.queue.age_ms': [604800000, Number.MAX_SAFE_INTEGER],
+    // Bytes of query image snapshots one installation stores. A write past it evicts the snapshot of the least recently published handle first, and an image larger than it is not stored.
+    'client.images.bytes_max': [67108864, Number.MAX_SAFE_INTEGER],
 }));
 /**
  * @typedef {Partial<Record<keyof typeof clientFields, number>>} ClientSettings
  */
 /**
- * @typedef {RoomPacing & { readonly deadlineMs: number; readonly queueIntents: number; readonly queueBytes: number; readonly queueAgeMs: number }} BoundSettings
+ * @typedef {RoomPacing & { readonly deadlineMs: number; readonly queueIntents: number; readonly queueBytes: number; readonly queueAgeMs: number; readonly imagesBytes: number }} BoundSettings
  */
 /**
  * @param {ClientSettings} [settings]
@@ -99,7 +101,8 @@ export function resolveSettings(settings = {}) {
         return value;
     }
     return { deadlineMs: resolve('client.call.deadline_ms'), checkMs: resolve('host.sdk.room_check_ms'), threshold: resolve('host.sdk.pending_byte_threshold'),
-        queueIntents: resolve('client.queue.intents_max'), queueBytes: resolve('client.queue.bytes_max'), queueAgeMs: resolve('client.queue.age_ms') };
+        queueIntents: resolve('client.queue.intents_max'), queueBytes: resolve('client.queue.bytes_max'), queueAgeMs: resolve('client.queue.age_ms'),
+        imagesBytes: resolve('client.images.bytes_max') };
 }
 /**
  * @typedef {{ settings?: ClientSettings; open?: Open; crashDurable?: boolean; url: string; storage: Storage; frame?: Codec<Frame>; wants: Want[]; kinds: readonly EntryKind[]; identity?: Identity; credential?: () => Promise<Uint8Array | undefined>; http?: HttpOptions; socket?: (url: string, protocol: string) => Socket; clock?: Clock; onPublication?: (unit: Publication) => void; returnedError?: (want: Want, bytes: Uint8Array) => boolean }} Options

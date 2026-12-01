@@ -1,11 +1,11 @@
 import {hash} from 'node:crypto';
 import {constants, type BigIntStats} from 'node:fs';
-import {open, mkdir, readlink, rename, stat, symlink, unlink} from 'node:fs/promises';
+import {open, mkdir, readdir, readFile, readlink, rename, rm, stat, symlink, unlink, writeFile} from 'node:fs/promises';
 import {basename, join, resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {
-  applyPatch, applyQueue, CorruptState, decodeState, encodeEdits, encodePatch, encodeState, matchesRecords, matchesScope,
-  RECOVERY_VERSION, type Installation, type InstallationScope, type Lease, type QueueEdits, type Storage, type StreamEdits,
+  admitImage, applyPatch, applyQueue, CorruptState, decodeState, encodeEdits, encodePatch, encodeState, matchesRecords, matchesScope,
+  RECOVERY_VERSION, type ImageIndex, type Installation, type InstallationScope, type Lease, type QueueEdits, type Storage, type StreamEdits,
 } from './persistence.js';
 
 const magic = 0x48535731; // HSW1
@@ -27,12 +27,14 @@ export class NodeStorage implements Storage {
   readonly durability = 'crash' as const;
   private readonly directory: string;
   private readonly walPath: string;
+  private readonly imagesPath: string;
   private leaseGenerations = new Map<string, number>();
   private cached?: Journal;
 
   constructor(directory: string) {
     this.directory = resolve(directory);
     this.walPath = join(this.directory, 'state.wal');
+    this.imagesPath = join(this.directory, 'images');
   }
 
   async lock(name: string, wait: boolean): Promise<Lease | null> {
@@ -123,6 +125,41 @@ export class NodeStorage implements Storage {
     return true;
   }
 
+  // One file per snapshot, named by the SHA-256 digest of its key. A snapshot is not part of any
+  // settlement: it is renamed into place without a sync, and a torn one reads as absent. The
+  // files' modification times give the store order.
+  async image(key: string): Promise<Uint8Array | null> {
+    const bytes = await readFile(join(this.imagesPath, imageFile(key))).catch(missing);
+    return bytes && new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+
+  async putImage(key: string, snapshot: Uint8Array, bytesMax: number): Promise<void> {
+    await mkdir(this.imagesPath, {recursive: true, mode: 0o700});
+    const index: ImageIndex = {seq: 0, entries: {}}, files: [string, BigIntStats][] = [];
+    for (const name of await readdir(this.imagesPath)) {
+      if (!/^[0-9a-f]{64}$/.test(name)) continue;
+      const found = await stat(join(this.imagesPath, name), {bigint: true}).catch(missing);
+      if (found) files.push([name, found]);
+    }
+    files.sort(([a, x], [b, y]) => x.mtimeNs < y.mtimeNs ? -1 : x.mtimeNs > y.mtimeNs ? 1 : a < b ? -1 : 1);
+    for (const [name, found] of files) index.entries[name] = [Number(found.size), ++index.seq];
+    const name = imageFile(key), {store, evict} = admitImage(index, name, snapshot.length, bytesMax);
+    for (const old of evict) await unlink(join(this.imagesPath, old)).catch(missing);
+    if (!store) return;
+    const temporary = join(this.imagesPath, `.image-${process.pid}-${crypto.randomUUID()}`);
+    try {
+      await writeFile(temporary, snapshot, {mode: 0o600, flag: 'wx'});
+      await rename(temporary, join(this.imagesPath, name));
+    } catch (error) {
+      await unlink(temporary).catch(() => {});
+      throw error;
+    }
+  }
+
+  async clearImages(): Promise<void> {
+    await rm(this.imagesPath, {recursive: true, force: true});
+  }
+
   private async append(previous: Journal, frame: Buffer, committed: (state: Installation) => Installation): Promise<void> {
     const journal = previous.records >= compactAfterRecords || previous.deltaBytes >= compactAfterBytes
       ? await this.checkpoint(previous.state) : previous;
@@ -180,6 +217,8 @@ function missing(error: NodeJS.ErrnoException): null {
   if (error.code === 'ENOENT') return null;
   throw error;
 }
+
+const imageFile = (key: string) => hash('sha256', key, 'hex');
 
 function sameFile(a: BigIntStats, b: BigIntStats): boolean {
   return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.ctimeNs === b.ctimeNs && a.mtimeNs === b.mtimeNs;

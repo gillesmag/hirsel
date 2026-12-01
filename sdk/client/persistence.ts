@@ -51,6 +51,75 @@ export interface Storage {
   // Atomically replace existing lease records and write or delete stored intents, or return
   // false if the scope or the ownership of a stream changed.
   patch(scope: InstallationScope, streams: StreamEdits, queue: QueueEdits): Promise<boolean>;
+  // The encoded snapshot stored under `key` (`encodeSnapshot`), or null.
+  image(key: string): Promise<Uint8Array | null>;
+  // Stores a snapshot in place of any under its key. The snapshots together hold at most `bytesMax`
+  // bytes: the least recently stored go first, and one larger than the bound is not stored and
+  // leaves no older copy under its key (CLIENT-SPEC §6 "Image snapshot").
+  putImage(key: string, snapshot: Uint8Array, bytesMax: number): Promise<void>;
+  // Deletes every snapshot of the installation.
+  clearImages(): Promise<void>;
+}
+
+// One stored image: a query handle's value bytes and slot rows as received.
+export interface SnapshotRow { readonly slot: number; readonly key: Uint8Array; readonly value: Uint8Array }
+export interface Snapshot { readonly value: Uint8Array; readonly rows: readonly SnapshotRow[] }
+// The key of a snapshot: the Caller, the entry's identity and fingerprints, and the SHA-256
+// digest of the subscription's argument bytes.
+export async function imageKey(caller: Caller, want: Want, args: Uint8Array): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', args.slice()));
+  return [caller.issuer, bytesHex(caller.subject), bytesHex(want.identity), hex(want.args_fp, 16), hex(want.result_fp, 16),
+    bytesHex(digest)].join('.');
+}
+const bytesHex = (bytes: Uint8Array) => Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('');
+const snapshotMagic = 0x48534931; // HSI1
+// The record holds its own key, so a record read under another key is refused. Its length is
+// what the bound counts.
+export function encodeSnapshot(key: string, {value, rows}: Snapshot): Uint8Array {
+  const name = new TextEncoder().encode(key);
+  let length = 16 + name.length + value.length;
+  for (const row of rows) length += 12 + row.key.length + row.value.length;
+  const bytes = new Uint8Array(length), view = new DataView(bytes.buffer);
+  let at = 0;
+  const u32 = (n: number) => { view.setUint32(at, n); at += 4; };
+  const put = (part: Uint8Array) => { u32(part.length); bytes.set(part, at); at += part.length; };
+  u32(snapshotMagic); put(name); put(value); u32(rows.length);
+  for (const row of rows) { u32(row.slot); put(row.key); put(row.value); }
+  return bytes;
+}
+export function decodeSnapshot(bytes: Uint8Array, key: string): Snapshot | null {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let at = 0;
+  const u32 = () => { if (at + 4 > bytes.length) throw new CorruptState(); const n = view.getUint32(at); at += 4; return n; };
+  const take = () => {
+    const n = u32();
+    if (at + n > bytes.length) throw new CorruptState();
+    return bytes.slice(at, at += n);
+  };
+  try {
+    if (u32() !== snapshotMagic || new TextDecoder().decode(take()) !== key) return null;
+    const value = take(), rows: SnapshotRow[] = [];
+    for (let count = u32(); count > 0; count--) rows.push({slot: u32(), key: take(), value: take()});
+    return at === bytes.length ? {value, rows} : null;
+  } catch (error) { if (error instanceof CorruptState) return null; throw error; }
+}
+// Sizes and store order of the snapshots a driver holds, oldest first by `seq`.
+export interface ImageIndex { seq: number; entries: Record<string, [bytes: number, seq: number]> }
+// Plans one snapshot write under the bound: returns whether to store it and the keys to delete.
+export function admitImage(index: ImageIndex, key: string, bytes: number, bytesMax: number): {store: boolean; evict: string[]} {
+  delete index.entries[key];
+  if (bytes > bytesMax) return {store: false, evict: [key]};
+  let total = bytes;
+  for (const [size] of Object.values(index.entries)) total += size;
+  const evict: string[] = [];
+  for (const [name, [size]] of Object.entries(index.entries).sort((a, b) => a[1][1] - b[1][1])) {
+    if (total <= bytesMax) break;
+    total -= size;
+    delete index.entries[name];
+    evict.push(name);
+  }
+  index.entries[key] = [bytes, ++index.seq];
+  return {store: true, evict};
 }
 
 export const matchesScope = (state: InstallationScope, scope: InstallationScope) =>

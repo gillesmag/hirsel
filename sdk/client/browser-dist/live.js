@@ -15,8 +15,9 @@ import { copyWant, indexWants } from './bindings.js';
 import { applyQueue, claimStream, leaseIdleStream, leaseStreams, sameCaller, emptyStream, fresh, hex, maxU64, randomGeneration, streamHex, replaceStream, RECOVERY_VERSION, u64, validCaller, validHttpRequest } from './persistence.js';
 export { CorruptState, RECOVERY_VERSION, intact, validCaller, validHttpRequest } from './persistence.js';
 /**
- * @import {CallOptions, Subscription, SubscriptionCodec} from './image.js'
+ * @import {CallOptions, Sub, Subscription, SubscriptionCodec} from './image.js'
  */
+import { subscriptionReader } from './image.js';
 /**
  * @import {Item} from './queues.js'
  */
@@ -125,6 +126,9 @@ export class Client extends Session {
             const { fates, changed } = await client.restore(state, leased);
             if (changed)
                 await options.storage.write(state);
+            // A new recovery scope keeps no snapshot of the old one (CLIENT-SPEC §6 "Image snapshot").
+            if (reset)
+                await options.storage.clearImages();
             await lock.release();
             // Calls a previous session left in flight without a stored key end here, in the session stream.
             // A reset installation lost every stored key, so its unknown work has no intent to name.
@@ -433,6 +437,8 @@ export class Client extends Session {
             await this.installation(async (state) => {
                 if (!current(this.phase, { epoch }))
                     return;
+                // No snapshot of the last bound Caller outlives the change (CLIENT-SPEC §6 "Image snapshot").
+                await this.snapshots.clear();
                 const lanes = [...this.lanes.values()];
                 if (previous && (previous.issuer !== 1 || caller.issuer !== 1)) {
                     await this.switchCaller(state, caller);
@@ -1493,6 +1499,7 @@ export class Client extends Session {
             if (!current(this.phase, { epoch }))
                 return;
             await this.writeStorage(fresh(state.installation));
+            await this.snapshots.clear();
             if (lane?.record.pending && outcome === 'RequestMismatch') {
                 this.finish(lane, { tag: 'Refused', value: { tag: 'RequestMismatch' } }, deliveryVersion);
                 const { pending, ...record } = lane.record;
@@ -1511,7 +1518,30 @@ export class Client extends Session {
      * @returns {Subscription<V, Slots, Keys>}
      */
     subscribe(want, args, decode) {
-        return this.subscriptions.subscribe(want, args, decode);
+        const handle = this.subscriptions.subscribe(want, args, decode);
+        this.restoreImage((/**
+         * @type {Sub}
+         */
+        ((/**
+         * @type {{ state: import("./image.js").ImageState & { active: boolean; handle?: number; }; codec: Sub["codec"]; }}
+         */
+        (subscriptionReader(handle))).state)));
+        return handle;
+    }
+    // A new handle's stored image becomes its image, held and not current, and is published as one
+    // replacement with no Fate, unless the instance's own content or a deletion came first.
+    /**
+     * @param {Sub} sub
+     * @returns {void}
+     */
+    restoreImage(sub) {
+        void this.snapshots.read(sub).then(found => found && this.enqueue(async () => {
+            if (!found.valid())
+                return;
+            const content = this.subscriptions.restore(sub, found.snapshot);
+            if (content)
+                this.publications.emit({ tag: 'Batch', content: [content], events: [], fates: [] });
+        })).catch(() => { });
     }
     /**
      * @template P

@@ -9,7 +9,7 @@ import {applyQueue, claimStream, leaseIdleStream, leaseStreams, sameCaller, empt
 export {CorruptState, RECOVERY_VERSION, intact, validCaller, validHttpRequest} from './persistence.js';
 export type {Clock, Socket} from './browser.js';
 export type {Caller, HttpRequest, Installation, Lease, Pending, QueueEdits, RetainedOutcome, Storage, Stored, StreamId, StreamRecord} from './persistence.js';
-import type {CallOptions, Subscription, SubscriptionCodec} from './image.js';
+import {subscriptionReader, type CallOptions, type Sub, type Subscription, type SubscriptionCodec} from './image.js';
 import type {Item} from './queues.js';
 import type {Fate, PendingCall, Publication} from './publication.js';
 export type {Fate, PendingCall, Publication, Publications} from './publication.js';
@@ -76,6 +76,8 @@ export class Client extends Session implements EventTransport {
       const opened = client.reduce({tag: 'Host', value: {tag: 'Open', value: config}});
       const {fates, changed} = await client.restore(state, leased);
       if (changed) await options.storage.write(state);
+      // A new recovery scope keeps no snapshot of the old one (CLIENT-SPEC §6 "Image snapshot").
+      if (reset) await options.storage.clearImages();
       await lock.release();
       // Calls a previous session left in flight without a stored key end here, in the session stream.
       // A reset installation lost every stored key, so its unknown work has no intent to name.
@@ -258,6 +260,8 @@ export class Client extends Session implements EventTransport {
     if (!sameCaller(previous, caller)) {
       await this.installation(async state => {
         if (!current(this.phase, {epoch})) return;
+        // No snapshot of the last bound Caller outlives the change (CLIENT-SPEC §6 "Image snapshot").
+        await this.snapshots.clear();
         const lanes = [...this.lanes.values()];
         if (previous && (previous.issuer !== 1 || caller.issuer !== 1)) { await this.switchCaller(state, caller); return; }
         state.caller = caller;
@@ -847,6 +851,7 @@ export class Client extends Session implements EventTransport {
     await this.installation(async state => {
       if (!current(this.phase, {epoch})) return;
       await this.writeStorage(fresh(state.installation));
+      await this.snapshots.clear();
       if (lane?.record.pending && outcome === 'RequestMismatch') {
         this.finish(lane, {tag: 'Refused', value: {tag: 'RequestMismatch'}}, deliveryVersion);
         const {pending, ...record} = lane.record;
@@ -860,7 +865,18 @@ export class Client extends Session implements EventTransport {
     decode: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys>;
   subscribe<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array,
     decode?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys> {
-    return this.subscriptions.subscribe(want, args, decode);
+    const handle = this.subscriptions.subscribe(want, args, decode);
+    this.restoreImage(subscriptionReader(handle)!.state as Sub);
+    return handle;
+  }
+  // A new handle's stored image becomes its image, held and not current, and is published as one
+  // replacement with no Fate, unless the instance's own content or a deletion came first.
+  private restoreImage(sub: Sub): void {
+    void this.snapshots.read(sub).then(found => found && this.enqueue(async () => {
+      if (!found.valid()) return;
+      const content = this.subscriptions.restore(sub, found.snapshot);
+      if (content) this.publications.emit({tag: 'Batch', content: [content], events: [], fates: []});
+    })).catch(() => {});
   }
   subscribeEvent<P, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, topic: Uint8Array,
     payload: DecodePayload<P>, codec?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys> {

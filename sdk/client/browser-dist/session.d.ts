@@ -2,6 +2,7 @@ import { type BoundSettings, type Options, type State } from './client-api.js';
 import { type Clock, type Socket } from './browser.js';
 import { type Caller, type Installation, type Lease, type QueueEdits, type StreamEdits, type StreamRecord } from './persistence.js';
 import { Subscriptions } from './subscriptions.js';
+import { Snapshots } from './snapshots.js';
 import { PublicationDriver } from './publication-driver.js';
 import { type Event, type Phase } from './state.js';
 import { type KernelEvent, type KernelState, type SessionAction, type Transition } from './kernel.js';
@@ -55,6 +56,7 @@ export declare abstract class Session {
     protected makeSubscriptions(): Subscriptions;
     protected calls: Set<QueuedCall>;
     protected readonly queues: Queues;
+    protected readonly snapshots: Snapshots;
     protected readyResolve: () => void;
     protected readyReject: (error: unknown) => void;
     protected ready: Promise<void>;

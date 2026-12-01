@@ -10,5 +10,8 @@ export declare class BrowserStorage implements Storage {
     read(): Promise<Installation | null>;
     write(state: Installation): Promise<void>;
     patch(scope: InstallationScope, streams: StreamEdits, intents: QueueEdits): Promise<boolean>;
+    image(key: string): Promise<Uint8Array | null>;
+    putImage(key: string, snapshot: Uint8Array, bytesMax: number): Promise<void>;
+    clearImages(): Promise<void>;
     close(): void;
 }

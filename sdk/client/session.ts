@@ -3,6 +3,7 @@ import {defaultClock, type Clock, type Socket} from './browser.js';
 import {maxU64, randomGeneration, type Caller, type Installation,
   type Lease, type QueueEdits, type StreamEdits, type StreamId, type StreamRecord} from './persistence.js';
 import {Subscriptions} from './subscriptions.js';
+import {Snapshots} from './snapshots.js';
 import {eventCallback} from './event.js';
 import {PublicationDriver, intentBytes} from './publication-driver.js';
 import {credential, type Event, type Phase} from './state.js';
@@ -75,6 +76,7 @@ export abstract class Session {
   }
   protected calls = new Set<QueuedCall>();
   protected readonly queues: Queues;
+  protected readonly snapshots: Snapshots;
   protected readyResolve!: () => void;
   protected readyReject!: (error: unknown) => void;
   protected ready: Promise<void>;
@@ -95,6 +97,8 @@ export abstract class Session {
     this.httpAuthority = new HttpAuthority(() => this.state, () => credential(this.phase), options.credential !== undefined,
       (cause, retried) => this.run({tag: retried ? 'Unbound' : 'CredentialLost', cause}),
       work => this.enqueue(work));
+    this.snapshots = new Snapshots(options.storage, settings.imagesBytes, () => this.caller,
+      sub => bindingFor(sub.want)?.kind === 'query');
     this.kernel = {...opened, identity: {place: new TextEncoder().encode(options.url), history: intentBytes(state.installation)}};
     this.subscriptions = this.makeSubscriptions();
     this.publications = new PublicationDriver(this.subscriptions, {
@@ -110,6 +114,7 @@ export abstract class Session {
       incompatible: (code, epoch) => this.incompatible(code, epoch),
       resubscribe: () => this.subscribeAll(),
       pump: () => this.schedulePump(),
+      published: subs => this.snapshots.published(subs),
     });
     if (options.onPublication) this.publications.observe(options.onPublication);
     this.ready = new Promise((resolve, reject) => {this.readyResolve = resolve; this.readyReject = reject;});
@@ -146,6 +151,8 @@ export abstract class Session {
     }
     // A stored intent waits through every other state (CLIENT-SPEC §6 "Open").
     if (state === 'Closed' || state === 'Fenced' || state === 'StorageUnavailable') this.queues.detachAll(connectionError(this.phase, state));
+    // The snapshots go when the binding ends (CLIENT-SPEC §6 "Image snapshot").
+    if (state === 'Unbound' || state === 'BindingRevoked') void this.enqueue(() => this.snapshots.clear()).catch(() => {});
     for (const listen of [...this.stateListeners]) eventCallback(() => listen(state, this.closeCode));
   }
   /** Reports each later change of `state`, with the close code that caused it when there is one. */

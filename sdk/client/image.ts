@@ -45,11 +45,14 @@ export interface Sub extends ImageState {
   want: Want; args: Uint8Array; wireId?: number; handle: number; active: boolean;
   codec: SubscriptionCodec<unknown, ImageSlots, ImageSlots>;
   event?: EventFeed;
+  // No image has reached this handle in the session yet, so a snapshot may still be restored.
+  restorable?: boolean;
 }
 
 export const key = (b: Uint8Array) => Array.from(b, n => n.toString(16).padStart(2, '0')).join('');
 
-export type ImageValue = {raw: Uint8Array; decoded: unknown};
+// `row` is the slot row as received, kept so a snapshot stores it as received.
+export type ImageValue = {raw: Uint8Array; decoded: unknown; row?: SlotRow};
 interface SlotImage {
   entries: Map<string, ImageValue>;
   map?: ReadonlyMap<string, unknown>;
@@ -60,7 +63,9 @@ export type ImageSlots = Record<PropertyKey, unknown>;
 export type ImageChange = Change<unknown, ImageSlots>;
 type SlotEdits = Map<string, ImageValue | undefined>;
 export interface ImageEdits { value?: ImageValue; slots: Map<PropertyKey, SlotEdits> }
-export interface ImageState { image?: Image }
+// `restored` marks an image read from a snapshot: held but not current until the instance's
+// first Complete replaces it (CLIENT-SPEC §6 "Image snapshot").
+export interface ImageState { image?: Image; restored?: boolean }
 export type BatchFrame = Extract<Frame, {tag: 'Batch'}>;
 // One sub's groups in a Batch as a single image step. `first` is false when the sub's
 // first group is a Delta, which needs an image to change.
@@ -126,7 +131,7 @@ export function stageImageValue(codec: SubscriptionCodec<unknown, ImageSlots, Im
     const before = image?.slots.get(slot)?.entries.get(hex);
     const raw = row.value.tag === 'Some' ? row.value.value : undefined;
     const after = raw && before && equal(before.raw, raw) ? before
-      : raw ? {raw, decoded: freezeDecoded(codec.row(row))} : undefined;
+      : raw ? {raw, decoded: freezeDecoded(codec.row(row)), row} : undefined;
     if (raw === undefined) codec.row(row);
     const edits = slotEdits(slots, slot);
     if (before !== after || (replaced && after)) edits.set(hex, after);
@@ -220,7 +225,7 @@ export function subscriptionHandle<V, Slots extends object, Keys extends Record<
       const hex = key(codec.key(slot, typedKey));
       return current.entries.get(hex)?.decoded as Frozen<Slots[typeof slot]> | undefined;
     }),
-    current: () => sub.active && sub.image !== undefined,
+    current: () => sub.active && sub.image !== undefined && !sub.restored,
     unsubscribe,
   };
   readers.set(handle, {state: sub, codec});

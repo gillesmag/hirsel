@@ -914,10 +914,9 @@ SSE subscription holds one HTTP/1.1 connection for its current request.
 
 ### Offline queue
 
-*Not built: **Images** and the snapshot index. The built client keeps images
-in memory. `CallQueueFull` counts the intents this client holds, its own queues
-and those it adopted. A tab adopts the queues of a tab that is gone when it
-opens, not while it runs.*
+*Two limits of the built queue: `CallQueueFull` counts the intents this client
+holds, its own queues and those it adopted, and a tab adopts the queues of a tab
+that is gone when it opens, not while it runs.*
 
 [CLIENT-SPEC §6](CLIENT-SPEC.md#6-pending-and-preview) is the contract. This
 section gives its TypeScript surface.
@@ -956,14 +955,14 @@ the argument bytes. The phase is `Queued`, `Preparing`, `Persisted`, `Sent` or
 `Retained` with the outcome.
 
 **Open and Ready.** `client.whenOpen()` resolves when the stored installation,
-queues, retained failures and snapshot index are loaded. It never waits for a
+queues and retained failures are loaded. It never waits for a
 connection, and it rejects with `ClientError('StorageUnavailable')` when the
 storage driver cannot load them. `client.whenReady()` keeps its meaning, the
 first Welcome. Subscriptions and transact calls made between the two are held
 and stored.
 
 **Images.** With crash-durable storage, a query subscription whose image was
-stored reads `Ready` with that image as soon as it subscribes, and `current()`
+stored reads `Ready` with that image once storage returns it, and `current()`
 is false. `client.observe` reports the restored image as one Batch with
 `replaced: true` and no Fates. The first complete of the new instance replaces
 it whole and `current()` becomes true. A subscription with no stored image

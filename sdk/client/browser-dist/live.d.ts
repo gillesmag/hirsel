@@ -5,7 +5,7 @@ import { type HttpRequest } from './persistence.js';
 export { CorruptState, RECOVERY_VERSION, intact, validCaller, validHttpRequest } from './persistence.js';
 export type { Clock, Socket } from './browser.js';
 export type { Caller, HttpRequest, Installation, Lease, Pending, QueueEdits, RetainedOutcome, Storage, Stored, StreamId, StreamRecord } from './persistence.js';
-import type { CallOptions, Subscription, SubscriptionCodec } from './image.js';
+import { type CallOptions, type Subscription, type SubscriptionCodec } from './image.js';
 import type { Item } from './queues.js';
 import type { PendingCall, Publication } from './publication.js';
 export type { Fate, PendingCall, Publication, Publications } from './publication.js';
@@ -89,6 +89,7 @@ export declare class Client extends Session implements EventTransport {
     private fence;
     subscribe(want: Want, args: Uint8Array): Subscription;
     subscribe<V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array, decode: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys>;
+    private restoreImage;
     subscribeEvent<P, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, topic: Uint8Array, payload: DecodePayload<P>, codec?: SubscriptionCodec<V, Slots, Keys>): Subscription<V, Slots, Keys>;
     room<S, M, V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(want: Want, args: Uint8Array, handlers: RoomHandlers<S, M>, decode: SubscriptionCodec<V, Slots, Keys>, live: RoomCodec<S, M>): LiveRoom<S, M, V, Slots, Keys>;
     protected roomFrame(frame: Frame): void;

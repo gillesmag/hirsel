@@ -52,7 +52,10 @@ class Time {
   }
 }
 class Memory {
-  version=7;raw=initial();locks=new Map();waiters=new Map();beforeWrite;afterWrite;
+  version=7;raw=initial();locks=new Map();waiters=new Map();beforeWrite;afterWrite;images=new Map();onImage;
+  async image(key){return this.images.get(key)?.slice()??null;}
+  async putImage(key,snapshot,bytesMax){if(snapshot.length<=bytesMax)this.images.set(key,snapshot.slice());this.onImage?.(key);}
+  async clearImages(){this.images.clear();}
   async read(){return structuredClone(this.raw);}
   async write(state){await this.beforeWrite?.(state);this.raw=structuredClone(state);await this.afterWrite?.(state);}
   async patch(scope, edits, queue={}) {
@@ -211,7 +214,7 @@ export async function loadRuntime(mutant) {
     await writeFile(join(dir,'package.json'),'{"type":"module"}');
     await cp(new URL('protocol/',source),join(dir,'protocol'),{recursive:true});
     await cp(new URL('http-subscribe.js',source),join(dir,'http-subscribe.js'));
-    for(const name of ['bindings','browser','live','client-api','credit','delivery','durable-browser','event','image','inbox','kernel','lanes','memory','node','outcome','persistence','publication','publication-driver','queues','recovery-driver','room','round-trip','session','signals','state','subscriptions','tap']) {
+    for(const name of ['bindings','browser','live','client-api','credit','delivery','durable-browser','event','image','inbox','kernel','lanes','memory','node','outcome','persistence','publication','publication-driver','queues','recovery-driver','room','round-trip','session','signals','snapshots','state','subscriptions','tap']) {
       let text=await readFile(new URL(name+'.ts',source),'utf8');
       if(mutant)text=mutant(name,text);
       await writeFile(join(dir,name+'.js'),stripTypeScriptTypes(text,{mode:'transform'}));
@@ -1472,6 +1475,42 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       }
     }
   };
+  // Q4 (CLIENT-SPEC §6 "Image snapshot"): a stored image comes back at subscribe as one replacement
+  // with no Fate, held and not current; the first Complete replaces it whole, and a Welcome naming
+  // another Caller deletes every snapshot. Catches a restored image reported current, rows of the
+  // stored image that outlive the first Complete, and snapshots that outlive a Caller change.
+  tests.restored_image_is_not_current=async()=>{
+    const query={...want,identity:bytes(3),recovery:{tag:'None'}};
+    const options={wants:[want,query],kinds:['transact','query']};
+    const read=sub=>[sub.value(),sub.get(0,bytes(1)),sub.get(0,bytes(2))];
+    const first=await setup(new Memory(),options);await ready(first);
+    const live=first.client.subscribe(query,bytes(1));await settle();
+    const written=new Promise(resolve=>{first.storage.onImage=resolve;});
+    first.server.emit(first.server.sockets[0],batch(1n,[complete(0,[row(0,1,41),row(0,2,42)],bytes(90))]));
+    await written;
+    const stored=read(live);
+    await first.client.close();
+
+    const h=await setup(first.storage,options);await ready(h);
+    const units=[];h.client.observe(unit=>units.push(unit));
+    const restoredUnit=new Promise(resolve=>{h.client.observe(unit=>{if(unit.tag==='Batch')resolve(unit);});});
+    const sub=h.client.subscribe(query,bytes(1));
+    const unit=await restoredUnit;
+    assert.deepEqual([unit.content.map(c=>[c.handle,c.change.replaced]),unit.events,unit.fates],[[[sub.id,true]],[],[]],
+      'a restored image is published as one replacement with no event and no Fate');
+    assert.deepEqual(read(sub),stored,'the restored image is the stored one');
+    assert.equal(sub.current(),false,'a restored image is not current');
+
+    h.server.emit(h.server.sockets[0],batch(1n,[complete(0,[row(0,1,41)],bytes(91))]));await settle();
+    assert.deepEqual(read(sub),[{tag:'Ready',value:bytes(91)},stored[1],{tag:'Ready',value:undefined}],
+      'the first Complete replaces the restored image from empty');
+    assert.equal(sub.current(),true);
+    await h.client.close();
+
+    const other=await setup(first.storage,{...options,prepare:server=>{server.caller={issuer:2,subject:bytes(...Array(16).fill(8))};}});
+    await ready(other);await settle();
+    assert.deepEqual([...first.storage.images.keys()],[],'a Welcome naming another Caller deletes every snapshot');
+  };
   tests.L_D1e_invalidate_before_replacement=async()=>{
     const h=await setup();await ready(h);
     const pending={tag:'Pending'}, invalidation={invalidated:true,replaced:false,rows:[]};
@@ -1692,6 +1731,9 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
       constructor() { this.inner=new runtime.MemoryStorage();this.version=this.inner.version;this.raw=null; }
       async patch(...edits) { const done=await this.inner.patch(...edits);this.raw=await this.inner.read();return done; }
       lock(name,wait) { return this.inner.lock(name,wait); }
+      image(key) { return this.inner.image(key); }
+      putImage(...args) { return this.inner.putImage(...args); }
+      clearImages() { return this.inner.clearImages(); }
       read() { return this.inner.read(); }
       async write(state) { await this.inner.write(state);this.raw=structuredClone(state); }
     }

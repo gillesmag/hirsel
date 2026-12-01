@@ -263,6 +263,9 @@ try {
     const failing: Storage = {
       version: inner.version,
       lock: (name, wait) => inner.lock(name, wait),
+      image: key => inner.image(key),
+      putImage: (key, snapshot, bytesMax) => inner.putImage(key, snapshot, bytesMax),
+      clearImages: () => inner.clearImages(),
       read: () => inner.read(),
       write: async state => {
         if (!armed) return inner.write(state);

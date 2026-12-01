@@ -1,4 +1,4 @@
-import type { BatchFrame } from './image.js';
+import type { BatchFrame, Sub } from './image.js';
 import { type KernelEvent, type KernelState, type Transition } from './kernel.js';
 import type { Completion, Lane, Waiter } from './lanes.js';
 import type { Outcome } from './outcome.js';
@@ -30,6 +30,7 @@ interface Session {
     incompatible(code: number, epoch: number): Promise<void>;
     resubscribe(): Promise<void>;
     pump(): void;
+    published(subs: readonly Sub[]): void;
 }
 export declare class PublicationDriver {
     private readonly subscriptions;

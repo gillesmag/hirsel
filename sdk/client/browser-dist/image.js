@@ -47,14 +47,14 @@ export { equal } from './bindings.js';
  * @typedef {{ deadlineMs?: number; signal?: AbortSignal; queue?: string }} CallOptions
  */
 /**
- * @typedef {ImageState & { want: Want; args: Uint8Array; wireId?: number; handle: number; active: boolean; codec: SubscriptionCodec<unknown, ImageSlots, ImageSlots>; event?: EventFeed }} Sub
+ * @typedef {ImageState & { want: Want; args: Uint8Array; wireId?: number; handle: number; active: boolean; codec: SubscriptionCodec<unknown, ImageSlots, ImageSlots>; event?: EventFeed; restorable?: boolean }} Sub
  */
 export const key = (/**
  * @param {Uint8Array} b
  */
 (b) => Array.from(b, n => n.toString(16).padStart(2, '0')).join(''));
 /**
- * @typedef {{raw: Uint8Array; decoded: unknown}} ImageValue
+ * @typedef {{raw: Uint8Array; decoded: unknown; row?: SlotRow}} ImageValue
  */
 /**
  * @typedef {{ entries: Map<string, ImageValue>; map?: ReadonlyMap<string, unknown>; rows?: readonly unknown[] }} SlotImage
@@ -75,7 +75,7 @@ export const key = (/**
  * @typedef {{ value?: ImageValue; slots: Map<PropertyKey, SlotEdits> }} ImageEdits
  */
 /**
- * @typedef {{ image?: Image }} ImageState
+ * @typedef {{ image?: Image; restored?: boolean }} ImageState
  */
 /**
  * @typedef {Extract<Frame, {tag: 'Batch'}>} BatchFrame
@@ -166,7 +166,7 @@ export function stageImageValue(codec, image, group, replaced, bytes) {
         const before = image?.slots.get(slot)?.entries.get(hex);
         const raw = row.value.tag === 'Some' ? row.value.value : undefined;
         const after = raw && before && equal(before.raw, raw) ? before
-            : raw ? { raw, decoded: freezeDecoded(codec.row(row)) } : undefined;
+            : raw ? { raw, decoded: freezeDecoded(codec.row(row)), row } : undefined;
         if (raw === undefined)
             codec.row(row);
         const edits = slotEdits(slots, slot);
@@ -344,7 +344,7 @@ export function subscriptionHandle(sub, codec, unsubscribe) {
              */
             (current.entries.get(hex)?.decoded));
         }),
-        current: () => sub.active && sub.image !== undefined,
+        current: () => sub.active && sub.image !== undefined && !sub.restored,
         unsubscribe,
     };
     readers.set(handle, { state: sub, codec });

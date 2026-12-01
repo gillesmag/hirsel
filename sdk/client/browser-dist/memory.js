@@ -1,7 +1,7 @@
 /**
- * @import {Installation, InstallationScope, Lease, QueueEdits, Storage, StreamEdits} from './persistence.js'
+ * @import {Installation, InstallationScope, ImageIndex, Lease, QueueEdits, Storage, StreamEdits} from './persistence.js'
  */
-import { applyQueue, matchesRecords, matchesScope, RECOVERY_VERSION } from './persistence.js';
+import { admitImage, applyQueue, matchesRecords, matchesScope, RECOVERY_VERSION } from './persistence.js';
 /**
  * @typedef {{ held: boolean; queue: Array<() => void> }} LockCell
  */
@@ -18,6 +18,14 @@ export class MemoryStorage {
      * @type {Map<string, LockCell>}
      */
     (new Map()));
+    images = (/**
+     * @type {Map<string, Uint8Array<ArrayBufferLike>>}
+     */
+    (new Map()));
+    /**
+     * @type {ImageIndex}
+     */
+    index = { seq: 0, entries: {} };
     /**
      * @param {string} name
      * @param {boolean} wait
@@ -102,5 +110,32 @@ export class MemoryStorage {
         }
         applyQueue(state.queue, structuredClone(queue));
         return true;
+    }
+    /**
+     * @param {string} key
+     * @returns {Promise<Uint8Array | null>}
+     */
+    async image(key) {
+        return this.images.get(key)?.slice() ?? null;
+    }
+    /**
+     * @param {string} key
+     * @param {Uint8Array} snapshot
+     * @param {number} bytesMax
+     * @returns {Promise<void>}
+     */
+    async putImage(key, snapshot, bytesMax) {
+        const { store, evict } = admitImage(this.index, key, snapshot.length, bytesMax);
+        for (const name of evict)
+            this.images.delete(name);
+        if (store)
+            this.images.set(key, snapshot.slice());
+    }
+    /**
+     * @returns {Promise<void>}
+     */
+    async clearImages() {
+        this.images.clear();
+        this.index = { seq: 0, entries: {} };
     }
 }

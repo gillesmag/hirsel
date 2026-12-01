@@ -37,8 +37,131 @@ export const RECOVERY_VERSION = 7;
  * @typedef {Readonly<Record<string, Stored | null>>} QueueEdits
  */
 /**
- * @typedef {{ readonly version: number; readonly durability?: 'crash'; lock(name: string, wait: boolean): Promise<Lease | null>; read(): Promise<Installation | null>; write(state: Installation): Promise<void>; patch(scope: InstallationScope, streams: StreamEdits, queue: QueueEdits): Promise<boolean> }} Storage
+ * @typedef {{ readonly version: number; readonly durability?: 'crash'; lock(name: string, wait: boolean): Promise<Lease | null>; read(): Promise<Installation | null>; write(state: Installation): Promise<void>; patch(scope: InstallationScope, streams: StreamEdits, queue: QueueEdits): Promise<boolean>; image(key: string): Promise<Uint8Array | null>; putImage(key: string, snapshot: Uint8Array, bytesMax: number): Promise<void>; clearImages(): Promise<void> }} Storage
  */
+/**
+ * @typedef {{ readonly slot: number; readonly key: Uint8Array; readonly value: Uint8Array }} SnapshotRow
+ */
+/**
+ * @typedef {{ readonly value: Uint8Array; readonly rows: readonly SnapshotRow[] }} Snapshot
+ */
+// The key of a snapshot: the Caller, the entry's identity and fingerprints, and the SHA-256
+// digest of the subscription's argument bytes.
+/**
+ * @param {Caller} caller
+ * @param {Want} want
+ * @param {Uint8Array} args
+ * @returns {Promise<string>}
+ */
+export async function imageKey(caller, want, args) {
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', args.slice()));
+    return [caller.issuer, bytesHex(caller.subject), bytesHex(want.identity), hex(want.args_fp, 16), hex(want.result_fp, 16),
+        bytesHex(digest)].join('.');
+}
+const bytesHex = (/**
+ * @param {Uint8Array} bytes
+ */
+(bytes) => Array.from(bytes, n => n.toString(16).padStart(2, '0')).join(''));
+const snapshotMagic = 0x48534931; // HSI1
+// The record holds its own key, so a record read under another key is refused. Its length is
+// what the bound counts.
+/**
+ * @param {string} key
+ * @param {Snapshot} arg1
+ * @returns {Uint8Array}
+ */
+export function encodeSnapshot(key, { value, rows }) {
+    const name = new TextEncoder().encode(key);
+    let length = 16 + name.length + value.length;
+    for (const row of rows)
+        length += 12 + row.key.length + row.value.length;
+    const bytes = new Uint8Array(length), view = new DataView(bytes.buffer);
+    let at = 0;
+    const u32 = (/**
+     * @param {number} n
+     */
+    (n) => { view.setUint32(at, n); at += 4; });
+    const put = (/**
+     * @param {Uint8Array} part
+     */
+    (part) => { u32(part.length); bytes.set(part, at); at += part.length; });
+    u32(snapshotMagic);
+    put(name);
+    put(value);
+    u32(rows.length);
+    for (const row of rows) {
+        u32(row.slot);
+        put(row.key);
+        put(row.value);
+    }
+    return bytes;
+}
+/**
+ * @param {Uint8Array} bytes
+ * @param {string} key
+ * @returns {Snapshot | null}
+ */
+export function decodeSnapshot(bytes, key) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let at = 0;
+    const u32 = () => { if (at + 4 > bytes.length)
+        throw new CorruptState(); const n = view.getUint32(at); at += 4; return n; };
+    const take = () => {
+        const n = u32();
+        if (at + n > bytes.length)
+            throw new CorruptState();
+        return bytes.slice(at, at += n);
+    };
+    try {
+        if (u32() !== snapshotMagic || new TextDecoder().decode(take()) !== key)
+            return null;
+        const value = take();
+        /**
+         * @type {SnapshotRow[]}
+         */
+        const rows = [];
+        for (let count = u32(); count > 0; count--)
+            rows.push({ slot: u32(), key: take(), value: take() });
+        return at === bytes.length ? { value, rows } : null;
+    }
+    catch (error) {
+        if (error instanceof CorruptState)
+            return null;
+        throw error;
+    }
+}
+/**
+ * @typedef {{ seq: number; entries: Record<string, [bytes: number, seq: number]> }} ImageIndex
+ */
+// Plans one snapshot write under the bound: returns whether to store it and the keys to delete.
+/**
+ * @param {ImageIndex} index
+ * @param {string} key
+ * @param {number} bytes
+ * @param {number} bytesMax
+ * @returns {{store: boolean; evict: string[]}}
+ */
+export function admitImage(index, key, bytes, bytesMax) {
+    delete index.entries[key];
+    if (bytes > bytesMax)
+        return { store: false, evict: [key] };
+    let total = bytes;
+    for (const [size] of Object.values(index.entries))
+        total += size;
+    /**
+     * @type {string[]}
+     */
+    const evict = [];
+    for (const [name, [size]] of Object.entries(index.entries).sort((a, b) => a[1][1] - b[1][1])) {
+        if (total <= bytesMax)
+            break;
+        total -= size;
+        delete index.entries[name];
+        evict.push(name);
+    }
+    index.entries[key] = [bytes, ++index.seq];
+    return { store: true, evict };
+}
 export const matchesScope = (/**
  * @param {InstallationScope} state
  * @param {InstallationScope} scope
