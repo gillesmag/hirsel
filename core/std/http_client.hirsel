@@ -519,7 +519,7 @@ pub fn start_fetch(mut c: Connection, authority: String, method: String, target:
 }
 
 fn start_parts(mut c: Connection, authority: Option[View[String]], method: String, target: String,
-    headers: List[Header], upload: http_request.Upload, body: Option[View[List[Segment]]],
+    headers: List[Header], mode: http_request.Upload, body: Option[View[List[Segment]]],
     unframed: bool, deadline_ns: u64) -> Result[(), Error] waits {
     if c.phase != Idle {
         return Error(State)
@@ -535,13 +535,13 @@ fn start_parts(mut c: Connection, authority: Option[View[String]], method: Strin
             None => view c.authority,
         }
         http_request.encode_head(mut c.encoding, mut marks, host_name, method, target, headers,
-            upload, body, unframed)?
+            mode, body, unframed)?
     }
     c.close_after = encoded.close
     c.phase = Closed
     send_head(mut c, headers, body, encoded, marks)?
     check_deadline(mut c)?
-    c.upload = upload
+    c.upload = mode
     c.head_request = method == "HEAD"
     c.phase = Upload
     Ok(())
@@ -1070,6 +1070,24 @@ pub fn fetch(cl: Client, req: Fetch, deadline_ns: u64) -> Result[Response, Fetch
 
 pub fn call(e: Endpoint, req: Call, deadline_ns: u64) -> Result[Response, FetchError] waits {
     http_fetch.call(e, req, deadline_ns)
+}
+
+pub type Upload = http_fetch.Upload
+
+/// Sends a request head on a pooled connection for a body the caller streams (HTTP-18).
+/// `length` is the body's exact size, or None for a chunked body.
+pub fn upload(cl: Client, method: String, url: String, headers: List[Header], length: Option[u64],
+    deadline_ns: u64) -> Result[Upload, FetchError] waits {
+    http_fetch.upload(cl, method, url, headers, length, deadline_ns)
+}
+
+pub fn upload_write(mut u: Upload, data: Bytes) -> Result[(), FetchError] waits {
+    http_fetch.upload_write(mut u, data)
+}
+
+/// Ends the body and returns the response, which is never a followed redirect.
+pub fn upload_finish(take u: Upload) -> Result[Response, FetchError] waits {
+    http_fetch.upload_finish(take u)
 }
 
 pub fn fetch_all(cl: Client, req: Fetch, mut into: Bytes, deadline_ns: u64) -> Result[ResponseHead,

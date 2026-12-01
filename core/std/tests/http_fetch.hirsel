@@ -571,7 +571,8 @@ fn wait_for_lease(take w: Waiter) -> bool waits {
 // expect: run fetch_pool_waiters(network) = true
 fn fetch_pool_waiters(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let budget = data.Limits(input_bytes: 4096, depth: 16, nodes: 128, collection: 16,
-        decoded_bytes: 4096, comparison_bytes: 4096, diagnostics: 1024, validation_steps: 0, validation_bytes: 0)
+        decoded_bytes: 4096, comparison_bytes: 4096, diagnostics: 1024, validation_steps: 0,
+        validation_bytes: 0)
     for text in[b"redirects: Some(Follow(256))", b"redirects: Some(Skip)",
         b"waiters_max: Some(65536)", b"conns_max: Some(65536)", b"idle_ns: Some(-1)",
         b"decode: Some(1)", b"body_max: Some(-1)"] {
@@ -760,6 +761,225 @@ fn fetch_endpoint_confined(n: Net, c: Clock, tasks: Tasks) -> bool waits {
         Error(_) => true,
     }
     refused && other_quiet && result.unwrap(task.join(take peer))
+}
+
+type UploadRow: send {
+    method: String,
+    path: String,
+    response: Bytes
+}
+
+type UploadPeer: send {
+    listener: Listener,
+    clock: Clock,
+    deadline: u64,
+    rows: List[UploadRow]
+}
+
+// Serves the rows in order, taking a new connection whenever the current one ends,
+// and keeps no body: byte k of every body must be k % 251. Returns how many
+// connections it accepted and how many body bytes arrived, or (0, 0) on a request
+// that is not the next row.
+fn upload_peer(take job: UploadPeer) -> (u64, u64) waits {
+    let UploadPeer(listener: take site, clock, deadline, rows: take rows) = take job
+    let until = At(clock, deadline)
+    let mut accepting = take site
+    let mut accepted: u64 = 0
+    let mut received: u64 = 0
+    let mut at: u64 = 0
+    let mut wire: Bytes = list.with_capacity(2048)
+    while at < list.len(rows) {
+        let (sock, _) = result.unwrap(host.accept(mut accepting, until))
+        accepted += 1
+        let (rx, tx) = net.split(take sock)
+        let mut input = take rx
+        let mut output = take tx
+        let mut open = true
+        while open && at < list.len(rows) {
+            list.clear(mut wire)
+            let mut h = http1.head()
+            loop {
+                match http1.request(wire, mut h) {
+                    Complete => break,
+                    Partial => (),
+                    _ => return (0, 0),
+                }
+                match host.recv_bounded(mut input, mut wire, 2048 - list.len(wire), until) {
+                    Ok(0) => {
+                        open = false
+                        break
+                    },
+                    Ok(_) => (),
+                    Error(_) => {
+                        open = false
+                        break
+                    },
+                }
+            }
+            if !open {
+                break
+            }
+            let row = rows[at]
+            at += 1
+            if list.slice(wire, h.method.start, h.method.end) != string.as_bytes(row.method) ||
+                list.slice(wire, h.target.start, h.target.end) != string.as_bytes(row.path) {
+                return (0, 0)
+            }
+            let mut length: u64 = 0
+            for i in 0u64 .. h.count {
+                let field = h.fields[i]
+                if http1.equal_ascii(list.slice(wire, field.name.start, field.name.end),
+                    b"content-length") {
+                    length = result.unwrap(int.parse_decimal_span(wire, field.value.start,
+                        field.value.end, UPLOAD_BYTES))
+                }
+            }
+            list.drop_prefix(mut wire, h.end)
+            let mut got: u64 = 0
+            loop {
+                for byte in wire {
+                    if byte != int.narrow(got % 251) {
+                        return (0, 0)
+                    }
+                    got += 1
+                }
+                list.clear(mut wire)
+                if got == length {
+                    break
+                }
+                match host.recv_bounded(mut input, mut wire, order.min(2048, length - got), until) {
+                    Ok(0) => {
+                        open = false
+                        break
+                    },
+                    Ok(_) => (),
+                    Error(_) => {
+                        open = false
+                        break
+                    },
+                }
+            }
+            received += got
+            if open {
+                result.unwrap(send_all(mut output, row.response, until))
+            }
+        }
+    }
+    (accepted, received)
+}
+
+fn upload_row(method: String, path: String, take response: Bytes) -> UploadRow {
+    UploadRow(method: string.from(method), path: string.from(path), response: take response)
+}
+
+const UPLOAD_BYTES: u64 = 262144
+
+const UPLOAD_PIECE: u64 = 4096
+
+// Streams `count` bytes of the k % 251 pattern from one reused piece of storage.
+fn upload_pattern(mut u: http_client.Upload, count: u64) -> bool waits {
+    let mut piece: Bytes = list.with_capacity(UPLOAD_PIECE)
+    let mut sent: u64 = 0
+    while sent < count {
+        list.clear(mut piece)
+        let stop = order.min(count, sent + UPLOAD_PIECE)
+        for k in sent .. stop {
+            list.push(mut piece, int.narrow(k % 251))
+        }
+        if let Error(_) = http_client.upload_write(mut u, piece) {
+            return false
+        }
+        sent = stop
+    }
+    true
+}
+
+fn upload_then_get(cl: http_client.Client, port: u16, end: u64) -> bool waits {
+    let mut u = result.unwrap(http_client.upload(cl, "PUT", fixture_url(port, "/big"), list.new(),
+        Some(UPLOAD_BYTES), end))
+    if !upload_pattern(mut u, UPLOAD_BYTES) {
+        return false
+    }
+    let stored = result.unwrap(http_client.upload_finish(take u))
+    let created = http_client.status(http_client.fetch_head(stored)) == 201
+    let receipt = body_of(take stored)
+    let after = body_of(result.unwrap(http_client.fetch(cl, get_request(port, "/after"), end)))
+    created && receipt == b"stored" && after == b"after"
+}
+
+// FE10. A streamed upload leaves its connection in the pool: the peer accepts once
+// for the PUT and the GET behind it, and receives every body byte. The uploader's
+// limit is a quarter of the body, so the body is never held whole.
+// expect: run fetch_upload_reuses_connection(network) = true
+fn fetch_upload_reuses_connection(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let (site, address) = bind_fixture(n)
+    let end = host.mono_ns(c) + 600000000000
+    let mut rows: List[UploadRow] = list.new()
+    list.push(mut rows, upload_row("PUT", "/big", reply(201, "", b"stored")))
+    list.push(mut rows, upload_row("GET", "/after", reply(200, "", b"after")))
+    let peer = task.spawn(tasks, bytes 131072, UploadPeer(listener: take site, clock: c,
+        deadline: end, rows: take rows), upload_peer)
+    let p = result.unwrap(http_client.pool(n, c, tasks, System, http_client.limits(1024)))
+    let cl = http_client.handle(p)
+    let within = bound bytes UPLOAD_BYTES / 4 {
+        upload_then_get(cl, address.port, end)
+    }
+    let (accepted, received) = result.unwrap(task.join(take peer))
+    result.unwrap(within) && accepted == 1 && received == UPLOAD_BYTES
+}
+
+// FE11. An upload abandoned mid-body closes its connection and frees its slot: at
+// conns_max 1 the next request is served, on a second connection.
+// expect: run fetch_upload_abandoned_closes(network) = true
+fn fetch_upload_abandoned_closes(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let (site, address) = bind_fixture(n)
+    let end = host.mono_ns(c) + 600000000000
+    let mut rows: List[UploadRow] = list.new()
+    list.push(mut rows, upload_row("PUT", "/big", reply(201, "", b"stored")))
+    list.push(mut rows, upload_row("GET", "/after", reply(200, "", b"after")))
+    let peer = task.spawn(tasks, bytes 131072, UploadPeer(listener: take site, clock: c,
+        deadline: end, rows: take rows), upload_peer)
+    let mut cfg = http_client.limits(1024)
+    cfg.conns_max = 1
+    let p = result.unwrap(http_client.pool(n, c, tasks, System, cfg))
+    let cl = http_client.handle(p)
+    let mut u = result.unwrap(http_client.upload(cl, "PUT", fixture_url(address.port, "/big"),
+        list.new(), Some(UPLOAD_BYTES), end))
+    let half = upload_pattern(mut u, UPLOAD_BYTES / 2)
+    {
+        let abandoned = take u
+    }
+    let after = body_of(result.unwrap(http_client.fetch(cl, get_request(address.port, "/after"),
+        end)))
+    let (accepted, _) = result.unwrap(task.join(take peer))
+    half && after == b"after" && accepted == 2
+}
+
+// FE12. A streamed body cannot be sent again, so a 307 to it is returned and not
+// followed, under a pool that follows redirects: the peer's next request is the
+// caller's GET, not a PUT to the redirect's target.
+// expect: run fetch_upload_redirect_returned(network) = true
+fn fetch_upload_redirect_returned(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let (site, address) = bind_fixture(n)
+    let end = host.mono_ns(c) + 600000000000
+    let mut rows: List[UploadRow] = list.new()
+    list.push(mut rows, upload_row("PUT", "/big", reply(307, "Location: /moved\r\n", b"")))
+    list.push(mut rows, upload_row("GET", "/after", reply(200, "", b"after")))
+    let peer = task.spawn(tasks, bytes 131072, UploadPeer(listener: take site, clock: c,
+        deadline: end, rows: take rows), upload_peer)
+    let p = result.unwrap(http_client.pool(n, c, tasks, System, http_client.limits(1024)))
+    let cl = http_client.handle(p)
+    let mut u = result.unwrap(http_client.upload(cl, "PUT", fixture_url(address.port, "/big"),
+        list.new(), Some(UPLOAD_PIECE), end))
+    let sent = upload_pattern(mut u, UPLOAD_PIECE)
+    let moved = result.unwrap(http_client.upload_finish(take u))
+    let returned = http_client.status(http_client.fetch_head(moved)) == 307 &&
+        http_client.fetch_url(moved) == fixture_url(address.port, "/big")
+    let _ = take moved
+    let after = body_of(result.unwrap(http_client.fetch(cl, get_request(address.port, "/after"),
+        end)))
+    let (accepted, _) = result.unwrap(task.join(take peer))
+    sent && returned && after == b"after" && accepted == 1
 }
 
 type RebindLink: send {

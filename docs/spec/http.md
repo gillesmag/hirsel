@@ -665,6 +665,14 @@ origin key, lease and connection wherever they travel. A fetch pays for its own 
 headers, reply channel, head copy and decoder. A parked connection leaves no charge on its
 handler.
 
+**Streamed bodies.** `upload` leases a connection for the URL's origin as a hop does, and
+sends the head of a request whose body is HTTP-17's `Fixed(n)` or `Chunked`. `upload_write`
+sends body bytes from the caller's storage and keeps none. `upload_finish` ends the body and
+returns the final response, which is coded, bounded, read and parked as a fetch's is. A
+streamed body is sent once: the response is returned whatever its status, a redirect
+included, and the retry rule below applies only until the first request byte leaves. An
+`Upload` owns its lease, so dropping it before `upload_finish` closes the connection.
+
 `endpoint(cl, base_url)` accepts an origin URL with path empty or slash and no query or
 fragment. Its sendable `Endpoint` is confined to that origin. `call` requires a target
 beginning with slash (`Url(Invalid(0))` otherwise). Follow redirects within the origin. A
@@ -1478,7 +1486,7 @@ and step accounting are computed from the run. Serving a built asset adds no fil
 | L3–L6, L11a | HTTP-1, HTTP-5–9 and HTTP-15 |
 | L-route, L-asset | HTTP-11 and HTTP-14 |
 | L7, L7r, L7o, L8, L9 | HTTP-10, HTTP-13 and §2 |
-| FE1–FE9 | HTTP-18 |
+| FE1–FE12 | HTTP-18 |
 | L10, L10j, L11–L14, L-op | B-2–7 and B-12 |
 | L15, L16, L9p | B-8, B-9, B-11 and §2 |
 | L17–L20, L19r, L20t, L21k, L21r, L-retire, L-claim | K-1–9 |

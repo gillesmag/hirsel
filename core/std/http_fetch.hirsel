@@ -871,6 +871,70 @@ pub fn fetch(cl: Client, req: http_client.Fetch, deadline_ns: u64) -> Result[Res
     run(cl, take first, req.method, req.headers, req.body, false, deadline_ns)
 }
 
+/// A request on a pooled connection whose head is sent and whose body the caller
+/// streams (HTTP-18). Dropping it closes the connection and frees its slot.
+pub opaque type Upload: send {
+    client: Client,
+    url: HopUrl,
+    lease: Lease,
+    offer: bool,
+    deadline: u64
+}
+
+// A refusal made before the operation sent anything says nothing about the server.
+fn upload_error(take e: http_client.Error, conn: http_client.Connection) -> http_client.FetchError {
+    match e {
+        InvalidRequest => Http(InvalidRequest),
+        State => Http(State),
+        _ => outcome_of(take e, conn),
+    }
+}
+
+/// Leases a connection for the URL's origin and sends the request head. `length` is the
+/// body's exact size, or None for a chunked body.
+pub fn upload(cl: Client, method: String, url: String, headers: List[http_client.Header],
+    length: Option[u64], deadline_ns: u64) -> Result[Upload, http_client.FetchError] waits {
+    let first = parse_url(string.from(url))?
+    let offer = automatic(cl, method, headers, false)
+    let body: http_client.RequestBody = match length {
+        Some(n) => Fixed(n),
+        None => Chunked,
+    }
+    let req = http_client.Request(method: string.from(method), target: string.from(first.target),
+        headers: hop_headers(headers, false, false, offer), body: take body)
+    let mut lease = checkout(cl, first.site, false, deadline_ns)?
+    if let Error(take e) = http_client.start(mut lease.conn, req, deadline_ns) {
+        let f = outcome_of(take e, lease.conn)
+        if !lease.reused || !retryable(f, lease.conn, method) {
+            return Error(take f)
+        }
+        lease = checkout(cl, first.site, true, deadline_ns)?
+        if let Error(take again) = http_client.start(mut lease.conn, req, deadline_ns) {
+            return Error(outcome_of(take again, lease.conn))
+        }
+    }
+    Ok(Upload(client: Client(ask: channel.sender(cl.ask), clock: cl.clock, limits: cl.limits),
+        url: take first, lease: take lease, offer, deadline: deadline_ns))
+}
+
+/// Sends the next body bytes from the caller's storage, as `http_client.write` does.
+pub fn upload_write(mut u: Upload, data: Bytes) -> Result[(), http_client.FetchError] waits {
+    if let Error(take e) = http_client.write(mut u.lease.conn, data) {
+        return Error(upload_error(take e, u.lease.conn))
+    }
+    Ok(())
+}
+
+/// Ends the body and returns the response to it, redirects included.
+pub fn upload_finish(take u: Upload) -> Result[Response, http_client.FetchError] waits {
+    let Upload(client: take cl, url: take url, lease: take held, offer, deadline) = take u
+    let mut lease = take held
+    if let Error(take e) = http_client.finish_request(mut lease.conn, 0xffffffffffffffff) {
+        return Error(upload_error(take e, lease.conn))
+    }
+    response(cl, take lease, take url, offer, deadline)
+}
+
 /// A handle confined to the origin of an origin-only URL.
 pub fn endpoint(cl: Client, base_url: String) -> Result[Endpoint, http_client.FetchError] {
     let u = parse_url(string.from(base_url))?

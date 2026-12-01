@@ -126,8 +126,9 @@ The normative rules are in
 
 `fetch` sends one request to an `http` or `https` URL. It takes a connection from a pool,
 follows redirects, decodes a gzip, deflate or zstd body, and returns the final response.
-It is built from the connection operations above, which stay the tool for streaming
-uploads, `Upgrade` and anything else `fetch` does not do.
+`upload` sends a request whose body the caller streams over the same pool. Both are built
+from the connection operations above, which stay the tool for `Upgrade` and anything else
+they do not do.
 
 ```
 pub type Redirects: key + send = Follow(u8) | Return
@@ -161,6 +162,10 @@ pub fn fetch_head(r: Response) -> View[ResponseHead] in r
 pub fn fetch_url(r: Response) -> View[String] in r
 pub fn fetch_coding(r: Response) -> Option[ContentCoding]
 pub fn fetch_read(mut r: Response, mut into: Bytes) -> Result[u64, FetchError] waits
+pub opaque type Upload: send
+pub fn upload(cl: Client, method: String, url: String, headers: List[Header], length: Option[u64], deadline_ns: u64) -> Result[Upload, FetchError] waits
+pub fn upload_write(mut u: Upload, data: Bytes) -> Result[(), FetchError] waits
+pub fn upload_finish(take u: Upload) -> Result[Response, FetchError] waits
 ```
 
 ```hirsel
@@ -222,6 +227,33 @@ decoded body. When it returns the end, the connection goes back to the pool if n
 was received past the body, and is closed otherwise. A response with no body bytes goes
 back before `fetch` returns. Dropping a `Response` before its end closes its connection
 and frees its slot at once, without waiting.
+
+**Streamed uploads.** `upload(cl, method, url, headers, length, deadline_ns)` takes a pooled
+connection for the URL's origin and sends the request head: `Content-Length: n` for
+`Some(n)`, chunked for `None`. `upload_write(mut u, data)` sends the next body bytes straight
+from `data`, so a body of any size needs only the storage the caller reads it into.
+`upload_finish(take u)` ends the body and returns the `Response`, read with `fetch_read` like
+any other and parked at its end.
+
+```hirsel
+fn put_file(cl: std.http_client.Client, url: String, mut source: HostFile, size: u64, deadline_ns: u64) -> Result[std.http_client.Response, std.http_client.FetchError] waits {
+    let mut u = std.http_client.upload(cl, "PUT", url, list.new(), Some(size), deadline_ns)?
+    let mut piece: Bytes = list.with_capacity(65536)
+    while result.unwrap(host.read(mut source, mut piece)) != 0 {
+        std.http_client.upload_write(mut u, piece)?
+        list.clear(mut piece)
+    }
+    std.http_client.upload_finish(take u)
+}
+```
+
+A streamed body cannot be sent again, so `upload` follows no redirect and retries nothing
+once a request byte has left: a redirect is returned as the response, with its `Location`
+field for the caller to act on. A `Some(n)` body takes exactly n bytes: a write past n is
+`Http(InvalidRequest)` and sends nothing, and `upload_finish` before n is
+`Http(InvalidRequest)` and closes the connection. Dropping an `Upload` closes its connection
+and frees its slot at once. The `Upload` holds one pool slot from `upload` until its
+response ends or is dropped. A failed write or finish is `Uncertain(e)`.
 
 - **Authority.** The pool's `n` needs a `Resolve` rule covering every host name a request
   and its redirects reach, and a `Connect` rule covering every address and port
