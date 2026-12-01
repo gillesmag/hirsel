@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import tempfile
 from case_progress import run_case
-from store_tests import place_fixture
+from store_tests import place_fixture, split_entry
 
 SCENARIOS = ('checkpoint', 'gap', 'oversize', 'schema', 'refusal', 'genesis', 'branches', 'migrate', 'install', 'read-only', 'window', 'index-build', 'catch-up',
              'publication-retain', 'publication-release')
@@ -146,8 +146,7 @@ def count_cuts(executable, scenario, engine, env):
 
 def entry_grants(manifest, entry, directory):
     """Read the selected crash entry's capability parameters from its input source."""
-    package_path, *modules, function = entry.split('/')
-    name, version = package_path.rsplit('@', 1)
+    name, version, modules, function = split_entry(entry)
     packages = json.loads(manifest.read_text())['packages']
     declaration = re.compile(rf'(?m)^\s*pub fn {re.escape(function)}\s*\(([^)]*)\)')
     texts = ((manifest.parent / source['file']).read_text() for package in packages

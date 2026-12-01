@@ -882,10 +882,10 @@ fn unavailable_identity(d: Dir, c: Clock, r: Random, tasks: Tasks, grow: bool, p
     }
 }
 
-fn deadline_disk_bytes(config: runner.PlaceConfig[(), Hd, ()]) -> u64 {
-    let plan = result.unwrap(store.planned(Directory, 18446744073709551615u64, config.sizes))
-    // Runner's 1 MiB keep and 1 MiB for the fixture.
-    result.unwrap(runner.operate_bytes(config)) + 2 * 1048576u64 + store.planned_bytes(plan)
+// Runner's price for a separately hosted Place (RUNNER-SPEC §12.1), which holds the
+// activation's n_place, and 1 MiB for the fixture.
+fn deadline_disk_bytes(config: runner.PlaceConfig[(), Hd, ()]) -> u64 waits {
+    result.unwrap(runner.operate_task_bytes(config)) + 1048576u64
 }
 
 fn freeze_until_stop(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: Net,

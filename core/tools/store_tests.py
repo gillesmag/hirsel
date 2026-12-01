@@ -112,10 +112,21 @@ def runner_manifest(root, work, name, runner=None, extra=(), crash=False):
     return out
 
 
+def split_entry(entry):
+    """Split `<package>@<version>/<module>.../<function>` into its parts. A
+    registry-qualified package name (`hirsel.ai/store_crash`) has slashes of its
+    own: the package ends at the segment carrying `@<version>`."""
+    segments = entry.split('/')
+    at = next(i for i, segment in enumerate(segments) if '@' in segment)
+    name, version = '/'.join(segments[:at + 1]).rsplit('@', 1)
+    *modules, function = segments[at + 1:]
+    return name, version, modules, function
+
+
 def place_fixture(work, corpus, entry, exports=None):
     """Materialize the law's chosen sources as a named workspace for a Place build."""
-    package_name, target = entry.split('@', 1)
-    _, module, function = target.split('/', 2)
+    package_name, _, modules, function = split_entry(entry)
+    module = '.'.join(modules)
     packages = corpus['packages']
     paths = {p['package']['name']: p['package']['name'].rsplit('/', 1)[-1]
              for p in packages if p['package']['name'] not in ('core', 'std')}

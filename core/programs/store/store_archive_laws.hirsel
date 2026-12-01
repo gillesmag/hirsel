@@ -761,8 +761,8 @@ fn archive_trace_run(d: Dir, sim: BucketSim, tasks: Tasks, c: Clock, r: Random, 
 // preceding base. The cut is a schema commit: its version is in no journal
 // frame, only in the cut's base. The archive must still publish that base.
 @test
-fn test_la1_step_inside_cut_publishes_base(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
-    (), Error] waits {
+fn test_la1_step_inside_cut_publishes_base(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
     let sim = df_complete_expired_sim(tasks, c, 30018)
     let outcome = la1_inside_cut_run(d, sim, tasks, r)
     let _ = bucket_sim_report(take sim)

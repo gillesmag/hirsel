@@ -35,7 +35,7 @@ from case_progress import run_case
 from std_native import ROOT, simulation_support
 from runner_rest import crash_part, no_jwt_at_rest, no_secret_at_rest
 from runner_host import BUCKET_HOST_LAWS, cold_wake_trigger, cutover_survives_host_loss, runner_idle_stop, unpinned, wait_ready, welcome_n_place
-from store_tests import crash_inputs, place_fixture, runner_inputs, runner_manifest as manifest
+from store_tests import crash_inputs, place_fixture, runner_inputs, runner_manifest as manifest, split_entry
 from store_crash_tests import checked, run_crashes
 
 
@@ -762,8 +762,7 @@ EVENT_LAWS = {*(f'runner@1/runner_calls/law_{name}' for name in COUNTS), 'runner
 
 def simulation_entry(inputs_path, definition, scratch, window):
     inputs = json.loads(inputs_path.read_text())
-    package, *modules, name = definition.split('/')
-    package_name, version = package.split('@')
+    package_name, version, modules, name = split_entry(definition)
     sources = next(p['sources'] for p in inputs['packages']
                    if p['package'] == {'name': package_name, 'version': version})
     pattern = re.compile(rf'^pub fn {re.escape(name)}\(([^)]*)\)\s*->\s*([a-zA-Z0-9_]+)\s+waits\s*{{', re.M)
