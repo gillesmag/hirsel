@@ -140,7 +140,7 @@ counterexample. Its standalone `Gen.show` prints `<generated>`.
 ```hirsel
 pub type Config {
     seed: u64, cases: u64, max_choices: u64, max_rejects: u64, max_shrinks: u64,
-    gen_steps: u64, case_steps: u64, case_bytes: u64,
+    gen_steps: u64, case_steps: u64, case_bytes: u64, edge_cases: u64,
     sim_seed: Option[u64], replay: Option[String]
 }
 pub fn config() -> Config
@@ -174,11 +174,20 @@ pub fn world_seed(sim: u64, index: u64) -> u64
 | `gen_steps` | 1,000,000 |
 | `case_steps` | 10,000,000 |
 | `case_bytes` | 262,144 |
+| `edge_cases` | 4 |
 | `sim_seed` | None |
 | `replay` | None |
 
 Case i draws from `std.rand.new(seed, i)`, so any case can be run alone. A first
 `word` in case 2 of seed 1 returns 0xc4f5a58656eef510.
+
+Boundary cases. The first `edge_cases` fresh cases of `search` and `check_tasks`
+reach type boundaries without chance. In case k, every `u64_in`, `i64_in` and `u8_any` draw
+records its boundary k mod 4: lo, hi, 0, then -1 (`u64_in` and `u8_any`
+repeat lo and hi; a range without 0 or -1 gives its origin). In case 0, each
+`list_of` continue flag records 0, so lists, bytes and strings have their minimum
+length. Other draws, and every replayed or shrunk tape, are unchanged. So a law
+that overflows at `i64` max fails in case 1.
 
 How each runner runs a case:
 

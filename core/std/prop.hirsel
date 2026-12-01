@@ -21,7 +21,8 @@ pub opaque type Source {
     invalid: bool,
     enumerating: bool,
     rendering: bool,
-    rendered: Option[String]
+    rendered: Option[String],
+    edge: Option[u64]
 }
 
 pub type Gen[T] {
@@ -49,7 +50,7 @@ fn source(seed: u64, index: u64, max_choices: u64, prefix: Option[List[u64]]) ->
     let replay_prefix: Option[List[u64]] = clone(prefix)
     Source(pcg: rand.new(seed, index), prefix: take replay_prefix, tape: list.new(),
         spans: list.new(), parent: None, max_choices, overrun: false, invalid: false,
-        enumerating: false, rendering: false, rendered: None)
+        enumerating: false, rendering: false, rendered: None, edge: None)
 }
 
 fn stop_enumeration(take reason: String) -> Never noalloc {
@@ -177,6 +178,22 @@ fn inclusive(mut s: Source, distance: u64) -> u64 {
     }
 }
 
+// `edges` holds the boundary choice for each edge case, cycling past four; outside the edge
+// cases, a fresh draw.
+fn edge_or_inclusive(mut s: Source, distance: u64, edges: Inline[u64, 4]) -> u64 {
+    if let Some(k) = s.edge {
+        if ready(mut s) {
+            let limit: u64 = if distance == 18446744073709551615 {
+                0
+            } else {
+                distance + 1
+            }
+            return record(mut s, edges[k % 4], limit)
+        }
+    }
+    inclusive(mut s, distance)
+}
+
 fn show_unsigned(value: u64, mut out: String) {
     string.push_u64(mut out, value)
 }
@@ -201,7 +218,7 @@ pub fn u64_in(lo: u64, hi: u64) -> Gen[u64] {
     assert(lo <= hi)
     let distance = hi - lo
     make(fn(mut s: Source) -> u64 {
-        lo + inclusive(mut s, distance)
+        lo + edge_or_inclusive(mut s, distance, [0, distance, 0, distance])
     }, show_unsigned)
 }
 
@@ -242,20 +259,52 @@ fn zigzag(index: u64, origin: u64, left: u64, right: u64) -> u64 {
     }
 }
 
+// The zigzag index of `rank`, inverting `zigzag`.
+fn zigzag_index(rank: u64, origin: u64, left: u64, right: u64) -> u64 {
+    let both = order.min(left, right)
+    if rank >= origin {
+        let step = rank - origin
+        if step == 0 {
+            0
+        } else if step <= both {
+            step * 2 - 1
+        } else {
+            step + both
+        }
+    } else {
+        let step = origin - rank
+        if step <= both {
+            step * 2
+        } else {
+            step + both
+        }
+    }
+}
+
 pub fn i64_in(lo: i64, hi: i64) -> Gen[i64] {
     assert(lo <= hi)
     let first = signed_rank(lo)
     let last = signed_rank(hi)
     let origin = order.max(first, order.min(SIGN_BIT, last))
+    let left = origin - first
+    let right = last - origin
+    // -1 when the range holds it, else the origin again.
+    let minus_one = if first < SIGN_BIT && SIGN_BIT - 1 <= last {
+        zigzag_index(SIGN_BIT - 1, origin, left, right)
+    } else {
+        0
+    }
+    let edges: Inline[u64, 4] =[zigzag_index(first, origin, left, right), zigzag_index(last,
+        origin, left, right), 0, minus_one]
     make(fn(mut s: Source) -> i64 {
-        let index = inclusive(mut s, last - first)
-        signed_value(zigzag(index, origin, origin - first, last - origin))
+        let index = edge_or_inclusive(mut s, last - first, edges)
+        signed_value(zigzag(index, origin, left, right))
     }, show_signed)
 }
 
 pub fn u8_any() -> Gen[u8] {
     make(fn(mut s: Source) -> u8 {
-        int.narrow(below(mut s, 256))
+        int.narrow(edge_or_inclusive(mut s, 255, [0, 255, 0, 255]))
     }, fn(value: u8, mut out: String) {
         string.push_u64(mut out, int.widen(value))
     })
@@ -338,6 +387,16 @@ fn show_close(mut s: Source, take text: String, close: String) {
     }
 }
 
+// A list's continue flag: false in the first edge case, so lists and strings start at `min`.
+fn more_elements(mut s: Source) -> bool {
+    if let Some(k) = s.edge {
+        if k == 0 && ready(mut s) {
+            return record(mut s, 0, 2) != 0
+        }
+    }
+    weighted(mut s, 7, 8)
+}
+
 pub fn list_of[T](take g: Gen[T], min: u64, max: u64) -> Gen[List[T]] {
     assert(min <= max)
     make(fn(mut s: Source) -> List[T] {
@@ -346,7 +405,7 @@ pub fn list_of[T](take g: Gen[T], min: u64, max: u64) -> Gen[List[T]] {
         show_open(s, mut text, "[")
         for i in 0u64 .. max {
             let element = span(mut s, 1, fn(mut src: Source) -> Option[T] {
-                if i >= min && !weighted(mut src, 7, 8) {
+                if i >= min && !more_elements(mut src) {
                     return None
                 }
                 if i != 0 {
@@ -525,13 +584,19 @@ pub type Config {
     gen_steps: u64,
     case_steps: u64,
     case_bytes: u64,
+    // The first edge_cases fresh cases draw type boundaries, not random choices. In case k,
+    // each integer generator records its boundary k mod 4: lo, hi, 0, then -1 (unsigned ones
+    // repeat lo and hi; a range without 0 or -1 gives its origin), and case 0 also ends each
+    // list at its minimum length. Replay and shrinking treat these choices like any other.
+    edge_cases: u64,
     sim_seed: Option[u64],
     replay: Option[String]
 }
 
 pub fn config() -> Config {
     Config(seed: 0, cases: 100, max_choices: 4096, max_rejects: 1000, max_shrinks: 1000,
-        gen_steps: 1000000, case_steps: 10000000, case_bytes: 262144, sim_seed: None, replay: None)
+        gen_steps: 1000000, case_steps: 10000000, case_bytes: 262144, edge_cases: 4, sim_seed:
+        None, replay: None)
 }
 
 /// Returns `cond`. The law observer counts true calls under `label`.
@@ -721,6 +786,13 @@ fn generate[T](cfg: Config, g: Gen[T], index: u64, prefix: Option[List[u64]]) ->
     let run = isolate(fn() -> Result[(T, Source), OutOfTime] {
         bound steps cfg.gen_steps {
             let mut s = source(cfg.seed, index, cfg.max_choices, prefix)
+            let fresh = match s.prefix {
+                Some(_) => false,
+                None => true,
+            }
+            if fresh && index < cfg.edge_cases {
+                s.edge = Some(index)
+            }
             let value = draw(mut s, g)
             (take value, take s)
         }
@@ -1696,7 +1768,7 @@ fn corpus_replay(input: String, active: Config, key: Corpus) -> (Config, Replay,
     let saved_tape = parse_token(corpus_field(input, mut at), max_choices)
     let bounds = string.from(corpus_field(input, mut at))
     (Config(seed, cases, max_choices, max_rejects, max_shrinks, gen_steps, case_steps, case_bytes,
-        sim_seed, replay: None), take saved_tape, take bounds)
+        edge_cases: active.edge_cases, sim_seed, replay: None), take saved_tape, take bounds)
 }
 
 fn consumed(s: Source, values: List[u64]) -> bool {
