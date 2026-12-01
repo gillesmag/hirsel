@@ -127,6 +127,8 @@ mod unix_race_tests;
 mod tasks_drop_tests;
 #[cfg(test)]
 mod tasks_tests;
+#[cfg(test)]
+mod timed_park_tests;
 
 #[cfg(test)]
 mod schedule_tests;

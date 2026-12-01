@@ -657,7 +657,7 @@ impl Scheduler {
                 } else {
                     // SAFETY: the serial dispatcher is about to park.
                     unsafe { release_idle(self, root) };
-                    std::thread::park_timeout(HostDeadline(deadline).remaining());
+                    crate::host::park::park(Some(deadline));
                     false
                 }
             }
@@ -669,7 +669,7 @@ impl Scheduler {
                 } else {
                     // SAFETY: the serial dispatcher is about to park.
                     unsafe { release_idle(self, root) };
-                    std::thread::park();
+                    crate::host::park::park(None);
                     false
                 }
             }

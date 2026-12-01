@@ -81,15 +81,9 @@ pub(in crate::tasks) unsafe fn wait_alone(
             .unwrap_or_else(|_| crate::run_stop::stop_static(b"HostPoll"));
             continue;
         }
-        match deadline {
-            Some(at) => {
-                let remaining = HostDeadline(at).remaining();
-                if remaining.is_zero() {
-                    return false;
-                }
-                std::thread::park_timeout(remaining);
-            }
-            None => std::thread::park(),
+        if deadline.is_some_and(HostDeadline::expired) {
+            return false;
         }
+        crate::host::park::park(deadline);
     }
 }

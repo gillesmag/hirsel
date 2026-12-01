@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 /// Scheduler timestamps use the maximal deadline when the host clock refuses a sample.
 #[inline(never)]
 pub fn monotonic_ns() -> u64 {
@@ -37,14 +35,9 @@ pub fn with_sample(at: u64, run: impl FnOnce()) {
 }
 
 /// Physical time for waiting on a host wake or releasing idle resources.
-/// A zero remainder denotes an already expired deadline.
-pub struct HostDeadline(pub u64);
+pub struct HostDeadline;
 
 impl HostDeadline {
-    pub fn remaining(self) -> Duration {
-        Duration::from_nanos(self.0.saturating_sub(monotonic_ns()))
-    }
-
     pub fn expired(at: u64) -> bool {
         monotonic_ns() >= at
     }

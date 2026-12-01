@@ -89,7 +89,7 @@ pub(crate) struct Extension {
 }
 
 struct ThreadWake {
-    worker: std::thread::Thread,
+    worker: Arc<crate::host::park::Parker>,
     poller: Option<Arc<hirsel_core_net::Poller>>,
 }
 
@@ -108,7 +108,7 @@ impl Extension {
     pub(super) fn for_thread() -> Box<Self> {
         let mut extension = Box::<Self>::default();
         extension.thread = Some(ThreadWake {
-            worker: std::thread::current(),
+            worker: crate::host::park::current(),
             poller: None,
         });
         extension

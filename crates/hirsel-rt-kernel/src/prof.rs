@@ -244,6 +244,8 @@ struct Shared {
     /// Workers publish their buffers at startup. Hooks access only TLS.
     new_threads: Mutex<Vec<Arc<Thread>>>,
     done: AtomicBool,
+    /// The drain waits here between passes; the run's end wakes it.
+    drain: crate::host::park::Parker,
 }
 
 /// Register before executing tasks. Nested schedulers reuse the same thread's
@@ -451,6 +453,7 @@ impl Run {
             live_memory,
             new_threads: Mutex::default(),
             done: AtomicBool::new(false),
+            drain: crate::host::park::Parker::new(),
         });
         let reader = shared.clone();
         let drain = thread::Builder::new()
@@ -479,7 +482,7 @@ impl Drop for Run {
         *RUN.lock().unwrap() = None;
         self.shared.done.store(true, Ordering::Release);
         let drain = self.drain.take().unwrap();
-        drain.thread().unpark();
+        self.shared.drain.unpark();
         match drain.join() {
             Ok(Ok(())) => {}
             Ok(Err(error)) => eprintln!("hirsel: cannot finish runtime profile: {error}"),
@@ -544,7 +547,8 @@ fn drain(shared: &Shared, mut output: impl Write, rss_ns: u64) -> io::Result<()>
                 last = Some(read);
             }
         }
-        thread::park_timeout(Duration::from_millis(1));
+        let pass = crate::tasks::clock::monotonic_ns().saturating_add(1_000_000);
+        shared.drain.park(Some(pass));
     }
 }
 

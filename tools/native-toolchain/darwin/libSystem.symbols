@@ -138,6 +138,10 @@ _nanosleep
 _open
 _openat
 _opendir
+# The runtime's one thread park (rt-kernel host::park) waits on its word here.
+_os_sync_wait_on_address
+_os_sync_wait_on_address_with_timeout
+_os_sync_wake_by_address_any
 _pause
 _perror
 _pipe
