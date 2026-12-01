@@ -248,11 +248,19 @@ fn cold_look[E: inert, R](r: Reader, s: Snapshot, env: E, body: fn(Tx, E) -> R, 
     }
 }
 
-fn fetch_many_look(r: Reader, s: Snapshot, rows: Table[u64, u64], batched: bool) -> Result[(u64,
-    List[Option[u64]]), Error] waits {
-    let (attempts, _, take found) = cold_look(r, s, (copy_env(rows), batched), fetch_many_body,
-        true)?
-    Ok((attempts, found?))
+const FETCH_MANY_STEPS: u64 = 100000000
+
+// One `run` of the body, and what it added to `Accounts.rerun_steps`.
+fn fetch_many_run(mut db: Db, rows: Table[u64, u64], batched: bool) -> Result[(u64, List[Option[
+    u64]]), Error] waits {
+    let before = accounts(db).rerun_steps
+    let Committed(done) = run(mut db, Some(FETCH_MANY_STEPS), (copy_env(rows), batched), fn(
+        mut tx: Tx, env: (Table[u64, u64], bool)) -> Result[List[Option[u64]], Error] {
+        fetch_many_body(tx, env)
+    })? else {
+        fail("fetch_many: the read commits")
+    }
+    Ok((accounts(db).rerun_steps - before, clone(done.value)))
 }
 
 @test
@@ -263,20 +271,15 @@ fn test_fetch_many_cold_keys_rerun_once(d: Dir, c: Clock, r: Random, tasks: Task
     let expected = fetch_many_expected(fetch_many_keys())
     let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
-    let s = snapshot(db)
-    let (single, one_by_one) = fetch_many_look(read_handle, s, rows, false)?
-    drop(take s)
-    let again = snapshot(db)
-    let (batched, together) = fetch_many_look(read_handle, again, rows, true)?
-    drop(take again)
-    drop(take read_handle)
+    let (single, one_by_one) = fetch_many_run(mut db, rows, false)?
+    let (batched, together) = fetch_many_run(mut db, rows, true)?
     if one_by_one != expected || together != one_by_one {
         fail("fetch_many: the rows are what fetch returns key by key")
     }
     // The sixteen keys sit in different Cold leaves, so fetch reruns for
-    // more than one of them; fetch_many reruns once for all.
-    if single < 3 || batched != 2 {
+    // more than one of them; fetch_many reruns once for all. Each attempt
+    // that did not decide the call adds its whole bound (§13.3).
+    if single < 2 * FETCH_MANY_STEPS || batched != FETCH_MANY_STEPS {
         fail("fetch_many: the Cold rows of one body cost one rerun")
     }
     // Staged edits in the same body: fetch_many still answers as fetch does.

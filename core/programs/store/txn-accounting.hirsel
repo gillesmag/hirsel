@@ -9,11 +9,13 @@ pub type AccountingState {
     ceiling: u64,
     tiered_reserve: u64,
     checkpointed: u64,
+    // Steps since open of call attempts that did not decide their call (§13.3).
+    rerun_steps: u64,
 }
 
 pub fn new_accounting(ceiling: u64) -> AccountingState {
     AccountingState(resident: 0, tiered: 0, page_resident: 0, changes: 0, settled: 0,
-        ceiling: ceiling, tiered_reserve: 0, checkpointed: 0)
+        ceiling: ceiling, tiered_reserve: 0, checkpointed: 0, rerun_steps: 0)
 }
 
 pub type CallStreamState {

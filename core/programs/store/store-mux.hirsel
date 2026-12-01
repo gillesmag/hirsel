@@ -173,10 +173,14 @@ fn drive_served(mut db: Db, take complete: Completion, plan: Plan, grant: CallRe
         }
         match retry_served_attempt(mut db, take state, take call, mut revoked)? {
             RetryNow(take retry) => {
+                count_rerun(mut db, Some(plan.s_e))
                 call = take retry
             },
-            ParkAt(id) => return Ok(Parked(Parked(id: id, completion: take complete, plan: plan,
-                grant: grant, at: ci.at))),
+            ParkAt(id) => {
+                count_rerun(mut db, Some(plan.s_e))
+                return Ok(Parked(Parked(id: id, completion: take complete, plan: plan, grant: grant,
+                    at: ci.at)))
+            },
             RefusedAttempt(problem) => {
                 let unchanged = pages.holder_next_node(db.holders)
                 return decide_served(mut db, take complete, Ok(DraftedCall(stage: Over(Refused(

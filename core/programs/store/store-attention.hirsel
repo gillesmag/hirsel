@@ -7,7 +7,8 @@ pub type Accounts {
     exact: bool,
     frames: u64,
     journal: u64,
-    resident: u64
+    resident: u64,
+    rerun_steps: u64
 }
 
 pub fn accounts(db: Db) -> Accounts {
@@ -28,7 +29,7 @@ pub fn accounts(db: Db) -> Accounts {
         logical: int.saturating_add(int.saturating_add(db.accounting.resident,
         db.accounting.tiered), db.call_streams.keyed_credit.padding), tiered: db.accounting.tiered,
         exact: !retaining(db) || db.accounting.changes == db.accounting.settled, frames: frames,
-        journal: journal, resident: resident)
+        journal: journal, resident: resident, rerun_steps: db.accounting.rerun_steps)
 }
 
 // A Memory store's page images, counted now over every head and pin. A walk

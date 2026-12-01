@@ -27,7 +27,7 @@ fn staged_until_decided[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64],
             // at the head it publishes (§13.3). A corrupt fold is the store
             // error path; a refused one refuses the call with its cause.
             Some(AttemptFold(_)) => match cut_install(mut db, NoHolderChange) {
-                Ok(_) => (),
+                Ok(_) => count_rerun(mut db, steps),
                 Error(Full(problem)) => return Ok(Over(Refused(problem))),
                 Error(take problem) => return Error(take problem),
             },
@@ -36,8 +36,17 @@ fn staged_until_decided[R, A](mut db: Db, i: u64, wall: u64, steps: Option[u64],
                 revoke_parked(mut db)
                 deliver_call_miss(db, pages.holder_heads(db.holders)[i].roots.collections,
                     pages.holder_bases(db.holders), state, mut pins, mut pending)?
+                count_rerun(mut db, steps)
             },
         }
+    }
+}
+
+// An attempt that did not decide its call adds its whole step bound, which
+// every rerun is given, to `Accounts.rerun_steps` (§13.3).
+fn count_rerun(mut db: Db, steps: Option[u64]) {
+    if let Some(given) = steps {
+        db.accounting.rerun_steps = int.saturating_add(db.accounting.rerun_steps, given)
     }
 }
 
