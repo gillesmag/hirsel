@@ -1,4 +1,3 @@
-
 pub fn main(source: Stdin, sink: Stdout) -> Result[(), Exit] waits {
     let mut input: Bytes = list.new()
     result.unwrap(std.io.read_all(source, mut input))
