@@ -343,6 +343,15 @@ rollback: the previous release is refused this store after activation: SE101 acc
 
 Old rows read `bonus` as 7 and are not rewritten. The `rollback:` line says whether the release you are replacing can still open the store afterwards: here it cannot, because it does not declare `bonus`. Read it before you activate. `store.plan_evolution` returns the same plan as a value.
 
+A stored table your schema no longer declares is refused as SE201 until the schema says what became of it. Write `store.former(mut d, "sessions")?` to delete the table and its rows, or `store.renamed(mut d, "accounts", "customers")?` above the `declare_table` of `"customers"` to keep the rows under the new name. Both look at the store, not at the release: on a store that never held the old name they do nothing, and after they have run they do nothing again, so the lines stay in the schema for as long as any store may still hold the old name. The rehearsal prints what they will do:
+
+```text
+drop table sessions: 41 rows deleted
+rename table accounts to customers
+```
+
+A schema that states a table as former and also declares it is refused as SE203, and a store that holds both names of a rename is refused as SE204 with nothing merged or deleted.
+
 ## 5. Task fan-out over channels and isolated units
 
 Tasks within a unit share nothing except values moved through `task.spawn`, channels, and

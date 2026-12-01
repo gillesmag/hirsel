@@ -78,7 +78,7 @@ fn operate_dry_run[G: send, H: shareable + inert + send, S: send](p: PlaceConfig
     let db = store.open(p.tasks, dir, p.clock, p.random, opening) ?=> |problem| Open(Store(problem))
     opening.settings.limits = Some(store.store_limits(db))
     let mut text = dry_run_sizes(opening)
-    let planned = store.plan_evolution(db, p.tasks, p.on_migrate, p.schema)
+    let planned = store.plan_evolution(db, p.tasks, None, p.schema)
     store.close(take db) ?=> |problem| Open(Store(problem))
     let plan = planned ?=> |problem| Open(Migrate(problem))
     // STORE-SPEC §1.2 "The evolution plan": each step, each refusal, then the

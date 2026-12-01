@@ -168,7 +168,7 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
     let n_place = 1048576u64
     let mut db = result.unwrap(store.open(tasks, dir, c, r, options))
     let (take old, _, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), true,
-        code.describe(generation_law_old), None, code.describe(trigger_law_schema), n_place, tasks))
+        code.describe(generation_law_old), code.describe(trigger_law_schema), n_place, tasks))
     let (_, take old_record) = result.unwrap(prepare_activation(old, n_place, list.new()))
     let installed = result.unwrap(activation_version(db))
     let store_id = store.identity_words(db)
@@ -197,7 +197,7 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
     let job: ManagedHead[TriggerContext, TriggerLawTables, ()] = ManagedHead(backing: disk_backing(
         dir), options: clone(options), follower_plan: None, selection: Current(installed),
         tasks: tasks, clock: c, random: r, head_registry: LocalRegistration(share_placing(made)),
-        publisher_registry: LocalRegistration(take made), settings: take settings, on_migrate: None,
+        publisher_registry: LocalRegistration(take made), settings: take settings,
         schema: code.describe(trigger_law_schema), n_place: n_place, n_publisher: 1048576u64,
         inbox: take inbox, finish_from: take finish_from, to: take to, drain: take drain,
         head_to: channel.sender(head_to), cut: result.unwrap(cut_activity()), triggering: None,
@@ -366,7 +366,7 @@ fn resident_head_runs_released_trigger(d: Dir, c: Clock, r: Random, tasks: Tasks
     let n_place = 1048576u64
     let mut db = result.unwrap(store.open(tasks, dir, c, r, options))
     let (take old, take h, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), false,
-        code.describe(fate_law_r1), None, code.describe(trigger_law_schema), n_place, tasks))
+        code.describe(fate_law_r1), code.describe(trigger_law_schema), n_place, tasks))
     let old_binding = result.unwrap(trigger_stamp(old, n_place))
     let (rows, _) = fate_law_setup(mut db, h.triggers, h, old, old_binding)
     let installed = result.unwrap(activation_version(db))
@@ -389,13 +389,14 @@ fn resident_head_runs_released_trigger(d: Dir, c: Clock, r: Random, tasks: Tasks
     let job = ManagedHead(backing: disk_backing(dir), options: clone(options), follower_plan: None,
         selection: Current(installed), tasks: tasks, clock: c, random: r,
         head_registry: LocalRegistration(share_placing(made)),
-        publisher_registry: LocalRegistration(take made), settings: take settings, on_migrate: None,
+        publisher_registry: LocalRegistration(take made), settings: take settings,
         schema: code.describe(trigger_law_schema), n_place: n_place, n_publisher: 1048576u64,
         inbox: take inbox, finish_from: take finish_from, to: take to, drain: take drain,
         head_to: channel.sender(head_to), cut: result.unwrap(cut_activity()), triggering: Some(
         trigger_law_config(fate_law_entries(true))), granting: take granting, idle: None,
         fields: standalone_fields(launch_env()), generations: Some(Generations(
-        staged: take staged_from, publisher: take reads_to)), publishing: Some(take reads_from), http: None)
+        staged: take staged_from, publisher: take reads_to)), publishing: Some(take reads_from),
+        http: None)
     let writer = store.writer_bytes(result.unwrap(store.writer_plan(Directory, options)))
     let allowance = writer + job.n_place + job.n_publisher + mint_bytes
     let server = task.spawn(tasks, bytes allowance, take job, head_ended)

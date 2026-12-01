@@ -258,7 +258,7 @@ fn ordinary_serving_keeps_no_incident(parent: Dir, c: Clock, r: Random, tasks: T
     incident_ordinary_requests(c, to, wire_port(channel.sender(answer)))
     let _ = take to
     let mail = result.unwrap(mailbox(4u64, RowsOnly))
-    result.unwrap(place_head(take first, code.describe(incident_ordinary_place), 65536u64, None,
+    result.unwrap(place_head(take first, code.describe(incident_ordinary_place), 65536u64,
         code.describe(incident_effects), take inbox, take mail, tasks, 1048576u64))
     let _ = take received
     options.settings.create = Some(false)

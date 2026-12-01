@@ -1,12 +1,3 @@
-fn migration_declaration(db: store.Db, tasks: Tasks, on_migrate: Option[StaticFn[fn(
-    mut store.Migration) -> Result[(), store.Error] waits]]) -> Result[store.Declare,
-    store.Error] waits {
-    match on_migrate {
-        Some(callback) => store.declare_migration(db, tasks, callback),
-        None => store.declare(db, Migrate),
-    }
-}
-
 fn open_place_schema[H: shareable + inert + send](mut db: store.Db, schema: StaticFn[fn(
     mut store.Declare) -> Result[H, store.Error]]) -> Result[H, store.Error] waits {
     let mut declaration = store.declare(db, Open)?
@@ -17,28 +8,25 @@ fn open_place_schema[H: shareable + inert + send](mut db: store.Db, schema: Stat
 
 fn head_prepare[G: send, H: shareable + inert + send](mut db: store.Db, selection: Selection,
     persistent: bool, place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
-    on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits]],
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]], n_place: u64,
     tasks: Tasks) -> Result[(Registry[G, H], H, Bytes), OpenError] waits {
     let registered = placed(place, n_place)
-    head_prepare_registered(mut db, selection, persistent, take registered, on_migrate, schema,
-        n_place, tasks, None)
+    head_prepare_registered(mut db, selection, persistent, take registered, schema, n_place, tasks,
+        None)
 }
 
 fn head_prepare_registered[G: send, H: shareable + inert + send](mut db: store.Db,
     selection: Selection, persistent: bool, take registration: Result[Registry[G, H],
-    RegisterError], on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(),
-    store.Error] waits]], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
-    n_place: u64, tasks: Tasks, take prepared: Option[(Bytes, ReleaseRecord)]) -> Result[(Registry[
-    G, H], H, Bytes), OpenError] waits {
+    RegisterError], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]], n_place: u64,
+    tasks: Tasks, take prepared: Option[(Bytes, ReleaseRecord)]) -> Result[(Registry[G, H], H,
+    Bytes), OpenError] waits {
     let launch = launch_env()
-    head_prepare_for(mut db, selection, persistent, take registration, on_migrate, schema, n_place,
-        tasks, take prepared, standalone_fields(launch), predecessor_bytes(launch))
+    head_prepare_for(mut db, selection, persistent, take registration, schema, n_place, tasks,
+        take prepared, standalone_fields(launch), predecessor_bytes(launch))
 }
 
 fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, selection: Selection,
-    persistent: bool, take registration: Result[Registry[G, H], RegisterError], on_migrate: Option[
-    StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits]], schema: StaticFn[fn(
+    persistent: bool, take registration: Result[Registry[G, H], RegisterError], schema: StaticFn[fn(
     mut store.Declare) -> Result[H, store.Error]], n_place: u64, tasks: Tasks,
     take prepared: Option[(Bytes, ReleaseRecord)], fields: ServingFields, predecessor: Option[
     Bytes]) -> Result[(Registry[G, H], H, Bytes), OpenError] waits {
@@ -54,7 +42,7 @@ fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, sele
         let expiry = allowed_reply_expiry(store.assess_replies(db, reply_declarations(
             reg.t.exported)) ?=> Store)?
         let h = if installing {
-            let mut declaration = migration_declaration(db, tasks, on_migrate) ?=> Migrate
+            let mut declaration = store.declare(db, Migrate) ?=> Migrate
             let made = match (code.callable(schema))(mut declaration) {
                 Ok(take made) => take made,
                 Error(take problem) => return Error(migrate_refused(declaration, take problem)),
@@ -153,7 +141,7 @@ fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, sele
         let ReleaseRecord(release: take release, ..) = take record
         return Ok((take reg, take h, take release))
     }
-    let mut declaration = migration_declaration(db, tasks, on_migrate) ?=> Migrate
+    let mut declaration = store.declare(db, Migrate) ?=> Migrate
     let h = match (code.callable(schema))(mut declaration) {
         Ok(take made) => take made,
         Error(take problem) => return Error(migrate_refused(declaration, take problem)),
@@ -249,7 +237,7 @@ fn push_undeclared_schema(mut line: String, name: String) {
     string.push(mut line, "undeclared table or index: ")
     string.push(mut line, name)
     string.push(mut line,
-        ". Declare it in schema, or remove it during an upgrade. For a table, call store.drop_named_table in on_migrate. For an index, omit it from its table's declaration.")
+        ". Declare it in schema, or remove it during an upgrade. For a table, write store.former in schema. For an index, omit it from its table's declaration.")
 }
 
 // A poisoned Store is closed without the test-build teardown verifier: the
@@ -409,7 +397,7 @@ fn operate_install[G: send, H: shareable + inert + send, S: send](placing: Placi
     take p: PlaceConfig[G, H, S], take options: store.Opening, selection: Selection,
     n_place: u64) -> Result[u64, StartError] waits {
     let PlaceConfig(backing: take backing, tasks: tasks, clock: clock, random: random,
-        on_migrate: on_migrate, schema: schema, ..) = take p
+        schema: schema, ..) = take p
     let persistent = persistent_backing(backing)
     let typed = match selection {
         InstallAt(_, _) => true,
@@ -436,7 +424,7 @@ fn operate_install[G: send, H: shareable + inert + send, S: send](placing: Placi
         }
     }
     let installed: Result[u64, StartError] = match head_prepare_registered(mut opened, selection,
-        persistent, instantiate(placing), on_migrate, schema, n_place, tasks, None) {
+        persistent, instantiate(placing), schema, n_place, tasks, None) {
         Ok(_) => if persistent {
             match activation_version(opened) {
                 Ok(version) => Ok(version),

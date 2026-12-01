@@ -233,12 +233,12 @@ fn keyed_delivery(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] w
     let cfg = runner.HttpPlaceConfig(backing: runner.memory_backing(),
         options: store.writer_opening(Memory, 67108864, store.default_settings()),
         selection: Reopen, place: code.describe(register), schema: code.describe(schema),
-        on_migrate: None, front: take session_front, raw: std.router.builder(), managed: list.new(),
-        http: take http, err: budget_log, relay: runner.RelayConfig(http_max: 2, sends_max: 2,
-        positions_max: 2, arg_max: 4096), grants: Some(take grants), triggers: Some(take triggers),
-        clock: c, tasks, random: r, n_place: 1048576, allowances: runner.HttpAllowances(
-        publisher_bytes: Some(8388608), server_bytes: Some(16777216), state_bytes: Some(2097152),
-        request_bytes: Some(65536), subscription_read_bytes: None, frame_bytes: Some(65536), stream_queue: Some(4)))
+        front: take session_front, raw: std.router.builder(), managed: list.new(), http: take http,
+        err: budget_log, relay: runner.RelayConfig(http_max: 2, sends_max: 2, positions_max: 2,
+        arg_max: 4096), grants: Some(take grants), triggers: Some(take triggers), clock: c, tasks,
+        random: r, n_place: 1048576, allowances: runner.HttpAllowances(publisher_bytes: Some(
+        8388608), server_bytes: Some(16777216), state_bytes: Some(2097152), request_bytes: Some(
+        65536), subscription_read_bytes: None, frame_bytes: Some(65536), stream_queue: Some(4)))
     let server = task.spawn(tasks, bytes 100663296, Server(cfg: take cfg, stop: take ending), serve)
     let denied = post(n, c, addr, b"denied", b"{\"value\":7}")
     let refused = post(n, c, addr, b"a", b"{\"value\":0}")

@@ -156,13 +156,12 @@ fn start_receiver(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, g: jwtbin
     let (err, _) = provide.stderr(bytes 0, None)
     let config = runner.HttpPlaceConfig(backing: runner.disk_backing(dir), options: take opening,
         selection: Reopen, place: code.describe(receiver_register), schema: code.describe(
-        receiver_schema), on_migrate: None, front: take session_front, raw: std.router.builder(),
-        managed: list.new(), http: take http, err, relay: runner.RelayConfig(http_max: 2,
-        sends_max: 2, positions_max: 2, arg_max: 262144), grants: Some(take grants), triggers: None,
-        clock: c, tasks, random: r, n_place: 4194304, allowances: runner.HttpAllowances(
-        publisher_bytes: Some(8388608), server_bytes: Some(25165824), state_bytes: Some(4194304),
-        request_bytes: Some(1048576), subscription_read_bytes: None, frame_bytes: Some(65536),
-        stream_queue: Some(4)))
+        receiver_schema), front: take session_front, raw: std.router.builder(), managed: list.new(),
+        http: take http, err, relay: runner.RelayConfig(http_max: 2, sends_max: 2, positions_max: 2,
+        arg_max: 262144), grants: Some(take grants), triggers: None, clock: c, tasks, random: r,
+        n_place: 4194304, allowances: runner.HttpAllowances(publisher_bytes: Some(8388608),
+        server_bytes: Some(25165824), state_bytes: Some(4194304), request_bytes: Some(1048576),
+        subscription_read_bytes: None, frame_bytes: Some(65536), stream_queue: Some(4)))
     let (stop, ending): (Sender[()], Receiver[()]) = channel.new(1)
     let head = task.spawn(tasks, bytes 134217728, ReceiverServer(config: take config,
         stop: take ending), serve)

@@ -49,9 +49,9 @@ fn local_config(supplied: local.Supplied, place_fn: StaticFn[fn(mut Calls) -> Re
     stop: runner.Stop) -> runner.PlaceConfig[(), Hd, ()] {
     runner.PlaceConfig(startup: None, backing: runner.memory_backing(),
         sizes: store.default_settings(), selection: Install(runner.fate.none()), place: place_fn,
-        n_place: N_PLACE, on_migrate: None, schema: schema_fn, session: local_wire(),
-        max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(
-        std.net.localhost(0u16)), net: supplied.net, tasks: supplied.tasks, clock: supplied.clock,
+        n_place: N_PLACE, schema: schema_fn, session: local_wire(), max_sessions: 1u64,
+        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(
+        0u16)), net: supplied.net, tasks: supplied.tasks, clock: supplied.clock,
         random: supplied.random, stop: stop, wire: Some(local_test_wire()), grants: Some(
         local_test_bind_grants()), triggers: None, idle: None, http: None)
 }
@@ -798,7 +798,7 @@ fn budget_schema(mut declaration: store.Declare) -> Result[(), store.Error] {
 fn serve_budget_config(take backing: runner.Backing, c: Clock, r: Random, tasks: Tasks, n: Net) ->
     runner.PlaceConfig[(), (), ()] {
     runner.PlaceConfig(startup: None, backing: take backing, sizes: store.default_settings(),
-        selection: Reopen, place: code.describe(budget_place), n_place: 262144u64, on_migrate: None,
+        selection: Reopen, place: code.describe(budget_place), n_place: 262144u64,
         schema: code.describe(budget_schema), session: local_wire(), max_sessions: 1u64,
         proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(
         0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64,

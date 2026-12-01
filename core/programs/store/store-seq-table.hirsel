@@ -54,18 +54,6 @@ fn seq_malformed() -> Error {
     failure_from_rep(pages.malformed(0))
 }
 
-fn existing_named_key(tree: pages.PageTree, name: String) -> Result[Bytes, Error] {
-    let ordinary = failure_result_from_rep(catalog.table_key(name))?
-    if let Some(_) = pages.get_page_row(tree, ordinary) {
-        return Ok(take ordinary)
-    }
-    let seq = failure_result_from_rep(catalog.named_key(SequencePrefix, name))?
-    if let Some(_) = pages.get_page_row(tree, seq) {
-        return Ok(take seq)
-    }
-    Error(Missing(failure_result_from_rep(catalog.named(name))?))
-}
-
 pub fn put_next[V](mut tx: Tx, t: SeqTable[V], v: V) -> Result[u64, Error] {
     let indexes = check_table_write(tx, t.rows)?
     let id = seq_next(tx, t.counter)?

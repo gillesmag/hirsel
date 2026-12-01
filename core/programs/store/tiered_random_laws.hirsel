@@ -175,8 +175,8 @@ fn random_reads_both(read_handle: Reader, s: Snapshot, rows: Table[u64, Bytes], 
 
 fn random_walk_root(d: Dir, db: Db, s: Snapshot, rows: Table[u64, Bytes], mut walk: CompactWalk) ->
     Result[(), Error] waits {
-    match page_layout.collection_slot(s.roots.collections.root, failure_result_from_rep(catalog.prefix(
-        rows.id))?) {
+    match page_layout.collection_slot(s.roots.collections.root, failure_result_from_rep(
+        catalog.prefix(rows.id))?) {
         Some((ColdPage(root), _)) => compact_walk_frame(d, db, root, mut walk),
         _ => fail("L69 random: a cut leaves every published root Cold"),
     }
@@ -294,8 +294,8 @@ fn random_tables(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan) -
     }
     let mut draw = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?
     let first = draw
-    failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, id, descriptor, Some(
-        arc.share(root)), tree.inline, first, mut draw)))?
+    failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, id, descriptor,
+        Some(arc.share(root)), tree.inline, first, mut draw)))?
     failure_result_from_rep(pages.page_result(page_layout.install_tiered_root(mut tree.root, id,
         HotPage(take root), mut draw)))?
     pages.set_head_collection(mut db.holders, 0u64, take tree)
@@ -574,12 +574,12 @@ fn random_refused_cut(mut db: Db) -> Result[Bytes, Error] waits {
     Ok(list.remove(mut published, final_seal))
 }
 
-fn random_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, take db: Db, renamed: bool,
+fn random_crash(d: Dir, c: Clock, r: Random, tasks: Tasks, take db: Db, relabelled: bool,
     options: OpenPlan) -> Result[Db, Error] waits {
     let mut crashing = take db
     let sealed = random_refused_cut(mut crashing)?
     close(take crashing)?
-    failure_result_from_rep(manifest.disk_write_synced(d, if renamed {
+    failure_result_from_rep(manifest.disk_write_synced(d, if relabelled {
         "MANIFEST"
     } else {
         "MANIFEST.tmp"
@@ -1010,14 +1010,14 @@ fn random_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, seed: u64, take tables:
             }
             history = None
             random_twin_release(mut twin)
-            let renamed = op == SWARM_CRASH_AFTER
+            let relabelled = op == SWARM_CRASH_AFTER
             let crashing = take db
-            db = random_crash(d, c, r, tasks, take crashing, renamed, clone(options))?
+            db = random_crash(d, c, r, tasks, take crashing, relabelled, clone(options))?
             crashes += 1
             // vopr probe rare
-            let _ = std.prop.sometimes("crash before the rename", !renamed)
+            let _ = std.prop.sometimes("crash before the rename", !relabelled)
             // vopr probe rare
-            let _ = std.prop.sometimes("crash after the rename", renamed)
+            let _ = std.prop.sometimes("crash after the rename", relabelled)
             let _ = checkpoint(mut db)?
             random_check(d, db, rows, Some(clone(marks)), model)?
         }

@@ -349,7 +349,8 @@ pub fn law_calls_held_head(c: Clock, tasks: Tasks, n: Net, r: Random) -> bool wa
     let db = result.unwrap(store.memory(c, r, store.writer_opening(Memory, 1074790400u64,
         store.default_settings())))
     let d = Drive(head: channel.sender(head), post: runner.share_post(post), clock: c, tasks: tasks,
-        net: n, sockets: HostSockets, random: r, token: clone(credential), accepted: None, birth: host.wall_ms(c))
+        net: n, sockets: HostSockets, random: r, token: clone(credential), accepted: None,
+        birth: host.wall_ms(c))
     let s0 = conn(d, 0u64)
     ask(s0, c, 0u64, 0u64, k_write(), u64_arg(1u64), 2000000u64)
     let a = frame(s0)
@@ -531,30 +532,21 @@ fn test_calls_runs_once(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(),
     }
 }
 
-fn migration_second_refuses(mut phase: store.Migration) -> Result[(), store.Error] {
-    let _ = store.list_collections(phase)?
-    let attempted = bound bytes 0u64 {
-        store.list_collections(phase)
-    }
-    match take attempted {
-        Ok(take outcome) => {
-            let _ = outcome?
-            Ok(())
-        },
-        Error(c) => Error(Full(Allocation(c))),
-    }
+fn schema_refuses_late(mut d: store.Declare) -> Result[Hd, store.Error] {
+    let _ = schema(mut d)?
+    Error(MigrationFault)
 }
 
-// L33. The migration's second operation refuses. Reopen the backing store: the
+// L33. The declaration fails after it staged the table. Reopen the backing store: the
 // version is 0 and the schema's table "data" is not in the recovered catalog.
 pub fn law_atomic_migration(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let options = disk_options()
     let db = result.unwrap(store.open(tasks, d, c, r, options))
     let (_, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(1)
     let mail = result.unwrap(runner.mailbox(1, RowsOnly))
-    let opened = runner.place_head(take db, code.describe(place), N_PLACE, Some(code.describe(
-        migration_second_refuses)), code.describe(schema), take inbox, take mail, tasks, 1048576)
-    if let Error(Migrate(Full(_))) = opened {} else {
+    let opened = runner.place_head(take db, code.describe(place), N_PLACE, code.describe(
+        schema_refuses_late), take inbox, take mail, tasks, 1048576)
+    if let Error(Migrate(MigrationFault)) = opened {} else {
         return false
     }
     let reopened = result.unwrap(store.open(tasks, d, c, r, options))
@@ -682,7 +674,7 @@ pub fn law_duplicate_own_reply(c: Clock, r: Random, tasks: Tasks) -> bool waits 
     let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
     let driving = task.spawn(tasks, bytes 1048576u64, NoteDriver(head: take head,
         birth: store.keyed_time(db)), drive_notes)
-    let ended = runner.place_head(take db, code.describe(note_place), N_PLACE, None, code.describe(
+    let ended = runner.place_head(take db, code.describe(note_place), N_PLACE, code.describe(
         note_schema), take inbox, take mail, tasks, 1048576u64)
     let drove = task.join(take driving)
     match (take ended, take drove) {

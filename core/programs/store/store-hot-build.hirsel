@@ -544,10 +544,10 @@ fn hot_build_migrate(mut db: Db, mut work: HotBuild, mut plan: SchemaPlan,
         list.push(mut removed, old_id)
     }
     for gone in removed {
-        let former = failure_result_from_rep(catalog.remove_store_collection(
+        let earlier = failure_result_from_rep(catalog.remove_store_collection(
             mut plan.schema.roots.collections, gone, mut ids))?
         if !plan.schema.retained {
-            plan.schema.live = int.saturating_sub(plan.schema.live, former)
+            plan.schema.live = int.saturating_sub(plan.schema.live, earlier)
         }
     }
     pages.set_next_node(mut db.holders, ids)
@@ -710,8 +710,8 @@ fn hot_memory_index(mut db: Db, mut plan: SchemaPlan, take job: transfer.Deferre
 fn same_edge(a: page_layout.Slot, b: page_layout.Slot) -> bool {
     match a {
         HotPage(x) => match b {
-            HotPage(y) => page_layout.stamp(page_layout.image_of(x)) == page_layout.stamp(page_layout.image_of(
-                y)),
+            HotPage(y) => page_layout.stamp(page_layout.image_of(x)) == page_layout.stamp(
+                page_layout.image_of(y)),
             ColdPage(_) => false,
         },
         ColdPage(x) => match b {
@@ -740,8 +740,9 @@ fn graft_collection(mut tree: pages.PageTree, from: Arc[page_layout.Page], key: 
     }
     let record = failure_result_from_rep(types.copied(descriptor))?
     match slot {
-        HotPage(child) => failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root,
-            key, record, Some(arc.share(child)), tree.inline, private_from, mut ids))),
+        HotPage(child) => failure_result_from_rep(pages.page_result(page_layout.insert(
+            mut tree.root, key, record, Some(arc.share(child)), tree.inline, private_from,
+            mut ids))),
         ColdPage(ptr) => {
             let stand_in = page_layout.empty(0, ptr.stamp, Collection)
             failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, key, record,

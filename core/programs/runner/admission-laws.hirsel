@@ -1240,7 +1240,7 @@ fn lifecycle_mixed_transport_storm(time: Clock, random: Random, tasks: Tasks, ne
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
     let work = task.spawn(tasks, bytes 201326592u64, (take head, post(mail), tasks, net, time,
         random), storm_drive)
-    result.unwrap(place_head(take db, code.describe(storm_place), HTTP_LAW_PLACE_BYTES, None,
+    result.unwrap(place_head(take db, code.describe(storm_place), HTTP_LAW_PLACE_BYTES,
         code.describe(http_law_schema), take inbox, take mail, tasks, 1048576u64))
     match task.join(take work) {
         Ok(()) => Ok(()),

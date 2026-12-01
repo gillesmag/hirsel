@@ -180,12 +180,11 @@ fn settings_for(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, take seed: 
     let options = triggers.law_options()
     runner.PlaceConfig(startup: None, backing: runner.disk_backing(dir), sizes: {
         clone(options.settings)
-    }, selection: Reopen, place: code.describe(place), n_place: 1048576u64, on_migrate: None,
-        schema: code.describe(law_schema), session: wire, max_sessions: 1u64, proxies: list.new(),
-        publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n,
-        tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 100u64),
-        wire: None, grants: Some(take trigger_config_grants), triggers: Some(take trigger_config),
-        idle: None, http: None)
+    }, selection: Reopen, place: code.describe(place), n_place: 1048576u64, schema: code.describe(
+        law_schema), session: wire, max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(
+        1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c,
+        random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 100u64), wire: None, grants: Some(
+        take trigger_config_grants), triggers: Some(take trigger_config), idle: None, http: None)
 }
 
 fn start_place(tasks: Tasks, take settings: runner.PlaceConfig[Grants, LawHandles, Control]) ->

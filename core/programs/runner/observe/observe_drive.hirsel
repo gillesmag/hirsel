@@ -95,8 +95,7 @@ fn connect(d: Drive, id: u64) -> Conn waits {
 
 fn connect_in(d: Drive, id: u64, q: u64) -> Conn waits {
     let (take wire, take session) = result.unwrap(ingress_fixture.pair(d.tasks, d.net, HostSockets,
-        d.clock,
-        d.random, d.head, d.post, code.describe(place), keys(), Some(clone(d.token)), q,
+        d.clock, d.random, d.head, d.post, code.describe(place), keys(), Some(clone(d.token)), q,
         2097152u64))
     Conn(id: id, clock: d.clock, out: d.out, wire: take wire, task: take session)
 }
@@ -259,7 +258,7 @@ pub fn run(out: Stdout, err: Stderr, clock: Clock, random: Random, tasks: Tasks,
         mix)
     let body = task.spawn(tasks, bytes 33554432u64, take input, drive)
     host.sleep_until(clock, host.mono_ns(clock) + 20000000u64)
-    let opened = runner.place_head(take db, code.describe(place), N_PLACE, None, code.describe(
+    let opened = runner.place_head(take db, code.describe(place), N_PLACE, code.describe(
         observe_fixture.schema), take inbox, take mail, tasks, 1048576u64)
     let driven = task.join(take body)
     match opened {
@@ -416,7 +415,7 @@ pub fn run_join(out: Stdout, err: Stderr, clock: Clock, random: Random, tasks: T
     let input = JoinDrive(drive: take d, scenario: scenario)
     let body = task.spawn(tasks, bytes 33554432u64, take input, drive_join)
     host.sleep_until(clock, host.mono_ns(clock) + 20000000u64)
-    let opened = runner.place_head(take db, code.describe(place), N_PLACE, None, code.describe(
+    let opened = runner.place_head(take db, code.describe(place), N_PLACE, code.describe(
         observe_fixture.schema), take inbox, take mail, tasks, 1048576u64)
     let driven = task.join(take body)
     task.cancel(mut holder)

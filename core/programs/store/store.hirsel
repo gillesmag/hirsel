@@ -1304,8 +1304,8 @@ fn migrate_build[K, V, K2, V2](source: pages.PageTree, take base: pages.Roots, m
     let mut new_rows: List[page_layout.Row] = list.new()
     loop {
         // Decode each source row from the page in place, with no owned copy.
-        let read = page_layout.cursor_read(mut original, scoped fn(key: Bytes, raw: Bytes) -> Result[(
-            K, V, u64), Error] {
+        let read = page_layout.cursor_read(mut original, scoped fn(key: Bytes, raw: Bytes) ->
+            Result[(K, V, u64), Error] {
             let decoded_key = failure_result_from_rep(catalog.decoded(std.codec.decode_key(from.key,
                 key)))?
             Ok((take decoded_key, row_value(from.readers, from.id, raw)?, list.len(raw)))
@@ -1345,10 +1345,10 @@ fn migrate_build[K, V, K2, V2](source: pages.PageTree, take base: pages.Roots, m
     let written = list.len(new_rows)
     failure_result_from_rep(catalog.bulk_store_collection(mut roots.collections, id, 1, new_rows,
         mut ids))?
-    let former = failure_result_from_rep(catalog.remove_store_collection(mut roots.collections,
+    let earlier = failure_result_from_rep(catalog.remove_store_collection(mut roots.collections,
         from.id, mut ids))?
     if !retained {
-        live_bytes = int.saturating_sub(live_bytes, former)
+        live_bytes = int.saturating_sub(live_bytes, earlier)
     }
     for old in olds {
         let charge = failure_result_from_rep(catalog.remove_store_collection(mut roots.collections,

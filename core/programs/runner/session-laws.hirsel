@@ -284,7 +284,8 @@ fn parked_share_blocks_head() -> bool {
         list.push(mut key, caller)
         let epoch = credit_join(mut book, take key, want, one_reply_bound(DEFAULT_REPLY_MAX))
         let (to, _): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
-        map.insert(mut owners, epoch, CreditOwner(state: new_credit_update(), wake: wire_port(take to)))
+        map.insert(mut owners, epoch, CreditOwner(state: new_credit_update(), wake: wire_port(
+            take to)))
         let _ = credit_publish_raises(mut book, owners, true)
     }
     let head = WindowWant(calls: 1u32, byte_count: int.widen(item_bytes), head_bytes: item_bytes)
@@ -470,8 +471,8 @@ fn reclaim_law_table(mut declarations: store.Declare) -> Result[store.Table[u64,
 
 fn reclaim_law_net(take job: (Served[NetOp], Clock)) -> () waits {
     let (take port, clock) = take job
-    let network = std.sim.net.new(std.sim.net.Config(queue_bytes: 4096u64,
-        fragment_bytes: 4096u64, latency_ns: 0u64))
+    let network = std.sim.net.new(std.sim.net.Config(queue_bytes: 4096u64, fragment_bytes: 4096u64,
+        latency_ns: 0u64))
     let mut plan = std.sim.world.plan(3704u64)
     let _ = std.sim.net.serve(network, mut plan, clock, take port)
 }
@@ -506,23 +507,22 @@ type ReclaimLawServe: send {
 // Both callers are sessions of one Front, served by the place's one session task
 // under a one-call window whose reclaim delay is the law's.
 fn reclaim_law_serve(take job: ReclaimLawServe) -> () waits {
-    let ReclaimLawServe(intake: take intake, tasks, clock: time, head: take head,
-        post: take pub_to, config: take config) = take job
-    let (take place, take _front_owner) = result.unwrap(start_wire_front(take intake, 2u64,
-        config, tasks, time))
+    let ReclaimLawServe(intake: take intake, tasks, clock: time, head: take head, post: take pub_to,
+        config: take config) = take job
+    let (take place, take _front_owner) = result.unwrap(start_wire_front(take intake, 2u64, config,
+        tasks, time))
     let random = provide.random(1u64)
     let make: scoped[view] fn() -> Service[WireSession[()]] = fn() -> Service[WireSession[()]] {
         wire_service_seed(random, no_wire(), head, time, tasks, config, string.new())
     }
-    let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(
-        serve_inbox_capacity(2u64))
+    let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(serve_inbox_capacity(
+        2u64))
     let transport = ServeTransport(listener: take place, config: clone(config),
         window: operator.Window(calls: 1u64, byte_count: RECLAIM_LAW_ITEM,
         reclaim_ns: RECLAIM_LAW_DELAY), tasks, clock: time, limit: 2u64, room_owner_bytes: 0u64,
         bind_owner_bytes: 0u64, proxies: list.new(), publisher: take pub_to, inbox: take inbox,
         to: take to, only: None)
-    let allocate = result.unwrap(wire_place_allocator(code.describe(reclaim_law_place),
-        1048576u64))
+    let allocate = result.unwrap(wire_place_allocator(code.describe(reclaim_law_place), 1048576u64))
     let _ = serve_sockets(take transport, None, make, take allocate, None, None)
 }
 
@@ -568,8 +568,8 @@ fn reclaim_law_connect(law: ReclaimLaw, source: Ip, seed: u64, keys: List[Bytes]
             fail("credit recovery expected the recovered entry")
         }
     }
-    ReclaimLawPeer(source, reader: Some(take input), writer: take output,
-        outgoing: take outgoing, caller: take caller, epoch, grant, birth)
+    ReclaimLawPeer(source, reader: Some(take input), writer: take output, outgoing: take outgoing,
+        caller: take caller, epoch, grant, birth)
 }
 
 fn reclaim_law_grant(grant: CallCredit, calls: u64) -> bool {
@@ -665,9 +665,9 @@ fn reclaim_law_drive(take job: ReclaimLawDrive) -> () waits {
     let network = task.spawn(tasks, bytes 1048576u64, (take port, time), reclaim_law_net)
     let (take listener, address) = result.unwrap(host.listen(link, Addr(ip: RECLAIM_LAW_SERVER,
         port: 0u16), 2u16))
-    let serving = task.spawn(tasks, bytes 12582912u64, ReclaimLawServe(
-        intake: ProvidedListener(take listener), tasks, clock: time, head: take head,
-        post: take pub_to, config: clone(config)), reclaim_law_serve)
+    let serving = task.spawn(tasks, bytes 12582912u64, ReclaimLawServe(intake: ProvidedListener(
+        take listener), tasks, clock: time, head: take head, post: take pub_to, config: clone(
+        config)), reclaim_law_serve)
     let law = ReclaimLaw(link, address, clock: time, config: clone(config))
     let mut a = reclaim_law_connect(law, V4(127, 0, 0, 2), 1u64, list.new())
     if a.epoch != 1u64 || !reclaim_law_grant(a.grant, 1u64) {
@@ -757,7 +757,7 @@ fn test_credit_recovery_two_caller(tasks: Tasks) -> Result[(), String] waits {
         let mail = result.unwrap(mailbox(16u64, RowsOnly))
         let drive = task.spawn(tasks, bytes 16777216u64, ReclaimLawDrive(tasks, clock,
             hand: take control, head: take head, publisher: post(mail), expires), reclaim_law_drive)
-        result.unwrap(place_head(take db, code.describe(reclaim_law_place), 1048576u64, None,
+        result.unwrap(place_head(take db, code.describe(reclaim_law_place), 1048576u64,
             code.describe(reclaim_law_table), take inbox, take mail, tasks, 1048576u64))
         match task.join(take drive) {
             Ok(()) => (),

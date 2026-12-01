@@ -26,8 +26,8 @@ fn operate_prepare[G: send, H: shareable + inert + send, S: send](take p: PlaceC
 fn prepare_placed[G: send, H: shareable + inert + send, S: send](take p: PlaceConfig[G, H, S],
     take options: store.Opening, n_place: u64, take attempt: Bytes, take image: Bytes,
     take fates: fate.Fates) -> Result[Ended, StartError] waits {
-    let PlaceConfig(backing: take backing, place: place, on_migrate: on_migrate, schema: schema,
-        clock: clock, tasks: tasks, triggers: take config, ..) = take p
+    let PlaceConfig(backing: take backing, place: place, schema: schema, clock: clock, tasks: tasks,
+        triggers: take config, ..) = take p
     let Disk(scratch, ..) = backing else {
         return Error(Missing("scratch"))
     }
@@ -37,7 +37,7 @@ fn prepare_placed[G: send, H: shareable + inert + send, S: send](take p: PlaceCo
     }
     let setup = PrepareConfig(scratch: scratch, options: take options, attempt: take attempt,
         image_digest: take image, clock: clock, tasks: tasks, n_place: n_place, place: place,
-        on_migrate: on_migrate, schema: schema, triggers: take entries, fates: take fates)
+        schema: schema, triggers: take entries, fates: take fates)
     match prepare_deploy(setup) {
         Ok(()) => Ok(Unstarted),
         Error(Open(take problem)) => Error(Open(take problem)),
@@ -59,7 +59,6 @@ pub type PrepareConfig[G: send, H: shareable + inert + send] {
     tasks: Tasks,
     n_place: u64,
     place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
-    on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits]],
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
     triggers: triggers.Entries,
     fates: fate.Fates
@@ -207,8 +206,8 @@ fn prepare_export[G: send, H: shareable + inert + send](p: PrepareConfig[G, H],
         (std.codec.key_of() : std.codec.Key[SessionId]), (std.codec.of() : std.codec.Codec[
         SessionDebt]), (std.codec.of_list() : std.codec.Codec[List[HookContract]])))?
     prepare_open_result(check_session_contract(session_contracts(registered), owed))?
-    let mut declaration = store.declare_export(source, p.tasks, p.on_migrate) ?=> |problem| Open(
-        Migrate(problem))
+    let mut declaration = store.declare_export(source, p.tasks, None) ?=> |problem| Open(Migrate(
+        problem))
     let handles = match (code.callable(p.schema))(mut declaration) {
         Ok(take made) => take made,
         Error(take problem) => return Error(Open(migrate_refused(declaration, take problem))),

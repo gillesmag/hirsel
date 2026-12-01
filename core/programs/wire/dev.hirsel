@@ -22,13 +22,12 @@ pub fn main(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, pro
         let configured: runner.PlaceConfig[(), (), ()] = runner.PlaceConfig(startup: None,
             backing: runner.disk_backing(d), sizes: store.default_settings(),
             selection: runner.launch_selection(a) ?=> Usage, place: code.describe(place),
-            n_place: 1048576u64, on_migrate: None, schema: code.describe(schema),
-            session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),
-            max_sessions: 2u64, proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Tcp(
-            std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: random,
-            stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
-            ingress_fixture.binding()), grants: Some(ingress_fixture.bind_grants()), triggers: None,
-            idle: None, http: None)
+            n_place: 1048576u64, schema: code.describe(schema), session: runner.wire_defaults(
+            65536u64, std.http_origin.native_origin()), max_sessions: 2u64, proxies: list.new(),
+            publisher_bytes: Some(8388608u64), listen: Tcp(std.net.localhost(0u16)), net: n,
+            tasks: tasks, clock: c, random: random, stop: runner.Stop(lag_ms: 0u64,
+            grace_ms: 1000u64), wire: Some(ingress_fixture.binding()), grants: Some(
+            ingress_fixture.bind_grants()), triggers: None, idle: None, http: None)
         Ok(take configured)
     }, scoped fn(take configured: runner.PlaceConfig[(), (), ()], take stop: Receiver[()]) ->
         Result[runner.Ended, runner.MainError] waits {

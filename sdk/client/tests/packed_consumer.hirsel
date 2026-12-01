@@ -126,7 +126,7 @@ fn payload(out: Stdout, clock: Clock, random: Random, tasks: Tasks) -> Result[()
     let mail = result.unwrap(runner.mailbox(8u64, RowsOnly))
     let job = task.spawn(tasks, bytes 1048576u64, Publisher(head: take head, post: runner.post(
         mail)), first_batch)
-    result.unwrap(runner.place_head(take db, code.describe(place), 1048576u64, None, code.describe(
+    result.unwrap(runner.place_head(take db, code.describe(place), 1048576u64, code.describe(
         schema), take inbox, take mail, tasks, 1048576u64))
     let batch = result.unwrap(task.join(take job))
     let reply = result.unwrap(packed_reply(()))

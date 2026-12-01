@@ -71,7 +71,6 @@ pub type HttpPlaceConfig[G: send, H: shareable + inert + send, S: send]: send {
     selection: Selection,
     place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
-    on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits]],
     front: std.http_front.Front,
     raw: std.router.Builder[HttpConnection[G, H]],
     managed: List[HttpHandlerRoute],
@@ -224,8 +223,8 @@ fn check_http_place_grant(store_bytes: u64, n_place: u64, n_publisher: u64, n_se
 }
 
 // Every read and stream slot, and one retiring session, can hold a view in the publisher.
-fn subscription_read_allowance(supplied: Option[u64], n_publisher: u64, reads: u64,
-    streams: u64) -> Result[u64, StartError] {
+fn subscription_read_allowance(supplied: Option[u64], n_publisher: u64, reads: u64, streams: u64) ->
+    Result[u64, StartError] {
     let holders = int.saturating_add(int.saturating_add(reads, streams), 1u64)
     let most = n_publisher / holders
     let n = match supplied {
@@ -233,12 +232,10 @@ fn subscription_read_allowance(supplied: Option[u64], n_publisher: u64, reads: u
         None => most,
     }
     if n < 1u64 {
-        return Error(Exceeds(Bound(name: "place.subscription_read_bytes",
-            value: 1u64, limit: n)))
+        return Error(Exceeds(Bound(name: "place.subscription_read_bytes", value: 1u64, limit: n)))
     }
     if n > most {
-        return Error(Exceeds(Bound(name: "place.subscription_read_bytes", value: n,
-            limit: most)))
+        return Error(Exceeds(Bound(name: "place.subscription_read_bytes", value: n, limit: most)))
     }
     Ok(n)
 }
@@ -261,9 +258,9 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
     take config: HttpPlaceConfig[G, H, S], take stop: HttpStopInput, settings: operator.BoundPlace,
     take activation: Registry[G, H]) -> Result[(), HttpPlaceError] waits {
     let HttpPlaceConfig(backing: take backing, options: take options, selection: take selection,
-        place, schema, on_migrate, front: take front, raw: take raw, managed: take managed,
-        http: take http, err, relay, grants: take grants, triggers: take triggering, clock, tasks,
-        random, n_place, allowances) = take config
+        place, schema, front: take front, raw: take raw, managed: take managed, http: take http,
+        err, relay, grants: take grants, triggers: take triggering, clock, tasks, random, n_place,
+        allowances) = take config
     let selected_funds = operator.http_allowances(settings, allowances) ?=> PlaceStart
     let funds = http_funding(selected_funds) ?=> PlaceStart
     let HttpFunding(publisher_bytes: n_publisher, server_bytes: n_server, state_bytes,
@@ -305,8 +302,8 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
         return Error(PlaceStart(Exceeds(Bound(name: "place.frame_bytes", value: frame_bytes,
             limit: n_publisher / frame_slots))))
     }
-    let read_bytes = subscription_read_allowance(subscription_read_bytes, n_publisher,
-        read_slots, stream_slots) ?=> PlaceStart
+    let read_bytes = subscription_read_allowance(subscription_read_bytes, n_publisher, read_slots,
+        stream_slots) ?=> PlaceStart
     let mail = mailbox(PUBLISHER_INBOX, publication_mode(activation)) ?=> |cap| PlaceStart(
         hosting_shortage(cap))
     let (take drive_config, take attempt) = match take triggering {
@@ -414,8 +411,7 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
         },
     }
     let prepared = prepare_http_place(mut owned, selection, persistent, n_place, take activation,
-        take prior, on_migrate, schema, tasks, take raw, take managed, mail.to, frame_bytes,
-        read_bytes, err,
+        take prior, schema, tasks, take raw, take managed, mail.to, frame_bytes, read_bytes, err,
         operator.http_policy(settings), managed_bound)
     let (take registered, take handles, take routes, take plans, take reads) = match take prepared {
         Ok(take value) => take value,
@@ -573,16 +569,15 @@ fn prior_http_activation(db: store.Db, selection: Selection) -> Result[Option[De
 
 fn prepare_http_place[G: send, H: shareable + inert + send](mut db: store.Db, selection: Selection,
     persistent: bool, n_place: u64, take activation: Registry[G, H], take previous: Option[
-    Describe], on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(),
-    store.Error] waits]], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
-    tasks: Tasks, take raw: std.router.Builder[HttpConnection[G, H]], take managed: List[
-    HttpHandlerRoute], pub_to: PublisherPost, frame_bytes: u64, read_bytes: u64, err: Stderr,
-    policy: operator.HttpPolicy,
-    managed_bound: u64) -> Result[(Registry[G, H], H, std.router.Router[HttpConnection[G, H]], Arc[
-    HttpRoutes], HttpReadAccess), HttpPlaceError] waits {
+    Describe], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]], tasks: Tasks,
+    take raw: std.router.Builder[HttpConnection[G, H]], take managed: List[HttpHandlerRoute],
+    pub_to: PublisherPost, frame_bytes: u64, read_bytes: u64, err: Stderr,
+    policy: operator.HttpPolicy, managed_bound: u64) -> Result[(Registry[G, H], H,
+    std.router.Router[HttpConnection[G, H]], Arc[HttpRoutes], HttpReadAccess),
+    HttpPlaceError] waits {
     let (take registered, take handles, _) = head_prepare_registered(mut db, selection, persistent,
-        Ok(take activation), on_migrate, schema, n_place, tasks,
-        None) ?=> |take problem| PlaceStart(Open(take problem))
+        Ok(take activation), schema, n_place, tasks, None) ?=> |take problem| PlaceStart(Open(
+        take problem))
     let mut reg = take registered
     let retired = http_retirements(db, reg) ?=> |take problem| PlaceStart(Open(take problem))
     let (take routes, take plans) = http_router_with_policy(reg, previous, take retired, take raw,
@@ -601,8 +596,8 @@ fn prepare_http_place[G: send, H: shareable + inert + send](mut db: store.Db, se
     for entry in entries {
         http_table_label(mut labels, entry.id, entry.name)
     }
-    let reads = http_read_labels(pub_to, take labels, frame_bytes, read_bytes, err,
-        store.identity(db))
+    let reads = http_read_labels(pub_to, take labels, frame_bytes, read_bytes, err, store.identity(
+        db))
     Ok((take reg, take handles, take routes, take plans, take reads))
 }
 

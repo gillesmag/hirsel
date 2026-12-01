@@ -34,9 +34,14 @@ runs it in one of three modes:
   rebuilds an index whose kind, key schema, payload schema or extractor/projection
   revision changed. It drops an index of a declared table that the declaration no
   longer names. A table the declaration no longer names makes the whole call
-  `Undeclared(name)`, unless the optional `on_migrate(mut m: store.Migration)`, which
-  runs first, dropped or renamed it. Every change is in one schema commit, so an
-  error leaves the old catalog and rows exactly as they were.
+  `Undeclared(name)`, unless the declaration states what became of it:
+  `store.former(mut d, name)` deletes a stored collection and its rows, and
+  `store.renamed(mut d, from, to)`, written above the declaration of `to`, gives the
+  stored `from` its new name and keeps its rows. Each acts only on a store that
+  holds the named collection, so the same `schema` runs on a fresh store and again
+  after it has run. Declaring a name that is also stated as former, or holding both
+  names of a rename, is refused. Every change is in one schema commit, so an error
+  leaves the old catalog and rows exactly as they were.
 - **`Open`** (an ordinary open, an offline read-only open). It only checks: a
   missing table or index is `Missing(name)`, a different key or payload schema is
   `Schema`, a different extractor or projection revision is `Changed(name)`, and a
@@ -241,17 +246,16 @@ written by each cut and restored by open and replay. A refusal for resident
 space first settles the account; a schema commit refuses on the
 conservative live figure. CALL frames name their branch.
 
-`migrate_table(mut m, from, to, f)` is a `Migration` operation, so it
-runs only in `on_migrate`, before `Migrate` mode's declaration. It rewrites every row of
+`migrate_table(mut m, from, to, f)` is a `Migration` operation, which only
+`store.declare_migration` makes; a Place has no call that reaches it. It rewrites every row of
 `from` through `f: fn(K, V) -> Result[Option[(K2, V2)], Capacity]` into the table `to`
 names, and the declaration that follows builds that table's indexes from the new rows.
 The rows take one new schema number, the source entry's `next`; numbers are never
 reused. A Capacity from `f` or an extractor, or a build past the ceiling, is `Full`;
 an oversized key is `Limit(Key)`; two rows with one new key, or a target name naming
 another live table, is `Exists`; a unique duplicate is `Conflict`. Each refusal changes
-nothing. A handle or pin older than the migrate is `Stale`. `drop_named_table(mut m, name)`
-and `rename_table(mut m, from, to)` are the other `Migration` operations; they are how
-a table leaves the declaration.
+nothing. A handle or pin older than the migrate is `Stale`. A table leaves the
+declaration by `store.former` or `store.renamed`.
 
 A cut waits for all previously sent frames to be synced before creating the
 successor segment whose HEADER binds their end. An empty journal, consecutive
@@ -274,7 +278,7 @@ The paged store uses packed pages, scoped views, and journaled forks:
 - **Per-collection roots.** `Roots` is `{collections, streams, catalog}`, where
   `collections` maps a table or index id to a `CollectionRoot` with its root
   `PagePtr`, exact row count and row charge, and the map leaf owns that root
-  page. `count` over a whole table is O(1) after the lookup. `drop_named_table` removes
+  page. `count` over a whole table is O(1) after the lookup. `store.former` removes
   the table's and its indexes' map entries in one schema commit.
 - **Keys.** Read sets, `Change`, `Resume`, covers and COMMIT ops carry the
   logical key (`id u32 BE ‖ encoded key`). Pages store only the suffix past the

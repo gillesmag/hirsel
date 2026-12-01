@@ -141,12 +141,12 @@ fn place_config(n: Net, web: Dir, c: Clock, random: Random, tasks: Tasks, listen
         mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)
     runner.PlaceConfig(startup: None, backing: runner.memory_backing(),
         sizes: store.default_settings(), selection: Current(0u64), place: code.describe(room),
-        n_place: 1048576u64, on_migrate: None, schema: code.describe(schema), session: session,
-        max_sessions: owners, proxies: list.new(), publisher_bytes: Some(4194304u64), listen: Tcp(
-        listen), net: n, tasks: tasks, clock: c, random: random, stop: runner.Stop(lag_ms: 1u64,
-        grace_ms: 1000u64), wire: Some(runner.wire(code.describe(bind_caller), 4096u64, 65536u64)),
-        grants: Some(runner.Grants(attempt: None, call: None, claim: None, bind: Some(
-        take minting))), triggers: None, idle: None, http: None)
+        n_place: 1048576u64, schema: code.describe(schema), session: session, max_sessions: owners,
+        proxies: list.new(), publisher_bytes: Some(4194304u64), listen: Tcp(listen), net: n,
+        tasks: tasks, clock: c, random: random, stop: runner.Stop(lag_ms: 1u64, grace_ms: 1000u64),
+        wire: Some(runner.wire(code.describe(bind_caller), 4096u64, 65536u64)), grants: Some(
+        runner.Grants(attempt: None, call: None, claim: None, bind: Some(take minting))),
+        triggers: None, idle: None, http: None)
 }
 
 // The relay-only plan (TURN-7): relay only to the media units' ports, from the TURN host.

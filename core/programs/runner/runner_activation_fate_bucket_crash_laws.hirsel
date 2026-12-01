@@ -93,7 +93,7 @@ fn fate_bucket_case(c: Clock, r: Random, tasks: Tasks, after: u64, applied: bool
         0, 0, 2), port: 8080u16)))
     let mut db = result.unwrap(fate_bucket_open(s, tasks, r, "spare.test", true))
     let (take reg1, take h, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), false,
-        code.describe(fate_law_r1), None, code.describe(trigger_law_schema), n_place, tasks))
+        code.describe(fate_law_r1), code.describe(trigger_law_schema), n_place, tasks))
     let t: triggers.Tables = clone(h.triggers)
     let r1 = result.unwrap(trigger_stamp(reg1, n_place))
     let r2 = {
@@ -110,7 +110,7 @@ fn fate_bucket_case(c: Clock, r: Random, tasks: Tasks, after: u64, applied: bool
     if let Ok(take opened) = fate_bucket_open(s, tasks, r, "s3.test", false) {
         let mut installing = take opened
         let installed = head_prepare(mut installing, Install(fate_crash_flags()), false,
-            code.describe(fate_law_r2), None, code.describe(trigger_law_schema), n_place, tasks)
+            code.describe(fate_law_r2), code.describe(trigger_law_schema), n_place, tasks)
         store.allow_unverified_teardown(mut installing)
         if let Ok(_) = installed {
             beyond = match store.close(take installing) {

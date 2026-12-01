@@ -34,7 +34,7 @@ fn law_bind_seq(mut d: Declare, name: String) -> Result[SeqTable[u64], Error] {
     finish_seq(mut d, take t)
 }
 
-fn law_seq_rename(mut m: Migration) -> Result[(), Error] {
+fn law_seq_listing(mut m: Migration) -> Result[(), Error] {
     let listed = list_collections(m)?
     if list.len(listed) != 1 || listed[0].name != "events" {
         fail("sequence listing exposed the wrong names")
@@ -42,16 +42,29 @@ fn law_seq_rename(mut m: Migration) -> Result[(), Error] {
     let SeqTable() = listed[0].kind else {
         fail("sequence listing lost its kind")
     }
-    rename_table(mut m, "events", "renamed")
+    Ok(())
 }
 
-fn law_seq_migration_names(mut m: Migration) -> Result[(), Error] {
-    if let Error(Exists(_)) = rename_table(mut m, "ordinary", "events") {} else {
+// A staged catalog that holds the sequence table `events` and the table `ordinary`.
+fn law_seq_both(db: Db) -> Result[SchemaPlan, Error] {
+    let mut both = declare(db, Migrate)?
+    let _ = law_bind_seq(mut both, "events")?
+    let t = declare_table(mut both, "ordinary", std.codec.key_u64(), std.codec.of_u64())?
+    let _ = finish(mut both, take t)?
+    let Declare(plan: take plan, ..) = take both
+    Ok(take plan)
+}
+
+fn law_seq_names(db: Db) -> Result[(), Error] {
+    let mut first = new_declaration(Migrate, declaration_base(db), law_seq_both(db)?, false)
+    if let Error(Exists(_)) = renamed(mut first, "ordinary", "events") {} else {
         fail("ordinary rename acquired a sequence name")
     }
-    if let Error(Exists(_)) = rename_table(mut m, "events", "ordinary") {} else {
+    let mut second = new_declaration(Migrate, declaration_base(db), law_seq_both(db)?, false)
+    if let Error(Exists(_)) = renamed(mut second, "events", "ordinary") {} else {
         fail("sequence rename acquired an ordinary name")
     }
+    let mut m = Migration(plan: law_seq_both(db)?)
     let key = std.codec.key_u64()
     let value = std.codec.of_u64()
     if let Error(Exists(_)) = migrate_table(mut m, "ordinary", key, value, "events", key, value,
@@ -63,10 +76,6 @@ fn law_seq_migration_names(mut m: Migration) -> Result[(), Error] {
         fail("generic migration rekeyed sequence rows")
     }
     Ok(())
-}
-
-fn law_seq_drop(mut m: Migration) -> Result[(), Error] {
-    drop_named_table(mut m, "renamed")
 }
 
 fn seq_incomplete(db: Db) -> Result[(), Error] {
@@ -152,20 +161,16 @@ fn test_seq_declaration_migration(c: Clock, tasks: Tasks) -> Result[(), Error] w
     if let Ok(_) = system_table(db, "events", std.codec.key_u64(), std.codec.of_u64()) {
         fail("ordinary system handle bound sequence rows")
     }
-    {
-        let mut both = declare(db, Migrate)?
-        let _ = law_bind_seq(mut both, "events")?
-        let t = declare_table(mut both, "ordinary", std.codec.key_u64(), std.codec.of_u64())?
-        let _ = finish(mut both, take t)?
-        let Declare(plan: take plan, ..) = take both
-        let mut migration = Migration(plan: take plan)
-        law_seq_migration_names(mut migration)?
-    }
-    run_migration(mut db, tasks, code.describe(law_seq_rename))?
+    law_seq_names(db)?
+    run_migration(mut db, tasks, code.describe(law_seq_listing))?
+    let mut moving = declare(db, Migrate)?
+    renamed(mut moving, "events", "relabelled")?
+    let _ = law_bind_seq(mut moving, "relabelled")?
+    let _ = seal(mut db, take moving)?
     let mut renamed_decl = declare(db, Open)?
-    let renamed = law_bind_seq(mut renamed_decl, "renamed")?
+    let relabelled = law_bind_seq(mut renamed_decl, "relabelled")?
     let _ = seal(mut db, take renamed_decl)?
-    if renamed.rows.id != original.rows.id || renamed.counter.id != original.counter.id {
+    if relabelled.rows.id != original.rows.id || relabelled.counter.id != original.counter.id {
         fail("rename changed sequence identities")
     }
     if let Error(Stale(_)) = seq_get(reader(db, 0)?, snapshot(db), original, 0) {} else {
@@ -174,14 +179,16 @@ fn test_seq_declaration_migration(c: Clock, tasks: Tasks) -> Result[(), Error] w
     if seq_get(reader(db, 0)?, historical, original, 0)? != None {
         fail("historical sequence changed")
     }
-    run_migration(mut db, tasks, code.describe(law_seq_drop))?
+    let mut dropping = declare(db, Migrate)?
+    former(mut dropping, "relabelled")?
+    let _ = seal(mut db, take dropping)?
     if page_row_count(snapshot(db).roots.catalog) != 0 || fence_level(db) != 2 {
         fail("drop lost fence or left a member")
     }
     let mut new_domain = declare(db, Migrate)?
-    let recreated = law_bind_seq(mut new_domain, "renamed")?
+    let recreated = law_bind_seq(mut new_domain, "relabelled")?
     let _ = seal(mut db, take new_domain)?
-    if recreated.rows.id <= renamed.counter.id {
+    if recreated.rows.id <= relabelled.counter.id {
         fail("recreation reused an identity")
     }
     Ok(())
@@ -212,7 +219,8 @@ fn test_seq_prepared_install(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     if fence_level(source.db) != 2 {
         fail("PREPARED reader lost its source fence")
     }
-    let mut dec = deploy_result(declare_export(source, tasks, Some(code.describe(law_seq_rename))))?
+    let mut dec = deploy_result(declare_export(source, tasks, None))?
+    deploy_result(renamed(mut dec, "events", "renamed"))?
     let _ = deploy_result(law_bind_seq(mut dec, "renamed"))?
     let _ = deploy_result(law_bind_seq(mut dec, "new"))?
     let staged = deploy_result(finish_export_declaration(source, take dec))?

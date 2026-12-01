@@ -923,16 +923,12 @@ fn l102_index_crash_read(d: Dir, c: Clock, r: Random, tasks: Tasks, required_new
     Ok(good)
 }
 
-fn l70_rename(mut phase: Migration) -> Result[(), Error] {
+fn l70_listing(mut phase: Migration) -> Result[(), Error] {
     let listed = list_collections(phase)?
     if list.len(listed) != 2 {
         fail("L70(c): list_collections on a Tiered store")
     }
-    rename_table(mut phase, "rows", "renamed")
-}
-
-fn l70_drop(mut phase: Migration) -> Result[(), Error] {
-    drop_named_table(mut phase, "renamed")
+    Ok(())
 }
 
 fn l70_noop(mut _phase: Migration) -> Result[(), Error] {
@@ -971,7 +967,10 @@ fn tiered_l70_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     }
     let mut db = open_funded(tasks, store_dir, c, r, hot_options(0)?)?
     let _ = hot_seed(mut db, 300)?
-    run_migration(mut db, tasks, code.describe(l70_rename))?
+    run_migration(mut db, tasks, code.describe(l70_listing))?
+    law_restate(mut db, fn(mut dec: Declare) -> Result[(), Error] {
+        renamed(mut dec, "rows", "renamed")
+    })?
     hot_rows(mut db, string.from("renamed"), 300)?
     let export_attempt = b"l70-export-lift!"
     let scratch_before = refusal_directory(scratch)
@@ -990,7 +989,9 @@ fn tiered_l70_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     close(take db)?
     let mut again = open_funded(tasks, store_dir, c, r, hot_options(0)?)?
     hot_rows(mut again, string.from("renamed"), 300)?
-    run_migration(mut again, tasks, code.describe(l70_drop))?
+    law_restate(mut again, fn(mut dec: Declare) -> Result[(), Error] {
+        former(mut dec, "renamed")
+    })?
     if let Ok(_) = table(mut again, "renamed", std.codec.key_u64(), std.codec.of_u64()) {
         fail("L70(c): the dropped Tiered table is still listed")
     }

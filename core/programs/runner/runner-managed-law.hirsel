@@ -28,7 +28,7 @@ fn managed_settings(dir: Dir, clock: Clock, random: Random, tasks: Tasks, net: N
         supplied_store.group_bytes = Some(1048576u64)
         supplied_store.group_commits = Some(2u32)
         take supplied_store
-    }, selection: Current(0u64), place: code.describe(place), n_place: N_PLACE, on_migrate: None,
+    }, selection: Current(0u64), place: code.describe(place), n_place: N_PLACE,
         schema: code.describe(schema), session: wire, max_sessions: 1u64, proxies: list.new(),
         publisher_bytes: Some(1048576u64), listen: Tcp(listen), net: net, tasks: tasks,
         clock: clock, random: random, stop: stop, wire: Some(ingress_fixture.binding()),

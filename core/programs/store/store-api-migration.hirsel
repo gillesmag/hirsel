@@ -10,12 +10,15 @@ pub type CollectionInfo: send {
 }
 
 pub fn list_collections(m: Migration) -> Result[List[CollectionInfo], Error] {
+    listed_collections(m.plan.schema.roots.catalog)
+}
+
+fn listed_collections(tree: pages.PageTree) -> Result[List[CollectionInfo], Error] {
     let mut collections: List[CollectionInfo] = list.new()
     let prefixes: Inline[catalog.CatalogPrefix, 2] =[NamedPrefix, SequencePrefix]
     for tag in prefixes {
         let previous_count = list.len(collections)
-        let mut rows = failure_result_from_rep(catalog.named_catalog(m.plan.schema.roots.catalog,
-            tag))?
+        let mut rows = failure_result_from_rep(catalog.named_catalog(tree, tag))?
         while let Some((take key, take raw)) = failure_result_from_rep(catalog.next_bytes(
             mut rows))? {
             let name = failure_result_from_rep(catalog.catalog_collection_name(key))?
@@ -194,7 +197,8 @@ pub type EvolutionStep: send = Resolves(String, u16, u64) | Creates(DeclaredColl
 
 pub type RefusalReason: codec + shareable + cross = FieldNotDeclared | FieldNotStored
     | VariantNotDeclared | VariantMoved | TypeChanged | KeyChanged | KindChanged
-    | CollectionNotDeclared | UniqueConflict(ConflictKeys)
+    | CollectionNotDeclared | UniqueConflict(ConflictKeys) | FormerDeclared | RenamedBoth
+    | RenamedLate
 
 // Why the declaration cannot activate on the stored data. `path` is the
 // field path of `std.codec.Mismatch`, empty for a refusal of the whole
@@ -222,6 +226,9 @@ pub fn refusal_code(reason: RefusalReason) -> String {
         KeyChanged => "SE106",
         CollectionNotDeclared => "SE201",
         KindChanged => "SE202",
+        FormerDeclared => "SE203",
+        RenamedBoth => "SE204",
+        RenamedLate => "SE205",
         UniqueConflict(_) => "SE301",
     }
 }
@@ -237,11 +244,14 @@ pub fn refusal_cause(reason: RefusalReason) -> String {
         KeyChanged => "the stored key schema differs from the declared key",
         CollectionNotDeclared => "a stored collection is not declared",
         KindChanged => "the stored collection is of another kind",
+        FormerDeclared => "a collection stated as former or renamed away is also declared",
+        RenamedBoth => "the old and the new name of a renamed collection are both stored",
+        RenamedLate => "the collection is declared above the `store.renamed` line that names it",
         UniqueConflict(_) => "two rows give one Unique key",
     }
 }
 
-// The change to the declaration or to `on_migrate` that lifts the refusal.
+// The change to the declaration that lifts the refusal.
 pub fn refusal_remedy(reason: RefusalReason) -> String {
     match reason {
         FieldNotDeclared =>
@@ -251,13 +261,18 @@ pub fn refusal_remedy(reason: RefusalReason) -> String {
             "keep the variant, or write `removed NAME(TYPES)` in its place with the stored types",
         VariantMoved =>
             "restore the stored variant order: append new variants last and write `removed` in place of a deleted one",
-        TypeChanged =>
-            "keep the stored type and add a field for the new one, or rewrite the rows with `migrate_table` in `on_migrate`",
-        KeyChanged => "rewrite the rows under the new key with `migrate_table` in `on_migrate`",
+        TypeChanged => "keep the stored type and add a field for the new one",
+        KeyChanged =>
+            "keep the stored key, or declare a collection under another name with the new key",
         CollectionNotDeclared =>
-            "declare the collection, or in `on_migrate` delete it with `drop_named_table`, rename it with `rename_table` or move its rows with `migrate_table`",
+            "declare the collection, or write `store.former(mut d, NAME)` to delete it and its rows, or `store.renamed(mut d, NAME, NEW)` above the declaration of the collection it became",
         KindChanged =>
-            "declare the collection under its stored kind, or delete it with `drop_named_table` in `on_migrate` first",
+            "declare the collection under its stored kind, or write `store.former(mut d, NAME)` and declare the new one under another name",
+        FormerDeclared =>
+            "remove the `store.former` or `store.renamed` line that names the collection, or declare the collection under another name",
+        RenamedBoth =>
+            "write `store.former(mut d, OLD)` in place of the `store.renamed` line to delete the old collection and its rows, or remove the line and declare both",
+        RenamedLate => "move the `store.renamed` line above the declaration of the collection",
         UniqueConflict(_) => "change one of the two rows, or declare the index `Many`",
     }
 }
@@ -347,7 +362,8 @@ pub fn rollback_line(verdict: Rollback) -> String {
 // refused for each listed reason.
 pub type Rollback: send = Opens | Depends(List[EvolutionRefusal]) | Refused(List[EvolutionRefusal])
 
-// `partial`: a `KeyChanged` or `KindChanged` refusal ended the declaration,
+// `partial`: a `KeyChanged`, `KindChanged`, `FormerDeclared`, `RenamedBoth`
+// or `RenamedLate` refusal ended the declaration,
 // so the collections declared after it are not classified. `failure`: an
 // error that is no refusal (a capacity, a fault, a repeated name).
 pub type EvolutionPlan {
@@ -421,6 +437,20 @@ fn mismatch_refusal(found: std.codec.Mismatch, collection: String, number: u16, 
     EvolutionRefusal(reason: take reason, collection: clone(collection), index: None, path: clone(
         found.path), schema: Some(number), rows: rows, stored: clone(found.stored), declared: clone(
         found.declared))
+}
+
+// A refusal of a `former` or `renamed` statement about `name`. It ends the
+// declaration. `id`: the stored collection the statement met, if any.
+fn refuse_statement(mut plan: SchemaPlan, take reason: RefusalReason, name: String, id: Option[
+    u32]) {
+    let rows = match id {
+        Some(held) => stored_rows(plan, held),
+        None => 0,
+    }
+    list.push(mut plan.evolution.refusals, EvolutionRefusal(reason: take reason, collection: clone(
+        name), index: None, path: string.new(), schema: None, rows: rows, stored: string.new(),
+        declared: string.new()))
+    plan.evolution.stopped = true
 }
 
 // A refusal of the whole collection that ends the declaration.

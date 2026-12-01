@@ -18,8 +18,8 @@ fn drained(take fresh: store.Db, tasks: Tasks, birth: u64) -> bool waits {
     let fresh_request = drain_send(to, "new", birth, 0u64, 42u64)
     let _ = take to
     let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
-    result.unwrap(runner.place_head(take db, code.describe(place), N_PLACE, None, code.describe(
-        schema), take from, take mail, tasks, 1048576u64))
+    result.unwrap(runner.place_head(take db, code.describe(place), N_PLACE, code.describe(schema),
+        take from, take mail, tasks, 1048576u64))
     let admitted = drain_answer(first, "held", birth, 0u64)
     let joined = drain_answer(join, "held", birth, 0u64)
     match (admitted, joined, drain_answer(fifo, "held", birth, 1u64), drain_answer(fresh_request,
@@ -146,11 +146,11 @@ fn fixture_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, wired:
     session.n_granted = 131072u64
     runner.PlaceConfig(startup: None, backing: runner.memory_backing(),
         sizes: store.default_settings(), selection: Current(0u64), place: code.describe(
-        fixture_place), n_place: N_PLACE, on_migrate: None, schema: code.describe(schema),
-        session: session, max_sessions: 2u64, proxies: list.new(), publisher_bytes: Some(
-        1048576u64), listen: Tcp(std.net.localhost(0u16)), net: net, tasks: tasks, clock: clock,
-        random: random, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: take wire,
-        grants: take grants, triggers: None, idle: None, http: None)
+        fixture_place), n_place: N_PLACE, schema: code.describe(schema), session: session,
+        max_sessions: 2u64, proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(
+        std.net.localhost(0u16)), net: net, tasks: tasks, clock: clock, random: random,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: take wire, grants: take grants,
+        triggers: None, idle: None, http: None)
 }
 
 // RUNNER-SPEC §12.3: a fixture's typed Callee names the key registration computes, a

@@ -341,7 +341,7 @@ fn exercise(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net) -
         backing: runner.disk_backing(dir), sizes: {
         clone(options.settings)
     }, selection: Current(0u64), place: code.describe(place), n_place: PLACE_BYTES,
-        on_migrate: None, schema: code.describe(schema), session: clone(wire), max_sessions: 1u64,
+        schema: code.describe(schema), session: clone(wire), max_sessions: 1u64,
         proxies: list.new(), publisher_bytes: Some(PLACE_BYTES), listen: Tcp(std.net.localhost(
         0u16)), net: net, tasks: tasks, clock: clock, random: random, stop: runner.Stop(
         lag_ms: 0u64, grace_ms: 1000u64), wire: None, grants: Some(take trigger_config_grants),

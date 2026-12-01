@@ -129,9 +129,9 @@ fn idle_settings(dir: Dir, virtual_time: Clock, random: Random, tasks: Tasks, ne
         supplied_store.group_commits = Some(2u32)
         take supplied_store
     }, selection: Current(0u64), place: code.describe(idle_place), n_place: N_PLACE,
-        on_migrate: None, schema: code.describe(ping_schema), session: wire, max_sessions: 1u64,
-        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(listen), net: network,
-        tasks: tasks, clock: virtual_time, random: random, stop: stop, wire: None, grants: Some(
+        schema: code.describe(ping_schema), session: wire, max_sessions: 1u64, proxies: list.new(),
+        publisher_bytes: Some(1048576u64), listen: Tcp(listen), net: network, tasks: tasks,
+        clock: virtual_time, random: random, stop: stop, wire: None, grants: Some(
         take config_grants), triggers: Some(take config), idle: Some(IDLE_MS), http: None)
 }
 

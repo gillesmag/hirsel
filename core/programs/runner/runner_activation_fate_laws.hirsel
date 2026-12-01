@@ -185,7 +185,7 @@ fn fate_law_unsettled(mut db: store.Db, t: triggers.Tables, rows: FateLawRows, f
     let version = store.version(store.snapshot(db))
     let activation = result.unwrap(current_description(db))
     let refused = head_prepare(mut db, Install(fate_law_flags(flags)), false, code.describe(
-        fate_law_r2), None, code.describe(trigger_law_schema), 1048576u64, tasks)
+        fate_law_r2), code.describe(trigger_law_schema), 1048576u64, tasks)
     let Error(Unsettled(take report)) = take refused else {
         fail("L70 (c): an unsettled install was not refused Unsettled")
     }
@@ -249,7 +249,7 @@ fn activation_settles_held(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     let n_place = 1048576u64
     let mut db = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
     let (take reg1, take h, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), false,
-        code.describe(fate_law_r1), None, code.describe(trigger_law_schema), n_place, tasks))
+        code.describe(fate_law_r1), code.describe(trigger_law_schema), n_place, tasks))
     let t: triggers.Tables = clone(h.triggers)
     let r1 = result.unwrap(trigger_stamp(reg1, n_place))
     let r2 = {
@@ -276,7 +276,7 @@ fn activation_settles_held(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
     let version = store.version(store.snapshot(db))
     let (take reg2, take h2, _) = result.unwrap(head_prepare(mut db, Install(fate_law_flags(
         fate_law_two(string.from("--hirsel-held=release"), take entry_flag))), false, code.describe(
-        fate_law_r2), None, code.describe(trigger_law_schema), n_place, tasks))
+        fate_law_r2), code.describe(trigger_law_schema), n_place, tasks))
     if store.version(store.snapshot(db)) != version + 1u64 {
         fail("L70 (a): the settle is not the activation's one commit")
     }
@@ -366,7 +366,7 @@ fn resident_install_settles_held_at_staged_binding(d: Dir, c: Clock, r: Random, 
     let mut db = result.unwrap(store.open(tasks, dir, c, r, options))
     let n_place = 1048576u64
     let (take old, take h, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), false,
-        code.describe(fate_law_r1), None, code.describe(trigger_law_schema), n_place, tasks))
+        code.describe(fate_law_r1), code.describe(trigger_law_schema), n_place, tasks))
     let old_binding = result.unwrap(trigger_stamp(old, n_place))
     let (rows, _) = fate_law_setup(mut db, h.triggers, h, old, old_binding)
     let before = fate_law_bytes(db, h.triggers, rows)
@@ -445,7 +445,7 @@ fn resident_install_releases_cold_held_run(d: Dir, c: Clock, r: Random, tasks: T
     let mut db = result.unwrap(store.open(tasks, dir, c, r, tiered_fixture_source(options)))
     let n_place = 1048576u64
     let (take old, take h, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), false,
-        code.describe(fate_law_r1), None, code.describe(trigger_law_schema), n_place, tasks))
+        code.describe(fate_law_r1), code.describe(trigger_law_schema), n_place, tasks))
     let old_binding = result.unwrap(trigger_stamp(old, n_place))
     let (rows, _) = fate_law_setup(mut db, h.triggers, h, old, old_binding)
     result.unwrap(store.set_residency(mut db, triggers.law_rows_collection(h.triggers), Tiered))

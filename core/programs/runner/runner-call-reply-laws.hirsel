@@ -464,7 +464,7 @@ fn reply_law_lower(mut reg: Registry[(), (store.Table[u64, u32], triggers.Tables
 fn reply_law_redeploy(mut rig: W3cRig, tasks: Tasks, mut wall: ClockHand) waits {
     let key = http_law_key(rig.head.r.t.exported[3])
     let Error(ReplyBoundOwed(stream_debt)) = head_prepare(mut rig.head.db, Install(fate.none()),
-        false, code.describe(reply_law_lower), None, code.describe(argument_schema), 16777216,
+        false, code.describe(reply_law_lower), code.describe(argument_schema), 16777216,
         tasks) else {
         fail("install ignored an outstanding stream reply")
     }
@@ -488,8 +488,7 @@ fn reply_law_redeploy(mut rig: W3cRig, tasks: Tasks, mut wall: ClockHand) waits 
     for age in[0u64, 100u64, 199u64] {
         clock.set_wall(mut wall, rig.t + age)
         let Error(ReplyBoundOwed(debt)) = head_prepare(mut rig.head.db, Install(fate.none()), false,
-            code.describe(reply_law_lower), None, code.describe(argument_schema), 16777216,
-            tasks) else {
+            code.describe(reply_law_lower), code.describe(argument_schema), 16777216, tasks) else {
             fail("install lowered the bound of an owed reply")
         }
         let expected = if age < 100 {
@@ -504,8 +503,7 @@ fn reply_law_redeploy(mut rig: W3cRig, tasks: Tasks, mut wall: ClockHand) waits 
     }
     clock.set_wall(mut wall, rig.t + 200)
     let (take installed, _, _) = result.unwrap(head_prepare(mut rig.head.db, Install(fate.none()),
-        false, code.describe(reply_law_lower), None, code.describe(argument_schema), 16777216,
-        tasks))
+        false, code.describe(reply_law_lower), code.describe(argument_schema), 16777216, tasks))
     if entry_reply_max(installed, key) != 300 {
         fail("lowered declaration missing")
     }

@@ -1072,8 +1072,12 @@ N, wrote M`, `drop table T: R rows deleted` and `rename table T to U`. Each refu
 remedy: REMEDY`. The codes are SE101 (a stored field is not declared), SE102 (a declared
 field is not stored and has no default), SE103 (a stored variant is not declared), SE104
 (a variant moved), SE105 (a type changed), SE106 (the key changed), SE201 (a stored
-collection is not declared), SE202 (a collection changed kind) and SE301 (two rows give
-one Unique key). The last line is the rollback verdict: `rollback: the previous release
+collection is not declared), SE202 (a collection changed kind), SE203 (a collection
+stated as former or renamed away is also declared), SE204 (the old and the new name of a
+renamed collection are both stored), SE205 (a collection is declared above the
+`store.renamed` line that names it) and SE301 (two rows give one Unique key). A `drop
+table` or `rename table` line comes only from a `store.former` or `store.renamed` line in
+`schema` that found its collection in this store; one that finds nothing prints nothing. The last line is the rollback verdict: `rollback: the previous release
 opens this store after activation`, the same with `only if it declares a default for
 each of: …`, or `rollback: the previous release is refused this store after activation:
 …`. A plan with a refusal exits 1, and stderr carries `migration refused: ` and the first

@@ -15,12 +15,9 @@ fn declaration_law_missing(mut d: store.Declare) -> Result[DeclarationLawHandle,
     store.finish(mut d, take t)
 }
 
-fn declaration_law_migrate(mut m: store.Migration) -> Result[(), store.Error] {
-    Error(MigrationFault)
-}
-
-fn declaration_law_drop(mut m: store.Migration) -> Result[(), store.Error] {
-    store.drop_named_table(mut m, "data")
+fn declaration_law_replaced(mut d: store.Declare) -> Result[DeclarationLawHandle, store.Error] {
+    store.former(mut d, "data")?
+    declaration_law_missing(mut d)
 }
 
 @test
@@ -32,7 +29,7 @@ fn test_declaration_open(parent: Dir, clock: Clock, random: Random, tasks: Tasks
     let mut db = result.unwrap(store.open(tasks, directory, clock, random, options))
     let place = code.describe(declaration_law_place)
     let schema = code.describe(declaration_law_schema)
-    let install = head_prepare(mut db, Install(fate.none()), false, place, None, schema, 1048576u64,
+    let install = head_prepare(mut db, Install(fate.none()), false, place, schema, 1048576u64,
         tasks)
     if let Error(take problem) = take install {
         return Error(start_text(Open(take problem)))
@@ -41,12 +38,11 @@ fn test_declaration_open(parent: Dir, clock: Clock, random: Random, tasks: Tasks
     if version != 1u64 {
         return Error("genesis did not publish one activation commit")
     }
-    let reopen = head_prepare(mut db, Current(version), false, place, Some(code.describe(
-        declaration_law_migrate)), schema, 1048576u64, tasks)
+    let reopen = head_prepare(mut db, Current(version), false, place, schema, 1048576u64, tasks)
     if let Error(take problem) = take reopen {
         return Error(start_text(Open(take problem)))
     }
-    let failed_open = head_prepare(mut db, Current(version), false, place, None, code.describe(
+    let failed_open = head_prepare(mut db, Current(version), false, place, code.describe(
         declaration_law_missing), 1048576u64, tasks)
     if let Error(Store(Missing(name))) = failed_open {
         if name != "other" {
@@ -55,15 +51,15 @@ fn test_declaration_open(parent: Dir, clock: Clock, random: Random, tasks: Tasks
     } else {
         return Error("ordinary open changed the catalog or accepted a missing declaration")
     }
-    let failed_install = head_prepare(mut db, Install(fate.none()), false, place, None,
-        code.describe(declaration_law_missing), 1048576u64, tasks)
+    let failed_install = head_prepare(mut db, Install(fate.none()), false, place, code.describe(
+        declaration_law_missing), 1048576u64, tasks)
     if let Error(Refused(take found)) = take failed_install {
         if list.len(found) != 1 || found[0].collection != "data" {
             return Error("install reported the wrong undeclared table")
         }
         let message = start_text(Open(Refused(take found)))
         if message !=
-            "place: migration refused: SE201 data: a stored collection is not declared (0 rows); remedy: declare the collection, or in `on_migrate` delete it with `drop_named_table`, rename it with `rename_table` or move its rows with `migrate_table`" {
+            "place: migration refused: SE201 data: a stored collection is not declared (0 rows); remedy: declare the collection, or write `store.former(mut d, NAME)` to delete it and its rows, or `store.renamed(mut d, NAME, NEW)` above the declaration of the collection it became" {
             return Error(take message)
         }
     } else {
@@ -72,11 +68,9 @@ fn test_declaration_open(parent: Dir, clock: Clock, random: Random, tasks: Tasks
     if store.version(store.snapshot(db)) != version {
         return Error("a reopen or refusal published a commit")
     }
-    let migration: Option[StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits]] =
-        Some(code.describe(declaration_law_drop))
-    let target = code.describe(declaration_law_missing)
-    let upgraded = head_prepare(mut db, Install(fate.none()), false, place, migration, target,
-        1048576u64, tasks)
+    let target = code.describe(declaration_law_replaced)
+    let upgraded = head_prepare(mut db, Install(fate.none()), false, place, target, 1048576u64,
+        tasks)
     if let Error(take problem) = take upgraded {
         return Error(start_text(Open(take problem)))
     }
@@ -84,8 +78,7 @@ fn test_declaration_open(parent: Dir, clock: Clock, random: Random, tasks: Tasks
     if next != version + 1u64 {
         return Error("drop and activation did not publish in one commit")
     }
-    let reopened = head_prepare(mut db, Current(next), false, place, migration, target, 1048576u64,
-        tasks)
+    let reopened = head_prepare(mut db, Current(next), false, place, target, 1048576u64, tasks)
     if let Error(take problem) = take reopened {
         return Error(start_text(Open(take problem)))
     }

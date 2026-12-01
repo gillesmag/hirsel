@@ -15,7 +15,10 @@ pub opaque type Declare {
     verifying: Option[List[String]],
     projector_names: Map[String, ()],
     // The projectors `projector` registered; `seal` hands them to the Db.
-    projectors: List[DeclaredProjector]
+    projectors: List[DeclaredProjector],
+    // The names `former` and `renamed` stated as gone (§1.2 "Former and
+    // renamed collections"). None of them can be declared.
+    gone: List[String]
 }
 
 pub opaque type TableDecl[K, V] {
@@ -44,7 +47,7 @@ fn new_declaration(mode: Mode, base: catalog.DeclarationBase, take plan: SchemaP
     versioned: bool) -> Declare {
     Declare(mode: mode, inner: catalog.declaration_state(base), plan: take plan, tables: map.new(),
         indexes: map.new(), failed: false, conflict: None, versioned: versioned, verifying: None,
-        projector_names: map.new(), projectors: list.new())
+        projector_names: map.new(), projectors: list.new(), gone: list.new())
 }
 
 fn declare_projector_name(mut d: Declare, name: String) -> Result[(), Error] {
@@ -294,6 +297,7 @@ fn declare_named_table[K, V](mut d: Declare, name: String, take key: std.codec.K
         return Error(MigrationFault)
     }
     d.failed = true
+    refuse_gone(mut d, name)?
     check_declaration_kind(d, name, tag)?
     let lookup_key = failure_result_from_rep(catalog.named_key(tag, name))?
     let wanted: catalog.CatalogKind = if tag == SequencePrefix {
@@ -745,11 +749,11 @@ pub fn seal(mut db: Db, take d: Declare) -> Result[Ticket, Error] waits {
         // The publish registers the declaration's bindings into an empty
         // registry after any hot Tiered index build has read its extractor
         // from them (§13.10a).
-        let former = indexes.take_registry(mut db.indexes)
+        let earlier = indexes.take_registry(mut db.indexes)
         let committed = match publish_schema_plan(mut db, take proposal) {
             Ok(sealed) => sealed,
             Error(take problem) => {
-                indexes.restore_registry(mut db.indexes, take former)
+                indexes.restore_registry(mut db.indexes, take earlier)
                 return Error(take problem)
             },
         }
@@ -790,42 +794,145 @@ pub fn migrate_table[K, V, K2, V2](mut m: Migration, from: String, take from_key
     stage_migrate(mut m.plan, take prior, to, to_key, to_value, convert)
 }
 
-pub fn drop_named_table(mut m: Migration, name: String) -> Result[(), Error] {
-    failure_result_from_rep(catalog.declaration_name(name))?
-    let key = existing_named_key(m.plan.schema.roots.catalog, name)?
-    let record = catalog_entry_in(m.plan.schema.roots.catalog, key)?
-    stage_drop_table_key(mut m.plan, key, record.id)
+// The stored collection `name`, table, sequence table, Cell or Log: its
+// catalog key and id.
+fn stored_collection(d: Declare, name: String) -> Result[Option[(Bytes, u32)], Error] {
+    let ordinary = failure_result_from_rep(catalog.table_key(name))?
+    if let Some(raw) = pages.get_page_row(d.plan.schema.roots.catalog, ordinary) {
+        let id: u32 = int.truncate(format.read_le(raw, 1, 4))
+        return Ok(Some((take ordinary, id)))
+    }
+    let seq = failure_result_from_rep(catalog.named_key(SequencePrefix, name))?
+    if let Some(raw) = pages.get_page_row(d.plan.schema.roots.catalog, seq) {
+        let id: u32 = int.truncate(format.read_le(raw, 1, 4))
+        return Ok(Some((take seq, id)))
+    }
+    Ok(None)
 }
 
-pub fn rename_table(mut m: Migration, from: String, to: String) -> Result[(), Error] {
+fn stated_gone(d: Declare, name: String) -> bool {
+    for held in d.gone {
+        if held == name {
+            return true
+        }
+    }
+    false
+}
+
+// A declaration of a name that `former` or `renamed` stated as gone.
+fn refuse_gone(mut d: Declare, name: String) -> Result[(), Error] {
+    if !stated_gone(d, name) {
+        return Ok(())
+    }
+    refuse_statement(mut d.plan, FormerDeclared, name, None)
+    Error(Exists(failure_result_from_rep(catalog.named(name))?))
+}
+
+/// States that the collection `name` is gone (§1.2 "Former and renamed
+/// collections"). In `Migrate`, a store that holds `name` has it dropped,
+/// rows, indexes and all, in the declaration's one schema commit. A store
+/// that does not hold it is left alone, so the line is right for every store
+/// and stays right after it has applied. Declaring `name` in the same
+/// declaration is refused (SE203).
+pub fn former(mut d: Declare, name: String) -> Result[(), Error] {
+    failure_result_from_rep(catalog.declaration_name(name))?
+    if d.failed {
+        return Error(MigrationFault)
+    }
+    let held = stored_collection(d, name)?
+    if let Some((_, id)) = held {
+        if map.contains(d.tables, id) {
+            d.failed = true
+            refuse_statement(mut d.plan, FormerDeclared, name, Some(id))
+            return Error(Exists(failure_result_from_rep(catalog.named(name))?))
+        }
+    }
+    if !stated_gone(d, name) {
+        list.push(mut d.gone, clone(name))
+    }
+    let Migrate = d.mode else {
+        return Ok(())
+    }
+    let Some((key, id)) = held else {
+        return Ok(())
+    }
+    d.failed = true
+    stage_drop_table_key(mut d.plan, key, id)?
+    d.failed = false
+    Ok(())
+}
+
+/// States that the collection `from` is now `to` (§1.2 "Former and renamed
+/// collections"). It comes before the declaration of `to`. In `Migrate`, a
+/// store that holds `from` and not `to` has the collection renamed, with its
+/// id, rows and indexes kept. A store that does not hold `from` is left
+/// alone. A store that holds both is refused (SE204), as is declaring `from`
+/// (SE203) and a `to` declared above this line (SE205).
+pub fn renamed(mut d: Declare, from: String, to: String) -> Result[(), Error] {
     failure_result_from_rep(catalog.declaration_name(from))?
     failure_result_from_rep(catalog.declaration_name(to))?
-    let old_key = existing_named_key(m.plan.schema.roots.catalog, from)?
-    check_other_table_name(m.plan.schema.roots.catalog, to, failure_result_from_rep(
-        catalog.catalog_prefix(old_key))?)?
-    let new_key = failure_result_from_rep(catalog.named_key(failure_result_from_rep(
-        catalog.catalog_prefix(old_key))?, to))?
-    let mut live_bytes = m.plan.schema.live
-    let value = {
-        let Some(raw) = pages.get_page_row(m.plan.schema.roots.catalog, old_key) else {
-            return Error(Missing(failure_result_from_rep(catalog.named(from))?))
+    if d.failed {
+        return Error(MigrationFault)
+    }
+    if from == to {
+        return Error(Exists(failure_result_from_rep(catalog.named(to))?))
+    }
+    let old = stored_collection(d, from)?
+    let new = stored_collection(d, to)?
+    if let Some((_, id)) = old {
+        if map.contains(d.tables, id) {
+            d.failed = true
+            refuse_statement(mut d.plan, FormerDeclared, from, Some(id))
+            return Error(Exists(failure_result_from_rep(catalog.named(from))?))
         }
-        if old_key == new_key {
-            return Ok(())
-        }
-        if let Some(_) = pages.get_page_row(m.plan.schema.roots.catalog, new_key) {
+    }
+    if let Some((_, id)) = new {
+        if map.contains(d.tables, id) {
+            d.failed = true
+            refuse_statement(mut d.plan, RenamedLate, to, Some(id))
             return Error(Exists(failure_result_from_rep(catalog.named(to))?))
         }
-        if !m.plan.schema.retained {
+    }
+    if !stated_gone(d, from) {
+        list.push(mut d.gone, clone(from))
+    }
+    let Migrate = d.mode else {
+        return Ok(())
+    }
+    let Some((old_key, _)) = old else {
+        return Ok(())
+    }
+    if let Some((_, id)) = new {
+        d.failed = true
+        refuse_statement(mut d.plan, RenamedBoth, to, Some(id))
+        return Error(Exists(failure_result_from_rep(catalog.named(to))?))
+    }
+    d.failed = true
+    stage_rename(mut d.plan, old_key, to)?
+    d.failed = false
+    Ok(())
+}
+
+// The catalog entry at `old_key` moves to the name `to` under the same
+// prefix. The collection keeps its id, so its rows and indexes are untouched.
+fn stage_rename(mut plan: SchemaPlan, old_key: Bytes, to: String) -> Result[(), Error] {
+    let new_key = failure_result_from_rep(catalog.named_key(failure_result_from_rep(
+        catalog.catalog_prefix(old_key))?, to))?
+    let mut live_bytes = plan.schema.live
+    let value = {
+        let Some(raw) = pages.get_page_row(plan.schema.roots.catalog, old_key) else {
+            return Error(Missing(failure_result_from_rep(catalog.named(to))?))
+        }
+        if !plan.schema.retained {
             live_bytes -= txn.entry(old_key, raw)
         }
         failure_result_from_rep(types.copied(raw))?
     }
-    let base = pages.share_roots(m.plan.schema.roots)
-    let mut roots = failure_result_from_rep(catalog.catalog_insert(mut m.plan.schema.next_node,
-        base, new_key, value))?
+    let base = pages.share_roots(plan.schema.roots)
+    let mut roots = failure_result_from_rep(catalog.catalog_insert(mut plan.schema.next_node, base,
+        new_key, value))?
     failure_result_from_rep(catalog.remove_store_row(mut roots.catalog, old_key,
-        mut m.plan.schema.next_node))?
-    let next_table = m.plan.schema.next_table
-    keep_schema(mut m.plan, take roots, live_bytes + txn.entry(new_key, value), next_table)
+        mut plan.schema.next_node))?
+    let next_table = plan.schema.next_table
+    keep_schema(mut plan, take roots, live_bytes + txn.entry(new_key, value), next_table)
 }

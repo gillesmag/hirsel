@@ -13,6 +13,9 @@ type DevFixtureTables: shareable + send {
 }
 
 fn dev_fixture_schema(mut declaration: store.Declare) -> Result[DevFixtureTables, store.Error] {
+    if DEV_FIXTURE_RELEASE == 1u64 {
+        return Error(MigrationFault)
+    }
     let tables = triggers.declare_tables(mut declaration)?
     let id_codec: std.codec.Codec[triggers.Id] = std.codec.of()
     let held_table = store.declare_table(mut declaration, "dev_held", std.codec.key_u64(),
@@ -22,16 +25,6 @@ fn dev_fixture_schema(mut declaration: store.Declare) -> Result[DevFixtureTables
     let held = store.finish(mut declaration, take held_table)?
     Ok(DevFixtureTables(data: store.finish(mut declaration, take data)?, held: held,
         triggers: take tables))
-}
-
-fn dev_fixture_migrate(mut _migration: store.Migration) -> Result[(), store.Error] waits {
-    if DEV_FIXTURE_RELEASE == 1u64 {
-        return Error(MigrationFault)
-    }
-    let (take sender, receiver): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let _ = take sender
-    let _ = channel.receive(receiver)
-    Ok(())
 }
 
 fn dev_fixture_read(tx: store.Tx, h: DevFixtureTables, take _input: ()) -> Result[Answer[u64],
@@ -262,13 +255,12 @@ pub fn dev_fixture(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Ar
         let configured: PlaceConfig[DevFixtureGrant, DevFixtureTables, ()] = PlaceConfig(
             startup: None, backing: runner.disk_backing(d), sizes: store.default_settings(),
             selection: launch_selection(a) ?=> Usage, place: reg, n_place: 1048576u64,
-            on_migrate: Some(code.describe(dev_fixture_migrate)), schema: schema,
-            session: wire_defaults(65536u64, std.http_origin.native_origin()), max_sessions: 2u64,
-            proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Tcp(Addr(ip: V4(127, 0,
-            0, 1), port: 0u16)), net: n, tasks: tasks, clock: c, random: random, stop: Stop(
-            lag_ms: 0u64, grace_ms: 1000u64), wire: Some(wire(code.describe(dev_fixture_caller),
-            4096u64, 65536u64)), grants: Some(take grants), triggers: Some(TriggerConfig(
-            entries: dev_fixture_entries(), author: store.Caller(issuer: 0u8,
+            schema: schema, session: wire_defaults(65536u64, std.http_origin.native_origin()),
+            max_sessions: 2u64, proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Tcp(
+            Addr(ip: V4(127, 0, 0, 1), port: 0u16)), net: n, tasks: tasks, clock: c, random: random,
+            stop: Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(wire(code.describe(
+            dev_fixture_caller), 4096u64, 65536u64)), grants: Some(take grants), triggers: Some(
+            TriggerConfig(entries: dev_fixture_entries(), author: store.Caller(issuer: 0u8,
             subject: list.new()))), idle: None, http: None)
         Ok(take configured)
     }, scoped fn(take configured: PlaceConfig[DevFixtureGrant, DevFixtureTables, ()],

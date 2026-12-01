@@ -233,8 +233,8 @@ fn adopted_tables_dispatch_by_handle() -> Result[(), u64] {
         return Error(3u64)
     }
     let again = adopt_table(single)
-    if again == first || adopted_law_reply(first, 0u64) != 0u64 || adopted_law_reply(again,
-        0u64) != 14u64 {
+    if again == first || adopted_law_reply(first, 0u64) != 0u64 || adopted_law_reply(again, 0u64) !=
+        14u64 {
         return Error(4u64)
     }
     release_bindings(again)
@@ -327,8 +327,8 @@ fn head_uses_registered_query_slot(clock: Clock, random: Random, tasks: Tasks) -
         1074790400u64, store.default_settings())))
     let definition = code.describe(head_slot_after_compute)
     let n = 1048576u64
-    let (take r, _, _) = head_prepare(mut db, Reopen, false, definition, None, code.describe(
-        subs_data), n, tasks) ?=> |_| 1u64
+    let (take r, _, _) = head_prepare(mut db, Reopen, false, definition, code.describe(subs_data),
+        n, tasks) ?=> |_| 1u64
     let Some(Query(_, _, entry)) = registered_adapter(r, r.t.rows[1u64].key) else {
         return Error(2u64)
     }

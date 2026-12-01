@@ -11,7 +11,7 @@ fn budget_config(take disk: Backing, c: Clock, r: Random, tasks: Tasks, n: Net) 
     let mut session_sizes = wire_defaults(65536u64, std.http_origin.native_origin())
     session_sizes.n_pool = 4194304u64
     PlaceConfig(startup: None, backing: take disk, sizes: store.default_settings(),
-        selection: Reopen, place: code.describe(empty_place), n_place: 262144u64, on_migrate: None,
+        selection: Reopen, place: code.describe(empty_place), n_place: 262144u64,
         schema: code.describe(empty_schema), session: session_sizes, max_sessions: 1u64,
         proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(
         0u16)), net: n, tasks: tasks, clock: c, random: r, stop: Stop(lag_ms: 0u64,

@@ -354,8 +354,8 @@ fn client_keys() -> List[Bytes] {
 }
 
 fn try_conn(d: Drive, q: u64, n_session: u64) -> Option[Conn] waits {
-    match ingress_fixture.pair(d.tasks, d.net, d.sockets, d.clock, d.random, d.head, d.post, code.describe(
-        place), client_keys(), Some(clone(d.token)), q, n_session) {
+    match ingress_fixture.pair(d.tasks, d.net, d.sockets, d.clock, d.random, d.head, d.post,
+        code.describe(place), client_keys(), Some(clone(d.token)), q, n_session) {
         Ok((take cn, take h)) => Some(Socket(take cn, take h, d.birth)),
         Error(_) => None,
     }
@@ -366,8 +366,9 @@ fn conn(d: Drive, q: u64) -> Conn waits {
 }
 
 fn conn_at(d: Drive, head: Sender[runner.HeadInput], q: u64) -> Conn waits {
-    let (take cn, take h) = paired(ingress_fixture.pair(d.tasks, d.net, d.sockets, d.clock, d.random, head,
-        d.post, code.describe(place), client_keys(), Some(clone(d.token)), q, 2097152u64))
+    let (take cn, take h) = paired(ingress_fixture.pair(d.tasks, d.net, d.sockets, d.clock,
+        d.random, head, d.post, code.describe(place), client_keys(), Some(clone(d.token)), q,
+        2097152u64))
     Socket(take cn, take h, d.birth)
 }
 
@@ -498,9 +499,10 @@ fn served_on_with_place(take fresh: store.Db, c: Clock, tasks: Tasks, n: Net, r:
         (take head, None)
     }
     let d = Drive(head: take to_head, post: runner.post(mail), clock: c, tasks: tasks, net: n,
-        sockets: HostSockets, random: r, token: clone(credential), accepted: take grouped_ack, birth: host.wall_ms(c))
+        sockets: HostSockets, random: r, token: clone(credential), accepted: take grouped_ack,
+        birth: host.wall_ms(c))
     let driving = task.spawn(tasks, bytes driving_bytes, take d, f)
-    let opened = runner.place_head(take db, register, N_PLACE, None, declare, take inbox, take mail,
+    let opened = runner.place_head(take db, register, N_PLACE, declare, take inbox, take mail,
         tasks, 1048576u64)
     let drove = task.join(take driving)
     if let Some(take h) = take forwarding {
@@ -805,9 +807,9 @@ pub fn law_calls_duplicate(c: Clock, r: Random, tasks: Tasks, n: Net) -> bool wa
 fn anonymous_reply(d: Drive, birth: u64) -> Option[u64] waits {
     let requested = client_keys()
     let unbound: Option[runner.BindGrant[()]] = None
-    let (take wire, take session) = paired(wire_client.pair(d.tasks, d.net, d.sockets, d.clock, d.random,
-        take unbound, d.head, d.post, code.describe(place), requested, Some(clone(d.token)), 0u64,
-        2097152u64))
+    let (take wire, take session) = paired(wire_client.pair(d.tasks, d.net, d.sockets, d.clock,
+        d.random, take unbound, d.head, d.post, code.describe(place), requested, Some(clone(
+        d.token)), 0u64, 2097152u64))
     wire_client.send_call(wire, store.StreamId(t: birth, n: 7u64), 0u64, wire_client.slot(requested,
         k_write()), 10000u32, u64_arg(5u64))
     let observed = match wire_client.next(wire) {
@@ -881,9 +883,9 @@ fn drive_granted_copies(take d: Drive) -> () waits {
         entries: granted_list(code.describe(stamp_wire)))), claim: None, bind: None)
     let running = runner.grant_task(d.tasks, (), take given)
     let unbound: Option[runner.BindGrant[WireStamp]] = None
-    let (take wire, take session) = paired(wire_client.pair_config(d.tasks, d.net, d.sockets, d.clock,
-        d.random, take unbound, runner.grant_calls_of(running), d.head, d.post, code.describe(
-        stamp_place), requested, None, config, 2097152u64 + config.n_granted))
+    let (take wire, take session) = paired(wire_client.pair_config(d.tasks, d.net, d.sockets,
+        d.clock, d.random, take unbound, runner.grant_calls_of(running), d.head, d.post,
+        code.describe(stamp_place), requested, None, config, 2097152u64 + config.n_granted))
     // The minted offset is 40. Each call independently returns offset + input.
     for p in 0u64 .. 2u64 {
         wire_client.send_call(wire, wire.stream, p, 0u32, 10000u32, u64_arg(p + 1u64))
@@ -941,9 +943,9 @@ fn drive_granted_budget_refused(take d: Drive) -> () waits {
         entries: granted_list(code.describe(stamp_wire)))), claim: None, bind: None)
     let running = runner.grant_task(d.tasks, (), take given)
     let unbound: Option[runner.BindGrant[WireStamp]] = None
-    let (take wire, take session) = paired(wire_client.pair_config(d.tasks, d.net, d.sockets, d.clock,
-        d.random, take unbound, runner.grant_calls_of(running), d.head, d.post, code.describe(
-        stamp_budget_place), requested, None, config, 2097152u64))
+    let (take wire, take session) = paired(wire_client.pair_config(d.tasks, d.net, d.sockets,
+        d.clock, d.random, take unbound, runner.grant_calls_of(running), d.head, d.post,
+        code.describe(stamp_budget_place), requested, None, config, 2097152u64))
     wire_client.send_call(wire, wire.stream, 0u64, write_slot, 10000u32, u64_arg(5u64))
     let transacted = match wire_client.next(wire) {
         Ok(Batch(_, _, done, _)) if list.len(done) == 1u64 && done[0u64].p == 0u64 => ok_value(

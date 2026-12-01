@@ -227,7 +227,7 @@ fn quiet_reopen_recovers_bound_claims_once(d: Dir, random: Random, tasks: Tasks)
     let mut options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     let mut seeded = result.unwrap(store.open(tasks, dir, time, random, options))
     let (take seed_reg, _, _) = result.unwrap(head_prepare(mut seeded, Install(fate.none()), false,
-        definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+        definition, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let entry = http_law_key(seed_reg.t.exported[0u64])
     let inputs: std.codec.Codec[HttpOpInput] = std.codec.of()
     let mut raw: Bytes = list.new()
@@ -248,7 +248,7 @@ fn quiet_reopen_recovers_bound_claims_once(d: Dir, random: Random, tasks: Tasks)
     options.settings.create = Some(false)
     let mut db = result.unwrap(store.open(tasks, dir, time, random, options))
     let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
-        false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+        false, definition, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
     let driving = task.spawn(tasks, bytes 65536u64, (take clock_handle, take head, 2000000000u64),
@@ -421,7 +421,7 @@ fn refused_front_fails_after_recover_max(d: Dir, random: Random, tasks: Tasks, n
     options.settings.resident_limit = Some(FRONT_LIMIT)
     let mut seeded = result.unwrap(store.open(tasks, dir, time, random, options))
     let (take seed_reg, _, _) = result.unwrap(head_prepare(mut seeded, Install(fate.none()), false,
-        definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+        definition, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let entry = http_law_key(seed_reg.t.exported[0u64])
     let Some(KeyedRegistration(policy: Some(policy), ..)) = map.get(seed_reg.t.keyed,
         b"increment") else {
@@ -433,7 +433,7 @@ fn refused_front_fails_after_recover_max(d: Dir, random: Random, tasks: Tasks, n
     options.settings.create = Some(false)
     let mut db = result.unwrap(store.open(tasks, dir, time, random, options))
     let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
-        false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+        false, definition, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
     let seed = KeyedHorizonDrive(head: take head, publisher: post(mail), clock: time,
@@ -486,7 +486,7 @@ fn first_keyed_refusal_uses_reserved_reply(d: Dir, random: Random, tasks: Tasks)
     options.settings.resident_limit = Some(FRONT_LIMIT)
     let mut seeded = result.unwrap(store.open(tasks, dir, time, random, options))
     let (take seed_reg, _, _) = result.unwrap(head_prepare(mut seeded, Install(fate.none()), false,
-        definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+        definition, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let entry = http_law_key(seed_reg.t.exported[0u64])
     let Some(KeyedRegistration(policy: Some(policy), ..)) = map.get(seed_reg.t.keyed,
         b"increment") else {
@@ -497,7 +497,7 @@ fn first_keyed_refusal_uses_reserved_reply(d: Dir, random: Random, tasks: Tasks)
     options.settings.create = Some(false)
     let mut db = result.unwrap(store.open(tasks, dir, time, random, options))
     let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
-        false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+        false, definition, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
     let work = task.spawn(tasks, bytes 65536u64, (take clock_handle, take head, 10000000u64),
@@ -526,7 +526,8 @@ fn first_keyed_refusal_uses_reserved_reply(d: Dir, random: Random, tasks: Tasks)
 
 fn recovery_settings_limits() -> std.data.Limits {
     std.data.Limits(input_bytes: 4096u64, depth: 32u64, nodes: 256u64, collection: 16u64,
-        decoded_bytes: 8192u64, comparison_bytes: 8192u64, diagnostics: 1u64, validation_steps: 0u64, validation_bytes: 0u64)
+        decoded_bytes: 8192u64, comparison_bytes: 8192u64, diagnostics: 1u64,
+        validation_steps: 0u64, validation_bytes: 0u64)
 }
 
 @test

@@ -141,8 +141,8 @@ fn trigger_scan_last_entry(d: Dir, c: Clock, r: Random, tasks: Tasks, options: s
     let mut source = result.unwrap(store.open_export(exported_store.dir, c, attempt, options))
     let setup = PrepareConfig(scratch: exported_store.dir, options: clone(options), attempt: clone(
         attempt), image_digest: clone(digest), clock: c, tasks: tasks, n_place: n_place,
-        place: code.describe(trigger_scan_law_empty), on_migrate: None, schema: code.describe(
-        trigger_law_schema), triggers: triggers.empty_entries(), fates: fate.none())
+        place: code.describe(trigger_scan_law_empty), schema: code.describe(trigger_law_schema),
+        triggers: triggers.empty_entries(), fates: fate.none())
     result.unwrap(prepare_export(setup, mut source))
     let report = trigger_scan_report(exported_store.dir)
     let rows = view report.rows
@@ -193,11 +193,11 @@ fn trigger_scan_last_entry(d: Dir, c: Clock, r: Random, tasks: Tasks, options: s
     let job = ManagedHead(backing: disk_backing(dir), options: clone(options), follower_plan: None,
         selection: selection, tasks: tasks, clock: c, random: r, head_registry: LocalRegistration(
         share_placing(made)), publisher_registry: LocalRegistration(take made),
-        settings: take settings, on_migrate: None, schema: code.describe(trigger_law_schema),
-        n_place: n_place, n_publisher: 1048576u64, inbox: take inbox, finish_from: take finish_from,
-        to: take to, drain: take drain, head_to: channel.sender(head_to), cut: result.unwrap(
-        cut_activity()), triggering: take triggering, granting: take granting, idle: None,
-        fields: standalone_fields(launch_env()), generations: None, publishing: None, http: None)
+        settings: take settings, schema: code.describe(trigger_law_schema), n_place: n_place,
+        n_publisher: 1048576u64, inbox: take inbox, finish_from: take finish_from, to: take to,
+        drain: take drain, head_to: channel.sender(head_to), cut: result.unwrap(cut_activity()),
+        triggering: take triggering, granting: take granting, idle: None, fields: standalone_fields(
+        launch_env()), generations: None, publishing: None, http: None)
     let writer = store.writer_bytes(result.unwrap(store.writer_plan(Directory, options)))
     let allowance = writer + job.n_place + job.n_publisher + mint_bytes
     let server = task.spawn(tasks, bytes allowance, take job, head_ended)

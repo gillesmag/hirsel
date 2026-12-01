@@ -28,11 +28,6 @@ type Hd: shareable + send {
 
 type Calls = runner.Registry[(), Hd]
 
-// `schema` declares data; the install needs no rewrite.
-fn migrate(mut _phase: store.Migration) -> Result[(), store.Error] {
-    Ok(())
-}
-
 fn schema(mut d: store.Declare) -> Result[Hd, store.Error] {
     let cv: std.codec.Codec[u64] = std.codec.of()
     let table = store.declare_table(mut d, "data", std.codec.key_u64(), cv)?
@@ -114,8 +109,8 @@ fn want(ok: bool, take what: String) {
 }
 
 // Keep the install's staged catalog private until the launcher kills this child.
-fn hold_install(mut phase: store.Migration) -> Result[(), store.Error] {
-    migrate(mut phase)?
+fn hold_install(mut d: store.Declare) -> Result[Hd, store.Error] {
+    let _ = schema(mut d)?
     loop {}
 }
 
@@ -128,21 +123,20 @@ pub fn host_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: Net, 
         wire.socket.max_frame = 131072u64
         let mut disk = options()
         disk.settings.lock_wait_ms = Some(10000u64)
-        let migration: StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits] =
-            match args.get(argv, 0u64) {
+        let declared: StaticFn[fn(mut store.Declare) -> Result[Hd, store.Error]] = match args.get(
+            argv, 0u64) {
             Some(arg) if arg == "hold-install" => code.describe(hold_install),
-            _ => code.describe(migrate),
+            _ => code.describe(schema),
         }
         let config: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(startup: None,
             backing: runner.disk_backing(d), sizes: {
             clone(disk.settings)
         }, selection: (runner.launch_selection(argv) ?=> Usage), place: code.describe(place),
-            n_place: N_PLACE, on_migrate: Some(migration), schema: code.describe(schema),
-            session: wire, max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(
-            3145728u64), listen: Tcp(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c,
-            random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
-            runner_fixtures.ingress.binding()), grants: Some(runner_fixtures.ingress.bind_grants()),
-            triggers: None, idle: None, http: None)
+            n_place: N_PLACE, schema: declared, session: wire, max_sessions: 4u64,
+            proxies: list.new(), publisher_bytes: Some(3145728u64), listen: Tcp(std.net.localhost(
+            0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64,
+            grace_ms: 1000u64), wire: Some(runner_fixtures.ingress.binding()), grants: Some(
+            runner_fixtures.ingress.bind_grants()), triggers: None, idle: None, http: None)
         Ok(take config)
     }
     let serve = scoped fn(take config: runner.PlaceConfig[(), Hd, ()], take stopping: Receiver[
@@ -168,12 +162,11 @@ pub fn identity_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: N
             backing: runner.disk_backing(d), sizes: {
             clone(disk.settings)
         }, selection: (runner.launch_selection(argv) ?=> Usage), place: code.describe(place),
-            n_place: n_place, on_migrate: Some(code.describe(migrate)), schema: code.describe(
-            schema), session: wire, max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(
-            3145728u64), listen: Tcp(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c,
-            random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(
-            runner_fixtures.ingress.binding()), grants: Some(runner_fixtures.ingress.bind_grants()),
-            triggers: None, idle: None, http: None)
+            n_place: n_place, schema: code.describe(schema), session: wire, max_sessions: 4u64,
+            proxies: list.new(), publisher_bytes: Some(3145728u64), listen: Tcp(std.net.localhost(
+            0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64,
+            grace_ms: 1000u64), wire: Some(runner_fixtures.ingress.binding()), grants: Some(
+            runner_fixtures.ingress.bind_grants()), triggers: None, idle: None, http: None)
         Ok(take config)
     }
     let serve = scoped fn(take config: runner.PlaceConfig[(), Hd, ()], take stopping: Receiver[
@@ -295,8 +288,7 @@ fn secret_client(take d: SecretClient) -> String waits {
     let mut keys: List[Bytes] = list.new()
     list.push(mut keys, body_key(0u64))
     let pair = runner_fixtures.ingress.pair(tasks, n, HostSockets, c, r, head, post, code.describe(
-        place), keys,
-        Some(take token), 1u64, 2097152u64)
+        place), keys, Some(take token), 1u64, 2097152u64)
     let (take wire, take server) = match take pair {
         Ok(take connected) => take connected,
         Error(Transport(Allocation(_))) => return "L31: client allocation refused",
@@ -343,8 +335,8 @@ pub fn no_secret_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, 
     let seed = SecretClient(tasks: tasks, net: n, clock: c, random: r, head: take head,
         post: runner.post(mail), token: take token)
     let driving = task.spawn(tasks, bytes 33554432u64, take seed, secret_client)
-    result.unwrap(runner.place_head(take db, code.describe(place), N_PLACE, None, code.describe(
-        schema), take inbox, take mail, tasks, 1048576u64))
+    result.unwrap(runner.place_head(take db, code.describe(place), N_PLACE, code.describe(schema),
+        take inbox, take mail, tasks, 1048576u64))
     clean(result.unwrap(task.join(take driving)))
     let mut o = options()
     o.settings.create = Some(false)
@@ -567,17 +559,16 @@ fn accept(take seed: Accept) -> () waits {
 
 fn served(take db: store.Db, selection: runner.Selection, c: Clock, r: Random, tasks: Tasks, n: Net,
     out: Stdout, sessions: u64) -> Result[(), runner.OpenError] waits {
-    let (listener, address) = result.unwrap(host.listen(n, std.net.localhost(0u16),
-        16u16))
+    let (listener, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 16u16))
     let mut port = string.from("PORT ")
     string.push_u64(mut port, int.widen(address.port))
     result.unwrap(stdout.write(out, port))
     let (head, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(64u64)
     let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
-    let seed = Accept(listener: take listener, tasks: tasks, clock: c, random: r,
-        head: take head, post: runner.post(mail), sessions: sessions)
+    let seed = Accept(listener: take listener, tasks: tasks, clock: c, random: r, head: take head,
+        post: runner.post(mail), sessions: sessions)
     let mut driving = task.spawn(tasks, bytes 33554432u64, take seed, accept)
-    let opened = runner.place_head_selected(take db, selection, code.describe(place), N_PLACE, None,
+    let opened = runner.place_head_selected(take db, selection, code.describe(place), N_PLACE,
         code.describe(schema), take inbox, take mail, tasks, 1048576u64)
     if let Error(_) = opened {
         task.cancel(mut driving)
@@ -793,12 +784,11 @@ fn activation_pairs(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, out: Stdo
     }
     let settings: runner.PlaceConfig[(), Hd, ()] = runner.PlaceConfig(startup: None,
         backing: runner.disk_backing(d), sizes: clone(existing.settings), selection: take chosen,
-        place: placing, n_place: N_PLACE, on_migrate: Some(code.describe(migrate)),
-        schema: code.describe(schema), session: wire, max_sessions: 1u64, proxies: list.new(),
-        publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n,
-        tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-        wire: Some(runner_fixtures.ingress.binding()), grants: Some(
-        runner_fixtures.ingress.bind_grants()), triggers: None, idle: None, http: None)
+        place: placing, n_place: N_PLACE, schema: code.describe(schema), session: wire,
+        max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(
+        std.net.localhost(0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(
+        lag_ms: 0u64, grace_ms: 1000u64), wire: Some(runner_fixtures.ingress.binding()),
+        grants: Some(runner_fixtures.ingress.bind_grants()), triggers: None, idle: None, http: None)
     let installing = match settings.selection {
         Install(_) => true,
         _ => false
@@ -850,7 +840,7 @@ fn refused_open(d: Dir, c: Clock, r: Random, tasks: Tasks, selected: runner.Sele
     let db = result.unwrap(store.open(tasks, d, c, r, options()))
     let (_sender, from): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(1u64)
     let mail = result.unwrap(runner.mailbox(1u64, RowsOnly))
-    let tried = runner.place_head_selected(take db, selected, code.describe(place), allowance, None,
+    let tried = runner.place_head_selected(take db, selected, code.describe(place), allowance,
         code.describe(unreachable_schema), take from, take mail, tasks, 1048576u64)
     match take tried {
         Error(NotCurrent(Active(found, _, _))) => want(found == v,
@@ -879,7 +869,7 @@ fn unavailable_identity(d: Dir, c: Clock, r: Random, tasks: Tasks, grow: bool, p
         let (_sender, inbox): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(
             1u64)
         let attempted = runner.place_head_selected(take db, chosen, code.describe(place), N_PLACE,
-            None, code.describe(unreachable_schema), take inbox, result.unwrap(runner.mailbox(1u64,
+            code.describe(unreachable_schema), take inbox, result.unwrap(runner.mailbox(1u64,
             RowsOnly)), tasks, 1048576u64)
         match take attempted {
             Error(IdentityUnknown) => result.unwrap(stdout.write(out, "DONE")),
@@ -916,11 +906,11 @@ fn freeze_until_stop(d: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, n: 
         supplied_store.group_bytes = Some(1048576u64)
         supplied_store.group_commits = Some(2u32)
         take supplied_store
-    }, selection: Current(0u64), place: code.describe(place), n_place: N_PLACE, on_migrate: Some(
-        code.describe(migrate)), schema: code.describe(schema), session: wire, max_sessions: 1u64,
-        proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(
-        0u16)), net: n, tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 10000u64,
-        grace_ms: 100u64), wire: Some(runner_fixtures.ingress.binding()), grants: Some(
+    }, selection: Current(0u64), place: code.describe(place), n_place: N_PLACE,
+        schema: code.describe(schema), session: wire, max_sessions: 1u64, proxies: list.new(),
+        publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n,
+        tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 10000u64, grace_ms: 100u64),
+        wire: Some(runner_fixtures.ingress.binding()), grants: Some(
         runner_fixtures.ingress.bind_grants()), triggers: None, idle: None, http: None)
     let allowance = deadline_disk_bytes(config)
     let seed = DeadlinePlace(config: take config, stop: take stopping, status: latest.handle(

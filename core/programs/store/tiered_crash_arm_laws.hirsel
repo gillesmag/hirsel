@@ -86,8 +86,8 @@ fn crash_arm_check(d: Dir, db: Db, rows: Table[u64, Bytes], row_count: u64, widt
     Ok(())
 }
 
-fn crash_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, arm: CrashArm, renamed: bool) -> Result[(),
-    Error] waits {
+fn crash_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, arm: CrashArm, relabelled: bool) -> Result[
+    (), Error] waits {
     let floor = 182375272u64
     let row_count = 160u64
     let width = crash_arm_width(arm)
@@ -131,7 +131,7 @@ fn crash_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, arm: CrashArm, renamed: 
         drop(take reading)
     }
     close(take db)?
-    failure_result_from_rep(manifest.disk_write_synced(d, if renamed {
+    failure_result_from_rep(manifest.disk_write_synced(d, if relabelled {
         "MANIFEST"
     } else {
         "MANIFEST.tmp"
@@ -140,7 +140,7 @@ fn crash_arm(d: Dir, c: Clock, r: Random, tasks: Tasks, arm: CrashArm, renamed: 
     if failure_result_from_rep(journal.disk_exists(d, "MANIFEST.tmp"))? {
         fail("§13.6 crash: open removes an unpublished MANIFEST.tmp")
     }
-    if !renamed {
+    if !relabelled {
         if failure_result_from_rep(journal.disk_exists(d, failure_result_from_rep(
             manifest.paged_pack_path(first_output))?))? {
             fail("§13.6 crash: open removes an unpublished cut's packs")
@@ -493,8 +493,7 @@ fn residency_crash_seed(mut db: Db, rows: SeqTable[Bytes]) -> Result[(), Error] 
 }
 
 fn residency_check_recovered_sequence(db: Db, rows: SeqTable[Bytes], by_size: Index[u64, u64, Bytes,
-    ()], attached: bool, mode: page_descriptor.Residency, next_id: u64) -> Result[(),
-    Error] waits {
+    ()], attached: bool, mode: page_descriptor.Residency, next_id: u64) -> Result[(), Error] waits {
     let r = reader(db, VALUE_LIMIT + 1048576)?
     let s = snapshot(db)
     seq_check_residency(r, s, rows, mode, next_id)?

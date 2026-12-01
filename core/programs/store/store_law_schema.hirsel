@@ -48,20 +48,26 @@ fn law_indexed[J, K, V](mut db: Db, name: String, take key: std.codec.Key[K],
     Ok((take t, take ix))
 }
 
-fn law_drop_tables(mut m: Migration) -> Result[(), Error] {
-    for item in list_collections(m)? {
+// Laws: drop every application table in one schema commit.
+fn law_drop(mut db: Db, tasks: Tasks) -> Result[Ticket, Error] waits {
+    let mut d = declare(db, Migrate)?
+    for item in listed_collections(d.plan.schema.roots.catalog)? {
         if let Table() = item.kind {
-            drop_named_table(mut m, item.name)?
+            former(mut d, item.name)?
         }
     }
-    Ok(())
+    seal(mut db, take d)
 }
 
-// Laws: drop every application table in one schema commit, through a
-// migration.
-fn law_drop(mut db: Db, tasks: Tasks) -> Result[Ticket, Error] waits {
-    let d = declare_migration(db, tasks, code.describe(law_drop_tables))?
-    seal(mut db, take d)
+// Laws: `former` and `renamed` statements published as one schema commit,
+// with no other collection declared again.
+fn law_restate(mut db: Db, restate: fn(mut Declare) -> Result[(), Error]) -> Result[(),
+    Error] waits {
+    let mut d = declare(db, Migrate)?
+    restate(mut d)?
+    let Declare(plan: take plan, ..) = take d
+    let _ = publish_schema_plan(mut db, take plan)?
+    Ok(())
 }
 
 // An index extractor shared by the schema and fork laws: v / 4.

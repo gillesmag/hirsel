@@ -150,8 +150,9 @@ fn recovery_http(take job: RecoveryHttp) waits {
     config.refuse_max = 1u64
     config.body_max = 1024u64
     let (take http_front, take _front_owner) = result.unwrap(local_http_front(take listener, tasks,
-        clock, config, FrontFunding(frame_limit: 16384u64, row_bytes: 16356u64, group_bytes: 4194304u64,
-        reader_bytes: 262144u64, writer_bytes: 131072u64, service_bytes: 262144u64)))
+        clock, config, FrontFunding(frame_limit: 16384u64, row_bytes: 16356u64,
+        group_bytes: 4194304u64, reader_bytes: 262144u64, writer_bytes: 131072u64,
+        service_bytes: 262144u64)))
     result.unwrap(http_serve_connections(take http_front, clock, tasks, budget_log, take config,
         take routes, 2097152u64, make, None))
     stop_grants(Some(take binds))
@@ -247,8 +248,8 @@ pub fn recovery_main(root: Dir, net: Net, clock: Clock, random: Random, tasks: T
         let work = task.spawn(tasks, bytes 50331648u64, RecoveryServers(net, head: take head,
             publisher: post(mail), clock, random, tasks, out, input), recovery_servers)
         result.unwrap(place_head_selected(take db, Reopen, code.describe(recovery_place),
-            RECOVERY_PLACE_BYTES, None, code.describe(recovery_schema), take inbox, take mail,
-            tasks, 4194304u64))
+            RECOVERY_PLACE_BYTES, code.describe(recovery_schema), take inbox, take mail, tasks,
+            4194304u64))
         result.unwrap(task.join(take work))
         Ok(())
     })

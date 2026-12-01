@@ -138,7 +138,8 @@ pub fn main(store_dir: Dir, args: Args, process: Process, errors: Stderr, clock:
     random: Random, tasks: Tasks, net: Net) -> Result[(), Exit] waits {
     let register = code.describe(place)
     let declare = code.describe(schema)
-    runner.main(args, process, errors, tasks, clock, register, declare, scoped fn() -> Result[runner.PlaceConfig[Net, Handles, Net], runner.MainError]  {
+    runner.main(args, process, errors, tasks, clock, register, declare, scoped fn() -> Result[
+        runner.PlaceConfig[Net, Handles, Net], runner.MainError] {
         let mut entries = runner.triggers.empty_entries()
         result.unwrap(runner.triggers.allow(mut entries, result.unwrap(runner.triggers.granted(
             code.describe(handshake)))))
@@ -150,32 +151,18 @@ pub fn main(store_dir: Dir, args: Args, process: Process, errors: Stderr, clock:
         let mut session = runner.wire_defaults(131072u64, std.http_origin.native_origin())
         session.n_relay = 262144u64
         session.n_granted = 2097152u64
-        let config: runner.PlaceConfig[Net, Handles, Net] = runner.PlaceConfig(
-            startup: None,
-            backing: runner.disk_backing(store_dir),
-            sizes: store.default_settings(),
-            selection: runner.launch_selection(args) ?=> Usage,
-            place: register,
-            n_place: 16777216u64,
-            on_migrate: None,
-            schema: declare,
-            session: session,
-            max_sessions: 4u64,
-            proxies: list.new(),
-            publisher_bytes: Some(8388608u64),
-            listen: Tcp(Addr(ip: V4(127, 0, 0, 1), port: 0u16)),
-            net: net,
-            tasks: tasks,
-            clock: clock,
-            random: random,
-            stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-            wire: Some(runner.wire(code.describe(bind_caller), 4096u64, 65536u64)),
-            grants: Some(take grants),
-            triggers: None,
-            idle: None,
-         http: None)
+        let config: runner.PlaceConfig[Net, Handles, Net] = runner.PlaceConfig(startup: None,
+            backing: runner.disk_backing(store_dir), sizes: store.default_settings(),
+            selection: runner.launch_selection(args) ?=> Usage, place: register,
+            n_place: 16777216u64, schema: declare, session: session, max_sessions: 4u64,
+            proxies: list.new(), publisher_bytes: Some(8388608u64), listen: Tcp(Addr(ip: V4(127, 0,
+            0, 1), port: 0u16)), net: net, tasks: tasks, clock: clock, random: random,
+            stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(runner.wire(
+            code.describe(bind_caller), 4096u64, 65536u64)), grants: Some(take grants),
+            triggers: None, idle: None, http: None)
         Ok(take config)
-    }, scoped fn(take config: runner.PlaceConfig[Net, Handles, Net], take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+    }, scoped fn(take config: runner.PlaceConfig[Net, Handles, Net], take stop: Receiver[()]) ->
+        Result[runner.Ended, runner.MainError] waits {
         Ok(runner.operate_report(take config, take stop, result.unwrap(runner.status_root()), None,
             errors) ?=> Start)
     })

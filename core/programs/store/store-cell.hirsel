@@ -38,6 +38,7 @@ fn declare_value_named[V](mut d: Declare, name: String, take form: indexes.Catal
         return Error(MigrationFault)
     }
     d.failed = true
+    refuse_gone(mut d, name)?
     check_declaration_kind(d, name, NamedPrefix)?
     let key = failure_result_from_rep(catalog.table_key(name))?
     let schema = std.codec.schema(value) ?=> |_| Schema(0)

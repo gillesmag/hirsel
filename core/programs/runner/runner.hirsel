@@ -122,7 +122,6 @@ pub type PlaceConfig[G: send, H: shareable + inert + send, S: send]: send {
     selection: Selection,
     place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
     n_place: u64,
-    on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits]],
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
     session: WireConfig,
     max_sessions: u64,
@@ -317,12 +316,12 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
         Some(selected) => selected.publisher_bytes,
         None => wire_publisher_allowance(settings, p.publisher_bytes)?,
     }
-    let app_bytes = place_http_bytes(p.http, p.max_sessions, p.session.socket.max_frame) ?=>
-        hosting_shortage
+    let app_bytes = place_http_bytes(p.http, p.max_sessions,
+        p.session.socket.max_frame) ?=> hosting_shortage
     let PlaceConfig(startup: take startup, backing: take backing, selection: selection,
-        on_migrate: on_migrate, schema: schema, session: take supplied_config, max_sessions: limit,
-        proxies: take proxies, listen: take listen, net: net, tasks: tasks, clock: clock,
-        random: random, stop: stop_config, wire: take supplied_wire, grants: take place_grants,
+        schema: schema, session: take supplied_config, max_sessions: limit, proxies: take proxies,
+        listen: take listen, net: net, tasks: tasks, clock: clock, random: random,
+        stop: stop_config, wire: take supplied_wire, grants: take place_grants,
         triggers: take trigger_config, idle: configured_idle, http: take app_http, ..) = take p
     let mut wire_config = take supplied_config
     wire_config.room_policy = operator.room_at_open(settings, wire_config.room_policy)?
@@ -356,8 +355,8 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
         WireSession[G]]]) = channel.new(1u64)
     let hosting = start_host_control(take lifecycle, tasks, clock, n_place, head_to, to)?
     let (finish_to, finish_from): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let wire_total = room_serving_bytes(wire_config, limit, n_place, rooms,
-        wire_owner_bind_bytes(supplied_wire), listen_sockets(listen)) ?=> hosting_shortage
+    let wire_total = room_serving_bytes(wire_config, limit, n_place, rooms, wire_owner_bind_bytes(
+        supplied_wire), listen_sockets(listen)) ?=> hosting_shortage
     let serving_total = add_place_bytes(wire_total, app_bytes) ?=> hosting_shortage
     let serve_slots = session_inbox_capacity(limit, rooms.session_hooks)
     // The supervisor allocates this channel before the serving task starts.
@@ -398,9 +397,8 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
     }
     let (take head_http, take split_http, take app_stop) = match (take app_http, take app_funds) {
         (Some(take routes), Some(take selected)) => {
-            let (take for_head, take for_serving, take stopping_app) = split_place_http(
-                take routes, take selected, copy_bind_grant(session_binds), settings, !none(
-                wire_config.site))
+            let (take for_head, take for_serving, take stopping_app) = split_place_http(take routes,
+                take selected, copy_bind_grant(session_binds), settings, !none(wire_config.site))
             (Some(take for_head), Some(take for_serving), Some(take stopping_app))
         },
         _ => (None, None, None),
@@ -417,13 +415,13 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
     let head_job = ManagedHead(backing: take backing, options: take options,
         follower_plan: take follower_plan, selection: selection, tasks: tasks, clock: clock,
         random: random, head_registry: take head_registry,
-        publisher_registry: take publisher_registry, settings: clone(settings),
-        on_migrate: on_migrate, schema: schema, n_place: n_place, n_publisher: n_publisher,
-        inbox: take inbox_head, finish_from: take finish_from, to: channel.sender(to),
-        drain: latest.handle(drain), head_to: channel.sender(head_to), cut: take activity,
-        triggering: take trigger_config, granting: take granting, idle: idle, fields: take fields,
-        generations: Some(Generations(staged: take staged_from, publisher: take reads_to)),
-        publishing: Some(take reads_from), http: take head_http)
+        publisher_registry: take publisher_registry, settings: clone(settings), schema: schema,
+        n_place: n_place, n_publisher: n_publisher, inbox: take inbox_head,
+        finish_from: take finish_from, to: channel.sender(to), drain: latest.handle(drain),
+        head_to: channel.sender(head_to), cut: take activity, triggering: take trigger_config,
+        granting: take granting, idle: idle, fields: take fields, generations: Some(Generations(
+        staged: take staged_from, publisher: take reads_to)), publishing: Some(take reads_from),
+        http: take head_http)
     let head_run: fn(take ManagedHead[G, H, S]) -> () waits = head_ended
     // The head is the place's largest task; a root limit too small for it is a resource
     // failure that names the bytes, not a fault at this line.
@@ -537,8 +535,8 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
                         registration: take for_sessions, digest: arc.new(clone(current.digest)),
                         n_place, rooms, head: channel.sender(head_to), inbox: take from_serve,
                         to: channel.sender(serve_to), events: channel.sender(to),
-                        drain: latest.handle(drain), status: latest.handle(status),
-                        idle: if none(serve_http) {
+                        drain: latest.handle(drain), status: latest.handle(status), idle: if none(
+                        serve_http) {
                         idle
                     } else {
                         None
@@ -1429,18 +1427,16 @@ type Head[G: send, H: shareable + inert + send] {
 
 // The head selects the release under the store's LOCK before opening handles.
 pub fn place_head[G: send, H: shareable + inert + send](take db: store.Db, place: StaticFn[fn(
-    mut Registry[G, H]) -> Result[(), RegisterError]], n_place: u64, on_migrate: Option[StaticFn[fn(
-    mut store.Migration) -> Result[(), store.Error] waits]], schema: StaticFn[fn(
+    mut Registry[G, H]) -> Result[(), RegisterError]], n_place: u64, schema: StaticFn[fn(
     mut store.Declare) -> Result[H, store.Error]], take inbox: Receiver[HeadInput],
     take mail: Mailbox, tasks: Tasks, n_publisher: u64) -> Result[(), OpenError] waits {
-    place_head_selected(take db, Current(0u64), place, n_place, on_migrate, schema, take inbox,
-        take mail, tasks, n_publisher)
+    place_head_selected(take db, Current(0u64), place, n_place, schema, take inbox, take mail,
+        tasks, n_publisher)
 }
 
 pub fn place_head_selected[G: send, H: shareable + inert + send](take db: store.Db,
     selection: Selection, place: StaticFn[fn(mut Registry[G, H]) -> Result[(), RegisterError]],
-    n_place: u64, on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(),
-    store.Error] waits]], schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
+    n_place: u64, schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
     take inbox: Receiver[HeadInput], take mail: Mailbox, tasks: Tasks, n_publisher: u64) -> Result[
     (), OpenError] waits {
     let mut owned = take db
@@ -1457,7 +1453,7 @@ pub fn place_head_selected[G: send, H: shareable + inert + send](take db: store.
         }
     }
     let prepared = head_prepare_registered(mut owned, selection, persistent, take registered,
-        on_migrate, schema, n_place, tasks, None)
+        schema, n_place, tasks, None)
     let (r, h, _) = match take prepared {
         Ok(take ready) => take ready,
         Error(take problem) => {

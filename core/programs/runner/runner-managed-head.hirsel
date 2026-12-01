@@ -88,7 +88,6 @@ type ManagedHead[G: send, H: shareable + inert + send, S: send]: send {
     head_registry: TaskRegistry[G, H],
     publisher_registry: TaskRegistry[G, H],
     settings: operator.BoundPlace,
-    on_migrate: Option[StaticFn[fn(mut store.Migration) -> Result[(), store.Error] waits]],
     schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]],
     n_place: u64,
     n_publisher: u64,
@@ -278,11 +277,10 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
     let ManagedHead(backing: take backing, options: take options, follower_plan: take follower_plan,
         selection: selection, tasks: tasks, clock: clock, random: random,
         head_registry: take head_registry, publisher_registry: take publisher_registry,
-        settings: take settings, on_migrate: on_migrate, schema: schema, n_place: n_place,
-        n_publisher: n_publisher, inbox: take inbox, finish_from: take finish_from, to: take to,
-        drain: take drain, head_to: take head_to, cut: take cut, triggering: take triggering,
-        granting: take granting, idle: idle, fields: take fields, publishing: take reads,
-        http: take app_http, ..) = take job
+        settings: take settings, schema: schema, n_place: n_place, n_publisher: n_publisher,
+        inbox: take inbox, finish_from: take finish_from, to: take to, drain: take drain,
+        head_to: take head_to, cut: take cut, triggering: take triggering, granting: take granting,
+        idle: idle, fields: take fields, publishing: take reads, http: take app_http, ..) = take job
     let expected_store = fields.store_id
     let persistent = persistent_backing(backing)
     let mut opening = take options
@@ -354,10 +352,10 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
     }
     let prepared = match take registration {
         Some((take reg, take description, take record)) => head_prepare_for(mut db, selection,
-            persistent, Ok(take reg), on_migrate, schema, n_place, tasks, Some((take description,
-            take record)), fields, None),
+            persistent, Ok(take reg), schema, n_place, tasks, Some((take description, take record)),
+            fields, None),
         None => head_prepare_for(mut db, selection, persistent, task_registry(option.unwrap(
-            take head_source)), on_migrate, schema, n_place, tasks, None, fields, None),
+            take head_source)), schema, n_place, tasks, None, fields, None),
     }
     let (take prepared_reg, local, release) = match take prepared {
         Ok(take values) => take values,

@@ -151,8 +151,8 @@ fn served_expiring(r: Random, tasks: Tasks, n: Net, f: fn(take Expiring) -> () w
         sockets: HostSockets, random: r, token: take credential, accepted: None,
         birth: host.wall_ms(c))
     let driving = task.spawn(tasks, bytes 33554432u64, Expiring(d: take d, hand: take hand), f)
-    let opened = runner.place_head(take db, code.describe(place), N_PLACE, None, code.describe(
-        schema), take inbox, take mail, tasks, 1048576u64)
+    let opened = runner.place_head(take db, code.describe(place), N_PLACE, code.describe(schema),
+        take inbox, take mail, tasks, 1048576u64)
     let drove = task.join(take driving)
     if let Error(e) = opened {
         fail(opened_text(e))
@@ -278,8 +278,8 @@ fn test_bind_revoked_close(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[
         birth: host.wall_ms(c))
     let driving = task.spawn(tasks, bytes 33554432u64, Revocable(d: take d, binding: take binding),
         drive_revoked)
-    let opened = runner.place_head(take db, code.describe(revocable_place), N_PLACE, None,
-        code.describe(schema), take inbox, take mail, tasks, 1048576u64)
+    let opened = runner.place_head(take db, code.describe(revocable_place), N_PLACE, code.describe(
+        schema), take inbox, take mail, tasks, 1048576u64)
     let drove = task.join(take driving)
     runner.stop_grants(Some(take running))
     if let Error(e) = opened {

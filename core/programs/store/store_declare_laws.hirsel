@@ -4,10 +4,6 @@ fn bucket_keys(key: u64, value: u64) -> Result[List[u64], Capacity] {
     Ok(take keys)
 }
 
-fn declaration_law_rename(mut m: Migration) -> Result[(), Error] {
-    rename_table(mut m, "items", "renamed")
-}
-
 fn migration_list_baseline(mut m: Migration) -> Result[(), Error] {
     let found = list_collections(m)?
     if list.len(found) != 3 || found[0].name != "Z" || found[1].name != "a" || found[2].name !=
@@ -16,30 +12,6 @@ fn migration_list_baseline(mut m: Migration) -> Result[(), Error] {
     }
     let (Table(), Cell(), Log()) = (found[0].kind, found[1].kind, found[2].kind) else {
         fail("migration listing: expected Edge as Table, Cell, Log")
-    }
-    Ok(())
-}
-
-// The listing reads the staged catalog: a rename staged in this migration
-// moves Z to b, between a and é.
-fn migration_list_staged(mut m: Migration) -> Result[(), Error] {
-    rename_table(mut m, "Z", "b")?
-    let found = list_collections(m)?
-    if list.len(found) != 3 || found[0].name != "a" || found[1].name != "b" || found[2].name !=
-        "é" {
-        fail("migration listing: expected the staged rename to b")
-    }
-    let Table() = found[1].kind else {
-        fail("migration listing: expected b to be a Table")
-    }
-    Ok(())
-}
-
-fn migration_list_retire(mut m: Migration) -> Result[(), Error] {
-    for item in list_collections(m)? {
-        if item.name == "retired" {
-            return drop_named_table(mut m, item.name)
-        }
     }
     Ok(())
 }
@@ -64,7 +36,8 @@ fn migration_list_retirement(mut db: Db, tasks: Tasks) -> Result[(), Error] wait
     let _ = seal(mut db, take with_retired)?
     let committed = version(snapshot(db)) + 1
     for _ in 0u64 .. 2 {
-        let mut d = declare_migration(db, tasks, code.describe(migration_list_retire))?
+        let mut d = declare(db, Migrate)?
+        former(mut d, "retired")?
         let _ = migration_list_schema(mut d)?
         let _ = seal(mut db, take d)?
         let after = snapshot(db)
@@ -90,7 +63,6 @@ fn test_migration_list_collections(c: Clock, tasks: Tasks) -> Result[(), Error] 
     if version(snapshot(db)) != before {
         fail("migration listing: a read-only migration published a new version")
     }
-    let _ = stage_migration(db, tasks, code.describe(migration_list_staged))?
     migration_list_retirement(mut db, tasks)?
     // L70 revised: listing lifts on Tiered descriptors (v2.170).
     let key = failure_result_from_rep(catalog.prefix(log_id))?
@@ -103,8 +75,8 @@ fn test_migration_list_collections(c: Clock, tasks: Tasks) -> Result[(), Error] 
     page_descriptor.set_collection_residency(mut record, ResidentTiered)
     let first = failure_result_from_rep(catalog.stamp_after(pages.holder_next_node(db.holders)))?
     let mut stamp = first
-    failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, key, take record, Some(
-        take root), tree.inline, first, mut stamp)))?
+    failure_result_from_rep(pages.page_result(page_layout.insert(mut tree.root, key, take record,
+        Some(take root), tree.inline, first, mut stamp)))?
     pages.set_head_collection(mut db.holders, 0, take tree)
     let _ = stage_migration(db, tasks, code.describe(migration_list_baseline))?
     Ok(())
@@ -175,14 +147,15 @@ fn test_declaration_seal(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
         Error(Foreign) => (),
         _ => return Error(Foreign),
     }
-    let mut renamed = declare_migration(db, tasks, code.describe(declaration_law_rename))?
-    let mut table_decl = declare_table(mut renamed, "renamed", key, value)?
-    let _ = index(mut renamed, mut table_decl, "bucket", Many, code.describe(bucket_keys), key)?
-    let new_handle = finish(mut renamed, take table_decl)?
-    let untouched = declare_table(mut renamed, "omitted", key, value)?
-    let _ = finish(mut renamed, take untouched)?
+    let mut moved = declare(db, Migrate)?
+    renamed(mut moved, "items", "renamed")?
+    let mut table_decl = declare_table(mut moved, "renamed", key, value)?
+    let _ = index(mut moved, mut table_decl, "bucket", Many, code.describe(bucket_keys), key)?
+    let new_handle = finish(mut moved, take table_decl)?
+    let untouched = declare_table(mut moved, "omitted", key, value)?
+    let _ = finish(mut moved, take untouched)?
     let pre_rename = snapshot(db)
-    let _ = seal(mut db, take renamed)?
+    let _ = seal(mut db, take moved)?
     let after = snapshot(db)
     if version(after) != version(pre_rename) + 1 || get(result.unwrap(reader(db, 0u64)), after,
         new_handle, 7)? != Some(6) || get(result.unwrap(reader(db, 0u64)), pre_rename, rows, 7)? !=
@@ -951,4 +924,173 @@ fn seq_unique_case(mut db: Db, fixture: SeqFixture, model: SeqModel) -> Result[(
         fail("Unique conflict created a version")
     }
     seq_model_fixture(reader(db, 0)?, snapshot(db), fixture, model)
+}
+
+fn ev4_new(mut d: Declare) -> Result[Table[u64, u64], Error] {
+    let declared = declare_table(mut d, "new", std.codec.key_u64(), std.codec.of_u64())?
+    finish(mut d, take declared)
+}
+
+fn ev4_named(mut d: Declare, name: String) -> Result[Table[u64, u64], Error] {
+    let declared = declare_table(mut d, name, std.codec.key_u64(), std.codec.of_u64())?
+    finish(mut d, take declared)
+}
+
+// The release under test: `items` is gone and `old` is now `new`.
+fn ev4_release(mut d: Declare) -> Result[Table[u64, u64], Error] {
+    former(mut d, "items")?
+    renamed(mut d, "old", "new")?
+    ev4_new(mut d)
+}
+
+// The release before it.
+fn ev4_before(mut d: Declare) -> Result[(Table[u64, u64], Table[u64, u64]), Error] {
+    Ok((ev4_named(mut d, "items")?, ev4_named(mut d, "old")?))
+}
+
+// A later release that declares `items` again and still states it former.
+fn ev4_recreated(mut d: Declare) -> Result[Table[u64, u64], Error] {
+    let _ = ev4_named(mut d, "items")?
+    ev4_release(mut d)
+}
+
+// The same, with the statement above the declaration.
+fn ev4_recreated_after(mut d: Declare) -> Result[Table[u64, u64], Error] {
+    former(mut d, "items")?
+    let _ = ev4_named(mut d, "items")?
+    ev4_new(mut d)
+}
+
+fn ev4_late(mut d: Declare) -> Result[Table[u64, u64], Error] {
+    let made = ev4_new(mut d)?
+    renamed(mut d, "old", "new")?
+    Ok(take made)
+}
+
+fn ev4_row(db: Db, t: Table[u64, u64], key: u64) -> Result[Option[u64], Error] waits {
+    get(result.unwrap(reader(db, 0u64)), snapshot(db), t, key)
+}
+
+// One refusal with this code and collection, and nothing committed.
+fn ev4_refused(mut db: Db, tasks: Tasks, schema: StaticFn[fn(mut Declare) -> Result[Table[u64, u64],
+    Error]], code_wanted: String, collection: String, rows: u64) -> Result[bool, Error] waits {
+    let head = version(snapshot(db))
+    let plan = plan_evolution(db, tasks, None, schema)?
+    if list.len(plan.refusals) != 1 || refusal_code(plan.refusals[0].reason) != code_wanted ||
+        plan.refusals[0].collection != collection || plan.refusals[0].rows != rows {
+        return Ok(false)
+    }
+    let mut d = declare(db, Migrate)?
+    let Error(Exists(name)) = (code.callable(schema))(mut d) else {
+        return Ok(false)
+    }
+    let noted = declaration_refusals(d)
+    Ok(name == collection && list.len(noted) == 1 && refusal_code(noted[0].reason) == code_wanted &&
+        version(snapshot(db)) == head)
+}
+
+// EV-4, `former` and `renamed`: a statement about the past applies to a
+// store that holds the named shape and to no other. The catalogs and rows
+// below are literal.
+@test
+fn test_former_renamed_stored_shape(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    // A store that never held `items` or `old`: nothing is dropped or renamed.
+    let mut blank = test_db(c, 1073741824)
+    let first = plan_evolution(blank, tasks, None, code.describe(ev4_release))?
+    if list.len(first.refusals) != 0 || list.len(first.steps) != 1 {
+        fail("EV-4: a blank store plans more than creating `new`")
+    }
+    let Creates(made) = first.steps[0] else {
+        fail("EV-4: a blank store plans a drop or a rename")
+    }
+    if made.name != "new" {
+        fail("EV-4: a blank store creates another collection")
+    }
+    let _ = bind_declaration(mut blank, Migrate, ev4_release)?
+    let snap = snapshot(blank)
+    if version(snap) != 1 || !has_table(snap, "new")? || has_table(snap, "old")? || has_table(snap,
+        "items")? {
+        fail("EV-4: a blank store does not end with `new` alone")
+    }
+    // A store that holds both shapes: `items` and its row go, `old` keeps its row as `new`.
+    let mut db = test_db(c, 1073741824)
+    let (items, old) = bind_declaration(mut db, Migrate, ev4_before)?
+    if !typed_put(mut db, items, 1, 10) || !typed_put(mut db, old, 7, 6) {
+        fail("EV-4: the rows before were not written")
+    }
+    let held_plan = plan_evolution(db, tasks, None, code.describe(ev4_release))?
+    let mut dropped = 0u64
+    let mut moved = 0u64
+    for each in held_plan.steps {
+        match each {
+            Drops(gone, rows) => if gone.name == "items" && rows == 1 {
+                dropped += 1
+            },
+            Renames(from, to) => if from.name == "old" && to == "new" {
+                moved += 1
+            },
+            _ => fail("EV-4: a step that is not the drop of `items` or the rename of `old`"),
+        }
+    }
+    if dropped != 1 || moved != 1 || list.len(held_plan.steps) != 2 || list.len(
+        held_plan.refusals) != 0 {
+        fail("EV-4: the plan is not one drop and one rename")
+    }
+    let before = version(snapshot(db))
+    let new = bind_declaration(mut db, Migrate, ev4_release)?
+    let after = snapshot(db)
+    if version(after) != before + 1 || has_table(after, "items")? || has_table(after, "old")? ||
+        ev4_row(db, new, 7)? != Some(6) || ev4_row(db, new, 1)? != None {
+        fail("EV-4: the store does not hold `new` with the row of `old`")
+    }
+    // The second run: the same release plans nothing and commits nothing.
+    let again = plan_evolution(db, tasks, None, code.describe(ev4_release))?
+    if list.len(again.steps) != 0 || list.len(again.refusals) != 0 {
+        fail("EV-4: the second run plans a step")
+    }
+    let rebound = bind_declaration(mut db, Migrate, ev4_release)?
+    if version(snapshot(db)) != before + 1 || ev4_row(db, rebound, 7)? != Some(6) {
+        fail("EV-4: the second run changed the store")
+    }
+    // `items` is created again and holds a row. A release that declares it
+    // and still states it former is refused, in either order, and the row stays.
+    let again_items = bind_declaration(mut db, Migrate, fn(mut d: Declare) -> Result[Table[u64,
+        u64], Error] {
+        let recreated = ev4_named(mut d, "items")?
+        let _ = ev4_new(mut d)?
+        Ok(take recreated)
+    })?
+    if !typed_put(mut db, again_items, 2, 20) {
+        fail("EV-4: the recreated table took no row")
+    }
+    if !ev4_refused(mut db, tasks, code.describe(ev4_recreated), "SE203", "items", 1)? ||
+        !ev4_refused(mut db, tasks, code.describe(ev4_recreated_after), "SE203", "items", 0)? ||
+        ev4_row(db, again_items, 2)? != Some(20) {
+        fail("EV-4: a declared drop beside the recreated `items` is not refused whole")
+    }
+    // `old` is created again beside `new`: the rename is refused and both keep their rows.
+    let (old_again, kept) = bind_declaration(mut db, Migrate, fn(mut d: Declare) -> Result[(Table[
+        u64, u64], Table[u64, u64]), Error] {
+        let _ = ev4_named(mut d, "items")?
+        Ok((ev4_named(mut d, "old")?, ev4_new(mut d)?))
+    })?
+    if !typed_put(mut db, old_again, 9, 9) {
+        fail("EV-4: the recreated `old` took no row")
+    }
+    if !ev4_refused(mut db, tasks, code.describe(ev4_both), "SE204", "new", 1)? || ev4_row(db,
+        old_again, 9)? != Some(9) || ev4_row(db, kept, 7)? != Some(6) {
+        fail("EV-4: a rename with both names stored is not refused whole")
+    }
+    // A `renamed` line below the declaration of its new name is refused on every store.
+    if !ev4_refused(mut blank, tasks, code.describe(ev4_late), "SE205", "new", 0)? {
+        fail("EV-4: a late `renamed` line is not refused")
+    }
+    Ok(())
+}
+
+// `items` stays declared, so only the rename is in question.
+fn ev4_both(mut d: Declare) -> Result[Table[u64, u64], Error] {
+    let _ = ev4_named(mut d, "items")?
+    renamed(mut d, "old", "new")?
+    ev4_new(mut d)
 }

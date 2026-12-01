@@ -440,8 +440,8 @@ complete_declaration	store-declare.hirsel	catalog	store	-	Root types at the cata
 seal	store-declare.hirsel	store	store	-
 seal_follower	store-declare.hirsel	store	store	-
 migrate_table	store-declare.hirsel	store	store	-
-drop_named_table	store-declare.hirsel	store	store	-
-rename_table	store-declare.hirsel	store	store	-
+former	store-declare.hirsel	store	store	-
+renamed	store-declare.hirsel	store	store	-
 Edge	store-edge.hirsel	store	store	-
 declare_edge	store-edge.hirsel	store	store	-
 edge_target	store-edge.hirsel	txn	store	-	L12 root boundary: keeps the code.describe path of the persisted edge extractor

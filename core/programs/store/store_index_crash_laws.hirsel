@@ -306,8 +306,8 @@ fn d7_check_demoted(db: Db, schema: IndexBuildSchema, primary: u64) -> Result[()
         fail("L68: the schema cut must publish Backfilling(None)")
     }
     let tree = pages.holder_heads(db.holders)[0].roots.collections
-    let Some((HotPage(root), fields)) = page_layout.collection_slot(tree.root, failure_result_from_rep(
-        catalog.prefix(schema.by_v.id))?) else {
+    let Some((HotPage(root), fields)) = page_layout.collection_slot(tree.root,
+        failure_result_from_rep(catalog.prefix(schema.by_v.id))?) else {
         fail("L68: the schema cut must publish the empty index root")
     }
     let descriptor = pages.collection_descriptor(fields)
@@ -492,9 +492,9 @@ fn test_lix_tiered_index_build_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks)
     let mut recovered = open_funded(tasks, d, c, r, l70_open_options(l70_default_floor())?)?
     let rebound = index_build_schema(mut recovered, Open)?
     {
-        let former = law_read_key(rebound.by_v.id, 10u64, Some(1u64))
+        let earlier = law_read_key(rebound.by_v.id, 10u64, Some(1u64))
         let Some(pages.ReplayRow(base: 1, now: ReplayAbsent)) = pager.tiered_replayed_row(
-            pages.holder_heads(recovered.holders)[0].roots.collections, former) else {
+            pages.holder_heads(recovered.holders)[0].roots.collections, earlier) else {
             fail("L-IX: reopen replays the acknowledged write behind the cursor")
         }
     }

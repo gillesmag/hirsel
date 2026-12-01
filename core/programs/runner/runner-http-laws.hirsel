@@ -897,7 +897,7 @@ fn http_law_run(c: Clock, r: Random, tasks: Tasks, n: Net, case: HttpLawCase) ->
     // The drive holds the HTTP server and one paired session, each 4 MiB, and that session's
     // client workers while a refusal case pairs a second session and funds its client.
     let work = task.spawn(tasks, bytes 33554432u64, take drive, http_law_drive)
-    result.unwrap(place_head(take db, http_law_definition(case), HTTP_LAW_PLACE_BYTES, None,
+    result.unwrap(place_head(take db, http_law_definition(case), HTTP_LAW_PLACE_BYTES,
         code.describe(http_law_schema), take inbox, take mail, tasks, 1048576u64))
     match task.join(take work) {
         Ok(()) => Ok(()),

@@ -339,8 +339,8 @@ fn check_queued_rewrites(take backend: pager.TieredPageBackend, writer_pin_bytes
                     ReplayAbsent => None,
                 }
             } else {
-                let Some((edge, _)) = page_layout.collection_slot(tree.root, list.slice(qr.logical, 0,
-                    4)) else {
+                let Some((edge, _)) = page_layout.collection_slot(tree.root, list.slice(qr.logical,
+                    0, 4)) else {
                     return Error(Missing("row"))
                 }
                 pager.tiered_seek(attempt, SeekKey(failure_result_from_rep(types.copied(qr.key))?))
@@ -611,12 +611,12 @@ fn run_deferred_migrates(mut ctx: transfer.ChildCutContext, opened: u64, mut pla
             }
         }
         // Drop source table and its old indexes from collections.
-        let former = failure_result_from_rep(catalog.remove_store_collection(
+        let earlier = failure_result_from_rep(catalog.remove_store_collection(
             mut plan.schema.roots.collections, job.from_id, mut plan.schema.next_node))?
         failure_result_from_rep(transfer.discard_replayed_collection(
             mut plan.schema.roots.collections, job.from_id))?
         if !plan.schema.retained {
-            plan.schema.live = int.saturating_sub(plan.schema.live, former)
+            plan.schema.live = int.saturating_sub(plan.schema.live, earlier)
         }
         for old_id in job.olds {
             let charge = failure_result_from_rep(catalog.remove_store_collection(

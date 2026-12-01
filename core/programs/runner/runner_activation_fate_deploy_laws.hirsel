@@ -57,7 +57,7 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
     let options = triggers.law_options()
     let mut db = result.unwrap(store.open(tasks, dir, c, r, clone(options)))
     let (take reg1, take h, _) = result.unwrap(head_prepare(mut db, Install(fate.none()), false,
-        code.describe(fate_law_r1), None, code.describe(trigger_law_schema), n_place, tasks))
+        code.describe(fate_law_r1), code.describe(trigger_law_schema), n_place, tasks))
     let t: triggers.Tables = clone(h.triggers)
     let r1 = result.unwrap(trigger_stamp(reg1, n_place))
     let r2 = {
@@ -80,9 +80,8 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
         options)))
     let setup = PrepareConfig(scratch: exported.dir, options: clone(options), attempt: clone(
         attempt), image_digest: trigger_scan_law_bytes(32u64, 2u8), clock: c, tasks: tasks,
-        n_place: n_place, place: code.describe(fate_law_r2), on_migrate: None,
-        schema: code.describe(trigger_law_schema), triggers: fate_law_entries(false),
-        fates: fate_crash_flags())
+        n_place: n_place, place: code.describe(fate_law_r2), schema: code.describe(
+        trigger_law_schema), triggers: fate_law_entries(false), fates: fate_crash_flags())
     result.unwrap(prepare_export(setup, mut source))
     let report = trigger_scan_report(exported.dir)
     if trigger_report_unsettled(report) {

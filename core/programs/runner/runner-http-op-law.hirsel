@@ -213,7 +213,7 @@ fn http_op_drive(take d: HttpOpDrive) waits {
             }
             // B-13: every malformed Freshness is 400 before the read. The truncated value is
             // v1 short of its last byte; the padded one is v1 with base64 padding.
-            let malformed = [b"Hirsel-Freshness: latest\r\n", b"Hirsel-Freshness: stale=\r\n",
+            let malformed =[b"Hirsel-Freshness: latest\r\n", b"Hirsel-Freshness: stale=\r\n",
                 b"Hirsel-Freshness: stale=1x\r\n",
                 b"Hirsel-Freshness: stale=18446744073709551616\r\n",
                 b"Hirsel-Freshness: at-least=\r\n", b"Hirsel-Freshness: at-least=!!\r\n",
@@ -222,18 +222,18 @@ fn http_op_drive(take d: HttpOpDrive) waits {
                 b"Hirsel-Freshness: at-least=AQAAAAAAAAACAAAAAAAAAAAAAAABAAAAAAAAAA,\r\n",
                 b"Hirsel-Freshness: primary\r\nHirsel-Freshness: primary\r\n"]
             for fields in malformed {
-                let refused = http_law_request_with("GET", net, clock, address, "/read",
-                    b"token", stream, 0u64, b"", 1000u32, None, fields)
+                let refused = http_law_request_with("GET", net, clock, address, "/read", b"token",
+                    stream, 0u64, b"", 1000u32, None, fields)
                 if refused.status != 400u16 || refused.body != b"{\"refused\":\"freshness\"}" {
                     fail("L-op B-13 a malformed Freshness reached the read")
                 }
             }
-            let valid = [b"Hirsel-Freshness: primary\r\n",
+            let valid =[b"Hirsel-Freshness: primary\r\n",
                 b"Hirsel-Freshness: stale=18446744073709551615\r\n",
                 b"Hirsel-Freshness: at-least=AQAAAAAAAAADAAAAAAAAAAAAAAABAAAAAAAAAA,AQAAAAAAAAACAAAAAAAAAAAAAAABAAAAAAAAAA\r\n"]
             for fields in valid {
-                let served = http_law_request_with("GET", net, clock, address, "/read",
-                    b"token", stream, 0u64, b"", 1000u32, None, fields)
+                let served = http_law_request_with("GET", net, clock, address, "/read", b"token",
+                    stream, 0u64, b"", 1000u32, None, fields)
                 if served.status != 200u16 || served.position != Some(clone(v1)) {
                     fail("L-op B-13 the holder refused a mode it serves")
                 }
@@ -273,12 +273,12 @@ fn http_op_drive(take d: HttpOpDrive) waits {
             let mut bookmark = b"Hirsel-Freshness: at-least="
             list.append(mut bookmark, wrote)
             list.append(mut bookmark, b"\r\n")
-            let after = http_law_request_with("GET", net, clock, address, "/read", b"token",
-                stream, 0u64, b"", 1000u32, None, bookmark)
+            let after = http_law_request_with("GET", net, clock, address, "/read", b"token", stream,
+                0u64, b"", 1000u32, None, bookmark)
             let after_seen: Option[Bytes] = clone(after.position)
             let after_at = http_law_position_version(option.unwrap(take after_seen))
-            if after.status != 200u16 || after_at < http_law_position_version(wrote) ||
-                after_at <= 1u64 {
+            if after.status != 200u16 || after_at < http_law_position_version(wrote) || after_at <=
+                1u64 {
                 fail("L-op B-13 a read after a write did not see it")
             }
         },
@@ -368,7 +368,7 @@ fn http_op_cycle(directory: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, plac
         }
         let _ = task.cancel_join(take owner)
     }
-    let prepared = head_prepare(mut db, Install(fate.none()), false, place, None, code.describe(
+    let prepared = head_prepare(mut db, Install(fate.none()), false, place, code.describe(
         http_law_schema), HTTP_LAW_PLACE_BYTES, tasks)
     let (take registered, take handles, _) = match take prepared {
         Ok(take ready) => take ready,

@@ -568,10 +568,6 @@ fn bucket_test_m2_sim_levels(c: Clock, r: Random, tasks: Tasks, seed_grant: Env)
 
 type ReplaySchemaStep = CreateRows | AddIndex | RenameRows | ConvertRows | DropIndex | DropRows
 
-fn replay_rename_rows(mut migration: Migration) -> Result[(), Error] {
-    rename_table(mut migration, "rows", "renamed")
-}
-
 fn replay_convert_rows(mut migration: Migration) -> Result[(), Error] {
     let key = std.codec.key_u64()
     let value = std.codec.of_u64()
@@ -579,10 +575,6 @@ fn replay_convert_rows(mut migration: Migration) -> Result[(), Error] {
         Result[Option[(u64, u64)], Capacity] {
         Ok(Some((k, v * 2 + 1)))
     })
-}
-
-fn replay_drop_rows(mut migration: Migration) -> Result[(), Error] {
-    drop_named_table(mut migration, "renamed")
 }
 
 type ReplaySchema {
@@ -670,9 +662,17 @@ fn schema_steps_journal_replay_run(d: Dir, c: Clock, r: Random, tasks: Tasks, se
     let mut step_number = 0u64
     for change in steps {
         let declaring = match change {
-            RenameRows => declare_migration(db, tasks, code.describe(replay_rename_rows))?,
+            RenameRows => {
+                let mut stated = declare(db, Migrate)?
+                renamed(mut stated, "rows", "renamed")?
+                take stated
+            },
             ConvertRows => declare_migration(db, tasks, code.describe(replay_convert_rows))?,
-            DropRows => declare_migration(db, tasks, code.describe(replay_drop_rows))?,
+            DropRows => {
+                let mut stated = declare(db, Migrate)?
+                former(mut stated, "renamed")?
+                take stated
+            },
             _ => declare(db, Migrate)?,
         }
         let schema = replay_schema_declare(mut db, take declaring, step_number)?

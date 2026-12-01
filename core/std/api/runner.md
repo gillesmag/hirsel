@@ -224,10 +224,10 @@ serving process ([recording](../../../docs/recording.md)) and replays its tape w
 `hirsel tape replay`. Only the operator turns recording on, and a default deploy records
 nothing ([RUNNER-SPEC §7](../../programs/runner/RUNNER-SPEC.md#7-recording-r5)).
 
-Call `place_head(db, place, n_place, on_migrate, schema, inbox, mail, tasks, n_publisher)`
+Call `place_head(db, place, n_place, schema, inbox, mail, tasks, n_publisher)`
 on the task that opened the `store.Db`. The head runs `place` under `bytes n_place`
 and calls `schema` once: in `Migrate` mode at genesis,
-install and prepare, after the optional `on_migrate`, and in `Open` mode otherwise.
+install and prepare, and in `Open` mode otherwise.
 `schema(mut d: store.Declare) -> Result[H, store.Error]` declares every table and
 index and returns H, which is `shareable + send`, so the head and the publisher share
 it.

@@ -13,8 +13,8 @@
 // at exactly one (pack, offset), in a listed pack on disk (L88).
 fn gate_walk_roots(d: Dir, db: Db, roots: pages.Roots, collection: u32, mut walk: CompactWalk) ->
     Result[(), Error] waits {
-    match page_layout.collection_slot(roots.collections.root, failure_result_from_rep(catalog.prefix(
-        collection))?) {
+    match page_layout.collection_slot(roots.collections.root, failure_result_from_rep(
+        catalog.prefix(collection))?) {
         Some((ColdPage(root), _)) => compact_walk_frame(d, db, root, mut walk),
         _ => fail("L88: a cut leaves every published holder's Tiered root Cold"),
     }
@@ -73,7 +73,7 @@ type GateCrash = NoCrash | SealRefused | BeforeRename | AfterRename | RetryAfter
 // `first_output` on.
 fn gate_crash_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPlan, take db: Db,
     sealed: Bytes, first_output: u64, crash: GateCrash) -> Result[Db, Error] waits {
-    let renamed = match crash {
+    let relabelled = match crash {
         BeforeRename => false,
         AfterRename => true,
         RetryAfterRename => true,
@@ -84,7 +84,7 @@ fn gate_crash_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPla
         },
     }
     close(take db)?
-    failure_result_from_rep(manifest.disk_write_synced(d, if renamed {
+    failure_result_from_rep(manifest.disk_write_synced(d, if relabelled {
         "MANIFEST"
     } else {
         "MANIFEST.tmp"
@@ -93,7 +93,7 @@ fn gate_crash_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks, options: OpenPla
     if failure_result_from_rep(journal.disk_exists(d, "MANIFEST.tmp"))? {
         fail("§13.6 crash: open removes an unpublished MANIFEST.tmp")
     }
-    if !renamed && failure_result_from_rep(journal.disk_exists(d, failure_result_from_rep(
+    if !relabelled && failure_result_from_rep(journal.disk_exists(d, failure_result_from_rep(
         manifest.paged_pack_path(first_output))?))? {
         fail("§13.6 crash: open removes an unpublished cut's packs")
     }
@@ -303,7 +303,8 @@ fn test_l87_each_promoted_holder_crash_after_rename(d: Dir, c: Clock, r: Random,
 }
 
 // A Cold page's frame, read from its pack.
-fn gate_page(d: Dir, db: Db, ptr: page_layout.PagePtr) -> Result[Arc[page_layout.Page], Error] waits {
+fn gate_page(d: Dir, db: Db, ptr: page_layout.PagePtr) -> Result[Arc[page_layout.Page],
+    Error] waits {
     let path = failure_result_from_rep(manifest.paged_pack_path(ptr.pack))?
     let wire = failure_result_from_rep(manifest.disk_read_file(d, path, 4194304))?
     let frame = failure_result_from_rep(manifest.read_tiered_frame(path, store_key_to_rep(db.store),

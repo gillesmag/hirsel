@@ -199,7 +199,7 @@ fn mn_settings(clock: Clock, random: Random, tasks: Tasks, net: Net, take backin
     }
     runner.PlaceConfig(startup: None, backing: take backing, sizes: store.default_settings(),
         selection: Current(0u64), place: code.describe(mn_place), n_place: N_PLACE,
-        on_migrate: None, schema: code.describe(ping_schema), session: session, max_sessions: 3u64,
+        schema: code.describe(ping_schema), session: session, max_sessions: 3u64,
         proxies: list.new(), publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(
         0u16)), net: net, tasks: tasks, clock: clock, random: random, stop: runner.Stop(
         lag_ms: 0u64, grace_ms: 1000u64), wire: take binding, grants: take grants,

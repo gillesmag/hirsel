@@ -94,12 +94,12 @@ pub fn swift_corpus_main(root: Dir, net: Net, clock: Clock, random: Random, task
         session.socket.max_frame = 65536u64
         let settings: PlaceConfig[(), SwiftTables, ()] = PlaceConfig(startup: None,
             backing: temp_backing(root), sizes: store.default_settings(), selection: Current(0u64),
-            place: code.describe(swift_place), n_place: SWIFT_CORPUS_BYTES, on_migrate: None,
-            schema: code.describe(swift_schema), session, max_sessions: 4u64, proxies: list.new(),
-            publisher_bytes: Some(4194304u64), listen: Tcp(std.net.localhost(0u16)), net, tasks,
-            clock, random, stop: Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(wire(
-            code.describe(swift_bind), 8192u64, DEFAULT_STEPS)), grants: Some(
-            ingress_fixture.bind_grants()), triggers: None, idle: None, http: None)
+            place: code.describe(swift_place), n_place: SWIFT_CORPUS_BYTES, schema: code.describe(
+            swift_schema), session, max_sessions: 4u64, proxies: list.new(), publisher_bytes: Some(
+            4194304u64), listen: Tcp(std.net.localhost(0u16)), net, tasks, clock, random,
+            stop: Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(wire(code.describe(swift_bind),
+            8192u64, DEFAULT_STEPS)), grants: Some(ingress_fixture.bind_grants()), triggers: None,
+            idle: None, http: None)
         let allowance = match operate_bytes(settings) {
             Ok(n) => n + SWIFT_CORPUS_BYTES + 67108864u64,
             Error(take issue) => fail(start_text(issue)),

@@ -24,36 +24,23 @@ pub fn main(
 ) -> Result[(), Exit] waits {
     let reg = code.describe(register)
     let shape = code.describe(schema)
-    runner.main(args, process, errors, tasks, clock, reg, shape, scoped fn() -> Result[runner.PlaceConfig[(), PlaceTables, ()], runner.MainError] waits {
+    runner.main(args, process, errors, tasks, clock, reg, shape, scoped fn() -> Result[
+        runner.PlaceConfig[(), PlaceTables, ()], runner.MainError] waits {
         let _ = native.touch(foreign)
         let peer = Addr(ip: V4(127, 0, 0, 1), port: 443u16)
         let socket = result.unwrap(host.connect(net, peer, Never))
         let _ = tls.connect(net, take socket, "localhost", System, list.new(), Never)
         let cfg: runner.PlaceConfig[(), PlaceTables, ()] = runner.PlaceConfig(startup: None,
-            backing: runner.disk_backing(storage),
-            sizes: store.default_settings(),
-            selection: runner.launch_selection(args) ?=> Usage,
-            place: reg,
-            n_place: 16777216u64,
-            on_migrate: None,
-            schema: shape,
-            session: runner.wire_defaults(131072u64, std.http_origin.native_origin()),
-            max_sessions: 4u64,
-            proxies: list.new(),
-            publisher_bytes: Some(8388608u64),
-            listen: Tcp(Addr(ip: V4(127, 0, 0, 1), port: 0u16)),
-            net: net,
-            tasks: tasks,
-            clock: clock,
-            random: random,
-            stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-            wire: None,
-            grants: None,
-            triggers: None,
-            idle: None,
-         http: None)
+            backing: runner.disk_backing(storage), sizes: store.default_settings(),
+            selection: runner.launch_selection(args) ?=> Usage, place: reg, n_place: 16777216u64,
+            schema: shape, session: runner.wire_defaults(131072u64,
+            std.http_origin.native_origin()), max_sessions: 4u64, proxies: list.new(),
+            publisher_bytes: Some(8388608u64), listen: Tcp(Addr(ip: V4(127, 0, 0, 1), port: 0u16)),
+            net: net, tasks: tasks, clock: clock, random: random, stop: runner.Stop(lag_ms: 0u64,
+            grace_ms: 1000u64), wire: None, grants: None, triggers: None, idle: None, http: None)
         Ok(take cfg)
-    }, scoped fn(take cfg: runner.PlaceConfig[(), PlaceTables, ()], take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+    }, scoped fn(take cfg: runner.PlaceConfig[(), PlaceTables, ()], take stop: Receiver[()]) ->
+        Result[runner.Ended, runner.MainError] waits {
         Ok(runner.operate_report(take cfg, take stop, result.unwrap(runner.status_root()), None,
             errors) ?=> Start)
     })

@@ -300,7 +300,7 @@ fn keyed_http_law_cycle(dir: Dir, clock: Clock, random: Random, tasks: Tasks, ne
     options.settings.create = Some(stage == 0u8 || stage == 3u8)
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
     let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
-        false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+        false, definition, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let retired = if stage == 1u8 || stage == 2u8 || stage == KEYED_HTTP_REBUILT_RETIRED {
         Some(result.unwrap(http_retirements(db, reg)))
     } else {
@@ -332,7 +332,7 @@ fn keyed_http_dropped_open(dir: Dir, clock: Clock, random: Random, tasks: Tasks)
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
     let definition: HttpOpPlace = code.describe(http_op_gone)
     let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
-        false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+        false, definition, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
     match run_head(take db, take reg, take handles, placing_at(definition, HTTP_LAW_PLACE_BYTES),
@@ -486,7 +486,7 @@ fn keyed_http_horizon_at_deciding_admission(d: Dir, random: Random, tasks: Tasks
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
     let definition: HttpOpPlace = code.describe(keyed_http_place)
     let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
-        false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+        false, definition, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
     let seed = KeyedHorizonDrive(head: take head, publisher: post(mail), clock, hand: take wall,
@@ -584,7 +584,7 @@ fn keyed_http_held_reply_across_expiry(d: Dir, random: Random, tasks: Tasks, net
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
     let definition: HttpOpPlace = code.describe(keyed_http_place)
     let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
-        false, definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+        false, definition, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
     let seed = KeyedHorizonDrive(head: take head, publisher: post(mail), clock, hand: take wall,
@@ -734,7 +734,7 @@ fn keyed_http_join_on_cold_read(d: Dir, random: Random, tasks: Tasks, net: Net) 
     let mut seeding = result.unwrap(store.open(tasks, dir, clock, random, tiered_fixture_source(
         options)))
     let (_, take seeded, _) = result.unwrap(head_prepare(mut seeding, Install(fate.none()), false,
-        definition, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+        definition, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let put = store.run(mut seeding, None, store.copy_env(seeded.counter), fn(mut tx: store.Tx,
         counter: store.Table[u64, u64]) -> Result[(), store.Error] {
         store.put(mut tx, counter, 0u64, 41u64)
@@ -749,7 +749,7 @@ fn keyed_http_join_on_cold_read(d: Dir, random: Random, tasks: Tasks, net: Net) 
     options.settings.create = Some(false)
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
     let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Reopen, false, definition,
-        None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+        code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
     let seed = KeyedHorizonDrive(head: take head, publisher: post(mail), clock, hand: take wall,
@@ -783,7 +783,7 @@ fn keyed_http_settings(c: Clock, random: Random, tasks: Tasks, net: Net) -> Plac
     HttpLawHandles, ()] {
     PlaceConfig(startup: None, backing: memory_backing(), sizes: store.default_settings(),
         selection: Current(0u64), place: code.describe(keyed_http_place),
-        n_place: HTTP_LAW_PLACE_BYTES, on_migrate: None, schema: code.describe(http_law_schema),
+        n_place: HTTP_LAW_PLACE_BYTES, schema: code.describe(http_law_schema),
         session: wire_defaults(262144u64, std.http_origin.native_origin()), max_sessions: 4u64,
         proxies: list.new(), publisher_bytes: Some(4194304u64), listen: Tcp(std.net.localhost(
         0u16)), net, tasks, clock: c, random, stop: Stop(lag_ms: 1u64, grace_ms: 1000u64),
@@ -863,7 +863,7 @@ fn keyed_http_refuse_changed_claim(dir: Dir, clock: Clock, random: Random, tasks
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, options))
     let placing = placing_at(definition, HTTP_LAW_PLACE_BYTES)
     let (take reg, take handles, _) = result.unwrap(head_prepare(mut db, Install(fate.none()),
-        false, placing.place, None, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
+        false, placing.place, code.describe(http_law_schema), HTTP_LAW_PLACE_BYTES, tasks))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let _ = take head
     let mail = result.unwrap(mailbox(16u64, RowsOnly))

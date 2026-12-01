@@ -307,7 +307,7 @@ fn serve_place(n: Net, c: Clock, random: Random, tasks: Tasks, a: Args, out: Std
     let seed = Server(net: n, clock: c, tasks: tasks, random: random, args: a, out: out,
         head: take head, post: runner.post(mail))
     let h = task.spawn(tasks, bytes 1073741824u64, take seed, server)
-    let _ = runner.place_head(take db, code.describe(place), 1048576u64, None, schema_descriptor(),
+    let _ = runner.place_head(take db, code.describe(place), 1048576u64, schema_descriptor(),
         take inbox, take mail, tasks, 8388608u64)
     let _ = task.join(take h)
     Ok(())

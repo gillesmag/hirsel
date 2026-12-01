@@ -102,19 +102,21 @@ fn run_with(binding: StaticFn[fn(mut store.Declare) -> Result[Handles, store.Err
         check_cut(binding, directory, c, random, tasks) ?=> |_| Exit(status: 1u8)
         return Ok(())
     }
-    runner.main(a, process, errors, tasks, c, code.describe(place), binding, scoped fn() -> Result[runner.PlaceConfig[(), Handles, ()], runner.MainError]  {
+    runner.main(a, process, errors, tasks, c, code.describe(place), binding, scoped fn() -> Result[
+        runner.PlaceConfig[(), Handles, ()], runner.MainError] {
         let selected = runner.launch_selection(a) ?=> Usage
         // The drills call one session at a time; a few sessions cover them.
         let config: runner.PlaceConfig[(), Handles, ()] = runner.PlaceConfig(startup: None,
             backing: runner.disk_backing(directory), sizes: store.default_settings(),
             selection: take selected, place: code.describe(place), n_place: 1048576,
-            on_migrate: None, schema: binding, session: runner.wire_defaults(65536,
-            std.http_origin.native_origin()), max_sessions: 4,
-            proxies: list.new(), publisher_bytes: Some(67108864), listen: Tcp(Addr(ip: V4(127, 0, 0,
-            1), port: 0u16)), net: n, tasks, clock: c, random, stop: runner.Stop(lag_ms: 0,
-            grace_ms: 5000), wire: None, grants: None, triggers: None, idle: None, http: None)
+            schema: binding, session: runner.wire_defaults(65536, std.http_origin.native_origin()),
+            max_sessions: 4, proxies: list.new(), publisher_bytes: Some(67108864), listen: Tcp(Addr(
+            ip: V4(127, 0, 0, 1), port: 0u16)), net: n, tasks, clock: c, random, stop: runner.Stop(
+            lag_ms: 0, grace_ms: 5000), wire: None, grants: None, triggers: None, idle: None,
+            http: None)
         Ok(take config)
-    }, scoped fn(take config: runner.PlaceConfig[(), Handles, ()], take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+    }, scoped fn(take config: runner.PlaceConfig[(), Handles, ()], take stop: Receiver[()]) ->
+        Result[runner.Ended, runner.MainError] waits {
         let ended = runner.operate_report(take config, take stop, result.unwrap(
             runner.status_root()), None, errors) ?=> Start
         Ok(ended)

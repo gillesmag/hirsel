@@ -278,8 +278,8 @@ fn install_activation_layout(mut db: Db, take staged: StagedMigration, activatio
             Ok(())
         },
         Error(take problem) => {
-            if let Some((take former, _)) = take registration {
-                indexes.restore_registry(mut db.indexes, take former)
+            if let Some((take earlier, _)) = take registration {
+                indexes.restore_registry(mut db.indexes, take earlier)
             }
             Error(take problem)
         }

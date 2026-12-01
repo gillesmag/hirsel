@@ -173,12 +173,12 @@ fn config(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks,
     take selection: runner.Selection) -> runner.PlaceConfig[(), Handles, ()] {
     let bind = runner.Mint(seed: (), mint: transfer_bind_mint, mint_bytes: 4096u64,
         mint_steps: runner.DEFAULT_STEPS)
-    runner.PlaceConfig(startup: None, backing: runner.disk_backing(directory), sizes: store.default_settings(),
-        selection: take selection, place: code.describe(place), n_place: N_PLACE, on_migrate: None,
-        schema: code.describe(schema), session: runner.wire_defaults(65536u64,
+    runner.PlaceConfig(startup: None, backing: runner.disk_backing(directory),
+        sizes: store.default_settings(), selection: take selection, place: code.describe(place),
+        n_place: N_PLACE, schema: code.describe(schema), session: runner.wire_defaults(65536u64,
         std.http_origin.native_origin()), max_sessions: runner.WIRE_OWNER_LIMIT,
-        proxies: list.new(), publisher_bytes: Some(67108864u64), listen: Tcp(std.net.localhost(0u16)), net: n,
-        tasks: tasks, clock: c, random: random, stop: runner.Stop(lag_ms: 0u64,
+        proxies: list.new(), publisher_bytes: Some(67108864u64), listen: Tcp(std.net.localhost(
+        0u16)), net: n, tasks: tasks, clock: c, random: random, stop: runner.Stop(lag_ms: 0u64,
         grace_ms: STOP_GRACE_MS), wire: Some(runner.wire(code.describe(transfer_caller), 4096u64,
         65536u64)), grants: Some(runner.Grants(attempt: None, call: None, claim: None, bind: Some(
         bind))), triggers: None, idle: None, http: None)
@@ -187,7 +187,7 @@ fn config(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks,
 pub fn main(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: Args,
     process: Process, errors: Stderr) -> Result[(), Exit] waits {
     runner.main(a, process, errors, tasks, c, code.describe(place), code.describe(schema),
-        scoped fn() -> Result[runner.PlaceConfig[(), Handles, ()], runner.MainError]  {
+        scoped fn() -> Result[runner.PlaceConfig[(), Handles, ()], runner.MainError] {
         Ok(config(n, directory, c, random, tasks, runner.launch_selection(a) ?=> Usage))
     }, scoped fn(take configured: runner.PlaceConfig[(), Handles, ()], take stop: Receiver[()]) ->
         Result[runner.Ended, runner.MainError] waits {
@@ -200,8 +200,8 @@ pub fn main(n: Net, directory: Dir, c: Clock, random: Random, tasks: Tasks, a: A
         }
         let Settings(listen: listen) = settings(a) ?=> Usage
         p.listen = Tcp(listen)
-        let ended = runner.operate_report(take p, take stop, result.unwrap(
-            runner.status_root()), None, errors) ?=> Start
+        let ended = runner.operate_report(take p, take stop, result.unwrap(runner.status_root()),
+            None, errors) ?=> Start
         Ok(ended)
     })
 }

@@ -1287,8 +1287,10 @@ fn ev_rekey_rows(mut m: Migration) -> Result[(), Error] {
         std.codec.key_i64(), old_codec(), ev_rekey)
 }
 
-fn ev_drop_other(mut m: Migration) -> Result[(), Error] {
-    drop_named_table(mut m, "other")
+// `ev_old` with SE201's remedy for the stored `other`.
+fn ev_old_alone(mut d: Declare) -> Result[(), Error] {
+    former(mut d, "other")?
+    ev_old(mut d)
 }
 
 // `accounts` holds keys 1 and 2, both Old {balance: 10}.
@@ -1465,7 +1467,7 @@ fn ev_activate(mut db: Db, tasks: Tasks, configure: Option[StaticFn[fn(mut Migra
 // SE101 by `removed bonus: u64` (balance 10 kept), SE102 by the default
 // (`bonus` reads 7), SE103 by `removed Marked(u64)`, SE104 by the stored
 // name, SE105 by the stored type with a new defaulted field, SE106 by
-// `migrate_table` under the new key, SE201 by `drop_named_table`, SE202 by
+// `migrate_table` under the new key, SE201 by `store.former`, SE202 by
 // the stored kind, SE301 by `Many`. A remedy text that names a change the
 // declaration still refuses fails it.
 @test
@@ -1500,9 +1502,9 @@ fn test_evolution_remedies(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     let mut removed = ev_tag_store(c)?
     let _ = ev_refuse(removed, code.describe(ev_plain), "SE103")?
     ev_activate(mut removed, tasks, None, code.describe(ev_cut))?
-    let mut renamed = ev_tag_store(c)?
-    let _ = ev_refuse(renamed, code.describe(ev_flagged), "SE104")?
-    ev_activate(mut renamed, tasks, None, code.describe(ev_tag))?
+    let mut relabelled = ev_tag_store(c)?
+    let _ = ev_refuse(relabelled, code.describe(ev_flagged), "SE104")?
+    ev_activate(mut relabelled, tasks, None, code.describe(ev_tag))?
     let mut retyped = ev_old_store(c)?
     let _ = ev_refuse(retyped, code.describe(ev_retyped), "SE105")?
     ev_activate(mut retyped, tasks, None, code.describe(ev_new))?
@@ -1519,7 +1521,7 @@ fn test_evolution_remedies(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     let _ = law_pair(mut pair, "accounts", std.codec.key_u64(), old_codec(), "other",
         std.codec.key_u64(), std.codec.of_u64())?
     let _ = ev_refuse(pair, code.describe(ev_old), "SE201")?
-    ev_activate(mut pair, tasks, Some(code.describe(ev_drop_other)), code.describe(ev_old))
+    ev_activate(mut pair, tasks, None, code.describe(ev_old_alone))
 }
 
 fn ev_rollback(take plan: EvolutionPlan) -> Rollback {
@@ -1630,8 +1632,8 @@ fn ev_snapshot_same(db: Db, c: Clock, tasks: Tasks, configure: Option[StaticFn[f
     Ok(())
 }
 
-// EV-2: a snapshot is enough. For each EV-1 pair, and a drop through
-// `on_migrate`, the plan on the store's catalog snapshot, loaded into an
+// EV-2: a snapshot is enough. For each EV-1 pair, and a drop by
+// `former`, the plan on the store's catalog snapshot, loaded into an
 // empty scratch store, equals the plan on the store itself in every element
 // that does not depend on rows (`ev_plan_text`). The oracle is the full-store
 // plan, which EV-1 checks. The pairs carry each step and refusal kind whose
@@ -1651,8 +1653,6 @@ fn test_snapshot_plan(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     let _ = run(mut pair, None, other, fn(mut tx, rows) -> Result[(), Error] {
         put(mut tx, rows, 4, 44)
     })?
-    let drop_other: Option[StaticFn[fn(mut Migration) -> Result[(), Error] waits]] = Some(
-        code.describe(ev_drop_other))
     let rekey_rows: Option[StaticFn[fn(mut Migration) -> Result[(), Error] waits]] = Some(
         code.describe(ev_rekey_rows))
     ev_snapshot_same(old, c, tasks, None, code.describe(ev_new), "a resolving field")?
@@ -1665,7 +1665,7 @@ fn test_snapshot_plan(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     ev_snapshot_same(old, c, tasks, None, code.describe(ev_rekeyed), "SE106")?
     ev_snapshot_same(old, c, tasks, None, code.describe(ev_cell), "SE202")?
     ev_snapshot_same(pair, c, tasks, None, code.describe(ev_old), "SE201")?
-    ev_snapshot_same(pair, c, tasks, drop_other, code.describe(ev_old), "a drop")?
+    ev_snapshot_same(pair, c, tasks, None, code.describe(ev_old_alone), "a drop")?
     ev_snapshot_same(old, c, tasks, None, code.describe(ev_many), "a new index")?
     ev_snapshot_same(old, c, tasks, None, code.describe(ev_unique),
         "a new Unique index over doubled rows")?

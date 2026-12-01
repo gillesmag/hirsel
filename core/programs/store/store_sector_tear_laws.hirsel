@@ -566,7 +566,7 @@ fn test_store_name_subset_checkpoint(tasks: Tasks, c: Clock) -> Result[(), Strin
             continue
         }
         let pending = std.sim.fs.name_changes(whole)
-        let mut renamed = false
+        let mut relabelled = false
         let mut create: Option[u64] = None
         for i in 0u64 .. list.len(pending) {
             if !pending[i].kept {
@@ -574,8 +574,8 @@ fn test_store_name_subset_checkpoint(tasks: Tasks, c: Clock) -> Result[(), Strin
             }
             if pending[i].to != None {
                 if pending[i].from != None {
-                    renamed = true
-                } else if renamed && create == None {
+                    relabelled = true
+                } else if relabelled && create == None {
                     create = Some(i)
                 }
             }
