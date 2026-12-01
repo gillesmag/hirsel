@@ -514,31 +514,10 @@ fn served_on_with_place(take fresh: store.Db, c: Clock, tasks: Tasks, n: Net, r:
     }
     match take drove {
         Ok(()) => true,
-        Error(Failed(take cs)) => fail(cause_text("calls: the driver failed: ", cs)),
-        Error(Cancelled(take cs)) => fail(cause_text("calls: the driver was cancelled: ", cs)),
+        Error(Failed(take cs)) => fail("calls: the driver failed: \(std.task.causes_text(cs))"),
+        Error(Cancelled(take cs)) => fail(
+            "calls: the driver was cancelled: \(std.task.causes_text(cs))"),
     }
-}
-
-// A failed task's primary cause, carried to the law's own failure so stderr names it.
-fn cause_text(take prefix: String, cs: Causes) -> String {
-    let mut line = take prefix
-    for c in cs {
-        match c.kind {
-            Fail(m) => string.push(mut line, m),
-            Overflow => string.push(mut line, "Overflow"),
-            Bounds => string.push(mut line, "Bounds"),
-            Division => string.push(mut line, "Division"),
-            Unwrap => string.push(mut line, "Unwrap"),
-            Cancelled => string.push(mut line, "Cancelled"),
-            Capacity(k) => {
-                string.push(mut line, "Capacity requested \(k.requested) available \(k.available)")
-            },
-            OutOfTime => string.push(mut line, "OutOfTime"),
-            Stack => string.push(mut line, "Stack"),
-        }
-        break
-    }
-    line
 }
 
 // Hold the initial concurrency group until every socket owner has admitted it.

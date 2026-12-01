@@ -160,24 +160,6 @@ fn handler_error(name: String, cause: String) -> HandlerError {
     HandlerError(name: string.from(name), cause: string.from(cause))
 }
 
-fn describe_cause(primary: CauseKind) -> String {
-    match primary {
-        Overflow => string.from("Overflow"),
-        Division => string.from("Division"),
-        Unwrap => string.from("Unwrap"),
-        Fail(text) => {
-            let mut cause = string.from("Fail: ")
-            string.push(mut cause, text)
-            take cause
-        },
-        Cancelled => string.from("Cancelled"),
-        Capacity(_) => string.from("Capacity"),
-        OutOfTime => string.from("OutOfTime"),
-        Stack => string.from("Stack"),
-        _ => string.from("Bounds"),
-    }
-}
-
 fn bounded[T](b: Bounds, name: String, call: scoped[view] fn() -> T) -> Result[T, HandlerError] {
     let run = bound bytes b.step_bytes {
         isolate(scoped fn() -> Result[T, OutOfTime] {
@@ -189,13 +171,8 @@ fn bounded[T](b: Bounds, name: String, call: scoped[view] fn() -> T) -> Result[T
     match take run {
         Error(_) => Error(handler_error(name, "Capacity")),
         Ok(Error(_)) => Error(handler_error(name, "Capacity")),
-        Ok(Ok(Error(causes))) => {
-            for cause in causes {
-                return Error(HandlerError(name: string.from(name), cause: describe_cause(
-                    cause.kind)))
-            }
-            fail("model: empty handler causes")
-        },
+        Ok(Ok(Error(causes))) => Error(HandlerError(name: string.from(name),
+            cause: task.causes_text(causes))),
         Ok(Ok(Ok(Error(_)))) => Error(handler_error(name, "OutOfTime")),
         Ok(Ok(Ok(Ok(take value)))) => Ok(take value),
     }

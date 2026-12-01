@@ -4,3 +4,29 @@ pub fn cancel_join[R: send](take h: Task[R]) -> Result[R, JoinError] waits {
     task.cancel(mut h)
     task.join(take h)
 }
+
+/// The text of a cause chain's primary cause, for a message about a failed or cancelled
+/// task: `Fail: <message>` for `Fail`, `Capacity: requested <r>, available <a>` for
+/// `Capacity`, and the kind's name for every other kind. Later causes, added during
+/// cleanup, are not rendered.
+pub fn causes_text(cs: Causes) -> String {
+    for c in cs {
+        return match c.kind {
+            Fail(m) => {
+                let mut line = string.from("Fail: ")
+                string.push(mut line, m)
+                line
+            },
+            Capacity(k) => string.from(
+                "Capacity: requested \(k.requested), available \(k.available)"),
+            Overflow => string.from("Overflow"),
+            Bounds => string.from("Bounds"),
+            Division => string.from("Division"),
+            Unwrap => string.from("Unwrap"),
+            Cancelled => string.from("Cancelled"),
+            OutOfTime => string.from("OutOfTime"),
+            Stack => string.from("Stack"),
+        }
+    }
+    string.from("")
+}

@@ -159,9 +159,10 @@ fn served_expiring(r: Random, tasks: Tasks, n: Net, f: fn(take Expiring) -> () w
     }
     match take drove {
         Ok(()) => true,
-        Error(Failed(take cs)) => fail(cause_text("bind_expiry: the driver failed: ", cs)),
-        Error(Cancelled(take cs)) => fail(cause_text("bind_expiry: the driver was cancelled: ",
-            cs)),
+        Error(Failed(take cs)) => fail(
+            "bind_expiry: the driver failed: \(std.task.causes_text(cs))"),
+        Error(Cancelled(take cs)) => fail(
+            "bind_expiry: the driver was cancelled: \(std.task.causes_text(cs))"),
     }
 }
 
@@ -287,8 +288,9 @@ fn test_bind_revoked_close(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[
     }
     match take drove {
         Ok(()) => Ok(()),
-        Error(Failed(take cs)) => fail(cause_text("bind_revoked: the driver failed: ", cs)),
-        Error(Cancelled(take cs)) => fail(cause_text("bind_revoked: the driver was cancelled: ",
-            cs)),
+        Error(Failed(take cs)) => fail(
+            "bind_revoked: the driver failed: \(std.task.causes_text(cs))"),
+        Error(Cancelled(take cs)) => fail(
+            "bind_revoked: the driver was cancelled: \(std.task.causes_text(cs))"),
     }
 }

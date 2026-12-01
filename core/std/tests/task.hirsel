@@ -1,0 +1,137 @@
+// Contract tests for `task.causes_text` (core/std/task.hirsel). Each law raises one
+// `CauseKind` as a task's primary cause, joins the task, and compares the text with the
+// one written out from the function's contract (core/std/api/task.md): the kind's name,
+// `Fail: <message>`, or `Capacity: requested <r>, available <a>`.
+type Raise: send = RaiseOverflow(u64) | RaiseBounds(u64) | RaiseDivision(u64) | RaiseUnwrap(u64)
+    | RaiseFail(u64) | RaiseCapacity(u64) | RaiseStack(u64) | RaiseSpin(u64)
+
+fn deep(n: u64) -> u64 {
+    let mut pad: Inline[u64, 512] =[0u64; 512]
+    pad[n % 512u64] = n
+    if n == 0u64 {
+        pad[0u64]
+    } else {
+        deep(n - 1u64) + pad[n % 512u64] - n + 1u64
+    }
+}
+
+fn spin(n: u64) -> u64 {
+    let mut acc = n
+    loop {
+        acc = (acc * 31u64 + 7u64) % 1000003u64
+    }
+}
+
+fn raise(take r: Raise) -> u64 {
+    match r {
+        RaiseOverflow(n) => n + 18446744073709551615u64,
+        RaiseBounds(n) => {
+            let xs: List[u64] = list.new()
+            xs[n]
+        },
+        RaiseDivision(n) => 7u64 / n,
+        RaiseUnwrap(n) => {
+            let none: Option[u64] = None
+            option.unwrap(none) + n
+        },
+        RaiseFail(n) => fail("boom \(n)"),
+        RaiseCapacity(n) => {
+            let xs: List[u64] = list.with_capacity(n)
+            list.len(xs)
+        },
+        RaiseStack(n) => deep(n),
+        RaiseSpin(n) => spin(n),
+    }
+}
+
+fn joined_text(tasks: Tasks, take r: Raise) -> String waits {
+    match task.join(task.spawn(tasks, bytes 65536, take r, raise)) {
+        Ok(_) => string.from("returned"),
+        Error(Failed(cs)) => task.causes_text(cs),
+        Error(Cancelled(cs)) => task.causes_text(cs),
+    }
+}
+
+// expect: run text_overflow(tasks) = true
+fn text_overflow(tasks: Tasks) -> bool waits {
+    joined_text(tasks, RaiseOverflow(1u64)) == "Overflow"
+}
+
+// expect: run text_bounds(tasks) = true
+fn text_bounds(tasks: Tasks) -> bool waits {
+    joined_text(tasks, RaiseBounds(3u64)) == "Bounds"
+}
+
+// expect: run text_division(tasks) = true
+fn text_division(tasks: Tasks) -> bool waits {
+    joined_text(tasks, RaiseDivision(0u64)) == "Division"
+}
+
+// expect: run text_unwrap(tasks) = true
+fn text_unwrap(tasks: Tasks) -> bool waits {
+    joined_text(tasks, RaiseUnwrap(0u64)) == "Unwrap"
+}
+
+// expect: run text_fail(tasks) = true
+fn text_fail(tasks: Tasks) -> bool waits {
+    joined_text(tasks, RaiseFail(42u64)) == "Fail: boom 42"
+}
+
+// expect: run text_stack(tasks) = true
+fn text_stack(tasks: Tasks) -> bool waits {
+    joined_text(tasks, RaiseStack(1000000u64)) == "Stack"
+}
+
+// A task bounded at 64 KiB asks for 8 MB: the text carries the refused charge's two numbers,
+// read from the cause itself.
+// expect: run text_capacity(tasks) = true
+fn text_capacity(tasks: Tasks) -> bool waits {
+    match task.join(task.spawn(tasks, bytes 65536, RaiseCapacity(1000000u64), raise)) {
+        Error(Failed(cs)) => {
+            let mut wanted = string.new()
+            for c in cs {
+                if let Capacity(k) = c.kind {
+                    string.push(mut wanted,
+                        "Capacity: requested \(k.requested), available \(k.available)")
+                }
+                break
+            }
+            wanted != "" && task.causes_text(cs) == wanted
+        },
+        _ => false,
+    }
+}
+
+// A task waiting on a channel nobody sends on, cancelled and joined.
+// expect: run text_cancelled(tasks) = true
+fn text_cancelled(tasks: Tasks) -> bool waits {
+    let (to, from): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    let waiting = task.spawn(tasks, bytes 65536, take from, fn(take r: Receiver[u64]) -> u64 waits {
+        match channel.receive(r) {
+            Ok(n) => n,
+            Error(_) => 0u64,
+        }
+    })
+    let text = match task.cancel_join(take waiting) {
+        Error(Cancelled(cs)) => task.causes_text(cs),
+        _ => string.from("not cancelled"),
+    }
+    let _ = take to
+    text == "Cancelled"
+}
+
+// A task spawned under a step bound spins past it; the task's own primary cause is
+// `OutOfTime` (MEM-30), and its joiner reads it after the bound's scope.
+// expect: run text_out_of_time(tasks) = true
+fn text_out_of_time(tasks: Tasks) -> bool waits {
+    let spawned = bound steps 100000 {
+        task.spawn(tasks, bytes 65536, RaiseSpin(1u64), raise)
+    }
+    match spawned {
+        Ok(take running) => match task.join(take running) {
+            Error(Failed(cs)) => task.causes_text(cs) == "OutOfTime",
+            _ => false,
+        },
+        Error(_) => false,
+    }
+}

@@ -194,8 +194,8 @@ model: violated: reproduce: model.replay(m, b, "AQAEAAAAAA=="); always never_wra
 
 The other kinds have the same layout: `model: stuck: …; at depth D; path: …`,
 `model: unwitnessed: sometimes LABEL; closed with S states`, and
-`model: handler: …; CAUSE in HANDLER at depth D; path: …`. Rendered paths are cut at
-1,024 bytes with `…`.
+`model: handler: …; CAUSE in HANDLER at depth D; path: …`, where CAUSE is
+`task.causes_text` of the raised failure. Rendered paths are cut at 1,024 bytes with `…`.
 
 ## Bag
 

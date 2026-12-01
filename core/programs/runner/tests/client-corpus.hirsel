@@ -103,8 +103,9 @@ fn corpus_served(tasks: Tasks, f: fn(take Corpus) -> String waits) -> String wai
     }
     match take drove {
         Ok(take text) => take text,
-        Error(Failed(take cs)) => fail(cause_text("corpus: the driver failed: ", cs)),
-        Error(Cancelled(take cs)) => fail(cause_text("corpus: the driver was cancelled: ", cs)),
+        Error(Failed(take cs)) => fail("corpus: the driver failed: \(std.task.causes_text(cs))"),
+        Error(Cancelled(take cs)) => fail(
+            "corpus: the driver was cancelled: \(std.task.causes_text(cs))"),
     }
 }
 
