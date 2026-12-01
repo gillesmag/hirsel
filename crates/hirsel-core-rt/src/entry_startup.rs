@@ -352,19 +352,41 @@ pub(crate) unsafe fn report_startup(error: StartupError, stderr: i32, names: *co
 }
 /// Own the descriptor a launch passed for an inherited slot, and keep it from
 /// the run's children. A slot the launch did not pass is EBADF.
+/// Receives the launcher's `places` stream. The driver links these operations
+/// only into a build with a Places or Seed grant.
+pub struct PlacesOperations {
+    pub(crate) receive: fn(&[Requirement]) -> Result<Option<OwnedFd>, StartupError>,
+}
+
+#[unsafe(no_mangle)]
+pub static hirsel_core_os_places_ops: PlacesOperations = PlacesOperations {
+    receive: receive_places,
+};
+
+/// A build without a Places or Seed grant refuses a `places` carrier.
+pub(crate) fn refuse_unused_places() -> Result<Option<OwnedFd>, StartupError> {
+    match std::env::var_os(hirsel_core_ids::launch::PLACES_ENV) {
+        Some(_) => Err(unused_places()),
+        None => Ok(None),
+    }
+}
+
+fn unused_places() -> StartupError {
+    StartupError::Malformed(
+        LauncherService::Places,
+        "HIRSEL_PLACES is set, but this program has no grant that uses it",
+    )
+}
+
 /// The launcher's `places` stream (`HIRSEL_PLACES`), taken only for a run
 /// whose grants use it. A present but malformed carrier refuses startup.
-pub(crate) fn receive_places(
-    requirements: &[Requirement],
-) -> Result<Option<OwnedFd>, StartupError> {
+fn receive_places(requirements: &[Requirement]) -> Result<Option<OwnedFd>, StartupError> {
     let Some(value) = std::env::var_os(hirsel_core_ids::launch::PLACES_ENV) else {
         return Ok(None);
     };
     let malformed = |detail| StartupError::Malformed(LauncherService::Places, detail);
     if !requirements.iter().any(|r| matches!(r.kind, PLACES | SEED)) {
-        return Err(malformed(
-            "HIRSEL_PLACES is set, but this program has no grant that uses it",
-        ));
+        return Err(unused_places());
     }
     let fd = value
         .to_str()
@@ -377,7 +399,9 @@ pub(crate) fn receive_places(
     }
     let stream = std::os::unix::net::UnixStream::from(take_inherited(fd)?);
     if !crate::host::resolver::stream_socket(&stream) {
-        return Err(malformed("the places descriptor is not a Unix stream socket"));
+        return Err(malformed(
+            "the places descriptor is not a Unix stream socket",
+        ));
     }
     Ok(Some(stream.into()))
 }

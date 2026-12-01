@@ -106,10 +106,10 @@ impl OsProcess {
             } else {
                 None
             };
-            let places = if describe_mode {
-                None
-            } else {
-                startup::receive_places(startup::requirements(input, true)?)?
+            let places = match input.places_ops.as_ref() {
+                _ if describe_mode => None,
+                Some(ops) => (ops.receive)(startup::requirements(input, true)?)?,
+                None => startup::refuse_unused_places()?,
             };
             let digest = crate::host::inherited::receive_launch_image()?;
             let env = if input.grant_mask & (1 << ENV) != 0 {

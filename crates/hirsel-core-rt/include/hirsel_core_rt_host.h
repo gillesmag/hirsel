@@ -221,6 +221,8 @@ typedef struct HirselCoreCompilerOperations HirselCoreCompilerOperations;
 extern const HirselCoreCompilerOperations hirsel_core_os_compiler_ops;
 typedef struct HirselCoreStdinSecretOperations HirselCoreStdinSecretOperations;
 extern const HirselCoreStdinSecretOperations hirsel_core_os_stdin_secret_ops;
+typedef struct HirselCorePlacesOperations HirselCorePlacesOperations;
+extern const HirselCorePlacesOperations hirsel_core_os_places_ops;
 typedef struct {
     uint64_t root_limit;
     const HirselCoreView *args;
@@ -262,6 +264,8 @@ typedef struct {
     /* Set to &hirsel_core_os_cred_ops for a launch with Cred grants. */
     const HirselCoreCredOperations *cred_ops;
     const HirselCoreLoaderGrants *loaders;
+    /* Set to &hirsel_core_os_places_ops for a launch with Places or Seed. */
+    const HirselCorePlacesOperations *places_ops;
 } HirselCoreOsConfig;
 typedef struct HirselCoreOsProcess HirselCoreOsProcess;
 typedef struct { HirselCoreOsProcess *process; HirselCoreIoError error; } HirselCoreOpenProcess;

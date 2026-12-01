@@ -221,6 +221,20 @@ pub(super) fn emit(
     } else {
         f.constant(0)
     };
+    let places_kinds = [grant_kind("Places").unwrap(), grant_kind("Seed").unwrap()];
+    let places_ops = if plan
+        .parameters
+        .iter()
+        .any(|requirement| places_kinds.contains(&requirement.kind))
+    {
+        let operations = f
+            .object
+            .declare_data("hirsel_core_os_places_ops", Linkage::Import, false, false)
+            .map_err(error)?;
+        f.address(operations)
+    } else {
+        f.constant(0)
+    };
     let revision = f
         .object
         .declare_data("hirsel_code_revision", Linkage::Import, false, false)
@@ -257,6 +271,7 @@ pub(super) fn emit(
         ),
         (abi::OS_CONFIG_SECRET_OPS, secret_ops),
         (abi::OS_CONFIG_CRED_OPS, cred_ops),
+        (abi::OS_CONFIG_PLACES_OPS, places_ops),
         (abi::OS_CONFIG_CRED_GRANTS, f.address(data.cred_grants)),
         (
             abi::OS_CONFIG_CRED_GRANTS_LEN,

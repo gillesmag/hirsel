@@ -7,6 +7,7 @@ fn published_entry_layout_matches_c_abi() {
     assert_eq!(size_of::<OsConfig>(), OS_CONFIG_BYTES as usize);
     for (actual, published) in [
         (offset_of!(OsConfig, loaders), OS_CONFIG_LOADERS),
+        (offset_of!(OsConfig, places_ops), OS_CONFIG_PLACES_OPS),
         (offset_of!(OsConfig, cred_ops), OS_CONFIG_CRED_OPS),
         (offset_of!(OsConfig, revision), OS_CONFIG_REVISION),
         (offset_of!(OsConfig, place), OS_CONFIG_PLACE),
