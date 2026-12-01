@@ -218,9 +218,9 @@ const SESSION_ONE: String =
 const SESSION_TWO: String =
     "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUifQ.eyJpc3MiOiJraXQudGVzdCIsImF1ZCI6Im1lcmNoYW50Iiwic3ViIjoiY2hlY2tvdXQiLCJleHAiOjIwMDAsImp0aSI6InNlY29uZCJ9.sTuNN56GoSql6BX0UUT-mX_IcXYNELfw9_aRMk-_EEYr8w2Ifdrhwr2awiJM7G7ruy_QjzMtlrcABUs8gm2ABw"
 
-fn verifier(net: Net, c: Clock, r: Random, tasks: Tasks) -> jwtbind.Verifier waits {
+fn verifier(c: Clock, r: Random, tasks: Tasks) -> jwtbind.Verifier waits {
     let issuer = jwtbind.issuer_defaults("kit.test", "merchant", 9, std.jwt.allow(EdDsa))
-    result.unwrap(jwtbind.verifier(take issuer, Static(string.from(PUBLIC_KEYS)), net, System, c, r,
+    result.unwrap(jwtbind.verifier(take issuer, Static(string.from(PUBLIC_KEYS)), System, c, r,
         tasks))
 }
 
@@ -326,7 +326,7 @@ fn participant_persistence(root: Dir, c: Clock, r: Random, tasks: Tasks, net: Ne
     store.Error] waits {
     let dir = directory(root)
     let (auth_time, take auth_hand) = provide.clock(0, 1500000)
-    let verifier_state = verifier(net, auth_time, r, tasks)
+    let verifier_state = verifier(auth_time, r, tasks)
     let g = jwtbind.grant(verifier_state)
     let first = start_receiver(dir, c, r, tasks, net, g)
     let prepare = reservation_op(1, Reserve)

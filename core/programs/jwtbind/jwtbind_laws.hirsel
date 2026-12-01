@@ -228,7 +228,7 @@ fn a_times(n: u64) -> Bytes {
 // until (E + L) × 1000 and a bind at (E + L) × 1000 is refused; max_life M = 3600 admits exp =
 // now_secs + L + M and refuses one second more; an expiry whose × 1000 overflows is refused.
 @test
-fn jwt_expiry_instant(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
+fn jwt_expiry_instant(r: Random, tasks: Tasks) -> Result[(), ()] waits {
     let (c, take h) = provide.clock(0u64, BASE_END_MS - 1u64)
     let mut hand = take h
     let s = seed_of(place_issuer(), c, JWKS_K1, 0xffffffffffffffffu64, 0xffffffffffffffffu64)
@@ -255,9 +255,10 @@ fn jwt_expiry_instant(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
 
 // L65 jwt_caller_map: the configured issuer byte and the verbatim sub, bare or after
 // "Bearer " in any case. Absent or empty sub, another iss or aud, and an unexpected typ
-// give Rejected. An oversized sub reports both lengths.
+// give Rejected. An oversized sub reports both lengths. The law holds no Net grant: a verifier
+// over a Static source never fetches, so it is built and binds without one.
 @test
-fn jwt_caller_map(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
+fn jwt_caller_map(r: Random, tasks: Tasks) -> Result[(), ()] waits {
     let (c, take hand) = provide.clock(0u64, BEFORE_MS)
     let s = seed_of(place_issuer(), c, JWKS_K1, 0xffffffffffffffffu64, 0xffffffffffffffffu64)
     check(binds_as(try_bind(s, T_BASE), b"user-42", BASE_END_MS),
@@ -298,15 +299,17 @@ fn jwt_caller_map(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     let m = seed_of(take small, c, JWKS_K1, 0xffffffffffffffffu64, 0xffffffffffffffffu64)
     check(rejected(try_bind(m, T_BASE)), "L65: a token over max_token is refused")
     // bind is a binding runner.wire takes, for a place whose bind G is the verifier's Grant.
-    let v = match verifier(place_issuer(), Static(string.from(JWKS_K1)), n, System, c, r, tasks) {
+    let v = match verifier(place_issuer(), Static(string.from(JWKS_K1)), System, c, r, tasks) {
         Ok(take v) => take v,
         Error(_) => return Error(()),
     }
+    check(binds_as(try_bind(current(v), T_BASE), b"user-42", BASE_END_MS),
+        "L65: a Static verifier built without Net binds Caller(9, user-42)")
     let _wired: runner.Wire[Grant] = runner.wire(code.describe(bind), BIND_BYTES, BIND_STEPS)
     let _grant: Grant = grant(v)
     let mut rsa = issuer_defaults(string.from(ISS), string.from(AUD), 9u8, std.jwt.allow(Rs256))
     rsa.max_token = std.jwt.MAX_TOKEN
-    let w = match verifier(take rsa, Static(string.from(JWKS_RSA)), n, System, c, r, tasks) {
+    let w = match verifier(take rsa, Static(string.from(JWKS_RSA)), System, c, r, tasks) {
         Ok(take w) => take w,
         Error(_) => return Error(()),
     }
@@ -319,7 +322,7 @@ fn jwt_caller_map(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
 // L67 jwt_unavailable, on the seed: no set, a stale set and a kid miss on an unconfirmed
 // set are Unavailable; a bad signature stays Rejected.
 @test
-fn jwt_unavailable_seed(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
+fn jwt_unavailable_seed(r: Random, tasks: Tasks) -> Result[(), ()] waits {
     let (c, take h) = provide.clock(0u64, BEFORE_MS)
     let mut hand = take h
     let none = grant_of(Seed(issuer: place_issuer(), clock: c, keys: None,
@@ -351,13 +354,13 @@ fn jwt_config_refused(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     let (c, take hand) = provide.clock(0u64, BEFORE_MS)
     let mut anon = place_issuer()
     anon.issuer = 1u8
-    check(match verifier(take anon, Static(string.from(JWKS_K1)), n, System, c, r, tasks) {
+    check(match verifier(take anon, Static(string.from(JWKS_K1)), System, c, r, tasks) {
         Error(IssuerNumber) => true,
         _ => false
     }, "L69: issuer 1 is refused")
     let mut zero = place_issuer()
     zero.issuer = 0u8
-    check(match verifier(take zero, Static(string.from(JWKS_K1)), n, System, c, r, tasks) {
+    check(match verifier(take zero, Static(string.from(JWKS_K1)), System, c, r, tasks) {
         Error(IssuerNumber) => true,
         _ => false
     }, "L69: issuer 0 is refused")
@@ -365,69 +368,68 @@ fn jwt_config_refused(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     list.push(mut rest, Hs256)
     let mut mac = place_issuer()
     mac.allow = std.jwt.Allow(first: Es256, rest: take rest)
-    check(match verifier(take mac, Static(string.from(JWKS_K1)), n, System, c, r, tasks) {
+    check(match verifier(take mac, Static(string.from(JWKS_K1)), System, c, r, tasks) {
         Error(Hmac) => true,
         _ => false
     }, "L69: HS256 in allow is refused")
     let mut wide = place_issuer()
     wide.leeway_s = 301u64
-    check(match verifier(take wide, Static(string.from(JWKS_K1)), n, System, c, r, tasks) {
+    check(match verifier(take wide, Static(string.from(JWKS_K1)), System, c, r, tasks) {
         Error(Leeway) => true,
         _ => false
     }, "L69: leeway 301 is refused")
-    let plain = remote_defaults(string.from("http://issuer.example/jwks"))
-    check(match verifier(place_issuer(), Remote(take plain), n, System, c, r, tasks) {
+    let plain = remote_defaults(string.from("http://issuer.example/jwks"), n)
+    check(match verifier(place_issuer(), Remote(take plain), System, c, r, tasks) {
         Error(NotHttps) => true,
         _ => false
     }, "L69: an http: URL is refused")
     // A 32-byte oct key (RFC 7518 §3.2's minimum).
     let oct = "{\"keys\":[{\"kty\":\"oct\",\"k\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}]}"
-    check(match verifier(place_issuer(), Static(string.from(oct)), n, System, c, r, tasks) {
+    check(match verifier(place_issuer(), Static(string.from(oct)), System, c, r, tasks) {
         Error(Document(UnsupportedKey)) => true,
         _ => false
     }, "L69: a Static oct key is refused")
-    check(match verifier(place_issuer(), Static(string.from("{\"keys\":[]}")), n, System, c, r,
+    check(match verifier(place_issuer(), Static(string.from("{\"keys\":[]}")), System, c, r,
         tasks) {
         Error(NoUsableKey) => true,
         _ => false
     }, "L69: a Static set with no key is refused")
-    let ok = match verifier(place_issuer(), Static(string.from(JWKS_K1)), n, System, c, r, tasks) {
+    let ok = match verifier(place_issuer(), Static(string.from(JWKS_K1)), System, c, r, tasks) {
         Ok(take v) => binds_as(try_bind(grant(v), T_BASE), b"user-42", BASE_END_MS),
         Error(_) => false,
     }
     check(ok, "L69: a valid Static configuration binds")
     // (v2.70) A Mac source. RFC 7518 §3.2: an HS256 key is at least 32 bytes, an HS384 one 48.
     check(match verifier(mac_issuer(std.jwt.allow(Hs256)), Mac(mac_keys(mac_key("k1", a_times(
-        32u64), "mac"))), n, System, c, r, tasks) {
+        32u64), "mac"))), System, c, r, tasks) {
         Error(KeyUse) => true,
         _ => false
     }, "L69: a mac-use key, which can make a tag, is refused")
     check(match verifier(mac_issuer(std.jwt.allow(Hs256)), Mac(mac_keys(mac_key("k1", a_times(
-        31u64), "verify"))), n, System, c, r, tasks) {
+        31u64), "verify"))), System, c, r, tasks) {
         Error(ShortKey) => true,
         _ => false
     }, "L69: a 31-byte key under HS256 is refused")
     check(match verifier(mac_issuer(std.jwt.allow(Hs384)), Mac(mac_keys(mac_key("k1", a_times(
-        47u64), "verify"))), n, System, c, r, tasks) {
+        47u64), "verify"))), System, c, r, tasks) {
         Error(ShortKey) => true,
         _ => false
     }, "L69: a 47-byte key under HS384 is refused")
     let mut longer: List[std.jwt.Alg] = list.new()
     list.push(mut longer, Hs512)
     check(match verifier(mac_issuer(std.jwt.Allow(first: Hs256, rest: take longer)), Mac(mac_keys(
-        mac_key("k1", a_times(32u64), "verify"))), n, System, c, r, tasks) {
+        mac_key("k1", a_times(32u64), "verify"))), System, c, r, tasks) {
         Error(ShortKey) => true,
         _ => false
     }, "L69: a 32-byte key is refused when HS512 is also allowed")
     let mut mixed: List[std.jwt.Alg] = list.new()
     list.push(mut mixed, Es256)
     check(match verifier(mac_issuer(std.jwt.Allow(first: Hs256, rest: take mixed)), Mac(mac_keys(
-        mac_key("k1", a_times(32u64), "verify"))), n, System, c, r, tasks) {
+        mac_key("k1", a_times(32u64), "verify"))), System, c, r, tasks) {
         Error(Asymmetric) => true,
         _ => false
     }, "L69: ES256 in a Mac issuer's allow is refused")
-    check(match verifier(mac_issuer(std.jwt.allow(Hs256)), Mac(list.new()), n, System, c, r,
-        tasks) {
+    check(match verifier(mac_issuer(std.jwt.allow(Hs256)), Mac(list.new()), System, c, r, tasks) {
         Error(MacKeys) => true,
         _ => false
     }, "L69: an empty Mac list is refused")
@@ -437,24 +439,24 @@ fn jwt_config_refused(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
         string.push_u64(mut kid, i)
         list.push(mut five, mac_key(kid, a_times(32u64), "verify"))
     }
-    check(match verifier(mac_issuer(std.jwt.allow(Hs256)), Mac(take five), n, System, c, r, tasks) {
+    check(match verifier(mac_issuer(std.jwt.allow(Hs256)), Mac(take five), System, c, r, tasks) {
         Error(MacKeys) => true,
         _ => false
     }, "L69: five Mac keys are refused")
     let mut repeated = mac_keys(mac_key("k1", a_times(32u64), "verify"))
     list.push(mut repeated, mac_key("k1", a_times(48u64), "verify"))
-    check(match verifier(mac_issuer(std.jwt.allow(Hs256)), Mac(take repeated), n, System, c, r,
+    check(match verifier(mac_issuer(std.jwt.allow(Hs256)), Mac(take repeated), System, c, r,
         tasks) {
         Error(MacKeys) => true,
         _ => false
     }, "L69: a repeated kid is refused")
     check(match verifier(mac_issuer(std.jwt.allow(Hs256)), Mac(mac_keys(mac_key("k1", a_times(
-        32u64), "verify"))), n, System, c, r, tasks) {
+        32u64), "verify"))), System, c, r, tasks) {
         Ok(_) => true,
         _ => false
     }, "L69: a 32-byte verify key under HS256 is accepted")
     check(match verifier(mac_issuer(std.jwt.allow(Hs384)), Mac(mac_keys(mac_key("k1", a_times(
-        48u64), "verify"))), n, System, c, r, tasks) {
+        48u64), "verify"))), System, c, r, tasks) {
         Ok(_) => true,
         _ => false
     }, "L69: a 48-byte verify key under HS384 is accepted")
@@ -533,7 +535,7 @@ fn mac_place(mut r: runner.Registry[MacGrant, ()]) -> Result[(), runner.Register
 fn jwt_hmac_bind(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     let (c, take hand) = provide.clock(0u64, HMAC_NOW_MS)
     let Ok(one) = verifier(mac_issuer(std.jwt.allow(Hs256)), Mac(mac_keys(mac_key("k1", clone(
-        string.as_bytes(K1)), "verify"))), n, System, c, r, tasks) else {
+        string.as_bytes(K1)), "verify"))), System, c, r, tasks) else {
         fail("L71: the Mac issuer {k1} was refused")
     }
     let g = grant(one)
@@ -550,7 +552,7 @@ fn jwt_hmac_bind(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     check(rejected(try_bind(g, H_RS256)), "L71: an RS256 header at a Mac issuer is Rejected")
     let mut both = mac_keys(mac_key("k1", clone(string.as_bytes(K1)), "verify"))
     list.push(mut both, mac_key("k2", clone(string.as_bytes(K2)), "verify"))
-    let Ok(two) = verifier(mac_issuer(std.jwt.allow(Hs256)), Mac(take both), n, System, c, r,
+    let Ok(two) = verifier(mac_issuer(std.jwt.allow(Hs256)), Mac(take both), System, c, r,
         tasks) else {
         fail("L71: the Mac issuer {k1, k2} was refused")
     }
@@ -675,8 +677,9 @@ fn key_server(n: Net, tasks: Tasks, take documents: List[String]) -> (String, Ta
 }
 
 // every 60 s, so confirmed for 60 + 6 + 1 = 67 s and stale after 120 s.
-fn loopback_source(take url: String) -> RemoteSource {
-    RemoteSource(url: take url, every_ms: 60000u64, stale_ms: 120000u64, fetch_ms: 1000u64)
+fn loopback_source(take url: String, net: Net) -> RemoteSource {
+    RemoteSource(url: take url, net: net, every_ms: 60000u64, stale_ms: 120000u64,
+        fetch_ms: 1000u64)
 }
 
 fn current(v: Verifier) -> Grant {
@@ -702,7 +705,7 @@ fn jwt_rotation(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     list.push(mut documents, string.from(JWKS_K1_K2))
     list.push(mut documents, string.from(JWKS_K2))
     let (url, take server, seen) = key_server(n, tasks, take documents)
-    let Ok((v, Some(watch))) = start_remote(place_issuer(), loopback_source(take url), n, System, c,
+    let Ok((v, Some(watch))) = start_remote(place_issuer(), loopback_source(take url, n), System, c,
         r, tasks, true) else {
         fail("L66: the refresher did not start")
     }
@@ -744,7 +747,7 @@ fn jwt_unavailable_remote(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] wai
     string.push_u64(mut down, int.widen(gone.port))
     string.push(mut down, "/jwks")
     let _ = take closed
-    let Ok((cold, _)) = start_remote(place_issuer(), loopback_source(take down), n, System, c, r,
+    let Ok((cold, _)) = start_remote(place_issuer(), loopback_source(take down, n), System, c, r,
         tasks, false) else {
         fail("L67: a key server down at start stopped the verifier")
     }
@@ -754,7 +757,7 @@ fn jwt_unavailable_remote(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] wai
     let mut documents: List[String] = list.new()
     list.push(mut documents, string.from(JWKS_K1))
     let (url, take server, seen) = key_server(n, tasks, take documents)
-    let Ok((v, Some(watch))) = start_remote(place_issuer(), loopback_source(take url), n, System, c,
+    let Ok((v, Some(watch))) = start_remote(place_issuer(), loopback_source(take url, n), System, c,
         r, tasks, true) else {
         fail("L67: the refresher did not start")
     }
@@ -814,7 +817,7 @@ fn no_schema(mut d: store.Declare) -> Result[(), store.Error] {
 fn jwt_default_place(clock: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     // The seed reads a virtual clock a second before E; the place runs on the real one.
     let (c, take hand) = provide.clock(0u64, BEFORE_MS)
-    let v = match verifier(place_issuer(), Static(string.from(JWKS_K1)), n, System, c, r, tasks) {
+    let v = match verifier(place_issuer(), Static(string.from(JWKS_K1)), System, c, r, tasks) {
         Ok(take v) => take v,
         Error(_) => return Error(()),
     }

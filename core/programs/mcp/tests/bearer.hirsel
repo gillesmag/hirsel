@@ -124,7 +124,7 @@ fn bearer_admission(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let (seed_clock, take hand) = provide.clock(0u64, BEFORE_E_MS)
     let issuer = jwtbind.issuer_defaults(string.from(BEARER_ISS), string.from(BEARER_AUD), 9u8,
         std.jwt.allow(Rs256))
-    let verifier = match jwtbind.verifier(take issuer, Static(string.from(JWKS)), n, System,
+    let verifier = match jwtbind.verifier(take issuer, Static(string.from(JWKS)), System,
         seed_clock, provide.random(5), tasks) {
         Ok(take v) => take v,
         Error(_) => fail("the RS256 issuer was refused"),

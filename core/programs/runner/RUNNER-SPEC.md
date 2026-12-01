@@ -1635,7 +1635,7 @@ The bind mint supplies a fresh G to the `wire` binding (§1.1). The mint shares 
 
 ### 15.2 Configuration
 
-An Issuer specifies its expected issuer and audience strings, issuer byte, allowed algorithms, optional header type, leeway, token size and maximum lifetime. A Static source supplies a public JWKS. A Remote source supplies its URL and refresh, staleness and fetch intervals. A Mac source supplies named, sealed verify-only keys. See [jwtbind declarations](../jwtbind/jwtbind.hirsel) and Settings. The place mints a share of the verifier grant for each bind. A claim function can use the same binding.
+An Issuer specifies its expected issuer and audience strings, issuer byte, allowed algorithms, optional header type, leeway, token size and maximum lifetime. A Static source supplies a public JWKS. A Remote source supplies its URL, the `Net` it fetches with, and its refresh, staleness and fetch intervals. Static and Mac never fetch, and `verifier` takes no `Net`, so a place whose source is Static or Mac holds no `Net` for its binding. A Mac source supplies named, sealed verify-only keys. See [jwtbind declarations](../jwtbind/jwtbind.hirsel) and Settings. The place mints a share of the verifier grant for each bind. A claim function can use the same binding.
 
 `verifier` refuses invalid configuration before serving:
 - Empty iss or aud, issuer byte 0 or 1, leeway above MAX_LEEWAY_S, a token bound above std.jwt.MAX_TOKEN, or a maximum lifetime outside its range in Settings.
@@ -1654,7 +1654,7 @@ Both are u64 max for a static set. `keys: None` means no set has been verified y
 
 **Static source.** The document is parsed once by `verifier` and published once.
 
-**Remote source and refresh.** `verifier` spawns one refresher task under `tasks`. It is the only holder of the `Net`. It is bounded as follows:
+**Remote source and refresh.** `verifier` spawns one refresher task under `tasks`. It is the only holder of the source's `Net`. It is bounded as follows:
 - **Rate.** It fetches at most once per `every_ms`, plus jitter drawn uniformly from 0..every_ms/10 so that places restarted together spread out. After a failure it retries at `min(every_ms, RETRY_FIRST_MS × 2^n)`. Nothing a client sends starts a fetch: a token whose `kid` is not in the set (`NoKey`) is refused (`Rejected`, or `Unavailable` once the set is unconfirmed, §15.3) and triggers nothing, so the fetch rate never depends on the bind rate or on attacker input.
 - **Size and time.** Each fetch is one `GET` through `std.http_fetch` with deadline `fetch_ms`, redirects refused, and a body of at most `std.jwt.MAX_JWKS`. A larger body, a non-200 status, a body `jwks_public` refuses, or a set with no usable key is a failed fetch.
 - **Rotation.** A successful fetch publishes the new set whole. A key removed at the issuer stops verifying at the next publish. A key added at the issuer verifies from the next publish. For this refresh schedule, the issuer must publish a new key at least `every_ms + every_ms/10` before signing with it. A token signed with a key the place has not fetched yet is `Rejected`, or `Unavailable` once the set is unconfirmed, and the SDK path for that is §15.6.

@@ -11,8 +11,11 @@ pub type MacKey: send {
     key: Secret
 }
 
+// A Remote source carries the Net its refresher fetches with; Static and Mac never fetch, so
+// verifier takes no Net.
 pub type RemoteSource: send {
     url: String,
+    net: Net,
     every_ms: u64,
     stale_ms: u64,
     fetch_ms: u64
@@ -98,8 +101,9 @@ pub fn issuer_defaults(take iss: String, take aud: String, number: u8, take allo
 
 // §15.2's defaults: every 300 s; stale after 2 h (SpacetimeDB's 7,200 s entry expiry); a
 // fetch's deadline 10 s. All GUESS.
-pub fn remote_defaults(take url: String) -> RemoteSource {
-    RemoteSource(url: take url, every_ms: 300000u64, stale_ms: 7200000u64, fetch_ms: 10000u64)
+pub fn remote_defaults(take url: String, net: Net) -> RemoteSource {
+    RemoteSource(url: take url, net: net, every_ms: 300000u64, stale_ms: 7200000u64,
+        fetch_ms: 10000u64)
 }
 
 fn is_hmac(a: std.jwt.Alg) -> bool {
@@ -255,7 +259,7 @@ fn holds_usable_key(keys: std.jwt.PublicKeys) -> Result[(), std.rotate.ProofErro
 // Checks the configuration, then publishes a Static set once, or starts the refresher and
 // waits for its first fetch (bounded by fetch_ms) for a Remote one. A Mac issuer publishes one
 // seed with no public set, valid for ever, and keeps its keys for grant.
-pub fn verifier(take issuer: Issuer, take source: Source, net: Net, take trust: Trust, clock: Clock,
+pub fn verifier(take issuer: Issuer, take source: Source, take trust: Trust, clock: Clock,
     random: Random, tasks: Tasks) -> Result[Verifier, ConfigError] waits {
     check_issuer(issuer)?
     let mac = match source {
@@ -272,8 +276,7 @@ pub fn verifier(take issuer: Issuer, take source: Source, net: Net, take trust: 
         },
         Remote(take r) => {
             check_remote(r)?
-            let (v, _) = start_remote(take issuer, take r, net, take trust, clock, random, tasks,
-                false)?
+            let (v, _) = start_remote(take issuer, take r, take trust, clock, random, tasks, false)?
             Ok(take v)
         },
         Mac(take keys) => {
@@ -298,7 +301,6 @@ pub fn share(g: Grant) -> Grant {
 type Refresher: send {
     issuer: Issuer,
     source: RemoteSource,
-    net: Net,
     trust: Trust,
     clock: Clock,
     random: Random,
@@ -310,13 +312,13 @@ type Refresher: send {
 
 // Starts the refresher without the https check, so laws can serve a JWKS over loopback http.
 // With watch, the returned receiver gets every later fetch's outcome too.
-fn start_remote(take issuer: Issuer, take source: RemoteSource, net: Net, take trust: Trust,
-    clock: Clock, random: Random, tasks: Tasks, watch: bool) -> Result[(Verifier, Option[Receiver[
-    bool]]), ConfigError] waits {
+fn start_remote(take issuer: Issuer, take source: RemoteSource, take trust: Trust, clock: Clock,
+    random: Random, tasks: Tasks, watch: bool) -> Result[(Verifier, Option[Receiver[bool]]),
+    ConfigError] waits {
     let root = latest.new(arc.new(Seed(issuer: take issuer, clock: clock, keys: None,
         good_until_mono_ns: 0u64, confirmed_until_mono_ns: 0u64)))
     let (to, from): (Sender[bool], Receiver[bool]) = channel.new(1u64)
-    let job = Refresher(issuer: clone(latest.read(root).issuer), source: take source, net: net,
+    let job = Refresher(issuer: clone(latest.read(root).issuer), source: take source,
         trust: take trust, clock: clock, random: random, tasks: tasks, root: latest.handle(root),
         report: Some(take to), every_attempt: watch)
     let run: fn(take Refresher) -> () waits = refresh_loop
@@ -397,13 +399,13 @@ fn refresh_once(cl: std.http_client.Client, issuer: Issuer, source: RemoteSource
 }
 
 fn refresh_loop(take job: Refresher) -> () waits {
-    let Refresher(issuer: take issuer, source: take source, net, trust: take trust, clock, random,
-        tasks, root: take root, report: take report, every_attempt) = take job
+    let Refresher(issuer: take issuer, source: take source, trust: take trust, clock, random, tasks,
+        root: take root, report: take report, every_attempt) = take job
     let mut limits = std.http_client.limits(std.jwt.MAX_JWKS)
     limits.redirects = Return
     limits.conns_max = 1u16
     limits.waiters_max = 1u16
-    let pool = match std.http_client.pool(net, clock, tasks, take trust, limits) {
+    let pool = match std.http_client.pool(source.net, clock, tasks, take trust, limits) {
         Ok(take p) => take p,
         Error(_) => return (),
     }

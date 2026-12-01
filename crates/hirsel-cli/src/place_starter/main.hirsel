@@ -173,7 +173,7 @@ fn configuration(directory: Dir, web: Dir, net: Net, clock: Clock, random: Rando
     args: Args) -> Result[runner.PlaceConfig[jwtbind.Grant, Tables, jwtbind.Grant],
     runner.MainError] waits {
     let selected = runner.launch_selection(args) ?=> Usage
-    let verifier = auth.local_verifier(net, clock, random, tasks)
+    let verifier = auth.local_verifier(clock, random, tasks)
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     session.site = Some(std.wsock.Site(dir: web, find: asset, sdk: true))
     Ok(runner.PlaceConfig(startup: None, backing: runner.disk_backing(directory),
