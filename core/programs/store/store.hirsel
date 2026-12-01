@@ -26,13 +26,13 @@ pub type Error: shareable + cross = Held | NotFound | Corrupt(Fault) | Unsupport
     IoError) | Poisoned(IoError) | Full(StoreCapacity) | Limit(Limit) | Schema(u64) | Stale(u32)
     | Decode(std.codec.DecodeError) | Exists(String) | Missing(String) | Changed(String) | Conflict(
     String) | Undeclared(String) | NoLevel(String) | Behind(Position) | Gone(u32) | Unseen(u32)
-    | Diverged(u32) | Foreign | MigrationFault | PreviewSource | PreviewExpired | ExportDirectory
-    | Fenced(u64) | Lost | Superseded(Claim, Option[Origin]) | Undecided | Declared(String)
-    | NotCurrent(u64) | Endpoint(EndpointRefusal) | HistoryMissing(String, Option[u64]) | Reclaimed(
-    u64) | Retired | Remote(std.object.Error) | Missed | Tiered(TieredRefusal) | NotReady(String)
-    | Drift(String) | LimitsDiffer(StoreLimits) | Attached(Option[HostStreamId]) | Stream(
-    StreamRefusal) | Latched(StreamLatch) | UnsupportedDescribeVersion(u32, u32) | NewStore(
-    PlatformNumber)
+    | Diverged(u32) | Foreign | MigrationFault | PreviewSource | PreviewExpired | BelowFloor
+    | ExportDirectory | Fenced(u64) | Lost | Superseded(Claim, Option[Origin]) | Undecided
+    | Declared(String) | NotCurrent(u64) | Endpoint(EndpointRefusal) | HistoryMissing(String,
+    Option[u64]) | Reclaimed(u64) | Retired | Remote(std.object.Error) | Missed | Tiered(
+    TieredRefusal) | NotReady(String) | Drift(String) | LimitsDiffer(StoreLimits) | Attached(Option[
+    HostStreamId]) | Stream(StreamRefusal) | Latched(StreamLatch) | UnsupportedDescribeVersion(u32,
+    u32) | NewStore(PlatformNumber)
 
 pub opaque type Db {
     directory_default: u64,

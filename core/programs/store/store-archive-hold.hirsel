@@ -134,6 +134,12 @@ fn disk_start_selected(d: Dir, c: Clock, r: Random, options: OpenPlan, mode: Arc
             failure_result_from_rep(manifest.check_expected_store(optional_store_key_to_rep(
                 options.expect), store_key_to_rep(id)))?
             check_recorded_open_limits(options, page_record.limits, page_record.streams_max)?
+            // §15.7: a Timeline child is a reader's scratch. No writer opens it.
+            if let Some(origin) = view page_record.origin {
+                if let Timeline(_) = origin.intent {
+                    return Error(PreviewSource)
+                }
+            }
             if let ServingBound(..) = mode {
                 failure_result_from_rep(manifest.independent_source(page_record.origin))?
             }

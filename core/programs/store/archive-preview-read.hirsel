@@ -1,5 +1,7 @@
 // One immutable archive incarnation and hold for the lifetime of a child open.
 // The Opener grants range reads only. There is no parent client on a child writer.
+// A Timeline child (§15.7 "Timeline reads") has no hold: its `hold.stamp` is zero, and
+// every exact head read applies the floor test instead of looking for a listed hold.
 pub opaque type PreviewRead: send {
     reader: std.object.Opener,
     parent: types.StoreKey,
@@ -29,10 +31,25 @@ pub fn held_preview_head(reader: std.object.Opener, parent: types.StoreKey, inc:
     match take result {
         Ok(meta) if meta.size == list.len(raw) && meta.etag.len != 0 => (),
         Ok(_) => return Error(Lost),
+        Error(NotFound) if hold.stamp == 0 => return Error(Lost),
         Error(NotFound) => return Error(PreviewExpired),
         Error(take e) => return Error(Remote(take e)),
     }
     let head = format.decode_archive_head(key, parent, raw)?
+    if hold.stamp == 0 {
+        if head.incarnation != inc || head.binding_id != hold.binding_id || head.source_kind !=
+            hold.boundary.source_kind {
+            return Error(Lost)
+        }
+        let below = match view head.floor_base {
+            Some(floor) => floor.base_ordinal > hold.boundary.base_ordinal,
+            None => return Error(Lost),
+        }
+        if below {
+            return Error(BelowFloor)
+        }
+        return Ok(take head)
+    }
     let mut listed = false
     if head.incarnation == inc {
         for row in head.holds {
@@ -52,6 +69,34 @@ pub fn held_preview_head(reader: std.object.Opener, parent: types.StoreKey, inc:
     } else {
         Error(PreviewExpired)
     }
+}
+
+// The timeline mount's first exact head read (§15.7): the archive's
+// incarnation, after the floor test at the boundary's base.
+pub fn timeline_incarnation(reader: std.object.Opener, parent: types.StoreKey, binding_id: u64,
+    boundary: manifest.RestoreBoundary, op_ms: u64) -> Result[Inline[u8, 16], types.Failure] waits {
+    let key = format.archive_head_key(parent)
+    let request = std.object.GetRange(key: clone(key), lo: 0, hi: 18446744073709551615u64,
+        buffer: manifest.disk_read_buffer(format.ARCHIVE_HEAD_LIMIT)?,
+        deadline: std.object.opener_deadline_ms(reader, op_ms))
+    let (take result, take raw) = std.object.read_range(reader, take request)
+    match take result {
+        Ok(meta) if meta.size == list.len(raw) && meta.etag.len != 0 => (),
+        Ok(_) => return Error(Lost),
+        Error(NotFound) => return Error(Lost),
+        Error(take e) => return Error(Remote(take e)),
+    }
+    let head = format.decode_archive_head(key, parent, raw)?
+    if head.binding_id != binding_id || head.source_kind != boundary.source_kind {
+        return Error(Lost)
+    }
+    let Some(floor) = view head.floor_base else {
+        return Error(Lost)
+    }
+    if floor.base_ordinal > boundary.base_ordinal {
+        return Error(BelowFloor)
+    }
+    Ok(head.incarnation)
 }
 
 fn preview_range(reader: std.object.Opener, parent: types.StoreKey, inc: Inline[u8, 16],
@@ -76,7 +121,7 @@ fn preview_range(reader: std.object.Opener, parent: types.StoreKey, inc: Inline[
 
 pub fn preview_open(reader: std.object.Opener, child: types.StoreKey,
     origin: manifest.RestoreOrigin, op_ms: u64) -> Result[PreviewRead, types.Failure] waits {
-    let Preview(inc, stamp) = origin.intent else {
+    let Some((inc, stamp)) = manifest.origin_archive(origin) else {
         return Error(Foreign)
     }
     let parent = origin.parent
@@ -190,7 +235,7 @@ pub fn preview_pack_range(source: PreviewRead, seq: u64, row: pages.ForeignPack,
 pub fn require_preview(source: Option[View[PreviewRead]], child: types.StoreKey, origin: Option[
     manifest.RestoreOrigin]) -> Result[(), types.Failure] {
     if let Some(o) = origin {
-        if let Preview(inc, stamp) = o.intent {
+        if let Some((inc, stamp)) = manifest.origin_archive(o) {
             let Some(s) = source else {
                 return Error(Missing("preview archive"))
             }

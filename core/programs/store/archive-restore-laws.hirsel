@@ -403,3 +403,337 @@ fn restore_law_crash_points(exported: Dir, c: Clock, r: Random, tasks: Tasks, op
     }
     Ok(())
 }
+
+// The payload of a stored Bytes value: a 2-byte schema number and a 4-byte length precede it.
+fn desk_timeline_payload(stored: Bytes) -> Option[Bytes] {
+    if list.len(stored) < 6 {
+        return None
+    }
+    let (b0, b1, b2, b3): (u64, u64, u64, u64) = (int.widen(stored[2]), int.widen(stored[3]),
+        int.widen(stored[4]), int.widen(stored[5]))
+    let width = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+    if width + 6 != list.len(stored) {
+        return None
+    }
+    Some(clone(list.slice(stored, 6, list.len(stored))))
+}
+
+// A timeline mount of `point` in a fresh scratch directory, captured with the Snapshot at
+// `other` when one is named.
+fn desk_timeline_mount(d: Dir, sim: std.sim.bucket.Bucket, r: Random, archive: std.object.Opener,
+    point: RestorePoint, take other: Option[RestorePoint]) -> Result[(ReadOnly, Option[Snapshot]),
+    Error] waits {
+    let to = disk_test_directory(d)
+    let opening = writer_opening(Directory, 2147483648u64, default_settings())
+    mount_timeline_directory(archive, point, to, r, opening, DF_OP_MS)?
+    open_read_only_timeline(to, sim.time, opening, archive, DF_OP_MS, TimelineSelect(point: clone(
+        point), other: take other))
+}
+
+// Every row of "rows" as a desk client reads it through Page frames: (key bytes, payload).
+fn desk_timeline_rows(session: DeskSession) -> Result[List[(Bytes, Bytes)], Error] waits {
+    let mut found: List[(Bytes, Bytes)] = list.new()
+    let mut hi: Bytes = list.new()
+    list.put_word_be(mut hi, 18446744073709551615u64)
+    let read = desk_law_follow(session, "rows", list.new(), hi, std.desk_frame.PageLimits(rows: 2,
+        byte_limit: 4096), None, scoped fn(n: u64, row: std.desk_frame.Row) -> bool {
+        let Some(take payload) = desk_timeline_payload(row.value) else {
+            return false
+        }
+        list.push(mut found, (clone(row.key), take payload))
+        true
+    })
+    if read != Some(list.len(found)) {
+        fail("L-D3: the desk refused or misread a timeline Page scan")
+    }
+    Ok(take found)
+}
+
+// The oracle: a full scan of "rows" in a child restored at `target`, on the branch named `on`
+// or on main, as (key bytes, payload).
+fn desk_timeline_child(d: Dir, sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random, id: StoreId,
+    target: RestoreTarget, on: Option[String], seed: u64, attempt: Inline[u8, 16]) -> Result[List[(
+    Bytes, Bytes)], Error] waits {
+    let target_dir = disk_test_directory(d)
+    let granted = arch_law_sink_client(sim, tasks, seed, "desk-timeline/")?
+    match restore_from_archive_funded(tasks, take granted, id, target_dir, sim.time, r,
+        opts_for_archive_child(), target, attempt, DF_OP_MS) {
+        Ok(_) => (),
+        Error(Store(take e)) => return Error(take e),
+        Error(Scratch(take e)) => return Error(take e),
+        Error(_) => fail("L-D3: the oracle child was not restored"),
+    }
+    let mut child = open_funded(tasks, target_dir, sim.time, r, opts_for_archive_child())?
+    let t = table(mut child, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let rd = reader(child, 0)?
+    let image = match view on {
+        None => snapshot(child),
+        Some(named) => {
+            let Some(kept) = branch(child, clone(named)) else {
+                fail("L-D3: the oracle child does not hold the selected branch")
+            }
+            snapshot_of(child, kept)?
+        },
+    }
+    let mut cursor = scan(rd, take image, t, Unbounded, Unbounded)?
+    let mut found: List[(Bytes, Bytes)] = list.new()
+    // Unbounded: one pass per row of the child.
+    while let Some((k, take v)) = next(rd, mut cursor)? forever {
+        let mut key: Bytes = list.new()
+        list.put_word_be(mut key, k)
+        list.push(mut found, (take key, take v))
+    }
+    close(take child)?
+    Ok(take found)
+}
+
+// The key-by-key comparison of two scans: (key, value in `a`, value in `b`) where they differ.
+fn desk_timeline_expected(a: List[(Bytes, Bytes)], b: List[(Bytes, Bytes)]) -> List[(Bytes, Option[
+    Bytes], Option[Bytes])] {
+    let mut out: List[(Bytes, Option[Bytes], Option[Bytes])] = list.new()
+    for (key, value) in a {
+        let mut other: Option[Bytes] = None
+        for (k, v) in b {
+            if k == key {
+                other = Some(clone(v))
+            }
+        }
+        match take other {
+            Some(take v) => if v != value {
+                list.push(mut out, (clone(key), Some(clone(value)), Some(take v)))
+            },
+            None => list.push(mut out, (clone(key), Some(clone(value)), None)),
+        }
+    }
+    for (key, value) in b {
+        let mut held = false
+        for (k, _) in a {
+            if k == key {
+                held = true
+            }
+        }
+        if !held {
+            list.push(mut out, (clone(key), None, Some(clone(value))))
+        }
+    }
+    list.sort(mut out, fn(x: (Bytes, Option[Bytes], Option[Bytes]), y: (Bytes, Option[Bytes],
+        Option[Bytes])) -> Order {
+        list.compare_bytes(x.0, y.0)
+    })
+    take out
+}
+
+fn desk_timeline_delta(delta: DeskDelta) -> Option[(Bytes, Option[Bytes], Option[Bytes])] {
+    let before = match view delta.from {
+        Some(stored) => Some(desk_timeline_payload(stored)?),
+        None => None,
+    }
+    let after = match view delta.to {
+        Some(stored) => Some(desk_timeline_payload(stored)?),
+        None => None,
+    }
+    Some((clone(delta.key), take before, take after))
+}
+
+// L-D4 over one pair of sessions: the diff the desk gives by `plan`.
+fn desk_timeline_diff(from: DeskSession, to: DeskSession, by_changes: bool) -> Result[List[(Bytes,
+    Option[Bytes], Option[Bytes])], Error] waits {
+    let mut out: List[(Bytes, Option[Bytes], Option[Bytes])] = list.new()
+    let visit = scoped fn(delta: DeskDelta) -> Result[(), std.desk_frame.Refusal] {
+        let Some(take row) = desk_timeline_delta(delta) else {
+            return Error(Malformed)
+        }
+        list.push(mut out, take row)
+        Ok(())
+    }
+    if by_changes {
+        match desk_diff_changes(from, to, "rows", visit) {
+            Ok(true) => (),
+            Ok(false) => fail("L-D4: a shared timeline pair was not read by ChangesPage"),
+            Error(_) => fail("L-D4: the changes plan was refused"),
+        }
+    } else if let Error(_) = desk_diff_merge(from, to, "rows", true, true, Unbounded, Unbounded,
+        visit) {
+        fail("L-D4: the merge plan was refused")
+    }
+    Ok(take out)
+}
+
+// L-D3 (selector parity) and L-D4 (diff) across an archive, on the PITR fixture of L-A4.
+// - L-D3: the desk's Page scan of a timeline mount at a selector equals a full scan of a child
+//   restored at that selector, at an interior COMMIT, at a later base and on a non-main branch.
+// - L-D4: `desk_diff_changes` over one mount of a shared replay, and `desk_diff_merge` over the
+//   same pair and over two mounts of different bases, each equal the key-by-key comparison of
+//   the two restored children's scans, forward and reversed; the pair adds, changes and deletes.
+// - L-D7 (archive half): between the markers the object fake counts no request but GET and HEAD.
+@test
+fn test_ld3_ld4_timeline_desk(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let sim = df_complete_expired_sim(tasks, c, 30057)
+    let outcome = desk_timeline_law(d, sim, tasks, r)
+    let report = std.sim.bucket.finish(take sim)
+    outcome?
+    let mut reading = false
+    let mut reads = 0u64
+    for entry in report.requests {
+        if entry.key == "desk-timeline-start" {
+            reading = true
+        } else if entry.key == "desk-timeline-end" {
+            reading = false
+        } else if reading {
+            if entry.method != "GET" && entry.method != "HEAD" {
+                fail("L-D7: a timeline desk read sent \(entry.method) \(entry.key)")
+            }
+            reads += 1
+        }
+    }
+    if reads == 0 {
+        fail("L-D7: the timeline desk read nothing from the archive")
+    }
+    Ok(())
+}
+
+fn desk_timeline_law(d: Dir, sim: std.sim.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
+    Error] waits {
+    let src = disk_test_directory(d)
+    let sink = arch_law_sink_client(sim, tasks, 907, "desk-timeline/")?
+    let mut inspect = arch_law_sink_client(sim, tasks, 908, "desk-timeline/")?
+    let a_opts = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64), op_ms: Some(
+        DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: None)
+    let auth = archived(log_authority(src), take sink, 1)?
+    let mut db = match open_authority_funded(tasks, take auth, sim.time, r, archive_law_plan(
+        archive_hold_options(true), a_opts)) {
+        Ok(take opened) => take opened,
+        Error(Refusal(error: take e, ..)) => return Error(take e),
+    }
+    let id = db.store
+    let rows = archive_hold_table(mut db)?
+    for k in 1u64 .. 6 {
+        let _ = archive_hold_put(mut db, rows, k, 0x11, 64)?
+    }
+    let first = version(snapshot(db))
+    // Two more COMMITs in the same journal tail: key 1 changes, key 2 goes, key 9 arrives.
+    let _ = archive_hold_put(mut db, rows, 1, 0x44, 80)?
+    let Committed(gone) = run(mut db, None, clone(rows), fn(mut tx: Tx, t: Table[u64, Bytes]) ->
+        Result[(), Error] {
+        let _ = delete(mut tx, t, 2u64)?
+        put(mut tx, t, 9u64, b"nine")
+    })? else {
+        fail("L-D4: fixture delete")
+    }
+    durable(mut db, gone.ticket)?
+    let second = version(snapshot(db))
+    let fork_source = snapshot(db)
+    let (side, born) = fork(mut db, "history", fork_source)?
+    durable(mut db, born)?
+    let Committed(forked) = run_on(mut db, side, None, clone(rows), fn(mut tx: Tx, t: Table[u64,
+        Bytes]) -> Result[(), Error] {
+        let _ = delete(mut tx, t, 3u64)?
+        put(mut tx, t, 14u64, b"side")
+    })? else {
+        fail("L-D3: fixture fork write")
+    }
+    durable(mut db, forked.ticket)?
+    let side_version = version(snapshot_of(db, side)?)
+    let _ = archive_step(mut db)?
+    std.clock.sleep_ns(sim.time, 25000000)
+    let _ = archive_drain(mut db, 16)?
+    // A later base: its boundary shares no replay with the first two.
+    let _ = archive_hold_put(mut db, rows, 4, 0x55, 72)?
+    let cut = checkpoint(mut db)?
+    durable(mut db, cut)?
+    let _ = archive_hold_put(mut db, rows, 21, 0x66, 64)?
+    let third = version(snapshot(db))
+    let _ = archive_step(mut db)?
+    std.clock.sleep_ns(sim.time, 25000000)
+    let _ = archive_drain(mut db, 32)?
+    close(take db)?
+    let mut points: List[RestorePoint] = list.new()
+    for target in[Version(0, first), Version(0, second), Version(side.id, side_version), Version(0,
+        third)] {
+        let RestorePresent(take point) = plan_archive_restore(mut inspect, id, target,
+            DF_OP_MS)? else {
+            fail("L-D3: a fixture selector did not resolve Present")
+        }
+        list.push(mut points, take point)
+    }
+    if !timeline_shared(points[0], points[1]) || !timeline_reaches(points[1], points[0]) ||
+        timeline_reaches(points[0], points[1]) || timeline_shared(points[1], points[3]) ||
+        points[2].branch != side.id {
+        fail("L-D4: the fixture's boundaries are not one shared pair and one unshared pair")
+    }
+    let archive = std.object.opener(inspect)
+    df_marker(sim, tasks, "spare.test", string.from("desk-timeline-start"))?
+    let mut scans: List[List[(Bytes, Bytes)]] = list.new()
+    for point in points {
+        let (capture, _) = desk_timeline_mount(d, sim, r, archive, point, None)?
+        let session = desk_session(read_only_preview_reader(capture, archive, DF_OP_MS,
+            READER_PIN_MIN)?, read_only_snapshot(capture))?
+        list.push(mut scans, desk_timeline_rows(session)?)
+    }
+    // The shared pair: one mount at the later boundary, the earlier one marked on its way.
+    let (capture, marked) = desk_timeline_mount(d, sim, r, archive, points[1], Some(clone(
+        points[0])))?
+    let Some(earlier) = marked else {
+        fail("L-D4: the capture did not mark the earlier boundary")
+    }
+    let mut shared: List[List[(Bytes, Option[Bytes], Option[Bytes])]] = list.new()
+    for forward in[true, false] {
+        let mark = desk_snapshot_copy(earlier)
+        let later = read_only_snapshot(capture)
+        let from_reader = read_only_preview_reader(capture, archive, DF_OP_MS, READER_PIN_MIN)?
+        let to_reader = read_only_preview_reader(capture, archive, DF_OP_MS, READER_PIN_MIN)?
+        let (from, to) = if forward {
+            desk_session_pair(take from_reader, take to_reader, take mark, take later)?
+        } else {
+            desk_session_pair(take from_reader, take to_reader, take later, take mark)?
+        }
+        list.push(mut shared, desk_timeline_diff(from, to, true)?)
+        list.push(mut shared, desk_timeline_diff(from, to, false)?)
+    }
+    // The unshared pair: two mounts, merged.
+    let mut apart: List[List[(Bytes, Option[Bytes], Option[Bytes])]] = list.new()
+    for (x, y) in[(1u64, 3u64), (3u64, 1u64)] {
+        let (left, _) = desk_timeline_mount(d, sim, r, archive, points[x], None)?
+        let (right, _) = desk_timeline_mount(d, sim, r, archive, points[y], None)?
+        let from = desk_session(read_only_preview_reader(left, archive, DF_OP_MS, READER_PIN_MIN)?,
+            read_only_snapshot(left))?
+        let to = desk_session(read_only_preview_reader(right, archive, DF_OP_MS, READER_PIN_MIN)?,
+            read_only_snapshot(right))?
+        list.push(mut apart, desk_timeline_diff(from, to, false)?)
+    }
+    df_marker(sim, tasks, "spare.test", string.from("desk-timeline-end"))?
+    let mut children: List[List[(Bytes, Bytes)]] = list.new()
+    list.push(mut children, desk_timeline_child(d, sim, tasks, r, id, Version(0, first), None, 911,
+        [1; 16])?)
+    list.push(mut children, desk_timeline_child(d, sim, tasks, r, id, Version(0, second), None, 912,
+        [2; 16])?)
+    list.push(mut children, desk_timeline_child(d, sim, tasks, r, id, Version(side.id,
+        side_version), Some(string.from("history")), 913,[3; 16])?)
+    list.push(mut children, desk_timeline_child(d, sim, tasks, r, id, Version(0, third), None, 914,
+        [4; 16])?)
+    for i in 0u64 .. 4 {
+        if scans[i] != children[i] {
+            fail("L-D3: timeline rows at selector \(i) differ from the restored child's scan")
+        }
+    }
+    if list.len(children[0]) != 5 || list.len(children[2]) != 5 || children[1] == children[2] {
+        fail("L-D3: the fixture's children are not the three distinct images")
+    }
+    let forward = desk_timeline_expected(children[0], children[1])
+    let back = desk_timeline_expected(children[1], children[0])
+    if list.len(forward) != 3 {
+        fail("L-D4: the fixture pair does not add, change and delete one row each")
+    }
+    if shared[0] != forward || shared[1] != forward {
+        fail("L-D4: the forward diff of a shared pair differs from the children's comparison")
+    }
+    if shared[2] != back || shared[3] != back {
+        fail("L-D4: the reversed diff of a shared pair differs from the children's comparison")
+    }
+    if apart[0] != desk_timeline_expected(children[1], children[3]) || apart[1] !=
+        desk_timeline_expected(children[3], children[1]) {
+        fail("L-D4: the merge of two mounts differs from the children's comparison")
+    }
+    Ok(())
+}

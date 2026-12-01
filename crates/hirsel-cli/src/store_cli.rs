@@ -208,9 +208,9 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
     }
     if matches!(
         invocation.command.name,
-        "store inspect" | "store stats" | "store rows"
+        "store inspect" | "store stats" | "store rows" | "store diff"
     ) {
-        return desk(invocation);
+        return crate::operator_cli::store_desk::run(invocation);
     }
     let (verb, usage) = match invocation.command.name {
         "store backup" => (
@@ -221,7 +221,7 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
         "store repair" => ("repair", "store repair DIR --from SRC"),
         _ => {
             return Err(
-                "usage: hirsel store <inspect|stats|rows|verify|repair|backup|restore>".into(),
+                "usage: hirsel store <inspect|stats|rows|diff|verify|repair|backup|restore>".into(),
             );
         }
     };
@@ -285,87 +285,6 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
     }
     let target = open_dir(to)?;
     store_tool(verb, source, target)
-}
-
-/// `store inspect`, `stats` and `rows`. Over a Directory SOURCE the desk helper reads it
-/// through a read-only descriptor at `latest`. Over `group:NAME[@INCARNATION]` the helper
-/// reads the group's serving Place through its host (`operator_cli::store_served`). Another
-/// selector than `latest` needs an archive.
-fn desk(invocation: Request<Opt>) -> Result<i32, Error> {
-    let verb = invocation.command.name.trim_start_matches("store ");
-    let usage = match verb {
-        "rows" => {
-            "store rows SOURCE COLLECTION [--state DIR | --context NAME] [--at SELECTOR] [--key KEY] [--lo KEY] [--hi KEY] [--limit N] [--json]"
-        }
-        "inspect" => {
-            "store inspect SOURCE [--state DIR | --context NAME] [--at SELECTOR] [--schema]"
-        }
-        _ => "store stats SOURCE [--state DIR | --context NAME] [--at SELECTOR]",
-    };
-    let Some(from) = invocation.positional.as_deref() else {
-        return Err(format!("usage: hirsel {usage}").into());
-    };
-    let group = from.strip_prefix("group:");
-    let mut argv: Vec<String> = vec![match group {
-        Some(_) => format!("served-{verb}"),
-        None => verb.to_owned(),
-    }];
-    if verb == "rows" {
-        let [collection] = &invocation.arguments[..] else {
-            return Err(format!("usage: hirsel {usage}").into());
-        };
-        argv.push(collection.clone());
-    } else if !invocation.arguments.is_empty() {
-        return Err(format!("usage: hirsel {usage}").into());
-    }
-    let (mut state, mut context) = (None, None);
-    for option in invocation.options {
-        let (flag, value) = match option {
-            Opt::DeskAt(selector) if selector == "latest" => continue,
-            Opt::DeskAt(selector) => {
-                let source = if group.is_some() {
-                    "served"
-                } else {
-                    "Directory"
-                };
-                eprintln!(
-                    "hirsel store: refused: NoArchive: --at {selector} needs an archive, and a {source} source has only latest"
-                );
-                return Ok(1);
-            }
-            Opt::HostState(dir) if group.is_some() => {
-                state = Some(PathBuf::from(dir));
-                continue;
-            }
-            Opt::Context(name) if group.is_some() => {
-                context = Some(name);
-                continue;
-            }
-            Opt::DeskKey(key) => ("--key", Some(key)),
-            Opt::DeskLo(key) => ("--lo", Some(key)),
-            Opt::DeskHi(key) => ("--hi", Some(key)),
-            Opt::DeskLimit(n) => ("--limit", Some(n)),
-            Opt::DeskSchema => ("--schema", None),
-            Opt::Json => ("--json", None),
-            _ => return Err(format!("usage: hirsel {usage}").into()),
-        };
-        argv.push(flag.to_owned());
-        argv.extend(value);
-    }
-    if let Some(written) = group {
-        return crate::operator_cli::store_served::run(
-            written,
-            state.as_deref(),
-            context.as_deref(),
-            &argv,
-        );
-    }
-    let source = open_dir(from)?;
-    let status = crate::operator_cli::store_process::desk_command(&source)?
-        .args(&argv)
-        .status()?;
-    drop(source);
-    Ok(status.code().unwrap_or(1))
 }
 
 fn store_tool(verb: &str, source: File, target: File) -> Result<i32, Error> {

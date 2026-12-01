@@ -98,11 +98,87 @@ pub(super) fn selector(text: &str) -> Result<Vec<String>, Failure> {
     } else {
         branch.parse::<u32>().map_err(|_| invalid())?
     };
-    let n: u64 = number.parse().map_err(|_| invalid())?;
     if !matches!(kind, "at" | "version") {
         return Err(invalid());
     }
+    let n: u64 = match number.parse() {
+        Ok(n) => n,
+        Err(_) if kind == "at" => instant_ms(number).ok_or_else(invalid)?,
+        Err(_) => return Err(invalid()),
+    };
     Ok(vec![kind.into(), branch.to_string(), n.to_string()])
+}
+
+/// An RFC 3339 instant as milliseconds since the epoch, converted exactly:
+/// `YYYY-MM-DDTHH:MM:SS[.d{1,3}](Z|+HH:MM|-HH:MM)`. A fraction finer than a millisecond, a
+/// leap second and an instant before the epoch are not selectors.
+fn instant_ms(text: &str) -> Option<u64> {
+    let b = text.as_bytes();
+    let digits = |from: usize, to: usize| -> Option<i64> {
+        let field = b.get(from..to)?;
+        field.iter().all(u8::is_ascii_digit).then(|| {
+            field
+                .iter()
+                .fold(0i64, |n, digit| n * 10 + i64::from(digit - b'0'))
+        })
+    };
+    if b.len() < 20
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || b[10] != b'T'
+        || b[13] != b':'
+        || b[16] != b':'
+    {
+        return None;
+    }
+    let (year, month, day) = (digits(0, 4)?, digits(5, 7)?, digits(8, 10)?);
+    let (hour, minute, second) = (digits(11, 13)?, digits(14, 16)?, digits(17, 19)?);
+    let mut rest = &b[19..];
+    let mut millis = 0i64;
+    if let [b'.', tail @ ..] = rest {
+        let shown = tail.iter().take_while(|d| d.is_ascii_digit()).count();
+        if !(1..=3).contains(&shown) {
+            return None;
+        }
+        for place in 0..3 {
+            let digit = if place < shown { tail[place] - b'0' } else { 0 };
+            millis = millis * 10 + i64::from(digit);
+        }
+        rest = &tail[shown..];
+    }
+    let offset_minutes = match rest {
+        [b'Z'] => 0,
+        [sign @ (b'+' | b'-'), _, _, b':', _, _] => {
+            let at = b.len() - 5;
+            let (hours, minutes) = (digits(at, at + 2)?, digits(at + 3, at + 5)?);
+            if hours > 23 || minutes > 59 {
+                return None;
+            }
+            let ahead = hours * 60 + minutes;
+            if *sign == b'+' { ahead } else { -ahead }
+        }
+        _ => return None,
+    };
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let month_days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => 28 + i64::from(leap),
+        _ => return None,
+    };
+    if day < 1 || day > month_days || hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    // Days since 1970-01-01 in the proleptic Gregorian calendar, counted in 400-year eras
+    // from 0000-03-01 so the leap day falls at the end of a year.
+    let shifted = year - i64::from(month <= 2);
+    let era = shifted.div_euclid(400);
+    let year_of_era = shifted - era * 400;
+    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = era * 146_097 + day_of_era - 719_468;
+    let seconds = days * 86_400 + hour * 3_600 + minute * 60 + second - offset_minutes * 60;
+    u64::try_from(seconds * 1_000 + millis).ok()
 }
 
 fn invoke(from: &File, to: &File, verb: &str, args: &[String]) -> Result<Vec<u8>, Failure> {

@@ -214,3 +214,330 @@ fn stats_prints_persisted_scrub_round(d: Dir, c: Clock, r: Random, tasks: Tasks)
     }
     Ok(())
 }
+
+fn desk_law_archive_client(sim: std.sim.bucket.Bucket, tasks: Tasks, seed: u64) ->
+    std.object.Client waits {
+    let sample = string.into_bytes(string.from("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"))
+    let root = result.unwrap(secret.seal(take sample, "kdf"))
+    let credentials = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take root, "")
+    let opts = std.object.Bucket(endpoint: "http://s3.test:8080", aws_region: "us-east-1",
+        bucket: "bucket", prefix: "desk-archive/", style: Virtual)
+    let lanes = std.object.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
+    let deadline = clock.deadline_after_ms(host.mono_ns(sim.time), 30000)
+    result.unwrap(std.object.start_simulated(sim.endpoint, tasks, take opts, take credentials,
+        sim.time, provide.random(seed), lanes, deadline))
+}
+
+fn desk_law_scratch(d: Dir) -> Dir waits {
+    let mut name = string.with_capacity(64)
+    string.push(mut name, "desk-scratch-")
+    result.unwrap(host.mkdtemp(d, mut name))
+}
+
+fn desk_law_put(mut db: store.Db, items: store.Table[u64, u64], key: u64, value: u64) -> Result[(),
+    store.Error] waits {
+    let t: store.Table[u64, u64] = clone(items)
+    let wrote = store.run(mut db, None, (take t, key, value), fn(mut tx: store.Tx, env: (
+        store.Table[u64, u64], u64, u64)) -> Result[(), store.Error] {
+        store.put(mut tx, env.0, env.1, env.2)
+    })?
+    desk_law_ticket(mut db, wrote)
+}
+
+// One archive-mode desk verb in a fresh scratch: `which` is 0 `rows items`, 1 `inspect`,
+// 2 `inspect --schema`, 3 `stats`, else `diff --from first --to second --explain`. Gives its
+// exit, stdout lines, stderr lines, and whether the scratch is still empty afterwards.
+fn desk_law_run(d: Dir, sim: std.sim.bucket.Bucket, r: Random, mut src: std.object.Client,
+    parent: store.StoreId, which: u64, first: DeskSelector, second: DeskSelector) -> (Result[(),
+    Exit], List[String], List[String], bool) waits {
+    let work = desk_law_scratch(d)
+    let mut printed: List[String] = list.new()
+    let mut complaints: List[String] = list.new()
+    let out = scoped fn(line: String) -> Result[(), Exit] {
+        list.push(mut printed, clone(line))
+        Ok(())
+    }
+    let err = scoped fn(line: String) {
+        list.push(mut complaints, clone(line))
+    }
+    let ended = if which == 0 {
+        desk_verb(work, work, sim.time, r, mut src, parent, false, first, DeskRows(RowsArgs(
+            collection: "items", key: None, lo: None, hi: None, limit: None, json: false)), out,
+            err)
+    } else if which == 1 || which == 2 {
+        desk_verb(work, work, sim.time, r, mut src, parent, false, first, DeskInspect(which == 2),
+            out, err)
+    } else if which == 3 {
+        desk_verb(work, work, sim.time, r, mut src, parent, false, first, DeskStats, out, err)
+    } else {
+        desk_diff(work, work, sim.time, r, mut src, parent, false, first, second, DiffArgs(
+            collection: None, kind: None, explain: true, json: false), out, err)
+    }
+    let untouched = list.len(desk_law_tree(work)) == 0
+    (take ended, take printed, take complaints, untouched)
+}
+
+fn desk_law_has(names: List[String], name: String) -> bool {
+    for held in names {
+        if held == name {
+            return true
+        }
+    }
+    false
+}
+
+fn desk_law_lines(lines: List[String]) -> String {
+    let mut all = string.with_capacity(64)
+    for line in lines {
+        string.push(mut all, line)
+    }
+    take all
+}
+
+// L-D5 (refusal) and L-D7 (archive half) at the verbs of `archive_tool`.
+// A u64 value prints as the codec's JSON gives it, a decimal string.
+// - L-D7: at `latest` and at an interior COMMIT every verb succeeds, `rows` and `diff` print
+//   the fixture's own puts, and between the markers the object fake counts only GET and HEAD.
+// - L-D5: for a selector of each outcome the archive resolves other than Present, `rows`,
+//   `inspect`, `inspect --schema`, `stats` and `diff` on either side exit 1 with
+//   `hirsel store: refused: OUTCOME`, print no row and stage nothing in the scratch. The
+//   outcome's name is the oracle `plan_archive_restore` gives for the same selector.
+// - A Directory with no archive binding refuses a selector other than `latest` as NoArchive.
+@test
+fn archive_desk_refuses_unless_present(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    store.Error] waits {
+    let mut spec = std.sim.bucket.spec(30057)
+    spec.max_body = 1048576
+    spec.server_bytes = 16777216
+    let sim = std.sim.bucket.start(tasks, c, take spec)
+    let outcome = archive_desk_law(d, c, sim, r, tasks)
+    let report = std.sim.bucket.finish(take sim)
+    outcome?
+    let mut reading = false
+    let mut reads = 0u64
+    for entry in report.requests {
+        if string.ends_with(entry.key, "desk-verbs-start") {
+            reading = true
+        } else if string.ends_with(entry.key, "desk-verbs-end") {
+            reading = false
+        } else if reading {
+            if entry.method != "GET" && entry.method != "HEAD" {
+                fail("L-D7: an archive desk verb sent \(entry.method) \(entry.key)")
+            }
+            reads += 1
+        }
+    }
+    if reads == 0 {
+        fail("L-D7: the archive desk verbs read nothing from the archive")
+    }
+    Ok(())
+}
+
+// Every verb, and `diff` on either side, at each of `targets`: none may resolve Present, and
+// each is refused by the outcome `plan_archive_restore` names, having printed and staged
+// nothing. `seen` gains the outcomes met.
+fn desk_law_refusals(d: Dir, sim: std.sim.bucket.Bucket, r: Random, mut src: std.object.Client,
+    parent: store.StoreId, targets: List[store.RestoreTarget], mut seen: List[String]) -> Result[(),
+    store.Error] waits {
+    for target in targets {
+        let wanted: String = match store.plan_archive_restore(mut src, parent, target,
+            DESK_OP_MS)? {
+            RestorePresent(_) => fail("L-D5: a refusal fixture selector resolved Present"),
+            Past(_) => "Past",
+            Future(_) => "Future",
+            NoData => "NoData",
+            InGap(_, _) => "InGap",
+            BelowFloor(_) => "BelowFloor",
+            VersionAbsent => "VersionAbsent",
+        }
+        if !desk_law_has(seen, wanted) {
+            list.push(mut seen, clone(wanted))
+        }
+        for side in 0u64 .. 6 {
+            let (ended, printed, complaints, untouched) = if side < 5 {
+                desk_law_run(d, sim, r, mut src, parent, side, DeskTarget(clone(target), 0),
+                    DeskLatest)
+            } else {
+                desk_law_run(d, sim, r, mut src, parent, 4, DeskLatest, DeskTarget(clone(target),
+                    0))
+            }
+            match ended {
+                Error(stop) if stop.status == 1u8 => (),
+                _ => fail("L-D5: verb \(side) did not exit 1 at a \(wanted) selector"),
+            }
+            if list.len(printed) != 0 || !untouched {
+                fail("L-D5: verb \(side) read at a \(wanted) selector")
+            }
+            if list.len(complaints) == 0 || complaints[0] != "hirsel store: refused: \(wanted)\n" {
+                fail(
+                    "L-D5: verb \(side) at a \(wanted) selector said \(desk_law_lines(complaints))")
+            }
+        }
+    }
+    Ok(())
+}
+
+fn archive_desk_law(d: Dir, c: Clock, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) ->
+    Result[(), store.Error] waits {
+    let mut name = string.with_capacity(64)
+    string.push(mut name, "desk-archived-")
+    let dir = result.unwrap(host.mkdtemp(d, mut name))
+    let mut settings = store.default_settings()
+    settings.archive = Some(store.ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64),
+        op_ms: Some(30000u64), tick_ms: Some(60000u64), hold_bytes: Some(1048576u64),
+        task_bytes: None))
+    let opening = store.writer_opening(Directory, 2147483648u64, settings)
+    let auth = store.archived(store.log_authority(dir), desk_law_archive_client(sim, tasks, 1), 1)?
+    let mut db = match store.open_authority(tasks, take auth, sim.time, r, opening) {
+        Ok(take opened) => take opened,
+        Error(store.Refusal(error: take e, ..)) => return Error(take e),
+    }
+    let parent = store.identity(db)
+    let mut schema = store.declare(db, Migrate)?
+    let created = store.declare_table(mut schema, "items", std.codec.key_u64(), std.codec.of_u64())?
+    let items = store.finish(mut schema, take created)?
+    let sealed = store.seal(mut db, take schema)?
+    store.durable(mut db, sealed)?
+    desk_law_put(mut db, items, 1, 10)?
+    desk_law_put(mut db, items, 2, 20)?
+    desk_law_put(mut db, items, 3, 30)?
+    let first = store.version(store.snapshot(db))
+    desk_law_put(mut db, items, 1, 11)?
+    desk_law_put(mut db, items, 9, 90)?
+    let doomed: store.Table[u64, u64] = clone(items)
+    let removed = store.run(mut db, None, take doomed, fn(mut tx: store.Tx, t: store.Table[u64,
+        u64]) -> Result[(), store.Error] {
+        let _ = store.delete(mut tx, t, 2u64)?
+        Ok(())
+    })?
+    desk_law_ticket(mut db, removed)?
+    // A branch born after the Store's first instant: a time before its fork is Past on it.
+    std.clock.sleep_ns(sim.time, 5000000)
+    let fork_source = store.snapshot(db)
+    let (late, born) = store.fork(mut db, "late", fork_source)?
+    store.durable(mut db, born)?
+    // The journal tail ships whole: every COMMIT in it is a boundary of one shared replay.
+    let _ = store.archive_step(mut db)?
+    std.clock.sleep_ns(sim.time, 25000000)
+    let _ = store.archive_drain(mut db, 32)?
+    let mut src = desk_law_archive_client(sim, tasks, 2)
+    let RestorePresent(initial) = store.plan_archive_restore(mut src, parent, Version(0, first),
+        DESK_OP_MS)? else {
+        fail("L-D7: the fixture's interior COMMIT is not Present")
+    }
+    let mut marker = desk_law_archive_client(sim, tasks, 3)
+    let _ = std.object.fetch(mut marker, "desk-verbs-start", list.new(),
+        std.object.deadline_after_ms(marker, 30000))
+    let old = DeskTarget(Version(0, first), 0)
+    for at_latest in[true, false] {
+        for which in 0u64 .. 5 {
+            let selector = if at_latest {
+                DeskLatest
+            } else {
+                clone(old)
+            }
+            let (ended, printed, complaints, _) = desk_law_run(d, sim, r, mut src, parent, which,
+                selector, DeskLatest)
+            if let Error(_) = ended {
+                fail("L-D7: archive desk verb \(which) was refused: \(desk_law_lines(complaints))")
+            }
+            // `inspect --schema` of a table of u64 has no declared type to print.
+            if list.len(printed) == 0 && which != 2 {
+                fail("L-D7: archive desk verb \(which) printed nothing")
+            }
+        }
+    }
+    let (_, old_rows, _, _) = desk_law_run(d, sim, r, mut src, parent, 0, old, DeskLatest)
+    if desk_law_lines(old_rows) != "1 \"10\"\n2 \"20\"\n3 \"30\"\n" {
+        fail("L-D3: rows at the interior COMMIT printed \(desk_law_lines(old_rows))")
+    }
+    let (_, forward, _, _) = desk_law_run(d, sim, r, mut src, parent, 4, old, DeskLatest)
+    if desk_law_lines(forward) !=
+        "plan changes\ncollection items\nchanged 1 \"10\" \"11\"\nremoved 2 \"20\"\nadded 9 \"90\"\n" {
+        fail("L-D4: the forward diff printed \(desk_law_lines(forward))")
+    }
+    let (_, back, _, _) = desk_law_run(d, sim, r, mut src, parent, 4, DeskLatest, old)
+    if desk_law_lines(back) !=
+        "plan changes\ncollection items\nchanged 1 \"11\" \"10\"\nadded 2 \"20\"\nremoved 9 \"90\"\n" {
+        fail("L-D4: the reversed diff printed \(desk_law_lines(back))")
+    }
+    let _ = std.object.fetch(mut marker, "desk-verbs-end", list.new(), std.object.deadline_after_ms(
+        marker, 30000))
+    let mut seen: List[String] = list.new()
+    let mut early: List[store.RestoreTarget] = list.new()
+    list.push(mut early, At(late.id, 0))
+    desk_law_refusals(d, sim, r, mut src, parent, early, mut seen)?
+    // A second base, then the floor moves to it: the first base's boundaries are BelowFloor.
+    desk_law_put(mut db, items, 4, 40)?
+    let next_cut = store.checkpoint(mut db)?
+    store.durable(mut db, next_cut)?
+    desk_law_put(mut db, items, 5, 50)?
+    let _ = store.archive_step(mut db)?
+    std.clock.sleep_ns(sim.time, 25000000)
+    let _ = store.archive_drain(mut db, 32)?
+    let RestorePresent(tip) = store.plan_archive_restore(mut src, parent, Latest,
+        DESK_OP_MS)? else {
+        fail("L-D5: the fixture's latest boundary is not Present")
+    }
+    let keep = store.ArchiveExpirySettings(keep_from: KeepFromBase(tip.token.boundary.base_ordinal))
+    let expiry_work = desk_law_scratch(d)
+    let plan = store.archive_expire(mut src, parent, keep, None, None, expiry_work, DESK_OP_MS)?
+    let _ = store.archive_expire(mut src, parent, keep, None, Some(plan.plan), expiry_work,
+        DESK_OP_MS)?
+    store.close(take db)?
+    let mut targets: List[store.RestoreTarget] = list.new()
+    list.push(mut targets, Boundary(initial.token))
+    list.push(mut targets, At(0, 0))
+    list.push(mut targets, At(0, tip.at + 1))
+    list.push(mut targets, At(77, tip.at))
+    list.push(mut targets, Version(0, tip.version + 5))
+    list.push(mut targets, Version(0, first))
+    desk_law_refusals(d, sim, r, mut src, parent, targets, mut seen)?
+    for needed in["Past", "Future", "NoData", "BelowFloor"] {
+        if !desk_law_has(seen, needed) {
+            fail("L-D5: no fixture selector resolved \(needed)")
+        }
+    }
+    // A journal that ships whole leaves no gap and no absent version, so those two outcomes
+    // are held to their printed lines alone. InGap prints both neighbours as tokens and names
+    // no time; VersionAbsent names no boundary.
+    let mut gap: List[String] = list.new()
+    let complain = scoped fn(line: String) {
+        list.push(mut gap, clone(line))
+    }
+    let _ = outcome_refused(complain, InGap(initial.token, Some(tip.token)), 0)
+    let low = result.unwrap(store.encode_restore_token(initial.token))
+    let high = result.unwrap(store.encode_restore_token(tip.token))
+    if desk_law_lines(gap) !=
+        "hirsel store: refused: InGap\nbefore boundary:\(low)\nafter boundary:\(high)\n" {
+        fail("L-D5: an InGap refusal printed \(desk_law_lines(gap))")
+    }
+    let mut absent: List[String] = list.new()
+    let _ = outcome_refused(scoped fn(line: String) {
+        list.push(mut absent, clone(line))
+    }, VersionAbsent, 0)
+    if desk_law_lines(absent) != "hirsel store: refused: VersionAbsent\n" {
+        fail("L-D5: a VersionAbsent refusal printed \(desk_law_lines(absent))")
+    }
+    // A Directory with no archive binding has no boundary but its own head.
+    let plain = host.read_only(desk_law_store(d, c, r, tasks)?)
+    let work = desk_law_scratch(d)
+    let mut said: List[String] = list.new()
+    let mut rows_out: List[String] = list.new()
+    let ended = desk_verb(plain, work, c, r, mut src, parent, true, DeskTarget(Version(0, 1), 0),
+        DeskStats, scoped fn(line: String) -> Result[(), Exit] {
+        list.push(mut rows_out, clone(line))
+        Ok(())
+    }, scoped fn(line: String) {
+        list.push(mut said, clone(line))
+    })
+    match ended {
+        Error(stop) if stop.status == 1u8 => (),
+        _ => fail("L-D5: an unbound Directory read an archive boundary"),
+    }
+    if desk_law_lines(said) != "hirsel store: refused: NoArchive\n" || list.len(rows_out) != 0 ||
+        list.len(desk_law_tree(work)) != 0 {
+        fail("L-D5: an unbound Directory was not refused NoArchive")
+    }
+    Ok(())
+}

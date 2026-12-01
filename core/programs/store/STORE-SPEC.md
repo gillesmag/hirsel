@@ -5939,13 +5939,12 @@ prints nothing for it; `Get`, `Page`, `Count` and `ChangesPage` on it are refuse
 **Archive source.** SOURCE `@ARCHIVE` is an archive descriptor, as `store archive describe`
 takes it. `libexec/hirsel/archive_tool` answers it under the archive's read credential through
 a timeline mount (§15.7 "Timeline reads") staged in a scratch directory the driver creates and
-removes. The mount is opened with `open_read_only_preview` (§11.19), so the Archive source and
+removes. The mount is opened with `open_read_only_timeline` (§11.19), so the Archive source and
 the Directory source share one read path from the capture on, and `Catalog`, `Get`, `Page`,
 `Count`, `ChangesPage` and `Stats` mean on it what they mean on a Directory. A session pins one
 Snapshot per resolved boundary: the image of the selector's branch after exactly the frames
 through the boundary, an interior COMMIT included. `Identity.head` is the boundary's version on
-that branch. `Stats` gives the collections' exact rows and charge and the storage lines of the
-mounted image; it has no journal or scrub line of the parent. The archive half writes nothing:
+that branch. `Stats` gives the collections' exact rows and charge; it has no storage, journal or scrub line. The archive half writes nothing:
 every verb succeeds against an object service that refuses PUT and DELETE, and that service
 counts no write (L-D7, archive half).
 
@@ -5993,7 +5992,7 @@ one incarnation and one base row (equal base ordinal and digest). Two Snapshots 
 mounts, different bases, different branches, or a Directory capture and a mount, are never
 passed to `changes_page`, although all carry the same StoreId.
 
-**`hirsel store diff SOURCE --from SELECTOR --to SELECTOR [COLLECTION] [--archive @ARCHIVE] [--kind added|removed|changed] [--explain] [--json]`<!-- doc-ref: planned -->.**
+**`hirsel store diff SOURCE --from SELECTOR --to SELECTOR [COLLECTION] [--archive @ARCHIVE] [--kind added|removed|changed] [--explain] [--json]`.**
 It prints what changed in COLLECTION, or in every collection by name, between the two
 boundaries. Both selectors resolve first, and either refusal refuses the verb. There are two
 plans, and they print the same lines (L-D4):
@@ -6007,11 +6006,11 @@ plans, and they print the same lines (L-D4):
   past the archive's `through`, two boundaries across a Gap or a re-base, and two branches. Two
   sessions; the client merges two key-ordered `Page` scans, O(n).
 
-`--explain` prints `plan changes` or `plan merge` first. A row is compared by its stored bytes.
+`--explain` prints `plan changes` or `plan merge` first, and with `--json` the object `{"plan":"changes"}` or `{"plan":"merge"}`. A row is compared by its stored bytes.
 A key only at `--to` prints `added KEY VALUE`, a key only at `--from` `removed KEY VALUE`, and
 a key at both with different bytes `changed KEY FROM TO`, with both values decoded by their own
 schema numbers. When only the schema number differs and the codec bytes are equal the line is
-`schema KEY FROM_NUMBER TO_NUMBER VALUE`, with the value decoded by the `--to` number; `--kind changed`<!-- doc-ref: planned --> selects it with the `changed` lines.
+`schema KEY FROM_NUMBER TO_NUMBER VALUE`, with the value decoded by the `--to` number; `--kind changed` selects it with the `changed` lines.
 A key at both with equal bytes prints nothing under either plan. A `Trimmed` range prints
 `removed` for each row it held at `--from`. A collection in one catalog only is diffed against
 an empty one. With no COLLECTION each collection that has a line is headed

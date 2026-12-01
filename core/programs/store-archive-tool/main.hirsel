@@ -5,13 +5,14 @@ fn archive_setting(vars: Env, key: String) -> Result[String, Exit] {
     Ok(string.from(s))
 }
 
-pub fn main(work: Dir, net: Net, tasks: Tasks, c: Clock, r: Random, out: Stdout, err: Stderr,
-    key: Secret, vars: Env, argv: Args) -> Result[(), Exit] waits {
+// `from` is the desk's Directory source, read-only (fd 8); `work` is the scratch (fd 9).
+pub fn main(from: Dir, work: Dir, net: Net, tasks: Tasks, c: Clock, r: Random, out: Stdout,
+    err: Stderr, key: Secret, vars: Env, argv: Args) -> Result[(), Exit] waits {
     let parent = archive_setting(vars, "HIRSEL_ARCHIVE_PARENT")?
     let bucket = coordinates(vars, "HIRSEL_ARCHIVE")?
     let creds = credentials(vars, "HIRSEL_ARCHIVE", key)?
-    platform.store_tool.archive_command(work, net, tasks, c, r, out, err, take bucket, take creds,
-        parent, argv)
+    platform.store_tool.archive_command(from, work, net, tasks, c, r, out, err, take bucket,
+        take creds, parent, argv)
 }
 
 fn field(vars: Env, prefix: String, suffix: String) -> Result[String, Exit] {

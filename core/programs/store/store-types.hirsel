@@ -26,13 +26,13 @@ pub type Failure: shareable + cross = Held | NotFound | Corrupt(FaultRep) | Unsu
     IoError) | Poisoned(IoError) | Full(CapacityRep) | Limit(LimitRep) | Schema(u64) | Stale(u32)
     | Decode(std.codec.DecodeError) | Exists(String) | Missing(String) | Changed(String) | Conflict(
     String) | Undeclared(String) | NoLevel(String) | Behind(PositionRep) | Gone(u32) | Unseen(u32)
-    | Diverged(u32) | Foreign | MigrationFault | PreviewSource | PreviewExpired | ExportDirectory
-    | Fenced(u64) | Lost | Superseded(ClaimRep, Option[OriginRep]) | Undecided | Declared(String)
-    | NotCurrent(u64) | Endpoint(EndpointRefusalRep) | HistoryMissing(String, Option[u64])
-    | Reclaimed(u64) | Retired | Remote(std.object.Error) | Missed | Tiered(TieredRefusalRep)
-    | NotReady(String) | Drift(String) | LimitsDiffer(LimitsRep) | Attached(Option[HostStreamIdRep])
-    | Stream(StreamRefusalRep) | Latched(status.StreamLatch) | UnsupportedDescribeVersion(u32, u32)
-    | NewStore(PlatformNumberRep)
+    | Diverged(u32) | Foreign | MigrationFault | PreviewSource | PreviewExpired | BelowFloor
+    | ExportDirectory | Fenced(u64) | Lost | Superseded(ClaimRep, Option[OriginRep]) | Undecided
+    | Declared(String) | NotCurrent(u64) | Endpoint(EndpointRefusalRep) | HistoryMissing(String,
+    Option[u64]) | Reclaimed(u64) | Retired | Remote(std.object.Error) | Missed | Tiered(
+    TieredRefusalRep) | NotReady(String) | Drift(String) | LimitsDiffer(LimitsRep) | Attached(
+    Option[HostStreamIdRep]) | Stream(StreamRefusalRep) | Latched(status.StreamLatch)
+    | UnsupportedDescribeVersion(u32, u32) | NewStore(PlatformNumberRep)
 
 pub type PlatformNumberRep: shareable + cross = FormatWord(u64, u64) | DescribeLayout(u64, u64)
 

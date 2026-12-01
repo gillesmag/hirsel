@@ -432,3 +432,172 @@ fn preview_eraser_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Task
         Ok(_) => Ok(()),
     }
 }
+
+// L-A7, Timeline case (§15.7 "Timeline reads"). A timeline mount holds nothing at the archive,
+// so expiry may pass it.
+// - Mid-scan: after the floor passes the mount's base and the base is erased, a Page is the
+//   boundary's own row or `BelowFloor`; it is never a row of the floor's base, which rewrote
+//   every key. A reader opened after the erase is `BelowFloor`, and so is a new mount.
+// - With the floor at the mount's base, erasing the base's packs makes the read `Lost`.
+@test
+fn test_la7_timeline_reader_races_expiry(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let sim = df_complete_expired_sim(tasks, c, 33478)
+    let answer = timeline_expiry_law(d, sim, r, tasks)
+    let _ = std.sim.bucket.finish(take sim)
+    answer
+}
+
+// One Page of "rows" from `resume`, two rows a page: the page, or the Store refusal's name.
+fn timeline_law_page(session: DeskSession, take resume: Option[Bytes]) -> Result[(List[
+    std.desk_frame.Row], Option[Bytes]), String] waits {
+    match desk_local(session, Page(source: "rows", lo: Unbounded, hi: Unbounded,
+        limits: std.desk_frame.PageLimits(rows: 2, byte_limit: 4096), resume: take resume),
+        scoped fn() -> std.desk_frame.Reply {
+        Refused(Malformed)
+    }) {
+        Ok(Paged(rows: take page, next: take onward)) => Ok((take page, take onward)),
+        Ok(Refused(Store(take name))) => Error(take name),
+        Error(Store(take name)) => Error(take name),
+        _ => fail("L-A7: a timeline Page was neither a page nor a Store refusal"),
+    }
+}
+
+// What a reader opened now on `capture` gets for its first Page: the refusal's name, or ""
+// when a row was served.
+fn timeline_law_outcome(capture: ReadOnly, archive: std.object.Opener) -> String waits {
+    let opened = match read_only_preview_reader(capture, archive, DF_OP_MS, READER_PIN_MIN) {
+        Ok(take rd) => take rd,
+        Error(e) => return refusal_name(e),
+    }
+    let session = match desk_session(take opened, read_only_snapshot(capture)) {
+        Ok(take s) => take s,
+        Error(e) => return refusal_name(e),
+    }
+    match timeline_law_page(session, None) {
+        Ok(_) => "",
+        Error(take name) => take name,
+    }
+}
+
+fn timeline_expiry_law(d: Dir, sim: std.sim.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(),
+    Error] waits {
+    let src = disk_test_directory(d)
+    let work = disk_test_directory(d)
+    let sink = arch_law_sink_client(sim, tasks, 907, "timeline-expiry/")?
+    let mut inspect = arch_law_sink_client(sim, tasks, 908, "timeline-expiry/")?
+    let a_opts = ArchiveSettings(probe_deadline_ns: None, binding: Some(1u64), op_ms: Some(
+        DF_OP_MS), tick_ms: Some(60000u64), hold_bytes: Some(65536u64), task_bytes: None)
+    let auth = archived(log_authority(src), take sink, 1)?
+    let mut db = match open_authority_funded(tasks, take auth, sim.time, r, archive_law_plan(
+        archive_hold_options(true), a_opts)) {
+        Ok(take result_db) => take result_db,
+        Error(Refusal(error: take e, ..)) => return Error(take e),
+    }
+    let id = db.store
+    let rows = archive_hold_table(mut db)?
+    let mut bases: List[RestorePoint] = list.new()
+    for fill in[0x11u8, 0x22u8] {
+        for k in 1u64 .. 9 {
+            let _ = archive_hold_put(mut db, rows, k, fill, 64)?
+        }
+        let cut = checkpoint(mut db)?
+        durable(mut db, cut)?
+        let _ = archive_drain(mut db, 16)?
+        let RestorePresent(take point) = plan_archive_restore(mut inspect, id, Latest,
+            DF_OP_MS)? else {
+            fail("L-A7: fixture base")
+        }
+        list.push(mut bases, take point)
+    }
+    let later_base = bases[1].token.boundary.base_ordinal
+    if later_base <= bases[0].token.boundary.base_ordinal {
+        fail("L-A7: the fixture has one base")
+    }
+    let archive = std.object.opener(inspect)
+    let (capture, _) = desk_timeline_mount(d, sim, r, archive, bases[0], None)?
+    let (floor_capture, _) = desk_timeline_mount(d, sim, r, archive, bases[1], None)?
+    let session = desk_session(read_only_preview_reader(capture, archive, DF_OP_MS,
+        READER_PIN_MIN)?, read_only_snapshot(capture))?
+    let mut own: Bytes = list.with_capacity(64)
+    list.fill(mut own, 64, 0x11u8)
+    let Ok((take head_rows, take onward)) = timeline_law_page(session, None) else {
+        fail("L-A7: the timeline scan did not start")
+    }
+    if list.len(head_rows) != 2 || onward == None {
+        fail("L-A7: the first Page is not two rows of a longer scan")
+    }
+    let cutoff = KeepFromBase(later_base)
+    let plan = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: cutoff), None, None,
+        work, DF_OP_MS)?
+    let raised = archive_expire(mut inspect, id, ArchiveExpirySettings(keep_from: cutoff), None,
+        Some(plan.plan), work, DF_OP_MS)?
+    if raised.deleted == 0 || raised.plan.floor.boundary.base_ordinal != later_base {
+        fail("L-A7: expiry did not move the floor past the mount's base and erase")
+    }
+    let mut served = take head_rows
+    let mut resume = take onward
+    loop limit 8 {
+        match timeline_law_page(session, replace(mut resume, None)) {
+            Error(name) => {
+                if name != "BelowFloor" {
+                    fail("L-A7: a timeline read below the floor was \(name)")
+                }
+                break
+            },
+            Ok((take page, take more)) => {
+                for row in page {
+                    list.push(mut served, clone(row))
+                }
+                let Some(take key) = take more else {
+                    break
+                }
+                resume = Some(take key)
+            },
+        }
+    }
+    for row in served {
+        if desk_timeline_payload(row.value) != Some(clone(own)) {
+            fail("L-A7: a timeline scan served a row that is not its boundary's")
+        }
+    }
+    if timeline_law_outcome(capture, archive) != "BelowFloor" {
+        fail("L-A7: a reader opened below the floor was not BelowFloor")
+    }
+    let again = disk_test_directory(d)
+    match mount_timeline_directory(archive, bases[0], again, r, writer_opening(Directory,
+        2147483648u64, default_settings()), DF_OP_MS) {
+        Error(BelowFloor) => (),
+        _ => fail("L-A7: a timeline mount below the floor was not BelowFloor"),
+    }
+    // The floor is at the second mount's base. Erase that base's packs: the key is promised.
+    let Some(head) = archive_read_head(mut inspect, id, DF_OP_MS)? else {
+        fail("L-A7: archive head")
+    }
+    let idx = failure_result_from_rep(history.archive_restore_index(mut inspect, head, EachRequest(
+        DF_OP_MS)))?
+    let due = std.object.deadline_after_ms(inspect, DF_OP_MS)
+    let mut erased = 0u64
+    for entry in idx.pages {
+        let page = failure_result_from_rep(history.archive_index_page(mut inspect, head.store,
+            head.incarnation, head.source_kind, entry, EachRequest(DF_OP_MS)))?
+        for item in page.bases {
+            if item.base_ordinal != later_base {
+                continue
+            }
+            for pack in item.packs {
+                let key = format.archive_key(store_key_to_rep(id), head.incarnation,
+                    format.archive_log_pack_rel(pack.seq, pack.digest))
+                std.object.erase(mut inspect, key, due) ?=> Remote
+                erased += 1
+            }
+        }
+    }
+    if erased == 0 {
+        fail("L-A7: the floor's base names no pack")
+    }
+    if timeline_law_outcome(floor_capture, archive) != "Lost" {
+        fail("L-A7: a missing promised pack at the floor's base was not Lost")
+    }
+    close(take db)
+}

@@ -123,12 +123,15 @@ fn archive_review(mut src: std.object.Client, parent: store.StoreId, work: Dir, 
     }
 }
 
-pub fn archive_command(work: Dir, net: Net, tasks: Tasks, c: Clock, r: Random, out: Stdout,
-    err: Stderr, take bucket: std.object.Bucket, take creds: std.cred.Credentials,
+pub fn archive_command(from: Dir, work: Dir, net: Net, tasks: Tasks, c: Clock, r: Random,
+    out: Stdout, err: Stderr, take bucket: std.object.Bucket, take creds: std.cred.Credentials,
     parent_text: String, argv: Args) -> Result[(), Exit] waits {
     let parent = archive_parent(parent_text)?
     let mut src = open_tool_bucket(net, tasks, c, r, take bucket, take creds, err)?
     let verb = operand(argv, 0)?
+    if string.starts_with(verb, "desk-") {
+        return store_desk.archive_desk(from, work, c, r, out, err, mut src, parent, argv)
+    }
     if verb == "plan-archive" || verb == "publish-archive" {
         let target = selector(argv)?
         let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())

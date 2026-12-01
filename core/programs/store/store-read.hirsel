@@ -461,7 +461,9 @@ pub opaque type ReadOnlyState: shareable + send {
     bases: pages.TailBases,
     directory: Dir,
     // A Preview child's origin, when the capture was opened with its archive.
-    preview: Option[manifest.RestoreOrigin]
+    preview: Option[manifest.RestoreOrigin],
+    // The head's commit time, where the capture checks it (a Timeline capture).
+    at: u64
 }
 
 pub fn read_only_state(store: types.StoreKey, replay: pager.JournalReplay, pin: Option[String],
@@ -473,7 +475,7 @@ pub fn read_only_state(store: types.StoreKey, replay: pager.JournalReplay, pin: 
             if held.owner == ApplicationPin && pages.same_name(held.name, name) {
                 return Ok(ReadOnlyState(store: store, branch: held.branch, head: held.version,
                     roots: pages.share_roots(held.roots), watermark: held.watermark,
-                    bases: take bases, directory, preview))
+                    bases: take bases, directory, preview, at: 0))
             }
         }
         return Error(Missing(catalog.named(name)?))
@@ -482,7 +484,30 @@ pub fn read_only_state(store: types.StoreKey, replay: pager.JournalReplay, pin: 
     let roots = pages.share_roots(main.roots)
     let watermark = catalog.stamp_after(replay.next_node)?
     Ok(ReadOnlyState(store: store, branch: 0, head: main.head, roots: take roots,
-        watermark: watermark, bases: take bases, directory, preview))
+        watermark: watermark, bases: take bases, directory, preview, at: main.at))
+}
+
+// A capture at one branch's tip, by branch id: what a timeline mount answers at.
+pub fn read_only_branch_state(store: types.StoreKey, replay: pager.JournalReplay, branch: u32,
+    directory: Dir, preview: Option[manifest.RestoreOrigin]) -> Result[ReadOnlyState,
+    types.Failure] {
+    let bases = manifest.capture_tail_bases(replay.state.pins)?
+    let watermark = catalog.stamp_after(replay.next_node)?
+    let mut found: Option[(pages.Roots, u64, u64)] = None
+    for tip in replay.state.tips {
+        if tip.id == branch {
+            found = Some((pages.share_roots(tip.roots), tip.head, tip.at))
+        }
+    }
+    let Some((take roots, head, at)) = take found else {
+        return Error(Lost)
+    }
+    Ok(ReadOnlyState(store: store, branch: branch, head: head, roots: take roots,
+        watermark: watermark, bases: take bases, directory, preview, at))
+}
+
+pub fn read_only_at(source: ReadOnlyState) -> u64 {
+    source.at
 }
 
 pub fn read_only_directory(source: ReadOnlyState) -> Dir {

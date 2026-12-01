@@ -258,7 +258,41 @@ pub type JournalReplay {
     deferred_frees: List[manifest.DeferredFree],
     streams_max: u64,
     // The recorded limits every replayed frame is checked against (§11.1 AP4a).
-    limits: types.LimitsRep
+    limits: types.LimitsRep,
+    // A second Snapshot wanted from this replay (§15.9 "Session base"): the
+    // branch and version to take it at, and the Snapshot once the head is there.
+    mark_at: Option[(u32, u64)],
+    marked: Option[ReplayMarked]
+}
+
+// One branch's roots inside a replay, with the stamp frontier and tail bases
+// of that moment.
+pub type ReplayMarked {
+    roots: pages.Roots,
+    at: u64,
+    next_node: u64,
+    bases: pages.TailBases
+}
+
+// Takes the marked Snapshot while the marked branch's head is the marked
+// version. A later frame at the same version (a commit on another branch)
+// retakes it, so it is the branch as the last such frame left it.
+pub fn replay_mark(mut replay: JournalReplay) -> Result[(), types.Failure] {
+    let Some((branch, version)) = replay.mark_at else {
+        return Ok(())
+    }
+    let mut found: Option[ReplayMarked] = None
+    for tip in replay.state.tips {
+        if tip.id == branch && tip.head == version {
+            found = Some(ReplayMarked(roots: pages.share_roots(tip.roots), at: tip.at,
+                next_node: replay.next_node, bases: manifest.capture_tail_bases(
+                replay.state.pins)?))
+        }
+    }
+    if let Some(take taken) = take found {
+        replay.marked = Some(take taken)
+    }
+    Ok(())
 }
 
 pub fn journal_replay(take state: pages.State, next_node: u64, limits: types.LimitsRep) -> Result[
@@ -282,7 +316,7 @@ pub fn journal_replay(take state: pages.State, next_node: u64, limits: types.Lim
     Ok(JournalReplay(uncovered: 0, claim_packs: None, state: take state, immutable: false,
         names: take names, record_bytes: total, next_node: next_node, tiered: tiered,
         forked: list.new(), superseded: list.new(), deferred_frees: list.new(), streams_max: 0,
-        limits: limits))
+        limits: limits, mark_at: None, marked: None))
 }
 
 // The call multiplexer (§13.3a): the Db task's queue of served calls whose

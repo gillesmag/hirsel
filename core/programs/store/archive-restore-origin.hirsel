@@ -1,6 +1,17 @@
 pub type RestoreBoundary = format.RestoreBoundary
 
-pub type RestoreIntent: key + send = Successor | Preview(Inline[u8, 16], u64)
+// Timeline is the Store desk's hold-less read mount (§15.7 "Timeline reads").
+pub type RestoreIntent: key + send = Successor | Preview(Inline[u8, 16], u64) | Timeline(Inline[u8,
+    16])
+
+/// The archive incarnation a by-reference child reads, and its hold stamp: zero for a Timeline.
+pub fn origin_archive(origin: RestoreOrigin) -> Option[(Inline[u8, 16], u64)] {
+    match origin.intent {
+        Successor => None,
+        Preview(incarnation, stamp) => Some((incarnation, stamp)),
+        Timeline(incarnation) => Some((incarnation, 0u64)),
+    }
+}
 
 pub type RestoreOrigin: shareable + send {
     parent: types.StoreKey,
@@ -22,7 +33,7 @@ pub const RESTORE_ORIGIN_FRAME: u64 = 16 + RESTORE_ORIGIN_PAYLOAD
 
 pub fn independent_source(origin: Option[RestoreOrigin]) -> Result[(), types.Failure] {
     if let Some(found) = origin {
-        if let Preview(_, _) = found.intent {
+        if let Some(_) = origin_archive(found) {
             return Error(PreviewSource)
         }
     }
@@ -88,6 +99,16 @@ pub fn restore_origin_payload(o: RestoreOrigin) -> Result[Bytes, types.Failure] 
             }
             list.put_word_le(mut body, stamp)
         },
+        Timeline(incarnation) => {
+            if incarnation ==[0u8; 16] || o.binding_id == 0 {
+                return Error(format.disk_fault("RESTORE_ORIGIN", 125, Malformed))
+            }
+            list.push(mut body, 2u8)
+            for i in 0u64 .. 16 {
+                list.push(mut body, incarnation[i])
+            }
+            list.put_word_le(mut body, 0u64)
+        },
     }
     Ok(take body)
 }
@@ -136,6 +157,7 @@ pub fn restore_origin_from_payload(payload: Bytes) -> Option[RestoreOrigin] {
         0 if incarnation ==[0u8; 16] && stamp == 0 => Successor,
         1 if incarnation !=[0u8; 16] && stamp != 0 && binding_id != 0 => Preview(incarnation,
             stamp),
+        2 if incarnation !=[0u8; 16] && stamp == 0 && binding_id != 0 => Timeline(incarnation),
         _ => return None,
     }
     Some(RestoreOrigin(parent, binding_id, branch: int.truncate(format.read_le(payload, 24, 4)),

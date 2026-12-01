@@ -33,6 +33,7 @@ pub(crate) mod pitr_decision;
 pub(crate) mod preview_mount;
 mod receipt;
 pub(crate) mod retire;
+pub(crate) mod store_desk;
 pub(crate) mod store_process;
 pub(crate) mod store_served;
 mod submit;

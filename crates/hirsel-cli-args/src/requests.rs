@@ -328,6 +328,11 @@ pub enum StoreOption {
     DeskHi(String),
     DeskLimit(String),
     DeskSchema,
+    DeskArchive(String),
+    DeskFrom(String),
+    DeskTo(String),
+    DeskKind(String),
+    DeskExplain,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -126,6 +126,7 @@ fn capture_scan(dir: Dir, id: StoreId, deadline: Option[(Clock, u64)],
     let mut replay = take initial
     let fixed = capture_fixed_stamps(id, mut segments, torn_tail, replay.limits, deadline)?
     replay.next_node = order.max(replay.next_node, fixed)
+    failure_result_from_rep(pager.replay_mark(mut replay))?
     // Scan the oldest segment first and transfer each descriptor once.
     for i in 0u64 .. segment_count / 2 {
         list.swap(mut segments, i, segment_count - i - 1)
@@ -154,7 +155,8 @@ fn capture_scan(dir: Dir, id: StoreId, deadline: Option[(Clock, u64)],
                 Some(_) => directory_replay_event(dir, id, recovered_state, preview, take event)?,
                 None => capture_directory_event(dir, id, deadline, take event)?,
             }
-            journal_apply(path, mut recovered_state, take ready)
+            journal_apply(path, mut recovered_state, take ready)?
+            failure_result_from_rep(pager.replay_mark(mut recovered_state))
         })
         let consumed = format.take_journal_file(take source)
         let mut file = take consumed

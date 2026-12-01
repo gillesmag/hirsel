@@ -374,6 +374,9 @@ The paged store uses packed pages, scoped views, and journaled forks:
   `pin_bytes` passed to `read_only_reader` (at least `VALUE_LIMIT` + 1 MiB, else `Missing("pin_bytes")`).
   A Preview child opens with `open_read_only_preview(d, c, options, archive, op_ms)` and reads through
   `read_only_preview_reader(source, archive, op_ms, pin_bytes)`, which only `GET` and `HEAD` the archive.
+  A timeline mount (`mount_timeline_directory(archive, point, to, r, input, op_ms)`, no hold) opens with
+  `open_read_only_timeline(d, c, input, archive, op_ms, select)` and reads through the same Reader; a page
+  that expiry removed refuses `BelowFloor` when the archive floor passed the mount's base, else `Lost`.
   A Cold page that cannot be read is a typed refusal (`Corrupt` with the pack name, `Reclaimed`, `Lost`,
   `PreviewExpired` or `Remote`), never a shorter result.
 - **Constants and options.** `FRAME_LIMIT: u64 = 16777296` joins `VALUE_LIMIT`.

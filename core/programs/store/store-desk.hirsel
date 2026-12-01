@@ -3,12 +3,15 @@
 // bytes. Rows are `changes_page` from the empty snapshot, so a page here is a page there
 // (L23, L73). Nothing here writes; Stats is the source's own (a Directory's describe capture).
 /// One desk session: a Reader over one Snapshot and the catalog at that Snapshot. `bounds`
-/// are a served source's per-frame bounds; a Directory has none.
+/// are a served source's per-frame bounds; a Directory has none. `base` is the Snapshot
+/// `ChangesPage` diffs from, and `base_ids` each collection's id there.
 pub opaque type DeskSession: send {
     reader: Reader,
     at: Snapshot,
     catalog: List[(CatalogEntry, CatalogSchemas)],
-    bounds: Option[DeskBounds]
+    bounds: Option[DeskBounds],
+    base: Option[Snapshot],
+    base_ids: List[(String, u32)]
 }
 
 /// What one frame of a served source may read: at most `rows_max` rows and `read_bytes_max`
@@ -21,14 +24,29 @@ pub type DeskBounds: shareable + send {
 /// Opens a session over `s`, reading the catalog once.
 pub fn desk_session(take r: Reader, take s: Snapshot) -> Result[DeskSession, Error] {
     let records = catalog_records(s, true)?
-    Ok(DeskSession(reader: take r, at: take s, catalog: take records, bounds: None))
+    Ok(DeskSession(reader: take r, at: take s, catalog: take records, bounds: None, base: None,
+        base_ids: list.new()))
 }
 
 /// Opens a served session over `s`: every frame is answered within `most`.
 pub fn desk_session_bounded(take r: Reader, take s: Snapshot, most: DeskBounds) -> Result[
     DeskSession, Error] {
     let records = catalog_records(s, true)?
-    Ok(DeskSession(reader: take r, at: take s, catalog: take records, bounds: Some(most)))
+    Ok(DeskSession(reader: take r, at: take s, catalog: take records, bounds: Some(most),
+        base: None, base_ids: list.new()))
+}
+
+/// Opens a session over `s` whose `ChangesPage` diffs from `base` (§15.9 "Session base").
+/// The caller passes only a base taken in the same replay as `s`.
+pub fn desk_session_from(take r: Reader, take s: Snapshot, take base: Snapshot) -> Result[
+    DeskSession, Error] {
+    let records = catalog_records(s, true)?
+    let mut ids: List[(String, u32)] = list.new()
+    for (entry, _) in catalog_records(base, false)? {
+        list.push(mut ids, (clone(entry.name), entry.id))
+    }
+    Ok(DeskSession(reader: take r, at: take s, catalog: take records, bounds: None, base: Some(
+        take base), base_ids: take ids))
 }
 
 // The audited reserved collections (§15.9 "Reserved collections"): for each name, the
@@ -227,6 +245,7 @@ pub fn refusal_name(e: Error) -> String {
         Stale(_) => "Stale",
         Foreign => "Foreign",
         Lost => "Lost",
+        BelowFloor => "BelowFloor",
         Tiered(_) => "Tiered",
         Remote(_) => "Remote",
         Decode(_) => "Decode",
@@ -337,7 +356,7 @@ fn answer_read(session: DeskSession, request: std.desk_frame.Request) -> Result[
                 None => span_bound(id, clone(lo), false)?,
             }
             let high = span_bound(id, clone(hi), true)?
-            let page = span_page(session, low, high, limits)?
+            let page = span_page(session, low, high, limits, false)?
             let mut rows: List[std.desk_frame.Row] = list.with_capacity(list.len(page.changes))
             let mut read = 0u64
             for change in page.changes {
@@ -362,9 +381,16 @@ fn answer_read(session: DeskSession, request: std.desk_frame.Request) -> Result[
         },
         ChangesPage(source, lo, hi, limits) => {
             let id = source_id(session, source)?
+            // A name the base holds under another id was dropped and declared again: its
+            // rows are not one tree's history, and the client merges the two by key.
+            for (name, was) in session.base_ids {
+                if name == source && was != id {
+                    return Error(Store("Foreign"))
+                }
+            }
             let low = span_bound(id, clone(lo), false)?
             let high = span_bound(id, clone(hi), true)?
-            let page = span_page(session, low, high, limits)?
+            let page = span_page(session, low, high, limits, true)?
             let mut out: List[std.desk_frame.Change] = list.with_capacity(list.len(page.changes))
             let mut read = 0u64
             for change in page.changes {
@@ -453,8 +479,8 @@ fn span_bound(id: u32, take edge: std.desk_frame.KeyBound, high: bool) -> Result
     store_refused(lower_bytes(id, take lowered, high))
 }
 
-fn span_page(session: DeskSession, low: Bytes, high: Bytes, limits: std.desk_frame.PageLimits) ->
-    Result[ChangePage, std.desk_frame.Refusal] waits {
+fn span_page(session: DeskSession, low: Bytes, high: Bytes, limits: std.desk_frame.PageLimits,
+    diffed: bool) -> Result[ChangePage, std.desk_frame.Refusal] waits {
     if limits.rows == 0 || limits.byte_limit == 0 {
         return Error(Limits)
     }
@@ -468,8 +494,12 @@ fn span_page(session: DeskSession, low: Bytes, high: Bytes, limits: std.desk_fra
             most.read_bytes_max)),
         None => (limits.rows, limits.byte_limit),
     }
-    store_refused(changes_page(session.reader, None, session.at, low, high, Limits(rows: rows,
-        byte_limit: byte_limit)))
+    let page = Limits(rows: rows, byte_limit: byte_limit)
+    if diffed {
+        return store_refused(changes_page(session.reader, session.base, session.at, low, high,
+            page))
+    }
+    store_refused(changes_page(session.reader, None, session.at, low, high, page))
 }
 
 fn unprefixed(tree_key: Bytes) -> Bytes {
@@ -482,5 +512,212 @@ fn desk_resume(resume: Option[Bytes]) -> Option[Bytes] {
     match resume {
         Some(k) => Some(unprefixed(k)),
         None => None,
+    }
+}
+
+fn desk_snapshot_copy(s: Snapshot) -> Snapshot {
+    let lease: Option[Arc[pages.CaptureLease]] = match view s.lease {
+        Some(held) => Some(arc.share(held)),
+        None => None,
+    }
+    Snapshot(domain: s.domain, clock: s.clock, lease: take lease, store: s.store, open: s.open,
+        branch: s.branch, head: s.head, roots: pages.share_roots(s.roots), watermark: s.watermark,
+        bases: pages.share_tail_bases(s.bases))
+}
+
+/// The two sessions of one timeline mount (§15.9 "Session base"): one at `from` with no
+/// base, and one at `to` whose `ChangesPage` diffs from `from`. Both Snapshots come from one
+/// `open_read_only_timeline`, in either replay order.
+pub fn desk_session_pair(take from_reader: Reader, take to_reader: Reader, take from: Snapshot,
+    take to: Snapshot) -> Result[(DeskSession, DeskSession), Error] {
+    let base = desk_snapshot_copy(from)
+    let first = desk_session(take from_reader, take from)?
+    let second = desk_session_from(take to_reader, take to, take base)?
+    Ok((take first, take second))
+}
+
+/// One row that differs between two sessions: its key bytes and its stored bytes at each,
+/// None where the session has no such row. `from` and `to` are never equal.
+pub type DeskDelta {
+    key: Bytes,
+    from: Option[Bytes],
+    to: Option[Bytes]
+}
+
+const DIFF_PAGE: std.desk_frame.PageLimits = std.desk_frame.PageLimits(rows: 1024,
+    byte_limit: 1048576)
+
+fn diff_exchange(session: DeskSession, request: std.desk_frame.Request) -> Result[
+    std.desk_frame.Reply, std.desk_frame.Refusal] waits {
+    match desk_local(session, request, scoped fn() -> std.desk_frame.Reply {
+        Refused(Malformed)
+    })? {
+        Refused(take refusal) => Error(take refusal),
+        take reply => Ok(take reply),
+    }
+}
+
+// One side of a merge: a key-ordered Page scan read a page at a time.
+type DiffScan {
+    rows: List[std.desk_frame.Row],
+    at: u64,
+    next: Option[Bytes],
+    done: bool
+}
+
+fn diff_scan(present: bool) -> DiffScan {
+    DiffScan(rows: list.new(), at: 0, next: None, done: !present)
+}
+
+// Makes `side.rows[side.at]` the side's next row, or leaves the side done.
+fn diff_fill(session: DeskSession, source: String, lo: std.desk_frame.KeyBound,
+    hi: std.desk_frame.KeyBound, mut side: DiffScan) -> Result[(), std.desk_frame.Refusal] waits {
+    // Unbounded: one pass per page of the side.
+    while !side.done && side.at == list.len(side.rows) forever {
+        let started = side.at != 0 || list.len(side.rows) != 0
+        if started {
+            if let None = view side.next {
+                side.done = true
+                break
+            }
+        }
+        match diff_exchange(session, Page(source: clone(source), lo: clone(lo), hi: clone(hi),
+            limits: DIFF_PAGE, resume: replace(mut side.next, None)))? {
+            Paged(rows: take rows, next: take onward) => {
+                side.rows = take rows
+                side.at = 0
+                side.next = take onward
+                if list.len(side.rows) == 0 {
+                    if let None = view side.next {
+                        side.done = true
+                    }
+                }
+            },
+            _ => return Error(Malformed),
+        }
+    }
+    Ok(())
+}
+
+/// The merge plan (§15.9): two key-ordered Page scans of `source` in [lo, hi), one per
+/// session, merged by key bytes. A session whose catalog lacks `source` (`in_from` or `in_to`
+/// false) is read as empty. Every differing row goes to `visit` in key order.
+pub fn desk_diff_merge(from: DeskSession, to: DeskSession, source: String, in_from: bool,
+    in_to: bool, lo: std.desk_frame.KeyBound, hi: std.desk_frame.KeyBound, visit: scoped fn(
+    DeskDelta) -> Result[(), std.desk_frame.Refusal] waits) -> Result[(),
+    std.desk_frame.Refusal] waits {
+    let mut a = diff_scan(in_from)
+    let mut b = diff_scan(in_to)
+    // Unbounded: one pass per row of either scan.
+    loop forever {
+        diff_fill(from, source, lo, hi, mut a)?
+        diff_fill(to, source, lo, hi, mut b)?
+        if a.done && b.done {
+            return Ok(())
+        }
+        if b.done || (!a.done && a.rows[a.at].key < b.rows[b.at].key) {
+            visit(DeskDelta(key: clone(a.rows[a.at].key), from: Some(clone(a.rows[a.at].value)),
+                to: None))?
+            a.at += 1
+        } else if a.done || b.rows[b.at].key < a.rows[a.at].key {
+            visit(DeskDelta(key: clone(b.rows[b.at].key), from: None, to: Some(clone(
+                b.rows[b.at].value))))?
+            b.at += 1
+        } else {
+            if a.rows[a.at].value != b.rows[b.at].value {
+                visit(DeskDelta(key: clone(a.rows[a.at].key), from: Some(clone(a.rows[a.at].value)),
+                    to: Some(clone(b.rows[b.at].value))))?
+            }
+            a.at += 1
+            b.at += 1
+        }
+    }
+}
+
+/// The changes plan (§15.9): `to` was opened by `desk_session_from` on `from`'s Snapshot.
+/// Follows `to`'s ChangesPage through `next`, reads each changed key's `from` value and the
+/// rows of each Trimmed range from `from`, and gives every differing row to `visit` in key
+/// order. It answers false, having visited nothing, when `to` refuses the source as held
+/// under another id at the base: the caller then merges.
+pub fn desk_diff_changes(from: DeskSession, to: DeskSession, source: String, visit: scoped fn(
+    DeskDelta) -> Result[(), std.desk_frame.Refusal] waits) -> Result[bool,
+    std.desk_frame.Refusal] waits {
+    let mut lo: std.desk_frame.KeyBound = Unbounded
+    let mut first = true
+    // Unbounded: one pass per ChangesPage.
+    loop forever {
+        let reply = match diff_exchange(to, ChangesPage(source: clone(source), lo: clone(lo),
+            hi: Unbounded, limits: DIFF_PAGE)) {
+            Ok(take reply) => take reply,
+            Error(Store(name)) if first && name == "Foreign" => return Ok(false),
+            Error(take refusal) => return Error(take refusal),
+        }
+        first = false
+        let Changed(changes: take found, next: take onward) = take reply else {
+            return Error(Malformed)
+        }
+        // The page's point changes, in key order, with the value each key has at `to`.
+        let mut keys: List[Bytes] = list.new()
+        let mut after: List[Option[Bytes]] = list.new()
+        // The rows `from` held in the page's Trimmed ranges, in key order.
+        let mut trimmed: List[std.desk_frame.Row] = list.new()
+        for take change in take found {
+            match take change {
+                Upserted(take k, take v) => {
+                    list.push(mut keys, take k)
+                    list.push(mut after, Some(take v))
+                },
+                Deleted(take k) => {
+                    list.push(mut keys, take k)
+                    list.push(mut after, None)
+                },
+                Trimmed(take low, take high) => {
+                    let _ = std.desk_frame.page_rows(clone(source), Included(take low), Excluded(
+                        take high), DIFF_PAGE, None, scoped fn(request: std.desk_frame.Request) ->
+                        Result[std.desk_frame.Reply, std.desk_frame.Refusal] waits {
+                        diff_exchange(from, request)
+                    }, scoped fn(row: std.desk_frame.Row) -> Result[(), std.desk_frame.Refusal] {
+                        list.push(mut trimmed, clone(row))
+                        Ok(())
+                    })?
+                },
+            }
+        }
+        let before = if list.len(keys) == 0 {
+            list.new()
+        } else {
+            let Got(take values) = diff_exchange(from, Get(source: clone(source), keys: clone(
+                keys)))? else {
+                return Error(Malformed)
+            }
+            take values
+        }
+        if list.len(before) != list.len(keys) {
+            return Error(Malformed)
+        }
+        let mut i = 0u64
+        let mut j = 0u64
+        while i < list.len(keys) || j < list.len(trimmed) limit list.len(keys) + list.len(trimmed) {
+            let point = j == list.len(trimmed) || (i < list.len(keys) && keys[i] <= trimmed[j].key)
+            if point {
+                // A key both changed and inside a Trimmed range is the point change's.
+                if j < list.len(trimmed) && trimmed[j].key == keys[i] {
+                    j += 1
+                }
+                if before[i] != after[i] {
+                    visit(DeskDelta(key: clone(keys[i]), from: clone(before[i]), to: clone(
+                        after[i])))?
+                }
+                i += 1
+            } else {
+                visit(DeskDelta(key: clone(trimmed[j].key), from: Some(clone(trimmed[j].value)),
+                    to: None))?
+                j += 1
+            }
+        }
+        let Some(k) = take onward else {
+            return Ok(true)
+        }
+        lo = Included(take k)
     }
 }

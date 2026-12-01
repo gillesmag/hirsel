@@ -34,6 +34,27 @@ const SELECTOR_EXAMPLES: &[SelectorExample] = &[
         Some(&["version", "4294967295", "18446744073709551615"]),
     ),
     ("version:4294967296,0", None),
+    ("at:main,1970-01-01T00:00:00Z", Some(&["at", "0", "0"])),
+    (
+        "at:7,2026-12-01T10:20:30.123+02:00",
+        Some(&["at", "7", "1796113230123"]),
+    ),
+    (
+        "at:main,2024-02-29T23:59:59.5Z",
+        Some(&["at", "0", "1709251199500"]),
+    ),
+    (
+        "at:main,1969-12-31T23:30:00-01:00",
+        Some(&["at", "0", "1800000"]),
+    ),
+    ("at:main,2026-12-01T10:20:30.1234Z", None),
+    ("at:main,2026-12-01T10:20:30.1230Z", None),
+    ("at:main,2025-02-29T00:00:00Z", None),
+    ("at:main,2026-12-01T10:20:60Z", None),
+    ("at:main,1969-12-31T23:59:59Z", None),
+    ("at:main,2026-12-01t10:20:30z", None),
+    ("at:main,2026-12-01T10:20:30", None),
+    ("version:main,1970-01-01T00:00:00Z", None),
     ("at:main,18446744073709551616", None),
     ("", None),
     ("Latest", None),
@@ -73,6 +94,85 @@ fn wait_model(text: &str) -> Option<u64> {
     decimal(digits)?.checked_mul(ms)?.try_into().ok()
 }
 
+// RFC 3339 by counting: each whole year and month before the instant adds its days.
+fn instant_model(text: &str) -> Option<u64> {
+    let (date, clock) = text.split_once('T')?;
+    let (clock, offset) = if let Some(clock) = clock.strip_suffix('Z') {
+        (clock, 0i128)
+    } else {
+        let at = clock.len().checked_sub(6)?;
+        let (clock, zone) = (clock.get(..at)?, clock.get(at..)?);
+        let sign = match zone.as_bytes()[0] {
+            b'+' => 1,
+            b'-' => -1,
+            _ => return None,
+        };
+        let (hours, minutes) = zone[1..].split_once(':')?;
+        let (hours, minutes) = (fixed(hours, 2)?, fixed(minutes, 2)?);
+        if hours > 23 || minutes > 59 {
+            return None;
+        }
+        (clock, sign * (hours * 60 + minutes))
+    };
+    let (clock, millis) = match clock.split_once('.') {
+        Some((clock, fraction)) => {
+            if !(1..=3).contains(&fraction.len()) {
+                return None;
+            }
+            let padded = format!("{fraction:0<3}");
+            (clock, fixed(&padded, 3)?)
+        }
+        None => (clock, 0),
+    };
+    let date: Vec<&str> = date.split('-').collect();
+    let clock: Vec<&str> = clock.split(':').collect();
+    let (&[year, month, day], &[hour, minute, second]) = (&date[..], &clock[..]) else {
+        return None;
+    };
+    let (year, month, day) = (fixed(year, 4)?, fixed(month, 2)?, fixed(day, 2)?);
+    let (hour, minute, second) = (fixed(hour, 2)?, fixed(minute, 2)?, fixed(second, 2)?);
+    let leap = |y: i128| y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let lengths = [
+        31,
+        if leap(year) { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    if !(1..=12).contains(&month) || day < 1 || hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    if day > lengths[usize::try_from(month - 1).ok()?] {
+        return None;
+    }
+    let mut days: i128 = 0;
+    for y in 1970..year {
+        days += if leap(y) { 366 } else { 365 };
+    }
+    for y in year..1970 {
+        days -= if leap(y) { 366 } else { 365 };
+    }
+    for length in &lengths[..usize::try_from(month - 1).ok()?] {
+        days += length;
+    }
+    days += day - 1;
+    let minutes = (days * 24 + hour) * 60 + minute - offset;
+    u64::try_from((minutes * 60 + second) * 1000 + millis).ok()
+}
+
+fn fixed(text: &str, width: usize) -> Option<i128> {
+    (text.len() == width && text.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| text.parse().ok())
+        .flatten()
+}
+
 fn selector_model(text: &str) -> Option<Vec<String>> {
     if text == "latest" {
         return Some(vec![text.into()]);
@@ -99,9 +199,11 @@ fn selector_model(text: &str) -> Option<Vec<String>> {
                     .try_into()
                     .ok()?
             };
-            let number: u64 = decimal(number.strip_prefix('+').unwrap_or(number))?
-                .try_into()
-                .ok()?;
+            let number: u64 = match decimal(number.strip_prefix('+').unwrap_or(number)) {
+                Some(n) => n.try_into().ok()?,
+                None if kind == "at" => instant_model(number)?,
+                None => return None,
+            };
             return Some(vec![kind.into(), branch.to_string(), number.to_string()]);
         }
     }
