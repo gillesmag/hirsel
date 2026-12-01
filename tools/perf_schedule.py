@@ -239,8 +239,6 @@ class Schedule:
             missing = targets - self.artifacts(scope_address(*scope)).keys() - pending.get(scope, set())
             missing -= {target for target, (outcome, slot, _) in broken.get(scope, {}).items()
                         if outcome == "build-error" or slot >= selected}
-            if not missing:
-                continue
             # Additional targets requested after a canonical build use preparation slots.
             lane = phase
             if phase == "build" and self.db.execute("""
@@ -249,8 +247,10 @@ class Schedule:
             """, (sha, platform)).fetchone():
                 # A new request for an unbuilt target does not replace the shared bundle.
                 lane = "prepare"
-            # One unclaimed build per address and lane: fold the queued request into a single
+            # One unclaimed build per address and lane: fold queued requests into a single
             # build that keeps the earliest place, so a later consumer never adds a serial build.
+            if not missing and len(queued.get((scope, lane), ())) < 2:
+                continue
             waiting = queued.pop((scope, lane), [])
             place = min((row["selected"] for row in waiting), default=now)
             for row in waiting:
