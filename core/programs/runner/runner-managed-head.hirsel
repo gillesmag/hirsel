@@ -104,6 +104,8 @@ type ManagedHead[G: send, H: shareable + inert + send, S: send]: send {
     granting: Option[GrantStart[G, H, S]],
     idle: Option[u64],
     fields: ServingFields,
+    // A hosted head reports its release's Describe with the activation.
+    hosted: bool,
     generations: Option[Generations[G, H]],
     publishing: Option[PublisherGenerations[G, H]],
     http: Option[HeadHttp[G, H]],
@@ -284,7 +286,8 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
         settings: take settings, schema: schema, n_place: n_place, n_publisher: n_publisher,
         inbox: take inbox, finish_from: take finish_from, to: take to, drain: take drain,
         head_to: take head_to, cut: take cut, triggering: take triggering, granting: take granting,
-        idle: idle, fields: take fields, publishing: take reads, http: take app_http, ..) = take job
+        idle: idle, fields: take fields, hosted: hosted, publishing: take reads,
+        http: take app_http, ..) = take job
     let expected_store = fields.store_id
     let persistent = persistent_backing(backing)
     let mut opening = take options
@@ -387,8 +390,19 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send](take job: Ma
     } else {
         list.new()
     }
+    let reported: Bytes = if hosted {
+        match opened_description(reg, clock, schema, n_place, fields) {
+            Ok(take raw) => take raw,
+            Error(take problem) => {
+                let _ = close_store(take db);
+                return Error(Open(take problem))
+            },
+        }
+    } else {
+        list.new()
+    }
     if !head_advance(to, inbox, Activated(clone(release), version, store.identity_words(db),
-        take read)) {
+        take read, take reported)) {
         close_store(take db) ?=> Open
         return Ok(None)
     }

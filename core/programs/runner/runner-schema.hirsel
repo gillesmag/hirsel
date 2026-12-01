@@ -154,6 +154,15 @@ fn head_prepare_for[G: send, H: shareable + inert + send](mut db: store.Db, sele
     Ok((take reg, take h, take release))
 }
 
+// The opened release's full Describe, its tables included, as describe mode reports it.
+fn opened_description[G: send, H: shareable + inert + send](r: Registry[G, H], clock: Clock,
+    schema: StaticFn[fn(mut store.Declare) -> Result[H, store.Error]], n_place: u64,
+    fields: ServingFields) -> Result[Bytes, OpenError] {
+    let tables = store.describe_declarations(clock, schema) ?=> Migrate
+    let (take payload, _) = activation_of(r, n_place, take tables, release_image(fields)) ?=> Place
+    Ok(take payload)
+}
+
 // Register a candidate once under its allowance and derive its Describe and release
 // record here, from the rows it bound and the image its admitted recipe names. The
 // resident process's own launch words describe the generation it replaces.

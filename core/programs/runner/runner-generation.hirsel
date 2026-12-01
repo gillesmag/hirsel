@@ -275,8 +275,8 @@ fn install_refusal(problem: OpenError) -> InstallRefusal {
 
 // Describes one taken candidate from its own bound rows and the image the host
 // names, hands it to the head with the session pool, and reports the head's
-// verdict. `PlaceInstalled` means the activation is durable and the head now
-// waits for the host's publication.
+// verdict. `PlaceStaged` means the activation is durable and the head now
+// waits for the host's publication; it carries the candidate's Describe.
 fn stage_candidate[G: send, H: shareable + inert + send](take activation: ServingActivation[G, H],
     take image: ReleaseImage, expected: (u64, u64), version: u64, take predecessor: Bytes,
     pause_ms: u64, take published: Receiver[()], take ports: StagePorts[G, H]) -> HostReply waits {
@@ -312,7 +312,7 @@ fn stage_candidate[G: send, H: shareable + inert + send](take activation: Servin
     let candidate = StagedGeneration(head: take next, publisher: take reads, sessions: Some(
         take sessions), handle: handle, expected: expected, activation: version,
         predecessor: take predecessor, fates: places.Fates(all: Some(Release), entries: list.new()),
-        description: take description, record: take record, stamp: take stamp, deadline: deadline,
+        description: clone(description), record: take record, stamp: take stamp, deadline: deadline,
         answer: take answer, published: take published)
     if let Error(_) = channel.try_send(staged, box.new(take candidate)) {
         return PlaceRefused("StageBusy")
@@ -321,7 +321,7 @@ fn stage_candidate[G: send, H: shareable + inert + send](take activation: Servin
         return PlaceRefused("StageBusy")
     }
     match channel.receive(verdict) {
-        Ok(Ok(installed)) => PlaceInstalled(installed, false),
+        Ok(Ok(installed)) => PlaceStaged(installed, take description),
         Ok(Error(GenerationRefused(why))) => PlaceInstallRefused(install_refusal(why)),
         Ok(Error(GenerationBusy)) => PlaceRefused("StageBusy"),
         Ok(Error(GenerationExpired)) => PlaceRefused("StageExpired"),

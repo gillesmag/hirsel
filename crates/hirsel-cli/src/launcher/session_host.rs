@@ -118,6 +118,7 @@ impl Wire for HostReply {
                 w.bytes(&ready.release);
                 w.u64(ready.ready_ns);
                 w.bytes(&ready.read);
+                w.bytes(&ready.describe);
             }
             Self::Current(version, release) => {
                 w.u32(1);
@@ -186,6 +187,7 @@ impl Wire for HostReply {
                 w.u64(note.read_bytes);
                 w.bool(note.refused);
             }
+            Self::Staged(version, describe) => (w.u32(17), w.u64(*version), w.bytes(describe)).2,
         }
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -197,6 +199,7 @@ impl Wire for HostReply {
                 release: r.bytes()?,
                 ready_ns: r.u64()?,
                 read: r.bytes()?,
+                describe: r.bytes()?,
             }),
             1 => Self::Current(r.u64()?, r.bytes()?),
             2 => Self::Refused(r.string()?),
@@ -231,6 +234,7 @@ impl Wire for HostReply {
                     refused: r.bool()?,
                 },
             ),
+            17 => Self::Staged(r.u64()?, r.bytes()?),
             _ => return Err(malformed("host reply tag")),
         })
     }

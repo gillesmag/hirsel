@@ -136,6 +136,7 @@ fn assembly_with_a_place_module_is_served_by_the_pack_host() {
         release: vec![4; 32],
         ready_ns: 1,
         read: Vec::new(),
+        describe: Vec::new(),
     };
     write_frame(&mut opened, &HostReply::Opened(ready)).unwrap();
     fs::write(work.join("opened"), opened).unwrap();

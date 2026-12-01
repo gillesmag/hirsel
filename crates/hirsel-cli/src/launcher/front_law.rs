@@ -42,6 +42,7 @@ fn selected_accepted_child_is_served_through_the_ingress() {
         release: vec![4; 32],
         ready_ns: 1,
         read: Vec::new(),
+        describe: Vec::new(),
     };
     write_frame(&mut opened, &HostReply::Opened(ready)).unwrap();
     fs::write(work.join("opened"), opened).unwrap();
@@ -124,6 +125,7 @@ fn a_group_with_no_listener_is_attached_by_its_key_alone() {
         release: vec![4; 32],
         ready_ns: 1,
         read: Vec::new(),
+        describe: Vec::new(),
     };
     write_frame(&mut opened, &HostReply::Opened(ready)).unwrap();
     fs::write(work.join("opened"), opened).unwrap();

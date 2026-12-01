@@ -134,6 +134,8 @@ pub(crate) struct PlaceReady {
     pub(crate) release: Vec<u8>,
     pub(crate) ready_ns: u64,
     pub(crate) read: Vec<u8>,
+    /// The opened release's encoded Describe.
+    pub(crate) describe: Vec<u8>,
 }
 
 /// runner's `HostReply`, a serving child's answer or notice.
@@ -162,6 +164,9 @@ pub(crate) enum HostReply {
     /// A desk frame's answer: the ask number, the pin it was answered at, the
     /// `std.desk_frame.Reply` bytes and the note the host logs.
     Desk(u64, u64, Vec<u8>, DeskNote),
+    /// The staged candidate is durable and waits for the host's publication; its
+    /// encoded Describe.
+    Staged(u64, Vec<u8>),
 }
 
 pub(crate) use super::places::InstallRefusal;

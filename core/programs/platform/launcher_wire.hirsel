@@ -233,9 +233,13 @@ fn session_vectors() -> Result[(), ()] {
     ok = vector_event(Placed(serving(), PlaceInstalled(4u64, true)),
         "090000000100000067030000000000000001000000070000000000000005000000040000000000000001") &&
         ok
+    ok = vector_event(Placed(serving(), PlaceStaged(4u64, hex_bytes(b"06"))),
+        "09000000010000006703000000000000000100000007000000000000001100000004000000000000000100000006") &&
+        ok
     ok = vector_event(Placed(serving(), PlaceOpened(runner.PlaceReady(version: 4u64, store_hi: 1u64,
-        store_lo: 2u64, release: hex_bytes(b"05"), ready_ns: 99u64, read: list.new()))),
-        "0900000001000000670300000000000000010000000700000000000000000000000400000000000000010000000000000002000000000000000100000005630000000000000000000000") &&
+        store_lo: 2u64, release: hex_bytes(b"05"), ready_ns: 99u64, read: list.new(),
+        describe: list.new()))),
+        "090000000100000067030000000000000001000000070000000000000000000000040000000000000001000000000000000200000000000000010000000563000000000000000000000000000000") &&
         ok
     ok = vector_event(Placed(serving(), PlaceImported(hex_bytes(b"aa"), runner.ImportedMigration(
         digest: hex_bytes(b"bb"), changes: one(hex_bytes(b"74"))))),

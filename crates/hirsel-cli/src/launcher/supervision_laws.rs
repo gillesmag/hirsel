@@ -97,6 +97,7 @@ exec sleep 30",
         release: vec![4; 32],
         ready_ns: 1,
         read: read.0,
+        describe: Vec::new(),
     };
     let mut bytes = Vec::new();
     write_frame(&mut bytes, &HostReply::Opened(ready)).unwrap();

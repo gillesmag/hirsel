@@ -207,3 +207,46 @@ fn host_cutover(head: Sender[HeadInput], attempt: Bytes, digest: Bytes, deadline
         None => PlaceUncertain,
     }
 }
+
+pub type HostCommand: codec + send =
+    HostExport(Bytes, bool)
+    | HostImport(Bytes, Bytes, Bytes, Bytes)
+    | HostCutover(Bytes, Bytes, u64, bool)
+    | HostAbort(Bytes, Option[Bytes])
+    | HostStoreAccepted
+    | HostBackup(Bytes)
+    | HostStage(Bytes, Bytes, String, u64, u64, u64, Bytes, u64)
+    | HostPublished
+    | HostSnapshot
+    | HostDesk(u64, DeskAsker, u64, Bytes)
+
+pub type PlaceReady: codec + send {
+    version: u64,
+    store_hi: u64,
+    store_lo: u64,
+    release: Bytes,
+    ready_ns: u64,
+    read: Bytes,
+    // The opened release's encoded Describe, as describe mode reports it.
+    describe: Bytes
+}
+
+pub type HostReply: codec + send =
+    PlaceOpened(PlaceReady)
+    | PlaceCurrent(u64, Bytes)
+    | PlaceRefused(String)
+    | PlaceExported(u64, String)
+    | PlaceImported(Bytes, ImportedMigration)
+    | PlaceInstalled(u64, bool)
+    | PlaceDrift
+    | PlaceAborted
+    | PlaceUncertain
+    | PlaceWriteAck(u64)
+    | PlaceStoreMismatch(u64, u64, u64, u64)
+    | PlaceInstallRefused(InstallRefusal)
+    | PlaceBackedUp(u64, u64, u64, String)
+    | PlaceDeposed(u64, Bytes, Option[store.Origin])
+    | WakeReport(Option[u64])
+    | PlaceSnapshot(Bytes)
+    | PlaceDesk(u64, u64, Bytes, DeskNote)
+    | PlaceStaged(u64, Bytes)

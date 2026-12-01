@@ -81,7 +81,8 @@ fn admitted(installer: &hirsel_code::ServingInstaller, code: &Path, module: &Pat
 
 #[derive(Debug, PartialEq, Eq)]
 enum Reply {
-    Installed(u64, bool),
+    /// The staged activation and its Describe's image digest and revision.
+    Staged(u64, Described),
     InstallRefused(u32, Vec<u8>),
     Refused(String),
     Other(u32),
@@ -111,7 +112,7 @@ impl Host {
             let mut r = Words(&frame);
             return match r.u32() {
                 9 | 14 => continue,
-                5 => Reply::Installed(r.u64(), r.take(1)[0] == 1),
+                17 => Reply::Staged(r.u64(), described(&r.bytes())),
                 11 => match r.u32() {
                     9 => Reply::InstallRefused(9, r.bytes()),
                     cause => Reply::InstallRefused(cause, Vec::new()),
@@ -140,6 +141,18 @@ impl Host {
         w.extend_from_slice(&PAUSE_MS.to_le_bytes());
         self.send(&w);
     }
+}
+
+/// The image digest and revision an encoded Describe names.
+type Described = (Vec<u8>, Vec<u8>);
+
+fn described(describe: &[u8]) -> Described {
+    let mut r = Words(describe);
+    let _magic_and_version = r.take(8);
+    let digest = r.bytes();
+    let _target = r.bytes();
+    let _n_place = r.u64();
+    (digest, r.bytes())
 }
 
 struct Words<'a>(&'a [u8]);
@@ -236,6 +249,13 @@ pub(super) fn exercise(pool: &hirsel_rt_kernel::units::HostPool, starter: &Path)
         assert_eq!(r.u32(), 0, "the Place opens its Store: {}", said());
         let (mut activation, store) = (r.u64(), (r.u64(), r.u64()));
         let (_release, _ready_ns, read) = (r.bytes(), r.u64(), r.bytes());
+        // The open reports the Describe of the release it serves.
+        assert_eq!(
+            described(&r.bytes()).1,
+            first.recipe.factory.revision.0,
+            "{}",
+            said()
+        );
         // The Store read: its identity words, then the binding of its activation.
         let mut bound = read[20..52].to_vec();
         host.send(&4u32.to_le_bytes());
@@ -285,7 +305,10 @@ pub(super) fn exercise(pool: &hirsel_rt_kernel::units::HostPool, starter: &Path)
             host.stage(to, store, activation, &bound);
             assert_eq!(
                 host.answer(),
-                Reply::Installed(activation + 1, false),
+                Reply::Staged(
+                    activation + 1,
+                    (to.digest.to_vec(), to.recipe.factory.revision.0.to_vec())
+                ),
                 "switch {switch}: {}",
                 said()
             );

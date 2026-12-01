@@ -205,9 +205,9 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
         schema: code.describe(trigger_law_schema), n_place: n_place, n_publisher: 1048576u64,
         inbox: take inbox, finish_from: take finish_from, to: take to, drain: take drain,
         head_to: channel.sender(head_to), cut: result.unwrap(cut_activity()), triggering: None,
-        granting: None, idle: None, fields: standalone_fields(launch_env()), generations: Some(
-        Generations(staged: take staged_from, publisher: take reads_to, serving: 0u64)),
-        publishing: Some(take reads_from), http: None)
+        granting: None, idle: None, fields: standalone_fields(launch_env()), hosted: true,
+        generations: Some(Generations(staged: take staged_from, publisher: take reads_to,
+        serving: 0u64)), publishing: Some(take reads_from), http: None)
     let writer = store.writer_bytes(result.unwrap(store.writer_plan(Directory, options)))
     let allowance = writer + job.n_place + job.n_publisher
     let server = task.spawn(tasks, bytes allowance, take job, head_ended)
@@ -215,8 +215,19 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
         fail("resident head did not recover")
     }
     result.unwrap(channel.send(head_to, HeadContinue))
-    if let Ok(Activated(_, _, _, _)) = channel.receive(events) {} else {
+    // A hosted head reports its release's Describe with the tables its schema declares.
+    let Ok(Activated(_, _, _, _, reported_open)) = channel.receive(events) else {
         fail("resident head did not activate")
+    }
+    let table_codec: std.codec.Codec[List[store.DeclaredCollection]] = std.codec.of()
+    let mut declared: Bytes = list.new()
+    result.unwrap(std.codec.encode(table_codec, mut declared, result.unwrap(
+        store.describe_declarations(c, code.describe(trigger_law_schema)))))
+    let mut reported: Bytes = list.new()
+    result.unwrap(std.codec.encode(table_codec, mut reported, result.unwrap(decode_description(
+        reported_open)).tables))
+    if reported != declared {
+        fail("the opened Describe lost the declared tables")
     }
     result.unwrap(channel.send(head_to, HeadContinue))
     match next_life_event(events) {
@@ -265,8 +276,12 @@ fn generation_law_switch(d: Dir, c: Clock, r: Random, tasks: Tasks, host_lost: b
     let (switched, _, publish_to) = generation_law_stage(c, stage_to, head_to, store_id, installed,
         clone(old_record.binding), 23u8, Some(copy_session_pool(pool)), code.describe(
         generation_law_new))
-    let PlaceInstalled(activated, _) = switched else {
+    let PlaceStaged(activated, reported_stage) = switched else {
         fail("the head refused the staged generation")
+    }
+    if result.unwrap(decode_description(reported_stage)).revision != trigger_scan_law_bytes(32u64,
+        23u8) {
+        fail("the staged reply described another release than the candidate")
     }
     let (take waiting, early) = generation_law_request(shared, take kept)
     if !none(early) {
@@ -397,9 +412,9 @@ fn resident_head_runs_released_trigger(d: Dir, c: Clock, r: Random, tasks: Tasks
         n_publisher: 1048576u64, inbox: take inbox, finish_from: take finish_from, to: take to,
         drain: take drain, head_to: channel.sender(head_to), cut: result.unwrap(cut_activity()),
         triggering: Some(trigger_law_config(fate_law_entries(true))), granting: take granting,
-        idle: None, fields: standalone_fields(launch_env()), generations: Some(Generations(
-        staged: take staged_from, publisher: take reads_to, serving: 0u64)), publishing: Some(
-        take reads_from), http: None)
+        idle: None, fields: standalone_fields(launch_env()), hosted: false, generations: Some(
+        Generations(staged: take staged_from, publisher: take reads_to, serving: 0u64)),
+        publishing: Some(take reads_from), http: None)
     let writer = store.writer_bytes(result.unwrap(store.writer_plan(Directory, options)))
     let allowance = writer + job.n_place + job.n_publisher + mint_bytes
     let server = task.spawn(tasks, bytes allowance, take job, head_ended)
@@ -407,7 +422,7 @@ fn resident_head_runs_released_trigger(d: Dir, c: Clock, r: Random, tasks: Tasks
         fail("resident head did not recover")
     }
     result.unwrap(channel.send(head_to, HeadContinue))
-    if let Ok(Activated(_, _, _, _)) = channel.receive(events) {} else {
+    if let Ok(Activated(_, _, _, _, _)) = channel.receive(events) {} else {
         fail("resident head did not activate")
     }
     result.unwrap(channel.send(head_to, HeadContinue))
@@ -423,7 +438,7 @@ fn resident_head_runs_released_trigger(d: Dir, c: Clock, r: Random, tasks: Tasks
     let pool = SessionPool(to: take regenerate_to, wake: take serve_to)
     let (switched, new_binding, publish_to) = generation_law_stage(c, stage_to, head_to, store_id,
         installed, clone(old_binding), 23u8, Some(take pool), code.describe(fate_law_r1))
-    let PlaceInstalled(_, _) = switched else {
+    let PlaceStaged(_, _) = switched else {
         fail("the head refused the staged generation")
     }
     result.unwrap(channel.send(publish_to, ()))
