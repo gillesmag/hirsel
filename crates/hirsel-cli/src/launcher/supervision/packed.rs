@@ -137,6 +137,7 @@ impl PackHost {
             install_target: None,
             triggers: None,
             cgroup: None,
+            places: None,
         };
         let child = launch.child();
         let order = Order::Start(Box::new(Start {

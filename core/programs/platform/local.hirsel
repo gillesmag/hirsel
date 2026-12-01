@@ -607,6 +607,8 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
             string.from("in-process launcher")))),
         CutoverAck(_, _) => (),
         SelectServing(take c, cut) => select_serving(mut a, take c, cut),
+        // A place task here has no `places` stream, so nothing is ever asked of the host.
+        PlacesAnswered(_, _, _) => (),
     }
 }
 

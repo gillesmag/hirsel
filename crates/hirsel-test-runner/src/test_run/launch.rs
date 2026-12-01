@@ -126,7 +126,7 @@ impl LaunchSpec {
         if let Some(path) = &self.image {
             let services = hirsel_launch::services(path)?;
             services.direct(&mut command)?;
-            if services.places {
+            if services.needs_places() {
                 let harness = hirsel_launch::places::Harness::start(&places_harness()?)?;
                 harness.connect(&mut command, self.slots.above())?;
                 _places = Some(harness);

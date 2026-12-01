@@ -22,9 +22,11 @@ const MACHO_SECTION: &str = "__hirsel_launch";
 pub struct Services {
     pub resolver: resolver::Ceiling,
     pub compiler: bool,
-    /// A `Places` or `places.Seed` parameter: the run needs the `places` stream.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub places: bool,
+    /// The run's `places` stream: present when it has a `Places` or `places.Seed`
+    /// parameter, with each `Places` parameter's position among the entry parameters and
+    /// its name, which names the parameter's class on a platform host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub places: Option<Vec<(u64, String)>>,
 }
 
 impl Services {
@@ -44,6 +46,20 @@ impl Services {
             command.env_remove(key);
         }
         Ok(())
+    }
+
+    /// Whether the run needs the `places` stream.
+    pub fn needs_places(&self) -> bool {
+        self.places.is_some()
+    }
+
+    /// The name of the run's `Places` parameter at `position`.
+    pub fn places_param(&self, position: u64) -> Option<&str> {
+        self.places
+            .iter()
+            .flatten()
+            .find(|(at, _)| *at == position)
+            .map(|(_, name)| name.as_str())
     }
 
     pub fn direct(&self, command: &mut Command) -> io::Result<()> {

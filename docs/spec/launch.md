@@ -2357,9 +2357,10 @@ tables so the publisher can read and settle after activation.
 *Specified 2026-12-01. Built: the host catalog's part (`ensure`, `remove`, `list`, the
 drain of a live child, and the retirement of a class and of its Hub) and the program side
 of the `places` grant (`places.ensure`, `remove` and `list`, the seed readers and the
-narrowings, over the `places` stream), and the harness provider of `hirsel dev` and
-`hirsel test`. Not built: the class line of a deploy, a launcher that serves the `places`
-stream to a dedicated or packed Hub, the Front's Place route, and `retire: Delete` in a
+narrowings, over the `places` stream), the harness provider of `hirsel dev` and
+`hirsel test`, and the platform host's `places` service for a dedicated Hub (RUNNER-SPEC
+§14.5 "The places relay"). Not built: the class line of a deploy, the `places` stream of a
+packed Hub, the seed of a class child, the Front's Place route, and `retire: Delete` in a
 class line.*
 
 A **Place class** lets one group, the **Hub**, register Places from code. The operator
@@ -3063,9 +3064,10 @@ this program has no grant that uses it`. No lookup, compiler call or `places` op
 ever runs without its service.
 
 **The `places` service.** Only a platform host serves it. The serving launcher gives a
-dedicated Hub the stream, and a packed Hub reaches the same service through its pack
-host. The stream is bound to one group and incarnation: the host answers each operation
-for the classes of that group only, whatever the request says. A class child's `Seed` is
+dedicated Hub the stream at descriptor 8 and relays each request to the host
+(RUNNER-SPEC §14.5 "The places relay"), and a packed Hub reaches the same service through
+its pack host. The stream is bound to one group and incarnation: the host answers each
+operation for the classes of that group only, whatever the request says. A class child's `Seed` is
 read from the same service at startup. `hirsel dev` and `hirsel test` supply a harness
 provider, the installation's `places_harness` helper, which keeps the classes and their
 children in memory with the platform host's own catalog code, under the rules of "Place

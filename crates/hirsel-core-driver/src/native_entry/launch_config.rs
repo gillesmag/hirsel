@@ -14,12 +14,21 @@ impl Plan<'_> {
                 .any(|requirement| requirement.kind == compiler_kind)
     }
 
-    /// A `Places` or `places.Seed` parameter, which the `places` stream serves.
-    pub(super) fn needs_places(&self) -> bool {
-        let kinds = [grant_kind("Places").unwrap(), grant_kind("Seed").unwrap()];
+    /// With a `Places` or `places.Seed` parameter, which the `places` stream serves, each
+    /// `Places` parameter's position and name.
+    pub(super) fn places(&self) -> Option<Vec<(u64, String)>> {
+        let places = grant_kind("Places").unwrap();
+        let kinds = [places, grant_kind("Seed").unwrap()];
         self.parameters
             .iter()
             .any(|requirement| kinds.contains(&requirement.kind))
+            .then(|| {
+                (0u64..)
+                    .zip(self.parameters)
+                    .filter(|(_, requirement)| requirement.kind == places)
+                    .map(|(position, requirement)| (position, requirement.name.clone()))
+                    .collect()
+            })
     }
 }
 
@@ -49,9 +58,9 @@ pub(super) fn emit(
         let services = Services {
             resolver: ceiling,
             compiler: plan.designates_compiler(),
-            places: plan.needs_places(),
+            places: plan.places(),
         };
-        if services.compiler || services.places || services.resolver.needed() {
+        if services.compiler || services.needs_places() || services.resolver.needed() {
             serde_json::to_writer(&mut bytes, &services).map_err(error)?;
         }
     }

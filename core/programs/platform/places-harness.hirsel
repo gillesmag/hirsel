@@ -5,7 +5,7 @@
 // identity, one child per key, `Gone` after `remove` and list order are the host's.
 //
 // The class of a request is the Hub's `Places` parameter at the request's position,
-// approved at its first request with a fresh secret. A child is registered and never
+// approved at its first request. A child is registered and never
 // started: there is no Front, so `Reach.base` is the child's Front route alone. A run that
 // holds a `places.Seed` would be a class child, which the harness never starts, so a seed
 // request answers `Denied`.
@@ -30,18 +30,6 @@ type Conn: send {
 // The largest request frame: a key and a seed at their largest settings, with room for a
 // narrowed scope.
 const FRAME_BYTES: u64 = 33554432u64
-
-const OK: u8 = 0u8
-
-const FULL: u8 = 1u8
-
-const CONFLICT: u8 = 2u8
-
-const GONE: u8 = 3u8
-
-const DENIED: u8 = 4u8
-
-const UNAVAILABLE: u8 = 5u8
 
 // The Hub every class belongs to; the harness serves one.
 const HUB: String = "hub"
@@ -115,76 +103,6 @@ fn serve(take seed: Conn) -> () waits {
     }
 }
 
-// A frame's reader: every field is inside the frame, or the frame is refused.
-type Cursor {
-    at: u64,
-    ok: bool
-}
-
-fn word(b: Bytes, mut c: Cursor) -> u64 {
-    if !c.ok || list.len(b) < c.at + 8u64 {
-        c.ok = false
-        return 0u64
-    }
-    let n: u64 = list.word_le(b, c.at)
-    c.at += 8u64
-    n
-}
-
-fn field(b: Bytes, mut c: Cursor) -> Bytes {
-    let n = word(b, mut c)
-    if !c.ok || list.len(b) - c.at < n {
-        c.ok = false
-        return list.new()
-    }
-    let mut out: Bytes = list.with_capacity(n)
-    list.append(mut out, list.slice(b, c.at, c.at + n))
-    c.at += n
-    take out
-}
-
-fn put_bytes(mut out: Bytes, b: Bytes) {
-    list.put_word_le(mut out, list.len(b))
-    list.append(mut out, b)
-}
-
-fn put_reach(mut out: Bytes, place: String) {
-    put_bytes(mut out, string.as_bytes(place))
-    put_bytes(mut out, string.as_bytes(platform.place_route(place)))
-}
-
-fn tag(t: u8) -> Bytes {
-    let mut out: Bytes = list.with_capacity(1u64)
-    list.push(mut out, t)
-    out
-}
-
-fn refused(why: platform.PlaceRefused) -> Bytes {
-    let (kind, n): (u8, u64) = match why {
-        PlaceFull(ClassBound(n)) => (0u8, int.widen(n)),
-        PlaceFull(TenantBound(n)) => (1u8, n),
-        PlaceFull(KeyBytes(n)) => (2u8, int.widen(n)),
-        PlaceFull(SeedBytes(n)) => (3u8, int.widen(n)),
-        PlaceConflict => return tag(CONFLICT),
-        PlaceGone => return tag(GONE),
-        PlaceUnavailable(_) => return tag(UNAVAILABLE),
-    }
-    let mut out = tag(FULL)
-    list.push(mut out, kind)
-    list.put_word_le(mut out, n)
-    out
-}
-
-// Whether `key` starts with every prefix of the request's scope.
-fn in_scope(key: Bytes, scope: List[Bytes]) -> bool {
-    for p in scope {
-        if list.len(key) < list.len(p) || list.slice(key, 0u64, list.len(p)) != p {
-            return false
-        }
-    }
-    true
-}
-
 // The Hub's and every class's image digest: the harness starts no process from either.
 fn image() -> Bytes {
     let mut b: Bytes = list.with_capacity(32u64)
@@ -212,108 +130,17 @@ fn class_at(mut h: platform.Host, mut approved: List[u64], param: u64) -> Option
     Some(class)
 }
 
-// The answer to one request frame.
+// The answer to one request frame. The harness registers children and starts none, so it
+// carries out no launcher request the catalog decides.
 fn answer(mut h: platform.Host, mut approved: List[u64], frame: Bytes) -> Bytes waits {
-    let mut c = Cursor(at: 1u64, ok: list.len(frame) > 0u64)
-    let request = if c.ok {
-        frame[0u64]
-    } else {
-        0u8
+    let Some(take f) = platform.place_frame(frame) else {
+        return platform.place_unavailable()
     }
-    let (key, seed, after, limit): (Bytes, Bytes, Option[String], u64) = match request {
-        1u8 => {
-            let key = field(frame, mut c)
-            let seed = field(frame, mut c)
-            (key, seed, None, 0u64)
-        },
-        2u8 => (field(frame, mut c), list.new(), None, 0u64),
-        3u8 => {
-            let mut after: Option[String] = None
-            if list.len(frame) > c.at && frame[c.at] == 1u8 {
-                c.at += 1u64
-                match string.from_utf8(field(frame, mut c)) {
-                    Ok(take text) => {
-                        after = Some(take text)
-                    },
-                    Error(_) => {
-                        c.ok = false
-                    },
-                }
-            } else {
-                c.at += 1u64
-            }
-            let limit = word(frame, mut c)
-            (list.new(), list.new(), after, limit)
-        },
-        _ => return tag(DENIED),
+    let Some(class) = class_at(mut h, mut approved, f.param) else {
+        return platform.place_unavailable()
     }
-    let param = word(frame, mut c)
-    let n = word(frame, mut c)
-    let mut scope: List[Bytes] = list.new()
-    let mut i = 0u64
-    while c.ok && i < n {
-        list.push(mut scope, field(frame, mut c))
-        i += 1u64
-    }
-    if !c.ok || c.at != list.len(frame) {
-        return tag(UNAVAILABLE)
-    }
-    let Some(class) = class_at(mut h, mut approved, param) else {
-        return tag(UNAVAILABLE)
-    }
-    match request {
-        1u8 => match platform.place_ensure(mut h, class, key, seed) {
-            Ok((PlaceCreated(place), _)) => {
-                let mut out = tag(OK)
-                list.push(mut out, 1u8)
-                put_reach(mut out, place)
-                out
-            },
-            Ok((PlaceExists(place), _)) => {
-                let mut out = tag(OK)
-                list.push(mut out, 0u8)
-                put_reach(mut out, place)
-                out
-            },
-            Error(why) => refused(why),
-        },
-        2u8 => match platform.place_remove(mut h, class, key) {
-            Ok(_) => tag(OK),
-            Error(why) => refused(why),
-        },
-        _ => listing(h, class, take after, limit, scope),
-    }
-}
-
-// Up to `limit` children in scope after `after`, in ascending PlaceKey order.
-fn listing(h: platform.Host, class: platform.ClassId, take after: Option[String], limit: u64,
-    scope: List[Bytes]) -> Bytes waits {
-    let mut found: List[platform.PlaceChild] = list.new()
-    let mut from = take after
-    let page: u32 = 256u32
-    while list.len(found) < limit {
-        let children = match platform.place_list(h, class, clone(from), page) {
-            Ok(take children) => take children,
-            Error(why) => return refused(why),
-        }
-        let last = list.len(children) < int.widen(page)
-        for child in children {
-            from = Some(string.from(child.place))
-            if list.len(found) < limit && in_scope(child.key, scope) {
-                list.push(mut found, clone(child))
-            }
-        }
-        if last {
-            break
-        }
-    }
-    let mut out = tag(OK)
-    list.put_word_le(mut out, list.len(found))
-    for child in found {
-        put_bytes(mut out, child.key)
-        put_reach(mut out, child.place)
-    }
-    out
+    let mut decided: List[launcher.Request] = list.new()
+    platform.place_serve(mut h, class, "", f, mut decided)
 }
 
 pub fn main(c: Clock, rnd: Random, tasks: Tasks, n: Net, out: Stdout) -> Result[(), Exit] waits {

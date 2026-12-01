@@ -449,6 +449,12 @@ impl<I: Images> Launcher<I> {
                 self.emit(Event::Collected(0));
             }
             Request::DeleteStore(name, store) => self.deleting.delete(name, store),
+            Request::PlacesAnswered(child, n, reply) => {
+                let mut notices = Vec::new();
+                self.supervisor
+                    .places_answered(&child, n, &reply, &mut notices);
+                self.apply_notices(notices);
+            }
         }
     }
 

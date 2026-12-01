@@ -99,6 +99,22 @@ impl ChildSupervisor {
             self.tokens
                 .insert(conn.watch.token(), WatchTarget::Endpoint(child.clone()));
         }
+        let places = match prepared.places.take() {
+            Some((conn, params)) => {
+                let mut stream = super::places::PlacesStream::new(conn, params);
+                if let Err(error) = self.watch_places(&child, &mut stream) {
+                    if let Some(running) = running
+                        && running.signal(libc::SIGKILL).is_ok()
+                    {
+                        let _ = running.wait();
+                    }
+                    let _ = self.dec_active(&child);
+                    return Err(error);
+                }
+                Some(stream)
+            }
+            None => None,
+        };
         let exit_immediately = exited_now || watch.as_ref().is_some_and(Watch::is_exited);
         if let Some(watch) = &watch {
             self.tokens
@@ -123,6 +139,7 @@ impl ChildSupervisor {
             answer: prepared.answer.take(),
             install_target: prepared.install_target.take(),
             triggers: prepared.triggers.take(),
+            places,
         };
         self.children.insert(
             child.clone(),

@@ -1566,25 +1566,6 @@ fn launched(mut h: Host, c: launcher.Child) {
     }
 }
 
-fn bind_failed(mut h: Host, g: launcher.Group, why: String) waits {
-    let mut v = vol_read(h, g.name)
-    v.failing = true
-    v.last = string.from(why)
-    // A registering group's listener is its registration's: without it the request fails.
-    let genesis = match replace(mut v.admit, None) {
-        Some(adm) if adm.genesis => Some(adm),
-        other => {
-            v.admit = other
-            None
-        },
-    }
-    vol_put(mut h, g.name, take v)
-    if let Some(adm) = genesis {
-        list.push(mut h.later, Release(adm.attempt))
-        fail_request(mut h, adm.request, InvalidClass, "the listener could not be bound: \(why)")
-    }
-}
-
 // Applies one launcher event in stream order, and returns the requests it decided.
 pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Request] waits {
     h.clock_s = now.wall_ms / 1000u64
@@ -1612,6 +1593,7 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         StoreDeleted(name) => {
             let _ = store_deleted(mut h, name)
         },
+        PlacesAsked(c, n, param, frame) => places_asked(mut h, c, n, param, frame, mut out),
         Placed(c, reply) => placed(mut h, c, reply, now, mut out),
         CutoverResult(c, attempt, reply) => cutover_result(mut h, c, attempt, reply, now, mut out),
         Answered(c, said) => answered(mut h, c, said, mut out),

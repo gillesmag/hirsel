@@ -1,0 +1,245 @@
+//! The `places` relay (RUNNER-SPEC §14.5 "The places relay"): a serving Hub child's own
+//! `places` stream, whose requests go to the host as `PlacesAsked` and whose replies come
+//! back as `PlacesAnswered`, one request at a time.
+use super::super::Conn;
+use super::super::session::{Child, Event};
+use super::{ChildNotice, ChildSupervisor, WatchTarget};
+use std::io;
+
+/// The longest request frame relayed: a `PlacesAsked` carrying it still fits one control
+/// frame.
+const REQUEST_BYTES: usize = super::super::session::MAX_FRAME - (1 << 20);
+
+const DENIED: u8 = 4;
+
+const UNAVAILABLE: u8 = 5;
+
+pub(super) struct PlacesStream {
+    conn: Conn,
+    /// Each `Places` parameter's position and name, from the image's launch plan.
+    params: Vec<(u64, String)>,
+    /// The number of the stream's next request.
+    next: u64,
+    /// The request the host has not answered yet.
+    asked: Option<u64>,
+}
+
+impl PlacesStream {
+    pub(super) fn new(conn: Conn, params: Vec<(u64, String)>) -> Self {
+        Self {
+            conn,
+            params,
+            next: 0,
+            asked: None,
+        }
+    }
+
+    pub(super) fn token(&self) -> u64 {
+        self.conn.watch.token()
+    }
+
+    /// Read the child's requests while none is with the host. A request the host has no
+    /// class for is answered here.
+    fn read(&mut self, child: &Child, notices: &mut Vec<ChildNotice>) {
+        if self.asked.is_none() {
+            self.conn.fill();
+        }
+        while self.asked.is_none() {
+            let Some(body) = self.frame() else {
+                break;
+            };
+            self.ask(child, body, notices);
+        }
+        self.conn.flush();
+        self.conn.paused = self.asked.is_some();
+    }
+
+    fn ask(&mut self, child: &Child, body: Vec<u8>, notices: &mut Vec<ChildNotice>) {
+        let n = self.next;
+        self.next += 1;
+        match request_param(&body) {
+            None => self.reply(&[UNAVAILABLE]),
+            Some(Some(position)) => match self.params.iter().find(|(at, _)| *at == position) {
+                Some((_, name)) => {
+                    self.asked = Some(n);
+                    notices.push(ChildNotice::Event(Event::PlacesAsked(
+                        child.clone(),
+                        n,
+                        name.clone(),
+                        body,
+                    )));
+                }
+                None => self.reply(&[DENIED]),
+            },
+            Some(None) => self.reply(&[DENIED]),
+        }
+    }
+
+    /// The host's reply to request `n`. A reply to any other request is stale and dropped.
+    fn answered(&mut self, child: &Child, n: u64, reply: &[u8], notices: &mut Vec<ChildNotice>) {
+        if self.asked != Some(n) {
+            return;
+        }
+        self.asked = None;
+        self.reply(reply);
+        self.read(child, notices);
+    }
+
+    /// A new session: the host will not answer the request it had, so the child hears
+    /// `Unavailable` and may call again.
+    fn abandon(&mut self) {
+        if self.asked.take().is_some() {
+            self.reply(&[UNAVAILABLE]);
+            self.conn.flush();
+            self.conn.paused = false;
+        }
+    }
+
+    fn frame(&mut self) -> Option<Vec<u8>> {
+        let size = u64::from_le_bytes(self.conn.input.get(..8)?.try_into().unwrap());
+        if size == 0 || size > REQUEST_BYTES as u64 {
+            self.conn.closed = true;
+            return None;
+        }
+        let size = size as usize;
+        let body = self.conn.input.get(8..8 + size)?.to_vec();
+        self.conn.input.drain(..8 + size);
+        Some(body)
+    }
+
+    fn reply(&mut self, body: &[u8]) {
+        self.conn
+            .output
+            .extend_from_slice(&(body.len() as u64).to_le_bytes());
+        self.conn.output.extend_from_slice(body);
+    }
+}
+
+/// The position of the `Places` parameter a request names: `Some(None)` for a request that
+/// names none (a seed request, or a kind this launcher does not know), and None for a frame
+/// that is not a request.
+fn request_param(body: &[u8]) -> Option<Option<u64>> {
+    let mut at = 1;
+    let word = |at: &mut usize| -> Option<u64> {
+        let bytes = body.get(*at..at.checked_add(8)?)?;
+        *at += 8;
+        Some(u64::from_le_bytes(bytes.try_into().unwrap()))
+    };
+    let field = |at: &mut usize| -> Option<()> {
+        let n = usize::try_from(word(at)?).ok()?;
+        body.get(*at..at.checked_add(n)?)?;
+        *at += n;
+        Some(())
+    };
+    match *body.first()? {
+        1 => {
+            field(&mut at)?;
+            field(&mut at)?;
+        }
+        2 => field(&mut at)?,
+        3 => {
+            match body.get(at)? {
+                0 => at += 1,
+                1 => {
+                    at += 1;
+                    field(&mut at)?;
+                }
+                _ => return None,
+            }
+            word(&mut at)?;
+        }
+        _ => return Some(None),
+    }
+    word(&mut at).map(Some)
+}
+
+impl ChildSupervisor {
+    pub(super) fn service_places(
+        &mut self,
+        child: &Child,
+        notices: &mut Vec<ChildNotice>,
+    ) -> io::Result<()> {
+        if let Some(stream) = self.places_of(child) {
+            stream.read(child, notices);
+            stream.conn.watch()?;
+        }
+        Ok(())
+    }
+
+    /// The host's `PlacesAnswered` for a live child's request `n`.
+    pub(in super::super) fn places_answered(
+        &mut self,
+        child: &Child,
+        n: u64,
+        reply: &[u8],
+        notices: &mut Vec<ChildNotice>,
+    ) {
+        if let Some(stream) = self.places_of(child) {
+            stream.answered(child, n, reply, notices);
+            let _ = stream.conn.watch();
+        }
+    }
+
+    /// Hello: every request a host had is answered `Unavailable`.
+    pub(super) fn abandon_places(&mut self) {
+        for kept in self.children.values_mut() {
+            if let Some(stream) = kept.process.as_mut().and_then(|p| p.places.as_mut()) {
+                stream.abandon();
+                let _ = stream.conn.watch();
+            }
+        }
+    }
+
+    pub(super) fn watch_places(
+        &mut self,
+        child: &Child,
+        stream: &mut PlacesStream,
+    ) -> io::Result<()> {
+        stream.conn.watch()?;
+        self.tokens
+            .insert(stream.token(), WatchTarget::Places(child.clone()));
+        Ok(())
+    }
+
+    pub(super) fn drop_places(&mut self, child: &Child) {
+        if let Some(stream) = self
+            .children
+            .get_mut(child)
+            .and_then(|kept| kept.process.as_mut())
+            .and_then(|p| p.places.take())
+        {
+            self.tokens.remove(&stream.token());
+        }
+    }
+
+    fn places_of(&mut self, child: &Child) -> Option<&mut PlacesStream> {
+        self.children
+            .get_mut(child)
+            .and_then(|kept| kept.process.as_mut())
+            .and_then(|p| p.places.as_mut())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::request_param;
+
+    fn frame(parts: &[&[u8]]) -> Vec<u8> {
+        parts.concat()
+    }
+
+    /// The launcher finds the position where the client's encoder put it, after a request
+    /// of each kind, and refuses a frame cut inside a field.
+    #[test]
+    fn request_param_follows_each_request_kind() {
+        let one = 1u64.to_le_bytes();
+        let two = 2u64.to_le_bytes();
+        let five = 5u64.to_le_bytes();
+        let ensure = frame(&[&[1], &one, b"k", &two, b"sd", &five, &0u64.to_le_bytes()]);
+        assert_eq!(request_param(&ensure), Some(Some(5)));
+        let list = frame(&[&[3], &[1], &one, b"a", &two, &five]);
+        assert_eq!(request_param(&list), Some(Some(5)));
+        assert_eq!(request_param(&[4]), Some(None));
+        assert_eq!(request_param(&ensure[..10]), None);
+    }
+}

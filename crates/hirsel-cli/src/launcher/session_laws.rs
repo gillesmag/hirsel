@@ -251,6 +251,11 @@ fn session_vectors() {
             Request::DeleteStore("g".into(), "/s".into()),
             "130000000100000067020000002f73".into(),
         ),
+        (
+            Request::PlacesAnswered(serving(), 2, vec![0]),
+            "140000000100000067030000000000000001000000070000000000000002000000000000000100000000"
+                .into(),
+        ),
     ];
     let events = [
         (
@@ -450,6 +455,10 @@ fn session_vectors() {
             "11000000010000006703000000000000000100000007000000000000000807060504030201181716151413121105000000040000000000000001",
         ),
         (Event::StoreDeleted("g".into()), "130000000100000067"),
+        (
+            Event::PlacesAsked(serving(), 2, "p".into(), vec![0x02, 0xaa]),
+            "1400000001000000670300000000000000010000000700000000000000020000000000000001000000700200000002aa",
+        ),
     ];
     for (value, expected) in &requests {
         assert_eq!(value.encode(), hex(expected), "{value:?}");

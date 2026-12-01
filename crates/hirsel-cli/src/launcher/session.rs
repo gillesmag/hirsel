@@ -164,6 +164,8 @@ pub(crate) enum Request {
     SelectServing(Child, u64),
     /// Delete the store directory a `Delete` retirement owes for this group name.
     DeleteStore(String, String),
+    /// The reply body to the child's `places` request with this number.
+    PlacesAnswered(Child, u64, Vec<u8>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -234,6 +236,9 @@ pub(crate) enum Event {
     RecoveredAssembly(Attempt, Vec<u8>, Vec<u8>, u64, u64, Vec<u8>),
     /// Nothing is left of the store `DeleteStore` named for this group.
     StoreDeleted(String),
+    /// A Hub child's `places` request: its number on the child's stream, the name of the
+    /// `Places` parameter at its position, and the request body as the child sent it.
+    PlacesAsked(Child, u64, String, Vec<u8>),
 }
 
 pub(crate) fn malformed(what: &'static str) -> io::Error {
@@ -579,6 +584,11 @@ session_wire!(Request, "request tag", w, r;
         w.bytes(name.as_bytes());
         w.bytes(store.as_bytes());
     } => Self::DeleteStore(r.string()?, r.string()?),
+    20 => PlacesAnswered(child, n, reply) {
+        child.put(w);
+        w.u64(*n);
+        w.bytes(reply);
+    } => Self::PlacesAnswered(Child::get(r)?, r.u64()?, r.bytes()?),
 );
 
 impl Wire for End {
@@ -808,6 +818,12 @@ session_wire!(Event, "event tag", w, r;
         a.put(w); w.bytes(k); w.bytes(d); w.u64(*f); w.u64(*b); w.bytes(proof);
     } => Self::RecoveredAssembly(Attempt::get(r)?,r.bytes()?,r.bytes()?,r.u64()?,r.u64()?,r.bytes()?),
     19 => StoreDeleted(name) { w.bytes(name.as_bytes()); } => Self::StoreDeleted(r.string()?),
+    20 => PlacesAsked(child, n, param, frame) {
+        child.put(w);
+        w.u64(*n);
+        w.bytes(param.as_bytes());
+        w.bytes(frame);
+    } => Self::PlacesAsked(Child::get(r)?, r.u64()?, r.string()?, r.bytes()?),
 );
 
 #[path = "session_mode.rs"]

@@ -137,7 +137,7 @@ fn spawn_child(
     services.designate(&mut command)?;
     let ceiling = services.resolver;
     // A dev child inherits no directory slots, so the first inherited descriptor is free.
-    if let (true, Some(places)) = (services.places, places) {
+    if let (true, Some(places)) = (services.places.is_some(), places) {
         let target = hirsel_core_ids::launch::FIRST_INHERITED_FD;
         slots.push((above_launch_slots(places.stream()?.as_raw_fd())?, target));
         command.env(hirsel_core_ids::launch::PLACES_ENV, target.to_string());

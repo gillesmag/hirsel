@@ -212,6 +212,8 @@ pub(super) struct PreparedChild {
     pub(super) install_target: Option<u64>,
     pub(super) triggers: Option<(PathBuf, u64)>,
     pub(super) cgroup: Option<cgroup::Group>,
+    /// A Hub's `places` stream, with each `Places` parameter's position and name.
+    pub(super) places: Option<(Conn, Vec<(u64, String)>)>,
 }
 
 /// Build the mode-specific command, fd slots, and optional cgroup, then start the child
@@ -234,8 +236,10 @@ pub(super) fn spawn_child(
     let mut install_target = None;
     let mut input = None;
     let mut triggers = None;
+    let mut places = None;
     let host_pid = std::process::id();
     command.env_remove(hirsel_core_net::resolver::INSTANCE_ENV);
+    command.env_remove(hirsel_core_ids::launch::PLACES_ENV);
     image.services.designate(&mut command)?;
     move_envelope(&mut command, launch.mode.move_envelope());
     match &launch.mode {
@@ -276,6 +280,14 @@ pub(super) fn spawn_child(
             slots.push((above_launch_slots(control.as_raw_fd())?, 4));
             front = Some(front_session_pair(&mut slots)?);
             endpoint = Some(Conn::new(poll, ours)?);
+            // A serving child has no inherited slot, so its `places` stream takes the first.
+            if let Some(params) = &image.services.places {
+                let (ours, theirs) = UnixStream::pair()?;
+                let slot = hirsel_core_ids::launch::FIRST_INHERITED_FD;
+                slots.push((above_launch_slots(theirs.as_raw_fd())?, slot));
+                command.env(hirsel_core_ids::launch::PLACES_ENV, slot.to_string());
+                places = Some((Conn::new(poll, ours)?, params.clone()));
+            }
         }
         Mode::Describe(_) | Mode::Preview(_, _) => {
             let flag = if let Mode::Preview(..) = launch.mode {
@@ -397,6 +409,7 @@ pub(super) fn spawn_child(
                 install_target,
                 triggers,
                 cgroup: group,
+                places,
             },
         )),
         Err(error) => {

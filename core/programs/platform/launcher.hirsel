@@ -325,6 +325,9 @@ pub type Request: codec + send = Hello
 // store is left; a deletion that fails is answered with nothing, and the host asks again at
 // its next start.
     | DeleteStore(String, String)
+// The answer to `PlacesAsked` with the same child and number: one `places` reply frame
+// body, `tag ‖ payload` (RUNNER-SPEC §14.5 "The places relay").
+    | PlacesAnswered(Child, u64, Bytes)
 
 pub type Status: codec + send = Code(i32) | Signal(i32)
 
@@ -379,6 +382,9 @@ Inventory(List[ChildState], List[Group], List[CutoverKey])
     u64, u64, Bytes)
 // Nothing is left of the store `DeleteStore` named for this group.
     | StoreDeleted(String)
+// A Hub child's `places` request: its number on the child's stream, the name of the
+// `Places` parameter at the frame's position, and the frame body as the child sent it.
+    | PlacesAsked(Child, u64, String, Bytes)
 
 pub fn role_of(m: Mode) -> Role {
     match m {
@@ -798,6 +804,7 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         },
         // A test answers `StoreDeleted` itself, as a store's holder that finished would.
         DeleteStore(_, _) => (),
+        PlacesAnswered(_, _, _) => (),
     }
     take out
 }

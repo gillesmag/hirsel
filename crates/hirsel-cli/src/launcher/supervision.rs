@@ -30,6 +30,7 @@ pub(super) enum GroupAdmitState {
 
 mod front;
 mod packed;
+mod places;
 mod start;
 pub(super) use start::StartCheck;
 
@@ -44,6 +45,7 @@ pub(super) enum ChildNotice {
 enum WatchTarget {
     Listener(Group),
     Endpoint(Child),
+    Places(Child),
     ChildExit(Child),
     ExecPipe(Child),
     PendingExit(Child),
@@ -74,6 +76,8 @@ struct Process {
     install_target: Option<u64>,
     /// A prepare child's `TRIGGERS` file in its export directory, with its bound.
     triggers: Option<(PathBuf, u64)>,
+    /// A Hub's `places` stream (RUNNER-SPEC §14.5 "The places relay").
+    places: Option<places::PlacesStream>,
 }
 
 struct Kept {
@@ -616,6 +620,7 @@ impl ChildSupervisor {
     pub(super) fn inventory_for_hello(
         &mut self,
     ) -> (Vec<ChildState>, Vec<Group>, Vec<(Child, HostReply)>) {
+        self.abandon_places();
         let children = self
             .children
             .values()
@@ -657,6 +662,7 @@ impl ChildSupervisor {
         let mut exec_ready = Vec::new();
         let mut pending_exited = Vec::new();
         let mut endpoints = Vec::new();
+        let mut places = Vec::new();
         let mut exits = std::mem::take(&mut self.already_exited);
         let mut arrivals = Vec::new();
         self.turn_ingress(poll, events)?;
@@ -667,6 +673,7 @@ impl ChildSupervisor {
                 Some(WatchTarget::ExecPipe(child)) => exec_ready.push(child.clone()),
                 Some(WatchTarget::PendingExit(child)) => pending_exited.push(child.clone()),
                 Some(WatchTarget::Endpoint(child)) => endpoints.push(child.clone()),
+                Some(WatchTarget::Places(child)) => places.push(child.clone()),
                 Some(WatchTarget::ChildExit(child)) => exits.push(child.clone()),
                 Some(WatchTarget::Listener(group)) => arrivals.push(group.clone()),
                 None => {}
@@ -688,6 +695,9 @@ impl ChildSupervisor {
 
         for child in endpoints {
             self.service_endpoint(&child, notices)?;
+        }
+        for child in places {
+            self.service_places(&child, notices)?;
         }
 
         for child in exits {
@@ -827,6 +837,7 @@ impl ChildSupervisor {
         notices: &mut Vec<ChildNotice>,
     ) -> io::Result<()> {
         self.drain_endpoint(child, notices);
+        self.drop_places(child);
         let mut process = self
             .children
             .get_mut(child)

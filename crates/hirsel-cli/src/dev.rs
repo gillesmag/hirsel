@@ -248,7 +248,7 @@ struct Supervisor<'a> {
 impl Supervisor<'_> {
     /// The session's harness when `executable` needs the `places` stream.
     fn places(&self, executable: &Path) -> Result<Option<&hirsel_launch::places::Harness>, Error> {
-        if !hirsel_launch::services(executable)?.places {
+        if !hirsel_launch::services(executable)?.needs_places() {
             return Ok(None);
         }
         if self.places.get().is_none() {

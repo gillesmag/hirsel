@@ -1,0 +1,251 @@
+// Module platform: the `places` service's frames (launch.md "The `places` service"),
+// answered from the class catalog of platform-classes.hirsel. The platform host answers
+// the frames its launcher relays from a Hub (RUNNER-SPEC §14.5 "The places relay"), and the
+// `places_harness` helper answers its own runs' frames, both through `place_serve`.
+//
+// A request body is `request ‖ param ‖ scope` and a reply body `tag ‖ payload`, all words
+// u64 little-endian and every byte string a u64 length and its bytes:
+// - ensure `[1][key][seed]`, remove `[2][key]`, list `[3][0 | 1 after][limit]`, seed `[4]`;
+// - `param` is the position of the Hub's `Places` parameter, and `scope` is `n` followed by
+//   that many key prefixes;
+// - tags: 0 Ok, 1 Full `[kind][n]`, 2 Conflict, 3 Gone, 4 Denied, 5 Unavailable.
+pub type PlaceAsk: send = AskEnsure(Bytes, Bytes) | AskRemove(Bytes) | AskList(Option[String], u64)
+    | AskSeed | AskUnknown
+
+pub type PlaceFrame: send {
+    ask: PlaceAsk,
+    param: u64,
+    scope: List[Bytes]
+}
+
+const PLACE_OK: u8 = 0u8
+
+const PLACE_FULL: u8 = 1u8
+
+const PLACE_CONFLICT: u8 = 2u8
+
+const PLACE_GONE: u8 = 3u8
+
+const PLACE_DENIED: u8 = 4u8
+
+const PLACE_UNAVAILABLE: u8 = 5u8
+
+// A frame's reader: every field is inside the frame, or the frame is refused.
+type PlaceCursor {
+    at: u64,
+    ok: bool
+}
+
+fn place_word(b: Bytes, mut c: PlaceCursor) -> u64 {
+    if !c.ok || list.len(b) < c.at + 8u64 {
+        c.ok = false
+        return 0u64
+    }
+    let n: u64 = list.word_le(b, c.at)
+    c.at += 8u64
+    n
+}
+
+fn place_field(b: Bytes, mut c: PlaceCursor) -> Bytes {
+    let n = place_word(b, mut c)
+    if !c.ok || list.len(b) - c.at < n {
+        c.ok = false
+        return list.new()
+    }
+    let mut out: Bytes = list.with_capacity(n)
+    list.append(mut out, list.slice(b, c.at, c.at + n))
+    c.at += n
+    take out
+}
+
+// The request in `frame`, or None for a frame that is not one. A request kind this host
+// does not know is `AskUnknown`, whatever follows it.
+pub fn place_frame(frame: Bytes) -> Option[PlaceFrame] {
+    if list.len(frame) == 0u64 {
+        return None
+    }
+    let mut c = PlaceCursor(at: 1u64, ok: true)
+    let ask = match frame[0u64] {
+        1u8 => {
+            let key = place_field(frame, mut c)
+            let seed = place_field(frame, mut c)
+            AskEnsure(take key, take seed)
+        },
+        2u8 => AskRemove(place_field(frame, mut c)),
+        3u8 => {
+            let mut after: Option[String] = None
+            if list.len(frame) > c.at && frame[c.at] == 1u8 {
+                c.at += 1u64
+                match string.from_utf8(place_field(frame, mut c)) {
+                    Ok(take text) => {
+                        after = Some(take text)
+                    },
+                    Error(_) => {
+                        c.ok = false
+                    },
+                }
+            } else if list.len(frame) > c.at && frame[c.at] == 0u8 {
+                c.at += 1u64
+            } else {
+                c.ok = false
+            }
+            let limit = place_word(frame, mut c)
+            AskList(take after, limit)
+        },
+        4u8 => AskSeed,
+        _ => return Some(PlaceFrame(ask: AskUnknown, param: 0u64, scope: list.new())),
+    }
+    let param = place_word(frame, mut c)
+    let n = place_word(frame, mut c)
+    let mut scope: List[Bytes] = list.new()
+    let mut i = 0u64
+    while c.ok && i < n {
+        list.push(mut scope, place_field(frame, mut c))
+        i += 1u64
+    }
+    if !c.ok || c.at != list.len(frame) {
+        return None
+    }
+    Some(PlaceFrame(ask: take ask, param: param, scope: take scope))
+}
+
+fn put_place_bytes(mut out: Bytes, b: Bytes) {
+    list.put_word_le(mut out, list.len(b))
+    list.append(mut out, b)
+}
+
+// A child's `Reach`: its PlaceKey, then the Front origin followed by its Place route.
+fn put_reach(mut out: Bytes, origin: String, key_of: String) {
+    put_place_bytes(mut out, string.as_bytes(key_of))
+    put_place_bytes(mut out, string.as_bytes("\(origin)\(place_route(key_of))"))
+}
+
+fn place_tag(t: u8) -> Bytes {
+    let mut out: Bytes = list.with_capacity(1u64)
+    list.push(mut out, t)
+    out
+}
+
+// The reply of a frame that is not a request: calling again is safe.
+pub fn place_unavailable() -> Bytes {
+    place_tag(PLACE_UNAVAILABLE)
+}
+
+fn place_refused(why: PlaceRefused) -> Bytes {
+    let (kind, n): (u8, u64) = match why {
+        PlaceFull(ClassBound(n)) => (0u8, int.widen(n)),
+        PlaceFull(TenantBound(n)) => (1u8, n),
+        PlaceFull(KeyBytes(n)) => (2u8, int.widen(n)),
+        PlaceFull(SeedBytes(n)) => (3u8, int.widen(n)),
+        PlaceConflict => return place_tag(PLACE_CONFLICT),
+        PlaceGone => return place_tag(PLACE_GONE),
+        PlaceUnavailable(_) => return place_tag(PLACE_UNAVAILABLE),
+    }
+    let mut out = place_tag(PLACE_FULL)
+    list.push(mut out, kind)
+    list.put_word_le(mut out, n)
+    out
+}
+
+// Whether `key` starts with every prefix of the request's scope.
+fn in_scope(key: Bytes, scope: List[Bytes]) -> bool {
+    for p in scope {
+        if list.len(key) < list.len(p) || list.slice(key, 0u64, list.len(p)) != p {
+            return false
+        }
+    }
+    true
+}
+
+// The reply to `f` for `class`, with each launcher request the catalog decided pushed to
+// `out`. `origin` is the Front origin every `Reach.base` starts with. A seed request
+// answers `Denied`: a Hub holds no seed, and no class child is started with this stream.
+pub fn place_serve(mut h: Host, class: ClassId, origin: String, f: PlaceFrame, mut out: List[
+    launcher.Request]) -> Bytes waits {
+    match f.ask {
+        AskEnsure(key, seed) => match place_ensure(mut h, class, key, seed) {
+            Ok((got, take requests)) => {
+                for take r in take requests {
+                    list.push(mut out, take r)
+                }
+                let (created, key_of): (u8, String) = match got {
+                    PlaceCreated(k) => (1u8, string.from(k)),
+                    PlaceExists(k) => (0u8, string.from(k)),
+                }
+                let mut body = place_tag(PLACE_OK)
+                list.push(mut body, created)
+                put_reach(mut body, origin, key_of)
+                body
+            },
+            Error(why) => place_refused(why),
+        },
+        AskRemove(key) => match place_remove(mut h, class, key) {
+            Ok(take requests) => {
+                for take r in take requests {
+                    list.push(mut out, take r)
+                }
+                place_tag(PLACE_OK)
+            },
+            Error(why) => place_refused(why),
+        },
+        AskList(after, limit) => place_listing(h, class, origin, clone(after), limit, f.scope),
+        AskSeed => place_tag(PLACE_DENIED),
+        AskUnknown => place_tag(PLACE_DENIED),
+    }
+}
+
+// Up to `limit` children in scope after `after`, in ascending PlaceKey order.
+fn place_listing(h: Host, class: ClassId, origin: String, take after: Option[String], limit: u64,
+    scope: List[Bytes]) -> Bytes waits {
+    let mut found: List[PlaceChild] = list.new()
+    let mut from = take after
+    let page: u32 = 256u32
+    while list.len(found) < limit {
+        let children = match place_list(h, class, clone(from), page) {
+            Ok(take children) => take children,
+            Error(why) => return place_refused(why),
+        }
+        let short = list.len(children) < int.widen(page)
+        for child in children {
+            from = Some(string.from(child.place))
+            if list.len(found) < limit && in_scope(child.key, scope) {
+                list.push(mut found, clone(child))
+            }
+        }
+        if short {
+            break
+        }
+    }
+    let mut body = place_tag(PLACE_OK)
+    list.put_word_le(mut body, list.len(found))
+    for child in found {
+        put_place_bytes(mut body, child.key)
+        put_reach(mut body, origin, child.place)
+    }
+    body
+}
+
+// The Front origin of a Hub's class children: the Hub's first Front name, or its listener
+// address when it has none.
+fn front_origin(row: GroupRow) -> String {
+    match row.front {
+        Some(f) if list.len(f.names) > 0u64 => "https://\(f.names[0u64])",
+        _ => "http://\(row.listen)",
+    }
+}
+
+// Applies a relayed `places` request of Hub child `c`: the class is the Hub group's
+// `Places` parameter `param`, and the reply goes back as `PlacesAnswered` with the same
+// number. A child that is not of its group's current incarnation is answered
+// `Unavailable`; the launcher is stopping it.
+fn places_asked(mut h: Host, c: launcher.Child, n: u64, param: String, frame: Bytes, mut out: List[
+    launcher.Request]) waits {
+    let body = match (place_frame(frame), group_row(h, c.group.name)) {
+        (Some(take f), Ok(Some(take row))) if row.incarnation == c.group.incarnation => {
+            let class = ClassId(hub: string.from(c.group.name), param: string.from(param))
+            place_serve(mut h, class, front_origin(row), f, mut out)
+        },
+        _ => place_unavailable(),
+    }
+    list.push(mut out, PlacesAnswered(clone(c), n, take body))
+}
