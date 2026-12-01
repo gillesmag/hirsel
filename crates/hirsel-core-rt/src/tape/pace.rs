@@ -131,6 +131,17 @@ impl Cell {
         AtomicU64::new(Pace::idle(0).0)
     }
 
+    /// Whether `Live::turn` is the plain FIFO event, read on the pace: a
+    /// FIFO tape with slack left has no frame due at this event, and a
+    /// record has nothing to replay. So a poll needs no lock.
+    #[inline]
+    pub(super) fn plain_fifo(&self, generation: u32) -> bool {
+        let pace = self.pace.load(Ordering::Relaxed);
+        (pace >> Pace::GENERATION) as u32 == generation
+            && pace & Pace::FIFO != 0
+            && pace >> Pace::SLACK & Pace::SPAN != 0
+    }
+
     pub(super) fn lock(&self) -> Locked<'_> {
         let mut state = self.state.lock().unwrap();
         let pace = Pace(self.pace.fetch_and(Pace::CLOSE, Ordering::Relaxed));
