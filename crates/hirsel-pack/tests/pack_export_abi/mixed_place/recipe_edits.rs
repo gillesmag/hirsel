@@ -114,10 +114,11 @@ fn run(sources: bool) {
         }
         args
     };
+    // Edit 7 restores edit 0's text, so it is checked against edit 0's oracle.
     let mut references = Vec::new();
-    for edit in 0..8 {
+    for edit in 0..7 {
         let text = match edit {
-            0 | 7 => original.clone(),
+            0 => original.clone(),
             6 => {
                 original.replacen("Ok(x)", "Ok(specialize(x))", 1)
                     + "\nfn specialize[T: send](take x: T) -> T { take x }\n"
@@ -183,7 +184,8 @@ fn run(sources: bool) {
     let mut previous = BTreeMap::new();
     let mut leaves = Vec::new();
     let mut hashes = Vec::new();
-    for (edit, (text, expected_path, clean_reads, recipe)) in references.into_iter().enumerate() {
+    for edit in 0..8 {
+        let (text, expected_path, clean_reads, recipe) = &references[edit % 7];
         let expected = std::fs::read(expected_path).unwrap();
         std::fs::write(fixture.join("main.hirsel"), text).unwrap();
         let output = work.join("dev.mod");
@@ -207,7 +209,7 @@ fn run(sources: bool) {
         );
         let actual = std::fs::read(output).unwrap();
         let digest = hirsel_mod::digest(&actual);
-        let image = PackedImage::open(place_installer(), &recipe, &actual, digest).unwrap();
+        let image = PackedImage::open(place_installer(), recipe, &actual, digest).unwrap();
         let admitted = hirsel_rt_kernel::tasks::clock::monotonic_ns();
         let trace = diagnostic();
         let selection = records(&trace, "hirsel-build-work ")
@@ -305,7 +307,7 @@ fn run(sources: bool) {
             }
             leaves.push((elapsed, changed == actual_reads, emitted));
         }
-        previous = clean_reads;
+        previous = clean_reads.clone();
     }
     drop(client);
     assert!(child.wait().unwrap().success());
