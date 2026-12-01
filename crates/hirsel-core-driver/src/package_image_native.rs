@@ -654,3 +654,159 @@ fn package_l56_a_changed_toolchain_never_opens_an_earlier_image() {
         assert_eq!(both.get(key), Some(files), "image {key}");
     }
 }
+
+/// Each package image in the user cache `cache` under `law`: its image
+/// digest (the root selected in it) and the SHA-256 of every page it holds,
+/// by key.
+fn package_image_digests(law: &PackageLaw, cache: &str) -> serde_json::Value {
+    use sha2::{Digest, Sha256};
+    let hex = |bytes: &[u8]| {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    let images = package_images_in(&law.path(&format!("{cache}/hirsel/images")));
+    let mut out = serde_json::Map::new();
+    for (key, files) in images {
+        let store =
+            crate::store::Store::image(&law.path(&format!("{cache}/hirsel/images/{key}"))).unwrap();
+        let root = store.selection("image-root").unwrap().unwrap().to_string();
+        let pages: serde_json::Map<_, _> = files
+            .iter()
+            .map(|(path, bytes)| (path.display().to_string(), hex(bytes).into()))
+            .collect();
+        out.insert(key, serde_json::json!({ "image": root, "pages": pages }));
+    }
+    serde_json::Value::Object(out)
+}
+
+/// L49. One image key gives equal image bytes on every supported host. Each
+/// host runs this case over one closure, `upper` over `lower` over a foreign
+/// `native` package with an archive for every target, and writes each key's
+/// image digest and page digests to `HIRSEL_L49_DIGESTS`;
+/// `tools/ci/package_image_hosts.py` compares the hosts' files. On one host,
+/// a second checkout of the libraries at another path gives the same keys
+/// and bytes.
+#[test]
+fn package_l49_one_key_gives_equal_bytes_on_every_host() {
+    use crate::code_store::ObjectKind;
+    let law = PackageLaw::new();
+    let mut archives = vec![];
+    for target in [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+    ] {
+        let bytes = format!("!<arch>\n{target}\n");
+        law.write(&format!("native/{target}.a"), &bytes);
+        let pin = ObjectKind::ForeignArchive.hash(bytes.as_bytes());
+        archives.push(format!(
+            r#"ArchiveFile(target: "{target}", file: "{target}.a", sha256: "{pin}")"#
+        ));
+    }
+    law.manifest(
+        "native",
+        "fixture.test/native",
+        "1.0.0",
+        &format!(
+            r#"sources: [("api.hirsel", "api"), ("bridge.hirsel", "bridge")], dependencies: [], foreign: Some([("bridge", Native(symbols: "l49_", archives: [{}]))]),"#,
+            archives.join(", ")
+        ),
+    );
+    law.write(
+        "native/api.hirsel",
+        "pub opaque type Api {}\npub fn ping(f: Foreign[Api]) -> u64 { bridge.ping(f) }\n",
+    );
+    law.write(
+        "native/bridge.hirsel",
+        "pub fn ping(f: Foreign[api.Api]) -> u64\n",
+    );
+    let packed = law.fixture("native", "native.hpkg");
+    let native = format!(
+        r#"("native", Published(package: "fixture.test/native", major: 1, root: "{}", locator: Archive("native.hpkg"), authority: [Foreign]))"#,
+        packed.split_whitespace().last().unwrap()
+    );
+    law.library(
+        "lower",
+        "fixture.test/lower",
+        "1.0.0",
+        "pub fn base() -> u64 { 40u64 }\npub fn ping(f: Foreign[native.api.Api]) -> u64 { native.api.ping(f) }\n",
+        &format!("dependencies: [{native}],"),
+    );
+    law.write(
+        "lower/native.hpkg",
+        std::fs::read(law.path("native.hpkg")).unwrap(),
+    );
+    let packed = law.fixture("lower", "lower.hpkg");
+    let lower = format!(
+        r#"("lower", Published(package: "fixture.test/lower", major: 1, root: "{}", locator: Archive("lower.hpkg"), authority: [Foreign]))"#,
+        packed
+            .lines()
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .last()
+            .unwrap()
+    );
+    law.library(
+        "upper",
+        "fixture.test/upper",
+        "1.0.0",
+        "pub fn answer() -> u64 { lower.base() + 2u64 }\n",
+        &format!("dependencies: [{lower}],"),
+    );
+    for name in ["native", "lower"] {
+        law.write(
+            &format!("upper/{name}.hpkg"),
+            std::fs::read(law.path(&format!("{name}.hpkg"))).unwrap(),
+        );
+    }
+    let packed = law.fixture("upper", "upper.hpkg");
+    let upper = format!(
+        r#"("upper", Published(package: "fixture.test/upper", major: 1, root: "{}", locator: Archive("upper.hpkg"), authority: [Foreign]))"#,
+        packed
+            .lines()
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .last()
+            .unwrap()
+    );
+    law.app(
+        "app",
+        &format!("dependencies: [{upper}, {lower}, {native}],"),
+    );
+    law.write(
+        "app/main.hirsel",
+        "pub fn main() -> Result[(), Exit] { if upper.answer() == 42u64 { Ok(()) } else { Error(Exit(status: 3u8)) } }\n",
+    );
+    for name in ["native", "lower", "upper"] {
+        law.write(
+            &format!("app/{name}.hpkg"),
+            std::fs::read(law.path(&format!("{name}.hpkg"))).unwrap(),
+        );
+    }
+    PackageLaw::pass(law.run(&["check", "app"]));
+    let digests = package_image_digests(&law, "cache");
+    if let Some(path) = std::env::var_os("HIRSEL_L49_DIGESTS") {
+        std::fs::write(path, serde_json::to_vec_pretty(&digests).unwrap()).unwrap();
+    }
+    // The same libraries checked out at another path, at another depth from
+    // the workspace, as on a host with another home directory.
+    let checkout = law.path("elsewhere/deeper/checkout");
+    for package in ["core", "std"] {
+        copy_tree(&law.libraries.join(package), &checkout.join(package));
+    }
+    let mut command = law.command(
+        &["check", "app", "--libraries", checkout.to_str().unwrap()],
+        "packages",
+    );
+    command.env("XDG_CACHE_HOME", law.path("elsewhere/cache"));
+    PackageLaw::pass(PackageLaw::output(command));
+    let elsewhere = package_image_digests(&law, "elsewhere/cache");
+    assert_eq!(
+        elsewhere, digests,
+        "a checkout at another path gave other keys or image bytes"
+    );
+}
