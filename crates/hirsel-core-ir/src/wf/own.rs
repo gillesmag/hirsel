@@ -45,6 +45,9 @@
 //! A `copy`/`move` of a type that needs cleanup from a view-rooted (or tracked
 //! view-derived) place makes the tracked places it writes whole view-derived; their
 //! drop is R3 ([`Own::derive`]). Covering writes, `live` and `dead` clear the bit.
+//! A join place has a bit of its own, which each edge sets from the place it binds
+//! the join to: a drop or a copy through a join reads that bit, not the bits of the
+//! places the join names on other paths.
 
 mod acts;
 
@@ -268,7 +271,7 @@ impl Own<'_> {
                             format!("a{}: drops a view parameter's place", a.0)
                         })?;
                     }
-                    for q in self.reach(a) {
+                    for &q in &self.hits[a.index()] {
                         need(now[self.derived + q] == 0, || {
                             format!(
                                 "a{}: drops a view-derived place {}",

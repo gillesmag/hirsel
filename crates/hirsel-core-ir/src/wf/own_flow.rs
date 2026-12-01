@@ -73,7 +73,9 @@ impl Own<'_> {
     /// some drop reaches are tracked, so a chain through an untracked slot is lost.
     pub(super) fn derive(&self, m: &Module, now: &mut [u8], to: AddressId, from: AddressId) {
         let viewed = self.n.addrs[from.index()].iter().any(|r| self.is_view(r))
-            || self.reach(from).any(|q| now[self.derived + q] != 0);
+            || self.hits[from.index()]
+                .iter()
+                .any(|&q| now[self.derived + q] != 0);
         if viewed {
             let written = if self.routed[to.index()] {
                 &self.j.addrs[to.index()]

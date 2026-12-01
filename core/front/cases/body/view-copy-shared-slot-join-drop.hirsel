@@ -1,0 +1,58 @@
+// Bug (Fank dev/explain, hirsel-lang/html laws put): a slot that held a copy of a view
+// is shared with a later owned temporary that a join may name (a match result, a
+// value built in place or in a temporary). wf::own read the slot's stale view-derived
+// mark at a drop through the join on the paths where the join names another place,
+// so check accepted and emit refused "drops a view-derived place". Hand-derived:
+// "ab" + "cde" is 5 bytes and "ab" + "plain" is 7; shape holds "ab" + "x" (3 bytes),
+// slots holds "cde" then "y", so 3 * 100 + 3 * 10 + 2 = 332.
+// expect: run stream() = 5
+// expect: run plain() = 7
+// expect: run slots() = 332
+type Check = Plain | Stream(String)
+
+type Bind {
+    op: String,
+    check: Check
+}
+
+type Doc {
+    shape: Bytes,
+    slots: List[Bytes]
+}
+
+fn explain(e: Bind) -> u64 {
+    let mut text = string.new()
+    string.push(mut text, e.op)
+    let w = match e.check {
+        Plain => string.from("plain"),
+        Stream(s) => clone(s),
+    }
+    string.push(mut text, w)
+    string.byte_len(text)
+}
+
+fn stream() -> u64 {
+    explain(Bind(op: string.from("ab"), check: Stream(string.from("cde"))))
+}
+
+fn plain() -> u64 {
+    explain(Bind(op: string.from("ab"), check: Plain))
+}
+
+fn dup(raw: Bytes) -> Bytes {
+    let mut out: Bytes = list.new()
+    list.append(mut out, raw)
+    out
+}
+
+fn put(mut doc: Doc, key: String, value: String) {
+    list.append(mut doc.shape, string.as_bytes(key))
+    list.push(mut doc.slots, dup(string.as_bytes(value)))
+}
+
+fn slots() -> u64 {
+    let mut doc = Doc(shape: list.new(), slots: list.new())
+    put(mut doc, "ab", "cde")
+    put(mut doc, "x", "y")
+    list.len(doc.shape) * 100 + list.len(doc.slots[0]) * 10 + list.len(doc.slots)
+}

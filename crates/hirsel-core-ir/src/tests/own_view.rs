@@ -159,3 +159,60 @@ fn f1 = n1 g1 extern
     let err = wf::module(&load("kept", &body(""))).unwrap_err();
     assert!(err.contains("may be dropped already"), "{err}");
 }
+
+/// Bug (6286): a drop through a join read the view-derived bit of every slot the join
+/// names on any path, so a slot sharing its home with an earlier copy of a view
+/// refused the drop of an owned value on the paths where the join is another slot.
+/// The join's own bit is what its edges bound it to: bound to the view's copy, the
+/// drop is still R3; with that slot rewritten by an owned value first, it is not.
+#[test]
+fn a_drop_through_a_join_reads_what_the_join_is_bound_to() {
+    let body = |rewrite: &str| {
+        format!(
+            r#"core v1
+type t0 = resource "p@0/m/Resource" {{ id: u64 }}
+type t1 = own "p@0/m/Holder" {{ resource: t0 }}
+sig g0 = (&view t1, ptr, u64) -> ()
+inst n0 = p@0/m/consume [] []
+fn f0 = n0 g0 {{
+  slot s0 = t1
+  slot s1 = t1
+  addr a0 = v0 : t1
+  addr a1 = v1 : t1
+  addr a2 = s0 : t1
+  addr a3 = s1 : t1
+  addr a4 = v8 : t1
+b0(v0: ptr, v1: ptr, v2: u64):
+  address a0
+  address a1
+  address a2
+  address a3
+  v3: u64 = const 0
+  v4: bool = eq v2, v3
+  v5: u64 = held_size t1
+  live s0
+  copy a2, a0, v5
+  branch v4, b1, b2
+b1:
+{rewrite}  v6: ptr = pointer a2
+  jump b3(v6)
+b2:
+  live s1
+  copy a3, a1, v5
+  v7: ptr = pointer a3
+  jump b3(v7)
+b3(v8: ptr):
+  address a4
+  drop a4 t1
+  return
+}}
+"#
+        )
+    };
+    let error = wf::module(&load("bound", &body(""))).unwrap_err();
+    assert!(
+        error.contains("b3: a4: drops a view-derived place"),
+        "{error}"
+    );
+    wf::module(&load("rewritten", &body("  copy a2, a1, v5\n"))).unwrap();
+}
