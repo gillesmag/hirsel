@@ -463,6 +463,18 @@ fn handshake(d: Destination, keys: List[Bytes], take token: Option[Bytes], withi
             (std.wsock.client(take input, take output, authority, config, d.clock,
                 d.random) ?=> Transport, until)
         },
+        Tls(t) => {
+            let until = within(d.clock, within_ms)
+            let socket = host.connect(t.net, t.address, until) ?=> |e| Transport(Network(e))
+            let mut alpn: List[String] = list.with_capacity(1u64)
+            list.push(mut alpn, "http/1.1")
+            let (take input, take output, _) = tls.connect(t.net, take socket, t.server_name,
+                t.trust, alpn, until) ?=> |e| Transport(Network(e))
+            let mut config: std.wsock.Config = clone(d.socket)
+            config.upgrade_ms = order.min(config.upgrade_ms, within_ms)
+            (std.wsock.client(take input, take output, t.authority, config, d.clock,
+                d.random) ?=> Transport, until)
+        },
         InProcess(dialer) => (std.wsock.local_client(dialer, d.socket, d.clock,
             d.random) ?=> Transport, Never),
     }

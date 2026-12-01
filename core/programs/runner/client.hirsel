@@ -59,7 +59,7 @@ pub type CallError: send = Deadline(u64) | Closed | Protocol(String) | WindowRef
     | LocallyUnknown | Unsettled(Pending) | Decode(std.codec.DecodeError) | Full(Capacity)
     | ConnectDenied | ConnectUnavailable(Option[u16]) | PeerClosed(u16) | Unbound(Option[u16])
     | CallerChanged | SubjectTooLong(u64, u64) | Underfunded(WorkerShortage) | BindingRevoked
-    | Backlog(u64) | SubscriptionEnded(runner.Outcome)
+    | Backlog(u64) | SubscriptionEnded(runner.Outcome) | Tls(TlsFailure)
 
 // A sent recovered transact call whose reply a bound Caller still owes (RUNNER-SPEC §3 "Native
 // call liveness"). `settle` re-sends exactly these bytes at this position.
@@ -338,9 +338,18 @@ pub fn client_at(tasks: Tasks, budget: WorkerBudget, net: Net, clock: Clock, ran
     keys: List[Bytes], socket: std.wsock.Config, address: Addr, authority: Bytes,
     take source: credential.Credential, resume: Option[wire_client.Resume], within_ms: u64) ->
     Result[Client, CallError] waits {
+    client_route(tasks, budget, Tcp(net, address, clone(authority)), clock, random, keys, socket,
+        take source, resume, within_ms)
+}
+
+/// A client over any route (`wire_client.route` reads one from a `ws://` or `wss://` URL).
+/// A TLS refusal of the route's server name or trust is `Tls` with its failure.
+pub fn client_route(tasks: Tasks, budget: WorkerBudget, take route: wire_client.Route, clock: Clock,
+    random: Random, keys: List[Bytes], socket: std.wsock.Config, take source: credential.Credential,
+    resume: Option[wire_client.Resume], within_ms: u64) -> Result[Client, CallError] waits {
     let auth = credential.session(tasks, budget, take source) ?=> Underfunded
-    let d = wire_client.Destination(route: Tcp(net, address, clone(authority)), clock, random,
-        socket: clone(socket), within_ms, idle_ms: socket.idle_ms)
+    let d = wire_client.Destination(route: take route, clock, random, socket: clone(socket),
+        within_ms, idle_ms: socket.idle_ms)
     new_client(tasks, take d, keys, take auth, resume)
 }
 
@@ -372,6 +381,7 @@ fn open_error(take e: wire_client.OpenError, close_code: Option[u16]) -> CallErr
         Transport(_) if close_code == Some(4402u16) => BindingRevoked,
         Transport(Protocol(1013u16)) => ConnectUnavailable(close_code),
         Transport(Http(503u16)) => ConnectUnavailable(None),
+        Transport(Network(Tls(failure))) => Tls(failure),
         Transport(Allocation(cap)) => Full(cap),
         Transport(_) => match close_code {
             Some(code) => PeerClosed(code),

@@ -1,4 +1,50 @@
-pub type Route = Tcp(Net, Addr, Bytes) | InProcess(std.wsock.Dialer)
+/// How a wire client reaches a Place: plain TCP to an address with the Host authority,
+/// TLS to an address (`TlsRoute`), or an in-process dialer.
+pub type Route = Tcp(Net, Addr, Bytes) | Tls(TlsRoute) | InProcess(std.wsock.Dialer)
+
+/// A `wss://` route: TCP to `address`, `tls.connect` under `server_name` and `trust`
+/// (TLS-9), then the hirsel.8 upgrade with `authority` as Host. The `Net` needs Connect
+/// and a Tls rule for the name.
+pub type TlsRoute {
+    net: Net,
+    address: Addr,
+    server_name: String,
+    trust: Trust,
+    authority: Bytes,
+}
+
+/// The route for a `ws://` or `wss://` URL (RFC 6455 section 3): `ws` is Tcp and `wss`
+/// is Tls under the URL's host name and `trust`. The path is empty, `/` or `/hirsel`, the
+/// only wire path. A host name resolves through the `Net`'s Resolve rule by `until`, and the
+/// route keeps its first address; an IP literal needs no lookup.
+pub fn route(n: Net, url: String, trust: Trust, until: Until) -> Result[Route,
+    std.websocket.Error] waits {
+    let peer = std.websocket.endpoint(url)?
+    if peer.target != "/" && peer.target != "/hirsel" {
+        return Error(InvalidUrl)
+    }
+    let ip = match std.net.parse_ip(peer.host) {
+        Ok(ip) => ip,
+        Error(_) => {
+            let mut found: List[Ip] = list.new()
+            match std.net.lookup(n, mut found, peer.host, until) {
+                Ok(()) => found[0u64],
+                Error(NoAddress) => return Error(NoAddress),
+                Error(Network(e)) => return Error(Network(e)),
+            }
+        },
+    }
+    let address = Addr(ip, port: peer.port)
+    let authority: Bytes = clone(string.as_bytes(peer.authority))
+    if peer.secure {
+        let server_name: String = clone(peer.host)
+        let trusted: Trust = clone(trust)
+        Ok(Tls(TlsRoute(net: n, address, server_name: take server_name, trust: take trusted,
+            authority: take authority)))
+    } else {
+        Ok(Tcp(n, address, take authority))
+    }
+}
 
 pub type Destination {
     route: Route,
@@ -17,8 +63,8 @@ pub type OpenError = Transport(std.wsock.Error) | Unbound(Option[u16]) | Fenced 
 // The socket that saw the refusal supplies its generation. Other sockets can
 // already have refreshed it while this one was offline.
 pub fn establish(tasks: Tasks, d: Destination, keys: List[Bytes], mut auth: credential.Session,
-    expired: bool, within_ms: u64, mut mailbox: Option[Mailbox], mut last_close_code: Option[
-    u16], take notes: Option[Receiver[Note]]) -> Result[Conn, OpenError] waits {
+    expired: bool, within_ms: u64, mut mailbox: Option[Mailbox], mut last_close_code: Option[u16],
+    take notes: Option[Receiver[Note]]) -> Result[Conn, OpenError] waits {
     if credential.fenced(auth) {
         return Error(Fenced)
     }
@@ -56,8 +102,8 @@ pub fn establish(tasks: Tasks, d: Destination, keys: List[Bytes], mut auth: cred
                     InProcess(_) => NO_IDLE_MS,
                     _ => d.idle_ms,
                 }
-                return Ok(conn_over(tasks, take opened, d.clock, interval, true,
-                    mut mailbox, take notes) ?=> Transport)
+                return Ok(conn_over(tasks, take opened, d.clock, interval, true, mut mailbox,
+                    take notes) ?=> Transport)
             },
         }
     }

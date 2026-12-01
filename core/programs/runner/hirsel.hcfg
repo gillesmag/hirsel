@@ -244,6 +244,9 @@ pkg_v1.Package(
             Env(["HIRSEL_TEST_SIM_SEED"]),
             Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
             Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+            // The CA client_calls_over_tls_route draws from provide.random(6455), the PEM
+            // std's websocket_over_tls pins.
+            Net(Tls("wire.test,other.test 0-65535 Roots=sha256:53906a94010232965ca60d2a9d442f91dd1e70eab302bc5099f527e0db425d85")),
             Dir("."),
         ],
         runs: [

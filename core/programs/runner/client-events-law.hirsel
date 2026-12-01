@@ -846,3 +846,147 @@ fn started_calls_are_bounded(clock: Clock, random: Random, tasks: Tasks, net: Ne
     result.unwrap(task.join(take peer))
     Ok(())
 }
+
+type TlsPeer: send {
+    listener: Listener,
+    clock: Clock,
+    roots: Sender[Bytes],
+}
+
+// A TLS server for wire.test in front of a hirsel.8 peer. Its CA draws from
+// provide.random(6455) exactly as std's websocket_over_tls does, so its PEM is that law's,
+// whose SHA-256 the runner test grant's Tls rule pins. The roots go back on `roots`. A
+// connection whose handshake or upgrade fails is dropped; the first that upgrades gets a
+// Welcome with one call's credit and the Call's own argument back.
+fn tls_peer(take job: TlsPeer) waits {
+    let mut server = take job
+    let v = provide.random(6455u64)
+    let mut ca_public: Bytes = list.with_capacity(65u64)
+    let ca_key = result.unwrap(secret.sign_key(P256, v, "sign(p256)", mut ca_public))
+    let issuer = std.x509_build.Issuer(key: take ca_key, public: take ca_public,
+        common_name: string.from("wss law CA"))
+    let mut ca: Bytes = list.new()
+    result.unwrap(std.x509_build.ca_p256(mut ca, issuer, v, 1u64, option.unwrap(
+        std.time.from_unix_ms(0u64)), option.unwrap(std.time.from_unix_ms(4102444800000u64))))
+    let mut roots: Bytes = list.new()
+    result.unwrap(std.pem.write(mut roots, Certificate, ca, 65536u64))
+    let mut public: Bytes = list.with_capacity(65u64)
+    let key = result.unwrap(secret.sign_key(P256, v, "tls_serve sign(p256)", mut public))
+    let mut sans: List[std.x509_build.San] = list.new()
+    list.push(mut sans, Dns(string.from("wire.test")))
+    let mut leaf: Bytes = list.new()
+    result.unwrap(std.x509_build.leaf_p256(mut leaf, issuer, v, public, 2u64, string.from(
+        "wire.test"), sans, option.unwrap(std.time.from_unix_ms(0u64)), option.unwrap(
+        std.time.from_unix_ms(4102444800000u64))))
+    let mut chain: List[Bytes] = list.new()
+    list.push(mut chain, take leaf)
+    result.unwrap(channel.send(server.roots, take roots))
+    let config = std.wsock.defaults(std.http_origin.native_origin())
+    let pool = result.unwrap(std.wsock.pending(config))
+    let none: List[String] = list.new()
+    loop {
+        let (take socket, _) = result.unwrap(host.accept(mut server.listener, Never))
+        let until = tls_until(server.clock, 5000u64)
+        let Ok(take hello) = tls.hello(take socket, until) else {
+            continue
+        }
+        let Ok((take tls_reader, take tls_writer, _)) = tls.accept(take hello, chain, key, none,
+            until) else {
+            continue
+        }
+        let mut reader = take tls_reader
+        let mut writer = take tls_writer
+        let mut input: Bytes = list.with_capacity(std.http1.HEAD_MAX)
+        let mut response: Option[Bytes] = None
+        loop {
+            match std.websocket.server(input) {
+                Upgraded(_, take out) => {
+                    response = Some(take out)
+                    break
+                },
+                Waiting => {
+                    let max = list.capacity(input)
+                    match host.recv_bounded(mut reader, mut input, max, until) {
+                        Ok(0u64) => break,
+                        Ok(_) => (),
+                        Error(_) => break,
+                    }
+                },
+                Refused(_) => break,
+            }
+        }
+        let Some(head) = response else {
+            continue
+        }
+        result.unwrap(std.wsock_site.send_response(mut writer, head, b"", until))
+        let slot = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
+        let std.wsock.Upgraded(reader: take sr, writer: take sw, pending: take opening, ..) =
+            std.wsock.local_upgrade(Stream(take reader), Stream(take writer), take slot, config,
+            server.clock)
+        let mut r = take sr
+        let mut w = take sw
+        let mut out = result.unwrap(std.wsock.outbound(Server, config, None))
+        let Hello(..) = result.unwrap(wire_client.receive(mut r, mut w, mut out, server.clock,
+            Never)) else {
+            fail("expected Hello over TLS")
+        }
+        std.wsock.hello_accepted(take opening)
+        let grant = runner.CallCredit(calls: 1u64, byte_count: 4096u64, share_calls: 1u32,
+            share_bytes: 4096u64)
+        event_client_send(mut w, mut out, server.clock, Welcome(store.Caller(issuer: 2u8,
+            subject: b"tls"), 1u64, grant, 65536u32, 65536u64, b"", "tls", 1048576u64, 1u64,
+            10000u64))
+        event_client_send(mut w, mut out, server.clock, Placed(Ready(0u32)))
+        loop {
+            match result.unwrap(wire_client.receive(mut r, mut w, mut out, server.clock, Never)) {
+                Call(items, _) => {
+                    let item = view items[0u64]
+                    let mut done: List[runner.Done] = list.new()
+                    list.push(mut done, runner.Done(stream: item.stream, p: item.p,
+                        outcome: Returned(clone(item.arg))))
+                    event_client_send(mut w, mut out, server.clock, Batch(1u64, list.new(),
+                        take done, list.new()))
+                    return
+                },
+                _ => (),
+            }
+        }
+    }
+}
+
+fn tls_until(c: Clock, ms: u64) -> Until {
+    At(c, std.clock.deadline_after_ms(host.mono_ns(c), ms))
+}
+
+/// bug: a client cannot reach a Place behind TLS (`wss://`), or accepts a certificate that does not name the server it asked for.
+/// oracle: TLS-9 and RFC 6455 §4.1: a Tls route is `tls.connect` then the hirsel.8 upgrade on its halves. Against a TLS server whose leaf names only wire.test, the route under other.test is refused `Tls(Certificate(NameMismatch))` (the test's Tls rule admits both names, so the refusal is the certificate's); under wire.test the client completes Hello and one call, which returns its own argument 5.
+@test
+fn client_calls_over_tls_route(clock: Clock, random: Random, tasks: Tasks, net: Net) -> Result[(),
+    ()] waits {
+    let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 2u16))
+    let (roots_out, roots_in): (Sender[Bytes], Receiver[Bytes]) = channel.new(1u64)
+    let peer = task.spawn(tasks, bytes 2097152u64, TlsPeer(listener: take listener, clock,
+        roots: roots_out), tls_peer)
+    let roots = result.unwrap(channel.receive(roots_in))
+    let (entry, keys) = start_entry()
+    let socket = std.wsock.defaults(std.http_origin.native_origin())
+    let wrong_roots: Bytes = clone(roots)
+    let wrong: wire_client.Route = Tls(wire_client.TlsRoute(net, address, server_name: string.from(
+        "other.test"), trust: Roots(take wrong_roots), authority: b"other.test"))
+    match client_route(tasks, worker_cost(SocketWorkers), take wrong, clock, random, keys, socket,
+        Anonymous, None, 5000u64) {
+        Error(Tls(Certificate(NameMismatch))) => (),
+        _ => fail("a certificate for another name was not refused as a name mismatch"),
+    }
+    let right: wire_client.Route = Tls(wire_client.TlsRoute(net, address, server_name: string.from(
+        "wire.test"), trust: Roots(take roots), authority: b"wire.test"))
+    let mut c = result.unwrap(client_route(tasks, worker_cost(SocketWorkers), take right, clock,
+        random, keys, socket, Anonymous, None, 5000u64))
+    match call(mut c, entry, 5u8, 5000u32) {
+        Ok(Replied(answer: Returned(5u8), ..)) => (),
+        _ => fail("the call over the Tls route did not return its own argument"),
+    }
+    close(take c)
+    result.unwrap(task.join(take peer))
+    Ok(())
+}
