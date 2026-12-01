@@ -1,25 +1,22 @@
 // Groups of 256 keep the logical bucket number and row number stable as the
 // table grows. A candidate shares its parent's untouched radix nodes.
+// Each row keeps the bits of its key hash that an index of this width can
+// select a bucket with, so linking a row or splitting a bucket reads no page.
 type RowGroup[I: plain + shareable + send]: shareable + send {
     buckets: Inline[I, 256],
     links: Inline[I, 256],
     row_leaves: Inline[I, 256],
     slots: Inline[u16, 256],
-    marks: Inline[u16, 256]
-}
-
-// The first row's ordinal survives growth above a leaf. A free binding uses
-// its second word as the next number in the bank's leaf free list.
-type Binding: key {
-    first: u64,
-    stamp_or_next: u64
+    hashes: Inline[I, 256]
 }
 
 // A structural edit copies bindings in groups of 32.
 const LEAF_GROUP: u64 = 32
 
+// A bound leaf records its stamp. A free number records the next number in
+// the bank's leaf free list.
 type LeafGroup: shareable + send {
-    leaves: List[Binding],
+    leaves: List[u64],
     collections: Inline[u32, 32]
 }
 
@@ -37,19 +34,19 @@ type BlockBank[I: plain + shareable + send]: shareable + send {
 
 fn row_group[I: plain + shareable + send](zero: I) -> RowGroup[I] {
     RowGroup(buckets: [zero; 256], links: [zero; 256], row_leaves: [zero; 256], slots: [0; 256],
-        marks: [0; 256])
+        hashes: [zero; 256])
 }
 
 fn leaf_group() -> LeafGroup {
-    let mut leaves: List[Binding] = list.with_capacity(LEAF_GROUP)
+    let mut leaves: List[u64] = list.with_capacity(LEAF_GROUP)
     for _i in 0u64 .. LEAF_GROUP {
-        list.push(mut leaves, Binding(first: 0, stamp_or_next: 0))
+        list.push(mut leaves, 0)
     }
     LeafGroup(leaves: take leaves, collections: [0; 32])
 }
 
 fn leaf_group_bytes() -> u64 {
-    option.unwrap(charge.counted(bytes[LeafGroup])) + option.unwrap(charge.seq(bytes[Binding],
+    option.unwrap(charge.counted(bytes[LeafGroup])) + option.unwrap(charge.seq(bytes[u64],
         LEAF_GROUP))
 }
 
@@ -73,20 +70,17 @@ fn new_block_bank[I: plain + shareable + send](_zero: I) -> BlockBank[I] {
         leaf_count: 0, free_row: 0, free_leaf: 0, next_row: 1, mask: 0, introduced: 0)
 }
 
-fn binding_at[I: plain + shareable + send](bank: BlockBank[I], n: u64) -> (u64, u64) {
-    let group = directory_blocks.get(bank.leaves, n / LEAF_GROUP)
-    let leaf = group.leaves[n % LEAF_GROUP]
-    (leaf.first, leaf.stamp_or_next)
+fn leaf_stamp[I: plain + shareable + send](bank: BlockBank[I], n: u64) -> u64 {
+    directory_blocks.get(bank.leaves, n / LEAF_GROUP).leaves[n % LEAF_GROUP]
 }
 
 fn bind_block_leaf[I: plain + shareable + send](mut bank: BlockBank[I], n: u64, collection: u32,
-    leaf: Arc[page_layout.Page], first: u64) {
+    leaf: Arc[page_layout.Page]) {
     if n / LEAF_GROUP == directory_blocks.count(bank.leaves) {
         directory_blocks.push(mut bank.leaves, leaf_group())
     }
     directory_blocks.edit(mut bank.leaves, n / LEAF_GROUP, scoped fn(mut group: LeafGroup) {
-        group.leaves[n % LEAF_GROUP] = Binding(first: first, stamp_or_next: page_layout.stamp(
-            page_layout.image_of(leaf)))
+        group.leaves[n % LEAF_GROUP] = page_layout.stamp(page_layout.image_of(leaf))
         group.collections[n % LEAF_GROUP] = collection
     })
 }
@@ -119,7 +113,7 @@ fn link_block_row[I: plain + shareable + send](mut bank: BlockBank[I], row: u64,
         group.links[i % SLOT_GROUP] = next
         group.row_leaves[i % SLOT_GROUP] = encode(leaf_number + 1)
         group.slots[i % SLOT_GROUP] = int.truncate(slot)
-        group.marks[i % SLOT_GROUP] = fingerprint(hash)
+        group.hashes[i % SLOT_GROUP] = encode(hash)
     })
     bank.row_count += 1
 }
@@ -134,9 +128,9 @@ fn build_blocks[I: plain + shareable + send](root: Arc[page_layout.Page], shape:
     directory_blocks.raise(mut bank.leaves, leaf_height(capacity))
     bank.mask = int.next_power_of_two(capacity) - 1
     let mut stack: List[WalkFrame] = list.with_capacity(WALK_FRAMES)
-    walk_leaves(root, mut stack, scoped fn(leaf, collection, _route, first) {
+    walk_leaves(root, mut stack, scoped fn(leaf, collection, _route, _first) {
         let n = bank.leaf_count
-        bind_block_leaf(mut bank, n, collection, leaf, first)
+        bind_block_leaf(mut bank, n, collection, leaf)
         bank.leaf_count += 1
         let image = page_layout.image_of(leaf)
         let mut slot = page_layout.count(image)
@@ -156,20 +150,20 @@ fn build_blocks[I: plain + shareable + send](root: Arc[page_layout.Page], shape:
 }
 
 fn block_value[I: plain + shareable + send](bank: BlockBank[I], root: Arc[page_layout.Page],
-    collection: u32, key: Bytes, hash: u64, decode: fn(I) -> u64) -> Option[(View[Arc[
-    page_layout.Page]], u64, Location)] in root {
+    collection: u32, key: Bytes, hash: u64, encode: fn(u64) -> I, decode: fn(I) -> u64) -> Option[(
+    View[Arc[page_layout.Page]], u64, Location)] in root {
     let bucket = block_bucket(bank, hash)
-    let mark = fingerprint(hash)
+    let mark = decode(encode(hash))
     let mut row = first_row(bank, bucket, decode)
     while row != 0 {
         let at = row - 1
         let group = directory_blocks.get(bank.rows, at / SLOT_GROUP)
         let i = at % SLOT_GROUP
-        if group.marks[i] == mark {
+        if decode(group.hashes[i]) == mark {
             let n = decode(group.row_leaves[i]) - 1
             let leaves = directory_blocks.get(bank.leaves, n / LEAF_GROUP)
             if leaves.collections[n % LEAF_GROUP] == collection {
-                let stamp = leaves.leaves[n % LEAF_GROUP].stamp_or_next
+                let stamp = leaves.leaves[n % LEAF_GROUP]
                 let slot: u64 = int.widen(group.slots[i])
                 if let Some(found) = check_slot(root, key, slot, stamp) {
                     return Some(found)

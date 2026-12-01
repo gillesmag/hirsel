@@ -388,8 +388,8 @@ pub fn lookup_hashed(bank: Bank, root: Arc[page_layout.Page], collection: u32, k
     match bank {
         EmptyBank => None,
         NarrowBank(columns) => narrow_value(columns, root, collection, key, hash),
-        NarrowBlocks(b) => block_value(b, root, collection, key, hash, widen_index),
-        WideBlocks(b) => block_value(b, root, collection, key, hash, wide_index),
+        NarrowBlocks(b) => block_value(b, root, collection, key, hash, narrow_index, widen_index),
+        WideBlocks(b) => block_value(b, root, collection, key, hash, wide_index, wide_index),
     }
 }
 

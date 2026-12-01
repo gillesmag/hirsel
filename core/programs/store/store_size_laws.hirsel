@@ -825,6 +825,76 @@ fn structural_insert_bank_work(c: Clock) -> Result[(), Error] waits {
     Ok(())
 }
 
+/// bug: linking or rehashing a directory row reads a leaf the commit did not change, found by
+/// searching the collection tree, so one commit that splits many leaves costs rows × leaves.
+/// oracle: the commit's work depends on the rows in the leaves it changes, not on the table size.
+@test
+fn structural_commit_bank_work_excludes_unchanged_leaves(c: Clock) -> Result[(), Error] waits {
+    let mut db = raw_test_db(c, 268435456)
+    // 409,600 even keys, appended in 40 commits.
+    for batch in 0u64 .. 40 {
+        let seeded = execute(mut db, 0, 20, None, scoped fn(mut tx: Tx) -> Result[(), Error] {
+            for i in batch * 10240 .. (batch + 1) * 10240 {
+                put_bytes(mut tx, 1, types.key_word(i * 2), types.key_word(i + 1))?
+            }
+            Ok(())
+        })?
+        if let Committed(_) = seeded {} else {
+            return Error(Missing("directory seed"))
+        }
+    }
+    // One commit interleaves 2,048 odd keys with the first 2,048 rows. It splits
+    // every leaf it enters, grows the bucket array by eight groups, and moves
+    // every later leaf 2,048 ranks to the right. It changes the 4,096 rows of
+    // those leaves and at most one further leaf of 256 rows. Each changed row
+    // may take sixteen walks from the root, and a walk visits at most four
+    // levels with eight probes of eight key bytes each: 4,352 × 16 × 256 steps.
+    // Finding one unchanged leaf by search visits half of the table's leaves.
+    let owned = take db
+    let measured = bound steps 17825792 {
+        let mut active = take owned
+        let outcome = execute(mut active, 0, 20, None, scoped fn(mut tx: Tx) -> Result[(), Error] {
+            for i in 0u64 .. 2048 {
+                put_bytes(mut tx, 1, types.key_word(i * 2 + 1), types.key_word(i + 7))?
+            }
+            Ok(())
+        })
+        let committed = if let Ok(Committed(_)) = outcome {
+            true
+        } else {
+            false
+        }
+        (take active, committed)
+    }
+    let Ok((take loaded, committed)) = take measured else {
+        return Error(Missing("a commit of 2,048 rows exceeded the directory work bound"))
+    }
+    if !committed {
+        return Error(Missing("structural commit refused within the directory work bound"))
+    }
+    let h = pages.holder_heads(loaded.holders)[0u64]
+    let root = option.unwrap(page_layout.collection_child(h.roots.collections.root,
+        failure_result_from_rep(catalog.prefix(1))?))
+    // Every inserted row, its even neighbours, and rows of unchanged leaves
+    // across the table resolve through the patched bank.
+    for i in 0u64 .. 4096 {
+        let (key, expected) = if i < 2048 {
+            (i * 2 + 1, i + 7)
+        } else {
+            let even = (i - 2048) * 200
+            (even * 2, even + 1)
+        }
+        let Some((leaf, slot, _)) = head_directory.lookup(h.bank, root, 1, types.key_word(key)) else {
+            return Error(Missing("row missing from the patched directory"))
+        }
+        let value = types.key_word(expected)
+        if page_layout.value_at(leaf, slot) != Some(view value) {
+            return Error(Missing("patched directory row value"))
+        }
+    }
+    Ok(())
+}
+
 /// bug: separately spawned writers can be granted less than the workers and buffers they start.
 /// oracle: STORE-SPEC §1.1 lifetime terms plus the largest phase, at the one-MiB resident floor.
 @test
