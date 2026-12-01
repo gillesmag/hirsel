@@ -236,5 +236,5 @@ fn directory_residency_event(db: Db, head: u64, stamp: u64) -> Result[Publicatio
         return Ok(Publication(followed: None))
     }
     failure_result_from_rep(types.capacity(prepare_publication(db, 0, head, pages.holder_heads(
-        db.holders)[0].roots, stamp)))
+        db.holders)[0].at, pages.holder_heads(db.holders)[0].roots, stamp)))
 }

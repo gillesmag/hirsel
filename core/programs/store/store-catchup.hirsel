@@ -64,12 +64,13 @@ pub fn catch_up_export(d: Dir, mut source: Preparation, mut staged: StagedMigrat
             after: take after_val))
     }
     if list.len(deferred) != 0 {
-        let before_snap = Snapshot(domain: 0, lease: None, store: id, open: stamp.opened,
-            branch: 0u32, head: base.head, roots: pages.share_roots(before),
+        let before_snap = Snapshot(domain: 0, clock: None, lease: None, store: id,
+            open: stamp.opened, branch: 0u32, head: base.head, roots: pages.share_roots(before),
             watermark: pages.holder_next_node(source.db.holders) + 1, bases: pages.no_tail_bases())
-        let after_snap = Snapshot(domain: 0, lease: None, store: id, open: stamp.opened,
-            branch: 0u32, head: stamp.head, roots: pages.share_roots(replayed.state.tips[0].roots),
-            watermark: replayed.next_node + 1, bases: pages.no_tail_bases())
+        let after_snap = Snapshot(domain: 0, clock: None, lease: None, store: id,
+            open: stamp.opened, branch: 0u32, head: stamp.head, roots: pages.share_roots(
+            replayed.state.tips[0].roots), watermark: replayed.next_node + 1,
+            bases: pages.no_tail_bases())
         let tiered_rows = catch_up_tiered_diffs(source.dir, id, pager.pin_partition(
             source.db.pager), before_snap, after_snap, deferred)?
         for take item in take tiered_rows {

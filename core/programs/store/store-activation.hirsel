@@ -57,7 +57,7 @@ pub fn check_current_rewrites(db: Db, staged: StagedMigration) -> Result[(), Err
 /// the install's counterpart of `staged_snapshot` on the export side.
 pub fn staged_install_snapshot(db: Db, staged: StagedMigration) -> Snapshot {
     snapshot_from(db, 0u64, pages.holder_heads(db.holders)[0].head, staged.plan.schema.roots,
-        int.saturating_add(staged.plan.schema.next_node, 1))
+        int.saturating_add(staged.plan.schema.next_node, 1), None)
 }
 
 pub fn stage_rewrite[K, V](mut staged: StagedMigration, t: Table[K, V], k: K, v: V) -> Result[(),
@@ -322,7 +322,7 @@ fn publish_schema_plan_binding(mut db: Db, take staged: SchemaPlan, activation: 
         minimum_fence
     }
     let publication = failure_result_from_rep(types.capacity(prepare_publication(db, 0,
-        replacement.head, replacement.roots, ids)))?
+        replacement.head, replacement.at, replacement.roots, ids)))?
     // Stamps stay consumed on refusal. Table ids publish with the roots.
     pages.set_next_node(mut db.holders, ids)
     indexes.install_bindings(mut db.indexes, take bindings)

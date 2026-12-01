@@ -211,8 +211,9 @@ fn layout_answers(mut db: Db) -> LayoutAnswers waits {
         Unbounded, Unbounded)))
     let indexed = collect_layout_rows(result.unwrap(find(result.unwrap(reader(db, 0u64)), at, ix,
         Included(1), Included(2))))
-    let empty = Snapshot(domain: 0, lease: None, store: at.store, open: at.open, branch: at.branch,
-        head: 0, roots: pages.empty_roots(), watermark: 1, bases: pages.no_tail_bases())
+    let empty = Snapshot(domain: 0, clock: None, lease: None, store: at.store, open: at.open,
+        branch: at.branch, head: 0, roots: pages.empty_roots(), watermark: 1,
+        bases: pages.no_tail_bases())
     let Changes(rows: take delta, ..) = result.unwrap(changes(result.unwrap(reader(db, 0u64)),
         empty, at))
     let account = accounts(db)

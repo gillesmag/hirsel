@@ -170,11 +170,12 @@ fn test_f4_superseded_redefinition_and_tiered_catchup_diff(d: Dir, c: Clock, r: 
         if !saw_rows {
             fail("F4 case B1: catch-up diff must continue past and defer Tiered table")
         }
-        let before_snap = Snapshot(domain: 0, lease: None, store: id, open: new_stamp.opened,
-            branch: 0u32, head: child.stamp.head, roots: pages.share_roots(before),
-            watermark: pages.holder_next_node(child.db.holders) + 1, bases: pages.no_tail_bases())
-        let after_snap = Snapshot(domain: 0, lease: None, store: id, open: new_stamp.opened,
-            branch: 0u32, head: new_stamp.head, roots: pages.share_roots(
+        let before_snap = Snapshot(domain: 0, clock: None, lease: None, store: id,
+            open: new_stamp.opened, branch: 0u32, head: child.stamp.head, roots: pages.share_roots(
+            before), watermark: pages.holder_next_node(child.db.holders) + 1,
+            bases: pages.no_tail_bases())
+        let after_snap = Snapshot(domain: 0, clock: None, lease: None, store: id,
+            open: new_stamp.opened, branch: 0u32, head: new_stamp.head, roots: pages.share_roots(
             replayed.state.tips[0].roots), watermark: replayed.next_node + 1,
             bases: pages.no_tail_bases())
         let diffs = catch_up_tiered_diffs(exported.dir, id, pager.pin_partition(child.db.pager),

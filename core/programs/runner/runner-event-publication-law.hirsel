@@ -171,7 +171,7 @@ fn board_socket_trial(d: Dir, clock: Clock, random: Random, tasks: Tasks, poison
         placing_at(code.describe(board_place), 1048576u64)), staging: 1048576u64, h: arc.new(
         store.copy_env(handles)), read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(
         store.snapshot(db)), from: take inbox, rounds: take rounds, ready: take ready,
-        generations: None), publish)
+        generations: None, waker: None), publish)
     if let Ok(None) = channel.receive(started) {} else {
         return Error("publisher startup")
     }
@@ -465,7 +465,8 @@ fn witness_trial(tasks: Tasks, out: Stdout) -> WitnessRows waits {
     let publishing = task.spawn(tasks, bytes 8388608u64, Publish(registration: LocalRegistration(
         placing_at(place, HTTP_LAW_PLACE_BYTES)), staging: 1048576u64, h: arc.share(handles),
         read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(store.snapshot(db)),
-        from: take waiting, rounds: take rounds, ready: take ready, generations: None), publish)
+        from: take waiting, rounds: take rounds, ready: take ready, generations: None, waker: None),
+        publish)
     if let Ok(None) = channel.receive(started) {} else {
         fail("witness publisher startup")
     }

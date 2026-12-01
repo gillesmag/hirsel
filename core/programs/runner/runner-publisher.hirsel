@@ -7,14 +7,15 @@ type Publish[G: send, H: shareable + inert + send]: send {
     from: PublisherInbox,
     rounds: RoundRegister,
     ready: Sender[Option[RegisterError]],
-    generations: Option[PublisherGenerations[G, H]]
+    generations: Option[PublisherGenerations[G, H]],
+    waker: Option[ClockWaker]
 }
 
 // The publisher binds its query selectors before it reports readiness to the head.
 fn publish[G: send, H: shareable + inert + send](take p: Publish[G, H]) -> () waits {
     let Publish(registration: take source, staging: staging, h: take h,
         read_handle: take read_handle, base: take base, from: take from, rounds: take rounds,
-        ready: take ready, generations: take generations, ..) = take p
+        ready: take ready, generations: take generations, waker: take waker) = take p
     let mut r = match task_registry(take source) {
         Ok(take x) => take x,
         Error(take e) => {
@@ -30,31 +31,31 @@ fn publish[G: send, H: shareable + inert + send](take p: Publish[G, H]) -> () wa
         return
     }
     publisher_of(take r, take h, take read_handle, take base, take from, take rounds, staging,
-        take generations)
+        take generations, take waker)
 }
 
 fn publisher[G: send, H: shareable + inert + send](take r: Registry[G, H], take h: Arc[H],
     take read_handle: store.Reader, take base: PublisherBase, take from: PublisherInbox,
     take register: RoundRegister, staging: u64) -> () waits {
     publisher_of(take r, take h, take read_handle, take base, take from, take register, staging,
-        None)
+        None, None)
 }
 
 fn publisher_of[G: send, H: shareable + inert + send](take r: Registry[G, H], take h: Arc[H],
     take read_handle: store.Reader, take base: PublisherBase, take from: PublisherInbox,
     take register: RoundRegister, staging: u64, take generations: Option[PublisherGenerations[G,
-    H]]) -> () waits {
+    H]], take waker: Option[ClockWaker]) -> () waits {
     match take from {
         EventInbox(take events) => {
             let topics = publication_topics(r, staging)
             run_publisher(take r, take h, take read_handle, take base, take events, take register,
                 staging, take topics, event_join, event_unsubscribe, event_left, event_forget,
-                event_settle, publish_event_boundary, take generations)
+                event_settle, publish_event_boundary, take generations, take waker)
         },
         PlainInbox(take plain) => {
             run_publisher(take r, take h, take read_handle, take base, take plain, take register,
                 staging, (), plain_join, plain_unsubscribe, plain_left, plain_forget, plain_settle,
-                no_event_release, take generations)
+                no_event_release, take generations, take waker)
         },
     }
 }
@@ -68,7 +69,7 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
     settle_round: fn(mut T, mut Board[G, H], mut List[Joiner], mut List[Replies], take List[Owe],
     u64), release: fn(mut T, mut Board[G, H], mut List[Joiner], mut List[Replies], mut List[Option[
     RelayTell]], mut RoundRegister, take E, u64) -> u64 waits, take generations: Option[
-    PublisherGenerations[G, H]]) waits {
+    PublisherGenerations[G, H]], take waker: Option[ClockWaker]) waits {
     let mut mode = take selected
     let mut at = published_version(base)
     let mut b = Board(r: take r, h: take h, read_handle: take read_handle, reads: publisher_reads(),
@@ -84,7 +85,10 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
     // A message taken while coalescing Releases, handled next in inbox order.
     let mut held: Option[PublisherMessage[E]] = None
     let mut staged: Option[StagedRound] = None
+    let mut alarm: Option[ArmedTimer] = None
     loop {
+        let armed = replace(mut alarm, None)
+        alarm = arm_clock_wake(waker, b.subs, b.base, take armed)
         let got = match replace(mut held, None) {
             Some(take x) => take x,
             None => match channel.receive(from) {
@@ -340,6 +344,56 @@ fn publisher_base(db: store.Db, images: bool) -> PublisherBase {
     }
 }
 
+// The least clock read at or above `floor` in the route tree: clock keys lie above every
+// table's keys, so the first route from `floor` on is one.
+fn first_clock_read(root: Option[Box[Route]], floor: Bytes) -> Option[u64] {
+    let Some(node) = view root else {
+        return None
+    }
+    let low: View[Bytes] = node.key.low
+    if low < floor {
+        return first_clock_read(node.right, floor)
+    }
+    match first_clock_read(node.left, floor) {
+        Some(found) => Some(found),
+        None => store.clock_key_time(low),
+    }
+}
+
+// One wall alarm for the earliest instant after the published commit time at which a view's
+// `store.is_due` answer changes. It wakes the head, whose tick commit moves the time (§4 "Clock
+// reads"). The alarm stays as it is while that instant does.
+fn arm_clock_wake(waker: Option[ClockWaker], subs: Subscriptions, base: PublisherBase,
+    take prior: Option[ArmedTimer]) -> Option[ArmedTimer] waits {
+    let Some(wake) = view waker else {
+        return take prior
+    }
+    let due = match view base {
+        RowsAt(image) => match store.commit_time(image) {
+            Some(now) if now != ROUND_HALTED => first_clock_read(subs.root, store.clock_key(now +
+                1)),
+            _ => None,
+        },
+        VersionAt(_) => None,
+    }
+    let unchanged = match (view prior, due) {
+        (Some(armed), Some(at)) => armed.at == at,
+        (None, None) => true,
+        _ => false,
+    }
+    if unchanged {
+        return take prior
+    }
+    if let Some(ArmedTimer(at: _, task_handle: take running)) = take prior {
+        let _ = task.cancel_join(take running)
+    }
+    match due {
+        Some(at) => Some(ArmedTimer(at: at, task_handle: std.clock.wall_alarm(wake.tasks,
+            wake.clock, at, wake.to, ClockWake(at)))),
+        None => None,
+    }
+}
+
 fn published_version(base: PublisherBase) -> u64 {
     match base {
         RowsAt(image) => store.version(image),
@@ -361,4 +415,49 @@ fn durable_release(take base: PublisherBase, take answers: List[CallAnswer]) -> 
         VersionAt(_) => None
     }
     Release(version: Some(version), snapshot: take snapshot, answers: take answers)
+}
+
+// The publisher's way to wake its head at a wall time: one alarm at the earliest instant a
+// live view's `store.is_due` answer changes (§4 "Clock reads").
+type ClockWaker: send {
+    tasks: Tasks,
+    clock: Clock,
+    to: Sender[HeadInput]
+}
+
+fn clock_waker(tasks: Tasks, owned: store.Db, take wake_to: Option[Sender[HeadInput]]) -> Option[
+    ClockWaker] {
+    let Some(take to) = take wake_to else {
+        return None
+    }
+    Some(ClockWaker(tasks: tasks, clock: store.claim_clock(owned), to: take to))
+}
+
+fn start_publisher[G: send, H: shareable + inert + send](owned: store.Db, images: bool,
+    take source: TaskRegistry[G, H], n_place: u64, take shared: Arc[H], take mail: Mailbox,
+    tasks: Tasks, n_publisher: u64, take generations: Option[PublisherGenerations[G, H]],
+    take wake_to: Option[Sender[HeadInput]]) -> Result[(PublisherPost, Task[()]), OpenError] waits {
+    let Mailbox(to: take out, from: take from, rounds: take rounds) = take mail
+    let (ready, readied): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
+        channel.new(1u64)
+    let p = Publish(registration: take source, staging: n_publisher / 2u64, h: take shared,
+        read_handle: (store.reader(owned, store.VALUE_LIMIT + 1048576u64) ?=> Store),
+        base: publisher_base(owned, images), from: take from, rounds: take rounds,
+        ready: take ready, generations: take generations, waker: clock_waker(tasks, owned,
+        take wake_to))
+    let funded = publisher_bytes(n_place, n_publisher) ?=> |e| Place(Full(e))
+    let publishing = task.spawn(tasks, bytes funded, take p, publish)
+    match channel.receive(readied) {
+        Ok(None) => (),
+        Ok(Some(take e)) => {
+            let _ = task.join(take publishing)
+            return Error(Place(take e))
+        },
+        // The task ended without a word: its own allowance could not hold `place`.
+        Error(_) => {
+            let _ = task.join(take publishing)
+            return Error(Place(Full(Capacity(requested: funded, available: 0u64))))
+        },
+    }
+    Ok((take out, take publishing))
 }

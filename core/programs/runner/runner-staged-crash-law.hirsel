@@ -151,7 +151,7 @@ pub fn staged_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, 
     let job = Publish(registration: LocalRegistration(placing_at(code.describe(subs_place),
         1048576u64)), staging: 1048576u64, h: arc.new(Qh(t: clone(data))),
         read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(take base),
-        from: take inbox, rounds: take rounds, ready: take ready_to, generations: None)
+        from: take inbox, rounds: take rounds, ready: take ready_to, generations: None, waker: None)
     let publishing = task.spawn(tasks, bytes 8388608u64, take job, publish)
     if let Ok(None) = channel.receive(ready_from) {} else {
         fail("L61: publisher did not start")

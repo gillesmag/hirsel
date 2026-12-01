@@ -604,8 +604,8 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
             Published(take pub_to) => if place_stopping(phase) {
                 let _ = channel.try_send(head_to, HeadClose)
             } else if let Some(take attached) = replace(mut connected, None) {
-                let funding = wire_front_funding(limit, wire_config.socket.max_frame) ?=>
-                    hosting_shortage
+                let funding = wire_front_funding(limit,
+                    wire_config.socket.max_frame) ?=> hosting_shortage
                 match start_front_sessions(Connected(take attached), tasks, front_generation,
                     limit + 1u64, funding) {
                     Ok((take intake, take owners)) => {
@@ -1437,34 +1437,6 @@ fn next_trigger_due(db: store.Db, tables: triggers.Tables) -> Result[Option[u64]
     })
 }
 
-fn start_publisher[G: send, H: shareable + inert + send](owned: store.Db, images: bool,
-    take source: TaskRegistry[G, H], n_place: u64, take shared: Arc[H], take mail: Mailbox,
-    tasks: Tasks, n_publisher: u64, take generations: Option[PublisherGenerations[G, H]]) -> Result[
-    (PublisherPost, Task[()]), OpenError] waits {
-    let Mailbox(to: take out, from: take from, rounds: take rounds) = take mail
-    let (ready, readied): (Sender[Option[RegisterError]], Receiver[Option[RegisterError]]) =
-        channel.new(1u64)
-    let p = Publish(registration: take source, staging: n_publisher / 2u64, h: take shared,
-        read_handle: (store.reader(owned, store.VALUE_LIMIT + 1048576u64) ?=> Store),
-        base: publisher_base(owned, images), from: take from, rounds: take rounds,
-        ready: take ready, generations: take generations)
-    let funded = publisher_bytes(n_place, n_publisher) ?=> |e| Place(Full(e))
-    let publishing = task.spawn(tasks, bytes funded, take p, publish)
-    match channel.receive(readied) {
-        Ok(None) => (),
-        Ok(Some(take e)) => {
-            let _ = task.join(take publishing)
-            return Error(Place(take e))
-        },
-        // The task ended without a word: its own allowance could not hold `place`.
-        Error(_) => {
-            let _ = task.join(take publishing)
-            return Error(Place(Full(Capacity(requested: funded, available: 0u64))))
-        },
-    }
-    Ok((take out, take publishing))
-}
-
 type DrainWindow: shareable + send {
     admission: u64,
     deadline: u64
@@ -1485,6 +1457,7 @@ pub type HeadInput: send = RunRequest(Req) | RunRequests(List[Req]) | RetireCall
     | CheckHeadIdle | SyncWake | ParkWake | RecoveryTick | StoreUnhealthy | InboxEnded
     | ReadStreamTime(Sender[StreamTime]) | BackupCommand(Box[BackupCommand]) | ReleaseExport(Bytes,
     Sender[()]) | OpenSession(Box[SessionOpen]) | CloseSession(Box[SessionClose]) | StageGeneration
+    | ClockWake(u64)
 
 pub type StreamTime: send {
     now_ms: u64,

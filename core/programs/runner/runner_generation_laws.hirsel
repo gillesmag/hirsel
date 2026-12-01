@@ -69,8 +69,8 @@ fn generation_law_returned(outcome: Outcome) -> Option[u64] {
 fn generation_law_stage(c: Clock, to: Sender[Box[StagedGeneration[TriggerContext,
     TriggerLawTables]]], head_to: Sender[HeadInput], store_id: (u64, u64), activation: u64,
     take predecessor: Bytes, revision: u8, take pool: Option[SessionPool[WireSession[
-    TriggerContext]]], place: StaticFn[fn(mut Registry[TriggerContext, TriggerLawTables]) ->
-    Result[(), RegisterError]]) -> (HostReply, Bytes, Sender[()]) waits {
+    TriggerContext]]], place: StaticFn[fn(mut Registry[TriggerContext, TriggerLawTables]) -> Result[
+    (), RegisterError]]) -> (HostReply, Bytes, Sender[()]) waits {
     let n_place = 1048576u64
     let image = ReleaseImage(revision: trigger_scan_law_bytes(32u64, revision),
         digest: trigger_scan_law_bytes(32u64, 24u8), target: string.new())
@@ -111,8 +111,7 @@ fn generation_law_hello(shared: WireShared[WireSession[TriggerContext]], random:
         generation_law_new_write))))
     service.context.handshake = Binding(take wanted)
     let AllocatedState(service: take greeted, status: take status) = option.unwrap(shared_allocate(
-        shared, box.new(take service), AcceptHello(store.Caller(issuer: 1u8,
-        subject: list.new()))))
+        shared, box.new(take service), AcceptHello(store.Caller(issuer: 1u8, subject: list.new()))))
     if let Error(_) = status {
         fail("the session pool refused a Hello")
     }
@@ -132,9 +131,9 @@ fn generation_law_hello(shared: WireShared[WireSession[TriggerContext]], random:
 }
 
 // The close code of the session's next request, if the session task refuses it.
-fn generation_law_request(shared: WireShared[WireSession[TriggerContext]],
-    take service: Box[Service[WireSession[TriggerContext]]]) -> (Box[Service[WireSession[
-    TriggerContext]]], Option[u16]) {
+fn generation_law_request(shared: WireShared[WireSession[TriggerContext]], take service: Box[
+    Service[WireSession[TriggerContext]]]) -> (Box[Service[WireSession[TriggerContext]]], Option[
+    u16]) {
     let AllocatedState(service: take back, status: take status) = option.unwrap(shared_allocate(
         shared, take service, PlanCall))
     let refused = match status {
@@ -506,7 +505,7 @@ fn publisher_serves_switched_generation(c: Clock, r: Random, tasks: Tasks) -> Re
     let p = Publish(registration: LocalRegistration(placing_at(code.describe(subs_place),
         1048576u64)), staging: 1048576u64, h: arc.new(Qh(t: clone(t))), read_handle: result.unwrap(
         store.reader(db, 0u64)), base: RowsAt(take base), from: take from, rounds: take rounds,
-        ready: take ready_to, generations: Some(take next_from))
+        ready: take ready_to, generations: Some(take next_from), waker: None)
     let publishing = task.spawn(tasks, bytes 8388608u64, take p, publish)
     if let Ok(None) = channel.receive(ready_from) {} else {
         fail("the publisher did not start")

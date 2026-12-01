@@ -109,7 +109,7 @@ pub fn event_crash_main(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, o
     let job = Publish(registration: LocalRegistration(placing_at(code.describe(board_place),
         1048576u64)), staging: 1048576u64, h: arc.new(Qh(t: clone(data))), read_handle: take reader,
         base: RowsAt(take base), from: take inbox, rounds: take rounds, ready: take ready,
-        generations: None)
+        generations: None, waker: None)
     let publishing = task.spawn(tasks, bytes 8388608u64, take job, publish)
     if let Ok(None) = channel.receive(started) {} else {
         fail("publisher startup")

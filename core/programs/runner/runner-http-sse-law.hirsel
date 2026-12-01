@@ -511,7 +511,8 @@ fn test_l16(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     let job = Publish(registration: LocalRegistration(placing_at(code.describe(sse_law_place),
         HTTP_LAW_PLACE_BYTES)), staging: 1048576u64, h: arc.new(clone(tables)),
         read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(store.snapshot(db)),
-        from: take waiting, rounds: take rounds, ready: take ready_to, generations: None)
+        from: take waiting, rounds: take rounds, ready: take ready_to, generations: None,
+        waker: None)
     let publishing = task.spawn(tasks, bytes 8388608u64, take job, publish)
     if let Ok(None) = channel.receive(ready_from) {} else {
         fail("L16 publisher did not start")
@@ -1120,7 +1121,7 @@ fn event_managed_sse(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()
     let job = Publish(registration: LocalRegistration(placing_at(place, HTTP_LAW_PLACE_BYTES)),
         staging: 1048576u64, h: arc.new(clone(tables)), read_handle: result.unwrap(store.reader(db,
         0u64)), base: RowsAt(store.snapshot(db)), from: take waiting, rounds: take rounds,
-        ready: take ready_to, generations: None)
+        ready: take ready_to, generations: None, waker: None)
     let publishing = task.spawn(tasks, bytes 8388608u64, take job, publish)
     if let Ok(None) = channel.receive(ready_from) {} else {
         fail("E6 publisher did not start")

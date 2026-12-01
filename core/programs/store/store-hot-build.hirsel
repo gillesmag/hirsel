@@ -311,7 +311,7 @@ fn work_rows(db: Db, map: pages.PageTree, low: Bytes, high: Bytes, take previous
         let mut roots = pages.empty_roots()
         roots.collections = pages.share_page_tree(map)
         let s = snapshot_from(db, 0u64, pages.holder_heads(db.holders)[0u64].head, roots,
-            int.saturating_add(pages.holder_next_node(db.holders), 1))
+            int.saturating_add(pages.holder_next_node(db.holders), 1), None)
         return snapshot_rows_after(db, s, inventory, low, high, take previous, limit, false)
     }
     let start = match take previous {

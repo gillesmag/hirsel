@@ -231,14 +231,16 @@ fn branch_index(db: Db, b: Branch) -> Result[u64, Error] {
 
 fn head_snapshot(db: Db, i: u64) -> Snapshot {
     snapshot_from(db, i, pages.holder_heads(db.holders)[i].head, pages.holder_heads(
-        db.holders)[i].roots, int.saturating_add(pages.holder_next_node(db.holders), 1))
+        db.holders)[i].roots, int.saturating_add(pages.holder_next_node(db.holders), 1), Some(
+        pages.holder_heads(db.holders)[i].at))
 }
 
-fn snapshot_from(db: Db, i: u64, head: u64, roots: pages.Roots, watermark: u64) -> Snapshot {
+fn snapshot_from(db: Db, i: u64, head: u64, roots: pages.Roots, watermark: u64, clock: Option[
+    u64]) -> Snapshot {
     let branch_id = pages.holder_heads(db.holders)[i].id
     let bases = pages.share_tail_bases(pages.holder_bases(db.holders))
     let lease = capture_lease(db, roots.collections, bases, branch_id)
-    Snapshot(domain: 0, lease: take lease, store: db.store, open: open_number(db),
+    Snapshot(domain: 0, clock: clock, lease: take lease, store: db.store, open: open_number(db),
         branch: branch_id, head: head, roots: pages.share_roots(roots), watermark: watermark,
         bases: take bases)
 }
@@ -309,6 +311,8 @@ pub type Resumed[K, V]: send = Paged(Page[K, V]) | Moved(u64)
 
 pub opaque type Snapshot: shareable + send {
     domain: u64,
+    // The commit time of `head`, where the Snapshot's maker knew it.
+    clock: Option[u64],
     lease: Option[Arc[pages.CaptureLease]],
     store: StoreId,
     open: u64,
@@ -513,7 +517,7 @@ pub fn adopt(mut db: Db, b: Branch) -> Result[Ticket, Error] waits {
         drop_pin: None, superseded: list.new(), chunk_freed: None, step_rows: list.new(),
         step_drift: true)
     let publication = failure_result_from_rep(types.capacity(prepare_publication(db, 0, merged.head,
-        merged.roots, pages.holder_next_node(db.holders))))?
+        merged.at, merged.roots, pages.holder_next_node(db.holders))))?
     let commit_ticket = cut_install(mut db, ReplaceMain(take merged, Some(i)))?
     publish(take publication)
     Ok(commit_ticket)
@@ -564,11 +568,11 @@ type Publication {
 
 // The followed snapshot is allocated before the commit, so publishing it
 // after the commit cannot fail.
-fn prepare_publication(db: Db, i: u64, head: u64, roots: pages.Roots, last_stamp: u64) -> Result[
-    Publication, Capacity] {
+fn prepare_publication(db: Db, i: u64, head: u64, at: u64, roots: pages.Roots, last_stamp: u64) ->
+    Result[Publication, Capacity] {
     let followed = match branch_follower_slot(db.followers, pages.holder_heads(db.holders)[i].id) {
         Some(slot) => Some((latest.handle(db.followers[slot].latest), arc.new(snapshot_from(db, i,
-            head, roots, int.saturating_add(last_stamp, 1))))),
+            head, roots, int.saturating_add(last_stamp, 1), Some(at))))),
         None => None
     }
     Ok(Publication(followed: take followed))
@@ -1466,7 +1470,7 @@ pub fn export_system_get[K, V](source: Preparation, name: String, take key: std.
 
 pub fn staged_snapshot(source: Preparation, staged: StagedMigration) -> Snapshot {
     snapshot_from(source.db, 0u64, source.stamp.head, staged.plan.schema.roots, int.saturating_add(
-        staged.plan.schema.next_node, 1))
+        staged.plan.schema.next_node, 1), None)
 }
 
 pub type PreparedTarget: codec + send {

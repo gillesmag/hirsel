@@ -789,9 +789,10 @@ fn object_pack_law(tasks: Tasks, r: Random, sim: BucketSim) -> Result[(), Error]
     }
     let recovered = history_paged_capture(mut source, history.register_head(held), 1048576)?
     let tip = view recovered.state.tips[0]
-    let snap = Snapshot(domain: 0, lease: None, store: store_key_from_rep(id), open: 0, branch: 0,
-        head: tip.head, roots: pages.share_roots(tip.roots), watermark: failure_result_from_rep(
-        catalog.stamp_after(recovered.next_node))?, bases: pages.no_tail_bases())
+    let snap = Snapshot(domain: 0, clock: None, lease: None, store: store_key_from_rep(id), open: 0,
+        branch: 0, head: tip.head, roots: pages.share_roots(tip.roots),
+        watermark: failure_result_from_rep(catalog.stamp_after(recovered.next_node))?,
+        bases: pages.no_tail_bases())
     if get(law_reader(snap), snap, rows, 7)? != Some(value) {
         fail("pack objects created by the cut lost the imported row")
     }

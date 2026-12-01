@@ -387,8 +387,8 @@ fn follower_snapshot(captured: object_writer.FollowCapture, tip: pages.Tip, open
         Some(_) => captured.log_id,
         None => 0u64
     }
-    Snapshot(domain, lease: None, store: store_key_from_rep(captured.store), open: opened,
-        branch: tip.id, head: tip.head, roots: pages.share_roots(tip.roots),
+    Snapshot(domain, clock: Some(tip.at), lease: None, store: store_key_from_rep(captured.store),
+        open: opened, branch: tip.id, head: tip.head, roots: pages.share_roots(tip.roots),
         watermark: captured.watermark, bases: pages.tail_bases(captured.state.pins))
 }
 

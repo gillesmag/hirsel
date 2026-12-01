@@ -108,7 +108,7 @@ fn prepare_run_commit[R, A](mut db: Db, i: u64, take ran: Ran[R, A]) -> Result[A
             fail("store: prepared draft has no roots")
         }
         failure_result_from_rep(types.capacity(prepare_publication(db, i, pages.holder_heads(
-            db.holders)[i].head + 1, roots, pages.holder_next_node(db.holders))))
+            db.holders)[i].head + 1, draft.info.at, roots, pages.holder_next_node(db.holders))))
     })
     let publication = match take drafted_publication {
         Ok(take plan) => take plan,

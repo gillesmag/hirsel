@@ -463,7 +463,7 @@ fn restored_publisher_rows(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, en
         let at = store.main_commit_version(owned)
         let (take to, take publisher_task) = start_publisher(owned, true, LocalRegistration(
             placing_at(code.describe(subs_place), 1048576u64)), 1048576u64, arc.new(Qh(
-            t: take rows)), result.unwrap(mailbox(8, RowsOnly)), tasks, 4194304u64,
+            t: take rows)), result.unwrap(mailbox(8, RowsOnly)), tasks, 4194304u64, None,
             None) ?=> |problem| start_text(Open(take problem))
         let who = fixture_owner(to, law_caller(1))
         fixture_subscribe(who, 1, query_key(code.describe(q1)), no_arg())

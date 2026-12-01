@@ -202,6 +202,22 @@ fn publish_trigger[G: send, H: shareable + inert + send](mut hd: Head[G, H],
     gate(mut hd)
 }
 
+// A commit with no writes: it observes its call info, so it commits and its commit time passes
+// the instant a view's `store.is_due` waits on. The publisher's round reruns that view.
+fn clock_tick[G: send, H: shareable + inert + send](mut hd: Head[G, H]) -> Result[(),
+    store.Error] waits {
+    let ran = store.run(mut hd.db, None, (), fn(mut tx: store.Tx, _nothing: ()) -> Result[(), ()] {
+        let _ = store.info(mut tx)
+        Ok(())
+    })
+    match take ran {
+        Ok(Committed(take done)) => publish_trigger(mut hd, done.ticket),
+        Ok(Refused(cap)) => Error(Full(cap)),
+        Error(take problem) => Error(take problem),
+        _ => Error(Missing("clock tick")),
+    }
+}
+
 pub type TriggerSettlement: send = WorkCommitted | BusinessRefused | TargetGone
 
 pub type TriggerBodyError: send = Store(triggers.Error) | Retry | NotDue

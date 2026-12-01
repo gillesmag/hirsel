@@ -111,8 +111,9 @@ pub fn law_subscribe_order(c: Clock, r: Random) -> bool waits {
     let (ev_to, ev_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)
     let (told_to, told_from): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
     let mut queue: List[PubIn] = list.new()
-    list.push(mut queue, Joined(Join(to: wire_port(take ev_to), told: take told_to, mark: None, closed: None,
-        identity: None, fence: None, progress: None, taken: None, first: None, http_credit: None)))
+    list.push(mut queue, Joined(Join(to: wire_port(take ev_to), told: take told_to, mark: None,
+        closed: None, identity: None, fence: None, progress: None, taken: None, first: None,
+        http_credit: None)))
     list.push(mut queue, Released(Release(version: Some(v1), snapshot: Some(take c1),
         answers: list.new())))
     list.push(mut queue, Subscribed(1u64, 1u32, law_caller(1u64), query_key(code.describe(q1)),
@@ -175,8 +176,7 @@ pub fn law_retired_without_waiting(c: Clock, r: Random, tasks: Tasks) -> bool wa
 
 // A session joins the publisher and is told its id (0 if it could not): a sync point that is
 // not a Released, since the publisher has taken every message sent before it.
-fn join_as(to: PublisherPost, take ev: WirePort, take mark: Option[Receiver[()]]) ->
-    u64 waits {
+fn join_as(to: PublisherPost, take ev: WirePort, take mark: Option[Receiver[()]]) -> u64 waits {
     join_with(to, take ev, take mark, None)
 }
 
@@ -234,7 +234,7 @@ fn retired_at_publisher(c: Clock, r: Random, tasks: Tasks, woken: bool) -> bool 
     let p = Publish(registration: LocalRegistration(placing_at(code.describe(subs_place),
         1048576u64)), staging: 1048576u64, h: arc.new(take h), read_handle: result.unwrap(
         store.reader(db, 0u64)), base: RowsAt(take base), from: take from, rounds: take rounds,
-        ready: take ready_to, generations: None)
+        ready: take ready_to, generations: None, waker: None)
     let publishing = task.spawn(tasks, bytes 8388608u64, take p, publish)
     match channel.receive(ready_from) {
         Ok(None) => (),
@@ -754,7 +754,7 @@ fn trap_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let p = Publish(registration: LocalRegistration(placing_at(code.describe(subs_place),
         131072u64)), staging: 1048576u64, h: arc.new(take h), read_handle: result.unwrap(
         store.reader(db, 0u64)), base: RowsAt(take base), from: take from, rounds: take rounds,
-        ready: take ready_to, generations: None)
+        ready: take ready_to, generations: None, waker: None)
     let publishing = task.spawn(tasks, bytes 524288u64, take p, publish)
     match channel.receive(ready_from) {
         Ok(None) => (),
@@ -762,9 +762,9 @@ fn trap_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
     }
     let (s_to, s_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let (told, hear): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
-    if let Error(_) = send_input(to, Joined(Join(to: wire_port(channel.sender(s_to)), told: take told,
-        mark: None, closed: None, identity: None, fence: None, progress: None, taken: None,
-        first: None, http_credit: None))) {
+    if let Error(_) = send_input(to, Joined(Join(to: wire_port(channel.sender(s_to)),
+        told: take told, mark: None, closed: None, identity: None, fence: None, progress: None,
+        taken: None, first: None, http_credit: None))) {
         return false
     }
     let Admit(who: s, round: take register) = match channel.receive(hear) {
@@ -775,8 +775,8 @@ fn trap_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let mut answers: List[CallAnswer] = list.new()
     for i in 0u64 .. 16384u64 {
         let row = DeliveryRow(stream: list.new(), p: i, outcome: Immediate(Abandoned), credit: None)
-        list.push(mut answers, CallAnswer(Recipient(owner: 999u64, to: wire_port(channel.sender(s_to))),
-            take row))
+        list.push(mut answers, CallAnswer(Recipient(owner: 999u64, to: wire_port(channel.sender(
+            s_to))), take row))
     }
     let _ = send_input(to, Released(Release(version: None, snapshot: None, answers: take answers)))
     let trapped = match task.join(take publishing) {
@@ -816,7 +816,7 @@ fn stale_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let p = Publish(registration: LocalRegistration(placing_at(code.describe(subs_place),
         1048576u64)), staging: 1048576u64, h: arc.new(take h), read_handle: result.unwrap(
         store.reader(db, 0u64)), base: RowsAt(take base), from: take from, rounds: take rounds,
-        ready: take ready_to, generations: None)
+        ready: take ready_to, generations: None, waker: None)
     let publishing = task.spawn(tasks, bytes 8388608u64, take p, publish)
     match channel.receive(ready_from) {
         Ok(None) => (),
@@ -826,9 +826,9 @@ fn stale_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let root = latest.new(take first)
     let (s_to, s_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(16u64)
     let (told, hear): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
-    if let Error(_) = send_input(to, Joined(Join(to: wire_port(take s_to), told: take told, mark: None,
-        closed: None, identity: None, fence: Some(latest.handle(root)), progress: None, taken: None,
-        first: None, http_credit: None))) {
+    if let Error(_) = send_input(to, Joined(Join(to: wire_port(take s_to), told: take told,
+        mark: None, closed: None, identity: None, fence: Some(latest.handle(root)), progress: None,
+        taken: None, first: None, http_credit: None))) {
         return false
     }
     let Admit(who: s, round: take register) = match channel.receive(hear) {
@@ -938,9 +938,9 @@ fn test_query_free_durable_round(c: Clock, r: Random) -> Result[(), String] wait
     result.unwrap(try_input(outbox, Released(Release(version: None, snapshot: None,
         answers: list.new()))))
     let first = JoinSubscribe(sub: 7u32, generation: 1, input: failed_read_sub())
-    result.unwrap(try_input(outbox, Joined(Join(to: wire_port(take deliver), told: take admit_to, mark: None,
-        closed: None, identity: None, fence: None, progress: None, taken: None, first: Some(
-        take first), http_credit: None))))
+    result.unwrap(try_input(outbox, Joined(Join(to: wire_port(take deliver), told: take admit_to,
+        mark: None, closed: None, identity: None, fence: None, progress: None, taken: None,
+        first: Some(take first), http_credit: None))))
     result.unwrap(try_input(outbox, Released(durable_release(VersionAt(initial + 3), list.new()))))
     result.unwrap(try_input(outbox, Halt))
     publisher(take reg, arc.new(()), result.unwrap(store.reader(db, 0)), take base, take inbox,

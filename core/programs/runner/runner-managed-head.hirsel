@@ -461,9 +461,13 @@ fn publish_head[G: send, H: shareable + inert + send](take db: store.Db, take r:
     drain: Option[HeadDrain], take trigger_drive: Option[Box[TriggerDrive[G]]],
     take generations: Option[PublisherGenerations[G, H]]) -> Result[Option[(Head[G, H], Task[()])],
     OpenError] waits {
+    let wake_to = match drain {
+        Some(control) => Some(channel.sender(control.head_to)),
+        None => None,
+    }
     let (take hd, take publisher_task) = start_head(take db, take r, take h,
         take publisher_registry, settings, n_place, take mail, tasks, n_publisher,
-        take trigger_drive, take generations)?
+        take trigger_drive, take generations, take wake_to)?
     if let Some(control) = drain {
         if !head_advance(control.events, inbox, Published(share_post(hd.out))) {
             let _ = task.cancel_join(take publisher_task)
@@ -478,8 +482,8 @@ fn publish_head[G: send, H: shareable + inert + send](take db: store.Db, take r:
 fn start_head[G: send, H: shareable + inert + send](take db: store.Db, take r: Registry[G, H],
     take h: H, take publisher_registry: TaskRegistry[G, H], settings: operator.BoundPlace,
     n_place: u64, take mail: Mailbox, tasks: Tasks, n_publisher: u64, take trigger_drive: Option[
-    Box[TriggerDrive[G]]], take generations: Option[PublisherGenerations[G, H]]) -> Result[(Head[G,
-    H], Task[()]), OpenError] waits {
+    Box[TriggerDrive[G]]], take generations: Option[PublisherGenerations[G, H]],
+    take wake_to: Option[Sender[HeadInput]]) -> Result[(Head[G, H], Task[()]), OpenError] waits {
     let mut owned = take db
     let recovery = match startup_claims(mut owned, r, settings) {
         Ok(take prepared) => take prepared,
@@ -509,7 +513,7 @@ fn start_head[G: send, H: shareable + inert + send](take db: store.Db, take r: R
         }
     }
     let publishing = start_publisher(owned, images, take publisher_registry, n_place, arc.share(
-        shared), take mail, tasks, n_publisher, take generations)
+        shared), take mail, tasks, n_publisher, take generations, take wake_to)
     let (out, publisher_task) = match take publishing {
         Ok(take started) => take started,
         Error(take problem) => {

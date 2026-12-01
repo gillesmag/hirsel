@@ -205,9 +205,9 @@ fn staged_subscribe_to(to: PublisherPost, tasks: Tasks, clock: Clock, random: Ra
     let (told, admission): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
     let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
     let fence = latest.new(arc.new(std.http.ReleaseFence(prior: 0u64, latest: 0u64)))
-    let join = Join(to: wire_port(take events), told: take told, mark: None, closed: Some(take closed),
-        identity: take identity, fence: Some(latest.handle(fence)), progress: None, taken: None,
-        first: None, http_credit: None)
+    let join = Join(to: wire_port(take events), told: take told, mark: None, closed: Some(
+        take closed), identity: take identity, fence: Some(latest.handle(fence)), progress: None,
+        taken: None, first: None, http_credit: None)
     if let Error(_) = send_input(to, Joined(take join)) {
         return None
     }
@@ -220,9 +220,9 @@ fn staged_subscribe_to(to: PublisherPost, tasks: Tasks, clock: Clock, random: Ra
     owner.joined = Some(who)
     owner.publisher = Some(share_post(to))
     wire_subscribed(mut owner, mut work, 1u32, take input)
-    Some(StagedOwner(owner: take owner, work: take work, to: wire_port(take reply_to), inbox: take inbox,
-        closing: take closing, unused_head: take unused_head, round: take register,
-        fence: take fence))
+    Some(StagedOwner(owner: take owner, work: take work, to: wire_port(take reply_to),
+        inbox: take inbox, closing: take closing, unused_head: take unused_head,
+        round: take register, fence: take fence))
 }
 
 fn staged_packet(mut peer: StagedOwner, take notice: Notice) -> (u64, Bytes) {
@@ -326,7 +326,7 @@ fn staged_socket_trial(take opened: store.Db, random: Random, tasks: Tasks, tria
     let job = Publish(registration: LocalRegistration(placing_at(code.describe(subs_place),
         1048576u64)), staging: 1048576u64, h: arc.new(Qh(t: clone(data))),
         read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(take base),
-        from: take inbox, rounds: take rounds, ready: take ready_to, generations: None)
+        from: take inbox, rounds: take rounds, ready: take ready_to, generations: None, waker: None)
     let publishing = task.spawn(tasks, bytes 8388608u64, take job, publish)
     if let Ok(None) = channel.receive(ready_from) {} else {
         return Error("L61 publisher did not start")
@@ -627,7 +627,7 @@ fn test_zero_mutation_behind_latch(d: Dir, real: Clock, random: Random, tasks: T
     let job = Publish(registration: LocalRegistration(placing_at(code.describe(subs_place),
         1048576u64)), staging: 1048576u64, h: arc.new(Qh(t: clone(data))),
         read_handle: result.unwrap(store.reader(db, 0u64)), base: RowsAt(take base),
-        from: take inbox, rounds: take rounds, ready: take ready_to, generations: None)
+        from: take inbox, rounds: take rounds, ready: take ready_to, generations: None, waker: None)
     let publishing = task.spawn(tasks, bytes 8388608u64, take job, publish)
     if let Ok(None) = channel.receive(ready_from) {} else {
         return Error("L91 E1: publisher did not start")

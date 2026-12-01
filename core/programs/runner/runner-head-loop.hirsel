@@ -18,6 +18,8 @@ type HeadLoop {
     flight: bool,
     // A group closed since the head was last idle.
     closed_group: bool,
+    // A clock wake arrived and its tick commit is owed.
+    clock_due: bool,
 }
 
 type HeadWait = AwaitInput | AwaitHeld | HeadDone(bool)
@@ -36,7 +38,7 @@ fn serve_generations[G: send, H: shareable + inert + send](mut head: Head[G, H],
     let mut state = HeadLoop(closed: false, settled: false, live_sessions: 0u64, pause: None,
         held_write: false, resuming: false, idle: false, ended: false, reported: None,
         waiting: deque.new(), take_waiter: false, clocked: false, flight: false,
-        closed_group: false)
+        closed_group: false, clock_due: false)
     state.clocked = store.manage_journal_groups(mut head.db) && head.wakes
     let mut input: Option[HeadInput] = None
     if head.upkeep.project_enabled {
@@ -129,6 +131,11 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
                 state.resuming = list.len(head.waiting) != 0u64
             }
             if advance_triggers(mut head)? {
+                continue
+            }
+            if state.clock_due {
+                state.clock_due = false
+                clock_tick(mut head)?
                 continue
             }
         }
@@ -372,6 +379,11 @@ fn head_until_wait[G: send, H: shareable + inert + send](mut head: Head[G, H], i
             },
             Some(TriggerWake(at)) => {
                 clear_trigger_timer(mut head, at);
+                continue
+            },
+            // A write pause holds the tick until it ends.
+            Some(ClockWake(_)) => {
+                state.clock_due = true;
                 continue
             },
             Some(TriggerMessage(take message)) => {

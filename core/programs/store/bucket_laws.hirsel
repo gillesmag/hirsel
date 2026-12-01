@@ -80,8 +80,8 @@ fn bucket_law_sim_latency(tasks: Tasks, real: Clock, seed: u64, cut: Option[std.
     let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
     let driver = task.spawn(tasks, bytes 65536, BucketSimClock(world: take world,
         stop: take stopping, real), bucket_law_clock)
-    let (endpoint, take server) = bucket_law_server_sized(tasks, time, cut, take faults,
-        take holds, take plan, 33554432, latency_ns)
+    let (endpoint, take server) = bucket_law_server_sized(tasks, time, cut, take faults, take holds,
+        take plan, 33554432, latency_ns)
     BucketSim(network: std.sim.s3.endpoint_network(endpoint), endpoint, time, server: take server,
         driver: take driver, stop: take stop)
 }
@@ -792,8 +792,8 @@ fn bucket_m2_read_packs(d: Dir, tasks: Tasks, sim: BucketSim) -> Result[(), Erro
     let id = head.store
     let replay = history_paged_capture(mut source, head, 1048576)?
     let root = view replay.state.tips[0]
-    let snap = Snapshot(domain: 0, lease: None, store: store_key_from_rep(id), open: 0, branch: 0,
-        head: root.head, roots: pages.share_roots(root.roots), watermark: 1,
+    let snap = Snapshot(domain: 0, clock: None, lease: None, store: store_key_from_rep(id), open: 0,
+        branch: 0, head: root.head, roots: pages.share_roots(root.roots), watermark: 1,
         bases: pages.no_tail_bases())
     let rows = catalog_handle(store_key_from_rep(id), root.roots.catalog, string.from("rows"),
         std.codec.key_u64(), std.codec.of_bytes())?
@@ -1060,8 +1060,8 @@ fn check_cached_reopen(tasks: Tasks, sim: BucketSim, head: history.HistoryHead, 
     source.cache = cache
     let replay = history_paged_capture(mut source, head, 1048576)?
     let tip = view replay.state.tips[0]
-    let snap = Snapshot(domain: 0, lease: None, store: store_key_from_rep(head.store), open: 0,
-        branch: 0, head: tip.head, roots: pages.share_roots(tip.roots), watermark: 1,
+    let snap = Snapshot(domain: 0, clock: None, lease: None, store: store_key_from_rep(head.store),
+        open: 0, branch: 0, head: tip.head, roots: pages.share_roots(tip.roots), watermark: 1,
         bases: pages.no_tail_bases())
     let rows = catalog_handle(store_key_from_rep(head.store), tip.roots.catalog, "rows",
         std.codec.key_u64(), std.codec.of_bytes())?

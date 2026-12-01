@@ -122,9 +122,9 @@ fn residency_catch_up(db: Db, directory: Dir, demoted: Snapshot, tiered: Snapsho
     u32]) -> Result[(), Error] waits {
     // A Memory side needs no inventory (§13.10a), so the child's view of it
     // carries none.
-    let mut bare = Snapshot(domain: 0, lease: None, store: demoted.store, open: demoted.open,
-        branch: demoted.branch, head: demoted.head, roots: pages.share_roots(demoted.roots),
-        watermark: demoted.watermark, bases: pages.no_tail_bases())
+    let mut bare = Snapshot(domain: 0, clock: None, lease: None, store: demoted.store,
+        open: demoted.open, branch: demoted.branch, head: demoted.head, roots: pages.share_roots(
+        demoted.roots), watermark: demoted.watermark, bases: pages.no_tail_bases())
     bare.roots.collections.paging = None
     if !snapshot_paged(tiered) {
         fail("L109: the Tiered side has an inventory")

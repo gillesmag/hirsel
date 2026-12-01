@@ -669,20 +669,23 @@ pub fn law_changes(c: Clock) -> bool waits {
         },
         _ => return false
     }
-    let other_branch = Snapshot(domain: 0, lease: None, store: b.store, open: b.open, branch: 9,
-        head: b.head, roots: pages.share_roots(b.roots), watermark: 1, bases: pages.no_tail_bases())
+    let other_branch = Snapshot(domain: 0, clock: None, lease: None, store: b.store, open: b.open,
+        branch: 9, head: b.head, roots: pages.share_roots(b.roots), watermark: 1,
+        bases: pages.no_tail_bases())
     if !check_delta(a, other_branch, before, after) {
         return false
     }
-    let other_open = Snapshot(domain: 0, lease: None, store: b.store, open: 1, branch: 0,
-        head: b.head, roots: pages.share_roots(b.roots), watermark: 1, bases: pages.no_tail_bases())
+    let other_open = Snapshot(domain: 0, clock: None, lease: None, store: b.store, open: 1,
+        branch: 0, head: b.head, roots: pages.share_roots(b.roots), watermark: 1,
+        bases: pages.no_tail_bases())
     if !is_foreign(changes(law_reader(a), a, other_open)) {
         return false
     }
     let foreign = raw_test_db(c, 1073741824)
-    let other_store = Snapshot(domain: 0, lease: None, store: StoreId(hi: 9, lo: 9), open: 0,
-        branch: 0, head: pages.holder_heads(foreign.holders)[0].head, roots: pages.share_roots(
-        pages.holder_heads(foreign.holders)[0].roots), watermark: 1, bases: pages.no_tail_bases())
+    let other_store = Snapshot(domain: 0, clock: None, lease: None, store: StoreId(hi: 9, lo: 9),
+        open: 0, branch: 0, head: pages.holder_heads(foreign.holders)[0].head,
+        roots: pages.share_roots(pages.holder_heads(foreign.holders)[0].roots), watermark: 1,
+        bases: pages.no_tail_bases())
     if !is_foreign(changes(law_reader(a), a, other_store)) {
         return false
     }
@@ -808,12 +811,13 @@ fn test_look_task(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
 pub fn law_changes_identity(c: Clock) -> bool waits {
     let db = test_db(c, 1073741824)
     let a = snapshot(db)
-    let other_open = Snapshot(domain: 0, lease: None, store: a.store, open: 1, branch: 0, head: 0,
-        roots: pages.empty_roots(), watermark: 1, bases: pages.no_tail_bases())
-    let other_store = Snapshot(domain: 0, lease: None, store: StoreId(hi: 9, lo: 9), open: 0,
+    let other_open = Snapshot(domain: 0, clock: None, lease: None, store: a.store, open: 1,
         branch: 0, head: 0, roots: pages.empty_roots(), watermark: 1, bases: pages.no_tail_bases())
-    let br = Snapshot(domain: 0, lease: None, store: a.store, open: a.open, branch: 9, head: 0,
-        roots: pages.empty_roots(), watermark: 1, bases: pages.no_tail_bases())
+    let other_store = Snapshot(domain: 0, clock: None, lease: None, store: StoreId(hi: 9, lo: 9),
+        open: 0, branch: 0, head: 0, roots: pages.empty_roots(), watermark: 1,
+        bases: pages.no_tail_bases())
+    let br = Snapshot(domain: 0, clock: None, lease: None, store: a.store, open: a.open, branch: 9,
+        head: 0, roots: pages.empty_roots(), watermark: 1, bases: pages.no_tail_bases())
     if !is_foreign(changes(law_reader(a), a, other_open)) || !is_foreign(changes(law_reader(a), a,
         other_store)) {
         return false
@@ -1051,7 +1055,8 @@ fn follow_row(delta: Changes, at: u64, id: u32, k: u64, take want: Option[Bytes]
 
 // One direction of a pair: `changes(a, b)` against the merge of the two full scans.
 // True when it answered and matched; false when the pair is `Foreign` (re-based).
-fn follow_delta(r: Reader, a: Snapshot, b: Snapshot, rows: Table[u64, Bytes]) -> Result[bool, Error] waits {
+fn follow_delta(r: Reader, a: Snapshot, b: Snapshot, rows: Table[u64, Bytes]) -> Result[bool,
+    Error] waits {
     let delta = match changes(r, a, b) {
         Error(Foreign) => return Ok(false),
         other => other?,
@@ -1096,7 +1101,8 @@ fn follow_delta(r: Reader, a: Snapshot, b: Snapshot, rows: Table[u64, Bytes]) ->
     Ok(true)
 }
 
-fn follow_pair(r: Reader, a: Snapshot, b: Snapshot, rows: Table[u64, Bytes]) -> Result[bool, Error] waits {
+fn follow_pair(r: Reader, a: Snapshot, b: Snapshot, rows: Table[u64, Bytes]) -> Result[bool,
+    Error] waits {
     let forward = follow_delta(r, a, b, rows)?
     let backward = follow_delta(r, b, a, rows)?
     if forward != backward {

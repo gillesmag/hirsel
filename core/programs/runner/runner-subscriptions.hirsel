@@ -757,6 +757,13 @@ fn publication_page_limits() -> store.Limits {
     store.Limits(rows: 64u64, byte_limit: store.VALUE_LIMIT + 1048576u64)
 }
 
+// The exclusive upper end of the clock keys up to `to`.
+fn clock_end(to: u64) -> Bytes {
+    let mut end = store.clock_key(to)
+    list.push(mut end, 0u8)
+    end
+}
+
 fn affected_routes[G: send, H: shareable + inert + send](b: Board[G, H], newest: store.Snapshot) ->
     Result[List[(u64, bool)], store.Error] waits {
     let base: Option[store.Snapshot] = Some(clone(published_rows(b.base)))
@@ -784,6 +791,17 @@ fn affected_routes[G: send, H: shareable + inert + send](b: Board[G, H], newest:
                 low = take continuation
             },
             None => break,
+        }
+    }
+    // A commit that moves the commit time from `a` to `b` writes every clock key in `(a, b]`.
+    if let Some(from) = store.commit_time(published_rows(b.base)) {
+        if let Some(to) = store.commit_time(newest) {
+            if from < to {
+                let passed = store.clock_key(from + 1)
+                let end = clock_end(to)
+                route_hit(b.subs.root, passed, Some(view end), false, mut hits) ?=> |problem| Full(
+                    Allocation(problem))
+            }
         }
     }
     let mut ordered: List[(u64, bool)] = list.with_capacity(map.len(hits))

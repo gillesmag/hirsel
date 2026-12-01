@@ -190,9 +190,9 @@ fn prepare_cut_publication(db: Db, delta: HolderDelta, staged: pager.TieredCutSt
             Some(held) => Some(arc.share(held.token)),
             None => None,
         }
-        let snap = Snapshot(domain: 0, lease: take token, store: db.store, open: open_number(db),
-            branch: 0, head: main.head, roots: pages.share_roots(staged.roots[0]), watermark,
-            bases: take tails)
+        let snap = Snapshot(domain: 0, clock: Some(main.at), lease: take token, store: db.store,
+            open: open_number(db), branch: 0, head: main.head, roots: pages.share_roots(
+            staged.roots[0]), watermark, bases: take tails)
         let event = Publication(followed: Some((latest.handle(db.followers[slot].latest), arc.new(
             take snap))))
         let captures = match take captured {

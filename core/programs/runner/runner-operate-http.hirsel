@@ -430,7 +430,7 @@ fn operate_http_registered[G: send, H: shareable + inert + send, S: send](
     }
     let (take head, take publishing) = match start_head(take owned, take registered, take handles,
         LocalRegistration(share_placing(placing)), placing.settings, n_place, take mail, tasks,
-        n_publisher, take drive, None) {
+        n_publisher, take drive, None, Some(channel.sender(head_to))) {
         Ok(take started) => take started,
         Error(take problem) => {
             let _ = task.cancel_join(take relaying)

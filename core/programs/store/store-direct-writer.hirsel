@@ -210,7 +210,7 @@ fn rebind_direct_after_cut[R, A](mut db: Db, i: u64, mut draft: Ran[R, A], mut w
         let high = stamp - 1
         pages.set_next_node(mut db.holders, high)
         return failure_result_from_rep(types.capacity(prepare_publication(db, i, pages.holder_heads(
-            db.holders)[i].head + 1, roots, high)))
+            db.holders)[i].head + 1, draft.info.at, roots, high)))
     }
     fail("store: missing direct draft roots")
 }

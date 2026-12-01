@@ -346,9 +346,10 @@ pub fn law_join_cleanup() -> bool {
     let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
     let lease = result.unwrap(WireJoinLease(closing: take closing, publisher: share_post(pub_to)))
     let mut joined: List[Joiner] = list.new()
-    list.push(mut joined, Joiner(grants: None, who: 7u64, to: wire_port(take to), closed: Some(take closed),
-        ended: list.new(), reset: None, mark: None, identity: None, fence: None, due: false,
-        progress: None, progressed: false, taken: None, handed: 0u64, http_credit: None))
+    list.push(mut joined, Joiner(grants: None, who: 7u64, to: wire_port(take to), closed: Some(
+        take closed), ended: list.new(), reset: None, mark: None, identity: None, fence: None,
+        due: false, progress: None, progressed: false, taken: None, handed: 0u64,
+        http_credit: None))
     let _ = take lease
     let mut subs = subscriptions()
     let mut waiting: List[Replies] = list.new()
@@ -788,7 +789,7 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     let pub_job = Publish(registration: LocalRegistration(placing_at(code.describe(subs_place),
         1048576u64)), staging: 1048576u64, h: arc.new(take h), read_handle: result.unwrap(
         store.reader(db, 0u64)), base: RowsAt(take base), from: take from, rounds: take rounds,
-        ready: take ready_to, generations: None)
+        ready: take ready_to, generations: None, waker: None)
     let publishing = task.spawn(tasks, bytes 8388608u64, take pub_job, publish)
     if let Ok(None) = channel.receive(ready_from) {} else {
         return false
@@ -805,9 +806,9 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     let (events, inbox): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(5u64)
     let (told, who): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
     let (closing, closed): (Sender[()], Receiver[()]) = channel.new(1u64)
-    result.unwrap(send_input(to, Joined(Join(to: wire_port(take events), told: take told, mark: None,
-        closed: Some(take closed), identity: None, fence: None, progress: None, taken: None,
-        first: None, http_credit: None))))
+    result.unwrap(send_input(to, Joined(Join(to: wire_port(take events), told: take told,
+        mark: None, closed: Some(take closed), identity: None, fence: None, progress: None,
+        taken: None, first: None, http_credit: None))))
     owner.joined = Some(result.unwrap(channel.receive(who)).who)
     owner.publisher = Some(share_post(to))
     if let Ok(WireEvent(e: JoinReady)) = channel.receive(inbox) {} else {
@@ -905,7 +906,8 @@ pub fn law_after_publication(d: Dir, tasks: Tasks, clock: Clock, random: Random)
     let chosen = w3c_key(code.identity(code.describe(w3c_put)), std.codec.of_u32(), codec, Some(
         Recovered))
     let (to, from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1)
-    let req = head_request(take caller, stream, 0u64, take chosen, w3c_arg(7u32), wire_port(take to))
+    let req = head_request(take caller, stream, 0u64, take chosen, w3c_arg(7u32), wire_port(
+        take to))
     let Req(e: Requested(take request)) = take req else {
         return false
     }

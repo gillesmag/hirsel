@@ -512,3 +512,117 @@ fn test_subs_wired(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] 
         Error(())
     }
 }
+
+// RUNNER-SPEC §4 "Clock reads" and STORE-SPEC `due`.
+const CLOCK_ROW: u64 = 7u64
+
+// Writes the row whose value is its expiry: this commit's time plus `ms`.
+fn expire_after(mut tx: store.Tx, h: Hd, author: runner.Caller, take ms: u64) -> Result[u64, u32] {
+    let at = store.info(mut tx).at + ms
+    match store.put(mut tx, h.t, CLOCK_ROW, at) {
+        Ok(()) => Ok(at),
+        Error(_) => Error(1u32),
+    }
+}
+
+// The row while its expiry has not passed.
+fn unexpired(tx: store.Tx, h: Hd, take _arg: u32) -> Result[runner.Answer[()], Capacity] {
+    let live = match store.fetch(tx, h.t, CLOCK_ROW) {
+        Ok(Some(at)) => !result.unwrap(store.is_due(tx, at)),
+        _ => false,
+    }
+    if live {
+        runner.table_answer("data", h.t, Included(CLOCK_ROW), Included(CLOCK_ROW))
+    } else {
+        Ok(runner.Answer(value: (), covers: runner.covers()))
+    }
+}
+
+fn clock_place(mut r: Calls) -> Result[(), runner.RegisterError] {
+    runner.transact_recovered(mut r, code.describe(expire_after), 65536u64, runner.DEFAULT_STEPS)?
+    runner.query(mut r, code.describe(unexpired), query_slots()?, 65536u64, runner.DEFAULT_STEPS)
+}
+
+fn reached(tx: store.Tx, at: u64) -> bool {
+    result.unwrap(store.is_due(tx, at))
+}
+
+fn looked_due(r: store.Reader, s: store.Snapshot, at: u64) -> bool waits {
+    match store.look(r, s, None, at, reached) {
+        Ok(Seen(seen)) => seen.value,
+        _ => fail("clock: a query on a head Snapshot was refused"),
+    }
+}
+
+fn clock_deadline(mut tx: store.Tx, _nothing: ()) -> Result[u64, ()] {
+    Ok(store.info(mut tx).at + 20u64)
+}
+
+fn clock_tick_commit(mut tx: store.Tx, _nothing: ()) -> Result[(), ()] {
+    let _ = store.info(mut tx)
+    Ok(())
+}
+
+/// bug: a query that filters on time keeps showing a row after its expiry until some
+/// unrelated write reruns it, or reads wall time and so answers differently when it is run
+/// again on the same Snapshot.
+/// oracle: the row's own `expires_at` against the wall clock. The subscription shows the row
+/// at the write's version; with no further call it drops the row at the next version, not
+/// before the wall clock reaches `expires_at`. A query run on the Snapshot taken before the
+/// expiry still answers "not yet" after the wall clock has passed it, and the Snapshot of
+/// the next commit answers "due".
+pub fn law_subscription_drops_expired_row(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
+    bool waits {
+    let mut settings = fixture_settings(clock, random, tasks, net, false, false)
+    settings.place = code.describe(clock_place)
+    let f = result.unwrap(fixture.start(take settings, 5000u64))
+    let mut c = result.unwrap(fixture.client(f, client.worker_cost(SocketWorkers), None, 5000u64))
+    let put = result.unwrap(fixture.call(mut c, fixture.transact_entry(code.describe(expire_after)),
+        400u64, 2000u32))
+    let expires_at = match put.answer {
+        Returned(Ok(at)) => at,
+        _ => fail("clock: the expiring row was not written"),
+    }
+    let sub = result.unwrap(fixture.subscribe(mut c, fixture.query_entry(code.describe(unexpired),
+        result.unwrap(query_slots())), 0u32, 2000u64))
+    let before = result.unwrap(fixture.seen_at(mut c, sub, put.version, 2000u64))
+    let shown = before.version == put.version && list.len(before.rows) == 1u64 &&
+        before.rows[0].key == data_key(7u8)
+    let after = match fixture.seen_at(mut c, sub, put.version + 1u64, 3000u64) {
+        Ok(take seen) => take seen,
+        Error(_) => fail("clock: the expired row was still shown, with no later version"),
+    }
+    let dropped = list.len(after.rows) == 0u64 && host.wall_ms(clock) >= expires_at
+    fixture.close(take c)
+    let stopped = match fixture.end(take f, 5000u64) {
+        Ok(_) => true,
+        Error(_) => false
+    }
+    let mut db = result.unwrap(store.memory(clock, random, store.writer_opening(Memory,
+        1074790400u64, store.default_settings())))
+    let Ok(Committed(stamped)) = store.run(mut db, None, (), clock_deadline) else {
+        fail("clock: the store refused the first commit")
+    }
+    let early = store.snapshot(db)
+    let reader = result.unwrap(store.reader(db, 0u64))
+    std.clock.sleep_ns(clock, 60000000u64)
+    let passed = host.wall_ms(clock) >= stamped.value
+    let first = looked_due(reader, early, stamped.value)
+    let again = looked_due(reader, early, stamped.value)
+    let Ok(Committed(_)) = store.run(mut db, None, (), clock_tick_commit) else {
+        fail("clock: the tick did not commit")
+    }
+    let late = looked_due(reader, store.snapshot(db), stamped.value)
+    let _ = store.close(take db)
+    shown && dropped && stopped && passed && !first && !again && late
+}
+
+@test
+fn test_subscription_drops_expired_row(clock: Clock, random: Random, tasks: Tasks, net: Net) ->
+    Result[(), ()] waits {
+    if law_subscription_drops_expired_row(clock, random, tasks, net) {
+        Ok(())
+    } else {
+        Error(())
+    }
+}

@@ -903,7 +903,7 @@ fn owned_pin(db: Db, owner: pages.PinOwner, name: String) -> Option[Snapshot] {
         pages.no_tail_bases()
     }
     let lease = capture_lease(db, p.roots.collections, bases, p.branch)
-    Some(Snapshot(domain: 0, lease: take lease, store: db.store, open: open_number(db),
+    Some(Snapshot(domain: 0, clock: None, lease: take lease, store: db.store, open: open_number(db),
         branch: p.branch, head: p.version, roots: pages.share_roots(p.roots),
         watermark: p.watermark, bases: take bases))
 }

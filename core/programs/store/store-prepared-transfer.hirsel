@@ -36,7 +36,7 @@ pub fn write_prepared(mut source: Preparation, staged: StagedMigration, d: Dir,
         source.db.holders)[0].roots.collections.root) || pages.tiered_collections(
         built_roots.collections.root)
     let snap = snapshot_from(source.db, 0u64, source.stamp.head, built_roots, int.saturating_add(
-        built_next_node, 1))
+        built_next_node, 1), None)
     let mut inventory: List[transfer.Inventory] = list.with_capacity(list.len(ranges))
     for desc in ranges {
         if deploy_result(failure_result_from_rep(transfer.table_is_tiered(built_roots.collections,
