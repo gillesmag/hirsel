@@ -36,9 +36,12 @@ struct State {
 
 pub(crate) struct StopSignals {
     provider: Provider,
-    release: fn(),
-    /// One Execution's own stop state. The process relay owns the shared one.
-    scoped: Option<Arc<Mutex<State>>>,
+    /// Ends this user. A scoped grant's release also owns its stop state, so
+    /// only Executions link that state's teardown.
+    release: unsafe fn(&Provider),
+    /// `provider.state` is one Execution's own stop state, a reference from
+    /// `Arc::into_raw`. The process relay owns the shared one.
+    scoped: bool,
 }
 
 /// The Process grant of an Execution that shares its process. Its host
@@ -70,20 +73,28 @@ impl StopSignals {
         let state = Arc::new(Mutex::new(State::default()));
         Ok(Self {
             provider: Provider {
-                state: Arc::as_ptr(&state).cast_mut().cast(),
+                state: Arc::into_raw(state).cast_mut().cast(),
                 wait,
                 issue: await_stop,
                 resume: await_stop,
                 abort,
                 deliver,
             },
-            release: || {},
-            scoped: Some(state),
+            // SAFETY: a scoped provider's state is the reference `scoped` took.
+            release: |provider| unsafe {
+                drop(Arc::from_raw(provider.state.cast::<Mutex<State>>()));
+            },
+            scoped: true,
         })
     }
 
     pub(crate) fn request(&self) -> Option<StopRequest> {
-        self.scoped.clone().map(StopRequest)
+        let state = self.provider.state.cast::<Mutex<State>>().cast_const();
+        // SAFETY: a scoped provider holds one reference until release.
+        self.scoped.then(|| unsafe {
+            Arc::increment_strong_count(state);
+            StopRequest(Arc::from_raw(state))
+        })
     }
 
     fn install() -> io::Result<Self> {
@@ -108,8 +119,8 @@ impl StopSignals {
                 abort,
                 deliver,
             },
-            release,
-            scoped: None,
+            release: |_| release(),
+            scoped: false,
         })
     }
 
@@ -119,7 +130,8 @@ impl StopSignals {
 }
 impl Drop for StopSignals {
     fn drop(&mut self) {
-        (self.release)();
+        // SAFETY: `release` runs once, for the provider it was built with.
+        unsafe { (self.release)(&self.provider) };
     }
 }
 
