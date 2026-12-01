@@ -684,7 +684,8 @@ fn ap21_reopens_overwritten_direct_pack(d: Dir, c: Clock, r: Random, tasks: Task
     close(take db)?
     let (id, take base) = read_page_manifest_file(dir)?
     let key = blob_chunk_key(collection, 1, 0, false)?
-    let expected = option.unwrap(std.hex.decode(b"010003000000616263"))
+    let mut expected: Bytes = list.new()
+    assert(std.hex.decode(mut expected, b"010003000000616263"))
     let seq = base.next_pack + 7
     let fixed = base.next_stamp + 31
     let (direct, take packed) = failure_result_from_rep(pager.seal_direct_chunk(store_key_to_rep(
@@ -722,7 +723,8 @@ fn ap21_reopens_overwritten_direct_pack(d: Dir, c: Clock, r: Random, tasks: Task
 // Two BLOB frames introduced in one COMMIT share one sealed pack.
 fn ap21_shared_segment(d: Dir, id: types.StoreKey) -> Result[u64, Error] waits {
     let mut draft = failure_result_from_rep(pager.begin_tiered_pack(id, 7, 4, 4096))?
-    let stored = option.unwrap(std.hex.decode(b"010003000000616263"))
+    let mut stored: Bytes = list.new()
+    assert(std.hex.decode(mut stored, b"010003000000616263"))
     let mut offsets: List[u64] = list.new()
     for i in 0u64 .. 2 {
         let frame = manifest.PackFrame(stamp: 31 + i, size: 8 + list.len(stored), body: BlobBody(

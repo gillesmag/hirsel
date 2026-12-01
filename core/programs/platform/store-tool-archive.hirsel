@@ -5,10 +5,12 @@ fn archive_parent(s: String) -> Result[store.StoreId, Exit] {
     if list.len(raw) != 32 {
         return Error(usage())
     }
-    let Some(a) = std.hex.decode(list.slice(raw, 0, 16)) else {
+    let mut a: Bytes = list.new()
+    if !std.hex.decode(mut a, list.slice(raw, 0, 16)) {
         return Error(usage())
     }
-    let Some(b) = std.hex.decode(list.slice(raw, 16, 32)) else {
+    let mut b: Bytes = list.new()
+    if !std.hex.decode(mut b, list.slice(raw, 16, 32)) {
         return Error(usage())
     }
     let mut hi = 0u64
@@ -65,14 +67,16 @@ fn review_text(v: store.ArchiveReview) -> String {
             mut fields: std.json.Items) {
             std.json.field_string(obj, mut obj_out, mut fields, "parent", id_hex(v.head.store.hi,
                 v.head.store.lo))
-            std.json.field_string(obj, mut obj_out, mut fields, "etag", std.hex.encode(
-                std.object.tag_value(v.tag)))
+            let mut etag = string.new()
+            std.hex.encode(mut etag, std.object.tag_value(v.tag))
+            std.json.field_string(obj, mut obj_out, mut fields, "etag", etag)
             let mut incarnation: Bytes = list.with_capacity(16)
             for byte in v.head.incarnation {
                 list.push(mut incarnation, byte)
             }
-            std.json.field_string(obj, mut obj_out, mut fields, "incarnation", std.hex.encode(
-                incarnation))
+            let mut incarnation_hex = string.new()
+            std.hex.encode(mut incarnation_hex, incarnation)
+            std.json.field_string(obj, mut obj_out, mut fields, "incarnation", incarnation_hex)
             counter_field(obj, mut obj_out, mut fields, "revision", v.head.rev)
             counter_field(obj, mut obj_out, mut fields, "binding_id", v.head.binding_id)
             counter_field(obj, mut obj_out, mut fields, "holder_epoch", v.head.holder_epoch)
@@ -173,7 +177,8 @@ pub fn archive_command(work: Dir, net: Net, tasks: Tasks, c: Clock, r: Random, o
 }
 
 fn approved_expiry(argv: Args) -> Result[store.ExpiryPlan, Exit] {
-    let Some(bytes_in) = std.hex.decode(string.as_bytes(operand(argv, 3)?)) else {
+    let mut bytes_in: Bytes = list.new()
+    if !std.hex.decode(mut bytes_in, string.as_bytes(operand(argv, 3)?)) {
         return Error(usage())
     }
     if list.len(bytes_in) == 0 || list.len(bytes_in) > 64 {
@@ -220,8 +225,9 @@ fn expiry_command(mut src: std.object.Client, parent: store.StoreId, work: Dir, 
     std.json.write(mut text, false, scoped fn(w: std.json.Writer, mut w_out: String) {
         std.json.object(w, mut w_out, 0, scoped fn(obj: std.json.Writer, mut obj_out: String,
             mut fields: std.json.Items) {
-            std.json.field_string(obj, mut obj_out, mut fields, "etag", std.hex.encode(
-                std.object.tag_value(answer.plan.head)))
+            let mut etag = string.new()
+            std.hex.encode(mut etag, std.object.tag_value(answer.plan.head))
+            std.json.field_string(obj, mut obj_out, mut fields, "etag", etag)
             std.json.field_string(obj, mut obj_out, mut fields, "previous", previous)
             std.json.field_string(obj, mut obj_out, mut fields, "floor", floor)
             counter_field(obj, mut obj_out, mut fields, "previous_base",

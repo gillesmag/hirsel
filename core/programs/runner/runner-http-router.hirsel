@@ -338,7 +338,10 @@ pub fn http_identity(raw: Bytes) -> Option[(StreamId, u64)] {
         }
     }
     let position = http_identity_decimal(list.slice(raw, 34u64, n - 1u64))?
-    let decoded = std.hex.decode(stamp)?
+    let mut decoded: Bytes = list.new()
+    if !std.hex.decode(mut decoded, stamp) {
+        return None
+    }
     let mut at = 0u64
     let time = result.unwrap(std.codec.take_key_u64(decoded, mut at))
     let nonce = result.unwrap(std.codec.take_key_u64(decoded, mut at))

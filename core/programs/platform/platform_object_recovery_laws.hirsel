@@ -511,13 +511,18 @@ fn moved_activation_case(c: Clock, rnd: Random, tasks: Tasks, sim: RecoveryBucke
 fn moved_unmatched_cause(id: Bytes, old_binding: Bytes, new_binding: Bytes) -> String {
     let mut text = string.from(
         "No recovery candidate matches the store at activation 10: its release identity is ")
-    string.push(mut text,
-        "\(std.hex.encode(id)) at n_place 524288; candidates: \(std.hex.encode(image())) with identity \(std.hex.encode(old_binding))")
-    string.push(mut text,
-        " at n_place 1048576, \(std.hex.encode(image_two())) with identity \(std.hex.encode(new_binding))")
+    std.hex.encode(mut text, id)
+    string.push(mut text, " at n_place 524288; candidates: ")
+    std.hex.encode(mut text, image())
+    string.push(mut text, " with identity ")
+    std.hex.encode(mut text, old_binding)
+    string.push(mut text, " at n_place 1048576, ")
+    std.hex.encode(mut text, image_two())
+    string.push(mut text, " with identity ")
+    std.hex.encode(mut text, new_binding)
     string.push(mut text,
         " at n_place 1048576; last start: NotCurrent: the store's release identity at activation 10 is not that of assembly ")
-    string.push(mut text, std.hex.encode(image_two()))
+    std.hex.encode(mut text, image_two())
     string.push(mut text, ", which this start ran")
     take text
 }

@@ -2,7 +2,7 @@
 // formatted; the r0 frame_vectors part refuses a stale copy.
 // Value construction for frame-vectors.json; expected bytes never use std.codec.
 fn b(s: String) -> Bytes {
-    option.unwrap(std.hex.decode(string.as_bytes(s)))
+    hex_bytes(string.as_bytes(s))
 }
 
 fn one[T](take x: T) -> List[T] {
@@ -703,4 +703,10 @@ fn test_frame_vectors() -> Result[(), ()] {
     } else {
         Error(())
     }
+}
+
+fn hex_bytes(text: Bytes) -> Bytes {
+    let mut out: Bytes = list.new()
+    assert(std.hex.decode(mut out, text))
+    out
 }

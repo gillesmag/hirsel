@@ -45,7 +45,8 @@ fn csim_publication_library(mut db: Db) -> Result[(), Error] waits {
     // Canonical leaf and P from the registry's library admission law.
     let content: Bytes =
         b"\x03\x17github.com/example/leaf\x01\x00\x00\x00\x09charge-v1\x00\x01\x0bleaf.hirsel\x01\x04leaf\x1apub fn one() -> u64 { 1 }\x0a\x00"
-    let digest = option.unwrap(std.hex.decode(string.as_bytes(
+    let mut digest: Bytes = list.new()
+    assert(std.hex.decode(mut digest, string.as_bytes(
         "76ae24ce4d9a71210574fcf579054da206f4f2d70b109aa4908233a7e4bb3126")))
     let root = PublicationKey(kind: 6, digest)
     let mut members: List[PublicationMember] = list.new()

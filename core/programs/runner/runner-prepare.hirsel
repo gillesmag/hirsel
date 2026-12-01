@@ -157,7 +157,11 @@ fn prepare_hex(text: String, count: Option[u64]) -> Option[Bytes] {
             return None
         }
     }
-    std.hex.decode(raw)
+    let mut out: Bytes = list.new()
+    if !std.hex.decode(mut out, raw) {
+        return None
+    }
+    Some(out)
 }
 
 fn prepare_result[T](take outcome: Result[T, store.DeployError]) -> Result[T, PrepareError] {

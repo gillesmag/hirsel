@@ -34,7 +34,7 @@ fn say(out: Stdout, tag: String, b: Bytes) waits {
     let mut line = string.from(tag)
     if list.len(b) != 0 {
         string.push(mut line, " ")
-        string.push(mut line, std.hex.encode(b))
+        std.hex.encode(mut line, b)
     }
     string.push(mut line, "\n")
     result.unwrap(stdout.write(out, line))
@@ -46,7 +46,7 @@ fn say_numbers(out: Stdout, tag: String, numbers: List[u64]) waits {
         let mut b: Bytes = list.with_capacity(8)
         list.put_word_be(mut b, n)
         string.push(mut line, " ")
-        string.push(mut line, std.hex.encode(b))
+        std.hex.encode(mut line, b)
     }
     string.push(mut line, "\n")
     result.unwrap(stdout.write(out, line))
@@ -88,7 +88,8 @@ fn identity(r: Random) -> (quic.handshake.Identity, Bytes) {
 }
 
 fn pins(text: String) -> List[quic.handshake.Pin] {
-    let digest = option.unwrap(std.hex.decode(string.as_bytes(text)))
+    let mut digest: Bytes = list.new()
+    assert(std.hex.decode(mut digest, string.as_bytes(text)))
     let mut d: Inline[u8, 32] =[0; 32]
     for i in 0u64 .. 32 {
         d[i] = digest[i]
@@ -154,9 +155,9 @@ fn step_transfer(mut e: quic.Endpoint, mut t: Transfer, client: bool, mut buf: B
             let mut b: Bytes = list.with_capacity(8)
             list.put_word_be(mut b, t.count)
             string.push(mut line, " ")
-            string.push(mut line, std.hex.encode(b))
+            std.hex.encode(mut line, b)
             string.push(mut line, " ")
-            string.push(mut line, std.hex.encode(digest_bytes(std.sha256.finish(t.hash))))
+            std.hex.encode(mut line, digest_bytes(std.sha256.finish(t.hash)))
             string.push(mut line, "\n")
             result.unwrap(stdout.write(out, line))
             if client {

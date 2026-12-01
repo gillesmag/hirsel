@@ -180,7 +180,7 @@ fn corpus_populate(mut db: Db, tiered_index: bool) -> Result[CorpusSchema, Error
 fn corpus_push_bytes(mut out: String, raw: Bytes) {
     string.push_u64(mut out, list.len(raw))
     string.push(mut out, ":")
-    string.push(mut out, std.hex.encode(raw))
+    std.hex.encode(mut out, raw)
 }
 
 fn corpus_canonical_dump(mut db: Db, schema: CorpusSchema) -> Result[String, Error] waits {

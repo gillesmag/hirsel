@@ -594,7 +594,8 @@ fn decode_fixture_token(text: View[String]) -> Option[Bytes] {
     for byte in raw {
         want(byte < b'A' || byte > b'F', "runner_crash: invalid saved credential")
     }
-    let Some(take decoded) = std.hex.decode(raw) else {
+    let mut decoded: Bytes = list.new()
+    if !std.hex.decode(mut decoded, raw) {
         fail("runner_crash: invalid saved credential")
     }
     Some(take decoded)

@@ -50,7 +50,9 @@ const FLEET_PKCS8: String =
 const FLEET_PUBLIC: String = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
 
 fn unhex(text: String) -> Bytes {
-    option.unwrap(std.hex.decode(string.as_bytes(text)))
+    let mut out: Bytes = list.new()
+    assert(std.hex.decode(mut out, string.as_bytes(text)))
+    out
 }
 
 fn fleet_signer(random: Random) -> live.Signer {

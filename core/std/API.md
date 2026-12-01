@@ -89,6 +89,9 @@ fn id_text(id: u64) -> String {
   and a step that fills it returns `NeedOutput` in its `Step` instead of growing `out`.
 - **Scratch.** Working storage that is not the result is a separate `mut scratch` buffer with
   unspecified contents.
+- **Marking.** A growing sink operation is unmarked. Only a writer that never grows `out`,
+  claiming its whole length first and reporting a short buffer in its own error type, is
+  `noalloc`.
 
 An operation returns an owned buffer only when ownership is its contract: a constructor, a
 decoded value that becomes a field of the value being built, a transfer of storage that

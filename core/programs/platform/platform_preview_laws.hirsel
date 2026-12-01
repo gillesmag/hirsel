@@ -164,8 +164,14 @@ fn unsettled_deploy(c: Clock, rnd: Random) waits {
         }
     }
     let fates = prepare_fates(u)
-    expect(list.len(fates) == 3u64 && std.hex.encode(fates[0u64]) == "0000000000000000" &&
-        std.hex.encode(fates[1u64]) == "010000000000000000000000" && fates[2u64] == fates[1u64],
+    let mut first = string.new()
+    let mut second = string.new()
+    if list.len(fates) == 3u64 {
+        std.hex.encode(mut first, fates[0u64])
+        std.hex.encode(mut second, fates[1u64])
+    }
+    expect(list.len(fates) == 3u64 && first == "0000000000000000" && second ==
+        "010000000000000000000000" && fates[2u64] == fates[1u64],
         "L54: the repeated prepare did not get the decision's fates")
     let cut = apply(mut u, Got(Placed(clone(old), PlaceImported(image_two(),
         runner.ImportedMigration(digest: digest_of(list.new()), changes: list.new())))))

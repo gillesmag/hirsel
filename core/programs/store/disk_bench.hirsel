@@ -211,9 +211,9 @@ fn disk_bench_burst_rows(reopened: ReadOnly, t: Table[u64, DiskAccount], out: St
         let value = option.unwrap(take stored)
         let mut line = string.new()
         string.push(mut line, "ROW ")
-        string.push(mut line, std.hex.encode(tree_key))
+        std.hex.encode(mut line, tree_key)
         string.push(mut line, " ")
-        string.push(mut line, std.hex.encode(value))
+        std.hex.encode(mut line, value)
         string.push(mut line, "\n")
         result.unwrap(stdout.write(out, line))
     }

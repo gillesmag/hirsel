@@ -636,12 +636,13 @@ fn reviewed_rtp_wire() -> Result[(), ()] {
         let id = reviewed_rtp_field(row, mut next)
         let expected = reviewed_rtp_field(row, mut next)
         let surface = reviewed_rtp_field(row, mut next)
-        let raw = option.unwrap(std.hex.decode(string.as_bytes(reviewed_rtp_field(row, mut next))))
+        let mut raw: Bytes = list.new()
+        assert(std.hex.decode(mut raw, string.as_bytes(reviewed_rtp_field(row, mut next))))
         let projection = reviewed_rtp_field(row, mut next)
         let expected_bytes = if projection == "-" {
             b""
         } else {
-            option.unwrap(std.hex.decode(string.as_bytes(projection)))
+            hex_bytes(string.as_bytes(projection))
         }
         if let Error(reason) = if surface == "0" {
             rtp_total_law(raw)
@@ -677,4 +678,10 @@ fn reviewed_rtp_wire() -> Result[(), ()] {
         fail("reviewed rtp decode counts or accepted families")
     }
     Ok(())
+}
+
+fn hex_bytes(text: Bytes) -> Bytes {
+    let mut out: Bytes = list.new()
+    assert(std.hex.decode(mut out, text))
+    out
 }

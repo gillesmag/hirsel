@@ -343,8 +343,10 @@ fn restore_law_crash_points(exported: Dir, c: Clock, r: Random, tasks: Tasks, op
                 let mut raw: Bytes = list.with_capacity(16)
                 list.put_word_le(mut raw, chosen.hi)
                 list.put_word_le(mut raw, chosen.lo)
-                deploy_result(failure_result_from_rep(manifest.disk_write_synced(scratch_dir,
-                    std.hex.encode(raw), b"torn")))?
+                let mut name = string.new()
+                std.hex.encode(mut name, raw)
+                deploy_result(failure_result_from_rep(manifest.disk_write_synced(scratch_dir, name,
+                    b"torn")))?
                 deploy_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(
                     scratch_dir))))?
                 expected = Some(store_key_from_rep(chosen))

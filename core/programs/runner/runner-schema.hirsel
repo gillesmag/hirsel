@@ -513,8 +513,8 @@ fn allowed_reply_expiry(take assessment: store.ReplyAssessment) -> Result[store.
 
 fn owed_reply_text(debt: store.OwedReply) -> String {
     let mut detail = string.from("entry ")
-    string.push(mut detail,
-        "\(std.hex.encode(debt.entry)) declares reply_max \(debt.proposed), retained reply_max \(debt.owed)")
+    std.hex.encode(mut detail, debt.entry)
+    string.push(mut detail, " declares reply_max \(debt.proposed), retained reply_max \(debt.owed)")
     match debt.clears_at {
         Some(at) => {
             string.push(mut detail, ", clears at Unix ms \(at)")

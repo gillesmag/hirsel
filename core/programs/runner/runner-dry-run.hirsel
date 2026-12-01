@@ -118,9 +118,9 @@ fn operate_dry_run[G: send, H: shareable + inert + send, S: send](p: PlaceConfig
         string.push(mut text, ": read \(filled.read), wrote \(filled.written)")
         if let Conflict(keys) = filled.outcome {
             string.push(mut text, ", Conflict: ")
-            string.push(mut text, std.hex.encode(keys.first))
+            std.hex.encode(mut text, keys.first)
             string.push(mut text, " and ")
-            string.push(mut text, std.hex.encode(keys.second))
+            std.hex.encode(mut text, keys.second)
             if let None = failure {
                 if let Some(name) = filled.index {
                     failure = Some(Conflict(clone(name)))
@@ -195,7 +195,7 @@ fn operate_store_verify[G: send, H: shareable + inert + send, S: send](p: PlaceC
             Extra => " Extra ",
             Payload => " Payload ",
         })
-        string.push(mut text, std.hex.encode(finding.entry))
+        std.hex.encode(mut text, finding.entry)
         string.push(mut text, "\n")
     }
     for seen in found.coverage {

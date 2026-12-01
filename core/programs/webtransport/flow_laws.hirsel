@@ -356,7 +356,7 @@ fn capsule_gen() -> std.prop.Gen[Bytes] {
         take frame
     }, fn(b: Bytes, mut out: String) {
         string.push(mut out, "capsules(")
-        string.push(mut out, std.hex.encode(b))
+        std.hex.encode(mut out, b)
         string.push(mut out, ")")
     })
 }

@@ -314,7 +314,8 @@ fn direct_bucket_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks) -> Result[
     let before = snapshot_follower(f, branch_id)?
     let collision = std.page.stamp(std.page.image_of(before.roots.streams.root))
     let key = blob_chunk_key(collection, 1, 0, false)?
-    let stored = option.unwrap(std.hex.decode(b"010003000000616263"))
+    let mut stored: Bytes = list.new()
+    assert(std.hex.decode(mut stored, b"010003000000616263"))
     let (place, take object) = failure_result_from_rep(pager.seal_direct_chunk(h.store, 109,
         collision, h.pair.epoch, h.authority_kind, key, arc.new(clone(stored))))?
     direct_law_advance(mut writer, direct_law_commit(key, place, v + 2, at, false)?)?
@@ -406,7 +407,8 @@ fn direct_bucket_archive_law(d: Dir, sim: BucketSim, r: Random, tasks: Tasks,
     }
     let (take initial, tag) = preview_head(mut sink, id, due)?
     let key = blob_chunk_key(collection, 2, 0, false)?
-    let body = option.unwrap(std.hex.decode(b"01000300000078797a"))
+    let mut body: Bytes = list.new()
+    assert(std.hex.decode(mut body, b"01000300000078797a"))
     let (place, take packed) = failure_result_from_rep(pager.seal_direct_chunk(start.store, 110,
         writer.replay.next_node + 1, start.pair.epoch, start.authority_kind, key, arc.new(clone(
         body))))?
@@ -541,7 +543,8 @@ fn direct_attached_law(sim: BucketSim, r: Random, tasks: Tasks) -> Result[(), Er
     let key = blob_chunk_key(collection, 1, 0, false)?
     let collision = std.page.stamp(std.page.image_of(before.roots.collections.root))
     let (h, _) = df_head_attach_live(sim, tasks, "spare.test", 504, prefix)?
-    let bytes_in = option.unwrap(std.hex.decode(b"010003000000313233"))
+    let mut bytes_in: Bytes = list.new()
+    assert(std.hex.decode(mut bytes_in, b"010003000000313233"))
     let (place, take packed) = failure_result_from_rep(pager.seal_direct_chunk(h.store, 130,
         collision, h.pair.epoch, h.authority_kind, key, arc.new(clone(bytes_in))))?
     let body = direct_law_commit(key, place, current + 1, f.capture.state.tips[0].at, false)?

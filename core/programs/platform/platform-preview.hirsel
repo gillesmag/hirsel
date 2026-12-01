@@ -522,7 +522,11 @@ fn migration_of(m: runner.ImportedMigration) -> operator.Migration {
         }
         match take named {
             Some(take name) => list.push(mut changes, take name),
-            None => list.push(mut changes, std.hex.encode(key)),
+            None => {
+                let mut text = string.new()
+                std.hex.encode(mut text, key)
+                list.push(mut changes, take text)
+            },
         }
     }
     operator.Migration(digest: clone(m.digest), changes: take changes)

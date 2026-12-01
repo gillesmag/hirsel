@@ -93,7 +93,8 @@ fn identity(hq: Dir, count: u64) -> quic.handshake.Identity waits {
 }
 
 fn pins(text: String) -> List[quic.handshake.Pin] {
-    let digest = option.unwrap(std.hex.decode(string.as_bytes(text)))
+    let mut digest: Bytes = list.new()
+    assert(std.hex.decode(mut digest, string.as_bytes(text)))
     let mut d: Inline[u8, 32] =[0; 32]
     for i in 0u64 .. 32 {
         d[i] = digest[i]

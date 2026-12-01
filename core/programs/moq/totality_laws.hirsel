@@ -312,12 +312,13 @@ fn reviewed_moq_wire() -> Result[(), ()] {
         let id = reviewed_moq_field(row, mut next)
         let expected = reviewed_moq_field(row, mut next)
         let _ = reviewed_moq_field(row, mut next)
-        let raw = option.unwrap(std.hex.decode(string.as_bytes(reviewed_moq_field(row, mut next))))
+        let mut raw: Bytes = list.new()
+        assert(std.hex.decode(mut raw, string.as_bytes(reviewed_moq_field(row, mut next))))
         let projection = reviewed_moq_field(row, mut next)
         let fields = if projection == "-" {
             b""
         } else {
-            option.unwrap(std.hex.decode(string.as_bytes(projection)))
+            hex_bytes(string.as_bytes(projection))
         }
         if let Error(reason) = moq_codec_total_law(raw) {
             fail(take reason)

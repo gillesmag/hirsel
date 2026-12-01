@@ -19,7 +19,7 @@ fn say(out: Stdout, tag: String, b: Bytes) waits {
     let mut line = string.from(tag)
     if list.len(b) != 0 {
         string.push(mut line, " ")
-        string.push(mut line, std.hex.encode(b))
+        std.hex.encode(mut line, b)
     }
     string.push(mut line, "\n")
     result.unwrap(stdout.write(out, line))
@@ -69,7 +69,8 @@ fn identity(r: Random) -> dtls.Identity {
 }
 
 fn pins(text: String) -> List[dtls.Fingerprint] {
-    let digest = option.unwrap(std.hex.decode(string.as_bytes(text)))
+    let mut digest: Bytes = list.new()
+    assert(std.hex.decode(mut digest, string.as_bytes(text)))
     let mut out: List[dtls.Fingerprint] = list.new()
     list.push(mut out, dtls.Fingerprint(hash: Sha256, digest: take digest))
     out
@@ -221,7 +222,8 @@ pub fn main(a: Args, n: Net, clock: Clock, r: Random, out: Stdout) -> Result[(),
             }
         }
         if newline < list.len(lines) {
-            let mut packet = option.unwrap(std.hex.decode(list.slice(lines, 0, newline)))
+            let mut packet: Bytes = list.new()
+            assert(std.hex.decode(mut packet, list.slice(lines, 0, newline)))
             if let Some(mut s) = session {
                 let opened = result.unwrap(srtp.unprotect_rtp(mut s, mut packet))
                 say(out, "opened", list.slice(packet, 0, opened.length))

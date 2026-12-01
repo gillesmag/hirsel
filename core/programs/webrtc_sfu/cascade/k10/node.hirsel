@@ -85,7 +85,8 @@ fn str_arg(a: Args, idx: u64) -> String {
 }
 
 fn parse_pin(hex_text: String) -> quic.handshake.Pin {
-    let digest = option.unwrap(std.hex.decode(string.as_bytes(hex_text)))
+    let mut digest: Bytes = list.new()
+    assert(std.hex.decode(mut digest, string.as_bytes(hex_text)))
     let mut d: Inline[u8, 32] =[0; 32]
     for i in 0u64 .. 32 {
         d[i] = digest[i]

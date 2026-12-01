@@ -2,11 +2,13 @@
 // ffprobe -show_packets -show_data_hash SHA256
 fn digest(packet: Bytes) -> String {
     let hash = sha256.hash(packet)
-    let mut text: Bytes = list.with_capacity(32)
+    let mut raw: Bytes = list.with_capacity(32)
     for byte in hash {
-        list.push(mut text, byte)
+        list.push(mut raw, byte)
     }
-    std.hex.encode(text)
+    let mut text = string.new()
+    std.hex.encode(mut text, raw)
+    text
 }
 
 fn check_round_trip(input: Bytes, at: u64, page: ogg.Page, laces: Bytes, body: Bytes) {

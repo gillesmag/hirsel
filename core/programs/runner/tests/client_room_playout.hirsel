@@ -32,7 +32,8 @@ pub fn replay_room(take input: Bytes) {
     let format: std.json.Format[RoomCases] = result.unwrap(std.json.typed())
     let cases = result.unwrap(std.json.decode_typed(format, take input, 262144u64))
     for test in cases.full {
-        let raw = option.unwrap(std.hex.decode(string.as_bytes(test.kind)))
+        let mut raw: Bytes = list.new()
+        assert(std.hex.decode(mut raw, string.as_bytes(test.kind)))
         let kind: runner.PartKind = result.unwrap(std.codec.decode(std.codec.of(), raw))
         let part = runner.Part(sub: 0, kind, incarnation: (0, 0), revision: 0, snapshot: false,
             joined: list.new(), states: list.new(), msgs: list.new(), left: list.new(), gap: 0,

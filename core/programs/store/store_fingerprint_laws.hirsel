@@ -93,7 +93,8 @@ fn fingerprint_old_writer(mut plan: SchemaPlan, primary_table: Table[u64, Finger
     Result[(), Error] {
     // Version 3 schema with one non-defaulted u64 field v, at the exact current
     // definition path. The current full schema stays available at number 1.
-    let writer = option.unwrap(std.hex.decode(
+    let mut writer: Bytes = list.new()
+    assert(std.hex.decode(mut writer,
         b"03010000001e00000073746f72652e73746f72652e46696e6765727072696e7444656661756c74000000000001000000000100000076061300000000"))
     let mut table_record = catalog_entry_in(plan.schema.roots.catalog, primary_table.catalog_key)?
     let current = result.unwrap(std.codec.schema(primary_table.readers.codec))
@@ -122,13 +123,16 @@ fn fingerprint_default_case(c: Clock) -> Result[(), Error] waits {
     let key = std.codec.key_u64()
     let value: std.codec.Codec[FingerprintDefault] = std.codec.of()
     let payload = std.codec.of_u64()
-    if std.codec.fingerprint(value) != std.hex.decode(
-        b"3f7cff681e076365c11929bda1d160ce6393e534a572a1d38064b8241c042267") {
+    let mut want: Bytes = list.new()
+    assert(std.hex.decode(mut want,
+        b"3f7cff681e076365c11929bda1d160ce6393e534a572a1d38064b8241c042267"))
+    if std.codec.fingerprint(value) != Some(want) {
         fail("L103(b): the declared default must appear in the row fingerprint")
     }
     let by = code.describe(fingerprint_default_keys)
     let project = code.describe(fingerprint_default_payload)
-    let old = option.unwrap(std.hex.decode(
+    let mut old: Bytes = list.new()
+    assert(std.hex.decode(mut old,
         b"1115f68fa0d5c7eefa954ba7f2346f54556ef36f57a6b032b07e364cc7172879"))
     let mut initial = declare(db, Migrate)?
     initial.versioned = true
@@ -188,13 +192,16 @@ fn fingerprint_key_case(c: Clock) -> Result[(), Error] waits {
     let key = std.codec.key_u64()
     let index_key = std.codec.key_string()
     let value = std.codec.of_u64()
-    if std.codec.key_fingerprint(index_key) != std.hex.decode(
-        b"2b2a718bbe0a1d5603f193dd95c26cb1401ae281920cdd347a7d59b92387e55c") {
+    let mut want: Bytes = list.new()
+    assert(std.hex.decode(mut want,
+        b"2b2a718bbe0a1d5603f193dd95c26cb1401ae281920cdd347a7d59b92387e55c"))
+    if std.codec.key_fingerprint(index_key) != Some(want) {
         fail("L103(d): the declared key rule must appear in the index fingerprint")
     }
     let by = code.describe(fingerprint_string_keys)
     let project = code.describe(cover_sum)
-    let old = option.unwrap(std.hex.decode(
+    let mut old: Bytes = list.new()
+    assert(std.hex.decode(mut old,
         b"227d393fde0e3b5ed7179ebe4b7191598bd8f2f56914b4c8d469e64628d33409"))
     let mut initial = declare(db, Migrate)?
     initial.versioned = true

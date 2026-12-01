@@ -1,5 +1,7 @@
 fn unhex(s: String) -> Bytes {
-    option.unwrap(std.hex.decode(string.as_bytes(s)))
+    let mut out: Bytes = list.new()
+    assert(std.hex.decode(mut out, string.as_bytes(s)))
+    out
 }
 
 // Record headers and AAD are assembled by hand. The ciphertext and tag use
@@ -642,12 +644,13 @@ fn reviewed_dtls_record() -> Result[(), ()] {
         let id = reviewed_dtls_field(row, mut next)
         let expected = reviewed_dtls_field(row, mut next)
         let surface = reviewed_dtls_field(row, mut next)
-        let raw = option.unwrap(std.hex.decode(string.as_bytes(reviewed_dtls_field(row, mut next))))
+        let mut raw: Bytes = list.new()
+        assert(std.hex.decode(mut raw, string.as_bytes(reviewed_dtls_field(row, mut next))))
         let projection = reviewed_dtls_field(row, mut next)
         let fields = if projection == "-" {
             b""
         } else {
-            option.unwrap(std.hex.decode(string.as_bytes(projection)))
+            unhex(projection)
         }
         if let Error(reason) = dtls_record_total_law(raw) {
             fail(take reason)

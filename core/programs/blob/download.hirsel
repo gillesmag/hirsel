@@ -84,7 +84,9 @@ pub fn serve_reads[K: send](take jobs: Receiver[ReadJob[K]], tasks: Tasks, worke
 
 fn tag(info: store.BlobInfo) -> Bytes {
     let mut quoted = std.http.copy_bytes(b"\"")
-    list.extend(mut quoted, string.as_bytes(std.hex.encode(info.digest)))
+    let mut text = string.new()
+    std.hex.encode(mut text, info.digest)
+    list.extend(mut quoted, string.as_bytes(text))
     list.push(mut quoted, b'"')
     take quoted
 }

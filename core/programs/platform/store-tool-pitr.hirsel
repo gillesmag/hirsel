@@ -47,7 +47,8 @@ fn selector(argv: Args) -> Result[store.RestoreTarget, Exit] {
 }
 
 fn attempt_arg(argv: Args, i: u64) -> Result[Inline[u8, 16], Exit] {
-    let Some(raw) = std.hex.decode(string.as_bytes(operand(argv, i)?)) else {
+    let mut raw: Bytes = list.new()
+    if !std.hex.decode(mut raw, string.as_bytes(operand(argv, i)?)) {
         return Error(usage())
     }
     if list.len(raw) != 16 {
@@ -92,8 +93,9 @@ fn point_text(point: store.RestorePoint, child: Option[store.StoreId]) -> Result
             counter_field(obj, mut obj_out, mut fields, "unit", point.token.boundary.unit)
             counter_field(obj, mut obj_out, mut fields, "frame_end", point.token.boundary.frame_end)
             counter_field(obj, mut obj_out, mut fields, "activation", point.activation)
-            std.json.field_string(obj, mut obj_out, mut fields, "release_binding", std.hex.encode(
-                hash))
+            let mut binding = string.new()
+            std.hex.encode(mut binding, hash)
+            std.json.field_string(obj, mut obj_out, mut fields, "release_binding", binding)
         })
     })
     string.push(mut line, "\n")
@@ -185,7 +187,8 @@ fn inspect_restored(dir: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, er
     let BranchBoundary(branch_id, token) = selector(argv)? else {
         return Error(usage())
     }
-    let Some(hash) = std.hex.decode(string.as_bytes(operand(argv, 10)?)) else {
+    let mut hash: Bytes = list.new()
+    if !std.hex.decode(mut hash, string.as_bytes(operand(argv, 10)?)) {
         return Error(usage())
     }
     if list.len(hash) != 32 {
@@ -213,7 +216,11 @@ fn inspect_restored(dir: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, er
         return refused(err, store_refusal(e))
     }
     match take evidence {
-        Ok(Some(take description)) => say(out, std.hex.encode(description)),
+        Ok(Some(take description)) => {
+            let mut text = string.new()
+            std.hex.encode(mut text, description)
+            say(out, text)
+        },
         Ok(None) => say(out, "unactivated"),
         Error(e) => refused(err, store_refusal(e)),
     }

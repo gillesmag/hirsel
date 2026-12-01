@@ -111,21 +111,27 @@ fn corpus_frame_hex(f: runner.Frame) -> String {
     let codec: std.codec.Codec[runner.Frame] = std.codec.of()
     let mut b: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, f, mut b))
-    std.hex.encode(b)
+    let mut text = string.new()
+    std.hex.encode(mut text, b)
+    text
 }
 
 fn corpus_outcome_hex(o: runner.Outcome) -> String {
     let codec: std.codec.Codec[runner.Outcome] = std.codec.of()
     let mut b: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, o, mut b))
-    std.hex.encode(b)
+    let mut text = string.new()
+    std.hex.encode(mut text, b)
+    text
 }
 
 fn corpus_digest_hex(s: std.sha256.Sha256) -> String {
     let d = std.sha256.finish(s)
     let mut b: Bytes = list.with_capacity(32u64)
     let _ = bytebuf.append_inline(mut b, d, 0u64, 32u64)
-    std.hex.encode(b)
+    let mut text = string.new()
+    std.hex.encode(mut text, b)
+    text
 }
 
 fn corpus_add_field(mut s: std.sha256.Sha256, b: Bytes) {
@@ -238,7 +244,8 @@ fn corpus_case_end(mut t: Tape, name: String, covers: String, bug: String) {
         string.push(mut t.cases, ",\n")
     }
     let steps = replace(mut t.steps, string.from(""))
-    let digest = std.hex.encode(corpus_digest_bytes_of(steps))
+    let mut digest = string.new()
+    std.hex.encode(mut digest, corpus_digest_bytes_of(steps))
     string.push(mut t.cases, "  {\"name\":\"")
     string.push(mut t.cases, name)
     string.push(mut t.cases, "\",\"covers\":")

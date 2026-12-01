@@ -77,7 +77,8 @@ fn token_peer(take peer: ExchangePeer) -> bool waits {
 }
 
 fn signed_id(r: Random, nonce: String) -> String {
-    let key = option.unwrap(std.hex.decode(
+    let mut key: Bytes = list.new()
+    assert(std.hex.decode(mut key,
         b"302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"))
     let signer = std.jwt.signer(EdDsa, r, result.unwrap(secret.seal(take key, "sign(ed25519)")))
     let mut claims = string.from(

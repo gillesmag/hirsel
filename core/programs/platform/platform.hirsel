@@ -496,7 +496,7 @@ fn serving_launch(name: String, g: GroupRow, gen: u64, activation: u64, assembly
             let id = recording_id(g.incarnation, gen)
             let mut destination = string.from(r.dir)
             string.push(mut destination, "/")
-            string.push(mut destination, std.hex.encode(id))
+            std.hex.encode(mut destination, id)
             string.push(mut destination, ".tape")
             Some(launcher.Recording(id: take id, destination: take destination))
         },

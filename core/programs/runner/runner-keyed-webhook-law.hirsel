@@ -118,7 +118,8 @@ fn github_law_claim(grant: WebhookLawGrant, request: ClaimRequest) -> Result[Cla
             return Error(())
         }
     }
-    let tag = option.unwrap(std.hex.decode(hex))
+    let mut tag: Bytes = list.new()
+    assert(std.hex.decode(mut tag, hex))
     match secret.verify_hmac_sha256(grant.github, request.body, tag) {
         Ok(true) => {
             let _ = channel.try_send(grant.seen, VerifiedGithub)

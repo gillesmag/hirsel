@@ -12,7 +12,9 @@ const ED_PRIVATE: String =
     "302e020100300506032b657004220420000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
 
 fn unhex(s: String) -> Bytes {
-    option.unwrap(std.hex.decode(string.as_bytes(s)))
+    let mut out: Bytes = list.new()
+    assert(std.hex.decode(mut out, string.as_bytes(s)))
+    out
 }
 
 fn client_bytes(kind: String, challenge: String, origin: String) -> Bytes {

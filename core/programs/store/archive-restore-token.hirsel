@@ -23,11 +23,14 @@ pub fn encode_restore_token(t: RestoreToken) -> Result[String, Error] {
     let codec: std.codec.Codec[TokenFields] = std.codec.of()
     let mut raw: Bytes = list.new()
     std.codec.encode(codec, fields, mut raw) ?=> |_| Limit(Value)
-    Ok(std.hex.encode(raw))
+    let mut text = string.new()
+    std.hex.encode(mut text, raw)
+    Ok(text)
 }
 
 pub fn decode_restore_token(text: String) -> Option[RestoreToken] {
-    let Some(raw) = std.hex.decode(string.as_bytes(text)) else {
+    let mut raw: Bytes = list.new()
+    if !std.hex.decode(mut raw, string.as_bytes(text)) {
         return None
     }
     let codec: std.codec.Codec[TokenFields] = std.codec.of()

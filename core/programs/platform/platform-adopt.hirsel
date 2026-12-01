@@ -51,7 +51,8 @@ fn prepare_adopted_launch(input: operator.Input, key: Bytes, digest: Bytes, witn
         token.parent.lo != recovered.parent.lo {
         return Error(Denied("restored assembly or provenance"))
     }
-    let Some(hash) = std.hex.decode(string.as_bytes(recovered.release_binding)) else {
+    let mut hash: Bytes = list.new()
+    if !std.hex.decode(mut hash, string.as_bytes(recovered.release_binding)) {
         return Error(Denied("invalid release binding"))
     }
     if list.len(hash) != 32 {

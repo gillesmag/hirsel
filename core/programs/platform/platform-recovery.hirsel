@@ -55,8 +55,9 @@ fn start_current(found: u64, selected: launcher.Selection) -> String {
         return not_current(found, selected.activation)
     }
     let mut out = string.from("NotCurrent: the store's release identity at activation ")
-    string.push(mut out,
-        "\(found:d) is not that of assembly \(std.hex.encode(selected.assembly)), which this start ran")
+    string.push(mut out, "\(found:d) is not that of assembly ")
+    std.hex.encode(mut out, selected.assembly)
+    string.push(mut out, ", which this start ran")
     take out
 }
 
@@ -154,7 +155,7 @@ fn deposed_text(epoch: u64, holder: Bytes) -> String {
     string.push_uint(mut out, epoch, 10u32, 1u64, '0')
     if list.len(holder) != 0u64 {
         string.push(mut out, " holder ")
-        string.push(mut out, std.hex.encode(holder))
+        std.hex.encode(mut out, holder)
     }
     take out
 }
@@ -466,9 +467,11 @@ fn report_recovery(mut h: Host, name: String, gen: u64, version: u64, selected: 
 }
 
 fn push_candidate(mut out: String, assembly: Bytes, binding: Option[Binding]) {
-    string.push(mut out, std.hex.encode(assembly))
+    std.hex.encode(mut out, assembly)
     if let Some(b) = binding {
-        string.push(mut out, " with identity \(std.hex.encode(b.identity)) at n_place \(b.n_place)")
+        string.push(mut out, " with identity ")
+        std.hex.encode(mut out, b.identity)
+        string.push(mut out, " at n_place \(b.n_place)")
     }
 }
 
@@ -490,7 +493,9 @@ fn failing_last(h: Host, name: String, outcome: String) -> String waits {
     let mut message = string.from("No recovery candidate matches the store at activation ")
     string.push(mut message, "\(version): its release identity ")
     if let Some(allowance) = n_place {
-        string.push(mut message, "is \(std.hex.encode(identity)) at n_place \(allowance)")
+        string.push(mut message, "is ")
+        std.hex.encode(mut message, identity)
+        string.push(mut message, " at n_place \(allowance)")
     } else {
         string.push(mut message, "does not decode")
     }

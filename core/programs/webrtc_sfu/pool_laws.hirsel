@@ -320,8 +320,8 @@ const M12_BRIDGE_ADDR: Addr = Addr(ip: V4(192, 0, 2, 1), port: 6103)
 const M12_SUB_ADDR: Addr = Addr(ip: V4(192, 0, 2, 1), port: 6104)
 
 fn m12_cert() -> Bytes {
-    option.unwrap(std.hex.decode(
-        b"308201043081aba003020102020101300a06082a8648ce3d040302300c310a300806035504030c0171301e170d3236313132363030303030305a170d3236313132373030303030305a300c310a300806035504030c01713059301306072a8648ce3d020106082a8648ce3d030107034200045ecbe4d1a6330a44c8f7ef951d4bf165e6c6b721efada985fb41661bc6e7fd6c8734640c4998ff7e374b06ce1a64a2ecd82ab036384fb83d9a79b127a27d5032300a06082a8648ce3d040302034800304502203ae1fbb72d234a6ce188c8693380ed8526f5b7fc48e3a19f12b3eefc486199a50221009a76d6d74202fdfd262bc39acea04d8d6a9924558f8e0672fbdf1e7bcfc0a537"))
+    hex_bytes(
+        b"308201043081aba003020102020101300a06082a8648ce3d040302300c310a300806035504030c0171301e170d3236313132363030303030305a170d3236313132373030303030305a300c310a300806035504030c01713059301306072a8648ce3d020106082a8648ce3d030107034200045ecbe4d1a6330a44c8f7ef951d4bf165e6c6b721efada985fb41661bc6e7fd6c8734640c4998ff7e374b06ce1a64a2ecd82ab036384fb83d9a79b127a27d5032300a06082a8648ce3d040302034800304502203ae1fbb72d234a6ce188c8693380ed8526f5b7fc48e3a19f12b3eefc486199a50221009a76d6d74202fdfd262bc39acea04d8d6a9924558f8e0672fbdf1e7bcfc0a537")
 }
 
 fn m12_digest() -> Inline[u8, 32] {
@@ -813,7 +813,8 @@ fn m12_transport(tasks: Tasks, web: bool) -> Result[(), router.RouterError] wait
     }
     // RFC 9605 Appendix C.3 ciphertext as one marker-clear Opus RTP payload.
     // The bridge has no key and the subscriber must get the exact payload.
-    let cipher = option.unwrap(std.hex.decode(
+    let mut cipher: Bytes = list.new()
+    assert(std.hex.decode(mut cipher,
         b"9901234567b7412c2513a1b66dbb48841bbaf17f598751176ad847681a69c6d0b091c07018ce4adb34eb"))
     m12_carried(mut r, y, py_audio, 1, 960, false, clone(cipher))
     for _ in 0u64 .. 24 {
@@ -1084,4 +1085,10 @@ fn m12_transport(tasks: Tasks, web: bool) -> Result[(), router.RouterError] wait
     drop(take dpy)
     result.unwrap(task.join(take served))
     Ok(())
+}
+
+fn hex_bytes(text: Bytes) -> Bytes {
+    let mut out: Bytes = list.new()
+    assert(std.hex.decode(mut out, text))
+    out
 }

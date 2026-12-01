@@ -169,8 +169,10 @@ fn status_response(value: Status) -> Result[(bool, String), Capacity] {
         Draining => (false, "draining"),
         Starting(_) => (false, "starting"),
     }
-    let digest = std.hex.encode(value.digest)
-    let release = std.hex.encode(value.release)
+    let mut digest = string.new()
+    std.hex.encode(mut digest, value.digest)
+    let mut release = string.new()
+    std.hex.encode(mut release, value.release)
     let mut allowance = string.new()
     string.push_u64(mut allowance, value.n_place)
     let mut body = string.new()

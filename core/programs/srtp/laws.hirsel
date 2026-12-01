@@ -7,7 +7,9 @@ const LAST_RTCP: u32 = 0x7fffffff
 const LAST_ROC: u32 = 0xffffffff
 
 fn unhex(s: String) -> Bytes {
-    option.unwrap(std.hex.decode(string.as_bytes(s)))
+    let mut out: Bytes = list.new()
+    assert(std.hex.decode(mut out, string.as_bytes(s)))
+    out
 }
 
 fn copy_packet(data: Bytes, spare: u64) -> Bytes {

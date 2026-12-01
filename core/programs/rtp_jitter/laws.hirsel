@@ -28,7 +28,9 @@ fn digest_hex(b: Bytes) -> String {
     for i in 0u64 .. 32 {
         list.push(mut raw, d[i])
     }
-    std.hex.encode(raw)
+    let mut text = string.new()
+    std.hex.encode(mut text, raw)
+    text
 }
 
 fn check_stream(name: String, codec: depack.Codec, packets: List[Bytes], swap: bool) {

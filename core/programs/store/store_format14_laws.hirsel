@@ -687,7 +687,7 @@ fn reviewed_store_input(field: String) -> Bytes {
         }
         fail("unknown reviewed Format 21 reference")
     }
-    option.unwrap(std.hex.decode(string.as_bytes(field)))
+    hex_bytes(string.as_bytes(field))
 }
 
 fn reviewed_store_pack(raw: Bytes) -> Result[Bytes, types.Failure] {
@@ -848,7 +848,7 @@ fn reviewed_store_format21() -> Result[(), ()] {
         let fields = if observed_bytes == "-" {
             b""
         } else {
-            option.unwrap(std.hex.decode(string.as_bytes(observed_bytes)))
+            hex_bytes(string.as_bytes(observed_bytes))
         }
         let (class, take first) = reviewed_store_case(surface, raw)
         let (replayed, take second) = reviewed_store_case(surface, raw)
@@ -877,4 +877,10 @@ fn reviewed_store_format21() -> Result[(), ()] {
         fail("reviewed store decode counts or accepted families")
     }
     Ok(())
+}
+
+fn hex_bytes(text: Bytes) -> Bytes {
+    let mut out: Bytes = list.new()
+    assert(std.hex.decode(mut out, text))
+    out
 }

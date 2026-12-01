@@ -85,7 +85,9 @@ fn soak_digest(payload: Bytes) -> String {
     for i in 0u64 .. 32 {
         list.push(mut raw, digest[i])
     }
-    std.hex.encode(raw)
+    let mut text = string.new()
+    std.hex.encode(mut text, raw)
+    text
 }
 
 fn soak_dump(db: Db, handles: SoakHandles, out: Stdout) -> Result[(), Error] waits {
@@ -367,7 +369,8 @@ pub fn soak_place(d: Dir, n: Net, c: Clock, r: Random, tasks: Tasks, argv: Args,
     let authority = if ship {
         // Keep the two-minute write batch and intervening cuts until the cycle drains them.
         options.settings.archive = Some(ArchiveSettings(probe_deadline_ns: None, binding: Some(
-            1u64), op_ms: Some(12000u64), tick_ms: None, hold_bytes: Some(8388608u64), task_bytes: None))
+            1u64), op_ms: Some(12000u64), tick_ms: None, hold_bytes: Some(8388608u64),
+            task_bytes: None))
         result.unwrap(soak_archive(n, d, c, r, tasks, argv, archive))
     } else {
         log_authority(d)

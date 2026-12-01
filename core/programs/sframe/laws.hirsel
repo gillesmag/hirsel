@@ -1,7 +1,9 @@
 // Laws for docs/spec/sframe.md (SFRAME-14). Inputs are built here from the RFCs and codec
 // specs, not with the code under test; oracle.py gives the generated vectors.
 fn unhex(s: String) -> Bytes {
-    option.unwrap(std.hex.decode(string.as_bytes(s)))
+    let mut out: Bytes = list.new()
+    assert(std.hex.decode(mut out, string.as_bytes(s)))
+    out
 }
 
 fn check(ok: bool, take what: String) {

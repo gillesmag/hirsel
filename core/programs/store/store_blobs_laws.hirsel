@@ -297,7 +297,8 @@ fn direct_blob_wire_and_leaf_slots() -> Result[(), Error] {
         offset: 72, epoch: 31, pack_len: 2048, digest: 0x1817161514131211)
     let mut encoded: Bytes = list.new()
     format.encode_direct_op(mut encoded, key, 0, fixed) ?=> |_| Missing("direct encode")
-    let literal = option.unwrap(std.hex.decode(
+    let mut literal: Bytes = list.new()
+    assert(std.hex.decode(mut literal,
         b"041500000000000003020000000000000007000000000000000b00000000130000000000000000050000000000000102030405060708170000000000000048000000000000001f0000000000000000080000000000001112131415161718"))
     if encoded != literal {
         return Error(Missing("direct blob wire fields"))
@@ -343,7 +344,8 @@ fn direct_chunk_pack_barrier(d: Dir) -> Result[(), Error] waits {
     let dir = disk_test_directory(d)
     let owner = types.StoreKey(hi: 11, lo: 13)
     let key = blob_chunk_key(5, 7, 0, false)?
-    let expected = option.unwrap(std.hex.decode(b"010003000000616263"))
+    let mut expected: Bytes = list.new()
+    assert(std.hex.decode(mut expected, b"010003000000616263"))
     let stored: Arc[Bytes] = arc.new(clone(expected))
     let (location, take packed) = failure_result_from_rep(pager.seal_direct_chunk(owner, 17, 19, 0,
         0, key, stored))?
@@ -387,7 +389,8 @@ fn direct_blob_resident_and_cold_replay(c: Clock) -> Result[(), Error] waits {
     let _ = seal(mut db, take schema)?
     let (_, collection) = blobs_identity(blobs)
     let key = blob_chunk_key(collection, 1, 0, false)?
-    let stored = option.unwrap(std.hex.decode(b"010003000000616263"))
+    let mut stored: Bytes = list.new()
+    assert(std.hex.decode(mut stored, b"010003000000616263"))
     let (direct, _) = failure_result_from_rep(pager.seal_direct_chunk(store_key_to_rep(db.store), 7,
         81, 0, 0, key, arc.new(clone(stored))))?
     let roots = snapshot(db)

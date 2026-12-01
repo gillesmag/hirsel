@@ -5,7 +5,7 @@ fn push_hex_prefix(mut line: String, digest: Bytes) {
     } else {
         list.slice(digest, 0u64, list.len(digest))
     }
-    string.push(mut line, std.hex.encode(short))
+    std.hex.encode(mut line, short)
 }
 
 fn push_store_error(mut line: String, problem: store.Error) {
@@ -226,7 +226,7 @@ pub fn start_text(problem: StartError) -> String {
             let codec: std.codec.Key[SessionId] = std.codec.key_of()
             let mut raw: Bytes = list.new()
             std.codec.encode_key(codec, id, mut raw)
-            string.push(mut line, std.hex.encode(raw))
+            std.hex.encode(mut line, raw)
             string.push(mut line, match cause {
                 Clean => " (Clean) ",
                 PeerLost => " (PeerLost) ",

@@ -205,7 +205,8 @@ fn check_rotation(rotated: bool) {
 
 fn check_ed_signing() {
     // RFC 8410 §7 wraps the RFC 8032 §7.1 TEST 1 seed in PKCS #8.
-    let seed = option.unwrap(std.hex.decode(
+    let mut seed: Bytes = list.new()
+    assert(std.hex.decode(mut seed,
         b"302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"))
     let key = result.unwrap(secret.seal(take seed, "sign(ed25519)"))
     let mut chain: List[Bytes] = list.with_capacity(1)

@@ -1,6 +1,8 @@
 // RFC 6455 and tungstenite 89576c6 frame/mod.rs:316-430.
 fn unhex(s: String) -> Bytes {
-    option.unwrap(hex.decode(string.as_bytes(string.replace(s, " ", ""))))
+    let mut out: Bytes = list.new()
+    assert(hex.decode(mut out, string.as_bytes(string.replace(s, " ", ""))))
+    out
 }
 
 fn event(e: websocket.Event) -> u16 {

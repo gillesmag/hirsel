@@ -35,9 +35,11 @@ fn scid_of(d: Bytes) -> Bytes {
 /// AES-128-GCM tag of an empty plaintext over ODCID length ‖ ODCID ‖ the Retry without
 /// its last 16 bytes.
 fn tag_verifies(retry: Bytes, odcid: Bytes) -> bool {
-    let key_bytes = option.unwrap(std.hex.decode(b"be0c690b9f66575a1d766b54e368c84e"))
+    let mut key_bytes: Bytes = list.new()
+    assert(std.hex.decode(mut key_bytes, b"be0c690b9f66575a1d766b54e368c84e"))
     let key = result.unwrap(secret.seal(take key_bytes, "aead(aes128-gcm)"))
-    let nonce = option.unwrap(std.hex.decode(b"461599d35d632bf2239825bb"))
+    let mut nonce: Bytes = list.new()
+    assert(std.hex.decode(mut nonce, b"461599d35d632bf2239825bb"))
     let n = list.len(retry)
     let mut aad: Bytes = list.with_capacity(1 + list.len(odcid) + n)
     list.push(mut aad, int.narrow(list.len(odcid)))

@@ -1,5 +1,5 @@
 fn hex(s: String) -> Bytes {
-    option.unwrap(hex.decode(string.as_bytes(s)))
+    hex_bytes(string.as_bytes(s))
 }
 
 fn be(n: u64) -> Bytes {
@@ -742,4 +742,10 @@ fn collection_map_leaf() -> bool {
     } else {
         false
     })
+}
+
+fn hex_bytes(text: Bytes) -> Bytes {
+    let mut out: Bytes = list.new()
+    assert(hex.decode(mut out, text))
+    out
 }

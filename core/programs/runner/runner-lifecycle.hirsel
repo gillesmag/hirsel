@@ -512,7 +512,7 @@ fn check_session_contract(proposed: List[HookContract], owed: Option[List[HookCo
             }
         }
         let mut detail = string.from("outstanding disconnect ")
-        string.push(mut detail, std.hex.encode(prior.identity))
+        std.hex.encode(mut detail, prior.identity)
         return Error(Changed(take detail))
     }
     Error(Missing("session disconnect contract"))

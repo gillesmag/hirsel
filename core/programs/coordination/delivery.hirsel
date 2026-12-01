@@ -381,10 +381,13 @@ pub fn claim(grant: jwtbind.Grant, request: runner.ClaimRequest, decode_bytes: u
             if n < 4 || value[0] != 34u8 || value[n - 1] != 34u8 {
                 return Error(())
             }
-            let Some(key) = std.hex.decode(list.slice(value, 1, n - 1)) else {
+            let mut key: Bytes = list.new()
+            if !std.hex.decode(mut key, list.slice(value, 1, n - 1)) {
                 return Error(())
             }
-            id = Some(string.into_bytes(std.hex.encode(key)))
+            let mut text = string.new()
+            std.hex.encode(mut text, key)
+            id = Some(string.into_bytes(take text))
         }
     }
     let Some(token) = take bearer else {

@@ -282,7 +282,7 @@ fn keyed_delivery(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] w
     }
     let text = std.string.to_lower(result.unwrap(string.from_utf8(take raw)))
     let mut expected_key = string.from("idempotency-key: \"")
-    string.push(mut expected_key, std.hex.encode(key))
+    std.hex.encode(mut expected_key, key)
     string.push(mut expected_key, "\"\r\n")
     if !std.string.starts_with(text, "post /replicate http/1.1\r\n") || std.string.find(text, 0,
         expected_key) == None || std.string.find(text, 0, "authorization: bearer \r\n") == None {

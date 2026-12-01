@@ -123,7 +123,9 @@ pub fn body_length(fields: Map[String, String]) -> Option[u64] {
 
 pub fn hex(digest: Inline[u8, 32]) -> String {
     let mut out: Bytes = list.with_capacity(64)
-    hex.append_32_reserved(mut out, digest)
+    hex.append_from(mut out, 32, scoped fn(i: u64) -> u8 {
+        digest[i]
+    })
     result.unwrap(string.from_utf8(take out))
 }
 

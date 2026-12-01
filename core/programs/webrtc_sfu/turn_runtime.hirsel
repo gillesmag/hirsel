@@ -119,7 +119,8 @@ fn capture(out: Stdout, transport: String, conn: u64, m: Bytes) waits {
         return
     }
     let mut line = string.from("turn ")
-    string.push(mut line, "\(transport) \(conn) \(std.hex.encode(m))")
+    string.push(mut line, "\(transport) \(conn) ")
+    std.hex.encode(mut line, m)
     say(out, line)
 }
 

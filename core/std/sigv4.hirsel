@@ -284,7 +284,9 @@ fn append_digest(mut out: Bytes, digest: Inline[u8, 32]) -> Result[(), Error] {
     if list.capacity(out) - list.len(out) < 64 {
         return Error(NoSpace)
     }
-    hex.append_32_reserved(mut out, digest)
+    hex.append_from(mut out, 32, scoped fn(i: u64) -> u8 {
+        digest[i]
+    })
     Ok(())
 }
 

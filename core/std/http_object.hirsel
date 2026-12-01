@@ -519,7 +519,9 @@ pub fn serve_source(req: http.Request, take source: Source, room: stream.Bounds,
     if count > 1 {
         let mut entropy: Bytes = list.with_capacity(16)
         host.random(random, mut entropy)
-        boundary = string.into_bytes(hex.encode(entropy))
+        let mut text = string.new()
+        hex.encode(mut text, entropy)
+        boundary = string.into_bytes(take text)
         let mut value = http.copy_bytes(b"multipart/byteranges; boundary=")
         list.extend(mut value, boundary)
         list.push(mut fields, (b"Content-Type", take value))

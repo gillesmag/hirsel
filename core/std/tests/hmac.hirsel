@@ -1,6 +1,6 @@
 // RFC 4231, sections 4.2 through 4.8.
 fn decode_hex(s: String) -> Bytes {
-    option.unwrap(hex.decode(string.as_bytes(s)))
+    hex_bytes(string.as_bytes(s))
 }
 
 fn tag_prefix(tag: Inline[u8, 32], n: u64) -> Bytes {
@@ -115,4 +115,10 @@ fn rfc_2202_sha1() -> bool {
         "aa4ae5e15272d00e95705637ce8a3b55ed402112") && rfc_2202_case(repeated(0xaa, 80),
         b"Test Using Larger Than Block-Size Key and Larger Than One Block-Size Data",
         "e8e99d0f45237d786d6bbaa7965c7808bbff1a91")
+}
+
+fn hex_bytes(text: Bytes) -> Bytes {
+    let mut out: Bytes = list.new()
+    assert(hex.decode(mut out, text))
+    out
 }

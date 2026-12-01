@@ -1,6 +1,6 @@
 // TS1 laws: T1 codepoints, T2 static QPACK, T3 Huffman.
 fn hex(s: Bytes) -> Bytes {
-    option.unwrap(std.hex.decode(s))
+    hex_bytes(s)
 }
 
 fn field(name: Bytes, value: Bytes) -> qpack.Field {
@@ -654,7 +654,7 @@ fn reviewed_bytes(text: String) -> Bytes {
     if text == "-" {
         return b""
     }
-    option.unwrap(std.hex.decode(string.as_bytes(text)))
+    hex_bytes(string.as_bytes(text))
 }
 
 fn reviewed_count(text: String) -> u64 {
@@ -713,4 +713,10 @@ fn reviewed_qpack() -> Result[(), ()] {
         fail("reviewed qpack cases completed")
     }
     Ok(())
+}
+
+fn hex_bytes(text: Bytes) -> Bytes {
+    let mut out: Bytes = list.new()
+    assert(std.hex.decode(mut out, text))
+    out
 }

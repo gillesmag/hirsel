@@ -3,7 +3,9 @@
 // with empty metadata unless a case says otherwise. Each `expect: run` case is
 // its own run, so 00..0f is imported as a send key at most once per case.
 fn unhex(s: String) -> Bytes {
-    option.unwrap(hex.decode(string.as_bytes(s)))
+    let mut out: Bytes = list.new()
+    assert(hex.decode(mut out, string.as_bytes(s)))
+    out
 }
 
 fn base() -> String {

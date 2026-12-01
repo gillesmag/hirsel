@@ -174,7 +174,8 @@ fn push_flag(mut line: String, name: String, value: bool) {
 // argument is the hex identity digest the row's stamp is compared with.
 fn dev_fixture_print_held(d: Dir, c: Clock, random: Random, tasks: Tasks, errors: Stderr,
     identity: String) waits {
-    let Some(image) = std.hex.decode(clone(string.as_bytes(identity))) else {
+    let mut image: Bytes = list.new()
+    if !std.hex.decode(mut image, clone(string.as_bytes(identity))) {
         fail("dev fixture: the identity is not hex")
     }
     let (take db, h) = dev_fixture_open(d, c, random, tasks)
@@ -258,8 +259,8 @@ pub fn dev_fixture(d: Dir, n: Net, c: Clock, random: Random, tasks: Tasks, a: Ar
             seed: (), mint: dev_fixture_grant, mint_bytes: 65536u64, mint_steps: DEFAULT_STEPS)),
             call: None, claim: None, bind: Some(Mint(seed: (), mint: dev_fixture_bind,
             mint_bytes: 4096u64, mint_steps: DEFAULT_STEPS)))
-        let configured: PlaceConfig[DevFixtureGrant, DevFixtureTables, ()] = PlaceConfig(startup: None,
-            backing: runner.disk_backing(d), sizes: store.default_settings(),
+        let configured: PlaceConfig[DevFixtureGrant, DevFixtureTables, ()] = PlaceConfig(
+            startup: None, backing: runner.disk_backing(d), sizes: store.default_settings(),
             selection: launch_selection(a) ?=> Usage, place: reg, n_place: 1048576u64,
             on_migrate: Some(code.describe(dev_fixture_migrate)), schema: schema,
             session: wire_defaults(65536u64, std.http_origin.native_origin()), max_sessions: 2u64,

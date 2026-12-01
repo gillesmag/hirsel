@@ -261,7 +261,8 @@ fn ap21_bucket_group_below_recovered_checkpoint(c: Clock, r: Random, tasks: Task
     let _ = checkpoint(mut writer)?
     let (_, collection) = blobs_identity(blobs)
     let key = blob_chunk_key(collection, 1, 0, false)?
-    let stored = option.unwrap(std.hex.decode(b"010003000000616263"))
+    let mut stored: Bytes = list.new()
+    assert(std.hex.decode(mut stored, b"010003000000616263"))
     let (take parked, take resume) = take_object_journal(mut writer)?
     let mut lane = take parked
     let checked = failure_result_from_rep(object_writer.law_reclaim_historical_group(mut lane, key,

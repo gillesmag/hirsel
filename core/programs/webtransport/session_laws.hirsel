@@ -34,7 +34,7 @@ fn hex_text(s: String) -> Bytes {
             list.push(mut digits, b)
         }
     }
-    option.unwrap(std.hex.decode(digits))
+    hex_bytes(digits)
 }
 
 fn endpoint_config() -> quic.EndpointConfig {

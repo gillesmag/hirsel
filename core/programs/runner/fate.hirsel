@@ -247,7 +247,7 @@ pub fn expected_settlement(origin: store.StoreId, base: List[(Bytes, Bytes)], im
 fn push_path(mut line: String, path: Bytes) {
     match string.from_utf8(clone(path)) {
         Ok(text) => string.push(mut line, text),
-        Error(_) => string.push(mut line, std.hex.encode(path)),
+        Error(_) => std.hex.encode(mut line, path),
     }
 }
 

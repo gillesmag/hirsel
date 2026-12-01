@@ -27,7 +27,8 @@ fn frame_sizer_matches_vectors() -> Result[(), u64] {
 }
 
 fn call_charge(hex: Bytes, charge: u64) -> bool {
-    let frame = option.unwrap(std.hex.decode(hex))
+    let mut frame: Bytes = list.new()
+    assert(std.hex.decode(mut frame, hex))
     let fits = match wire_call_cost(frame, CreditAmount(calls: 1u64, byte_count: charge)) {
         Ok(cost) => cost.calls == 1u64 && cost.byte_count == charge,
         Error(_) => false,

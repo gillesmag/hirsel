@@ -8,15 +8,18 @@ pub fn encode_byte(b: u8, upper: bool) -> (u8, u8) {
     (digits[int.widen(b >> 4)], digits[int.widen(b & 15)])
 }
 
-/// Encodes bytes as lower-case RFC 4648 base16. Fails: Capacity. Cost: O(n).
-pub fn encode(b: Bytes) -> String {
-    let mut out: Bytes = list.with_capacity(2 * list.len(b))
+const LOWER: Inline[char, 16] =['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c',
+    'd', 'e', 'f']
+
+/// Appends two lower-case RFC 4648 base16 digits for each byte of b. Fails: Capacity, with
+/// out unchanged. Alloc: GROWTH of out by 2 * len(b), reserved before the first write.
+/// Cost: O(n). Ex: `let mut text = string.new(); hex.encode(mut text, digest)`
+pub fn encode(mut out: String, b: Bytes) {
+    string.reserve(mut out, 2 * list.len(b))
     for x in b {
-        let (hi, lo) = encode_byte(x, false)
-        list.push(mut out, hi)
-        list.push(mut out, lo)
+        string.push_char(mut out, LOWER[int.widen(x >> 4)])
+        string.push_char(mut out, LOWER[int.widen(x & 15)])
     }
-    result.unwrap(string.from_utf8(take out))
 }
 
 /// Returns the value of one ASCII hex digit in either case, or 255 for any other byte.
@@ -31,23 +34,25 @@ pub fn digit(b: u8) -> u8 {
     255
 }
 
-/// Decodes RFC 4648 base16 in either case. None means malformed input.
-/// Fails: Capacity. Validates before allocating. Cost: O(n).
-pub fn decode(b: Bytes) -> Option[Bytes] {
+/// Appends the bytes of RFC 4648 base16 text in either case. Returns false, with out
+/// unchanged, for an odd length or any non-hex byte. Validates before the first write.
+/// Fails: Capacity, with out unchanged. Alloc: GROWTH of out by len(b) / 2, reserved before
+/// the first write. Cost: O(n). Ex: `let mut raw: Bytes = list.new(); if !hex.decode(mut raw, text) { ... }`
+pub fn decode(mut out: Bytes, b: Bytes) -> bool {
     let n = list.len(b)
     if n % 2 != 0 {
-        return None
+        return false
     }
     for x in b {
         if digit(x) == 255 {
-            return None
+            return false
         }
     }
-    let mut out: Bytes = list.with_capacity(n / 2)
+    list.reserve(mut out, n / 2)
     for i in 0 .. n / 2 {
         list.push(mut out, digit(b[2 * i]) << 4 | digit(b[2 * i + 1]))
     }
-    Some(take out)
+    true
 }
 
 /// Appends two lower-case digits for each of n bytes from read, in index order.
@@ -59,20 +64,6 @@ pub fn append_from(mut out: Bytes, n: u64, read: scoped fn(u64) -> u8) {
         let (hi, lo) = encode_byte(read(i), false)
         out[start + 2 * i] = hi
         out[start + 2 * i + 1] = lo
-    }
-}
-
-/// Appends a 32-byte digest as 64 lower-case hex digits without allocating.
-/// Fails: Bounds, before any write, if out has less than 64 bytes of spare capacity.
-pub fn append_32_reserved(mut out: Bytes, sum: Inline[u8, 32]) {
-    if list.capacity(out) - list.len(out) < 64 {
-        let empty = string.as_bytes("")
-        let _ = empty[0]
-    }
-    let digits = string.as_bytes("0123456789abcdef")
-    for octet in sum {
-        list.push(mut out, digits[int.widen(octet >> 4)])
-        list.push(mut out, digits[int.widen(octet & 15)])
     }
 }
 

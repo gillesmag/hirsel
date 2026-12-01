@@ -274,7 +274,8 @@ fn reserve_restore_child(to: Dir, work: String, point: RestorePoint, origin: man
         if list.len(contents) != 1 || list.len(name) != 32 {
             return Error(Scratch(Exists("restore target")))
         }
-        let Some(words) = std.hex.decode(name) else {
+        let mut words: Bytes = list.new()
+        if !std.hex.decode(mut words, name) {
             return Error(Scratch(Exists("restore target")))
         }
         types.StoreKey(hi: format.read_le(words, 0, 8), lo: format.read_le(words, 8, 8))
@@ -288,7 +289,8 @@ fn reserve_restore_child(to: Dir, work: String, point: RestorePoint, origin: man
     let mut words: Bytes = list.with_capacity(16)
     list.put_word_le(mut words, id.hi)
     list.put_word_le(mut words, id.lo)
-    let filename = std.hex.encode(words)
+    let mut filename = string.new()
+    std.hex.encode(mut filename, words)
     if list.len(contents) != 0 && contents[0u64].name != filename {
         return Error(Scratch(Exists("restore target")))
     }

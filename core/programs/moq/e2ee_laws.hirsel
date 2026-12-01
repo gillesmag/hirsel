@@ -1,6 +1,6 @@
 // MS5 law M10: relay_never_sees_plaintext (SFrame-encrypted objects through the MoQ relay).
 fn e2ee_unhex(s: String) -> Bytes {
-    option.unwrap(std.hex.decode(string.as_bytes(s)))
+    hex_bytes(string.as_bytes(s))
 }
 
 fn e2ee_copy(b: Bytes) -> Bytes {
@@ -238,4 +238,10 @@ fn bytes_eq_shared(a: Bytes, b: Bytes) -> bool {
         }
     }
     true
+}
+
+fn hex_bytes(text: Bytes) -> Bytes {
+    let mut out: Bytes = list.new()
+    assert(std.hex.decode(mut out, text))
+    out
 }

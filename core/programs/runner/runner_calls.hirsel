@@ -18,7 +18,9 @@ type Calls = runner.Registry[(), Hd]
 
 fn digest_matches(exported: List[runner.Exported], expected: String) -> bool {
     let digest = result.unwrap(runner.release_digest(exported))
-    list.len(digest) == 32u64 && std.hex.encode(digest) == expected
+    let mut text = string.new()
+    std.hex.encode(mut text, digest)
+    list.len(digest) == 32u64 && text == expected
 }
 
 fn digest_bytes(text: String) -> Bytes {

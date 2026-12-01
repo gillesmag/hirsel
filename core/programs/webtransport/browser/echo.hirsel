@@ -45,7 +45,9 @@ fn hash_text(digest: Inline[u8, 32]) -> String {
     for index in 0u64 .. 32 {
         list.push(mut octets, digest[index])
     }
-    std.hex.encode(octets)
+    let mut text = string.new()
+    std.hex.encode(mut text, octets)
+    text
 }
 
 /// Returns true when FIN was queued or the peer ended its half with a reset.
@@ -179,7 +181,8 @@ pub fn main(a: Args, net: Net, clock: Clock, random: Random, out: Stdout) -> Res
                 },
                 Closed(s: _, code: code, reason: reason) => {
                     let mut msg = string.from("closed ")
-                    string.push(mut msg, "\(code) \(std.hex.encode(reason))")
+                    string.push(mut msg, "\(code) ")
+                    std.hex.encode(mut msg, reason)
                     line(out, msg)
                     return Ok(())
                 },

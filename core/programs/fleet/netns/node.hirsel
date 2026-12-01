@@ -30,7 +30,8 @@ fn publish_seed(mut root: TestHost, mut db: store.Db, cell: store.Cell[fleet_ker
     let co: std.codec.Codec[fleet_kernel.roster.Member] = std.codec.of()
     let mut raw: Bytes = list.new()
     result.unwrap(std.codec.encode(co, seed, mut raw))
-    let mut line = std.hex.encode(raw)
+    let mut line = string.new()
+    std.hex.encode(mut line, raw)
     string.push(mut line, "\n")
     result.unwrap(stdout.write(out, line))
 }

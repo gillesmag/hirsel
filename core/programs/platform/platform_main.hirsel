@@ -231,7 +231,8 @@ pub fn read_pin(d: Dir, c: Clock, out: Stdout, argv: Args) -> Result[(), Exit] w
     let Some(text) = args.get(argv, 0u64) else {
         return Error(Exit(status: 64u8))
     }
-    let Some(id) = std.hex.decode(string.as_bytes(text)) else {
+    let mut id: Bytes = list.new()
+    if !std.hex.decode(mut id, string.as_bytes(text)) {
         return Error(Exit(status: 64u8))
     }
     if list.len(id) != 16u64 {
@@ -240,7 +241,7 @@ pub fn read_pin(d: Dir, c: Clock, out: Stdout, argv: Args) -> Result[(), Exit] w
     let line = match platform.resolve_offline(d, c, id, host.wall_ms(c) / 1000u64) {
         Ok(Found(assembly)) => {
             let mut found = string.from("found ")
-            string.push(mut found, std.hex.encode(assembly))
+            std.hex.encode(mut found, assembly)
             string.push(mut found, "\n")
             take found
         },
