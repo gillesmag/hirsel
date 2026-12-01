@@ -191,6 +191,8 @@ pub enum HostOption {
     Setting(String),
     Admission(String),
     HostState(String),
+    EdgeHttps(String),
+    EdgeHttp(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -201,6 +203,8 @@ pub enum LauncherOption {
     HostState(String),
     OperatorListen(String),
     PlatformHost(String),
+    EdgeHttps(String),
+    EdgeHttp(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

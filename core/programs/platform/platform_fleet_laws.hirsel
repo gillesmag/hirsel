@@ -283,3 +283,125 @@ fn node_ledger_answer(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "node: a restart kept a reservation or lost the assignment's incarnation")
     Ok(())
 }
+
+// A-L3 `challenge_any_host` (edge-front DESIGN §8, CERT-4): once a challenge is registered,
+// an HTTP-01 validation arriving at any host's port 80 answers with the key authorisation;
+// before it is registered and after it is cleared every host answers 404, and any other
+// request is redirected to https. Two hosts each run the edge's port 80 answerer over their
+// own directory, and the challenge reaches each directory as the certs feed delivers it.
+// Catches a validation reaching a host that does not hold the token. Oracle: RFC 8555 §8.1
+// key authorisation, the §8.3 example token and RFC 7638 §3.1's thumbprint, written out.
+const LAW_TOKEN: String = "evaGxfADs6pSRb2LAv9IZf17Dt3juxGJ-PCt92wr-oA"
+
+const LAW_AUTHORIZATION: String =
+    "evaGxfADs6pSRb2LAv9IZf17Dt3juxGJ-PCt92wr-oA.NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs"
+
+fn run_law_port80(take job: (Listener, runner.FrontDirectory, Clock, Tasks)) waits {
+    let (take listener, take directory, clock, tasks) = take job
+    runner.serve_edge_http(take listener, directory, clock, tasks)
+}
+
+// One request on its own connection, and everything the host sent before closing.
+fn law_port80(n: Net, c: Clock, at: Addr, target: String) -> Bytes waits {
+    let until = At(c, host.mono_ns(c) + 10000000000u64)
+    let Ok(socket) = host.connect(n, at, until) else {
+        return list.new()
+    }
+    let (take source, take sink) = net.split(take socket)
+    let mut input = take source
+    let mut output = take sink
+    let mut request: Bytes = clone(b"GET ")
+    list.append(mut request, string.as_bytes(target))
+    list.append(mut request, b" HTTP/1.1\r\nHost: edge.test\r\n\r\n")
+    let empty: Bytes = list.new()
+    let mut sent = 0u64
+    while sent < list.len(request) {
+        match host.send_pair(mut output, list.slice(request, sent, list.len(request)), empty,
+            until) {
+            Ok(k) if k > 0u64 => {
+                sent += k
+            },
+            _ => return list.new(),
+        }
+    }
+    // A receive fills only spare capacity; every answer here is shorter than this.
+    let mut reply: Bytes = list.with_capacity(4096u64)
+    while let Ok(k) = host.recv_bounded(mut input, mut reply, 4096u64 - list.len(reply), until) {
+        if k == 0u64 {
+            break
+        }
+    }
+    take reply
+}
+
+fn law_has(b: Bytes, wanted: Bytes) -> bool {
+    let w = list.len(wanted)
+    for at in 0u64 .. list.len(b) {
+        if at + w <= list.len(b) && list.slice(b, at, at + w) == wanted {
+            return true
+        }
+    }
+    false
+}
+
+fn law_status(reply: Bytes, code: Bytes) -> bool {
+    list.len(reply) >= 12u64 && list.slice(reply, 9u64, 12u64) == code
+}
+
+@test
+fn challenge_any_host(n: Net, c: Clock, tasks: Tasks) -> Result[(), u64] waits {
+    let mut directories: List[runner.FrontDirectory] = list.new()
+    let mut addresses: List[Addr] = list.new()
+    let mut serving: List[Task[()]] = list.new()
+    let mut places: List[Task[()]] = list.new()
+    for _ in 0u64 .. 2u64 {
+        let Ok((take directory, take place)) = runner.front_directory(tasks) else {
+            return Error(1)
+        }
+        let Ok((take listener, address)) = host.listen(n, std.net.localhost(0u16), 8u16) else {
+            return Error(2)
+        }
+        let Ok(take answering) = task.try_spawn(tasks, bytes runner.EDGE_HTTP_TASK_BYTES, (
+            take listener, runner.share_directory(directory), c, tasks), run_law_port80) else {
+            return Error(3)
+        }
+        list.push(mut directories, take directory)
+        list.push(mut addresses, address)
+        list.push(mut serving, take answering)
+        list.push(mut places, take place)
+    }
+    let mut challenge = string.from("/.well-known/acme-challenge/")
+    string.push(mut challenge, LAW_TOKEN)
+    for at in addresses {
+        if !law_status(law_port80(n, c, at, challenge), b"404") {
+            return Error(10)
+        }
+    }
+    for directory in directories {
+        runner.register_challenge(directory, clone(string.as_bytes(LAW_TOKEN)), clone(
+            string.as_bytes(LAW_AUTHORIZATION)))
+    }
+    let mut body: Bytes = clone(b"\r\n\r\n")
+    list.append(mut body, string.as_bytes(LAW_AUTHORIZATION))
+    for at in addresses {
+        let reply = law_port80(n, c, at, challenge)
+        if !law_status(reply, b"200") || list.len(reply) < list.len(body) || list.slice(reply,
+            list.len(reply) - list.len(body), list.len(reply)) != body {
+            return Error(11)
+        }
+        let moved = law_port80(n, c, at, "/x?y=1")
+        if !law_status(moved, b"308") || !law_has(moved,
+            b"\r\nLocation: https://edge.test/x?y=1\r\n") {
+            return Error(12)
+        }
+    }
+    for directory in directories {
+        runner.clear_challenge(directory, clone(string.as_bytes(LAW_TOKEN)))
+    }
+    for at in addresses {
+        if !law_status(law_port80(n, c, at, challenge), b"404") {
+            return Error(13)
+        }
+    }
+    Ok(())
+}

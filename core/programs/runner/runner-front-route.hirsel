@@ -199,6 +199,11 @@ pub fn front_directory(tasks: Tasks) -> Result[(FrontDirectory, Task[()]), Start
     Ok((FrontDirectory(orders: take to), take serving))
 }
 
+/// Another handle on the same directory, for one task.
+pub fn share_directory(directory: FrontDirectory) -> FrontDirectory {
+    FrontDirectory(orders: channel.sender(directory.orders))
+}
+
 /// A group's routing in `directory`. With no key the group reaches other Places and is
 /// not reachable itself. A key that `place_key` refuses gives None. An exchange for its own
 /// key that a reader's group relays reaches the holder: it is a write leg (RUNNER-SPEC §16.6).

@@ -48,7 +48,7 @@ fn selected_accepted_child_is_served_through_the_ingress() {
     let ingress = work.join("ingress");
     fs::write(&ingress, INGRESS).unwrap();
     fs::set_permissions(&ingress, fs::Permissions::from_mode(0o755)).unwrap();
-    rig.launcher.supervise_ingress(ingress, work.clone());
+    rig.launcher.supervise_ingress(ingress, work.clone(), None);
 
     let child = serving(3);
     rig.ask(launch(0, &work, Mode::Serving(3, serve(0, None))));

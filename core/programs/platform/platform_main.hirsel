@@ -262,7 +262,7 @@ pub fn main(d: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, argv: Args) -> Re
     // The launcher starts this image a second time as its ingress Execution, with the
     // one argument `ingress` and the ingress rights in place of a control socket.
     if root == "ingress" && args.len(argv) == 1u64 {
-        return match runner.serve_ingress(tasks, c) {
+        return match runner.serve_ingress(tasks, c, n, r) {
             Ok(_) => Ok(()),
             Error(_) => Error(Exit(status: 75u8)),
         }

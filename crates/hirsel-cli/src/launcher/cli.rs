@@ -31,6 +31,7 @@ pub(crate) fn run(
     use hirsel_cli_args::LauncherOption as Opt;
     let (mut control, mut state, mut admission_file) = (None, None, None);
     let (mut operator, mut platform_host) = (None, None);
+    let (mut edge_https, mut edge_http) = (None, None);
     let mut settings = settings::Assignments::default();
     for option in invocation.options {
         match option {
@@ -39,6 +40,8 @@ pub(crate) fn run(
             Opt::HostState(value) => state = Some(PathBuf::from(value)),
             Opt::OperatorListen(value) => operator = Some(PathBuf::from(value)),
             Opt::PlatformHost(value) => platform_host = Some(PathBuf::from(value)),
+            Opt::EdgeHttps(value) => edge_https = Some(value),
+            Opt::EdgeHttp(value) => edge_http = Some(value),
             Opt::Setting(value) => settings.insert(&value)?,
         }
     }
@@ -76,6 +79,20 @@ pub(crate) fn run(
             Some((operator, program, max_places, idle_ms))
         }
         _ => return Err("--platform-host requires --operator-listen".into()),
+    };
+    // Bound once per host, before any child exists; the ingress gets a duplicate of each.
+    let edge = match (edge_https, edge_http) {
+        (None, None) => None,
+        (Some(_), Some(_)) if bootstrap_spec.is_none() => {
+            return Err("--edge-https requires --operator-listen".into());
+        }
+        (Some(https), Some(http)) => Some(super::ingress::Edge {
+            https: std::net::TcpListener::bind(&https)
+                .map_err(|e| format!("--edge-https {https}: {e}"))?,
+            http: std::net::TcpListener::bind(&http)
+                .map_err(|e| format!("--edge-http {http}: {e}"))?,
+        }),
+        _ => return Err("--edge-https and --edge-http go together".into()),
     };
     settings.finish()?;
     let state = private_dir(state_arg)?;
@@ -125,7 +142,7 @@ pub(crate) fn run(
             );
             std::process::exit(74);
         }
-        launcher.supervise_ingress(program.clone(), state.clone());
+        launcher.supervise_ingress(program.clone(), state.clone(), edge);
         launcher.supervise_pack_host(hirsel_host_tools::compiler_executable()?, state.clone());
         let operator = std::path::absolute(operator)?;
         let operator_name = operator

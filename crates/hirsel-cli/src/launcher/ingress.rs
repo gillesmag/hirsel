@@ -1,7 +1,9 @@
 //! The launcher's ingress Execution (docs/spec/launch.md "Ingress rights"): a second
 //! process of the platform host image that holds the host-side Front of every attached
 //! serving child. The launcher keeps each group listener and sends a duplicate, with the
-//! Front end of one child's stream, under a transfer number it never reuses.
+//! Front end of one child's stream, under a transfer number it never reuses. A host with
+//! public listeners binds 443 and 80 once and passes a duplicate of each to every start;
+//! its own copies keep their backlogs across an ingress restart.
 use std::fs::File;
 use std::io;
 use std::net::TcpListener;
@@ -14,7 +16,10 @@ use std::time::{Duration, Instant};
 use super::control_session::Conn;
 use super::ready::{NONE, READ, Readiness, ReadyEvent, Watch};
 use super::{above_launch_slots, spawn, wait_pid};
-use hirsel_core_net::ingress::{CONTROL_FD, INGRESS_ENV, IngressStart, RIGHTS_FD};
+use hirsel_core_net::ingress::{
+    CONTROL_FD, EDGE_HTTP_FD, EDGE_HTTPS_FD, INGRESS_ENV, IngressStart, RIGHTS_FD,
+    ingress_designation,
+};
 
 const ATTACH: u8 = 1;
 const WITHDRAW: u8 = 2;
@@ -43,9 +48,16 @@ struct Running {
     control: Conn,
 }
 
+/// The host's shared public listeners: 443 for TLS and 80 for HTTP.
+pub(crate) struct Edge {
+    pub(crate) https: TcpListener,
+    pub(crate) http: TcpListener,
+}
+
 pub(crate) struct Ingress {
     program: PathBuf,
     cwd: PathBuf,
+    edge: Option<Edge>,
     running: Option<Running>,
     due: Option<Instant>,
     delay: Duration,
@@ -54,10 +66,11 @@ pub(crate) struct Ingress {
 
 impl Ingress {
     /// The platform host image at `program`, started on the launcher's next turn.
-    pub(crate) fn new(program: PathBuf, cwd: PathBuf) -> Self {
+    pub(crate) fn new(program: PathBuf, cwd: PathBuf, edge: Option<Edge>) -> Self {
         Self {
             program,
             cwd,
+            edge,
             running: None,
             due: Some(Instant::now()),
             delay: Duration::ZERO,
@@ -82,17 +95,24 @@ impl Ingress {
         command.arg("ingress");
         // SAFETY: getpid has no failure.
         let parent = unsafe { libc::getpid() };
-        command.env(INGRESS_ENV, format!("{parent}:{RIGHTS_FD}:{CONTROL_FD}"));
+        command.env(
+            INGRESS_ENV,
+            ingress_designation(parent, self.edge.is_some()),
+        );
         command.env_remove(super::bootstrap::OPERATOR_ENV);
         spawn::clear_activation(&mut command);
         let null = File::options().read(true).open("/dev/null")?;
-        let slots = vec![
+        let mut slots = vec![
             (above_launch_slots(null.as_raw_fd())?, 0),
             (above_launch_slots(libc::STDOUT_FILENO)?, 1),
             (above_launch_slots(libc::STDERR_FILENO)?, 2),
             (above_launch_slots(rights.as_raw_fd())?, RIGHTS_FD),
             (above_launch_slots(theirs.as_raw_fd())?, CONTROL_FD),
         ];
+        if let Some(edge) = &self.edge {
+            slots.push((above_launch_slots(edge.https.as_raw_fd())?, EDGE_HTTPS_FD));
+            slots.push((above_launch_slots(edge.http.as_raw_fd())?, EDGE_HTTP_FD));
+        }
         let process = spawn::start(&command, &self.cwd, &slots, None, false)?;
         drop((slots, rights, theirs));
         let kill = |process: &spawn::Spawned| {

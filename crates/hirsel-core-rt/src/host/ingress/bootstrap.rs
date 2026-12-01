@@ -1,8 +1,8 @@
 //! The receiver: the runtime of the ingress child verifies its launcher and answers
 //! the challenge before any worker or guest code runs.
 use hirsel_core_net::ingress::{
-    CHALLENGE, CHALLENGE_LEN, CONFIRM, CONTROL_FD, INGRESS_ENV, RIGHTS_FD, VERSION, challenge,
-    refusal, rights,
+    CHALLENGE, CHALLENGE_LEN, CONFIRM, CONTROL_FD, EDGE_HTTP_FD, EDGE_HTTPS_FD, INGRESS_ENV,
+    RIGHTS_FD, VERSION, challenge, ingress_designation, refusal, rights,
 };
 use std::{
     io,
@@ -17,6 +17,8 @@ pub(super) struct Receiver {
     control: Option<OwnedFd>,
     latest: Option<u64>,
     place: Option<(u64, UnixStream)>,
+    /// The shared 443 and 80 listeners, each taken once.
+    edge: [Option<OwnedFd>; 2],
 }
 
 static RECEIVER: Mutex<Option<Receiver>> = Mutex::new(None);
@@ -29,12 +31,14 @@ impl Receiver {
             control: None,
             latest: None,
             place: None,
+            edge: [None, None],
         }
     }
 
     /// Role 0 is the control session, role 1 the listener of a transfer newer than every
-    /// earlier one, role 2 the Place stream that arrived with that listener. Each is
-    /// taken once. A datagram for any other receiver or transfer is consumed and closed.
+    /// earlier one, role 2 the Place stream that arrived with that listener, role 3 the
+    /// shared listener for 443 (`transfer` 0) or 80 (`transfer` 1). Each is taken once. A
+    /// datagram for any other receiver or transfer is consumed and closed.
     pub(super) fn take(&mut self, transfer: u64, role: u64) -> Option<OwnedFd> {
         match role {
             0 => self.control.take(),
@@ -55,6 +59,7 @@ impl Receiver {
                 Some((held, stream)) if held == transfer => Some(stream.into()),
                 _ => None,
             },
+            3 => self.edge.get_mut(usize::try_from(transfer).ok()?)?.take(),
             _ => None,
         }
     }
@@ -105,9 +110,13 @@ pub(crate) unsafe fn bootstrap() -> io::Result<()> {
     unsafe { std::env::remove_var(INGRESS_ENV) };
     // SAFETY: getppid has no failure.
     let parent = unsafe { libc::getppid() };
-    if value.to_str() != Some(&format!("{parent}:{RIGHTS_FD}:{CONTROL_FD}")) {
+    let edge = if value.to_str() == Some(&ingress_designation(parent, true)) {
+        true
+    } else if value.to_str() == Some(&ingress_designation(parent, false)) {
+        false
+    } else {
         return Err(refusal());
-    }
+    };
     let slot = crate::entry::take_inherited(RIGHTS_FD)?;
     let control = crate::entry::take_inherited(CONTROL_FD)?;
     let mut receiver = Receiver::verify(slot)?;
@@ -118,8 +127,26 @@ pub(crate) unsafe fn bootstrap() -> io::Result<()> {
     }
     UnixStream::from(control.try_clone()?).set_nonblocking(true)?;
     receiver.control = Some(control);
+    if edge {
+        for (slot, fd) in [EDGE_HTTPS_FD, EDGE_HTTP_FD].into_iter().enumerate() {
+            receiver.edge[slot] = Some(shared_listener(crate::entry::take_inherited(fd)?)?);
+        }
+    }
     *RECEIVER.lock().unwrap() = Some(receiver);
     Ok(())
+}
+
+/// A listening TCP socket, made non-blocking. Anything else ends the start.
+pub(super) fn shared_listener(fd: OwnedFd) -> io::Result<OwnedFd> {
+    let domain = hirsel_rt_kernel::host::sys::socket_domain(fd.as_raw_fd())?;
+    if !matches!(domain, libc::AF_INET | libc::AF_INET6)
+        || rights::option(&fd, libc::SOL_SOCKET, libc::SO_TYPE)? != libc::SOCK_STREAM
+        || rights::option(&fd, libc::SOL_SOCKET, libc::SO_ACCEPTCONN)? != 1
+    {
+        return Err(refusal());
+    }
+    std::net::TcpListener::from(fd.try_clone()?).set_nonblocking(true)?;
+    Ok(fd)
 }
 
 pub(crate) fn take_right(transfer: u64, role: u64) -> Option<OwnedFd> {

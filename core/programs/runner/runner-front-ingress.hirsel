@@ -185,18 +185,21 @@ type ClientWriteOrder: send = WriteFrame(u64, Bytes) | RefuseHead(u16, Sender[()
     LegWriter) | LegSwitched | LegDone | Drain
 
 // NetworkClient's flag is false for a socket of a provided Net, which no shared receive
-// takes (NET-20): its connection's reader feeds the framed session instead.
+// takes (NET-20): its connection's reader feeds the framed session instead. An EdgeClient
+// is a connection the edge accepted on 443 and decrypted: its halves are TLS halves, which
+// no shared receive takes either.
 type FrontArrival: send = NetworkClient(Socket, Addr, bool) | LocalClient(std.wsock.Dial,
-    std.wsock.Config)
+    std.wsock.Config) | EdgeClient(ReadHalf, WriteHalf, Addr)
 
 type FrontIntake: send = NetworkListener(Listener) | ProvidedListener(Listener) | LocalDials(Inbox[
     std.wsock.Dial], std.wsock.Config)
 
-type FrontEvent: send = AcceptedClient(FrontArrival, u64) | ListenerEnded | AcceptInterrupted
-    | BeginExchange(u64, FrontHead) | ReadPart(u64, Bytes) | ToPlace(FrontIn) | ClientFinished(u64)
-    | PlaceOutput(FrontOut) | PlaceDisconnected | WithdrawListener(Sender[Listener])
-    | ListenerReleased | Handed(u64, ReadHalf, Bytes) | RowBytes(u64, Bytes) | SharedReady
-    | BeginRelay(u64, LegId, Sender[FrontEvent]) | RelayOpen(RouteLeg) | RelayGone(LegId)
+type FrontEvent: send = AcceptedClient(FrontArrival, u64) | HandedClient(FrontArrival, u64)
+    | ListenerEnded | AcceptInterrupted | BeginExchange(u64, FrontHead) | ReadPart(u64, Bytes)
+    | ToPlace(FrontIn) | ClientFinished(u64) | PlaceOutput(FrontOut) | PlaceDisconnected
+    | WithdrawListener(Sender[Listener]) | ListenerReleased | Handed(u64, ReadHalf, Bytes)
+    | RowBytes(u64, Bytes) | SharedReady | BeginRelay(u64, LegId, Sender[FrontEvent]) | RelayOpen(
+    RouteLeg) | RelayGone(LegId)
 
 /// A supervisor keeps the command end for the lifetime of one attachment.
 pub opaque type FrontControl: send {
@@ -206,6 +209,18 @@ pub opaque type FrontControl: send {
 pub opaque type FrontMailbox: send {
     events: Sender[FrontEvent],
     inbox: Receiver[FrontEvent],
+}
+
+/// Hand the group a connection the edge accepted and decrypted, as if its own listener had
+/// accepted it at `accepted`. False when the group is gone or its command queue is full;
+/// the connection then closes.
+pub fn hand_front_client(control: FrontControl, take reader: ReadHalf, take writer: WriteHalf,
+    peer: Addr, accepted: u64) -> bool {
+    match channel.try_send(control.events, HandedClient(EdgeClient(take reader, take writer, peer),
+        accepted)) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
 }
 
 pub fn front_group_control(capacity: u64) -> (FrontControl, FrontMailbox) {
@@ -703,6 +718,17 @@ fn start_front_client(mut group: FrontGroup, take arrival: FrontArrival, accepte
                 index: arc.share(group.index), cfg: clone(group.cfg), clock: group.clock,
                 mails: take inbox, writes: channel.sender(writes), events: channel.sender(
                 group.events), shared, routing: share_front_routing(group.routing))
+            let Ok(take reader_task) = task.try_spawn(group.tasks, bytes group.limits.reader_bytes,
+                take job, front_read_until_close) else {
+                return true
+            }
+            (Stream(take writer), take reader_task)
+        },
+        EdgeClient(take reader, take writer, peer) => {
+            let job = FrontReadJob(connection: id, source: take reader, peer, first: accepted,
+                index: arc.share(group.index), cfg: clone(group.cfg), clock: group.clock,
+                mails: take inbox, writes: channel.sender(writes), events: channel.sender(
+                group.events), shared: false, routing: share_front_routing(group.routing))
             let Ok(take reader_task) = task.try_spawn(group.tasks, bytes group.limits.reader_bytes,
                 take job, front_read_until_close) else {
                 return true
@@ -1266,6 +1292,14 @@ fn run_front_group(take intake: FrontIntake, take stream: FrontLink, tasks: Task
             },
             AcceptedClient(take arrival, accepted) => {
                 pending = false
+                start_front_client(mut group, take arrival, accepted)
+            },
+            // A handed connection takes no accept permit, so it is held to the socket
+            // limit here; one over the limit is closed.
+            HandedClient(take arrival, accepted) => if map.len(group.connections) >=
+                group.cfg.sockets_max {
+                true
+            } else {
                 start_front_client(mut group, take arrival, accepted)
             },
             BeginExchange(id, take head) => begin_front_exchange(mut group, id, take head, out),

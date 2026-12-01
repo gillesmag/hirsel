@@ -112,6 +112,13 @@ fn wildcard_matches(pattern: Bytes, wanted: Bytes) -> bool {
         pattern)), list.slice(wanted, dot, list.len(wanted)))
 }
 
+/// Whether the wildcard `pattern` (`*.` and a suffix) covers `name`, without regard to
+/// ASCII case. The wildcard stands for exactly one leftmost label; a pattern that is
+/// not a wildcard covers nothing.
+pub fn wildcard_covers(pattern: String, name: String) -> bool {
+    wildcard_matches(string.as_bytes(pattern), string.as_bytes(name))
+}
+
 // The certificate holding the client's name: an exact name wins over a
 // wildcard. A client that sent no name, or a name none holds, gets the first
 // certificate of a server built from identities and none at the edge.

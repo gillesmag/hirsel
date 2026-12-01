@@ -268,14 +268,72 @@ impl ResolvesServerCert for Single {
 }
 
 /// The chain and key `accept` was given, with the key checked against the
-/// leaf before any ServerHello: `None` is `Tls(Key)`.
+/// leaf before any ServerHello: `None` is `Tls(Key)`. The leaf is read only as
+/// far as its SubjectPublicKeyInfo. rustls's `keys_match` parses it with
+/// webpki, which refuses an unknown critical extension, and RFC 8737 §3's
+/// challenge certificate carries the critical acmeIdentifier. Judging the leaf
+/// is the client's job (TLS-9).
 pub(crate) fn certified(
     chain: Vec<CertificateDer<'static>>,
     key: ServerKey,
 ) -> Option<Arc<CertifiedKey>> {
-    let certified = CertifiedKey::new(chain, Arc::new(key));
-    certified.keys_match().ok()?;
-    Some(Arc::new(certified))
+    let spki = key.public_key()?;
+    if leaf_spki(chain.first()?.as_ref())? != spki.as_ref() {
+        return None;
+    }
+    Some(Arc::new(CertifiedKey::new(chain, Arc::new(key))))
+}
+
+/// One DER element at the front of `input` (X.690 §8.1, definite lengths in
+/// minimal form): its tag, its whole encoding, its contents, and the rest.
+fn der_element(input: &[u8]) -> Option<(u8, &[u8], &[u8], &[u8])> {
+    let (&tag, after) = input.split_first()?;
+    let (&first, after) = after.split_first()?;
+    let (length, after) = match first {
+        0..=0x7f => (usize::from(first), after),
+        0x81..=0x84 => {
+            let count = usize::from(first & 0x7f);
+            let bytes = after.get(..count)?;
+            if bytes[0] == 0 {
+                return None;
+            }
+            let length = bytes.iter().fold(0usize, |n, &b| (n << 8) | usize::from(b));
+            if length < 0x80 {
+                return None;
+            }
+            (length, &after[count..])
+        }
+        _ => return None,
+    };
+    let contents = after.get(..length)?;
+    let whole = &input[..input.len() - after.len() + length];
+    Some((tag, whole, contents, &after[length..]))
+}
+
+/// The leaf's SubjectPublicKeyInfo, whole (RFC 5280 §4.1): Certificate,
+/// then TBSCertificate's optional version, serialNumber, signature, issuer,
+/// validity and subject, each with its expected tag.
+fn leaf_spki(leaf: &[u8]) -> Option<&[u8]> {
+    let (0x30, _, certificate, []) = der_element(leaf)? else {
+        return None;
+    };
+    let (0x30, _, mut tbs, _) = der_element(certificate)? else {
+        return None;
+    };
+    if tbs.first() == Some(&0xa0) {
+        tbs = der_element(tbs)?.3;
+    }
+    for expected in [0x02, 0x30, 0x30, 0x30, 0x30] {
+        let (tag, _, _, rest) = der_element(tbs)?;
+        if tag != expected {
+            return None;
+        }
+        tbs = rest;
+    }
+    match der_element(tbs)? {
+        (0x30, spki, _, _) => Some(spki),
+        _ => None,
+    }
 }
 
 /// TLS 1.3 only, no session cache, no tickets, no early data, no client

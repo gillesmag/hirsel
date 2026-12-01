@@ -42,10 +42,23 @@ pub fn send_attachment(
     )
 }
 
-/// `PPID:RIGHTS_FD:CONTROL_FD`, set only for the ingress child the launcher spawned.
+/// `PPID:RIGHTS_FD:CONTROL_FD`, followed by `:EDGE_HTTPS_FD:EDGE_HTTP_FD` when the host
+/// has public listeners, set only for the ingress child the launcher spawned.
 pub const INGRESS_ENV: &str = "HIRSEL_INGRESS";
 pub const RIGHTS_FD: i32 = 3;
 pub const CONTROL_FD: i32 = 4;
+/// The shared 443 and 80 listeners (launch.md "The Front terminates public TLS").
+pub const EDGE_HTTPS_FD: i32 = 5;
+pub const EDGE_HTTP_FD: i32 = 6;
+
+/// The value of `INGRESS_ENV` for an ingress started by `parent`.
+pub fn ingress_designation(parent: i32, edge: bool) -> String {
+    if edge {
+        format!("{parent}:{RIGHTS_FD}:{CONTROL_FD}:{EDGE_HTTPS_FD}:{EDGE_HTTP_FD}")
+    } else {
+        format!("{parent}:{RIGHTS_FD}:{CONTROL_FD}")
+    }
+}
 
 pub const CHALLENGE: u8 = 2;
 pub const CONFIRM: u8 = 3;

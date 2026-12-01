@@ -1,6 +1,6 @@
 // Module runner (supervised ingress): the launcher's ingress Execution (docs/spec/launch.md
 // "Ingress rights"). The launcher keeps every group listener and sends a duplicate, with the
-// Front end of one serving child's stream, under a single-use transfer number. The three
+// Front end of one serving child's stream, under a single-use transfer number. The four
 // getters bind only in the toolchain Runner and are absent from every loadable Place.
 fn ingress_session() -> Option[Socket] {
     None
@@ -11,6 +11,12 @@ fn ingress_listener(transfer: u64) -> Option[Listener] {
 }
 
 fn ingress_place(transfer: u64) -> Option[Socket] {
+    None
+}
+
+// The host's shared listener for 443 (`port` 0) or 80 (`port` 1), when the launcher
+// bound them (docs/spec/launch.md "The Front terminates public TLS"). Each is given once.
+fn ingress_edge(port: u64) -> Option[Listener] {
     None
 }
 
@@ -35,7 +41,8 @@ const INGRESS_WITHDRAWN: u8 = 3u8
 
 const INGRESS_ENDED: u8 = 4u8
 
-type IngressEvent: send = IngressOrder(Bytes) | IngressLost | IngressEnded(u64)
+type IngressEvent: send = IngressOrder(Bytes) | IngressLost | IngressEnded(u64) | IngressEdge(
+    EdgeArrival)
 
 fn read_ingress_orders(take job: (ReadHalf, Sender[IngressEvent])) waits {
     let (take source, take events) = take job
@@ -76,6 +83,7 @@ fn run_ingress_group(take job: IngressGroup) waits {
 type IngressGroups {
     controls: Map[u64, FrontControl],
     running: Map[u64, Task[()]],
+    keys: Map[Bytes, u64],
 }
 
 fn ingress_notice(mut output: WriteHalf, kind: u8, transfer: u64) -> bool waits {
@@ -110,6 +118,7 @@ fn attach_ingress_group(mut groups: IngressGroups, order: Bytes, mut at: u64, tr
     } else {
         Some(clone(list.slice(order, at, list.len(order))))
     }
+    let edge_key: Option[Bytes] = clone(key)
     let Some(take routing) = front_routing(directory, transfer, take key, HolderRoute) else {
         return INGRESS_REFUSED
     }
@@ -122,13 +131,63 @@ fn attach_ingress_group(mut groups: IngressGroups, order: Bytes, mut at: u64, tr
     }
     map.insert(mut groups.controls, transfer, take control)
     map.insert(mut groups.running, transfer, take group)
+    if let Some(take named) = take edge_key {
+        map.insert(mut groups.keys, take named, transfer)
+    }
     INGRESS_ATTACHED
+}
+
+fn forward_edge_arrivals(take job: (Receiver[EdgeArrival], Sender[IngressEvent])) waits {
+    let (take arrivals, take events) = take job
+    while let Ok(take arrival) = channel.receive(arrivals) {
+        if let Error(_) = channel.send(events, IngressEdge(take arrival)) {
+            return
+        }
+    }
+}
+
+type EdgeHttpsJob: send {
+    listener: Listener,
+    edge: Edge,
+    directory: FrontDirectory,
+    handoff: Sender[EdgeArrival],
+    n: Net,
+    r: Random,
+    clock: Clock,
+    tasks: Tasks,
+}
+
+fn run_edge_https(take job: EdgeHttpsJob) waits {
+    let EdgeHttpsJob(listener: take listener, edge: take e, directory: take directory,
+        handoff: take handoff, n, r, clock, tasks) = take job
+    serve_edge_https(take listener, e, directory, handoff, n, r, clock, tasks)
+}
+
+fn run_edge_http(take job: (Listener, FrontDirectory, Clock, Tasks)) waits {
+    let (take listener, take directory, clock, tasks) = take job
+    serve_edge_http(take listener, directory, clock, tasks)
+}
+
+// An Http connection from the edge goes to the group attached under its key; with no
+// such group it closes.
+fn hand_edge_arrival(groups: IngressGroups, take arrival: EdgeArrival) {
+    let EdgeArrival(key: take key, reader: take reader, writer: take writer, peer, accepted) =
+        take arrival
+    let Some(transfer) = map.get(groups.keys, key) else {
+        return
+    }
+    if let Some(control) = map.get(groups.controls, transfer) {
+        let _ = hand_front_client(control, take reader, take writer, peer, accepted)
+    }
 }
 
 /// Run the ingress Execution until the launcher's control session ends. A withdrawn
 /// group stops accepting and keeps its open exchanges. Its listener duplicate closes
-/// here, and the backlog stays with the launcher's copy.
-pub fn serve_ingress(tasks: Tasks, clock: Clock) -> Result[(), StartError] waits {
+/// here, and the backlog stays with the launcher's copy. With the host's shared 443 and
+/// 80 listeners it also serves the edge; its certificate set starts empty and its
+/// routes with none.
+pub fn serve_ingress(tasks: Tasks, clock: Clock, n: Net, r: Random) -> Result[(),
+    StartError] waits {
     let Some(take session) = ingress_session() else {
         return Error(Missing("ingress session"))
     }
@@ -138,10 +197,32 @@ pub fn serve_ingress(tasks: Tasks, clock: Clock) -> Result[(), StartError] waits
     let _reading = task.spawn(tasks, bytes 65536u64, (take source, channel.sender(to)),
         read_ingress_orders)
     let (take directory, _places) = front_directory(tasks)?
-    let mut groups = IngressGroups(controls: map.new(), running: map.new())
+    let mut groups = IngressGroups(controls: map.new(), running: map.new(), keys: map.new())
+    let mut edge_running: List[Task[()]] = list.new()
+    if let (Some(take https), Some(take http)) = (ingress_edge(0u64), ingress_edge(1u64)) {
+        let keks: List[std.https.Kek] = list.new()
+        let (handoff, arrivals): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(64u64)
+        let forwarding = task.try_spawn(tasks, bytes 65536u64, (take arrivals, channel.sender(to)),
+            forward_edge_arrivals) ?=> |(cap, _)| hosting_shortage(cap)
+        list.push(mut edge_running, take forwarding)
+        let https_job = EdgeHttpsJob(listener: take https, edge: front_edge(std.https.edge(
+            take keks)), directory: share_directory(directory), handoff: take handoff, n, r, clock,
+            tasks)
+        let serving = task.try_spawn(tasks, bytes EDGE_HTTPS_TASK_BYTES, take https_job,
+            run_edge_https) ?=> |(cap, _)| hosting_shortage(cap)
+        list.push(mut edge_running, take serving)
+        let redirecting = task.try_spawn(tasks, bytes EDGE_HTTP_TASK_BYTES, (take http,
+            share_directory(directory), clock, tasks), run_edge_http) ?=> |(cap,
+            _)| hosting_shortage(cap)
+        list.push(mut edge_running, take redirecting)
+    }
     while let Ok(take arrived) = channel.receive(from) {
         let (kind, transfer) = match take arrived {
             IngressLost => return Ok(()),
+            IngressEdge(take arrival) => {
+                hand_edge_arrival(groups, take arrival)
+                continue
+            },
             IngressEnded(ended) => {
                 let _ = map.remove(mut groups.controls, ended)
                 if let Some(take group) = map.remove(mut groups.running, ended) {

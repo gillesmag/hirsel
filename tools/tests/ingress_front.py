@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""tls_front_stream (launch.md H1-b): route the shipped TLS fronts by SNI in containers.
+"""tls_front_stream (launch.md "The Front terminates public TLS"): the ingress edge routes by SNI.
 
-HAProxy runs the configuration platform's generator writes, and nginx runs the
-hand-written deploy/ingress/nginx.conf. Behind each, a Hirsel listener accepts
-with std.proxy.accept and logs every accept. The oracle is OpenSSL's s_client
-and the address the kernel gave its socket, never Hirsel's decoder.
+The edge runs on 127.0.0.1:443 and :80 in a private loopback namespace, with web.test as an
+Http route, stream.test as a Stream route, and challenges for acme.test and one token.
+Behind it, a Hirsel listener accepts with std.proxy.accept and logs every accept. The
+oracles are OpenSSL's s_client, the address the kernel gave its socket, RFC 8737's
+acmeIdentifier layout and RFC 8555 §8.1's key authorisation, never Hirsel's decoder.
 """
 import argparse
-import http.server
+import hashlib
 import os
 from pathlib import Path
 import queue
@@ -21,47 +22,29 @@ from wire_process import in_docker_loopback, start_listening, stop_process
 
 ROOT = Path(__file__).resolve().parents[2]
 
-INGRESS = ROOT / 'deploy/ingress'
-HAPROXY = 'haproxy:3.2.27-alpine'
-NGINX = 'nginx:1.31.4-alpine'
-CLIENT = '127.0.0.5'  # not the front's address, so a direct dial is untrusted
+ANCHOR = 'nginx:1.31.4-alpine'
+CLIENT = '127.0.0.5'  # not the edge's address, so a direct dial is untrusted
 FRONT = ('127.0.0.1', 443)
 CC = ROOT / 'tools/buck2/toolchains/llvm-files/bin/hirsel-clang'
+# RFC 8555 §8.3's example token, and its key authorisation under RFC 7638 §3.1's thumbprint.
+TOKEN = 'evaGxfADs6pSRb2LAv9IZf17Dt3juxGJ-PCt92wr-oA'
+AUTHORIZATION = TOKEN + '.NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs'
 
 
 def build(compiler, runtime, work):
     built = {}
-    for entry, grants in [('haproxy', ['Stdout']),
+    net = ['Net=Listen 127.0.0.1/32 0-65535', 'Net=Connect 127.0.0.1/32 0-65535']
+    for entry, grants in [('edge', ['Stdout', 'Clock', 'Random', 'Tasks', *net]),
                           ('listener', ['Stdout', 'Clock', 'Net=Listen 127.0.0.1/32 0-65535'])]:
         command = [str(compiler), 'build', str(ROOT / 'core/programs/wire'), '--libraries', str(ROOT / 'core'),
                    '--source-core', '--store', str(work / 'store'),
-                   '--entry', 'hirsel.ai/wire@1/front/' + entry, '--backend', 'cranelift', '--runtime', str(runtime),
+                   '--entry', 'hirsel.ai/wire@1/edge/' + entry, '--backend', 'cranelift', '--runtime', str(runtime),
                    '--set', 'build.root_limit=268435456', '--cc', str(CC), '-o', str(work / entry)]
         for grant in grants:
             command += ['--grant', grant]
         subprocess.run(command, cwd=ROOT, check=True)
         built[entry] = work / entry
     return built
-
-
-def replace_exact(text, old, new, count):
-    assert text.count(old) == count, (old, text.count(old))
-    return text.replace(old, new)
-
-
-def certificates(work):
-    certs = work / 'certs'
-    (certs / 'haproxy').mkdir(parents=True)
-    for name in ('web', 'stream'):
-        subprocess.run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes',
-                        '-days', '1', '-subj', f'/CN={name}.test', '-addext', f'subjectAltName=DNS:{name}.test',
-                        '-keyout', certs / f'{name}.key', '-out', certs / f'{name}.crt'],
-                       check=True, capture_output=True)
-        # HAProxy loads every file in its directory, so it gets only the combined PEMs.
-        (certs / 'haproxy' / f'{name}.pem').write_bytes((certs / f'{name}.crt').read_bytes() + (certs / f'{name}.key').read_bytes())
-    for path in [certs, *certs.rglob('*')]:
-        path.chmod(0o755 if path.is_dir() else 0o644)
-    return certs
 
 
 class Lines:
@@ -88,46 +71,85 @@ def s_client(port, *flags):
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
-def law(front, lines, forwarded, port):
+def law(lines, port):
     # A stream name reaches the stream listener with the client's own socket address.
     client = s_client(port, '-servername', 'stream.test')
     accepted = lines.next()
-    assert accepted.startswith('accept 127.0.0.1:'), (front, accepted)
+    assert accepted.startswith('accept 127.0.0.1:'), accepted
     header = lines.next()
-    assert header == f'header {CLIENT}:{port} 127.0.0.1:443', (front, header)
-    token = f'ping {front} {port}\n'.encode()
+    assert header == f'header {CLIENT}:{port} 127.0.0.1:443', header
+    token = f'ping {port}\n'.encode()
     client.stdin.write(token)
     client.stdin.flush()
     echoed = b''
     deadline = time.monotonic() + 5
     while token not in echoed:
-        assert time.monotonic() < deadline, (front, echoed[-200:])
+        assert time.monotonic() < deadline, echoed[-200:]
         echoed += client.stdout.read1(4096)
     client.stdin.close()  # s_client sends close_notify and exits
-    assert client.wait(5) == 0, front
-    assert lines.next() == f'end {len(token)}', front
-    print(f'{front}: PASS stream.test reached the stream listener as {CLIENT}:{port}, echoed, ended', flush=True)
+    assert client.wait(5) == 0
+    assert lines.next() == f'end {len(token)}'
+    print(f'PASS stream.test reached the stream listener as {CLIENT}:{port}, echoed, ended', flush=True)
 
-    # An HTTPS name reaches the HTTP listener with one X-Forwarded-For, never the stream listener.
-    before = len(forwarded)
+    # An HTTPS name reaches the HTTP route with the client's address as its peer.
     client = s_client(port + 1, '-servername', 'web.test', '-quiet')
-    out, _ = client.communicate(b'GET /front HTTP/1.1\r\nHost: web.test\r\nX-Forwarded-For: 9.9.9.9\r\nConnection: close\r\n\r\n', 10)
-    assert b'200 OK' in out, (front, out[-300:])
-    assert forwarded[before:] == [[CLIENT]], (front, forwarded[before:])
+    out, _ = client.communicate(b'GET /front HTTP/1.1\r\nHost: web.test\r\nConnection: close\r\n\r\n', 10)
+    assert b'200 OK' in out and out.endswith(f'peer {CLIENT}:{port + 1}'.encode()), out[-300:]
     lines.none()
-    print(f'{front}: PASS web.test reached the HTTP listener with X-Forwarded-For {CLIENT}', flush=True)
+    print(f'PASS web.test reached the HTTP route with peer {CLIENT}:{port + 1}', flush=True)
 
-    # No SNI, or an unknown name, reaches neither listener.
+    # No SNI, or an unknown name, is declined with unrecognized_name and reaches no listener.
     for offset, flags in [(2, ['-noservername']), (3, ['-servername', 'other.test'])]:
         client = s_client(port + offset, *flags)
-        client.communicate(b'ping\n', 10)
+        out, _ = client.communicate(b'ping\n', 10)
+        assert b'unrecognized name' in out, (flags, out[-300:])
         lines.none()
-        assert len(forwarded) == before + 1, (front, flags, forwarded[before:])
-    print(f'{front}: PASS no SNI and other.test reached no listener', flush=True)
+    print('PASS no SNI and other.test were declined and reached no listener', flush=True)
+
+
+def alpn_challenge(port):
+    # TLS-ALPN-01 (RFC 8737 §3): acme.test answers with ALPN acme-tls/1 and a certificate whose
+    # critical acmeIdentifier extension holds SHA-256 of the key authorisation.
+    client = s_client(port, '-servername', 'acme.test', '-alpn', 'acme-tls/1')
+    out, _ = client.communicate(b'', 10)
+    assert b'ALPN protocol: acme-tls/1' in out, out[-400:]
+    pem = out[out.index(b'-----BEGIN CERTIFICATE-----'):out.index(b'-----END CERTIFICATE-----') + 25]
+    der = subprocess.run(['openssl', 'x509', '-outform', 'DER'], input=pem, capture_output=True, check=True).stdout
+    # Extension ::= SEQUENCE { id-pe-acmeIdentifier, critical TRUE, OCTET STRING { OCTET STRING (32) } }
+    oid = bytes.fromhex('06082b0601050507011f')
+    wanted = oid + bytes.fromhex('0101ff04220420') + hashlib.sha256(AUTHORIZATION.encode()).digest()
+    assert wanted in der, der.hex()
+    names = subprocess.run(['openssl', 'x509', '-noout', '-ext', 'subjectAltName'], input=pem,
+                           capture_output=True, check=True).stdout
+    assert b'DNS:acme.test' in names, names
+    # A name with no challenge is declined.
+    client = s_client(port + 1, '-servername', 'other.test', '-alpn', 'acme-tls/1')
+    out, _ = client.communicate(b'', 10)
+    assert b'BEGIN CERTIFICATE' not in out, out[-300:]
+    print('PASS acme.test answered TLS-ALPN-01 with its digest; other.test was declined', flush=True)
+
+
+def port80(target, host):
+    with socket.create_connection(('127.0.0.1', 80), 5) as s:
+        s.sendall(f'GET {target} HTTP/1.1\r\nHost: {host}\r\n\r\n'.encode())
+        reply = b''
+        while chunk := s.recv(4096):
+            reply += chunk
+    return reply
+
+
+def http_challenge():
+    # HTTP-01 (RFC 8555 §8.3) answers the key authorisation; everything else on 80 is a 308.
+    reply = port80(f'/.well-known/acme-challenge/{TOKEN}', 'acme.test')
+    assert reply.startswith(b'HTTP/1.1 200 ') and reply.endswith(b'\r\n\r\n' + AUTHORIZATION.encode()), reply
+    assert port80('/.well-known/acme-challenge/other', 'acme.test').startswith(b'HTTP/1.1 404 ')
+    moved = port80('/a?b=1', 'web.test')
+    assert moved.startswith(b'HTTP/1.1 308 ') and b'\r\nLocation: https://web.test/a?b=1\r\n' in moved, moved
+    print('PASS port 80 answered HTTP-01 and redirected the rest to https', flush=True)
 
 
 def direct(lines, stream_port):
-    # A connection from outside the trusted front is closed before any byte is read.
+    # A connection from outside the trusted edge is closed before any byte is read.
     with socket.socket() as s:
         s.bind((CLIENT, 0))
         s.connect(('127.0.0.1', stream_port))
@@ -140,91 +162,36 @@ def direct(lines, stream_port):
             assert s.recv(1) == b''
         except ConnectionResetError:
             pass
-    print('direct: PASS a non-front peer was refused Untrusted and closed', flush=True)
-
-
-def run_front(network, name, image, mounts, lines, forwarded, port, user=()):
-    container = f'ingress-front-{os.getpid()}-{name}'
-    subprocess.run(['docker', 'run', '-d', '--rm', '--name', container, '--network', network,
-                    *user, *[arg for mount in mounts for arg in ('-v', mount)], image], check=True, stdout=subprocess.DEVNULL)
-    try:
-        for _ in range(100):
-            try:
-                with socket.create_connection(FRONT, .2):
-                    break
-            except OSError:
-                time.sleep(.05)
-        else:
-            raise AssertionError(f'{name} did not listen on 443')
-        version = subprocess.run(['docker', 'exec', container, *(['haproxy', '-v'] if name == 'haproxy' else ['nginx', '-v'])],
-                                 capture_output=True, text=True)
-        print((version.stdout + version.stderr).splitlines()[0], flush=True)
-        law(name, lines, forwarded, port)
-    finally:
-        subprocess.run(['docker', 'stop', container], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    print('PASS a non-edge peer was refused Untrusted and closed', flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', type=Path, required=True)
     parser.add_argument('--runtime', type=Path, required=True)
-    parser.add_argument('--haproxy-config', type=Path, help='run this HAProxy configuration instead of the committed one')
     args = parser.parse_args()
-    network = os.environ.get('HIRSEL_WIRE_DOCKER_NETWORK')
-    if network is None:
-        return in_docker_loopback(NGINX)
+    if os.environ.get('HIRSEL_WIRE_DOCKER_NETWORK') is None:
+        return in_docker_loopback(ANCHOR)
     with tempfile.TemporaryDirectory(prefix='ingress-front-') as scratch:
         work = Path(scratch)
-        work.chmod(0o755)
         built = build(args.compiler.resolve(), args.runtime.resolve(), work)
-
-        # One source: the committed HAProxy front is exactly the generator's output.
-        generated = subprocess.run([str(built['haproxy'])], check=True, capture_output=True, text=True).stdout
-        committed = (INGRESS / 'haproxy.cfg').read_text()
-        assert generated == committed, 'deploy/ingress/haproxy.cfg differs from the generator; regenerate it'
-        haproxy = (args.haproxy_config or INGRESS / 'haproxy.cfg').read_text()
-        # Keep the PROXY header's destination on port 443 in the private namespace.
-        haproxy = replace_exact(haproxy, '    bind :443 ', '    bind 127.0.0.1:443 ', 1)
-        nginx = replace_exact((INGRESS / 'nginx.conf').read_text(),
-                              '        listen 443 ssl', '        listen 127.0.0.1:443 ssl', 3)
-        certs = certificates(work)
-
-        forwarded = []
-
-        class Web(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                forwarded.append(self.headers.get_all('X-Forwarded-For'))
-                self.send_response(200)
-                self.send_header('Content-Length', '0')
-                self.end_headers()
-
-            def log_message(self, *_):
-                pass
-
-        web = http.server.HTTPServer(('127.0.0.1', 0), Web)
-        thread = threading.Thread(target=web.serve_forever, daemon=True)
-        thread.start()
+        listener, stream_port = start_listening(built['listener'], stderr=None)
         try:
-            listener, stream_port = start_listening(built['listener'], stderr=None)
+            lines = Lines(listener)
+            direct(lines, stream_port)
+            digest = hashlib.sha256(AUTHORIZATION.encode()).hexdigest()
+            edge = subprocess.Popen([str(built['edge']), str(stream_port), TOKEN, AUTHORIZATION, digest],
+                                    stdout=subprocess.PIPE, stderr=None)
             try:
-                for name, config in [('haproxy.cfg', haproxy), ('nginx.conf', nginx)]:
-                    config = replace_exact(config, '127.0.0.1:18201', f'127.0.0.1:{web.server_port}', 1)
-                    config = replace_exact(config, '127.0.0.1:18202', f'127.0.0.1:{stream_port}', 1)
-                    (work / name).write_text(config)
-                    (work / name).chmod(0o644)
-                lines = Lines(listener)
-                direct(lines, stream_port)
-                run_front(network, 'haproxy', HAPROXY, [f'{work / "haproxy.cfg"}:/usr/local/etc/haproxy/haproxy.cfg:ro',
-                                               f'{certs / "haproxy"}:/usr/local/etc/haproxy/certs:ro'],
-                          lines, forwarded, 40100, user=('--user', '0'))
-                run_front(network, 'nginx', NGINX, [f'{work / "nginx.conf"}:/etc/nginx/nginx.conf:ro', f'{certs}:/etc/nginx/certs:ro'],
-                          lines, forwarded, 40200)
+                ready = edge.stdout.readline()
+                assert ready == b'listening 443\n', ready
+                law(lines, 40100)
+                alpn_challenge(40200)
+                http_challenge()
             finally:
-                stop_process(listener)
+                stop_process(edge)
         finally:
-            web.shutdown()
-            web.server_close()
-            thread.join()
+            stop_process(listener)
     print('tls_front_stream: PASS', flush=True)
     return 0
 

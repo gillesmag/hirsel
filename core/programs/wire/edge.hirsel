@@ -1,0 +1,294 @@
+// launch.md "The Front terminates public TLS" fixtures for tools/tests/ingress_front.py:
+// the ingress edge on 127.0.0.1:443 and :80, and the stream listener behind it.
+fn push_addr(mut line: String, a: Addr) {
+    match a.ip {
+        V4(_, _, _, _) => std.net.push_ip(mut line, a.ip),
+        V6(_, _, _, _, _, _, _, _) => string.push(mut line, "v6"),
+    }
+    string.push(mut line, ":\(a.port)")
+}
+
+fn refusal_name(r: std.proxy.Refusal) -> String {
+    match r {
+        Untrusted => "Untrusted",
+        Missing => "Missing",
+        Malformed => "Malformed",
+        Local => "Local",
+        Family => "Family",
+        TooLong => "TooLong",
+        Silent => "Silent",
+        Ended => "Ended",
+        Failed(_) => "Failed"
+    }
+}
+
+fn log(out: Stdout, take line: String) -> Result[(), ()] waits {
+    let mut l = take line
+    string.push(mut l, "\n")
+    match stdout.write(out, l) {
+        Ok(()) => Ok(()),
+        Error(_) => Error(())
+    }
+}
+
+fn send_all(mut writer: WriteHalf, data: Bytes) -> bool waits {
+    let mut at = 0u64
+    while at < list.len(data) {
+        match host.send_pair(mut writer, list.slice(data, at, list.len(data)), b"", Never) {
+            Ok(sent) if sent > 0u64 => {
+                at += sent
+            },
+            _ => return false
+        }
+    }
+    true
+}
+
+// Echoes the stream after the header until the edge ends it.
+fn echo(take s: Socket) -> String waits {
+    let (take r, take w) = net.split(take s)
+    let mut reader = take r
+    let mut writer = take w
+    let mut received = 0u64
+    loop {
+        let mut buf: Bytes = list.with_capacity(4096)
+        match host.recv_bounded(mut reader, mut buf, 4096, Never) {
+            Ok(0) => break,
+            Ok(n) => {
+                received += n
+                if !send_all(mut writer, buf) {
+                    break
+                }
+            },
+            Error(_) => break
+        }
+    }
+    let mut line = string.from("end ")
+    string.push_u64(mut line, received)
+    take line
+}
+
+// One connection at a time on loopback. Only the edge at 127.0.0.1 is trusted.
+// Every accept is logged, so a test can prove a name never reached this listener.
+pub fn listener(n: Net, clock: Clock, out: Stdout) -> Result[(), ()] waits {
+    let mut trusted: List[std.net.Prefix] = list.new()
+    list.push(mut trusted, option.unwrap(std.ingress_policy.parse_prefix("127.0.0.1/32")))
+    let config = std.proxy.config(trusted, std.proxy.DEFAULT_HEADER_MAX,
+        std.proxy.DEFAULT_HEADER_MS)?
+    let (take l, address) = match host.listen(n, std.net.localhost(0), 16) {
+        Ok(take pair) => take pair,
+        Error(_) => return Error(())
+    }
+    let mut accepting = take l
+    let mut ready = string.from("listening ")
+    string.push_u64(mut ready, int.widen(address.port))
+    log(out, take ready)?
+    loop {
+        let (take socket, peer) = match host.accept(mut accepting, Never) {
+            Ok(take pair) => take pair,
+            Error(_) => return Error(())
+        }
+        let accepted_ns = host.mono_ns(clock)
+        let mut line = string.from("accept ")
+        push_addr(mut line, peer)
+        log(out, take line)?
+        match std.proxy.accept(take socket, peer, config, clock, accepted_ns) {
+            Ok((take s, header)) => {
+                let mut h = string.from("header ")
+                push_addr(mut h, header.source)
+                string.push(mut h, " ")
+                push_addr(mut h, header.destination)
+                log(out, take h)?
+                let ended = echo(take s)
+                log(out, take ended)?
+            },
+            Error(r) => {
+                let mut refused = string.from("refused ")
+                string.push(mut refused, refusal_name(r))
+                log(out, take refused)?
+            }
+        }
+    }
+}
+
+// A certificate row for `name` under a fixture CA, its key wrapped under the KEK.
+fn row(kek: Secret, issuer: std.x509_build.Issuer, r: Random, serial: u64, name: String) -> Option[
+    std.https.Row] {
+    let mut public: Bytes = list.with_capacity(65)
+    let Ok(take key) = secret.sign_key(P256, r, "tls_serve sign(p256)", mut public) else {
+        return None
+    }
+    let mut sans: List[std.x509_build.San] = list.new()
+    list.push(mut sans, Dns(string.from(name)))
+    let mut leaf: Bytes = list.new()
+    let Some(start) = std.time.from_unix_ms(0) else {
+        return None
+    }
+    let Some(end) = std.time.from_unix_ms(4102444800000) else {
+        return None
+    }
+    if let Error(_) = std.x509_build.leaf_p256(mut leaf, issuer, r, public, serial, string.from(
+        name), sans, start, end) {
+        return None
+    }
+    let mut chain: Bytes = list.new()
+    if let Error(_) = std.pem.write(mut chain, Certificate, leaf, 65536) {
+        return None
+    }
+    let mut blob: Bytes = list.with_capacity(256)
+    if let Error(_) = secret.wrap(kek, key, mut blob) {
+        return None
+    }
+    Some(std.https.Row(name: string.from(name), chain: take chain, key_wrap: take blob, kek_gen: 1,
+        not_after_ns: 4102444800000000000u64))
+}
+
+type Arrivals: send {
+    arrivals: Receiver[runner.EdgeArrival],
+}
+
+// Stands in for the Front of the group behind web.test: answers each request with the
+// peer the edge handed over.
+fn answer_arrivals(take job: Arrivals) waits {
+    let Arrivals(arrivals: take arrivals) = take job
+    while let Ok(take arrival) = channel.receive(arrivals) {
+        let runner.EdgeArrival(key: _, reader: take r, writer: take w, peer, accepted: _) =
+            take arrival
+        let mut reader = take r
+        let mut writer = take w
+        let mut head: Bytes = list.with_capacity(std.http1.HEAD_MAX)
+        let mut parsed = std.http1.head()
+        let mut complete = false
+        while !complete {
+            match host.recv_bounded(mut reader, mut head, std.http1.HEAD_MAX - list.len(head),
+                Never) {
+                Ok(k) if k > 0u64 => (),
+                _ => break
+            }
+            complete = std.http1.request(head, mut parsed) == Complete
+        }
+        if complete {
+            let mut body = string.from("peer ")
+            push_addr(mut body, peer)
+            let mut reply = string.from("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: ")
+            string.push_u64(mut reply, string.byte_len(body))
+            string.push(mut reply, "\r\n\r\n")
+            string.push(mut reply, body)
+            let _ = send_all(mut writer, string.as_bytes(reply))
+        }
+    }
+}
+
+fn run_https(take job: (Listener, runner.Edge, runner.FrontDirectory, Sender[runner.EdgeArrival],
+    Net, Random, Clock, Tasks)) waits {
+    let (take l, take e, take directory, take handoff, n, r, clock, tasks) = take job
+    runner.serve_edge_https(take l, e, directory, handoff, n, r, clock, tasks)
+}
+
+fn run_http(take job: (Listener, runner.FrontDirectory, Clock, Tasks)) waits {
+    let (take l, take directory, clock, tasks) = take job
+    runner.serve_edge_http(take l, directory, clock, tasks)
+}
+
+fn port_arg(argv: Args, i: u64) -> Option[u16] {
+    let text = args.get(argv, i)?
+    let mut port = 0u64
+    for b in string.as_bytes(text) {
+        if b < b'0' || b > b'9' || port > 6553u64 {
+            return None
+        }
+        port = port * 10u64 + int.widen(b - b'0')
+    }
+    if port == 0u64 || port > 65535u64 {
+        return None
+    }
+    Some(int.narrow(port))
+}
+
+// Arguments: the stream listener's port, an HTTP-01 token and its key authorisation, and
+// the hex SHA-256 of the key authorisation that TLS-ALPN-01 for acme.test answers with.
+// web.test is an Http route, stream.test a Stream route, each with a certificate; no
+// name has a challenge but acme.test and the token.
+pub fn edge(n: Net, clock: Clock, r: Random, tasks: Tasks, out: Stdout, argv: Args) -> Result[(),
+    ()] waits {
+    let Some(stream_port) = port_arg(argv, 0) else {
+        return Error(())
+    }
+    let Some(token) = args.get(argv, 1) else {
+        return Error(())
+    }
+    let Some(authorization) = args.get(argv, 2) else {
+        return Error(())
+    }
+    let Some(digest_hex) = args.get(argv, 3) else {
+        return Error(())
+    }
+    let mut digest: Bytes = list.new()
+    if !std.hex.decode(mut digest, string.as_bytes(digest_hex)) {
+        return Error(())
+    }
+    let mut raw: Bytes = list.with_capacity(32)
+    host.random(r, mut raw)
+    let Ok(take kek) = secret.seal(take raw, "wrap") else {
+        return Error(())
+    }
+    // Keys from a host Random are opaque and cannot go under a sealed KEK; the fixture's
+    // certificates come from a seeded virtual Random, as the edge laws' do.
+    let v = provide.random(9049)
+    let mut ca_public: Bytes = list.with_capacity(65)
+    let Ok(take ca_key) = secret.sign_key(P256, v, "sign(p256)", mut ca_public) else {
+        return Error(())
+    }
+    let issuer = std.x509_build.Issuer(key: take ca_key, public: take ca_public,
+        common_name: string.from("edge fixture CA"))
+    let mut keks: List[std.https.Kek] = list.new()
+    list.push(mut keks, std.https.Kek(generation: 1, key: secret.share(kek)))
+    let e = runner.front_edge(std.https.edge(take keks))
+    let set = runner.edge_certificates(e)
+    let now_ns = host.wall_ms(clock) * 1000000u64
+    let mut serial = 2u64
+    for name in["web.test", "stream.test"] {
+        let Some(take made) = row(kek, issuer, v, serial, name) else {
+            return Error(())
+        }
+        if let Error(_) = std.https.install(set, take made, r, now_ns) {
+            return Error(())
+        }
+        serial += 1u64
+    }
+    let mut routes: List[runner.EdgeRoute] = list.new()
+    let mut web: List[String] = list.new()
+    list.push(mut web, string.from("web.test"))
+    list.push(mut routes, runner.EdgeRoute(names: take web, forward: EdgeHttp(clone(b"web"))))
+    let mut stream: List[String] = list.new()
+    list.push(mut stream, string.from("stream.test"))
+    list.push(mut routes, runner.EdgeRoute(names: take stream, forward: EdgeStream(
+        std.net.localhost(stream_port), 60000000000u64)))
+    runner.publish_edge_routes(e, take routes)
+    let Ok((take directory, _directory_task)) = runner.front_directory(tasks) else {
+        return Error(())
+    }
+    runner.register_challenge(directory, clone(string.as_bytes(token)), clone(string.as_bytes(
+        authorization)))
+    runner.register_alpn_challenge(directory, "acme.test", take digest)
+    let Ok((take https, _)) = host.listen(n, std.net.localhost(443), 64) else {
+        return Error(())
+    }
+    let Ok((take http, _)) = host.listen(n, std.net.localhost(80), 64) else {
+        return Error(())
+    }
+    let (handoff, arrivals): (Sender[runner.EdgeArrival], Receiver[runner.EdgeArrival]) =
+        channel.new(16)
+    let answering = task.spawn(tasks, bytes 1048576, Arrivals(arrivals: take arrivals),
+        answer_arrivals)
+    let serving = task.spawn(tasks, bytes runner.EDGE_HTTPS_TASK_BYTES, (take https,
+        runner.share_edge(e), runner.share_directory(directory), take handoff, n, r, clock, tasks),
+        run_https)
+    let redirecting = task.spawn(tasks, bytes runner.EDGE_HTTP_TASK_BYTES, (take http,
+        runner.share_directory(directory), clock, tasks), run_http)
+    log(out, string.from("listening 443"))?
+    let _ = task.join(take serving)
+    let _ = task.join(take redirecting)
+    let _ = task.join(take answering)
+    Ok(())
+}

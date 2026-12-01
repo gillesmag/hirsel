@@ -618,6 +618,7 @@ pub(crate) fn binding(f: &FnDecl, toolchain: bool) -> Option<u16> {
             "ingress_session" => INGRESS_SESSION,
             "ingress_listener" => INGRESS_SESSION - 1,
             "ingress_place" => INGRESS_SESSION - 2,
+            "ingress_edge" => INGRESS_SESSION - 3,
             "adopt_bindings" => ADOPT_BINDINGS,
             "release_bindings" => RELEASE_BINDINGS,
             name => {

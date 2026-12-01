@@ -635,9 +635,15 @@ impl<I: Images> Launcher<I> {
     }
 
     /// Run the host-side Front in an ingress Execution of the platform host at `program`.
-    pub(super) fn supervise_ingress(&mut self, program: PathBuf, cwd: PathBuf) {
+    /// With an `edge`, the ingress also holds the host's shared 443 and 80 listeners.
+    pub(super) fn supervise_ingress(
+        &mut self,
+        program: PathBuf,
+        cwd: PathBuf,
+        edge: Option<ingress::Edge>,
+    ) {
         self.supervisor
-            .supervise_ingress(ingress::Ingress::new(program, cwd));
+            .supervise_ingress(ingress::Ingress::new(program, cwd, edge));
     }
 
     /// Serve packed Places in a pack host process of the executable at `program`.

@@ -15,6 +15,11 @@ client's server name, compared without regard to ASCII case, and otherwise the
 first. A client that sent no name, or an IP literal, gets the first.
 `share(server)` makes another holder of every key, for one connection.
 
+`edge(take keks)` is the host's edge set: it starts empty, `install` adds a
+proven certificate row, `remove` drops a name, and `accept` declines a name no
+certificate holds. `wildcard_covers(pattern, name)` says whether a `*.` pattern
+covers a name by exactly one leftmost label, the rule the set chooses by.
+
 `run_ca(random, common_name, not_before, not_after)` mints a P-256 key that
 signs only and a self-signed CA certificate for it. `issue(mut ca, random,
 common_name, names)` issues a leaf for `names`, a list of

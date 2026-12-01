@@ -2209,6 +2209,9 @@ name the program chooses whether to decline or to serve a default certificate.
 
 - **Chain.** Supply DER certificates in RFC 8446 §4.4.2 order, leaf first.
   Verification of the chain, validity period and name belongs to the client.
+  The provider reads the leaf only as far as its SubjectPublicKeyInfo, so a
+  critical extension it does not know, such as RFC 8737's acmeIdentifier, is
+  served.
 - **Key.** `key` is a `Secret` whose policy holds `tls_serve` (TLS-5). Its bytes are a
   PKCS#8 private key of one of TLS-5's signing kinds other than ML-DSA-65, subject to the
   same RSA modulus range. The server offers no ML-DSA signature scheme, so an ML-DSA-65

@@ -95,6 +95,8 @@ pub(crate) fn host(invocation: Request<HostOption>) -> Result<std::convert::Infa
             }
             HostOption::Setting(value) => LauncherOption::Setting(value),
             HostOption::Admission(value) => LauncherOption::Admission(value),
+            HostOption::EdgeHttps(value) => LauncherOption::EdgeHttps(value),
+            HostOption::EdgeHttp(value) => LauncherOption::EdgeHttp(value),
         };
         options.push(forwarded);
     }

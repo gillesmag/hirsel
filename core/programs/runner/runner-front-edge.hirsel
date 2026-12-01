@@ -1,0 +1,487 @@
+// Module runner (edge): the ingress side of the host's public ports 443 and 80
+// (docs/spec/launch.md "The Front terminates public TLS", docs/spec/certs.md CERT-4).
+// On 443 a hello whose ALPN offers are exactly `acme-tls/1` is a TLS-ALPN-01 validation
+// and is answered from the directory's challenge for its name. Any other hello is routed
+// by its name: an Http route is accepted under the certificate set and handed to the
+// group that serves the route's Place key, and a Stream route is accepted and relayed to
+// the Place's stream listener behind one PROXY v2 header. A name with no route, or with
+// no certificate, is declined by dropping the hello. Port 80 answers HTTP-01 from the
+// directory and redirects everything else to https.
+/// How the edge forwards a name: into the Front of the group whose Place key is the
+/// bytes, or as a plaintext stream to a loopback stream listener, idle for at most the
+/// nanoseconds before the relay closes.
+pub type EdgeForward: shareable + send = EdgeHttp(Bytes) | EdgeStream(Addr, u64)
+
+/// The names one group serves at the edge and how they are forwarded. A name is exact or
+/// a wildcard for one leftmost label; an exact name wins over a wildcard.
+pub type EdgeRoute: shareable + send {
+    names: List[String],
+    forward: EdgeForward,
+}
+
+/// The edge's certificate set and routes, both read at each connection. A connection
+/// keeps what it read, so publishing either never disturbs one in flight.
+pub opaque type Edge: send {
+    certs: std.https.Server,
+    routes: Latest[List[EdgeRoute]],
+}
+
+/// An Http connection the edge accepted and decrypted, for the group serving `key`.
+pub type EdgeArrival: send {
+    key: Bytes,
+    reader: ReadHalf,
+    writer: WriteHalf,
+    peer: Addr,
+    accepted: u64,
+}
+
+/// An edge serving `certs` (a `std.https.edge` set) with no routes yet.
+pub fn front_edge(take certs: std.https.Server) -> Edge {
+    let empty: List[EdgeRoute] = list.new()
+    Edge(certs: take certs, routes: latest.new(arc.new(take empty)))
+}
+
+/// Another holder of the edge's certificate set, through which certificates are
+/// installed and removed (`std.https.install`, `std.https.remove`).
+pub fn edge_certificates(e: Edge) -> std.https.Server {
+    std.https.share(e.certs)
+}
+
+/// Replace the edge's routes. Connections already routed keep their route.
+pub fn publish_edge_routes(e: Edge, take routes: List[EdgeRoute]) {
+    latest.publish(e.routes, arc.new(take routes))
+}
+
+/// Another holder of the same edge, for one task.
+pub fn share_edge(e: Edge) -> Edge {
+    Edge(certs: std.https.share(e.certs), routes: latest.handle(e.routes))
+}
+
+/// Answer TLS-ALPN-01 for `name` with the SHA-256 `digest` of its key authorisation
+/// (RFC 8737 §3) on every edge that shares the directory, replacing an earlier answer.
+/// A digest that is not 32 bytes is ignored.
+pub fn register_alpn_challenge(directory: FrontDirectory, name: String, take digest: Bytes) waits {
+    if list.len(digest) == 32u64 {
+        let _ = channel.send(directory.orders, RegisterChallenge(alpn_challenge_key(name),
+            take digest))
+    }
+}
+
+/// Stop answering TLS-ALPN-01 for `name`; its validations are declined from then on.
+pub fn clear_alpn_challenge(directory: FrontDirectory, name: String) waits {
+    let _ = channel.send(directory.orders, ClearChallenge(alpn_challenge_key(name)))
+}
+
+// The '/' keeps these keys apart from HTTP-01 tokens, which are base64url.
+fn alpn_challenge_key(name: String) -> Bytes {
+    let mut key: Bytes = clone(b"tls-alpn-01/")
+    list.append(mut key, string.as_bytes(name))
+    take key
+}
+
+// 443 holds a TLS connection and, for a stream, its relay's second direction; 80 holds
+// one request head. Each acceptor's budget is its cap times its connection's bytes.
+const EDGE_HTTPS_MAX: u64 = 128u64
+
+const EDGE_HTTPS_BYTES: u64 = 262144u64
+
+const EDGE_RELAY_BYTES: u64 = 65536u64
+
+const EDGE_HTTP_MAX: u64 = 64u64
+
+const EDGE_HTTP_BYTES: u64 = 131072u64
+
+/// The budget a 443 acceptor needs: every connection it may hold, and itself.
+pub const EDGE_HTTPS_TASK_BYTES: u64 = EDGE_HTTPS_MAX * EDGE_HTTPS_BYTES + 1048576u64
+
+/// The budget a port 80 acceptor needs.
+pub const EDGE_HTTP_TASK_BYTES: u64 = EDGE_HTTP_MAX * EDGE_HTTP_BYTES + 1048576u64
+
+const EDGE_HANDSHAKE_NS: u64 = 10000000000u64
+
+const EDGE_DIAL_NS: u64 = 5000000000u64
+
+const EDGE_RELAY_CHUNK: u64 = 16384u64
+
+// One connection task's end, by its number, so its acceptor can join it.
+type EdgeDone: send = EdgeDone(u64)
+
+// The acceptor's tasks: each is joined once it reports its end, and accepting waits
+// while `max` are open.
+type EdgeTasks {
+    running: Map[u64, Task[()]],
+    next: u64,
+    max: u64,
+    done: Receiver[EdgeDone],
+    report: Sender[EdgeDone],
+}
+
+fn edge_tasks(max: u64) -> EdgeTasks {
+    let (report, done): (Sender[EdgeDone], Receiver[EdgeDone]) = channel.new(max)
+    EdgeTasks(running: map.new(), next: 0u64, max, done: take done, report: take report)
+}
+
+fn reap_edge(mut held: EdgeTasks) waits {
+    while map.len(held.running) >= held.max {
+        let Ok(EdgeDone(id)) = channel.receive(held.done) else {
+            return
+        }
+        if let Some(take ended) = map.remove(mut held.running, id) {
+            let _ = task.join(take ended)
+        }
+    }
+    while let Ok(EdgeDone(id)) = channel.try_receive(held.done) {
+        if let Some(take ended) = map.remove(mut held.running, id) {
+            let _ = task.join(take ended)
+        }
+    }
+}
+
+type EdgeHttpsConnection: send {
+    id: u64,
+    socket: Socket,
+    peer: Addr,
+    accepted: u64,
+    edge: Edge,
+    routing: Option[FrontRouting],
+    handoff: Sender[EdgeArrival],
+    n: Net,
+    r: Random,
+    clock: Clock,
+    tasks: Tasks,
+    done: Sender[EdgeDone],
+}
+
+/// Accept on the shared 443 listener until it fails. Each connection runs in its own
+/// task; an Http connection is sent on `handoff` once accepted.
+pub fn serve_edge_https(take listener: Listener, e: Edge, directory: FrontDirectory,
+    handoff: Sender[EdgeArrival], n: Net, r: Random, clock: Clock, tasks: Tasks) waits {
+    let mut held = edge_tasks(EDGE_HTTPS_MAX)
+    let mut listening = take listener
+    loop {
+        reap_edge(mut held)
+        let Ok((take socket, peer)) = host.accept(mut listening, Never) else {
+            return
+        }
+        let id = held.next
+        held.next += 1u64
+        let job = EdgeHttpsConnection(id, socket: take socket, peer, accepted: host.mono_ns(clock),
+            edge: share_edge(e), routing: front_routing(directory, 0u64, None, HolderRoute),
+            handoff: channel.sender(handoff), n, r, clock, tasks, done: channel.sender(held.report))
+        if let Ok(take running) = task.try_spawn(tasks, bytes EDGE_HTTPS_BYTES, take job,
+            serve_https_connection) {
+            map.insert(mut held.running, id, take running)
+        }
+    }
+}
+
+fn serve_https_connection(take job: EdgeHttpsConnection) waits {
+    let EdgeHttpsConnection(id, socket: take socket, peer, accepted, edge: take e,
+        routing: take routing, handoff: take handoff, n, r, clock, tasks, done: take done) =
+        take job
+    route_https_connection(take socket, peer, accepted, e, routing, handoff, n, r, clock, tasks)
+    let _ = channel.send(done, EdgeDone(id))
+}
+
+fn route_https_connection(take socket: Socket, peer: Addr, accepted: u64, e: Edge, routing: Option[
+    FrontRouting], handoff: Sender[EdgeArrival], n: Net, r: Random, clock: Clock,
+    tasks: Tasks) waits {
+    let Ok(local) = net.local_addr(socket) else {
+        return
+    }
+    let until = At(clock, host.mono_ns(clock) + EDGE_HANDSHAKE_NS)
+    let Ok(take hello) = tls.hello(take socket, until) else {
+        return
+    }
+    let name = string.from(tls.server_name(hello))
+    if acme_tls_offer(tls.alpn_offers(hello)) {
+        answer_alpn_challenge(take hello, name, routing, r, clock, until)
+        return
+    }
+    let routes = latest.read(e.routes)
+    let Some(forward) = edge_route(routes, name) else {
+        return
+    }
+    let mut alpn: List[String] = list.new()
+    if let EdgeHttp(_) = forward {
+        list.push(mut alpn, string.from("http/1.1"))
+    }
+    let Ok((take reader, take writer, _)) = std.https.accept(take hello, e.certs, alpn,
+        until) else {
+        return
+    }
+    match forward {
+        EdgeHttp(key) => {
+            let _ = channel.send(handoff, EdgeArrival(key: clone(key), reader: take reader,
+                writer: take writer, peer, accepted))
+        },
+        EdgeStream(target, idle_ns) => relay_edge_stream(take reader, take writer, peer, local,
+            target, idle_ns, n, clock, tasks),
+    }
+}
+
+fn acme_tls_offer(offers: List[Bytes]) -> bool {
+    list.len(offers) == 1u64 && offers[0u64] == b"acme-tls/1"
+}
+
+// The route holding `name`: an exact name in any route wins over a wildcard.
+fn edge_route(routes: List[EdgeRoute], name: String) -> Option[EdgeForward] {
+    let wanted = string.as_bytes(name)
+    if list.len(wanted) == 0u64 {
+        return None
+    }
+    let mut wild: Option[u64] = None
+    for i in 0u64 .. list.len(routes) {
+        for candidate in routes[i].names {
+            if std.http1.equal_ascii(string.as_bytes(candidate), wanted) {
+                return Some(clone(routes[i].forward))
+            }
+            if wild == None && std.https.wildcard_covers(candidate, name) {
+                wild = Some(i)
+            }
+        }
+    }
+    match wild {
+        Some(i) => Some(clone(routes[i].forward)),
+        None => None,
+    }
+}
+
+// RFC 8737 §3: a self-signed certificate for the name carrying the critical
+// acmeIdentifier extension with the stored digest, under a key made for this one
+// handshake, accepted with ALPN acme-tls/1 and closed. No challenge drops the hello.
+fn answer_alpn_challenge(take hello: tls.Hello, name: String, routing: Option[FrontRouting],
+    r: Random, clock: Clock, until: Until) waits {
+    let Some(digest) = resolve_challenge(routing, alpn_challenge_key(name)) else {
+        return
+    }
+    let mut public: Bytes = list.with_capacity(65u64)
+    let Ok(take key) = secret.sign_key(P256, r, "sign(p256) tls_serve", mut public) else {
+        return
+    }
+    // Certificate times are whole seconds (RFC 5280 §4.1.2.5.1).
+    let Some(now) = std.time.from_unix_ms(host.wall_ms(clock) / 1000u64 * 1000u64) else {
+        return
+    }
+    let Some(not_before) = std.time.add(now, -3600000000000i64) else {
+        return
+    }
+    let Some(not_after) = std.time.add(now, 3600000000000i64) else {
+        return
+    }
+    let mut der: Bytes = list.new()
+    if let Error(_) = std.x509_build.acme_tls_alpn_p256(mut der, key, r, public, 1u64, name, digest,
+        not_before, not_after) {
+        return
+    }
+    let mut chain: List[Bytes] = list.with_capacity(1u64)
+    list.push(mut chain, take der)
+    let mut alpn: List[String] = list.with_capacity(1u64)
+    list.push(mut alpn, string.from("acme-tls/1"))
+    let _ = tls.accept(take hello, chain, key, alpn, until)
+}
+
+/// The PROXY protocol version 2 header (HAProxy proxy-protocol.txt §2.2) for a TCP
+/// connection from `source` to `destination`: PROXY command, TCP over IPv4 or IPv6.
+/// None when the two are of different families.
+pub fn proxy_v2_header(source: Addr, destination: Addr) -> Option[Bytes] {
+    let mut out: Bytes = clone(b"\r\n\r\n\x00\r\nQUIT\n\x21")
+    match (source.ip, destination.ip) {
+        (V4(a, b, c, d), V4(w, x, y, z)) => {
+            list.push(mut out, 0x11u8)
+            list.put_word_be(mut out, 12u16)
+            list.push(mut out, a)
+            list.push(mut out, b)
+            list.push(mut out, c)
+            list.push(mut out, d)
+            list.push(mut out, w)
+            list.push(mut out, x)
+            list.push(mut out, y)
+            list.push(mut out, z)
+        },
+        (V6(a, b, c, d, e, f, g, h), V6(s, t, u, v, w, x, y, z)) => {
+            list.push(mut out, 0x21u8)
+            list.put_word_be(mut out, 36u16)
+            for w16 in[a, b, c, d, e, f, g, h, s, t, u, v, w, x, y, z] {
+                list.put_word_be(mut out, w16)
+            }
+        },
+        _ => return None,
+    }
+    list.put_word_be(mut out, source.port)
+    list.put_word_be(mut out, destination.port)
+    Some(take out)
+}
+
+type RelayHalf: send {
+    from: ReadHalf,
+    to: WriteHalf,
+    idle_ns: u64,
+    clock: Clock,
+}
+
+// Copy until the source ends, fails or is idle for idle_ns; dropping the halves closes
+// that direction.
+fn relay_half(take job: RelayHalf) waits {
+    let RelayHalf(from: take source, to: take sink, idle_ns, clock) = take job
+    let mut input = take source
+    let mut output = take sink
+    let mut chunk: Bytes = list.with_capacity(EDGE_RELAY_CHUNK)
+    loop {
+        list.clear(mut chunk)
+        let until = At(clock, host.mono_ns(clock) + idle_ns)
+        match host.recv_bounded(mut input, mut chunk, EDGE_RELAY_CHUNK, until) {
+            Ok(n) if n > 0u64 => (),
+            _ => return,
+        }
+        if !send_edge_bytes(mut output, chunk, until) {
+            return
+        }
+    }
+}
+
+fn send_edge_bytes(mut output: WriteHalf, data: Bytes, until: Until) -> bool waits {
+    let empty: Bytes = list.new()
+    let mut at = 0u64
+    while at < list.len(data) {
+        match host.send_pair(mut output, list.slice(data, at, list.len(data)), empty, until) {
+            Ok(n) if n > 0u64 => {
+                at += n
+            },
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn relay_edge_stream(take reader: ReadHalf, take writer: WriteHalf, peer: Addr, local: Addr,
+    target: Addr, idle_ns: u64, n: Net, clock: Clock, tasks: Tasks) waits {
+    let Some(header) = proxy_v2_header(peer, local) else {
+        return
+    }
+    let Ok(take upstream) = host.connect(n, target, At(clock, host.mono_ns(clock) +
+        EDGE_DIAL_NS)) else {
+        return
+    }
+    let (take from_place, take to_place) = net.split(take upstream)
+    let mut sink = take to_place
+    if !send_edge_bytes(mut sink, header, At(clock, host.mono_ns(clock) + EDGE_DIAL_NS)) {
+        return
+    }
+    let Ok(take back) = task.try_spawn(tasks, bytes EDGE_RELAY_BYTES, RelayHalf(
+        from: take from_place, to: take writer, idle_ns, clock), relay_half) else {
+        return
+    }
+    relay_half(RelayHalf(from: take reader, to: take sink, idle_ns, clock))
+    let _ = task.join(take back)
+}
+
+type EdgeHttpConnection: send {
+    id: u64,
+    socket: Socket,
+    routing: Option[FrontRouting],
+    clock: Clock,
+    done: Sender[EdgeDone],
+}
+
+/// Accept on the shared port 80 listener until it fails: answer HTTP-01 from the
+/// directory and redirect every other request to the same host and target under https.
+pub fn serve_edge_http(take listener: Listener, directory: FrontDirectory, clock: Clock,
+    tasks: Tasks) waits {
+    let mut held = edge_tasks(EDGE_HTTP_MAX)
+    let mut listening = take listener
+    loop {
+        reap_edge(mut held)
+        let Ok((take socket, _)) = host.accept(mut listening, Never) else {
+            return
+        }
+        let id = held.next
+        held.next += 1u64
+        let job = EdgeHttpConnection(id, socket: take socket, routing: front_routing(directory,
+            0u64, None, HolderRoute), clock, done: channel.sender(held.report))
+        if let Ok(take running) = task.try_spawn(tasks, bytes EDGE_HTTP_BYTES, take job,
+            serve_http_connection) {
+            map.insert(mut held.running, id, take running)
+        }
+    }
+}
+
+fn serve_http_connection(take job: EdgeHttpConnection) waits {
+    let EdgeHttpConnection(id, socket: take socket, routing: take routing, clock, done: take done) =
+        take job
+    let until = At(clock, host.mono_ns(clock) + EDGE_HANDSHAKE_NS)
+    let (take source, take sink) = net.split(take socket)
+    let mut input = take source
+    let mut output = take sink
+    // A receive fills only spare capacity, so the buffer holds the largest head at once.
+    let mut buffer: Bytes = list.with_capacity(std.http1.HEAD_MAX)
+    let mut head = std.http1.head()
+    loop {
+        match host.recv_bounded(mut input, mut buffer, std.http1.HEAD_MAX - list.len(buffer),
+            until) {
+            Ok(k) if k > 0u64 => (),
+            _ => {
+                let _ = channel.send(done, EdgeDone(id))
+                return
+            },
+        }
+        match std.http1.request(buffer, mut head) {
+            Complete => break,
+            Partial => (),
+            _ => {
+                let _ = channel.send(done, EdgeDone(id))
+                return
+            },
+        }
+    }
+    let reply = http_edge_reply(buffer, head, routing)
+    let _ = send_edge_bytes(mut output, reply, until)
+    let _ = channel.send(done, EdgeDone(id))
+}
+
+fn http_edge_reply(buffer: Bytes, head: std.http1.Head, routing: Option[FrontRouting]) ->
+    Bytes waits {
+    let target = list.slice(buffer, head.target.start, head.target.end)
+    let well_known = b"/.well-known/acme-challenge/"
+    let w = list.len(well_known)
+    if list.len(target) >= w && list.slice(target, 0u64, w) == well_known {
+        let token: Bytes = clone(list.slice(target, w, list.len(target)))
+        if !challenge_token(token) {
+            return challenge_answer(None)
+        }
+        return challenge_answer(resolve_challenge(routing, take token))
+    }
+    let mut host_name: Option[Bytes] = None
+    for i in 0u64 .. head.count {
+        let field = head.fields[i]
+        if std.http1.equal_ascii(list.slice(buffer, field.name.start, field.name.end), b"host") {
+            host_name = Some(clone(list.slice(buffer, field.value.start, field.value.end)))
+        }
+    }
+    let Some(named) = host_name else {
+        return clone(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+    }
+    if !redirect_host(named) || list.len(target) == 0u64 || target[0u64] != b'/' {
+        return clone(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+    }
+    let mut reply: Bytes = clone(b"HTTP/1.1 308 Permanent Redirect\r\nLocation: https://")
+    list.append(mut reply, named)
+    list.append(mut reply, target)
+    list.append(mut reply, b"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+    take reply
+}
+
+// A Host the redirect repeats: a DNS name or address with an optional port, nothing that
+// could end the Location field or add a path.
+fn redirect_host(named: Bytes) -> bool {
+    if list.len(named) == 0u64 || list.len(named) > 255u64 {
+        return false
+    }
+    for b in named {
+        if !((b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || (b >= b'0' && b <= b'9') ||
+            b == b'-' || b == b'.' || b == b':' || b == b'[' || b == b']') {
+            return false
+        }
+    }
+    true
+}

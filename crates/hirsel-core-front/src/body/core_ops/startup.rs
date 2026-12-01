@@ -134,7 +134,7 @@ impl Cx<'_, '_, '_> {
         if (u16::MAX - 5..=u16::MAX - 3).contains(&binding) {
             return self.startup_handle(binding, result, n);
         }
-        if let Some(role @ 0..=2) = binding::INGRESS_SESSION.checked_sub(binding) {
+        if let Some(role @ 0..=3) = binding::INGRESS_SESSION.checked_sub(binding) {
             let u = Ty::Scalar(Scalar::U64);
             let transfer = match role {
                 0 => self.konst(u, 0, n)?,
