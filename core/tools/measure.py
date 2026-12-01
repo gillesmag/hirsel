@@ -225,7 +225,7 @@ def sample(command, directory, compiler_only=False, env=None, *, cycles=False, c
         counters['smt_busy_percent'] = {int(cpu): busy for cpu, busy in read_json(activity).items()}
     if pmu_times:
         counters['pmu_times_ns'] = counter_times
-    return dict(status=status, instructions=instructions, pmu_active_percent=active_percent, seconds=seconds, max_rss_kib=rss, tree_peak_mib=peak[1] if peak else '', wrapper_seconds=f'{elapsed:.6f}', directory=directory, **counters)
+    return dict(status=status, instructions=instructions, pmu_active_percent=active_percent, seconds=seconds, max_rss_kib=rss, tree_peak_mib=peak[1] if peak else '', wrapper_seconds=f'{elapsed:.6f}', directory=str(directory), **counters)
 
 
 def main():

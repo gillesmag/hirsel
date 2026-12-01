@@ -88,7 +88,6 @@ def main():
                     row = sample([out / name, '10000'], out / (name + '-sample'))
                     row.update(language=language, algorithm=algorithm, profile=profile,
                                artifacts=identity)
-                    row['directory'] = str(row['directory'])
                     rows.append(row)
                     (out / 'samples.json').write_text(json.dumps(rows, indent=2) + '\n')
                     print(name, row['status'], row['instructions'], row['seconds'], flush=True)

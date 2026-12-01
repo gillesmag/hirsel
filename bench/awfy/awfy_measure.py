@@ -143,7 +143,6 @@ def runtime(command, marker, directory, exact_output=False):
     output = (directory / "stdout").read_bytes()
     if result["status"] == "ok" and not matches_runtime_marker(output, marker, exact_output):
         result["status"] = "wrong-output"
-    result["directory"] = str(directory)
     return result
 
 
