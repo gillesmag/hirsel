@@ -729,7 +729,7 @@ fn test_round_export_mismatch_releases_import(d: Dir, c: Clock, r: Random, tasks
 // the rows the store itself reads back, and once a cut has run, no import pin
 // is left in either.
 // As many rows as the law's cases, so a round's tail stays under
-// resident/100 and catches up rather than renewing.
+// (Memory + Tiered) / 100 and catches up rather than renewing.
 const LCU_CRASH_ROWS: u64 = LCU_ROWS
 
 const LCU_CRASH_SEED: u64 = 11

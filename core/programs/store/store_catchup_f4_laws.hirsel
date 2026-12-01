@@ -236,3 +236,57 @@ fn test_f4_superseded_redefinition_and_tiered_catchup_diff(d: Dir, c: Clock, r: 
     }
     Ok(())
 }
+
+// §3.5a "Fall back to a full copy": a round renews only when its tail passes
+// 1/100 of what a full copy re-reads, the Memory plus Tiered account. Here 64
+// Tiered rows of 16,384 B put the Tiered account above 1,048,576 B, so the
+// threshold is above 10,485 B, while the Memory account of a store whose only
+// table is Tiered is a few hundred bytes. One 1,024 B put is a tail of about
+// one frame, far under the threshold: the round catches up. Counting Memory
+// alone renews it (lane 3977's probe, 1,174 B Memory against 180 MB Tiered).
+@test
+fn test_tiered_catchup_threshold_counts_tiered_bytes(d: Dir, c: Clock, r: Random, tasks: Tasks) ->
+    Result[(), DeployError] waits {
+    let dir = disk_test_directory(d)
+    let scratch = disk_test_directory(d)
+    let opts = deploy_result(f4_tiered_options())?
+    let mut db = deploy_result(open_funded(tasks, dir, c, r, opts))?
+    let mut decl = deploy_result(declare(db, Migrate))?
+    let pad_decl = deploy_result(declare_table(mut decl, "pad", std.codec.key_u64(),
+        std.codec.of_bytes()))?
+    let pad = deploy_result(finish(mut decl, take pad_decl))?
+    let _ = deploy_result(seal(mut db, take decl))?
+    let Committed(_) = deploy_result(run(mut db, None, copy_env(pad), fn(mut tx: Tx,
+        pad_table: Table[u64, Bytes]) -> Result[(), Error] {
+        let payload = install_fixture_bytes(16384u64, 0x5Au8)
+        for k in 0u64 .. 64 {
+            put(mut tx, pad_table, k, failure_result_from_rep(types.copied(payload))?)?
+        }
+        Ok(())
+    }))? else {
+        fail("threshold: the pad rows commit")
+    }
+    let pad_key = deploy_result(failure_result_from_rep(catalog.prefix(pad.id)))?
+    deploy_result(residency_to_tiered(mut db, pad.id, take pad_key))?
+    let _ = deploy_result(checkpoint(mut db))?
+    if db.accounting.tiered < 1048576u64 || db.accounting.resident >= 102400u64 {
+        fail("threshold: the pad is Tiered and Memory holds under 1/100 of the 1 KiB tail's room")
+    }
+    let attempt = install_fixture_bytes(16u64, 0xD4u8)
+    let export_job = begin_export_copy(mut db, scratch, clone(attempt), 0u64)?
+    let _exported = export_copy(take export_job)?
+    let Committed(written) = deploy_result(run(mut db, Some(100000), copy_env(pad), fn(mut tx: Tx,
+        pad_table: Table[u64, Bytes]) -> Result[(), Error] {
+        put(mut tx, pad_table, 64u64, install_fixture_bytes(1024u64, 0x33u8))?
+        Ok(())
+    }))? else {
+        fail("threshold: the small write commits")
+    }
+    deploy_result(durable(mut db, written.ticket))?
+    match advance_export(mut db, scratch, attempt)? {
+        Tail(_) => (),
+        Full(_) => fail("threshold: a 1 KiB tail under (Memory + Tiered) / 100 catches up"),
+    }
+    deploy_result(close(take db))?
+    Ok(())
+}

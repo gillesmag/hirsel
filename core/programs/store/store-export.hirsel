@@ -279,7 +279,9 @@ pub fn advance_export(mut db: Db, scratch: Dir, attempt: Bytes) -> Result[Export
     let journaled = deploy_result(failure_result_from_rep(transfer.tail_bytes(from,
         store_key_to_rep(db.store), lease.terminal, lease.end, file_seq(db), file_end(db))))?
     let tail = int.saturating_add(journaled, transfer.step_bytes(steps))
-    if tail > db.accounting.resident / 100 {
+    // Past 1/100 of what a full copy re-reads, the Memory and Tiered bytes,
+    // replaying costs more than copying again (§3.5a).
+    if tail > int.saturating_add(db.accounting.resident, db.accounting.tiered) / 100 {
         release_export(mut db, attempt)
         let renewed = begin_copy(mut db, Scratch(scratch), deploy_result(failure_result_from_rep(
             types.copied(attempt)))?, Some(lease.activation))?
@@ -387,7 +389,8 @@ fn open_selected_copy(d: Dir, c: Clock, attempt: Bytes, deploy: bool, fund: scop
     let manifest.ValidatedPageManifest(manifest: take selected, inventory: take inventory,
         graph: take resolved, ..) = take validated
     let mut graph = take resolved
-    let empty_collection = deploy_result(disk_allocation(fn() -> Result[Arc[page_layout.Page], Error] {
+    let empty_collection = deploy_result(disk_allocation(fn() -> Result[Arc[page_layout.Page],
+        Error] {
         Ok(page_layout.empty(0, 0, Collection))
     }))?
     let page_nodes = deploy_result(failure_result_from_rep(manifest.attach_page_graph(mut graph,
