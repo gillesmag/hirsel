@@ -137,7 +137,7 @@ fn app_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Tasks, n
         "place.request_bytes", "place.frame_bytes", "place.stream_queue"]
     let mut i = 0u64
     for key in fields {
-        let Error(Missing(missing)) = http_funding(funds) else {
+        let Error(Missing(missing)) = http_funding(funds, publisher_allowance(None)) else {
             fail("omitting this allowance must refuse")
         }
         if missing != key {
@@ -174,7 +174,7 @@ fn app_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Tasks, n
             }
         }
     }
-    let _ = result.unwrap(http_funding(funds))
+    let _ = result.unwrap(http_funding(funds, publisher_allowance(None)))
     if publisher_frame_slots(18446744073709551615u64, 1u64, 4u64) != None {
         fail("the publisher must reject overflowing frame counts")
     }
@@ -235,6 +235,16 @@ fn app_http_refuses_sse_handoff_over_budget(c: Clock, r: Random, tasks: Tasks, n
     // 8192 + 2097152 is already a multiple of eight.
     if over.name != "http.handler_bytes" || over.value != 2105344u64 || over.limit != 262144u64 {
         fail("the SSE handoff refusal must name the handler allowance, its need and its size")
+    }
+    // The Place's own PlaceHttp.server_bytes funds the reserve here, so the refusal names it.
+    let mut starved = app_http_law_app(app_http_law_http())
+    starved.server_bytes = Some(1u64)
+    let Error(Start(ServerReserve(short))) = fixture.start(app_http_law_config(c, r, tasks, n,
+        take starved), 5000u64) else {
+        fail("a server grant below its reserve must refuse before serving")
+    }
+    if short.name != "PlaceHttp.server_bytes" || short.funded != 1u64 || short.needed <= 1u64 {
+        fail("the server reserve refusal must name the PlaceHttp field that funds it")
     }
     let mut unfunded = app_http_law_app(app_http_law_http())
     unfunded.server_bytes = Some(runtime.root_limit())

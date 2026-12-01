@@ -781,6 +781,7 @@ fn start_refused(e: runner.StartError) -> Refused {
         StopLost => Failed(runner.start_text(e)),
         Missing(what) => Failed(string.from(what)),
         Exceeds(b) => Failed(string.from(b.name)),
+        ServerReserve(_) => Failed(runner.start_text(e)),
         Full(_) => Full,
     }
 }

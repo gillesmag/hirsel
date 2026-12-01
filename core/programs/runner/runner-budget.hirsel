@@ -219,7 +219,8 @@ fn wire_publisher_allowance(settings: operator.BoundPlace, supplied: Option[u64]
             return Error(InapplicableSetting(string.from(field)))
         }
     }
-    place_allowance(funds.publisher_bytes, "place.publisher_bytes", 1u64)
+    place_allowance(funds.publisher_bytes, allowance_field(supplied, "PlaceConfig.",
+        "publisher_bytes"), 1u64)
 }
 
 fn operate_reservation[G: send, H: shareable + inert + send, S: send](p: PlaceConfig[G, H, S],

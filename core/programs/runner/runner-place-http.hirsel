@@ -36,7 +36,7 @@ fn place_http_funding[G: send, H: shareable + inert + send](settings: operator.B
         subscription_read_bytes: app.subscription_read_bytes, frame_bytes: app.frame_bytes,
         stream_queue: app.stream_queue)
     let selected = operator.place_allowances(settings, supplied) ?=> DuplicateSetting
-    http_funding(selected)
+    http_funding(selected, supplied)
 }
 
 fn place_publisher_allowance[G: send, H: shareable + inert + send, S: send](
@@ -125,7 +125,7 @@ fn split_place_http[G: send, H: shareable + inert + send](take app: PlaceHttp[G,
     let head_funds = HttpFunding(publisher_bytes: funds.publisher_bytes,
         server_bytes: funds.server_bytes, state_bytes: funds.state_bytes,
         request_bytes: funds.request_bytes, subscription_read_bytes: funds.subscription_read_bytes,
-        frame_bytes: funds.frame_bytes, stream_queue: funds.stream_queue)
+        frame_bytes: funds.frame_bytes, stream_queue: funds.stream_queue, direct: funds.direct)
     let head = HeadHttp(raw: take raw, managed: take managed, http: clone(http), relay,
         funds: take head_funds, site, prepared: take prepared)
     let serving = ServeHttp(prepared: take awaited, front: None, http: take http, err, relay,
@@ -175,8 +175,8 @@ fn prepare_place_http[G: send, H: shareable + inert + send](db: store.Db, mut re
         has_subscriptions = has_subscriptions || list.len(handler.subscriptions) != 0u64
     }
     if funds.stream_queue > 4u64 {
-        return Error(Exceeds(Bound(name: "place.stream_queue", value: funds.stream_queue,
-            limit: 4u64)))
+        return Error(Exceeds(Bound(name: allowance_field(funds.direct.stream_queue, "PlaceHttp.",
+            "stream_queue"), value: funds.stream_queue, limit: 4u64)))
     }
     match check_http_config(http, has_subscriptions, funds.stream_queue) {
         Ok(()) => (),
@@ -194,8 +194,8 @@ fn prepare_place_http[G: send, H: shareable + inert + send](db: store.Db, mut re
         Error(Transport(_)) => return Error(Missing("HTTP configuration")),
     }
     if funds.request_bytes > http.handler_bytes {
-        return Error(Exceeds(Bound(name: "place.request_bytes", value: funds.request_bytes,
-            limit: http.handler_bytes)))
+        return Error(Exceeds(Bound(name: allowance_field(funds.direct.request_bytes, "PlaceHttp.",
+            "request_bytes"), value: funds.request_bytes, limit: http.handler_bytes)))
     }
     let stream_slots = if has_subscriptions {
         order.min(http.streams_max, http.sockets_max)
@@ -203,7 +203,8 @@ fn prepare_place_http[G: send, H: shareable + inert + send](db: store.Db, mut re
         0u64
     }
     let read_slots = order.min(http.reads_max, order.min(http.http_max, http.sockets_max))
-    let read_bytes = subscription_read_allowance(funds.subscription_read_bytes,
+    let read_bytes = subscription_read_allowance(funds.subscription_read_bytes, allowance_field(
+        funds.direct.subscription_read_bytes, "PlaceHttp.", "subscription_read_bytes"),
         funds.publisher_bytes, read_slots, stream_slots)?
     let Some(frame_slots) = publisher_frame_slots(read_slots, stream_slots,
         funds.stream_queue) else {
@@ -211,8 +212,8 @@ fn prepare_place_http[G: send, H: shareable + inert + send](db: store.Db, mut re
             requested: 0xffffffffffffffffu64, available: funds.publisher_bytes))))
     }
     if frame_slots > 0 && funds.frame_bytes > funds.publisher_bytes / frame_slots {
-        return Error(Exceeds(Bound(name: "place.frame_bytes", value: funds.frame_bytes,
-            limit: funds.publisher_bytes / frame_slots)))
+        return Error(Exceeds(Bound(name: allowance_field(funds.direct.frame_bytes, "PlaceHttp.",
+            "frame_bytes"), value: funds.frame_bytes, limit: funds.publisher_bytes / frame_slots)))
     }
     let (upgrade_bound, raw_stream) = std.router.handover_bounds(raw)
     let Some(managed_bound) = std.stream.managed_ceiling(http.out_cap, http.state_max) else {
@@ -268,8 +269,8 @@ fn prepare_place_http[G: send, H: shareable + inert + send](db: store.Db, mut re
     let mut server_need = add_place_bytes(transport, sessions) ?=> hosting_shortage
     server_need = add_place_bytes(server_need, relay_sizing.2) ?=> hosting_shortage
     if server_need > funds.server_bytes {
-        return Error(Exceeds(Bound(name: "place.server_bytes", value: server_need,
-            limit: funds.server_bytes)))
+        return Error(ServerReserve(Shortfall(name: allowance_field(funds.direct.server_bytes,
+            "PlaceHttp.", "server_bytes"), funded: funds.server_bytes, needed: server_need)))
     }
     let retired = http_retirements(db, reg) ?=> Open
     let (take routes, take plans) = http_router_with_policy(reg, previous, take retired, take raw,
@@ -392,6 +393,21 @@ type HttpFunding: send {
     subscription_read_bytes: Option[u64],
     frame_bytes: u64,
     stream_queue: u64,
+    // What the program supplied itself; the rest came from operator settings.
+    direct: HttpAllowances,
+}
+
+// The field to change to clear a refusal on an allowance: the program's own field when it
+// supplied the value (`PlaceConfig.publisher_bytes`, `PlaceHttp.<key>`), else the operator
+// setting `place.<key>`.
+fn allowance_field(direct: Option[u64], owner: String, key: String) -> String {
+    let mut field = if none(direct) {
+        string.from("place.")
+    } else {
+        string.from(owner)
+    }
+    string.push(mut field, key)
+    field
 }
 
 fn place_allowance(value: Option[u64], name: String, minimum: u64) -> Result[u64, StartError] {
@@ -404,21 +420,30 @@ fn place_allowance(value: Option[u64], name: String, minimum: u64) -> Result[u64
     Ok(n)
 }
 
-fn http_funding(input: HttpAllowances) -> Result[HttpFunding, StartError] {
+// `input` is the resolved allowances; `direct` is what the program supplied itself, which
+// names the field a refusal points at.
+fn http_funding(input: HttpAllowances, direct: HttpAllowances) -> Result[HttpFunding, StartError] {
     Ok(HttpFunding(
-        publisher_bytes: place_allowance(input.publisher_bytes, "place.publisher_bytes", 1u64)?,
-        server_bytes: place_allowance(input.server_bytes, "place.server_bytes", 1u64)?,
-        state_bytes: place_allowance(input.state_bytes, "place.state_bytes", 1u64)?,
-        request_bytes: place_allowance(input.request_bytes, "place.request_bytes", 1u64)?,
+        publisher_bytes: place_allowance(input.publisher_bytes, allowance_field(
+            direct.publisher_bytes, "PlaceConfig.", "publisher_bytes"), 1u64)?,
+        server_bytes: place_allowance(input.server_bytes, allowance_field(direct.server_bytes,
+            "PlaceHttp.", "server_bytes"), 1u64)?,
+        state_bytes: place_allowance(input.state_bytes, allowance_field(direct.state_bytes,
+            "PlaceHttp.", "state_bytes"), 1u64)?,
+        request_bytes: place_allowance(input.request_bytes, allowance_field(direct.request_bytes,
+            "PlaceHttp.", "request_bytes"), 1u64)?,
         subscription_read_bytes: input.subscription_read_bytes,
-        frame_bytes: place_allowance(input.frame_bytes, "place.frame_bytes", 1u64)?,
-        stream_queue: place_allowance(input.stream_queue, "place.stream_queue", 0u64)?,
+        frame_bytes: place_allowance(input.frame_bytes, allowance_field(direct.frame_bytes,
+            "PlaceHttp.", "frame_bytes"), 1u64)?,
+        stream_queue: place_allowance(input.stream_queue, allowance_field(direct.stream_queue,
+            "PlaceHttp.", "stream_queue"), 0u64)?,
+        direct,
     ))
 }
 
 // Every read and stream slot, and one retiring session, can hold a view in the publisher.
-fn subscription_read_allowance(supplied: Option[u64], n_publisher: u64, reads: u64, streams: u64) ->
-    Result[u64, StartError] {
+fn subscription_read_allowance(supplied: Option[u64], field: String, n_publisher: u64, reads: u64,
+    streams: u64) -> Result[u64, StartError] {
     let holders = int.saturating_add(int.saturating_add(reads, streams), 1u64)
     let most = n_publisher / holders
     let n = match supplied {
@@ -426,10 +451,10 @@ fn subscription_read_allowance(supplied: Option[u64], n_publisher: u64, reads: u
         None => most,
     }
     if n < 1u64 {
-        return Error(Exceeds(Bound(name: "place.subscription_read_bytes", value: 1u64, limit: n)))
+        return Error(Exceeds(Bound(name: string.from(field), value: 1u64, limit: n)))
     }
     if n > most {
-        return Error(Exceeds(Bound(name: "place.subscription_read_bytes", value: n, limit: most)))
+        return Error(Exceeds(Bound(name: string.from(field), value: n, limit: most)))
     }
     Ok(n)
 }

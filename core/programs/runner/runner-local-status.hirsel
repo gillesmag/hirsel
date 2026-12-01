@@ -148,8 +148,8 @@ type OpenImage: shareable + cross = Store(store.Error) | Place(RegisterError) | 
     Bytes) | NewStore(store.PlatformNumber)
 
 type StartImage: shareable + cross = Open(OpenImage) | Listen(NetError) | Missing(String)
-    | DuplicateSetting(String) | InapplicableSetting(String) | Exceeds(Bound) | Full(StartCapacity)
-    | Route(BindError) | StopLost
+    | DuplicateSetting(String) | InapplicableSetting(String) | Exceeds(Bound) | ServerReserve(
+    Shortfall) | Full(StartCapacity) | Route(BindError) | StopLost
 
 pub opaque type EndImage: shareable + cross {
     result: Result[Ended, StartImage]
@@ -238,6 +238,7 @@ pub fn end_image(take ended: Result[Ended, StartError]) -> Shared[EndImage] {
         Error(DuplicateSetting(take what)) => Error(DuplicateSetting(take what)),
         Error(InapplicableSetting(take what)) => Error(InapplicableSetting(take what)),
         Error(Exceeds(take b)) => Error(Exceeds(take b)),
+        Error(ServerReserve(take s)) => Error(ServerReserve(take s)),
         Error(Full(c)) => Error(Full(c)),
         Error(Route(take refused)) => Error(Route(take refused)),
         Error(StopLost) => Error(StopLost),
@@ -254,6 +255,7 @@ pub fn end_of_image(image: Shared[EndImage]) -> Result[Ended, StartError] {
         Error(DuplicateSetting(what)) => Error(DuplicateSetting(string.from(what))),
         Error(InapplicableSetting(what)) => Error(InapplicableSetting(string.from(what))),
         Error(Exceeds(b)) => Error(Exceeds(clone(b))),
+        Error(ServerReserve(s)) => Error(ServerReserve(clone(s))),
         Error(Full(c)) => Error(Full(c)),
         Error(Route(refused)) => Error(Route(clone(refused))),
         Error(StopLost) => Error(StopLost),

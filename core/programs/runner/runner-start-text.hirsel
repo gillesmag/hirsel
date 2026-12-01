@@ -235,6 +235,10 @@ pub fn start_text(problem: StartError) -> String {
             string.push(mut line,
                 "\(over.name) is \(over.value), above the most this place accepts, \(over.limit)")
         },
+        ServerReserve(short) => {
+            string.push(mut line,
+                "\(short.name) is \(short.funded) bytes, below the \(short.needed) bytes the HTTP server reserve needs for its transport, sessions and relay; raise \(short.name) to at least \(short.needed)")
+        },
         Full(short) => push_start_shortage(mut line, short),
         Listen(_) => string.push(mut line, "could not listen"),
         Open(SessionCleanup(id, cause, failure)) => {
@@ -366,9 +370,17 @@ pub type Bound: shareable + cross {
     limit: u64
 }
 
+// `ServerReserve` names the field that funds a Place's HTTP server, the bytes it funds and
+// the bytes the server's transport, sessions and relay need (RUNNER-SPEC §12.1).
+pub type Shortfall: shareable + cross {
+    name: String,
+    funded: u64,
+    needed: u64
+}
+
 pub type StartError: send = Open(OpenError) | Listen(NetError) | Missing(String) | DuplicateSetting(
-    String) | InapplicableSetting(String) | Exceeds(Bound) | Full(StartCapacity) | Route(BindError)
-    | StopLost
+    String) | InapplicableSetting(String) | Exceeds(Bound) | ServerReserve(Shortfall) | Full(
+    StartCapacity) | Route(BindError) | StopLost
 
 // A code identity (PROG-5) is a version byte and its UTF-8 text.
 fn push_identity(mut line: String, identity: Bytes) {
