@@ -1276,7 +1276,7 @@ stage. The resident Runner takes a staged candidate's typed owners once, through
 `installed_bindings`, and only when the candidate's handoff type equals the current
 one. No call dispatches to the candidate before publication. The host publishes
 after the Store acknowledges the durable activation: the checkout and Runner dispatch
-switch together, and the predecessor keeps dispatching until its lease drops. A
+switch together, and the predecessor keeps dispatching until Runner retires it. A
 candidate that Runner never took cannot publish. Dropping a stage, or a refused
 publication, removes the candidate and leaves the current generation unchanged.
 
@@ -1298,6 +1298,17 @@ published the checkout and routes. Only then does the head move its Registry, th
 publisher and the session pool to the candidate and resume writes. A host that is
 lost between the answer and `HostPublished` ends the head; the next open reads the
 durable activation. `HostPublished` with no installed candidate is ignored.
+
+Runner retires the predecessor once nothing can call it. The head and the publisher
+have moved to the candidate, and every session bound to the predecessor has ended: a
+switch lets each such session finish its granted jobs and send their replies, then
+closes it with 1012, and its client says Hello again to the candidate. A granted job
+that outlives its deadline ends by that deadline. The session task then calls
+`release_bindings` with the predecessor's handle. The Execution stops listing the
+draining generation and marks its lease retired, and the host drops that lease and
+frees the predecessor's table and image at its next order. Until then the head holds
+two generations, and a further stage is refused `Draining(handle)`. So a resident
+Place switches any number of times and holds at most two generations.
 
 A Program that starts a Place in its own Execution adopts that Place's registered
 table. `adopt_bindings` reads the rows through the table's own fact adapter and

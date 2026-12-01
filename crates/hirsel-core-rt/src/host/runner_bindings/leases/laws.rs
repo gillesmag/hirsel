@@ -62,7 +62,10 @@ fn staged_generation_dispatches_only_after_publication() {
     let stage = |table: &Arc<dyn Installed>| unsafe {
         StagedRegistration::stage(&execution, table.clone())
     };
-    let refusal = |table: &Arc<dyn Installed>| stage(table).err().unwrap().kind();
+    let refusal = |table: &Arc<dyn Installed>| match stage(table).err().unwrap() {
+        StageRefusal::Refused(kind) => kind,
+        draining => panic!("{draining:?}"),
+    };
     let take_next = || unsafe { take(&execution, null_mut(), null_mut(), old.handoff()) };
     assert_eq!(refusal(&new), ErrorKind::NotFound);
     let cold = unsafe { RegistrationLease::install(&execution, old.clone()) }.unwrap();
@@ -105,9 +108,18 @@ fn staged_generation_dispatches_only_after_publication() {
         serves(&execution, 1, &old),
         "OLD's draining Units lost dispatch"
     );
-    assert_eq!(refusal(&new), ErrorKind::WouldBlock);
-    drop(cold);
+    assert_eq!(
+        stage(&new).err(),
+        Some(StageRefusal::Draining(1)),
+        "a third generation staged while OLD drains"
+    );
+    retire(&execution, id);
+    assert!(!current.retired(), "retired the serving generation");
+    retire(&execution, 1);
+    assert!(cold.retired());
     assert!(dispatch(&execution, 1).is_none() && serves(&execution, id, &new));
+    drop(cold);
+    assert!(serves(&execution, id, &new));
     drop(stage(&old).unwrap());
     drop(current);
 }

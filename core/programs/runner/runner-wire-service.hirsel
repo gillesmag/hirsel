@@ -1099,6 +1099,17 @@ fn wire_step_input[G: send](mut s: WireSession[G], mut work: WireWork, mut input
         WClose(deadline) => {
             work.state.deadline = Some(deadline)
         },
+        // A generation switch: a session bound by another generation answers 1012,
+        // which its owner sends once the session's work has ended.
+        WRenew(generation) => {
+            if let AwaitHello = s.handshake {
+                return Ok(())
+            }
+            if s.place_generation != generation {
+                return Error(1012u16)
+            }
+            return Ok(())
+        },
         WForce => {
             work.state.abandoned += map.len(work.state.timers)
             let _ = replace(mut work.granted, map.new())

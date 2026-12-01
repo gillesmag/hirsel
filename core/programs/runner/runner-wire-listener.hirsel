@@ -86,10 +86,10 @@ fn accept_session(take x: WireAccept) -> () waits {
 // from its deadline heap.
 type ServeInput: send = Arrived(Arrival, u64) | AcceptEnded(NetError) | Seated(u64, Box[
     SeatedSocket]) | RowEvent(u64, WireEvent) | RowDue(u64, u64) | RowEnded(u64, u64) | CreditsBack(
-    List[CreditRelease]) | OwnerEnded(u64, u64) | ServeStart | ServeWake | Regenerated | ServeRetire
-    | CheckServeIdle | FrontParked(u64, u64, u64) | SessionOpening(Box[SessionOpening])
-    | SessionDecided(Box[SessionOpen]) | SessionClosed(u64) | SessionEnding(u64, CloseCause)
-    | HttpReserve(Box[HttpReservation]) | FrontTraffic(FrontIn)
+    List[CreditRelease]) | OwnerEnded(u64, u64) | ServeStart | ServeWake | Regenerated | RowRenewed(
+    u64) | ServeRetire | CheckServeIdle | FrontParked(u64, u64, u64) | SessionOpening(Box[
+    SessionOpening]) | SessionDecided(Box[SessionOpen]) | SessionClosed(u64) | SessionEnding(u64,
+    CloseCause) | HttpReserve(Box[HttpReservation]) | FrontTraffic(FrontIn)
 
 type OwnerControl: send {
     id: u64,
@@ -450,6 +450,24 @@ fn supervise_serve[G: send, H: shareable + inert + send](take seed: ServePlace[G
     }
 }
 
+// Forgets a row of the replaced generation, and releases that generation once no
+// row holds it.
+fn renew_settle(mut renewing: Option[(u64, Map[u64, ()])], row: Option[u64]) {
+    let mut released = false
+    if let Some((retired, mut holding)) = renewing {
+        if let Some(id) = row {
+            let _ = map.remove(mut holding, id)
+        }
+        if map.len(holding) == 0u64 {
+            release_bindings(retired)
+            released = true
+        }
+    }
+    if released {
+        renewing = None
+    }
+}
+
 fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[ServeDrain],
     make: scoped[view] fn() -> Service[C], take allocate: own[send] fn(mut C,
     take ServiceAllocation) -> Result[ServicePlan, u16], take sessions: Option[SessionOwners],
@@ -524,6 +542,9 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
     let mut checking_idle = false
     let mut deferred: Option[ServeInput] = None
     let mut drain_told = false
+    // The replaced generation's handle and the rows that may still hold it. The last
+    // one to end or to answer that it holds nothing releases the generation.
+    let mut renewing: Option[(u64, Map[u64, ()])] = None
     // The Front admits one connection beyond the session limit, so one arrival can wait.
     let mut parked: Option[(Arrival, u64)] = None
     loop {
@@ -634,7 +655,20 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
         }
         match take message {
             ServeStart => (),
-            Regenerated => shared_regenerate(mut shared, regenerated),
+            Regenerated => if let Some((generation, retired)) = shared_regenerate(mut shared,
+                regenerated) {
+                let mut holding: Map[u64, ()] = map.new()
+                for (id, owner_task) in owners {
+                    if !none(owner_task.row) {
+                        map.insert(mut holding, id, ())
+                        deque.push_back(mut effects, RowEvent(id, wire_event(RenewWire(
+                            generation))))
+                    }
+                }
+                renewing = Some((retired, take holding))
+                renew_settle(mut renewing, None)
+            },
+            RowRenewed(id) => renew_settle(mut renewing, Some(id)),
             CheckServeIdle => if let Some(control) = lifecycle {
                 if idle && none(drain_window(latest.read(control.window))) {
                     if !queue_front_output(front_fence.responses, ParkAccept(
@@ -863,6 +897,7 @@ fn serve_sockets[C: send](take seed: ServeTransport, take lifecycle: Option[Serv
             },
             RowEnded(id, count) => {
                 abandoned += count
+                renew_settle(mut renewing, Some(id))
                 if let Some(SessionTask(front, handle: take handle, retirement: take retirement,
                     ..)) = map.remove(mut owners, id) {
                     let _ = map.remove(mut seats, front)

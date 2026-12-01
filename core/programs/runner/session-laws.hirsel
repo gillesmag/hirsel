@@ -627,7 +627,7 @@ fn reclaim_law_receive(mut peer: ReclaimLawPeer, clock: Clock) -> Frame waits {
     fail("credit recovery has no reader")
 }
 
-fn reclaim_law_connect(law: ReclaimLaw, source: Ip, seed: u64, keys: List[Bytes]) ->
+fn reclaim_law_connect(law: ReclaimLaw, source: Ip, seed: u64, keys: List[Bytes], item: u64) ->
     ReclaimLawPeer waits {
     result.unwrap(std.sim.net.connect_as(law.link, source))
     let client = result.unwrap(host.connect(law.link, law.address, Never))
@@ -638,8 +638,7 @@ fn reclaim_law_connect(law: ReclaimLaw, source: Ip, seed: u64, keys: List[Bytes]
     let mut output = take writer
     let mut outgoing = take out
     let mut input = take reader
-    let want = WindowWant(calls: 1u32, byte_count: RECLAIM_LAW_ITEM, head_bytes: int.narrow(
-        RECLAIM_LAW_ITEM))
+    let want = WindowWant(calls: 1u32, byte_count: item, head_bytes: int.narrow(item))
     let hello: Frame = Hello(None, wire_client.wants(keys), want)
     let mut payload: Bytes = list.new()
     let codec: std.codec.Codec[Frame] = std.codec.of()
@@ -756,12 +755,12 @@ fn reclaim_law_drive(take job: ReclaimLawDrive) -> () waits {
         take listener), tasks, clock: time, head: take head, post: take pub_to, config: clone(
         config)), reclaim_law_serve)
     let law = ReclaimLaw(link, address, clock: time, config: clone(config))
-    let mut a = reclaim_law_connect(law, V4(127, 0, 0, 2), 1u64, list.new())
+    let mut a = reclaim_law_connect(law, V4(127, 0, 0, 2), 1u64, list.new(), RECLAIM_LAW_ITEM)
     if a.epoch != 1u64 || !reclaim_law_grant(a.grant, 1u64) {
         fail("A must hold the entire place window")
     }
     result.unwrap(std.sim.net.cut(link, RECLAIM_LAW_SERVER, a.source, Stall))
-    let mut b = reclaim_law_connect(law, V4(127, 0, 0, 3), 2u64, keys)
+    let mut b = reclaim_law_connect(law, V4(127, 0, 0, 3), 2u64, keys, RECLAIM_LAW_ITEM)
     if b.epoch != 2u64 || b.caller == a.caller || !reclaim_law_grant(b.grant, 0u64) {
         fail("B's oldest legal head must start with no room")
     }

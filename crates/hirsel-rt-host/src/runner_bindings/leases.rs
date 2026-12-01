@@ -4,7 +4,7 @@ use super::adopted::Slot;
 use super::{ContentHash, Context, Execution, Installed, c_void, installed, no_entry, runner};
 use crate::entry::ServingExecution as _;
 use std::io::{self, ErrorKind};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 const AVAILABLE: u8 = 0;
@@ -15,6 +15,8 @@ pub struct Registration {
     pub id: u64,
     installed: Arc<dyn Installed>,
     take_state: AtomicU8,
+    /// Runner retired this generation: no task of it can call its rows again.
+    retired: AtomicBool,
 }
 
 #[derive(Default)]
@@ -70,6 +72,7 @@ impl Registrations {
             id,
             installed,
             take_state: AtomicU8::new(AVAILABLE),
+            retired: AtomicBool::new(false),
         }))
     }
 
@@ -83,10 +86,37 @@ impl Registrations {
     }
 }
 
-/// The host holds this owner until every Unit using its generation retires.
+/// The host holds this owner while its generation serves. A replaced generation
+/// drains, and the resident Runner retires it once every task that could call
+/// it has ended (`retire`); the host then drops the lease and frees its table.
 pub struct RegistrationLease {
     execution: Arc<Execution>,
     pub record: Arc<Registration>,
+}
+
+impl RegistrationLease {
+    /// Whether the resident Runner retired this generation. No call can enter
+    /// its rows any more, so the host may drop the lease and finish its table.
+    pub fn retired(&self) -> bool {
+        self.record.retired.load(Ordering::Acquire)
+    }
+}
+
+/// Why a candidate cannot be staged on a resident head.
+#[derive(Debug, Eq, PartialEq)]
+pub enum StageRefusal {
+    /// The generation with this handle still drains: Runner has not retired it.
+    Draining(u64),
+    /// `NotFound`: no Runner on this Execution ever took a registration.
+    /// `InvalidInput`: the current generation was never taken. `InvalidData`: the
+    /// candidate's handoff output differs. `WouldBlock`: a candidate is already staged.
+    Refused(ErrorKind),
+}
+
+impl From<ErrorKind> for StageRefusal {
+    fn from(kind: ErrorKind) -> Self {
+        Self::Refused(kind)
+    }
 }
 
 impl Drop for RegistrationLease {
@@ -160,16 +190,17 @@ pub(super) fn retire_resident(execution: &Execution) {
 pub struct StagedRegistration(pub RegistrationLease);
 
 impl StagedRegistration {
-    /// Reserve the other slot for a checked candidate on this resident head.
-    /// `NotFound` means no Runner on this Execution ever took a registration.
+    /// Reserve the other slot for a checked candidate on this resident head. A
+    /// head holds at most a serving and a draining generation, so a candidate
+    /// waits until Runner retired the one before.
     ///
     /// # Safety
     /// The candidate table and its image stay pinned through the staging Unit
-    /// and, if published, through the retirement of its final user.
+    /// and, if published, until Runner retires it or its root retires.
     pub unsafe fn stage(
         execution: &Arc<Execution>,
         installed: Arc<dyn Installed>,
-    ) -> io::Result<StagedRegistration> {
+    ) -> Result<StagedRegistration, StageRefusal> {
         let mut records = runner(execution).generations.records();
         if records.last_id == 0 {
             return Err(ErrorKind::NotFound.into());
@@ -180,13 +211,20 @@ impl StagedRegistration {
         if current.take_state.load(Ordering::Acquire) != TRANSFERRED {
             return Err(ErrorKind::InvalidInput.into());
         }
-        if records.other.is_some() {
-            return Err(ErrorKind::WouldBlock.into());
+        match &records.other {
+            // SAFETY: a listed record is alive until its lease removes it under this lock.
+            Some(Other::Draining(draining)) => {
+                return Err(StageRefusal::Draining(unsafe { &*draining.as_ptr() }.id));
+            }
+            Some(Other::Staged(_)) => return Err(ErrorKind::WouldBlock.into()),
+            None => {}
         }
         if current.installed.handoff().1 != installed.handoff().1 {
             return Err(ErrorKind::InvalidData.into());
         }
-        let record = records.allocate(installed)?;
+        let record = records
+            .allocate(installed)
+            .map_err(|error| StageRefusal::Refused(error.kind()))?;
         records.other = Some(Other::Staged(Arc::downgrade(&record)));
         Ok(StagedRegistration(RegistrationLease {
             execution: execution.clone(),
@@ -288,6 +326,35 @@ pub unsafe fn take(
         }
     }
     unsafe { no_entry(context) }
+}
+
+/// Retire the draining generation `id` names. Runner calls this once every task
+/// that could call it has ended: the head, the publisher and the sessions moved
+/// to the next generation, and every session of the old one closed. Dispatch
+/// stops finding it, a next candidate may stage, and its lease reports
+/// `retired` to the host. Any other handle is ignored.
+pub fn retire(execution: &Execution, id: u64) {
+    let Some(runner) = installed(execution) else {
+        return;
+    };
+    let generations = &runner.generations;
+    let mut records = generations.records();
+    let Some(Other::Draining(draining)) = &records.other else {
+        return;
+    };
+    // SAFETY: a listed record is alive until its lease removes it under this lock.
+    let record = unsafe { &*draining.as_ptr() };
+    if record.id != id {
+        return;
+    }
+    for slot in &generations.serving {
+        slot.clear(id);
+    }
+    record.retired.store(true, Ordering::Release);
+    records.other = None;
+    if records.resident.as_ref().is_some_and(|r| r.id == id) {
+        records.resident = None;
+    }
 }
 
 /// The transferred current or draining generation `id` names. The lease's owner

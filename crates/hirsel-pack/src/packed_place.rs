@@ -9,7 +9,7 @@ use hirsel_code::{BindingSlot, Bindings, Checkout, Loader, Refusal, Worker};
 use hirsel_core_ids::module_build::ExportSelection;
 use hirsel_mod::{BindingCandidate, RegistrationKind, ServingRecipe};
 use hirsel_rt_host::entry::ServingExecution as _;
-use hirsel_rt_host::runner_bindings::{RegistrationLease, StagedRegistration};
+use hirsel_rt_host::runner_bindings::{RegistrationLease, StageRefusal, StagedRegistration};
 use hirsel_rt_kernel::run_stop::{ContainedWorker, DormantExecution, Execution};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -149,6 +149,9 @@ pub enum PackedError {
     Worker(RunError),
     Adapter(u8),
     Admission(std::io::ErrorKind),
+    /// The resident Runner has not yet retired the generation this handle names,
+    /// so no replacement can stage.
+    Draining(u64),
 }
 
 /// Owns publication permission for a packed Place. Calls on an old checkout
@@ -315,10 +318,15 @@ impl PackedSlot {
                     } {
                         Ok(staged) => lease = Some(staged),
                         // A head called only by its host has no Runner dispatch to protect.
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(error) => {
+                        Err(StageRefusal::Refused(std::io::ErrorKind::NotFound)) => {}
+                        Err(refusal) => {
                             activation.close(worker)?;
-                            return Err(error.into());
+                            return Err(match refusal {
+                                StageRefusal::Draining(generation) => {
+                                    PackedError::Draining(generation)
+                                }
+                                StageRefusal::Refused(kind) => PackedError::Admission(kind),
+                            });
                         }
                     }
                 }
@@ -520,6 +528,58 @@ impl Instance {
             Self::Frozen { .. } => Ok(()),
         }
     }
+
+    fn retired(&self) -> bool {
+        match self {
+            Self::Guest { activation, .. } => activation
+                .lease
+                .as_ref()
+                .is_some_and(RegistrationLease::retired),
+            Self::Frozen { .. } => false,
+        }
+    }
+}
+
+/// The root generation of a served Place: its Runner registration and table.
+/// The host reaps it once the resident Runner retired it; otherwise the root's
+/// retirement closes it.
+#[derive(Clone)]
+pub struct ServedGeneration(Arc<Mutex<Option<Instance>>>);
+
+impl ServedGeneration {
+    fn take(&self) -> Option<Instance> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    }
+
+    /// Whether the resident Runner retired this generation and it is still held.
+    pub fn retired(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(Instance::retired)
+    }
+
+    /// Close a retired generation's table on `worker`. Returns whether it reaped one.
+    pub fn reap(&self, worker: &mut ContainedWorker) -> Result<bool, PackedError> {
+        let reaped = {
+            let mut held = self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !held.as_ref().is_some_and(Instance::retired) {
+                return Ok(false);
+            }
+            held.take()
+        };
+        match reaped {
+            Some(mut instance) => instance.close(worker).map(|()| true),
+            None => Ok(false),
+        }
+    }
 }
 
 /// A pinned checkout with its checked captures. A mutable borrow transfers
@@ -549,6 +609,11 @@ impl PackedPlace {
             Instance::Frozen { execution, .. } => StopDomain::Frozen(execution.clone()),
             Instance::Guest { activation, .. } => StopDomain::Guest(activation.execution.clone()),
         })
+    }
+
+    /// Whether the resident Runner retired this generation; the host may then retire it.
+    pub fn retired(&self) -> bool {
+        self.instance.retired()
     }
 
     pub fn execution(&self) -> &Execution {
@@ -619,6 +684,8 @@ impl PackedPlace {
     /// grants. A handoff image registers again first, under its installed
     /// allowance. The retirement callback receives its status after its last Unit
     /// and its registration have retired, and the grants are released then.
+    /// Returns the root generation, which the host reaps once its Runner retired
+    /// it; the installed image stays until the root retires.
     ///
     /// # Safety
     /// `grants` must have been opened from the launch plan of the release this
@@ -638,7 +705,7 @@ impl PackedPlace {
         pool: &hirsel_rt_kernel::units::HostPool,
         grants: hirsel_rt_host::entry::ExecutionGrants,
         ended: impl FnOnce(Result<u8, PackedError>) + Send + 'static,
-    ) -> Result<(), PackedError> {
+    ) -> Result<ServedGeneration, PackedError> {
         let entry = self
             .routes
             .image
@@ -657,6 +724,13 @@ impl PackedPlace {
                 if let Some(transfer) = self.routes.image.handoff {
                     self.wake(runtime, &execution, transfer)?;
                 }
+                let PackedPlace {
+                    instance,
+                    routes,
+                    checkout,
+                } = self;
+                let generation = ServedGeneration(Arc::new(Mutex::new(Some(instance))));
+                let root = generation.clone();
                 // SAFETY: the loader checked the factory ABI. The retirement callback
                 // retains the installed image and every grant through the last Unit.
                 unsafe {
@@ -665,15 +739,21 @@ impl PackedPlace {
                         config,
                         std::mem::transmute::<usize, hirsel_rt_kernel::process::Entry>(entry),
                         move |worker, status| {
-                            let status = self.instance.close(worker).and_then(|()| {
+                            let closed = match root.take() {
+                                Some(mut instance) => instance.close(worker),
+                                None => Ok(()),
+                            };
+                            let status = closed.and_then(|()| {
                                 status.map_err(|end| PackedError::Worker(RunError::Ended(end)))
                             });
-                            drop(self);
+                            drop(root);
+                            drop((routes, checkout));
                             drop(grants);
                             ended(status);
                         },
                     )
                 }
+                .map(|()| generation)
                 .map_err(|err| PackedError::Admission(err.kind()))
             })
             .map_err(PackedError::Entry)?

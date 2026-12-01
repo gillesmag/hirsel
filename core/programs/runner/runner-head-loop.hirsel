@@ -20,6 +20,8 @@ type HeadLoop {
     closed_group: bool,
     // A clock wake arrived and its tick commit is owed.
     clock_due: bool,
+    // The handle of the generation the head serves.
+    serving: u64,
 }
 
 type HeadWait = AwaitInput | AwaitHeld | HeadDone(bool)
@@ -38,7 +40,10 @@ fn serve_generations[G: send, H: shareable + inert + send](mut head: Head[G, H],
     let mut state = HeadLoop(closed: false, settled: false, live_sessions: 0u64, pause: None,
         held_write: false, resuming: false, idle: false, ended: false, reported: None,
         waiting: deque.new(), take_waiter: false, clocked: false, flight: false,
-        closed_group: false, clock_due: false)
+        closed_group: false, clock_due: false, serving: match generations {
+        Some(from) => from.serving,
+        None => 0u64,
+    })
     state.clocked = store.manage_journal_groups(mut head.db) && head.wakes
     let mut input: Option[HeadInput] = None
     if head.upkeep.project_enabled {

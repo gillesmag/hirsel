@@ -327,8 +327,8 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
     let mut connected = take stream
     let (stage_to, staged_from): (Sender[Box[StagedGeneration[G, H]]], Receiver[Box[
         StagedGeneration[G, H]]]) = channel.new(1u64)
-    let (reads_to, reads_from): (Sender[Box[Registry[G, H]]], Receiver[Box[Registry[G, H]]]) =
-        channel.new(1u64)
+    let (reads_to, reads_from): (Sender[Box[PublisherGeneration[G, H]]], PublisherGenerations[G,
+        H]) = channel.new(1u64)
     let (pool_to, pool_from): (Sender[SessionPool[WireSession[G]]], Receiver[SessionPool[
         WireSession[G]]]) = channel.new(1u64)
     let hosting = start_host_control(take lifecycle, tasks, clock, n_place, head_to, to)?
@@ -388,8 +388,8 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send](
         finish_from: take finish_from, to: channel.sender(to), drain: latest.handle(drain),
         head_to: channel.sender(head_to), cut: take activity, triggering: take trigger_config,
         granting: take granting, idle: idle, fields: take fields, generations: Some(Generations(
-        staged: take staged_from, publisher: take reads_to)), publishing: Some(take reads_from),
-        http: take head_http)
+        staged: take staged_from, publisher: take reads_to, serving: session_handle)),
+        publishing: Some(take reads_from), http: take head_http)
     let head_run: fn(take ManagedHead[G, H, S]) -> () waits = head_ended
     // The head is the place's largest task; a root limit too small for it is a resource
     // failure that names the bytes, not a fault at this line.

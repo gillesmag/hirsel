@@ -131,6 +131,9 @@ type WireLoop[C: send] {
     control: Option[Bytes],
     hello_refusal: Option[(u64, u64)],
     closing: bool,
+    // A generation switch replaced the session's generation: the session closes with
+    // this code once its work has ended.
+    renewing: Option[u16],
     close_armed: bool,
     room_pass: Option[u64],
     read_back: Option[Box[std.wsock.Reader]],
@@ -194,7 +197,7 @@ fn wire_row_open[C: send](take x: WireOwner[C], id: u64, hooked: bool) -> Result
         lease: take lease, hello_at: hello_at, hello_seen: false, auth_end: None, auth_guard: None,
         auth_watch: None, auth_tick: 0u64, deciding: false, post_retry: None, run: 0u64, held: None,
         held_credit: false, deferred: list.new(), busy: false, unit: None, control: None,
-        hello_refusal: None, closing: false, close_armed: false, room_pass: None,
+        hello_refusal: None, closing: false, renewing: None, close_armed: false, room_pass: None,
         read_back: take read_back, writer: Some(box.new(take writer)), read_closed: false,
         write_closed: false, close_at: None, expired: false, front: take port)
     if let Error(code) = wire_owner_step(mut st, take attach) {
@@ -580,6 +583,22 @@ fn wire_row_run[C: send](mut row: WireRow[C], mut shared: WireShared[C], mut eff
             Ended(_) => break Ok(()),
             RetireWire => {
                 wire_owner_refuse(mut row.st, 1012u16)
+                None
+            },
+            // A session the replaced generation bound stops admitting and closes once
+            // its granted jobs and sends have ended; any other session tells the
+            // session task it holds nothing of that generation.
+            RenewWire(generation) => {
+                match wire_owner_step(mut row.st, WRenew(generation)) {
+                    Error(code) => {
+                        row.st.renewing = Some(code)
+                        if row.hooked && !row.end_reported {
+                            deque.push_back(mut effects, SessionEnding(row.id, Draining))
+                            row.end_reported = true
+                        }
+                    },
+                    Ok(_) => deque.push_back(mut effects, RowRenewed(row.id)),
+                }
                 None
             },
         }
@@ -1450,8 +1469,10 @@ fn wire_owner_poll[C: send](mut st: WireLoop[C], mut frame: Option[Frame]) -> Re
     }
     if !st.closing && map.len(st.work.state.timers) == 0u64 && wire_ready(st.busy) && list.len(
         st.work.state.output) == 0u64 && wire_service_ready(st) && list.len(st.deferred) == 0u64 {
-        if let Some(_) = st.work.state.deadline {
-            if let None = frame {
+        if let None = frame {
+            if let Some(code) = st.renewing {
+                wire_owner_refuse(mut st, code)
+            } else if let Some(_) = st.work.state.deadline {
                 wire_owner_refuse(mut st, 1001u16)
             }
         }

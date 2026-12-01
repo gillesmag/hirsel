@@ -90,7 +90,8 @@ pub fn reply_room(tx: store.Tx) -> u64 {
 // Each owner holds the one publisher sender. Another transport calls the same dispatch.
 pub type ServiceInput: send = WAttach(Ip, WirePort, PublisherPost) | WClient(Frame, u64) | WRunner(
     Notice) | WGrantedDone(Tick, Outcome) | WPrepared(Box[ServicePlan]) | WDrained | WSent
-    | WDropped | WEventPrefix(bool, List[(u32, u64)]) | WPoll(bool) | WClose(u64) | WForce
+    | WDropped | WEventPrefix(bool, List[(u32, u64)]) | WPoll(bool) | WClose(u64) | WForce | WRenew(
+    u64)
 
 pub type Service[C: send]: send {
     context: C,
@@ -176,7 +177,8 @@ type WireInput: send = CreditWake | CreditExpired(u64) | RegrantRoom | BellRoom(
     | LatestRead(Option[Frame]) | JoinReady | HeadRetry | Decided | HelloExpired | AuthExpired
     | AuthRevoked | Published(Frame) | Control(u8, Box[std.websocket.Control]) | Sent | Dropped
     | ReadClosed(CloseCause, Box[std.websocket.Control], Option[Box[std.wsock.Reader]]) | FrontGone(
-    CloseCause) | Ended(u16) | DrainWake | RetireWire | HttpStream(std.stream.Delivery)
+    CloseCause) | Ended(u16) | DrainWake | RetireWire | RenewWire(u64) | HttpStream(
+    std.stream.Delivery)
 
 type WirePacket: send = Fragment | Decoded(Frame, u64, Deque[CreditParts], Option[WireScratch])
     | Pinged(Box[std.websocket.Control]) | Ponged | PeerClosed(Box[std.websocket.Control])
@@ -200,9 +202,12 @@ type WireShared[C: send] {
     allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16]
 }
 
-// The allocator of an activated generation.
+// The allocator of an activated generation, its stamp, and the handle of the
+// generation it replaces.
 type SessionAllocator[C: send]: send {
     allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16],
+    generation: u64,
+    retired: u64,
 }
 
 // Where the head leaves an activated generation's allocator for the Place's session
@@ -216,20 +221,31 @@ fn copy_session_pool[C: send](pool: SessionPool[C]) -> SessionPool[C] {
     SessionPool(to: channel.sender(pool.to), wake: channel.sender(pool.wake))
 }
 
-// The head's side of the switch. The session task never waits on the head, so both
-// sends end.
+// The publisher's side of the switch. The session task never waits on it, so both
+// sends end. The session task releases `retired` once the last session bound to it
+// has ended; a session task that is gone holds none, so the generation is released
+// here.
 fn regenerate_sessions[C: send](pool: SessionPool[C], take allocate: own[send] fn(mut C,
-    take ServiceAllocation) -> Result[ServicePlan, u16]) waits {
-    if let Ok(()) = channel.send(pool.to, SessionAllocator(allocate: take allocate)) {
-        let _ = channel.send(pool.wake, Regenerated)
+    take ServiceAllocation) -> Result[ServicePlan, u16], generation: u64, retired: u64) waits {
+    if let Ok(()) = channel.send(pool.to, SessionAllocator(allocate: take allocate,
+        generation: generation, retired: retired)) {
+        if let Ok(()) = channel.send(pool.wake, Regenerated) {
+            return
+        }
     }
+    release_bindings(retired)
 }
 
-// Sessions that said Hello to the replaced generation close on their next request.
-fn shared_regenerate[C: send](mut shared: WireShared[C], from: Receiver[SessionAllocator[C]]) {
-    if let Ok(SessionAllocator(allocate: take next)) = channel.try_receive(from) {
-        shared.allocate = take next
+// Takes the activated generation's allocator. Returns its stamp and the handle of
+// the generation it replaced.
+fn shared_regenerate[C: send](mut shared: WireShared[C], from: Receiver[SessionAllocator[C]]) ->
+    Option[(u64, u64)] {
+    let Ok(SessionAllocator(allocate: take next, generation: generation, retired: retired)) =
+        channel.try_receive(from) else {
+        return None
     }
+    shared.allocate = take next
+    Some((generation, retired))
 }
 
 resource type CreditEpoch: send {

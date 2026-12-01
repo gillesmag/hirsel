@@ -2,7 +2,9 @@
 //! switched to an edited release by its resident Runner (packing.md, "The host
 //! asks the resident Runner for the switch with two frames").
 use super::*;
-use hirsel_pack::packed_place::{PackedImage, PackedSlot, serving_launch};
+use hirsel_pack::packed_place::{
+    HeadCheckout, PackedError, PackedImage, PackedPlace, PackedSlot, serving_launch,
+};
 use hirsel_rt_host::entry::{ExecutionGrants, ExecutionScope, ServingScope};
 use hirsel_rt_kernel::run_stop::ContainedWorker;
 use std::io::{Read, Write};
@@ -196,7 +198,7 @@ pub(super) fn exercise(pool: &hirsel_rt_kernel::units::HostPool, starter: &Path)
             .stage(runtime, 0, &first.image, first.plan.root_limit, N_PLACE)
             .and_then(|staged| staged.publish(runtime))
             .unwrap();
-        let head = place.head_checkout();
+        let mut head = place.head_checkout();
         let stop = place.stop_handle();
         let grants = ExecutionGrants::open(
             &first.plan,
@@ -222,7 +224,7 @@ pub(super) fn exercise(pool: &hirsel_rt_kernel::units::HostPool, starter: &Path)
         let (ended, end) = std::sync::mpsc::channel();
         // SAFETY: the grants come from the plan of the release this image was
         // built from, and nothing else enters its Execution.
-        unsafe {
+        let root = unsafe {
             place.serve(runtime, &mut loader.worker(), pool, grants, move |result| {
                 let _ = ended.send(result);
             })
@@ -232,10 +234,10 @@ pub(super) fn exercise(pool: &hirsel_rt_kernel::units::HostPool, starter: &Path)
         let opened = host.frame();
         let mut r = Words(&opened);
         assert_eq!(r.u32(), 0, "the Place opens its Store: {}", said());
-        let (activation, store) = (r.u64(), (r.u64(), r.u64()));
+        let (mut activation, store) = (r.u64(), (r.u64(), r.u64()));
         let (_release, _ready_ns, read) = (r.bytes(), r.u64(), r.bytes());
         // The Store read: its identity words, then the binding of its activation.
-        let bound = read[20..52].to_vec();
+        let mut bound = read[20..52].to_vec();
         host.send(&4u32.to_le_bytes());
 
         // A host that staged nothing gets `PlaceInstallRefused(InstallPlace)`.
@@ -247,34 +249,78 @@ pub(super) fn exercise(pool: &hirsel_rt_kernel::units::HostPool, starter: &Path)
             said()
         );
 
-        // A candidate staged over a binding the Store no longer holds is refused
-        // with the one it holds, and the first generation keeps serving.
+        // Each switch alternates the two releases. The predecessor drains until
+        // its Runner retires it after `HostPublished`; the host then reaps it, so
+        // the head holds only the serving generation and the next switch stages.
+        // Registration ids: the root is 1 and every stage takes the next one.
+        let (mut serving_id, mut last_id) = (1, 1);
         let mut stale = bound.clone();
         stale[31] ^= 1;
-        let refused = slot
-            .stage_replacement(runtime, &head, &next.image, next.plan.root_limit, N_PLACE)
-            .unwrap();
-        host.stage(&next, store, activation, &stale);
-        assert_eq!(
-            host.answer(),
-            Reply::InstallRefused(INSTALL_PREDECESSOR, bound.clone()),
-            "{}",
-            said()
-        );
-        refused.abandon(runtime).unwrap();
+        let mut root = Some(root);
+        let mut current: Option<PackedPlace> = None;
+        for switch in 1..=3 {
+            let to = if switch % 2 == 1 { &next } else { &first };
+            let stage = |runtime: &mut ContainedWorker, head: &HeadCheckout| {
+                slot.stage_replacement(runtime, head, &to.image, to.plan.root_limit, N_PLACE)
+            };
+            // A candidate staged over a binding the Store no longer holds is
+            // refused with the one it holds, and the current generation serves on.
+            let refused =
+                stage(runtime, &head).unwrap_or_else(|e| panic!("switch {switch}: {e:?}"));
+            last_id += 1;
+            host.stage(to, store, activation, &stale);
+            let Reply::InstallRefused(INSTALL_PREDECESSOR, held) = host.answer() else {
+                panic!("switch {switch}: stale predecessor accepted: {}", said());
+            };
+            if switch == 1 {
+                assert_eq!(held, bound, "the Store holds the binding it opened with");
+            } else {
+                assert_ne!(held, stale, "switch {switch}: the binding moves on install");
+                bound = held;
+            }
+            refused.abandon(runtime).unwrap();
 
-        let staged = slot
-            .stage_replacement(runtime, &head, &next.image, next.plan.root_limit, N_PLACE)
-            .unwrap();
-        host.stage(&next, store, activation, &bound);
-        assert_eq!(
-            host.answer(),
-            Reply::Installed(activation + 1, false),
-            "{}",
-            said()
-        );
-        let second = staged.publish(runtime).unwrap();
-        host.send(&7u32.to_le_bytes());
+            let staged = stage(runtime, &head).unwrap();
+            last_id += 1;
+            host.stage(to, store, activation, &bound);
+            assert_eq!(
+                host.answer(),
+                Reply::Installed(activation + 1, false),
+                "switch {switch}: {}",
+                said()
+            );
+            let published = staged.publish(runtime).unwrap();
+            head = published.head_checkout();
+            // Until Runner retires the predecessor, the head holds two generations.
+            assert_eq!(
+                stage(runtime, &head).err(),
+                Some(PackedError::Draining(serving_id)),
+                "switch {switch}"
+            );
+            host.send(&7u32.to_le_bytes());
+
+            let retired = || match (&root, &current) {
+                (Some(root), _) => root.retired(),
+                (None, Some(place)) => place.retired(),
+                (None, None) => unreachable!(),
+            };
+            let deadline = std::time::Instant::now() + Duration::from_secs(120);
+            while !retired() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "switch {switch}: Runner never retired generation {serving_id}: {}",
+                    said()
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            match root.take() {
+                Some(root) => assert_eq!(root.reap(runtime), Ok(true)),
+                None => current.take().unwrap().retire(runtime).unwrap(),
+            }
+            current = Some(published);
+            stale = std::mem::take(&mut bound);
+            (serving_id, activation) = (last_id, activation + 1);
+        }
 
         stop.request_drain(&drain);
         assert_eq!(
@@ -283,7 +329,7 @@ pub(super) fn exercise(pool: &hirsel_rt_kernel::units::HostPool, starter: &Path)
             "the Place drains and ends: {}",
             said()
         );
-        drop(second);
+        drop(current);
     })
     .unwrap();
 }

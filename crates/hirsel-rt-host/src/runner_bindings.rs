@@ -10,7 +10,7 @@ pub mod adopted;
 pub mod leases;
 mod own;
 pub use adopted::{Adapters, RowCall};
-pub use leases::{RegistrationLease, StagedRegistration};
+pub use leases::{RegistrationLease, StageRefusal, StagedRegistration};
 
 /// Runner's record on one Execution, made at its first use: the serving
 /// startup, the installed generations of a hosted Place, and the tables of the
@@ -211,16 +211,21 @@ pub unsafe extern "C" fn hirsel_core_adopt_bindings(
     unsafe { adopted::adopt(execution, context, out, table as *const u8, fact) }
 }
 
-/// Forget an adopted table. A handle this Execution does not hold is ignored.
+/// Forget a handle: an adopted table, or the draining generation of this
+/// resident head, which the host then reaps. A handle this Execution does not
+/// hold is ignored.
 ///
 /// # Safety
 /// The context belongs to the active task, and no task can still call the handle.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_release_bindings(context: *mut Context, handle: u64) {
-    let directory = owner(unsafe { &*context })
-        .and_then(installed)
-        .and_then(|runner| runner.adopted.get());
-    if let Some(directory) = directory {
+    let Some(execution) = owner(unsafe { &*context }) else {
+        return;
+    };
+    if handle & adopted::ADOPTED == 0 {
+        return leases::retire(execution, handle);
+    }
+    if let Some(directory) = installed(execution).and_then(|runner| runner.adopted.get()) {
         directory.release(handle);
     }
 }

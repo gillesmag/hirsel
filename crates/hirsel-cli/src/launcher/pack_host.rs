@@ -20,7 +20,8 @@ use hirsel_core_driver::{Link, NativeOptions};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_net::LaunchPlan;
 use hirsel_pack::packed_place::{
-    HeadCheckout, PackedImage, PackedPlace, PackedSlot, PlaceStop, StagedPlace, serving_launch,
+    HeadCheckout, PackedImage, PackedPlace, PackedSlot, PlaceStop, ServedGeneration, StagedPlace,
+    serving_launch,
 };
 use hirsel_rt_host::entry::{ExecutionGrants, ExecutionScope, ServingScope, StopRequest};
 use hirsel_rt_kernel::run_stop::ContainedWorker;
@@ -299,15 +300,36 @@ fn program_arguments(launch: &Launch, activation: u64) -> Vec<Vec<u8>> {
 struct Held {
     /// The candidate the last Stage order registered, until it is published.
     staged: Option<(StagedPlace, PackedImage)>,
-    /// Every replacement published so far: a call that entered a generation
-    /// before the next was published still runs on its table.
-    published: Vec<PackedPlace>,
+    /// The root generation's table, until its Runner retires it.
+    root: ServedGeneration,
+    /// Each published replacement its Runner has not retired yet, with its image.
+    published: Vec<(PackedPlace, PackedImage)>,
     /// The checkout a replacement must succeed.
     head: HeadCheckout,
     /// The plan the Execution's grants were opened from.
     plan: LaunchPlan,
-    images: Vec<PackedImage>,
+    /// The root's image, which runs the factory until the Place ends.
+    image: PackedImage,
     slot: PackedSlot,
+}
+
+impl Held {
+    /// Retire every generation the resident Runner released: a switch leaves at
+    /// most the serving generation and the one it replaced. A table that does
+    /// not finish here stops its Execution as it drops.
+    fn reap(&mut self, runtime: &mut ContainedWorker) {
+        let _ = self.root.reap(runtime);
+        let mut kept = Vec::with_capacity(self.published.len());
+        for (place, image) in self.published.drain(..) {
+            if place.retired() {
+                let _ = place.retire(runtime);
+                drop(image);
+            } else {
+                kept.push((place, image));
+            }
+        }
+        self.published = kept;
+    }
 }
 
 struct Host<'a> {
@@ -437,7 +459,7 @@ impl Host<'_> {
             Some(Phase::Starting(early)) => early,
             _ => None,
         };
-        served.map_err(|error| format!("serve: {error:?}"))?;
+        let root = served.map_err(|error| format!("serve: {error:?}"))?;
         board.tell(Notice::Started(child.clone()));
         match early {
             Some(status) => board.tell(Notice::Ended(child, status)),
@@ -447,10 +469,11 @@ impl Host<'_> {
                     .insert(child.clone(), Phase::Serving { stop, drain });
                 let held = Held {
                     staged: None,
+                    root,
                     published: Vec::new(),
                     head,
                     plan,
-                    images: vec![image],
+                    image,
                     slot,
                 };
                 self.places.insert(child, held);
@@ -500,9 +523,8 @@ impl Host<'_> {
         let place = staged
             .publish(runtime)
             .map_err(|error| format!("publish: {error:?}"))?;
-        held.images.push(image);
         held.head = place.head_checkout();
-        held.published.push(place);
+        held.published.push((place, image));
         Ok(())
     }
 
@@ -532,6 +554,9 @@ impl Host<'_> {
                 let board = self.board.lock().unwrap();
                 self.places
                     .retain(|child, _| board.places.contains_key(child));
+            }
+            for held in self.places.values_mut() {
+                held.reap(runtime);
             }
             match Order::decode(&bytes)? {
                 Order::Start(start) => {

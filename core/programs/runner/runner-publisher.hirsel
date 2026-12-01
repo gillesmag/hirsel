@@ -127,13 +127,17 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](take r: Regis
             },
             // The head sent the activated generation's Registry before this wake. Every
             // subscription ran on the replaced generation's code, so each session is reset
-            // and subscribes again.
+            // and subscribes again. No read of the replaced generation remains here, so
+            // its retirement moves on to the sessions.
             Regenerate => {
                 let _ = take previous
                 if let Some(next) = generations {
                     if let Ok(take boxed) = channel.try_receive(next) {
-                        b.r = box.unbox(take boxed)
+                        let PublisherGeneration(registry: take activated, retire: take retired) =
+                            box.unbox(take boxed)
+                        b.r = take activated
                         reset_subscriptions(mut b.subs, mut owes, at)
+                        retire_generation(take retired)
                     }
                 }
             },
