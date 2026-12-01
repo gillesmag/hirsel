@@ -56,8 +56,7 @@ b0(v0: ptr):
     let symbols = module.link_symbols();
     let callee = format!("{}.infallible", symbols[0]);
     let caller = format!("{}.infallible", symbols[1]);
-    let partitions = std::sync::Mutex::new(Vec::new());
-    hirsel_llvm_lazy::lower_release(
+    let Ok(partitions) = hirsel_llvm_lazy::lower_release(
         module,
         &hirsel_core_ids::PackageId {
             name: "tests".into(),
@@ -69,14 +68,10 @@ b0(v0: ptr):
         true,
         1,
         1,
-        &|partition: hirsel_llvm_lazy::ReleasePartition<'_>| {
-            let ir = partition.print()?;
-            partitions.lock().unwrap().push(ir);
-            Ok(())
-        },
-    )
-    .unwrap();
-    let partitions = partitions.into_inner().unwrap();
+        &|partition: hirsel_llvm_lazy::ReleasePartition<'_>| partition.print(),
+    ) else {
+        panic!("the unit lowers");
+    };
 
     let definition = partitions
         .iter()

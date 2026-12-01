@@ -42,6 +42,7 @@ pub(crate) use link::command;
 pub(crate) use link::{direct_link, direct_link_collecting};
 pub use object_product::ObjectProduct;
 use table::Table;
+mod instance_emit;
 mod options;
 pub use options::BuildProduct;
 pub use options::{Link, NativeOptions, ReplayPlan, placement};
@@ -262,7 +263,7 @@ impl CheckProduct {
         }
         let library_store = inputs.library.as_ref();
         let mut objects = Vec::new();
-        let mut names = Vec::new();
+        let names = materialized.symbol_names();
         if let Some(records) = &inputs.records {
             let prior = reach.and_then(|r| r.prior.as_ref());
             let mut table = reach
@@ -272,9 +273,25 @@ impl CheckProduct {
             // A hit's instances are its record's, in order.
             let hit = reach.is_some_and(|r| r.hit);
             let mut expansions = materialized.expansions(instances);
+            let expanded: Vec<Option<u32>> = (0..instances.len())
+                .map(|k| expansions.next().flatten().or(hit.then_some(k as u32)))
+                .collect();
+            // The instances with neither a prior nor a stored record compile
+            // on the jobs pool; their products join below in instance order.
+            let misses = instances
+                .iter()
+                .zip(&expanded)
+                .filter(|(instance, expanded)| {
+                    expanded.is_none() && !materialized.hits.contains_key(*instance)
+                })
+                .map(|(instance, _)| instance)
+                .collect();
+            let mut emitted = hirsel_guard::in_order(misses, |instance| {
+                self.emit_record(instance, materialized, records, &names, options)
+            })?
+            .into_iter();
             for (k, instance) in instances.iter().enumerate() {
-                let expanded = expansions.next().flatten().or(hit.then_some(k as u32));
-                if let Some(i) = expanded {
+                if let Some(i) = expanded[k] {
                     let prior = prior.expect("an expanded instance has its record");
                     let e = prior.entry(i as usize);
                     objects.push(
@@ -350,46 +367,10 @@ impl CheckProduct {
                     }
                     continue;
                 }
+                let (object, bare, debug, definitions, items) =
+                    emitted.next().expect("every miss was emitted");
                 let materialized_body = materialized.get(instance);
-                let module = materialized_body.transient_ir()?;
-                let symbols = materialized.link_symbols(instance, &module, &mut names);
-                let mut glue =
-                    glue::Stored::new(store, records.digest, options::optimized(options, instance));
-                let empty = Default::default();
-                let imports = materialized.view_imports.get(instance).unwrap_or(&empty);
-                let object = emit_bound(
-                    &module,
-                    (symbols, imports),
-                    options,
-                    object_key,
-                    instance,
-                    &mut glue,
-                    self.reach(options),
-                )
-                .map_err(|message| NativeStop::Emit {
-                    definition: instance.definition.clone(),
-                    message,
-                })?;
                 let fields = &materialized.fields[instance];
-                let record = crate::native_object::Instance {
-                    schema: crate::native_object::INSTANCE_SCHEMA,
-                    identity: instance.clone(),
-                    own: fields.own,
-                    body: materialized_body.body,
-                    pass: Arc::clone(&materialized_body.pass),
-                    env: records.digest,
-                    object: Default::default(),
-                    debug: None,
-                    definitions: glue.definitions.clone(),
-                    children: fields.children.clone(),
-                    slots: materialized_body.slots.clone(),
-                    signatures: materialized_body.signatures.clone(),
-                    adapters: materialized_body.adapters.clone(),
-                    described: materialized_body.described.clone(),
-                    items: module.items.clone(),
-                    closures: fields.closures.clone(),
-                };
-                let (bare, debug) = records.offer(store, object_key, &object, record)?;
                 if let Some(table) = &mut table {
                     table.push(
                         instances,
@@ -401,13 +382,13 @@ impl CheckProduct {
                         location,
                         bare,
                         debug,
-                        &glue.definitions,
+                        &definitions,
                         fields.children.iter().map(|c| (None, c)),
                         &materialized_body.slots,
                         &materialized_body.signatures,
                         &materialized_body.adapters,
                         materialized_body.described.iter().map(|c| (None, c)),
-                        module.items.clone(),
+                        items,
                         &fields.closures,
                     );
                 }
@@ -420,7 +401,7 @@ impl CheckProduct {
                         debug,
                         true,
                     )
-                    .with_definitions(glue.definitions),
+                    .with_definitions(definitions),
                 );
             }
             return Ok((objects, table));
@@ -475,7 +456,7 @@ impl CheckProduct {
                     ContentHash::of_bytes(&env),
                     options::optimized(options, instance),
                 );
-                let symbols = materialized.link_symbols(instance, &module, &mut names);
+                let symbols = materialized.link_symbols(instance, &module, &names);
                 let object = emit_bound(
                     &module,
                     (symbols, &views.imports),

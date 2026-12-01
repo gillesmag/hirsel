@@ -668,7 +668,6 @@ fn emit_release_image(
             let lent = std::sync::Mutex::new(None::<std::sync::Arc<Vec<u8>>>);
             #[cfg(test)]
             let lowered_partitions = std::sync::atomic::AtomicUsize::new(0);
-            let made = std::sync::Mutex::new(BTreeMap::new());
             let partition = |partition: hirsel_llvm_lazy::ReleasePartition<'_>| {
                 let key = partition_key(&partition)?;
                 if let Some(key) = key
@@ -715,7 +714,7 @@ fn emit_release_image(
                 }
                 Ok((record, held))
             };
-            let lowered = hirsel_llvm_lazy::lower_release(
+            let made = hirsel_llvm_lazy::lower_release(
                 module,
                 &instance.definition.0.package,
                 &facts[0],
@@ -724,37 +723,19 @@ fn emit_release_image(
                 closed_executable,
                 partition_bound(),
                 workers,
-                // Each partition's parts, or its stop, by its place in link order.
-                &|visit| {
-                    let index = visit.index;
-                    let result = partition(visit);
-                    let stopped = result.is_err();
-                    made.lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert(index, result);
-                    match stopped {
-                        true => Err("a release partition stopped".into()),
-                        false => Ok(()),
-                    }
-                },
+                &partition,
             );
             #[cfg(test)]
             RELEASE_LOWERED.set(RELEASE_LOWERED.get() + lowered_partitions.into_inner());
             #[cfg(test)]
             RELEASE_PEAK.set(RELEASE_PEAK.get().max(peak.into_inner()));
-            let made = made.into_inner().unwrap_or_else(|e| e.into_inner());
             let mut joined = Joined::default();
-            let mut stop = None;
-            for (_, made) in made {
-                match made {
-                    Ok((record, held)) => joined.add(record, held),
-                    Err(error) => stop = stop.or(Some(error)),
-                }
+            for (record, held) in made.map_err(|stop| match stop {
+                hirsel_llvm_lazy::ReleaseStop::Lower(message) => emit(message),
+                hirsel_llvm_lazy::ReleaseStop::Partition(stop) => stop,
+            })? {
+                joined.add(record, held);
             }
-            if let Some(error) = stop {
-                return Err(error);
-            }
-            lowered.map_err(emit)?;
             let (mut record, held) = joined.finish();
             record.remarks.sort_unstable();
             store.put_keyed_value(unit, &record)?;

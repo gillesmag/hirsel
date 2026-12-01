@@ -201,12 +201,13 @@ pub struct ReleaseSites {
 }
 
 /// Prepare the joined release `module` of package `own`, then hand each
-/// partition to `each` on up to `workers` threads, the caller's among them. A
-/// unit over `bound` Core instructions has independently cached partitions. Calling
-/// `ReleasePartition::lower` on a miss is the only LLVM lowering; a partition
-/// lowered on any thread is the same, and `index` is its place in link order.
+/// partition to `each` on up to `workers` threads and return what `each` made
+/// of them in link order. A unit over `bound` Core instructions has
+/// independently cached partitions. Calling `ReleasePartition::lower` on a
+/// miss is the only LLVM lowering; a partition lowered on any thread is the
+/// same, and `index` is its place in link order.
 #[allow(clippy::too_many_arguments)]
-pub fn lower_release(
+pub fn lower_release<R: Send, E: Send>(
     module: hirsel_core_ir::Module,
     own: &hirsel_core_ids::PackageId,
     facts: &hirsel_core_ir::roles::Facts,
@@ -215,8 +216,8 @@ pub fn lower_release(
     closed_executable: bool,
     bound: usize,
     workers: usize,
-    each: &(dyn Fn(ReleasePartition<'_>) -> Result<(), String> + Sync),
-) -> Result<(), String> {
+    each: &(dyn Fn(ReleasePartition<'_>) -> Result<R, E> + Sync),
+) -> Result<Vec<R>, ReleaseStop<E>> {
     let neutral = core::step_neutral_program(&[&module]);
     let number_sites = match target.arch() {
         hirsel_core_layout::Arch::X86_64 => closed_executable,
@@ -242,7 +243,17 @@ pub fn lower_release(
             })
         },
     )
-    .map_err(|error| error.to_string())
+    .map_err(|stop| match stop {
+        core::Stop::Lower(error) => ReleaseStop::Lower(error.to_string()),
+        core::Stop::Each(error) => ReleaseStop::Partition(error),
+    })
+}
+
+/// Why [`lower_release`] stopped: preparing the unit or keying a partition,
+/// or the first partition in link order whose `each` stopped.
+pub enum ReleaseStop<E> {
+    Lower(String),
+    Partition(E),
 }
 
 /// A release partition prepared in CoreIR.

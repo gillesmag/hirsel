@@ -44,7 +44,11 @@ pub(crate) fn check(
     anchors: &published::Map<ItemAt, DefPath>,
     bodies: Vec<BodyCheck>,
 ) -> io::Result<Vec<Checked>> {
-    hirsel_guard::in_order_on(workers(), bodies, |body: BodyCheck| {
+    let pool = hirsel_guard::Pool {
+        threads: workers(),
+        stack: hirsel_guard::JOB_STACK,
+    };
+    hirsel_guard::in_order_on(pool, bodies, |body: BodyCheck| {
         let fd = &p.fns[body.f];
         let mut emitter = Emitter::new();
         let (check, types) = match (editing, body.refused) {

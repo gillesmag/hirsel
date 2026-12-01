@@ -244,3 +244,13 @@ impl CheckProduct {
         }
     }
 }
+
+impl InstanceSet {
+    /// One empty symbol slot per row of this set, for [`Self::link_symbols`]:
+    /// the threads emitting the set's units share them.
+    pub fn symbol_names(&self) -> Vec<std::sync::OnceLock<String>> {
+        (0..self.bodies.len())
+            .map(|_| std::sync::OnceLock::new())
+            .collect()
+    }
+}

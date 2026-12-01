@@ -435,18 +435,17 @@ impl InstanceSet {
     }
     /// `key`'s module's [`Module::link_symbols`]. Its root and every external row
     /// the walk reached name an instance of this set, whose symbol `names` holds
-    /// once per set row, so no row's closure is taken again; a callable code
-    /// variant names its variant, and any other row is named by its module.
+    /// once per set row ([`Self::symbol_names`]), so no row's closure is taken
+    /// again; a callable code variant names its variant, any other row its module.
     pub fn link_symbols(
         &self,
         key: &Identity,
         module: &Module,
-        names: &mut Vec<Option<String>>,
+        names: &[std::sync::OnceLock<String>],
     ) -> Vec<String> {
-        names.resize(self.bodies.len(), None);
-        let mut name = |identity: &Identity| -> String {
+        let name = |identity: &Identity| -> String {
             match self.rows.get(identity) {
-                Some(&row) => names[row].get_or_insert_with(|| identity.symbol()).clone(),
+                Some(&row) => names[row].get_or_init(|| identity.symbol()).clone(),
                 None => identity.symbol(),
             }
         };

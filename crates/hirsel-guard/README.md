@@ -34,8 +34,9 @@ workspace crate.
   `HIRSEL_JOBS` when set. A malformed or zero value exits 2.
 - `in_order(tasks, run)` runs `run` over `tasks` on up to `jobs()` threads, each
   on the main thread's 8 MiB stack, and returns the results in task order, or the
-  first failure in task order, as one thread would. `in_order_on(workers, ..)`
-  sets the width itself.
+  first failure in task order, as one thread would. `in_order_on(Pool { threads,
+  stack }, ..)` sets the width and each thread's stack itself (`JOB_STACK` is
+  the 8 MiB one).
 
 Under Buck2 the test rule (`tools/buck2/defs.bzl`) sets `HIRSEL_MEMORY_LIMIT` to
 the run's grant, twice the binary's measured `memory_kb` (the pool kills a run past

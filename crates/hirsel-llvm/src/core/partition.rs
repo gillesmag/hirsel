@@ -584,11 +584,11 @@ enum Input {
 #[cfg(hirsel_lazy_core)]
 impl Prepared<'_> {
     /// Key partition `partition` and hand its lowering to `each`.
-    fn visit(
+    fn visit<R, E>(
         &self,
         partition: usize,
-        each: &(dyn Fn(Visit<'_>) -> std::result::Result<(), String> + Sync),
-    ) -> Result<()> {
+        each: &(dyn Fn(Visit<'_>) -> std::result::Result<R, E> + Sync),
+    ) -> std::result::Result<R, Stop<E>> {
         let members = self.plan.map(|plan| plan[partition].as_slice());
         let label = members.map(|members| {
             hirsel_core_ir::source::release_partition_label(
@@ -713,7 +713,30 @@ impl Prepared<'_> {
             symbols,
             lower,
         })
-        .map_err(Error::Llvm)
+        .map_err(Stop::Each)
+    }
+}
+
+/// Why a release unit stopped: its preparation or a partition's key, or the
+/// first partition in link order whose `each` stopped.
+#[cfg(hirsel_lazy_core)]
+pub(crate) enum Stop<E> {
+    Lower(Error),
+    Each(E),
+}
+
+#[cfg(hirsel_lazy_core)]
+impl<E> From<Error> for Stop<E> {
+    fn from(error: Error) -> Self {
+        Self::Lower(error)
+    }
+}
+
+#[cfg(hirsel_lazy_core)]
+impl<E> From<std::io::Error> for Stop<E> {
+    /// A worker thread that could not start.
+    fn from(error: std::io::Error) -> Self {
+        Self::Lower(Error::Llvm(error.to_string()))
     }
 }
 
@@ -723,16 +746,16 @@ impl Prepared<'_> {
 const WORKER_STACK: usize = 16 << 20;
 
 /// Prepare a release unit of package `own`, then hand each partition
-/// ([`partitions`]) to `each` on up to `workers` threads, the caller's among
-/// them. A partition's key is available before its LLVM context or module
-/// exists, and each partition lowers from its projection alone, so the
-/// threads change no partition's output: `each` gets each partition's
-/// position in link order to join them in it. One worker visits the
-/// partitions in link order on the calling thread and frees each partition's
-/// bodies once `each` returns ([`release_bodies`]).
+/// ([`partitions`]) to `each` on up to `workers` threads
+/// ([`hirsel_guard::in_order_on`]) and return what `each` made of them in
+/// link order. A partition's key is available before its LLVM context or
+/// module exists, and each partition lowers from its projection alone, so the
+/// threads change no partition's output. One worker visits the partitions in
+/// link order on the calling thread and frees each partition's bodies once
+/// `each` returns ([`release_bodies`]).
 #[cfg(hirsel_lazy_core)]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn emit_release_unit(
+pub(crate) fn emit_release_unit<R: Send, E: Send>(
     module: Module,
     own: &hirsel_core_ids::PackageId,
     roles: &hirsel_core_ir::roles::Facts,
@@ -742,8 +765,8 @@ pub(crate) fn emit_release_unit(
     neutral: &BTreeSet<hirsel_core_ids::ContentHash>,
     bound: usize,
     workers: usize,
-    each: &(dyn Fn(Visit<'_>) -> std::result::Result<(), String> + Sync),
-) -> Result<()> {
+    each: &(dyn Fn(Visit<'_>) -> std::result::Result<R, E> + Sync),
+) -> std::result::Result<Vec<R>, Stop<E>> {
     let versions = match target.arch() {
         hirsel_core_layout::Arch::X86_64 => Some(versions::program(&[&module])),
         hirsel_core_layout::Arch::Aarch64 => None,
@@ -779,6 +802,7 @@ pub(crate) fn emit_release_unit(
         workers.clamp(1, count)
     };
     if workers == 1 {
+        let mut made = Vec::with_capacity(count);
         for partition in 0..count {
             let prepared = Prepared {
                 module: &module,
@@ -795,12 +819,12 @@ pub(crate) fn emit_release_unit(
                 source,
                 provided,
             };
-            prepared.visit(partition, each)?;
+            made.push(prepared.visit(partition, each)?);
             if let Some(plan) = &plan {
                 release_bodies(module.to_mut(), &plan[partition]);
             }
         }
-        return Ok(());
+        return Ok(made);
     }
     let prepared = Prepared {
         module: &module,
@@ -817,46 +841,15 @@ pub(crate) fn emit_release_unit(
         source,
         provided,
     };
-    // Each worker takes the next partition in link order until none is left
-    // or one has stopped; the first stop in link order is the unit's.
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let stops = std::sync::Mutex::new(Vec::new());
-    let work = || {
-        use std::sync::atomic::Ordering;
-        loop {
-            let partition = next.fetch_add(1, Ordering::Relaxed);
-            if partition >= count {
-                return;
-            }
-            if let Err(error) = prepared.visit(partition, each) {
-                next.store(count, Ordering::Relaxed);
-                stops
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .push((partition, error));
-                return;
-            }
-        }
-    };
-    std::thread::scope(|scope| {
-        // A thread that cannot start leaves its partitions to the others.
-        for _ in 1..workers {
-            if std::thread::Builder::new()
-                .stack_size(WORKER_STACK)
-                .spawn_scoped(scope, work)
-                .is_err()
-            {
-                break;
-            }
-        }
-        work();
-    });
-    let mut stops = stops.into_inner().unwrap_or_else(|e| e.into_inner());
-    stops.sort_by_key(|(partition, _)| *partition);
-    match stops.into_iter().next() {
-        Some((_, error)) => Err(error),
-        None => Ok(()),
-    }
+    // The first stop in link order is the unit's.
+    hirsel_guard::in_order_on(
+        hirsel_guard::Pool {
+            threads: workers,
+            stack: WORKER_STACK,
+        },
+        (0..count).collect(),
+        |partition| prepared.visit(partition, each),
+    )
 }
 
 /// Free the bodies of a lowered partition's `members`: a later partition

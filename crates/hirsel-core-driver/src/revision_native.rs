@@ -699,10 +699,9 @@ fn weak_adapter_link_orders() {
             .map(|child| child.identity)
             .collect();
         assert_eq!(bindings.as_slice(), std::slice::from_ref(&target));
+        let materialized = &reached.materialized;
         let symbols =
-            reached
-                .materialized
-                .link_symbols(unit.identity, unit.module, &mut Vec::new());
+            materialized.link_symbols(unit.identity, unit.module, &materialized.symbol_names());
         (
             row,
             unit.module.identity(adapter.instance),

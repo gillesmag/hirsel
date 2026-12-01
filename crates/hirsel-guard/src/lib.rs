@@ -378,24 +378,40 @@ pub fn in_order<T: Send, R: Send, E: Send + From<std::io::Error>>(
     tasks: Vec<T>,
     run: impl Fn(T) -> Result<R, E> + Sync,
 ) -> Result<Vec<R>, E> {
-    in_order_on(jobs(), tasks, run)
+    in_order_on(
+        Pool {
+            threads: jobs(),
+            stack: JOB_STACK,
+        },
+        tasks,
+        run,
+    )
 }
 
-/// The stack of each [`in_order_on`] thread: the main thread's, so a task that
+/// The stack of each [`in_order`] thread: the main thread's, so a task that
 /// runs on the caller at one worker runs on any worker.
-const JOB_STACK: usize = 8 << 20;
+pub const JOB_STACK: usize = 8 << 20;
 
-/// [`in_order`] on up to `workers` threads, for a caller that sets its own
-/// width (one while a profile counts the calling thread alone).
+/// The threads an [`in_order_on`] pool may use: at most `threads`, each with
+/// a `stack` of that many bytes.
+#[derive(Clone, Copy, Debug)]
+pub struct Pool {
+    pub threads: usize,
+    pub stack: usize,
+}
+
+/// [`in_order`] on `pool`'s threads, for a caller that sets its own width
+/// (one while a profile counts the calling thread alone, or a memory bound)
+/// or recurses deeper than [`JOB_STACK`].
 pub fn in_order_on<T: Send, R: Send, E: Send + From<std::io::Error>>(
-    workers: usize,
+    pool: Pool,
     tasks: Vec<T>,
     run: impl Fn(T) -> Result<R, E> + Sync,
 ) -> Result<Vec<R>, E> {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
     let count = tasks.len();
-    let threads = workers.min(count);
+    let threads = pool.threads.min(count);
     if threads <= 1 {
         return tasks.into_iter().map(run).collect();
     }
@@ -426,7 +442,7 @@ pub fn in_order_on<T: Send, R: Send, E: Send + From<std::io::Error>>(
             .map(|_| {
                 std::thread::Builder::new()
                     .name("hirsel-job".into())
-                    .stack_size(JOB_STACK)
+                    .stack_size(pool.stack)
                     .spawn_scoped(scope, work)
             })
             .collect::<std::io::Result<Vec<_>>>()?;
