@@ -21,9 +21,12 @@ the runner owner. `refuse_socket` sends a bounded HTTP refusal while keeping
 its socket halves inside wsock. `client` takes a connected stream's read and
 write halves. A plain TCP client passes `net.split` of its socket. A `wss://`
 client ([RFC 6455 §3](https://www.rfc-editor.org/rfc/rfc6455#section-3)) passes
-the halves that `tls.connect` returns. `client` uses sixteen
-bytes from host.random for its challenge, requires hirsel.8, rejects extensions,
-and keeps response read-ahead the same way. It returns `Connected` and a client encoder.
+the halves that `tls.connect` returns. `client` runs
+[`websocket.open`](websocket.md#client) for `GET /hirsel` offering only
+hirsel.8, with sixteen bytes from host.random for its challenge, and requires the
+server to select hirsel.8. A 4xx or 5xx answer is `Http(status)`, a head over
+`http1.HEAD_MAX` is `Http(431)`, and any other refused opening is `Http(400)`.
+It keeps response read-ahead the same way. It returns `Connected` and a client encoder.
 
 `Config.origin` applies to socket upgrades, including `server_with_site`.
 An origin refusal sends 403 before 101 and returns `Http(403)` without an

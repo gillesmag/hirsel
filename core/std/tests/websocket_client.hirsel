@@ -1,0 +1,120 @@
+type Peer: send {
+    listener: Listener,
+    clock: Clock,
+    deadline: u64
+}
+
+fn peer(take job: Peer) -> Result[(), String] waits {
+    let Peer(listener: take listener, clock, deadline) = take job
+    let mut listening = take listener
+    let (take stream, _) = result.unwrap(host.accept(mut listening, At(clock, deadline)))
+    let (take read, take write) = net.split(take stream)
+    let mut input = take read
+    let mut output = take write
+    let mut request: Bytes = list.with_capacity(1024)
+    let mut head = http1.head()
+    let mut cursor = http1.cursor()
+    loop {
+        if result.unwrap(host.recv_bounded(mut input, mut request, 1024, At(clock, deadline))) ==
+            0 {
+            return Error("EOF during opening")
+        }
+        match http1.resume(request, mut head, mut cursor) {
+            Complete => break,
+            Partial => {},
+            _ => return Error("invalid opening request"),
+        }
+    }
+    if list.slice(request, head.target.start, head.target.end) != b"/feed?kind=prices" {
+        return Error("opening target changed")
+    }
+    let mut matched = false
+    for i in 0u64 .. head.count {
+        let field = head.fields[i]
+        if http1.equal_ascii(list.slice(request, field.name.start, field.name.end),
+            b"sec-websocket-key") {
+            matched = list.slice(request, field.value.start, field.value.end) ==
+                b"dGhlIHNhbXBsZSBub25jZQ=="
+        }
+    }
+    if !matched {
+        return Error("opening missed the caller's nonce")
+    }
+    let response =
+        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: feed\r\n\r\n\x89\x02ok\x81\x04tick"
+    result.unwrap(http.write_wire(mut output, response, b"", clock, deadline))
+    let expected = b"\x8a\x82\x01\x02\x03\x04ni\x81\x82\x05\x06\x07\x08jm"
+    let mut wire: Bytes = list.with_capacity(32)
+    while list.len(wire) < list.len(expected) {
+        if result.unwrap(host.recv_bounded(mut input, mut wire, list.len(expected) - list.len(wire),
+            At(clock, deadline))) == 0 {
+            return Error("EOF before masked Pong and text")
+        }
+    }
+    if wire != expected {
+        return Error("wrong Pong or text bytes on the wire")
+    }
+    result.unwrap(http.write_wire(mut output, b"\x88\x02\x03\xe8", b"", clock, deadline))
+    list.clear(mut wire)
+    while list.len(wire) < 8 {
+        if result.unwrap(host.recv_bounded(mut input, mut wire, 8 - list.len(wire), At(clock,
+            deadline))) == 0 {
+            return Error("EOF before Close echo")
+        }
+    }
+    if wire != b"\x88\x82\x09\x0a\x0b\x0c\x0a\xe2" {
+        return Error("wrong Close bytes on the wire")
+    }
+    Ok(())
+}
+
+fn opening_ping_and_close(n: Net, c: Clock, tasks: Tasks) -> Result[(), String] waits {
+    let deadline = clock.deadline_after_ms(host.mono_ns(c), 5000)
+    let (take listener, address) = result.unwrap(host.listen(n, net.localhost(0), 1))
+    let job = task.spawn(tasks, bytes 1048576, Peer(listener: take listener, clock: c, deadline),
+        peer)
+    let mut url = string.from("ws://127.0.0.1:")
+    string.push_u64(mut url, int.widen(address.port))
+    string.push(mut url, "/feed?kind=prices")
+    let mut protocols: List[String] = list.new()
+    list.push(mut protocols, "feed")
+    let config = websocket.Config(max_payload: 128, protocols: take protocols, headers: list.new())
+    let random = provide.random_tape(
+        b"the sample nonce\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c")
+    let Ok((take connection, Some(protocol))) = websocket.connect(n, None, c, random, url,
+        take config, deadline) else {
+        return Error("live client did not upgrade with feed")
+    }
+    if protocol != "feed" {
+        return Error("wrong negotiated subprotocol")
+    }
+    let mut session = take connection
+    let Ok(Text(payload)) = websocket.receive(mut session, c, random, deadline) else {
+        return Error("client lost first frame after upgrade")
+    }
+    if payload != b"tick" {
+        return Error("first text changed")
+    }
+    if let Error(_) = websocket.send(mut session, TextFrame, b"ok", c, random, deadline) {
+        return Error("client did not send text")
+    }
+    let Ok(PeerClose(close)) = websocket.receive(mut session, c, random, deadline) else {
+        return Error("client did not deliver Close")
+    }
+    if close != b"\x03\xe8" {
+        return Error("client did not deliver the server's close status")
+    }
+    result.unwrap(task.join(take job))
+}
+
+// WC1. RFC 6455 sections 4.1, 5.3, 5.5 and 7 over a loopback stream. The server
+// coalesces a Ping and a text frame with its 101; the client answers the Ping and
+// sends text under the taped masks 01020304 and 05060708, and echoes the server's
+// Close 1000 under 090a0b0c. The expected wire bytes are masked by hand.
+// expect: run live_opening_ping_and_close(network) = true
+fn live_opening_ping_and_close(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    match opening_ping_and_close(n, c, tasks) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}

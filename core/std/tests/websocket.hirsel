@@ -443,8 +443,12 @@ fn ping_preserves_assembly() -> bool {
 // discarded tail between the handshake and the first frame. Mutant: drop_tail.
 // expect: run upgrade_frame_handoff() = true
 fn upgrade_frame_handoff() -> bool {
+    let mut protocols: List[String] = list.new()
+    list.push(mut protocols, "hirsel.8")
+    let offer = result.unwrap(websocket.offer("example.com", "/hirsel", take protocols, list.new(),
+        b"the sample nonce"))
     let mut input: Bytes = list.new()
-    result.unwrap(websocket.request(mut input, b"example.com", b"the sample nonce", true))
+    list.append(mut input, websocket.request(offer))
     list.append(mut input, unhex("82 83 00 00 00 00 61 62 63"))
     let mut at = match websocket.server(input) {
         Upgraded(end, _) => end,
@@ -628,33 +632,6 @@ fn encode_sink_prefix() -> bool {
     }
     encode_appends(Server, b"abc") && encode_appends(Client, b"abcdefghijklm") && encode_appends(
         Server, wide) && encode_appends(Client, wide)
-}
-
-// The same law for the client request: an invalid host and a request over
-// http1.HEAD_MAX both leave the sink at its entry length.
-// expect: run request_sink_prefix() = true
-fn request_sink_prefix() -> bool {
-    let mut alone: Bytes = list.new()
-    result.unwrap(websocket.request(mut alone, b"example.com", b"the sample nonce", true))
-    let mut out: Bytes = list.new()
-    list.append(mut out, b"prior")
-    result.unwrap(websocket.request(mut out, b"example.com", b"the sample nonce", true))
-    let head = list.len(alone) + 5
-    let appended = list.len(out) == head && list.slice(out, 0, 5) == b"prior" && list.slice(out, 5,
-        head) == alone
-    let mut long: Bytes = list.new()
-    for _ in 0u64 .. http1.HEAD_MAX {
-        list.push(mut long, b'h')
-    }
-    let too_long = match websocket.request(mut out, long, b"the sample nonce", true) {
-        Error(431) => true,
-        _ => false
-    }
-    let bad_host = match websocket.request(mut out, b"a b", b"the sample nonce", true) {
-        Error(400) => true,
-        _ => false
-    }
-    appended && too_long && bad_host && list.len(out) == head
 }
 
 // Match std clock's checked deadline arithmetic, never shorten a requested

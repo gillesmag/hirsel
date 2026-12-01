@@ -10,9 +10,30 @@ fn text_of(n: dns.Name) -> String {
     take out
 }
 
-fn refuses(message: Bytes, expected: dns.DnsError) -> bool {
+// dns.Error carries a NetError, so it has no `==`; codec refusals compare by variant.
+fn codec_variant(e: dns.Error) -> u64 {
+    match e {
+        NameText => 1,
+        Short => 2,
+        TooLarge => 3,
+        Counts => 4,
+        Label => 5,
+        NameLength => 6,
+        Pointer => 7,
+        PointerLimit => 8,
+        RecordLength => 9,
+        Trailing => 10,
+        NotResponse => 11,
+        Question => 12,
+        Host => 13,
+        Opt => 14,
+        _ => 0,
+    }
+}
+
+fn refuses(message: Bytes, expected: dns.Error) -> bool {
     match dns.decode(message) {
-        Error(e) => e == expected,
+        Error(e) => codec_variant(e) != 0 && codec_variant(e) == codec_variant(expected),
         Ok(_) => false,
     }
 }
@@ -106,8 +127,8 @@ fn compression_message() -> Bytes {
 // 8c527904 = 140.82.121.4, 010b = 267.
 // expect: run captured_resolver_answers() = true
 fn captured_resolver_answers() -> bool {
-    let Ok(a) = doh.check(200, Some(b"application/dns-message"), github_capture(), result.unwrap(dns.name(
-        "www.github.com")), A) else {
+    let Ok(a) = doh.check(200, Some(b"application/dns-message"), github_capture(), result.unwrap(
+        dns.name("www.github.com")), A) else {
         return false
     }
     if list.len(a.records) != 2 || a.rcode != NoError || a.authenticated || a.truncated {
@@ -269,16 +290,17 @@ fn flags_and_codes() -> bool {
         b"80", b"09", false, false, Other(9u16)) && only(b"85", b"9f", false, false, Other(15u16))
 }
 
-fn wrote(r: Result[u64, dns.DnsError], n: u64) -> bool {
+fn wrote(r: Result[u64, dns.Error], n: u64) -> bool {
     match r {
         Ok(v) => v == n,
         Error(_) => false,
     }
 }
 
-fn not_host(r: Result[u64, dns.DnsError]) -> bool {
+fn not_host(r: Result[u64, dns.Error]) -> bool {
     match r {
-        Error(e) => e == Host,
+        Error(Host) => true,
+        Error(_) => false,
         Ok(_) => false,
     }
 }
@@ -516,7 +538,8 @@ fn answer_bound_to_question() -> bool {
 
 fn refuses_text(text: String) -> bool {
     match dns.name(text) {
-        Error(e) => e == NameText,
+        Error(NameText) => true,
+        Error(_) => false,
         Ok(_) => false,
     }
 }
@@ -564,9 +587,9 @@ fn name_text_bounds() -> bool {
     string.push(mut dotted, ".")
     let mut long_label = x_text(0, 0, 63)
     string.push(mut long_label, ".com")
-    wire_is(".", unhex(b"00")) && wire_is(long_label, longest) && refuses_text(x_text(1, 64,
-        3)) && wire_is(x_text(3, 63, 61), full) && wire_is(dotted, full) && refuses_text(x_text(3,
-        63, 62)) && refuses_text("a..b") && refuses_text("a\rb") && refuses_text("a\nb") &&
+    wire_is(".", unhex(b"00")) && wire_is(long_label, longest) && refuses_text(x_text(1, 64, 3)) &&
+        wire_is(x_text(3, 63, 61), full) && wire_is(dotted, full) && refuses_text(x_text(3, 63,
+        62)) && refuses_text("a..b") && refuses_text("a\rb") && refuses_text("a\nb") &&
         refuses_text("")
 }
 

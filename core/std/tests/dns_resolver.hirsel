@@ -1,0 +1,266 @@
+// DR4. resolv.conf(5): nameserver order and port 53 are kept, `#` and `;`
+// comments skipped, timeout in seconds; attempts:256 is refused on line 2.
+// expect: run resolver_configuration_preserves_address_order_and_refuses_bad_bounds() = true
+fn resolver_configuration_preserves_address_order_and_refuses_bad_bounds() -> bool {
+    match resolver_configuration_preserves_address_order_and_refuses_bad_bounds_case() {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
+fn resolver_configuration_preserves_address_order_and_refuses_bad_bounds_case() -> Result[(),
+    String] {
+    let parsed = dns.parse_resolv_conf(
+        b"# generated\n nameserver 192.0.2.1\t# local\r\n; skip\nnameserver 2001:db8::53\noptions ndots:2 timeout:4 attempts:3") ?=> |_| "refused valid configuration"
+    let mut servers: List[Addr] = list.new()
+    list.push(mut servers, Addr(ip: V4(192, 0, 2, 1), port: 53))
+    list.push(mut servers, Addr(ip: V6(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0x53), port: 53))
+    if parsed.servers != servers || parsed.attempt_ns != 4000000000 || parsed.attempts != 3 {
+        return Error("address order, default port or retry option changed")
+    }
+    match dns.parse_resolv_conf(b"nameserver 192.0.2.1\noptions attempts:256") {
+        Error(ResolverLine(2)) => Ok(()),
+        _ => Error("should refuse an option that exceeds u8"),
+    }
+}
+
+const RESOLVER: Addr = Addr(ip: V4(192, 0, 2, 53), port: 53)
+
+const OTHER: Addr = Addr(ip: V4(192, 0, 2, 54), port: 53)
+
+const UDP: UdpOptions = UdpOptions(slots: 4, slot_bytes: 1536)
+
+fn answer_body(id: u16, flags: u16, label: u8, address: u32) -> Bytes {
+    let mut out: Bytes = list.new()
+    list.put_word_be(mut out, id)
+    list.put_word_be(mut out, flags)
+    list.append(mut out, b"\x00\x01\x00\x01\x00\x00\x00\x00\x01")
+    list.push(mut out, label)
+    list.append(mut out, b"\x00\x00\x01\x00\x01\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04")
+    list.put_word_be(mut out, address)
+    take out
+}
+
+fn send_one(mut socket: UdpSocket, to: Addr, body: Bytes, until: Until) -> Result[(),
+    NetError] waits {
+    let mut packets: List[UdpTx] = list.with_capacity(1)
+    list.push(mut packets, UdpTx(to: to, at: 0, len: list.len(body), ecn: 0))
+    let _ = host.udp_send(mut socket, body, packets, until)?
+    Ok(())
+}
+
+type UdpPeer: send {
+    net: Net,
+    socket: UdpSocket,
+    clock: Clock,
+    deadline: u64,
+    spoof: bool,
+}
+
+fn udp_peer(take peer: UdpPeer) waits {
+    let UdpPeer(net: n, socket: take owned, clock, deadline, spoof) = take peer
+    let mut server = take owned
+    let until = At(clock, deadline)
+    let mut packets: List[UdpPacket] = list.with_capacity(1)
+    let mut request: Bytes = list.with_capacity(1232)
+    loop {
+        match host.udp_recv(mut server, mut request, mut packets, until) {
+            Ok(1) => (),
+            Error(TimedOut) => return,
+            _ => fail("resolver expected one UDP query"),
+        }
+        let UdpPacket(peer: client, ..) = packets[0]
+        let id: u16 = list.word_be(request, 0)
+        if spoof {
+            let (take foreign_socket, _) = result.unwrap(host.udp_bind(n, OTHER, UDP))
+            let mut other = take foreign_socket
+            result.unwrap(send_one(mut other, client, answer_body(id, 0x8000, 88, 1), until))
+            result.unwrap(send_one(mut server, client, answer_body(id ^ 1, 0x8000, 88, 2), until))
+            result.unwrap(send_one(mut server, client, answer_body(id, 0x8000, 121, 3), until))
+            result.unwrap(send_one(mut server, client, answer_body(id, 0x0000, 88, 4), until))
+            result.unwrap(send_one(mut server, client, answer_body(id, 0x8000, 88, 42), until))
+            return
+        }
+        result.unwrap(send_one(mut server, client, answer_body(id, 0x8000, 88, 42), until))
+        list.clear(mut request)
+        list.clear(mut packets)
+    }
+}
+
+fn verified_answer(answer: dns.Answer) -> bool {
+    if answer.rcode != (NoError : dns.Rcode) {
+        return false
+    }
+    match list.first(answer.records) {
+        Some(row) => match row.data {
+            A(42) => true,
+            _ => false,
+        },
+        None => false,
+    }
+}
+
+fn udp_trial(tasks: Tasks, seed: u64, config: sim.udp.Config, spoof: bool) -> Result[(),
+    String] waits {
+    let (take world, clock) = sim.world.new(seed, 0, 0)
+    let (n, take provider) = sim.udp.start(tasks, config, sim.world.plan(seed), take world, clock,
+        list.new(), 1048576)
+    let (take listen, _) = result.unwrap(host.udp_bind(n, RESOLVER, UDP))
+    let server = task.spawn(tasks, bytes 262144, UdpPeer(net: n, socket: take listen, clock: clock,
+        deadline: 250, spoof: spoof), udp_peer)
+    let mut endpoints: List[Addr] = list.new()
+    list.push(mut endpoints, RESOLVER)
+    let mut cfg = dns.defaults(take endpoints)
+    cfg.attempt_ns = 100
+    cfg.attempts = 3
+    let random = provide.random_tape(b"\x12\x34\x23\x45\x34\x56")
+    let outcome = dns.query(n, random, clock, cfg, result.unwrap(dns.name("x")), A, 250)
+    let finished = host.mono_ns(clock)
+    result.unwrap(task.join(take server))
+    result.unwrap(task.join(take provider))
+    match outcome {
+        Ok(answer) if finished <= 250 && verified_answer(answer) => Ok(()),
+        Error(Exhausted) if !spoof && finished == 250 => Ok(()),
+        _ => Error("wrong DNS answer or completion outside the query deadline"),
+    }
+}
+
+// DR5. RFC 1035 section 7.3: a reply from another address, with another ID,
+// another question or QR clear is ignored; only the fifth datagram is the answer.
+// expect: run udp_ignores_wrong_peer_id_question_and_qr(tasks) = true
+fn udp_ignores_wrong_peer_id_question_and_qr(tasks: Tasks) -> bool waits {
+    match udp_ignores_wrong_peer_id_question_and_qr_case(tasks) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
+fn udp_ignores_wrong_peer_id_question_and_qr_case(tasks: Tasks) -> Result[(), String] waits {
+    udp_trial(tasks, 0, sim.udp.defaults(), true)
+}
+
+// DR6. Under simulated loss, reordering and duplication over seeds 0 to 15 the
+// query answers or ends Exhausted exactly at its 250 ns deadline, never later.
+// expect: run udp_loss_reordering_and_duplicates_preserve_the_deadline(tasks) = true
+fn udp_loss_reordering_and_duplicates_preserve_the_deadline(tasks: Tasks) -> bool waits {
+    match udp_loss_reordering_and_duplicates_preserve_the_deadline_case(tasks) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
+fn udp_loss_reordering_and_duplicates_preserve_the_deadline_case(tasks: Tasks) -> Result[(),
+    String] waits {
+    let mut config = sim.udp.defaults()
+    config.delay_ns = 3
+    config.jitter_ns = 2
+    config.reorder = 500000
+    config.reorder_ns = 6
+    config.duplicate = 500000
+    config.loss = sim.udp.Loss(good_to_bad: 300000, bad_to_good: 500000, good_loss: 400000,
+        bad_loss: 1000000)
+    let mut lost = config
+    lost.loss = sim.udp.Loss(good_to_bad: 0, bad_to_good: 0, good_loss: 1000000, bad_loss: 1000000)
+    udp_trial(tasks, 0, lost, false)?
+    for seed in 0u64 .. 16 {
+        udp_trial(tasks, seed, config, false)?
+    }
+    Ok(())
+}
+
+type TcpProvider: send {
+    served: Served[NetOp],
+    clock: Clock,
+    plan: sim.world.Plan,
+}
+
+fn serve_tcp(take p: TcpProvider) waits {
+    let TcpProvider(served: take served, clock, plan: take source_plan) = take p
+    let mut schedule = take source_plan
+    let net = sim.net.new(sim.net.Config(queue_bytes: 16, fragment_bytes: 1, latency_ns: 0))
+    let _ = sim.net.serve(net, mut schedule, clock, take served)
+}
+
+fn drive_world(take initial: sim.world.World) waits {
+    let mut world = take initial
+    sim.world.run(mut world)
+}
+
+fn tcp_peer(take listener: Listener) -> Result[(), String] waits {
+    let mut l = take listener
+    for sample in 0u64 .. 3 {
+        let (take s, _) = result.unwrap(host.accept(mut l, Never))
+        let (take input, take output) = net.split(take s)
+        let mut r = take input
+        let mut w = take output
+        let mut request: Bytes = list.with_capacity(5)
+        while list.len(request) < 5 {
+            if result.unwrap(host.recv_bounded(mut r, mut request, 5 - list.len(request), Never)) ==
+                0 {
+                return Error("client closed before sending a complete frame")
+            }
+        }
+        if request != b"\x00\x03abc" {
+            return Error("wrong TCP frame or prefix")
+        }
+        let response: Bytes = match sample {
+            0 => b"\x00\x03xyz",
+            1 => b"\x00\x00",
+            _ => b"\x00\x05",
+        }
+        let mut at: u64 = 0
+        while at < list.len(response) {
+            at += result.unwrap(host.send_pair(mut w, list.slice(response, at, list.len(response)),
+                b"", Never))
+        }
+    }
+    Ok(())
+}
+
+// DR7. RFC 1035 section 4.2.2 two-byte length prefix: a reply split into
+// one-byte fragments reads whole; a zero length and a length past the spare
+// capacity are FrameLength.
+// expect: run tcp_frames_cross_every_byte_boundary_and_refuse_invalid_lengths(tasks) = true
+fn tcp_frames_cross_every_byte_boundary_and_refuse_invalid_lengths(tasks: Tasks) -> bool waits {
+    match tcp_frames_cross_every_byte_boundary_and_refuse_invalid_lengths_case(tasks) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
+fn tcp_frames_cross_every_byte_boundary_and_refuse_invalid_lengths_case(tasks: Tasks) -> Result[(),
+    String] waits {
+    let (take initial, clock) = sim.world.new(0, 0, 0)
+    let mut world = take initial
+    let schedule = sim.world.detach(mut world)
+    let timer = task.spawn(tasks, bytes 65536, take world, drive_world)
+    let (network, take served) = provide.net(bytes 4096)
+    let provider = task.spawn(tasks, bytes 4194304, TcpProvider(served: take served, clock: clock,
+        plan: take schedule), serve_tcp)
+    let (take listener, addr) = result.unwrap(host.listen(network, RESOLVER, 1))
+    let server = task.spawn(tasks, bytes 262144, take listener, tcp_peer)
+    let mut reply: Bytes = list.with_capacity(4)
+    let first = dns.exchange_tcp(network, addr, b"abc", mut reply, At(clock, 100))
+    let correct = match first {
+        Ok(3) => reply == b"xyz",
+        _ => false
+    }
+    let mut refusals = true
+    for _ in 0u64 .. 2 {
+        list.clear(mut reply)
+        match dns.exchange_tcp(network, addr, b"abc", mut reply, At(clock, 100)) {
+            Error(FrameLength) => (),
+            _ => {
+                refusals = false
+            },
+        }
+    }
+    result.unwrap(task.join(take server))?
+    result.unwrap(task.join(take provider))
+    result.unwrap(task.join(take timer))
+    if correct && refusals {
+        Ok(())
+    } else {
+        Error("TCP frame length or fragmentation")
+    }
+}

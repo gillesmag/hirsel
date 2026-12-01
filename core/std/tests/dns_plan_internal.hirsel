@@ -1,0 +1,106 @@
+// test-of: std.dns
+// test-reason: DR1 to DR3 drive the private retry plan directly; DR4 to DR7 are in dns_resolver.hirsel.
+fn example_plan() -> Plan {
+    let mut servers: List[Addr] = list.new()
+    list.push(mut servers, Addr(ip: V4(192, 0, 2, 1), port: 53))
+    list.push(mut servers, Addr(ip: V4(192, 0, 2, 2), port: 53))
+    let cfg = defaults(take servers)
+    let mut state = plan(result.unwrap(name("example")), A, cfg)
+    plan_set_id(mut state, 0x1234)
+    take state
+}
+
+fn reply_event(flags: u16) -> PlanEvent {
+    let mut body: Bytes = list.new()
+    list.put_word_be(mut body, 0x1234u16)
+    list.put_word_be(mut body, flags)
+    list.append(mut body, b"\x00\x01\x00\x00\x00\x00\x00\x00\x07EXAMPLE\x00\x00\x01\x00\x01")
+    Reply(take body)
+}
+
+// DR1. RFC 1035 section 4.2.1: a TC answer retries the same server over TCP;
+// SERVFAIL (RFC 1035 section 4.1.1 rcode 2) moves to the next server; NXDOMAIN is
+// an answer.
+// expect: run tc_stays_on_resolver_and_servfail_moves_to_next() = true
+fn tc_stays_on_resolver_and_servfail_moves_to_next() -> bool {
+    match tc_stays_on_resolver_and_servfail_moves_to_next_case() {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
+fn tc_stays_on_resolver_and_servfail_moves_to_next_case() -> Result[(), String] {
+    let (take s0, take start) = plan_next(example_plan(), Start)
+    if let SendUdp(server: 0) = start {} else {
+        return Error("first resolver")
+    }
+    let (take s1, take tc) = plan_next(take s0, reply_event(0x8200))
+    if let SendTcp(server: 0) = tc {} else {
+        return Error("TC should keep the resolver")
+    }
+    let (take s2, take servfail) = plan_next(take s1, reply_event(0x8002))
+    if let SendUdp(server: 1) = servfail {} else {
+        return Error("SERVFAIL should skip retries")
+    }
+    let (_, take nxdomain) = plan_next(take s2, reply_event(0x8003))
+    match nxdomain {
+        Done(answer) if answer.rcode == (NxDomain : Rcode) => Ok(()),
+        _ => Error("NXDOMAIN must be returned to the caller"),
+    }
+}
+
+// DR2. resolv.conf(5) attempts: each server gets `attempts` timed-out tries in
+// order, then the plan fails with Exhausted.
+// expect: run timeouts_try_each_resolver_twice() = true
+fn timeouts_try_each_resolver_twice() -> bool {
+    match timeouts_try_each_resolver_twice_case() {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
+fn timeouts_try_each_resolver_twice_case() -> Result[(), String] {
+    let (take s0, _) = plan_next(example_plan(), Start)
+    let (take s1, take a1) = plan_next(take s0, AttemptTimeout)
+    if let SendUdp(server: 0) = a1 {} else {
+        return Error("retry first resolver")
+    }
+    let (take s2, take a2) = plan_next(take s1, AttemptTimeout)
+    if let SendUdp(server: 1) = a2 {} else {
+        return Error("rotate to second resolver")
+    }
+    let (take s3, take a3) = plan_next(take s2, AttemptTimeout)
+    if let SendUdp(server: 1) = a3 {} else {
+        return Error("retry second resolver")
+    }
+    match plan_next(take s3, AttemptTimeout) {
+        (_, Fail(Exhausted)) => Ok(()),
+        _ => Error("attempt budget should be exhausted"),
+    }
+}
+
+// DR3. A CNAME chain longer than cname_chain_max is CnameLimit. Hand-built
+// response: x CNAME y, y A 192.0.2.1, under a zero alias budget.
+// expect: run cname_chain_limit_refuses_the_matching_alias() = true
+fn cname_chain_limit_refuses_the_matching_alias() -> bool {
+    match cname_chain_limit_refuses_the_matching_alias_case() {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
+fn cname_chain_limit_refuses_the_matching_alias_case() -> Result[(), String] {
+    let mut servers: List[Addr] = list.new()
+    list.push(mut servers, Addr(ip: V4(192, 0, 2, 1), port: 53))
+    let mut config = defaults(take servers)
+    config.cname_chain_max = 0
+    let (take start, _) = plan_next(plan(result.unwrap(name("x")), A, config), Start)
+    // x IN CNAME y, then y IN A 192.0.2.1.
+    let mut response: Bytes = list.new()
+    assert(hex.decode(mut response,
+        b"00008000000100020000000001780000010001c00c000500010000003c0003017900017900000100010000003c0004c0000201"))
+    match plan_next(take start, Reply(take response)) {
+        (_, Fail(CnameLimit)) => Ok(()),
+        _ => Error("accepted a CNAME with a zero alias budget"),
+    }
+}

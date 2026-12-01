@@ -22,11 +22,18 @@ fn status(b: Bytes) -> u16 {
     }
 }
 
-fn client_status(b: Bytes, offered: bool) -> u16 {
-    match websocket.client(b, challenge(), offered) {
+fn sample_offer(take protocols: List[String]) -> websocket.Offer {
+    result.unwrap(websocket.offer("example.com", "/hirsel", take protocols, list.new(),
+        b"the sample nonce"))
+}
+
+fn client_status(b: Bytes) -> u16 {
+    let mut o = sample_offer(list.new())
+    match websocket.response(mut o, b) {
         Pending => 0,
-        Ready(_, _) => 101,
-        Failed(s) => s
+        Accepted(_, _) => 101,
+        Refused(HttpStatus(s)) => s,
+        Refused(_) => 400
     }
 }
 
@@ -113,64 +120,146 @@ fn upgrade_tail_kept() -> bool {
 }
 
 // httparse a0fa552e src/lib.rs:1705, the response 101 vector's tab reason.
-// RFC 6455 client checks, F18; a 503 refusal reports 503, as a dialed one does (RUNNER-SPEC §14.11). Mutants: status_only, skip_accept, unsolicited_protocol.
+// RFC 6455 section 4.1 client checks, F18. Any status other than 101 is reported
+// as sent, so a full place's 503 refusal reads as 503 (RUNNER-SPEC section 14.11).
+// Mutants: status_only, skip_accept.
 // expect: run client_checks() = true
 fn client_checks() -> bool {
-    client_status(response_bytes(), false) == 101 && client_status(
-        b"HTTP/1.1 101 Switching Protocols\t\r\nUpgrade: WebSocket\r\nConnection: keep-alive, upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n",
-        false) == 101 && client_status(
-        b"HTTP/1.1 101 Switching Protocols\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n",
-        false) == 400 && client_status(
-        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: upgrade\r\nSec-WebSocket-Accept: wrong\r\n\r\n",
-        false) == 400 && client_status(
-        b"HTTP/1.1 200 OK\r\nUpgrade: websocket\r\nConnection: upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n",
-        false) == 400 && client_status(
-        b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
-        false) == 503
+    client_status(response_bytes()) == 101 && client_status(
+        b"HTTP/1.1 101 Switching Protocols\t\r\nUpgrade: WebSocket\r\nConnection: keep-alive, upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n") ==
+        101 && client_status(
+        b"HTTP/1.1 101 Switching Protocols\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n") ==
+        400 && client_status(
+        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: upgrade\r\nSec-WebSocket-Accept: wrong\r\n\r\n") ==
+        400 && client_status(
+        b"HTTP/1.1 200 OK\r\nUpgrade: websocket\r\nConnection: upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n") ==
+        200 && client_status(
+        b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n") ==
+        503
 }
 
-// RFC 6455 section 4.1: an offer may be declined. The runner requires its
-// protocol through its own configuration, not through the generic machine.
-// Mutants: allow_unsolicited_extension, require_offered_protocol.
-// expect: run client_negotiation_tail() = true
-fn client_negotiation_tail() -> bool {
-    let mut b = response_bytes()
+fn protocol_list(first: String, second: Option[String]) -> List[String] {
+    let mut out: List[String] = list.with_capacity(2)
+    list.push(mut out, string.from(first))
+    if let Some(name) = second {
+        list.push(mut out, string.from(name))
+    }
+    take out
+}
+
+fn opening(take protocols: List[String]) -> websocket.Offer {
+    let endpoint = result.unwrap(websocket.endpoint("ws://example.com/chat?feed=a%20b"))
+    let mut headers: List[websocket.Header] = list.new()
+    list.push(mut headers, websocket.Header(name: "X-Feed", value: b"news"))
+    result.unwrap(websocket.offer(endpoint.authority, endpoint.target, take protocols, headers,
+        b"the sample nonce"))
+}
+
+fn ok_head() -> Bytes {
+    b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: WebSocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n"
+}
+
+fn response_with(suffix: Bytes) -> Bytes {
+    let mut b = ok_head()
+    list.append(mut b, suffix)
+    list.append(mut b, b"\r\n")
+    take b
+}
+
+// RFC 6455 sections 1.3 and 4.1. The expected request, nonce encoding and
+// challenge come from the opening example; the last two bytes are a Ping, read
+// from the returned offset. Every proper prefix of the head is Pending.
+// expect: run rfc_opening_and_read_ahead() = true
+fn rfc_opening_and_read_ahead() -> bool {
+    let mut o = opening(protocol_list("chat", Some("feed")))
+    if websocket.request(o) !=
+        b"GET /chat?feed=a%20b HTTP/1.1\r\nHost: example.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: chat, feed\r\nX-Feed: news\r\n\r\n" {
+        return false
+    }
+    let mut b = response_with(b"Sec-WebSocket-Protocol: feed\r\n")
     let end = list.len(b)
-    list.append(mut b, b"\x82\x00")
-    let tail = match websocket.client(b, challenge(), false) {
-        Ready(at, false) => at == end && list.len(b) - at == 2,
-        _ => false
+    list.append(mut b, b"\x89\x00")
+    for at in 0u64 .. end {
+        let Pending = websocket.response(mut o, list.slice(b, 0, at)) else {
+            return false
+        }
     }
-    let mut protocol_response: Bytes = list.new()
-    let response = response_bytes()
-    list.append(mut protocol_response, list.slice(response, 0, list.len(response) - 2))
-    list.append(mut protocol_response, b"Sec-WebSocket-Protocol: hirsel.8\r\n\r\n")
-    let offered = match websocket.client(protocol_response, challenge(), true) {
-        Ready(_, selected) => selected,
-        _ => false
+    let Accepted(offset, Some(selected)) = websocket.response(mut o, b) else {
+        return false
     }
-    let declined = match websocket.client(response_bytes(), challenge(), true) {
-        Ready(_, selected) => !selected,
-        _ => false
+    let mut consumed = offset
+    let mut d = websocket.decoder(Client, 256)
+    let Ping(control) = websocket.next(mut d, b, mut consumed) else {
+        return false
     }
-    let mut extension: Bytes = list.new()
-    list.append(mut extension, list.slice(response, 0, list.len(response) - 2))
-    list.append(mut extension, b"Sec-WebSocket-Extensions: permessage-deflate\r\n\r\n")
-    tail && offered && declined && client_status(protocol_response, false) == 400 && client_status(
-        extension, true) == 400
+    selected == "feed" && offset == end && control.len == 0 && consumed == list.len(b)
 }
 
-// Mutant: wrong_client_nonce, inject_host.
-// expect: run client_request_vector() = true
-fn client_request_vector() -> bool {
-    let mut out: Bytes = list.new()
-    let r = websocket.request(mut out, b"server.example.com", b"the sample nonce", false)
-    let expected =
-        b"GET /hirsel HTTP/1.1\r\nHost: server.example.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
-    match r {
-        Ok(()) => out == expected,
-        _ => false
+// RFC 6455 section 4.1, the client's steps 2 to 6 on the response. Protocol
+// tokens are case-sensitive, no extension is offered, and a server may decline
+// to select a protocol. Connection and Upgrade are comma-separated lists.
+// expect: run refuses_unoffered_or_invalid_response() = true
+fn refuses_unoffered_or_invalid_response() -> bool {
+    let mut o = opening(protocol_list("chat", None))
+    let Refused(UnexpectedProtocol) = websocket.response(mut o, response_with(
+        b"Sec-WebSocket-Protocol: Chat\r\n")) else {
+        return false
     }
+    o = opening(list.new())
+    let Refused(UnexpectedProtocol) = websocket.response(mut o, response_with(
+        b"Sec-WebSocket-Protocol: chat\r\n")) else {
+        return false
+    }
+    o = opening(list.new())
+    let Refused(UnexpectedExtension(value)) = websocket.response(mut o, response_with(
+        b"Sec-WebSocket-Extensions: permessage-deflate\r\n")) else {
+        return false
+    }
+    if value != b"permessage-deflate" {
+        return false
+    }
+    o = opening(list.new())
+    let Refused(HttpStatus(403)) = websocket.response(mut o,
+        b"HTTP/1.1 403 Forbidden\r\n\r\n") else {
+        return false
+    }
+    o = opening(list.new())
+    let Refused(BadResponse) = websocket.response(mut o,
+        b"HTTP/1.1 101 Switching Protocols\r\nConnection: close Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n") else {
+        return false
+    }
+    o = opening(list.new())
+    let Refused(BadResponse) = websocket.response(mut o,
+        b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: h2 websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n") else {
+        return false
+    }
+    o = opening(protocol_list("chat", None))
+    let Accepted(_, None) = websocket.response(mut o, response_with(b"")) else {
+        return false
+    }
+    true
+}
+
+// std.http1's public bounds: 64 response fields and 32,768 head bytes.
+// expect: run refuses_unbounded_opening_head() = true
+fn refuses_unbounded_opening_head() -> bool {
+    let mut o = opening(list.new())
+    let mut b = ok_head()
+    for _ in 0u64 .. 62u64 {
+        list.append(mut b, b"X: Y\r\n")
+    }
+    list.append(mut b, b"\r\n")
+    let Refused(HeadTooLarge) = websocket.response(mut o, b) else {
+        return false
+    }
+    o = opening(list.new())
+    b = ok_head()
+    list.append(mut b, b"X: ")
+    list.fill(mut b, 32768, b'y')
+    let Refused(HeadTooLarge) = websocket.response(mut o, b) else {
+        return false
+    }
+    true
 }
 
 // Exact limit and one byte over, with arbitrary read-ahead excluded.
@@ -208,16 +297,14 @@ fn head_bounds() -> bool {
 // expect: run client_missing_connection() = 400
 fn client_missing_connection() -> u16 {
     client_status(
-        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n",
-        false)
+        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n")
 }
 
 // Mutant: status_only_check.
 // expect: run client_wrong_accept() = 400
 fn client_wrong_accept() -> u16 {
     client_status(
-        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: wrong\r\n\r\n",
-        false)
+        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: wrong\r\n\r\n")
 }
 
 fn ingress_request(extra: String) -> Bytes {
@@ -688,7 +775,7 @@ fn wss_client(take job: WssClient) -> Result[Bytes, wsock.Error] waits {
 pub fn websocket_over_tls(n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit] waits {
     let v = provide.random(6455)
     let mut ca_public: Bytes = list.with_capacity(65)
-    let ca_key = result.unwrap(secret.p256_key(v, "sign(p256)", mut ca_public))
+    let ca_key = result.unwrap(secret.sign_key(P256, v, "sign(p256)", mut ca_public))
     let issuer = x509_build.Issuer(key: take ca_key, public: take ca_public,
         common_name: string.from("wss law CA"))
     let mut ca: Bytes = list.new()
@@ -697,7 +784,7 @@ pub fn websocket_over_tls(n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit] wa
     let mut roots: Bytes = list.new()
     result.unwrap(pem.write(mut roots, Certificate, ca, 65536))
     let mut public: Bytes = list.with_capacity(65)
-    let key = result.unwrap(secret.p256_key(v, "tls_serve sign(p256)", mut public))
+    let key = result.unwrap(secret.sign_key(P256, v, "tls_serve sign(p256)", mut public))
     let mut sans: List[x509_build.San] = list.new()
     list.push(mut sans, Dns(string.from("ws.test")))
     let mut leaf: Bytes = list.new()

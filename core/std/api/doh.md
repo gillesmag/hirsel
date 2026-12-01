@@ -8,7 +8,7 @@ fetch, and returns the [`std.dns`](dns.md) answer.
 
 ```
 pub type DohError: send = Resolver | Fetch(http_client.FetchError) | Status(u16)
-    | ContentType | TooLarge | Dns(dns.DnsError) | Mismatch
+    | ContentType | TooLarge | Dns(dns.Error) | Mismatch
 pub const MAX_RESPONSE: u64 = 65535
 pub fn request_url(resolver: String, n: dns.Name, kind: dns.RrType, mut out: String) -> Result[u64, DohError]
 pub fn check(status: u16, content_type: Option[Bytes], body: Bytes, n: dns.Name, kind: dns.RrType) -> Result[dns.Answer, DohError]
