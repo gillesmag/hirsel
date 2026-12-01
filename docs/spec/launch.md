@@ -3060,7 +3060,9 @@ Front has no direct-port route to a Place.
 A key is 1 to 128 bytes of ASCII letters, digits, `-`, `.`, `_` and `~`. The Front
 treats it as opaque. The launcher sends a group's name as its key when the name has
 that form, and an empty key otherwise: such a group serves its own listener and is not
-reachable by key. An attached group registers its key once its Place has published its
+reachable by key. A built-in Place of the host (`certs@1`) is attached under its own
+name. `@` is outside the key alphabet, so no request path names it, and only the
+ingress's own dial reaches it ("The edge feed" below). An attached group registers its key once its Place has published its
 routes. The registration ends when the group is withdrawn or ends. A later registration
 under the same key replaces the earlier one, and the end of the earlier group then
 changes nothing.
@@ -3569,9 +3571,11 @@ as a stream with a PROXY v2 header), and the ACME challenge that proves each nam
 Place's resolved [`place.turn.lifetime_max_s`](../operator-settings.md#place-turn-lifetime-max-s)
 in seconds, so the route is visibly a TURN allocation owner rather than an unknown stream.
 A group serves either HTTP or one stream protocol on its listener, never both. The host's
-routing table carries `front`. The ingress routes from that table, and `certs@1` derives
-its `names` table from it in the catalog transaction that writes the row, so no file is
-generated for another program and no group sees another's names. *Reversible:* the field
+routing table carries `front`. The ingress receives that table over the edge feed (below),
+and `certs@1` derives its `names` table from it in the catalog transaction that writes the
+row, so no file is generated for another program and no group sees another's names. An
+`Http` front is refused `InvalidName` on a group whose name is not a Place key ("Place
+routes" above), because the ingress reaches the group by that key. *Reversible:* the field
 is catalog data.
 
 ### Routing by SNI
@@ -3582,12 +3586,122 @@ is catalog data.
   alone, which marks a validation and never a client.
 - A name is a DNS name or a wildcard `*.<name>`. A wildcard matches exactly one leftmost
   label (RFC 6125 §6.4.3), and an exact name wins over a wildcard that also matches.
+  At most one wildcard covers a name, because the label it replaces is the leftmost one.
+  The order is therefore total: the exact name, else the one wildcard, else the
+  connection is declined.
+- A wildcard is one `front` name of one group, written and checked as any other name.
+  Two groups cannot hold the same wildcard (`NameTaken`). A group may hold an exact name
+  that another group's wildcard covers, and that name is then the exact group's alone.
+- The route and the certificate are each picked by this order, separately. A name whose
+  exact certificate is not yet issued completes its handshake with a wildcard certificate
+  that covers it, and still routes to the exact name's group.
 - A ClientHello with no SNI, or with a name not in the table, never reaches a stream
   listener or a route. The ingress declines it with `unrecognized_name`.
 - An HTTPS name and a stream name cannot be the same name, because without ALPN nothing tells
   the two apart. A place that serves both uses two names, for example `turn.example.org` and
   `example.org`. *Reversible:* an ALPN split for a protocol whose clients do send ALPN can be
   added as a second key later.
+
+### Wildcard names and the default group
+
+The group that holds a wildcard name with an `Http` forward is the **default group** of
+every name the wildcard covers. No other field declares it. The ingress reads nothing
+from the label the wildcard matched, and no rule ties a label to a Place key.
+
+An `Http` connection belongs to the Front route table and to no group's process. The
+ingress serves each of its exchanges by the request target:
+
+| target | served by |
+|---|---|
+| `/place/<key>/…` | the registrant of `<key>`, resolved through the Front directory ("Place routes" above), whether or not the default group is attached |
+| every other target | the default group, as its own listener serves it |
+
+Both are exchanges on the one origin of the name the client dialed, so a page served by
+the default group opens a WebSocket or fetches a blob under `/place/<key>/…` with no
+cross-origin request. Each exchange travels from the ingress to its registrant's Place
+stream. The default group's process relays no byte of a `/place/<key>/…` exchange and is
+not started by one.
+
+A target for a default group with no attached serving child is resolved as a key with no
+live registration is: the ingress asks the host, a cold group is woken, and the answers
+are those of the "Place routes" table. An exact name follows the same rules; a wildcard
+changes only which names reach the group.
+
+A `Stream` or `Turn` wildcard relays every covered name to the group's stream listener.
+
+### The edge feed
+
+The ingress holds no durable state. Everything it routes and serves by arrives over two
+legs, each from the process that owns the data:
+
+| leg | data | source | carrier |
+|---|---|---|---|
+| routes | the name to group table | the catalog host's routing table | a launcher relay on the ingress control stream |
+| rows | certificate rows and challenge rows | `certs@1` | one Wire session that the ingress dials through its own Front directory |
+
+**Routes.** After every `Inventory`, and after every catalog commit that changes the
+routing table, the catalog host sends the launcher the whole table: for each group with a
+`front`, its names and one of `Http(key)`, `Stream(listen, idle_ns)` or
+`Turn(listen, lifetime_s)`. The launcher keeps the latest table and a serial that it
+raises for each one, and orders `Routes(4, serial, table)` on the control stream: to a
+started ingress after its challenge and before any `Attach`, and to a running ingress at
+each new table. The ingress replaces its routes with a table whose serial is above the
+one it holds and drops any other. The record carries the whole table and is never a
+difference, so a lost or repeated record needs no repair beyond the next one. A table's
+encoding is at most 262,144 bytes; a `front` write that would pass that is refused
+`TableFull`.
+
+A connection keeps the route it was accepted under. A name that leaves the table is
+declined from the next ClientHello.
+
+The grant is the control stream itself: only the launcher holds its other end, and the
+ingress has proven itself to the launcher by the challenge ("Ingress rights" above). The
+catalog host reaches the ingress in no other way and still proxies no byte.
+
+**Rows.** The ingress opens one Wire session to `certs@1` by a local dial through its
+Front directory, under the name `certs@1`, and subscribes to the one query `edge`
+([CERT-5](certs.md#cert-5-the-ingress-installs-by-proof)). Each answer holds every
+certificate row and every pending challenge row of one snapshot. The ingress installs
+each row it has not proven yet, removes the served names the answer no longer holds, and
+registers and clears challenge routes to match.
+
+**Recovery.** Each leg recovers by sending its whole state again, and neither waits for
+the other.
+
+| event | routes | rows |
+|---|---|---|
+| the ingress starts | the launcher sends the table it keeps | the ingress dials `certs@1` and reads the first answer |
+| the catalog host restarts | the ingress keeps its table; the host sends the table again after `Inventory` | unchanged |
+| the launcher restarts | the ingress ends with its control session and starts again | as for an ingress start |
+| `certs@1` moves, loses its holder, or its serving child ends | unchanged | the session ends; the ingress keeps its installed set and dials again, at once and then after 250 ms doubling to 8 s. The directory resolves the name to a local reader, else to the holder on this host or on a peer link |
+
+A started ingress accepts on 443 and 80 once it holds a routes table and has installed
+the rows of a first `edge` answer. Until then connections wait in the launcher-held
+backlogs. An ingress restart needs the catalog host for neither leg.
+
+Why two legs and not one subscription from the catalog host:
+
+- **Each fact has one owner.** Routes are facts of this host's catalog, and exist for a
+  cold group. Rows are facts of `certs@1`, the same on every host of a Fleet. A single
+  feed would make one owner relay the other's data.
+- **The catalog host serves no Wire and holds no Place stream.** It speaks to the
+  launcher alone. The relay adds one request and one record to links that exist; a Wire
+  client to the catalog host would add a serving surface to it.
+- **Rows through the catalog host would put it in the certificate path.** Its restart
+  would then delay an install, and a host could not rebuild its set while the catalog
+  host is down.
+- **Not taken:** certificate rows on the control stream. The launcher would copy every
+  chain, and the Front directory already finds `certs@1` wherever it serves.
+
+*Reversible:* both legs are private to a host and change with one release of the
+platform host image.
+
+**The edge KEK.** The launcher reads each source that `host.edge.kek` lists at every
+ingress start and passes the generations through that child's descriptor table with its
+other rights. The runtime reads them into `Secret`s with use `wrap` and closes the
+descriptor before any guest code runs, so they are opaque entry grants
+([FLT-9](fleet.md#flt-9-the-edge-place-certs1-and-the-edge-kek)). A running ingress takes
+no new generation.
 
 ### Certificates
 
@@ -3607,8 +3721,9 @@ the handshake signature. An established connection holds its own traffic keys. A
 in flight holds its own `secret.share` and the chain it read. Publishing a set touches
 neither, and the ingress is never restarted for a certificate.
 
-**Start.** A started ingress builds its certificate set from the certificate rows before
-it accepts on 443. Until then the connections wait in the launcher-held backlog.
+**Start.** A started ingress builds its certificate set from the first answer of the edge
+feed's rows leg before it accepts on 443 ("The edge feed" above). Until then the
+connections wait in the launcher-held backlog.
 
 ### What the program sees
 
@@ -3707,6 +3822,7 @@ unchanged: the header waits in the launcher-held backlog with the connection, an
 | **U6** (turn.md) | — | `proxy.step`, the sans-IO decoder: signature, version and command, family, length, TLV tiling, `TooLong` |
 | **H1-a** stream accept | U6 | `proxy.config`, `proxy.accept`: the trust check before reading, exact reads, deadline from `accepted_ns`, drop on refusal; std API page |
 | **A1** `alpn_offers` | — | the accessor of [TLS-9](tls.md#tls-9-server-handshake) in core and the TLS provider, with its recording |
+| **A8** edge feed | A4, [A9](certs.md#build-slices) | the routes relay (`Routes`, the launcher's kept table, the catalog host's send after `Inventory` and after a commit), the `edge` query and the ingress's session to `certs@1`, the KEK generations at ingress start, wildcard `front` names in the catalog, and `Http` connections served from the Front route table with a default group |
 | **A4** ingress TLS | A1, [`certs@1`](certs.md#build-slices) | the shared 443 and 80 listeners, hello and SNI routing, the certificate set on `Latest`, prove-then-publish, the challenge answerers, and the stream relay with its PROXY v2 header. It deletes what the ingress supersedes: the external front configurations under `deploy/wire` and `deploy/ingress`, their container check, and the generator that wrote a front's configuration from the catalog |
 
 ### Laws
@@ -3732,5 +3848,31 @@ unchanged: the header waits in the launcher-held backlog with the connection, an
   direct connection to the stream listener from a non-loopback address is closed. Closing
   `s_client` ends the program's stream. *Oracle:* OpenSSL's own client and the kernel's
   view of its socket, not Hirsel's decoder.
-- **`edge_handshake_never_gaps`** and the other certificate laws are in
-  [Certs](certs.md#laws).
+- **`edge_feed_follows_catalog`** (A8, cases of `tools/tests/ingress_front.py` beside
+  `tls_front_stream`, on a launcher, a catalog host and an ingress as started in
+  production). It catches an ingress that is never told a route, keeps a route whose row
+  is gone, applies an older table over a newer one, or comes back from a restart with no
+  routes. A `front` row written through the operator socket makes `openssl s_client
+  -servername` for its name reach that group's listener, with no step on the ingress.
+  Removing the row ends the next hello with `unrecognized_name`. After the ingress is
+  killed, with the catalog host stopped, the same names reach the same listeners once the
+  launcher has started it again. *Oracle:* OpenSSL's client and which listener's socket
+  the kernel connected.
+- **`wildcard_default_group`** (A8). It catches a wildcard that matches two labels or
+  none, a wildcard that beats an exact name, a `/place/<key>/` exchange that waits on or
+  wakes the default group, and a non-Place target that reaches a Place. The match table
+  joins `core/programs/runner/runner-front-route-law.hirsel`: for `*.w.test` held by one
+  group and `x.w.test` by another, `a.w.test` gives the first, `x.w.test` the second, and
+  `w.test` and `a.b.w.test` give none. *Oracle:* RFC 6125 §6.4.3, by hand. The served case
+  joins `tools/tests/ingress_front.py`: with the default group cold, `-servername
+  a.w.test` and a request for `/place/<key>/…` is answered by the Place registered under
+  the key while the default group's listener receives no connection, and a request for
+  `/` on the same name is answered by the default group. *Oracle:* each program's own
+  response body and the launcher's `Arrived` events.
+- The catalog cases of wildcard names (a wildcard accepted with `Dns01`, the same
+  wildcard refused `NameTaken` in a second group, an exact name under another group's
+  wildcard accepted) join the `front` cases of
+  `core/programs/platform/platform_front_laws.hirsel`. *Oracle:* the rules of "Routing by
+  SNI" above.
+- **`edge_handshake_never_gaps`**, **`edge_rows_reach_set`** and the other certificate
+  laws are in [Certs](certs.md#laws).

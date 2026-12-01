@@ -232,8 +232,14 @@ authorisation settles, and it joins the route events of the Front's class-wide r
 
 ### CERT-5: The ingress installs by proof
 
-Each ingress subscribes to the `certs` and `challenges` rows. `certs@1` grants those
-queries to the ingress and to no group (FLT-9). When a `certs` row arrives the ingress
+Each ingress holds one Wire session to `certs@1` and one subscription on it, to the
+query `edge` ([Launch H1](launch.md#the-edge-feed)). An answer is every `certs` row and
+every `challenges` row of one snapshot, so a certificate and the challenge that preceded
+it never come from two states. `certs@1` answers `edge` to a session whose peer is
+`Local`, which only the ingress's own dial through its Front directory carries, and to a
+pinned peer link of an enrolled host (FLT-9). It answers no session that arrived from a
+network client, and no group is granted it. The ingress removes a served name that an
+answer no longer holds. When a `certs` row arrives that it has not proven, the ingress
 proves it under [TLS-10](tls.md#tls-10-rotation):
 
 1. It unwraps `key_wrap` under the edge KEK of the row's `kek_gen`.
@@ -259,6 +265,9 @@ issuance beside the key of another.
   ingress. It is an entry grant on each host
   ([FLT-9](fleet.md#flt-9-the-edge-place-certs1-and-the-edge-kek)), which makes it
   opaque, as wrapping an opaque key requires. Every blob's row carries `kek_gen`.
+  `certs@1`'s serving child takes it as any Execution takes an entry grant. The ingress
+  takes it from the launcher, which reads the sources of `host.edge.kek` at every
+  ingress start ([Launch H1](launch.md#the-edge-feed)).
 - **The wrapping generation is a row.** `kek.gen` names the generation that wraps every
   new key. The first issuance writes the holder's newest generation there. After that
   only a rewrap changes it, so a holder that has taken a newer generation at its start
@@ -293,7 +302,8 @@ issuance beside the key of another.
 | a certificate passes `not_after` unrenewed | it stays installed and is served, and its state is `Expired` |
 | a new name, before its first issuance | `unrecognized_name`. A renewal never interrupts service; a first issue takes as long as the CA takes |
 | the KEK on a host is wrong or missing | every proof fails there, nothing installs, and the host reports it. Other hosts are unaffected |
-| the ingress restarts | it rebuilds the set from the certificate rows before it accepts on 443 |
+| the ingress restarts | it rebuilds the set from the first `edge` answer before it accepts on 443 |
+| the ingress's session to `certs@1` ends | the installed set stays. The ingress dials again through its Front directory and compares the next answer with the set |
 | a validation reaches a host without the row | the ingress asks the holder once; with no answer it declines, and the failure is counted |
 
 In a Fleet, each host reads `certs@1`'s rows from a follower of its bucket, which needs
@@ -349,6 +359,37 @@ A `Doubt` CA request is resolved by CERT-2's lookup for its step.
 A DNS request's `Unsent` is `DnsError.Unreached`, and its `Doubt` is
 `DnsError.Unanswered`.
 
+### CERT-9: The host starts `certs@1`
+
+`certs@1` is linked code of the platform, not a deployed release. Its serving child is a
+dedicated Execution of the certs entry of the platform host image, and the catalog host
+starts, stops and restarts it through the launcher as it does any group's serving child.
+
+- **The group.** A host that serves alone holds the group `certs@1` in its catalog from
+  its first start, on the host's own Store. In a Fleet the group is placed by a deploy
+  request and Bucket-backed (FLT-9). No operator request creates it on one host, and none
+  removes it.
+- **The entry's grants.** Everything the Place uses from outside arrives as a grant of
+  that entry, read by the launcher from sources on the host before the run starts:
+
+  | grant | source | becomes |
+  |---|---|---|
+  | each generation of the edge KEK, a `Secret` with use `wrap` | `host.edge.kek` | `Seed.keks` |
+  | each DNS provider entry, with its `Secret` or `Cred` | `host.edge.dns` | `Seed.dns`, under the entry name a `dns` row names |
+  | a `Net` that covers the CA directory and each provider's API, and the trust roots | the entry's Net grant | the carrier's `Line` |
+
+  The catalog host's own entry and the ingress's entry take none of these.
+- **The supervisor.** The entry spawns two tasks: `certs.carrier` over the `Line`
+  (CERT-8), and `runner.operate` over `certs.place_config`. The channel ends between them
+  are the only link. When either task ends the entry ends, and the catalog host starts
+  the child again under its usual backoff.
+- **Refusals.** With no KEK generation the entry ends before it opens or claims a Store
+  (`KekMissing`, CERT-6), and the host's status names it. A `dns` row that names an entry
+  the host does not grant fails that name's order `Ungranted`; no other name is affected.
+- **Attachment.** The launcher attaches the serving child to the ingress under the name
+  `certs@1` ([Launch H1](launch.md#the-edge-feed)), which is how the ingress's session
+  reaches it.
+
 ## Settings
 
 | setting | scope | default |
@@ -364,6 +405,7 @@ A DNS request's `Unsent` is `DnsError.Unreached`, and its `Doubt` is
 | `place.certs.budget.failures` | Place | 3 in 3,600 s |
 | `place.certs.dns_wait_s` | Place | 600 |
 | `host.edge.kek` | Host | none; one source per generation |
+| `host.edge.dns` | Host | none; one provider entry per name, each with its credential source |
 
 `certs.read_config` decodes the `place.certs` object into `certs.Config`. An absent
 field takes the default above, and a budget is `{ count, window_s }`.
@@ -379,9 +421,12 @@ field takes the default above, and a budget is `{ count, window_s }`.
 | **A5** `std.rotate` | — | [TLS-10](tls.md#tls-10-rotation), with the object client, the WebTransport endpoint and the JWKS watch moved onto it |
 | **A6** DNS-01 | A3 | the `present` and `clear` seam, Route 53, then Cloudflare |
 | **A7** Fleet | A3 | [FLT-9](fleet.md#flt-9-the-edge-place-certs1-and-the-edge-kek): `certs@1` on `objects@1`, the KEK grant and its generations, status |
+| **A9** host start | A3 | CERT-9: the certs entry of the platform host image, its grants from `host.edge.kek` and `host.edge.dns`, the supervisor of `certs.carrier` and `runner.operate`, and the group `certs@1` in a serving host's catalog |
+| **A8** edge feed | A4, A9 | [Launch H1](launch.md#the-edge-feed): the `edge` query and its `Local` grant, the ingress's session, and the KEK generations at ingress start |
 
 A host serves its rows from a bucket follower (CERT-7) once the Runner's reader
-generation exists; before that an ingress subscribes to the holder.
+generation exists; before that an ingress subscribes to the holder. The ingress's dial
+is the same in both: the Front directory picks the reader when one is registered.
 
 ## Laws
 
@@ -415,6 +460,30 @@ Each law names the bug it catches, its oracle and the harness its cases join.
   `crates/hirsel-core-rt/src/tls/tests/server.rs` for the handshake, the scripted cases of
   `core/core/tests/provide_tls_serve.hirsel` for an install at each wait point, and
   `core/programs/platform/platform_front_laws.hirsel` for the ingress.
+- **`edge_rows_reach_set`** (class-wide over feed events: a row issued, a row renewed,
+  a name removed, the ingress restarted, the session to `certs@1` ended, `certs@1`
+  without a holder). With an ingress that is given its KEK and its rows only as
+  production gives them, every name with a `certs` row completes a handshake with that
+  row's chain, a removed name is declined, and after each event the served names equal
+  the rows that pass their proof. *Bug:* an ingress that starts with no KEK generation
+  and proves nothing; rows that are never subscribed to; a set that is not rebuilt after
+  a restart or a lost session; a removed name that keeps being served. *Oracle:* a TLS
+  client that is not Hirsel's, reading the leaf it was served, against the rows of the
+  Place's own snapshot. *Harness:* the ingress cases of
+  `core/programs/platform/platform_front_laws.hirsel`, beside
+  `edge_handshake_never_gaps`.
+- **`certs_host_start`** (A9). On a host started as production starts it, with a KEK
+  source and a model CA, a name written to a group's `front` is issued with no step that
+  names `certs@1`, and a host with no KEK source reports `KekMissing` and claims no
+  Store. Ending the carrier task ends the child, and the restarted child finishes the
+  order it found. *Bug:* nothing starts the Place; the carrier or the KEK is not wired to
+  the entry; a dead carrier leaves a Place that never sends. *Oracle:* the model CA's
+  request log and the Store's claim record. *Harness:*
+  `core/programs/platform/platform_fleet_laws.hirsel`, beside `challenge_any_host`.
+- **`edge_feed_grant`.** A session to `certs@1` from a network client, and one relayed
+  under another group's listener, are each refused the `edge` query and receive no row.
+  *Bug:* a group or a browser reads every certificate row and challenge. *Oracle:* the
+  grant rule of CERT-5. *Harness:* `core/programs/certs/laws.hirsel`.
 - **`challenge_any_host`.** After `certs@1` marks a challenge ready, a validation that
   arrives at any host answers with the correct key authorisation. *Bug:* a validation
   from a second vantage point reaches a host without the token. *Oracle:* the key

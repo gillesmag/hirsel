@@ -771,10 +771,12 @@ the same Place on its own Store.
   moving, and reads the certificate rows from the bucket
   ([CERT-7](certs.md#cert-7-failure-behaviour)). `fleet@1` being unreachable changes
   nothing at the edge.
-- **Who reads it.** `certs@1` answers its certificate and challenge queries to one kind
-  of Caller: the ingress of an enrolled host, on that host's own Place stream or, from
-  another host, on a mutually pinned peer link bound to the enrolled `NodeId` (FLT-6).
-  No group is granted them.
+- **Who reads it.** `certs@1` answers its certificate and challenge query `edge`
+  ([CERT-5](certs.md#cert-5-the-ingress-installs-by-proof)) to one kind of Caller: the
+  ingress of an enrolled host. On that host's own Place stream the session's peer is
+  `Local`, which only the ingress's own dial carries. From another host it arrives on a
+  mutually pinned peer link bound to the enrolled `NodeId` (FLT-6). No group is granted
+  it.
 
 **What enrollment carries.** Enrollment moves public data only. An invitation holds a
 node number, the SPKI pin of the host's link identity and its listen address (FLT-4).
@@ -798,7 +800,9 @@ service, puts the value on each host. Fleet never carries it.
 as bucket credentials do: an entry grant, read on each host from the source that
 `host.edge.kek` names. That setting has no default. Two Executions on a host are granted
 it and no other: the ingress, and the serving child of `certs@1` when this host holds
-it. As an entry grant it is opaque, which wrapping an opaque serving key requires.
+it. The launcher starts the ingress itself, so it reads the sources at every ingress
+start and passes the generations with the ingress rights
+([Launch H1](launch.md#the-edge-feed)). As an entry grant it is opaque, which wrapping an opaque serving key requires.
 
 - The operator puts the KEK source on a host before inviting it, in the step that puts
   the host's link identity key there. An invitation, a join and a deploy order never
