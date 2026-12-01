@@ -22,11 +22,14 @@ def sample(cores, peak, target='hirsel-foo'):
 
 
 class Sizes(unittest.TestCase):
-    def test_refresh_retains_unobserved_targets_and_special_classes(self):
+    def test_refresh_drops_stale_compiles_and_keeps_unmeasured_special_classes(self):
+        # A compile row the window did not see is stale, not small: it must not
+        # outlive the refresh (Nov 10 rows sized Dec 1 compiles). A feature
+        # variant is sized under the base name compile_request looks up.
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             commands, trace, usage, output = [root / name for name in ('commands', 'trace', 'usage', 'output')]
-            commands.write_text(json.dumps(dict(display='hirsel-foo', category='rustc', cached=False,
+            commands.write_text(json.dumps(dict(display='hirsel-foo-features-0123456789ab', category='rustc', cached=False,
                 failed=False, end=101, wall=1, digest='abc:10', profile='dev', cpu=1, phase='rlib')))
             trace.write_text('\n'.join(map(json.dumps, [
                 dict(event='dispatch', action_digest='abc-10', start_s=100, operation='op'),
@@ -41,8 +44,10 @@ class Sizes(unittest.TestCase):
                                             '--usage', str(usage), '-o', str(output)]):
                 sizing.main()
             result = json.loads(output.read_text())
-            self.assertEqual(result['profiles']['release']['hirsel-bar'], retained)
+            self.assertEqual(result['profiles']['release'], {})
             self.assertEqual(result['special_requests']['native_observation'], retained)
+            # 200000 KiB PSS * 1.2, rounded up to 64 MiB.
+            self.assertEqual(list(result['profiles']['dev']), ['hirsel-foo'])
             self.assertEqual(result['profiles']['dev']['hirsel-foo']['memory_kb'], 262144)
 
     def test_cpu_uses_whole_run_and_memory_keeps_largest_peak(self):

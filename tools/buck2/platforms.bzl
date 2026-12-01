@@ -116,14 +116,11 @@ def dist_compile_request(name):
     return compile_request("release", name)
 
 def compile_request(profile, name):
-    """A compile's `[cpu, memory_kb, cpu_class]` in `profile` (dev or release)."""
-    # If this profile has not run recently, use the other profile's measured
-    # memory rather than dropping a known large crate to the generic floor.
-    # CPU parallelism must be established in this profile; a fallback gets one.
+    """A compile's `[cpu, memory_kb, cpu_class]` in `profile` (dev or release):
+    its own measurement in that profile, else the unmeasured default."""
     parts = name.split("-features-")
     name = parts[0] + parts[1][12:] if len(parts) == 2 else name
-    other = "release" if profile == "dev" else "dev"
-    cpu, memory_kb = COMPILE_REQUESTS[profile].get(name, [1, COMPILE_REQUESTS[other].get(name, DEFAULT_REQUEST)[1]])
+    cpu, memory_kb = COMPILE_REQUESTS[profile].get(name, DEFAULT_REQUEST)
     cpu_class = COMPILE_CLASSES[profile].get(name, "")
     if PROBE_CPUS and cpu_class:
         cpu, memory_kb = PROBE_CPUS, max(memory_kb, PROBE_MEMORY_KB)

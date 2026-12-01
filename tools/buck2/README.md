@@ -597,13 +597,15 @@ The compile generator joins exported Buck2 commands to dispatches by action
 digest and start time, then to worker CPU and scheduler PSS measurements by
 operation. Only uniquely joined successful executions inside the explicit
 measurement window count. Both first-party and third-party compiles get
-per-target dev/release requests. A profile with no fresh executions inherits
-the measured sibling profile's memory before using the generic default;
-its CPU request remains one until measured in that profile. Missing or
-ambiguous matches stay visible. Retries of one operation are one join candidate;
-their largest PSS peak includes killed attempts. Refreshing an existing evidence
-file retains unobserved targets and special classes, including on-demand native
-observations.
+per-target dev/release requests, each measured in its own profile; a feature
+variant (`<base>-features-<hash>`) is measured and looked up under its base
+name. A target the window did not see in a profile takes the unmeasured
+default there: a refresh replaces every compile row, so no stale size or
+sibling profile's size stands in for a measurement. Missing or ambiguous
+matches stay visible. Retries of one operation are one join candidate; their
+largest PSS peak includes killed attempts. Special classes the window did not
+measure (the hand-sized perf canary rows, on-demand native observations) are
+kept.
 Decode retained event logs with event_logs.commands and copy existing worker
 logs and scheduler traces; do not launch a workspace build to collect data.
 Run action_sizes_from_log.py with --commands, --pss, --usage, --since and
@@ -616,10 +618,16 @@ Memory is maximum measured PSS times 1.2, rounded to 64 MiB, at least 128 MiB.
 The unmeasured compile default is 1 GiB: new harnesses and generated targets
 exceeded the former 256 MiB reservation repeatedly. There is no fixed
 512 MiB anonymous-memory surcharge. special_requests in the same evidence
-sizes precheck, Clippy and native observation from their own measured peaks.
-The perf canary's `native_tools` and `board_<kit>` rows are sized by hand from
-scheduler traces of their own runs (wall, cores, peak) with the same memory
-rule; the generator keeps them. `native_tools` takes four CPUs: at one it
+sizes precheck, Clippy, native observation and the compiler-run product actions
+(`dev_fixture_cache`, `place_test_install`, `std_release_prebuild`,
+`toolchain_base`, `toolchain_helper`; their peaks sit above the 1 GiB default)
+from their own measured peaks, per worker category.
+The perf canary's `native_tools`, `board_<kit>`, `packed_sdk` and
+`runner_inputs` rows, and the `mixed_place_starter` and `mixed_place_exe`
+genrules (both backends), are sized by hand from scheduler traces of their own
+runs (wall, cores, peak) with the same memory rule; the generator keeps them.
+A genrule's worker category does not name it, so these cannot be sized per
+category. `native_tools` takes four CPUs: at one it
 spends 420-890 s, at four about 200-280 s, and it is on the critical path of
 every perf build and canary prebuild. A board kit run under tools/capped is
 not measurable this way: its new session hides the build from the sampler.

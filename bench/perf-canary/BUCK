@@ -145,6 +145,9 @@ genrule(
     remote = True,
 )
 
+PACKED_SDK_REQUEST = SPECIAL_REQUESTS["packed_sdk"]
+RUNNER_INPUTS_REQUEST = SPECIAL_REQUESTS["runner_inputs"]
+
 genrule(
     name = "packed-sdk",
     srcs = {"checkout": "//:fast-perf-canary-sdk-sources"},
@@ -161,6 +164,7 @@ genrule(
             "$(location //tools/buck2:sdk-undici-types)"
     """,
     out = "packed-sdk",
+    exec_compatible_with = [budget_constraint(pool_budget_name(*PACKED_SDK_REQUEST))],
     remote = True,
 )
 
@@ -184,6 +188,7 @@ genrule(
             --undici-types "$(location //tools/buck2:sdk-undici-types)" --out "$OUT"
     """,
     out = "runner-inputs",
+    exec_compatible_with = [budget_constraint(pool_budget_name(*RUNNER_INPUTS_REQUEST))],
     remote = True,
 )
 

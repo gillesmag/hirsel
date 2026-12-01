@@ -11,7 +11,7 @@ NATIVE_RUNTIME_FIXTURES = {
 }
 
 
-def core_gates(out, call, Raw, fixture_deps, test_sizes):
+def core_gates(out, call, Raw, fixture_deps, test_sizes, special_requests):
     panic_source = "crates/hirsel-driver-tests/fixtures/panic_fixture.rs"
     out.append("\n" + call(
         "rust_binary", name="panic-fixture-bin", crate_root=panic_source, srcs=[panic_source],
@@ -82,14 +82,19 @@ def core_gates(out, call, Raw, fixture_deps, test_sizes):
         ))
 
     # Native assembly for each root is independent. The law compares both installed images.
+    # The starter and exe builds peak above the default request; each takes its
+    # measured special request (action-sizes.json, both backends' runs).
     mixed = "crates/hirsel-pack/tests/pack_export_abi/mixed_place"
     for backend in ("cranelift", "llvm"):
         for kind in ("place", "callers", "starter", "exe"):
+            size = special_requests.get(f"mixed_place_{kind}")
+            sized = dict(exec_compatible_with=[f"//tools/buck2:pool_{size['cpu_count']}_{size['memory_kb']}"]) if size else {}
             out.append("\n" + call(
                 "genrule", name=f"mixed-place-{backend}-{kind}", out=kind, remote=True,
                 srcs=Raw(f'{{p: p for p in glob(["{mixed}/*.hirsel", "{mixed}/hirsel.hcfg", "{mixed}/build_image.py"])}}'),
                 cmd=f'python3 "$SRCDIR/{mixed}/build_image.py" {backend} {kind} "$OUT" '
                     '"$(location :hirsel-toolchain-base)" "$(location :place-starter-packages)"',
+                **sized,
             ))
 
     archive_data = Raw('glob(["core/core/**", "core/std/**", "core/programs/store/**", "core/programs/runner/**", "crates/hirsel-core-rt/testdata/embed_place/**", "crates/hirsel-core-rt/testdata/embed_exec/**"]) + ["crates/hirsel-core-driver/Cargo.toml", "crates/hirsel-check-tests/Cargo.toml"]')

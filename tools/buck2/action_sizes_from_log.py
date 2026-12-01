@@ -142,6 +142,13 @@ def sizes(matched):
     return result
 
 
+def request_name(target):
+    """The name compile_request (platforms.bzl) looks a target up by: a
+    feature variant `<base>-features-<12 hex><suffix>` shares its base's row."""
+    base, sep, rest = target.partition('-features-')
+    return base + rest[12:] if sep else target
+
+
 def measured_commands(commands, traces, records, since, until):
     """Digest joins cannot confuse concurrent equal-sized compiles."""
     by_digest = defaultdict(list)
@@ -161,7 +168,7 @@ def measured_commands(commands, traces, records, since, until):
                 a = json.loads(line)
                 if a['category'] != 'rustc' or a['cached'] or a['failed'] or not since <= a['end'] < until:
                     continue
-                a['target'] = a['display'].removeprefix('root//')
+                a['target'] = request_name(a['display'].removeprefix('root//'))
                 candidates = {e['operation'] for e in by_digest.get(a['digest'].replace(':', '-'), [])
                               if abs(e['start_s'] - (a['end'] - a['wall'])) <= 5
                               and e['operation'] in records and peaks.get(e['operation'])}
@@ -173,6 +180,14 @@ def measured_commands(commands, traces, records, since, until):
                     continue
                 seen.add(op)
                 yield a, records[op] | {'pss_peak_bytes': peaks[op]}
+
+
+# Single-threaded (HIRSEL_JOBS=1) actions sized per worker category rather than
+# per target: the std precheck, Clippy twins, native observation, and the
+# compiler-run product actions (defs.bzl) whose peaks sit above the 1 GiB
+# default request.
+SPECIAL_CATEGORIES = ('precheck', 'native_observation', 'clippy', 'dev_fixture_cache',
+                      'place_test_install', 'std_release_prebuild', 'toolchain_base', 'toolchain_helper')
 
 
 def special_requests(traces, paths, since, until):
@@ -191,7 +206,7 @@ def special_requests(traces, paths, since, until):
                 fields = line.rstrip('\n').split('\t')
                 row = dict(f.strip().split('=', 1) for f in fields[1:] if '=' in f)
                 op = row.get('op')
-                if row.get('category') in ('precheck', 'native_observation', 'clippy') and op in identities and op not in seen and row.get('exit') == '0':
+                if row.get('category') in SPECIAL_CATEGORIES and op in identities and op not in seen and row.get('exit') == '0':
                     groups[row['category']].append(identities[op])
                     seen.add(op)
     return {name: dict(cpu_count=1, memory_kb=max(131072, math.ceil(max(e['peak_memory_kb'] for e in samples) * 1.2 / 65536) * 65536),
@@ -219,12 +234,11 @@ def main():
     result['unmatched'] = [dict(profile=p, target=t, phase=phase, samples=n)
                            for (p, t, phase), n in sorted(missing.items())]
     result['special_requests'] = special_requests(args.pss, args.usage, args.since, args.until)
-    # A quiet profile or on-demand campaign is not evidence that its measured
-    # targets became small. Refresh observed rows and retain unobserved ones.
+    # Compile rows come from this window alone: a target it did not see takes
+    # the unmeasured default. Special rows the window did not measure (the
+    # hand-sized perf canary kits, on-demand native observation) are kept.
     if args.output.exists():
         previous = json.loads(args.output.read_text())
-        for profile in ('dev', 'release'):
-            result['profiles'][profile] = previous['profiles'][profile] | result['profiles'][profile]
         result['special_requests'] = previous.get('special_requests', {}) | result['special_requests']
     result['event_logs'] = [p.name for p in args.commands]
     result['measurement_window'] = [args.since, args.until]

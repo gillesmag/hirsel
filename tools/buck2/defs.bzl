@@ -15,7 +15,7 @@ CARGO_TARGET_TMPDIR and CARGO_BIN_EXE_<name>.
 load("@root//tools/toolchain-dist:product.bzl", "BUCK_HOST", "BUILT_HELPERS", "EMBED_RUNTIME_TARGETS", "EXEC_HELPER_TARGETS", "RUNTIME_TARGETS")
 load(":platforms.bzl", "CLIPPY_REQUEST", "PRECHECK_REQUEST", "PROBE_CPUS", "budget_constraint", "compile_request", "doctest_properties", "dist_compile_request", "floor_exec", "pool_budget_name", "test_budget_name", "test_executor", "test_request", "test_memory_limit")
 load(":test_requirements.bzl", "FILE_RING_TEST_CASES", "HOST_TEST_BINARIES", "NAMESPACE_TEST_CASES", "NATIVE_EXEC_TEST_CASES", "OPENAT2_TEST_CASES", "PERF_TEST_CASES", "POOL_TEST_CASES", "USER_SCOPE_TEST_CASES")
-load(":exec_sizes.bzl", "COMPILE_CLASSES", "COMPILE_REQUESTS")
+load(":exec_sizes.bzl", "COMPILE_CLASSES", "COMPILE_REQUESTS", "SPECIAL_REQUESTS")
 load(":profile.bzl", "runtime_profile_flags", "workspace_profile_flags")
 load("@toolchains//:apple.bzl", "APPLE_TARGETS")
 load("@toolchains//:llvm.bzl", "linux_llvm_for_target")
@@ -872,6 +872,10 @@ _dev_fixture_cache = rule(
     },
 )
 
+def _product_exec(category):
+    """A compiler-run product action's measured platform (action-sizes.json special_requests)."""
+    return [budget_constraint(pool_budget_name(*SPECIAL_REQUESTS[category]))]
+
 def hirsel_dev_fixture_cache(name, hirsel, runtime):
     libraries = native.glob(["core/core/**", "core/std/**"])
     for package in ["runner", "store"]:
@@ -879,7 +883,8 @@ def hirsel_dev_fixture_cache(name, hirsel, runtime):
     libraries += native.glob(["core/programs/runner/tests/*.hirsel", "core/programs/runner/fixtures/*.hirsel", "core/programs/runner/refusals/*.hirsel"])
     libraries += native.glob(["core/programs/runner/observe/*.hirsel"])
     testdata = ["crates/hirsel-cli/src/testdata/" + file for file in ["dev_fixture.sh", "dev_place.hirsel"]]
-    _dev_fixture_cache(name = name, hirsel = hirsel, runtime = runtime, libraries = libraries, testdata = testdata, visibility = ["PUBLIC"])
+    _dev_fixture_cache(name = name, hirsel = hirsel, runtime = runtime, libraries = libraries, testdata = testdata,
+                       exec_compatible_with = _product_exec("dev_fixture_cache"), visibility = ["PUBLIC"])
 
 def _place_test_install_impl(ctx):
     # The installation the place_starter laws copy: the test compiler, its std
@@ -911,7 +916,7 @@ def _place_test_install_impl(ctx):
     )
     return [DefaultInfo(default_output = install)]
 
-hirsel_place_test_install = rule(
+_place_test_install = rule(
     impl = _place_test_install_impl,
     attrs = {
         "hirsel": attrs.dep(),
@@ -922,6 +927,9 @@ hirsel_place_test_install = rule(
         "_llvm_libraries": attrs.dep(default = "toolchains//:llvm-libraries"),
     },
 )
+
+def hirsel_place_test_install(**kwargs):
+    _place_test_install(exec_compatible_with = _product_exec("place_test_install"), **kwargs)
 
 def _darwin_foreign_kit_impl(ctx):
     output = ctx.actions.declare_output("darwin-foreign", dir = True)
@@ -976,7 +984,7 @@ def _std_release_impl(ctx):
     )
     return [DefaultInfo(default_output = archive)]
 
-hirsel_std_release = rule(
+_std_release = rule(
     impl = _std_release_impl,
     attrs = {
         "hirsel": attrs.dep(),
@@ -984,6 +992,9 @@ hirsel_std_release = rule(
         "_llvm_libraries": attrs.dep(default = "toolchains//:llvm-libraries"),
     } | DIST_COMPILER_ATTRS,
 )
+
+def hirsel_std_release(**kwargs):
+    _std_release(exec_compatible_with = _product_exec("std_release_prebuild"), **kwargs)
 
 def _toolchain_base_impl(ctx):
     # The installation before its packages and helpers, as one archive: the
@@ -1043,7 +1054,7 @@ def _toolchain_base_impl(ctx):
     )
     return [DefaultInfo(default_output = base)]
 
-hirsel_toolchain_base = rule(
+_toolchain_base = rule(
     impl = _toolchain_base_impl,
     attrs = {
         "hirsel": attrs.dep(),
@@ -1057,6 +1068,9 @@ hirsel_toolchain_base = rule(
         "_llvm_libraries": attrs.dep(default = "toolchains//:llvm-libraries"),
     } | DIST_COMPILER_ATTRS,
 )
+
+def hirsel_toolchain_base(**kwargs):
+    _toolchain_base(exec_compatible_with = _product_exec("toolchain_base"), **kwargs)
 
 # Unpack a base installation at $root and add the toolchain packages.
 INSTALLED_SH = 'mkdir -p "$root"; tar -m -C "$root" -xf "$base"; cp "$packages"/*.hpkg "$root/core-packages/"'
@@ -1085,7 +1099,7 @@ def _toolchain_helpers_impl(ctx):
         views[helper] = [DefaultInfo(default_output = output)]
     return [DefaultInfo(default_outputs = [view[0].default_outputs[0] for view in views.values()], sub_targets = views)]
 
-hirsel_toolchain_helpers = rule(
+_toolchain_helpers = rule(
     impl = _toolchain_helpers_impl,
     attrs = {
         "base": attrs.dep(),
@@ -1096,6 +1110,9 @@ hirsel_toolchain_helpers = rule(
         "_programs": attrs.source(default = "root//tools/toolchain-dist:toolchain_programs.py"),
     },
 )
+
+def hirsel_toolchain_helpers(**kwargs):
+    _toolchain_helpers(exec_compatible_with = _product_exec("toolchain_helper"), **kwargs)
 
 def _toolchain_bundle_impl(ctx):
     # The self-contained installation the driver discovers beside itself: its
