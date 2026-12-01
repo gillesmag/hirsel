@@ -127,8 +127,8 @@ pub fn asked(mut h: Host, conn: u64, body: Bytes, now: Now) -> List[launcher.Req
             let observed = node_view(h)
             answer_observation(mut h, conn, take observed)
         },
-        EnrollAsk(node, key) => {
-            let observed = match enroll_turn(mut h, node, key) {
+        EnrollAsk(node, seed) => {
+            let observed = match enroll_turn(mut h, node, seed) {
                 Ok(()) => node_view(h),
                 Error(e) => Error(clone(e)),
             }

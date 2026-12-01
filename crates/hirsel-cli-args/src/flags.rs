@@ -165,8 +165,8 @@ flags! {
     FleetPlace ["--place"] "P" => "The Fleet Place number the group is deployed as.";
     FleetHost ["--host"] "N" => "Deploy to this roster node. Without it the controller chooses the serving host with the most free Place slots.";
     FleetPin ["--pin"] "HEX" => "SHA-256 SPKI pin of the invited host's link certificate, as 64 hex digits.";
-    FleetController ["--controller"] "SEED" => "The join seed `fleet invite` printed: the controller's roster row.";
-    FleetKey ["--fleet-key"] "HEX" => "The Fleet's Ed25519 public key as 64 hex digits, as `fleet invite` prints it.";
+    FleetController ["--controller"] "SEED" => "The join seed `fleet invite` printed.";
+    FleetSeed ["--seed"] "SEED" => "The join seed `fleet invite` printed: the controller's roster row, the Fleet's assignment key and the bucket coordinates.";
     FleetHosts ["--hosts"] "N" => "Number of simulated hosts (e.g. 50 or 1000).";
     FleetRounds ["--rounds"] "R" => "Number of steady-state move churn rounds.";
     FleetPlaces ["--places"] "P" => "Number of simulated durable Places.";

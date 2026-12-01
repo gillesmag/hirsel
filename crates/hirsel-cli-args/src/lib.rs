@@ -227,8 +227,8 @@ commands! {
         [Retirement] Retire(RetireOption), None: HELP, GroupName as Once, DeleteStore as Once, Plan as Once, Context as Once, RequestId as Once, Json as Once;
     "host show", "host show [--context NAME|/FILE] [--json]", "Read this host's node identity, place slots, reservations and assignments.";
         [Node] Observe(ObserveOption), None: HELP, Context as Once, Json as Once;
-    "host enroll", "host enroll NODE --fleet-key HEX [--context NAME|/FILE] [--json]", "Record the node ID the Fleet enrolled this host as and pin the Fleet's assignment key.";
-        [NodeEnroll] Observe(ObserveOption), One: HELP, FleetKey as Once, Context as Once, Json as Once;
+    "host enroll", "host enroll NODE --seed SEED [--context NAME|/FILE] [--json]", "Record the node ID the Fleet enrolled this host as and pin its join seed: the Fleet's assignment key and bucket coordinates.";
+        [NodeEnroll] Observe(ObserveOption), One: HELP, FleetSeed as Once, Context as Once, Json as Once;
     "launcher", "launcher --control SOCKET --state DIR --set host.lifecycle=MODE [--operator-listen SOCKET --admission FILE --set host.max_places=N [--platform-host FILE] [--edge-https ADDRESS:PORT --edge-http ADDRESS:PORT]]", "Hold the groups' listeners and start their children for the platform host.";
         Launcher(LauncherOption), One: Setting as Repeatable,
             Control, HostState, OperatorListen, PlatformHost, HELP, Admission, EdgeHttps, EdgeHttp;

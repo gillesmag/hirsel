@@ -1,10 +1,11 @@
 // Fleet seams on the platform host (RUNNER-SPEC §14.12): what fleet@1 tells this node, checked
 // against the node's own durable identity and capacity.
-// A host's enrollment (RUNNER-SPEC §14.12.1): the `NodeId` fleet@1 gave it and the Fleet's
-// Ed25519 public key, 32 bytes, which every assignment and reservation must verify under.
+// A host's enrollment (RUNNER-SPEC §14.12.1, fleet.md FLT-10): the `NodeId` fleet@1 gave it
+// and the join seed, whose Fleet key (Ed25519, 32 bytes) every assignment and reservation
+// must verify under and whose bucket coordinates are the only ones the host uses.
 type Enrollment: codec + send {
     node: u64,
-    key: Bytes
+    seed: operator.Seed
 }
 
 // The node this host runs as (RUNNER-SPEC §14.12.1): its enrollment, and its incarnation,
@@ -74,39 +75,40 @@ pub fn enrolled(h: Host) -> Option[u64] {
     }
 }
 
-// The Fleet key this host pinned at enrollment, or None before enrollment.
-pub fn pinned_fleet_key(h: Host) -> Option[Bytes] {
+// The join seed this host pinned at enrollment, or None before enrollment.
+pub fn pinned_seed(h: Host) -> Option[operator.Seed] {
     match h.node.enrolled {
-        Some(e) => Some(clone(e.key)),
+        Some(e) => Some(clone(e.seed)),
         None => None,
     }
 }
 
-// Records the `NodeId` fleet@1 enrolled this host as and pins the Fleet's Ed25519 public
-// key. An enrollment is for the life of the catalog: the same id and key again is a no-op,
-// another id or another key is `Denied`, id 0 is no id, and a key is 32 bytes.
-pub fn enroll(mut h: Host, node: u64, key: Bytes) -> Result[(), Refused] waits {
-    let done = enroll_turn(mut h, node, key)
+// Records the `NodeId` fleet@1 enrolled this host as and pins the join seed (fleet.md
+// FLT-10). An enrollment is for the life of the catalog: the same id and seed again is a
+// no-op, another id or another seed is `Denied`, id 0 is no id, and the seed's Fleet key is
+// 32 bytes.
+pub fn enroll(mut h: Host, node: u64, seed: operator.Seed) -> Result[(), Refused] waits {
+    let done = enroll_turn(mut h, node, seed)
     turned_result(mut h, take done)
 }
 
-fn enroll_turn(mut h: Host, node: u64, key: Bytes) -> Result[(), Refused] waits {
+fn enroll_turn(mut h: Host, node: u64, seed: operator.Seed) -> Result[(), Refused] waits {
     if node == 0u64 {
         return Error(Missing("node"))
     }
-    if list.len(key) != 32u64 {
+    if list.len(seed.fleet_key) != 32u64 {
         return Error(Missing("fleet key"))
     }
     if let Some(e) = h.node.enrolled {
         if e.node != node {
             return Error(Denied("enrolled as another node"))
         }
-        if list.compare_bytes(e.key, key) != Equal {
-            return Error(Denied("enrolled under another fleet key"))
+        if e.seed != seed {
+            return Error(Denied("enrolled under another seed"))
         }
         return Ok(())
     }
-    let row = NodeRow(enrolled: Some(Enrollment(node: node, key: clone(key))),
+    let row = NodeRow(enrolled: Some(Enrollment(node: node, seed: clone(seed))),
         incarnation: h.node.incarnation)
     let r = {
         let t = view h.t
@@ -127,7 +129,7 @@ fn enroll_turn(mut h: Host, node: u64, key: Bytes) -> Result[(), Refused] waits 
 // An unenrolled host has no key, so nothing verifies.
 fn fleet_signed(h: Host, message: Bytes, sig: Bytes) -> bool {
     match h.node.enrolled {
-        Some(e) => list.len(sig) == 64u64 && ed25519.verify(e.key, message, sig),
+        Some(e) => list.len(sig) == 64u64 && ed25519.verify(e.seed.fleet_key, message, sig),
         None => false,
     }
 }
@@ -161,8 +163,7 @@ fn node_view(h: Host) -> Result[operator.Answer, Refused] waits {
     }
     Ok(NodeAnswer(operator.Node(enrolled: enrolled(h), incarnation: h.node.incarnation,
         max_places: c.max_places, places: meta.dirty, reserved: slots,
-        reservations: take reservations, assignments: take assignments, fleet_key: pinned_fleet_key(
-        h))))
+        reservations: take reservations, assignments: take assignments, seed: pinned_seed(h))))
 }
 
 const ASSIGNMENT_CONTEXT: String = "hirsel platform assignment v1"

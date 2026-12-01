@@ -129,10 +129,11 @@ def drill(hirsel, work, recipe, code):
         cold = run("status", "--group", "web", "--context", pin, "--json")["result"]
         assert cold["health"] in ("Cold", "Installed") and not serving(host), cold
         invited = run("fleet", "invite", "2", "--pin", host_pin, "--listen", host_addr, "--state", control, "--json")
-        assert invited["node"] == 2 and invited["fleet_key"] == fleet_key, invited
-        enrolled = run("host", "enroll", "2", "--fleet-key", invited["fleet_key"], "--context", pin, "--json")
+        assert invited["node"] == 2, invited
+        enrolled = run("host", "enroll", "2", "--seed", invited["seed"], "--context", pin, "--json")
         incarnation = enrolled["result"]["incarnation"]
-        assert enrolled["result"]["node"] == "2" and enrolled["result"]["assignments"] == [], enrolled
+        assert enrolled["result"]["node"] == "2" and enrolled["result"]["fleet_key"] == fleet_key, enrolled
+        assert enrolled["result"]["bucket"] is None and enrolled["result"]["assignments"] == [], enrolled
         with process([hirsel, "fleet", "join", "--state", state, "--listen", host_addr,
                       "--controller", invited["seed"]], env) as link:
             deploy = ["fleet", "deploy", "web", "--place", "1", "--host", "2", "--state", control,

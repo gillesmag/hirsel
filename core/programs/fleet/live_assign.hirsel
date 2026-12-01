@@ -393,24 +393,39 @@ pub fn pin_from_hex(text: String) -> Option[fleet_kernel.roster.Pin] {
     Some(fleet_kernel.roster.spki(digest))
 }
 
-/// The join seed an invitation answers: the controller's roster row, encoded.
-pub fn seed_bytes(seed: fleet_kernel.roster.Member) -> Bytes {
+/// The controller's roster row as a join seed carries it.
+pub fn seed_bytes(row: fleet_kernel.roster.Member) -> Bytes {
     let co: std.codec.Codec[fleet_kernel.roster.Member] = std.codec.of()
     let mut body: Bytes = list.new()
-    let _ = std.codec.encode(co, mut body, seed)
+    let _ = std.codec.encode(co, mut body, row)
     body
 }
 
-/// The roster a joining host starts from: the seed row alone. None when the bytes are
-/// not one roster row.
+/// The join seed as `hirsel fleet invite` prints it and `hirsel host enroll --seed` takes it:
+/// the seed's encoding, as hex.
+pub fn seed_hex(seed: platform.operator.Seed) -> String {
+    let co: std.codec.Codec[platform.operator.Seed] = std.codec.of()
+    let mut body: Bytes = list.new()
+    let _ = std.codec.encode(co, mut body, seed)
+    let mut text = string.from("")
+    std.hex.encode(mut text, body)
+    text
+}
+
+/// The roster a joining host starts from: the seed's controller row alone. None when the
+/// bytes are not one join seed whose controller is one roster row.
 pub fn seed_roster(body: Bytes) -> Option[(u64, fleet_kernel.roster.Roster)] {
+    let seeds: std.codec.Codec[platform.operator.Seed] = std.codec.of()
+    let Ok(seed) = std.codec.decode(seeds, body) else {
+        return None
+    }
     let co: std.codec.Codec[fleet_kernel.roster.Member] = std.codec.of()
-    let Ok(seed) = std.codec.decode(co, body) else {
+    let Ok(row) = std.codec.decode(co, seed.controller) else {
         return None
     }
     let mut initial = fleet_kernel.roster.empty()
-    let Ok(()) = fleet_kernel.roster.apply(mut initial, seed) else {
+    let Ok(()) = fleet_kernel.roster.apply(mut initial, row) else {
         return None
     }
-    Some((seed.node, take initial))
+    Some((row.node, take initial))
 }

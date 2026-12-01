@@ -1015,14 +1015,17 @@ field records the observation's wall-clock timestamp. `ps` and `status` read the
 only: they send a parked group's place no wake, take no lease on it and report it `Cold`.
 
 `hirsel host show [--context NAME|/FILE] [--json]` reads the selected host's Fleet node
-ledger (RUNNER-SPEC §14.12): its enrolled node ID, pinned Fleet key and incarnation,
+ledger (RUNNER-SPEC §14.12): its enrolled node ID, pinned Fleet key and bucket
+coordinates, its incarnation,
 `max_places`, the slots running places hold, the slots reserved for incoming moves and the
 free remainder, each reservation, and each group's last assignment. An assignment is
 `current` when this
-incarnation took it. `hirsel host enroll NODE --fleet-key HEX` records the node ID the
-Fleet enrolled this host as, pins the Fleet's Ed25519 assignment public key (64 hex
-digits) and prints the same ledger. The host accepts assignments and reservations only
-under that key. A host that already has another node ID or another key refuses.
+incarnation took it. `hirsel host enroll NODE --seed SEED` records the node ID the
+Fleet enrolled this host as, pins the join seed `hirsel fleet invite` printed (the
+controller's roster row, the Fleet's Ed25519 assignment public key and the bucket
+coordinates, [FLT-10](fleet.md#flt-10-a-host-runs-a-bucket-backed-place)) and prints the
+same ledger. The host accepts assignments and reservations only under that key. A host
+that already has another node ID or another seed refuses.
 
 `hirsel fleet control --state DIR --node N --listen IP:PORT` runs the Fleet controller
 ([FLT-4](fleet.md#flt-4-scoped-takeover-barrier-membership-routing-and-drain)).

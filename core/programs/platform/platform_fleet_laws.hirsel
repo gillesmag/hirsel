@@ -3,26 +3,54 @@
 // §14.12.1 `node_incarnation`: every open of the catalog is a new incarnation, durable before
 // the host answers, and the enrollment outlives restarts. Catches an incarnation kept only in
 // memory, or raised but not committed, under which a host restarted after a crash takes back
-// its old incarnation and accepts what was signed for the process that crashed.
+// its old incarnation and accepts what was signed for the process that crashed. FLT-10: the
+// enrollment pins the whole join seed, so a second seed under the same Fleet key but other
+// bucket coordinates is `Denied` and the row still holds the first. Catches a host that
+// compares only the node or the key, whose Places would move to a prefix the controller
+// never reads.
 @test
 fn node_incarnation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 2u64)
     expect(host_incarnation(r.h) == 1u64 && enrolled(r.h) == None,
         "node: a new catalog is not unenrolled at incarnation 1")
-    must(enroll(mut r.h, 7u64, fleet_key()), "enroll")
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll")
     let r2 = restart(take r, 2u64)
     expect(host_incarnation(r2.h) == 2u64, "node: a restart did not raise the incarnation to 2")
-    expect(enrolled(r2.h) == Some(7u64), "node: the enrollment did not outlive a restart")
+    expect(enrolled(r2.h) == Some(7u64) && pinned_seed(r2.h) == Some(join_seed()),
+        "node: the enrollment did not outlive a restart")
     let mut r3 = restart(take r2, 2u64)
     expect(host_incarnation(r3.h) == 3u64,
         "node: a second restart did not raise the incarnation to 3")
-    let other = match enroll(mut r3.h, 8u64, fleet_key()) {
+    let other = match enroll(mut r3.h, 8u64, join_seed()) {
         Error(Denied(_)) => true,
         _ => false
     }
     expect(other && enrolled(r3.h) == Some(7u64), "node: an enrolled host took a second NodeId")
-    must(enroll(mut r3.h, 7u64, fleet_key()), "enroll again")
+    let reseeded = match enroll(mut r3.h, 7u64, moved_join_seed()) {
+        Error(Denied(_)) => true,
+        _ => false
+    }
+    expect(reseeded, "node: an enrolled host took a second seed")
+    must(enroll(mut r3.h, 7u64, join_seed()), "enroll again")
+    let r4 = restart(take r3, 2u64)
+    expect(pinned_seed(r4.h) == Some(join_seed()), "node: a second seed changed the enrolled row")
     Ok(())
+}
+
+// The join seed this host enrolls with: the Fleet key below and a bucket at prefix `f/`.
+fn join_seed() -> operator.Seed {
+    join_seed_under(fleet_key(), "f/")
+}
+
+// The same Fleet's key with the bucket at another prefix.
+fn moved_join_seed() -> operator.Seed {
+    join_seed_under(fleet_key(), "g/")
+}
+
+fn join_seed_under(key: Bytes, prefix: String) -> operator.Seed {
+    operator.Seed(controller: b"\x01", fleet_key: clone(key), bucket: Some(
+        operator.BucketCoordinates(endpoint: "https://s3.example", aws_region: "auto",
+        name: "places", prefix: clone(prefix))))
 }
 
 // The fleet's pinned key: RFC 8032 §7.1 TEST 1. The signatures below were made offline with
@@ -85,7 +113,7 @@ fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
     }
     expect(unpinned && launches(r, "a") == before,
         "assignment: a host with no pinned fleet key accepted an assignment")
-    must(enroll(mut r.h, 7u64, fleet_key()), "enroll")
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll")
     let forged = match assign(mut r.h, Assignment(group: "a", node: 7u64, incarnation: 1u64,
         generation: 2u64), signed_a_7_1_1()) {
         Error(Denied(_)) => true,
@@ -97,7 +125,7 @@ fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
         Error(Denied(_)) => true,
         _ => false
     }
-    let repinned = match enroll(mut r.h, 7u64, foreign_key()) {
+    let repinned = match enroll(mut r.h, 7u64, join_seed_under(foreign_key(), "f/")) {
         Error(Denied(_)) => true,
         _ => false
     }
@@ -191,7 +219,7 @@ fn reservation_slot(g: u64, c: u64) -> Reservation {
 @test
 fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 3u64)
-    must(enroll(mut r.h, 7u64, fleet_key()), "enroll")
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll")
     let wide = Reservation(group: "n", node: 7u64, incarnation: 1u64, generation: 1u64,
         capacity: 2u64)
     expect(accepted(reserved(reserve(mut r.h, reservation_slot(1u64, 2u64), reserve_m_1_2()))),
@@ -244,11 +272,11 @@ fn node_ledger_answer(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(fresh.enrolled == None && fresh.incarnation == 1u64 && fresh.max_places == 3u64 &&
         fresh.places == 0u64 && fresh.reserved == 0u64 && list.len(fresh.reservations) == 0u64 &&
         list.len(fresh.assignments) == 0u64, "node: a new host does not read empty")
-    let NodeAnswer(named) = observe_answer(mut r, EnrollAsk(7u64, fleet_key())) else {
+    let NodeAnswer(named) = observe_answer(mut r, EnrollAsk(7u64, join_seed())) else {
         fail("node: enrollment refused")
     }
     expect(named.enrolled == Some(7u64), "node: the enrollment answer names no node")
-    let other = match observe_answer(mut r, EnrollAsk(8u64, fleet_key())) {
+    let other = match observe_answer(mut r, EnrollAsk(8u64, join_seed())) {
         ErrorAnswer(DeniedClass, _) => true,
         _ => false
     }

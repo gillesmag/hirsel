@@ -198,9 +198,9 @@ BeginAsk(Bytes, Precondition, BeginInput, List[String], List[String], Registrati
     | HistoricalAsk(String, Option[u64], u64) | RetireAsk(Bytes, Precondition, Disposal)
 // Node: this host's fleet identity and place-slot ledger (RUNNER-SPEC §14.12). Does no work.
     | NodeAsk
-// Enroll(node, key): record the `NodeId` fleet@1 enrolled this host as and pin the Fleet's
-// 32-byte Ed25519 public key, then answer as Node.
-    | EnrollAsk(u64, Bytes)
+// Enroll(node, seed): record the `NodeId` fleet@1 enrolled this host as and the join seed
+// `hirsel fleet invite` printed for it (fleet.md FLT-10), then answer as Node.
+    | EnrollAsk(u64, Seed)
 // Assign(group, node, incarnation, generation, signature): a signed assignment from fleet@1
 // (RUNNER-SPEC §14.12.2), relayed by the host's Fleet link endpoint. The host verifies it
 // under its pinned Fleet key, wakes the group, and answers as Node.
@@ -228,9 +228,29 @@ pub type NodeAssignment: codec + send {
     generation: u64
 }
 
+// Where a Fleet's Places live (fleet.md FLT-10 "The bucket's coordinates are pinned at
+// enrollment"): the controller's `fleet.bucket.endpoint`, `.aws_region`, `.name` and
+// `.prefix`. They are public: the credentials are the host's own settings.
+pub type BucketCoordinates: codec + key + send {
+    endpoint: String,
+    aws_region: String,
+    name: String,
+    prefix: String
+}
+
+// The join seed `hirsel fleet invite` prints and `hirsel host enroll --seed` pins
+// (fleet.md FLT-10): the controller's roster row as fleet@1 encodes it, the Fleet's 32-byte
+// Ed25519 assignment public key, and the bucket coordinates the controller runs with. A
+// controller with no bucket named writes None.
+pub type Seed: codec + key + send {
+    controller: Bytes,
+    fleet_key: Bytes,
+    bucket: Option[BucketCoordinates]
+}
+
 // A host as fleet@1 sees it. `places` counts the §14.2 slots running places hold and
-// `reserved` the slots its reservations hold; the two share `max_places`. `fleet_key` is
-// the Fleet key pinned at enrollment.
+// `reserved` the slots its reservations hold; the two share `max_places`. `seed` is the
+// join seed pinned at enrollment.
 pub type Node: codec + send {
     enrolled: Option[u64],
     incarnation: u64,
@@ -239,7 +259,7 @@ pub type Node: codec + send {
     reserved: u64,
     reservations: List[NodeReservation],
     assignments: List[NodeAssignment],
-    fleet_key: Option[Bytes]
+    seed: Option[Seed]
 }
 
 pub type Health: codec + send = ServingHealth | StartingHealth | ColdHealth | FailedHealth

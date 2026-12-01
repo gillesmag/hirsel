@@ -234,7 +234,8 @@ fn fleet_host(clock: Clock, random: Random, node: u64, incarnation: u64, group: 
     let spec = platform.NewGroup(name: string.from(group), tenant: "t", workdir: string.from(group),
         author: Trusted, listen: "127.0.0.1:0", front: None, store: string.new(), memory: None,
         assembly: take image, activation: 1u64, args: list.new(), record: None)
-    let Ok(()) = platform.enroll(mut h, node, unhex(FLEET_PUBLIC)) else {
+    let Ok(()) = platform.enroll(mut h, node, platform.operator.Seed(controller: list.new(),
+        fleet_key: unhex(FLEET_PUBLIC), bucket: None)) else {
         fail("fixture: the platform host did not enroll")
     }
     let Ok(_) = platform.add_group(mut h, spec) else {
@@ -1674,10 +1675,14 @@ fn fleet_invite_admits_only_the_invited_pin(network: Net, clock: Clock, random: 
             fail("an uninvited host joined the roster")
         }
     }
-    let Invited(seed, fleet_key) = operator_ask(mut cl, InviteNode(3, pin, listen)) else {
+    let Invited(seed) = operator_ask(mut cl, InviteNode(3, pin, listen)) else {
         fail("an invitation of a free node number was refused")
     }
-    if seed.node != 0 || seed.incarnation != 5 || fleet_key != unhex(FLEET_PUBLIC) {
+    let rows: std.codec.Codec[fleet_kernel.roster.Member] = std.codec.of()
+    let Ok(row) = std.codec.decode(rows, seed.controller) else {
+        fail("the join seed carries no roster row")
+    }
+    if row.node != 0 || row.incarnation != 5 || seed.fleet_key != unhex(FLEET_PUBLIC) {
         fail("the join seed is not the controller's row and the Fleet key")
     }
     let invited = host.mono_ns(clock)
@@ -1696,7 +1701,7 @@ fn fleet_invite_admits_only_the_invited_pin(network: Net, clock: Clock, random: 
     let NotInvitable(3) = operator_ask(mut cl, InviteNode(3, other, listen)) else {
         fail("a second invitation replaced the pin of a joined node")
     }
-    let Invited(again, _) = operator_ask(mut cl, InviteNode(3, pin, listen)) else {
+    let Invited(again) = operator_ask(mut cl, InviteNode(3, pin, listen)) else {
         fail("the same invitation was refused")
     }
     if again != seed {

@@ -543,9 +543,9 @@ window:
   link endpoint share no state directory, and a deploy starts a registered group that
   had idled out.
 - **Deploy and invite commands.** `hirsel fleet invite NODE --pin HEX --listen IP:PORT
-  --state DIR [--json]` sends the invitation and prints the node, the join seed and the
-  Fleet's assignment public key, which the host operator passes to `hirsel host enroll
-  NODE --fleet-key HEX`. `hirsel fleet deploy GROUP --place P [--host N] --state DIR
+  --state DIR [--json]` sends the invitation and prints the node and the join seed
+  ([FLT-10](#flt-10-a-host-runs-a-bucket-backed-place)), which the host operator passes
+  to `hirsel host enroll NODE --seed SEED`. `hirsel fleet deploy GROUP --place P [--host N] --state DIR
   [--wait[=DURATION]] [--json]` sends the deploy and prints the order with the host's
   answer so far: `pending`, `taken` or `refused`. With `--wait` it rereads the order every
   200 ms until the host answered. `taken` exits 0 and a refusal exits 1. It exits 75 when
@@ -889,9 +889,9 @@ the same Place on its own Store.
 
 **What enrollment carries.** Enrollment moves public data only. An invitation holds a
 node number, the SPKI pin of the host's link identity and its listen address (FLT-4).
-The join seed holds the controller's roster row and the Fleet's Ed25519 assignment
-public key, which `hirsel host enroll` records in the host's catalog (RUNNER-SPEC
-§14.12.1). No secret crosses a Fleet link, the operator socket or a roster row at
+The join seed holds the controller's roster row, the Fleet's Ed25519 assignment
+public key and the bucket coordinates (FLT-10), which `hirsel host enroll` records in the
+host's catalog (RUNNER-SPEC §14.12.1). No secret crosses a Fleet link, the operator socket or a roster row at
 enrollment, and the platform host's own entry takes no `Secret` and no `Cred`.
 
 A secret reaches a host in one way: as an entry grant
@@ -942,7 +942,8 @@ Laws `certs_one_sender`, `challenge_any_host` and `key_never_clear_at_rest`
 
 ## FLT-10: A host runs a Bucket-backed Place
 
-Specified, not built. This section is the end-state for a production host that holds a
+Slice 2 (enrollment by seed) is built; the rest is specified, not built. This section is
+the end-state for a production host that holds a
 Fleet Place: how the host learns which Place a group is, how the Place's bucket prefix and
 credentials reach the group's serving child, how a Place's prefix is erased, and how the
 host reaches the controller. Where it differs from FLT-4's "The host's link endpoint" and
@@ -998,7 +999,7 @@ The bucket's coordinates are public and have one source, the Fleet.
 - **`hirsel host enroll NODE --seed SEED`** records the node number and the whole seed in
   the catalog's `platform.node` row once, for the life of the catalog. `EnrollAsk`
   carries the seed. The same node and seed again is a no-op. Any other is `Denied`. The
-  command takes no `--fleet-key`. Enrollment still moves public data only (FLT-9).
+  command takes no separate Fleet key. Enrollment still moves public data only (FLT-9).
 - **A host sets no coordinate.** The settings it adds are `host.fleet.listen` (the link
   endpoint's IP:PORT), and the bucket credentials: either `host.bucket.access` with
   `host.bucket.key`, the access key id and the `Secret` source of the secret key, or

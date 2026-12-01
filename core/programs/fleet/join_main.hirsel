@@ -114,7 +114,7 @@ pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> 
     }
     let Some(node) = enrolled else {
         return Error(refuse(err,
-            "the host is not enrolled; run `hirsel host enroll NODE --fleet-key HEX` first", 65u8))
+            "the host is not enrolled; run `hirsel host enroll NODE --seed SEED` first", 65u8))
     }
     let Ok(take links) = host_links.open_links(c, r, node, incarnation, controller, take identity,
         take initial, host_links.transport_defaults(),

@@ -627,8 +627,9 @@ fn ask_deploy(n: Net, c: Clock, argv: Args, json: bool, out: Stdout, err: Stderr
 }
 
 // `invite FORMAT NODE PIN LISTEN`: PIN is the 64 hex digits of the SHA-256 SPKI pin of the
-// host's link identity. Prints the join seed, the controller's own roster row as hex, and
-// the Fleet's assignment public key the host pins at enrollment.
+// host's link identity. Prints the join seed as hex (fleet.md FLT-10): the controller's own
+// roster row, the Fleet's assignment public key and the bucket coordinates, which the host
+// pins with `hirsel host enroll NODE --seed`.
 fn ask_invite(n: Net, c: Clock, argv: Args, json: bool, out: Stdout, err: Stderr) -> Result[(),
     Exit] waits {
     let verb = "invite"
@@ -646,11 +647,8 @@ fn ask_invite(n: Net, c: Clock, argv: Args, json: bool, out: Stdout, err: Stderr
         return Error(refuse(err, verb, "--listen expects IP:PORT", 64u8))
     }
     match exchange(n, c, InviteNode(node, pin, fleet_kernel.roster.listen_addr(listen))) {
-        Some(Invited(seed, key)) => {
-            let mut seed_hex = string.from("")
-            std.hex.encode(mut seed_hex, live.seed_bytes(seed))
-            let mut key_hex = string.from("")
-            std.hex.encode(mut key_hex, key)
+        Some(Invited(seed)) => {
+            let seed_hex = live.seed_hex(seed)
             let mut text = string.from("")
             if json {
                 std.json.write(mut text, false, scoped fn(w: std.json.Writer, mut w_out: String) {
@@ -658,7 +656,6 @@ fn ask_invite(n: Net, c: Clock, argv: Args, json: bool, out: Stdout, err: Stderr
                         mut f: std.json.Items) {
                         std.json.field_u64(obj, mut o, mut f, "node", node)
                         std.json.field_string(obj, mut o, mut f, "seed", seed_hex)
-                        std.json.field_string(obj, mut o, mut f, "fleet_key", key_hex)
                     })
                 })
                 string.push(mut text, "\n")
@@ -667,8 +664,6 @@ fn ask_invite(n: Net, c: Clock, argv: Args, json: bool, out: Stdout, err: Stderr
                 string.push_u64(mut text, node)
                 string.push(mut text, "\nseed ")
                 string.push(mut text, seed_hex)
-                string.push(mut text, "\nfleet-key ")
-                string.push(mut text, key_hex)
                 string.push(mut text, "\n")
             }
             let _ = stdout.write(out, text)
