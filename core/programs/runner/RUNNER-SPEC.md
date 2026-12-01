@@ -1724,7 +1724,7 @@ A reader has no head task. A **tail task** owns the `Follower`:
 
 A read whose bookmark or `AtLeast` is above the applied position makes the tail observe the head once. If the position is still not applied the read is parked, the tail observes every `wait_ms` while a read is parked, and the read is answered when the position is applied or its deadline passes. This is `at_least(f, p, deadline)` (STORE-SPEC §12.5) taken in steps, so one waiting read never stops the tail from answering the others.
 
-```hirsel
+```hirsel signatures runner/runner
 pub type ReaderConfig: send {
     poll_ms: u64,
     wait_ms: u64,
@@ -1754,7 +1754,7 @@ pub fn run_reader[G: send, H: shareable + inert + send](take f: store.Follower, 
 
 `run_reader` runs the tail in the calling task, because a `Follower` is not `send`. It returns on `TailClose`, when its inbox closes, or with `Follow(e)` when the follower can no longer advance (`Reclaimed`, `Retired`, `Foreign`, `Gone`, `Full`). Its publisher ends with it. `Behind(applied)` is the answer of a read the reader cannot serve in time: the session forwards it (§16.6) and refuses it with that position when no holder is reachable.
 
-The publisher, the interval index, shared views, the release check and the frames are §3 and §4 unchanged, except for the re-base round below. Rule 7 holds without a gate: a follower shows only the strongest durability level (STORE-SPEC §12.4), so every Snapshot a reader holds is a durable prefix of the holder's history.
+The publisher, the interval index, shared views, the release check and the frames are §3 and §4 unchanged, except for the re-base round below and the clock wake: a reader's publisher keeps no wall alarm (§4 "Clock reads"), because it has no head to wake, and the holder's tick commit reaches it as an advance like any other. Rule 7 holds without a gate: a follower shows only the strongest durability level (STORE-SPEC §12.4), so every Snapshot a reader holds is a durable prefix of the holder's history.
 
 `run_reader` answers no read before its first `fresh` returns, and a reader registers with the Front's Place routes only after that. On `Reclaimed` it withdraws, restarts its follower and registers again; its sessions get `Reset`. A request for a cold Place never starts a reader.
 
@@ -1768,7 +1768,7 @@ If `a` is `Reclaimed` during the round, G4 applies with every indexed session af
 
 ### 16.2 `Reads`, `Freshness` and `ReadServed`
 
-```hirsel
+```hirsel signatures runner/runner
 pub type Reads: codec + shareable + send = Primary | Follower(u64)
 
 pub type Freshness: codec + send = Primary | AtLeast(store.Position) | BoundedStale(u64)

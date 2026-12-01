@@ -175,9 +175,9 @@ pub fn eq_ignore_case(a: String, b: String) -> bool { string.eq_ignore_case(a, b
 
 ```hirsel
 fn key(word: String) -> String {
-    let mut key = string.new()
-    string.push_lower(mut key, word)   // "Straße" and "STRASSE" give "straße" and "strasse": different keys
-    key
+    let mut lowered = string.new()
+    string.push_lower(mut lowered, word)   // "Straße" and "STRASSE" give "straße" and "strasse": different keys
+    lowered
 }
 ```
 

@@ -2,7 +2,6 @@
 // It holds no `Db` and no `Tx`. The task that calls `run_reader` is the tail task: it owns the
 // `Follower`, releases each advance to the unchanged publisher, and answers every read with
 // what §16.2 decides for it.
-
 pub type Reads: codec + shareable + send = Primary | Follower(u64)
 
 pub type Freshness: codec + send = Primary | AtLeast(store.Position) | BoundedStale(u64)
@@ -225,8 +224,7 @@ fn tail_run(mut t: Tail, inbox: Receiver[TailInput]) waits {
         }
         let mut wake = poll
         if list.len(t.waiting) != 0u64 {
-            wake = order.min(wake, clock.deadline_after_ms(host.mono_ns(t.clock),
-                t.config.wait_ms))
+            wake = order.min(wake, clock.deadline_after_ms(host.mono_ns(t.clock), t.config.wait_ms))
         }
         let observe = match channel.receive_until(inbox, At(t.clock, wake)) {
             Ok(Ask(take ask)) => {
@@ -257,7 +255,7 @@ fn reader_publisher[G: send, H: shareable + inert + send](f: store.Follower,
     let p = Publish(registration: LocalRegistration(placing_at(place, n_place)),
         staging: n_publisher / 2u64, h: take shared, read_handle: (store.follower_reader(f,
         store.VALUE_LIMIT + 1048576u64) ?=> Follow), base: RowsAt(take at), from: take from,
-        rounds: take rounds, ready: take ready, generations: None)
+        rounds: take rounds, ready: take ready, generations: None, waker: None)
     let funded = publisher_bytes(n_place, n_publisher) ?=> |e| Registered(Full(e))
     let publishing = task.spawn(tasks, bytes funded, take p, publish)
     match channel.receive(readied) {
@@ -284,8 +282,7 @@ pub fn run_reader[G: send, H: shareable + inert + send](take f: store.Follower, 
     (), ReaderError] waits {
     let mut follower = take f
     let began = host.mono_ns(c)
-    let first = store.fresh(mut follower, clock.deadline_after_ms(began,
-        config.op_ms)) ?=> Follow
+    let first = store.fresh(mut follower, clock.deadline_after_ms(began, config.op_ms)) ?=> Follow
     let Some(trunk) = store.follower_branch(follower, "main") else {
         return Error(Follow(Missing("main")))
     }
