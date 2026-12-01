@@ -79,7 +79,22 @@ pub type Group {
     front: Option[Front],
     tape: Option[Tape],
     recording_policy: Option[RecordingPolicy],
+    /// One Place class per `Places` entry parameter of the group's recipe (launch.md "Place classes"). Empty for a group with no `Places` parameter.
+    places: List[Class],
 }
+
+/// A Place class: the entry parameter it binds, the template recipe (64 hex digits), the child's grant bindings in full, the child bound, each child's release memory allowance and the removal disposition.
+pub type Class {
+    param: String,
+    template: String,
+    grants: List[Grant],
+    children: u64,
+    memory_bytes: Option[u64],
+    retire: Retire,
+}
+
+/// What `remove` does with a child's store. Delete is held pending a ruling and refuses the document.
+pub type Retire = Keep | Delete
 
 pub type Front = Http(List[String]) | Stream(List[String]) | Turn(List[String], u32)
 

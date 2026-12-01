@@ -11,5 +11,6 @@ host_v1.Group(
     package_roots: [],
     args: ["--origin", "http://127.0.0.1:7800"],
     front: None,
+    places: [],
     recording: None,
 )

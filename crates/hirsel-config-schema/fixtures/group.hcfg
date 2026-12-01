@@ -9,6 +9,7 @@ host_v1.Group(
     grants: [Clock],
     package_roots: [],
     args: [],
+    places: [],
     front: Some(Http(["orders.example"])),
     tape: Some(Tape(dir: "/srv/orders/recordings")), recording_policy: Some(RecordingPolicy(retention_days: 30)),
 )

@@ -1,6 +1,8 @@
 //! Value codec field types used by the generated operator bindings.
-use super::{ClassCount, EntryLine, LifecycleEvent, NodeAssignment, NodeReservation, Workload};
-use crate::launcher::session::{Reader, Wire, Writer, get_roots, put_roots};
+use super::{
+    ClassCount, ClassLine, EntryLine, LifecycleEvent, NodeAssignment, NodeReservation, Workload,
+};
+use crate::launcher::session::{Reader, Wire, Writer, get_roots, malformed, put_roots};
 use std::io;
 
 impl Wire for bool {
@@ -84,6 +86,7 @@ list!(EntryLine);
 list!(NodeReservation);
 list!(NodeAssignment);
 list!(ClassCount);
+list!(ClassLine);
 
 macro_rules! bounded_list {
     ($element:ty, $limit:expr) => {
@@ -118,6 +121,16 @@ impl Wire for Vec<[u8; 32]> {
 
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
         get_roots(r)
+    }
+}
+
+impl Wire for [u8; 32] {
+    fn put(&self, w: &mut Writer) {
+        w.bytes(self);
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        <[u8; 32]>::try_from(r.bytes()?).map_err(|_| malformed("a class template is 32 bytes"))
     }
 }
 

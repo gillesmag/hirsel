@@ -344,7 +344,7 @@ An ordinary deployment can proceed as soon as policy clears its effects. A hold 
 
 A group that holds `Places` grants lists one class per grant in the `places` field of its `host_v1.Group` document ([Place classes](launch.md#place-classes)). Each entry names the entry parameter it binds, the template recipe, the child's grant bindings in full, the child bound, each child's memory allowance and the removal disposition. The field is empty for a group with no `Places` parameter. An entry with no matching `Places` parameter, a `Places` parameter with no entry, and two entries for one parameter each refuse the document. A document cannot create a class child: its name, store and listener are never written by hand.
 
-```hcfg unbuilt
+```hcfg
 host_v1.Group(
     name: "ci",
     tenant: "ci",

@@ -107,13 +107,13 @@ impl<'a> Schema<'a> {
                 assert_eq!(self.kind(field), NodeKind::Field, "{name}");
                 let field = self.name(field);
                 let ty = self.ty(*ty);
-                // Registration validates that each package root is exactly 32 bytes.
-                let ty =
-                    if (name, field, ty.as_str()) == ("Registration", "packages", "Vec<Vec<u8>>") {
-                        "Vec<[u8; 32]>".into()
-                    } else {
-                        ty
-                    };
+                // Registration validates that each package root and class template is exactly
+                // 32 bytes.
+                let ty = match (name, field, ty.as_str()) {
+                    ("Registration", "packages", "Vec<Vec<u8>>") => "Vec<[u8; 32]>".into(),
+                    ("ClassLine", "template", "Vec<u8>") => "[u8; 32]".into(),
+                    _ => ty,
+                };
                 (field, ty)
             })
             .collect();

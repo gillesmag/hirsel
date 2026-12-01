@@ -1,10 +1,11 @@
 //! Host configuration projected from the toolchain-owned data schemas.
 use super::{Error, finite::Failure};
-use crate::operator::{Forward, Front, Record, Registration};
+use crate::operator::{ClassLine, Forward, Front, Record, Registration};
 use hirsel_config_schema::{
     Config,
     host_v1::{self as h, Grant as G, NetRule as N},
 };
+use hirsel_core_ids::hex;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -104,6 +105,23 @@ fn grant(g: G) -> String {
     }
 }
 
+/// A document's grant bindings as grant-diff lines, with every `Net` rule on one line.
+fn lines(grants: Vec<G>) -> Vec<String> {
+    let (network, mut lines): (Vec<_>, Vec<_>) = grants
+        .into_iter()
+        .map(grant)
+        .partition(|line| line.starts_with("Net="));
+    if !network.is_empty() {
+        let rules = network
+            .iter()
+            .map(|s| &s[4..])
+            .collect::<Vec<_>>()
+            .join(";");
+        lines.push(format!("Net={rules}"));
+    }
+    lines
+}
+
 pub(super) fn group(path: &Path) -> Result<(Registration, Vec<String>), Failure> {
     let g: h::Group = decode(std::fs::File::open(path).map_err(Failure::io)?)?;
     let parent = path.parent().unwrap_or(Path::new("."));
@@ -149,6 +167,29 @@ pub(super) fn group(path: &Path) -> Result<(Registration, Vec<String>), Failure>
                     .ok_or("invalid package root")
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let mut classes: Vec<ClassLine> = Vec::new();
+        for class in g.places {
+            if classes.iter().any(|c| c.param == class.param) {
+                return Err(format!("two Place classes bind parameter `{}`", class.param).into());
+            }
+            if class.retire == h::Retire::Delete {
+                return Err(format!(
+                    "Place class `{}`: retire: Delete is held pending a ruling; a class line that names it is refused",
+                    class.param
+                )
+                .into());
+            }
+            let template = hex::decode(&class.template)
+                .and_then(|v| <[u8; 32]>::try_from(v).ok())
+                .ok_or("a Place class template is a recipe hash of 64 hex digits")?;
+            classes.push(ClassLine {
+                param: class.param,
+                template,
+                grants: lines(class.grants),
+                children: class.children,
+                memory: class.memory_bytes,
+            });
+        }
         Ok((
             Registration {
                 name: g.name,
@@ -162,23 +203,9 @@ pub(super) fn group(path: &Path) -> Result<(Registration, Vec<String>), Failure>
                 record,
                 front,
                 packages,
+                classes,
             },
-            {
-                let (network, mut grants): (Vec<_>, Vec<_>) = g
-                    .grants
-                    .into_iter()
-                    .map(grant)
-                    .partition(|line| line.starts_with("Net="));
-                if !network.is_empty() {
-                    let rules = network
-                        .iter()
-                        .map(|s| &s[4..])
-                        .collect::<Vec<_>>()
-                        .join(";");
-                    grants.push(format!("Net={rules}"));
-                }
-                grants
-            },
+            lines(g.grants),
         ))
     };
     make().map_err(|e| Failure::input("create", e))

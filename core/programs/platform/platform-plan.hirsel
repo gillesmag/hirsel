@@ -24,10 +24,19 @@ fn subject_of(h: Host, name: String) -> Result[operator.Precondition, Refused] w
         let policy = operator.Registration(name: string.from(name), tenant: string.from(g.tenant),
             workdir: string.from(g.workdir), trusted: trusted, listen: string.from(g.listen),
             store: string.from(g.store), memory: g.memory, args: clone(g.args), record: clone(
-            g.record), front: clone(g.front), packages: clone(g.packages))
+            g.record), front: clone(g.front), packages: clone(g.packages), classes: list.new())
         subject.policy_digest = digest_of(plan_bytes(policy))
     }
     Ok(take subject)
+}
+
+// A registration's group policy: its Place classes are the class table's facts, not the
+// group row's, so the policy digest leaves them out.
+fn group_policy(spec: operator.Registration) -> operator.Registration {
+    operator.Registration(name: string.from(spec.name), tenant: string.from(spec.tenant),
+        workdir: string.from(spec.workdir), trusted: spec.trusted, listen: string.from(spec.listen),
+        store: string.from(spec.store), memory: spec.memory, args: clone(spec.args), record: clone(
+        spec.record), front: clone(spec.front), packages: clone(spec.packages), classes: list.new())
 }
 
 fn plan_bytes[T: codec](value: T) -> Bytes {
@@ -52,7 +61,7 @@ fn subject_still_current(h: Host, row: RequestRow) -> bool waits {
         Some(RegisterAsk(_, spec, _, _, _, _, _)) => {
             let expected = operator.Precondition(name: string.from(spec.name),
                 generation: row.group.incarnation, predecessor: Some(0u64), assembly: list.new(),
-                store_id: None, policy_digest: digest_of(plan_bytes(spec)))
+                store_id: None, policy_digest: digest_of(plan_bytes(group_policy(spec))))
             matches_subject(h, expected)
         },
         _ => false,
@@ -135,6 +144,49 @@ fn expire_registering(mut h: Host, name: String, now: Now) waits {
         "the admission deadline passed before its input arrived")
 }
 
+// One Place class as a grant-diff line (launch.md "Place classes"): the class is authority,
+// so the decision that approves the Hub's bindings shows every fact of it.
+fn class_line(c: operator.ClassLine) -> String {
+    let memory: String = match c.memory {
+        Some(m) => "\(m:d)",
+        None => string.from("none"),
+    }
+    let mut template = string.new()
+    std.hex.encode(mut template, c.template)
+    "Places:\(c.param)=\(template) children=\(c.children:d) memory=\(memory) retire=Keep grants=[\(string.join(c.grants, ", "))]"
+}
+
+// The grant diff a registration's classes add to its empty authority, sorted.
+fn class_grants(classes: List[operator.ClassLine]) -> launcher.Grants {
+    let mut g = launcher.no_grants()
+    for c in classes {
+        list.push(mut g.added, class_line(c))
+    }
+    list.sort(mut g.added, fn(a: String, b: String) -> Order {
+        order.compare(a, b)
+    })
+    g
+}
+
+// Why a registration's classes are refused: a class names no parameter, two classes bind one
+// parameter, or a template is not a 32-byte recipe hash.
+fn class_refusal(classes: List[operator.ClassLine]) -> Option[String] {
+    for i in 0u64 .. list.len(classes) {
+        if classes[i].param == "" {
+            return Some("a Place class names the Places parameter it binds")
+        }
+        if list.len(classes[i].template) != 32u64 {
+            return Some("a Place class template is a 32-byte recipe hash")
+        }
+        for j in 0u64 .. i {
+            if classes[j].param == classes[i].param {
+                return Some("two Place classes bind parameter `\(classes[i].param)`")
+            }
+        }
+    }
+    None
+}
+
 // A new creation proposal records the observed absence. The name, listener and
 // quota are reserved only after the operator approves this stage.
 fn register(mut h: Host, conn: u64, ask: operator.Ask, d: Bytes, spec: operator.Registration,
@@ -179,6 +231,10 @@ fn register(mut h: Host, conn: u64, ask: operator.Ask, d: Bytes, spec: operator.
             "a registration names its group, tenant, listener and store")
         return
     }
+    if let Some(why) = class_refusal(spec.classes) {
+        refuse(mut h, conn, InvalidClass, why)
+        return
+    }
     if let Some((class, why)) = admission_refusal(h, spec.name, registered_row(spec, 0u64), d,
         requested, foreign, exec, false) {
         refuse(mut h, conn, class, why)
@@ -188,7 +244,7 @@ fn register(mut h: Host, conn: u64, ask: operator.Ask, d: Bytes, spec: operator.
         refuse(mut h, conn, ConflictClass, "another group owns this store")
         return
     }
-    let facts = decision_of(requested, None, CreationStage, launcher.no_grants(),
+    let facts = decision_of(requested, None, CreationStage, class_grants(spec.classes),
         operator.no_triggers())
     let proposal = RequestRow(begin: take canonical, group: group_of(spec.name, 0u64), input: clone(
         requested), attempt: launcher.Attempt(hi: 0u64, lo: 0u64), deadline_ms: 0u64, status: Held(

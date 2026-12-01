@@ -34,6 +34,7 @@ pub(super) fn plan_json(p: &DeployPlan, hash: &[u8]) -> Value {
         "trusted":g.trusted,"memory_bytes":g.memory.map(|v|v.to_string()),"args":g.args,
         "package_roots":g.packages.iter().map(|v|hex::encode(v)).collect::<Vec<_>>(),
         "recording":g.record.as_ref().map(|r|json!({"dir":r.dir,"retention_seconds":r.retention_s.to_string()})),
+        "places":g.classes.iter().map(|c|json!({"param":c.param,"template":hex::encode(&c.template),"grants":c.grants,"children":c.children.to_string(),"memory_bytes":c.memory.map(|v|v.to_string()),"retire":"keep"})).collect::<Vec<_>>(),
         "front":g.front.as_ref().map(|f|json!({"names":f.names,"forward":match f.forward{Forward::Http=>"http",Forward::Stream=>"stream",Forward::Turn(_)=>"turn"}})),
     }));
     let mut facts = super::decision_json(&p.facts);

@@ -46,6 +46,19 @@ pub type Front: codec + send {
     forward: Forward
 }
 
+// One Place class of a Hub's group document (launch.md "Place classes"): the Hub's `Places`
+// entry parameter it binds, the template recipe's 32-byte hash, the child's grant lines in
+// full (the grant diff's line form), the child bound and each child's release memory
+// allowance. A removed child's store is kept: `retire: Delete` is held and never reaches
+// the wire.
+pub type ClassLine: codec + send {
+    param: String,
+    template: Bytes,
+    grants: List[String],
+    children: u64,
+    memory: Option[u64]
+}
+
 // A group the operator registers (launch.md "Registering a group"): its catalog name, the
 // tenant it is charged to, its working directory, whether its author is a trusted publisher,
 // its listener address, store directory and release memory allowance,
@@ -63,7 +76,9 @@ pub type Registration: codec + send {
     record: Option[Record],
     front: Option[Front],
     // The package roots the group's source may link (launch.md "Package roots per group").
-    packages: List[Bytes]
+    packages: List[Bytes],
+    // The group's Place classes, one per `Places` entry parameter, in document order.
+    classes: List[ClassLine]
 }
 
 // What a Begin or Register deploys (launch.md "The operator socket"): an attested recipe R,

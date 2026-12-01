@@ -33,7 +33,7 @@ fn group_spec(law: &PackageLaw, grants: &str, recording: bool) -> PathBuf {
     } else {
         ""
     };
-    law.write("group.hcfg",&format!("host_v1.Group(name: \"app\", tenant: \"operator\", listen: \"127.0.0.1:0\", store: \"store\", workdir: \".\", trusted: true, grants: [{grants}], package_roots: [], args: []{recording})"));
+    law.write("group.hcfg",&format!("host_v1.Group(name: \"app\", tenant: \"operator\", listen: \"127.0.0.1:0\", store: \"store\", workdir: \".\", trusted: true, grants: [{grants}], package_roots: [], args: [], places: []{recording})"));
     law.path("group.hcfg")
 }
 
