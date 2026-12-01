@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 pub(crate) struct Captured {
     directory: tempfile::TempDir,
     root: PathBuf,
+    object: String,
 }
 
 impl Captured {
@@ -19,6 +20,8 @@ impl Captured {
             "--end-of-options",
             &format!("{revision}^{{tree}}"),
         ]))?;
+        let object =
+            text(git(&root).args(["rev-parse", "--verify", "--end-of-options", revision]))?;
         let directory = tempfile::tempdir()?;
         let mut archive = git(&root)
             .args(["archive", "--format=tar", &tree])
@@ -34,7 +37,16 @@ impl Captured {
         if !extracted?.success() || !produced.success() {
             return Err("could not extract the revision's sources".into());
         }
-        Ok(Self { directory, root })
+        Ok(Self {
+            directory,
+            root,
+            object,
+        })
+    }
+
+    /// The name of the object the revision resolved to.
+    pub(crate) fn object(&self) -> &str {
+        &self.object
     }
 
     pub(crate) fn path(&self) -> &Path {

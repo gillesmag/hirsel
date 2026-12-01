@@ -18,7 +18,7 @@ type Error = Box<dyn std::error::Error>;
 
 /// Exit status for a store held by a running writer, as `store backup` uses.
 const HELD: i32 = 75;
-const NOT_A_PLACE: i32 = 104;
+pub(in crate::request) const NOT_A_PLACE: i32 = 104;
 
 pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
     let name = invocation.command.name;
@@ -114,11 +114,10 @@ fn execute(
         return Err(usage_error());
     }
     let executable = std::path::absolute(executable)?;
-    let file = open_executable(&executable)?;
-    if !file.metadata()?.is_file() || !hirsel_launch::is_place(&file) {
+    let Some(file) = place(&executable)? else {
         eprintln!("hirsel: {} is not a place", executable.display());
         return Ok(NOT_A_PLACE);
-    }
+    };
     // A dry run, a verify and a store snapshot read a clone and never write
     // the store. A repair writes it in place, so it needs the store stopped.
     // A release snapshot runs on an empty directory, and a snapshot dry run on
@@ -146,11 +145,58 @@ fn execute(
         (None, None) => std::path::absolute(image.path())?,
     };
 
+    let (status, report) = operate(
+        &file,
+        &executable,
+        flag,
+        header,
+        &target,
+        invocation.arguments,
+    )?;
+    match report {
+        Some(mut report) => {
+            if let Some(output) = &output {
+                if status.success() {
+                    io::copy(&mut report, &mut File::create(output)?)?;
+                }
+            } else if let Some(env) = machine {
+                let mut text = String::new();
+                report.read_to_string(&mut text)?;
+                env.result = serde_json::json!({"report": text});
+            } else {
+                io::copy(&mut report, &mut io::stdout().lock())?;
+            }
+        }
+        None if status.success() => {
+            return Err(format!("the executable did not report a {name}").into());
+        }
+        None => (),
+    }
+    Ok(status.code().unwrap_or(1))
+}
+
+/// The executable at `path`, an absolute path, when it is a Place.
+pub(in crate::request) fn place(path: &Path) -> Result<Option<File>, Error> {
+    let file = open_executable(path)?;
+    Ok((file.metadata()?.is_file() && hirsel_launch::is_place(&file)).then_some(file))
+}
+
+/// Runs the Place `executable` with one store operation `flag` on the
+/// directory `target`. Returns its exit status and what it printed after
+/// `header`, positioned there, or None when it printed another first line.
+pub(in crate::request) fn operate(
+    file: &File,
+    executable: &Path,
+    flag: &str,
+    header: &[u8],
+    target: &Path,
+    arguments: Vec<String>,
+) -> Result<(std::process::ExitStatus, Option<File>), Error> {
     let mut report = tempfile::tempfile()?;
-    let status = hirsel_host_tools::release_command(&file, &executable)
+    let status = hirsel_host_tools::release_command(file, executable)
         .arg(flag)
         .arg(target)
-        .args(invocation.arguments)
+        .args(arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::from(report.try_clone()?))
         .env_remove("LISTEN_PID")
@@ -160,22 +206,8 @@ fn execute(
         .status()?;
     report.rewind()?;
     let mut seen = vec![0; header.len()];
-    if report.read_exact(&mut seen).is_ok() && seen == header {
-        if let Some(output) = &output {
-            if status.success() {
-                io::copy(&mut report, &mut File::create(output)?)?;
-            }
-        } else if let Some(env) = machine {
-            let mut text = String::new();
-            report.read_to_string(&mut text)?;
-            env.result = serde_json::json!({"report": text});
-        } else {
-            io::copy(&mut report, &mut io::stdout().lock())?;
-        }
-    } else if status.success() {
-        return Err(format!("the executable did not report a {name}").into());
-    }
-    Ok(status.code().unwrap_or(1))
+    let reported = report.read_exact(&mut seen).is_ok() && seen == header;
+    Ok((status, reported.then_some(report)))
 }
 
 fn open_executable(path: &Path) -> Result<File, Error> {

@@ -1108,7 +1108,7 @@ Before bind and after admission closes, a connection is refused. Between bind an
 
 The release manifest records the served executable digest, target, registration allowance, exported entries, release digest, exact grants and root limit. The manifest build runs the executable in preview mode with an empty old list. The executable supplies its own entries and digest.
 
-Preview evaluates the candidate without a serving Store or listener. It checks the candidate image and compares the old entries with the answers the candidate would give to Hello. It reports ready, resolvable, gone and new entries, plus changes to grants, target, root limit and registration allowance. Entry compatibility cannot establish schema readiness against a live catalog.
+Preview evaluates the candidate without a serving Store or listener. It checks the candidate image and compares the old entries with the answers the candidate would give to Hello. It reports ready, resolvable, gone and new entries, plus changes to grants, target, root limit and registration allowance. Entry compatibility says nothing about the schema: `hirsel check --against REV` plans the candidate's schema against a Store written at a revision (docs/spec/cli.md, "Checking packages").
 
 A supervisor can compare the manifest with the readiness response. A 503 gives the phase. A refused connection indicates that the place is not listening. At Ready, available fields must match. A missing digest with all other fields equal leaves the identity unknown. See the [launch specification](../../../docs/spec/launch.md) for launch modes and the manifest format.
 

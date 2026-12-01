@@ -776,6 +776,17 @@ fn run_compiler(
                 break outcome;
             }
         }
+    } else if let Some(revision) = (name == "check")
+        .then(|| super::check_against::reference(&mut invocation))
+        .flatten()
+    {
+        super::check_against::run(
+            invocation,
+            revision,
+            package_mode,
+            || store(package_store.clone(), transport.clone()),
+            remote,
+        )
     } else {
         let store = store(package_store, transport);
         run_compiler_request(

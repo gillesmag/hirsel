@@ -400,6 +400,7 @@ pub enum CompilerOption {
     Setting(String),
     Backend(String),
     Cc(String),
+    CheckAgainst(String),
     CodeStore(String),
     CoreProduct(String),
     Coverage,

@@ -154,6 +154,7 @@ impl CompilerFlags {
                 Opt::Laws => flags.test_laws = true,
                 Opt::Rerun => flags.test_rerun = true,
                 Opt::LinkOnly => {}
+                Opt::CheckAgainst(_) => {}
                 Opt::ExplainTests => flags.test_explain = true,
                 Opt::TestSince(value) => flags.test_since = Some(value),
                 Opt::TestCache(value) => flags.test_cache = Some(PathBuf::from(value)),

@@ -158,7 +158,7 @@ commands! {
     "check", "check [package-dir] [options]", "Check a package or an explicit input manifest.";
         [Check] Compiler(CompilerOption), One: Setting as Repeatable,
             PackageStore, Locked, Frozen, HELP, Json, SourceCore, SourceStd, CoreProduct, Entry, Libraries,
-            Store, Inputs, Metrics, ProfileFront, Image;
+            Store, Inputs, Metrics, ProfileFront, Image, CheckAgainst as Once;
     "fix", "fix [package-dir] [--maybe] [--placeholder] [options]", "Apply the safe fixes of a package's diagnostics and check it again.";
         [Fix] Compiler(CompilerOption), One: Setting as Repeatable,
             PackageStore, Locked, Frozen, HELP, Json, FixMaybe, FixPlaceholder, Libraries, Store;

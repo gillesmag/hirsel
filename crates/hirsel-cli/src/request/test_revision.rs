@@ -60,43 +60,13 @@ pub(super) fn baseline(
 }
 
 fn revision(base: &str, mut inputs: Inputs) -> Result<Snapshot, Box<dyn Error>> {
-    let package =
-        PathBuf::from(inputs.request.positional.as_deref().unwrap_or(".")).canonicalize()?;
-    let captured = crate::revision::Captured::of(&package, base)?;
-    let place = |path: &Path| captured.place(path);
-    inputs.request.positional = Some(
-        place(&package)?
-            .to_str()
-            .ok_or("comparison path is not UTF-8")?
-            .to_owned(),
-    );
     inputs.request.options.retain(|opt| {
         !matches!(
             opt,
             Opt::TestSince(_) | Opt::Resident | Opt::Store(_) | Opt::Output(_) | Opt::Metrics(_)
         )
     });
-    for opt in &mut inputs.request.options {
-        match opt {
-            Opt::Libraries(path) | Opt::Inputs(path) => {
-                let current = Path::new(path).canonicalize()?;
-                if captured.holds(&current) {
-                    *path = place(&current)?
-                        .to_str()
-                        .ok_or("comparison path is not UTF-8")?
-                        .to_owned();
-                }
-            }
-            _ => (),
-        }
-    }
-    let store = captured.path().join(".hirsel-comparison-store");
-    inputs.request.options.push(Opt::Store(
-        store
-            .to_str()
-            .ok_or("comparison store path is not UTF-8")?
-            .to_owned(),
-    ));
+    let _captured = captured(base, &mut inputs.request)?;
     let store = inputs.store.ok_or("comparison requires a source package")?;
     let mode = hirsel_pkg::package_lock::Mode::Update;
     let mut snapshot = None;
@@ -117,4 +87,43 @@ fn revision(base: &str, mut inputs: Inputs) -> Result<Snapshot, Box<dyn Error>> 
         Outcome::Exit(0) => snapshot.ok_or_else(|| "comparison produced no checked plan".into()),
         _ => Err("comparison did not check".into()),
     }
+}
+
+/// Captures revision `base` of the repository that holds the request's package
+/// and points the request at the copy: its package directory, each library
+/// and input path inside the repository, and a compiler store of its own.
+/// The copy lasts as long as the returned value.
+pub(super) fn captured(
+    base: &str,
+    request: &mut Request<Opt>,
+) -> Result<crate::revision::Captured, Box<dyn Error>> {
+    let package = PathBuf::from(request.positional.as_deref().unwrap_or(".")).canonicalize()?;
+    let captured = crate::revision::Captured::of(&package, base)?;
+    let place = |path: &Path| -> Result<String, Box<dyn Error>> {
+        Ok(captured
+            .place(path)?
+            .to_str()
+            .ok_or("comparison path is not UTF-8")?
+            .to_owned())
+    };
+    request.positional = Some(place(&package)?);
+    for opt in &mut request.options {
+        match opt {
+            Opt::Libraries(path) | Opt::Inputs(path) => {
+                let current = Path::new(path).canonicalize()?;
+                if captured.holds(&current) {
+                    *path = place(&current)?;
+                }
+            }
+            _ => (),
+        }
+    }
+    let store = captured.path().join(".hirsel-comparison-store");
+    request.options.push(Opt::Store(
+        store
+            .to_str()
+            .ok_or("comparison store path is not UTF-8")?
+            .to_owned(),
+    ));
+    Ok(captured)
 }

@@ -129,6 +129,25 @@ pub(super) fn module_worker() -> bool {
         == Some(std::ffi::OsStr::new(hirsel_core_ids::module_build::WORKER))
 }
 
+thread_local! {
+    static STEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether this thread's build is a step of another request. A step prints
+/// its diagnostics and no summary line, and returns its outcome: the request
+/// it is a step of prints the report and concludes.
+fn step() -> bool {
+    STEP.get()
+}
+
+/// Runs `build` as a step of the caller's request.
+pub(super) fn as_step<T>(build: impl FnOnce() -> T) -> T {
+    let outer = STEP.replace(true);
+    let built = build();
+    STEP.set(outer);
+    built
+}
+
 pub(super) fn conclude(outcome: Outcome) -> Result<Outcome, Box<dyn std::error::Error>> {
     conclude_with_remote(outcome, None)
 }
@@ -377,7 +396,8 @@ pub(super) fn finish(
         {
             eprintln!("{stop}");
         }
-        if command != "run"
+        if !step()
+            && command != "run"
             && command != "tape replay"
             && (!output.accepted || output.stopped.is_none())
         {
@@ -462,7 +482,11 @@ pub(super) fn finish(
         profile.cleanup();
     }
     drop(run_output);
-    conclude_with_remote(launch.map_or(Outcome::Exit(exit), Outcome::Launch), remote)
+    let outcome = launch.map_or(Outcome::Exit(exit), Outcome::Launch);
+    if step() {
+        return Ok(outcome);
+    }
+    conclude_with_remote(outcome, remote)
 }
 
 /// Serve one request in a resident compiler: [`super::main`]'s request, with its

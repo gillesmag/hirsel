@@ -542,6 +542,33 @@ fields:
 | `stopped` | The reason the request stopped after checking, or null. |
 | `reachable` | Null. `check` does not walk a program from an entry. |
 
+`hirsel check [package-dir] --against REV` also plans the package's schema
+against a Store written by the package at the Git revision REV of the
+repository that holds it. The package must be a Place at both. The command
+builds the release at REV from a copy of that revision's tree, has it declare
+its schema on an empty store and write that store's
+[catalog snapshot](#store-commands), and has the release built from the
+working tree plan against the snapshot, as `hirsel store rehearse --snapshot`
+does. It runs the planner `Migrate` runs and writes no store.
+
+It prints one line naming the reference, `schema: against a Store written at
+REV (OBJECT); exact only for a Store whose rows were all written there`, where
+OBJECT is the first 12 characters of the object name REV resolved to, then the
+plan as `store rehearse --snapshot` prints it. The snapshot has no rows, so a
+Store that holds rows written by earlier releases can be refused where this
+plan is accepted, and the plan reports no SE301 and reads and writes 0. It
+exits 0 when the plan has no refusal and as the release does when it has one
+(nonzero); 1 when either build has diagnostics, which are printed; 104 when
+the package is not a Place at both; and 2 when REV cannot be read. `--against`
+refuses `--metrics`, `--profile-front`, `--inputs` and `--image`.
+
+With `--json` and `--against` the document's `result` has `against`, with the
+`revision` as given and the `object` name it resolved to, and `report`, the
+plan's text. `error.code` is `SchemaRefused` when the plan has a refusal,
+`CheckRefused` when the working tree's package has diagnostics,
+`ReferenceRefused` when the package at REV has diagnostics or its release
+writes no snapshot, and `NotAPlace` when the package is not a Place at both.
+
 `hirsel fix [package-dir] [--maybe] [--placeholder]` applies the fixes of a
 package's diagnostics to its files and checks it again, as
 [Applying fixes](diagnostics.md#prog-7-one-rule-one-site) specifies. It applies

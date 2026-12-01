@@ -1916,3 +1916,87 @@ fn test_snapshot_platform(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     ev_platform_refused(c, tasks, take layout, take good, string.from(
         "the store's Describe layout version is 5 and this release's is 6: no upgrade exists; this release needs a new Store"))
 }
+
+// `ev_old` and the `other` table that `law_pair` declares beside it.
+fn ev_pair(mut d: Declare) -> Result[(), Error] {
+    ev_old(mut d)?
+    let declared = declare_table(mut d, "other", std.codec.key_u64(), std.codec.of_u64())?
+    let _ = finish(mut d, take declared)?
+    Ok(())
+}
+
+// Whether a real Migrate declaration of `candidate` on `written` is refused. A
+// declaration with no refusal must also end Ok. Nothing is sealed.
+fn ev_migrate_refuses(written: Db, candidate: StaticFn[fn(mut Declare) -> Result[(), Error]]) ->
+    Result[bool, Error] {
+    let mut d = declare(written, Migrate)?
+    let ended = match (code.callable(candidate))(mut d) {
+        Ok(()) => refuse_undeclared(mut d),
+        Error(take problem) => Error(take problem),
+    }
+    if list.len(declaration_refusals(d)) != 0 {
+        return Ok(true)
+    }
+    ended?
+    Ok(false)
+}
+
+// What `hirsel check --against REV` does with the two releases: `rev`
+// declares its schema in Migrate on an empty store, that store's snapshot is
+// loaded into a scratch store, and `candidate` is planned on it. True when the
+// plan holds a refusal.
+fn ev_check_refuses(c: Clock, tasks: Tasks, rev: StaticFn[fn(mut Declare) -> Result[(), Error]],
+    candidate: StaticFn[fn(mut Declare) -> Result[(), Error]]) -> Result[bool, Error] waits {
+    let mut release = test_db(c, 1073741824)
+    ev_activate(mut release, tasks, None, rev)?
+    let taken = catalog_snapshot(release, EV_DESCRIBE)?
+    let mut scratch = test_db(c, 1073741824)
+    let plan = plan_snapshot(mut scratch, taken, EV_DESCRIBE, tasks, None, candidate)?
+    Ok(list.len(plan.refusals) != 0)
+}
+
+fn ev_check_same(written: Db, c: Clock, tasks: Tasks, rev: StaticFn[fn(mut Declare) -> Result[(),
+    Error]], candidate: StaticFn[fn(mut Declare) -> Result[(), Error]], what: String) -> Result[(),
+    Error] waits {
+    let deploy = ev_migrate_refuses(written, candidate)?
+    let check = ev_check_refuses(c, tasks, rev, candidate)?
+    if deploy != check {
+        fail("EV-1 check leg: for \(what) the check refuses \(check) and Migrate refuses \(deploy)")
+    }
+    Ok(())
+}
+
+// EV-1, the check leg: `hirsel check --against REV` refuses exactly when
+// `Migrate` refuses on a store written at REV. The check has no store: its
+// catalog is REV's own declaration on an empty store, every row count 0. The
+// store it stands for holds rows. The oracle is the real Migrate declaration
+// on that store, for each change whose verdict the rows do not decide: two
+// that resolve, SE101 to SE106, SE201 and SE202. A planner that skips a
+// table with no rows, or a release snapshot that drops a schema the store
+// holds, passes the check and refuses the deploy.
+@test
+fn test_check_against_release(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    let old = ev_old_store(c)?
+    let bare = ev_bare_store(c)?
+    let tagged = ev_tag_store(c)?
+    let mut pair = test_db(c, 1073741824)
+    let (_, other) = law_pair(mut pair, "accounts", std.codec.key_u64(), old_codec(), "other",
+        std.codec.key_u64(), std.codec.of_u64())?
+    let _ = run(mut pair, None, other, fn(mut tx, rows) -> Result[(), Error] {
+        put(mut tx, rows, 4, 44)
+    })?
+    let was_old = code.describe(ev_old)
+    let was_bare = code.describe(ev_bare)
+    let was_tag = code.describe(ev_tag)
+    ev_check_same(old, c, tasks, was_old, code.describe(ev_new), "a resolving field")?
+    ev_check_same(bare, c, tasks, was_bare, code.describe(ev_tomb), "a tombstone")?
+    ev_check_same(old, c, tasks, was_old, code.describe(ev_bare), "SE102")?
+    ev_check_same(bare, c, tasks, was_bare, code.describe(ev_old), "SE101")?
+    ev_check_same(old, c, tasks, was_old, code.describe(ev_retyped), "SE105")?
+    ev_check_same(tagged, c, tasks, was_tag, code.describe(ev_plain), "SE103")?
+    ev_check_same(tagged, c, tasks, was_tag, code.describe(ev_flagged), "SE104")?
+    ev_check_same(old, c, tasks, was_old, code.describe(ev_rekeyed), "SE106")?
+    ev_check_same(old, c, tasks, was_old, code.describe(ev_cell), "SE202")?
+    ev_check_same(pair, c, tasks, code.describe(ev_pair), code.describe(ev_old), "SE201")?
+    Ok(())
+}

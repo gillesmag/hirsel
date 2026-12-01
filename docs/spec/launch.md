@@ -1013,9 +1013,9 @@ release.
 The CLI prints, per old entry, `unchanged` (`Ready`), `resolvable` (`Resolve`)
 or `gone` (`Gone`); then each NEW entry whose key is in no old entry as `new`;
 then the grant strings added and removed, and any change of target, root limit
-or `n_place`; and last `schema: unknown`. The preview cannot read the target
-store's catalog, so it never reports schema readiness as known. It gates
-nothing: it exits 0 whatever the differences are.
+or `n_place`. It gates nothing: it exits 0 whatever the differences are. It
+compares entries, not schemas: `hirsel check --against REV` plans NEW's schema
+against a Store written at a revision ([Checking packages](cli.md#checking-packages)).
 
 `hirsel confirm MANIFEST ADDR`<!-- doc-ref: planned --> reads `GET /hirsel/status` at ADDR under an
 absolute deadline, 10 seconds by default (`--confirm-timeout`<!-- doc-ref: planned -->), and prints

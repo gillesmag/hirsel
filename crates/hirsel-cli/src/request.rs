@@ -15,6 +15,7 @@ use hirsel_test_runner::test_run::TestCache;
 use packages::{PackageInput, PackageStages};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+mod check_against;
 mod debug_bundle;
 mod dispatch;
 mod environment;

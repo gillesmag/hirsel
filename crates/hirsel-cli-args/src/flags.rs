@@ -196,6 +196,7 @@ flags! {
     StoreRelease ["--release"] "EXE" => "The release executable that checks or repairs the store.";
     RepairFrom ["--from"] "SRC" => "Repair damaged packs from this stamped backup image of the store.";
     StoreSnapshot ["--snapshot"] "FILE" => "Plan against this catalog snapshot instead of a store.";
+    CheckAgainst ["--against"] "REV" => "Plan the package's schema against a Store written by the package at this Git revision. Exits nonzero on a refusal.";
     Inputs ["--inputs"] "MANIFEST" => "Read an explicit CorpusManifest JSON file.";
     ComputeExport ["--export"] "DEFINITION" => "Select a public export by its full definition path.";
     ComputeInput ["--input"] "HEX" => "Call each selected export with this hex-encoded argument tuple.";
