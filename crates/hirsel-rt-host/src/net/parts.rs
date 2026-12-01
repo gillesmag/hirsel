@@ -93,7 +93,10 @@ pub unsafe extern "C" fn hirsel_core_net_join(
         if key != write & !3
             || (*files).tls_writes.contains_key(&key)
             || !(*files).tcp_routes.get(&key).is_some_and(|route| {
-                matches!(route.origin, TcpOrigin::Connected(_) | TcpOrigin::Accepted)
+                matches!(
+                    route.origin,
+                    TcpOrigin::Connected(_) | TcpOrigin::Accepted(_)
+                )
             })
         {
             return refused();

@@ -23,12 +23,14 @@ pub type VisitSnapshot<'a> = dyn FnMut(u64, Snapshot) -> Option<(usize, u32, usi
 #[cfg(feature = "record")]
 pub enum Snapshot {
     /// A socket: whether an ACCEPT delivered it (else a CONNECT made it),
-    /// the peer address that operation named, and the state its own
-    /// receives showed. Bit 0: a receive with room delivered no bytes.
-    /// Bit 1: an operation on it failed with a reset.
+    /// the peer address that operation named, the local port of the
+    /// listener that accepted it (0 for a connected socket), and the state
+    /// its own receives showed. Bit 0: a receive with room delivered no
+    /// bytes. Bit 1: an operation on it failed with a reset.
     Stream {
         accepted: bool,
         address: [u8; 19],
+        local: u16,
         state: u8,
     },
     /// A listener: the address its LISTEN bound.

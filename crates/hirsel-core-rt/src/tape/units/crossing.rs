@@ -18,12 +18,14 @@ fn part(snapshot: Snapshot, ordinal: u64) -> Vec<u8> {
         Snapshot::Stream {
             accepted,
             address,
+            local,
             state,
         } => {
             out.push(2);
             put_varint(&mut out, ordinal);
             out.push(u8::from(accepted));
             out.extend_from_slice(&address);
+            out.extend_from_slice(&local.to_le_bytes());
             // No TLS: a socket with a TLS session never crosses.
             out.push(0);
             out.push(state);
@@ -53,6 +55,13 @@ pub(in crate::tape) fn delivered(
         // SAFETY: an address operation pins its network operand.
         let network = unsafe { &*r.path.cast::<hirsel_rt_host::net::NetworkRequest>() };
         let address = address_bytes(network.address);
+        // An accepted socket's local port is its listener's bound port.
+        let local = match live.sockets.get(&ordinal_of(r.handle)) {
+            Some(Snapshot::Listener { address }) if op == ACCEPT => {
+                u16::from_le_bytes([address[17], address[18]])
+            }
+            _ => 0,
+        };
         live.sockets.insert(
             live.objects.len(),
             if op == LISTEN {
@@ -61,6 +70,7 @@ pub(in crate::tape) fn delivered(
                 Snapshot::Stream {
                     accepted: op == ACCEPT,
                     address,
+                    local,
                     state: 0,
                 }
             },
@@ -119,6 +129,10 @@ pub(in crate::tape) fn parse_snapshot(
                 _ => return Err(Unpacked::Layout),
             };
             let address: [u8; 19] = c.fixed()?;
+            let local = u16::from_le_bytes(c.fixed()?);
+            if !accepted && local != 0 {
+                return Err(Unpacked::Layout);
+            }
             // A socket with a TLS session never crosses.
             if c.u8()? != 0 {
                 return Err(Unpacked::Layout);
@@ -130,6 +144,7 @@ pub(in crate::tape) fn parse_snapshot(
             Ok(Snapshot::Stream {
                 accepted,
                 address,
+                local,
                 state,
             })
         }
@@ -147,7 +162,11 @@ pub(in crate::tape) fn parse_snapshot(
 /// The `TcpOrigin` a replayed `Snapshot` names for `files.tcp_routes`.
 pub(in crate::tape) fn snapshot_origin(snapshot: Snapshot) -> hirsel_rt_host::net::TcpOrigin {
     match snapshot {
-        Snapshot::Stream { accepted: true, .. } => hirsel_rt_host::net::TcpOrigin::Accepted,
+        Snapshot::Stream {
+            accepted: true,
+            local,
+            ..
+        } => hirsel_rt_host::net::TcpOrigin::Accepted(local),
         Snapshot::Stream {
             accepted: false,
             address,
@@ -162,7 +181,9 @@ pub(in crate::tape) fn snapshot_origin(snapshot: Snapshot) -> hirsel_rt_host::ne
             };
             hirsel_rt_host::net::TcpOrigin::Connected(addr)
         }
-        Snapshot::Listener { .. } => hirsel_rt_host::net::TcpOrigin::Listener,
+        Snapshot::Listener { address } => {
+            hirsel_rt_host::net::TcpOrigin::Listener(u16::from_le_bytes([address[17], address[18]]))
+        }
     }
 }
 

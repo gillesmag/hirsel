@@ -83,16 +83,8 @@ pub(crate) fn served_rules() -> u64 {
     unsafe impl Send for Root {}
     static ROOT: std::sync::OnceLock<Root> = std::sync::OnceLock::new();
     ROOT.get_or_init(|| {
-        use hirsel_core_net::{GrantRule, ResolveRule, TlsRule, UnixDirection, UnixRule};
-        let tls = GrantRule::Tls(TlsRule::served());
-        let resolve = GrantRule::Resolve(ResolveRule::served());
-        let unix = UnixDirection::ALL
-            .into_iter()
-            .map(|dir| GrantRule::Unix(UnixRule::served(dir)));
         Root(crate::net::RulesStorage::new(
-            GrantRule::served_addresses()
-                .chain([tls, resolve])
-                .chain(unix),
+            hirsel_core_net::GrantRule::served_root(),
         ))
     })
     .0

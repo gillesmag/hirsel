@@ -154,6 +154,9 @@ fn out_for(opcode: u8, size: usize, entropy: &[u8]) -> Out {
             payload = [&[name as u8][..], &vec![b'a'; name], b"\x02h2"].concat();
         } else if opcode == op::TLS_ACCEPT {
             payload = vec![(size % 17) as u8];
+            if size % 2 == 1 {
+                payload.extend([8].iter().chain(b"a.test.x").chain(&[7; 32]));
+            }
         } else {
             payload = entropy[..size.min(PAYLOAD_CHUNK)].to_vec();
         }

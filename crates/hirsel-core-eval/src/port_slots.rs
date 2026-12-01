@@ -101,16 +101,7 @@ impl Machine<'_> {
                     .insert(root, (slot, hirsel_core_net::exec::ExecRules::universal()));
             }
             Vocab::Net => {
-                use hirsel_core_net::{GrantRule, ResolveRule, TlsRule, UnixDirection, UnixRule};
-                let tls = GrantRule::Tls(TlsRule::served());
-                let resolve = GrantRule::Resolve(ResolveRule::served());
-                let unix = UnixDirection::ALL
-                    .into_iter()
-                    .map(|dir| GrantRule::Unix(UnixRule::served(dir)));
-                let rows = GrantRule::served_addresses()
-                    .chain([tls, resolve])
-                    .chain(unix)
-                    .collect();
+                let rows = hirsel_core_net::GrantRule::served_root().collect();
                 w.network.grants.insert(root, rows);
             }
             _ => {}
@@ -127,7 +118,11 @@ impl World {
         let stale_key = |key: u64| {
             (PORT_KEYS..2 * PORT_KEYS).contains(&key) && !self.port_keys.contains_key(&(key & !3))
         };
-        if (op == HostOp::NetJoin || op == HostOp::TlsConnect) && stale_key(a[1]) {
+        if matches!(
+            op,
+            HostOp::NetJoin | HostOp::TlsConnect | HostOp::TlsAcceptVerified
+        ) && stale_key(a[1])
+        {
             return true;
         }
         if DirOp::from_host(op.code()).is_some() {
@@ -158,7 +153,8 @@ impl World {
             | HostOp::UdpOpen
             | HostOp::UdpBind
             | HostOp::UdpBindGroup
-            | HostOp::TlsConnect => {
+            | HostOp::TlsConnect
+            | HostOp::TlsAcceptVerified => {
                 (PORT_GRANT..SERVED_BASE).contains(&word) && !self.port_grants.contains_key(&word)
             }
             HostOp::Accept
@@ -173,6 +169,7 @@ impl World {
             | HostOp::TlsAccept
             | HostOp::TlsServerName
             | HostOp::TlsAlpnOffers
+            | HostOp::TlsVerifiedName
             | HostOp::SendSecret
             | HostOp::UnixAccept
             | HostOp::DatagramConnect

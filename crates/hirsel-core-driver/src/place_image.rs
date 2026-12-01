@@ -86,7 +86,7 @@ fn serving_executor(place: bool, plan: &hirsel_core_net::LaunchPlan) -> ServingE
         GrantRule::Unix(rule) => {
             matches!(rule.direction, UnixDirection::Listen | UnixDirection::Bind)
         }
-        GrantRule::Tls(_) | GrantRule::Resolve(_) => false,
+        GrantRule::Tls(_) | GrantRule::TlsClient(_) | GrantRule::Resolve(_) => false,
     });
     if place && !process_kind && !ambient_directory && !binds {
         ServingExecutor::Packed

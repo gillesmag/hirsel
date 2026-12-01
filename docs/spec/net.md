@@ -146,7 +146,7 @@ or an attacker sent.
 ### NET-6: Network rules
 
 ```hirsel core
-pub type Rule = Rule(dir: NetDirection, prefix: Ip, bits: u8, ports: (u16, u16), reach: Reach) | Tls(names: String, ports: (u16, u16), trust: TlsPin) | Resolve(names: String) | Unix(dir: UnixDirection, root: String, path: String)
+pub type Rule = Rule(dir: NetDirection, prefix: Ip, bits: u8, ports: (u16, u16), reach: Reach) | Tls(names: String, ports: (u16, u16), trust: TlsPin) | Resolve(names: String) | Unix(dir: UnixDirection, root: String, path: String) | TlsClient(names: String, ports: (u16, u16), roots: Bytes)
 ```
 
 `net.narrow(n: Net, rules: List[Rule]) -> Result[Net, RuleError]` limits `n` to the
@@ -162,7 +162,8 @@ instead ([TLS-3](tls.md#tls-3-authority)), and a `Resolve` rule has name pattern
 that a `Connect` rule already allowed. A server handshake needs no `Tls` rule: its socket
 passed a `Listen` rule, and its key's `tls_serve` use is its authority
 ([TLS-9](tls.md#tls-9-server-handshake)). A server handshake that verifies its client's
-certificate needs a `TlsClient` rule, a fifth rule kind specified in TLS-9 and not built. An invalid prefix length, nonzero prefix host
+certificate needs a `TlsClient` rule, a fifth rule kind specified in
+[TLS-9](tls.md#tls-9-server-handshake). An invalid prefix length, nonzero prefix host
 bits, reversed ports or IPv4-mapped IPv6 prefix in any listed rule returns `Invalid`
 without changing anything; `RuleError` is `Invalid()`. Rule storage is admitted, and a refused admission
 raises `Capacity` ([MEM-21](budgets.md#mem-21-admission)). The immutable result storage remains charged to its payer

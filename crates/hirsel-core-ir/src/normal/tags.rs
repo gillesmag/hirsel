@@ -701,6 +701,8 @@ tags!(HostOp {
     211 => CompilerEvaluate,
     212 => SecretPublicKey,
     213 => SecretAgree,
+    214 => TlsAcceptVerified,
+    215 => TlsVerifiedName,
 });
 
 tags!(RaiseCause {

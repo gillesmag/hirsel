@@ -611,6 +611,7 @@ impl Machine<'_> {
                         call.words[3]
                     }
                     (Vocab::Net, 1 | 4 | NET_HELLO | NET_DATAGRAM_RECV) => call.words[2],
+                    (Vocab::Net, NET_VERIFY) => call.words[5],
                     (Vocab::Exec, exec::RECV) => call.words[2].min(call.words[3]),
                     _ => 0,
                 };
@@ -871,7 +872,9 @@ pub(super) fn port_outcome(vocab: Vocab, op: u64, v: [u64; 5]) -> Vec<u64> {
         (Vocab::Dir, op) if matches!(DirOp::from_word(op), Some(DirOp::Stat | DirOp::StatFile)) => {
             v.to_vec()
         }
-        (Vocab::Net, 2 | 3 | 6 | NET_LOCAL_ADDR | NET_PEER_ADDR) => [&v[..4], &[0; 4]].concat(),
+        (Vocab::Net, 2 | 3 | 6 | NET_VERIFY | NET_LOCAL_ADDR | NET_PEER_ADDR) => {
+            [&v[..4], &[0; 4]].concat()
+        }
         (Vocab::Exec, exec::SPAWN) => [&v[..4], &[0; 3]].concat(),
         _ => v[..4].to_vec(),
     }

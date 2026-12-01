@@ -73,14 +73,32 @@ pub fn tls_hello_payload(bytes: &[u8]) -> Result<(&[u8], &[u8]), Corrupt> {
     Ok((name, offers))
 }
 
+/// A verified client's printed name and the SHA-256 of its leaf.
+pub type VerifiedClient<'a> = (&'a [u8], &'a [u8; 32]);
+
 /// A successful TLS_ACCEPT carries one byte: 0 for no protocol, or the
 /// chosen entry's index in the server's list plus one (at most 16 entries).
-pub fn tls_accept_payload(bytes: &[u8]) -> Result<Option<u8>, Corrupt> {
-    match bytes {
-        [0] => Ok(None),
-        [n @ 1..=16] => Ok(Some(n - 1)),
-        _ => Err(Corrupt),
+/// An `accept_verified` then carries its client's name as a length byte and
+/// 1 to 253 bytes, and the client leaf's digest.
+pub fn tls_accept_payload(
+    bytes: &[u8],
+) -> Result<(Option<u8>, Option<VerifiedClient<'_>>), Corrupt> {
+    let (&chosen, rest) = bytes.split_first().ok_or(Corrupt)?;
+    let chosen = match chosen {
+        0 => None,
+        n @ 1..=16 => Some(n - 1),
+        _ => return Err(Corrupt),
+    };
+    let Some((&len, rest)) = rest.split_first() else {
+        return Ok((chosen, None));
+    };
+    let valid = |&b: &u8| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b':');
+    let (name, peer) = rest.split_at_checked(usize::from(len)).ok_or(Corrupt)?;
+    let peer = <&[u8; 32]>::try_from(peer).map_err(|_| Corrupt)?;
+    if name.is_empty() || name.len() > 253 || !name.iter().all(valid) {
+        return Err(Corrupt);
     }
+    Ok((chosen, Some((name, peer))))
 }
 
 pub(super) fn address(bytes: &[u8]) -> Result<(), Corrupt> {

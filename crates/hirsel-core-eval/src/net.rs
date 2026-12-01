@@ -50,6 +50,27 @@ pub(super) fn served_hello(staged: &[u8], n: u64) -> Option<HelloRecord> {
     })
 }
 
+/// `accept_verified`'s TlsClient rules that hold the socket's local port
+/// and the roots' pin (native `os_tls::server::ClientCheck`).
+pub(super) struct ClientCheck {
+    rules: Vec<hirsel_core_net::TlsRule>,
+    port: u16,
+    pin: hirsel_core_net::TlsTrust,
+}
+
+impl ClientCheck {
+    /// Whether a staged name is a normalised TLS-1 name one rule covers.
+    pub(super) fn covers(&self, name: &[u8]) -> bool {
+        hirsel_core_net::tls::verification_name(name).is_some_and(|parsed| {
+            parsed.text().as_bytes() == name
+                && self
+                    .rules
+                    .iter()
+                    .any(|rule| rule.permits(&parsed, self.port, self.pin))
+        })
+    }
+}
+
 impl Machine<'_> {
     /// A fixed `List[Bytes]` carrier viewing each of `items`.
     pub(super) fn host_list_view(&mut self, items: &[Vec<u8>]) -> u64 {
@@ -345,7 +366,7 @@ impl Machine<'_> {
             let VirtualCell::Port { handles, .. } = &self.host.world.cells[c] else {
                 unreachable!()
             };
-            handles.get(&id).is_some_and(|h| h.accepted_socket)
+            handles.get(&id).is_some_and(|h| h.accepted.is_some())
         }) else {
             self.socket_drop(key);
             return Ok(vec![0, 1, 0, 0]);
@@ -377,23 +398,64 @@ impl Machine<'_> {
     /// `tls.accept` (TLS-9) on a served `Hello`: the key's grant, the chain
     /// and the ALPN list are checked before issue, as natively; the server
     /// receives the chain and the list, never the key, and answers the
-    /// handshake. The Hello's socket is consumed on every return.
-    pub(super) fn tls_accept(&mut self, t: &Task, a: &[u64]) -> X<Vec<u64>> {
-        use hirsel_core_net::{SecretUse, tls};
-        let key = a[0];
+    /// handshake. `accept_verified`'s operands lead with the `Net` and carry
+    /// the roots after the key; its server stages the client's name, which
+    /// the virtual Net's TlsClient rules must cover. The Hello's socket is
+    /// consumed on every return.
+    pub(super) fn tls_accept(&mut self, t: &Task, a: &[u64], verified: bool) -> X<Vec<u64>> {
+        use hirsel_core_net::{GrantRule, SecretUse, tls};
+        let at = usize::from(verified);
+        let (key, chain, secret) = (a[at], a[at + 1], a[at + 2]);
+        let (alpn, until) = if verified { (a[5], 6) } else { (a[3], 4) };
+        let words = if verified { 8 } else { 4 };
         let failed = |s: &mut Self, tag: u64, code: u64| {
             s.socket_drop(key);
-            Ok(vec![0, tag, code, 0])
+            let mut row = vec![0; words];
+            row[1..3].copy_from_slice(&[tag, code]);
+            Ok(row)
         };
         let hello = self.host.world.tls_hellos.remove(&key).is_some();
         let Some((c, id, true)) = self.port_socket(key, PORT_SOCKET).filter(|_| hello) else {
             return failed(self, 1, 0);
         };
         if !self
-            .secret(a[2])
+            .secret(secret)
             .is_some_and(|key| key.policy.uses().permits(SecretUse::TLS_SERVE))
         {
             return failed(self, 1, 0);
+        }
+        let mut check = None;
+        if verified {
+            // 1. A Net of the provider that issued the socket.
+            if self.host.world.port_grants.get(&a[0]) != Some(&c) {
+                return failed(self, 1, 0);
+            }
+            // 2. Roots that hold a certificate and no malformed PEM.
+            let Some((pin, Some(_))) = tls::trust(1, self.carrier_bytes(a[4])) else {
+                return failed(self, 9, 3);
+            };
+            // 3. A TlsClient rule that holds the local port and the digest.
+            let VirtualCell::Port { handles, .. } = &self.host.world.cells[c] else {
+                unreachable!()
+            };
+            let port = handles[&id].accepted.unwrap_or(0);
+            let rules: Vec<_> = self
+                .host
+                .world
+                .network
+                .grants
+                .get(&a[0])
+                .into_iter()
+                .flatten()
+                .filter_map(|rule| match rule {
+                    GrantRule::TlsClient(rule) if rule.holds(port, pin) => Some(rule.clone()),
+                    _ => None,
+                })
+                .collect();
+            if rules.is_empty() {
+                return failed(self, 1, 0);
+            }
+            check = Some(ClientCheck { rules, port, pin });
         }
         let list = |s: &Self, carrier: u64| -> Vec<Vec<u8>> {
             let (data, len) = (s.load(carrier, 8), s.load(carrier + 8, 8));
@@ -401,11 +463,11 @@ impl Machine<'_> {
                 .map(|i| s.carrier_bytes(data + i * 24).to_vec())
                 .collect()
         };
-        let entries = list(self, a[1]);
+        let entries = list(self, chain);
         if !tls::valid_chain(&entries) {
             return failed(self, 9, 7);
         }
-        let protocols = list(self, a[3]);
+        let protocols = list(self, alpn);
         if !tls::valid_protocols(&protocols, tls::Settings::DEFAULT.alpn_count) {
             return failed(self, 9, 2);
         }
@@ -424,12 +486,37 @@ impl Machine<'_> {
             .flat_map(|p| std::iter::once(p.len() as u8).chain(p.iter().copied()))
             .collect();
         let mut w = [0; 9];
-        w[..4].copy_from_slice(&[NET_SERVE, id, packed.len() as u64, wire.len() as u64]);
-        let row = match self.check_cancel(t).and_then(|()| {
-            let deadline = self.until(a, 4);
-            let fields = vec![vec![], packed, wire];
+        let mut fields = vec![vec![], packed, wire];
+        if verified {
+            let roots = self.carrier_bytes(a[4]).to_vec();
+            w[..6].copy_from_slice(&[
+                NET_VERIFY,
+                id,
+                fields[1].len() as u64,
+                fields[2].len() as u64,
+                roots.len() as u64,
+                253,
+            ]);
+            fields.push(roots);
+            self.host
+                .world
+                .client_checks
+                .insert(t.k, check.expect("checked"));
+        } else {
+            w[..4].copy_from_slice(&[
+                NET_SERVE,
+                id,
+                fields[1].len() as u64,
+                fields[2].len() as u64,
+            ]);
+        }
+        let row = self.check_cancel(t).and_then(|()| {
+            let deadline = self.until(a, until);
             self.port_call_with(t, c, w, fields, None, true, &mut None, deadline)
-        }) {
+        });
+        self.host.world.client_checks.remove(&t.k);
+        let name = self.host.world.verified_names.remove(&t.k);
+        let row = match row {
             Ok(row) => row,
             Err(stop) => {
                 self.socket_drop(key);
@@ -440,12 +527,31 @@ impl Machine<'_> {
             return failed(self, row[1], row[2]);
         }
         self.port_socket_part(key, true);
-        // A server half has no verified name: it authorizes no secret.
+        // A half from `accept` has no verified name, so it authorizes no
+        // secret; one from `accept_verified` binds the client's.
+        let name = name.map(|name| tls::verification_name(&name).expect("covered name"));
         self.host
             .world
             .tls_writes
-            .insert(key & !3, (None, false, Default::default()));
+            .insert(key & !3, (name, false, Default::default()));
+        if verified {
+            return Ok([&[key, 0, 0, row[3]], &row[4..8]].concat());
+        }
         Ok(vec![key, 0, 0, row[3]])
+    }
+
+    /// `verified_name(w)`: a view of the write half's verified name, empty
+    /// for none.
+    pub(super) fn tls_verified_name(&mut self, w: u64) -> Vec<u64> {
+        let name = self
+            .host
+            .world
+            .tls_writes
+            .get(&(w & !3))
+            .and_then(|(name, ..)| name.as_ref())
+            .map(|name| name.text().into_bytes())
+            .unwrap_or_default();
+        vec![self.host_view(&name), 0, 0, 0]
     }
 
     /// `tls.connect` on a served Net's socket (native `tls::connect` through

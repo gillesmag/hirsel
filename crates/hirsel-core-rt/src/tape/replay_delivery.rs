@@ -353,7 +353,7 @@ pub(super) unsafe fn replay_out(
         }
     } else if op == TLS_ACCEPT {
         if ok {
-            let chosen =
+            let (chosen, client) =
                 hirsel_tape_format::tls_accept_payload(&out.payload).map_err(|_| Fault::Corrupt)?;
             // SAFETY: TLS_ACCEPT pins its list and protocol slot through delivery.
             unsafe {
@@ -366,6 +366,19 @@ pub(super) unsafe fn replay_out(
                     Some(index) if u64::from(index) < count => u64::from(index),
                     Some(_) => return Err(Fault::Corrupt),
                 };
+                // Replay binds the recorded client name without a handshake.
+                match client {
+                    Some((name, peer)) if tls.verifies() => {
+                        let printed = hirsel_core_net::tls::verification_name(name)
+                            .map(|parsed| parsed.text());
+                        if printed.as_deref().map(str::as_bytes) != Some(name) {
+                            return Err(Fault::Corrupt);
+                        }
+                        tls.deliver_client(name, peer);
+                    }
+                    None if !tls.verifies() => {}
+                    _ => return Err(Fault::Corrupt),
+                }
             }
         }
     } else if op == RESOLVE {

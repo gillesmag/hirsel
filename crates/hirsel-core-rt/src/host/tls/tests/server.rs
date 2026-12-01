@@ -1,12 +1,13 @@
 //! TLS-9's server half against the OS provider, with a rustls client: the
 //! TL3 and TL7 server cases, TL19's before-issue chain cases and its key
-//! kinds, and TL21. The openssl-client laws are in tools/tests/tls_serve.py.
+//! kinds, TL21, and client certificates. The openssl-client laws are in
+//! tools/tests/tls_serve.py.
 use super::*;
 use hirsel_rt_host::net::{DENIED, tls_failure};
 use hirsel_rt_host::provider::TLS_ACCEPT;
 use hirsel_rt_host::tls_server::{
-    hirsel_core_host_tls_hello, hirsel_core_tls_accept, hirsel_core_tls_alpn_offers,
-    hirsel_core_tls_server_name,
+    hirsel_core_host_tls_hello, hirsel_core_tls_accept, hirsel_core_tls_accept_verified,
+    hirsel_core_tls_alpn_offers, hirsel_core_tls_server_name, hirsel_core_tls_verified_name,
 };
 use hirsel_rt_kernel::provider::Buffer;
 use hirsel_rt_kernel::provider::IoError;
@@ -55,16 +56,34 @@ struct Client {
 /// A rustls client trusting the server CA, sending `sni` (none when `None`)
 /// and offering `alpn`; it verifies the leaf for alpha.test without SNI.
 fn client(port: u16, sni: Option<&'static str>, alpn: &[&[u8]]) -> Client {
+    certified_client(port, sni, alpn, None)
+}
+
+/// `client`, presenting the fixture CA's leaf and key for `certificate`.
+fn certified_client(
+    port: u16,
+    sni: Option<&'static str>,
+    alpn: &[&[u8]],
+    certificate: Option<&str>,
+) -> Client {
     let mut roots = RootCertStore::empty();
     roots
         .add(CertificateDer::from_pem_slice(&fixture("ca.pem")).unwrap())
         .unwrap();
-    let mut config =
+    let config =
         ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
             .with_protocol_versions(&[&rustls::version::TLS13])
             .unwrap()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+            .with_root_certificates(roots);
+    let mut config = match certificate {
+        None => config.with_no_client_auth(),
+        Some(name) => config
+            .with_client_auth_cert(
+                vec![CertificateDer::from(fixture(&format!("{name}.der")))],
+                PrivateKeyDer::Pkcs8(fixture(&format!("{name}.p8")).into()),
+            )
+            .unwrap(),
+    };
     config.alpn_protocols = alpn.iter().map(|p| p.to_vec()).collect();
     config.enable_sni = sni.is_some();
     let name = ServerName::try_from(sni.unwrap_or("alpha.test")).unwrap();
@@ -167,6 +186,37 @@ impl Run {
                 21,
             )
         }
+    }
+
+    fn serve_verified(
+        &mut self,
+        n: u64,
+        hello: u64,
+        chain: &[&[u8]],
+        secret: u64,
+        roots: &[u8],
+    ) -> hirsel_rt_host::tls::ConnectOutcome {
+        let chain: Vec<_> = chain.iter().map(|der| input(der)).collect();
+        unsafe {
+            hirsel_core_tls_accept_verified(
+                &raw mut *self.context,
+                n,
+                hello,
+                &list(&chain),
+                secret,
+                &input(roots),
+                &list(&[]),
+                0,
+                0,
+                0,
+                28,
+            )
+        }
+    }
+
+    fn verified_name(&mut self, write: u64) -> Vec<u8> {
+        let outcome = unsafe { hirsel_core_tls_verified_name(&raw mut *self.context, write, 0) };
+        unsafe { hirsel_rt_host::tls::bytes(&*(outcome.value as *const Buffer)) }.to_vec()
     }
 
     fn serving_key(&mut self, name: &str, uses: &[u8]) -> u64 {
@@ -330,6 +380,86 @@ fn tl21(run: &mut Run, server: &Server) {
     run.release_halves(accepted.value);
     let (_, _, received) = client.peer.join().unwrap().unwrap();
     assert_eq!(received, b"");
+}
+
+/// The fixture CA's PEM digest, which a `TlsClient` rule pins.
+const SERVER_CA_PIN: &str = "924ed5617f2b56749a7b1f2174d95109b7d9bddea17112055571e714f6dc7b4e";
+
+/// `send_secret` of `BCD` granted `tls_send(alpha.test)` at offset 1 of
+/// `AE`, with the probe's host calls.
+fn send_alpha_secret(run: &mut Run, key: u64) -> (Outcome, Vec<hirsel_rt_host::os::probe::Call>) {
+    let named = run.seal_secret(b"BCD", b"tls_send(alpha.test)");
+    let (secrets, marks) = ([named], [1u64, 0, 0, 0]);
+    let words = |words: &[u64]| Buffer {
+        data: words.as_ptr().cast_mut().cast(),
+        len: words.len(),
+        capacity: 0,
+    };
+    hirsel_rt_host::os::probe::CALLS.set(Some(Vec::new()));
+    let sent = unsafe {
+        hirsel_core_host_send_secret(
+            &raw mut *run.context,
+            key | 2,
+            &input(b"AE"),
+            &words(&secrets),
+            &words(&marks),
+            0,
+            0,
+            0,
+            29,
+        )
+    };
+    (sent, hirsel_rt_host::os::probe::CALLS.take().unwrap())
+}
+
+/// TLS-9 client certificates: a client verified under `TlsClient *.test`
+/// gets its certificate's name, and only that name authorizes a secret.
+fn client_certificates(run: &mut Run, server: &Server) {
+    let roots = fixture("ca.pem");
+    let n = run.grant(&format!(
+        "TlsClient *.test {0}-{0} Roots=sha256:{SERVER_CA_PIN}",
+        server.port
+    ));
+    let leaf = fixture("alpha.der");
+    let mut verified = |run: &mut Run, certificate| {
+        let client = certified_client(server.port, Some("alpha.test"), &[], certificate);
+        let key = run.take(server, &client);
+        let hello = run.hello(key);
+        assert_eq!(hello.error, IoError::OK);
+        let secret = run.serving_key("alpha", b"tls_serve");
+        let outcome = run.serve_verified(n, hello.value, &[&leaf], secret, &roots);
+        (client, outcome)
+    };
+
+    // 1. A client with no certificate: certificate_required, then Absent.
+    let (client, outcome) = verified(run, None);
+    assert_error(outcome.outcome, tls_failure(0, 5));
+    // TLS 1.3: the client finishes before the server's verdict reaches it.
+    let (_, _, received) = client.peer.join().unwrap().unwrap();
+    assert_eq!(received, b"");
+
+    // 2. A beta.test client completes, but a secret for alpha.test is
+    // Denied with no host call and the peer receives no byte.
+    let (client, outcome) = verified(run, Some("beta"));
+    assert_eq!(outcome.outcome.error, IoError::OK);
+    let key = outcome.outcome.value;
+    assert_eq!(run.verified_name(key | 2), b"beta.test");
+    let (sent, calls) = send_alpha_secret(run, key);
+    assert_eq!(sent.error, DENIED.error);
+    assert!(calls.is_empty(), "{calls:?}");
+    run.release_halves(key);
+    let (_, _, received) = client.peer.join().unwrap().unwrap();
+    assert_eq!(received, b"");
+
+    // 3. An alpha.test client receives the message with the secret in it.
+    let (client, outcome) = verified(run, Some("alpha"));
+    assert_eq!(outcome.outcome.error, IoError::OK);
+    let key = outcome.outcome.value;
+    let (sent, _) = send_alpha_secret(run, key);
+    assert_eq!(sent.error, IoError::OK);
+    run.release_halves(key);
+    let (_, _, received) = client.peer.join().unwrap().unwrap();
+    assert_eq!(received, b"ABCDE");
 }
 
 /// TL19 and TL7: chains refused before issue, and keys refused at it.
@@ -545,6 +675,7 @@ fn tls_server_loopback_child() {
     hello_authority(&mut run);
     handshakes(&mut run, &server);
     tl21(&mut run, &server);
+    client_certificates(&mut run, &server);
     refusals(&mut run, &server);
     release(&mut run, &server);
     assert_eq!(fds(), baseline);

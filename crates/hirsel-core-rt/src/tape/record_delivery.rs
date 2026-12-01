@@ -199,13 +199,20 @@ pub(super) unsafe fn record_out(
             out.payload.extend_from_slice(&state.offers);
         }
     } else if ok && r.operation == TLS_ACCEPT {
-        // SAFETY: the handshake pins its protocol slot through delivery.
-        let chosen = unsafe {
-            *(*r.path
-                .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>())
-            .protocol_out
-        };
-        out.payload = vec![chosen.wrapping_add(1) as u8];
+        // SAFETY: the handshake pins its protocol slot and, verified, its
+        // name and peer outputs through delivery.
+        unsafe {
+            let tls = &*r
+                .path
+                .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>();
+            out.payload = vec![(*tls.protocol_out).wrapping_add(1) as u8];
+            if tls.verifies() {
+                let name = buffer_bytes(&*tls.name_out);
+                out.payload.push(name.len() as u8);
+                out.payload.extend_from_slice(name);
+                out.payload.extend_from_slice(&*tls.peer_out);
+            }
+        }
     } else if r.operation == MEDIA_CAPTURE && o.error == (IoError { tag: 5, code: 1 }) {
         put_varint(&mut out.payload, o.written);
     } else if ok

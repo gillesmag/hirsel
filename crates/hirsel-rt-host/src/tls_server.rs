@@ -86,7 +86,61 @@ pub struct TlsAcceptRequest {
     pub alpn: View,
     /// The chosen entry's index in `alpn`, `u64::MAX` for none.
     pub protocol_out: *mut u64,
+    /// `accept_verified`'s PEM roots; empty for `accept`.
+    pub roots: View,
+    /// The client's verified name, capacity 253; unwritten for `accept`.
+    pub name_out: *mut Buffer,
+    /// The SHA-256 of the client's leaf; unwritten for `accept`.
+    pub peer_out: *mut [u8; 32],
     pub state: *mut std::ffi::c_void,
+}
+
+impl TlsAcceptRequest {
+    /// Whether this is `accept_verified`'s request.
+    pub fn verifies(&self) -> bool {
+        self.roots.len != 0
+    }
+
+    /// A verified client's printed name and leaf digest.
+    ///
+    /// # Safety
+    /// The request is pinned and unsettled, and `verifies`.
+    pub unsafe fn deliver_client(&self, name: &[u8], peer: &[u8]) {
+        // SAFETY: the caller pins the request, so its outputs live.
+        unsafe {
+            let out = &mut *self.name_out;
+            let name = &name[..name.len().min(out.capacity)];
+            ptr::copy_nonoverlapping(name.as_ptr(), out.data, name.len());
+            out.len = name.len();
+            (*self.peer_out).copy_from_slice(peer);
+        }
+    }
+
+    /// Whether a server-staged client name is a normalised TLS-1 name that a
+    /// `TlsClient` rule of the virtual `Net` covers at the socket's port.
+    ///
+    /// # Safety
+    /// The request is pinned and unsettled, and `verifies`.
+    pub unsafe fn client_covers(&self, name: &[u8]) -> bool {
+        let Some(parsed) = tls::verification_name(name) else {
+            return false;
+        };
+        // SAFETY: the caller pins the request and its state.
+        let state = unsafe { &*self.state.cast::<AcceptState>() };
+        parsed.text().as_bytes() == name
+            && state.client.as_ref().is_some_and(|check| {
+                check
+                    .rules
+                    .iter()
+                    .any(|rule| rule.permits(&parsed, check.port, check.pin))
+            })
+    }
+
+    /// The SHA-256 of `roots`, which the issue records.
+    pub unsafe fn roots_digest(&self) -> [u8; 32] {
+        let digest = crate::os_tls::sha256(unsafe { view_bytes(&self.roots) });
+        digest.as_ref().try_into().unwrap()
+    }
 }
 
 pub struct AcceptState {
@@ -96,6 +150,10 @@ pub struct AcceptState {
     pub chain: Vec<CertificateDer<'static>>,
     pub alpn: Vec<Vec<u8>>,
     pub handshake: Option<crate::os_tls::server::Handshake>,
+    /// `accept_verified`'s client check, which the OS provider takes.
+    pub(crate) client: Option<crate::os_tls::server::ClientCheck>,
+    /// Whether the handshake requires a client certificate.
+    pub verified: bool,
     pub consumed: bool,
     pub pending_write: bool,
 }
@@ -191,7 +249,7 @@ pub unsafe extern "C" fn hirsel_core_host_tls_hello(
         // or its rejoined halves.
         let Some(&TcpRoute {
             provider,
-            origin: TcpOrigin::Accepted,
+            origin: TcpOrigin::Accepted(_),
         }) = (*files).tcp_routes.get(&key)
         else {
             net::hirsel_core_socket_drop(context, key);
@@ -359,11 +417,15 @@ unsafe fn refuse(context: *mut Context, key: u64, outcome: Outcome) -> Outcome {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_host_tls_accept(
     context: *mut Context,
+    n: u64,
     hello: u64,
     chain: *const View,
     secret: u64,
+    roots: *const View,
     alpn: *const View,
     protocol_out: *mut u64,
+    name_out: *mut Buffer,
+    peer_out: *mut [u8; 32],
     until_kind: u8,
     clock: u64,
     deadline_ns: u64,
@@ -379,7 +441,82 @@ pub unsafe extern "C" fn hirsel_core_host_tls_accept(
             protocol_out,
             [until_kind as u64, clock, deadline_ns, site],
             false,
+            Client {
+                verify: (*roots).len != 0,
+                n,
+                roots: *roots,
+                name_out,
+                peer_out,
+            },
         )
+    }
+}
+
+/// `accept_verified`'s operands beyond `accept`'s: the `Net`, the roots
+/// (empty for `accept`) and the outputs of a verified client.
+struct Client {
+    verify: bool,
+    n: u64,
+    roots: View,
+    name_out: *mut Buffer,
+    peer_out: *mut [u8; 32],
+}
+
+/// `accept_verified`'s checks before issue, after `accept`'s check 1 and
+/// before its checks 2 and 3 (TLS-9). `Ok(None)` for `accept`.
+unsafe fn client_check(
+    context: *mut Context,
+    site: u64,
+    provider: &hirsel_rt_kernel::provider::Provider,
+    local: u16,
+    client: &Client,
+) -> Result<Option<crate::os_tls::server::ClientCheck>, Outcome> {
+    unsafe {
+        if !client.verify {
+            return Ok(None);
+        }
+        let n = client.n;
+        // 1. A Net of the provider that issued the socket.
+        let net_provider = &*crate::entry::hirsel_core_capability_provider(context, n);
+        let grant = crate::entry::hirsel_core_capability_handle(context, n);
+        if !crate::port::grant_live(net_provider, grant) {
+            return Err(crate::provider::withdrawn(context, site));
+        }
+        if (hirsel_rt_kernel::cell::owns(provider) || hirsel_rt_kernel::cell::owns(net_provider))
+            && provider.state != net_provider.state
+        {
+            return Err(DENIED);
+        }
+        // 2. Roots that hold a certificate and no malformed PEM.
+        let Some((pin, Some(store))) = tls::trust(1, view_bytes(&client.roots)) else {
+            return Err(tls_failure(3, 0));
+        };
+        // 3. A TlsClient rule that holds the local port and the digest.
+        #[cfg(feature = "record")]
+        let grant = if hirsel_rt_kernel::recording::owns(net_provider) {
+            crate::recording::net_rules(net_provider, grant)
+        } else {
+            grant
+        };
+        let rules: Vec<_> = net::Rules::from_handle(grant)
+            .as_slice()
+            .iter()
+            .filter_map(|rule| match rule {
+                hirsel_core_net::GrantRule::TlsClient(rule) if rule.holds(local, pin) => {
+                    Some(rule.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        if rules.is_empty() {
+            return Err(DENIED);
+        }
+        Ok(Some(crate::os_tls::server::ClientCheck {
+            roots: std::sync::Arc::new(store),
+            rules,
+            port: local,
+            pin,
+        }))
     }
 }
 
@@ -393,13 +530,18 @@ unsafe fn accept(
     protocol_out: *mut u64,
     [until_kind, clock, deadline_ns, site]: [u64; 4],
     bad_alpn: bool,
+    client: Client,
 ) -> Outcome {
     unsafe {
         hirsel_rt_kernel::process::deny_describe_capability(context);
         let files = host_file::files(context);
         // The record leaves first, so no path below declines the name.
         let record = (*files).tls_hellos.remove(&key);
-        let Some(&TcpRoute { provider, .. }) = (*files).tcp_routes.get(&key) else {
+        let Some(&TcpRoute {
+            provider,
+            origin: TcpOrigin::Accepted(local),
+        }) = (*files).tcp_routes.get(&key)
+        else {
             net::hirsel_core_socket_drop(context, key);
             return DENIED;
         };
@@ -411,6 +553,14 @@ unsafe fn accept(
         if !key_secret.policy.uses().permits(SecretUse::TLS_SERVE) {
             return refuse(context, key, DENIED);
         }
+        let check = match client_check(context, site, &provider, local, &client) {
+            Ok(check) => check,
+            Err(outcome) if outcome.status != 0 => {
+                net::hirsel_core_socket_drop(context, key);
+                return outcome;
+            }
+            Err(outcome) => return refuse(context, key, outcome),
+        };
         let entries = chain_entries(view_bytes(&chain)).unwrap_or_default();
         if !tls::valid_chain(&entries) {
             return refuse(context, key, tls_failure(7, 0));
@@ -442,6 +592,8 @@ unsafe fn accept(
                 .collect(),
             alpn: protocols,
             handshake: None,
+            verified: check.is_some(),
+            client: check,
             consumed: false,
             pending_write: false,
         };
@@ -452,6 +604,9 @@ unsafe fn accept(
             key: secret,
             alpn,
             protocol_out,
+            roots: client.roots,
+            name_out: client.name_out,
+            peer_out: client.peer_out,
             state: (&raw mut state).cast(),
         };
         request_body.network.os = &crate::os_net::ACCEPT_OPERATIONS;
@@ -482,17 +637,21 @@ unsafe fn accept(
                 outcome.value,
                 TcpRoute {
                     provider,
-                    origin: TcpOrigin::Accepted,
+                    origin: TcpOrigin::Accepted(local),
                 },
             );
-            // A server half has no verified name: it authorizes no secret.
+            // A half from `accept` has no verified name, so it authorizes no
+            // secret; one from `accept_verified` binds the client's, which
+            // the provider, the tape or the server delivered normalised.
+            let name = request_body.verifies().then(|| {
+                let out = &*client.name_out;
+                tls::verification_name(std::slice::from_raw_parts(out.data, out.len))
+                    .unwrap_or_else(|| hirsel_rt_kernel::run_stop::stop_static(b"TlsAccept"))
+            });
+            // An accepted stream has no channel binding (TLS-9).
             (*files).tls_writes.insert(
                 outcome.value,
-                crate::secret::TlsWrite {
-                    name: None,
-                    spent: false,
-                    binding: Default::default(),
-                },
+                crate::secret::TlsWrite::new(name, Default::default()),
             );
         } else if state.consumed {
             (*files).tcp_routes.remove(&key);
@@ -522,6 +681,62 @@ pub unsafe extern "C" fn hirsel_core_tls_accept(
     site: u64,
 ) -> Outcome {
     unsafe {
+        accept_form(
+            context,
+            hello,
+            chain,
+            secret,
+            alpn,
+            [until_kind as u64, clock, deadline_ns, site],
+            None,
+        )
+        .outcome
+    }
+}
+
+/// FORM operand bridge for `accept_verified`: `accept`'s operands with the
+/// `Net` first and the PEM roots after the key. The result is
+/// `tls.connect`'s: `written` as `accept`'s, and the client leaf's digest.
+/// # Safety
+/// As `hirsel_core_tls_accept`; `roots` is an initialized `Bytes` carrier.
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_tls_accept_verified(
+    context: *mut Context,
+    n: u64,
+    hello: u64,
+    chain: *const Buffer,
+    secret: u64,
+    roots: *const Buffer,
+    alpn: *const Buffer,
+    until_kind: u8,
+    clock: u64,
+    deadline_ns: u64,
+    site: u64,
+) -> crate::tls::ConnectOutcome {
+    unsafe {
+        accept_form(
+            context,
+            hello,
+            chain,
+            secret,
+            alpn,
+            [until_kind as u64, clock, deadline_ns, site],
+            Some((n, &*roots)),
+        )
+    }
+}
+
+unsafe fn accept_form(
+    context: *mut Context,
+    hello: u64,
+    chain: *const Buffer,
+    secret: u64,
+    alpn: *const Buffer,
+    until: [u64; 4],
+    verified: Option<(u64, &Buffer)>,
+) -> crate::tls::ConnectOutcome {
+    unsafe {
         let entry = |list: *const Buffer, i: usize| bytes(&*(*list).data.cast::<Buffer>().add(i));
         // An entry over u32 or a list over 8 cannot be a valid chain; the
         // check before issue refuses the run as packed.
@@ -544,6 +759,14 @@ pub unsafe extern "C" fn hirsel_core_tls_accept(
         let bad_alpn = encoded.is_none();
         let encoded = encoded.as_deref().unwrap_or_default();
         let mut chosen = u64::MAX;
+        let mut name = [0u8; 253];
+        let mut name_out = Buffer {
+            data: name.as_mut_ptr(),
+            len: 0,
+            capacity: name.len(),
+        };
+        let mut digest = [0u8; 32];
+        let roots = verified.map_or(&[][..], |(_, roots)| bytes(roots));
         let mut outcome = accept(
             context,
             hello,
@@ -557,12 +780,47 @@ pub unsafe extern "C" fn hirsel_core_tls_accept(
                 len: encoded.len(),
             },
             &mut chosen,
-            [until_kind as u64, clock, deadline_ns, site],
+            until,
             bad_alpn,
+            Client {
+                verify: verified.is_some(),
+                n: verified.map_or(0, |(n, _)| n),
+                roots: View {
+                    data: roots.as_ptr(),
+                    len: roots.len(),
+                },
+                name_out: &mut name_out,
+                peer_out: &mut digest,
+            },
         );
+        let mut peer = [0; 4];
         if outcome.status == 0 && outcome.error == IoError::OK {
             outcome.written = chosen.wrapping_add(1);
+            peer = tls::peer_words(digest);
         }
-        outcome
+        crate::tls::ConnectOutcome { outcome, peer }
+    }
+}
+
+/// `verified_name(w)`: `value` points to a carrier viewing the stream's
+/// verified name in its write half's record, empty for none (TLS-9).
+/// # Safety
+/// `write` is a live half; the view borrows it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_tls_verified_name(
+    context: *mut Context,
+    write: u64,
+    site: u64,
+) -> Outcome {
+    if unsafe { net::served_socket(context, write) }
+        .is_some_and(|p| !crate::port::socket_live(&p, write))
+    {
+        return unsafe { crate::provider::withdrawn(context, site) };
+    }
+    let view = unsafe { (*host_file::files(context)).tls_writes.get(&(write & !3)) }
+        .map_or(&EMPTY.0, |record| record.printed());
+    Outcome {
+        value: ptr::from_ref(view) as u64,
+        ..Outcome::default()
     }
 }

@@ -172,6 +172,8 @@ const NET_PEER_ADDR: u64 = 20;
 /// After the UDP variants (21 to 25): TLS-9's server handshake.
 const NET_HELLO: u64 = 26;
 const NET_SERVE: u64 = 27;
+/// `accept_verified`'s server handshake: the client's name is staged.
+const NET_VERIFY: u64 = 28;
 /// DirReply and StreamReply variants as `Reply[Op]` tags; NetReply shares
 /// Done, Failed and Count.
 use hirsel_core_ids::dir_port::reply::{
@@ -534,15 +536,20 @@ unsafe fn field_bytes<'a>(vocab: Vocab, call: &PortCall, field: u64) -> &'a [u8]
             ),
             // A server handshake's chain run and its ALPN wire bytes; the
             // key stays with the run (TLS-9).
-            (Vocab::Net, NET_SERVE, 1) => hirsel_rt_host::tls::view_bytes(
+            (Vocab::Net, NET_SERVE | NET_VERIFY, 1) => hirsel_rt_host::tls::view_bytes(
                 &(*r.path
                     .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>())
                 .chain,
             ),
-            (Vocab::Net, NET_SERVE, 2) => hirsel_rt_host::tls::view_bytes(
+            (Vocab::Net, NET_SERVE | NET_VERIFY, 2) => hirsel_rt_host::tls::view_bytes(
                 &(*r.path
                     .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>())
                 .alpn,
+            ),
+            (Vocab::Net, NET_VERIFY, 3) => hirsel_rt_host::tls::view_bytes(
+                &(*r.path
+                    .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>())
+                .roots,
             ),
             _ => &[],
         }
@@ -563,6 +570,7 @@ fn call_room(vocab: Vocab, words: &[u64; 9]) -> u64 {
         (Vocab::Net, NET_RECV | NET_RESOLVE | NET_HELLO | SERVED_DATAGRAM_RECV | udp::RECV) => {
             words[2]
         }
+        (Vocab::Net, NET_VERIFY) => words[5],
         _ => 0,
     }
 }
@@ -1617,7 +1625,27 @@ pub unsafe extern "C" fn hirsel_core_port_reply(
                 .pipes = pipes;
         }
     }
-    if (p.vocab, tag) == (Vocab::Net, R_SECURED) {
+    if (p.vocab, tag) == (Vocab::Net, R_SECURED) && p.calls[&id].words[0] == NET_VERIFY {
+        // The chosen protocol's index, the client's staged name and the
+        // peer digest go to the caller; the stream's write half is now live.
+        // SAFETY: the call is unsettled, so its caller's request is pinned.
+        unsafe {
+            let c = &p.calls[&id];
+            let accept = &*(*c.request)
+                .path
+                .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>();
+            *accept.protocol_out = if w[0] == 1 { w[1] } else { u64::MAX };
+            let mut peer = [0; 32];
+            for (i, word) in w[2..6].iter().enumerate() {
+                peer[i * 8..i * 8 + 8].copy_from_slice(&word.to_be_bytes());
+            }
+            accept.deliver_client(&c.staged, &peer);
+            let key = (*c.request).handle;
+            if let Some(&h) = p.keys.get(&(key & !3)) {
+                p.handles.get_mut(&h).expect("live socket").write = Some(State::Live);
+            }
+        }
+    } else if (p.vocab, tag) == (Vocab::Net, R_SECURED) {
         // The chosen protocol and the peer digest (big-endian words) go to
         // the caller's outputs; the stream's write half is now live.
         // SAFETY: the call is unsettled, so its caller's request is pinned.
@@ -1667,6 +1695,7 @@ pub unsafe extern "C" fn hirsel_core_port_reply(
             || (p.vocab, c.words[0]) == (Vocab::Net, SERVED_DATAGRAM_RECV)
             || (p.vocab, c.words[0]) == (Vocab::Dir, DirOp::Mkstemp.word()))
             && outcome.error != IoError::OK)
+        && (p.vocab, c.words[0]) != (Vocab::Net, NET_VERIFY)
     {
         // The commit copies the staged bytes into the caller's spare
         // capacity, which `fill` bounded by the call's room.

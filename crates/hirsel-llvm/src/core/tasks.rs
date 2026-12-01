@@ -53,12 +53,12 @@ impl FunctionEmitter<'_> {
         let mode = args.get(2).cloned().unwrap_or(int(0));
         let at = self.site_word();
         let mut results = vec![U, K, Ty::Scalar(Scalar::U32), U, K];
-        if matches!(op, HostOp::EnvGet | HostOp::EnvName) || op.reads_hello() {
+        if matches!(op, HostOp::EnvGet | HostOp::EnvName) || op.tls_view() {
             results[0] = Ty::Ptr;
         }
         if op.address_outcome() {
             results.extend([K, U, U, Ty::Scalar(Scalar::U16)]);
-        } else if op == HostOp::TlsConnect {
+        } else if op.handshake_outcome() {
             results.extend([U; 4]);
         } else if op == HostOp::ExecSpawn {
             results.extend([U; 3]);
@@ -114,6 +114,8 @@ impl FunctionEmitter<'_> {
             | HostOp::TlsAccept
             | HostOp::TlsServerName
             | HostOp::TlsAlpnOffers
+            | HostOp::TlsAcceptVerified
+            | HostOp::TlsVerifiedName
             | HostOp::SendSecret
             | HostOp::ScramSha256
             | HostOp::ScramFinalLen

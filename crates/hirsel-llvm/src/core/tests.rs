@@ -2116,7 +2116,7 @@ fn provider_samples_match_the_hand_oracle_and_every_closed_row_emits() {
         // HirselCoreSpawnOutcome is a 32-byte HirselCoreHostOutcome and three u64 pipes.
         let storage = if op.address_outcome() || op == HostOp::ExecSpawn {
             "sret([56 x i8])"
-        } else if op == HostOp::TlsConnect {
+        } else if op.handshake_outcome() {
             "sret([64 x i8])"
         } else {
             "sret([32 x i8])"

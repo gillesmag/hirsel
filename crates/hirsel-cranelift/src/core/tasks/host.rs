@@ -41,15 +41,12 @@ impl Function<'_, '_, '_> {
         params.push(U);
         operands.push(site);
         let mut results = vec![U, K, Ty::Scalar(Scalar::U32), U, K];
-        if matches!(
-            op,
-            HostOp::EnvGet | HostOp::EnvName | HostOp::TlsServerName | HostOp::TlsAlpnOffers
-        ) {
+        if matches!(op, HostOp::EnvGet | HostOp::EnvName) || op.tls_view() {
             results[0] = P;
         }
         if op.address_outcome() {
             results.extend([K, U, U, Ty::Scalar(Scalar::U16)]);
-        } else if op == HostOp::TlsConnect {
+        } else if op.handshake_outcome() {
             results.extend([U; 4]);
         } else if op == HostOp::ExecSpawn {
             results.extend([U; 3]);
@@ -72,7 +69,7 @@ impl Function<'_, '_, '_> {
         for i in 0..n {
             outputs[i] = values[i];
         }
-        if op.address_outcome() || op == HostOp::TlsConnect {
+        if op.address_outcome() || op.handshake_outcome() {
             for i in 4..8 {
                 outputs[i] = values[i + 1];
             }

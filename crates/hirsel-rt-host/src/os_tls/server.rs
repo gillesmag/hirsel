@@ -3,9 +3,15 @@
 //! parsed in place by ring behind the provider's own `SigningKey`.
 use super::*;
 use rustls::{
-    Error, ServerConfig, ServerConnection, SignatureAlgorithm, SignatureScheme,
-    pki_types::{CertificateDer, SubjectPublicKeyInfoDer, alg_id},
-    server::{Accepted, AcceptedAlert, ClientHello, NoServerSessionStorage, ResolvesServerCert},
+    CertificateError, DigitallySignedStruct, DistinguishedName, Error, RootCertStore, ServerConfig,
+    ServerConnection, SignatureAlgorithm, SignatureScheme,
+    client::danger::HandshakeSignatureValid,
+    pki_types::{CertificateDer, SubjectPublicKeyInfoDer, UnixTime, alg_id},
+    server::{
+        Accepted, AcceptedAlert, ClientHello, NoServerSessionStorage, ResolvesServerCert,
+        WebPkiClientVerifier,
+        danger::{ClientCertVerified, ClientCertVerifier},
+    },
     sign::{CertifiedKey, Signer, SigningKey, public_key_to_spki},
 };
 use std::fmt;
@@ -74,13 +80,180 @@ pub(crate) fn read_hello(
     }
 }
 
-/// A server-side rustls failure as a `TlsFailure`.
+/// A server-side rustls failure as a `TlsFailure`. A client certificate's
+/// failure is `Certificate(_)` (TLS-9): the client verifier reports a name
+/// that is not single or not covered as `ApplicationVerificationFailure`,
+/// which rustls answers with `access_denied`.
 pub(crate) fn server_error(error: Error) -> Outcome {
     match error {
         Error::AlertReceived(alert) => tls_failure(4, u8::from(alert)),
         Error::NoApplicationProtocol => tls_failure(4, 120),
+        Error::NoCertificatesPresented => tls_failure(0, 5),
+        Error::InvalidCertificate(error) => tls_failure(
+            0,
+            match error {
+                CertificateError::UnknownIssuer => 0,
+                CertificateError::ApplicationVerificationFailure => 1,
+                CertificateError::Expired | CertificateError::ExpiredContext { .. } => 2,
+                CertificateError::NotValidYet | CertificateError::NotValidYetContext { .. } => 3,
+                _ => 4,
+            },
+        ),
         _ => tls_failure(4, 0),
     }
+}
+
+/// `tls.accept_verified`'s client check (TLS-9): the pinned roots and the
+/// `TlsClient` rules of the run's `Net` that hold the socket's local port and
+/// the roots' digest, of which one must cover the client's name.
+pub(crate) struct ClientCheck {
+    pub(crate) roots: Arc<RootCertStore>,
+    pub(crate) rules: Vec<hirsel_core_net::TlsRule>,
+    /// The socket's local port and the roots' pin, which every rule holds.
+    pub(crate) port: u16,
+    pub(crate) pin: hirsel_core_net::TlsTrust,
+}
+
+/// Mandatory client authentication over webpki's chain, validity and
+/// `id-kp-clientAuth` checks, then the name and coverage checks. It names
+/// no authority in its CertificateRequest.
+#[derive(Debug)]
+struct ClientVerifier {
+    chain: Arc<dyn ClientCertVerifier>,
+    rules: Vec<hirsel_core_net::TlsRule>,
+    port: u16,
+    pin: hirsel_core_net::TlsTrust,
+}
+
+impl ClientCertVerifier for ClientVerifier {
+    fn client_auth_mandatory(&self) -> bool {
+        true
+    }
+
+    fn root_hint_subjects(&self) -> &[DistinguishedName] {
+        &[]
+    }
+
+    fn verify_client_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        now: UnixTime,
+    ) -> Result<ClientCertVerified, Error> {
+        self.chain
+            .verify_client_cert(end_entity, intermediates, now)?;
+        let covered = client_name(end_entity.as_ref()).is_some_and(|name| {
+            self.rules
+                .iter()
+                .any(|rule| rule.permits(&name, self.port, self.pin))
+        });
+        if !covered {
+            return Err(Error::InvalidCertificate(
+                CertificateError::ApplicationVerificationFailure,
+            ));
+        }
+        Ok(ClientCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        self.chain.verify_tls12_signature(message, cert, dss)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        self.chain.verify_tls13_signature(message, cert, dss)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.chain.supported_verify_schemes()
+    }
+}
+
+/// The client's name (TLS-9): the leaf's subject alternative name extension
+/// holds exactly one `dNSName` or `iPAddress` entry, and a `dNSName` is no
+/// wildcard; normalised as TLS-1 normalises a name. Other entry types and
+/// the subject's common name are ignored.
+pub(crate) fn client_name(leaf: &[u8]) -> Option<hirsel_core_net::Name> {
+    const SAN: &[u8] = b"\x55\x1d\x11";
+    let (0x30, _, certificate, []) = der_element(leaf)? else {
+        return None;
+    };
+    let (0x30, _, mut tbs, _) = der_element(certificate)? else {
+        return None;
+    };
+    if tbs.first() == Some(&0xa0) {
+        tbs = der_element(tbs)?.3;
+    }
+    // serialNumber, signature, issuer, validity, subject, subjectPublicKeyInfo
+    for _ in 0..6 {
+        tbs = der_element(tbs)?.3;
+    }
+    let extensions = loop {
+        let (tag, _, contents, rest) = der_element(tbs)?;
+        match tag {
+            0x81 | 0x82 => tbs = rest,
+            0xa3 => break contents,
+            _ => return None,
+        }
+    };
+    let (0x30, _, mut extensions, _) = der_element(extensions)? else {
+        return None;
+    };
+    while !extensions.is_empty() {
+        let (0x30, _, extension, rest) = der_element(extensions)? else {
+            return None;
+        };
+        extensions = rest;
+        let (0x06, _, oid, mut value) = der_element(extension)? else {
+            return None;
+        };
+        if oid != SAN {
+            continue;
+        }
+        if value.first() == Some(&0x01) {
+            value = der_element(value)?.3;
+        }
+        let (0x04, _, value, _) = der_element(value)? else {
+            return None;
+        };
+        let (0x30, _, mut names, _) = der_element(value)? else {
+            return None;
+        };
+        let mut found = None;
+        while !names.is_empty() {
+            let (tag, _, name, rest) = der_element(names)?;
+            names = rest;
+            let name = match tag {
+                0x82 => {
+                    let name = std::str::from_utf8(name).ok()?;
+                    if name.contains('*') {
+                        return None;
+                    }
+                    hirsel_core_net::Name::parse(name)?
+                }
+                0x87 => hirsel_core_net::Name::Ip(match name.len() {
+                    4 => std::net::IpAddr::from(<[u8; 4]>::try_from(name).unwrap()),
+                    16 => std::net::IpAddr::from(<[u8; 16]>::try_from(name).unwrap()),
+                    _ => return None,
+                }),
+                _ => continue,
+            };
+            if found.replace(name).is_some() {
+                return None;
+            }
+        }
+        return found;
+    }
+    None
 }
 
 /// Best effort, nonblocking: whatever alert rustls queued.
@@ -336,18 +509,36 @@ fn leaf_spki(leaf: &[u8]) -> Option<&[u8]> {
     }
 }
 
-/// TLS 1.3 only, no session cache, no tickets, no early data, no client
-/// authentication, no key log and no secret extraction (TLS-9).
+/// TLS 1.3 only, no session cache, no tickets, no early data, no key log
+/// and no secret extraction (TLS-9). A client certificate is requested only
+/// with `client`, and then required.
 pub(crate) fn config(
     single: Arc<Single>,
     alpn: Vec<Vec<u8>>,
+    client: Option<ClientCheck>,
 ) -> Result<Arc<ServerConfig>, Outcome> {
-    let mut config =
-        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .map_err(server_error)?
-            .with_no_client_auth()
-            .with_cert_resolver(single);
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let verifier: Arc<dyn ClientCertVerifier> = match client {
+        None => WebPkiClientVerifier::no_client_auth(),
+        Some(ClientCheck {
+            roots,
+            rules,
+            port,
+            pin,
+        }) => Arc::new(ClientVerifier {
+            chain: WebPkiClientVerifier::builder_with_provider(roots, provider.clone())
+                .build()
+                .map_err(|_| tls_failure(3, 0))?,
+            rules,
+            port,
+            pin,
+        }),
+    };
+    let mut config = ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(server_error)?
+        .with_client_cert_verifier(verifier)
+        .with_cert_resolver(single);
     config.session_storage = Arc::new(NoServerSessionStorage {});
     config.send_tls13_tickets = 0;
     config.alpn_protocols = alpn;
@@ -536,6 +727,7 @@ pub(crate) fn start(
     chain: Vec<CertificateDer<'static>>,
     document: &[u8],
     alpn: Vec<Vec<u8>>,
+    client: Option<ClientCheck>,
 ) -> Result<Handshake, Outcome> {
     let refuse_key = || {
         send_alert(fd, &INTERNAL_ERROR);
@@ -552,7 +744,7 @@ pub(crate) fn start(
         return Err(refuse_key());
     };
     let key = Arc::new(Single(std::sync::Mutex::new(Some(certified))));
-    let config = config(key.clone(), alpn)?;
+    let config = config(key.clone(), alpn, client)?;
     match accepted.into_connection(config) {
         Ok(connection) => Ok(Handshake {
             stream: ServerStream::new(connection),

@@ -197,7 +197,8 @@ uint64_t hirsel_core_capability_handle(const HirselCoreContext *, uint64_t);
 /* NET-6 configuration. dir: 0 Connect, 1 Listen, 2 Tls, 3 Resolve. Address
    rules use family (0 V4, 1 V6), hi, lo and bits. Tls and Resolve use
    comma-separated patterns. Tls also uses trust (0 System, 1 Roots) and
-   roots for the SHA-256 pin. Resolve uses only patterns and patterns_len.
+   roots for the SHA-256 pin; dir 6 is TlsClient, a Tls row whose trust is
+   always 1 (TLS-9). Resolve uses only patterns and patterns_len.
    NET-12 extends dir with 4 Unix and 5 UnixRoot (launch input only). For
    those rows, patterns contains the concatenated label and path, and hi
    gives the label's byte count. A Unix row's family is its direction
@@ -454,9 +455,15 @@ HirselCoreHostOutcome hirsel_core_host_tls_hello(HirselCoreContext *, uint64_t, 
 /* TLS_ACCEPT (175): completes the server handshake. chain is entries of a
    u32 little-endian length and that many DER bytes; key is the Secret's
    designation, whose bytes only the provider reads; alpn is as TLS_CONNECT's.
-   protocol_out receives the chosen alpn index, or UINT64_MAX for none.
-   IoError.code's low byte encodes Chain as 7 and Key as 8. The Hello is
-   consumed on every return. */
+   roots is empty for tls.accept; for tls.accept_verified it is the PEM bundle
+   the client's certificate must chain to, and the Net designation n carries
+   the TlsClient rules (n is read only then). protocol_out receives the chosen
+   alpn index, or UINT64_MAX for none. name_out points to a 253-byte buffer
+   with length initially zero and receives the client's verified name;
+   peer_out points to 32 writable bytes for the client leaf's SHA-256. Both
+   stay unwritten for tls.accept. IoError.code's low byte encodes Chain as 7
+   and Key as 8, and a certificate failure's detail in the second byte
+   (Absent 5). The Hello is consumed on every return. */
 #define HIRSEL_CORE_TLS_ACCEPT 175
 typedef struct {
     uint64_t network[21];
@@ -464,17 +471,27 @@ typedef struct {
     uint64_t key;
     HirselCoreView alpn;
     uint64_t *protocol_out;
+    HirselCoreView roots;
+    HirselCoreBuffer *name_out;
+    uint8_t *peer_out;
     void *runtime_state;
 } HirselCoreTlsAcceptRequest;
-HirselCoreHostOutcome hirsel_core_host_tls_accept(HirselCoreContext *, uint64_t, const HirselCoreView *, uint64_t, const HirselCoreView *, uint64_t *, uint8_t, uint64_t, uint64_t, uint64_t);
+HirselCoreHostOutcome hirsel_core_host_tls_accept(HirselCoreContext *, uint64_t n, uint64_t, const HirselCoreView *, uint64_t, const HirselCoreView *roots, const HirselCoreView *, uint64_t *, HirselCoreBuffer *name_out, uint8_t *peer_out, uint8_t, uint64_t, uint64_t, uint64_t);
 /* FORM TLS accept: the chain is a List[Bytes] and alpn a List[String];
    on success written is the chosen index plus one, or 0. */
 HirselCoreHostOutcome hirsel_core_tls_accept(HirselCoreContext *, uint64_t, const HirselCoreBuffer *, uint64_t, const HirselCoreBuffer *, uint8_t, uint64_t, uint64_t, uint64_t);
+/* FORM TLS accept_verified: the Net, then tls_accept's operands with the
+   roots bundle after the key. The result is TLS connect's: written as in
+   tls_accept, and the client leaf's digest in peer. */
+HirselCoreTlsConnectOutcome hirsel_core_tls_accept_verified(HirselCoreContext *, uint64_t n, uint64_t, const HirselCoreBuffer *, uint64_t, const HirselCoreBuffer *roots, const HirselCoreBuffer *, uint8_t, uint64_t, uint64_t, uint64_t);
 /* server_name: value points to a buffer viewing the Hello's name. */
 HirselCoreHostOutcome hirsel_core_tls_server_name(HirselCoreContext *, uint64_t, uint64_t);
 /* alpn_offers: value points to a List[Bytes] carrier viewing the Hello's
    ALPN offers, in the client's order. */
 HirselCoreHostOutcome hirsel_core_tls_alpn_offers(HirselCoreContext *, uint64_t, uint64_t);
+/* verified_name: value points to a buffer viewing the stream's verified
+   name, by its write half; empty for a half with none. */
+HirselCoreHostOutcome hirsel_core_tls_verified_name(HirselCoreContext *, uint64_t, uint64_t);
 HirselCoreHostOutcome hirsel_core_secret_seal(HirselCoreContext *, const HirselCoreBuffer *, const HirselCoreBuffer *, uint64_t);
 HirselCoreHostOutcome hirsel_core_secret_narrow(HirselCoreContext *, uint64_t, const HirselCoreBuffer *, uint64_t);
 #define HIRSEL_CORE_SCRAM 68

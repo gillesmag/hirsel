@@ -290,11 +290,42 @@ fn read_file(what: &str, path: &str) -> Result<Zeroizing<Vec<u8>>, String> {
 }
 
 pub(crate) struct TlsWrite {
-    /// The name `tls.connect` verified. A half from `tls.accept` has none
+    /// The name `tls.connect` verified, or the client name
+    /// `tls.accept_verified` verified. A half from `tls.accept` has none
     /// (TLS-9), so no secret is ever sent or proved on it.
     pub(crate) name: Option<Name>,
     pub(crate) spent: bool,
     pub(crate) binding: hirsel_core_net::scram::Binding,
+    /// The name as TLS-3 prints it, which `tls.verified_name` views; empty
+    /// for none. Boxed, so the view stays put as records come and go.
+    printed: Box<[u8]>,
+    view: Box<Buffer>,
+}
+
+impl TlsWrite {
+    pub(crate) fn new(name: Option<Name>, binding: hirsel_core_net::scram::Binding) -> Self {
+        let mut printed: Box<[u8]> = name
+            .as_ref()
+            .map_or_else(Box::default, |name| name.text().into_bytes().into());
+        let view = Box::new(Buffer {
+            data: printed.as_mut_ptr(),
+            len: printed.len(),
+            capacity: 0,
+        });
+        Self {
+            name,
+            spent: false,
+            binding,
+            printed,
+            view,
+        }
+    }
+
+    /// The carrier viewing the printed name.
+    pub(crate) fn printed(&self) -> &Buffer {
+        debug_assert_eq!(self.view.len, self.printed.len());
+        &self.view
+    }
 }
 
 pub struct Entry {

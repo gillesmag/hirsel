@@ -177,6 +177,11 @@ pub enum HostOp {
     TlsServerName = 176,
     /// TLS-9: a `Hello`'s ALPN offers, a view of its record.
     TlsAlpnOffers = 259,
+    /// TLS-9: complete a server handshake that verifies a client
+    /// certificate under the run's `TlsClient` rules (`TLS_ACCEPT`).
+    TlsAcceptVerified = 260,
+    /// TLS-9: a stream's verified name, a view of its write half's record.
+    TlsVerifiedName = 261,
     /// A stream's terminal size, as `cols | rows << 16`, or 0 for none.
     StdoutSize = hirsel_core_ids::host_op::TERM_SIZE as isize,
     /// `stdin.read_secret`: an echo-off line, sealed by the host.
@@ -305,6 +310,8 @@ impl HostOp {
         HostOp::TlsAccept,
         HostOp::TlsServerName,
         HostOp::TlsAlpnOffers,
+        HostOp::TlsAcceptVerified,
+        HostOp::TlsVerifiedName,
         HostOp::SendSecret,
         HostOp::SecretSeal,
         HostOp::SecretNarrow,
@@ -459,6 +466,8 @@ impl HostOp {
         let (u8_, u64_, p) = (Ty::Scalar(Scalar::U8), Ty::Scalar(Scalar::U64), Ty::Ptr);
         let op = self;
         let outcome = vec![u64_, u8_, Ty::Scalar(Scalar::U32), u64_];
+        // `TlsConnect`'s outcome words, then its 32-byte peer digest.
+        let handshake = [&outcome[..], &[u64_; 4]].concat();
         match op {
             HostOp::AdmitModule => (vec![V(u64_), V(u64_), V(p), V(p)], outcome),
             HostOp::CheckLibrary
@@ -556,16 +565,7 @@ impl HostOp {
                     V(u64_),
                     V(u64_),
                 ],
-                vec![
-                    u64_,
-                    u8_,
-                    Ty::Scalar(Scalar::U32),
-                    u64_,
-                    u64_,
-                    u64_,
-                    u64_,
-                    u64_,
-                ],
+                handshake,
             ),
             HostOp::SendSecret => (
                 vec![V(u64_), V(p), V(p), V(p), V(u8_), V(u64_), V(u64_)],
@@ -577,7 +577,24 @@ impl HostOp {
                 vec![V(u64_), V(p), V(u64_), V(p), V(u8_), V(u64_), V(u64_)],
                 outcome,
             ),
-            HostOp::TlsServerName | HostOp::TlsAlpnOffers => {
+            // The Net, then `TlsAccept`'s operands with the roots carrier
+            // after the key; the result carries the peer digest as
+            // `TlsConnect`'s does.
+            HostOp::TlsAcceptVerified => (
+                vec![
+                    V(u64_),
+                    V(u64_),
+                    V(p),
+                    V(u64_),
+                    V(p),
+                    V(p),
+                    V(u8_),
+                    V(u64_),
+                    V(u64_),
+                ],
+                handshake,
+            ),
+            HostOp::TlsServerName | HostOp::TlsAlpnOffers | HostOp::TlsVerifiedName => {
                 (vec![V(u64_)], vec![p, u8_, Ty::Scalar(Scalar::U32), u64_])
             }
             HostOp::ScramSha256 => (
@@ -865,9 +882,19 @@ impl HostOp {
         )
     }
 
-    /// Reads a `Hello`'s record and returns a view into it (TLS-9).
-    pub const fn reads_hello(self) -> bool {
-        matches!(self, Self::TlsServerName | Self::TlsAlpnOffers)
+    /// Reads a TLS record (a `Hello`'s or a write half's) and returns a view
+    /// into it (TLS-9).
+    pub const fn tls_view(self) -> bool {
+        matches!(
+            self,
+            Self::TlsServerName | Self::TlsAlpnOffers | Self::TlsVerifiedName
+        )
+    }
+
+    /// Returns `TlsConnect`'s outcome: the outcome words and a 32-byte peer
+    /// digest.
+    pub const fn handshake_outcome(self) -> bool {
+        matches!(self, Self::TlsConnect | Self::TlsAcceptVerified)
     }
 
     /// Whether the operation waits (a cancellation point, so it can fail).
@@ -924,6 +951,7 @@ impl HostOp {
                     | HostOp::EnvNarrow
                     | HostOp::TlsServerName
                     | HostOp::TlsAlpnOffers
+                    | HostOp::TlsVerifiedName
                     | HostOp::ProvideClock
                     | HostOp::ProvideRandom
                     | HostOp::ProvideRandomTape

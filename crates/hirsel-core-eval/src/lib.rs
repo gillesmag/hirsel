@@ -248,6 +248,11 @@ struct World {
     /// A served `Hello` call's staged name and offers, by its caller task,
     /// from the commit until the caller reads them.
     hello_names: BTreeMap<usize, net::HelloRecord>,
+    /// A served `Verify` call's client check by its caller task, from issue
+    /// until the reply; then the name the server staged, until the caller
+    /// reads it (TLS-9).
+    client_checks: BTreeMap<usize, net::ClientCheck>,
+    verified_names: BTreeMap<usize, Vec<u8>>,
     next_scram: u64,
     scrams: BTreeMap<u64, ([u8; 32], Limit)>,
     redactors: BTreeMap<u64, secret_redact::EvalRedactor>,
@@ -326,8 +331,9 @@ struct PortHandle {
     write: Option<PortState>,
     read_only_file: bool,
     client_socket: bool,
-    /// Made by `Accept`: a socket `tls.hello` may read (TLS-9).
-    accepted_socket: bool,
+    /// Made by `Accept`, with its listener's port: a socket `tls.hello` may
+    /// read, and whose local port `accept_verified`'s rules hold (TLS-9).
+    accepted: Option<u16>,
     file_mode: u8,
     termination: Option<u64>,
 }
@@ -339,7 +345,7 @@ impl PortHandle {
             write: None,
             read_only_file: false,
             client_socket: false,
-            accepted_socket: false,
+            accepted: None,
             file_mode: 0,
             termination: None,
         }
@@ -375,6 +381,7 @@ const NET_PEER_ADDR: u64 = 20;
 /// After the UDP variants (21 to 25): TLS-9's server handshake.
 const NET_HELLO: u64 = 26;
 const NET_SERVE: u64 = 27;
+const NET_VERIFY: u64 = 28;
 const PORT_SOCKET: u8 = 3;
 const PORT_UNIX_SOCKET: u8 = 5;
 const PORT_UNIX_LISTENER: u8 = 6;
@@ -2287,6 +2294,19 @@ impl Machine<'_> {
         };
         let call = &calls[&id];
         let op = call.words[0];
+        if *vocab == Vocab::Net
+            && op == NET_VERIFY
+            && tag == 11
+            && !self
+                .host
+                .world
+                .client_checks
+                .get(&call.caller)
+                .is_some_and(|check| check.covers(&call.staged))
+        {
+            // A staged name no TlsClient rule of the virtual Net covers.
+            return None;
+        }
         if *vocab == Vocab::Net {
             return Self::net_answer(call, handles, tag, w);
         }
@@ -2369,6 +2389,7 @@ impl Machine<'_> {
                 6 => tag == 11,
                 NET_HELLO => tag == 3,
                 NET_SERVE => tag == 19,
+                NET_VERIFY => tag == 11,
                 7 | NET_DATAGRAM_CONNECT | NET_DATAGRAM_SEND | NET_DATAGRAM_SEND_TO | NET_READY => {
                     tag == 0
                 }
@@ -2393,6 +2414,10 @@ impl Machine<'_> {
                 }
                 if !matches!((w[0], w[1]), (0, 0)) && !(w[0] == 1 && w[1] < offered) {
                     return None;
+                }
+                if op == NET_VERIFY {
+                    // `written` is the index plus one, or 0, as natively.
+                    return Some(([0, 0, 0, if w[0] == 1 { w[1] + 1 } else { 0 }, 0], None));
                 }
                 ([0, 0, 0, w[0] + w[1], 0], None)
             }
@@ -2490,7 +2515,8 @@ impl Machine<'_> {
         let (calls, _, _, _, vocab) = cell.port();
         let call = calls.get_mut(&id).unwrap();
         call.held = false;
-        let (op, caller, dialed) = (call.words[0], call.caller, call.words[4]);
+        let (op, caller, dialed, listener) =
+            (call.words[0], call.caller, call.words[4], call.words[1]);
         if is_notice(vocab, op) {
             // A Released notice needs no reply; `Done` acknowledges it.
             cell.prune(id);
@@ -2535,7 +2561,16 @@ impl Machine<'_> {
             *used += HANDLE_ROOM;
             let mut handle = PortHandle::new(kind);
             handle.client_socket = vocab == Vocab::Net && op == 0;
-            handle.accepted_socket = vocab == Vocab::Net && op == 3;
+            if vocab == Vocab::Net && op == 3 {
+                // A listener's recorded port is its bound address's.
+                let local = self
+                    .host
+                    .world
+                    .port_keys
+                    .values()
+                    .find_map(|&(cell, h, port)| (cell == c && h == listener).then_some(port));
+                handle.accepted = Some(local.unwrap_or(0));
+            }
             handles.insert(answer[0], handle);
             if vocab == Vocab::Net {
                 let key = port_slots::next_socket_key(&mut self.host.world.next_port_key);
@@ -2596,6 +2631,11 @@ impl Machine<'_> {
             let hello = net::served_hello(&call.staged, answer[0]).expect("checked hello");
             self.host.world.hello_names.insert(call.caller, hello);
         }
+        if (vocab, op) == (Vocab::Net, NET_VERIFY) && answer[1] == 0 {
+            // The client's name goes to the write half, never a carrier.
+            let name = call.staged.clone();
+            self.host.world.verified_names.insert(call.caller, name);
+        }
         let (calls, ..) = self.host.world.cells[c].port();
         let call = &calls[&id];
         if let (Some(out), false) = (call.out, call.staged.is_empty())
@@ -2634,7 +2674,7 @@ impl Machine<'_> {
             // A listener's bound address, an accepted socket's peer.
             row[4..8].copy_from_slice(&a[4..8]);
         }
-        if vocab == Vocab::Net && op == 6 && row[1] == 0 {
+        if vocab == Vocab::Net && matches!(op, 6 | NET_VERIFY) && row[1] == 0 {
             // The peer digest's words.
             row[4..8].copy_from_slice(&a[5..9]);
         }

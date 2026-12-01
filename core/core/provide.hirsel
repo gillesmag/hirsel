@@ -240,8 +240,10 @@ pub fn net_op(c: Call[NetOp]) -> NetOp {
         UdpLocal(socket: a)
     } else if t == 26 {
         Hello(socket: a, room: b)
-    } else {
+    } else if t == 27 {
         Serve(socket: a, chain: b, alpn: d)
+    } else {
+        Verify(socket: a, chain: b, alpn: d, roots: e, room: word(c, 5))
     }
 }
 
@@ -380,6 +382,7 @@ fn net_words(e: NetError) -> (u64, u64) {
                         Expired => 2,
                         NotYetValid => 3,
                         Invalid => 4,
+                        Absent => 5,
                     }
                     detail << 8
                 },

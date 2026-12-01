@@ -148,9 +148,9 @@
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-core-eval/src/lib.rs": {
-    "lines": 5084,
-    "raise_revision": 17,
-    "reason": "telemetry-t1-sink-9026"
+    "lines": 5114,
+    "raise_revision": 18,
+    "reason": "tls9-mtls-build-9086"
   },
   "crates/hirsel-core-front/src/body/calls.rs": {
     "lines": 1707,
@@ -166,9 +166,9 @@
     "lines": 1168
   },
   "crates/hirsel-core-front/src/body/core_ops.rs": {
-    "lines": 2892,
-    "raise_revision": 13,
-    "reason": "telemetry-t1-sink-9026"
+    "lines": 2924,
+    "raise_revision": 14,
+    "reason": "tls9-mtls-build-9086"
   },
   "crates/hirsel-core-front/src/body/key_glue.rs": {
     "lines": 2875,
@@ -315,9 +315,9 @@
     "reason": "run-crate-split-r4-9041: host owner paths"
   },
   "crates/hirsel-core-rt/src/provide.rs": {
-    "lines": 2090,
-    "raise_revision": 3,
-    "reason": "cli-s2-prims-2712"
+    "lines": 1728,
+    "raise_revision": 4,
+    "reason": "tls9-mtls-build-9086"
   },
   "crates/hirsel-core-rt/src/provider_s0_tests.rs": {
     "lines": 2157,
@@ -417,9 +417,9 @@
     "reason": "comptime-eval-split-2612"
   },
   "crates/hirsel-rt-host/src/net.rs": {
-    "lines": 1397,
-    "raise_revision": 4,
-    "reason": "tls-accept-build-2679"
+    "lines": 1056,
+    "raise_revision": 5,
+    "reason": "tls9-mtls-build-9086"
   },
   "crates/hirsel-rt-kernel/src/tasks/mod.rs": {
     "lines": 3200

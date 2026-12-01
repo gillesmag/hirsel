@@ -44,6 +44,12 @@ bit RSA PKCS#8 key matching the leaf, else `Tls(Key)`; a chain that is empty,
 longer than 8 entries, malformed, or over a 65,535-byte Certificate message
 gives `Tls(Chain)`. A server half has no verified name, so `send_secret` and
 SCRAM on it give `Denied` ([server handshake](../../../docs/spec/tls.md#tls-9-server-handshake)).
+To require a client certificate, call `tls.accept_verified(n, h, chain, key,
+roots, alpn, until)` instead, with PEM `roots` and a `Net` granted a `TlsClient`
+rule for the listener's port and those roots. The client's name is then the
+stream's verified name, which `tls.verified_name(w)` returns, and `send_secret`
+sends a secret whose patterns cover it. A client that offers no certificate gets
+`Tls(Certificate(Absent))`.
 
 The launcher can grant a `Secret` from the environment or a file. Use
 `secret.seal` to transfer owned bytes into secret storage. If sealing refuses, its

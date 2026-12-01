@@ -223,7 +223,7 @@ designation's delivery position. It holds no byte of the line and no length
 |---|---|---|
 | `TLS_CONNECT` | socket ordinal; canonical args = `name`, trust (`System`, or the SHA-256 of the roots bundle), the ALPN entries in order, `until` | the outcome. On success the new stream ordinal, the negotiated protocol, the 32-byte peer digest and the binding value with its length (0 when absent). |
 | `TLS_HELLO` ([server handshake](spec/tls.md#tls-9-server-handshake)) | socket ordinal; canonical args = `until` | the outcome. On success the new `Hello` ordinal, the normalised server name after its one-byte length, and the ALPN offers in wire form. |
-| `TLS_ACCEPT` ([server handshake](spec/tls.md#tls-9-server-handshake)) | `Hello` ordinal; canonical args = the chain's entries in order, the key's designation and policy, the ALPN entries in order, `until` | the outcome. On success the new stream ordinal and the chosen ALPN index. Never the key's bytes. |
+| `TLS_ACCEPT` ([server handshake](spec/tls.md#tls-9-server-handshake)) | `Hello` ordinal; canonical args = the chain's entries in order, the key's designation and policy, the ALPN entries in order, then the byte 0 for `accept`, or 1 and the SHA-256 of the roots for `accept_verified`; `until` | the outcome. On success the new stream ordinal and the chosen ALPN index; for `accept_verified`, then a length byte and the client's verified name (1 to 253 bytes) and its leaf's SHA-256. Never the key's bytes. |
 | `RECV_BOUNDED` on a TLS half | as for a socket | the decrypted plaintext, in its original fragments |
 | `SEND_PAIR` on a TLS half | as for a socket: both offered plaintext buffers and the deadline | the committed count |
 | `SEND_SECRET` | half ordinal; canonical args = `until`, each secret's designation in `secrets` order, `wire`, `marks` | the outcome, and the committed count on failure |
@@ -898,7 +898,8 @@ crosses to another unit, in an item, an entry or a helper's result. The rules, a
 - **Snapshot source.** The tag 2 and tag 3 bodies come from the sending unit's own stream,
   not from the host reactor. The direction and address come from the `CONNECT` that made
   the socket (the address it named), the `ACCEPT` (the peer address it delivered) or the
-  `LISTEN` (the bound address). The state's bit 0 is set once a `RECV_BOUNDED` with room
+  `LISTEN` (the bound address). An accepted socket's local port is the bound port of the
+  `LISTEN` whose listener the `ACCEPT` named. The state's bit 0 is set once a `RECV_BOUNDED` with room
   delivered no bytes, and bit 1 once an operation on it failed with a reset (error tag 5).
   So a replay of the sender recomputes the snapshot from frames it already checks, and the
   reactor's flags, which the tape never reads, need no new path. TLS is always 0, because a
@@ -1383,7 +1384,7 @@ receiving stream as a `varint`, then:
 |---|---|
 | 0 `Client` | inbox stream `u32`; connection ordinal `varint`; `cap` `u64`; room `b` `u64`; item logical size `u64`; item flat bytes `u64`; owner row count `varint`, then per row its offset, kind, length and stride as 4 `varint`s |
 | 1 `Shared` | home stream `u32`; node ordinal `varint`; the payload as a value |
-| 2 `Socket` | direction `u8` (0 made by `CONNECT`, 1 by `ACCEPT`); peer address, 19 bytes as a `LISTEN` delivery writes one; TLS `u8` 0, or 1 followed by the `TLS_CONNECT` success payload as `bytes`; state `u8`, bit 0 end of stream received and bit 1 reset received, as the sending unit's stream showed them (sockets that cross, above), other bits `Corrupt`; peer address for `CONNECT` the address it named |
+| 2 `Socket` | direction `u8` (0 made by `CONNECT`, 1 by `ACCEPT`); peer address, 19 bytes as a `LISTEN` delivery writes one; local port `u16` little-endian, the bound port of the listener that accepted it ([TLS-9](spec/tls.md#tls-9-server-handshake)'s `TlsClient` rules read it), 0 for a `CONNECT`'s socket and nonzero there `Corrupt`; TLS `u8` 0, or 1 followed by the `TLS_CONNECT` success payload as `bytes`; state `u8`, bit 0 end of stream received and bit 1 reset received, as the sending unit's stream showed them (sockets that cross, above), other bits `Corrupt`; peer address for `CONNECT` the address it named |
 | 3 `Listener` | direction `u8`, always 0, any other value is `Corrupt`; bound address, 19 bytes |
 | 4 `UdpSocket` | direction `u8`, always 0, any other value is `Corrupt`; bound address, 19 bytes; peer `u8` 0, or 1 followed by the connected address, 19 bytes |
 | 5 capability | grant kind `u8` as the `GRANT` frame writes it (`Dir` 0, `Net` 1, `Clock` 2, `Random` 3, `Stdout` 4, `Stderr` 5, `Stdin` 6, `Env` 7, `Process` 8, `Tasks` 9, `Exec` 13, `Cred` 14, read-only `Dir` 17; a `random_tape` cell is `Random`); then `bytes`: for `Net` its rule count `varint` and rules as the header's grant snapshot writes them after the `Net` kind byte; for `Env` its record as the header writes it after the `Env` kind byte; for `Cred` its record after its kind byte; for `Exec` the profile snapshot; for `Stdin`, `Stdout` and `Stderr` the terminal byte; for every other kind nothing |
@@ -1636,7 +1637,7 @@ Block 0 (stream 0, seq 0, flags 0, 75-byte payload), 103 bytes:
 00 00 00 00                stream 0
 00 00 00 00 00 00 00 00    seq 0
 4b 00 00 00                len 75
-15 00                      format version
+16 00                      format version
 01                         kind Run
 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f   tape id
 00                         identity: empty bytes
@@ -1647,7 +1648,7 @@ Block 0 (stream 0, seq 0, flags 0, 75-byte payload), 103 bytes:
 00                         chooser FIFO
 00                         arg: empty bytes
 00                         grants: empty bytes
-22 c6 60 c5 1a 4f cd 52    check
+19 97 a6 a5 8a 0c a5 54    check
 ```
 
 Block 1 (stream 0, seq 1, flags `END`, 27-byte payload), 55 bytes:
@@ -1727,7 +1728,9 @@ prefix through the launch arguments to find and verify the pin.
   its reach is `Public` ([public-only connects](spec/net.md#net-18-public-only-connects)).
 - The `Tls` rule record holds the direction byte 2; the trust byte, followed by 32 bytes of
   roots digest when the trust is `Roots`; the port interval; and a `u16` count of patterns,
-  each a length byte followed by its bytes.
+  each a length byte followed by its bytes. A `TlsClient` rule
+  ([TLS-9](spec/tls.md#tls-9-server-handshake)) is the same record with the direction
+  byte 6; its trust byte is always 1 (`Roots`).
 - A `Secret` grant record holds the parameter name, the source label and the canonical
   policy text ([secrets](spec/tls.md#tls-5-secrets)), all length-prefixed.
 - A `Cred` grant record, after the `Secret` grant records, holds the parameter name, the

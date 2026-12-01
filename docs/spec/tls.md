@@ -47,7 +47,7 @@ pub type Trust = System | Roots(Bytes)
 pub type Handshake { protocol: Option[u64], peer: (u64, u64, u64, u64) }
 pub type TlsFailure = Certificate(CertFailure) | Name | Alpn | Roots | Protocol(u8) | Closed | Truncated | Chain | Key | Settings(TlsSetting)
 pub type TlsSetting = Document | AlpnCount | TicketCache | CommittedCiphertext
-pub type CertFailure = UnknownIssuer | NameMismatch | Expired | NotYetValid | Invalid
+pub type CertFailure = UnknownIssuer | NameMismatch | Expired | NotYetValid | Invalid | Absent
 ```
 
 A TLS failure is the `Tls(TlsFailure)` case of `NetError`. Other Net errors retain their ordinary meanings.
@@ -281,7 +281,7 @@ and abort results. TLS-2 defines their plaintext effects.
 - the low byte is the case: Certificate 0, Name 1, Alpn 2, Roots 3, Protocol 4,
   Closed 5, Truncated 6, Chain 7, Key 8, Settings 9;
 - the second byte is the `CertFailure` case (UnknownIssuer 0, NameMismatch 1, Expired 2,
-  NotYetValid 3, Invalid 4), the alert code for `Protocol`, or the `TlsSetting` case
+  NotYetValid 3, Invalid 4, Absent 5), the alert code for `Protocol`, or the `TlsSetting` case
   (Document 0, AlpnCount 1, TicketCache 2, CommittedCiphertext 3) for `Settings`.
 
 **Providers.** A provider without TLS delivers `Tls(Protocol(0))` for
@@ -2334,9 +2334,9 @@ issue. `net.join` gives `Unjoined`. [NET-7](net.md#net-7-owned-connections).
 and a `Secret` permitting `tls_serve`. `accept` takes no `Net` argument and needs
 no `Tls` rule. A file grant supplies the PKCS#8 document in DER.
 
-**Client certificates (specified, not built).**
+**Client certificates.**
 
-```text
+```hirsel core
 pub fn accept_verified(n: Net, take h: Hello, chain: List[Bytes], key: Secret, roots: Bytes, alpn: List[String], until: Until) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits
 pub fn verified_name(w: WriteHalf) -> View[String] in w
 pub type CertFailure = UnknownIssuer | NameMismatch | Expired | NotYetValid | Invalid | Absent
@@ -2512,7 +2512,10 @@ serving key on replay has no bytes, like any granted secret.
 - `key`: the key's designation, which the provider resolves to run-owned bytes and the
   external provider never sees;
 - `alpn`: as in `TLS_CONNECT`;
-- `protocol_out`: one `u64`, written on success, with `u64::MAX` for `None`.
+- `protocol_out`: one `u64`, written on success, with `u64::MAX` for `None`;
+- `roots`, `name_out` and `peer_out`: `accept_verified`'s PEM roots, empty for `accept`; the
+  client's verified name, capacity 253; and the 32 bytes of its leaf's SHA-256 (client
+  certificates, below).
 
 Callbacks, `Pending`, readiness, deadlines and aborts are `TLS_CONNECT`'s (TLS-4). The C
 entries are `hirsel_core_host_tls_hello` and `hirsel_core_host_tls_accept`. `IoError.code`

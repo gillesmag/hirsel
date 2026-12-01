@@ -74,7 +74,9 @@ impl Machine<'_> {
         match op {
             HostOp::TlsConnect => return self.tls_connect(t, a),
             HostOp::TlsHello => return self.tls_hello(t, a),
-            HostOp::TlsAccept => return self.tls_accept(t, a),
+            HostOp::TlsAccept => return self.tls_accept(t, a, false),
+            HostOp::TlsAcceptVerified => return self.tls_accept(t, a, true),
+            HostOp::TlsVerifiedName => return Ok(self.tls_verified_name(a[0])),
             HostOp::TlsServerName => {
                 let hello = self.host.world.tls_hellos.get(&a[0]).cloned();
                 return Ok(vec![
@@ -174,6 +176,8 @@ impl Machine<'_> {
             HostOp::TlsConnect
             | HostOp::TlsHello
             | HostOp::TlsAccept
+            | HostOp::TlsAcceptVerified
+            | HostOp::TlsVerifiedName
             | HostOp::TlsServerName
             | HostOp::TlsAlpnOffers
             | HostOp::SendSecret
@@ -351,20 +355,24 @@ impl Machine<'_> {
             }
             HostOp::NetNarrowTls => {
                 use hirsel_core_net::{GrantRule, TlsRule, TlsTrust};
-                let trust = match a[4] {
-                    0 => Some(TlsTrust::System),
-                    1 => self
-                        .carrier_bytes(a[5])
+                // 2 is a `TlsClient` rule, whose digest is its roots (TLS-9).
+                let pinned = || {
+                    self.carrier_bytes(a[5])
                         .try_into()
                         .ok()
-                        .map(TlsTrust::Roots),
-                    _ => None,
+                        .map(TlsTrust::Roots)
+                };
+                let (trust, kind): (_, fn(TlsRule) -> GrantRule) = match a[4] {
+                    0 => (Some(TlsTrust::System), GrantRule::Tls),
+                    1 => (pinned(), GrantRule::Tls),
+                    2 => (pinned(), GrantRule::TlsClient),
+                    _ => (None, GrantRule::Tls),
                 };
                 let rule = trust.and_then(|trust| {
                     let patterns = std::str::from_utf8(self.carrier_bytes(a[1])).ok()?;
                     TlsRule::new(patterns, a[2] as u16, a[3] as u16, trust)
                 });
-                self.narrow_add(a[0], rule.map(GrantRule::Tls))
+                self.narrow_add(a[0], rule.map(kind))
             }
             HostOp::NetSplit if self.port_socket_part(a[0], true) => {
                 vec![a[0] | 1, 0, 0, a[0] | 2]

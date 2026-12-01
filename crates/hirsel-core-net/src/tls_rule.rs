@@ -40,6 +40,15 @@ impl Name {
         }
         Some(Self::Dns(name.into_boxed_str()))
     }
+
+    /// The name as TLS-3 prints it: a DNS name as normalised, an address in
+    /// its canonical text form.
+    pub fn text(&self) -> String {
+        match self {
+            Self::Dns(name) => name.to_string(),
+            Self::Ip(ip) => ip.to_string(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
@@ -187,13 +196,24 @@ impl TlsRule {
         })
     }
 
+    /// A `Tls` rule (TLS-3): which servers a client handshake may verify.
     pub fn parse(text: &str) -> Option<Self> {
+        Self::parse_kind(text, "Tls")
+    }
+
+    /// A `TlsClient` rule (TLS-9): which clients `accept_verified` may
+    /// verify. Its trust is always a pinned bundle; `System` is refused.
+    pub fn parse_client(text: &str) -> Option<Self> {
+        Self::parse_kind(text, "TlsClient").filter(|rule| matches!(rule.trust, TlsTrust::Roots(_)))
+    }
+
+    fn parse_kind(text: &str, kind: &str) -> Option<Self> {
         let mut words = text.split_whitespace();
-        let ("Tls", patterns, ports, trust) =
-            (words.next()?, words.next()?, words.next()?, words.next()?)
-        else {
+        let (word, patterns, ports, trust) =
+            (words.next()?, words.next()?, words.next()?, words.next()?);
+        if word != kind {
             return None;
-        };
+        }
         if words.next().is_some() {
             return None;
         }
@@ -238,6 +258,13 @@ impl TlsRule {
         (self.trust == trust || self.trust == TlsTrust::Any)
             && (self.first..=self.last).contains(&port)
             && self.patterns.iter().any(|pattern| pattern.covers(name))
+    }
+
+    /// Whether the rule's ports and trust hold `port` and `trust`, whatever
+    /// the name: `accept_verified`'s check before issue (TLS-9).
+    pub fn holds(&self, port: u16, trust: TlsTrust) -> bool {
+        (self.trust == trust || self.trust == TlsTrust::Any)
+            && (self.first..=self.last).contains(&port)
     }
 
     pub fn intersect(&self, other: &Self) -> Option<Self> {

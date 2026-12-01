@@ -124,9 +124,10 @@ unsafe fn accept_step(request: *mut Request, token: u64, first: bool) -> Step {
             };
             let chain = std::mem::take(&mut state.chain);
             let alpn = std::mem::take(&mut state.alpn);
+            let client = state.client.take();
             let started = hirsel_rt_kernel::units::off_slot(
                 hirsel_rt_kernel::units::HostCall::Bounded,
-                move || server::start(fd, *accepted, chain, &document[..], alpn),
+                move || server::start(fd, *accepted, chain, &document[..], alpn, client),
             );
             match started {
                 Ok(handshake) => state.handshake = Some(handshake),
@@ -144,6 +145,22 @@ unsafe fn accept_step(request: *mut Request, token: u64, first: bool) -> Step {
                     .alpn_protocol()
                     .and_then(|chosen| tls.index_of(chosen))
                     .unwrap_or(u64::MAX);
+                if state.verified {
+                    // The verifier passed this leaf, so it has its one name.
+                    let leaf = stream
+                        .connection
+                        .peer_certificates()
+                        .and_then(|c| c.first());
+                    let Some((leaf, name)) =
+                        leaf.and_then(|leaf| Some((leaf, server::client_name(leaf.as_ref())?)))
+                    else {
+                        return accept_finish(tls, key, crate::net::tls_failure(0, 1));
+                    };
+                    tls.deliver_client(
+                        name.text().as_bytes(),
+                        crate::os_tls::sha256(leaf.as_ref()).as_ref(),
+                    );
+                }
                 (*tls.network.tls).insert(key, Box::new(stream));
                 sockets.split(key);
                 done(Outcome {

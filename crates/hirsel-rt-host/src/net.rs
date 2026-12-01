@@ -290,8 +290,10 @@ pub fn empty_buffer() -> Buffer {
 #[derive(Clone, Copy)]
 pub enum TcpOrigin {
     Connected(Address),
-    Accepted,
-    Listener,
+    /// The local port: the port of the listener that accepted it (TLS-9).
+    Accepted(u16),
+    /// The port the listener bound.
+    Listener(u16),
 }
 
 #[derive(Clone, Copy)]
@@ -495,11 +497,27 @@ impl OwnedNet {
                 (*operand).len = (*this).request.buffer.len;
             }
             if op == ACCEPT && outcome.status == 0 && outcome.error == IoError::OK {
+                let handle = (*this).request.handle;
+                #[cfg(feature = "record")]
+                let listener = if _routing.taped {
+                    u64::from(handle as u32) << 2
+                } else {
+                    handle
+                };
+                #[cfg(not(feature = "record"))]
+                let listener = handle;
+                let local = match (*files).tcp_routes.get(&listener) {
+                    Some(TcpRoute {
+                        origin: TcpOrigin::Listener(port),
+                        ..
+                    }) => *port,
+                    _ => 0,
+                };
                 (*files).tcp_routes.insert(
                     outcome.value,
                     TcpRoute {
                         provider: (*this).provider,
-                        origin: TcpOrigin::Accepted,
+                        origin: TcpOrigin::Accepted(local),
                     },
                 );
             }
@@ -914,6 +932,8 @@ pub(crate) mod shared;
 pub use parts::{hirsel_core_net_join, hirsel_core_net_split};
 pub use shared::*;
 
+/// `trust` is 0 for a `Tls` rule's `SystemPin`, 1 for its `Sha256(digest)`,
+/// and 2 for a `TlsClient` rule, whose `digest` is its roots (TLS-9).
 /// # Safety
 /// Live `net_narrow_begin` builder and pinned pattern and digest carriers.
 #[allow(clippy::too_many_arguments)]
@@ -929,21 +949,23 @@ pub unsafe extern "C" fn hirsel_core_net_narrow_tls(
     _site: u64,
 ) -> Outcome {
     unsafe {
-        let trust = match trust {
-            0 => TlsTrust::System,
-            1 => match crate::tls::bytes(&*digest).try_into() {
-                Ok(digest) => TlsTrust::Roots(digest),
-                Err(_) => return narrow_add(builder, None),
-            },
-            _ => return narrow_add(builder, None),
+        let pinned = || {
+            crate::tls::bytes(&*digest)
+                .try_into()
+                .ok()
+                .map(TlsTrust::Roots)
         };
-        let Ok(patterns) = std::str::from_utf8(crate::tls::bytes(&*patterns)) else {
-            return narrow_add(builder, None);
+        let (trust, kind): (_, fn(TlsRule) -> GrantRule) = match trust {
+            0 => (Some(TlsTrust::System), GrantRule::Tls),
+            1 => (pinned(), GrantRule::Tls),
+            2 => (pinned(), GrantRule::TlsClient),
+            _ => (None, GrantRule::Tls),
         };
-        narrow_add(
-            builder,
-            TlsRule::new(patterns, first, last, trust).map(GrantRule::Tls),
-        )
+        let patterns = std::str::from_utf8(crate::tls::bytes(&*patterns)).ok();
+        let rule = trust
+            .zip(patterns)
+            .and_then(|(trust, patterns)| TlsRule::new(patterns, first, last, trust));
+        narrow_add(builder, rule.map(kind))
     }
 }
 /// # Safety

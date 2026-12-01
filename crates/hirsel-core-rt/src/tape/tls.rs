@@ -43,6 +43,13 @@ pub(super) unsafe fn args(request: &Request, args: &mut Vec<u8>) {
             let alpn = hirsel_rt_host::tls::view_bytes(&tls.alpn);
             put_varint(args, alpn.len() as u64);
             args.extend_from_slice(alpn);
+            // `accept_verified` adds its roots' digest (TLS-9).
+            if tls.verifies() {
+                args.push(1);
+                args.extend_from_slice(&tls.roots_digest());
+            } else {
+                args.push(0);
+            }
         }
     }
 }

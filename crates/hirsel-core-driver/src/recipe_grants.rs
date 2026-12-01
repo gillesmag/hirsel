@@ -174,9 +174,24 @@ pub(crate) fn refuse_ungranted_foreign(
     }
 }
 
+/// A `Tls` or `TlsClient` launch grant rule as `hirsel` prints it.
+fn tls_rule(kind: &str, rule: &hirsel_core_net::TlsRule) -> String {
+    use hirsel_core_net::TlsTrust;
+    let (first, last) = rule.ports();
+    let trust = match rule.trust() {
+        TlsTrust::System => "System".to_owned(),
+        TlsTrust::Roots(hash) => format!(
+            "Roots=sha256:{}",
+            selection(hirsel_core_ids::ContentHash(hash))
+        ),
+        TlsTrust::Any => "Any".to_owned(),
+    };
+    format!("{kind} {} {first}-{last} {trust}", rule.pattern_text())
+}
+
 /// A launch grant rule as `hirsel` prints it.
 pub(super) fn net_rule(rule: &hirsel_core_net::GrantRule) -> String {
-    use hirsel_core_net::{AddressFamily, GrantRule, Reach, RuleRow, TlsTrust};
+    use hirsel_core_net::{AddressFamily, GrantRule, Reach, RuleRow};
     match rule {
         GrantRule::Address(rule) => {
             let direction = rule.direction().word();
@@ -198,18 +213,8 @@ pub(super) fn net_rule(rule: &hirsel_core_net::GrantRule) -> String {
                 rule.bits, rule.first, rule.last
             )
         }
-        GrantRule::Tls(rule) => {
-            let (first, last) = rule.ports();
-            let trust = match rule.trust() {
-                TlsTrust::System => "System".to_owned(),
-                TlsTrust::Roots(hash) => format!(
-                    "Roots=sha256:{}",
-                    selection(hirsel_core_ids::ContentHash(hash))
-                ),
-                TlsTrust::Any => "Any".to_owned(),
-            };
-            format!("Tls {} {first}-{last} {trust}", rule.pattern_text())
-        }
+        GrantRule::Tls(rule) => tls_rule("Tls", rule),
+        GrantRule::TlsClient(rule) => tls_rule("TlsClient", rule),
         GrantRule::Resolve(rule) => format!("Resolve {}", rule.pattern_text()),
         GrantRule::Unix(rule) => {
             let (root, path) = rule

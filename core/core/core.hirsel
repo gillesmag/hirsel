@@ -254,7 +254,7 @@ pub type TlsFailure = Certificate(CertFailure) | Name | Alpn | Roots | Protocol(
 
 pub type TlsSetting = Document | AlpnCount | TicketCache | CommittedCiphertext
 
-pub type CertFailure = UnknownIssuer | NameMismatch | Expired | NotYetValid | Invalid
+pub type CertFailure = UnknownIssuer | NameMismatch | Expired | NotYetValid | Invalid | Absent
 
 pub type NetDirection = Connect | Listen | UdpBind | UdpSend
 
@@ -267,7 +267,8 @@ pub type Reach = Any | Public
 
 pub type Rule = Rule(dir: NetDirection, prefix: Ip, bits: u8, ports: (u16, u16), reach: Reach)
     | Tls(names: String, ports: (u16, u16), trust: TlsPin) | Resolve(names: String) | Unix(
-    dir: UnixDirection, root: String, path: String)
+    dir: UnixDirection, root: String, path: String) | TlsClient(names: String, ports: (u16, u16),
+    roots: Bytes)
 
 pub type RuleError = Invalid()
 
@@ -343,7 +344,7 @@ pub type NetOp = Connect(addr: Addr, public: bool) | Resolve(name: u64, room: u6
     slots: u32, slot_bytes: u32) | UdpBind(addr: Addr, slots: u32, slot_bytes: u32, members: u16,
     steer: Steer) | UdpRecv(socket: u64, room: u64, entries: u64) | UdpSend(socket: u64, data: u64,
     pkts: u64) | UdpLocal(socket: u64) | Hello(socket: u64, room: u64) | Serve(socket: u64,
-    chain: u64, alpn: u64)
+    chain: u64, alpn: u64) | Verify(socket: u64, chain: u64, alpn: u64, roots: u64, room: u64)
 
 pub type NetReply = Done | Failed(NetError) | Count(u64) | Socket(u64, Addr) | Listener(u64, Addr)
     | Secured(Handshake) | UnixSocket(u64) | UnixListening(u64) | Datagram(u64) | Packet(len: u64,

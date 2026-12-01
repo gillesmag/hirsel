@@ -559,12 +559,13 @@ pub(super) unsafe fn address_op(
             request.handle,
         );
         let ok = outcome.status == 0 && outcome.error == IoError::OK;
-        if ok && (op == CONNECT || served) {
-            // A served Net's listeners route to it too.
+        if ok && (op == CONNECT || op == LISTEN) {
+            // A listener's route keeps its bound port, which the sockets it
+            // accepts inherit as their local port (TLS-9).
             let origin = if op == CONNECT {
                 TcpOrigin::Connected(address)
             } else {
-                TcpOrigin::Listener
+                TcpOrigin::Listener(network.address.port)
             };
             (*files).tcp_routes.insert(
                 outcome.value,

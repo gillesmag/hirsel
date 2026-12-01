@@ -15,6 +15,7 @@ pub(super) fn answers(vocab: Vocab, op: u64, reply: u64) -> bool {
                     NET_HANDSHAKE => reply == R_SECURED,
                     NET_HELLO => reply == R_COUNT,
                     NET_SERVE => reply == R_ACCEPTED,
+                    NET_VERIFY => reply == R_SECURED,
                     NET_SEND_SECRET | NET_READY => reply == R_DONE,
                     NET_LOCAL_ADDR | NET_PEER_ADDR => reply == R_ADDRESS,
                     _ => false,
@@ -145,6 +146,20 @@ pub(super) fn answer(
             // SAFETY: the call is unsettled, so its caller's request is pinned.
             let offered = alpn_count(unsafe { field_bytes(p.vocab, call, 2) });
             if !matches!((w[0], w[1]), (0, 0)) && !(w[0] == 1 && w[1] < offered) {
+                return None;
+            }
+            // A verified client's name is the server's to stage, and must be
+            // one the virtual Net's TlsClient rules cover (TLS-9).
+            // SAFETY: as above.
+            if p.vocab == Vocab::Net
+                && op == NET_VERIFY
+                && !unsafe {
+                    (*(*call.request)
+                        .path
+                        .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>())
+                    .client_covers(&call.staged)
+                }
+            {
                 return None;
             }
             // SAFETY: as above.

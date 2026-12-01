@@ -6,7 +6,7 @@ impl HostOp {
     pub const fn authority(self) -> &'static [GrantKind] {
         match self {
             Self::SecretSign => &[GrantKind::Secret, GrantKind::Random],
-            Self::SendSecret | Self::TlsAccept | Self::ScramSha256 => {
+            Self::SendSecret | Self::TlsAccept | Self::TlsAcceptVerified | Self::ScramSha256 => {
                 &[GrantKind::Net, GrantKind::Secret]
             }
             Self::Open
@@ -94,6 +94,7 @@ impl HostOp {
             | Self::TlsHello
             | Self::TlsServerName
             | Self::TlsAlpnOffers
+            | Self::TlsVerifiedName
             | Self::ScramFinalLen => &[GrantKind::Net],
             Self::AdmitModule => &[GrantKind::Compiler, GrantKind::Loader],
             Self::CompileModule

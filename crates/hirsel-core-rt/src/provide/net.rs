@@ -154,12 +154,24 @@ impl Port {
                         .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>()
                 };
                 let id = self.socket(request.handle, Kind::Socket)?;
-                w[..4].copy_from_slice(&[
-                    NET_SERVE,
-                    id,
-                    accept.chain.len as u64,
-                    accept.alpn.len as u64,
-                ]);
+                if accept.verifies() {
+                    // The server stages the verified client's name.
+                    w[..6].copy_from_slice(&[
+                        NET_VERIFY,
+                        id,
+                        accept.chain.len as u64,
+                        accept.alpn.len as u64,
+                        accept.roots.len as u64,
+                        253,
+                    ]);
+                } else {
+                    w[..4].copy_from_slice(&[
+                        NET_SERVE,
+                        id,
+                        accept.chain.len as u64,
+                        accept.alpn.len as u64,
+                    ]);
+                }
             }
             _ => return None,
         }

@@ -54,6 +54,10 @@ pub fn launch_rule_rows(
             let patterns = rule.pattern_text();
             (RuleView::tls(rule, &patterns), Some(patterns))
         }
+        GrantRule::TlsClient(rule) => {
+            let patterns = rule.pattern_text();
+            (RuleView::tls_client(rule, &patterns), Some(patterns))
+        }
         GrantRule::Resolve(rule) => {
             let patterns = rule.pattern_text();
             (RuleView::resolve(&patterns), Some(patterns))

@@ -18,7 +18,7 @@ pub use host::ingress;
 pub use host::unix;
 
 /// The public grant spelling, also used in configuration diagnostics.
-pub const RULE_SYNTAX: &str = "Net=<Connect|Listen|UdpBind|UdpSend> <prefix>/<len> <lo>-<hi>[ public][;<rule>] or Net=Tls <names> <lo>-<hi> <System|Roots=sha256:<hex>> or Net=Resolve <names> or Net=UnixRoot <label> <absolute-path|.>;<UnixConnect|UnixListen|UnixBind|UnixSend> <label> <path>";
+pub const RULE_SYNTAX: &str = "Net=<Connect|Listen|UdpBind|UdpSend> <prefix>/<len> <lo>-<hi>[ public][;<rule>] or Net=Tls <names> <lo>-<hi> <System|Roots=sha256:<hex>> or Net=TlsClient <names> <lo>-<hi> Roots=sha256:<hex> or Net=Resolve <names> or Net=UnixRoot <label> <absolute-path|.>;<UnixConnect|UnixListen|UnixBind|UnixSend> <label> <path>";
 
 /// Address rule tags in grant rows and tape headers. Tags 2 through 5
 /// identify other kinds of Net rules and are separate from Core variants.

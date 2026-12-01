@@ -1486,7 +1486,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         result: TyId,
         n: NodeId,
     ) -> Option<ValueId> {
-        let args: Vec<_> = if op.reads_hello() {
+        let args: Vec<_> = if op.tls_view() {
             vec![Arg::Value(self.runtime_key(vals[0]?, n))]
         } else {
             vals.iter()
@@ -1497,8 +1497,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let [value, error, ..] = self.runtime_row(RtOp::Host(op), &args, n)?;
         match op {
             HostOp::EnvLen => Some(value),
-            // The view borrows the Hello's record (TLS-9).
-            _ if op.reads_hello() => self.runtime_carrier_view(value, result, n),
+            // The view borrows a Hello's or a write half's record (TLS-9).
+            _ if op.tls_view() => self.runtime_carrier_view(value, result, n),
             HostOp::EnvName => self.runtime_optional_view(value, result, n),
             HostOp::EnvGet => {
                 let tag = Ty::Scalar(Scalar::U8);
@@ -2015,8 +2015,27 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.start(named_or_unix);
         let unix = self.runtime_compare(Ty::Scalar(Scalar::U32), tag, 3, n)?;
         let unix_rule = self.new_block(&[]);
+        let resolve_or_client = self.new_block(&[]);
+        self.runtime_branch(unix, unix_rule, resolve_or_client, n);
+        self.start(resolve_or_client);
+        let client = self.runtime_compare(Ty::Scalar(Scalar::U32), tag, 4, n)?;
+        let client_rule = self.new_block(&[]);
         let resolve_rule = self.new_block(&[]);
-        self.runtime_branch(unix, unix_rule, resolve_rule, n);
+        self.runtime_branch(client, client_rule, resolve_rule, n);
+        // A `TlsClient` rule (TLS-9) is trust 2, its roots the digest.
+        self.start(client_rule);
+        let names = self.net_read_case(ty, at, 4, 0, n)?;
+        let (pair, ports) = self.net_case_field(ty, at, 4, 1, n)?;
+        let first = self.net_read_field(pair, ports, 0, n)?;
+        let last = self.net_read_field(pair, ports, 1, n)?;
+        let roots = self.net_read_case(ty, at, 4, 2, n)?;
+        let client = self.konst(Ty::Scalar(Scalar::U8), 2, n)?;
+        self.runtime_row(
+            RtOp::Host(HostOp::NetNarrowTls),
+            &[net, names, first, last, client, roots].map(Arg::Value),
+            n,
+        )?;
+        self.jump(join, &[], n);
         self.start(unix_rule);
         let (_, dir) = self.net_case_field(ty, at, 3, 0, n)?;
         let dir = self.net_case(dir, n);
@@ -2551,6 +2570,19 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     // The Hello is consumed on every edge.
                     self.consume(vals[0], n);
                 }
+                HostOp::TlsAcceptVerified => {
+                    // The Net first, then the Hello, the chain, the key's
+                    // designation, the roots and the ALPN carriers.
+                    operands.extend([
+                        self.runtime_key(vals[1]?, n),
+                        vals[2]?,
+                        self.runtime_key(vals[3]?, n),
+                        vals[4]?,
+                        vals[5]?,
+                    ]);
+                    operands.extend(self.net_until(self.p.fns[f].params[6].ty, vals[6]?, n)?);
+                    self.consume(vals[1], n);
+                }
                 HostOp::UnixConnect
                 | HostOp::UnixListen
                 | HostOp::DatagramBind
@@ -2722,7 +2754,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     {
                         cx.runtime_store(at, &[], u, value, n);
                     }
-                } else if op == HostOp::TlsConnect {
+                } else if op.handshake_outcome() {
                     cx.runtime_tls_result(to, ty, value, written, &values[4..], n);
                 } else if op == HostOp::TlsAccept {
                     cx.runtime_accept_result(to, ty, value, written, n);

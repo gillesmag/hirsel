@@ -187,11 +187,14 @@ pub enum GrantRule {
     Tls(TlsRule),
     Resolve(ResolveRule),
     Unix(UnixRule),
+    /// TLS-9: the clients `tls.accept_verified` may verify. Its trust is a
+    /// pinned bundle, or `Any` at a served Net's root.
+    TlsClient(TlsRule),
 }
 
 impl GrantRule {
     /// Address authority at the root of a served Net.
-    pub fn served_addresses() -> impl Iterator<Item = Self> {
+    fn served_addresses() -> impl Iterator<Item = Self> {
         AddressDirection::ALL.into_iter().flat_map(|direction| {
             [AddressFamily::V4, AddressFamily::V6]
                 .into_iter()
@@ -210,6 +213,23 @@ impl GrantRule {
         })
     }
 
+    /// Every rule at the root of a served Net: each address direction and
+    /// family, every TLS name, port and trust on both sides, every name to
+    /// resolve and every Unix direction.
+    pub fn served_root() -> impl Iterator<Item = Self> {
+        Self::served_addresses()
+            .chain([
+                Self::Tls(TlsRule::served()),
+                Self::TlsClient(TlsRule::served()),
+                Self::Resolve(ResolveRule::served()),
+            ])
+            .chain(
+                UnixDirection::ALL
+                    .into_iter()
+                    .map(|dir| Self::Unix(UnixRule::served(dir))),
+            )
+    }
+
     pub fn as_address(&self) -> Option<Rule> {
         match self {
             Self::Address(rule) => Some(*rule),
@@ -221,6 +241,7 @@ impl GrantRule {
         let mut words = text.split_whitespace();
         match words.next() {
             Some("Tls") => TlsRule::parse(text).map(Self::Tls),
+            Some("TlsClient") => TlsRule::parse_client(text).map(Self::TlsClient),
             Some("Resolve") => ResolveRule::parse(text).map(Self::Resolve),
             Some(word) if word.starts_with("Unix") => {
                 match (
@@ -246,6 +267,7 @@ impl GrantRule {
         match (self, other) {
             (Self::Address(a), Self::Address(b)) => a.intersect(*b).map(Self::Address),
             (Self::Tls(a), Self::Tls(b)) => a.intersect(b).map(Self::Tls),
+            (Self::TlsClient(a), Self::TlsClient(b)) => a.intersect(b).map(Self::TlsClient),
             (Self::Resolve(a), Self::Resolve(b)) => a.intersect(b).map(Self::Resolve),
             (Self::Unix(a), Self::Unix(b)) => a.intersect(b).map(Self::Unix),
             _ => None,
@@ -256,7 +278,7 @@ impl GrantRule {
     pub fn is_served(&self) -> bool {
         match self {
             Self::Address(_) | Self::Resolve(_) => false,
-            Self::Tls(rule) => rule.is_served(),
+            Self::Tls(rule) | Self::TlsClient(rule) => rule.is_served(),
             Self::Unix(rule) => rule.endpoint().is_none(),
         }
     }
@@ -264,7 +286,7 @@ impl GrantRule {
     pub fn logical_size(&self) -> u64 {
         match self {
             Self::Address(_) => 37,
-            Self::Tls(rule) => 37 + rule.pattern_bytes(),
+            Self::Tls(rule) | Self::TlsClient(rule) => 37 + rule.pattern_bytes(),
             Self::Resolve(rule) => 37 + Pattern::list_bytes(&rule.0),
             Self::Unix(rule) => rule.endpoint().map_or(8, |(root, path)| {
                 (8 + root.len() as u64 + path.len() as u64).next_multiple_of(8)
@@ -301,8 +323,17 @@ impl RuleView {
     const RESOLVE: u8 = 3;
     const UNIX: u8 = 4;
     const UNIX_ROOT: u8 = 5;
+    const TLS_CLIENT: u8 = 6;
 
     pub fn tls(rule: &TlsRule, patterns: &str) -> Self {
+        Self::tls_row(Self::TLS, rule, patterns)
+    }
+
+    pub fn tls_client(rule: &TlsRule, patterns: &str) -> Self {
+        Self::tls_row(Self::TLS_CLIENT, rule, patterns)
+    }
+
+    fn tls_row(dir: u8, rule: &TlsRule, patterns: &str) -> Self {
         let (first, last) = rule.ports();
         let (trust, roots) = match rule.trust() {
             TlsTrust::System => (0, [0; 32]),
@@ -314,7 +345,7 @@ impl RuleView {
             roots,
             ..Self::text_row(
                 RuleRow {
-                    dir: Self::TLS,
+                    dir,
                     first,
                     last,
                     ..RuleRow::default()
@@ -402,7 +433,10 @@ impl RuleView {
     /// # Safety
     /// A text row pins `patterns_len` readable bytes at `patterns`.
     pub unsafe fn decode(self) -> Option<GrantRule> {
-        if !matches!(self.address.dir, Self::TLS | Self::RESOLVE | Self::UNIX) {
+        if !matches!(
+            self.address.dir,
+            Self::TLS | Self::TLS_CLIENT | Self::RESOLVE | Self::UNIX
+        ) {
             return self.address.decode().map(GrantRule::Address);
         }
         let patterns = unsafe { self.text()? };
@@ -427,6 +461,10 @@ impl RuleView {
             2 => TlsTrust::Any,
             _ => return None,
         };
-        TlsRule::stored(patterns, self.address.first, self.address.last, trust).map(GrantRule::Tls)
+        let rule = TlsRule::stored(patterns, self.address.first, self.address.last, trust)?;
+        if self.address.dir == Self::TLS {
+            return Some(GrantRule::Tls(rule));
+        }
+        (rule.trust() != TlsTrust::System).then_some(GrantRule::TlsClient(rule))
     }
 }

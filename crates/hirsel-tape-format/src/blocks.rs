@@ -96,6 +96,14 @@ fn read_net_rules(c: &mut Cursor<'_>) -> Result<Vec<GrantRule>, Corrupt> {
                 c.u8()?;
                 rules.push(GrantRule::Tls(read_tls_rule(c)?));
             }
+            Some(6) => {
+                c.u8()?;
+                let rule = read_tls_rule(c)?;
+                if !matches!(rule.trust(), TlsTrust::Roots(_)) {
+                    return Err(Corrupt);
+                }
+                rules.push(GrantRule::TlsClient(rule));
+            }
             Some(3) => {
                 c.u8()?;
                 let rule = ResolveRule::new(&read_patterns(c)?).ok_or(Corrupt)?;
@@ -161,8 +169,8 @@ pub fn read_net_snapshot(bytes: &[u8]) -> Result<Vec<GrantRule>, Corrupt> {
 pub fn net_snapshot(rules: &[GrantRule]) -> Result<Vec<u8>, HeaderTooLarge> {
     let mut out = Vec::new();
     put_varint(&mut out, rules.len() as u64);
-    for rule in rules {
-        match rule {
+    for rule_kind in rules {
+        match rule_kind {
             GrantRule::Address(rule) => {
                 let rule = RuleRow::from(*rule);
                 if rule.reach == hirsel_core_net::Reach::Public as u8 {
@@ -175,8 +183,12 @@ pub fn net_snapshot(rules: &[GrantRule]) -> Result<Vec<u8>, HeaderTooLarge> {
                 out.extend_from_slice(&rule.first.to_le_bytes());
                 out.extend_from_slice(&rule.last.to_le_bytes());
             }
-            GrantRule::Tls(rule) => {
-                out.push(2);
+            GrantRule::Tls(rule) | GrantRule::TlsClient(rule) => {
+                out.push(if matches!(rule_kind, GrantRule::Tls(_)) {
+                    2
+                } else {
+                    6
+                });
                 match rule.trust() {
                     TlsTrust::System => out.push(0),
                     TlsTrust::Roots(digest) => {
