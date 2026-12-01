@@ -362,7 +362,7 @@ pub fn register[G: send, H: shareable + inert + send, App: inert + send](mut reg
 /// Authenticate a keyed request before Runner can replay any transport receipt.
 /// The route's grant fixes the trusted issuer and audience. Its authorization
 /// callback checks the decoded operation against this particular writer.
-pub fn claim(grant: jwtbind.Grant, request: runner.ClaimRequest, decode_bytes: u64,
+pub fn claim(grant: jwtbind.PublicGrant, request: runner.ClaimRequest, decode_bytes: u64,
     authorize: scoped fn(runner.Caller, Operation) -> bool) -> Result[runner.Claimed, ()] {
     let mut bearer: Option[Bytes] = None
     let mut id: Option[Bytes] = None
@@ -396,7 +396,7 @@ pub fn claim(grant: jwtbind.Grant, request: runner.ClaimRequest, decode_bytes: u
     let Some(key) = take id else {
         return Error(())
     }
-    let identity = jwtbind.verify(grant, token) ?=> |_| ()
+    let identity = jwtbind.verify_public(grant, token) ?=> |_| ()
     let format: std.json.Format[Wire] = std.json.typed() ?=> |_| ()
     let wire = std.json.decode_typed(format, clone(request.body), decode_bytes) ?=> |_| ()
     if !authorize(identity.caller, wire.operation) {

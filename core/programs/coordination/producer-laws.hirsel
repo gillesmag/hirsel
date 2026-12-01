@@ -196,8 +196,8 @@ fn fanout_publication(root: Dir, c: Clock, r: Random, tasks: Tasks, net: Net) ->
     let producer_dir = directory(root)
     let sink_dir = directory(root)
     let (auth_time, take auth_hand) = provide.clock(0, 1500000)
-    let valid = verifier(auth_time, r, tasks)
-    let server = start_receiver(sink_dir, c, r, tasks, net, jwtbind.grant(valid))
+    let valid = verifier(auth_time)
+    let server = start_receiver(sink_dir, c, r, tasks, net, jwtbind.public_grant(valid))
     let mut db = store.open(tasks, producer_dir, c, r, settings())?
     let h = store.bind_declaration(mut db, Migrate, producer_schema)?
     act(mut db, h, StageNotice)

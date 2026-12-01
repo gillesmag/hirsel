@@ -782,6 +782,98 @@ fn package_l41_public_jws_verify_reaches_no_secret() {
     }
 }
 
+/// L41 over jwtbind@1's key families. Bug (lane 6348): jwtbind had one
+/// `verifier` and one `bind` that matched a Static, Remote and Mac source, so a
+/// place that only verifies Ed25519 tokens against a static key set reached Net
+/// (the remote refresher's std.http_client) and Secret (the Mac keys' share),
+/// and a row over it had to grant both. Oracle: the bodies of static_verifier,
+/// public_grant, share_public and bind_public hold no Net or Secret operation;
+/// remote_verifier's refresher connects, and mac_grant shares a Secret. Each
+/// row grants Clock, Random and Tasks, so only Net and Secret decide.
+#[test]
+fn package_l41_static_jwt_place_reaches_no_net_or_secret() {
+    use std::process::Command;
+    let law = PackageLaw::new();
+    let install = law.path("install");
+    PackageLaw::pass(law.tool(&["std-product", "--install", install.to_str().unwrap()]));
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let packages = workspace.join(std::env::var_os("HIRSEL_PLACE_TEST_PACKAGES").unwrap());
+    for file in std::fs::read_dir(&packages).unwrap() {
+        let file = file.unwrap();
+        std::fs::copy(
+            file.path(),
+            install.join("core-packages").join(file.file_name()),
+        )
+        .unwrap();
+    }
+    law.write(
+        "j/hirsel.hcfg",
+        "pkg_v1.Workspace(members: [\"app\", \"place\"])\n",
+    );
+    law.app("j/app", "dependencies: [(\"place\", Path(package: \"fixture.test/place\", major: 1, path: \"../place\", authority: [Clock, Random, Tasks]))],");
+    let check = |source: &str| {
+        law.library(
+            "j/place",
+            "fixture.test/place",
+            "1.0.0",
+            source,
+            "dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: [])), (\"jwtbind\", Toolchain(package: \"jwtbind\", major: 1, authority: []))],",
+        );
+        let mut command = Command::new(install.join("hirsel"));
+        command
+            .args(law.request_args(&["check", "j/app"], "packages"))
+            .current_dir(law.dir.path())
+            .env("XDG_CACHE_HOME", law.path("cache"));
+        crate::capture(command)
+    };
+    let issuer = |alg: &str| {
+        format!(
+            "    let issuer = jwtbind.issuer_defaults(\"https://issuer.example\", \"place\", 2u8, std.jwt.allow({alg}))\n"
+        )
+    };
+    let bind = |family: &str| {
+        format!(
+            "    let g = jwtbind.share_{family}(jwtbind.{family}_grant(v))\n    match jwtbind.bind_{family}(g, credential) {{\n        Ok(_) => true,\n        Error(_) => false,\n    }}\n}}\n"
+        )
+    };
+    PackageLaw::pass(check(&format!(
+        "pub fn admits(c: Clock, credential: Bytes) -> bool {{\n{}    let Ok(v) = jwtbind.static_verifier(take issuer, \"{{\\\"keys\\\":[]}}\", c) else {{\n        return false\n    }}\n{}",
+        issuer("EdDsa"),
+        bind("public")
+    )));
+    for (source, kind, via) in [
+        (
+            format!(
+                "pub fn admits(c: Clock, r: Random, tasks: Tasks, n: Net, credential: Bytes) -> bool waits {{\n{}    let source = jwtbind.remote_defaults(\"https://issuer.example/jwks\", n, System)\n    let Ok(v) = jwtbind.remote_verifier(take issuer, take source, c, r, tasks) else {{\n        return false\n    }}\n{}",
+                issuer("EdDsa"),
+                bind("public")
+            ),
+            "Net",
+            "jwtbind@1/jwtbind/remote_verifier",
+        ),
+        (
+            format!(
+                "pub fn admits(c: Clock, take keys: List[jwtbind.MacKey], credential: Bytes) -> bool {{\n{}    let Ok(v) = jwtbind.mac_verifier(take issuer, take keys, c) else {{\n        return false\n    }}\n{}",
+                issuer("Hs256"),
+                bind("mac")
+            ),
+            "Secret",
+            "jwtbind@1/jwtbind/",
+        ),
+    ] {
+        let (status, _, stderr) = check(&source);
+        assert_eq!(status, Some(2), "{stderr}");
+        let witness = stderr
+            .lines()
+            .find(|line| line.trim_start().starts_with(&format!("{kind}: ")))
+            .unwrap_or_else(|| panic!("no {kind} witness in {stderr}"));
+        assert!(
+            stderr.contains("fixture.test/place@1 reaches") && witness.contains(via),
+            "{kind} not reached through {via}: {stderr}"
+        );
+    }
+}
+
 /// LANG-7 across the files of one module and across a dependency's modules.
 /// Bugs (Fleet 8035 item 5, 8042 items 6 and 8, 8043 item 4): a duplicate in
 /// another file, a test source included, read as a collision with nothing; a

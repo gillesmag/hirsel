@@ -127,12 +127,12 @@ fn public_set(doc: String) -> std.jwt.PublicKeys {
     result.unwrap(std.jwt.jwks_public(doc))
 }
 
-// A Grant over one published seed and no Mac keys, as an asymmetric verifier's grant is.
-fn grant_of(take s: Seed) -> Grant {
-    Grant(seed: latest.new(arc.new(take s)), mac: list.new())
+// A PublicGrant over one published seed.
+fn grant_of(take s: Seed) -> PublicGrant {
+    PublicGrant(seed: latest.new(arc.new(take s)))
 }
 
-fn seed_of(take i: Issuer, c: Clock, doc: String, good: u64, confirmed: u64) -> Grant {
+fn seed_of(take i: Issuer, c: Clock, doc: String, good: u64, confirmed: u64) -> PublicGrant {
     grant_of(Seed(issuer: take i, clock: c, keys: Some(public_set(doc)), good_until_mono_ns: good,
         confirmed_until_mono_ns: confirmed))
 }
@@ -157,8 +157,12 @@ fn with_prefix(prefix: String, token: String) -> Bytes {
     take b
 }
 
-fn try_bind(s: Grant, token: String) -> Result[runner.BoundCaller, runner.BindRefusal] {
-    verify(s, with_prefix("", token))
+fn try_bind(s: PublicGrant, token: String) -> Result[runner.BoundCaller, runner.BindRefusal] {
+    verify_public(s, with_prefix("", token))
+}
+
+fn try_bind_mac(s: MacGrant, token: String) -> Result[runner.BoundCaller, runner.BindRefusal] {
+    verify_mac(s, with_prefix("", token))
 }
 
 fn binds_as(take r: Result[runner.BoundCaller, runner.BindRefusal], subject: Bytes, expires: u64) ->
@@ -187,7 +191,7 @@ fn unavailable(take r: Result[runner.BoundCaller, runner.BindRefusal]) -> bool {
 // The runner's bind child (runner-binding.hirsel): a task spawned with BIND_BYTES that owns the
 // bind's G and the credential, running the binding under bound steps BIND_STEPS.
 type BoundJob: send {
-    grant: Grant,
+    grant: PublicGrant,
     credential: Bytes
 }
 
@@ -195,12 +199,12 @@ fn bound_child(take job: BoundJob) -> Result[Result[runner.BoundCaller, runner.B
     OutOfTime] {
     let BoundJob(grant: take g, credential: take credential) = take job
     bound steps BIND_STEPS {
-        verify(g, credential)
+        verify_public(g, credential)
     }
 }
 
-fn bind_bounded(tasks: Tasks, g: Grant, token: String) -> bool waits {
-    let job = BoundJob(grant: share(g), credential: clone(string.as_bytes(token)))
+fn bind_bounded(tasks: Tasks, g: PublicGrant, token: String) -> bool waits {
+    let job = BoundJob(grant: share_public(g), credential: clone(string.as_bytes(token)))
     let run: fn(take BoundJob) -> Result[Result[runner.BoundCaller, runner.BindRefusal],
         OutOfTime] waits = bound_child
     let Ok(child) = task.try_spawn(tasks, bytes BIND_BYTES, take job, run) else {
@@ -263,13 +267,13 @@ fn jwt_caller_map(r: Random, tasks: Tasks) -> Result[(), ()] waits {
     let s = seed_of(place_issuer(), c, JWKS_K1, 0xffffffffffffffffu64, 0xffffffffffffffffu64)
     check(binds_as(try_bind(s, T_BASE), b"user-42", BASE_END_MS),
         "L65: the bare token binds Caller(9, user-42)")
-    check(binds_as(verify(s, with_prefix("Bearer ", T_BASE)), b"user-42", BASE_END_MS),
+    check(binds_as(verify_public(s, with_prefix("Bearer ", T_BASE)), b"user-42", BASE_END_MS),
         "L65: Bearer binds the same Caller")
-    check(binds_as(verify(s, with_prefix("bearer ", T_BASE)), b"user-42", BASE_END_MS),
+    check(binds_as(verify_public(s, with_prefix("bearer ", T_BASE)), b"user-42", BASE_END_MS),
         "L65: bearer binds the same Caller")
-    check(binds_as(verify(s, with_prefix("BeArEr ", T_BASE)), b"user-42", BASE_END_MS),
+    check(binds_as(verify_public(s, with_prefix("BeArEr ", T_BASE)), b"user-42", BASE_END_MS),
         "L65: the scheme is case-insensitive")
-    check(rejected(verify(s, with_prefix("Bearer  ", T_BASE))),
+    check(rejected(verify_public(s, with_prefix("Bearer  ", T_BASE))),
         "L65: a second space is part of the token")
     check(binds_as(try_bind(s, T_LATER), b"user-42", LATER_END_MS),
         "L65: a later token with the same sub binds the same Caller")
@@ -298,18 +302,19 @@ fn jwt_caller_map(r: Random, tasks: Tasks) -> Result[(), ()] waits {
     small.max_token = string.byte_len(T_BASE) - 1u64
     let m = seed_of(take small, c, JWKS_K1, 0xffffffffffffffffu64, 0xffffffffffffffffu64)
     check(rejected(try_bind(m, T_BASE)), "L65: a token over max_token is refused")
-    // bind is a binding runner.wire takes, for a place whose bind G is the verifier's Grant.
-    let v = match verifier(place_issuer(), Static(string.from(JWKS_K1)), c, r, tasks) {
+    // bind_public is a binding runner.wire takes, for a place whose bind G is a PublicGrant.
+    let v = match static_verifier(place_issuer(), JWKS_K1, c) {
         Ok(take v) => take v,
         Error(_) => return Error(()),
     }
     check(binds_as(try_bind(current(v), T_BASE), b"user-42", BASE_END_MS),
-        "L65: a Static verifier built without Net binds Caller(9, user-42)")
-    let _wired: runner.Wire[Grant] = runner.wire(code.describe(bind), BIND_BYTES, BIND_STEPS)
-    let _grant: Grant = grant(v)
+        "L65: a static verifier built without Net binds Caller(9, user-42)")
+    let _wired: runner.Wire[PublicGrant] = runner.wire(code.describe(bind_public), BIND_BYTES,
+        BIND_STEPS)
+    let _grant: PublicGrant = public_grant(v)
     let mut rsa = issuer_defaults(string.from(ISS), string.from(AUD), 9u8, std.jwt.allow(Rs256))
     rsa.max_token = std.jwt.MAX_TOKEN
-    let w = match verifier(take rsa, Static(string.from(JWKS_RSA)), c, r, tasks) {
+    let w = match static_verifier(take rsa, JWKS_RSA, c) {
         Ok(take w) => take w,
         Error(_) => return Error(()),
     }
@@ -354,13 +359,13 @@ fn jwt_config_refused(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     let (c, take hand) = provide.clock(0u64, BEFORE_MS)
     let mut anon = place_issuer()
     anon.issuer = 1u8
-    check(match verifier(take anon, Static(string.from(JWKS_K1)), c, r, tasks) {
+    check(match static_verifier(take anon, JWKS_K1, c) {
         Error(IssuerNumber) => true,
         _ => false
     }, "L69: issuer 1 is refused")
     let mut zero = place_issuer()
     zero.issuer = 0u8
-    check(match verifier(take zero, Static(string.from(JWKS_K1)), c, r, tasks) {
+    check(match static_verifier(take zero, JWKS_K1, c) {
         Error(IssuerNumber) => true,
         _ => false
     }, "L69: issuer 0 is refused")
@@ -368,67 +373,67 @@ fn jwt_config_refused(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     list.push(mut rest, Hs256)
     let mut mac = place_issuer()
     mac.allow = std.jwt.Allow(first: Es256, rest: take rest)
-    check(match verifier(take mac, Static(string.from(JWKS_K1)), c, r, tasks) {
+    check(match static_verifier(take mac, JWKS_K1, c) {
         Error(Hmac) => true,
         _ => false
     }, "L69: HS256 in allow is refused")
     let mut wide = place_issuer()
     wide.leeway_s = 301u64
-    check(match verifier(take wide, Static(string.from(JWKS_K1)), c, r, tasks) {
+    check(match static_verifier(take wide, JWKS_K1, c) {
         Error(Leeway) => true,
         _ => false
     }, "L69: leeway 301 is refused")
     let plain = remote_defaults(string.from("http://issuer.example/jwks"), n, System)
-    check(match verifier(place_issuer(), Remote(take plain), c, r, tasks) {
+    check(match remote_verifier(place_issuer(), take plain, c, r, tasks) {
         Error(NotHttps) => true,
         _ => false
     }, "L69: an http: URL is refused")
     // A 32-byte oct key (RFC 7518 §3.2's minimum).
     let oct = "{\"keys\":[{\"kty\":\"oct\",\"k\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}]}"
-    check(match verifier(place_issuer(), Static(string.from(oct)), c, r, tasks) {
+    check(match static_verifier(place_issuer(), oct, c) {
         Error(Document(UnsupportedKey)) => true,
         _ => false
     }, "L69: a Static oct key is refused")
-    check(match verifier(place_issuer(), Static(string.from("{\"keys\":[]}")), c, r, tasks) {
+    check(match static_verifier(place_issuer(), "{\"keys\":[]}", c) {
         Error(NoUsableKey) => true,
         _ => false
     }, "L69: a Static set with no key is refused")
-    let ok = match verifier(place_issuer(), Static(string.from(JWKS_K1)), c, r, tasks) {
-        Ok(take v) => binds_as(try_bind(grant(v), T_BASE), b"user-42", BASE_END_MS),
+    let ok = match static_verifier(place_issuer(), JWKS_K1, c) {
+        Ok(take v) => binds_as(try_bind(public_grant(v), T_BASE), b"user-42", BASE_END_MS),
         Error(_) => false,
     }
     check(ok, "L69: a valid Static configuration binds")
     // (v2.70) A Mac source. RFC 7518 §3.2: an HS256 key is at least 32 bytes, an HS384 one 48.
-    check(match verifier(mac_issuer(std.jwt.allow(Hs256)), Mac(mac_keys(mac_key("k1", a_times(
-        32u64), "mac"))), c, r, tasks) {
+    check(match mac_verifier(mac_issuer(std.jwt.allow(Hs256)), mac_keys(mac_key("k1", a_times(
+        32u64), "mac")), c) {
         Error(KeyUse) => true,
         _ => false
     }, "L69: a mac-use key, which can make a tag, is refused")
-    check(match verifier(mac_issuer(std.jwt.allow(Hs256)), Mac(mac_keys(mac_key("k1", a_times(
-        31u64), "verify"))), c, r, tasks) {
+    check(match mac_verifier(mac_issuer(std.jwt.allow(Hs256)), mac_keys(mac_key("k1", a_times(
+        31u64), "verify")), c) {
         Error(ShortKey) => true,
         _ => false
     }, "L69: a 31-byte key under HS256 is refused")
-    check(match verifier(mac_issuer(std.jwt.allow(Hs384)), Mac(mac_keys(mac_key("k1", a_times(
-        47u64), "verify"))), c, r, tasks) {
+    check(match mac_verifier(mac_issuer(std.jwt.allow(Hs384)), mac_keys(mac_key("k1", a_times(
+        47u64), "verify")), c) {
         Error(ShortKey) => true,
         _ => false
     }, "L69: a 47-byte key under HS384 is refused")
     let mut longer: List[std.jwt.Alg] = list.new()
     list.push(mut longer, Hs512)
-    check(match verifier(mac_issuer(std.jwt.Allow(first: Hs256, rest: take longer)), Mac(mac_keys(
-        mac_key("k1", a_times(32u64), "verify"))), c, r, tasks) {
+    check(match mac_verifier(mac_issuer(std.jwt.Allow(first: Hs256, rest: take longer)), mac_keys(
+        mac_key("k1", a_times(32u64), "verify")), c) {
         Error(ShortKey) => true,
         _ => false
     }, "L69: a 32-byte key is refused when HS512 is also allowed")
     let mut mixed: List[std.jwt.Alg] = list.new()
     list.push(mut mixed, Es256)
-    check(match verifier(mac_issuer(std.jwt.Allow(first: Hs256, rest: take mixed)), Mac(mac_keys(
-        mac_key("k1", a_times(32u64), "verify"))), c, r, tasks) {
+    check(match mac_verifier(mac_issuer(std.jwt.Allow(first: Hs256, rest: take mixed)), mac_keys(
+        mac_key("k1", a_times(32u64), "verify")), c) {
         Error(Asymmetric) => true,
         _ => false
     }, "L69: ES256 in a Mac issuer's allow is refused")
-    check(match verifier(mac_issuer(std.jwt.allow(Hs256)), Mac(list.new()), c, r, tasks) {
+    check(match mac_verifier(mac_issuer(std.jwt.allow(Hs256)), list.new(), c) {
         Error(MacKeys) => true,
         _ => false
     }, "L69: an empty Mac list is refused")
@@ -438,23 +443,23 @@ fn jwt_config_refused(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
         string.push_u64(mut kid, i)
         list.push(mut five, mac_key(kid, a_times(32u64), "verify"))
     }
-    check(match verifier(mac_issuer(std.jwt.allow(Hs256)), Mac(take five), c, r, tasks) {
+    check(match mac_verifier(mac_issuer(std.jwt.allow(Hs256)), take five, c) {
         Error(MacKeys) => true,
         _ => false
     }, "L69: five Mac keys are refused")
     let mut repeated = mac_keys(mac_key("k1", a_times(32u64), "verify"))
     list.push(mut repeated, mac_key("k1", a_times(48u64), "verify"))
-    check(match verifier(mac_issuer(std.jwt.allow(Hs256)), Mac(take repeated), c, r, tasks) {
+    check(match mac_verifier(mac_issuer(std.jwt.allow(Hs256)), take repeated, c) {
         Error(MacKeys) => true,
         _ => false
     }, "L69: a repeated kid is refused")
-    check(match verifier(mac_issuer(std.jwt.allow(Hs256)), Mac(mac_keys(mac_key("k1", a_times(
-        32u64), "verify"))), c, r, tasks) {
+    check(match mac_verifier(mac_issuer(std.jwt.allow(Hs256)), mac_keys(mac_key("k1", a_times(
+        32u64), "verify")), c) {
         Ok(_) => true,
         _ => false
     }, "L69: a 32-byte verify key under HS256 is accepted")
-    check(match verifier(mac_issuer(std.jwt.allow(Hs384)), Mac(mac_keys(mac_key("k1", a_times(
-        48u64), "verify"))), c, r, tasks) {
+    check(match mac_verifier(mac_issuer(std.jwt.allow(Hs384)), mac_keys(mac_key("k1", a_times(
+        48u64), "verify")), c) {
         Ok(_) => true,
         _ => false
     }, "L69: a 48-byte verify key under HS384 is accepted")
@@ -465,21 +470,21 @@ fn jwt_config_refused(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
 // L71 jwt_hmac_bind (v2.70): Python-hmac HS256 tokens bind at a Mac issuer; another key's tag
 // and an RS256 header are Rejected; with {k1, k2} the kid picks the key, a missing kid is
 // AmbiguousKey and an unknown one Rejected, never Unavailable. The last case binds one over a
-// Hello, through a place whose bind mint shares the Grant's sealed key into each bind.
-type MacGrant: send {
-    jwt: Grant
+// Hello, through a place whose bind mint shares the MacGrant's sealed key into each bind.
+type MacBound: send {
+    jwt: MacGrant
 }
 
-// A bind mint's seed: the Grant it shares into each bind, and the mint trace's report
+// A bind mint's seed: the grant it shares into each bind, and the mint trace's report
 // channel (runner's grant_mint_model): each mint sends 300 + its serial, 1, 2, .., before
 // it makes its G.
-type JwtSeed: send {
-    jwt: Grant,
+type JwtSeed[G: send]: send {
+    jwt: G,
     serials: Receiver[u64],
     report: Sender[u64]
 }
 
-fn jwt_seed(take jwt: Grant, report: Sender[u64]) -> JwtSeed {
+fn jwt_seed[G: send](take jwt: G, report: Sender[u64]) -> JwtSeed[G] {
     let (serial_to, serials): (Sender[u64], Receiver[u64]) = channel.new(4u64)
     for n in 1u64 .. 5u64 {
         result.unwrap(channel.try_send(serial_to, n))
@@ -488,7 +493,7 @@ fn jwt_seed(take jwt: Grant, report: Sender[u64]) -> JwtSeed {
 }
 
 // A mint cannot wait (RUNNER-SPEC v2.69), so it reports with try_send.
-fn mint_record(s: JwtSeed) {
+fn mint_record[G: send](s: JwtSeed[G]) {
     let serial = match channel.try_receive(s.serials) {
         Ok(n) => n,
         Error(_) => 0u64,
@@ -516,67 +521,70 @@ fn one_bind_traced(reports: Receiver[u64]) -> bool {
     }
 }
 
-fn mac_bind_mint(s: JwtSeed, _h: (), _bind: ()) -> Result[MacGrant, Capacity] {
+fn mac_bind_mint(s: JwtSeed[MacGrant], _h: (), _bind: ()) -> Result[MacBound, Capacity] {
     mint_record(s)
-    Ok(MacGrant(jwt: share(s.jwt)))
+    Ok(MacBound(jwt: share_mac(s.jwt)))
 }
 
-fn mac_bound(g: MacGrant, credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
+fn mac_bound(g: MacBound, credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
     runner.BindRefusal] {
-    bind(g.jwt, credential)
+    bind_mac(g.jwt, credential)
 }
 
-fn mac_place(mut r: runner.Registry[MacGrant, ()]) -> Result[(), runner.RegisterError] {
+fn mac_place(mut r: runner.Registry[MacBound, ()]) -> Result[(), runner.RegisterError] {
     Ok(())
 }
 
 @test
 fn jwt_hmac_bind(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     let (c, take hand) = provide.clock(0u64, HMAC_NOW_MS)
-    let Ok(one) = verifier(mac_issuer(std.jwt.allow(Hs256)), Mac(mac_keys(mac_key("k1", clone(
-        string.as_bytes(K1)), "verify"))), c, r, tasks) else {
+    let Ok(one) = mac_verifier(mac_issuer(std.jwt.allow(Hs256)), mac_keys(mac_key("k1", clone(
+        string.as_bytes(K1)), "verify")), c) else {
         fail("L71: the Mac issuer {k1} was refused")
     }
-    let g = grant(one)
-    check(binds_as(try_bind(g, H_K1), b"user-42", HMAC_END_MS),
+    let g = mac_grant(one)
+    check(binds_as(try_bind_mac(g, H_K1), b"user-42", HMAC_END_MS),
         "L71: a Python-hmac HS256 token binds Caller(9, user-42) as a Hello credential")
-    check(binds_as(verify(g, with_prefix("Bearer ", H_K1)), b"user-42", HMAC_END_MS),
+    check(binds_as(verify_mac(g, with_prefix("Bearer ", H_K1)), b"user-42", HMAC_END_MS),
         "L71: the same token binds the same Caller after Bearer, as over HTTP")
-    match try_bind(g, H_SUB_255) {
+    match try_bind_mac(g, H_SUB_255) {
         Error(SubjectTooLong(64u64, 255u64)) => (),
         _ => fail("L71: a 255-byte sub did not name the limit and actual length"),
     }
-    check(rejected(try_bind(g, H_K1_BY_K2)),
+    check(rejected(try_bind_mac(g, H_K1_BY_K2)),
         "L71: the same claims tagged with another key are Rejected")
-    check(rejected(try_bind(g, H_RS256)), "L71: an RS256 header at a Mac issuer is Rejected")
+    check(rejected(try_bind_mac(g, H_RS256)), "L71: an RS256 header at a Mac issuer is Rejected")
     let mut both = mac_keys(mac_key("k1", clone(string.as_bytes(K1)), "verify"))
     list.push(mut both, mac_key("k2", clone(string.as_bytes(K2)), "verify"))
-    let Ok(two) = verifier(mac_issuer(std.jwt.allow(Hs256)), Mac(take both), c, r, tasks) else {
+    let Ok(two) = mac_verifier(mac_issuer(std.jwt.allow(Hs256)), take both, c) else {
         fail("L71: the Mac issuer {k1, k2} was refused")
     }
-    let g2 = grant(two)
-    check(binds_as(try_bind(g2, H_K2), b"user-42", HMAC_END_MS), "L71: kid k2 picks k2 and binds")
-    check(binds_as(try_bind(g2, H_K1), b"user-42", HMAC_END_MS), "L71: kid k1 picks k1 and binds")
-    check(rejected(try_bind(g2, H_K1_BY_K2)),
+    let g2 = mac_grant(two)
+    check(binds_as(try_bind_mac(g2, H_K2), b"user-42", HMAC_END_MS),
+        "L71: kid k2 picks k2 and binds")
+    check(binds_as(try_bind_mac(g2, H_K1), b"user-42", HMAC_END_MS),
+        "L71: kid k1 picks k1 and binds")
+    check(rejected(try_bind_mac(g2, H_K1_BY_K2)),
         "L71: kid k1 over k2's tag is Rejected: keys are never tried in turn")
-    check(rejected(try_bind(g2, H_NO_KID)), "L71: no kid with two keys is Rejected (AmbiguousKey)")
-    check(rejected(try_bind(g2, H_K3)),
+    check(rejected(try_bind_mac(g2, H_NO_KID)),
+        "L71: no kid with two keys is Rejected (AmbiguousKey)")
+    check(rejected(try_bind_mac(g2, H_K3)),
         "L71: an unknown kid at a Mac issuer is Rejected, never Unavailable")
     // The place runs on the virtual clock, so the runner's expiry test reads the wall the bind read.
     let (report, reports): (Sender[u64], Receiver[u64]) = channel.new(4u64)
-    let given: runner.Grants[MacGrant, (), JwtSeed] = runner.Grants(attempt: None, call: None,
-        claim: None, bind: Some(runner.Mint(seed: jwt_seed(grant(two), report), mint: mac_bind_mint,
-        mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)))
+    let given: runner.Grants[MacBound, (), JwtSeed[MacGrant]] = runner.Grants(attempt: None,
+        call: None, claim: None, bind: Some(runner.Mint(seed: jwt_seed(mac_grant(two), report),
+        mint: mac_bind_mint, mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)))
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     session.n_pool = 4194304u64
-    let settings: runner.PlaceConfig[MacGrant, (), JwtSeed] = runner.PlaceConfig(startup: None,
-        backing: runner.memory_backing(), sizes: store.default_settings(), selection: Current(0u64),
-        place: code.describe(mac_place), n_place: 1048576u64, schema: code.describe(no_schema),
-        session: session, max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(
-        1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n, tasks: tasks, clock: c,
-        random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(runner.wire(
-        code.describe(mac_bound), BIND_BYTES, BIND_STEPS)), grants: Some(take given),
-        triggers: None, idle: None, http: None, members: None)
+    let settings: runner.PlaceConfig[MacBound, (), JwtSeed[MacGrant]] = runner.PlaceConfig(
+        startup: None, backing: runner.memory_backing(), sizes: store.default_settings(),
+        selection: Current(0u64), place: code.describe(mac_place), n_place: 1048576u64,
+        schema: code.describe(no_schema), session: session, max_sessions: 1u64, proxies: list.new(),
+        publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n,
+        tasks: tasks, clock: c, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+        wire: Some(runner.wire(code.describe(mac_bound), BIND_BYTES, BIND_STEPS)), grants: Some(
+        take given), triggers: None, idle: None, http: None, members: None)
     let Ok(place) = runner.fixture.start(take settings, 5000u64) else {
         fail("L71: the Mac place did not start")
     }
@@ -680,8 +688,8 @@ fn loopback_source(take url: String, net: Net) -> RemoteSource {
         fetch_ms: 1000u64)
 }
 
-fn current(v: Verifier) -> Grant {
-    grant(v)
+fn current(v: PublicVerifier) -> PublicGrant {
+    public_grant(v)
 }
 
 fn pending(seen: Receiver[u64]) -> bool {
@@ -787,19 +795,19 @@ fn jwt_unavailable_remote(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] wai
 // §3 "Binding"). An owner sized FLOOR + n_granted alone cannot spawn the child, so the
 // session never welcomes the token's Caller(9, user-42).
 type DefaultGrant: send {
-    jwt: Grant
+    jwt: PublicGrant
 }
 
-fn default_bind_mint(s: JwtSeed, _h: (), _bind: ()) -> Result[DefaultGrant, Capacity] {
+fn default_bind_mint(s: JwtSeed[PublicGrant], _h: (), _bind: ()) -> Result[DefaultGrant, Capacity] {
     mint_record(s)
-    Ok(DefaultGrant(jwt: share(s.jwt)))
+    Ok(DefaultGrant(jwt: share_public(s.jwt)))
 }
 
 // T_BASE expired on the wall clock the place runs on, and an expired result closes 1008, so
 // this binding keeps jwtbind's Caller and drops its expiry: the law is the owner's room.
 fn default_bound(g: DefaultGrant, credential: Bytes) -> Result[runner.BindAnswer[
     runner.BoundCaller], runner.BindRefusal] {
-    let verified = verify(g.jwt, credential)?
+    let verified = verify_public(g.jwt, credential)?
     Ok(Named(runner.BoundCaller(caller: clone(verified.caller), expires_at_ms: None)))
 }
 
@@ -815,7 +823,7 @@ fn no_schema(mut d: store.Declare) -> Result[(), store.Error] {
 fn jwt_default_place(clock: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
     // The seed reads a virtual clock a second before E; the place runs on the real one.
     let (c, take hand) = provide.clock(0u64, BEFORE_MS)
-    let v = match verifier(place_issuer(), Static(string.from(JWKS_K1)), c, r, tasks) {
+    let v = match static_verifier(place_issuer(), JWKS_K1, c) {
         Ok(take v) => take v,
         Error(_) => return Error(()),
     }
@@ -823,17 +831,17 @@ fn jwt_default_place(clock: Clock, r: Random, tasks: Tasks, n: Net) -> Result[()
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     session.n_pool = 4194304u64
     let (report, reports): (Sender[u64], Receiver[u64]) = channel.new(4u64)
-    let given: runner.Grants[DefaultGrant, (), JwtSeed] = runner.Grants(attempt: None, call: None,
-        claim: None, bind: Some(runner.Mint(seed: jwt_seed(grant(v), report),
+    let given: runner.Grants[DefaultGrant, (), JwtSeed[PublicGrant]] = runner.Grants(attempt: None,
+        call: None, claim: None, bind: Some(runner.Mint(seed: jwt_seed(public_grant(v), report),
         mint: default_bind_mint, mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)))
-    let settings: runner.PlaceConfig[DefaultGrant, (), JwtSeed] = runner.PlaceConfig(startup: None,
-        backing: runner.memory_backing(), sizes: store.default_settings(), selection: Current(0u64),
-        place: code.describe(default_place), n_place: 1048576u64, schema: code.describe(no_schema),
-        session: session, max_sessions: 1u64, proxies: list.new(), publisher_bytes: Some(
-        1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n, tasks: tasks, clock: clock,
-        random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64), wire: Some(runner.wire(
-        code.describe(default_bound), BIND_BYTES, BIND_STEPS)), grants: Some(take given),
-        triggers: None, idle: None, http: None, members: None)
+    let settings: runner.PlaceConfig[DefaultGrant, (), JwtSeed[PublicGrant]] = runner.PlaceConfig(
+        startup: None, backing: runner.memory_backing(), sizes: store.default_settings(),
+        selection: Current(0u64), place: code.describe(default_place), n_place: 1048576u64,
+        schema: code.describe(no_schema), session: session, max_sessions: 1u64, proxies: list.new(),
+        publisher_bytes: Some(1048576u64), listen: Tcp(std.net.localhost(0u16)), net: n,
+        tasks: tasks, clock: clock, random: r, stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+        wire: Some(runner.wire(code.describe(default_bound), BIND_BYTES, BIND_STEPS)), grants: Some(
+        take given), triggers: None, idle: None, http: None, members: None)
     let Ok(place) = runner.fixture.start(take settings, 5000u64) else {
         fail("the default place did not start")
     }

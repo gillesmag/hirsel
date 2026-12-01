@@ -65,7 +65,7 @@ fn whoami_tools() -> List[server.Tool[store.Caller]] {
     take tools
 }
 
-fn serve_bearer(take job: (LiveServer, jwtbind.Grant)) waits {
+fn serve_bearer(take job: (LiveServer, jwtbind.PublicGrant)) waits {
     let (take live, take grant) = take job
     let LiveServer(listener: take listener, clock, tasks, registry: take registry,
         stop: take stop) = take live
@@ -81,7 +81,7 @@ fn serve_bearer(take job: (LiveServer, jwtbind.Grant)) waits {
     result.unwrap(server.serve(take listeners, clock, tasks, discard_diagnostics(), live_config(),
         result.unwrap(std.router.build(take routes)), take state, take registry, 4096, fn() ->
         server.Bearer[(), store.Caller] {
-        server.Bearer(grant: jwtbind.share(grant), app: (), admit: seat)
+        server.Bearer(grant: jwtbind.share_public(grant), app: (), admit: seat)
     }, server.bearer, Some(take stop)))
 }
 
@@ -124,8 +124,7 @@ fn bearer_admission(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let (seed_clock, take hand) = provide.clock(0u64, BEFORE_E_MS)
     let issuer = jwtbind.issuer_defaults(string.from(BEARER_ISS), string.from(BEARER_AUD), 9u8,
         std.jwt.allow(Rs256))
-    let verifier = match jwtbind.verifier(take issuer, Static(string.from(JWKS)), seed_clock,
-        provide.random(5), tasks) {
+    let verifier = match jwtbind.static_verifier(take issuer, JWKS, seed_clock) {
         Ok(take v) => take v,
         Error(_) => fail("the RS256 issuer was refused"),
     }
@@ -140,7 +139,7 @@ fn bearer_admission(n: Net, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let (stop, stopping): (Sender[u64], Receiver[u64]) = channel.new(1)
     let live = LiveServer(listener: take listener, clock: c, tasks, registry: take registry,
         stop: take stopping)
-    let running = task.spawn(tasks, bytes 16777216, (take live, jwtbind.grant(verifier)),
+    let running = task.spawn(tasks, bytes 16777216, (take live, jwtbind.public_grant(verifier)),
         serve_bearer)
     let version = Some("2025-06-18")
     // A valid token opens a session and its caller, issuer 9 and sub "alice", is seated.

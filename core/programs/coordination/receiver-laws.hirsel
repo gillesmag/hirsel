@@ -29,7 +29,7 @@ fn authorized(caller: runner.Caller, op: delivery.Operation) -> bool {
     }
 }
 
-fn claim(g: jwtbind.Grant, request: runner.ClaimRequest) -> Result[runner.Claimed, ()] {
+fn claim(g: jwtbind.PublicGrant, request: runner.ClaimRequest) -> Result[runner.Claimed, ()] {
     delivery.claim(g, request, 262144, authorized)
 }
 
@@ -98,7 +98,7 @@ fn endpoint(op: String, path: String) -> delivery.EndpointPolicy {
         claim_steps: runner.DEFAULT_STEPS)
 }
 
-fn receiver_register(mut reg: runner.Registry[jwtbind.Grant, ReceiverTables]) -> Result[(),
+fn receiver_register(mut reg: runner.Registry[jwtbind.PublicGrant, ReceiverTables]) -> Result[(),
     runner.RegisterError] {
     delivery.bind(mut reg, endpoint("receive", "/receive"), code.describe(claim), code.describe(
         verify), code.describe(receive))?
@@ -106,8 +106,9 @@ fn receiver_register(mut reg: runner.Registry[jwtbind.Grant, ReceiverTables]) ->
         verify), code.describe(lookup))
 }
 
-fn mint(seed: jwtbind.Grant, _h: ReceiverTables, _in: ()) -> Result[jwtbind.Grant, Capacity] {
-    Ok(jwtbind.share(seed))
+fn mint(seed: jwtbind.PublicGrant, _h: ReceiverTables, _in: ()) -> Result[jwtbind.PublicGrant,
+    Capacity] {
+    Ok(jwtbind.share_public(seed))
 }
 
 type Hosted[G: send, H: shareable + inert + send, S: send]: send {
@@ -174,30 +175,31 @@ fn http_config() -> std.http.Config {
         lease: std.stream.DEFAULT_LEASE)
 }
 
-fn start_receiver(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, g: jwtbind.Grant) ->
+fn start_receiver(dir: Dir, c: Clock, r: Random, tasks: Tasks, n: Net, g: jwtbind.PublicGrant) ->
     Server waits {
-    let grants: runner.Grants[jwtbind.Grant, ReceiverTables, jwtbind.Grant] = runner.Grants(
-        attempt: None, call: None, claim: Some(runner.Mint(seed: jwtbind.share(g), mint: mint,
-        mint_bytes: 524288, mint_steps: runner.DEFAULT_STEPS)), bind: Some(runner.Mint(
-        seed: jwtbind.share(g), mint: mint, mint_bytes: 524288, mint_steps: runner.DEFAULT_STEPS)))
+    let grants: runner.Grants[jwtbind.PublicGrant, ReceiverTables, jwtbind.PublicGrant] =
+        runner.Grants(attempt: None, call: None, claim: Some(runner.Mint(seed: jwtbind.share_public(
+        g), mint: mint, mint_bytes: 524288, mint_steps: runner.DEFAULT_STEPS)), bind: Some(
+        runner.Mint(seed: jwtbind.share_public(g), mint: mint, mint_bytes: 524288,
+        mint_steps: runner.DEFAULT_STEPS)))
     let mut sizes = settings().settings
     // Each open keyed claim reserves enough resident pages for its terminal write.
     sizes.resident_limit = Some(16777216)
     let (err, _) = provide.stderr(bytes 0, None)
-    let app: runner.PlaceHttp[jwtbind.Grant, ReceiverTables] = runner.PlaceHttp(
+    let app: runner.PlaceHttp[jwtbind.PublicGrant, ReceiverTables] = runner.PlaceHttp(
         raw: std.router.builder(), managed: list.new(), http: http_config(), err,
         relay: runner.RelayConfig(http_max: 2, sends_max: 2, positions_max: 2, arg_max: 262144),
         server_bytes: Some(25165824), state_bytes: Some(4194304), request_bytes: Some(1048576),
         subscription_read_bytes: None, frame_bytes: Some(65536), stream_queue: Some(4))
-    let config: runner.PlaceConfig[jwtbind.Grant, ReceiverTables, jwtbind.Grant] =
+    let config: runner.PlaceConfig[jwtbind.PublicGrant, ReceiverTables, jwtbind.PublicGrant] =
         runner.PlaceConfig(startup: None, backing: runner.disk_backing(dir), sizes: take sizes,
         selection: Reopen, place: code.describe(receiver_register), n_place: 4194304,
         schema: code.describe(receiver_schema), session: runner.wire_defaults(262144u64,
         std.http_origin.native_origin()), max_sessions: 2u64, proxies: list.new(),
         publisher_bytes: Some(8388608), listen: Tcp(std.net.localhost(0u16)), net: n, tasks,
         clock: c, random: r, stop: runner.Stop(lag_ms: 1u64, grace_ms: 2000u64), wire: Some(
-        runner.wire(code.describe(jwtbind.bind), 524288, runner.DEFAULT_STEPS)), grants: Some(
-        take grants), triggers: None, idle: None, http: Some(take app), members: None)
+        runner.wire(code.describe(jwtbind.bind_public), 524288, runner.DEFAULT_STEPS)),
+        grants: Some(take grants), triggers: None, idle: None, http: Some(take app), members: None)
     start_place(take config)
 }
 
@@ -218,9 +220,9 @@ const SESSION_ONE: String =
 const SESSION_TWO: String =
     "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUifQ.eyJpc3MiOiJraXQudGVzdCIsImF1ZCI6Im1lcmNoYW50Iiwic3ViIjoiY2hlY2tvdXQiLCJleHAiOjIwMDAsImp0aSI6InNlY29uZCJ9.sTuNN56GoSql6BX0UUT-mX_IcXYNELfw9_aRMk-_EEYr8w2Ifdrhwr2awiJM7G7ruy_QjzMtlrcABUs8gm2ABw"
 
-fn verifier(c: Clock, r: Random, tasks: Tasks) -> jwtbind.Verifier waits {
+fn verifier(c: Clock) -> jwtbind.PublicVerifier {
     let issuer = jwtbind.issuer_defaults("kit.test", "merchant", 9, std.jwt.allow(EdDsa))
-    result.unwrap(jwtbind.verifier(take issuer, Static(string.from(PUBLIC_KEYS)), c, r, tasks))
+    result.unwrap(jwtbind.static_verifier(take issuer, PUBLIC_KEYS, c))
 }
 
 type Reply {
@@ -325,11 +327,11 @@ fn participant_persistence(root: Dir, c: Clock, r: Random, tasks: Tasks, net: Ne
     store.Error] waits {
     let dir = directory(root)
     let (auth_time, take auth_hand) = provide.clock(0, 1500000)
-    let verifier_state = verifier(auth_time, r, tasks)
-    let g = jwtbind.grant(verifier_state)
+    let verifier_state = verifier(auth_time)
+    let g = jwtbind.public_grant(verifier_state)
     let first = start_receiver(dir, c, r, tasks, net, g)
     let prepare = reservation_op(1, Reserve)
-    let identity = jwtbind.verify(g, string.as_bytes(SESSION_ONE))
+    let identity = jwtbind.verify_public(g, string.as_bytes(SESSION_ONE))
     let Ok(person) = identity else {
         fail("signed fixture did not bind")
     }

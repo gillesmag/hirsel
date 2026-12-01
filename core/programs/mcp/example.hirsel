@@ -32,8 +32,7 @@ fn seat_subject(caller: store.Caller, _app: ()) -> Option[Bytes] {
 fn mount_a_bearer_endpoint(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let issuer = jwtbind.issuer_defaults("https://auth.example", "https://mcp.example", 2u8,
         std.jwt.allow(Es256))
-    let Ok(verifier) = jwtbind.verifier(take issuer, Static(string.from(EXAMPLE_JWKS)), c,
-        provide.random(1), tasks) else {
+    let Ok(verifier) = jwtbind.static_verifier(take issuer, EXAMPLE_JWKS, c) else {
         return Error(())
     }
     let mut state = server.Server(identity: rpc.Identity(name: "example", version: "1"),
@@ -43,13 +42,13 @@ fn mount_a_bearer_endpoint(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
         challenge: string.from("Bearer"))
     let mut routes: std.router.Builder[server.Endpoint[server.Bearer[(), Bytes], Bytes]] =
         std.router.builder()
-    let grant = jwtbind.grant(verifier)
+    let grant = jwtbind.public_grant(verifier)
     if let Error(_) = server.mount_bearer(mut routes, mut state, grant, 8192, 262144, server.handle,
         server.protected_resource) {
         return Error(())
     }
     // Each connection's state: pass it from serve's make_app, with server.bearer as verifier.
-    let _site = server.Bearer(grant: jwtbind.share(grant), app: (), admit: seat_subject)
+    let _site = server.Bearer(grant: jwtbind.share_public(grant), app: (), admit: seat_subject)
     if state.challenge !=
         "Bearer resource_metadata=\"https://mcp.example/.well-known/oauth-protected-resource\"" {
         fail("the challenge does not name the bare well-known path")

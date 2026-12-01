@@ -4,11 +4,11 @@
 // segments, the key's x and y and a marker claim.
 // The place's bind G (RUNNER-SPEC v2.70): the verifier's grant, which its bind mint shares.
 type JwtGrant: send {
-    jwt: jwtbind.Grant
+    jwt: jwtbind.PublicGrant
 }
 
 fn jwt_bind_mint(s: JwtGrant, _h: (), _bind: ()) -> Result[JwtGrant, Capacity] {
-    Ok(JwtGrant(jwt: jwtbind.share(s.jwt)))
+    Ok(JwtGrant(jwt: jwtbind.share_public(s.jwt)))
 }
 
 // The crash place's entries, on a place whose G is the bind G.
@@ -20,7 +20,7 @@ fn jwt_place(mut r: runner.Registry[JwtGrant, Hd]) -> Result[(), runner.Register
 
 fn jwt_bound(g: JwtGrant, credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
     runner.BindRefusal] {
-    jwtbind.bind(g.jwt, credential)
+    jwtbind.bind_public(g.jwt, credential)
 }
 
 type JwtClient: send {
@@ -92,12 +92,12 @@ pub fn no_jwt_at_rest(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args, n: 
     let token: Bytes = clone(string.as_bytes(credential))
     let issuer = jwtbind.issuer_defaults(string.from("https://issuer.example"), string.from(
         "place-a"), 9u8, std.jwt.allow(Es256))
-    let v = match jwtbind.verifier(take issuer, Static(take jwks), c, r, tasks) {
+    let v = match jwtbind.static_verifier(take issuer, jwks, c) {
         Ok(take v) => take v,
         Error(_) => fail("L68: the fixture JWKS was refused"),
     }
     let given: runner.Grants[JwtGrant, (), JwtGrant] = runner.Grants(attempt: None, call: None,
-        claim: None, bind: Some(runner.Mint(seed: JwtGrant(jwt: jwtbind.grant(v)),
+        claim: None, bind: Some(runner.Mint(seed: JwtGrant(jwt: jwtbind.public_grant(v)),
         mint: jwt_bind_mint, mint_bytes: 4096u64, mint_steps: runner.DEFAULT_STEPS)))
     let binds = runner.grant_task(tasks, (), take given)
     let session_wire = runner.grant_binds_of(binds, runner.wire(code.describe(jwt_bound),

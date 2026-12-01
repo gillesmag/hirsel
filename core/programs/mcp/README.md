@@ -74,7 +74,7 @@ http(s) URL with no query or fragment.
 - A token jwtbind binds becomes the principal: the issuer byte followed by
   `sub`. Sessions are bound to it.
 
-Use `server.Bearer(grant: jwtbind.share(grant), app, admit)` as each
+Use `server.Bearer(grant: jwtbind.share_public(grant), app, admit)` as each
 connection's state, and `server.bearer` as the verifier. `admit` receives the
 token's bound `store.Caller` and builds the tool context. Route the endpoint to
 `server.handle`, and the document to `server.protected_resource`.

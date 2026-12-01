@@ -65,7 +65,7 @@ fn write_note(mut tx: runner.EventTx, tables: Tables, caller: runner.Caller, tak
     Ok(id)
 }
 
-fn register(mut entries: runner.Registry[jwtbind.Grant, Tables]) -> Result[(),
+fn register(mut entries: runner.Registry[jwtbind.PublicGrant, Tables]) -> Result[(),
     runner.RegisterError] {
     runner.transact_emitting_recovered(mut entries, code.describe(write_note), runner.EventLimits(
         count: 1u32, byte_count: 32768u64), 65536u64, runner.DEFAULT_STEPS)?
@@ -74,22 +74,24 @@ fn register(mut entries: runner.Registry[jwtbind.Grant, Tables]) -> Result[(),
     runner.query(mut entries, code.describe(notes), take slots, 1048576u64, runner.DEFAULT_STEPS)
 }
 
-fn mint(seed: jwtbind.Grant, _tables: Tables, _input: ()) -> Result[jwtbind.Grant, Capacity] {
-    Ok(jwtbind.share(seed))
+fn mint(seed: jwtbind.PublicGrant, _tables: Tables, _input: ()) -> Result[jwtbind.PublicGrant,
+    Capacity] {
+    Ok(jwtbind.share_public(seed))
 }
 
-fn bind(grant: jwtbind.Grant, credential: Bytes) -> Result[runner.BindAnswer[runner.BoundCaller],
-    runner.BindRefusal] {
-    let checked = jwtbind.verify(grant, credential)?
+fn bind(grant: jwtbind.PublicGrant, credential: Bytes) -> Result[runner.BindAnswer[
+    runner.BoundCaller], runner.BindRefusal] {
+    let checked = jwtbind.verify_public(grant, credential)?
     if !auth.can_edit(checked.caller) {
         return Error(Rejected)
     }
     Ok(Named(take checked))
 }
 
-fn grants(verifier: jwtbind.Verifier) -> runner.Grants[jwtbind.Grant, Tables, jwtbind.Grant] {
-    let for_bind = runner.Mint(seed: jwtbind.grant(verifier), mint: mint, mint_bytes: 65536u64,
-        mint_steps: runner.DEFAULT_STEPS)
+fn grants(verifier: jwtbind.PublicVerifier) -> runner.Grants[jwtbind.PublicGrant, Tables,
+    jwtbind.PublicGrant] {
+    let for_bind = runner.Mint(seed: jwtbind.public_grant(verifier), mint: mint,
+        mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)
     runner.Grants(attempt: None, call: None, claim: None, bind: Some(take for_bind))
 }
 
@@ -109,7 +111,7 @@ fn asset(path: Bytes) -> Option[std.wsock.Asset] {
     None
 }
 
-pub fn replay() -> runner.ReplayEntry[jwtbind.Grant, Tables] {
+pub fn replay() -> runner.ReplayEntry[jwtbind.PublicGrant, Tables] {
     runner.replay_entry(code.describe(register), code.describe(schema), PLACE_BYTES)
 }
 
@@ -142,7 +144,7 @@ pub fn main(directory: Dir, web: Dir, net: Net, clock: Clock, random: Random, ta
         return Ok(())
     }
     runner.store_place(process, errors, tasks, scoped fn() -> Result[runner.PlaceConfig[
-        jwtbind.Grant, Tables, jwtbind.Grant], runner.MainError] waits {
+        jwtbind.PublicGrant, Tables, jwtbind.PublicGrant], runner.MainError] waits {
         configuration(directory, web, net, clock, random, tasks, args)
     })
 }
@@ -159,18 +161,18 @@ fn serve(directory: Dir, web: Dir, net: Net, clock: Clock, random: Random, tasks
 }
 
 // The serving arguments: an install reads none of them.
-fn serving(mut config: runner.PlaceConfig[jwtbind.Grant, Tables, jwtbind.Grant], args: Args) ->
-    Result[(), runner.MainError] {
+fn serving(mut config: runner.PlaceConfig[jwtbind.PublicGrant, Tables, jwtbind.PublicGrant],
+    args: Args) -> Result[(), runner.MainError] {
     config.session.socket = std.wsock.defaults(websocket_origin(args) ?=> Usage)
     Ok(())
 }
 
 // What an install and serving share.
 fn configuration(directory: Dir, web: Dir, net: Net, clock: Clock, random: Random, tasks: Tasks,
-    args: Args) -> Result[runner.PlaceConfig[jwtbind.Grant, Tables, jwtbind.Grant],
+    args: Args) -> Result[runner.PlaceConfig[jwtbind.PublicGrant, Tables, jwtbind.PublicGrant],
     runner.MainError] waits {
     let selected = runner.launch_selection(args) ?=> Usage
-    let verifier = auth.local_verifier(clock, random, tasks)
+    let verifier = auth.local_verifier(clock)
     let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
     session.site = Some(std.wsock.Site(dir: web, find: asset, sdk: true))
     Ok(runner.PlaceConfig(startup: None, backing: runner.disk_backing(directory),

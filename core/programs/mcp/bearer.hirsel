@@ -5,7 +5,7 @@
 /// A bearer endpoint's connection state: the jwtbind grant that verifies each request, the
 /// application's own state, and `admit`, which turns the token's bound caller into tool context.
 pub type Bearer[App: send, Ctx: send]: send {
-    grant: jwtbind.Grant,
+    grant: jwtbind.PublicGrant,
     app: App,
     admit: fn(store.Caller, App) -> Option[Ctx] waits
 }
@@ -24,7 +24,7 @@ type Protected {
     metadata_url: String
 }
 
-fn protected(grant: jwtbind.Grant) -> Result[Protected, BearerError] {
+fn protected(grant: jwtbind.PublicGrant) -> Result[Protected, BearerError] {
     let seed = latest.read(grant.seed)
     let identifier = string.from(seed.issuer.aud)
     let Some(scheme_end) = string.find(identifier, 0u64, "://") else {
@@ -74,7 +74,8 @@ pub fn bearer[App: send, Ctx: send](token: Option[String], site: Bearer[App, Ctx
     let Some(raw) = view token else {
         return None
     }
-    let Ok(binding) = jwtbind.verify(site.grant, std.http.copy_bytes(string.as_bytes(raw))) else {
+    let Ok(binding) = jwtbind.verify_public(site.grant, std.http.copy_bytes(string.as_bytes(
+        raw))) else {
         return None
     }
     let mut principal: Bytes = list.with_capacity(1u64 + list.len(binding.caller.subject))
@@ -92,8 +93,8 @@ pub fn bearer[App: send, Ctx: send](token: Option[String], site: Bearer[App, Ctx
 /// to `Bearer resource_metadata="<metadata URL>"`. `handler` delegates to `handle` and `metadata`
 /// to `protected_resource`, each with the connection's endpoint; use `bearer` as its verifier.
 pub fn mount_bearer[S: send, Ctx: send](mut routes: std.router.Builder[S], mut state: Server[Ctx],
-    grant: jwtbind.Grant, body_max: u64, stream_bytes: u64, handler: fn(std.http.Request, Region,
-    mut std.http.Responder, S) -> Result[std.http.Outcome, std.http.HandlerError] waits,
+    grant: jwtbind.PublicGrant, body_max: u64, stream_bytes: u64, handler: fn(std.http.Request,
+    Region, mut std.http.Responder, S) -> Result[std.http.Outcome, std.http.HandlerError] waits,
     metadata: fn(std.http.Request, Region, mut std.http.Responder, S) -> Result[std.http.Outcome,
     std.http.HandlerError] waits) -> Result[(), BearerError] {
     let place = protected(grant)?
