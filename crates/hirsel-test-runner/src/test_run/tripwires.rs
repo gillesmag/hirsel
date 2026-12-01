@@ -52,11 +52,16 @@ impl Suite {
                 return None;
             }
         };
-        for (key, &[hits, fails]) in observation.reach.iter().filter(|(_, c)| c[0] > 0) {
+        for (key, &[hits, second]) in observation.reach.iter().filter(|(_, c)| c[0] > 0) {
             let total = self.reached.entry(key.clone()).or_default();
             total[0] += 1;
             total[1] = total[1].saturating_add(hits);
-            total[2] = total[2].saturating_add(fails);
+            // A loop keeps its high-water entry count, an assert its fails.
+            total[2] = if is_loop(key) {
+                total[2].max(second)
+            } else {
+                total[2].saturating_add(second)
+            };
         }
         let rows = self.inventory.as_ref().ok()?;
         Some(
@@ -80,18 +85,24 @@ impl Suite {
         let mut outside = Vec::new();
         let mut reached = 0;
         for row in rows {
-            let [tests, hits, fails] = counts(&row.key);
+            let [tests, hits, second] = counts(&row.key);
             if !self.own(row) {
                 if !row.test_source && hits > 0 {
                     outside.push(row.key.clone());
                 }
                 continue;
             }
-            sites.push(serde_json::json!({
+            let mut site = serde_json::json!({
                 "site": row.key, "kind": row.kind, "definition": row.definition.to_string(),
                 "file": row.file, "line": row.line, "col": row.col,
-                "tests": tests, "hits": hits, "fails": fails,
-            }));
+                "tests": tests, "hits": hits,
+            });
+            site[if is_loop(&row.key) {
+                "high_water"
+            } else {
+                "fails"
+            }] = second.into();
+            sites.push(site);
             let definition = definitions.entry(row.definition.to_string()).or_default();
             definition.0 += 1;
             if hits > 0 {
@@ -150,4 +161,10 @@ impl Suite {
         }
         (text, document)
     }
+}
+
+/// A `loop` site's key, `PATH#loop<N>`.
+fn is_loop(key: &str) -> bool {
+    key.rsplit_once('#')
+        .is_some_and(|(_, site)| site.starts_with("loop"))
 }

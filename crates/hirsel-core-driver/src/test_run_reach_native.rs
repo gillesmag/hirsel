@@ -175,6 +175,14 @@ pub fn main() -> Result[(), Exit] {
             .status()
             .unwrap();
         assert_eq!(status.code(), Some(0), "{backend:?}");
+        // Three runs entered `laps`; the refused fifth entry is its high-water.
+        let observed = std::fs::read_to_string(dir.path().join("laws")).unwrap();
+        assert!(
+            observed
+                .lines()
+                .any(|line| line == "reach\tapp@1/main/laps#loop1\t3\t5"),
+            "{backend:?}: {observed}"
+        );
     }
 }
 
