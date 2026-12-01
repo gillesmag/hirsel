@@ -17,6 +17,8 @@ use std::sync::{Arc, Mutex, Weak};
 /// Place installed from these admitted bytes.
 pub struct PackedImage {
     bindings: Arc<Bindings>,
+    // The runtime's handle for the installer's pool, where every Place of this image runs.
+    pool: u64,
     routes: Mutex<Vec<Weak<Routes>>>,
 }
 
@@ -27,9 +29,12 @@ impl PackedImage {
         bytes: &[u8],
         assembly_digest: hirsel_core_ids::ContentHash,
     ) -> Result<Self, Refusal> {
+        let pool = crate::loader_handle(installer.loader())
+            .ok_or(Refusal::Mismatch("unregistered pool"))?;
         let installed = installer.install_place(recipe, bytes, assembly_digest)?;
         Ok(Self {
             bindings: installed.bindings().clone(),
+            pool,
             routes: Mutex::default(),
         })
     }
@@ -127,10 +132,11 @@ pub enum PackedError {
 /// that have already acquired their worker pin can finish during replacement.
 pub struct PackedSlot {
     slot: BindingSlot,
-    pool: u64,
 }
 
 struct Activation {
+    // The generation's Runner registration, dropped before the table it names.
+    lease: Option<RegistrationLease>,
     // A stopped execution reclaims its guest owners before storage drops its image.
     execution: Arc<Execution>,
     storage: Storage,
@@ -139,6 +145,7 @@ struct Activation {
 
 impl Activation {
     fn close(&mut self, worker: &mut ContainedWorker) -> Result<(), PackedError> {
+        drop(self.lease.take());
         if !self.storage.live || self.execution.is_ended() {
             return Ok(());
         }
@@ -153,6 +160,7 @@ impl Activation {
 
 impl Drop for Activation {
     fn drop(&mut self) {
+        drop(self.lease.take());
         if self.storage.live && !self.execution.is_ended() {
             let result = ContainedWorker::scope(|worker| self.close(worker));
             if !matches!(result, Ok(Ok(()))) {
@@ -163,11 +171,10 @@ impl Drop for Activation {
 }
 
 impl PackedSlot {
-    pub fn new(loader: &Loader) -> Result<Self, hirsel_code::Stop> {
-        Ok(Self {
+    pub fn new(loader: &Loader) -> Self {
+        Self {
             slot: BindingSlot::new(loader),
-            pool: crate::loader_handle(loader).ok_or(hirsel_code::Stop::WrongPool)?,
-        })
+        }
     }
 
     /// Register under the candidate allowance while the current checkout remains callable.
@@ -219,11 +226,12 @@ impl PackedSlot {
         let execution = match resident {
             Some(execution) => execution.clone(),
             None => Arc::new(
-                Execution::in_pool(self.pool)
+                Execution::in_pool(image.pool)
                     .ok_or(PackedError::Slot(hirsel_code::Stop::WrongPool))?,
             ),
         };
         let mut activation = Activation {
+            lease: None,
             execution,
             storage: Storage::new(image.bindings.clone()).map_err(PackedError::Activation)?,
             limit: root_limit,
@@ -342,8 +350,10 @@ impl StagedPlace<'_> {
                 return Err(error);
             }
         };
+        if let Instance::Guest { activation, .. } = &mut self.instance {
+            activation.lease = lease;
+        }
         Ok(PackedPlace {
-            lease,
             instance: self.instance,
             routes: self.routes,
             checkout,
@@ -469,8 +479,6 @@ impl Instance {
 /// A pinned checkout with its checked captures. A mutable borrow transfers
 /// exclusive use of the send-only table to this invocation.
 pub struct PackedPlace {
-    // The generation's Runner registration, dropped before the table it names.
-    lease: Option<RegistrationLease>,
     instance: Instance,
     routes: Arc<Routes>,
     checkout: Checkout,
@@ -549,7 +557,7 @@ impl PackedPlace {
                         table: activation.storage.table() as usize,
                         transfer,
                     };
-                    self.lease = Some(unsafe {
+                    activation.lease = Some(unsafe {
                         RegistrationLease::install(&execution, Arc::new(directory))
                     }?);
                 }
@@ -561,7 +569,6 @@ impl PackedPlace {
                         config,
                         std::mem::transmute::<usize, hirsel_rt_kernel::process::Entry>(entry),
                         move |worker, status| {
-                            drop(self.lease.take());
                             let status = self.instance.close(worker).and_then(|()| {
                                 status.map_err(|end| PackedError::Worker(RunError::Ended(end)))
                             });
@@ -622,7 +629,6 @@ impl PackedPlace {
     }
 
     pub fn retire(mut self, worker: &mut ContainedWorker) -> Result<(), PackedError> {
-        drop(self.lease.take());
         self.instance.close(worker)
     }
 }

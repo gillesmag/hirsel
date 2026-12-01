@@ -191,7 +191,7 @@ pub(super) fn exercise_factory(
         .unwrap();
     let workdir = tempfile::tempdir().unwrap();
     ContainedWorker::scope(|runtime| {
-        let slot = PackedSlot::new(loader).unwrap();
+        let slot = PackedSlot::new(loader);
         let staged = slot.stage(runtime, 0, image, 64 << 20, 262144).unwrap();
         let place = staged.publish(runtime).unwrap();
         let (ended, receive) = std::sync::mpsc::channel();
@@ -415,7 +415,7 @@ pub(super) fn exercise_checkout(
         let initial = slot.stage(runtime, 0, image, 64 << 20, 262144).unwrap();
         let mut small = initial.publish(runtime).unwrap();
         let head = small.head_checkout();
-        let other = PackedSlot::new(loader).unwrap();
+        let other = PackedSlot::new(loader);
         assert_eq!(
             other
                 .stage_replacement(runtime, &head, image, 64 << 20, 262144)

@@ -1,6 +1,6 @@
 use super::{Candidate, Code, EntryIndex, Image, Refusal, Shared, Signature, Stop};
 use std::marker::PhantomData;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Entry target stored in a slot or worker row: optional slab image pin (`None`
@@ -10,30 +10,45 @@ type Raw = (Option<Arc<Image>>, usize);
 struct Cell {
     shared: Arc<Shared>,
     version: AtomicU64,
+    /// The slot's handles. Worker rows hold the cell without counting here.
+    handles: AtomicUsize,
     current: Mutex<Option<Raw>>,
 }
 
 /// The version of a slot whose last handle is gone. No activation reaches it.
 const CLOSED: u64 = u64::MAX;
 
-/// What the handles of one slot share. Workers hold the cell and not this, so the
-/// last handle to go closes the cell while their rows still name it.
+/// One handle of a slot. Workers hold the cell and not this, so the last handle
+/// to go closes the cell while their rows still name it. The count lives in the
+/// cell, so a slot is one allocation.
 struct Lease(Arc<Cell>);
+
+impl Clone for Lease {
+    fn clone(&self) -> Self {
+        // A handle exists, so the count is nonzero and the cell is open.
+        self.0.handles.fetch_add(1, Ordering::Relaxed);
+        Self(self.0.clone())
+    }
+}
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        self.0.close();
+        if self.0.handles.fetch_sub(1, Ordering::Release) == 1 {
+            std::sync::atomic::fence(Ordering::Acquire);
+            self.0.close();
+        }
     }
 }
 
 impl Lease {
     /// An empty version-0 slot of `shared`'s pool.
-    fn new(shared: Arc<Shared>) -> Arc<Self> {
-        Arc::new(Self(Arc::new(Cell {
+    fn new(shared: Arc<Shared>) -> Self {
+        Self(Arc::new(Cell {
             shared,
             version: AtomicU64::new(0),
+            handles: AtomicUsize::new(1),
             current: Mutex::new(None),
-        })))
+        }))
     }
 }
 
@@ -134,7 +149,7 @@ impl Cell {
 
 /// A shared `(version, Code)` that workers dispatch through (PACK-6).
 pub struct Slot<F> {
-    lease: Arc<Lease>,
+    lease: Lease,
     callable: PhantomData<fn() -> F>,
 }
 
@@ -267,7 +282,7 @@ impl<F: Signature> Slot<F> {
     ) -> Result<Checkout, Stop> {
         let version = self.activate(expected, registration.code.clone())?;
         Ok(Checkout {
-            lease: Arc::clone(&self.lease),
+            lease: self.lease.clone(),
             version,
             order: registration.order.clone(),
         })
@@ -286,7 +301,7 @@ impl<F: Signature> Slot<F> {
 /// slot nor use bindings from a previous activation of the same image.
 #[derive(Clone)]
 pub struct Checkout {
-    lease: Arc<Lease>,
+    lease: Lease,
     version: u64,
     order: RegistrationOrder,
 }
@@ -301,7 +316,7 @@ impl Checkout {
 /// generation to call a bound adapter. The activation address is never callable
 /// through a public Code or RawSlot.
 pub struct BindingSlot {
-    lease: Arc<Lease>,
+    lease: Lease,
 }
 
 impl BindingSlot {
@@ -312,7 +327,7 @@ impl BindingSlot {
     }
 
     pub fn owns(&self, checkout: &Checkout) -> bool {
-        Arc::ptr_eq(&self.lease, &checkout.lease)
+        Arc::ptr_eq(&self.lease.0, &checkout.lease.0)
     }
 
     pub fn accepts(&self, bindings: &super::Bindings) -> bool {
@@ -336,7 +351,7 @@ impl BindingSlot {
 /// Untyped slot handle for the runtime bridge (`CodeSlot[F]`, PACK-14).
 #[derive(Clone)]
 pub struct RawSlot {
-    lease: Arc<Lease>,
+    lease: Lease,
 }
 
 impl RawSlot {

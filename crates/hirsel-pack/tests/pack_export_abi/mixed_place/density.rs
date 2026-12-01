@@ -35,7 +35,7 @@ fn dormant_dispatch_places() {
     .unwrap();
     ContainedWorker::scope(|worker| {
         let install = |worker: &mut ContainedWorker| {
-            let slot = PackedSlot::new(loader).unwrap();
+            let slot = PackedSlot::new(loader);
             let staged = slot.stage(worker, 0, &image, 16 << 20, 1 << 20)?;
             staged.publish(worker).map(|place| {
                 let stop = place.stop_handle();

@@ -447,7 +447,7 @@ fn exercise_mixed_place(pool: &hirsel_rt_kernel::units::HostPool) {
         )
         .unwrap();
         assert_eq!(image.registration(), &root);
-        let slot = hirsel_pack::packed_place::PackedSlot::new(loader).unwrap();
+        let slot = hirsel_pack::packed_place::PackedSlot::new(loader);
         // Reject a different schema revision before registration, even when that
         // registration would refuse for its own reason.
         let mut stale = recipe.clone();
