@@ -75,13 +75,11 @@ pub(super) struct CompilerFlags {
 impl CompilerFlags {
     pub(super) fn read(
         options: Vec<Opt>,
-        source_core: bool,
         command: &str,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         use crate::launch_settings as settings;
         let mut settings = settings::Assignments::default();
         let mut flags = Self {
-            source_core,
             place_timeout: Duration::from_millis(settings::PLACE_TIMEOUT_MS),
             target: hirsel_core_driver::host::HOST_TARGET.triple().to_owned(),
             ..Self::default()

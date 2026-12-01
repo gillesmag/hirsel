@@ -517,6 +517,24 @@ fn hirsel_inspect_std_module_json_and_filter_return_docs_and_examples() {
         "{}",
         stderr(&missing)
     );
+
+    // A checkout of another revision under the working directory must not
+    // replace the compiler's own libraries: run inside one, an older compiler
+    // lowered newer core declarations and panicked (core_ops.rs:1923).
+    let checkout = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(checkout.path().join("core/core")).unwrap();
+    std::fs::create_dir_all(checkout.path().join("core/std")).unwrap();
+    std::fs::write(
+        checkout.path().join("core/std/json.hirsel"),
+        "pub fn decoy() -> u64 { 1 }\n",
+    )
+    .unwrap();
+    let inside = run_in(
+        checkout.path(),
+        &["inspect", "--std", "--module", "json", "--interface"],
+    );
+    assert!(inside.status.success(), "stderr:\n{}", stderr(&inside));
+    assert_eq!(stdout(&inside), text);
 }
 
 #[test]

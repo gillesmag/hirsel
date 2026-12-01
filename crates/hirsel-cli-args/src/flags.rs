@@ -53,7 +53,7 @@ flags! {
     Transitive ["--transitive"] => "Follow indirect users with --dependents.";
     Unused ["--unused"] => "List unreachable definitions. An app starts at main and its tests. A library starts at its public items.";
     InspectLibrary ["--library"] => "Use library roots for --unused even if the package has a main function.";
-    InspectStd ["--std"] => "Inspect the source standard library from --libraries or the checkout.";
+    InspectStd ["--std"] => "Inspect the source standard library from --libraries or the bundled sources.";
     InspectCore ["--core"] => "Inspect core declarations from --libraries or the bundled sources.";
     Recipe ["--recipe"] "HASH" => "Assemble an existing recipe in --code-store.";
     CodeStore ["--code-store"] "DIR" => "Select the immutable code store.";

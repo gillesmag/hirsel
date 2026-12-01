@@ -24,7 +24,6 @@ fn scoped_selectors_and_foreign_grants_split_at_the_first_at() {
             Opt::Entry("a.test/json@1/json/version".into()),
             Opt::Grant("Foreign=fixture.test/demo@1/api/A".into()),
         ],
-        false,
         "run",
     )
     .expect("scoped names are valid definition paths");

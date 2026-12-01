@@ -77,7 +77,7 @@ fn run_compiler_request(
     let recipe_command = command == "build";
     let native_command = recipe_command || command == "run" || replay_command || test_command;
     let mut run_args = invocation.arguments;
-    let flags = CompilerFlags::read(invocation.options, inspect_library.is_some(), command)?;
+    let flags = CompilerFlags::read(invocation.options, command)?;
     output::validate_target_and_flags(command, module::admitted_kind(output_kind), &flags)?;
     let CompilerFlags {
         compiler_args,
@@ -91,7 +91,7 @@ fn run_compiler_request(
         exec_helper,
         link_kit,
         mut core_product,
-        mut source_core,
+        source_core,
         source_std,
         product_name,
         entry,
@@ -251,7 +251,6 @@ fn run_compiler_request(
                         .is_some_and(|option| option.includes_tests());
                 if dependency == Some("std") {
                     inspect_library = Some("std");
-                    source_core = true;
                 } else {
                     workspace_app = Some(package_stages.measure("package inputs", || {
                         resolved.package_dir_cached(
@@ -332,7 +331,8 @@ fn run_compiler_request(
     let charge_observation = logical_charge_report.is_some();
     let flavour = output::flavour(observe, charge_observation, needs_recording, output_kind);
     let source_tree = libraries.is_some();
-    let source_libraries = source_core || source_std || source_tree;
+    let checkout = source_core || source_std;
+    let source_libraries = checkout || source_tree || inspect_library.is_some();
     if let Some(installed) = &installed {
         if core_product.is_none() && !source_tree {
             core_product = Some(installed.cache());
@@ -382,8 +382,8 @@ fn run_compiler_request(
         dev.as_deref_mut(),
     )?;
     let directory = dir.as_deref().unwrap_or(Path::new("."));
-    let libraries =
-        environment::libraries(libraries.as_deref(), source_libraries, installed.is_some());
+    let bundled = installed.is_some() || inspect_library.is_some();
+    let libraries = environment::libraries(libraries.as_deref(), checkout, bundled);
     let store = environment::store(store, install_root.as_deref(), directory);
     let code_store = CodeStore::for_request(command, emit_recipe, code_store, &store)?;
     let select_link = |cc| toolchain::link(cc, installed.as_ref(), &target);
@@ -748,7 +748,7 @@ fn run_compiler_request(
         )
     } else {
         let libraries = ProductLibraries::for_request(source_tree, source_std);
-        let use_product = !source_core
+        let use_product = !(source_core || inspect_library.is_some())
             && !(source_tree && source_std)
             && (native_command || core_product.is_some());
         let roots = module::exports(output_kind)?;

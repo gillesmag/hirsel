@@ -9,13 +9,15 @@ use std::{
 
 pub(super) fn libraries(
     explicit: Option<&Path>,
-    source_libraries: bool,
-    installed: bool,
+    checkout_sources: bool,
+    bundled: bool,
 ) -> Option<&Path> {
-    // A checkout supplies sources when requested. Default native builds
-    // use the bundled libraries even when invoked from the checkout.
+    // Only `--source-core`/`--source-std` take sources from a checkout under
+    // the working directory. Installed compilers and `inspect --core`/`--std`
+    // use the bundled libraries: a checkout of another revision would feed
+    // core declarations this compiler's lowering was not built for.
     explicit.or_else(|| {
-        ((source_libraries || !installed) && Path::new("core/std").is_dir())
+        ((checkout_sources || !bundled) && Path::new("core/std").is_dir())
             .then_some(Path::new("core"))
     })
 }
