@@ -159,6 +159,11 @@ pub(crate) struct Granted {
 #[unsafe(no_mangle)]
 pub static hirsel_core_os_secret_ops: SecretOperations = SecretOperations {
     bind: |bindings, views, index| {
+        // The linker writes an empty record for a parameter the run's
+        // configuration does not grant: it is absent, not a source to name.
+        if views[1].is_empty() {
+            return Err(None);
+        }
         let granted = read_grant(views, index).map_err(|detail| Some(detail.into_boxed_str()))?;
         bindings.add(Some(granted));
         Ok(())
