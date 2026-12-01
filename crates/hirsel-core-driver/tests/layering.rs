@@ -99,6 +99,11 @@ const CRATES: &[(&str, Class)] = &[
     ("hirsel-store-retain", Class::Tool),
 ];
 
+/// External crates the `hirsel` binary must not link: SQLite costs its clean
+/// build a long C compile, and only the installed profiler
+/// (`libexec/hirsel/prof`) reads a profile's database.
+const NOT_IN_HIRSEL: &[&str] = &["rusqlite", "libsqlite3-sys"];
+
 /// Shared utilities and data crates that take no external production dependency.
 const NO_EXTERNAL_PRODUCTION: &[&str] = &[
     "hirsel-core-ir",
@@ -213,7 +218,6 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                         | "hirsel-llvm-lazy"
                         | "hirsel-native-link"
                         | "hirsel-pkg"
-                        | "hirsel-prof"
                         | "hirsel-sdk"
                         | "hirsel-tape-format"
                 )
@@ -235,9 +239,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                     "hirsel-core-contract-eval" | "hirsel-core-program-tests"
                 )
         }
-        _ if from == "hirsel-cli-args" => {
-            matches!(to, "hirsel-core-ids" | "hirsel-prof") && kind == Kind::Production
-        }
+        _ if from == "hirsel-cli-args" => to == "hirsel-core-ids" && kind == Kind::Production,
         _ if to == "hirsel-cli-args" => false,
         _ if from == "hirsel-host-tools" => to == "hirsel-bundled" && kind == Kind::Production,
         _ if from == "hirsel-native-link" => {
@@ -250,7 +252,10 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                     | "hirsel-observation-format"
             ) && kind == Kind::Production
         }
-        _ if to == "hirsel-native-link" => from == "hirsel-core-driver" && kind == Kind::Production,
+        // The installed profiler resolves symbols as the driver does.
+        _ if to == "hirsel-native-link" => {
+            matches!(from, "hirsel-core-driver" | "hirsel-prof") && kind == Kind::Production
+        }
         _ if from == "hirsel-pkg" => {
             matches!(
                 to,
@@ -284,7 +289,8 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
         _ if from == "hirsel-bundled" => to == "hirsel-config-schema" && kind == Kind::Build,
         _ if to == "hirsel-bundled" => {
             from == "hirsel-core-driver" && matches!(kind, Kind::Production | Kind::Build)
-                || from == "hirsel-core-contract-eval" && kind == Kind::Production
+                || matches!(from, "hirsel-core-contract-eval" | "hirsel-prof")
+                    && kind == Kind::Production
         }
         // Only the runtime archive links the contained engine, and the engine
         // alone loads Wasmtime artifacts: it sees the kernel, never the runtime.
@@ -557,6 +563,36 @@ fn workspace_edges_respect_the_crate_layering() {
         counts[0] > 0 && counts[1] > 0,
         "metadata parse saw no edges"
     );
+}
+
+/// Walks the workspace crates the `hirsel` binary links, from `hirsel-cli`
+/// through production edges, and refuses any external dependency they declare
+/// that [`NOT_IN_HIRSEL`] names.
+#[test]
+fn the_hirsel_binary_links_no_sqlite() {
+    let (_, edges) = edges(&metadata());
+    let mut seen = std::collections::BTreeSet::new();
+    let mut linked = vec!["hirsel-cli"];
+    let mut violations = Vec::new();
+    while let Some(crate_name) = linked.pop() {
+        if !seen.insert(crate_name) {
+            continue;
+        }
+        for edge in edges
+            .iter()
+            .filter(|e| e.from == crate_name && e.kind == Kind::Production)
+        {
+            if edge.workspace {
+                linked.push(edge.to.as_str());
+            } else if NOT_IN_HIRSEL.contains(&edge.to.as_str()) {
+                violations.push(format!(
+                    "the hirsel binary links {} through {}",
+                    edge.to, edge.from
+                ));
+            }
+        }
+    }
+    assert!(violations.is_empty(), "{violations:#?}");
 }
 
 #[test]

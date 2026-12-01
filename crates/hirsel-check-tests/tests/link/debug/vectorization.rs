@@ -5,7 +5,8 @@ use hirsel_native_link::native_debug::bind;
 pub(crate) fn llvm_vectorization_case() {
     use hirsel_core_layout::Target;
     use hirsel_llvm_lazy::{Lend, Unheld, Unit, emit_program_parts};
-    use hirsel_prof::{Launch, Query, SymbolSource, query, replay};
+    use hirsel_native_link::native_debug::SymbolSource;
+    use hirsel_prof::{Launch, Query, query, replay};
     use std::{fs, path::PathBuf, process::Command};
 
     let input = include_str!("vectorization.ll");

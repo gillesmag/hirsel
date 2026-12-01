@@ -7,8 +7,18 @@ license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 
+# The installed profiler, `libexec/hirsel/prof`. `hirsel prof` hands it a job
+# so the compiler links neither the samplers nor SQLite.
+[[bin]]
+name = "hirsel-prof"
+path = "src/main.rs"
+test = false
+
 [dependencies]
+hirsel-bundled = { path = "../hirsel-bundled" }
 hirsel-core-ids = { path = "../hirsel-core-ids" }
+hirsel-guard = { path = "../hirsel-guard" }
+hirsel-native-link = { path = "../hirsel-native-link" }
 hirsel-observation-format = { path = "../hirsel-observation-format" }
 addr2line = { version = "=0.26.1", default-features = false, features = ["std", "rustc-demangle"] }
 crc32fast = "1"
@@ -24,4 +34,3 @@ tempfile = "3.27"
 hirsel-core-rt = { path = "../hirsel-core-rt", features = ["prof", "testing"] }
 hirsel-rt-kernel = { path = "../hirsel-rt-kernel", features = ["prof", "testing"] }
 gimli = { version = "=0.33.0", default-features = false, features = ["write"] }
-hirsel-guard = { path = "../hirsel-guard" }

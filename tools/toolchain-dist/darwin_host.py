@@ -151,10 +151,11 @@ def file_class(relative):
     if relative == 'hirsel':
         return dict(filetype=MH_EXECUTE, dylibs={LIBSYSTEM, SYSTEM['CoreFoundation'], SYSTEM['Security']},
                     rpaths=[], init=None)
-    if relative == 'libexec/hirsel/store_retain':
-        # A host tool like the compiler: the system linker links its Rust main
-        # against the SDK (toolchain_programs.link_darwin_host), and its
-        # allocator may register initializers.
+    if relative in {'libexec/hirsel/store_retain', 'libexec/hirsel/prof'}:
+        # Host tools like the compiler: the system linker links their Rust
+        # main against the SDK (toolchain_programs.link_darwin_host for the
+        # receiver, cargo for the profiler), and their allocator may register
+        # initializers.
         return dict(filetype=MH_EXECUTE, dylibs={LIBSYSTEM, SYSTEM['CoreFoundation'], SYSTEM['Security'], LIBICONV},
                     subset=True, rpaths=[], init=None)
     if re.fullmatch(rf'runtime/{re.escape(TARGET)}/[0-9a-f]{{64}}/hirsel-exec-helper', relative):
@@ -495,6 +496,12 @@ def build(output, work, archives):
          '--jobs', '8', '-p', helper, '--bin', helper], cwd=ROOT, env=env)
     helper_image = work / 'target' / TARGET / 'dist' / helper
     run(['/usr/bin/codesign', '--force', '--sign', '-', helper_image])
+    # The profiler `hirsel prof` hands its jobs to; it alone links SQLite.
+    profiler = 'hirsel-prof'
+    run(['cargo', 'build', '--locked', '--profile', 'dist', '--target', TARGET,
+         '--jobs', '8', '-p', profiler, '--bin', profiler], cwd=ROOT, env=env)
+    profiler_image = work / 'target' / TARGET / 'dist' / profiler
+    run(['/usr/bin/codesign', '--force', '--sign', '-', profiler_image])
     kit = link_kit_tree(work)
     compiler = work / 'target/dist/hirsel'
     scratch = work / 'install'
@@ -513,6 +520,7 @@ def build(output, work, archives):
          '--local', '--jobs', str(jobs)], cwd=ROOT)
     darwin_foreign.install(output / 'libexec/hirsel/darwin-foreign', kit,
                            native_tools / 'llvm-23.lock', native_tools / 'darwin', TARGET)
+    shutil.copy2(profiler_image, output / 'libexec/hirsel/prof')
     programs = ROOT / 'tools/toolchain-dist/toolchain_programs.py'
     packages = hcfg.read(ROOT / 'core/programs/toolchain-packages.hcfg', 'toolchain_v1.Packages')['packages']
     run([sys.executable, programs, 'pack', compiler, ROOT / 'core/programs', output / 'core-packages', scratch / 'packs',

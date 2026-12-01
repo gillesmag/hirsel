@@ -763,7 +763,7 @@ mod tests {
         let image = Rc::new(
             Image::parse(
                 &std::fs::read(&exe).unwrap(),
-                crate::SymbolSource::OffsetsOnly,
+                crate::capture::SymbolSource::OffsetsOnly,
                 true,
             )
             .unwrap(),

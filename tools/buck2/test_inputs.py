@@ -6,6 +6,8 @@ TEST_FILES_ENV = {
     "hirsel-check-tests-test-link": {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
     "hirsel-driver-tests-test-command": {
         "HIRSEL_PANIC_FIXTURE": "//:panic-fixture",
+        "HIRSEL_REQUEST_TEST_HARNESS": "//:hirsel-cli-unittest-harness",
+        "HIRSEL_PROF_HELPER": "//:hirsel-prof-bin-hirsel-prof",
         "HIRSEL_PLACE_TEST_PACKAGES": "//:place-starter-packages",
         "HIRSEL_DEV_TEST_DRIVER": "//:hirsel-cli-bin-hirsel",
         "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
@@ -28,6 +30,7 @@ TEST_FILES_ENV = {
     },
     "hirsel-core-driver-unittest": {
         "HIRSEL_REQUEST_TEST_HARNESS": "//:hirsel-cli-unittest-harness",
+        "HIRSEL_PROF_HELPER": "//:hirsel-prof-bin-hirsel-prof",
         "HIRSEL_CORE_RT_SCRIPTED_ARCHIVE": "//:core-scripted-runtime-pic",
         "HIRSEL_RUNTIME_LAUNCHER": "//:hirsel-distribution-bin-hirsel-launcher",
         "HIRSEL_PLACE_TEST_INSTALL": "//:place-test-install",

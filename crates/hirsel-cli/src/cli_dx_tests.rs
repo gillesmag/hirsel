@@ -130,7 +130,7 @@ fn inspect_option_validation_handles_module_and_filter() {
 #[test]
 fn command_schemas_keep_documented_flag_ownership_and_defaults() {
     use hirsel_cli_args::{CompilerOption, Invocation, ServeOption};
-    use hirsel_prof::MemMode;
+    use hirsel_core_ids::prof_settings::MemMode;
 
     let parse = |args: &[&str]| parse(args.iter().map(|arg| (*arg).to_owned()));
     let Action::Invoke(Invocation::Serve(serve)) = parse(&["serve", "--stop"]).unwrap() else {

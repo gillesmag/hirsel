@@ -14,16 +14,6 @@ use crate::unwind::UnwindInfo;
 
 type Reader = EndianArcSlice<LittleEndian>;
 
-impl SymbolSource {
-    pub(crate) fn tier(&self) -> &'static str {
-        match self {
-            Self::EmbeddedDwarf | Self::DetachedDwarf(_) => "full_dwarf",
-            Self::SymtabOnly => "symtab_only",
-            Self::OffsetsOnly => "offsets_only",
-        }
-    }
-}
-
 pub(crate) fn local_symbols(image: &[u8]) -> SymbolSource {
     let Ok(file) = object::File::parse(image) else {
         return SymbolSource::OffsetsOnly;

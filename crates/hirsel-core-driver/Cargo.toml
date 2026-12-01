@@ -36,7 +36,6 @@ hirsel-data = { path = "../hirsel-data" }
 hirsel-config-schema = { path = "../hirsel-config-schema" }
 hirsel-compiler = { path = "../hirsel-compiler" }
 bytes = "1"
-hirsel-prof = { path = "../hirsel-prof" }
 hirsel-tape-format = { path = "../hirsel-tape-format" }
 hirsel-core-net = { path = "../hirsel-core-net" }
 cranelift-codegen = { version = "=0.136.3", default-features = false, features = ["std", "x86", "arm64", "unwind"] }
@@ -73,6 +72,7 @@ zstd-safe = { version = "=7.2.4", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 hirsel-compiler-id = { path = "../hirsel-compiler-id" }
+hirsel-prof = { path = "../hirsel-prof" }
 base64 = "=0.23.1"
 hirsel-core-contained = { path = "../hirsel-core-contained", features = ["compute-run"] }
 hirsel-test-runner = { path = "../hirsel-test-runner" }

@@ -57,7 +57,7 @@ pub const MEMORY_ENV: [&str; 4] = [
     "HIRSEL_OBSERVER_MEM_ENTRIES",
 ];
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Memory {
     pub rss_ms: u64,
     pub near_misses: u64,
@@ -89,7 +89,7 @@ impl Memory {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum MemMode {
     Exact,
     Sampled,

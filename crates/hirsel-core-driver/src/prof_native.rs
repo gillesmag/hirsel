@@ -28,7 +28,7 @@ fn capture_native_profile(
             kernel: false,
             stack_bytes: None,
         },
-        |path, bytes| crate::native_debug::symbol_source(path, bytes, None),
+        |path, bytes| hirsel_native_link::native_debug::resolve_symbols(path, bytes, None),
     )
     .unwrap();
     assert!(status.success(), "{status}");
@@ -103,7 +103,7 @@ int main(void) {
         |path, bytes| {
             // Keep the target executing while attach resolves the image.
             std::thread::sleep(Duration::from_millis(75));
-            crate::native_debug::symbol_source(path, bytes, None)
+            hirsel_native_link::native_debug::resolve_symbols(path, bytes, None)
         },
     );
     assert!(child.wait().unwrap().success());

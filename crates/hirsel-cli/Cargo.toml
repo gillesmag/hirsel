@@ -38,7 +38,6 @@ hirsel-config-schema = { path = "../hirsel-config-schema" }
 hirsel-compiler = { path = "../hirsel-compiler" }
 bytes = "1"
 ring = "=0.17.14"
-hirsel-prof = { path = "../hirsel-prof" }
 hirsel-tape-format = { path = "../hirsel-tape-format" }
 hirsel-core-net = { path = "../hirsel-core-net" }
 hirsel-mod = { path = "../hirsel-mod" }

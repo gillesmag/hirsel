@@ -22,7 +22,7 @@ pub use query::{By, Group, Query, QueryResult, query};
 hirsel_guard::install!();
 
 mod capture;
-pub use capture::{CaptureOptions, Launch, MemMode, ObservationOptions, SymbolSource, replay};
+pub use capture::{CaptureOptions, Launch, MemMode, ObservationOptions, replay};
 
 mod host;
 pub use host::{CONFIGURABLE_STACK_BYTES, LIVE_RSS_SAMPLING, attach, run};

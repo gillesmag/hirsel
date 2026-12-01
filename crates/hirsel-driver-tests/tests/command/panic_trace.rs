@@ -1,6 +1,6 @@
 use std::{fs, path::Path, process::Command};
 
-use super::{capture, hirsel};
+use super::hirsel;
 
 #[test]
 fn panic_return_pc_resolves_the_inlined_call_site() {
@@ -18,7 +18,7 @@ fn panic_return_pc_resolves_the_inlined_call_site() {
     fs::write(dir.path().join("panic.txt"), panic.stderr).unwrap();
 
     let symbolize = |image: &Path| {
-        capture(hirsel(
+        hirsel_native_fixtures::process::tape_request(
             &[
                 "prof".into(),
                 "symbolize".into(),
@@ -26,7 +26,7 @@ fn panic_return_pc_resolves_the_inlined_call_site() {
                 image.to_str().unwrap().into(),
             ],
             dir.path(),
-        ))
+        )
     };
     let (code, stdout, stderr) = symbolize(&fixture);
     assert_eq!(code, Some(0), "{stderr}");

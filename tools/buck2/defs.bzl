@@ -1100,8 +1100,9 @@ hirsel_toolchain_helpers = rule(
 def _toolchain_bundle_impl(ctx):
     # The self-contained installation the driver discovers beside itself: its
     # base, the toolchain package archives and the package images the installed
-    # compiler checks from them, the helpers in libexec/hirsel, and the
-    # platform host embedded in hirsel.
+    # compiler checks from them, the helpers in libexec/hirsel (with the
+    # profiler, which alone links SQLite), and the platform host embedded in
+    # hirsel.
     bundle = ctx.actions.declare_output("hirsel-toolchain", dir = True)
     helpers = ctx.attrs.helpers[DefaultInfo].sub_targets
     embedded = [helpers[name][DefaultInfo].default_outputs[0] for name, embed in BUILT_HELPERS.items() if embed]
@@ -1109,16 +1110,17 @@ def _toolchain_bundle_impl(ctx):
         fail("product.hcfg must name one embedded helper")
     ctx.actions.run(
         cmd_args("/bin/sh", "-c", "set -eu; " + SCRATCH_SH +
-                 'base="$1"; mkdir -p "$2"; root="$(cd "$2" && pwd)"; packages="$3"; objcopy="$4"; retain="$5"; host="$6"; shift 6; ' +
+                 'base="$1"; mkdir -p "$2"; root="$(cd "$2" && pwd)"; packages="$3"; objcopy="$4"; retain="$5"; prof="$6"; host="$7"; shift 7; ' +
                  'export TMPDIR="$scratch/tmp"; mkdir -p "$TMPDIR"; ' +
                  INSTALLED_SH + '; "$root/hirsel" toolchain-images "$root"; mkdir -p "$root/libexec/hirsel"; ' +
                  'for helper in "$@"; do cp -R "$helper/." "$root/libexec/hirsel/"; done; ' +
-                 'cp "$retain" "$root/libexec/hirsel/store_retain"; ' +
+                 'cp "$retain" "$root/libexec/hirsel/store_retain"; cp "$prof" "$root/libexec/hirsel/prof"; ' +
                  '"$objcopy" --add-section ".hirsel_host=$host" "$root/hirsel"', "sh",
                  ctx.attrs.base[DefaultInfo].default_outputs[0], bundle.as_output(),
                  ctx.attrs.toolchain_packages[DefaultInfo].default_outputs[0],
                  cmd_args(ctx.attrs._clang[DefaultInfo].default_outputs[0], format = "{}/bin/llvm-objcopy"),
                  ctx.attrs.retain_helper[DefaultInfo].default_outputs[0],
+                 ctx.attrs.prof_helper[DefaultInfo].default_outputs[0],
                  cmd_args(embedded[0], format = "{}/" + [name for name, embed in BUILT_HELPERS.items() if embed][0]),
                  [helpers[name][DefaultInfo].default_outputs[0] for name, embed in BUILT_HELPERS.items() if not embed]),
         env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
@@ -1135,6 +1137,7 @@ hirsel_toolchain_bundle = rule(
         "base": attrs.dep(),
         "helpers": attrs.dep(),
         "retain_helper": attrs.dep(),
+        "prof_helper": attrs.dep(),
         "toolchain_packages": attrs.dep(),
         "_clang": attrs.dep(default = "toolchains//:clang"),
     },
@@ -1475,6 +1478,7 @@ def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", 
             "HIRSEL_CORE_RT_OBSERVED_ARCHIVE": "//:core-driver-observed-runtime-pic",
             "HIRSEL_CORE_RT_PROF_ARCHIVE": "//:hirsel-core-rt-prof-archives[x86_64]",
             "HIRSEL_CORE_RT_PROF_RECORD_ARCHIVE": "//:hirsel-core-rt-prof-record-archives[x86_64]",
+            "HIRSEL_PROF_HELPER": "//:hirsel-prof-bin-hirsel-prof",
         }
         if case_filter == "native::tests::":
             files_env["HIRSEL_CORE_RT_OBSERVED_RECORD_ARCHIVE"] = "//:hirsel-core-rt-observed-record-archives[x86_64]"

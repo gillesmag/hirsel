@@ -303,6 +303,7 @@ def distribution_gates(out, call, Raw, reads, slots):
         out.append("\n" + call("hirsel_toolchain_bundle", name=name, base=f"//:{name}-base",
                                 helpers="//:toolchain-helpers",
                                 retain_helper="//:store-retain",
+                                prof_helper="//:hirsel-prof-bin-hirsel-prof",
                                 toolchain_packages="//:toolchain-packages",
                                 visibility=["PUBLIC"]))
     fixture_gate(out, call, Raw, reads)

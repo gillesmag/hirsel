@@ -2,7 +2,7 @@ use std::fmt;
 
 use object::{BinaryFormat, Object, ObjectKind};
 
-use crate::SymbolSource;
+use crate::capture::SymbolSource;
 use crate::image::{Image, Symbolized};
 use crate::profile::Result;
 

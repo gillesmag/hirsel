@@ -14,13 +14,7 @@ use crate::observation::{Observation, RecordKind};
 use crate::profile::{ProfileWriter, Result, RunMeta};
 use crate::record::{Event, Identity, RUNTIME, parse_mappings};
 
-/// The caller verifies detached DWARF against the executable before selecting it.
-pub enum SymbolSource {
-    EmbeddedDwarf,
-    DetachedDwarf(Vec<u8>),
-    SymtabOnly,
-    OffsetsOnly,
-}
+pub(crate) use hirsel_native_link::native_debug::SymbolSource;
 
 /// The settings common to launching or attaching to a native process.
 pub struct CaptureOptions<'a> {

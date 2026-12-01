@@ -72,6 +72,11 @@
     "libexec/hirsel/store_retain": {
       "contents": "the permitted Store publication receiver and statically linked Hirsel Store entry"
     },
+    "libexec/hirsel/prof": {
+      "crates": "root//:hirsel-prof-bin-hirsel-prof",
+      "package": "hirsel-prof",
+      "contents": "the profiler `hirsel prof` runs, which alone reads and writes SQLite profiles"
+    },
     "libexec/hirsel/.hirsel-debug/*.debug": {
       "contents": "detached debug information for the platform executables"
     },

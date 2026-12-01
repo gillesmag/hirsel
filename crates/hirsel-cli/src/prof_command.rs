@@ -1,20 +1,31 @@
+//! `hirsel prof`: read the command, its settings and the workspace, then hand
+//! the installed profiler (`libexec/hirsel/prof`) one job. The profiler owns
+//! sampling and the SQLite profile, so this binary links neither.
 use std::cell::Cell;
-use std::ffi::OsStr;
-use std::io;
+use std::ffi::OsString;
+use std::fs::File;
+use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::{Path, PathBuf};
-use std::process::ExitStatus;
+use std::process::{Command, ExitStatus, Stdio};
 use std::time::Duration;
-
-use hirsel_prof::{CaptureOptions, Launch, MemMode, ObservationOptions};
 
 use hirsel_cli_args::{
     AttachOption, CompilerOption, ProfileExportOption, ProfileQueryOption, Request,
 };
+use hirsel_core_ids::prof_job::{self, By, Group, Job, Outcome, Query};
+use hirsel_core_ids::prof_settings::{self as prof, MemMode};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 use crate::launch_settings::{Assignments, merge};
-use hirsel_core_ids::prof_settings as prof;
+
+/// The profiler samples through Linux perf events: only there can it copy a
+/// configurable number of stack bytes per sample and read a live process's
+/// resident size.
+const LINUX_SAMPLER: bool = match hirsel_core_driver::host::HOST_TARGET.os() {
+    hirsel_core_layout::Os::Linux => true,
+    hirsel_core_layout::Os::Macos | hirsel_core_layout::Os::Ios => false,
+};
 
 struct Sampling {
     memory: prof::Memory,
@@ -70,13 +81,13 @@ impl Sampling {
         self.stack_bytes = read(
             prof::STACK_BYTES,
             file.and_then(|f| f.stack_bytes),
-            !replay && hirsel_prof::CONFIGURABLE_STACK_BYTES,
+            !replay && LINUX_SAMPLER,
         )?
         .map(|n| n as u32);
         if self.stack_bytes.is_some_and(|n| !n.is_multiple_of(8)) {
             return Err("host.prof.stack_bytes must be a multiple of eight".into());
         }
-        let live = !replay && mem == Some(MemMode::Sampled) && hirsel_prof::LIVE_RSS_SAMPLING;
+        let live = !replay && mem == Some(MemMode::Sampled) && LINUX_SAMPLER;
         let budgets = replay && mem.is_some();
         let rss_ms =
             read(prof::RSS_MS, file.and_then(|f| f.rss_ms), live)?.unwrap_or(prof::RSS_MS.default);
@@ -101,11 +112,11 @@ impl Sampling {
         Ok(())
     }
 
-    fn options(&self) -> CaptureOptions<'_> {
-        CaptureOptions {
-            out: &self.out,
+    fn job(&self) -> prof_job::Sampling {
+        prof_job::Sampling {
+            out: self.out.clone().into_os_string(),
             freq: self.freq,
-            pmu: self.pmu.as_deref(),
+            pmu: self.pmu.clone(),
             kernel: self.kernel,
             stack_bytes: self.stack_bytes,
         }
@@ -181,37 +192,60 @@ impl Run {
         self.tasks || self.replay || self.mem.is_some()
     }
 
+    /// Launch `executable` under the profiler. The program's standard output
+    /// and error are `stdio`, or this process's own.
     pub(crate) fn capture(
         &self,
         executable: &Path,
         arguments: &[String],
         record: Option<&str>,
-        stdio: Option<&[std::fs::File; 2]>,
+        stdio: Option<&[File; 2]>,
     ) -> Result<ExitStatus> {
         let raw = (self.tasks || self.mem.is_some())
             .then(tempfile::NamedTempFile::new)
             .transpose()?;
         let mut sources = source_roots(&self.source_root, Some(self.source_root.clone()));
-        sources.foreign = Some(self.source_root.clone());
-        let launch = Launch {
-            executable,
-            arguments,
-            record: record.map(OsStr::new),
-            compiler_worker: hirsel_launch::services(executable)?.compiler_worker()?,
-            observation: raw.as_ref().map(|file| ObservationOptions {
-                path: file.path(),
-                tasks: self.tasks,
-                mem: self.mem,
-                memory: self.sampling.memory,
-            }),
-            source_roots: &sources,
-            stdio,
+        sources.foreign = Some(self.source_root.clone().into_os_string());
+        let outcome = tempfile::NamedTempFile::new()?;
+        let job = Job::Capture {
+            launch: prof_job::Launch {
+                executable: executable.as_os_str().to_owned(),
+                arguments: arguments.to_vec(),
+                record: record.map(OsString::from),
+                compiler_worker: hirsel_launch::services(executable)?
+                    .compiler_worker()?
+                    .map(PathBuf::into_os_string),
+                observation: raw.as_ref().map(|file| prof_job::Observation {
+                    path: file.path().as_os_str().to_owned(),
+                    tasks: self.tasks,
+                    mem: self.mem,
+                    memory: self.sampling.memory,
+                }),
+                sources,
+            },
+            replay: self
+                .replay
+                .then(|| self.sampling.out.clone().into_os_string()),
+            sampling: self.sampling.job(),
+            outcome: outcome.path().as_os_str().to_owned(),
         };
-        let resolve = |path: &Path, image: &[u8]| symbol_source(path, image, None);
-        let status = if self.replay {
-            hirsel_prof::replay(&launch, &self.sampling.out, resolve)?
-        } else {
-            hirsel_prof::run(&launch, &self.sampling.options(), resolve)?
+        let mut profiler = profiler(&job)?;
+        if let Some([stdout, stderr]) = stdio {
+            profiler
+                .stdout(Stdio::from(stdout.try_clone()?))
+                .stderr(Stdio::from(stderr.try_clone()?));
+        }
+        let ended = profiler.status()?;
+        let status = match serde_json::from_slice(&std::fs::read(outcome.path())?) {
+            Ok(Outcome::Exited(status)) => ExitStatus::from_raw(status),
+            Ok(Outcome::Failed(error)) => return Err(error.into()),
+            Err(_) => {
+                return Err(format!(
+                    "the profiler ended without an outcome ({})",
+                    hirsel_launch::outcome_text(ended)
+                )
+                .into());
+            }
         };
         if !self.replay || status.success() {
             eprintln!("hirsel: wrote {}", self.sampling.out.display());
@@ -249,19 +283,36 @@ pub(crate) fn attach(invocation: Request<AttachOption>) -> Result<()> {
         }
     }
     sampling.bind(settings, false, None)?;
-    let sources = source_roots(&std::env::current_dir()?, source_root);
-    hirsel_prof::attach(
+    hand_off(&Job::Attach {
         pid,
         duration,
-        &sampling.options(),
-        sources,
-        |path, image| symbol_source(path, image, debug.as_deref()),
-    )?;
-    eprintln!("hirsel: wrote {}", sampling.out.display());
-    Ok(())
+        sampling: sampling.job(),
+        debug: debug.map(PathBuf::into_os_string),
+        sources: source_roots(&std::env::current_dir()?, source_root),
+    })
 }
 
-fn source_roots(directory: &Path, explicit: Option<PathBuf>) -> hirsel_prof::SourceRoots {
+/// The installed profiler, set to run `job`.
+fn profiler(job: &Job) -> Result<Command> {
+    // The request test harness is no installation; its parent passes the
+    // built profiler.
+    #[cfg(test)]
+    let path = PathBuf::from(std::env::var_os("HIRSEL_PROF_HELPER").expect("the profiler helper"));
+    #[cfg(not(test))]
+    let path =
+        crate::toolchain::installed_input(crate::operator_cli::installed("prof")?, "profiler")?;
+    let mut command = Command::new(path);
+    command.arg(serde_json::to_string(job)?);
+    Ok(command)
+}
+
+/// Become the profiler for `job`: it prints, signals and exits as `hirsel`.
+fn hand_off(job: &Job) -> Result<()> {
+    let error = profiler(job)?.exec();
+    Err(format!("cannot start the profiler: {error}").into())
+}
+
+fn source_roots(directory: &Path, explicit: Option<PathBuf>) -> prof_job::Sources {
     use hirsel_pkg::package_workspace::Workspace;
     let workspace = Workspace::discover_for(directory, false)
         .ok()
@@ -274,44 +325,30 @@ fn source_roots(directory: &Path, explicit: Option<PathBuf>) -> hirsel_prof::Sou
                     let id = id.compiler_id();
                     (
                         format!("{}@{}", id.name, id.version),
-                        workspace.directory.join(member.directory),
+                        workspace.directory.join(member.directory).into_os_string(),
                     )
                 })
                 .collect()
         });
-    hirsel_prof::SourceRoots {
-        explicit,
+    prof_job::Sources {
+        explicit: explicit.map(PathBuf::into_os_string),
         workspace,
-        std: hirsel_bundled::STD_SOURCES,
         foreign: None,
     }
 }
 
-use hirsel_core_driver::native_debug::symbol_source;
-
 pub(crate) fn symbolize(trace: Option<&str>, arguments: &[String]) -> Result<()> {
-    use std::io::Write as _;
-
     let trace = trace.ok_or("prof symbolize requires a panic log file")?;
-    let path = Path::new(
-        arguments
-            .first()
-            .ok_or("prof symbolize requires an executable")?,
-    );
-    let trace = std::fs::read_to_string(trace)?;
-    let image = std::fs::read(path)?;
-    let frames =
-        hirsel_prof::symbolize_panic(&trace, &image, || symbol_source(path, &image, None))?;
-    let mut out = io::stdout().lock();
-    for frame in frames {
-        writeln!(out, "{frame}")?;
-    }
-    Ok(())
+    let executable = arguments
+        .first()
+        .ok_or("prof symbolize requires an executable")?;
+    hand_off(&Job::Symbolize {
+        trace: trace.into(),
+        executable: executable.into(),
+    })
 }
 
 pub(crate) fn query(invocation: Request<ProfileQueryOption>) -> Result<()> {
-    use hirsel_prof::{By, Group, Query};
-
     let command = invocation.command.name;
     let path = invocation
         .positional
@@ -321,7 +358,7 @@ pub(crate) fn query(invocation: Request<ProfileQueryOption>) -> Result<()> {
         invocation
             .arguments
             .first()
-            .map(String::as_str)
+            .cloned()
             .ok_or("prof query is missing its second argument")
     };
     let mut by = By::SelfCost;
@@ -366,9 +403,9 @@ pub(crate) fn query(invocation: Request<ProfileQueryOption>) -> Result<()> {
         "prof schema" => Query::Schema,
         "prof top" => Query::Top {
             by,
-            event: event.as_deref(),
+            event,
             group,
-            filter: filter.as_deref(),
+            filter,
         },
         "prof annotate" => Query::Annotate { target: operand()? },
         "prof peak-mem" => Query::PeakMem,
@@ -381,7 +418,7 @@ pub(crate) fn query(invocation: Request<ProfileQueryOption>) -> Result<()> {
             depth,
         },
         "prof diff" => Query::Diff {
-            head: Path::new(operand()?),
+            head: operand()?.into(),
             by,
             group,
             min_delta_pct,
@@ -392,20 +429,12 @@ pub(crate) fn query(invocation: Request<ProfileQueryOption>) -> Result<()> {
         },
         _ => unreachable!("profile command catalog"),
     };
-    let report = hirsel_prof::query(Path::new(path), request, limit)?;
-    if json {
-        println!(
-            "{}",
-            serde_json::json!({"quality": report.quality, "result": report.result})
-        );
-    } else {
-        for (key, value) in report.quality.as_object().expect("quality object") {
-            println!("{key} = {value}");
-        }
-        println!();
-        println!("{:#}", report.result);
-    }
-    Ok(())
+    hand_off(&Job::Query {
+        profile: path.into(),
+        query: request,
+        limit,
+        json,
+    })
 }
 
 pub(crate) fn export(invocation: Request<ProfileExportOption>) -> Result<()> {
@@ -424,6 +453,9 @@ pub(crate) fn export(invocation: Request<ProfileExportOption>) -> Result<()> {
     if format.as_deref() != Some("pprof") {
         return Err("prof export requires --format pprof".into());
     }
-    let out = out.as_deref().ok_or("prof export requires --out PATH")?;
-    hirsel_prof::export_pprof(Path::new(input), Path::new(out))
+    let out = out.ok_or("prof export requires --out PATH")?;
+    hand_off(&Job::ExportPprof {
+        input: input.into(),
+        out: out.into(),
+    })
 }

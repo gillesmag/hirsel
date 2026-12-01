@@ -28,6 +28,12 @@ pub fn request_command_at(
         ])
         .env("REQUEST_CHILD_ARGS", serde_json::to_string(args).unwrap())
         .current_dir(directory);
+    // A `hirsel prof` request hands its job to the profiler an installation
+    // ships; the test gives the child its built profiler instead.
+    if let Some(profiler) = std::env::var_os("HIRSEL_PROF_HELPER") {
+        let profiler = crate::workspace().join(profiler).canonicalize().unwrap();
+        command.env("HIRSEL_PROF_HELPER", profiler);
+    }
     command
 }
 

@@ -22,6 +22,7 @@ hirsel-core-net = { path = "../hirsel-core-net" }
 hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-core-driver = { path = "../hirsel-core-driver" }
 hirsel-driver-fixtures = { path = "../hirsel-driver-fixtures" }
+hirsel-native-fixtures = { path = "../hirsel-native-fixtures" }
 hirsel-pkg = { path = "../hirsel-pkg" }
 hirsel-guard = { path = "../hirsel-guard" }
 serde_json = "1"
