@@ -1,0 +1,47 @@
+// MEM-24 cell lifetime (provider-operations.md, Cell lifetime): a port's charge
+// is refunded when the limit it was built under ends.
+fn refund_leaf(take n: u64) -> u64 {
+    n
+}
+
+fn refund_mid(take t: Tasks) -> bool waits {
+    let g = task.spawn(t, bytes 4096, 1u64, refund_leaf)
+    match task.join(take g) {
+        Ok(n) => n == 1,
+        Error(_) => false
+    }
+}
+
+// The refund also holds when a task spawned under the limit joined a child of
+// its own. Each tick's port holds 1056 bytes and the outer bound has 32768 to
+// spare over one tick, so 64 ticks fit only while every tick gives its port
+// back.
+// expect: run joined_child_refund(tasks) = true
+fn joined_child_refund(tasks: Tasks) -> bool waits {
+    let all = bound bytes 131072 {
+        let mut ok = true
+        for _ in 0u64 .. 64 {
+            let tick = bound bytes 98304 {
+                let (d, s) = provide.dir(bytes 1024)
+                let child = task.spawn(tasks, bytes 65536, tasks, refund_mid)
+                let joined = match task.join(take child) {
+                    Ok(v) => v,
+                    Error(_) => false
+                }
+                let _ = take s
+                joined
+            }
+            match tick {
+                Ok(true) => {},
+                _ => {
+                    ok = false
+                }
+            }
+        }
+        ok
+    }
+    match all {
+        Ok(v) => v,
+        Error(_) => false
+    }
+}

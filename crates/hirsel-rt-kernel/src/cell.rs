@@ -24,6 +24,7 @@ pub struct SchedulerHooks {
     pub wait: unsafe extern "C" fn(*mut u8, *mut Request, u64) -> Wait,
     pub quiesce: fn(Scope) -> bool,
     pub withdraw_limit: fn(usize) -> bool,
+    pub rekey_limit: fn(usize, usize),
 }
 
 // An ordinary provider run has no cell callbacks. The first cell installs the
@@ -52,6 +53,14 @@ pub fn withdraw_limit(payer_address: usize) -> bool {
     SCHEDULER_HOOKS
         .get()
         .is_some_and(|hooks| (hooks.withdraw_limit)(payer_address))
+}
+
+/// A union made the record at `winner` the record of the limit whose record
+/// was at `loser`: that limit's cells are withdrawn under the winner.
+pub fn rekey_limit(loser: usize, winner: usize) {
+    if let Some(hooks) = SCHEDULER_HOOKS.get() {
+        (hooks.rekey_limit)(loser, winner);
+    }
 }
 
 /// # Safety

@@ -398,8 +398,11 @@ impl Remote {
     }
     /// After a union made `loser` a child of `winner`, give the winner the
     /// loser's queued slots and put the joined list on the winner's live
-    /// inbox (a union can replace the winner's live record).
+    /// inbox (a union can replace the winner's live record). The winner is
+    /// now the record of the loser's limit, so it also keys that limit's
+    /// provide cells (MEM-24).
     pub(super) fn unite(&mut self, winner: NonNull<Slot>, loser: NonNull<Slot>) {
+        crate::cell::rekey_limit(loser.as_ptr().addr(), winner.as_ptr().addr());
         self.follow(winner);
         // SAFETY: owner Unit owns both queues; the loser is no longer a root.
         unsafe {

@@ -407,6 +407,18 @@ pub(crate) fn withdraw_limit(payer_address: usize) -> bool {
     true
 }
 
+/// A union made the record at `winner` the record of the limit whose record
+/// was at `loser`: its cells are withdrawn under the winner when it ends.
+fn rekey_limit(loser: usize, winner: usize) {
+    if WITHDRAWABLE.load(Ordering::Relaxed) == 0 {
+        return;
+    }
+    let mut by_limit = lock(&BY_LIMIT);
+    if let Some(mut cells) = by_limit.remove(&loser) {
+        by_limit.entry(winner).or_default().append(&mut cells);
+    }
+}
+
 /// Run teardown: forget the run's idle and server waits, refund every charge
 /// still held and drop its withdrawable entries.
 fn forget_cells(cells: &mut Cells) {
@@ -495,6 +507,7 @@ fn install_hooks() {
             wait: PROVIDER.wait,
             quiesce: quiet::wake_quiescent,
             withdraw_limit,
+            rekey_limit,
         })
     };
 }
