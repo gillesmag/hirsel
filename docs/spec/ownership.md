@@ -187,8 +187,8 @@ The bounds are:
   either bound. Both imply `plain`, `shareable`, `send`, `cross`, `codec`, `inert`,
   `packed` and `streamable`. Integers also imply `key` and `ordered`. Float comparisons
   use the predicates in [SEM-2](semantics.md#sem-2-floats).
-  [SEM-11](semantics.md#sem-11-vectors) gives a vector\'s bounds and permitted positions
-  independently of the bounds of its lane type.
+  [SEM-11](semantics.md#sem-11-vectors) gives a vector\'s bounds independently of the
+  bounds of its lane type.
 - `packed`, `streamable`: compact encodings
   ([MEM-12](memory.md#mem-12-region-sequences)), computed like `plain`; `streamable` implies
   `packed`, as MEM-12 defines it.

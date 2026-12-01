@@ -259,7 +259,7 @@ literals (an `Inline` array literal is not one); format strings; `forget`; stati
 conversion of errors by `?`; ranges over `char`, which would need to step over the surrogate
 gap `D800`–`DFFF`; shareable owning callables (`own[shareable] fn`), which would
 need every capture `shareable` and OWN-4 to admit the closure, its calls already only
-viewing the environment (LANG-14), and would add a second calling mode, from several tasks; generics over an `Inline` length, and a length written as an expression or computed by a function ([SEM-9](semantics.md#sem-9-inline-arrays)); 64-byte vectors, vectors in fields and collections, and checked lane arithmetic, whose `+` would fail with `Overflow` when any lane overflows, at the operator ([SEM-11](semantics.md#sem-11-vectors)); persistent mutable views; derivation other than a codec's (SEM-10); contracts and
+viewing the environment (LANG-14), and would add a second calling mode, from several tasks; generics over an `Inline` length, and a length written as an expression or computed by a function ([SEM-9](semantics.md#sem-9-inline-arrays)); 64-byte vectors, vectors in region data, which wait on `Inline` fields there (SEM-9), `key` and `ordered` vectors, which need an order for float lanes and an `==` that the lane masks leave unused, and checked lane arithmetic, whose `+` would fail with `Overflow` when any lane overflows, at the operator ([SEM-11](semantics.md#sem-11-vectors)); persistent mutable views; derivation other than a codec's (SEM-10); contracts and
 facts; `@varint` (R25); documents in segments (R26); the store, runners and places; a step grant for
 finalizers, which would let cleanup under an exhausted step bound take steps ([MEM-30](budgets.md#mem-30-step-bounds)).
 

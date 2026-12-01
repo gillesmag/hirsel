@@ -88,7 +88,7 @@ the format's u32 field. Fixed-width scalar and key writers return unit.
 | `bool`, `char`, `()` | plain | `shareable`, `send`, `key`, `ordered`, `codec` | 1, 4, 0 | nothing |
 | tuples, `Option[T]`, `Result[T, E]` | OWN-3 | `shareable`, `send`, `key`, `ordered`, `codec` when T | tuple: sum; variant rule (MEM-24) | T's |
 | `Inline[T, n]` | T's kind (plain or own) | `shareable`, `send`, `key`, `ordered`, `codec` when T | n × size(T) | T's |
-| [`Simd[T, n]`](semantics.md#sem-11-vectors) | plain | `shareable`, `send` | n × size(T) | nothing |
+| [`Simd[T, n]`](semantics.md#sem-11-vectors) | plain | `shareable`, `send`, `codec` | n × size(T) | nothing |
 | `Never` | plain | `shareable`, `send`, `key`, `ordered`, `codec` (SEM-10: no valid encoding) | 0 | nothing |
 | `String` | own | `shareable`, `send`, `key`, `ordered`, `codec` | 24 | nothing |
 | `FrozenBytes` | own | `shareable`, `send` | 24 | nothing |
@@ -468,7 +468,8 @@ Outcome: success.
 
 - **Columns.** A `Columns[T]` holds a `List[T]`'s rows in one block stored by column: a
   nonempty inline record `T` has one column per field, named `c.f` wherever the field is visible.
-  Other rows occupy one column. Checking refuses `Columns[T]` if `T` or any field it stores,
+  Other rows occupy one column. A vector field is one column of vectors
+  ([SEM-11](semantics.md#sem-11-vectors)). Checking refuses `Columns[T]` if `T` or any field it stores,
   at any depth, declares a finalizer ([FAIL-8](failure.md#fail-8-exit-edge-cleanup)). Use `List[T]`
   for such rows. If a generic body forms `Columns` with an open row type, its callers must
   supply finalizer-free types for the parameters stored in that row. This requirement

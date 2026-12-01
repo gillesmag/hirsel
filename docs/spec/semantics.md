@@ -385,7 +385,7 @@ admits nothing, and a call at a type without the bound is refused at that call
 codec`. Its `T` is fixed as every type argument is, by the expected type or an earlier
 argument (`let c: codec.Codec[u8] = codec.of()`); `of[T]` names an instance in prose, never a
 call. Each call resolves at its instance's `T`: to the built-in codec of a scalar, `()`,
-`String`, `Never`, a tuple or an inline array, and to the codec generated from the declaration of a nominal
+`String`, `Never`, a tuple, an inline array or a vector, and to the codec generated from the declaration of a nominal
 type.
 
 **Tuples, inline arrays and `Never`.** A tuple's codec is componentwise: it encodes its components in
@@ -393,7 +393,8 @@ order, each with its own codec, decodes them in the same order, and its schema i
 sequence of theirs, so a tuple is `codec` exactly when each component is, and `(u8, String)`
 and `(String, u8)` are different schemas. `Inline[T, n]` is `codec` when `T` is. It encodes
 exactly `n` elements in index order with no count in the value bytes. Its schema is the
-tuple schema with `n` components of type `T`. `Never` is `codec` with zero valid encodings:
+tuple schema with `n` components of type `T`. `Simd[T, n]` is `codec` and has the codec of
+`Inline[T, n]`: its bytes, its schema and its fingerprint ([SEM-11](#sem-11-vectors)). `Never` is `codec` with zero valid encodings:
 no bytes decode to a `Never`, and an item that would carry one is `Invalid` at the place it
 begins. Its schema is its own, equal to no other type's, `()` included. So `Result[T,
 Never]` is encoded as every `Result` is: an `Ok` is tag 0 and its `T`, unchanged, and tag 1,
@@ -796,10 +797,53 @@ pub type Age: codec { age: u32, removed age_raw: String was age }   // refused: 
 
 `Simd[T, n]`, where `T` is an integer type, `f32` or `f64`, `n` is an integer literal and n × size(`T`) is
 16 or 32, is a **vector** of `n` **lanes** of type `T`, numbered from 0. It is plain and
-copyable, `shareable` and `send` and nothing else, and its size is n × size(`T`). Any other
-`T` or `n` is refused at the type. A vector type is the type of a local, a parameter, a
-result or an expression and of nothing else: in a field, an element, a tuple, a type
-argument, a callable type or a capture it is refused.
+copyable, and its size is n × size(`T`). It has the bounds every plain type that holds
+nothing has ([OWN-4](ownership.md#own-4-bounds)), `shareable`, `send`, `cross` and `inert`
+among them, and it is `codec`. It is neither `key` nor `ordered`, whatever `T` is: no
+operator compares two vectors, and a comparison of lanes gives a mask, not a `bool`. Any
+other `T` or `n` is refused at the type.
+
+**Positions.** A vector type is admitted wherever a plain type is: as the type of a local, a
+parameter, a result or an expression; as a field of a record or of a variant, a tuple
+component and an `Inline` element; as a type argument of a built-in type, a declared type or
+a function; in a callable type; as a capture; and as the type of a constant, which is a
+computed one, since only a call makes a vector
+([LANG-20](language.md#lang-20-constants)). A type that holds a vector gets its kind,
+bounds, size and charges by the ordinary rules
+([OWN-2](ownership.md#own-2-type-summaries), OWN-4,
+[MEM-24](budgets.md#mem-24-logical-charges)), from a plain member of that size with those
+bounds: `type Mat4 { c: Inline[Simd[f32, 4], 4] }` is plain, `shareable` and `send`, its size
+is 64, it may declare `codec`, and it cannot declare `key` or `ordered`. A `List`, a
+`Deque`, a `Box`, a counted type, an `Option`, a `Result` and a `Map`'s value take a vector,
+or a type that holds one, as they take any plain type. Region data holds no vector, as it
+holds no `Inline` array ([SEM-9](#sem-9-inline-arrays)): a vector as a field of a `@compact`
+type or as the element of a `FixedSpan` is refused, here, and so is a type that holds one.
+Region data holds lanes in a `FixedSpan[T]`, which a program reads by index.
+
+**Stored vectors.** A vector held in memory, in any of these positions and in the storage of
+a list or a column, is the bytes of an `Inline[T, n]` with the same lanes: lane i at byte
+i × size(`T`), each lane little-endian, on every target and at every instruction-set level.
+This is the layout `simd.cast` and `simd.from` name. A holder's logical size and its charges
+count exactly n × size(`T`) for it (MEM-24). Its alignment, and any padding an engine places
+around it, are private ([MEM-13](memory.md#mem-13-own-layout)): they enter no charge and no
+encoding, and no read or write of a stored vector requires an alignment, as no packet access
+does. The native engines align a stored vector as they align `T`. So they lay out a type
+that holds a vector as they would with an `Inline[T, n]` in its place, they add no padding
+for a vector, and a `List[Simd[T, n]]` holds its elements at a stride of n × size(`T`).
+Reading or assigning a stored vector is a place read or an assignment like any other plain
+one: it takes no Step, and it fails only as its place does, with `Bounds` at an index.
+
+In a `Columns[R]` whose row `R` is a record, a vector field is one column: `c.f` is a view
+of a `List[Simd[T, n]]` and `c.f[i]` is one vector. A `Columns[Simd[T, n]]` has one column.
+The lane calls below still require the element type to be the packet's lane type, so none
+reads across vector elements: storage of vectors is read by index, and storage of scalars by
+packet.
+
+A vector's codec is `Inline[T, n]`'s ([SEM-10](#sem-10-codecs)): the `n` lanes in order with
+no count, each as `T` is encoded, with the schema, the canonical descriptor and the storage
+fingerprint of `Inline[T, n]`. So stored bytes hold no padding and depend on no alignment, a
+field retyped between `Simd[T, n]` and `Inline[T, n]` reads what the other wrote, and a
+float lane decodes under SEM-2: a NaN other than the canonical one is `Invalid`.
 
 Each operation below is typed by its own rule at the call, as `int.widen` is
 ([SEM-1](#sem-1-integers)): none is a generic function, and `n`, where the rule says so, is
@@ -910,14 +954,21 @@ site, the effects before it and the order of Steps. A skipped iteration accesses
 no packet; every accessed element must belong to the view.
 
 A function is **versioned** when, after it is type-checked, any of its parameters, its
-result, a binding or an expression in it has a vector type. That is decided one function at
-a time. A closure literal is a function of its own ([LANG-14](language.md#lang-14-captures)):
-its own vector values version it, and it does not version the function that encloses it. A
-function with a vector in its signature is called only from versioned functions. An engine
+result, a binding or an expression in it has a vector type. A type that only holds a vector
+versions nothing: a function that moves or copies a `Mat4` and reads no vector from it moves
+bytes. That is decided one function at a time, and for a generic function one instance at a
+time ([PROG-5](programs.md#prog-5-code-identity)): an instance whose type arguments give a
+parameter, a result, a binding or an expression a vector type is versioned, and the other
+instances of that function are not. A closure literal is a function of its own
+([LANG-14](language.md#lang-14-captures)): its own vector values version it, a captured
+vector it reads included, and it does not version the function that encloses it. A capture
+is stored as a field is. A function with a vector in its signature is called only from
+versioned functions, since its caller holds the vector it passes or receives. An engine
 may build a versioned function more than once, one **version** for each instruction-set
-level it supports. A call between versioned functions runs the callee's version at the
+level it supports. A direct call between versioned functions runs the callee's version at the
 caller's level. Every other call, through a function value, an export or a task entry
-included, enters through the function's **stub**, which has no vector in its signature and
+included, enters through the function's **stub**, whose signature is the same at every
+level: it takes and returns each vector in memory, as the stored bytes above, and
 runs the version for the widest level the CPU allows. On x86-64 the native baseline is
 x86-64-v2, and the available versions are v2 and v3 of the x86-64 psABI. Native release
 code uses v2 for unversioned functions. Before any program code runs, the launcher checks
@@ -944,8 +995,21 @@ fn invalid_at(b: Bytes, at: u64) -> bool { invalid(list.lanes(b, at)) }
 ```hirsel
 fn sum(a: Simd[u8, 16], b: Simd[u8, 16]) -> Simd[u8, 16] { a + b }     // refused: LANG-21, use simd.wrapping_add
 ```
+```hirsel unbuilt
+type Mat4: codec { c: Inline[Simd[f32, 4], 4] }                          // plain, 64 bytes, encoded as 16 f32
+// m × v: each column times one lane of v, summed as (c0·x + c1·y) + (c2·z + c3·w)
+fn apply(m: Mat4, v: Simd[f32, 4]) -> Simd[f32, 4] {
+    let x: Simd[f32, 4] = simd.splat(simd.extract(v, 0))
+    let y: Simd[f32, 4] = simd.splat(simd.extract(v, 1))
+    let z: Simd[f32, 4] = simd.splat(simd.extract(v, 2))
+    let w: Simd[f32, 4] = simd.splat(simd.extract(v, 3))
+    simd.add(simd.add(simd.mul(m.c[0], x), simd.mul(m.c[1], y)), simd.add(simd.mul(m.c[2], z), simd.mul(m.c[3], w)))
+}
+// not versioned: it copies 64 bytes and reads no vector
+fn first(ms: Inline[Mat4, 2]) -> Mat4 { ms[0] }
+```
 ```hirsel
-type Block { lanes: Simd[u8, 16] }                                       // refused: SEM-11, a vector in a field
+@compact(u32) type Packet { lanes: Simd[u8, 16] }                        // refused: SEM-11, a vector in region data
 ```
 ```hirsel
 fn wide(v: Simd[u64, 8]) -> Simd[u64, 8] { v }                          // refused: SEM-11, 64 bytes
