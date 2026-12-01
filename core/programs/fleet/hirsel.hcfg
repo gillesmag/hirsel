@@ -19,6 +19,7 @@ pkg_v1.Package(
         ("placement_sim.hirsel", "placement_sim"),
         ("fleet_sim_main.hirsel", "fleet_sim"),
         ("control_main.hirsel", "fleet_control"),
+        ("join_main.hirsel", "fleet_join"),
     ],
     dependencies: [
         ("fleet_kernel", Path(package: "fleet_kernel", major: 1, path: "../fleet_kernel",
@@ -37,6 +38,12 @@ pkg_v1.Package(
             major: 1,
             path: "../runner",
             authority: [Dir, Net, Clock, Random, Stderr, Process, Tasks, Args, Secret, Cred],
+        )),
+        ("platform", Path(
+            package: "platform",
+            major: 1,
+            path: "../platform",
+            authority: [Dir, Net, Clock, Random, Stdout, Stderr, Tasks, Args, Secret, Cred],
         )),
     ],
     tests: Some(Tests(

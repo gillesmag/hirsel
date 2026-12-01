@@ -869,7 +869,14 @@ node: incarnation, `serving`, `draining` or `drained`, Places held, incoming per
 owed releases. `hirsel fleet drain NODE --state DIR [--wait[=DURATION]] [--json]` closes
 admission to NODE and prints `drain accepted` with the receipt. `--wait` returns once the
 record is completed, and exits 75 if the receipt went stale, the controller stopped
-answering or DURATION passed. All three need an installed toolchain.
+answering or DURATION passed. `hirsel fleet invite NODE --pin HEX --listen IP:PORT --state
+DIR [--json]` invites a host by the SPKI pin of its link identity and prints the join seed
+and the Fleet's assignment public key. `hirsel fleet join --state HOSTSTATE --listen IP:PORT
+--controller SEED` runs an enrolled host's link endpoint in the foreground. `hirsel fleet
+deploy GROUP --place P [--host N] --state DIR [--wait[=DURATION]] [--json]` deploys the
+host's registered GROUP as Place P and prints the order with the host's answer; `--wait`
+returns once the host answered, 0 for `taken` and 1 for a refusal. All six need an
+installed toolchain.
 
 `hirsel status --group NAME[@INCARNATION] [--ready] [--json]` reads one host snapshot.
 Plain status exits 0 for a readable group. Readiness exits 0 for serving evidence whose

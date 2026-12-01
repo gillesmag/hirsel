@@ -288,6 +288,37 @@ window:
   taken under another pin or address is refused and nothing changes. A host whose pin the
   roster does not hold fails the link handshake and gains no row. Law
   `fleet_invite_admits_only_the_invited_pin`.
+- **The host's link endpoint.** `hirsel fleet join --state HOSTSTATE --listen IP:PORT
+  --controller SEED` runs beside a platform host (`fleet_join/main`, installed as
+  `libexec/hirsel/fleet_join`). SEED is the join seed an invitation printed.
+  `HOSTSTATE/fleet` holds the host's link identity `key.der` (PKCS#8 P-256) and
+  `cert.der`, whose SPKI pin the invitation named. The endpoint asks the host on
+  `HOSTSTATE/operator.sock` for its node number and incarnation (`NodeAsk`) and joins
+  the roster under them. A host that is not enrolled is refused. Every 100 ms it reports
+  the host's `max_places` to the controller as the slots the host offers, with progress 0,
+  and it rereads that number with the node number. The endpoint holds no
+  Fleet key and decides nothing: it passes each order and its signature to the host as
+  `AssignAsk` (RUNNER-SPEC §14.12) and returns the host's answer. The host's ledger
+  answers `Taken`. A host that is busy or whose Store failed gets no answer sent, so the
+  controller's next resend asks again. Every other refusal travels back in the host's
+  words. The endpoint repeats its last answer to a resent order without asking the host.
+  It rereads the host's node number and incarnation every second and exits 75 when either
+  changed or the host stopped answering five times in a row, so a link never outlives the
+  host process it speaks for. Law `fleet-deploy-delivery`
+  (`tools/tests/fleet_deploy_delivery.py`): a controller process, a host process and its
+  link endpoint share no state directory, and a deploy starts a registered group that
+  had idled out.
+- **Deploy and invite commands.** `hirsel fleet invite NODE --pin HEX --listen IP:PORT
+  --state DIR [--json]` sends the invitation and prints the node, the join seed and the
+  Fleet's assignment public key, which the host operator passes to `hirsel host enroll
+  NODE --fleet-key HEX`. `hirsel fleet deploy GROUP --place P [--host N] --state DIR
+  [--wait[=DURATION]] [--json]` sends the deploy and prints the order with the host's
+  answer so far: `pending`, `taken` or `refused`. With `--wait` it rereads the order every
+  200 ms until the host answered. `taken` exits 0 and a refusal exits 1. It exits 75 when
+  DURATION passes first or the controller stops answering for 5 seconds. The order stays
+  recorded and the controller keeps sending it. A deploy the controller refuses exits 1
+  and records nothing. GROUP names a group the host already has registered; a host that
+  does not know it refuses the order.
 - **The controller process.** `hirsel fleet control --state DIR --node N --listen IP:PORT`
   runs the controller in the foreground (`fleet_control/main`, installed as
   `libexec/hirsel/fleet_control`). `DIR/store` holds the roster, the control table, the delivery

@@ -97,8 +97,9 @@ pub(crate) fn prepare(
     Ok(None)
 }
 
-/// `fleet control`, `fleet status` and `fleet drain`: enter the state directory, which
-/// the installed helpers' grants name as their working directory, and run the helper.
+/// `fleet control`, `status`, `drain`, `invite`, `deploy` and `join`: enter the state
+/// directory, which the installed helpers' grants name as their working directory, and
+/// run the helper.
 pub(crate) fn controller(
     invocation: Request<FleetOption>,
 ) -> Result<Launch, Box<dyn std::error::Error>> {
@@ -107,11 +108,16 @@ pub(crate) fn controller(
     }
     let name = invocation.command.name;
     let (mut state, mut node, mut listen, mut wait, mut json) = (None, None, None, None, false);
+    let (mut place, mut host, mut pin, mut seed) = (None, None, None, None);
     for option in invocation.options {
         match option {
             FleetOption::FleetState(dir) => state = Some(dir),
             FleetOption::FleetNode(n) => node = Some(n),
             FleetOption::FleetListen(addr) => listen = Some(addr),
+            FleetOption::FleetPlace(p) => place = Some(p),
+            FleetOption::FleetHost(n) => host = Some(n),
+            FleetOption::FleetPin(hex) => pin = Some(hex),
+            FleetOption::FleetController(text) => seed = Some(text),
             FleetOption::Wait(limit) => wait = Some(limit),
             FleetOption::Json => json = true,
         }
@@ -134,6 +140,68 @@ pub(crate) fn controller(
                 "fleet_ask",
                 "fleet operator client",
                 vec!["status".to_owned(), format.to_owned()],
+            )
+        }
+        "fleet invite" => {
+            let target = invocation.positional.ok_or("fleet invite requires NODE")?;
+            target
+                .parse::<u64>()
+                .map_err(|_| "NODE expects an unsigned integer")?;
+            let pin = pin.ok_or("fleet invite requires --pin HEX")?;
+            if pin.len() != 64 || !pin.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("--pin is 64 hex digits".into());
+            }
+            let listen = listen.ok_or("fleet invite requires --listen IP:PORT")?;
+            listen
+                .parse::<std::net::SocketAddr>()
+                .map_err(|_| "--listen expects IP:PORT")?;
+            let format = if json { "json" } else { "text" };
+            (
+                "fleet_ask",
+                "fleet operator client",
+                vec!["invite".to_owned(), format.to_owned(), target, pin, listen],
+            )
+        }
+        "fleet join" => {
+            let listen = listen.ok_or("fleet join requires --listen IP:PORT")?;
+            listen
+                .parse::<std::net::SocketAddr>()
+                .map_err(|_| "--listen expects IP:PORT")?;
+            let seed = seed.ok_or("fleet join requires --controller SEED")?;
+            ("fleet_join", "fleet link endpoint", vec![listen, seed])
+        }
+        "fleet deploy" => {
+            let group = invocation.positional.ok_or("fleet deploy requires GROUP")?;
+            let place = place.ok_or("fleet deploy requires --place P")?;
+            place
+                .parse::<u64>()
+                .map_err(|_| "--place expects an unsigned integer")?;
+            let host = match host {
+                Some(n) => {
+                    n.parse::<u64>()
+                        .map_err(|_| "--host expects an unsigned integer")?;
+                    n
+                }
+                None => "-".to_owned(),
+            };
+            let (mode, limit) = match wait {
+                None => ("once", 0u128),
+                Some(None) => ("wait", 0u128),
+                Some(Some(limit)) => ("wait", limit.as_millis().max(1)),
+            };
+            let format = if json { "json" } else { "text" };
+            (
+                "fleet_ask",
+                "fleet operator client",
+                vec![
+                    "deploy".to_owned(),
+                    format.to_owned(),
+                    place,
+                    host,
+                    group,
+                    mode.to_owned(),
+                    limit.to_string(),
+                ],
             )
         }
         _ => {

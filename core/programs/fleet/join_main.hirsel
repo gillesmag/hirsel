@@ -1,0 +1,171 @@
+// Module fleet_join (package fleet): a host's Fleet link endpoint as a process
+// (docs/spec/fleet.md FLT-4 "The host's link endpoint").
+//
+// `main` is `hirsel fleet join`. Its working directory is the platform host's state
+// directory: `fleet` holds the host's link identity `key.der` and `cert.der`, and
+// `operator.sock` is the host's operator socket. The endpoint reads the node number and
+// incarnation the host runs as, joins the roster under them, and relays each signed order
+// from the controller to the host and the host's answer back. It holds no Fleet key and
+// decides nothing: the host verifies every order under the key it pinned at enrollment.
+const TURN_NS: u64 = 5000000u64
+
+const HOST_MS: u64 = 2000u64
+
+const NODE_POLL_NS: u64 = 1000000000u64
+
+const REPORT_NS: u64 = 100000000u64
+
+// The endpoint ends after this many node reads in a row found no host.
+const HOST_MISSES: u64 = 5u64
+
+const REPLY: u64 = 1048576u64
+
+fn refuse(err: Stderr, text: String, status: u8) -> Exit waits {
+    let mut line = string.from("hirsel fleet join: ")
+    string.push(mut line, text)
+    string.push(mut line, "\n")
+    let _ = stderr.write(err, line)
+    Exit(status: status)
+}
+
+fn read_identity(d: Dir) -> Option[quic.handshake.Identity] waits {
+    let Ok(take raw) = std.file.read(d, "key.der") else {
+        return None
+    }
+    let Ok(take cert) = std.file.read(d, "cert.der") else {
+        return None
+    }
+    let Ok(take key) = secret.seal(take raw, "sign(p256)") else {
+        return None
+    }
+    let mut chain: List[Bytes] = list.new()
+    list.push(mut chain, take cert)
+    Some(Identity(chain: take chain, key: take key, alg: P256))
+}
+
+fn ask_host(n: Net, c: Clock, ask: platform.operator.Ask) -> Option[
+    platform.operator.Answer] waits {
+    platform.operator.exchange(n, "host", "operator.sock", ask, REPLY, At(c,
+        std.clock.deadline_after_ms(host.mono_ns(c), HOST_MS)))
+}
+
+// The node number and incarnation the host runs as and the place slots it offers. None
+// when no host answers.
+fn host_node(n: Net, c: Clock) -> Option[(Option[u64], u64, u64)] waits {
+    match ask_host(n, c, NodeAsk)? {
+        NodeAnswer(node) => Some((node.enrolled, node.incarnation, node.max_places)),
+        _ => None,
+    }
+}
+
+// The host's answer to one order, or None when the host gave none that settles it: a
+// host that does not answer, is reconciling or cannot write its catalog is asked again
+// with the controller's next resend.
+fn relay(n: Net, c: Clock, order: live.Order, signature: Bytes) -> Option[live.Outcome] waits {
+    match ask_host(n, c, AssignAsk(clone(order.group), order.node, order.incarnation,
+        order.generation, clone(signature)))? {
+        NodeAnswer(_) => Some(Taken),
+        ErrorAnswer(BusyClass, _) => None,
+        ErrorAnswer(StoreClass, _) => None,
+        ErrorAnswer(_, why) => Some(Refusal(string.from(why))),
+        _ => None,
+    }
+}
+
+pub fn main(keys: Dir, c: Clock, r: Random, n: Net, argv: Args, err: Stderr) -> Result[(),
+    Exit] waits {
+    let (Some(listen_text), Some(seed_text)) = (args.get(argv, 0u64), args.get(argv, 1u64)) else {
+        return Error(refuse(err, "expected LISTEN and the controller seed", 64u8))
+    }
+    let Ok(listen) = std.net.parse_addr(listen_text) else {
+        return Error(refuse(err, "--listen expects IP:PORT", 64u8))
+    }
+    let Some(take seed_raw) = std.hex.decode(string.as_bytes(seed_text)) else {
+        return Error(refuse(err, "--controller expects the seed `hirsel fleet invite` printed",
+            64u8))
+    }
+    let Some((controller, take initial)) = live.seed_roster(seed_raw) else {
+        return Error(refuse(err, "--controller expects the seed `hirsel fleet invite` printed",
+            64u8))
+    }
+    let Some(take identity) = read_identity(keys) else {
+        return Error(refuse(err, "STATE/fleet needs key.der (PKCS#8 P-256) and cert.der", 66u8))
+    }
+    let Some((enrolled, incarnation, offered)) = host_node(n, c) else {
+        return Error(refuse(err, "no host answers on STATE/operator.sock", 75u8))
+    }
+    let Some(node) = enrolled else {
+        return Error(refuse(err,
+            "the host is not enrolled; run `hirsel host enroll NODE --fleet-key HEX` first", 65u8))
+    }
+    let Ok(take links) = host_links.open_links(c, r, node, incarnation, controller, take identity,
+        take initial, host_links.transport_defaults(),
+        host_links.compute_transport_defaults()) else {
+        return Error(refuse(err, "cannot open the Fleet links", 70u8))
+    }
+    let mut hub = take links
+    let Ok((take udp, _)) = host.udp_bind(n, listen, UdpOptions(slots: 64, slot_bytes: 1536)) else {
+        return Error(refuse(err, "cannot bind --listen", 75u8))
+    }
+    let mut socket = take udp
+    let mut incoming: List[host_links.Incoming] = list.new()
+    // The last order the host settled and its answer, so a resend costs the host nothing.
+    let mut settled: Option[(u64, u64, live.Outcome)] = None
+    let mut checked = host.mono_ns(c)
+    let mut misses = 0u64
+    // The controller places only on a host whose slots it heard lately (FLT-4 capacity).
+    let mut slots = offered
+    let mut reported = 0u64
+    loop {
+        if let Error(_) = host_links.drive(mut hub, mut socket, c, host.mono_ns(c) + TURN_NS,
+            mut incoming) {
+            return Error(refuse(err, "the Fleet links failed", 75u8))
+        }
+        for e in incoming {
+            let Message(node: from, data: data, ..) = e else {
+                continue
+            }
+            let Some((place, take order, take signature)) = live.assign_order(from, controller,
+                data) else {
+                continue
+            }
+            if let Some((p, g, known)) = settled {
+                if p == place && g == order.generation {
+                    live.assign_answer(mut hub, controller, place, g, clone(known))
+                    continue
+                }
+            }
+            if let Some(take outcome) = relay(n, c, order, signature) {
+                live.assign_answer(mut hub, controller, place, order.generation, clone(outcome))
+                settled = Some((place, order.generation, take outcome))
+            }
+        }
+        if host.mono_ns(c) - reported >= REPORT_NS {
+            reported = host.mono_ns(c)
+            let report: live.Wire = MoveReport(slots, 0u64)
+            live.send(mut hub, controller, 0u64, report)
+        }
+        if host.mono_ns(c) - checked < NODE_POLL_NS {
+            continue
+        }
+        checked = host.mono_ns(c)
+        // A link speaks for one host process: it ends with that process's incarnation.
+        match host_node(n, c) {
+            Some((now_node, now_incarnation, now_slots)) => {
+                misses = 0u64
+                slots = now_slots
+                if now_node != Some(node) || now_incarnation != incarnation {
+                    return Error(refuse(err,
+                        "the host runs as another node or incarnation now; join again", 75u8))
+                }
+            },
+            None => {
+                misses += 1u64
+                if misses == HOST_MISSES {
+                    return Error(refuse(err, "the host stopped answering on STATE/operator.sock",
+                        75u8))
+                }
+            },
+        }
+    }
+}

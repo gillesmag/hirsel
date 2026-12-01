@@ -299,7 +299,7 @@ commands! {
         [Expiry] Store(StoreOption), One: HELP, KeepFrom as Once, ArchiveAt as Once, Json;
     "store restore", "store restore --from SOURCE --target SELECTOR --to DEST [--plan] [--json]", "Select an exact boundary for a fresh child. Approve publication with op decide.";
         [Restore] Store(StoreOption), None: RestoreFrom as Once, RestoreTarget as Once, RestoreTo as Once, Plan as Once, Json, HELP;
-    "fleet", "fleet <control|status|drain|sim>", "Run a Fleet controller, ask it, or simulate a Fleet.";
+    "fleet", "fleet <control|status|drain|invite|join|deploy|sim>", "Run a Fleet controller, ask it, join a host to it, or simulate a Fleet.";
         Simple(NoOption), Namespace: HELP;
     "fleet control", "fleet control --state DIR --node N --listen IP:PORT", "Run the Fleet controller in the foreground. It keeps the roster and the control table in STATE/store, reads its identity from STATE/identity, and answers operators on STATE/fleet.sock.";
         Fleet(FleetOption), None: HELP, FleetState as Once, FleetNode as Once, FleetListen as Once;
@@ -307,6 +307,12 @@ commands! {
         Fleet(FleetOption), None: HELP, FleetState as Once, Json as Once;
     "fleet drain", "fleet drain NODE --state DIR [--wait[=DURATION]] [--json]", "Close admission to NODE and print the receipt. The controller then moves its Places away; --wait rereads the record by that receipt until the drain is completed.";
         Fleet(FleetOption), One: HELP, FleetState as Once, Wait as Once, Json as Once;
+    "fleet invite", "fleet invite NODE --pin HEX --listen IP:PORT --state DIR [--json]", "Invite a host into the roster as NODE under its link certificate's pin and print the join seed and the Fleet's assignment public key.";
+        Fleet(FleetOption), One: HELP, FleetState as Once, FleetPin as Once, FleetListen as Once, Json as Once;
+    "fleet join", "fleet join --state HOSTSTATE --listen IP:PORT --controller SEED", "Run an enrolled host's Fleet link endpoint in the foreground. It joins the roster as the host's node and incarnation and relays the controller's signed orders to the host's operator socket.";
+        Fleet(FleetOption), None: HELP, FleetState as Once, FleetListen as Once, FleetController as Once;
+    "fleet deploy", "fleet deploy GROUP --place P [--host N] --state DIR [--wait[=DURATION]] [--json]", "Deploy a group the host has registered as Place P. The controller signs the order and delivers it to the host; --wait returns once the host answered.";
+        Fleet(FleetOption), One: HELP, FleetState as Once, FleetPlace as Once, FleetHost as Once, Wait as Once, Json as Once;
     "fleet sim", "fleet sim [package-dir] [--hosts N] [--seed S] [--rounds R] [--places P] [--partitions K] [--json] [options]", "Run the installed Fleet simulator with seeded faults and check invariants and SM1 traces. Pass a package directory to build from source with build options.";
         Compiler(CompilerOption), One: Setting as Repeatable,
             HELP, Json, SimSeed, FleetHosts, FleetRounds, FleetPlaces, FleetPartitions, FleetPlacement,
