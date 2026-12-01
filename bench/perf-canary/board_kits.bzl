@@ -1,10 +1,19 @@
 """Pinned peer builds and kits for the scheduled performance board."""
 
-load("//tools/buck2:platforms.bzl", "budget_constraint")
+load("//tools/buck2:exec_sizes.bzl", "SPECIAL_REQUESTS")
+load("//tools/buck2:platforms.bzl", "budget_constraint", "pool_budget_name")
 
+# Peer builds run two jobs. A kit with a measured request (action-sizes.json
+# `board_<kit>`) asks for it. The others have no clean measurement yet: the
+# awfy and langarena kits build under tools/capped, whose new session hides
+# the build from the workers' usage sampling.
 _BUILD = budget_constraint("pool_2_5046272")
 _GOOSE = "d5ae5bbda990923fa4129f969c7f853c20d4d1e6"
 _RESID = "0ab89f373829776d3ea285bfb25f3f1505d7be35"
+
+def _kit_budget(name):
+    request = SPECIAL_REQUESTS.get("board_" + name.replace("-", "_"))
+    return budget_constraint(pool_budget_name(*request)) if request else _BUILD
 
 def _archive(name, url, sha256, prefix = None, type = None):
     native.http_archive(name = name, urls = [url], sha256 = sha256, strip_prefix = prefix, type = type)
@@ -178,7 +187,7 @@ def perf_board_kits():
             srcs = common | inputs,
             cmd = 'python3 "$SRCDIR/prepare.py" {} "$SRCDIR" "$OUT"'.format(name),
             out = "kit",
-            exec_compatible_with = [_BUILD],
+            exec_compatible_with = [_kit_budget(name)],
             visibility = ["//:"],
             remote = True,
         )

@@ -42,6 +42,10 @@ http_archive(
     ]
 ]
 
+NATIVE_TOOLS_REQUEST = SPECIAL_REQUESTS["native_tools"]
+
+# Every perf build and canary prebuild waits on the product builds: they run
+# their parallel parts on the request's whole CPUs (action-sizes.json).
 genrule(
     name = "native-tools",
     srcs = {"tools": "//:fast-perf-canary-native-sources"},
@@ -51,15 +55,16 @@ genrule(
         mkdir "$work"
         trap 'rm -rf "$work"' EXIT
         export TMPDIR="$work" XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data"
-        export HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G
+        export HIRSEL_JOBS={} HIRSEL_MEMORY_LIMIT=2G
         mkdir "$work/lib"
         cp -L "$SRCDIR/tools/hirsel" "$work/hirsel"
         cp -L "$SRCDIR/tools/llvm/engine/"*.so* "$work/lib/"
         "$work/hirsel" core-product --install "$OUT"
         "$work/hirsel" std-product --install "$OUT" --target x86_64-unknown-linux-gnu \
             --runtime "$SRCDIR/tools/runtime.a" --link-kit "$SRCDIR/tools/link-kit"
-    """,
+    """.format(NATIVE_TOOLS_REQUEST[0]),
     out = "native-tools",
+    exec_compatible_with = [budget_constraint(pool_budget_name(*NATIVE_TOOLS_REQUEST))],
     remote = True,
 )
 
@@ -322,3 +327,4 @@ filegroup(
 export_file(name = "rows.json", mode = "reference", visibility = ["root//:perf-board-kit-sources"])
 
 perf_board_kits()
+

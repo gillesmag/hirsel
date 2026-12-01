@@ -611,6 +611,12 @@ The unmeasured compile default is 1 GiB: new harnesses and generated targets
 exceeded the former 256 MiB reservation repeatedly. There is no fixed
 512 MiB anonymous-memory surcharge. special_requests in the same evidence
 sizes precheck, Clippy and native observation from their own measured peaks.
+The perf canary's `native_tools` and `board_<kit>` rows are sized by hand from
+scheduler traces of their own runs (wall, cores, peak) with the same memory
+rule; the generator keeps them. `native_tools` takes four CPUs: at one it
+spends 420-890 s, at four about 200-280 s, and it is on the critical path of
+every perf build and canary prebuild. A board kit run under tools/capped is
+not measurable this way: its new session hides the build from the sampler.
 
 Priority and lane attribution do not enter the action digest. An action keeps
 the first submitter's priority when a later invocation requests it. Dependency

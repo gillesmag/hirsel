@@ -5327,6 +5327,38 @@
   },
   "schema": 1,
   "special_requests": {
+    "board_checkbox": {
+      "cpu_count": 2,
+      "cpu_seconds": 1396.5,
+      "memory_kb": 2097152,
+      "pss_peak_kb": 1742848,
+      "samples": 2,
+      "wall_seconds": 1174
+    },
+    "board_store_journal": {
+      "cpu_count": 1,
+      "cpu_seconds": 846.0,
+      "memory_kb": 1114112,
+      "pss_peak_kb": 912384,
+      "samples": 3,
+      "wall_seconds": 895
+    },
+    "board_store_memory": {
+      "cpu_count": 1,
+      "cpu_seconds": 802.9,
+      "memory_kb": 851968,
+      "pss_peak_kb": 675840,
+      "samples": 3,
+      "wall_seconds": 885
+    },
+    "board_structures": {
+      "cpu_count": 1,
+      "cpu_seconds": 44.2,
+      "memory_kb": 393216,
+      "pss_peak_kb": 311296,
+      "samples": 2,
+      "wall_seconds": 45
+    },
     "clippy": {
       "cpu_count": 1,
       "cpu_seconds": 21679.27,
@@ -5342,6 +5374,14 @@
       "pss_peak_kb": 1341321,
       "samples": 321,
       "wall_seconds": 183200.19
+    },
+    "native_tools": {
+      "cpu_count": 4,
+      "cpu_seconds": 2620.8,
+      "memory_kb": 1572864,
+      "pss_peak_kb": 1281024,
+      "samples": 5,
+      "wall_seconds": 2122
     },
     "place_recipe": {
       "cpu_count": 4,
