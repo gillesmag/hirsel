@@ -97,15 +97,29 @@ static bool hoistReads(Function &F) {
     Read->replaceAllUsesWith(First);
     Read->eraseFromParent();
   }
-  // The pointer is as invariant as its bits. Frame-check hoisting must not
-  // make a path bypass its definition when it is also used in the body.
+  // The pointer is as invariant as its bits, and there is one of it: each
+  // inlined body brought its own view of the bits, and the Step window is
+  // promoted by the pointer that names it, so a debit through a second view
+  // would be lost under the first one's cached window. Frame-check hoisting
+  // must not make a path bypass the definition either.
   SmallVector<IntToPtrInst *, 4> Casts;
   for (User *U : First->users())
     if (auto *Cast = dyn_cast<IntToPtrInst>(U)) Casts.push_back(Cast);
-  for (auto *Cast : Casts) {
-    if (Cast->getParent() == First->getParent()) continue;
-    Cast->moveAfter(First);
-    Moved = true;
+  if (!Casts.empty()) {
+    auto *Pointer = Casts.front();
+    if (Pointer->getPrevNode() != First) {
+      Pointer->moveAfter(First);
+      Moved = true;
+    }
+    for (auto *Cast : drop_begin(Casts)) {
+      if (Cast->getType() != Pointer->getType()) {
+        if (Cast->getParent() != First->getParent()) Cast->moveAfter(Pointer);
+      } else {
+        Cast->replaceAllUsesWith(Pointer);
+        Cast->eraseFromParent();
+      }
+      Moved = true;
+    }
   }
   return RemovedWrites || Moved || Reads.size() > 1;
 }
