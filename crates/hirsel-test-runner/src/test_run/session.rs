@@ -4,11 +4,13 @@
 //! with what ran. Its rows print in unit order as units end; coverage folds
 //! at [`TestSession::finish`]. A one-shot request drives its
 //! own session; a resident compiler's client drives the server's.
+pub use super::failure::Summary;
 use super::failure::{self, Repro};
 use super::identity::InstancePlan;
 use super::launch::{LaunchSpec, Plan, Ran, Steps};
 use super::replay::{self, Recording};
 use super::snapshot::{Snapshot, TestPlan};
+use super::tapes::{self, Pending, Tape};
 use super::{RunCoverage, Runner, SEED_ENV, Source, TestCache, TestLaunch, TestOutcome};
 use crate::property_corpus::{self, Corpus, SavedEntry};
 use hirsel_core_driver::Meter;
@@ -28,11 +30,13 @@ pub(super) struct Context<'a> {
     pub runner: &'a Runner,
     pub timeout: Option<Duration>,
     pub replay: bool,
+    pub replay_tape: Option<&'a Path>,
     pub expect_verdict: Option<&'a str>,
     pub cache: Option<&'a TestCache>,
     pub rerun: bool,
     pub plan: Option<&'a TestPlan>,
     pub laws: bool,
+    pub debug: bool,
     pub plain_runtime: Option<&'a Path>,
     pub corpus: Option<&'a Corpus>,
 }
@@ -45,11 +49,13 @@ impl Default for Context<'_> {
             runner: &NATIVE,
             timeout: None,
             replay: false,
+            replay_tape: None,
             expect_verdict: None,
             cache: None,
             rerun: false,
             plan: None,
             laws: false,
+            debug: false,
             plain_runtime: None,
             corpus: None,
         }
@@ -77,11 +83,13 @@ impl Context<'_> {
             laws,
             coverage,
             recorded: None,
+            tape: None,
         })
     }
 
-    fn law_runtime(&self) -> Option<Option<&Path>> {
-        self.laws.then_some(self.plain_runtime)
+    /// A recording request's plain runtime, for foreign tests (FFI-8).
+    fn recorded(&self) -> Option<Option<&Path>> {
+        (self.laws || self.debug).then_some(self.plain_runtime)
     }
 }
 
@@ -94,7 +102,7 @@ pub(super) struct Unit {
 
 enum Phase {
     Start(Result<NativeOptions, NativeStop>),
-    Run,
+    Run(Option<Result<Pending, Tape>>),
     Record(Recording),
     Replay(Recording, TestOutcome),
     Saved {
@@ -170,6 +178,12 @@ impl Unit {
         match (std::mem::replace(&mut self.phase, Phase::Done), ran) {
             (Phase::Start(options), None) => {
                 let options = options?;
+                if let Some(tape) = cx.replay_tape {
+                    let spec = super::TestProduct(product)
+                        .replay_kept(test, &options, tape, cx.runner, cx.timeout)?;
+                    self.phase = Phase::Run(None);
+                    return Ok(Ok(spec));
+                }
                 if cx.replay {
                     let (spec, recording) = super::TestProduct(product)
                         .replay_record(test, &options, cx.runner, cx.laws, cx.timeout)?;
@@ -215,11 +229,18 @@ impl Unit {
                     },
                     None => None,
                 };
+                let seed = self.seed;
+                let cached = |outcome| {
+                    if cx.debug {
+                        tapes::forget(cx.cache, test, seed);
+                    }
+                    Ok(Err((outcome, Source::Cached)))
+                };
                 if let Some(plan) = plan
                     && let Some(outcome) =
                         cx.cached(test, self.seed, plan, options.coverage.is_some())
                 {
-                    return Ok(Err((outcome, Source::Cached)));
+                    return cached(outcome);
                 }
                 match super::TestProduct(product).test_launch(
                     test,
@@ -228,18 +249,26 @@ impl Unit {
                     cx.cache,
                     cx.rerun || plan.is_some(),
                     self.seed,
-                    cx.law_runtime(),
+                    cx.recorded(),
+                    cx.laws,
                     cx.timeout,
                     plan,
                 )? {
-                    TestLaunch::Cached(outcome) => Ok(Err((outcome, Source::Cached))),
-                    TestLaunch::Run(spec, _) => {
-                        self.phase = Phase::Run;
+                    TestLaunch::Cached(outcome) => cached(outcome),
+                    TestLaunch::Run(mut spec, _) => {
+                        let tape = cx.debug.then(|| tapes::start(cx.cache, test, seed, plan));
+                        if let Some(Ok(pending)) = &tape {
+                            pending.record(&mut spec)?;
+                        }
+                        self.phase = Phase::Run(tape);
                         Ok(Ok(spec))
                     }
                 }
             }
-            (Phase::Run, Some(outcome)) => done(outcome),
+            (Phase::Run(tape), Some(mut outcome)) => {
+                outcome.tape = tapes::end(tape, &outcome);
+                done(outcome)
+            }
             (Phase::Record(recording), Some(record)) => {
                 match super::TestProduct(product)
                     .replay_after_record(test, &recording, record, cx.runner, cx.timeout)?
@@ -349,7 +378,8 @@ fn corpus_launch(
         None,
         true,
         seed,
-        cx.law_runtime(),
+        cx.recorded(),
+        cx.laws,
         cx.timeout,
         None,
     )?
@@ -391,7 +421,11 @@ pub struct Prepare {
     pub cache: Option<TestCache>,
     pub sim: bool,
     pub replay: bool,
+    /// `--replay --tape TAPE`: the tape each selected run replays.
+    pub replay_tape: Option<PathBuf>,
     pub laws: bool,
+    /// `--debug`: keep the tape of each failing determined run.
+    pub debug: bool,
     pub rerun: bool,
     pub coverage: Option<super::Flags>,
     pub jobs: NonZeroUsize,
@@ -416,10 +450,12 @@ pub struct TestSession {
     runner: Runner,
     timeout: Option<Duration>,
     replay: bool,
+    replay_tape: Option<PathBuf>,
     expect_verdict: Option<String>,
     cache: Option<TestCache>,
     rerun: bool,
     laws: bool,
+    debug: bool,
     plain_runtime: Option<PathBuf>,
     corpus: Option<Corpus>,
     units: Vec<Unit>,
@@ -513,7 +549,7 @@ impl TestSession {
         let serial = tests.len() <= 1
             || *replay
             || corpus.is_some()
-            || (options.recording && !prepare.laws)
+            || (options.recording && !prepare.laws && !prepare.debug)
             || options.replay.is_some()
             || options.logical_charge_report.is_some()
             || !matches!(prepare.runner, Runner::Native);
@@ -533,10 +569,12 @@ impl TestSession {
             runner: prepare.runner,
             timeout: prepare.timeout,
             replay: prepare.replay,
+            replay_tape: prepare.replay_tape,
             expect_verdict: prepare.expect_verdict,
             cache: prepare.cache,
             rerun: prepare.rerun,
             laws: prepare.laws,
+            debug: prepare.debug,
             plain_runtime: prepare.plain_runtime,
             corpus: prepare.corpus,
             units,
@@ -585,6 +623,7 @@ impl TestSession {
             runner: &self.runner,
             timeout: self.timeout,
             replay: self.replay,
+            replay_tape: self.replay_tape.as_deref(),
             expect_verdict: self.expect_verdict.as_deref(),
             cache: self.cache.as_ref(),
             rerun: self.rerun,
@@ -593,6 +632,7 @@ impl TestSession {
                 .as_ref()
                 .and_then(|snapshot| snapshot.tests.get(&self.units.get(unit)?.test)),
             laws: self.laws,
+            debug: self.debug,
             plain_runtime: self.plain_runtime.as_deref(),
             corpus: self.corpus.as_ref(),
         };
@@ -753,6 +793,9 @@ impl TestSession {
                 if let Some(state) = outcome.corpus {
                     row["property_corpus"] = state.into();
                 }
+                if let Some(tape) = &outcome.tape {
+                    tape.report(&self.repro, &test, seed, json, &mut row);
+                }
                 if let Some(strength) = strength {
                     let reach = self
                         .reach
@@ -804,35 +847,6 @@ impl TestSession {
             row["seed"] = seed.into();
         }
         self.rows.push(row);
-    }
-}
-
-#[derive(Default, serde::Serialize)]
-pub struct Summary {
-    pub passed: usize,
-    pub failed: usize,
-    pub timed_out: usize,
-    pub cached: usize,
-    pub not_run: usize,
-}
-
-impl Summary {
-    fn from_rows(rows: &[serde_json::Value]) -> Self {
-        let mut summary = Self::default();
-        for row in rows {
-            if row["not_run"] == true {
-                summary.not_run += 1;
-            } else if row["timed_out"] == true {
-                summary.timed_out += 1;
-            } else if row["passed"] == false {
-                summary.failed += 1;
-            } else if row["source"] == Source::Cached.as_str() {
-                summary.cached += 1;
-            } else {
-                summary.passed += 1;
-            }
-        }
-        summary
     }
 }
 

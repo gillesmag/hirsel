@@ -1094,7 +1094,7 @@ tape needs `HIRSEL_TAPE_KEY_FILE`. `MOMENT` is `UNIT@N+K` or `TAPE-ID:UNIT@N+K`
 | `hirsel debug note TAPE MOMENT TEXT`<!-- doc-ref: planned --> | Appends the moment and one line of text to the tape's notes file. |
 | `hirsel debug bundle [PACKAGE] --out FILE`<!-- doc-ref: planned --> | Writes the debug bundle of the package's code revision from a checkout. |
 | `hirsel debug anchors TAPE [--unit NAME] [--out DIR]`<!-- doc-ref: planned --> | Replays the unit on a capture build and writes its [anchors](../recording.md#native-fast-forward) to `DIR`. |
-| `hirsel test --debug LAW`<!-- doc-ref: planned --> | Records the law on a recording build and opens a session on its tape. |
+| `hirsel test --debug` | Runs the selected tests on a recording build and keeps the tape of each failing determined run ([test debugging](#test-debugging)). |
 
 `QUESTION` is one of:
 
@@ -1327,6 +1327,35 @@ terminal row still shows it.
   refusal case write nothing. A failed write fails the request after its report. This
   is the machine channel for a test's exact output bytes; the JSON report carries
   `stdout` only. It cannot be combined with `--link-only`.
+
+### Test debugging
+
+`hirsel test --debug` builds the selected tests on the recording build and records each
+determined run to a tape. A run that passes leaves no tape, and it deletes the tape an
+earlier failure of the same test and seed kept. A run that fails keeps its tape at
+`tapes/HASH.tape` in the `--test-cache` directory. HASH names the test's
+definition and seed, so a tape survives edits to the test's source until that test passes
+again at that seed. A cached pass also deletes it. The store keeps the 8 newest
+tapes and deletes older ones whenever it keeps another.
+
+Each kept tape adds two lines under the failure row's `repro:` line:
+
+- `  replay: LINE` is the repro line without `--debug` and with `--replay --tape TAPE`
+  added. It builds the test's replay build and runs it on the kept tape instead of
+  recording a new one. The row passes when the replay ends `Sealed`, which means the
+  run reached the recorded outcome, the failure included. Any other verdict fails the
+  row with its `replay: VERDICT` line.
+- `  debug: hirsel debug TAPE` opens the tape in the debugger<!-- doc-ref: planned -->.
+
+Under `--json` the failing row has `tape`, the kept tape's path, and `replay`, the
+replay line. A failing run whose tape
+was not kept has `tape: null` and `tape_unrecorded`, the reason, and the terminal prints
+`  no tape: REASON`. A run that is not determined, for example one whose entry is
+granted a live provider, records no tape, and its reason is `not determined: ` followed
+by the [eligibility](#test-rounds-and-explanation) reason `--explain` prints. A timed-out
+or truncated run also keeps no tape. The repro line keeps `--debug`, and `--failed` reruns
+with it when it is given again. `--debug` refuses `--replay`, `--property-corpus` and
+`--link-only`. Without `--debug`, `hirsel test` writes no tape.
 
 The package's [refusal cases](programs.md#refusal-cases) run before its tests.
 They run in every round and are not affected by test selection. `--explain` and

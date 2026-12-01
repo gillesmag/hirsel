@@ -487,6 +487,7 @@ pub enum CompilerOption {
     SimSeeds(String),
     SourceCore,
     SourceStd,
+    TestDebug,
     Store(String),
     Sysroot(String),
     Tape(String),

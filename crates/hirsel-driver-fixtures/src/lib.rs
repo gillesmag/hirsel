@@ -186,7 +186,10 @@ impl<C: PackageCommand> PackageLaw<C> {
             ]);
         }
         if matches!(arguments[0], "run" | "test" | "build") {
-            let runtime = if arguments.iter().any(|arg| *arg == "--laws") {
+            let runtime = if arguments
+                .iter()
+                .any(|arg| matches!(*arg, "--laws" | "--debug"))
+            {
                 record_runtime(&self.workspace)
             } else {
                 archive(&self.workspace, "HIRSEL_CORE_RT_ARCHIVE")

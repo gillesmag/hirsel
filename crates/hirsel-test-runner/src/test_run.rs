@@ -18,6 +18,7 @@ pub mod session;
 mod slots;
 mod snapshot;
 mod streams;
+mod tapes;
 mod tripwires;
 pub use cache::{Recorded, TestCache};
 use coverage::CoverageCapture;
@@ -35,6 +36,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Duration;
+pub use tapes::{KEPT as KEPT_TAPES, Tape};
 
 /// Execution inputs are separate from the target-independent checking products
 /// and target-specific object/link products. Cross execution is always explicit.
@@ -150,6 +152,8 @@ pub struct TestOutcome {
     /// The recorded pass under this run's key that the run contradicted: the
     /// run is `nondeterministic` (cli.md, "Test failures").
     pub recorded: Option<Recorded>,
+    /// With `--debug`, what this run kept of its tape.
+    pub(crate) tape: Option<Tape>,
 }
 
 impl TestOutcome {
@@ -341,8 +345,9 @@ impl<'product> TestProduct<'product> {
         session::Unit::new(test.clone(), None, Ok(options.clone())).run_here(self.0, &context)
     }
 
-    /// A test's launch, or its stored pass. `laws` asks for law rows, with
-    /// the plain runtime a foreign test builds with (FFI-8).
+    /// A test's launch, or its stored pass. `recorded` holds the plain
+    /// runtime a foreign test of a recording request builds with (FFI-8);
+    /// `laws` asks for law rows.
     #[allow(clippy::too_many_arguments)]
     fn test_launch(
         &self,
@@ -352,16 +357,25 @@ impl<'product> TestProduct<'product> {
         cache: Option<&TestCache>,
         rerun: bool,
         seed: Option<u64>,
-        laws: Option<Option<&Path>>,
+        recorded: Option<Option<&Path>>,
+        laws: bool,
         timeout: Option<Duration>,
         plan: Option<&identity::InstancePlan>,
     ) -> Result<TestLaunch, NativeStop> {
-        let checked = self.checked_test_launch(test, options, laws, false)?;
+        let checked = self.checked_test_launch(test, options, recorded, false)?;
         let pass = if let Some(cache) = cache {
             let key = match plan {
                 Some(plan) => plan.key(seed),
                 None => checked
-                    .plan(self.0, test, runner, laws.is_some(), None, timeout)?
+                    .plan(
+                        self.0,
+                        test,
+                        runner,
+                        laws,
+                        recorded.is_some(),
+                        None,
+                        timeout,
+                    )?
                     .key(seed),
             };
             key.filter(|key| !cache.disputed(*key))
@@ -380,8 +394,7 @@ impl<'product> TestProduct<'product> {
         let options = &options;
         if !rerun
             && let Some((cache, key)) = pass
-            && let Some((output, laws, coverage)) =
-                cache.get(key, laws.is_some(), options.coverage.is_some())
+            && let Some((output, laws, coverage)) = cache.get(key, laws, options.coverage.is_some())
         {
             return Ok(TestLaunch::Cached(TestOutcome {
                 definition: test.clone(),
@@ -392,6 +405,7 @@ impl<'product> TestProduct<'product> {
                 laws,
                 coverage,
                 recorded: None,
+                tape: None,
             }));
         }
         let built = if recipe {
@@ -413,7 +427,7 @@ impl<'product> TestProduct<'product> {
                 command.env(hirsel_core_ids::launch::TEST_SCHEDULE_ENV, seed.to_string());
             }
         }
-        let observe = laws.is_some() && !foreign;
+        let observe = laws && !foreign;
         let sites = observe
             .then(|| laws::Sites::for_test(self.0, test, options.instance_limit).ok())
             .flatten();
@@ -432,11 +446,13 @@ impl<'product> TestProduct<'product> {
         Ok(TestLaunch::Run(spec, executable))
     }
 
+    /// `recorded` holds the plain runtime a foreign test of a recording
+    /// request builds with instead (FFI-8).
     fn checked_test_launch(
         &self,
         test: &DefPath,
         options: &NativeOptions,
-        laws: Option<Option<&Path>>,
+        recorded: Option<Option<&Path>>,
         planning: bool,
     ) -> Result<CheckedLaunch<'product>, NativeStop> {
         let _timing = hirsel_core_driver::meter::law_report::span("compile_check");
@@ -458,10 +474,10 @@ impl<'product> TestProduct<'product> {
         };
         let mut reached = reach(&options)?;
         let foreign_laws =
-            laws.is_some() && reached.native_foreign_functions(self.0).next().is_some();
+            recorded.is_some() && reached.native_foreign_functions(self.0).next().is_some();
         if foreign_laws {
             options.recording = false;
-            if let Some(runtime) = laws.flatten() {
+            if let Some(runtime) = recorded.flatten() {
                 options.runtime = runtime.to_owned();
             }
             if !options.llvm_release() {

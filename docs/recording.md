@@ -721,7 +721,7 @@ Recording stays explicit. The debugger adds no capture path of its own.
 |---|---|
 | Local run | `hirsel run --record`. |
 | Dev | `hirsel dev --record` starts the dev Place from the recording build and writes one tape for each serving start in the dev state directory. `hirsel debug --last` opens the newest. |
-| Test | `hirsel test --debug LAW` records the law and opens a session on its tape. |
+| Test | `hirsel test --debug` keeps the tape of each failing determined test and prints its `hirsel debug TAPE` line ([test debugging](spec/cli.md#test-debugging)). |
 | Serving | An operator records a serving start ([above](#recording-a-serving-place)). The tape leaves the host sealed with `hirsel tape export`. |
 
 ## Unit recordings
@@ -1761,6 +1761,12 @@ test live in the recording build with recording on and requires its assertions t
 replays that recording and requires `Sealed`. A test fails on a failed assertion, a verdict
 other than `Sealed`, or a truncated recording. `--expect-verdict VERDICT` makes a selected
 test pass only when its replay ends with that verdict.
+
+`--replay --tape TAPE` replays an existing tape of the selected test, such as one
+`hirsel test --debug` kept ([test debugging](spec/cli.md#test-debugging)), and records
+nothing. The row passes when the replay ends `Sealed`: the run reached the recorded
+outcome, so a kept failure that replays `Sealed` has reproduced. `--tape` requires `--replay`, and `--seed S` names the seed of
+the run the tape recorded; otherwise `--replay` refuses `--sim` and `--seed`.
 
 A test that wants a fake clock, a scripted directory or a failing service does not use a
 recording. It runs against a controlled provider that the run's configuration chooses

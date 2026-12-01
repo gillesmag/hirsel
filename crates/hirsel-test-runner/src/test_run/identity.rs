@@ -57,14 +57,14 @@ pub(super) fn live_reason(
     reached: &Reachable<'_>,
     options: &NativeOptions,
     runner: &Runner,
-    laws: bool,
+    recorded: bool,
 ) -> Option<&'static str> {
     if !matches!(runner, Runner::Native) {
         return Some("external runner");
     }
     if options.replay.is_some()
         || options.logical_charge_report.is_some()
-        || options.recording && !laws
+        || options.recording && !recorded
     {
         return Some("requested execution evidence");
     }
@@ -188,13 +188,14 @@ impl CheckedLaunch<'_> {
         test: &DefPath,
         runner: &Runner,
         laws: bool,
+        recorded: bool,
         shared: Option<&mut HashSet<Arc<TestLeaf>>>,
         timeout: Option<Duration>,
     ) -> Result<InstancePlan, NativeStop> {
         let explain = shared.is_some();
         let (decl, options, reached) = (self.decl, &self.options, &self.reached);
         let mut live =
-            live_reason(product, decl, reached, options, runner, laws).map(str::to_owned);
+            live_reason(product, decl, reached, options, runner, recorded).map(str::to_owned);
         let (leaves, outside) = if explain || live.is_none() {
             retained_test_closure(product, reached)?
         } else {

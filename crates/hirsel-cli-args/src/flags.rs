@@ -85,6 +85,7 @@ flags! {
     Replay ["--replay"] => "Run each selected test in the recording build with recording on, then replay it and require Sealed.";
     ExpectVerdict ["--expect-verdict"] "VERDICT" => "With --replay, require each selected test's replay to end with VERDICT.";
     Laws ["--laws"] => "Observe settled law verdicts in the recording build.";
+    TestDebug ["--debug"] => "Run in the recording build and keep each failing determined test's tape in the test cache.";
     TapeOut ["--out"] "FILE" => "Create this private export file exclusively.";
     DebugOut ["--out"] "FILE" => "Write the debug bundle to this file.";
     After ["--after"] "POSITION" => "Resume after the reported position.";

@@ -25,6 +25,7 @@ fn source_request(source: &str, dir: &Path) -> CheckRequest {
 
 include!("native.rs");
 include!("pass_native.rs");
+include!("debug_native.rs");
 include!("coverage_native.rs");
 include!("coverage_tool.rs");
 include!("slots_native.rs");

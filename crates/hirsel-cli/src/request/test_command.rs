@@ -76,6 +76,8 @@ impl Request<'_> {
                     fail_fast,
                     list: test_list,
                     outputs,
+                    debug: test_debug,
+                    tape: test_tape,
                     repro,
                 },
             test_coverage,
@@ -177,7 +179,9 @@ impl Request<'_> {
                 corpus_requested: corpus_path.is_some(),
                 sim: test_sim,
                 replay: test_replay,
+                replay_tape: test_tape,
                 laws: test_laws,
+                debug: test_debug,
                 rerun: test_rerun,
                 coverage: test_coverage.then_some(coverage),
                 jobs: test_jobs.map_or_else(hirsel_test_runner::test_run::affinity_jobs, Ok)?,
@@ -234,6 +238,10 @@ pub(super) struct Schedule {
     pub list: bool,
     /// `--test-outputs`: the directory each reported run's streams are written under.
     pub outputs: Option<PathBuf>,
+    /// `--debug`: keep each failing determined run's tape.
+    pub debug: bool,
+    /// `--replay --tape TAPE`: replay this tape instead of recording one.
+    pub tape: Option<PathBuf>,
     pub repro: Repro,
 }
 
@@ -384,7 +392,6 @@ pub(super) fn rounds(
     test_seed: Option<u64>,
     test_seeds: Option<u64>,
     seed_base: Option<u64>,
-    test_replay: bool,
 ) -> Result<(bool, u64), Box<dyn std::error::Error>> {
     let test_sim = test_sim || test_seed.is_some();
     if !test_sim && test_seeds.is_some() {
@@ -399,9 +406,6 @@ pub(super) fn rounds(
     let seed_base = seed_base.unwrap_or(0);
     if seed_base.checked_add(test_seeds.unwrap_or(1) - 1).is_none() {
         return Err("--seed-base and --seeds run past the last u64 seed".into());
-    }
-    if test_sim && test_replay {
-        return Err("choose one of --sim and --replay".into());
     }
     Ok((test_sim, seed_base))
 }

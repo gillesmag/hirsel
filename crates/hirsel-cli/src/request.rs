@@ -78,6 +78,7 @@ fn run_compiler_request(
     let native_command = recipe_command || command == "run" || replay_command || test_command;
     let mut run_args = invocation.arguments;
     let flags = CompilerFlags::read(invocation.options, command)?;
+    let test_recording = flags.test_replay || flags.test_laws || flags.test_schedule.debug;
     output::validate_target_and_flags(command, module::admitted_kind(output_kind), &flags)?;
     let CompilerFlags {
         compiler_args,
@@ -145,8 +146,7 @@ fn run_compiler_request(
     let diagnostic_paths = DiagnosticPaths::from_env(json)?;
     use hirsel_core_driver::installation::Flavour;
     let test_coverage = coverage.on();
-    let (test_sim, seed_base) =
-        test_command::rounds(test_sim, test_seed, test_seeds, seed_base, test_replay)?;
+    let (test_sim, seed_base) = test_command::rounds(test_sim, test_seed, test_seeds, seed_base)?;
     let archive = dir.as_deref().filter(|path| {
         inspection.is_some() && path.extension().is_some_and(|ext| ext == "hpkg") && !path.is_dir()
     });
@@ -287,8 +287,7 @@ fn run_compiler_request(
     let needs_recording = recording_build.unwrap_or(false)
         || record_path.is_some()
         || replay_command
-        || test_replay
-        || test_laws;
+        || test_recording;
     let compiler = hirsel_compiler_id::IDENTITY;
     let stored_recipe = if let Some(root) = recipe_root {
         if dir.is_some()

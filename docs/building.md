@@ -328,7 +328,10 @@ A failing row names the outcome (`returned an error, exit status N`, `failed`,
 the lines below it repeat the test's stdout and give a `repro:` command that reruns
 that test alone at its seed with the same settings. `--failed` reruns what failed last
 time and `--list` prints the selection without running it
-([selection and scheduling](spec/cli.md#test-selection-and-scheduling)).
+([selection and scheduling](spec/cli.md#test-selection-and-scheduling)). `--debug` runs
+the tests on the recording build and keeps the tape of each failing determined test under
+the test cache, with a `replay:` and a `debug:` command below its `repro:` line
+([test debugging](spec/cli.md#test-debugging)).
 Each row says `cached` or `executed`. See [test rounds and explanation](spec/cli.md#test-rounds-and-explanation)
 for pass lookup, forced execution and seed options. Use `-j N` to run tests in parallel.
 

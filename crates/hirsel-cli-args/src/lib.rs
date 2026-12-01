@@ -391,7 +391,7 @@ commands! {
         [TapeExport] Tape(TapeOption), One: IncludeCredentials, TapeOut, Json, HELP;
     "test", "test [package-dir] [options]", "Run each discovered @test in an independent process. When hirsel.hcfg declares tests, set limit, dirs and grants there.";
         Compiler(CompilerOption), One: Setting as Repeatable,
-            PackageStore, Locked, Frozen, Replay, ExpectVerdict, Laws, HELP,
+            PackageStore, Locked, Frozen, Replay, Tape, ExpectVerdict, Laws, TestDebug, HELP,
             Resident, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Filter, TestExact as Repeatable, Entry as Repeatable, TestJobs,
             LinkOnly, TestTimeout, Rerun, TestFailed, FailFast, ListTests, TestCache, TestOutputs, ExplainTests, TestSince, PropertyCorpus, Sim, SimSeeds, SimSeed, Release,
             DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Emulator, Sysroot, Output,

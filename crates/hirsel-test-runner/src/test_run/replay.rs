@@ -83,17 +83,46 @@ impl TestProduct<'_> {
         if record_stderr.contains("record: truncated at ") {
             return Err(NativeStop::Entry(record_stderr.trim().to_owned()));
         }
-        let mut replay_options = recording.options.clone();
+        let spec =
+            self.replay_launch(test, &recording.options, &recording.tape, runner, timeout)?;
+        Ok(Err((spec, record)))
+    }
+
+    /// `--replay --tape TAPE`: the replay build's launch, reading a tape an
+    /// earlier recording run of `test` wrote (`--debug` keeps them).
+    pub(super) fn replay_kept(
+        &self,
+        test: &DefPath,
+        options: &NativeOptions,
+        tape: &std::path::Path,
+        runner: &Runner,
+        timeout: Option<Duration>,
+    ) -> Result<LaunchSpec, NativeStop> {
+        let mut record_options = self.granted(test, options);
+        record_options.recording = true;
+        record_options.replay = None;
+        self.replay_launch(test, &record_options, tape, runner, timeout)
+    }
+
+    /// The replay build of the recording build `record_options`, reading `tape`.
+    fn replay_launch(
+        &self,
+        test: &DefPath,
+        record_options: &NativeOptions,
+        tape: &std::path::Path,
+        runner: &Runner,
+        timeout: Option<Duration>,
+    ) -> Result<LaunchSpec, NativeStop> {
+        let mut replay_options = record_options.clone();
         replay_options.apply_grants(&hirsel_pkg::package_dir::Grants::default());
         // A recorded test reaches only contained code (FFI-8), whose
         // Foreign[I] grant is a marker the tape does not carry (FFI-14).
         replay_options
             .foreign_grants
-            .clone_from(&recording.options.foreign_grants);
+            .clone_from(&record_options.foreign_grants);
         replay_options.output = replay_options.output.with_extension("replay");
         replay_options.replay = Some(hirsel_core_driver::ReplayPlan {
-            path: recording
-                .tape
+            path: tape
                 .to_str()
                 .ok_or_else(|| NativeStop::Entry("tape path is not UTF-8".into()))?
                 .to_owned(),
@@ -107,9 +136,12 @@ impl TestProduct<'_> {
             pass: None,
             foreign: false,
         };
-        // The caller keeps `recording`, and so the tape, until the replay ran.
-        let spec = LaunchSpec::new(&replay, Default::default(), observe, timeout);
-        Ok(Err((spec, record)))
+        Ok(LaunchSpec::new(
+            &replay,
+            Default::default(),
+            observe,
+            timeout,
+        ))
     }
 }
 

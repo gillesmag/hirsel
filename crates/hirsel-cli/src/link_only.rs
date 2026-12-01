@@ -11,6 +11,7 @@ pub(crate) fn requested(invocation: &Request<Opt>) -> io::Result<bool> {
     for option in &invocation.options {
         let conflict = match option {
             Opt::Laws => "Laws",
+            Opt::TestDebug => "TestDebug",
             Opt::Coverage => "Coverage",
             Opt::CoverageOut(_) => "CoverageOut",
             Opt::CoverageBase(_) => "CoverageBase",

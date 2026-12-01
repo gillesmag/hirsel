@@ -1,11 +1,12 @@
 //! A failed test's `failure {kind, site, detail}` and its reproduction command
 //! (`docs/spec/cli.md`, "Test failures"). The run's stderr lines are PROG-3's
 //! outcome table; this reads them back into fields.
-use super::TestOutcome;
+use super::{Source, TestOutcome};
 use hirsel_core_driver::NativeStop;
 use hirsel_core_ids::DefPath;
 use serde_json::{Value, json};
 use std::os::unix::process::ExitStatusExt;
+use std::path::Path;
 
 /// FAIL-2's closed list of primary causes.
 const CAUSES: [&str; 9] = [
@@ -252,6 +253,34 @@ impl Repro {
     }
 }
 
+impl Repro {
+    /// `--debug`: the repro line that replays the run's kept tape instead of
+    /// recording a new one.
+    pub fn replay(&self, test: &DefPath, seed: Option<u64>, tape: &Path) -> String {
+        let mut settings: Vec<String> = self
+            .settings
+            .iter()
+            .filter(|word| *word != "--debug")
+            .cloned()
+            .collect();
+        settings.extend([
+            "--replay".into(),
+            "--tape".into(),
+            tape.display().to_string(),
+        ]);
+        Self {
+            dir: self.dir.clone(),
+            settings,
+        }
+        .line(test, seed)
+    }
+
+    /// `--debug`: the command that opens a kept tape in the debugger.
+    pub fn debug(tape: &Path) -> String {
+        format!("hirsel debug {}", quote(&tape.to_string_lossy()))
+    }
+}
+
 /// A POSIX shell word that reads back as `word`.
 fn quote(word: &str) -> String {
     let plain = !word.is_empty()
@@ -262,5 +291,35 @@ fn quote(word: &str) -> String {
         word.to_owned()
     } else {
         format!("'{}'", word.replace('\'', r"'\''"))
+    }
+}
+
+/// A run's counts by row result.
+#[derive(Default, serde::Serialize)]
+pub struct Summary {
+    pub passed: usize,
+    pub failed: usize,
+    pub timed_out: usize,
+    pub cached: usize,
+    pub not_run: usize,
+}
+
+impl Summary {
+    pub(super) fn from_rows(rows: &[serde_json::Value]) -> Self {
+        let mut summary = Self::default();
+        for row in rows {
+            if row["not_run"] == true {
+                summary.not_run += 1;
+            } else if row["timed_out"] == true {
+                summary.timed_out += 1;
+            } else if row["passed"] == false {
+                summary.failed += 1;
+            } else if row["source"] == Source::Cached.as_str() {
+                summary.cached += 1;
+            } else {
+                summary.passed += 1;
+            }
+        }
+        summary
     }
 }

@@ -31,9 +31,9 @@ impl TestPlan {
         prepare: &Prepare,
         leaves: &mut HashSet<Arc<TestLeaf>>,
     ) -> Self {
-        let laws = prepare.laws.then_some(prepare.plain_runtime.as_deref());
+        let recorded = (prepare.laws || prepare.debug).then_some(prepare.plain_runtime.as_deref());
         let checked =
-            match super::TestProduct(product).checked_test_launch(&test, options, laws, true) {
+            match super::TestProduct(product).checked_test_launch(&test, options, recorded, true) {
                 Ok(checked) => checked,
                 Err(stop) => return Self::refused(test, stop.to_string()),
             };
@@ -43,6 +43,7 @@ impl TestPlan {
             &test,
             &prepare.runner,
             prepare.laws,
+            recorded.is_some(),
             Some(leaves),
             prepare.timeout,
         );

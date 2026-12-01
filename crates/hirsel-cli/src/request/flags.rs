@@ -153,6 +153,7 @@ impl CompilerFlags {
                 }
                 Opt::Replay => flags.test_replay = true,
                 Opt::Laws => flags.test_laws = true,
+                Opt::TestDebug => flags.test_schedule.debug = true,
                 Opt::Rerun => flags.test_rerun = true,
                 Opt::TestFailed => flags.test_schedule.failed = true,
                 Opt::FailFast => flags.test_schedule.fail_fast = true,
@@ -305,6 +306,20 @@ impl CompilerFlags {
         }
         if flags.test_since.is_some() && !flags.test_explain {
             return Err("test: --since requires --explain".into());
+        }
+        if command == "test" {
+            flags.test_schedule.tape = flags.replay_tape.take().map(PathBuf::from);
+            if flags.test_schedule.tape.is_some() && !flags.test_replay {
+                return Err("test: --tape requires --replay".into());
+            }
+            // A kept tape replays the run of one seed; a recording replay records unseeded.
+            let seeded = flags.test_seed.is_some() && flags.test_schedule.tape.is_some();
+            if flags.test_replay && (flags.test_sim || flags.test_seed.is_some()) && !seeded {
+                return Err("choose one of --sim and --replay".into());
+            }
+        }
+        if flags.test_schedule.debug && (flags.test_replay || flags.corpus_path.is_some()) {
+            return Err("test: --debug refuses --replay and --property-corpus".into());
         }
         if flags.test_filter.is_some() && !flags.test_exact.is_empty() {
             return Err("test: --filter and --exact cannot be combined".into());

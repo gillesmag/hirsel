@@ -66,6 +66,7 @@ impl Ran {
             laws: self.laws,
             coverage: self.coverage,
             recorded: self.recorded,
+            tape: None,
         }
     }
 }
