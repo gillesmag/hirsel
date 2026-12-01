@@ -61,9 +61,13 @@ impl SpawnLayout {
 /// addresses, so the Unit holds no stack while its run waits (PACK-18).
 pub(crate) struct Helper {
     run: tasks::RootRun,
-    homes: tasks::RootHomes<JoinTerms>,
+    homes: tasks::RootHomes<HelperLayout>,
     tape: TapeHelper,
 }
+
+/// A running helper's homes keep only the layout its siblings share. Its
+/// join resources wait in the Unit's spill until END rejoins them.
+struct HelperLayout(Arc<SpawnLayout>);
 
 /// A spawn can borrow code from its bridge and from the code word in its input.
 type EntryPins = [Option<crate::code::CodePin>; 2];
@@ -197,7 +201,23 @@ impl Drop for HelperRecord {
     fn drop(&mut self) {
         // SAFETY: this is the only typed owner. Dropping in place retires the
         // directory and grants while publishers retain only the inbox prefix.
-        unsafe { std::mem::ManuallyDrop::drop(&mut *self.0.0.get()) };
+        // An abandoned run's spill keeps the old field order: operations
+        // before the root frame and homes, code pins and grants after them.
+        unsafe {
+            let slot: *mut HelperAllocation = self.0.0.get().cast();
+            std::ptr::drop_in_place(&raw mut (*slot).abi);
+            let mut spill = self
+                .0
+                .header()
+                .installed_extensions()
+                .map(|extensions| std::mem::take(&mut *extensions.spill.get()))
+                .unwrap_or_default();
+            drop(spill.take_operations());
+            std::ptr::drop_in_place(&raw mut (*slot).state);
+            drop(spill);
+            std::ptr::drop_in_place(&raw mut (*slot).language);
+            std::ptr::drop_in_place(&raw mut (*slot).directory);
+        }
     }
 }
 
@@ -325,11 +345,13 @@ impl HelperJob {
                 .ctx
                 .scheduler_waiter()
         };
+        let unit: *const crate::units::Unit = &raw const **record.0.header();
         let (helper, mut bindings) = record.mount();
         // SAFETY: only the worker that claimed this Unit reaches its dispatcher.
         let turn = unsafe {
             if heap.is_some() {
                 helper.run.turn::<true>(
+                    &*unit,
                     &raw mut context,
                     &helper.homes,
                     &mut bindings,
@@ -338,6 +360,7 @@ impl HelperJob {
                 )
             } else {
                 helper.run.turn::<false>(
+                    &*unit,
                     &raw mut context,
                     &helper.homes,
                     &mut bindings,
@@ -411,9 +434,10 @@ fn helper_begin(
             resources.grant = grant;
             resources.pins = pins;
         }
-        let mut homes = match tasks::RootHomes::allocate(terms) {
+        let JoinTerms { layout, resources } = terms;
+        let mut homes = match tasks::RootHomes::allocate(HelperLayout(layout)) {
             Ok(homes) => homes,
-            Err((stop, _terms)) => {
+            Err((stop, _layout)) => {
                 crate::run_stop::record(stop);
                 record.0.abi.files.close(&mut context);
                 return None;
@@ -469,6 +493,9 @@ fn helper_begin(
         let member = bindings.member.take().expect("launched helper member");
         drop(bindings);
         registration.hand_over(&mut lu.ctx, member);
+        if resources.is_some() {
+            (*record.0.header().extensions().spill.get()).resources = resources;
+        }
         *record.state() = HelperState::Running(Helper { run, homes, tape });
         Some((record, context, Some(first)))
     }
@@ -487,9 +514,14 @@ fn helper_end(
         // FAIL-17: the root task's stack is gone; code the run's teardown runs
         // on this context, on another stack, is refused nothing.
         drop(run);
+        let resources = record
+            .0
+            .header()
+            .installed_extensions()
+            .and_then(|extensions| (*extensions.spill.get()).resources.take());
         let lu = (*record.0.language.get()).as_mut().unwrap();
         let _active_until_publication = lu.ctx.retire_scheduler();
-        let terms = homes.owner();
+        let layout = &homes.owner().0;
         context.stack_limit = 0;
         context.stack_floor = 0;
         let failed = match outcome {
@@ -518,13 +550,12 @@ fn helper_end(
             .collect();
         let payer = context.current.payer();
         let charges = crate::unit::files::hand_over(&record.0.abi.files, payer);
-        let residual = terms
-            .resources
+        let residual = resources
             .as_ref()
             .and_then(|r| r.grant.as_deref())
             .map_or(0, crate::steps::residual);
-        let rb = terms.layout.bytes;
-        let ro = &terms.layout.owners;
+        let rb = layout.bytes;
+        let ro = &layout.owners;
         let rl = live_rows(homes.result(), if failed == 0 { ro } else { &[] });
         // The END writes each socket in the result as it leaves: detached first.
         let sockets = if failed == 0 {
@@ -590,7 +621,10 @@ fn helper_end(
             return;
         }
         // SAFETY: the parent keeps its join slot until this end is taken.
-        let mut terms = homes.into_owner();
+        let mut terms = JoinTerms {
+            layout: homes.into_owner().0,
+            resources,
+        };
         // The parent may take END immediately. The publisher pins the entry
         // until publication returns, even when the join runs on another worker.
         let _entry_pins = terms.resources.as_mut().map(|r| {
@@ -602,6 +636,17 @@ fn helper_end(
             terms,
             value: ret,
         }));
+    }
+}
+
+// SAFETY: the helper pins the immutable layout shared by its siblings.
+unsafe impl tasks::HomeLayout for HelperLayout {
+    fn shape(&self) -> &tasks::RootShape {
+        &self.0.homes
+    }
+
+    fn resume_target(&self) -> Option<&std::sync::OnceLock<tasks::ResumeTarget>> {
+        Some(&self.0.resume)
     }
 }
 

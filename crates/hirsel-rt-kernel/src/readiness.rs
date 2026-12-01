@@ -294,11 +294,18 @@ pub fn unregister(waiter: &Readies) {
     unregister_port(&waiter.0);
 }
 
+/// A port holds at most one registration: each register pairs with one
+/// unregister. Its pin drops after the lock.
+#[inline(never)]
 fn unregister_port(port: &crate::unit::ledger::Port) {
-    WAITERS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .retain(|r| !std::ptr::eq(&*r.waiter.0, port));
+    let mut waiters = WAITERS.lock().unwrap_or_else(|e| e.into_inner());
+    let removed = waiters
+        .iter()
+        .position(|r| std::ptr::eq(&*r.waiter.0, port))
+        .map(|index| waiters.swap_remove(index));
+    debug_assert!(!waiters.iter().any(|r| std::ptr::eq(&*r.waiter.0, port)));
+    drop(waiters);
+    drop(removed);
 }
 impl SchedulerWake {
     /// After a ready is published: a quiet member is active again.

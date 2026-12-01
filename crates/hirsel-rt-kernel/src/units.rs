@@ -192,6 +192,9 @@ pub struct UnitExtensions {
     pub arrivals: Mutex<SocketArrivals>,
     pending: AtomicBool,
     timer_slot: AtomicU32,
+    /// What a helper's run keeps between turns only while it has it.
+    /// Only the Unit's claim owner touches it.
+    pub(crate) spill: UnsafeCell<crate::tasks::root_run::RunSpill>,
     /// A host body, suspended stack or test turns its dispatch left, whose
     /// kind is in the port's wake. Only the claim owner touches it.
     parked: std::sync::atomic::AtomicUsize,
@@ -204,6 +207,7 @@ impl Default for UnitExtensions {
             arrivals: Mutex::new(SocketArrivals::default()),
             pending: AtomicBool::new(false),
             timer_slot: AtomicU32::new(NONE),
+            spill: UnsafeCell::default(),
             parked: std::sync::atomic::AtomicUsize::new(0),
         }
     }
@@ -248,7 +252,7 @@ impl Unit {
         let kept = wake.kept().unwrap_or_else(|| wake.keep());
         kept.unit().unwrap_or_else(|| kept.install_unit())
     }
-    fn installed_extensions(&self) -> Option<&UnitExtensions> {
+    pub(crate) fn installed_extensions(&self) -> Option<&UnitExtensions> {
         self.wake().kept()?.unit()
     }
     /// The caller owns this Unit's current dispatch or its unpublished claim.

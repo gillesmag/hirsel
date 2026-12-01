@@ -62,6 +62,7 @@ pub(crate) fn issue_after_port_wait() -> u8 {
     let homes = RootHomes::new(size_of::<Input>(), 0).unwrap();
     let input = homes.input().cast::<Input>();
     let directory = std::pin::pin!(Continuations::default());
+    let spill = std::cell::UnsafeCell::new(hirsel_rt_kernel::tasks::root_run::RunSpill::default());
     // SAFETY: this worker owns both turns. The directory, input and context
     // remain live until the final turn has consumed the inbox and the operation.
     unsafe {
@@ -82,6 +83,7 @@ pub(crate) fn issue_after_port_wait() -> u8 {
         .unwrap();
         assert!(matches!(
             run.turn::<true>(
+                &spill,
                 &mut context,
                 &homes,
                 &mut bindings,
@@ -98,6 +100,7 @@ pub(crate) fn issue_after_port_wait() -> u8 {
         );
         UnitCtx::unfunded().drop_client(ClientH::take((*input).client));
         let Turn::Done(result) = run.turn::<true>(
+            &spill,
             &mut context,
             &homes,
             &mut bindings,

@@ -666,7 +666,7 @@ struct JoinTerms {
 }
 
 #[derive(Default)]
-struct HelperResources {
+pub(crate) struct HelperResources {
     donor: Option<(Arc<crate::steps::Account>, u64)>,
     grant: Option<Arc<crate::steps::Account>>,
     pins: [Option<crate::code::CodePin>; 2],

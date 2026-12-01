@@ -9,8 +9,53 @@ use state::RunOperations;
 
 /// The root owns its storage and wait identity across worker turns.
 pub struct RootRun {
-    operations: Option<Box<RunOperations>>,
     root: Option<ParkedRoot>,
+}
+
+/// What a parked helper run keeps only while it has it: live operations,
+/// parked extensions and join resources. They wait in the Unit's claim-only
+/// extensions, so the helper record keeps no pointer for any of them.
+#[derive(Default)]
+pub struct RunSpill {
+    operations: Option<Box<RunOperations>>,
+    parked: Option<Box<parked::Extensions>>,
+    pub(crate) resources: Option<Box<crate::units_lang::HelperResources>>,
+}
+
+impl RunSpill {
+    /// An abandoned run drops its operations before its root frame.
+    pub(crate) fn take_operations(&mut self) -> Option<impl Sized> {
+        self.operations.take()
+    }
+}
+
+/// Where a run keeps its spill between turns.
+pub trait SpillHome {
+    /// The spill, created only when `install` asks to store into it.
+    /// # Safety
+    /// The caller owns the run's sole scheduling turn.
+    #[allow(clippy::mut_from_ref)]
+    unsafe fn spill(&self, install: bool) -> Option<&mut RunSpill>;
+}
+
+impl SpillHome for crate::units::Unit {
+    unsafe fn spill(&self, install: bool) -> Option<&mut RunSpill> {
+        let extensions = if install {
+            Some(self.extensions())
+        } else {
+            self.installed_extensions()
+        };
+        // SAFETY: only the claim owner touches the spill.
+        extensions.map(|extensions| unsafe { &mut *extensions.spill.get() })
+    }
+}
+
+/// A run with no Unit keeps its spill in the caller's cell.
+impl SpillHome for std::cell::UnsafeCell<RunSpill> {
+    unsafe fn spill(&self, _: bool) -> Option<&mut RunSpill> {
+        // SAFETY: the caller owns the turn, so no other borrow exists.
+        Some(unsafe { &mut *self.get() })
+    }
 }
 
 /// Mount-only references. A standalone root keeps its membership and any
@@ -118,6 +163,7 @@ pub(crate) unsafe fn cancel_root(directory: Option<&Continuations>) {
 pub struct FirstTurn {
     body: Body,
     stack: Stack,
+    operations: Option<Box<RunOperations>>,
 }
 
 /// Only these fields of a root descriptor survive a stack-free park. Local
@@ -219,14 +265,12 @@ impl RootRun {
         let (operations, registered, root_stack) =
             unsafe { open_root(bindings, context, provider, group)? };
         Ok((
-            Self {
-                operations: operations.store(None),
-                root: None,
-            },
+            Self { root: None },
             registered,
             FirstTurn {
                 body,
                 stack: root_stack,
+                operations: operations.store(None),
             },
         ))
     }
@@ -235,31 +279,37 @@ impl RootRun {
     /// stacks have returned or the run ends. A stackful park suspends this
     /// call with its storage intact.
     /// # Safety
-    /// The caller holds this run's sole scheduling turn.
+    /// The caller holds this run's sole scheduling turn, which owns `unit`'s spill.
     pub unsafe fn turn<const VACATE: bool>(
         &mut self,
+        unit: &impl SpillHome,
         context: *mut Context,
         homes: &RootHomes<impl HomeLayout>,
         bindings: &mut RootBindings<'_>,
         first: Option<FirstTurn>,
         readies: Readies,
     ) -> Turn<Result<u8, crate::run_stop::EndReason>> {
-        let (continuation, stack, extensions, resume) = match first {
+        let (continuation, stack, extensions, resume, mut operation_storage) = match first {
             Some(start) => (
                 RootContinuation::start(start.body),
                 Some(start.stack),
                 None,
                 Resume::Fresh,
+                start.operations,
             ),
             None => {
                 let waiting = self.root.take().expect("parked root");
                 let resume = waiting.resume;
-                let (root, extensions) = waiting.mount(homes.owner());
-                (root, None, extensions, resume)
+                // SAFETY: the caller owns the claim.
+                let spill = unsafe { unit.spill(false) };
+                let (parked, operations) = spill
+                    .map(|spill| (spill.parked.take(), spill.operations.take()))
+                    .unwrap_or_default();
+                let (root, extensions) = waiting.mount(homes.owner(), parked);
+                (root, None, extensions, resume, operations)
             }
         };
         let first = stack.is_some();
-        let mut operation_storage = self.operations.take();
         let operations = operation_storage
             .as_deref_mut()
             .map(std::mem::take)
@@ -273,7 +323,7 @@ impl RootRun {
                 worker,
                 continuation,
                 stack,
-                Some(self),
+                Some((self, unit)),
                 resume,
                 operation_storage,
                 extensions,
@@ -292,7 +342,7 @@ unsafe fn dispatch_root<const VACATE: bool>(
     mut worker: Scheduler,
     continuation: RootContinuation,
     stack: Option<Stack>,
-    mut parked: Option<&mut RootRun>,
+    mut parked: Option<(&mut RootRun, &impl SpillHome)>,
     mut resume: Resume,
     operation_storage: Option<Box<RunOperations>>,
     extensions: Option<Box<parked::Extensions>>,
@@ -382,7 +432,7 @@ unsafe fn dispatch_root<const VACATE: bool>(
                 // counts in the run view. Schedulers with cell or provider
                 // arms stay registered for quiescence and token delivery.
                 // Execution stop also wakes the Unit through its directory.
-                let state = parked.as_deref_mut().expect("vacating root");
+                let (state, unit) = parked.as_mut().expect("vacating root");
                 if matches!(turn, Turn::Parked(None))
                     && root.state == State::Waiting
                     && run.tasks.first_task() == pointer
@@ -398,7 +448,7 @@ unsafe fn dispatch_root<const VACATE: bool>(
                 }
                 root.running.context = ptr::null_mut();
                 debug_assert!(root.stack.is_none() && root.transfer.is_none() && !root.warm);
-                state.root = Some(ParkedRoot::park(
+                let (waiting, extensions) = ParkedRoot::park(
                     RootContinuation {
                         running: root.running,
                         #[cfg(feature = "record")]
@@ -413,7 +463,11 @@ unsafe fn dispatch_root<const VACATE: bool>(
                     resume,
                     homes.owner(),
                     extensions,
-                ));
+                );
+                state.root = Some(waiting);
+                if extensions.is_some() {
+                    unit.spill(true).expect("installed spill").parked = extensions;
+                }
                 Turn::Parked(deadline)
             }
             Turn::Parked(_) => unreachable!("parked a run that cannot vacate"),
@@ -442,8 +496,11 @@ unsafe fn dispatch_root<const VACATE: bool>(
         if VACATE && matches!(turn, Turn::Parked(_)) {
             debug_assert!(run.runnable.is_empty() && run.mounted == 0 && run.warm.is_null());
             run.tasks.children(|task| (*task).run = ptr::null_mut());
-            parked.expect("vacating root").operations =
-                RunOperations::park(worker, operation_storage);
+            let operations = RunOperations::park(worker, operation_storage);
+            if operations.is_some() {
+                let (_, unit) = parked.expect("vacating root");
+                unit.spill(true).expect("installed spill").operations = operations;
+            }
         }
         outcome
     }
@@ -513,7 +570,7 @@ pub unsafe fn run_root_scheduler(
             worker,
             RootContinuation::start(body),
             Some(stack),
-            None,
+            None::<(&mut RootRun, &crate::units::Unit)>,
             Resume::Fresh,
             None,
             None,

@@ -18,7 +18,6 @@ pub(super) struct ParkedRoot {
     group: Option<Group>,
     #[cfg(feature = "record")]
     channel_tape: ChannelTape,
-    extensions: Option<Box<Extensions>>,
 }
 
 #[derive(Default)]
@@ -37,7 +36,7 @@ impl ParkedRoot {
         resume: Resume,
         layout: &impl HomeLayout,
         spare: Option<Box<Extensions>>,
-    ) -> Self {
+    ) -> (Self, Option<Box<Extensions>>) {
         let (frame, pending_frame) = match root.frame.map(FrameRecord::into_idle_homes) {
             Some(Ok(homes)) => (Some(homes), None),
             Some(Err(frame)) => (None, Some(frame)),
@@ -76,7 +75,7 @@ impl ParkedRoot {
         });
         let running = root.running;
         debug_assert_eq!(running.id, 0);
-        Self {
+        let parked = Self {
             frame,
             resume,
             state: root.state,
@@ -91,16 +90,18 @@ impl ParkedRoot {
             group: running.group,
             #[cfg(feature = "record")]
             channel_tape: root.channel_tape,
-            extensions,
-        }
+        };
+        (parked, extensions)
     }
 
+    /// `extensions` are the ones park returned. The emptied box comes back
+    /// as the spare for the next park.
     pub(super) fn mount(
-        mut self,
+        self,
         layout: &impl HomeLayout,
+        mut extensions: Option<Box<Extensions>>,
     ) -> (RootContinuation, Option<Box<Extensions>>) {
-        let live = self
-            .extensions
+        let live = extensions
             .as_deref_mut()
             .map(std::mem::take)
             .unwrap_or_default();
@@ -142,7 +143,7 @@ impl ParkedRoot {
                 moved,
                 code_pins: live.pins,
             },
-            self.extensions,
+            extensions,
         )
     }
 }
@@ -182,8 +183,8 @@ mod tests {
             root.moved = code.map_or(Moved::Spawned, |code| Moved::Consumed { code });
             ParkedRoot::park(root, Resume::Port, &layout, None)
         });
-        for ((body, code), parked) in targets.into_iter().zip(parked).rev() {
-            let (root, _) = parked.mount(&layout);
+        for ((body, code), (parked, extensions)) in targets.into_iter().zip(parked).rev() {
+            let (root, _) = parked.mount(&layout, extensions);
             assert!(std::ptr::fn_addr_eq(root.body, body));
             let restored = match root.moved {
                 Moved::Spawned => None,

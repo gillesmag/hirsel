@@ -17,6 +17,8 @@ fn root_descriptor_is_bound_only_while_its_worker_owns_the_turn() {
     // SAFETY: the context and result stay live through the final turn.
     unsafe {
         let directory = std::pin::pin!(Continuations::default());
+        let spill =
+            std::cell::UnsafeCell::new(hirsel_rt_kernel::tasks::root_run::RunSpill::default());
         let homes = RootHomes::new(0, size_of::<usize>()).unwrap();
         let mut bindings = RootBindings::new(directory.as_ref(), None);
         let (mut run, registration, first) = RootRun::begin(
@@ -30,6 +32,7 @@ fn root_descriptor_is_bound_only_while_its_worker_owns_the_turn() {
         assert_eq!(context.events, 0, "an unclaimed run has no mounted Task");
         assert!(matches!(
             run.turn::<false>(
+                &spill,
                 &raw mut context,
                 &homes,
                 &mut bindings,
