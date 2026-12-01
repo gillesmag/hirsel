@@ -271,7 +271,11 @@ fn u5_replays_at_another_worker_count() {
             for (_, frames) in &frames {
                 assert_eq!(
                     frames.first(),
-                    Some(&hirsel_tape_format::Frame::Turn { gap: 0, task: 0 }),
+                    Some(&hirsel_tape_format::Frame::Turn {
+                        gap: 0,
+                        task: 0,
+                        slice: false
+                    }),
                     "{at}"
                 );
             }

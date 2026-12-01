@@ -702,6 +702,10 @@ pub unsafe extern "C" fn hirsel_core_step_out(context: *mut Context, site: u64) 
             ctx.step_slice_tail = SLICE;
             crate::tasks::before_commit();
             crate::tasks::event(hirsel_core_layout::event::STEP_SLICE, 0, SLICE);
+            #[cfg(feature = "record")]
+            if let Some(group) = crate::tasks::provider_group() {
+                group.slice();
+            }
             // SAFETY: the window is flushed at the switch; no borrow spans it.
             unsafe { crate::tasks::step_checkpoint() };
             continue;

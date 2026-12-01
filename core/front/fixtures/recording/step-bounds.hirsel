@@ -1,0 +1,142 @@
+// Native oracle (record/replay.rs, step_bounds_replay_across_engines): every
+// place a step bound decides something a frame can see. Two tasks run past
+// several slice ends and write between them; one is stopped by its bound, so
+// the number of its writes is its build's step count. A parent bound then
+// refuses nested reservations and stops, with a write at each refusal.
+type Work: send {
+    out: Stdout,
+    label: u64,
+    rounds: u64
+}
+
+fn mix(x: u64) -> u64 { (x % 1000003u64) * 31u64 + 7u64 }
+
+fn mark(out: Stdout, label: u64) waits {
+    let mut s = string.new()
+    string.push_u64(mut s, label)
+    result.unwrap(stdout.write(out, s))
+}
+
+// Counted loops with no event inside: the shapes a build versions and batches.
+fn pure(n: u64) -> u64 {
+    let mut acc: u64 = 0
+    for i in 0u64..n {
+        acc = (acc + i) % 1000003u64
+    }
+    let mut j: u64 = 0
+    while j < n {
+        let mut k: u64 = 0
+        while k < 3u64 { acc = mix(acc) % 1000003u64; k += 1 }
+        j += 2
+    }
+    acc
+}
+
+fn depth(n: u64) -> u64 { if n == 0u64 { 0u64 } else { 1u64 + depth(n - 1u64) } }
+
+fn filled(n: u64) -> u64 {
+    let mut xs: List[u64] = list.with_capacity(n)
+    list.fill(mut xs, n, 0u64)
+    let mut ys: List[u64] = list.with_capacity(n)
+    list.append(mut ys, xs)
+    if xs == ys { list.len(ys) } else { 0u64 }
+}
+
+// Children that share the spawner's bound: their steps exhaust it together.
+fn sharer(take work: Work) -> u64 waits {
+    let Work(out: out, label: label, rounds: rounds) = take work
+    let mut i: u64 = 0
+    let mut acc: u64 = 0
+    while i < rounds {
+        acc = (acc + pure(40u64) + depth(5u64) + filled(64u64)) % 1000003u64
+        if i % 512u64 == 0u64 { mark(out, label) }
+        i += 1
+    }
+    acc
+}
+
+fn shared(tasks: Tasks, out: Stdout) -> u64 waits {
+    let ran = bound steps 900000 {
+        let one = task.spawn(tasks, bytes 262144, Work(out, label: 5u64, rounds: 100000u64), sharer)
+        let two = task.spawn(tasks, bytes 262144, Work(out, label: 6u64, rounds: 100000u64), sharer)
+        let a = match task.join(take one) { Ok(v) => v, Error(_) => 1u64 }
+        let b = match task.join(take two) { Ok(v) => v, Error(_) => 2u64 }
+        a + b
+    }
+    match ran { Ok(v) => v, Error(e) => e.steps }
+}
+
+fn worker(take work: Work) -> u64 waits {
+    let Work(out: out, label: label, rounds: rounds) = take work
+    let ran = bound steps 400000 {
+        let mut i: u64 = 0
+        let mut acc: u64 = 0
+        while i < rounds {
+            acc = mix(acc) + pure(i % 7u64)
+            let mut xs: List[u64] = list.with_capacity(4)
+            list.push(mut xs, acc)
+            let ys: List[u64] = clone(xs)
+            if list.len(ys) == 1u64 && i % 4096u64 == 0u64 { mark(out, label) }
+            i += 1
+        }
+        acc
+    }
+    match ran { Ok(v) => v % 7u64, Error(e) => e.steps }
+}
+
+fn nested(out: Stdout) -> u64 waits {
+    let ran = bound steps 1000 {
+        let mut i: u64 = 0
+        let mut refused: u64 = 0
+        while i < 2000u64 {
+            let inner = bound steps 100 { mix(i) }
+            match inner {
+                Ok(_) => (),
+                Error(_) => {
+                    refused += 1
+                    mark(out, 9u64)
+                },
+            }
+            i += 1
+        }
+        refused
+    }
+    match ran { Ok(v) => v, Error(e) => e.steps }
+}
+
+pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
+    let one = task.spawn(tasks, bytes 262144, Work(out, label: 1u64, rounds: 200000u64), worker)
+    let two = task.spawn(tasks, bytes 262144, Work(out, label: 2u64, rounds: 50000u64), worker)
+    let a = match task.join(take one) {
+        Ok(v) => v,
+        Error(Failed(causes)) => {
+            for cause in causes {
+                match cause.kind {
+                    Overflow => return Error(Exit(status: 20)),
+                    Bounds => return Error(Exit(status: 21)),
+                    Unwrap => return Error(Exit(status: 22)),
+                    Capacity(_) => return Error(Exit(status: 23)),
+                    OutOfTime => return Error(Exit(status: 24)),
+                    Stack => return Error(Exit(status: 25)),
+                    _ => return Error(Exit(status: 26)),
+                }
+            }
+            return Error(Exit(status: 27))
+        },
+        Error(Cancelled(_)) => return Error(Exit(status: 28)),
+    }
+    let b = result.unwrap(task.join(take two))
+    let c = nested(out)
+    let d = shared(tasks, out)
+    let mut s = string.new()
+    string.push(mut s, "|")
+    string.push_u64(mut s, a)
+    string.push(mut s, "|")
+    string.push_u64(mut s, b)
+    string.push(mut s, "|")
+    string.push_u64(mut s, c)
+    string.push(mut s, "|")
+    string.push_u64(mut s, d)
+    result.unwrap(stdout.write(out, s))
+    Ok(())
+}

@@ -396,6 +396,105 @@ fn recording_schedule_replays_across_engines() {
     );
 }
 
+/// A slice end, a step-bound stop and a refused reservation replay on another
+/// build (docs/recording.md, "Another build"): each engine and optimisation
+/// level records the same frames for a run under step bounds, slice-end
+/// `TURN`s included, and each tape seals on the other engine.
+#[test]
+#[ignore = "explicit native integration target"]
+fn step_bounds_replay_across_engines() {
+    use hirsel_tape_format::{Blocks, Decoder, END};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = tempfile::tempdir().unwrap();
+    let source = include_str!("../../../../core/front/fixtures/recording/step-bounds.hirsel");
+    let mut request = source_request(source, dir.path());
+    request.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(
+        product.accepted(),
+        "{:?} {:?}",
+        product.diagnostics,
+        product.incomplete
+    );
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let frames = |mut bytes: &[u8]| {
+        let (mut blocks, _) =
+            Blocks::open(|buffer| std::io::Read::read(&mut bytes, buffer)).unwrap();
+        let mut decoder = Decoder::default();
+        let mut frames = Vec::new();
+        while let Some((flags, payload)) = blocks
+            .next(|buffer| std::io::Read::read(&mut bytes, buffer))
+            .unwrap()
+        {
+            frames.extend(decoder.block(payload, flags & END != 0).unwrap());
+        }
+        frames
+    };
+    let mut recorded = Vec::new();
+    for (backend, optimize, replay_backend) in [
+        (Backend::Cranelift, false, Backend::Llvm),
+        (Backend::Llvm, false, Backend::Cranelift),
+        (Backend::Llvm, true, Backend::Cranelift),
+    ] {
+        let tape = dir.path().join(format!("{backend:?}-{optimize}.tape"));
+        let mut options = native_options(backend, dir.path());
+        options.optimize = optimize;
+        options.runtime = env_record_runtime();
+        options.cas = dir.path().join(format!("{backend:?}-{optimize}-record"));
+        options.output = dir
+            .path()
+            .join(format!("{backend:?}-{optimize}-record-program"));
+        options.recording = true;
+        options.grant_mask =
+            (1 << grant_kind("Tasks").unwrap()) | (1 << grant_kind("Stdout").unwrap());
+        let built = product.build(&entry, &options).unwrap();
+        let (code, printed, err) = tape_run(&built.executable, &[], Some(&tape));
+        assert_eq!(code, Some(0), "{backend:?} {optimize} record: {err}");
+
+        let sealed = std::fs::read(&tape).unwrap();
+        recorded.push((printed, frames(&sealed)));
+
+        let mut replay = native_options(replay_backend, dir.path());
+        replay.runtime = env_observe_runtime();
+        replay.cas = dir.path().join(format!("{backend:?}-{optimize}-replay"));
+        replay.output = dir
+            .path()
+            .join(format!("{backend:?}-{optimize}-replay-program"));
+        replay.recording = true;
+        replay.grant_mask = 0;
+        replay.replay = Some(ReplayPlan {
+            path: tape.to_str().unwrap().into(),
+            diagnose: false,
+        });
+        let built = product.build(&entry, &replay).unwrap();
+        let (status, stdout, stderr) = observed_tape_run(&built.executable, &[]);
+        assert_eq!(
+            status,
+            Some(0),
+            "{backend:?} {optimize} on {replay_backend:?}: {stderr}"
+        );
+        assert!(stdout.is_empty(), "{backend:?}: {stdout}");
+        assert!(
+            stderr.lines().any(|line| line == "replay: build differs"),
+            "{stderr}"
+        );
+    }
+    for other in &recorded[1..] {
+        assert_eq!(recorded[0].0, other.0, "what each build printed");
+        assert!(recorded[0].1 == other.1, "each build's frames");
+    }
+    let slices = recorded[0]
+        .1
+        .iter()
+        .filter(|frame| matches!(frame, hirsel_tape_format::Frame::Turn { slice: true, .. }))
+        .count();
+    assert!(slices >= 8, "the run must pass slice ends: {slices}");
+}
+
 #[test]
 fn run_tape_replays_process_stop() {
     use std::io::{BufRead, BufReader};

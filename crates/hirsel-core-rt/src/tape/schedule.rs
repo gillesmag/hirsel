@@ -178,12 +178,17 @@ impl Operations for Cell {
     fn dispatch(&self, group: Group) {
         self.with(group.generation, |live| {
             if live.mode == Mode::Record {
+                let slice = std::mem::take(&mut live.schedule.sliced);
                 live.write_input(Frame::Turn {
                     gap: 0,
                     task: group.task,
+                    slice,
                 });
             }
         });
+    }
+    fn slice(&self, group: Group) {
+        self.with(group.generation, |live| live.schedule.sliced = true);
     }
     fn replaying(&self, group: Group) -> bool {
         self.with(group.generation, |live| live.mode == Mode::Replay)
@@ -238,7 +243,10 @@ impl Operations for Cell {
     }
     fn consume_input(&self, group: Group) {
         self.with(group.generation, |live| {
-            live.replayer.as_mut().unwrap().next().unwrap();
+            let frame = live.replayer.as_mut().unwrap().next().unwrap();
+            if matches!(frame, Frame::Turn { .. }) {
+                live.schedule.sliced = false;
+            }
             live.schedule.last = live.schedule.events;
         });
     }
@@ -354,6 +362,10 @@ pub(super) struct Schedule {
     next_task: u64,
     chooser: u8,
     previous: Option<u64>,
+    /// The running task ended a slice since the last dispatch. A recording
+    /// writes it on the next `TURN`; a replay must arrive at that `TURN` the
+    /// same way.
+    sliced: bool,
 }
 impl Schedule {
     pub(super) fn chooser(&self) -> u8 {
@@ -366,6 +378,7 @@ impl Schedule {
             next_task: 1,
             chooser,
             previous: Some(0),
+            sliced: false,
         }
     }
 
@@ -408,7 +421,13 @@ impl Live {
         let (gap, turn) = match rep.peek() {
             Ok(frame) => match *frame {
                 Frame::Wait { gap, task } => (gap, Turn::Wait(task)),
-                Frame::Turn { gap, task } => (gap, Turn::Dispatch(task)),
+                Frame::Turn { gap, task, slice } => {
+                    if self.schedule.at(gap) && slice != self.schedule.sliced {
+                        self.schedule_fault(None);
+                        return Turn::Fifo;
+                    }
+                    (gap, Turn::Dispatch(task))
+                }
                 Frame::Grant { gap, .. } => (gap, Turn::Grant),
                 Frame::End { gap, ref ending } => {
                     let turn = if ending.kind == END_DEADLOCK {

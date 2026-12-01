@@ -27,7 +27,7 @@ impl std::fmt::Display for FrameEvidence<'_> {
             | Frame::Done { gap, task, .. }
             | Frame::Wake { gap, task, .. }
             | Frame::Observe { gap, task, .. }
-            | Frame::Turn { gap, task }
+            | Frame::Turn { gap, task, .. }
             | Frame::Cancel { gap, task }
             | Frame::Retired { gap, task, .. } => write!(f, "task={task} gap={gap}"),
             Frame::Op {

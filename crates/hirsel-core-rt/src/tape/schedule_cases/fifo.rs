@@ -265,7 +265,14 @@ fn fifo_completion_keeps_its_side_of_the_silent_checkpoint() {
         assert_eq!(received, want);
 
         let (header, mut frames) = super::frames(store.file());
-        assert_eq!(frames[0], Frame::Turn { task: 0, gap: 0 });
+        assert_eq!(
+            frames[0],
+            Frame::Turn {
+                task: 0,
+                gap: 0,
+                slice: false
+            }
+        );
         if early {
             let done = frames
                 .iter()

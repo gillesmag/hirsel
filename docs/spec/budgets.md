@@ -563,10 +563,13 @@ is core's plain record `{ steps: u64 }`. A loop limit
 - **Determinism.** A step bound is a fuel and termination bound. Which steps a run takes,
   where a bound stops it and where its slices end depend only on its build, its source and
   the values at its replay point, the scheduler's choices among them, so every run of one build stops at the same step
-  ([SEM-8](semantics.md#sem-8-determinism)). They are not the same across builds: an engine
-  or optimisation level may take fewer or more steps than the reference count, for example
-  by inlining a call or merging loop heads, so no program or test may rely on an exact count
-  across engines or optimisation levels. Every build takes at least one step for each
+  ([SEM-8](semantics.md#sem-8-determinism)). They are not the reference count and not the
+  same across toolchains: a toolchain may take fewer or more steps than the reference count,
+  for example by inlining a call or merging loop heads before its engines compile the code,
+  so no program or test may rely on an exact count. The builds one toolchain makes of one
+  code revision take the same steps on either engine and at every optimisation level: an
+  engine takes one step at each step instruction it is given and neither adds nor drops
+  one. Replay on another build relies on this ([recording](../recording.md#replay)). Every build takes at least one step for each
   iteration of a loop in user code and each call into user code that recursion reaches, and
   the extra steps of
   `secret.scram_sha256`, `argon2.id`, `secret.derive_argon2id`, the work steps,

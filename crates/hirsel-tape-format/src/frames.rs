@@ -126,12 +126,13 @@ impl Encoder {
                 self.task(out, start, *task);
                 out.push(*reason as u8);
             }
-            Frame::Cancel { gap, task } | Frame::Turn { gap, task } => {
-                out.push(if matches!(f, Frame::Turn { .. }) {
-                    F_TURN
-                } else {
-                    F_CANCEL | PUMP
-                });
+            Frame::Cancel { gap, task } => {
+                out.push(F_CANCEL | PUMP);
+                put_varint(out, *gap);
+                self.task(out, start, *task);
+            }
+            Frame::Turn { gap, task, slice } => {
+                out.push(if *slice { F_TURN | SLICE } else { F_TURN });
                 put_varint(out, *gap);
                 self.task(out, start, *task);
             }
@@ -384,7 +385,8 @@ impl Decoder {
                 kind,
                 F_DONE | F_WAKE | F_CANCEL | F_OBSERVE | F_RETIRED | F_TAKE
             );
-            if head & !(0x0f | T | PUMP) != 0
+            if head & !(0x0f | T | PUMP | SLICE) != 0
+                || head & SLICE != 0 && kind != F_TURN
                 || pump && !allows_pump
                 || !pump && matches!(kind, F_DONE | F_WAKE | F_CANCEL)
             {
@@ -445,6 +447,7 @@ impl Decoder {
                 F_TURN => Frame::Turn {
                     gap: c.varint()?,
                     task: self.task(head, &mut c)?,
+                    slice: head & SLICE != 0,
                 },
                 F_ISSUE => {
                     let task = self.task(head, &mut c)?;

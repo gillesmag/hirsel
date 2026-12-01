@@ -212,7 +212,10 @@ fn write_text(writer: &mut impl Write, record: Record) -> io::Result<()> {
                     writer,
                     "OBSERVE gap={gap} task={task} point={point:?} phase={phase:?}"
                 )?,
-                Frame::Turn { gap, task } => writeln!(writer, "TURN gap={gap} task={task}")?,
+                Frame::Turn { gap, task, slice } => {
+                    let slice = if slice { " slice" } else { "" };
+                    writeln!(writer, "TURN gap={gap} task={task}{slice}")?
+                }
                 Frame::Cancel { gap, task } => writeln!(writer, "CANCEL gap={gap} task={task}")?,
                 Frame::Choose { gap, index } => writeln!(writer, "CHOOSE gap={gap} index={index}")?,
                 Frame::Grant { gap, kind, args } => {

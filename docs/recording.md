@@ -289,22 +289,32 @@ whose header is damaged. The code revision covers the reachable checked code, no
 or the CPU's vector level, so admission accepts a recording on either engine and on any CPU
 the build supports. It exits 2 with `replay: refused: REASON`.
 
-**Another build.** Steps and slice ends are a build's own
-([determinism](spec/semantics.md#sem-8-determinism),
-[recording is outside the program](spec/capabilities.md#cap-9-recording-is-outside-the-program)):
-the same program may take a different number of steps on another engine or optimisation
-level, so its slices may end at other points and a step bound may stop it elsewhere. A
-recording build is the same build as the build without recording, and replay on that build
-is exact. Charges and stack use are a build's own as well: a build may charge less than
-another for the same value, and the activation at which stack space runs out differs between
-builds. A replay on another build of the same revision is admitted and is exact for a run
-that took no slice end and was stopped by no step bound, in which no admission was refused
+**Another build.** A build's steps follow from the CoreIR its backend compiles and from the
+shared work-step table ([MEM-30](spec/budgets.md#mem-30-step-bounds)): each `step`
+instruction of that CoreIR is one step, and neither native engine adds or drops one at any
+optimisation level. A toolchain compiles one CoreIR for a code revision and its build
+options, so its builds of that revision take the same steps
+([determinism](spec/semantics.md#sem-8-determinism)): their slices end at the same step, a
+step bound stops the same task at the same step, and the same `bound steps` and flow stage
+entries are refused. A recording build is the same build as the build without recording, and
+replay on that build is exact. Replay on another build the same toolchain made of the
+revision, on either engine and at any optimisation level, is exact for step bounds too: a
+tape recorded under step bounds is `Sealed` there, and that build records the tape's frames
+for the same inputs. A build made by another toolchain may compile other CoreIR and take
+other steps. Its replay ends `Diverged` where the counts first differ: `Diverged(Schedule)`
+at a `TURN` it reaches by a slice end the tape does not mark, or without one the tape marks
+([local scheduler order](#local-scheduler-order)).
+Charges and stack use are a build's own
+([recording is outside the program](spec/capabilities.md#cap-9-recording-is-outside-the-program)):
+a build may charge less than another for the same value, and the activation at which stack
+space runs out differs between builds. A replay on another build of the same revision is
+admitted and is exact for a run in which no admission was refused
 and no activation was refused for stack space, when the replaying build refuses none either.
 For any other run it may end
-`Diverged` where the two builds first differ: a scheduler choice made at a slice end,
-an `OutOfTime` at another point, or a `Capacity` or `Stack` refusal that one build raised and
-the other did not, is then not the one recorded. Such a difference starts at an instruction
-and is detected at the next frame that mismatches, or not at all when no later frame depends
+`Diverged` where the two builds first differ: a `Capacity` or `Stack` refusal that one build
+raised and the other did not is then not the one recorded. Such a difference starts at an
+instruction and is detected at the next frame that mismatches, or not at all when no later
+frame depends
 on it. A recording also holds
 its **build digest**: the hash of the compiler, the toolchain and runtime archive, the
 program's objects and their sources, the target, the engine, the optimisation level and the
@@ -552,7 +562,8 @@ source text.
   location and the instruction range where it is live, and a table marking the instruction
   that starts each source statement. It is outside the code revision and is in no image.
 - The debug bundle is one file, addressed by code revision, that holds the CoreIR, the debug
-  map and the source. `hirsel build` writes it beside the image, the registry publishes it
+  map and the source. Its CoreIR is the CoreIR the recording build's backend compiled, with
+  every `step` instruction that build runs. `hirsel build` writes it beside the image, the registry publishes it
   with the release, and `hirsel debug bundle` writes it from a checkout.
 - `hirsel debug` takes the bundle from the working tree when its revision is the tape's,
   from `--bundle PATH`, or from the registry by revision. With no match the verdict is
@@ -568,9 +579,11 @@ recorded run in this sense:
 2. **The unit's events are in the recorded order**
    ([CONC-10](spec/tasks.md#conc-10-event-order)), and every operation the unit
    issues is checked against its frame.
-3. **Where a slice end parked a task between two of its events, the instruction at which it
-   parked is the replay's and not the recording's.** No task can observe the difference, and
-   `K` counts the replay's order.
+3. **Each slice ends, and each step bound stops or refuses, where it did in the recorded
+   run.** The evaluator runs the bundle's CoreIR and takes one step at each `step` instruction
+   and the work steps of the shared table, so its count is the recording build's
+   ([another build](#replay)). It checks each slice end against the `TURN` slice bit, as
+   native replay does.
 
 A session computes an **exactness bound**, a moment, and prints it. Before the bound, 1 to 3
 hold. From the bound on, the session shows a replay that is not known to be the recorded run,
@@ -581,8 +594,7 @@ The bound is the earliest of:
 |---|---|
 | The replay ends `Diverged` | The last frame the replay matched. The interval from that frame to the verdict position contains the divergence. |
 | The evaluator raises `Capacity` for a refused admission or `Stack` for a refused activation | The moment it is raised. Charges and stack use are a build's own ([SEM-8](spec/semantics.md#sem-8-determinism)), so the recorded run may not have been refused there. |
-| The evaluator stops a task with `OutOfTime`, or refuses a reservation at a `bound steps` or flow stage entry | The moment it does. Steps are a build's own ([MEM-30](spec/budgets.md#mem-30-step-bounds)). |
-| A native fast-forward raised any of the three above before its hand-off | The last anchor at or before it. |
+| A native fast-forward raised either of the two above before its hand-off | The last anchor at or before it. |
 
 A replay that ends `Sealed` or `Truncated` and meets none of the other causes has no bound: all
 of it is exact. A `Truncated` crash tape opens at its last frame. A replay that ends `Damaged`
@@ -1041,9 +1053,9 @@ supplied from the stream:
 | `CLOSE` of a client or inbox | the ordinal and part, as for every dropped host handle | the outcome |
 
 A refused `spawn_unit` is no frame: its admissions are against the spawner's own limits,
-and replay recomputes them. The helper's step bound is not checked: it is half the spawner's
-remaining steps ([MEM-30](spec/budgets.md#mem-30-step-bounds)), which another build may count
-differently ([Another build](#replay)), and the helper's stream holds the bound it received.
+and replay recomputes them. The helper's step bound is half the spawner's remaining steps
+([MEM-30](spec/budgets.md#mem-30-step-bounds)). The helper's stream holds the bound it
+received, so a helper replays from its own entry without its spawner.
 
 ### Local scheduler order
 
@@ -1063,6 +1075,15 @@ against `TURN`. For the commit chooser, `TURN` names the runnable task to
 dispatch and `CHOOSE` checks the committer by its index among live tasks.
 The selected task must be eligible to spend its step account
 ([MEM-30](spec/budgets.md#mem-30-step-bounds)).
+
+A slice end is an event, so the gap of the `TURN` after it counts it, and that `TURN` has the
+slice bit. The bit tells "`g` events, then the task parked" from "`g - 1` events, then a slice
+end", which the gap alone does not. A replay counts its own steps and ends its own slices
+([another build](#replay)). It takes a `TURN` with the slice bit only when the task that ran
+ended a slice since the last `TURN`, and a `TURN` without the bit only when it did not.
+Otherwise the verdict is `Diverged(Schedule)` at that `TURN`. The tape names no site for a
+slice end, a step-bound stop or a refused reservation: the replaying build's count places
+each.
 
 The stream orders inputs where they first change the unit's state. At a pump,
 apply consecutive pump inputs in stream order at their event gap and take-point
@@ -1149,7 +1170,9 @@ A helper's grant is the step bound its entry holds. Its `END` and its owner's he
 no bound, and for `Deadlock`). The owner returns the residual from its own `TAKE` to the bound
 that granted it, at the join or the cleaning of the handle, so a replay of the owner alone
 needs no other stream. The owner checks the received residual and the helper checks
-its own recomputed residual at `END` under [replay verdicts](#replay-verdicts).
+its own recomputed residual at `END` under [replay verdicts](#replay-verdicts). Both checks
+hold on another build of the revision, whose steps are the recording build's
+([another build](#replay)).
 
 A send is an output, so its item is checked, not stored: 16 bytes or fewer literally,
 longer as a digest, as every sent buffer is. Whether a send is accepted at once, and whether
@@ -1281,7 +1304,7 @@ or a byte string with bytes left after its last field is `Corrupt`.
 The head is 20 bytes. The check covers the stream number, so a
 block moved between streams fails its check. Each stream's block 0 is its **header block**,
 with flags 0; its later blocks hold frames. The
-root's header block payload starts with the format word 20 (`u16`, `0x0014`) and holds the
+root's header block payload starts with the format word 21 (`u16`, `0x0015`) and holds the
 tape id every check uses. Replay checks the word at open and refuses any other value with
 `UnsupportedFormat`.
 
@@ -1503,7 +1526,9 @@ answers or phase 6 combinations are `Corrupt`.
 
 **`TURN` frames.** Kind 15 carries the event gap as a `varint`. A block's first
 task id or a changed id sets bit `0x10` and writes the task id as a `varint`
-after the gap. A repeated id takes no bytes.
+after the gap. A repeated id takes no bytes. Bit `0x20` is the **slice bit**: the task that
+ran before this selection gave up its turn at a slice end. The bit on any other kind is
+`Corrupt`.
 
 **Unit operations.** `UNIT_SPAWN`, `CONN_SEND`, `CONN_TRY_SEND` and `UNIT_CANCEL` are
 operation codes 164, 165, 166 and 167 of `ISSUE`, `DONE` and `OP`, in
@@ -1604,7 +1629,7 @@ Block 0 (stream 0, seq 0, flags 0, 75-byte payload), 103 bytes:
 00 00 00 00                stream 0
 00 00 00 00 00 00 00 00    seq 0
 4b 00 00 00                len 75
-14 00                      format version
+15 00                      format version
 01                         kind Run
 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f   tape id
 00                         identity: empty bytes
@@ -1615,7 +1640,7 @@ Block 0 (stream 0, seq 0, flags 0, 75-byte payload), 103 bytes:
 00                         chooser FIFO
 00                         arg: empty bytes
 00                         grants: empty bytes
-c6 fa f3 18 86 1d 1e e1    check
+22 c6 60 c5 1a 4f cd 52    check
 ```
 
 Block 1 (stream 0, seq 1, flags `END`, 27-byte payload), 55 bytes:
@@ -1754,7 +1779,8 @@ recording. It runs against a controlled provider that the run's configuration ch
 | **Serving image admission** | the launcher starts a recording image without a tape | In `supervision_laws`, request a fresh `Serving` start of a recording assembly without capture. Require refusal before child launch, naming the assembly and stating that a recording image serves only while recording. |
 | **The debugger replays what replay replays** (PLANNED) | the tape host answers an operation differently from the native replayer, so a session shows a run that did not happen | Add the evaluator as a replayer to the "Recording changes nothing" corpus and to the edited-program cases of "Divergence ends replay at its position". The oracle is the native replayer on the recording build: for a run in which neither engine refuses an admission or an activation and no step bound stops a task, the verdict and position are equal. For a run near its limit where only the evaluator refuses an admission, for one where both refuse with different `Capacity` values, and for one stopped by a step bound, the session's exactness bound is the moment of that failure and never later. |
 | **Any path to a moment is the same state** (PLANNED) | a checkpoint clone aliases or drops a page, a cursor or a task; a reverse step lands on the wrong hit; an expression changes state or consumes a frame | One property over random navigation sequences on the same corpus, comparing state digests against a straight replay from the unit's entry. Reverse moves are checked against the forward list of stops, last-write against a brute-force write log, and each expression against the digest and position before it. |
-| **A hand-off is invisible** (PLANNED) | a native exporter drops or mistranslates state, or ends a slice by its own count | "Start from the capture build's image at a random eligible `TURN`" is one more move in the navigation property. The oracle is evaluator replay from the unit's entry: equal images at the `TURN`, then the same verdict, position and later digests. One parity case walks every type and task object kind, enumerated from their definitions, through both image writers. |
+| **A slice end replays on another build** | an engine adds, drops or moves a step, so a slice ends or a bound stops elsewhere than on the recording build; or a replay takes a `TURN` after a park where the run ended a slice | In the tape replay harness, one fixture under step bounds: tasks that pass slice ends with writes between them, a task stopped by its bound, refused nested reservations with a write at each, and children sharing an account. Record it on Cranelift, on LLVM and on optimised LLVM: the three record equal frames and print the same, and each tape is `Sealed` on the other engine. In the shared-turns case, clear the slice bit of one `TURN`: `Diverged(Schedule)`. In the helper-residual case, both engines record the same grant and residual. The capture build and the evaluator join as replayers when they exist (PLANNED). |
+| **A hand-off is invisible** (PLANNED) | a native exporter drops or mistranslates state, or counts a step the recording build did not | "Start from the capture build's image at a random eligible `TURN`" is one more move in the navigation property. The oracle is evaluator replay from the unit's entry: equal images at the `TURN`, then the same verdict, position and later digests. One parity case walks every type and task object kind, enumerated from their definitions, through both image writers. |
 | **Nothing reaches serving** (PLANNED) | the debug map changes the code revision or an image, or capture code links into an ordinary or a recording build | Build one fixture before and after the change in one run. The ordinary image and the recording image are byte-equal across the two and the code revisions of the ordinary, recording and capture builds are equal. "Ordinary serving cost" does not move. |
 | **No secret, no plaintext in a session** (PLANNED) | a secret's bytes reach debugger output, or a sealed tape leaves a readable cache | "Secrets never reach a recording", extended to the piped JSON output, a DAP transcript and the cache directory of a session on a sealed tape. |
 | **Head boot stamp** (PLANNED) | a Store retry resamples time or replay uses the caller's clock | In the participating Runner entry harness force a Store retry. Check one head read and one stamp frame for the call, identical values in both executions of the body, and a fresh stamp for the next call. Replay with no host clock. |

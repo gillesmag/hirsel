@@ -917,12 +917,12 @@ fn timeline(scenario: Scenario, chooser: u8, bytes: Option<&[u8]>) -> Timeline {
 
 #[test]
 fn cancelling_a_provider_wait_does_not_wake_it_or_credit_its_reservation() {
-    let scenario = Scenario::CancelWait;
-    let chooser = format::CHOOSER_FIFO;
+    let (scenario, chooser) = (Scenario::CancelWait, format::CHOOSER_FIFO);
     let recorded = timeline(scenario, chooser, None);
     let bytes = recorded.store.file();
     let (_, frames) = frames(bytes);
-    assert_eq!(frames.first(), Some(&Frame::Turn { gap: 0, task: 0 }));
+    let (gap, task, slice) = (0, 0, false);
+    assert_eq!(frames.first(), Some(&Frame::Turn { gap, task, slice }));
     assert!(
         frames
             .iter()

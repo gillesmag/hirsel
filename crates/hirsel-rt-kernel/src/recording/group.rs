@@ -28,6 +28,8 @@ pub trait Operations: Any + Sync {
     fn event(&self, group: Group, index: &dyn Fn() -> u64, ended: bool);
     fn turn(&self, group: Group) -> Turn;
     fn dispatch(&self, group: Group);
+    /// The running task of `group` reached a slice end (MEM-30).
+    fn slice(&self, group: Group);
     fn replaying(&self, group: Group) -> bool;
     fn fail(&self, group: Group, ready: Option<usize>);
     fn wake(&self, group: Group, request: *mut Request, reason: hirsel_tape_format::WakeReason);
@@ -129,6 +131,10 @@ impl Group {
     /// Record the dispatch of this task.
     pub fn dispatch(self) {
         self.owner.dispatch(self);
+    }
+    /// Mark the next dispatch as following this task's slice end.
+    pub fn slice(self) {
+        self.owner.slice(self);
     }
     pub fn replaying(self) -> bool {
         self.owner.replaying(self)

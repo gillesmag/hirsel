@@ -40,7 +40,7 @@ pub use units::{
 use std::hash::Hasher;
 use twox_hash::XxHash3_64;
 
-pub const FORMAT: u16 = 20;
+pub const FORMAT: u16 = 21;
 pub const MAGIC: [u8; 3] = *b"HTB";
 /// The tape's last block.
 pub const END: u8 = 2;
@@ -88,6 +88,9 @@ pub const F_TAKE: u8 = 14;
 pub const F_TURN: u8 = 15;
 /// The head bit saying a task varint follows.
 pub const T: u8 = 0x10;
+/// The TURN head bit saying the task that ran before this dispatch gave up
+/// its turn at a slice end (MEM-30).
+pub const SLICE: u8 = 0x20;
 const PUMP: u8 = 0x40;
 
 pub const OK: u8 = 0;
@@ -524,10 +527,12 @@ pub enum Frame {
         task: u64,
         reason: WakeReason,
     },
-    /// A task dispatched by the unit scheduler.
+    /// A task dispatched by the unit scheduler. `slice` says the task that
+    /// ran before this dispatch gave up its turn at a slice end.
     Turn {
         gap: u64,
         task: u64,
+        slice: bool,
     },
     Cancel {
         gap: u64,

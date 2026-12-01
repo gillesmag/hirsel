@@ -123,7 +123,14 @@ fn u4_root_replays_its_helper_takes() {
             ],
             "{backend:?}: {frames:?}"
         );
-        assert_eq!(frames.first(), Some(&Frame::Turn { gap: 0, task: 0 }));
+        assert_eq!(
+            frames.first(),
+            Some(&Frame::Turn {
+                gap: 0,
+                task: 0,
+                slice: false
+            })
+        );
         let first_take = frames
             .iter()
             .position(|f| matches!(f, Frame::Take { .. }))

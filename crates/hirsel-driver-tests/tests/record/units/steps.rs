@@ -160,11 +160,15 @@ fn steps_shared_turns_replay() {
                 "{backend:?} {budget}: {err}"
             );
             let streams = unit_streams(&path, &format!("{backend:?}"), &["root"]);
+            let mut sliced = Vec::new();
             let turns: Vec<_> = streams[0]
                 .1
                 .iter()
                 .filter_map(|f| match f {
-                    Frame::Turn { gap, task } => Some((*gap, *task)),
+                    Frame::Turn { gap, task, slice } => {
+                        sliced.extend(slice.then_some((*gap, *task)));
+                        Some((*gap, *task))
+                    }
                     _ => None,
                 })
                 .collect();
@@ -214,6 +218,36 @@ fn steps_shared_turns_replay() {
                 err.starts_with("replay: Diverged(Schedule)"),
                 "{backend:?} {budget}: {err}"
             );
+
+            // A slice end moved off its recorded place: the same TURN, its
+            // slice bit (0x20) cleared, says its task was dispatched after a
+            // park where the run ended a slice.
+            assert!(!sliced.is_empty(), "{backend:?} {budget}");
+            let moved = u4_patched(&tape, &tape_id, 0, |payload| {
+                sliced.iter().any(|&(gap, task)| {
+                    if gap >= 128 || task >= 128 {
+                        return false;
+                    }
+                    let frame = [0x3f, gap as u8, task as u8];
+                    let Some(at) = payload.windows(3).position(|w| w == frame) else {
+                        return false;
+                    };
+                    payload[at] = 0x1f;
+                    true
+                })
+            });
+            let corrupt = dir.path().join(format!("{name}-{backend:?}-slice.tape"));
+            std::fs::write(&corrupt, moved).unwrap();
+            let (code, out, err) = u4_replay(&program, &corrupt, None);
+            assert_eq!(
+                (code, out.as_str()),
+                (Some(1), ""),
+                "{backend:?} {budget}: {err}"
+            );
+            assert!(
+                err.starts_with("replay: Diverged(Schedule)"),
+                "{backend:?} {budget}: {err}"
+            );
         }
         // The second child's TURN falls at the first child's provider entry,
         // where the recording dispatched it only after the first child parked.
@@ -246,6 +280,7 @@ fn steps_helper_residual_replays() {
     use hirsel_tape_format::{Arrival, Frame};
 
     let dir = tempfile::tempdir().unwrap();
+    let mut builds = Vec::new();
     for backend in [Backend::Cranelift, Backend::Llvm] {
         let program = steps_build(dir.path(), STEPS_REFUND, "refund", backend);
         let (code, out, err) = tape_run(&program, &[], None);
@@ -282,6 +317,7 @@ fn steps_helper_residual_replays() {
             residual > 0 && residual < grant,
             "{backend:?}: {residual} of {grant}"
         );
+        builds.push((grant, residual));
         for unit in [None, Some("root"), Some("root.0")] {
             let (code, out, err) = u4_replay(&program, &path, unit);
             assert_eq!(
@@ -334,4 +370,6 @@ fn steps_helper_residual_replays() {
             "{backend:?}: {err}"
         );
     }
+    // Another build grants and leaves the same steps.
+    assert_eq!(builds[0], builds[1]);
 }
