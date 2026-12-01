@@ -64,7 +64,7 @@ export interface RoomPeersChange {
 export interface RoomHandlers<S, M> {
     onPeers?: (peers: ReadonlyMap<PeerId, RoomPeer<S>>, change: RoomPeersChange) => void;
     onSeat?: (self: PeerId | undefined, previous: PeerId | undefined) => void;
-    onState?: (peer: PeerId, encoded: Uint8Array | undefined, arrivalUs: number) => void;
+    onPeerState?: (peer: PeerId, encoded: Uint8Array | undefined, arrivalUs: number) => void;
     onMessage?: (from: PeerId, message: M, direct: boolean) => void;
     /** Runs before any onMessage callback for the same Part. */
     onGap?: (dropped: number) => void;

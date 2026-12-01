@@ -229,7 +229,7 @@ class PeerPlayout {
 }
 // The playout of a set of peers from their encoded states. A Room keeps one behind
 // `room.sample`. A thread that does not own the link keeps its own and feeds it the
-// `onState` values posted to it.
+// `onPeerState` values posted to it.
 /**
  * @template S
  */
@@ -318,7 +318,7 @@ export class RoomPlayouts {
 /**
  * @template S
  * @template M
- * @typedef {{ onPeers?: (peers: ReadonlyMap<PeerId, RoomPeer<S>>, change: RoomPeersChange) => void; onSeat?: (self: PeerId | undefined, previous: PeerId | undefined) => void; onState?: (peer: PeerId, encoded: Uint8Array | undefined, arrivalUs: number) => void; onMessage?: (from: PeerId, message: M, direct: boolean) => void; onGap?: (dropped: number) => void; onLost?: (dropped: number) => void; onFull?: (reason: RoomFullReason) => void }} RoomHandlers
+ * @typedef {{ onPeers?: (peers: ReadonlyMap<PeerId, RoomPeer<S>>, change: RoomPeersChange) => void; onSeat?: (self: PeerId | undefined, previous: PeerId | undefined) => void; onPeerState?: (peer: PeerId, encoded: Uint8Array | undefined, arrivalUs: number) => void; onMessage?: (from: PeerId, message: M, direct: boolean) => void; onGap?: (dropped: number) => void; onLost?: (dropped: number) => void; onFull?: (reason: RoomFullReason) => void }} RoomHandlers
  */
 /**
  * @template S
@@ -494,7 +494,7 @@ export class RoomMember {
         }
         if (renewed || fullReason)
             this.tracks?.clear();
-        const arrivalUs = (this.tracks || this.handlers.onState) && part.states.length
+        const arrivalUs = (this.tracks || this.handlers.onPeerState) && part.states.length
             ? (this.link.clock.monotonicUs?.() ?? Math.floor(performance.now() * 1000)) : 0;
         for (const [peer, caller] of part.joined) {
             // A continued peer is shown again with its current state, so the old one is dropped.
@@ -522,7 +522,7 @@ export class RoomMember {
             else
                 this.tracks?.delete(peer);
             if (this.sub.active)
-                this.handlers.onState?.(peer, raw.tag === 'Some' ? raw.value : undefined, arrivalUs);
+                this.handlers.onPeerState?.(peer, raw.tag === 'Some' ? raw.value : undefined, arrivalUs);
         }
         if (part.gap > 0 && this.sub.active)
             this.handlers.onGap?.(part.gap);

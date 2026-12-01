@@ -53,7 +53,7 @@ past the newest state, for extrapolation, and `stale` marks more than
 gives the rule. A peer's state is decoded at its first read, so a state replaced
 before anyone read it costs no decode. `client.roundTrip` and `room.roundTrip`
 give the session's smoothed round trip, its variation and its least sample in
-microseconds, and `RoomPlayouts` with `onState` lets a Worker own the link while
+microseconds, and `RoomPlayouts` with `onPeerState` lets a Worker own the link while
 the render thread samples ([Link in a Worker](../../docs/spec/sdk.md#link-in-a-worker)).
 
 Build the package with `npm install` and `npm run build`. The output is

@@ -128,7 +128,7 @@ class PeerPlayout<S> {
 
 // The playout of a set of peers from their encoded states. A Room keeps one behind
 // `room.sample`. A thread that does not own the link keeps its own and feeds it the
-// `onState` values posted to it.
+// `onPeerState` values posted to it.
 export class RoomPlayouts<S> {
   private readonly tracks = new Map<PeerId, PeerPlayout<S>>();
   private readonly options: RoomPlayout<S>;
@@ -182,7 +182,7 @@ export interface RoomHandlers<S, M> {
   // Each peer state as it arrives, still encoded, with its arrival time on the client's
   // monotonic clock; undefined is a cleared state. Runs before onPeers for the same Part.
   // The bytes are a view the SDK keeps: copy them before transferring them to another thread.
-  onState?: (peer: PeerId, encoded: Uint8Array | undefined, arrivalUs: number) => void;
+  onPeerState?: (peer: PeerId, encoded: Uint8Array | undefined, arrivalUs: number) => void;
   onMessage?: (from: PeerId, message: M, direct: boolean) => void;
   /** Runs before any onMessage callback for the same Part. */
   onGap?: (dropped: number) => void;
@@ -297,7 +297,7 @@ export class RoomMember {
       }
     }
     if (renewed || fullReason) this.tracks?.clear();
-    const arrivalUs = (this.tracks || this.handlers.onState) && part.states.length
+    const arrivalUs = (this.tracks || this.handlers.onPeerState) && part.states.length
       ? (this.link.clock.monotonicUs?.() ?? Math.floor(performance.now() * 1000)) : 0;
     for (const [peer, caller] of part.joined) {
       // A continued peer is shown again with its current state, so the old one is dropped.
@@ -314,7 +314,7 @@ export class RoomMember {
       this.peers.set(peer, new Peer(known.caller, encoded));
       set.add(peer);
       if (encoded) this.tracks?.share(peer, encoded, arrivalUs); else this.tracks?.delete(peer);
-      if (this.sub.active) this.handlers.onState?.(peer, raw.tag === 'Some' ? raw.value : undefined, arrivalUs);
+      if (this.sub.active) this.handlers.onPeerState?.(peer, raw.tag === 'Some' ? raw.value : undefined, arrivalUs);
     }
     if (part.gap > 0 && this.sub.active) this.handlers.onGap?.(part.gap);
     for (const [from, message, direct] of msgs) {

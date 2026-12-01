@@ -7,7 +7,7 @@ import type {RoomIn, RoomOut} from './room-kinds.js';
 
 type Handlers = keyof RoomHandlers<unknown, unknown> | Extract<Publication, {tag: 'Ended'}>['tag'];
 const received = {
-  onSeat: ['Part'], onPeers: ['PartEnd', 'Joined', 'State', 'Left'], onState: ['State'], onMessage: ['Message'],
+  onSeat: ['Part'], onPeers: ['PartEnd', 'Joined', 'State', 'Left'], onPeerState: ['State'], onMessage: ['Message'],
   onGap: ['Gap'], onLost: ['Dropped'], onFull: ['Full'], Ended: ['Lost'],
 } as const satisfies Record<Handlers, readonly RoomIn[]>;
 

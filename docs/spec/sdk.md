@@ -427,7 +427,7 @@ The client runs in a Worker unchanged: it needs `WebSocket`, timers and, for
 durable storage, IndexedDB. A page whose main thread stalls on layout or script
 then keeps its link serviced, and the render thread only samples.
 
-`RoomHandlers.onState(peer, encoded, arrivalUs)` hands the worker each peer
+`RoomHandlers.onPeerState(peer, encoded, arrivalUs)` hands the worker each peer
 state still encoded, with its arrival time on the worker's clock (`encoded` is
 undefined when the peer cleared its state). `RoomPlayouts`, exported from
 `@hirsel/client/live`, is the Room's playout buffer as a class of its own, and
@@ -439,7 +439,7 @@ frame:
 // worker.ts: owns the link and never decodes a state.
 const api = bind(await Client.open({url}));
 api.room.game.arena(undefined, {
-  onState(peer, encoded, arrivalUs) {
+  onPeerState(peer, encoded, arrivalUs) {
     const raw = encoded?.slice();
     // performance.now() counts from each thread's own timeOrigin.
     const at = arrivalUs + Math.round(performance.timeOrigin * 1000);
