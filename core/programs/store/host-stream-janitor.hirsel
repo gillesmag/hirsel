@@ -161,6 +161,7 @@ pub fn stream_collecting_sweep(mut lane: StreamLane, mut gc: StreamGcState, mut 
     }
     let (new_low_inc, new_low_seq) = stream_gc_compute_low(gc, lane.reg, lane.inc, 1)
     if !format.stream_pair_below(lane.reg.low_inc, lane.reg.low_seq, new_low_inc, new_low_seq) {
+        stream_collecting_delete_below(mut gc, lane, mut client, 0, 0, deadline)?
         return Ok(list.len(gc.pins) == 0)
     }
     let old_k = match lane.reg.index {
@@ -227,38 +228,44 @@ pub fn stream_collecting_sweep(mut lane: StreamLane, mut gc: StreamGcState, mut 
     }
     let _ = stream_gc_prune_entries(mut gc, lane.reg.low_inc, lane.reg.low_seq)?
     stream_gc_refresh_pins(mut gc, prefixes, lane.reg.low_inc, lane.reg.low_seq, now)?
-    // Delete every retired batch, TERM and old XINDEX strictly below new low.
+    stream_collecting_delete_below(mut gc, lane, mut client, old_k, next_k, deadline)?
+    Ok(list.len(gc.pins) == 0)
+}
+
+// Deletes every retired batch and TERM from `gc.deleted` up to `lane.reg.low`,
+// then the superseded XINDEX `old_k`. A failed DELETE ends the pass with
+// `gc.deleted` at the batch it could not delete, so the next sweep retries it.
+fn stream_collecting_delete_below(mut gc: StreamGcState, lane: StreamLane,
+    mut client: std.object.Client, old_k: u64, next_k: u64, deadline: u64) -> Result[(),
+    types.Failure] waits {
     let mut name = string.with_capacity(48)
-    let mut cur_inc = gc.deleted_inc
-    let mut cur_seq = gc.deleted_seq
-    while format.stream_pair_below(cur_inc, cur_seq, lane.reg.low_inc, lane.reg.low_seq) {
-        if cur_inc < lane.reg.low_inc {
-            let Some(term) = stream_gc_fence_of(gc.fences, cur_inc) else {
-                cur_inc += 1
-                cur_seq = 1
+    while format.stream_pair_below(gc.deleted_inc, gc.deleted_seq, lane.reg.low_inc,
+        lane.reg.low_seq) {
+        if gc.deleted_inc < lane.reg.low_inc {
+            let past_term = match stream_gc_fence_of(gc.fences, gc.deleted_inc) {
+                Some(term) => gc.deleted_seq > term,
+                None => true,
+            }
+            if past_term {
+                gc.deleted_inc += 1
+                gc.deleted_seq = 1
                 continue
             }
-            while cur_seq <= term {
-                format.stream_batch_key(mut name, cur_inc, cur_seq)
-                let key = stream_key(lane.dir, name)
-                let _ = std.object.erase(mut client, key, deadline)
-                cur_seq += 1
-            }
-            cur_inc += 1
-            cur_seq = 1
-        } else {
-            format.stream_batch_key(mut name, cur_inc, cur_seq)
-            let key = stream_key(lane.dir, name)
-            let _ = std.object.erase(mut client, key, deadline)
-            cur_seq += 1
         }
+        format.stream_batch_key(mut name, gc.deleted_inc, gc.deleted_seq)
+        let key = stream_key(lane.dir, name)
+        if let Error(take problem) = std.object.erase(mut client, key, deadline) {
+            return Error(Remote(take problem))
+        }
+        gc.deleted_seq += 1
     }
-    gc.deleted_inc = lane.reg.low_inc
-    gc.deleted_seq = order.max(lane.reg.low_seq, 1)
+    gc.deleted_seq = order.max(gc.deleted_seq, 1)
     if old_k > 0 && old_k < next_k {
         stream_xindex_key(mut name, old_k)
         let old_x = stream_key(lane.dir, name)
-        let _ = std.object.erase(mut client, old_x, deadline)
+        if let Error(take problem) = std.object.erase(mut client, old_x, deadline) {
+            return Error(Remote(take problem))
+        }
     }
-    Ok(list.len(gc.pins) == 0)
+    Ok(())
 }

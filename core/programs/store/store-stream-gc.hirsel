@@ -483,37 +483,33 @@ fn stream_gc_checkpoint(mut s: StreamService, deadline: u64) -> Result[(), types
 }
 
 // Deletes retired batches, old TERMs and the superseded XINDEX strictly below
-// `s.lane.reg.low` — called ONLY after the `reg` CAS raising `low` Applied.
+// `s.lane.reg.low` — called ONLY after the `reg` CAS raising `low` Applied. A
+// failed DELETE ends the pass with `s.gc.deleted` at the batch it could not
+// delete, so the next checkpoint retries it.
 fn stream_gc_delete_below(mut s: StreamService, old_k: u64, next_k: u64, deadline: u64) waits {
     let low_inc = s.lane.reg.low_inc
     let low_seq = s.lane.reg.low_seq
     let mut name = string.with_capacity(48)
-    let mut cur_inc = s.gc.deleted_inc
-    let mut cur_seq = s.gc.deleted_seq
-    while format.stream_pair_below(cur_inc, cur_seq, low_inc, low_seq) {
-        if cur_inc < low_inc {
-            let Some(term) = stream_gc_fence_of(s.gc.fences, cur_inc) else {
-                cur_inc += 1
-                cur_seq = 1
+    while format.stream_pair_below(s.gc.deleted_inc, s.gc.deleted_seq, low_inc, low_seq) {
+        if s.gc.deleted_inc < low_inc {
+            let past_term = match stream_gc_fence_of(s.gc.fences, s.gc.deleted_inc) {
+                Some(term) => s.gc.deleted_seq > term,
+                None => true,
+            }
+            if past_term {
+                s.gc.deleted_inc += 1
+                s.gc.deleted_seq = 1
                 continue
             }
-            while cur_seq <= term {
-                format.stream_batch_key(mut name, cur_inc, cur_seq)
-                let key = stream_key(s.lane.dir, name)
-                let _ = std.object.erase(mut s.client, key, deadline)
-                cur_seq += 1
-            }
-            cur_inc += 1
-            cur_seq = 1
-        } else {
-            format.stream_batch_key(mut name, cur_inc, cur_seq)
-            let key = stream_key(s.lane.dir, name)
-            let _ = std.object.erase(mut s.client, key, deadline)
-            cur_seq += 1
         }
+        format.stream_batch_key(mut name, s.gc.deleted_inc, s.gc.deleted_seq)
+        let key = stream_key(s.lane.dir, name)
+        if let Error(_) = std.object.erase(mut s.client, key, deadline) {
+            return
+        }
+        s.gc.deleted_seq += 1
     }
-    s.gc.deleted_inc = low_inc
-    s.gc.deleted_seq = order.max(low_seq, 1)
+    s.gc.deleted_seq = order.max(s.gc.deleted_seq, 1)
     if old_k > 0 && old_k < next_k {
         stream_xindex_key(mut name, old_k)
         let old_x = stream_key(s.lane.dir, name)

@@ -185,12 +185,14 @@ fn stream_orphan_no_head_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[()
 //    frame is in the history.
 // 3. Paused alive stream A across 4 * hold_ms: resumes latched Superseded,
 //    outstanding tickets end Undecided, and no acked frame is lost.
+//    A denied batch DELETE is reported by the sweep, and the next sweep deletes it.
 // 4. Two janitors race: the loser's A4 recheck stops it (inc ends at 2, not 3).
 @test
 fn bucket_stream_capacity_and_janitor(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     Error] waits {
     stream_l90c_register_full(c, r, tasks)?
-    stream_l90c_dead_collecting(c, r, tasks)?
+    stream_l90c_dead_collecting(c, r, tasks, false)?
+    stream_l90c_dead_collecting(c, r, tasks, true)?
     stream_l90c_paused_superseded(c, r, tasks)?
     stream_l90c_racing_janitors(c, r, tasks)
 }
@@ -254,14 +256,21 @@ fn stream_l90c_register_full_run(s: BucketSim, tasks: Tasks, r: Random) -> Resul
     close_journal_service(take svc_b)
 }
 
-fn stream_l90c_dead_collecting(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+fn stream_l90c_dead_collecting(c: Clock, r: Random, tasks: Tasks, deny: bool) -> Result[(),
+    Error] waits {
     let reg_a = stream_service_key(string.from("reg"))
     let b1_1 = stream_service_key(string.from("b-00000000000000000001-00000000000000000001"))
     let b1_2 = stream_service_key(string.from("b-00000000000000000001-00000000000000000002"))
     let b1_3 = stream_service_key(string.from("b-00000000000000000001-00000000000000000003"))
     let b2_prefix = stream_service_key(string.from("b-00000000000000000002-"))
-    let s = bucket_law_sim(tasks, c, 143, None, list.new())
-    let outcome = stream_l90c_dead_collecting_run(s, tasks, r)
+    let mut holds: List[std.sim.s3.Hold] = list.new()
+    if deny {
+        list.push(mut holds, std.sim.s3.Hold(method: "DELETE", key: clone(b1_2), from: 1, count: 1,
+            until: At(0), then: DenyAccess))
+    }
+    let s = bucket_law_sim_holds(tasks, c, 143, None, list.new(), take holds, std.sim.world.plan(
+        143))
+    let outcome = stream_l90c_dead_collecting_run(s, tasks, r, deny)
     let report = bucket_law_report(take s)
     outcome?
     let Some(final_obj) = map.get(report.objects, reg_a) else {
@@ -284,7 +293,7 @@ fn stream_l90c_dead_collecting(c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     Ok(())
 }
 
-fn stream_l90c_dead_collecting_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(),
+fn stream_l90c_dead_collecting_run(s: BucketSim, tasks: Tasks, r: Random, deny: bool) -> Result[(),
     Error] waits {
     let mut svc_a = stream_janitor_service(s, tasks, r, 81, stream_law_sid(), 4, 8, 86400)?
     let mut svc_c = stream_janitor_service(s, tasks, r, 82, stream_janitor_sid_b(), 4, 8, 86400)?
@@ -363,9 +372,21 @@ fn stream_l90c_dead_collecting_run(s: BucketSim, tasks: Tasks, r: Random) -> Res
     durable(mut x_c, cut_x)?
     let mut extra: Map[types.StoreKey, String] = map.new()
     map.insert(mut extra, store_key_to_rep(store_id), string.from("p1/"))
-    let all_gone = failure_result_from_rep(host_stream.stream_collecting_sweep(mut lane_c, mut gc,
-        mut pfxs, mut client_c, extra, host.mono_ns(s.time), std.object.deadline_after_ms(client_c,
-        JANITOR_OP_MS)))?
+    let first = host_stream.stream_collecting_sweep(mut lane_c, mut gc, mut pfxs, mut client_c,
+        extra, host.mono_ns(s.time), std.object.deadline_after_ms(client_c, JANITOR_OP_MS))
+    let all_gone = if deny {
+        if let Ok(_) = first {
+            let _ = take client_c
+            let _ = close(take x_c)
+            let _ = close_journal_service(take svc_c)
+            fail("L90-C(2): Collecting sweep did not report a denied batch DELETE")
+        }
+        failure_result_from_rep(host_stream.stream_collecting_sweep(mut lane_c, mut gc, mut pfxs,
+            mut client_c, extra, host.mono_ns(s.time), std.object.deadline_after_ms(client_c,
+            JANITOR_OP_MS)))?
+    } else {
+        failure_result_from_rep(take first)?
+    }
     let _ = take client_c
     if !all_gone {
         let _ = close(take x_c)
