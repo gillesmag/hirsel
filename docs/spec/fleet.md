@@ -208,6 +208,32 @@ group presents it and nothing else:
   under one permit carries the permit's attempt. Holders stay fresh per physical open, so two
   starts with one attempt never write equal head bytes.
 
+**The janitor's claim.** A host's stream janitor (STORE-SPEC §12.11.6) opens and closes a
+Place of one of the host's groups, so its open is a claim of that group and presents the
+group's claim like a start:
+
+- for an ask over the pair on the group's row, while the row's claim is a `Continue`, the
+  janitor opens with `Continue(expect = that pair, attempt = a)`, the row's own attempt
+  (`platform.janitor_attempt`);
+- for any other ask (the row holds a `Permit`, no pair, or a pair other than the ask's) the
+  host drops the ask and the janitor opens nothing. The group's next start settles the row
+  first, by the rule below.
+
+The janitor records nothing on the row. When it wins `(e + 1, h_j)`, the head's `ORIGIN`
+names class `Continue` and `a`, so the group's next start, refused over `(e, h)`, adopts
+`(e + 1, h_j)` by the rule below and the start after it serves. Until then the row still
+names `(e, h)`, so the janitor has no claim over `(e + 1, h_j)` and cannot claim twice past
+one recorded pair.
+
+Decision (9068, reversible: text and one parameter). Three shapes were weighed. (a) The
+janitor presents the row's attempt, as above: no new write, no new state, and the janitor
+needs its host to pass 16 bytes. (b) The janitor draws its own attempt and its win is
+recorded on the row: the head CAS is a bucket write and the row a catalog write, so they
+cannot share a transaction, and a janitor lost between the two leaves the same parked
+group, which only (a) would then recover. (c) The host adopts any `Continue` head one epoch
+past its pair: that is Race 2's moved-and-restarted head, so it is unsafe. (a) is the end
+state: one claim per group, presented by every opener of the group's Place.
+
 The attempt is not derived from the group's incarnation and generation, or from any other
 counter. Two hosts that each run group `a` at incarnation 1 count the same generations, so
 derived attempts would be equal on both.
@@ -239,11 +265,13 @@ only the claim on their row.
   that carried `x`, and no claim has applied since. A claim writes `ORIGIN` with its own
   attempt and the new epoch, same-epoch writes copy it byte for byte, and
   `ORIGIN.epoch == HEAD.epoch` (O3).
-- **I2.** Every pair on a host's row was installed by a claim of that host's own start of
-  that group. A pair enters the row from a start's `PlaceOpened`, which reports the claim
-  that start made, or by the rule. By I1 and uniqueness the rule admits only a head that a
-  start of this group on this host installed with `c`, and that no one has claimed since.
-- **I3.** So a `Continue` from a host replaces only a pair that host's own start installed.
+- **I2.** Every pair on a host's row was installed by a claim of that host's own start or
+  janitor of that group. A pair enters the row from a start's `PlaceOpened`, which reports
+  the claim that start made, or by the rule. By I1 and uniqueness the rule admits only a
+  head that a start or the janitor of this group on this host installed with `c`, and that
+  no one has claimed since.
+- **I3.** So a `Continue` from a host, a start's or its janitor's, replaces only a pair
+  that host's own start or janitor installed.
   A pair installed on another host is replaced only under a `Permit`, which Fleet alone
   issues under Rule F1.
 
@@ -259,8 +287,20 @@ nothing, so the head moves at most one of the host's own claims past the recorde
 - **Race 1.** `B`'s delayed permit `X` meets `C`'s head, whose `ORIGIN` names `C`'s permit.
   `B` parks. If `B`'s own earlier start under `X` installed the head and nothing has claimed
   since, the rule adopts it; that is the case `settle_permit` answers `HeadWon(e + 1)`.
-- **Race 3.** A janitor draws its own attempt and has no row. It adopts nothing: refused
-  `Superseded`, it writes nothing, as before.
+- **Race 3 (the janitor).** A janitor presents `Continue(expect = (e, h_A), a)` from its
+  host's row and adopts nothing itself. Refused `Superseded`, it writes nothing, as before.
+  The attempt opens nothing by itself: the head CAS admits the claim only while the head is
+  still `(e, h_A)`, a pair `A`'s own start or janitor installed (I2), so on a Place that
+  moved the janitor is refused whatever attempt it carries. A deposed `A` cannot use `a` to
+  take the Place back either: `A` adopts only a head whose `ORIGIN` names `a`, and a head
+  names `a` only when a claim carrying `a` installed it over `(e, h_A)`. `B`'s permit head
+  and every head after it name `X.attempt` or an attempt `B` drew (Race 2), and `a` never
+  leaves `A`'s catalog and `A`'s own opens, so `A` parks. That is the law *Moved Place never
+  reclaimed*.
+- **A janitor and a start at once.** Both present `Continue(expect = (e, h), a)` with fresh
+  holders. The head CAS admits one. A refused janitor writes nothing; a refused start
+  reports an `ORIGIN` naming `a` and the host adopts the janitor's pair, the same outcome
+  as its own lost claim.
 - **Race 4 and settlement.** The rule reads the head and changes no head bytes.
   `settle_permit` reads `permit_epoch` and `permit_attempt`, which a `Continue` copies.
 - **A permit issued in the window.** Fleet may authorize `X'` over `(e + 1, h')` while the
@@ -293,6 +333,11 @@ nothing, so the head moves at most one of the host's own claims past the recorde
   is byte-identical afterwards.
 - *L101.* The `ORIGIN` in cases (a), (b) and (e)'s `Superseded` equals the `ORIGIN` of the
   head the refusal read.
+- *Janitor's claim adopted* (`fleet_janitor_claim_is_the_groups_own`). The host's janitor
+  claims epoch 3 over the recorded epoch 2 pair under the row's attempt and closes. The
+  host has no janitor attempt over the epoch 3 pair. The group's next start is refused,
+  the host adopts `(3, h_j)`, and the start after it serves epoch 4 with every acknowledged
+  key.
 
 ### The three stale-open races
 
@@ -307,7 +352,7 @@ window:
    `A`'s, and `Deposed` parks `A`'s assignment.
 3. **Attached-stream janitor claiming back a moved Place.** `A`'s janitor ask carries the
    StoreId and the pair `(e, h_A)` its service observed, and opens with
-   `Continue(expect = (e, h_A))`; if `H` already installed `(e + 1, h_B)`, the janitor fails
+   `Continue(expect = (e, h_A))` under the attempt on `A`'s row for that pair; if `H` already installed `(e + 1, h_B)`, the janitor fails
    `Superseded` before writing any `Held` row or head replace. An ask whose cause is already
    gone ends `JanitorCleaned` with zero writes.
 4. **Lost `H` reply before `CLAIM`.** `H` already wrote `ORIGIN{permit_attempt = X.attempt}`.

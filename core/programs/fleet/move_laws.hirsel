@@ -981,6 +981,70 @@ fn fleet_moved_place_is_never_reclaimed(network: Net, clock: Clock, random: Rand
     move_done(take cl)
 }
 
+// The move envelope of a `Continue` over `pair` under `attempt`: the claim a stream janitor
+// opens with (STORE-SPEC §12.11.6 "Binding").
+fn janitor_envelope(take pair: store.Claim, take attempt: Bytes) -> Bytes {
+    let codec: std.codec.Codec[store.ClaimAuth] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut raw, store.ClaimAuth(expect: Some(take pair),
+        attempt: take attempt, class: Continue)))
+    take raw
+}
+
+/// bug: The host's stream janitor claims a group's Place under an attempt of its own, so the head it installs names no claim on the group's row: the group's next start is refused `Superseded` by its own host's janitor and parks, and the Place is served by no host. Or the janitor claims again over a pair the host has not recorded, so two claims past the recorded pair carry one attempt.
+/// oracle: FLT-2 "The janitor's claim". Place 1 moves to node 2 and the move's start reports the moved head (epoch 2), so the host records that pair. The host's janitor attempt for an ask over that pair is the row's attempt, and a fresh worker 2 claims epoch 3 under a `Continue` over the pair with it, then ends, as a janitor's open and close do. The host has no janitor attempt for an ask over the epoch 3 pair, which it has not recorded. The serving child exits 1, the host starts the group again at once over the epoch 2 pair, and the fresh worker's open is refused by the janitor's head. Reported as `PlaceDeposed` with that head's `ORIGIN`, the host starts the group again as soon as the refused start ends, under a `Continue` over (3, the janitor's holder), and the worker then serves epoch 4 whose `ORIGIN` keeps the permit pair (2, the move's attempt) and the four acknowledged keys.
+@test
+fn fleet_janitor_claim_is_the_groups_own(network: Net, clock: Clock, random: Random,
+    tasks: Tasks) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let (acked, attempt) = hosted_move(mut cl, clock, random)
+    let Some(moved) = live.holding(cl.w2, 1) else {
+        fail("worker 2 does not hold the moved place")
+    }
+    let started: Option[platform.launcher.Child] = clone(cl.child2)
+    let first = option.unwrap(take started)
+    let now = platform.Now(wall_ms: 1000000u64, mono_ns: host.mono_ns(clock))
+    let mut h = option.unwrap(replace(mut cl.host2, None))
+    let _ = platform.event(mut h, Launched(clone(first), Started), now)
+    let _ = platform.event(mut h, Placed(clone(first), PlaceOpened(opened_at(moved))), now)
+    // The serving process loses its head task, and the host's janitor opens and closes the Place.
+    let Ok(Some(own)) = platform.janitor_attempt(h, "a", live.head_claim(moved)) else {
+        fail("the host has no janitor attempt over the pair it recorded")
+    }
+    fresh_worker2(mut cl, network)
+    if result.unwrap(live.worker_launch(mut cl.w2, mut cl.c.hub, clock, random, 1, janitor_envelope(
+        live.head_claim(moved), take own))) != None {
+        fail("fixture: the janitor's Continue was refused")
+    }
+    let Some(cleaned) = live.holding(cl.w2, 1) else {
+        fail("fixture: the janitor did not claim the head")
+    }
+    let Ok(None) = platform.janitor_attempt(h, "a", live.head_claim(cleaned)) else {
+        fail("the host's janitor would claim again over a pair the host has not recorded")
+    }
+    fresh_worker2(mut cl, network)
+    let (second, envelope) = one_start(platform.event(mut h, Ended(clone(first), exited(1i32)),
+        now), "the host did not start the group again after its child ended")
+    let _ = platform.event(mut h, Launched(clone(second), Started), now)
+    let Some((actual, origin)) = result.unwrap(live.worker_launch(mut cl.w2, mut cl.c.hub, clock,
+        random, 1, envelope)) else {
+        fail("fixture: the start over the pair the janitor left was not refused")
+    }
+    if actual.epoch != cleaned.epoch {
+        fail("fixture: the refusal names another head")
+    }
+    let _ = platform.event(mut h, Placed(clone(second), PlaceDeposed(actual.epoch, clone(
+        actual.holder), origin)), now)
+    fresh_worker2(mut cl, network)
+    let (_, next) = one_start(platform.event(mut h, Ended(clone(second), exited(1i32)), now),
+        "the host parked the group behind its own janitor's claim")
+    cl.host2 = Some(take h)
+    let _ = result.unwrap(live.worker_launch(mut cl.w2, mut cl.c.hub, clock, random, 1, next))
+    continued_at(mut cl, network, clock, random, 4, attempt, acked,
+        "the group did not continue the head its host's janitor installed")
+    move_done(take cl)
+}
+
 fn permit_auth(cl: MoveCluster, place: u64) -> fleet_kernel.move_kernel.ClaimAuth {
     let row: live.PlaceRow = option.unwrap(clone(cl.control.rows[place - 1]))
     let permit = row.kernel.open_permits[0]

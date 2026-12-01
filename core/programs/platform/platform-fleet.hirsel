@@ -307,6 +307,31 @@ fn own_claim(g: GroupRow, origin: Option[store.Origin]) -> bool {
     }
 }
 
+// The attempt this host's stream janitor presents for an ask over `pair` on group `name`'s
+// Place (fleet.md FLT-2 "The janitor's claim", STORE-SPEC §12.11.6): the attempt of the
+// row's claim, when that claim is a `Continue` over exactly `pair`. The janitor's head then
+// names the group's own claim, and the group's next start adopts it by `own_claim`. `None`
+// drops the ask: the row holds a `Permit`, no pair, or a pair the head has left, and the
+// group's next start settles that by the own-claim rule.
+pub fn janitor_attempt(h: Host, name: String, pair: store.Claim) -> Result[Option[Bytes],
+    Refused] waits {
+    let reader = st(store.reader(h.db, 0u64))?
+    let Some(g) = st(store.get(reader, store.snapshot(h.db), h.t.groups, name))? else {
+        return Ok(None)
+    }
+    let Some(auth) = row_claim(g) else {
+        return Ok(None)
+    }
+    let over: Option[store.Claim] = clone(auth.expect)
+    let Some(expected) = take over else {
+        return Ok(None)
+    }
+    if auth.class != Continue || expected != pair {
+        return Ok(None)
+    }
+    Ok(Some(clone(auth.attempt)))
+}
+
 // Adopt a start's own lost claim (RUNNER-SPEC §14.6 "Own-claim recovery"): one transaction
 // rechecks the group's incarnation, that it is not retiring and that the row's claim is still
 // the one the head names, then records `(epoch, holder)` as the pair of the reporting start

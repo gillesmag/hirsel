@@ -47,7 +47,7 @@ fn stream_janitor_close_unless_stale(tasks: Tasks, mut service: JournalService,
     take authority: Authority, c: Clock, r: Random, ask: host_stream.JanitorAsk) -> Result[(),
     Error] waits {
     match stream_janitor_close_place(tasks, mut service, take authority, c, r,
-        stream_janitor_options(false), ask) {
+        stream_janitor_options(false), claim_law_attempt(0x70), ask) {
         Ok(_) => Ok(()),
         Error(Superseded(_, _)) => Ok(()),
         Error(take other) => Error(take other),

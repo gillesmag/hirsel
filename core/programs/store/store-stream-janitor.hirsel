@@ -5,22 +5,23 @@
 // pinned to the head pair observed when the ask was emitted so a Place that
 // moved to another host ends in `Superseded` with zero writes, and expects the
 // ask's StoreId, so a different Store at the same prefix is refused `Foreign`.
+// `attempt` is the attempt of the claim on the host's row for the Place's
+// group over that pair (fleet.md FLT-2 "The group's claim"): the janitor's
+// claim is the group's own, so the group's next start finds its own attempt in
+// the head's ORIGIN and adopts the janitor's pair. A host with no such row
+// claim drops the ask.
 // A same-pair ask whose cause is gone (the Held row or the pin was removed)
 // is `JanitorCleaned` with zero writes: a changed owner and a completed
 // cleanup are distinct outcomes.
 type JanitorClose = JanitorClosed | JanitorCleaned
 
 fn stream_janitor_close_place(tasks: Tasks, mut service: JournalService, take authority: Authority,
-    c: Clock, r: Random, options: OpenPlan, ask: host_stream.JanitorAsk) -> Result[JanitorClose,
-    Error] waits {
+    c: Clock, r: Random, options: OpenPlan, take attempt: Bytes, ask: host_stream.JanitorAsk) ->
+    Result[JanitorClose, Error] waits {
     let (store, expect_pair) = match ask {
         JanitorOrphanHold(store, _, pair) => (store, pair),
         JanitorStragglerPin(store, _, pair) => (store, pair),
     }
-    let mut attempt: Bytes = disk_allocation(fn() -> Result[Bytes, Error] {
-        Ok(list.with_capacity(16))
-    })?
-    host.random(r, mut attempt)
     let expected = claim_from_pair(expect_pair)?
     let mut opts: OpenPlan = clone(options)
     opts.expect = Some(store_key_from_rep(store))

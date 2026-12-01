@@ -310,7 +310,8 @@ fn race_c_janitor_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), Error
     let jclient = stream_service_client(s, tasks, 37, clone(pfx), "us-east-1")?
     let jauth = object_authority(take jclient, "bucket", JANITOR_OP_MS)
     match stream_janitor_close_place(tasks, mut svc_a, take jauth, s.time, r,
-        stream_janitor_options(false), JanitorOrphanHold(stale_store, take pfx, stale_pair)) {
+        stream_janitor_options(false), claim_law_attempt(0x70), JanitorOrphanHold(stale_store,
+        take pfx, stale_pair)) {
         Error(Superseded(actual, _)) => {
             if actual != pair_b {
                 fail("race (c): janitor Superseded did not name B's pair")

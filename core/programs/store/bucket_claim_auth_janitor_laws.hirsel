@@ -81,8 +81,8 @@ fn janitor_cleanup_done_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(),
     let jclient = stream_service_client(s, tasks, 91, "pX/", "us-east-1")?
     let jauth = object_authority(take jclient, "bucket", JANITOR_OP_MS)
     match stream_janitor_close_place(tasks, mut svc_a, take jauth, s.time, r,
-        stream_janitor_options(false), JanitorOrphanHold(store_key_to_rep(store), string.from(
-        "pX/"), pair)) {
+        stream_janitor_options(false), claim_law_attempt(0x70), JanitorOrphanHold(store_key_to_rep(
+        store), string.from("pX/"), pair)) {
         Ok(JanitorCleaned) => (),
         Ok(JanitorClosed) => fail("A4 binding: the janitor closed X after its cleanup was done"),
         Error(_) => fail("A4 binding: a finished cleanup was not JanitorCleaned"),
@@ -140,8 +140,8 @@ fn janitor_wrong_store_run(s: BucketSim, tasks: Tasks, r: Random) -> Result[(), 
     let jclient = stream_service_client(s, tasks, 94, "pX/", "us-east-1")?
     let jauth = object_authority(take jclient, "bucket", JANITOR_OP_MS)
     match stream_janitor_close_place(tasks, mut svc_a, take jauth, s.time, r,
-        stream_janitor_options(false), JanitorOrphanHold(store_key_to_rep(store), string.from(
-        "pX/"), pair)) {
+        stream_janitor_options(false), claim_law_attempt(0x70), JanitorOrphanHold(store_key_to_rep(
+        store), string.from("pX/"), pair)) {
         Error(Foreign) => (),
         Ok(_) => fail("A4 binding: the janitor acted on another Store's head"),
         Error(_) => fail("A4 binding: another Store's head was not refused Foreign"),
