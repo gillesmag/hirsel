@@ -1948,13 +1948,13 @@ fn ws_echo(take handover: upgrade.Taken) waits {
 }
 
 fn single_listener_ws_route(req: http.Request, scratch: Region, mut out: http.Responder,
-    state: assets.Manifest) -> Result[http.Outcome, http.HandlerError] {
+    state: EchoState) -> Result[http.Outcome, http.HandlerError] {
     http.websocket_upgrade(req, http_origin.native_origin(), Some("hirsel.8"), 4096, Encoded(
         list.new(), ws_echo))
 }
 
 fn single_listener_mcp(req: http.Request, scratch: Region, mut body: http.Body,
-    state: assets.Manifest) -> Result[http.Outcome, http.HandlerError] waits {
+    state: EchoState) -> Result[http.Outcome, http.HandlerError] waits {
     let mut input: Bytes = list.with_capacity(512)
     if let Some(inline) = http.inline_body(req) {
         let _ = list.append(mut input, inline)
@@ -1987,17 +1987,17 @@ fn http_single_listener_websocket_mcp(n: Net, c: Clock, tasks: Tasks) -> bool wa
     cfg.out_cap = 512
     cfg.state_max = 64
     cfg.upgrades_max = 1
-    let mut routes: router.Builder[assets.Manifest] = router.builder()
-    result.unwrap(router.add(mut routes, "GET", "/index.html", router.raw(asset_reply)))
+    let mut routes: router.Builder[EchoState] = router.builder()
+    result.unwrap(router.add(mut routes, "GET", "/index.html", router.raw(static_reply)))
     result.unwrap(router.add(mut routes, "GET", "/hirsel", router.Route(
         handler: single_listener_ws_route, body_max: None, upgrade_bytes: Some(4096),
         stream_bytes: None, steps: None)))
     result.unwrap(router.add(mut routes, "POST", "/mcp", router.Route(handler: single_listener_mcp,
         body_max: Some(4096), upgrade_bytes: None, stream_bytes: None, steps: None)))
-    let (_server, addr) = listen_for_assets(n, c, tasks, take cfg, result.unwrap(router.build(
+    let (_server, addr) = listen_with_routes(n, c, tasks, take cfg, result.unwrap(router.build(
         take routes)))
     let get = b"GET /index.html HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
-    assert(route_wire(n, c, addr, get, 200, "5", "", b"hello"))
+    assert(route_wire(n, c, addr, get, 201, "5", "", b"fixed"))
     let (r, w) = net.split(result.unwrap(host.connect(n, addr, Never)))
     let mut input = take r
     let mut output = take w
