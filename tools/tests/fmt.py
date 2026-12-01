@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Changed corpus cases share the formatter gate without sweeping old debt."""
+"""Changed corpus cases share the formatter gate without sweeping old debt, and each check that
+builds the compiler or runs the driver runs whenever the change touches what it reads."""
 import contextlib
 import importlib.util
 import io
@@ -20,6 +21,18 @@ fmt = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(fmt)
 
 
+# What the fixture's Buck claims each gated target reads. The law below asks that a change to any
+# of them, or to the build graph or a file the check script reads, runs that target's check.
+BUCK_INPUTS = {
+    'root//:core-driver-static-pie-openat2': ['crates/hirsel-core-rt/src/runtime.rs', 'core/programs/store/cache.hirsel',
+                                              'crates/hirsel-config-schema/src/launch.rs'],
+    'root//:hirsel-cli-bin-hirsel': ['crates/hirsel-core-rt/src/runtime.rs', 'crates/hirsel-cli/src/args.rs',
+                                     'crates/hirsel-config-schema/src/launch.rs'],
+    'root//:hirsel-config-schema': ['crates/hirsel-config-schema/src/launch.rs'],
+}
+GATED = ('static-PIE openat2 suite', 'launch settings reference', 'API signatures')
+
+
 class ChangedCases(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -30,6 +43,7 @@ class ChangedCases(unittest.TestCase):
         self.git('config', 'user.email', 'test@example.invalid')
         self.write('.gitignore', '.buck2/\n')
         self.write('src/lib.rs', '')
+        self.write('Cargo.toml', '[workspace.package]\nedition = "2024"\n')
         self.write('core/front/cases/case.hirsel', 'fn f() -> u64 {\n    1\n}\n')
         self.write('core/front/cases/deleted.hirsel', 'fn f() {}\n')
         self.write('core/front/cases/legacy.hirsel', 'fn old(){1}')
@@ -60,23 +74,44 @@ os.execv({formatter!r}, [{formatter!r}, *sys.argv[1:]])
         compiler.chmod(0o755)
         buck = self.write('.buck2/bin/buck2', '''#!/usr/bin/env python3
 import json, os, sys
-if sys.argv[1] == 'uquery':
+if sys.argv[1:4] == ['uquery', '--json', 'inputs(deps(%s))']:
+ print(json.dumps({target: INPUTS[target] for target in sys.argv[4:]}))
+elif sys.argv[1] == 'uquery':
  print(json.dumps({'root//:test': {'crate_root': 'src/lib.rs', 'edition': '2024'}}))
-elif sys.argv[1] == 'test':
- assert sys.argv[2:] == ['//:hirsel-core-rt-archives-darwin-import-law']
+elif sys.argv[1:] == ['test', '//:hirsel-core-rt-archives-darwin-import-law']:
  print('Darwin archive import law')
  sys.exit(int(os.environ.get('FIXTURE_IMPORT_STATUS', '0')))
 else:
+ assert sys.argv[1:] == ['test', '-j4', 'root//:core-driver-static-pie-openat2'] or sys.argv[1] == 'build', sys.argv
+ if sys.argv[1] == 'test':
+  print('static-PIE openat2 suite')
+  sys.exit(int(os.environ.get('FIXTURE_OPENAT2_STATUS', '0')))
  target = sys.argv[-1]
  executables = {'root//:hirsel-core-syntax-bin-hirsel-core-syntax': FORMATTER,
                 'root//:hirsel-cli-bin-hirsel': COMPILER}
  print(json.dumps({target: executables[target]}))
-'''.replace('FORMATTER', repr(str(wrapper))).replace('COMPILER', repr(str(compiler))))
+'''.replace('INPUTS', repr(BUCK_INPUTS)).replace('FORMATTER', repr(str(wrapper))).replace('COMPILER', repr(str(compiler))))
         self.write('tools/buck2/sync.py', '')
         self.write('tools/check_doc_refs.py', '')
+        self.write('tools/skill_primer.py', '')
+        self.write('tools/doc_gate.py', '')
+        self.write('core/tools/settings_reference.py', '''import os, sys
+
+def operator_inputs():
+    return ['docs/operator-settings.md']
+
+if __name__ == '__main__':
+    assert '--check' in sys.argv and 'operator' not in sys.argv
+    if 'launch' in sys.argv:
+        print('launch settings reference')
+        sys.exit(int(os.environ.get('FIXTURE_LAUNCH_STATUS', '0')))
+''')
         self.write('editors/tree-sitter-hirsel/check-local', '')
         self.write('core/std/API-INDEX.md', 'current')
-        self.write('core/tools/check_std_api_recipes.py', '')
+        self.write('core/tools/check_std_api_recipes.py', '''import os, sys
+print('API signatures')
+sys.exit(int(os.environ.get('FIXTURE_RECIPES_STATUS', '0')))
+''')
         self.write('core/tools/std_api_index.py', '''import os, subprocess, sys
 from pathlib import Path
 
@@ -94,6 +129,7 @@ sys.exit(index.read_text() != 'current')
         self.git('update-ref', 'refs/remotes/origin/main', self.base)
         self.preflights = dict(check_file_lengths=lambda root: True, check_boundaries=lambda root: True,
                                check_target=lambda root: True, check_runners=lambda root: True,
+                               check_workflows=lambda root: True,
                                check_spec_narration=lambda root, *, blocking: True,
                                apple_check=SimpleNamespace(rust_changed=lambda: True, check=lambda: 0))
         for active in [patch.multiple(fmt, **self.preflights),
@@ -140,10 +176,9 @@ sys.exit(index.read_text() != 'current')
         return [args for args in self.formatter_invocations() if path in args]
 
 
-    def test_documentation_runs_parser_doc_refs_and_metadata_without_darwin_import_law(self):
+    def test_documentation_runs_doc_checks_without_compiler_or_driver_checks(self):
         self.write('tools/check_doc_refs.py', 'print("doc references")\n')
         self.write('editors/tree-sitter-hirsel/check-local', 'print("parser corpus")\n')
-        self.write('core/tools/check_std_api_recipes.py', 'print("API signatures")\n')
         self.git('add', '.')
         self.git('commit', '-qm', 'checks')
         self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
@@ -152,9 +187,48 @@ sys.exit(index.read_text() != 'current')
         self.git('add', '.')
         status, output = self.run_fmt_result('--check')
         self.assertEqual(status, 0)
-        for check in ('doc references', 'parser corpus', 'API signatures'):
+        for check in ('doc references', 'parser corpus'):
             self.assertIn(check, output)
-        self.assertNotIn('Darwin archive import law', output)
+        for check in GATED + ('Darwin archive import law',):
+            self.assertNotIn(check, output)
+
+    def test_full_run_runs_every_gated_check(self):
+        status, output = self.run_fmt_result('--check', '--full-tree')
+        self.assertEqual(status, 0)
+        for check in GATED:
+            self.assertIn(check, output)
+
+    def test_change_to_what_a_gated_check_reads_runs_it_and_its_red_fails(self):
+        # The bug: a gate narrower than what its check reads lets that check's violation land.
+        reds = {'static-PIE openat2 suite': 'FIXTURE_OPENAT2_STATUS',
+                'launch settings reference': 'FIXTURE_LAUNCH_STATUS', 'API signatures': 'FIXTURE_RECIPES_STATUS'}
+        cases = [
+            ('crates/hirsel-core-rt/src/runtime.rs', {'static-PIE openat2 suite', 'API signatures'}),
+            ('core/programs/store/cache.hirsel', {'static-PIE openat2 suite'}),
+            ('crates/hirsel-cli/src/args.rs', {'API signatures'}),
+            ('crates/hirsel-config-schema/src/launch.rs', set(GATED)),
+            ('crates/hirsel-cli/src/request/dispatch.rs', {'launch settings reference'}),
+            ('docs/launch-settings.md', {'launch settings reference'}),
+            ('core/std/api/file.md', {'API signatures'}),
+            ('core/core/int.hirsel', {'API signatures'}),
+            ('crates/hirsel-core-rt/BUCK', set(GATED)),
+            ('tools/buck2/pins.json', set(GATED)),
+            ('crates/hirsel-core-rt/rules.bzl', set(GATED)),
+        ]
+        for path, gated in cases:
+            for check in GATED:
+                with self.subTest(path=path, check=check):
+                    environment = dict.fromkeys(reds.values(), '0')
+                    environment[reds[check]] = '7'
+                    self.write(path, {'core/core/int.hirsel': 'pub fn f(x: u64) -> u64\n',
+                                      'core/programs/store/cache.hirsel': 'fn f() {}\n'}.get(path, 'changed\n'))
+                    try:
+                        with patch.dict(os.environ, environment):
+                            status, output = self.run_fmt_result('--check')
+                    finally:
+                        self.git('reset', '-q', '--hard')
+                        self.git('clean', '-qfd')
+                    self.assertEqual((status != 0, check in output), (check in gated, check in gated), output)
 
     def test_archive_inputs_run_darwin_import_law_and_propagate_its_failure(self):
         paths = ('src/lib.rs', 'crates/hirsel-core-rt/src/runtime.c',

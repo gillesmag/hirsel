@@ -11,6 +11,9 @@ must be exhaustive on the target with host `cfg`s only in host seams. A Rust cha
 must pass the Apple target checks (tools/apple_check.py). The Darwin runtime
 must link against the shipped link kit when archive or link-kit inputs change.
 Use `--darwin-import-law` to run that check by itself during a lint fallback.
+A changed-only check runs the static-PIE openat2 suite, the std operation index and recipes,
+and the launch settings reference only when the change touches what they read: their targets'
+Buck inputs, the build graph, and the files the check scripts read. A full run runs them all.
 Native host source, ABI row and build-rule changes must compile every shipped
 standalone runtime slot on its release targets.
 The editor parser checks the core and
@@ -61,6 +64,20 @@ DARWIN_IMPORT_INPUTS = (
     'tools/buck2/prelude_overlay.py', 'tools/toolchain-dist/product.hcfg',
     ':(exclude)*.md',
 )
+# What defines every Buck target, beside the sources `buck2 uquery inputs()` names: build files,
+# Cargo manifests sync.py turns into BUCK, and the toolchains and prelude prepare.py materializes
+# from tools/buck2 pins (ignored files, so a change shows up only in their generator's inputs).
+BUILD_GRAPH_NAMES = {'BUCK', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.buckconfig', '.buckroot'}
+BUILD_GRAPH_ROOTS = ('.cargo', 'tools/buck2', 'tools/native-toolchain')
+OPENAT2_SUITE = 'root//:core-driver-static-pie-openat2'
+COMPILER = 'root//:hirsel-cli-bin-hirsel'
+# `hirsel settings describe launch` prints hirsel_config_schema::launch::reference() and nothing else.
+LAUNCH_SETTINGS = 'root//:hirsel-config-schema'
+LAUNCH_SETTINGS_PATHS = ('crates/hirsel-cli/src/request/dispatch.rs', 'crates/hirsel-cli/src/launch_settings.rs',
+                         'docs/launch-settings.md', 'core/tools/settings_reference.py')
+# `--libraries core` reads core and std whole; the scripts read the std API contracts and index there.
+COMPILER_METADATA_PATHS = ('core/core', 'core/std', 'core/tools/std_api_index.py',
+                           'core/tools/check_std_api_recipes.py')
 
 
 def is_refusal_fixture(path):
@@ -84,6 +101,35 @@ def changed_paths(*paths):
                           base, '--', *paths).split('\0'))
     files.update(git_output('ls-files', '--others', '--exclude-standard', '-z', '--', *paths).split('\0'))
     return sorted(path for path in files if path)
+
+
+class Change:
+    """The paths a `--check` changes, or None for a full run, which runs every check."""
+
+    def __init__(self, paths):
+        self.paths = paths
+        self.inputs = None
+
+    def reads(self, targets=(), roots=()):
+        """Whether the change touches a path a check reads: the Buck inputs of `targets` with the build
+        graph that defines them, or a path under `roots`."""
+        if self.paths is None:
+            return True
+        if not self.paths:
+            return False
+        if targets and self.inputs is None:
+            query = subprocess.run([str(BUCK2), 'uquery', '--json', 'inputs(deps(%s))',
+                                    OPENAT2_SUITE, COMPILER, LAUNCH_SETTINGS],
+                                   cwd=ROOT, check=True, capture_output=True, text=True)
+            self.inputs = {target: set(paths) for target, paths in json.loads(query.stdout).items()}
+        sources = set().union(*(self.inputs[target] for target in targets)) if targets else set()
+        return any(path in sources or any(under(path, root) for root in roots)
+                   or (targets and build_graph(path)) for path in self.paths)
+
+
+def build_graph(path):
+    return not path.endswith('.md') and (Path(path).name in BUILD_GRAPH_NAMES or path.endswith('.bzl')
+                                         or any(under(path, root) for root in BUILD_GRAPH_ROOTS))
 
 
 def changed_files(*paths):
@@ -149,9 +195,11 @@ def build_executable(target):
     return ROOT / json.loads(built)[target]
 
 
-def check_compiler_metadata():
+def check_compiler_metadata(change):
     """The std operation index and std API recipes match the compiler built from this tree."""
-    compiler = build_executable('root//:hirsel-cli-bin-hirsel')
+    if not change.reads((COMPILER,), COMPILER_METADATA_PATHS):
+        return 0
+    compiler = build_executable(COMPILER)
     with tempfile.TemporaryDirectory(prefix='hirsel-api-index-') as work:
         index = subprocess.run([sys.executable, str(ROOT / 'core/tools/std_api_index.py'), '--check'],
                                cwd=work, env=dict(os.environ, HIRSEL=str(compiler)))
@@ -162,16 +210,21 @@ def check_compiler_metadata():
         cwd=ROOT).returncode
 
 
-def check_settings_reference():
-    """docs/launch-settings.md matches the compiler; docs/operator-settings.md matches its declarations
-    whenever the change touches one of its inputs."""
+def check_settings_reference(change):
+    """docs/launch-settings.md matches the compiler and docs/operator-settings.md matches its
+    declarations, each whenever the change touches one of its inputs."""
     sys.path.insert(0, str(ROOT / 'core/tools'))
     import settings_reference
-    compiler = build_executable('root//:hirsel-cli-bin-hirsel')
-    command = [sys.executable, str(ROOT / 'core/tools/settings_reference.py'), '--check', '--compiler', str(compiler),
-               'launch']
+    launch = change.reads((LAUNCH_SETTINGS,), LAUNCH_SETTINGS_PATHS)
+    operator = bool(changed_paths(*settings_reference.operator_inputs()))
+    if not (launch or operator):
+        return 0
+    compiler = build_executable(COMPILER)
+    command = [sys.executable, str(ROOT / 'core/tools/settings_reference.py'), '--check', '--compiler', str(compiler)]
+    if launch:
+        command.append('launch')
     env = dict(os.environ)
-    if changed_paths(*settings_reference.operator_inputs()):
+    if operator:
         runtime = build_executable('root//:core-driver-runtime-pic')
         command.extend(('operator', '--runtime', str(runtime)))
         # The bare driver links the probe with the prepared LLVM, not an installed toolchain's.
@@ -269,8 +322,9 @@ def run(argv):
     status = check_darwin_import_law()
     if status:
         return status
-    if '--check' in flags:
-        status = subprocess.run([str(BUCK2), 'test', '-j4', '//:core-driver-static-pie-openat2'],
+    change = Change(changed_paths() if changed_only else None)
+    if '--check' in flags and change.reads((OPENAT2_SUITE,)):
+        status = subprocess.run([str(BUCK2), 'test', '-j4', OPENAT2_SUITE],
                                 cwd=ROOT).returncode
         if status:
             return status
@@ -290,11 +344,11 @@ def run(argv):
         docs = (subprocess.run([sys.executable, str(ROOT / 'tools/check_doc_refs.py')], cwd=ROOT).returncode
                 or subprocess.run([sys.executable, str(ROOT / 'tools/skill_primer.py'), '--check'],
                                   cwd=ROOT).returncode
-                or check_settings_reference()
+                or check_settings_reference(change)
                 or subprocess.run([sys.executable, str(ROOT / 'tools/doc_gate.py')], cwd=ROOT).returncode)
         if docs or not check_runners(ROOT):
             return docs or 1
-        return check_compiler_metadata() or check_cases(changed_cases())
+        return check_compiler_metadata(change) or check_cases(changed_cases())
     except subprocess.CalledProcessError as error:
         return error.returncode
     except hcfg.ProjectionUnavailable as error:
