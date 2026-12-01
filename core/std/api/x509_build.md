@@ -36,3 +36,19 @@ fixed-width signature into the two positive DER integers required by
 [RFC 3279 §2.2.3](https://www.rfc-editor.org/rfc/rfc3279#section-2.2.3).
 For a WebRTC fingerprint, pass the complete appended certificate to
 `sha256.hash`. The digest includes the signature.
+
+`csr_p256(mut out, key, random, point, names)` appends a DER PKCS#10
+certification request ([RFC 2986](https://www.rfc-editor.org/rfc/rfc2986)) for
+`point`, signed by `key`: version 0, an empty subject and one extensionRequest
+attribute holding a subjectAltName with `names`. An ACME CA takes the names
+from that extension ([RFC 8555 §7.4](https://www.rfc-editor.org/rfc/rfc8555#section-7.4)).
+
+`acme_tls_alpn_p256(mut out, key, random, point, serial, domain, digest,
+not_before, not_after)` appends the self-signed certificate that answers a
+TLS-ALPN-01 challenge ([RFC 8737 §3](https://www.rfc-editor.org/rfc/rfc8737#section-3)):
+a subjectAltName holding only `domain` and a critical `id-pe-acmeIdentifier`
+extension holding `digest`, the SHA-256 of the key authorisation. A wildcard
+`domain` or a digest that is not 32 bytes is `Invalid`.
+
+Both follow [Output buffers](../API.md#output-buffers): they append to `out`
+and leave it unchanged on failure.

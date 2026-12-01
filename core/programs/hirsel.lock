@@ -44,6 +44,12 @@ source = "member:fleet_kernel"
 edges = ["std@1"]
 
 [[package]]
+id = "hirsel.ai/acme@1"
+version = "1.0.0"
+source = "member:acme"
+edges = ["std@1"]
+
+[[package]]
 id = "hirsel.ai/blob@1"
 version = "1.0.0"
 source = "member:blob"

@@ -98,6 +98,13 @@ fn name(common_name: String) -> Bytes {
     take rdn
 }
 
+// id-ecPublicKey with secp256r1 parameters and the uncompressed SEC 1 point.
+fn public_key_info(mut out: Bytes, public: Bytes) {
+    list.append(mut out,
+        b"\x30\x59\x30\x13\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07\x03\x42\x00")
+    list.append(mut out, public)
+}
+
 fn tbs(public: Bytes, serial: u64, issuer: Bytes, subject: Bytes, start: time.Civil,
     end: time.Civil, extensions: Bytes) -> Bytes {
     let alg = signature_algorithm()
@@ -115,10 +122,7 @@ fn tbs(public: Bytes, serial: u64, issuer: Bytes, subject: Bytes, start: time.Ci
     validity_time(mut validity, end)
     field(mut fields, 0x30, validity)
     list.append(mut fields, subject)
-    // id-ecPublicKey with secp256r1 parameters and the uncompressed SEC 1 point.
-    list.append(mut fields,
-        b"\x30\x59\x30\x13\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07\x03\x42\x00")
-    list.append(mut fields, public)
+    public_key_info(mut fields, public)
     if list.len(extensions) > 0 {
         // RFC 5280 §4.1: extensions are [3] EXPLICIT SEQUENCE OF Extension.
         let mut sequence: Bytes = list.with_capacity(4 + list.len(extensions))
@@ -333,4 +337,74 @@ pub fn leaf_p256(mut out: Bytes, issuer: Issuer, r: Random, public: Bytes, seria
     let body = tbs(public, serial, name(issuer.common_name), name(common_name), start, end,
         extensions)
     signed_der(mut out, issuer.key, r, issuer.public, body)
+}
+
+/// Appends a DER PKCS#10 certification request (RFC 2986) for names, signed by key, whose
+/// uncompressed P-256 point is public. The subject is empty and the names travel in an
+/// extensionRequest attribute holding one subjectAltName (RFC 2985 section 5.4.2), the form
+/// an ACME finalize request carries (RFC 8555 section 7.4). names must be nonempty and each
+/// DNS name valid as for leaf_p256.
+/// Fails: Invalid for a bad point, name or signature and Sign for a refused key; out is unchanged.
+/// Alloc: the request, built in scratch of its own and appended in one reservation.
+pub fn csr_p256(mut out: Bytes, key: Secret, r: Random, public: Bytes, names: List[San]) -> Result[
+    (), BuildError] {
+    if list.len(names) == 0 || list.len(public) != 65 || public[0] != 4 {
+        return Error(Invalid)
+    }
+    let alternatives = alternative_names(names)?
+    let mut extensions: Bytes = list.with_capacity(16 + list.len(alternatives))
+    extension(mut extensions, b"\x55\x1d\x11", false, alternatives)
+    let mut requested: Bytes = list.with_capacity(4 + list.len(extensions))
+    field(mut requested, 0x30, extensions)
+    let mut values: Bytes = list.with_capacity(4 + list.len(requested))
+    field(mut values, 0x31, requested)
+    // pkcs-9-at-extensionRequest, 1.2.840.113549.1.9.14.
+    let mut attribute: Bytes = list.with_capacity(11 + list.len(values))
+    list.append(mut attribute, b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x09\x0e")
+    list.append(mut attribute, values)
+    let mut attributes: Bytes = list.with_capacity(4 + list.len(attribute))
+    field(mut attributes, 0x30, attribute)
+    // Version 0, an empty subject, the key, then attributes as [0] IMPLICIT SET OF.
+    let mut fields: Bytes = list.with_capacity(100 + list.len(attributes))
+    list.append(mut fields, b"\x02\x01\x00\x30\x00")
+    public_key_info(mut fields, public)
+    field(mut fields, 0xa0, attributes)
+    let mut info: Bytes = list.with_capacity(4 + list.len(fields))
+    field(mut info, 0x30, fields)
+    signed_der(mut out, key, r, public, info)
+}
+
+// The subject common name of every TLS-ALPN-01 challenge certificate.
+fn challenge_subject() -> String {
+    "ACME challenge"
+}
+
+/// Appends the DER self-signed certificate that answers a TLS-ALPN-01 challenge for domain
+/// (RFC 8737 section 3): one subjectAltName dNSName holding domain, and the critical
+/// id-pe-acmeIdentifier extension whose value is the OCTET STRING of digest, the SHA-256
+/// of the key authorisation. The subject is the common name "ACME challenge". domain is a DNS name without a wildcard, digest is 32 bytes,
+/// and serial, public and the times are checked as for self_signed_p256.
+/// Fails: Invalid for a bad argument or signature and Sign for a refused key; out is unchanged.
+/// Alloc: the certificate, built in scratch of its own and appended in one reservation.
+pub fn acme_tls_alpn_p256(mut out: Bytes, key: Secret, r: Random, public: Bytes, serial: u64,
+    domain: String, digest: Bytes, not_before: time.Timestamp, not_after: time.Timestamp) -> Result[
+    (), BuildError] {
+    let (start, end) = checked_times(serial, public, challenge_subject(), not_before, not_after)?
+    let encoded = string.as_bytes(domain)
+    if list.len(digest) != 32 || !dns_name(encoded) || encoded[0] == b'*' {
+        return Error(Invalid)
+    }
+    let mut general: Bytes = list.with_capacity(4 + list.len(encoded))
+    field(mut general, 0x82, encoded)
+    let mut alternatives: Bytes = list.with_capacity(4 + list.len(general))
+    field(mut alternatives, 0x30, general)
+    let mut identifier: Bytes = list.with_capacity(34)
+    field(mut identifier, 0x04, digest)
+    let mut extensions: Bytes = list.with_capacity(80 + list.len(alternatives))
+    extension(mut extensions, b"\x55\x1d\x11", false, alternatives)
+    // id-pe-acmeIdentifier, 1.3.6.1.5.5.7.1.31.
+    extension(mut extensions, b"\x2b\x06\x01\x05\x05\x07\x01\x1f", true, identifier)
+    let owner = name(challenge_subject())
+    let body = tbs(public, serial, owner, owner, start, end, extensions)
+    signed_der(mut out, key, r, public, body)
 }
