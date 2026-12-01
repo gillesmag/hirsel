@@ -4,8 +4,8 @@
 //! the old generation and attaches the new one only after the ingress has answered.
 use super::super::ingress::{GROUP_OWNERS, Ingress, Notice};
 use super::super::ready::{Readiness, ReadyEvent};
-use super::super::session::{Child, Group, Role};
-use super::ChildSupervisor;
+use super::super::session::{Child, Event, Group, Role};
+use super::{ChildNotice, ChildSupervisor};
 use rustc_hash::FxHashMap;
 use std::io;
 use std::os::unix::net::UnixStream;
@@ -133,6 +133,13 @@ impl ChildSupervisor {
         }
     }
 
+    /// The host's answer about a key the ingress sought. A lost ingress asks again.
+    pub(in crate::launcher) fn found_place(&mut self, key: &str, finding: u64) {
+        if let Some(ingress) = &mut self.fronts.ingress {
+            ingress.found(key, finding);
+        }
+    }
+
     /// The group stops accepting: its listener retires or closes.
     pub(super) fn withdraw_front(&mut self, group: &Group) {
         if let Some(held) = self.fronts.accepting.get_mut(group)
@@ -168,6 +175,7 @@ impl ChildSupervisor {
         &mut self,
         poll: &Readiness,
         events: &[ReadyEvent],
+        out: &mut Vec<ChildNotice>,
     ) -> io::Result<()> {
         let Some(ingress) = &mut self.fronts.ingress else {
             return Ok(());
@@ -195,6 +203,10 @@ impl ChildSupervisor {
         for notice in notices {
             let (transfer, finished) = match notice {
                 Notice::Attached(_) => continue,
+                Notice::Sought(key) => {
+                    out.push(ChildNotice::Event(Event::PlaceSought(key)));
+                    continue;
+                }
                 Notice::Withdrawn(transfer) => (transfer, false),
                 Notice::Refused(transfer) | Notice::Ended(transfer) => (transfer, true),
             };

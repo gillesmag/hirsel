@@ -668,7 +668,7 @@ impl ChildSupervisor {
         let mut places = Vec::new();
         let mut exits = std::mem::take(&mut self.already_exited);
         let mut arrivals = Vec::new();
-        self.turn_ingress(poll, events)?;
+        self.turn_ingress(poll, events, notices)?;
         self.turn_pack_host(events, notices)?;
 
         for event in events {

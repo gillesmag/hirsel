@@ -355,7 +355,7 @@ fn challenge_any_host(n: Net, c: Clock, tasks: Tasks) -> Result[(), u64] waits {
     let mut serving: List[Task[()]] = list.new()
     let mut places: List[Task[()]] = list.new()
     for _ in 0u64 .. 2u64 {
-        let Ok((take directory, take place)) = runner.front_directory(tasks) else {
+        let Ok((take directory, take place)) = runner.front_directory(tasks, None) else {
             return Error(1)
         }
         let Ok((take listener, address)) = host.listen(n, std.net.localhost(0u16), 8u16) else {

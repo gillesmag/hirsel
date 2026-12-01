@@ -1570,13 +1570,7 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         Launched(c, Exited(fin)) => ended(mut h, c, fin, now, mut out),
         Refused(c, why) => refused(mut h, c, why, now, mut out),
         Ended(c, fin) => ended(mut h, c, fin, now, mut out),
-        Arrived(g) => {
-            if let Ok(Some(r)) = group_row(h, g.name) {
-                if r.incarnation == g.incarnation {
-                    let _ = wake_cause(mut h, g.name, Arrival, now, mut out)
-                }
-            }
-        },
+        Arrived(g) => arrived(mut h, g, now, mut out),
         Bound(_) => (),
         BindFailed(g, why) => bind_failed(mut h, g, why),
         Closed(_) => (),
@@ -1585,6 +1579,7 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
             let _ = store_deleted(mut h, name)
         },
         PlacesAsked(c, n, param, frame) => places_asked(mut h, c, n, param, frame, mut out),
+        PlaceSought(key) => sought(mut h, key, now, mut out),
         Placed(c, reply) => placed(mut h, c, reply, now, mut out),
         CutoverResult(c, attempt, reply) => cutover_result(mut h, c, attempt, reply, now, mut out),
         Answered(c, said) => answered(mut h, c, said, mut out),

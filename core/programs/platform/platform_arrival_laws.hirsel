@@ -70,3 +70,70 @@ fn wake_arrival_during_drain(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(is_clean(lost, "lost"), "L46: the inventory wake's child did not stop Clean")
     Ok(())
 }
+
+// The host's answer to the Front's `PlaceSought` for `key`, or None when it pushed none.
+fn sought_as(mut r: Rig, key: String) -> Option[launcher.Finding] waits {
+    let from = list.len(r.asked)
+    let mut asking: List[launcher.Event] = list.new()
+    list.push(mut asking, PlaceSought(string.from(key)))
+    feed(mut r, take asking)
+    let mut found: Option[launcher.Finding] = None
+    for i in from .. list.len(r.asked) {
+        if let PlaceFound(k, f) = r.asked[i] {
+            if k == key {
+                found = Some(clone(f))
+            }
+        }
+    }
+    take found
+}
+
+fn found_waking(f: Option[launcher.Finding]) -> bool {
+    match f {
+        Some(Waking) => true,
+        _ => false,
+    }
+}
+
+fn found_unregistered(f: Option[launcher.Finding]) -> bool {
+    match f {
+        Some(Unregistered) => true,
+        _ => false,
+    }
+}
+
+fn found_unwakeable(f: Option[launcher.Finding]) -> bool {
+    match f {
+        Some(Unwakeable) => true,
+        _ => false,
+    }
+}
+
+// launch.md "Place routes": the Front asks about a key with no live Place. A registered
+// cold Place is a wake cause and is waking; a Place whose child runs is waking and starts
+// nothing more; a key no group holds, and a removed group's, are unregistered, never
+// unwakeable; a failing Place on backoff is unwakeable and starts nothing.
+@test
+fn place_sought_wakes_a_registered_place(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    add(mut r, "cold", "t")
+    expect(found_waking(sought_as(mut r, "cold")) && gens(r, "cold") == one(1u64),
+        "sought: a registered cold Place was not woken")
+    expect(found_waking(sought_as(mut r, "cold")) && gens(r, "cold") == one(1u64),
+        "sought: a running Place was not waking, or was started again")
+    expect(found_unregistered(sought_as(mut r, "nobody")),
+        "sought: a key no group holds was not unregistered")
+    add(mut r, "crashy", "t")
+    op_wake(mut r, "crashy")
+    crash(mut r, "crashy")
+    crash(mut r, "crashy")
+    let n = launches(r, "crashy")
+    expect(found_unwakeable(sought_as(mut r, "crashy")) && launches(r, "crashy") == n,
+        "sought: a failing Place on backoff was not unwakeable, or was started")
+    add(mut r, "gone", "t")
+    let out = must(remove(mut r.h, "gone", Delete), "retire")
+    pump(mut r, take out)
+    expect(found_unregistered(sought_as(mut r, "gone")),
+        "sought: a removed Place was not unregistered")
+    Ok(())
+}

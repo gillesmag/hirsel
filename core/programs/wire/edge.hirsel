@@ -265,7 +265,7 @@ pub fn edge(n: Net, clock: Clock, r: Random, tasks: Tasks, out: Stdout, argv: Ar
     list.push(mut routes, runner.EdgeRoute(names: take stream, forward: EdgeStream(
         std.net.localhost(stream_port), 60000000000u64)))
     runner.publish_edge_routes(e, take routes)
-    let Ok((take directory, _directory_task)) = runner.front_directory(tasks) else {
+    let Ok((take directory, _directory_task)) = runner.front_directory(tasks, None) else {
         return Error(())
     }
     runner.register_challenge(directory, clone(string.as_bytes(token)), clone(string.as_bytes(

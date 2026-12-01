@@ -328,6 +328,13 @@ pub type Request: codec + send = Hello
 // The answer to `PlacesAsked` with the same child and number: one `places` reply frame
 // body, `tag ‖ payload` (RUNNER-SPEC §14.5 "The places relay").
     | PlacesAnswered(Child, u64, Bytes)
+// The answer to `PlaceSought` for this key.
+    | PlaceFound(String, Finding)
+
+// What the host says of a key under which no Place is live (launch.md "Place routes"): no
+// Place is registered under it (never registered, or removed), the Place is registered and
+// the host does not wake it, or the host is waking it and it registers once it serves.
+pub type Finding: codec + send = Unregistered | Unwakeable | Waking
 
 pub type Status: codec + send = Code(i32) | Signal(i32)
 
@@ -385,6 +392,8 @@ Inventory(List[ChildState], List[Group], List[CutoverKey])
 // A Hub child's `places` request: its number on the child's stream, the name of the
 // `Places` parameter at the frame's position, and the frame body as the child sent it.
     | PlacesAsked(Child, u64, String, Bytes)
+// No Place is live under this key while a Front exchange waits on it.
+    | PlaceSought(String)
 
 pub fn role_of(m: Mode) -> Role {
     match m {
@@ -805,6 +814,8 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         // A test answers `StoreDeleted` itself, as a store's holder that finished would.
         DeleteStore(_, _) => (),
         PlacesAnswered(_, _, _) => (),
+        // A test reads the host's answer from the requests it returned.
+        PlaceFound(_, _) => (),
     }
     take out
 }

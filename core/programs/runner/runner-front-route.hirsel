@@ -32,7 +32,7 @@ pub type RouteRole: send = HolderRoute | RemoteRoute(u64) | ReaderRoute
 // `LocalHolder(origin)` is a group of this host; `RemoteHolder(node)` is the peer link's.
 type PlaceHolder = LocalHolder(u64) | RemoteHolder(u64)
 
-type HolderEntry = LiveHolder(PlaceHolder, u64, Sender[FrontEvent]) | StoppedHolder | NoHolder
+type HolderEntry = LiveHolder(PlaceHolder, u64, Sender[FrontEvent]) | NoHolder
 
 type PlaceEntry {
     holder: HolderEntry,
@@ -41,14 +41,19 @@ type PlaceEntry {
 
 type PlaceAnswer: send = PlaceLive(Sender[FrontEvent]) | PlaceStopped | PlaceUnknown
 
+/// What the host says of a key under which no Place is live (docs/spec/launch.md "Place
+/// routes"): no registered Place has it, its Place cannot be woken, or its Place is waking
+/// and registers when it serves.
+pub type PlaceFinding: send = FoundUnknown | FoundStopped | FoundWaking
+
 // `ResolvePlace` with `true` asks for the holder alone: the write leg of a reader's session.
 type DirectoryOrder: send = RegisterPlace(Bytes, u64, RouteRole, Sender[FrontEvent]) | StopPlace(
-    Bytes, u64, RouteRole) | ResolvePlace(Bytes, bool, Sender[PlaceAnswer]) | HintPlace(Bytes,
-    store.Position) | RegisterChallenge(Bytes, Bytes) | ClearChallenge(Bytes) | ResolveChallenge(
-    Bytes, Sender[Option[Bytes]])
+    Bytes, u64, RouteRole) | ResolvePlace(Bytes, bool, Sender[PlaceAnswer]) | FoundPlace(Bytes,
+    PlaceFinding) | HintPlace(Bytes, store.Position) | RegisterChallenge(Bytes, Bytes)
+    | ClearChallenge(Bytes) | ResolveChallenge(Bytes, Sender[Option[Bytes]])
 
-/// The keys of one host's registered Places. Every Front group that shares a directory
-/// can reach every Place registered in it.
+/// The keys of one host's live Places. Every Front group that shares a directory can
+/// reach every Place registered in it.
 pub opaque type FrontDirectory: send {
     orders: Sender[DirectoryOrder]
 }
@@ -92,20 +97,84 @@ fn role_reads(role: RouteRole) -> bool {
     }
 }
 
-fn holder_answer(holder: HolderEntry) -> PlaceAnswer {
-    match holder {
-        LiveHolder(_, _, port) => PlaceLive(channel.sender(port)),
-        StoppedHolder => PlaceStopped,
-        NoHolder => PlaceUnknown,
+// The live registrant a resolve reaches: the key's reader unless the exchange is a write
+// leg, else its holder (RUNNER-SPEC §16.6).
+fn live_place(entry: PlaceEntry, holder_only: bool) -> Option[Sender[FrontEvent]] {
+    match entry.reader {
+        Some((_, port)) if !holder_only => return Some(channel.sender(port)),
+        _ => (),
+    }
+    match entry.holder {
+        LiveHolder(_, _, port) => Some(channel.sender(port)),
+        NoHolder => None,
     }
 }
 
-// A registration replaces the earlier one of its kind under the key. A stop applies only
-// to the registration that asks, so a Place that ends after its successor registered
-// changes nothing. A session goes to the key's reader when it has one, else to its holder
-// (RUNNER-SPEC §16.6).
-fn serve_front_directory(take orders: Receiver[DirectoryOrder]) waits {
+// The exchanges waiting on one key the host was asked about, each with whether it is a
+// write leg that only the holder serves. `asked` is true until the host answers, so one
+// miss asks once however many exchanges wait on it.
+type PlaceWaiters {
+    asked: bool,
+    replies: List[(bool, Sender[PlaceAnswer])],
+}
+
+fn answer_place_waiters(take waiting: PlaceWaiters, stopped: bool) {
+    for (_, reply) in waiting.replies {
+        let _ = channel.try_send(reply, if stopped {
+            PlaceStopped
+        } else {
+            PlaceUnknown
+        })
+    }
+}
+
+// Serve the waiters a registration in `role` reaches, and keep the write legs a reader
+// does not serve.
+fn serve_place_waiters(take waiting: PlaceWaiters, role: RouteRole, port: Sender[FrontEvent]) ->
+    Option[PlaceWaiters] {
+    let reads = role_reads(role)
+    let mut kept: List[(bool, Sender[PlaceAnswer])] = list.new()
+    for (holder_only, reply) in waiting.replies {
+        if reads && holder_only {
+            list.push(mut kept, (holder_only, channel.sender(reply)))
+        } else {
+            let _ = channel.try_send(reply, PlaceLive(channel.sender(port)))
+        }
+    }
+    if list.len(kept) == 0u64 {
+        return None
+    }
+    Some(PlaceWaiters(asked: waiting.asked, replies: take kept))
+}
+
+fn has_place_host(seek: Option[Sender[Bytes]]) -> bool {
+    match seek {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+fn ask_place_host(seek: Option[Sender[Bytes]], key: Bytes) -> bool {
+    match seek {
+        Some(host) => match channel.try_send(host, clone(key)) {
+            Ok(()) => true,
+            Error(_) => false,
+        },
+        None => false,
+    }
+}
+
+// The directory holds only live registrations: a stop removes its registration, and the
+// host is asked about a key with none that the exchange can reach. A registration
+// replaces the earlier one of its kind under the key and serves every exchange waiting on
+// the key that it reaches. A stop applies only to the registration that asks, so a Place
+// that ends after its successor registered changes nothing. A session goes to the key's
+// reader when it has one, else to its holder (RUNNER-SPEC §16.6). With no host to ask, a
+// key with no live registration is unknown.
+fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[Sender[Bytes]])) waits {
+    let (take orders, take seek) = take job
     let mut places: Map[Bytes, PlaceEntry] = map.new()
+    let mut waiting: Map[Bytes, PlaceWaiters] = map.new()
     let mut challenges: Map[Bytes, Bytes] = map.new()
     while let Ok(take order_in) = channel.receive(orders) {
         match take order_in {
@@ -123,6 +192,11 @@ fn serve_front_directory(take orders: Receiver[DirectoryOrder]) waits {
                 let _ = channel.try_send(reply, take answer)
             },
             RegisterPlace(take key, origin, role, take port) => {
+                if let Some(take parked) = map.remove(mut waiting, key) {
+                    if let Some(take kept) = serve_place_waiters(take parked, role, port) {
+                        map.insert(mut waiting, clone(key), take kept)
+                    }
+                }
                 let mut entry = match map.remove(mut places, key) {
                     Some(take held) => take held,
                     None => PlaceEntry(holder: NoHolder, reader: None),
@@ -159,7 +233,7 @@ fn serve_front_directory(take orders: Receiver[DirectoryOrder]) waits {
                         _ => false,
                     }
                     if ours {
-                        entry.holder = StoppedHolder
+                        entry.holder = NoHolder
                     }
                 }
                 let empty = none(entry.reader) && match entry.holder {
@@ -178,30 +252,73 @@ fn serve_front_directory(take orders: Receiver[DirectoryOrder]) waits {
                 }
             },
             ResolvePlace(take key, holder_only, take reply) => {
-                let answer = match map.get(places, key) {
-                    Some(entry) => match entry.reader {
-                        Some((_, port)) if !holder_only => PlaceLive(channel.sender(port)),
-                        _ => holder_answer(entry.holder),
-                    },
-                    None => PlaceUnknown,
+                let live = match map.get(places, key) {
+                    Some(entry) => live_place(entry, holder_only),
+                    None => None,
                 }
-                let _ = channel.try_send(reply, take answer)
+                if let Some(take port) = live {
+                    let _ = channel.try_send(reply, PlaceLive(take port))
+                    continue
+                }
+                if !has_place_host(seek) {
+                    let _ = channel.try_send(reply, PlaceUnknown)
+                    continue
+                }
+                let mut parked = match map.remove(mut waiting, key) {
+                    Some(take held) => take held,
+                    None => PlaceWaiters(asked: false, replies: list.new()),
+                }
+                list.push(mut parked.replies, (holder_only, take reply))
+                if !parked.asked {
+                    // A host that cannot be asked cannot wake the Place.
+                    if !ask_place_host(seek, key) {
+                        answer_place_waiters(take parked, true)
+                        continue
+                    }
+                    parked.asked = true
+                }
+                map.insert(mut waiting, take key, take parked)
+            },
+            FoundPlace(take key, finding) => {
+                let Some(take parked) = map.remove(mut waiting, key) else {
+                    continue
+                }
+                match finding {
+                    FoundUnknown => answer_place_waiters(take parked, false),
+                    FoundStopped => answer_place_waiters(take parked, true),
+                    // The waiters keep waiting for the registration, and the next miss asks
+                    // again, so a wake that fails before the Place serves is not waited on
+                    // forever.
+                    FoundWaking => {
+                        let mut held = take parked
+                        held.asked = false
+                        map.insert(mut waiting, take key, take held)
+                    },
+                }
             },
         }
     }
 }
 
-/// Start a directory. It ends when its last handle and routing are dropped.
-pub fn front_directory(tasks: Tasks) -> Result[(FrontDirectory, Task[()]), StartError] {
+/// Start a directory. It ends when its last handle and routing are dropped. A `seek`
+/// receives each key under which no Place is live while an exchange waits on it, and the
+/// host answers with `found_front_place`.
+pub fn front_directory(tasks: Tasks, take seek: Option[Sender[Bytes]]) -> Result[(FrontDirectory,
+    Task[()]), StartError] {
     let (to, orders): (Sender[DirectoryOrder], Receiver[DirectoryOrder]) = channel.new(64u64)
-    let serving = task.try_spawn(tasks, bytes 262144u64, take orders, serve_front_directory) ?=> |(
-        cap, _)| hosting_shortage(cap)
+    let serving = task.try_spawn(tasks, bytes 262144u64, (take orders, take seek),
+        serve_front_directory) ?=> |(cap, _)| hosting_shortage(cap)
     Ok((FrontDirectory(orders: take to), take serving))
 }
 
 /// Another handle on the same directory, for one task.
 pub fn share_directory(directory: FrontDirectory) -> FrontDirectory {
     FrontDirectory(orders: channel.sender(directory.orders))
+}
+
+/// The host's answer about `key`, which the directory sought.
+pub fn found_front_place(directory: FrontDirectory, take key: Bytes, finding: PlaceFinding) waits {
+    let _ = channel.send(directory.orders, FoundPlace(take key, finding))
 }
 
 /// A group's routing in `directory`. With no key the group reaches other Places and is
@@ -572,7 +689,10 @@ fn strip_place_prefix(take opening: FrontHead, take owned: FrontClient, prefix: 
         take client)
 }
 
-fn resolve_front_place(routing: Option[FrontRouting], take key: Bytes) -> (u64, PlaceAnswer) waits {
+// A Place the host is waking that has not registered by `until` is answered as one that
+// cannot be woken.
+fn resolve_front_place(routing: Option[FrontRouting], take key: Bytes, until: Until) -> (u64,
+    PlaceAnswer) waits {
     if let Some(held) = routing {
         let holder_only = role_reads(held.role) && match held.key {
             Some(own) => own == key,
@@ -580,8 +700,9 @@ fn resolve_front_place(routing: Option[FrontRouting], take key: Bytes) -> (u64, 
         }
         let (reply, resolving): (Sender[PlaceAnswer], Receiver[PlaceAnswer]) = channel.new(1u64)
         if let Ok(()) = channel.send(held.orders, ResolvePlace(take key, holder_only, take reply)) {
-            if let Ok(take found) = channel.receive(resolving) {
-                return (held.origin, take found)
+            return match channel.receive_until(resolving, until) {
+                Ok(take found) => (held.origin, take found),
+                Error(_) => (held.origin, PlaceStopped),
             }
         }
     }
@@ -591,10 +712,11 @@ fn resolve_front_place(routing: Option[FrontRouting], take key: Bytes) -> (u64, 
 // Resolve the key once, when the head is complete, and relay this exchange to that
 // registrant. A later registration under the key serves only later exchanges.
 fn relay_front_exchange(take job: RelayJob, routing: Option[FrontRouting], writes: Sender[
-    ClientWriteOrder], events: Sender[FrontEvent], shared: bool) -> ExchangeEnd waits {
+    ClientWriteOrder], events: Sender[FrontEvent], shared: bool, until: Until) ->
+    ExchangeEnd waits {
     let RelayJob(connection, serial, key: take key, prefix, opening: take opening,
         client: take owned) = take job
-    let (origin, take resolved) = resolve_front_place(routing, take key)
+    let (origin, take resolved) = resolve_front_place(routing, take key, until)
     let port = match take resolved {
         PlaceLive(take live) => take live,
         PlaceStopped => {

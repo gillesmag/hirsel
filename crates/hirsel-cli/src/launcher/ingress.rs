@@ -23,19 +23,22 @@ use hirsel_core_net::ingress::{
 
 const ATTACH: u8 = 1;
 const WITHDRAW: u8 = 2;
+const FOUND: u8 = 3;
 /// Wire owners the ingress funds for one group. The Place holds its own session limit
 /// and refuses an open past it.
 pub(super) const GROUP_OWNERS: u64 = 256;
 /// The longest delay before a lost ingress is started again.
 const RESTART_MAX: Duration = Duration::from_secs(8);
 
-/// What the ingress reports about one transfer.
+/// What the ingress reports about one transfer, or the key it asks the host about.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Notice {
     Attached(u64),
     Refused(u64),
     Withdrawn(u64),
     Ended(u64),
+    /// No Place is live under this key while an exchange waits on it.
+    Sought(String),
 }
 
 struct Running {
@@ -183,6 +186,17 @@ impl Ingress {
         }
     }
 
+    /// The host's answer about a key the ingress sought: 1 no Place is registered under
+    /// it, 2 the Place cannot be woken, 3 the Place is waking.
+    pub(super) fn found(&mut self, key: &str, finding: u64) {
+        if let Some(running) = self.running.as_mut().filter(|r| r.confirmed) {
+            let mut order = vec![FOUND];
+            order.extend_from_slice(&finding.to_le_bytes());
+            order.extend_from_slice(key.as_bytes());
+            running.order(&order);
+        }
+    }
+
     /// One launcher turn. Returns true when the ingress was lost on this turn: every
     /// transfer it held is gone, and a new ingress is due.
     pub(super) fn turn(
@@ -207,15 +221,19 @@ impl Ingress {
             running.control.flush();
             running.control.fill();
             while let Some(frame) = running.control.frame() {
-                let transfer = frame
+                let word = frame
                     .get(1..9)
-                    .filter(|_| frame.len() == 9)
                     .map(|word| u64::from_le_bytes(word.try_into().unwrap()));
-                match (frame.first(), transfer) {
-                    (Some(1), Some(transfer)) => notices.push(Notice::Attached(transfer)),
-                    (Some(2), Some(transfer)) => notices.push(Notice::Refused(transfer)),
-                    (Some(3), Some(transfer)) => notices.push(Notice::Withdrawn(transfer)),
-                    (Some(4), Some(transfer)) => notices.push(Notice::Ended(transfer)),
+                let rest = frame.get(9..).unwrap_or_default();
+                match (frame.first(), word, rest.is_empty()) {
+                    (Some(1), Some(transfer), true) => notices.push(Notice::Attached(transfer)),
+                    (Some(2), Some(transfer), true) => notices.push(Notice::Refused(transfer)),
+                    (Some(3), Some(transfer), true) => notices.push(Notice::Withdrawn(transfer)),
+                    (Some(4), Some(transfer), true) => notices.push(Notice::Ended(transfer)),
+                    (Some(5), Some(0), false) => match std::str::from_utf8(rest) {
+                        Ok(key) => notices.push(Notice::Sought(key.to_owned())),
+                        Err(_) => lost = true,
+                    },
                     _ => lost = true,
                 }
             }

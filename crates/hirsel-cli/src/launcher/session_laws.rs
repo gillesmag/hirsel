@@ -256,6 +256,10 @@ fn session_vectors() {
             "140000000100000067030000000000000001000000070000000000000002000000000000000100000000"
                 .into(),
         ),
+        (
+            Request::PlaceFound("g".into(), Finding::Waking),
+            "15000000010000006702000000".into(),
+        ),
     ];
     let events = [
         (
@@ -472,6 +476,7 @@ fn session_vectors() {
             Event::PlacesAsked(serving(), 2, "p".into(), vec![0x02, 0xaa]),
             "1400000001000000670300000000000000010000000700000000000000020000000000000001000000700200000002aa",
         ),
+        (Event::PlaceSought("g".into()), "150000000100000067"),
     ];
     for (value, expected) in &requests {
         assert_eq!(value.encode(), hex(expected), "{value:?}");

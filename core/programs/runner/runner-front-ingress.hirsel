@@ -439,7 +439,10 @@ fn read_front_exchanges(take job: FrontReadJob) -> bool waits {
                 legs += 1u64
                 let relay = RelayJob(connection, serial: legs, key: take key, prefix,
                     opening: take opening, client: take owned)
-                relay_front_exchange(take relay, routing, writes, events, shared)
+                // A Place the host wakes for this exchange has the handler time to serve.
+                let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock),
+                    cfg.handler_ms))
+                relay_front_exchange(take relay, routing, writes, events, shared, until)
             },
             take reserved => {
                 answer_reserved_target(routing, writes, take reserved)

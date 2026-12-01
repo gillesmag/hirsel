@@ -23,8 +23,11 @@ fn ingress_edge(port: u64) -> Option[Listener] {
 // One control record is a kind byte and little-endian words. The launcher orders
 // Attach(transfer, generation, owners, key) and Withdraw(transfer); the ingress answers
 // each with one notice and reports the end of every attached group. The key is the rest
-// of the Attach record: the bytes under which the group's Place is reachable at
-// below `/place/<key>/`, or none for a group that is not reachable by key.
+// of the Attach record: the bytes under which the group's Place is reachable below
+// `/place/<key>/`, or none for a group that is not reachable by key. The ingress asks
+// Sought(0, key) about a key under which no Place is live, and the launcher relays the
+// host's Found(finding, key): 1 no Place is registered under the key, 2 the Place cannot
+// be woken, 3 the Place is waking.
 const INGRESS_FRAME: u64 = 256u64
 
 const INGRESS_MAX_FRAME: u64 = 262144u64
@@ -32,6 +35,8 @@ const INGRESS_MAX_FRAME: u64 = 262144u64
 const INGRESS_ATTACH: u8 = 1u8
 
 const INGRESS_WITHDRAW: u8 = 2u8
+
+const INGRESS_FOUND: u8 = 3u8
 
 const INGRESS_ATTACHED: u8 = 1u8
 
@@ -41,8 +46,32 @@ const INGRESS_WITHDRAWN: u8 = 3u8
 
 const INGRESS_ENDED: u8 = 4u8
 
+const INGRESS_SOUGHT: u8 = 5u8
+
 type IngressEvent: send = IngressOrder(Bytes) | IngressLost | IngressEnded(u64) | IngressEdge(
-    EdgeArrival)
+    EdgeArrival) | IngressSought(Bytes)
+
+// The directory's questions join the ingress's one event queue.
+fn forward_ingress_seeks(take job: (Receiver[Bytes], Sender[IngressEvent])) waits {
+    let (take keys, take events) = take job
+    while let Ok(take key) = channel.receive(keys) {
+        if let Error(_) = channel.send(events, IngressSought(take key)) {
+            return
+        }
+    }
+}
+
+fn place_finding(answer: u64) -> Option[PlaceFinding] {
+    if answer == 1u64 {
+        Some(FoundUnknown)
+    } else if answer == 2u64 {
+        Some(FoundStopped)
+    } else if answer == 3u64 {
+        Some(FoundWaking)
+    } else {
+        None
+    }
+}
 
 fn read_ingress_orders(take job: (ReadHalf, Sender[IngressEvent])) waits {
     let (take source, take events) = take job
@@ -196,7 +225,10 @@ pub fn serve_ingress(tasks: Tasks, clock: Clock, n: Net, r: Random) -> Result[()
     let (to, from): (Sender[IngressEvent], Receiver[IngressEvent]) = channel.new(64u64)
     let _reading = task.spawn(tasks, bytes 65536u64, (take source, channel.sender(to)),
         read_ingress_orders)
-    let (take directory, _places) = front_directory(tasks)?
+    let (seek, keys): (Sender[Bytes], Receiver[Bytes]) = channel.new(64u64)
+    let _seeking = task.spawn(tasks, bytes 65536u64, (take keys, channel.sender(to)),
+        forward_ingress_seeks)
+    let (take directory, _places) = front_directory(tasks, Some(take seek))?
     let mut groups = IngressGroups(controls: map.new(), running: map.new(), keys: map.new())
     let mut edge_running: List[Task[()]] = list.new()
     if let (Some(take https), Some(take http)) = (ingress_edge(0u64), ingress_edge(1u64)) {
@@ -223,6 +255,16 @@ pub fn serve_ingress(tasks: Tasks, clock: Clock, n: Net, r: Random) -> Result[()
                 hand_edge_arrival(groups, take arrival)
                 continue
             },
+            IngressSought(take key) => {
+                let mut body: Bytes = list.with_capacity(9u64 + list.len(key))
+                std.codec.put_u8(mut body, INGRESS_SOUGHT)
+                std.codec.put_u64(mut body, 0u64)
+                list.append(mut body, key)
+                if !send_frame(mut output, body, INGRESS_FRAME, Never) {
+                    return Ok(())
+                }
+                continue
+            },
             IngressEnded(ended) => {
                 let _ = map.remove(mut groups.controls, ended)
                 if let Some(take group) = map.remove(mut groups.running, ended) {
@@ -241,6 +283,13 @@ pub fn serve_ingress(tasks: Tasks, clock: Clock, n: Net, r: Random) -> Result[()
                 if wanted == INGRESS_ATTACH {
                     (attach_ingress_group(mut groups, order, mut at, named, tasks, clock, to,
                         directory), named)
+                } else if wanted == INGRESS_FOUND {
+                    let Some(finding) = place_finding(named) else {
+                        return Ok(())
+                    }
+                    let key: Bytes = clone(list.slice(order, at, list.len(order)))
+                    found_front_place(directory, take key, finding)
+                    continue
                 } else if wanted == INGRESS_WITHDRAW {
                     match map.remove(mut groups.controls, named) {
                         Some(take control) => {

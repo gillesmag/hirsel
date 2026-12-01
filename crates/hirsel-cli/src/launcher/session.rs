@@ -185,6 +185,30 @@ pub(crate) enum Request {
     DeleteStore(String, String),
     /// The reply body to the child's `places` request with this number.
     PlacesAnswered(Child, u64, Vec<u8>),
+    /// The host's answer about a key the ingress sought.
+    PlaceFound(String, Finding),
+}
+
+/// What the host says of a key under which no Place is live.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Finding {
+    /// No Place is registered under the key: never registered, or removed.
+    Unregistered,
+    /// The Place is registered and the host does not wake it.
+    Unwakeable,
+    /// The host is waking the Place; it registers once it serves.
+    Waking,
+}
+
+impl Finding {
+    /// The word the ingress control record carries.
+    pub(crate) fn word(self) -> u64 {
+        match self {
+            Self::Unregistered => 1,
+            Self::Unwakeable => 2,
+            Self::Waking => 3,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -258,6 +282,8 @@ pub(crate) enum Event {
     /// A Hub child's `places` request: its number on the child's stream, the name of the
     /// `Places` parameter at its position, and the request body as the child sent it.
     PlacesAsked(Child, u64, String, Vec<u8>),
+    /// No Place is live under this key while a Front exchange waits on it.
+    PlaceSought(String),
 }
 
 pub(crate) fn malformed(what: &'static str) -> io::Error {
@@ -608,6 +634,15 @@ session_wire!(Request, "request tag", w, r;
         w.u64(*n);
         w.bytes(reply);
     } => Self::PlacesAnswered(Child::get(r)?, r.u64()?, r.bytes()?),
+    21 => PlaceFound(key, finding) {
+        w.bytes(key.as_bytes());
+        w.u32(finding.word() as u32 - 1);
+    } => Self::PlaceFound(r.string()?, match r.u32()? {
+        0 => Finding::Unregistered,
+        1 => Finding::Unwakeable,
+        2 => Finding::Waking,
+        _ => return Err(malformed("finding tag")),
+    }),
 );
 
 impl Wire for End {
@@ -843,6 +878,7 @@ session_wire!(Event, "event tag", w, r;
         w.bytes(param.as_bytes());
         w.bytes(frame);
     } => Self::PlacesAsked(Child::get(r)?, r.u64()?, r.string()?, r.bytes()?),
+    21 => PlaceSought(key) { w.bytes(key.as_bytes()); } => Self::PlaceSought(r.string()?),
 );
 
 #[path = "session_mode.rs"]

@@ -3037,7 +3037,11 @@ owners, key)` after it has sent the datagram and `Withdraw(2, transfer)` at a cu
 stop. The key is the rest of the Attach record, and may be empty. The ingress answers `Attached(1, transfer)`, `Refused(2, transfer)` or
 `Withdrawn(3, transfer)` and reports `Ended(4, transfer)` when an attached group has
 finished. A withdrawn group stops accepting and keeps its open exchanges. The
-launcher's copy of the listener keeps the backlog.
+launcher's copy of the listener keeps the backlog. The ingress asks `Sought(5, 0, key)`
+about a key under which no Place is live, and the launcher relays it to the catalog host
+as `PlaceSought(key)`. The host answers `PlaceFound(key, finding)`, which the launcher
+orders as `Found(3, finding, key)`: 1 no Place is registered under the key, 2 the host
+does not wake the Place, 3 the host is waking it.
 
 The launcher attaches a group's selected serving child once that child's Store is
 accepted, and never before the ingress has answered its challenge. It starts every
@@ -3076,7 +3080,10 @@ that the key names no registered Place, which covers a key never registered and 
 since removed, or that the Place is registered and not serving. A request for a
 registered cold Place is a wake cause: the host starts the Place and the Front serves
 the exchange once the group attaches. A host that does not wake the Place answers that
-it is stopped.
+it is stopped. The Front asks once for a key however many exchanges wait on it, and asks
+again on the next miss after the host answers that it is waking the Place. An exchange
+waits for the registration for at most the Front's handler time (`handler_ms`) and is
+then answered as for a stopped Place.
 
 The Front resolves the key once, when the request head is complete, and the exchange
 stays with that registrant until it ends. A registration change applies to later

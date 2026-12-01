@@ -301,6 +301,7 @@ fn session_vectors() -> Result[(), ()] {
     ok = vector_request(PlacesAnswered(serving(), 2u64, hex_bytes(b"00")),
         "140000000100000067030000000000000001000000070000000000000002000000000000000100000000") &&
         ok
+    ok = vector_request(PlaceFound("g", Waking), "15000000010000006702000000") && ok
     let mut wanted: List[Wanted] = list.new()
     list.push(mut wanted, GroupKey(hex_bytes(
         b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")))
@@ -355,6 +356,7 @@ fn session_vectors() -> Result[(), ()] {
     ok = vector_event(PlacesAsked(serving(), 2u64, "p", hex_bytes(b"02aa")),
         "1400000001000000670300000000000000010000000700000000000000020000000000000001000000700200000002aa") &&
         ok
+    ok = vector_event(PlaceSought("g"), "150000000100000067") && ok
     let Ok(Start(_)) = install_envelope_size(MAX_MOVE_ENVELOPE) else {
         return Error(())
     }

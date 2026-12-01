@@ -137,3 +137,32 @@ fn check_front_registration(tx: store.Tx, t: Tables, listen: String, front: Opti
     }
     Ok(())
 }
+
+// The Front asks about a key under which no Place is live (launch.md "Place routes"). A
+// request for a registered Place is a wake cause, and the Front serves it once the Place
+// registers: the Place is waking while a child runs for it or its start is queued. A key no
+// group holds, or a retiring group's, is unregistered: a removed Place answers as one never
+// registered. A Place the wake leaves without a child, such as a failing one, is unwakeable.
+fn sought(mut h: Host, key: String, now: Now, mut out: List[launcher.Request]) waits {
+    let finding: launcher.Finding = match group_row(h, key) {
+        Ok(Some(g)) if is_none(g.retiring) => match wake_cause(mut h, key, Arrival, now, mut out) {
+            Ok(()) if !is_none(vol_read(h, key).run) || !is_none(queued_at(h, key)) => Waking,
+            Ok(()) => Unwakeable,
+            Error(Unknown) => Unregistered,
+            Error(Retiring) => Unregistered,
+            Error(_) => Unwakeable,
+        },
+        Ok(_) => Unregistered,
+        Error(_) => Unwakeable,
+    }
+    list.push(mut out, PlaceFound(string.from(key), finding))
+}
+
+// A connection arrived on a cold group's listener: a wake cause for the incarnation it reached.
+fn arrived(mut h: Host, g: launcher.Group, now: Now, mut out: List[launcher.Request]) waits {
+    if let Ok(Some(r)) = group_row(h, g.name) {
+        if r.incarnation == g.incarnation {
+            let _ = wake_cause(mut h, g.name, Arrival, now, mut out)
+        }
+    }
+}

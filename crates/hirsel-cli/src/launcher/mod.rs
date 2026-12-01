@@ -461,6 +461,7 @@ impl<I: Images> Launcher<I> {
                     .places_answered(&child, n, &reply, &mut notices);
                 self.apply_notices(notices);
             }
+            Request::PlaceFound(key, finding) => self.supervisor.found_place(&key, finding.word()),
         }
     }
 
