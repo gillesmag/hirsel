@@ -110,10 +110,12 @@ impl Cx<'_, '_, '_> {
                     return Some(None);
                 }
             };
-            self.runtime_row(op, &args, n)?;
+            // A1 cleanup: the granted adapter owns the job from entry (T2.3), so the
+            // call's failure edge does not clean it again.
             if operation == Op::Granted {
                 self.consume(vals[2], n);
             }
+            self.runtime_row(op, &args, n)?;
             return Some(Some(self.pointer(out, n)));
         }
         if binding == u16::MAX - 8 {
