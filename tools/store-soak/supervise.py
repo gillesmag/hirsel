@@ -69,9 +69,10 @@ def fill_until_enospc(path):
 
 
 class Place:
-    def __init__(self, name, executable, group, store, evidence, endpoint):
+    def __init__(self, name, executable, launcher, group, store, evidence, endpoint):
         self.name = name
         self.executable = executable
+        self.launcher = launcher
         self.group = group
         self.store = store
         self.evidence = evidence
@@ -79,6 +80,7 @@ class Place:
         self.history = History(evidence / f"{name}-history.jsonl")
         self.latencies = deque()
         self.process = None
+        self.pid = None
         self.generation = 0
         self.store_id = None
         self.stderr = None
@@ -90,7 +92,7 @@ class Place:
         self.stderr = (self.evidence / f"{self.name}-{self.generation}.stderr").open("xb")
         self.buffer = b""
         self.process = subprocess.Popen(
-            [sys.executable, __file__, "_enter", self.group, self.executable, mode,
+            [sys.executable, __file__, "_enter", self.group, self.launcher, self.executable, mode,
              "archive" if self.name == "A" else "plain", self.endpoint],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.stderr,
             cwd=self.store, env=dict(os.environ, SOAK_ARCHIVE_SECRET=KEYS["writer"].decode()),
@@ -101,6 +103,12 @@ class Place:
         if self.store_id is not None and ready[1] != self.store_id:
             raise ValueError(f"Place {self.name} reopened with a different Store ID")
         self.store_id = ready[1]
+        # `hirsel launcher run` serves the resolver and waits on the Place as its only child.
+        launcher = self.process.pid
+        children = Path(f"/proc/{launcher}/task/{launcher}/children").read_text().split()
+        if len(children) != 1 or Path(f"/proc/{children[0]}/exe").resolve(strict=True) != self.executable:
+            raise ValueError(f"Place {self.name} launcher {launcher} has children {children}, not one {self.executable}")
+        self.pid = int(children[0])
 
     def read(self):
         deadline = time.monotonic() + IO_DEADLINE
@@ -195,7 +203,7 @@ class Place:
             raise ValueError(f"Place {self.name} has no acknowledgements for p99")
         times = sorted(latency for _, latency in self.latencies)
         return dict(
-            resources(self.process.pid, self.group, self.store), **fields,
+            resources(self.pid, self.group, self.store), **fields,
             store_id=self.store_id, device=self.store.stat().st_dev, allocated_bytes=allocated,
             space_amplification=allocated / max(fields["logical_bytes"], 1),
             retired_packs=sum(f"p-{seq}" in names for seq in retired),
@@ -211,19 +219,20 @@ class Place:
             return None
         if proc.poll() is None:
             if kill:
-                command = subprocess.check_output(["ps", "-o", "comm=", "-p", str(proc.pid)], text=True).strip()
-                named = Path(f"/proc/{proc.pid}/exe").resolve(strict=True)
+                command = subprocess.check_output(["ps", "-o", "comm=", "-p", str(self.pid)], text=True).strip()
+                named = Path(f"/proc/{self.pid}/exe").resolve(strict=True)
                 if command != self.executable.name[:15] or named != self.executable:
-                    raise ValueError(f"refusing SIGKILL for PID {proc.pid}: {command} {named}")
-                proc.send_signal(signal.SIGKILL)
+                    raise ValueError(f"refusing SIGKILL for PID {self.pid}: {command} {named}")
+                os.kill(self.pid, signal.SIGKILL)
             else:
                 proc.stdin.close()
         code = proc.wait(timeout=IO_DEADLINE)
-        self.previous_process = proc.pid
+        self.previous_process = self.pid
         proc.stdout.close()
         proc.stdin.close()
         self.stderr.close()
         self.process = None
+        self.pid = None
         if expected is not None and code != expected:
             raise ValueError(f"Place {self.name} returned {code}, expected {expected}; see {self.stderr.name}")
         return self.previous_process
@@ -292,7 +301,7 @@ def recover(a, b, hirsel, scratch, kind, data):
         raise ValueError(f"Place B preserved copy verification failed: {verify_output}")
     old_pid = b.previous_process
     b.open()
-    if b.process.pid == old_pid:
+    if b.pid == old_pid:
         raise ValueError("Place B did not acquire a new PID")
     witness = b.state()
     debris = b.measure({})["debris"]
@@ -304,7 +313,7 @@ def recover(a, b, hirsel, scratch, kind, data):
     repaired = sorted(name for name, size in previous_sizes.items()
                       if JOURNAL.fullmatch(name) and size == 0 and remaining.get(name, 0) > 0)
     a.write()
-    return dict(event=kind, before_pid=old_pid, after_pid=b.process.pid, preserved=str(directory),
+    return dict(event=kind, before_pid=old_pid, after_pid=b.pid, preserved=str(directory),
                 verified_exit=verify.returncode, verifier_output=verify_output.strip(),
                 debris_after_reclaim=debris, removed_store_files=removed, repaired_journals=repaired,
                 witness=witness, place_a_after=a.state(), **data)
@@ -312,7 +321,7 @@ def recover(a, b, hirsel, scratch, kind, data):
 
 def crash(a, b, hirsel, scratch):
     pending = b.write(crash=True)
-    b.reap(expected=-signal.SIGKILL, kill=True)
+    b.reap(expected=128 + signal.SIGKILL, kill=True)
     return recover(a, b, hirsel, scratch, "sigkill", {"inflight_op": pending})
 
 
@@ -385,8 +394,8 @@ def run(args, book, groups, sink):
     capacity = os.statvfs(args.pressure_volume)
     if not 32 * MIB <= capacity.f_blocks * capacity.f_frsize <= 256 * MIB:
         raise ValueError("Place B pressure volume must be between 32 and 256 MiB")
-    a = Place("A", args.place, groups["A"], store_a, scratch, sink.endpoint)
-    b = Place("B", args.place, groups["B"], store_b, scratch, sink.endpoint)
+    a = Place("A", args.place, args.hirsel, groups["A"], store_a, scratch, sink.endpoint)
+    b = Place("B", args.place, args.hirsel, groups["B"], store_b, scratch, sink.endpoint)
     try:
         a.open()
         b.open()
@@ -403,8 +412,8 @@ def run(args, book, groups, sink):
                     "glibc": os.confstr("CS_GNU_LIBC_VERSION"), "volume_bytes": capacity.f_blocks * capacity.f_frsize,
                     "write_s": profile_spec["write_s"], "interval_s": profile_spec["interval_s"],
                     "keep_s": profile_spec["keep_s"]}
-        book.emit("start", profile=profile_spec, identity=identity, place_a=a.process.pid,
-                  place_b=b.process.pid, supervisor=os.getpid(), positive_proof=check_positive(args.positive),
+        book.emit("start", profile=profile_spec, identity=identity, place_a=a.pid,
+                  place_b=b.pid, supervisor=os.getpid(), positive_proof=check_positive(args.positive),
                   completion_eta=(wall_start + timedelta(seconds=profile_spec["duration_s"])).isoformat())
         frozen = json.loads(args.envelopes.read_text()) if args.envelopes else None
         samples = []
@@ -466,9 +475,9 @@ def run(args, book, groups, sink):
 
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "_enter":
-        _, _, group, executable, *argv = sys.argv
+        _, _, group, launcher, executable, *argv = sys.argv
         (Path(group) / "cgroup.procs").write_text(str(os.getpid()))
-        os.execv(executable, [executable, *argv])
+        os.execv(launcher, [launcher, "launcher", "run", executable, "--", *argv])
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("dry", "control", "measured"))
