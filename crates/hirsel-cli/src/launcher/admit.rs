@@ -735,6 +735,7 @@ fn work(
                 .spawn(move || send_release_until(&mut local, &ad.code, root, &ad.limits, deadline))
         });
         let mut admitted = ad.store.admit_for_runtime(
+            hirsel_compiler_id::IDENTITY,
             &mut connection,
             &ad.limits,
             deadline,

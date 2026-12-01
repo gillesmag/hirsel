@@ -85,7 +85,7 @@ impl OwnerPublications {
         _create_store: bool,
         authorize_image: impl FnOnce(&AssemblyRecord) -> bool,
     ) -> Result<RetainedIncident, Error> {
-        let verified = verify(incident, bundle, limits)?;
+        let verified = verify(hirsel_compiler_id::IDENTITY, incident, bundle, limits)?;
         authorize(&verified.assembly, authorize_image)?;
         Err(AdmissionError::Unsupported("incident retention").into())
     }
@@ -100,7 +100,7 @@ impl OwnerPublications {
         outputs: Option<&Path>,
     ) -> Result<(), Error> {
         let bundle = self.export_incident(held, limits)?;
-        let verified = verify(held.incident, &bundle, limits)?;
+        let verified = verify(hirsel_compiler_id::IDENTITY, held.incident, &bundle, limits)?;
         authorize(&verified.assembly, authorize_image)?;
         let stage = tempfile::tempdir()?;
         let image = stage.path().join("recording-image");

@@ -72,6 +72,7 @@ fn publish_source(
         timeout: None,
     };
     Ok(admit_local(
+        hirsel_compiler_id::IDENTITY,
         &CodeStore::new(code),
         ContentHash(root.try_into().unwrap()),
         &limits,

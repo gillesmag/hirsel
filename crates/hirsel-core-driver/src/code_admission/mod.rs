@@ -35,7 +35,7 @@ use hirsel_pkg::publication_closure::ExactClosure;
 pub use reservation::AdmissionStore;
 
 use exchange::Exchange;
-use hirsel_core_ids::ContentHash;
+use hirsel_core_ids::{CompilerIdentity, ContentHash};
 use hirsel_core_ir::address::Group;
 use hirsel_core_ir::decode::{Debit, DecodeError, DecodeLimit};
 pub use hirsel_core_ir::normal::EngineTag;
@@ -415,6 +415,7 @@ impl ReleaseLease<'_> {
 /// Verify the closure of a recipe explicitly selected by a local build caller.
 /// A local build reads no socket and owns the verified inputs it assembles.
 pub fn admit_local(
+    compiler: CompilerIdentity,
     store: &CodeStore,
     root: ContentHash,
     limits: &AdmissionLimits,
@@ -425,7 +426,7 @@ pub fn admit_local(
         root,
         limits,
         semantics,
-        HostInstallation::Current,
+        HostInstallation::Current(compiler),
         VerifyCore::Admission,
     )
 }

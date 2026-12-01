@@ -58,7 +58,12 @@ pub unsafe fn run(args: &[&str], adapter: Adapter, layout: &'static Layout) -> i
         diagnostic("invalid Store retain launch arguments");
         return 64;
     };
-    let admitted = match admit_publication(io::stdin().lock(), request.root, &request.limits) {
+    let admitted = match admit_publication(
+        request.compiler,
+        io::stdin().lock(),
+        request.root,
+        &request.limits,
+    ) {
         Ok(admitted) => admitted,
         Err(error) => {
             diagnostic(&format!("CAC-2: {error}"));

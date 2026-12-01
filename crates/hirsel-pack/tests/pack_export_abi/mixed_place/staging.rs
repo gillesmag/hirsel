@@ -41,6 +41,7 @@ fn admitted(installer: &hirsel_code::ServingInstaller, code: &Path, module: &Pat
             .unwrap()
             .unwrap();
     let release = admit_local_installed(
+        hirsel_compiler_id::IDENTITY,
         &hirsel_core_driver::code_store::CodeStore::new(code),
         root,
         &local_admission_limits(),

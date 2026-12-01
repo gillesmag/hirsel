@@ -70,6 +70,7 @@ fn desk_replays_retained_http_release() {
     assert!(published.status.success(), "{published:?}");
     let recipe = parse_root(std::str::from_utf8(&published.stdout).unwrap().trim()).unwrap();
     let built = Publication::open(
+        hirsel_compiler_id::IDENTITY,
         &code,
         recipe,
         &hirsel_core_driver::code_admission::limits::local_admission_limits(),

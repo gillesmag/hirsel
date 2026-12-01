@@ -334,8 +334,9 @@ hfl_release waits (take local%2Fffi_laws@1/laws/Obj) -> i32\n"
 
 #[test]
 fn foreign_publication_pins_grants_and_walks_only_reached_functions() {
-    use crate::code_admission::{NativeSemantics, admit_local};
+    use crate::code_admission::{NativeSemantics, admit_local, limits::local_admission_limits};
     use crate::code_store::{CodeStore, ObjectKind};
+    use hirsel_compiler_id::IDENTITY;
     use hirsel_core_ir::decode::Debit;
     use hirsel_core_ir::release_recipe::{GrantKind, Recipe};
     use sha2::{Digest, Sha256};
@@ -457,13 +458,8 @@ pub fn free(f: Foreign[main.I], take p: foreign.Ptr[main.Obj]) waits\n",
         reached.header,
         "(core@1/core/Foreign[local%2Fapp@1/main/I])->u64"
     );
-    admit_local(
-        &store,
-        root,
-        &crate::code_admission::limits::local_admission_limits(),
-        &NativeSemantics,
-    )
-    .unwrap();
+    let limits = local_admission_limits();
+    admit_local(IDENTITY, &store, root, &limits, &NativeSemantics).unwrap();
 
     main("let _ = native.make(f); Ok(())");
     let (root, made) = publish();
@@ -476,13 +472,7 @@ pub fn free(f: Foreign[main.I], take p: foreign.Ptr[main.Obj]) waits\n",
         .map(|row| row.identity.definition.0.name.as_str())
         .collect();
     assert_eq!(functions, BTreeSet::from(["free", "make"]));
-    admit_local(
-        &store,
-        root,
-        &crate::code_admission::limits::local_admission_limits(),
-        &NativeSemantics,
-    )
-    .unwrap();
+    admit_local(IDENTITY, &store, root, &limits, &NativeSemantics).unwrap();
 }
 
 #[test]

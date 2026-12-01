@@ -105,6 +105,7 @@ impl OwnerPublications {
         let store = self.lock_store()?;
         let mut child = store_process::retain_command(&self.retain_tool, &store)?
             .args(hirsel_core_driver::store_retain::protocol::arguments(
+                hirsel_compiler_id::IDENTITY,
                 root,
                 self.room,
                 limits,

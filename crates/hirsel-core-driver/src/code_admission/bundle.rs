@@ -38,16 +38,19 @@ fn framing(error: String) -> AdmissionError {
 
 /// Admit an exact recipe closure with no source of objects other than the bundle.
 pub fn admit_bundle(
+    compiler: CompilerIdentity,
     input: &[u8],
     root: ContentHash,
     limits: &AdmissionLimits,
     semantics: &impl BackendSemantics,
 ) -> Result<VerifiedRelease, AdmissionError> {
     let budget = budget(limits, None);
-    admit_recipe_bundle(input, root, limits, semantics, &budget.debit()).map(|(release, _)| release)
+    admit_recipe_bundle(compiler, input, root, limits, semantics, &budget.debit())
+        .map(|(release, _)| release)
 }
 
 fn admit_recipe_bundle<'a>(
+    compiler: CompilerIdentity,
     input: &'a [u8],
     root: ContentHash,
     limits: &AdmissionLimits,
@@ -61,7 +64,15 @@ fn admit_recipe_bundle<'a>(
         |kind| ObjectKind::from_code(kind).is_some(),
         held,
     )?;
-    let release = verify_recipe_members(root, recipe_bytes, &entries, limits, semantics, held)?;
+    let release = verify_recipe_members(
+        compiler,
+        root,
+        recipe_bytes,
+        &entries,
+        limits,
+        semantics,
+        held,
+    )?;
     let mut entries = entries;
     entries.insert(bundle_key(ObjectKind::Recipe, root), recipe_bytes);
     Ok((release, entries))
@@ -117,6 +128,7 @@ impl AdmittedPublication {
 }
 
 pub fn admit_publication(
+    compiler: CompilerIdentity,
     mut input: impl BufRead,
     root: Key,
     limits: &AdmissionLimits,
@@ -159,6 +171,7 @@ pub fn admit_publication(
             let budget = budget(limits, None);
             let held = budget.debit();
             let (_, admitted) = admit_recipe_bundle(
+                compiler,
                 &bytes,
                 ContentHash(root.digest),
                 limits,
@@ -222,6 +235,7 @@ pub(super) fn read_members<'a>(
 }
 
 pub(super) fn verify_recipe_members(
+    compiler: CompilerIdentity,
     root: ContentHash,
     recipe_bytes: &[u8],
     entries: &BTreeMap<Key, &[u8]>,
@@ -234,7 +248,7 @@ pub(super) fn verify_recipe_members(
     }
     check_recipe_hash(recipe_bytes, root)?;
     let recipe = Recipe::decode(recipe_bytes, held)?;
-    let prepared = HostInstallation::Current.resolve(&recipe, held)?;
+    let prepared = HostInstallation::Current(compiler).resolve(&recipe, held)?;
     let listing = listed_objects(&recipe, limits, held)?;
     for key in entries.keys() {
         let kind = ObjectKind::from_code(key.kind)
@@ -280,12 +294,13 @@ fn copy(bytes: &[u8]) -> Result<Vec<u8>, AdmissionError> {
 
 /// Verify a local recipe and collect its checked bytes for the retaining Store.
 pub fn export_bundle(
+    compiler: CompilerIdentity,
     store: &CodeStore,
     root: ContentHash,
     limits: &AdmissionLimits,
     semantics: &impl BackendSemantics,
 ) -> Result<Vec<u8>, AdmissionError> {
-    let entries = publication_entries(store, root, limits, semantics)?;
+    let entries = publication_entries(compiler, store, root, limits, semantics)?;
     let root_key = bundle_key(ObjectKind::Recipe, root);
     let length = entries
         .values()
@@ -309,6 +324,7 @@ pub fn export_bundle(
 }
 
 fn publication_entries(
+    compiler: CompilerIdentity,
     store: &CodeStore,
     root: ContentHash,
     limits: &AdmissionLimits,
@@ -318,7 +334,7 @@ fn publication_entries(
     let held = budget.debit();
     let bytes = read_recipe(store, root, limits.recipe_bytes, &held)?;
     let recipe = Recipe::decode(&bytes, &held)?;
-    let prepared = HostInstallation::Current.resolve(&recipe, &held)?;
+    let prepared = HostInstallation::Current(compiler).resolve(&recipe, &held)?;
     let listing = listed_objects(&recipe, limits, &held)?;
     let root_key = bundle_key(ObjectKind::Recipe, root);
     let mut entries: BTreeMap<Key, Vec<u8>> = BTreeMap::new();

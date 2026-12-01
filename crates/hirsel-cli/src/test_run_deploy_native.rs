@@ -141,6 +141,7 @@ pub fn main(f: Foreign[laws.Laws]) -> Result[(), Exit] {
             let admission = AdmissionStore::open(&code, 1 << 20).unwrap();
             let mut peer = ControlConnection::local(peer);
             match admission.admit_for_runtime(
+                hirsel_compiler_id::IDENTITY,
                 &mut peer,
                 &limits,
                 deadline,

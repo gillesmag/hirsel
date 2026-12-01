@@ -146,6 +146,7 @@ impl<'a> Frames<'a> {
 impl DevFrames {
     pub(crate) fn admit(
         &mut self,
+        compiler: CompilerIdentity,
         store: &CodeStore,
         root: ContentHash,
     ) -> Result<VerifiedRelease, AdmissionError> {
@@ -154,7 +155,7 @@ impl DevFrames {
             root,
             &limits::local_admission_limits(),
             &NativeSemantics,
-            HostInstallation::Current,
+            HostInstallation::Current(compiler),
             VerifyCore::Dev(self),
         )
     }

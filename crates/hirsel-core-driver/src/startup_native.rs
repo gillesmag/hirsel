@@ -391,6 +391,7 @@ fn a_user_package_named_runner_is_not_a_place() {
             )
             .unwrap();
         let recipe = crate::native::recipe_build::Publication::open(
+            hirsel_compiler_id::IDENTITY,
             &code,
             published.root,
             &crate::code_admission::limits::local_admission_limits(),

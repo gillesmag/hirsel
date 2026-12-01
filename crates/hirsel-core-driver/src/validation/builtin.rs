@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use hirsel_config_schema::rules;
-use hirsel_core_ids::DefPath;
+use hirsel_core_ids::{CompilerIdentity, DefPath};
 use hirsel_core_layout::{BuildTarget, Target};
 use hirsel_core_resolve::{CorpusManifest, ModuleSource, PackageManifest};
 
@@ -15,13 +15,16 @@ use crate::{CheckRequest, Driver, LibraryInput, Meter, package};
 const TARGET: BuildTarget = BuildTarget::Native(Target::X86_64Linux);
 
 /// The artifact of every hooked built-in root, by its path under `repo`.
-pub fn artifacts(repo: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, String> {
+pub fn artifacts(
+    compiler: CompilerIdentity,
+    repo: &Path,
+) -> Result<Vec<(PathBuf, Vec<u8>)>, String> {
     let crate_dir = repo.join("crates/hirsel-config-schema");
     let hooked = hirsel_config_schema::hooked_roots(&crate_dir.join("schemas"))
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     for root in hooked {
-        let (witness, image) = compile(repo, &root)?;
+        let (witness, image) = compile(compiler, repo, &root)?;
         out.push((
             crate_dir.join(format!("rules/{}.{}.witness", root.module, root.root)),
             rules::artifact(&rules::source_digest(&root.source), &witness, &image),
@@ -33,6 +36,7 @@ pub fn artifacts(repo: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, String> {
 /// The compiler witness and rule image of one root: its module's joined
 /// schema source compiled as a package of its own against `core` and `std`.
 fn compile(
+    compiler: CompilerIdentity,
     repo: &Path,
     root: &hirsel_config_schema::HookedRoot,
 ) -> Result<(Vec<u8>, Vec<u8>), String> {
@@ -71,7 +75,7 @@ fn compile(
         library: LibraryInput::Sources,
         entry: None,
     };
-    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+    let product = Driver::new(compiler)
         .check(request, &mut Meter::new(false))
         .map_err(|e| format!("{}.{}: {e:?}", root.module, root.root))?;
     if let Some(d) = product.diagnostics.first() {
@@ -91,7 +95,7 @@ mod tests {
     #[test]
     fn shipped_builtin_rules_are_current() {
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let artifacts = super::artifacts(&repo).unwrap();
+        let artifacts = super::artifacts(hirsel_compiler_id::IDENTITY, &repo).unwrap();
         for (path, bytes) in artifacts {
             let shipped = std::fs::read(&path).unwrap_or_default();
             assert!(

@@ -24,7 +24,6 @@ native-test-fixtures = []
 comptime-g1 = ["hirsel-core-eval/host-instructions"]
 
 [dependencies]
-hirsel-compiler-id = { path = "../hirsel-compiler-id" }
 mimalloc = { version = "=0.1.52", default-features = false, features = ["override"], optional = true }
 hirsel-native-link = { path = "../hirsel-native-link" }
 hirsel-pkg = { path = "../hirsel-pkg" }
@@ -73,6 +72,7 @@ twox-hash = { version = "=2.1.5", default-features = false, features = ["std", "
 zstd-safe = { version = "=7.2.4", default-features = false, features = ["std"] }
 
 [dev-dependencies]
+hirsel-compiler-id = { path = "../hirsel-compiler-id" }
 base64 = "=0.23.1"
 hirsel-core-contained = { path = "../hirsel-core-contained", features = ["compute-run"] }
 hirsel-test-runner = { path = "../hirsel-test-runner" }

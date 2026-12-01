@@ -3,7 +3,7 @@
 use super::{
     Builder, Config, Policy, Remote, Transport, blob_path, digest_copy, record_path, signed,
 };
-use hirsel_core_ids::ContentHash;
+use hirsel_core_ids::{CompilerIdentity, ContentHash};
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -111,7 +111,7 @@ pub struct Capabilities {
 }
 
 /// The location and capabilities available under the current user's trust policy.
-pub fn info(config: Option<Config>) -> Result<Capabilities, Error> {
+pub fn info(compiler: CompilerIdentity, config: Option<Config>) -> Result<Capabilities, Error> {
     let location = config
         .as_ref()
         .and_then(|c| directory(&c.url))
@@ -134,7 +134,7 @@ pub fn info(config: Option<Config>) -> Result<Capabilities, Error> {
     Ok(Capabilities {
         format: std::str::from_utf8(MAGIC).unwrap(),
         signed_record_version: crate::store::VERSION,
-        compiler: hirsel_compiler_id::IDENTITY.0.to_string(),
+        compiler: compiler.0.to_string(),
         host: crate::host::HOST_TARGET.triple(),
         location,
         can_import: !trusted_builders.is_empty(),

@@ -223,6 +223,7 @@ impl RuntimeRelease {
 impl AdmissionStore {
     pub fn admit_for_runtime(
         &self,
+        compiler: CompilerIdentity,
         connection: &mut ControlConnection,
         limits: &AdmissionLimits,
         deadline: Instant,
@@ -236,7 +237,7 @@ impl AdmissionStore {
     ) -> Result<AdmittedRelease<'_, RuntimeRelease>, AdmissionError> {
         self.admit_exchange(
             connection,
-            HostInstallation::Current,
+            HostInstallation::Current(compiler),
             limits,
             deadline,
             recording,

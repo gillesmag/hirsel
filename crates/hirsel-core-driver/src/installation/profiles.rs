@@ -35,12 +35,12 @@ impl Installed {
     /// Prepare a host-selected library tree and installed toolchain archives; no
     /// application sources, entry, grants, or requests take part in this installation.
     pub fn prepare_libraries(
+        compiler: hirsel_core_ids::CompilerIdentity,
         root: &Path,
         triple: &str,
         sources: Option<&Path>,
         packages: &[String],
     ) -> io::Result<ContentHash> {
-        let compiler = hirsel_compiler_id::IDENTITY;
         let root = crate::product::normalized(root);
         let _lock = lock(&root)?;
         let mut installed = Self::at(&root)?

@@ -2,6 +2,7 @@
 use super::bundle::{bundle_key, frame_limit, read_members, verify_recipe_members};
 use super::{AdmissionError, AdmissionLimits, Limit, NativeSemantics, ObjectKind};
 use crate::{AssemblyRecord, ContentHash};
+use hirsel_core_ids::CompilerIdentity;
 use hirsel_pkg::publication_closure::Key;
 use hirsel_tape_format::{Index, KIND_RUN, ReadError, Stop};
 
@@ -109,6 +110,7 @@ pub struct VerifiedIncident<'a> {
 }
 
 pub fn verify<'a>(
+    compiler: CompilerIdentity,
     incident: ContentHash,
     bundle: &'a [u8],
     limits: &AdmissionLimits,
@@ -159,6 +161,7 @@ pub fn verify<'a>(
     let (_, recorded_image) = recording(tape, &held)?;
     check_record(&assembly, recorded_image, image)?;
     let verified = verify_recipe_members(
+        compiler,
         assembly.recipe,
         recipe,
         &entries,

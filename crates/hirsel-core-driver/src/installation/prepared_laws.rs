@@ -4,6 +4,7 @@ use crate::code_admission::{
 };
 use crate::code_store::CodeStore;
 use crate::test_fixtures::admission::{Fixture, TARGET, limits};
+use hirsel_compiler_id::IDENTITY as COMPILER;
 
 #[test]
 fn installed_record_checks_the_selected_digest_and_body() {
@@ -23,7 +24,7 @@ fn installed_record_checks_the_selected_digest_and_body() {
         hash: fixture.recipe.bodies[0].annex.hash,
     };
     let image = ContentHash::of_bytes(b"checked image");
-    let mut record = PreparedLibrary::new(hirsel_compiler_id::IDENTITY.0, image, TARGET);
+    let mut record = PreparedLibrary::new(COMPILER.0, image, TARGET);
     record
         .verify_unit(
             &std::sync::Arc::from(fixture.objects[&key].as_slice()),
@@ -50,7 +51,14 @@ fn installed_record_checks_the_selected_digest_and_body() {
     let admit = |recipe: &hirsel_core_ir::release_recipe::Recipe| {
         let bytes = recipe.encode();
         let root = code.put(ObjectKind::Recipe, &bytes).unwrap().hash;
-        let verified = admit_local_installed(&code, root, &limits(), &NativeSemantics, &installed)?;
+        let verified = admit_local_installed(
+            COMPILER,
+            &code,
+            root,
+            &limits(),
+            &NativeSemantics,
+            &installed,
+        )?;
         assert_eq!(verified.recipe_bytes(), bytes);
         assert_eq!(verified.root(), root);
         Ok::<_, AdmissionError>(())
@@ -80,7 +88,7 @@ fn installed_record_checks_the_selected_digest_and_body() {
         deadline: None,
     });
     assert!(matches!(
-        installed.prepared_objects(TARGET, digest, &budget.debit()),
+        installed.prepared_objects(COMPILER, TARGET, digest, &budget.debit()),
         Err(AdmissionError::Limit(
             crate::code_admission::Limit::DecodeBytes
         ))
@@ -136,7 +144,7 @@ fn installed_group_refuses_rebinding_even_when_all_bodies_are_installed() {
         0,
     );
     let image = ContentHash::of_bytes(b"checked mutually recursive definitions");
-    let mut library = PreparedLibrary::new(hirsel_compiler_id::IDENTITY.0, image, TARGET);
+    let mut library = PreparedLibrary::new(COMPILER.0, image, TARGET);
     let mut imported = Vec::new();
     for pair in &fixture.recipe.bodies {
         let body = ObjectKey {
@@ -190,7 +198,14 @@ fn installed_group_refuses_rebinding_even_when_all_bodies_are_installed() {
         .unwrap()
         .hash;
     assert!(matches!(
-        admit_local_installed(&code, forged, &limits(), &NativeSemantics, &installed),
+        admit_local_installed(
+            COMPILER,
+            &code,
+            forged,
+            &limits(),
+            &NativeSemantics,
+            &installed,
+        ),
         Err(AdmissionError::Malformed("annex does not match body"))
     ));
     let root = code
@@ -206,7 +221,7 @@ fn installed_group_refuses_rebinding_even_when_all_bodies_are_installed() {
         )),
     };
     assert!(matches!(
-        admit_local_installed(&code, root, &limits(), &denied, &installed),
+        admit_local_installed(COMPILER, &code, root, &limits(), &denied, &installed),
         Err(AdmissionError::Unsupported("engine operation tag"))
     ));
     let mut missing = fixture.recipe.clone();
@@ -221,7 +236,7 @@ fn installed_group_refuses_rebinding_even_when_all_bodies_are_installed() {
         .unwrap()
         .hash;
     assert!(
-        matches!(admit_local_installed(&code, root, &limits(), &NativeSemantics, &installed), Err(AdmissionError::Missing(h)) if h == omitted.hash)
+        matches!(admit_local_installed(COMPILER, &code, root, &limits(), &NativeSemantics, &installed), Err(AdmissionError::Missing(h)) if h == omitted.hash)
     );
 
     fixture
@@ -245,7 +260,14 @@ fn installed_group_refuses_rebinding_even_when_all_bodies_are_installed() {
         .unwrap()
         .hash;
     assert!(matches!(
-        admit_local_installed(&code, root, &limits(), &NativeSemantics, &installed),
+        admit_local_installed(
+            COMPILER,
+            &code,
+            root,
+            &limits(),
+            &NativeSemantics,
+            &installed,
+        ),
         Err(AdmissionError::Binding(
             "slot identity differs from its bound member"
         ))

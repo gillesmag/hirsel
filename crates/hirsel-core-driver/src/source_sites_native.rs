@@ -103,7 +103,7 @@ fn failure_sites_rebind(backend: Backend, optimize: bool, debug_lines: bool) {
         .build(
             &entry,
             &NativeOptions {
-                compiler: hirsel_core_ids::CompilerIdentity(ContentHash::of_bytes(
+                compiler: hirsel_core_ids::CompilerIdentity::new(ContentHash::of_bytes(
                     b"another compiler build",
                 )),
                 ..options.clone()

@@ -153,6 +153,7 @@ fn run(sources: bool) {
         let root =
             hirsel_core_driver::native::recipe_build::parse_root(root.to_str().unwrap()).unwrap();
         let release = admit_local_installed(
+            hirsel_compiler_id::IDENTITY,
             &CodeStore::new(&code),
             root,
             &local_admission_limits(),

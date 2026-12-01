@@ -207,6 +207,7 @@ impl Installed {
 
     pub(crate) fn prepared_objects(
         &self,
+        compiler: hirsel_core_ids::CompilerIdentity,
         target: &str,
         expected: ContentHash,
         budget: &Debit<'_>,
@@ -231,7 +232,7 @@ impl Installed {
         file.read_exact(&mut bytes)?;
         if file.read(&mut [0])? != 0
             || bytes[..32] != selection.image.0
-            || digest(hirsel_compiler_id::IDENTITY.0, target, &bytes) != expected
+            || digest(compiler.0, target, &bytes) != expected
         {
             return Err(AdmissionError::Binding("prepared library digest"));
         }

@@ -1,16 +1,27 @@
 use crate::ContentHash;
 use crate::code_admission::AdmissionLimits;
+use hirsel_core_ids::CompilerIdentity;
 use hirsel_pkg::publication_closure::Key;
 
 pub(crate) struct Request {
+    /// The owner's compiler, which prepared any installed library the root names.
+    pub compiler: CompilerIdentity,
     pub root: Key,
     pub room: u64,
     pub limits: AdmissionLimits,
     pub create: bool,
 }
 
-pub fn arguments(root: Key, room: u64, limits: &AdmissionLimits, create: bool) -> [String; 11] {
+pub fn arguments(
+    compiler: CompilerIdentity,
+    root: Key,
+    room: u64,
+    limits: &AdmissionLimits,
+    create: bool,
+) -> [String; 13] {
     [
+        compiler.0.to_string(),
+        compiler.checker().0.to_string(),
         root.kind.to_string(),
         ContentHash(root.digest).to_string(),
         room.to_string(),
@@ -28,6 +39,8 @@ pub fn arguments(root: Key, room: u64, limits: &AdmissionLimits, create: bool) -
 impl Request {
     pub(crate) fn parse(args: &[&str]) -> Option<Self> {
         let [
+            compiler,
+            checker,
             kind,
             digest,
             room,
@@ -43,7 +56,9 @@ impl Request {
         else {
             return None;
         };
+        let hash = |text: &str| hirsel_pkg::package_content::parse_digest(text).map(ContentHash);
         Some(Self {
+            compiler: CompilerIdentity::checked_as(hash(compiler)?, hash(checker)?),
             root: Key {
                 kind: kind.parse().ok()?,
                 digest: hirsel_pkg::package_content::parse_digest(digest)?,

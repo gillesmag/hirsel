@@ -8,7 +8,8 @@ use std::sync::OnceLock;
 
 mod package;
 pub(crate) use package::Composition;
-pub use package::{ImageStores, PackageImage, has_image, use_package_images};
+pub use package::PackageImage;
+pub use package::closure::{ImageStores, has_image, use_package_images};
 
 /// A data witness can follow any type declaration reached through its fields.
 pub(super) fn type_bindings(
@@ -334,7 +335,7 @@ impl CoreImage {
         let Some(root) = decode::<ImageRoot>(&bytes) else {
             return Ok(None);
         };
-        if root.compiler != hirsel_compiler_id::checker(compiler).0 || root.imports.is_some() {
+        if root.compiler != compiler.checker().0 || root.imports.is_some() {
             return Ok(None);
         }
         let indexed = Arc::new(crate::image_index::DiskIndex::new(path)?);
@@ -803,7 +804,7 @@ impl Driver {
                 .filter(|f| f.test_source)
                 .map(|f| f.file)
                 .collect(),
-            compiler: hirsel_compiler_id::checker(self.compiler).0,
+            compiler: self.compiler.checker().0,
             inputs,
             stamps,
             index: Arc::new(product.index.publish(&mut writer)?),
@@ -829,7 +830,7 @@ impl Driver {
         let (sections, pages) = writer.finish(&store)?;
         let sections_hash = store.put(&sections.encode()?)?;
         let identity = store.put(&encode(&ImageRoot {
-            compiler: hirsel_compiler_id::checker(self.compiler).0,
+            compiler: self.compiler.checker().0,
             directory: directory_hash,
             namespace,
             source_stamp,

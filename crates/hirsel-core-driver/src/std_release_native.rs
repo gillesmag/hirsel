@@ -636,6 +636,7 @@ fn std_executable(
         }
     };
     Publication::open(
+        hirsel_compiler_id::IDENTITY,
         &code,
         publication.root,
         &crate::code_admission::limits::local_admission_limits(),
@@ -793,6 +794,7 @@ fn a_separate_std_is_lowered_once_for_the_roots_a_program_reaches() {
             std::fs::remove_file(dir.path().join(name).join("main.hirsel")).unwrap();
             std::fs::remove_file(&built.executable).unwrap();
             let again = Publication::open(
+                hirsel_compiler_id::IDENTITY,
                 &code,
                 root,
                 &crate::code_admission::limits::local_admission_limits(),
@@ -897,8 +899,12 @@ fn the_engine_file_keys_the_std_side_but_not_elf_debug_aliases() {
         let std = std_of(&options, &mut publication, None).expect("an optimised build's std");
         let key = std.key;
         let limits = crate::code_admission::limits::local_admission_limits();
-        let opened =
-            crate::native::recipe_build::Publication::open(&code, publication.root, &limits);
+        let opened = crate::native::recipe_build::Publication::open(
+            hirsel_compiler_id::IDENTITY,
+            &code,
+            publication.root,
+            &limits,
+        );
         let built = opened
             .unwrap()
             .assemble_over(&options, reached.counters, Some(std), None)

@@ -163,11 +163,12 @@ impl Publication {
     }
 
     pub fn open(
+        compiler: hirsel_core_ids::CompilerIdentity,
         store: &CodeStore,
         root: ContentHash,
         limits: &AdmissionLimits,
     ) -> Result<Self, AdmissionError> {
-        let mut verified = admit_local(store, root, limits, &NativeSemantics)?;
+        let mut verified = admit_local(compiler, store, root, limits, &NativeSemantics)?;
         let export = verified.serving();
         let archives = std::mem::take(&mut verified.link_archives);
         let (_, recipe, ..) = verified.into_parts();

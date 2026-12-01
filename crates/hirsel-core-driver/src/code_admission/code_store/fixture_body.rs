@@ -216,7 +216,7 @@ pub(super) fn assert_admission_refusals(harness: &Harness) {
         .put(ObjectKind::Recipe, &fixture.recipe.encode())
         .unwrap();
     assert!(matches!(
-        admit_local(&store, recipe.hash, &limits(), &NativeSemantics),
+        admit_local(COMPILER, &store, recipe.hash, &limits(), &NativeSemantics),
         Err(AdmissionError::Missing(hash)) if hash == body.body.hash
     ));
     assert!(matches!(
@@ -238,7 +238,7 @@ pub(super) fn assert_admission_refusals(harness: &Harness) {
         .put(ObjectKind::Recipe, &fixture.recipe.encode())
         .unwrap();
     assert!(matches!(
-        admit_local(&store, recipe.hash, &limits(), &NativeSemantics),
+        admit_local(COMPILER, &store, recipe.hash, &limits(), &NativeSemantics),
         Err(AdmissionError::Extra(hash)) if hash == value.hash
     ));
     assert!(matches!(
@@ -323,6 +323,7 @@ fn recorded_closure_requires_the_current_annex() {
                 harness
                     .store
                     .admit_for_runtime(
+                        COMPILER,
                         &mut connection,
                         &limits,
                         deadline(&limits).unwrap(),

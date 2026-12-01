@@ -534,6 +534,26 @@ mod tests {
     }
 }
 
-/// Identity of the compiler source closure, toolchain pins and bundled inputs.
+/// Identity of the compiler source closure, toolchain pins and bundled inputs,
+/// beside the identity its checked images record. The executable supplies both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CompilerIdentity(pub ContentHash);
+pub struct CompilerIdentity(pub ContentHash, ContentHash);
+
+impl CompilerIdentity {
+    /// A compiler whose checked images record `checker`: the same closure over
+    /// the bundle every host shares, without a host's code generator library,
+    /// so one image key names the same bytes on every host (PKG §10).
+    pub const fn checked_as(compiler: ContentHash, checker: ContentHash) -> Self {
+        Self(compiler, checker)
+    }
+
+    /// A compiler whose checked images record its own identity.
+    pub const fn new(compiler: ContentHash) -> Self {
+        Self(compiler, compiler)
+    }
+
+    /// The identity this compiler's checked images record.
+    pub const fn checker(self) -> Self {
+        Self::new(self.1)
+    }
+}

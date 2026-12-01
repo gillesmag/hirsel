@@ -12,7 +12,7 @@ fn prepare_publication_call(
     request: &PublishRequest,
     limits: &AdmissionLimits,
 ) -> Result<Vec<u8>, NativeStop> {
-    let release = admit_bundle(bundle, request.recipe, limits, &NativeSemantics)
+    let release = admit_bundle(compiler, bundle, request.recipe, limits, &NativeSemantics)
         .map_err(|error| NativeStop::Entry(error.to_string()))?;
     let rows = &release.recipe().exports;
     let index = rows

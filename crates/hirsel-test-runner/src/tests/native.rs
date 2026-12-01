@@ -339,7 +339,7 @@ fn prog4_pass_cache(backend: Backend) {
     ] {
         let mut options = options;
         if let Some(hash) = identity {
-            options.compiler = hirsel_core_ids::CompilerIdentity(hash);
+            options.compiler = hirsel_core_ids::CompilerIdentity::new(hash);
         }
         let (outcome, source) = run(&product, "good", &options, false);
         assert_eq!(source, expected, "{label}");

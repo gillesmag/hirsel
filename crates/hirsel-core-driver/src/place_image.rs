@@ -21,8 +21,14 @@ impl Publication {
         let root = self.root();
         drop(self);
         let verified = match retained.as_deref_mut().filter(|_| store.is_cache()) {
-            Some(link) => link.admission.admit(store, root)?,
-            None => admit_local(store, root, &local_admission_limits(), &NativeSemantics)?,
+            Some(link) => link.admission.admit(options.compiler, store, root)?,
+            None => admit_local(
+                options.compiler,
+                store,
+                root,
+                &local_admission_limits(),
+                &NativeSemantics,
+            )?,
         };
         verified.assemble_place_image(options, counters, retained)
     }
@@ -42,7 +48,7 @@ pub fn packed_module(
     limits: &crate::code_admission::AdmissionLimits,
     options: &NativeOptions,
 ) -> Result<Option<BuildProduct>, NativeStop> {
-    let verified = admit_local(store, root, limits, &NativeSemantics)?;
+    let verified = admit_local(options.compiler, store, root, limits, &NativeSemantics)?;
     let plan = verified.launch_plan(options)?;
     if verified.serving_executor(&plan) == ServingExecutor::Dedicated {
         return Ok(None);

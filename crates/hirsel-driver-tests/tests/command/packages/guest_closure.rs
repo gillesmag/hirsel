@@ -176,8 +176,14 @@ pub fn main(clock: Clock) -> Result[(), Exit] {
         let release = product
             .publish_release(&entry, &reached, &options, &store, 65536)
             .unwrap();
-        let verified =
-            admit_local(&store, release.root(), &control_limits(), &NativeSemantics).unwrap();
+        let verified = admit_local(
+            hirsel_compiler_id::IDENTITY,
+            &store,
+            release.root(),
+            &control_limits(),
+            &NativeSemantics,
+        )
+        .unwrap();
         let export = verified
             .recipe()
             .exports

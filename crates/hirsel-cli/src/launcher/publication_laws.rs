@@ -424,7 +424,14 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
     take_down(&work.join("fresh-registry-cache"));
     run(&old_hold, &old_request, 23);
     let bundle = publications.resolve(&old_hold, &limits).unwrap();
-    let release = admit_bundle(&bundle, old_hold.recipe, &limits, &NativeSemantics).unwrap();
+    let release = admit_bundle(
+        hirsel_compiler_id::IDENTITY,
+        &bundle,
+        old_hold.recipe,
+        &limits,
+        &NativeSemantics,
+    )
+    .unwrap();
     let recipe = release.recipe();
     let private = release
         .groups()
@@ -571,6 +578,7 @@ fn refuse_bundle(
     let mut child = crate::operator_cli::store_process::retain_command(helper, &directory)
         .unwrap()
         .args(hirsel_core_driver::store_retain::protocol::arguments(
+            hirsel_compiler_id::IDENTITY,
             root,
             1 << 29,
             limits,

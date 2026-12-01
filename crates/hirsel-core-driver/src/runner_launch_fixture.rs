@@ -324,9 +324,15 @@ pub fn main(c: Clock) -> Result[(), Exit] {
         let mut recipe = recipe.clone();
         recipe.exports[0].role = role;
         let root = code.put(ObjectKind::Recipe, &recipe.encode()).unwrap().hash;
-        let error = admit_local(&code, root, &control_limits(), &NativeSemantics)
-            .err()
-            .map(|e| e.to_string());
+        let error = admit_local(
+            hirsel_compiler_id::IDENTITY,
+            &code,
+            root,
+            &control_limits(),
+            &NativeSemantics,
+        )
+        .err()
+        .map(|e| e.to_string());
         results.push((error, expected.map(str::to_owned)));
     }
     assert!(
@@ -336,7 +342,14 @@ pub fn main(c: Clock) -> Result[(), Exit] {
 
     let crash = recipe(crash_request(directory), 524288).unwrap();
     let root = code.put(ObjectKind::Recipe, &crash.encode()).unwrap().hash;
-    let verified = admit_local(&code, root, &control_limits(), &NativeSemantics).unwrap();
+    let verified = admit_local(
+        hirsel_compiler_id::IDENTITY,
+        &code,
+        root,
+        &control_limits(),
+        &NativeSemantics,
+    )
+    .unwrap();
     assert_eq!(
         verified.recipe().serve().unwrap().role,
         Role::Serve(Serve::Program)

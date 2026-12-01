@@ -289,6 +289,7 @@ fn run_compiler_request(
         || replay_command
         || test_replay
         || test_laws;
+    let compiler = hirsel_compiler_id::IDENTITY;
     let stored_recipe = if let Some(root) = recipe_root {
         if dir.is_some()
             || manifest.is_some()
@@ -308,8 +309,12 @@ fn run_compiler_request(
         let path = code_store
             .clone()
             .ok_or("--recipe requires --code-store DIR")?;
-        let publication =
-            Publication::open(&CodeStore::new(path), root, &local_admission_limits())?;
+        let publication = Publication::open(
+            compiler,
+            &CodeStore::new(path),
+            root,
+            &local_admission_limits(),
+        )?;
         target = publication.recipe().launch.target.clone();
         admit_target(&target, output_kind)?;
         Some(publication)
@@ -397,7 +402,7 @@ fn run_compiler_request(
         let root = publication.root();
         let recipe = publication.recipe();
         let mut options = NativeOptions::development(
-            hirsel_compiler_id::IDENTITY,
+            compiler,
             target.clone(),
             select_runtime()?,
             select_link(cc)?,
@@ -445,7 +450,7 @@ fn run_compiler_request(
         meter.finish("startup/discovery");
         let (image, rebuilt) = if let Some(path) = image_path {
             (
-                CoreImage::open(hirsel_compiler_id::IDENTITY, &path)?
+                CoreImage::open(compiler, &path)?
                     .ok_or("core image cache miss; rebuild the image")?,
                 false,
             )
@@ -455,7 +460,7 @@ fn run_compiler_request(
                     additional_runtimes.insert(Flavour::PLAIN, path);
                 }
                 hirsel_core_driver::installation::publish_product(
-                    hirsel_compiler_id::IDENTITY,
+                    compiler,
                     root,
                     command == "std-product",
                     additional_runtimes
@@ -467,17 +472,9 @@ fn run_compiler_request(
                     &mut meter,
                 )?
             } else if command == "std-product" {
-                hirsel_core_driver::PackageProduct::bundled_std(
-                    hirsel_compiler_id::IDENTITY,
-                    &store,
-                    &mut meter,
-                )?
+                hirsel_core_driver::PackageProduct::bundled_std(compiler, &store, &mut meter)?
             } else {
-                hirsel_core_driver::PackageProduct::bundled(
-                    hirsel_compiler_id::IDENTITY,
-                    &store,
-                    &mut meter,
-                )?
+                hirsel_core_driver::PackageProduct::bundled(compiler, &store, &mut meter)?
             };
             (package.image, package.rebuilt)
         };

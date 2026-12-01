@@ -3,6 +3,7 @@ use super::{
     ObjectKey, ObjectKind, admit_local,
 };
 use crate::code_store::CodeStore;
+use hirsel_compiler_id::IDENTITY as COMPILER;
 use hirsel_core_ids::{ContentHash, DefPath};
 use hirsel_core_ir::address::{Binding, Group, Member};
 use hirsel_core_ir::normal;
@@ -152,7 +153,7 @@ impl ReleaseFixture {
     }
 
     fn admit_local(&self, limits: &AdmissionLimits) -> Result<(), AdmissionError> {
-        self.admit_using(|store, root| admit_local(store, root, limits, &NativeSemantics))
+        self.admit_using(|store, root| admit_local(COMPILER, store, root, limits, &NativeSemantics))
     }
 
     fn admit_using(
@@ -178,7 +179,9 @@ impl ReleaseFixture {
         thread::scope(|scope| {
             let host = scope.spawn(|| {
                 let mut conn = ControlConnection::accept(&control).unwrap();
-                store.admit(&mut conn, limits, &NativeSemantics).map(|_| ())
+                store
+                    .admit(COMPILER, &mut conn, limits, &NativeSemantics)
+                    .map(|_| ())
             });
             let mut peer = UnixStream::connect(dir.path().join("control")).unwrap();
             let mut frame = root.0.to_vec();
@@ -677,7 +680,7 @@ fn admit_strict(fixture: &ReleaseFixture, limits: &AdmissionLimits) -> Result<()
             root,
             limits,
             &NativeSemantics,
-            super::HostInstallation::Current,
+            super::HostInstallation::Current(COMPILER),
             super::VerifyCore::Strict,
         )
     })

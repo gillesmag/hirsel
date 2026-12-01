@@ -327,7 +327,13 @@ impl Host<'_> {
         module: &std::path::Path,
     ) -> Result<(LaunchPlan, hirsel_mod::ServingRecipe, PackedImage), Error> {
         let store = CodeStore::new(code);
-        let release = admit_local(&store, root, &local_admission_limits(), &NativeSemantics)?;
+        let release = admit_local(
+            hirsel_compiler_id::IDENTITY,
+            &store,
+            root,
+            &local_admission_limits(),
+            &NativeSemantics,
+        )?;
         // The plan takes every grant field from the admitted recipe.
         let plan = release
             .launch_plan(&NativeOptions::development(

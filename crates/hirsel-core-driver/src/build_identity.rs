@@ -99,6 +99,7 @@ mod build_identity {
         std::fs::remove_file(dir.path().join("main.hirsel")).unwrap();
         options.cas = dir.path().join("cold-cas");
         let reopened = Publication::open(
+            hirsel_compiler_id::IDENTITY,
             &code,
             root,
             &crate::code_admission::limits::local_admission_limits(),
@@ -291,6 +292,7 @@ mod build_identity {
             let release = publish(source, dir.path(), &options, &code);
             rows.push((release.root, release.recipe.serve().unwrap().address));
             let artifact = Publication::open(
+                hirsel_compiler_id::IDENTITY,
                 &code,
                 release.root,
                 &crate::code_admission::limits::local_admission_limits(),
@@ -331,6 +333,7 @@ mod assembly_environment {
             );
             let release = build_identity::publish(&source, dir.path(), options, &code);
             let release = Publication::open(
+                hirsel_compiler_id::IDENTITY,
                 &code,
                 release.root,
                 &crate::code_admission::limits::local_admission_limits(),
@@ -400,6 +403,7 @@ mod assembly_environment {
         let root = build_identity::publish(source, dir.path(), &options, &code).root;
         let assemble = |options: &NativeOptions| {
             let built = Publication::open(
+                hirsel_compiler_id::IDENTITY,
                 &code,
                 root,
                 &crate::code_admission::limits::local_admission_limits(),

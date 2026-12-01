@@ -2,9 +2,11 @@
 use super::*;
 use crate::installation::Installed;
 
+/// The installation whose prepared libraries a recipe may name, and the identity
+/// of the running compiler those libraries must have been prepared by.
 pub(super) enum HostInstallation<'a> {
-    Current,
-    Selected(&'a Installed),
+    Current(CompilerIdentity),
+    Selected(&'a Installed, CompilerIdentity),
 }
 
 impl HostInstallation<'_> {
@@ -21,14 +23,15 @@ impl HostInstallation<'_> {
             return Err(refusal());
         };
         let current;
-        let installed = match self {
-            Self::Current => {
+        let (installed, compiler) = match self {
+            Self::Current(compiler) => {
                 current = Installed::discover(&hirsel_host_tools::compiler_executable()?)?;
-                current.as_ref().ok_or_else(refusal)?
+                (current.as_ref().ok_or_else(refusal)?, compiler)
             }
-            Self::Selected(installed) => installed,
+            Self::Selected(installed, compiler) => (installed, compiler),
         };
-        let library = installed.prepared_objects(&recipe.launch.target, *expected, budget)?;
+        let library =
+            installed.prepared_objects(compiler, &recipe.launch.target, *expected, budget)?;
         for body in &recipe.bodies {
             budget.check()?;
             if library.covers(body) {
@@ -76,6 +79,7 @@ impl VerifyCore<'_> {
 
 /// Admit disk objects with the installation selected by an embedding host.
 pub fn admit_local_installed(
+    compiler: CompilerIdentity,
     store: &CodeStore,
     root: ContentHash,
     limits: &AdmissionLimits,
@@ -87,7 +91,7 @@ pub fn admit_local_installed(
         root,
         limits,
         semantics,
-        HostInstallation::Selected(installed),
+        HostInstallation::Selected(installed, compiler),
         VerifyCore::Admission,
     )
 }
@@ -97,11 +101,17 @@ impl AdmissionStore {
     /// socket. The returned release can proceed to assembly.
     pub fn admit(
         &self,
+        compiler: CompilerIdentity,
         connection: &mut ControlConnection,
         limits: &AdmissionLimits,
         semantics: &impl BackendSemantics,
     ) -> Result<AdmittedRelease<'_>, AdmissionError> {
-        self.admit_from(connection, limits, semantics, HostInstallation::Current)
+        self.admit_from(
+            connection,
+            limits,
+            semantics,
+            HostInstallation::Current(compiler),
+        )
     }
 
     pub(super) fn admit_from(

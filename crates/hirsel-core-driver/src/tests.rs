@@ -1689,7 +1689,7 @@ fn damaged_and_foreign_records_rebuild_the_fresh_publication() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("store");
         let compiler = if case == "another toolchain" {
-            hirsel_core_ids::CompilerIdentity(ContentHash::of_bytes(b"another compiler build"))
+            hirsel_core_ids::CompilerIdentity::new(ContentHash::of_bytes(b"another compiler build"))
         } else {
             hirsel_compiler_id::IDENTITY
         };

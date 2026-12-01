@@ -175,6 +175,7 @@ fn read_place(
         .unwrap()
         .unwrap();
     let release = admit_local_installed(
+        hirsel_compiler_id::IDENTITY,
         &CodeStore::new(code),
         root,
         &local_admission_limits(),

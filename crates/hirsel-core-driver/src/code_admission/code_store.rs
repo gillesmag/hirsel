@@ -1,5 +1,6 @@
 use super::*;
 use crate::code_store::CodeStore;
+use hirsel_compiler_id::IDENTITY as COMPILER;
 use hirsel_core_ids::DefPath;
 use hirsel_core_ir::address::{Binding, Member};
 use hirsel_core_ir::normal::Site;
@@ -51,7 +52,8 @@ impl Harness {
         thread::scope(|scope| {
             let host = scope.spawn(|| {
                 let mut connection = ControlConnection::accept(&self.control).unwrap();
-                self.store.admit(&mut connection, &limits, semantics)
+                self.store
+                    .admit(COMPILER, &mut connection, &limits, semantics)
             });
             client(&mut UnixStream::connect(self.root.path().join("control")).unwrap());
             host.join().unwrap()
@@ -157,7 +159,7 @@ fn release_requires_a_root_limit_and_development_defaults() {
         let (status, stdout, stderr) = publish(extra);
         assert_eq!(status, Some(0), "{stdout}\n{stderr}");
         let root = crate::native::recipe_build::parse_root(stdout.trim()).unwrap();
-        admit_local(&store, root, &limits(), &NativeSemantics)
+        admit_local(COMPILER, &store, root, &limits(), &NativeSemantics)
             .unwrap()
             .recipe()
             .launch
@@ -864,6 +866,7 @@ fn sender_streams_only_need_in_dependency_order() {
     });
 
     let local = admit_local(
+        COMPILER,
         &store,
         root,
         &crate::code_admission::limits::local_admission_limits(),
@@ -927,7 +930,7 @@ pub(crate) fn assert_installed_delta(
                 &mut connection,
                 &limits(),
                 &NativeSemantics,
-                HostInstallation::Selected(installed),
+                HostInstallation::Selected(installed, COMPILER),
             )
         });
         let mut peer = UnixStream::connect(harness.root.path().join("control")).unwrap();
@@ -950,7 +953,7 @@ pub(crate) fn assert_installed_delta(
             root,
             &limits(),
             &NativeSemantics,
-            HostInstallation::Selected(installed),
+            HostInstallation::Selected(installed, COMPILER),
             VerifyCore::Strict,
         )
         .unwrap();

@@ -395,6 +395,7 @@ impl CheckProduct {
             && let Some(digest) = installed.prepared_digest(&launch.target, image)
         {
             let library = installed.prepared_objects(
+                options.compiler,
                 &launch.target,
                 digest,
                 &hirsel_core_ir::decode::Debit::unlimited(),

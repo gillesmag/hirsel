@@ -42,7 +42,8 @@ fn builtin_rules(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let artifacts = match hirsel_core_driver::validation::builtin::artifacts(&repo) {
+    let compiler = hirsel_compiler_id::IDENTITY;
+    let artifacts = match hirsel_core_driver::validation::builtin::artifacts(compiler, &repo) {
         Ok(artifacts) => artifacts,
         Err(error) => {
             eprintln!("error: {error}");
@@ -72,6 +73,7 @@ pub(super) fn run(mut args: Vec<String>) -> Result<Outcome, Box<dyn std::error::
     {
         let source = (source != "installed").then(|| Path::new(source));
         let digest = hirsel_core_driver::installation::Installed::prepare_libraries(
+            hirsel_compiler_id::IDENTITY,
             Path::new(root),
             target,
             source,
