@@ -89,7 +89,7 @@ build of the same revision (below).
 |---|---|
 | VOPR seed replay | The campaign starts a recording executable for the seed. The executable captures from the seed's entry. [Seed runner](../tools/sim-campaign) |
 | VOPR cross-backend witness (PLANNED) | The tape witness records the Cranelift program entry and replays that entry on LLVM in a separate invocation. The shipped second witness checks a journal. [Second witness](../core/tools/vopr_second_witness.py) |
-| `hirsel dev` | Dev starts a separate Place process. Its command has no tape option and its launcher removes inherited recording variables. For a local capture, use the serving-start command above. [Command options](../crates/hirsel-cli-args/src/lib.rs) · [Dev launcher](../crates/hirsel-cli/src/launcher/dev.rs) |
+| `hirsel dev` | Dev starts a separate Place process. Its command has no tape option and its launcher removes inherited recording variables. For a local capture, use the serving-start command above. `hirsel dev --record` is specified and not built ([where a tape comes from](#where-a-tape-comes-from)); without the flag dev stays as described here. [Command options](../crates/hirsel-cli-args/src/lib.rs) · [Dev launcher](../crates/hirsel-cli/src/launcher/dev.rs) |
 | Serving incident | The platform passes the tape destination to the serving process at launch. See [CAC-5 (not yet built)](spec/launch.md#retained-incident-replay-not-yet-built) for a retained incident. [Launcher](../crates/hirsel-cli/src/launcher/spawn.rs) · [Root entry](../crates/hirsel-core-rt/src/tape/run.rs) |
 
 ## What a recording holds
@@ -294,10 +294,17 @@ the build supports. It exits 2 with `replay: refused: REASON`.
 the same program may take a different number of steps on another engine or optimisation
 level, so its slices may end at other points and a step bound may stop it elsewhere. A
 recording build is the same build as the build without recording, and replay on that build
-is exact. A replay on another build of the same revision is admitted and is exact for a run
-that took no slice end and was stopped by no step bound. For any other run it may end
-`Diverged` where the two builds' steps first differ: a scheduler choice made at a slice end,
-or an `OutOfTime` at another point, is then not the one recorded. A recording also holds
+is exact. Charges and stack use are a build's own as well: a build may charge less than
+another for the same value, and the activation at which stack space runs out differs between
+builds. A replay on another build of the same revision is admitted and is exact for a run
+that took no slice end and was stopped by no step bound, in which no admission was refused
+and no activation was refused for stack space, when the replaying build refuses none either.
+For any other run it may end
+`Diverged` where the two builds first differ: a scheduler choice made at a slice end,
+an `OutOfTime` at another point, or a `Capacity` or `Stack` refusal that one build raised and
+the other did not, is then not the one recorded. Such a difference starts at an instruction
+and is detected at the next frame that mismatches, or not at all when no later frame depends
+on it. A recording also holds
 its **build digest**: the hash of the compiler, the toolchain and runtime archive, the
 program's objects and their sources, the target, the engine, the optimisation level and the
 link mode. It leaves out the launch policy (grants, directories and the replay plan), so the
@@ -488,6 +495,215 @@ reads a secret's bytes, so the program computes the same values, and the deliver
 depend on the secret, the server's replies, come from the recording. `SEND_SECRET` on
 replay checks each designation and the digests of `wire` and `marks`, and delivers the
 recorded outcome.
+
+## Debugging a tape
+
+Specified; not built. `hirsel debug` and every surface in this section are the contract for
+the lanes that build them ([CLI](spec/cli.md#debug-commands)).
+
+A tape is debugged by replaying it. There is no other debugger: nothing attaches to a
+process, and a run that was not recorded cannot be debugged. A debugging session reads a
+tape and a [debug bundle](#the-debug-bundle) and changes neither.
+
+**Nothing reaches serving.** An ordinary build and a recording build are byte-for-byte the
+builds they are without the debugger: no instruction, field, charge, step, frame or object-key
+input is added to either. The code revision
+([PROG-9](spec/programs.md#prog-9-code-descriptors)) does not cover the debug map. Everything the
+debugger needs beyond the tape is produced on the machine that runs `hirsel debug`.
+
+### The replay engine
+
+The debugger replays a unit on the reference evaluator, with a tape host that answers every
+provider operation from the unit's stream. It is the same replay as
+[`hirsel tape replay`](#replay) with a different engine: the same admission, the same checks
+of each issue against its frame, the same [verdicts](#replay-verdicts) and the same line
+`replay: VERDICT at N in UNIT`. A session records zero provider calls.
+
+The evaluator runs CoreIR before any backend, so every binding in scope has a value and none
+is optimised out. No native state is ever shown.
+
+Each unit replays alone from its own stream ([unit recordings](#unit-recordings)). A session
+keeps one position per unit and never orders two units against each other.
+
+### Moments
+
+A stop is a **moment**, written `UNIT@N+K` and in full `TAPE-ID:UNIT@N+K`.
+
+| Part | Meaning |
+|---|---|
+| `TAPE-ID` | The tape's identity. |
+| `UNIT` | The unit's spawn-path name, for example `root.2.0`. |
+| `N` | The index of the last frame the unit consumed. It is the number `hirsel tape replay` prints. |
+| `K` | The number of CoreIR instructions the unit has executed since it consumed frame `N`, over all its tasks, in the order the replay runs them. |
+
+`K` counts CoreIR instructions and not lowered operations, so a moment is a function of the
+tape and the code revision. Two sessions that open the same tape with the same code revision
+see the same state at the same moment, on any host and any debugger build. A moment whose
+tape id or code revision is not the session's is refused. Moments are ordered within a unit
+and unordered across units.
+
+### The debug bundle
+
+The evaluator needs the CoreIR of the tape's entry code revision, a **debug map** and the
+source text.
+
+- The debug map is written by the compiler beside CoreIR. It holds each binding's name, type,
+  location and the instruction range where it is live, and a table marking the instruction
+  that starts each source statement. It is outside the code revision and is in no image.
+- The debug bundle is one file, addressed by code revision, that holds the CoreIR, the debug
+  map and the source. `hirsel build` writes it beside the image, the registry publishes it
+  with the release, and `hirsel debug bundle` writes it from a checkout.
+- `hirsel debug` takes the bundle from the working tree when its revision is the tape's,
+  from `--bundle PATH`, or from the registry by revision. With no match the verdict is
+  `RevisionUnknown`.
+
+### What a session shows
+
+The evaluator is [another build](#replay) of the tape's revision. What it shows is the
+recorded run in this sense:
+
+1. **Each task's own execution is the recorded one.** Every instruction a task runs, and every
+   value it computes, is what that task ran and computed in the recorded run.
+2. **The unit's events are in the recorded order**
+   ([CONC-10](spec/tasks.md#conc-10-event-order)), and every operation the unit
+   issues is checked against its frame.
+3. **Where a slice end parked a task between two of its events, the instruction at which it
+   parked is the replay's and not the recording's.** No task can observe the difference, and
+   `K` counts the replay's order.
+
+A session computes an **exactness bound**, a moment, and prints it. Before the bound, 1 to 3
+hold. From the bound on, the session shows a replay that is not known to be the recorded run,
+and every stop, value and `find` result there is labelled `inexact` (`"exact": false` in JSON).
+The bound is the earliest of:
+
+| Cause | Bound |
+|---|---|
+| The replay ends `Diverged` | The last frame the replay matched. The interval from that frame to the verdict position contains the divergence. |
+| The evaluator raises `Capacity` for a refused admission or `Stack` for a refused activation | The moment it is raised. Charges and stack use are a build's own ([SEM-8](spec/semantics.md#sem-8-determinism)), so the recorded run may not have been refused there. |
+| The evaluator stops a task with `OutOfTime`, or refuses a reservation at a `bound steps` or flow stage entry | The moment it does. Steps are a build's own ([MEM-30](spec/budgets.md#mem-30-step-bounds)). |
+| A native fast-forward raised any of the three above before its hand-off | The last anchor at or before it. |
+
+A replay that ends `Sealed` or `Truncated` and meets none of the other causes has no bound: all
+of it is exact. A `Truncated` crash tape opens at its last frame. A replay that ends `Damaged`
+or `Corrupt` is exact up to the last intact frame.
+
+A session opens at the last failure raised before the bound, or at the earlier of the bound
+and the verdict position when there is none.
+
+### Checkpoints and going backwards
+
+Going backwards re-executes forwards from a saved state.
+
+- A **checkpoint** is a clone of the unit's state. A clone shares the unit's pages, and a
+  later write copies one page.
+- A checkpoint is taken every `debug.checkpoint_instructions` CoreIR instructions after the
+  anchor the replay started from, so checkpoint positions are the same in every session of a
+  tape. The state keeps no instruction count from the unit's entry.
+- **Guarantee, in counted work.** Reaching any moment from a retained checkpoint executes at
+  most one interval. A reverse step, a reverse continue or a last-write search executes at
+  most one interval for each interval it has to search.
+- All checkpoints are retained while they fit `debug.checkpoint_memory`. Beyond it,
+  checkpoints are thinned so that the number kept grows with the logarithm of the replay's
+  length, densest near the current moment.
+- **Reverse continue** restores the nearest checkpoint at or before the current moment, runs
+  forward with the breakpoints applied and keeps the last hit. With no hit it repeats on the
+  previous interval. **Step back** and **reverse next** are the same search, where a hit is a
+  statement boundary in the same task at the same or a shallower frame depth.
+- **Reverse finish** seeks to the moment the activation was entered, which each activation
+  records.
+- **Last write.** Each interval keeps the set of pages it dirtied. The last write to a place
+  before a moment is found by walking intervals backwards, skipping those whose set lacks the
+  page, and re-executing the first that has it with an exact watch.
+- The frame index, anchors, checkpoints and dirty sets are cached in an owner-only directory
+  keyed by tape id, code revision and debugger build. A key mismatch deletes and rebuilds it.
+  It is not a format and no other build reads it.
+
+Any two paths to a moment give the same state.
+
+| Setting | Meaning |
+|---|---|
+| `debug.checkpoint_instructions` | CoreIR instructions between checkpoints. |
+| `debug.checkpoint_memory` | Bytes of checkpoints a session retains before it thins them. |
+| `debug.anchor_frames` | Frames of a unit's stream between anchors (below). |
+
+### Native fast-forward
+
+A long unit is not replayed from its entry on the evaluator. A **capture build** replays the
+unit's prefix natively and writes the unit's state at chosen `TURN` frames. The evaluator
+loads one and continues.
+
+- A capture build is a third build of the tape's revision, made only by `hirsel debug`. Its
+  rewrite runs after the code revision is taken, its object keys carry their own tag, and its
+  runtime is a separate archive. An ordinary build and a recording build contain none of it.
+- An **anchor** is a `TURN` frame for which the session has a unit image. Anchors lie on a
+  grid that is a function of the tape alone: one per `debug.anchor_frames` frames of the
+  unit's stream, at the first eligible `TURN` at or after each grid point. Anchor 0 is the
+  unit's entry.
+- A `TURN` is eligible unless a task of the unit is inside a contained foreign call at it.
+- A unit image is the evaluator's own checkpoint form. It holds the unit's tasks, memory and
+  the tape host's state, which is a function of the frames consumed. It holds no native
+  address and no step count.
+- **A hand-off is invisible.** The image a capture build writes at an anchor equals the image
+  the evaluator writes at the same moment after replaying from the unit's entry, and a replay
+  from it ends with the same verdict at the same position and reaches the same state at every
+  later moment. A hand-off sits at `UNIT@N+0` for the anchor's frame `N`.
+- A capture build is another build too. Where it raises a failure that a build decides by its
+  own count, the exactness bound falls at the last anchor at or before it
+  ([above](#what-a-session-shows)).
+- A unit shorter than one anchor interval is replayed from its entry on the evaluator and
+  uses no capture build.
+
+`hirsel debug anchors` writes a unit's anchors ahead of a session, and `--anchors DIR` reads
+them.
+
+### Values and expressions
+
+- Locals, arguments and captured values are read from the unit's state through the debug
+  map. A `Secret` shows its designation; it has no bytes in a replay.
+- A watch, hover or breakpoint condition is compiled against the stopped frame's scope and
+  run on a clone of the unit under a host with no provider and a step bound. A session's
+  state and position are the same before and after any evaluation.
+- A package may ship pure functions that present its types to the debugger. They are Hirsel
+  and run under the same rule.
+
+### Credentials in a session
+
+A session shows more than the tape holds: values the run computed from delivered bytes.
+[Every tape is credential-bearing](#credentials), and so is every session.
+
+- A session requires the owner-only tape that replay requires. A sealed tape opens only with
+  `HIRSEL_TAPE_KEY_FILE`. A DAP launch carries a key file path and never a key.
+- An interactive session and a DAP session show values. They have the trust of the tape file.
+- Piped JSON shows each value's type, shape and xxh3-64 digest in place of the value, unless
+  `--include-credentials` is given. Stacks, lines, branches taken, lengths and equality stay
+  visible.
+- The cache directory is owner-only. A session on a sealed tape writes no plaintext
+  derivative to disk and keeps its cache in memory.
+
+### What a session refuses
+
+Each is refused with a named reason before anything runs.
+
+| Request | Reason |
+|---|---|
+| A moment of another tape or another code revision | The moment names a different run. |
+| A tape of a format word the debugger does not read | As [replay](#replay) refuses it. |
+| Assigning to a binding or a place | A changed value would leave the tape. |
+| Attaching to a process | There is no attach. |
+| `--candidate IMAGE` | The debugger replays CoreIR. The message names `hirsel tape replay --candidate`. |
+| A program that reached foreign code | Such a program is never recorded ([FFI-8](spec/foreign.md#ffi-8-a-program-that-reaches-foreign-code-is-never-recorded-replayed-or-reused)). |
+| An expression that issues a provider operation | Reported as needing the world. Nothing is issued. |
+
+### Where a tape comes from
+
+Recording stays explicit. The debugger adds no capture path of its own.
+
+| Source | Path |
+|---|---|
+| Local run | `hirsel run --record`. |
+| Dev | `hirsel dev --record` starts the dev Place from the recording build and writes one tape for each serving start in the dev state directory. `hirsel debug --last` opens the newest. |
+| Test | `hirsel test --debug LAW` records the law and opens a session on its tape. |
+| Serving | An operator records a serving start ([above](#recording-a-serving-place)). The tape leaves the host sealed with `hirsel tape export`. |
 
 ## Unit recordings
 
@@ -1535,6 +1751,11 @@ recording. It runs against a controlled provider that the run's configuration ch
 | **Replay verdict precedence** | position and receiver failures compete | Pass a `TAKE` count with the wrong receiver, then reach the count with that receiver. Require `Diverged(Schedule)` and `Diverged(Take)` respectively at the frame. Check an invalid tag for `Corrupt`, a missing continuation for `Truncated`, and the first mismatching observation phase, kind, query, object or arguments. |
 | **Ordinary serving cost** | recording work leaks into the ordinary build | Compare retired instructions in the ordinary build on either side of the format change for the same serving entry, dispatch, readiness probes, drains and served issue. Each path must incur zero additional recording work. |
 | **Serving image admission** | the launcher starts a recording image without a tape | In `supervision_laws`, request a fresh `Serving` start of a recording assembly without capture. Require refusal before child launch, naming the assembly and stating that a recording image serves only while recording. |
+| **The debugger replays what replay replays** (PLANNED) | the tape host answers an operation differently from the native replayer, so a session shows a run that did not happen | Add the evaluator as a replayer to the "Recording changes nothing" corpus and to the edited-program cases of "Divergence ends replay at its position". The oracle is the native replayer on the recording build: for a run in which neither engine refuses an admission or an activation and no step bound stops a task, the verdict and position are equal. For a run near its limit where only the evaluator refuses an admission, for one where both refuse with different `Capacity` values, and for one stopped by a step bound, the session's exactness bound is the moment of that failure and never later. |
+| **Any path to a moment is the same state** (PLANNED) | a checkpoint clone aliases or drops a page, a cursor or a task; a reverse step lands on the wrong hit; an expression changes state or consumes a frame | One property over random navigation sequences on the same corpus, comparing state digests against a straight replay from the unit's entry. Reverse moves are checked against the forward list of stops, last-write against a brute-force write log, and each expression against the digest and position before it. |
+| **A hand-off is invisible** (PLANNED) | a native exporter drops or mistranslates state, or ends a slice by its own count | "Start from the capture build's image at a random eligible `TURN`" is one more move in the navigation property. The oracle is evaluator replay from the unit's entry: equal images at the `TURN`, then the same verdict, position and later digests. One parity case walks every type and task object kind, enumerated from their definitions, through both image writers. |
+| **Nothing reaches serving** (PLANNED) | the debug map changes the code revision or an image, or capture code links into an ordinary or a recording build | Build one fixture before and after the change in one run. The ordinary image and the recording image are byte-equal across the two and the code revisions of the ordinary, recording and capture builds are equal. "Ordinary serving cost" does not move. |
+| **No secret, no plaintext in a session** (PLANNED) | a secret's bytes reach debugger output, or a sealed tape leaves a readable cache | "Secrets never reach a recording", extended to the piped JSON output, a DAP transcript and the cache directory of a session on a sealed tape. |
 | **Head boot stamp** (PLANNED) | a Store retry resamples time or replay uses the caller's clock | In the participating Runner entry harness force a Store retry. Check one head read and one stamp frame for the call, identical values in both executions of the body, and a fresh stamp for the next call. Replay with no host clock. |
 | **Complete Place transfer replay** | a later schedule divergence escapes a prefix replay | In the tape replay harness, freshly record the `keynote2` Place workload through account setup, concurrent transfers, balance verification and shutdown. Replay the whole recording and require `Sealed` at its natural end. |
 | **Replay is offline** | replay reaching the host or needing keys | Record an HTTPS GET against a loopback server. Replay it with a refuse-all inner provider, the server stopped, and the roots file removed. The response bytes, the protocol and the peer digest equal the recorded run's, and the inner provider records zero calls. |

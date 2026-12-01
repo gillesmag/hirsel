@@ -823,6 +823,7 @@ sessions. A failed compile leaves the last activated edit serving.
 | Form | Does |
 |---|---|
 | `hirsel dev [DIR] [--member NAME] [--store DIR] [--fresh] [--link] [--set place.n_place=BYTES] [--json] [-- ARGS...]` | Runs the package or the workspace's declared dev Places. Repeat `--member` to select members. JSON edit receipts name the Place and its attempted, active and superseded identities. |
+| `hirsel dev [DIR] --record`<!-- doc-ref: planned --> | Specified; not built. Starts each dev Place from the recording build and writes one tape for each serving start in the dev state directory. Accepts every other `hirsel dev` option. Without `--record`<!-- doc-ref: planned --> dev removes inherited recording variables and records nothing. [Where a tape comes from](../recording.md#where-a-tape-comes-from) |
 | `hirsel dev token [DIR] [--lifetime SECONDS]` | Prints a signed local Place starter token. |
 | `hirsel dev link hold in\|out\|both [DIR] [--json]` | Holds relayed bytes travelling toward the client, toward the Place, or both. |
 | `hirsel dev link open [DIR] [--json]` | Releases every held byte in order. |
@@ -900,6 +901,64 @@ the current predecessor and store.
 | `hirsel tape export TAPE --out FILE [--state DIR]` | Creates a [sealed tape](../recording.md#credentials). |
 | `hirsel tape inspect TAPE --include-credentials --out FILE` | Writes credential-bearing frame details to a private file. |
 | `hirsel tape replay FILE [--candidate DIR\|IMAGE] [--entry NAME] [--json]` | Returns the [desk replay verdict](../recording.md#desk-replay). |
+
+## Debug commands
+
+Specified; not built. `hirsel debug`<!-- doc-ref: planned --> replays a tape on the reference evaluator and shows the
+recorded run ([Debugging a tape](../recording.md#debugging-a-tape)). No form attaches to a process,
+assigns a value or issues a provider operation. `TAPE` is a raw or sealed run tape; a sealed
+tape needs `HIRSEL_TAPE_KEY_FILE`. `MOMENT` is `UNIT@N+K` or `TAPE-ID:UNIT@N+K`
+([moments](../recording.md#moments)).
+
+| Form | Does |
+|---|---|
+| `hirsel debug TAPE [--unit NAME] [--at MOMENT] [--state DIR] [--bundle PATH] [--anchors DIR]`<!-- doc-ref: planned --> | Opens an interactive session at the last failure before the [exactness bound](../recording.md#what-a-session-shows), or at the earlier of the bound and the verdict position when there is none. `--at`<!-- doc-ref: planned --> opens at a moment. `--state DIR` names the release store desk replay uses and `--bundle PATH`<!-- doc-ref: planned --> a [debug bundle](../recording.md#the-debug-bundle). `--anchors DIR`<!-- doc-ref: planned --> reads anchors written earlier. |
+| `hirsel debug --last [DIR]`<!-- doc-ref: planned --> | Opens the newest tape that `hirsel dev --record`<!-- doc-ref: planned --> wrote in the dev state directory of the package at `DIR`, which defaults to the current directory. Exits 1 when the directory holds no tape. |
+| `hirsel debug dap`<!-- doc-ref: planned --> | Serves the Debug Adapter Protocol on standard input and output. `launch` is the only start request. |
+| `hirsel debug show TAPE [MOMENT] --json`<!-- doc-ref: planned --> | Prints the moment, its stack, the bindings in scope and the Store head as `version:BRANCH,V`. Without `MOMENT` it shows the moment a session would open at. |
+| `hirsel debug step TAPE MOMENT in|over|out|continue [--back] [--break LOC]... --json`<!-- doc-ref: planned --> | Moves one step from `MOMENT` and prints the resulting moment. `--back`<!-- doc-ref: planned --> moves backwards. `continue` stops at a `--break`<!-- doc-ref: planned --> location `FILE:LINE`, a failure, the exactness bound or the verdict position. |
+| `hirsel debug find TAPE QUESTION [--from MOMENT] [--to MOMENT] [--probe EXPR] --json`<!-- doc-ref: planned --> | Prints every moment that answers `QUESTION`, in unit order. `--probe EXPR`<!-- doc-ref: planned --> adds the value of a pure expression at each. |
+| `hirsel debug diff TAPE (--candidate DIR|BUNDLE | TAPE-B) [--json]`<!-- doc-ref: planned --> | Replays the tape on a candidate revision beside the recorded one, or aligns two tapes frame by frame. Prints the first moment either run enters changed code and the diverging frame of each. The kind and position agree with `hirsel tape replay --candidate`. `--candidate IMAGE` is refused and names that command. |
+| `hirsel debug note TAPE MOMENT TEXT`<!-- doc-ref: planned --> | Appends the moment and one line of text to the tape's notes file. |
+| `hirsel debug bundle [PACKAGE] --out FILE`<!-- doc-ref: planned --> | Writes the debug bundle of the package's code revision from a checkout. |
+| `hirsel debug anchors TAPE [--unit NAME] [--out DIR]`<!-- doc-ref: planned --> | Replays the unit on a capture build and writes its [anchors](../recording.md#native-fast-forward) to `DIR`. |
+| `hirsel test --debug LAW`<!-- doc-ref: planned --> | Records the law on a recording build and opens a session on its tape. |
+
+`QUESTION` is one of:
+
+| Question | Answers |
+|---|---|
+| `--failure`<!-- doc-ref: planned --> | The moment each failure was raised, last first. |
+| `--line FILE:LINE`<!-- doc-ref: planned --> | Every moment the statement started. |
+| `--call FN`<!-- doc-ref: planned --> | Every entry of the function with its arguments, and the moment and value of its return. |
+| `--write PLACE --before MOMENT`<!-- doc-ref: planned --> | The last write to the place before the moment. |
+| `--frame OP`<!-- doc-ref: planned --> | Every frame of one operation kind. |
+| `--row COLLECTION KEY`<!-- doc-ref: planned --> | Each commit that changed the row, with the source line that made the change. |
+
+Each `--json` form is one call that holds no state between calls. Its result has `moment`,
+`exact` and `bound`: the resulting moment, whether it lies before the exactness bound, and the
+bound or null. With output piped, each value is printed as its type, shape and xxh3-64 digest
+unless `--include-credentials` is given ([credentials](../recording.md#credentials-in-a-session)).
+
+An interactive session takes `continue`, `step`, `next` and `finish`, each with a `reverse-`
+form, and `break`, `watch`, `print`, `where`, `seek MOMENT` and `who PLACE`.
+
+`hirsel debug dap`<!-- doc-ref: planned --> advertises conditional and hit-count breakpoints, logpoints, step back,
+data breakpoints, restart frame, stepping granularity, evaluation for hovers, one exception
+filter for each failure kind with exception details, sources served from the bundle, cancel
+and terminate. It does not advertise set-variable, set-expression or attach. A DAP thread is
+a task, named `UNIT:TASK`, and a step moves that task's unit only. The launch arguments are
+`tape` (a path), `stopAt` (`failure`, `entry` or a moment) and an optional `keyFile` path; a
+key is never an argument. The custom requests `hirsel/reverseStepOut`, `hirsel/seek`,
+`hirsel/timeline`, `hirsel/lastWrite` and `hirsel/storeAt`, and the event `hirsel/moment` on
+every stop, extend it. The debug-console commands `/rfin`, `/seek`, `/who` and `/store` make
+the same requests.
+
+| Exit status | Meaning |
+|---|---|
+| 0 | Done. A `Diverged`, `Truncated`, `Damaged` or `Corrupt` replay is still a result: its verdict and bound are in the output. |
+| 1 | No tape for `--last`<!-- doc-ref: planned -->, no moment answers the question, or a `debug diff`<!-- doc-ref: planned --> whose runs differ. |
+| 2 | Usage, or a [refused request](../recording.md#what-a-session-refuses) with its reason on stderr. |
 
 ## Store commands
 
