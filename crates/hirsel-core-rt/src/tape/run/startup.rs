@@ -65,7 +65,7 @@ unsafe fn record_header(
             charge_policy: 0,
             limit: (*config).root_limit,
             bound: 0,
-            chooser: hirsel_rt_kernel::tasks::recorded_chooser(),
+            chooser: hirsel_rt_kernel::recording::chooser(),
             arg,
             net_rules,
             secret_grants,

@@ -159,7 +159,7 @@ unsafe extern "C" fn root(context: *mut Context, _: *mut u8, input: *mut u8) -> 
         let mut h = header(REVISION);
         h.kind = KIND_RUN;
         h.chooser = if run.fault_case {
-            recorded_chooser()
+            hirsel_rt_kernel::recording::chooser()
         } else {
             run.chooser
         };

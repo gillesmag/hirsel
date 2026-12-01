@@ -1957,18 +1957,6 @@ impl Drop for CallbackTask {
         CALLBACK_TASK.set(self.0);
     }
 }
-#[cfg(feature = "record")]
-pub fn recorded_chooser() -> u8 {
-    #[cfg(any(feature = "unit-check", feature = "testing"))]
-    {
-        let task = crate::tasks::current_task();
-        // SAFETY: CURRENT pins the scheduler while the tape opens.
-        if unsafe { !task.is_null() && (*(*task).run).script.is_some() } {
-            return hirsel_tape_format::CHOOSER_COMMIT;
-        }
-    }
-    hirsel_tape_format::CHOOSER_FIFO
-}
 pub fn has_provider_task() -> bool {
     !crate::tasks::current_task().is_null() || !CALLBACK_TASK.get().is_null()
 }

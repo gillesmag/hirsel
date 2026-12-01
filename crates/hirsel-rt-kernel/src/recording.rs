@@ -22,6 +22,27 @@ pub const C_WRITER_CALLS: usize = 7;
 /// Files whose output stopped at a failed write.
 pub const C_WRITE_FAILED: usize = 8;
 
+/// The chooser a recording's header names: commit order under an installed
+/// ScheduleScript, else FIFO.
+pub fn chooser() -> u8 {
+    #[cfg(any(feature = "unit-check", feature = "testing"))]
+    {
+        let task = crate::tasks::current_task();
+        // A root's tape opens before its scheduler, whose run takes the script
+        // installed on this thread. A task reads its own run's.
+        let scripted = if task.is_null() {
+            crate::schedule_script::installed().is_some()
+        } else {
+            // SAFETY: the running task pins its scheduler while the tape opens.
+            unsafe { (*(*task).run).script.is_some() }
+        };
+        if scripted {
+            return hirsel_tape_format::CHOOSER_COMMIT;
+        }
+    }
+    hirsel_tape_format::CHOOSER_FIFO
+}
+
 unsafe extern "Rust" {
     /// Prepare a captured root before handing it to the unit scheduler: its
     /// tape group, None for an entry no tape captures, or the exit status of
