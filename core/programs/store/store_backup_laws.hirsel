@@ -755,21 +755,14 @@ fn disk_test_repairing_open_from_image(d: Dir, c: Clock, r: Random, tasks: Tasks
             fail("a refused repairing open must write nothing")
         }
     }
-    let mut repairing: OpenPlan = clone(options)
-    let mut sources: List[RepairSource] = list.new()
-    list.push(mut sources, Image(good))
-    repairing.repair_sources = take sources
-    let mut opened = open_funded(tasks, path, c, r, repairing)?
-    let status = repair_status(mut opened)
-    if repair_listed(opened, a) || status.damaged != 0 || status.repaired != 1 {
+    let status = repair_open(tasks, path, good, c, r)?
+    if status.damaged != 0 || status.repaired != 1 {
+        fail("the repairing open must repair exactly the damaged pack")
+    }
+    let mut reopened = open_funded(tasks, path, c, r, options)?
+    if repair_listed(reopened, a) {
         fail("the repairing open must cut the damaged pack out of the listing")
     }
-    let back = table(mut opened, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    if !repair_rows_are(opened, back, 2000, 0)? {
-        fail("the repairing open changed a row")
-    }
-    close(take opened)?
-    let mut reopened = open_funded(tasks, path, c, r, options)?
     let again = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_u64())?
     if !repair_rows_are(reopened, again, 2000, 0)? {
         fail("after the repairing open a plain open must read every row")

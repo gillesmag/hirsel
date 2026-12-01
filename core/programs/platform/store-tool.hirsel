@@ -378,6 +378,21 @@ fn verify_image(d: Dir, c: Clock, out: Stdout, err: Stderr) -> Result[(), Exit] 
     verify_done(out, totals)
 }
 
+// `hirsel store repair DIR --from SRC` (STORE-SPEC §15.6): a repairing open of the stopped store
+// `from` with the stamped backup `to` as its one source, then `close`.
+fn repair(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, err: Stderr) ->
+    Result[(), Exit] waits {
+    match store.repair_open(tasks, from, to, c, r) {
+        Ok(status) => say(out, "repair \(status.repaired) packs\n"),
+        Error(Held) => held_writer(err),
+        Error(Corrupt(found)) => {
+            let _ = stderr.write(err, format_fault("repair fault ", found))
+            refused(err, "Corrupt")
+        },
+        Error(e) => refused(err, store_refusal(e)),
+    }
+}
+
 pub fn main(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, err: Stderr,
     argv: Args) -> Result[(), Exit] waits {
     let Some(verb) = args.get(argv, 0u64) else {
@@ -391,6 +406,9 @@ pub fn main(from: Dir, to: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout, 
     }
     if verb == "backup" {
         return backup(from, to, c, r, tasks, out, err)
+    }
+    if verb == "repair" {
+        return repair(from, to, c, r, tasks, out, err)
     }
     if verb == "inspect-restored" {
         return inspect_restored(from, c, r, tasks, out, err, argv)

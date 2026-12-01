@@ -291,8 +291,8 @@ commands! {
         Store(StoreOption), One: HELP;
     "store verify", "store verify DIR [--release EXE]", "Scrub a copy of the store; with --release, also walk every index the release binds against its table.";
         Store(StoreOption), One: HELP, StoreRelease;
-    "store repair", "store repair DIR --release EXE", "With the store stopped, demote each index the release proves wrong and rebuild every unbuilt index.";
-        Store(StoreOption), One: HELP, StoreRelease;
+    "store repair", "store repair DIR --release EXE | store repair DIR --from SRC", "With the store stopped, demote each index the release proves wrong and rebuild every unbuilt index, or repair each damaged pack from the stamped backup SRC.";
+        Store(StoreOption), One: HELP, StoreRelease, RepairFrom as Once;
     "store backup", "store backup DIR TARGET | store backup --state DIR --group NAME TARGET", "Copy a stopped store at DIR, or a served group's store through its running host, into the empty or new directory TARGET.";
         Store(StoreOption), Pair: HostState, GroupName, HELP;
     "store archive", "store archive <describe|verify|expire>", "Inspect and manage archived Store history.";

@@ -214,6 +214,7 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
         "store inspect" => ("inspect", "store inspect DIR"),
         "store stats" => ("stats", "store stats DIR"),
         "store verify" => ("verify", "store verify DIR [--release EXE]"),
+        "store repair" => ("repair", "store repair DIR --from SRC"),
         _ => return Err("usage: hirsel store <inspect|stats|verify|repair|backup|restore>".into()),
     };
     if verb == "backup" && !invocation.options.is_empty() {
@@ -233,6 +234,18 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
             return Err(format!("usage: hirsel {usage}").into());
         }
         return online_backup(&state, &group, Path::new(&to));
+    }
+    if verb == "repair" {
+        let ([Opt::RepairFrom(image)], Some(store), true) = (
+            &invocation.options[..],
+            invocation.positional.as_deref(),
+            invocation.arguments.is_empty(),
+        ) else {
+            return Err(format!("usage: hirsel {usage}").into());
+        };
+        // In place, like `--release`: the open takes the store's LOCK and the
+        // helper exits 75 when a writer holds it. The image is only read.
+        return store_tool("repair", open_dir(store)?, open_dir(image)?);
     }
     if !invocation.options.is_empty() {
         return Err(format!("usage: hirsel {usage}").into());

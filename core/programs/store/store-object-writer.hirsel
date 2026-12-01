@@ -82,7 +82,7 @@ pub fn open_authority(tasks: Tasks, take authority: Authority, c: Clock, r: Rand
                     authority: LogAuthority(d, Some(take arch)))),
             }
             let db = match open_directory_settings(tasks, d, c, r, input, ServingBound(
-                arch_opts.binding_id, arch_opts.hold_bytes)) {
+                arch_opts.binding_id, arch_opts.hold_bytes), list.new()) {
                 Ok(take opened) => take opened,
                 Error(take problem) => return Error(Refusal(error: take problem,
                     authority: LogAuthority(d, Some(take arch)))),

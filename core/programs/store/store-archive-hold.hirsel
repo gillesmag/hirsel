@@ -297,11 +297,27 @@ fn selected_directory_lock(d: Dir, clock: Clock, wait_ms: u64, poll_ns: u64) -> 
 // Resolve the genesis-dependent journal and writer grants against the same
 // locked MANIFEST used by recovery. A failed bind cannot create a segment.
 pub fn open(tasks: Tasks, d: Dir, c: Clock, r: Random, input: Opening) -> Result[Db, Error] waits {
-    open_directory_settings(tasks, d, c, r, input, ServingDefault)
+    open_directory_settings(tasks, d, c, r, input, ServingDefault, list.new())
+}
+
+/// `hirsel store repair DIR --from SRC` (STORE-SPEC §15.6): a repairing open of the stopped
+/// Directory store at `d` with the stamped backup `image` as its one repair source, then
+/// `close`. Returns the repair status the open left: `repaired` counts the packs it loaded
+/// from `image`. A damaged pack `image` cannot supply refuses the open with `Corrupt`.
+pub fn repair_open(tasks: Tasks, d: Dir, image: Dir, c: Clock, r: Random) -> Result[RepairStatus,
+    Error] waits {
+    let mut input = writer_opening(Directory, 2147483648u64, default_settings())
+    input.settings.create = Some(false)
+    let mut sources: List[RepairSource] = list.new()
+    list.push(mut sources, Image(image))
+    let mut db = open_directory_settings(tasks, d, c, r, input, ServingDefault, take sources)?
+    let status = repair_status(mut db)
+    close(take db)?
+    Ok(status)
 }
 
 fn open_directory_settings(tasks: Tasks, d: Dir, c: Clock, r: Random, input: Opening,
-    mode: ArchiveOpenMode) -> Result[Db, Error] waits {
+    mode: ArchiveOpenMode, take sources: List[RepairSource]) -> Result[Db, Error] waits {
     if let Directory = input.kind {} else {
         return Error(Unsupported(1))
     }
@@ -319,7 +335,8 @@ fn open_directory_settings(tasks: Tasks, d: Dir, c: Clock, r: Random, input: Ope
         supplied.journal))?
     let selected = read_page_manifest_file(d)
     let limits = selected_directory_limits(supplied, expected, selected)?
-    let options = bind_selected_writer(input, limits)?
+    let mut options = bind_selected_writer(input, limits)?
+    options.repair_sources = take sources
     let startup = disk_start_selected(d, c, r, options, mode, take selected)?
     let session = journal.DiskSession(lock: take lock, startup: take startup)
     open_archive_session(tasks, d, c, r, options, journal.directory_cadence(options.bulk_bytes,
@@ -408,7 +425,7 @@ pub fn cleanup_directory(d: Dir, c: Clock, supplied: Settings, expected: Option[
 /// and returns the serving unbound `Db`.
 pub fn detach_directory_archive(tasks: Tasks, d: Dir, c: Clock, r: Random, input: Opening) ->
     Result[Db, Error] waits {
-    let mut db = open_directory_settings(tasks, d, c, r, input, ServingDetach)?
+    let mut db = open_directory_settings(tasks, d, c, r, input, ServingDetach, list.new())?
     if archive_binding_id(db) != 0 {
         let _ = detach_archive(mut db)?
     }

@@ -322,6 +322,7 @@ pub enum StoreOption {
     GroupName(String),
     HostState(String),
     StoreRelease(String),
+    RepairFrom(String),
     StoreSnapshot(String),
     Output(String),
 }

@@ -1068,6 +1068,7 @@ Directory Store commands grant the installed `store_tool` the source and destina
 | `hirsel store verify DIR` | scrubs a copy of the store and prints each fault |
 | `hirsel store verify DIR --release EXE` | on a copy, declares the release's schema, scrubs, and checks every Public index against its table under the release's extractors; prints each changed revision, fault and wrong entry; changes nothing |
 | `hirsel store repair DIR --release EXE` | on DIR itself: demotes each index with a wrong entry and builds every index to the end; refuses while a deploy's export lease is held |
+| `hirsel store repair DIR --from SRC` | on DIR itself: a repairing open with the stamped backup SRC as its source, then close; prints `repair N packs`, and exits nonzero with the fault when SRC holds no verifying copy of a damaged pack (STORE-SPEC §15.6) |
 
 For offline replay of served calls, see
 [Recording a serving Place](../recording.md#recording-a-serving-place).

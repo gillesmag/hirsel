@@ -243,7 +243,7 @@ pub fn open_preview_directory(tasks: Tasks, d: Dir, c: Clock, r: Random, input: 
     let source = directory_preview_source(d, archive, op_ms)?
     let mut request: Opening = clone(input)
     request.settings.create = Some(false)
-    open_directory_settings(tasks, d, c, r, request, ServingPreview(take source))
+    open_directory_settings(tasks, d, c, r, request, ServingPreview(take source), list.new())
 }
 
 fn open_preview_directory_funded(tasks: Tasks, d: Dir, c: Clock, r: Random, options: OpenPlan,
