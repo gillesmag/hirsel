@@ -1,6 +1,6 @@
 //! Host configuration projected from the toolchain-owned data schemas.
 use super::{Error, finite::Failure};
-use crate::operator::{ClassLine, Forward, Front, Record, Registration};
+use crate::operator::{ClassLine, ClassTemplate, Forward, Front, OpenLine, Record, Registration};
 use hirsel_config_schema::{
     Config,
     host_v1::{self as h, Grant as G, NetRule as N},
@@ -159,36 +159,68 @@ pub(super) fn group(path: &Path) -> Result<(Registration, Vec<String>), Failure>
                 forward: Forward::Turn(lifetime_max_s),
             },
         });
+        let root = |v: &String| {
+            hirsel_pkg::package_content::Root::parse(v)
+                .map(|r| r.0)
+                .ok_or("invalid package root")
+        };
         let packages = g
             .package_roots
             .iter()
-            .map(|v| {
-                hirsel_pkg::package_content::Root::parse(v)
-                    .map(|r| r.0)
-                    .ok_or("invalid package root")
-            })
+            .map(root)
             .collect::<Result<Vec<_>, _>>()?;
         let mut classes: Vec<ClassLine> = Vec::new();
         for class in g.places {
-            if classes.iter().any(|c| c.param == class.param) {
-                return Err(format!("two Place classes bind parameter `{}`", class.param).into());
+            let (param, template, grants, children, memory, retire) = match class {
+                h::PlaceClass::Class {
+                    param,
+                    template,
+                    grants,
+                    children,
+                    memory_bytes,
+                    retire,
+                } => {
+                    let template = hex::decode(&template)
+                        .and_then(|v| <[u8; 32]>::try_from(v).ok())
+                        .ok_or("a Place class template is a recipe hash of 64 hex digits")?;
+                    let template = ClassTemplate::Fixed(template);
+                    (param, template, grants, children, memory_bytes, retire)
+                }
+                h::PlaceClass::Open {
+                    param,
+                    package_roots,
+                    grants,
+                    children,
+                    templates,
+                    memory_bytes,
+                    retire,
+                } => {
+                    let package_roots = package_roots
+                        .iter()
+                        .map(root)
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let template = ClassTemplate::Open(OpenLine {
+                        package_roots,
+                        templates,
+                    });
+                    (param, template, grants, children, memory_bytes, retire)
+                }
+            };
+            if classes.iter().any(|c| c.param == param) {
+                return Err(format!("two Place classes bind parameter `{param}`").into());
             }
-            if class.retire == h::Retire::Delete {
+            if retire == h::Retire::Delete {
                 return Err(format!(
-                    "Place class `{}`: retire: Delete is held pending a ruling; a class line that names it is refused",
-                    class.param
+                    "Place class `{param}`: retire: Delete is held pending a ruling; a class line that names it is refused"
                 )
                 .into());
             }
-            let template = hex::decode(&class.template)
-                .and_then(|v| <[u8; 32]>::try_from(v).ok())
-                .ok_or("a Place class template is a recipe hash of 64 hex digits")?;
             classes.push(ClassLine {
-                param: class.param,
+                param,
                 template,
-                grants: lines(class.grants),
-                children: class.children,
-                memory: class.memory_bytes,
+                grants: lines(grants),
+                children,
+                memory,
             });
         }
         Ok((

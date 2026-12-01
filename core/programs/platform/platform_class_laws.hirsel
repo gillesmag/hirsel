@@ -23,8 +23,8 @@ fn class_rig(c: Clock, rnd: Random, children: u32) -> Rig waits {
     for i in 0u64 .. 32u64 {
         list.push(mut secret, int.narrow(i))
     }
-    let line = ClassLine(template: image(), grants: list.new(), children: children, memory: None,
-        retire: Keep, prefix: "places")
+    let line = ClassLine(template: FixedTemplate(image()), grants: list.new(), children: children,
+        memory: None, retire: Keep, prefix: "places")
     // The PlaceKey vectors need a known secret, so the row is written with one in place of
     // the host's draw.
     let made = {

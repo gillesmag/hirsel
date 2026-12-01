@@ -2210,9 +2210,10 @@ of the `places` grant (`places.ensure`, `remove` and `list`, the seed readers an
 narrowings, over the `places` stream), the harness provider of `hirsel dev` and
 `hirsel test`, the platform host's `places` service for a dedicated or packed Hub (RUNNER-SPEC
 §14.5 "The places relay"), the class line of a deploy, and its template's admission at
-approval with the executor note and the nesting refusal. Not built: the template's describe
-check, the seed of a class child, the Front's Place route, `retire: Delete` in a class line,
-and every part of "Open classes".*
+approval with the executor note and the nesting refusal, and the open line of a deploy (its
+allow list, its preview line, its hold on change and the refusal of a change between a recipe
+and `Open`). Not built: the template's describe check, the seed of a class child, the Front's
+Place route, `retire: Delete` in a class line, and the rest of "Open classes".*
 
 A **Place class** lets one group, the **Hub**, register Places from code. The operator
 approves the class once, in the Hub's deploy decision. Each Place of the class is a
@@ -2445,6 +2446,11 @@ and the template can change in one submission under one decision.
   an entry the child lacks with `Placed(Gone)`.
 
 #### Open classes
+
+*Built: the open line of a deploy ("The line" below: the allow list, the preview line, the hold
+on change and the refusal of a change between a recipe and `Open`), proved by
+`open_class_line` in `platform_preview_laws.hirsel`. Not built: the operations, the templates
+held, a line that narrows, the bounds and the laws below.*
 
 A class line whose `template` is `Open` names no recipe. The Hub publishes the class's
 templates from source and chooses one for each child. The operator approves what any

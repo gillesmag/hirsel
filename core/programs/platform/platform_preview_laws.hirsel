@@ -510,8 +510,8 @@ fn repos_class() -> operator.ClassLine {
     let mut grants: List[String] = list.new()
     list.push(mut grants, "Clock")
     list.push(mut grants, "Tasks")
-    operator.ClassLine(param: "repos", template: bytes_of(32u64, 13u8), grants: take grants,
-        children: 5000u64, memory: Some(67108864u64))
+    operator.ClassLine(param: "repos", template: FixedTemplate(bytes_of(32u64, 13u8)),
+        grants: take grants, children: 5000u64, memory: Some(67108864u64))
 }
 
 // Sends a Register of `spec` under request `d` on a new connection. Gives the connection.
@@ -564,9 +564,9 @@ fn holds_repos_line(rows: List[(String, ClassRow)], store_dir: String) -> bool {
     }
     let line = repos_class()
     let c = rows[0u64].1
-    rows[0u64].0 == "repos" && c.template == line.template && c.grants == line.grants &&
-        c.children == 5000u32 && c.memory == line.memory && c.prefix == store_dir && list.len(
-        c.secret) == 32u64 && c.count == 0u32
+    rows[0u64].0 == "repos" && plan_bytes(c.template) == plan_bytes(line.template) && c.grants ==
+        line.grants && c.children == 5000u32 && c.memory == line.memory && c.prefix == store_dir &&
+        list.len(c.secret) == 32u64 && c.count == 0u32
 }
 
 // L2 `class_never_widens` (launch.md "Place classes", "The class line"; DESIGN §7), the
@@ -723,7 +723,7 @@ fn asked_assemble(r: Rig, a: launcher.Attempt) -> bool {
 // opened.
 fn approve_hub(mut r: Rig, d: Bytes, name: String, template: Bytes) -> launcher.Attempt waits {
     let mut line = repos_class()
-    line.template = clone(template)
+    line.template = FixedTemplate(clone(template))
     let mut lines: List[operator.ClassLine] = list.new()
     list.push(mut lines, take line)
     let _ = propose(mut r, d, hub_with_class(name, take lines))
@@ -824,6 +824,125 @@ fn class_template_admitted(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(nest_refused && !asked_assemble(r, nest_a) && is_none(must(group_row(r.h, "nest"),
         "row")) && list.len(class_rows(r, "nest")) == 0u64,
         "L2: a template declaring Places was not refused as Invalid naming its parameter")
+    unplug(mut r)
+    Ok(())
+}
+
+// An open class line on `repos` (launch.md "Open classes"): Clock, Random and Tasks, one
+// package root, at most `templates` templates.
+fn open_class(templates: u32) -> operator.ClassLine {
+    let mut grants: List[String] = list.new()
+    list.push(mut grants, "Clock")
+    list.push(mut grants, "Random")
+    list.push(mut grants, "Tasks")
+    let mut roots: List[Bytes] = list.new()
+    list.push(mut roots, bytes_of(32u64, 14u8))
+    operator.ClassLine(param: "repos", template: OpenTemplate(operator.OpenLine(
+        package_roots: take roots, templates: templates)), grants: take grants, children: 50000u64,
+        memory: Some(67108864u64))
+}
+
+// Group `name`, serving, with the approved `open_class(2000)` line recorded as its class row.
+fn live_open_hub(mut r: Rig, name: String) waits {
+    add(mut r, name, "t")
+    let _ = must(class_approve(mut r.h, ClassId(hub: string.from(name), param: "repos"),
+        approved_line(open_class(2000u32), name)), "class_approve")
+}
+
+// Whether connection `conn` was refused as Invalid with exactly `why`.
+fn invalid_with(r: Rig, conn: u64, why: String) -> bool {
+    list.any(got_on(r, conn), fn(x: operator.Answer) -> bool {
+        match x {
+            ErrorAnswer(c, text) => class_bytes(c) == class_bytes(InvalidClass) && text == why,
+            _ => false,
+        }
+    })
+}
+
+// L2 `class_never_widens`, the open line arm (launch.md "Open classes", "The line"). The
+// preview line and the refusal texts are written out here from the spec. An open line holds
+// at registration with its full preview line and approves without admitting any template. A
+// line naming a grant outside Clock, Random and Tasks is refused Invalid naming the grant,
+// before any decision. A deploy that changes an open line's facts holds at a class decision.
+// A deploy that changes a line between a recipe and Open, either way, is refused Invalid and
+// admits nothing.
+@test
+fn open_class_line(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    // The allow list (red when an open line's grants are not checked, or when the list
+    // admits Net).
+    let mut wide = open_class(2000u32)
+    list.push(mut wide.grants, "Net=Connect 0.0.0.0/0 443")
+    let mut wides: List[operator.ClassLine] = list.new()
+    list.push(mut wides, take wide)
+    let net = propose(mut r, request_id(51u64), hub_with_class("net", take wides))
+    expect(invalid_with(r, net,
+        "open Place class `repos` grants `Net=Connect 0.0.0.0/0 443`: an open class grants only Clock, Random and Tasks") &&
+        is_none(must(request_row(r.h, request_id(51u64)), "row")) && is_none(must(group_row(r.h,
+        "net"), "row")), "L2: an open line naming Net was not refused before a decision")
+    // The preview line (red when an open line is shown as a fixed one).
+    let mut lines: List[operator.ClassLine] = list.new()
+    list.push(mut lines, open_class(2000u32))
+    let open_d = request_id(52u64)
+    let before = admits(r)
+    let _ = propose(mut r, open_d, hub_with_class("hub", take lines))
+    let Some(AwaitDecision(shown)) = status_of(mut r, open_d) else {
+        fail("L2: a registration with an open class did not hold for a decision")
+    }
+    let line =
+        "Places `repos` (open): up to 50000 Places of up to 2000 templates the Hub publishes, charged to tenant `t`\n    each child holds at most: Clock, Random, Tasks, Dir(own store)        (packed)\n    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader, Places\n    templates link only: 0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\n    the Hub chooses each child's template and decides its migration and held runs\n    store: hub/<PlaceKey>/      memory: 67108864      retire: Keep"
+    expect(list.len(shown.grants.added) == 1u64 && shown.grants.added[0u64] == line,
+        "L2: the decision did not show the open class line in full")
+    // Approval records the open line and admits only the Hub's own release (red when approval
+    // admits a template for an open class).
+    let _ = decide_with(mut r, open_d, take shown, Approve(runner.fate.none()))
+    let hub_admit = match last_admit(r) {
+        Some((_, Publication(_))) => false,
+        Some(_) => true,
+        None => false,
+    }
+    let rows = class_rows(r, "hub")
+    expect(hub_admit && admits(r) == before + 1u64 && list.len(rows) == 1u64 && is_none(
+        rows[0u64].1 .image), "L2: approving an open class admitted a template")
+    // A changed open line holds; an unchanged one proceeds (red when a changed fact is not
+    // compared).
+    live_open_hub(mut r, "open")
+    let mut same: List[operator.ClassLine] = list.new()
+    list.push(mut same, open_class(2000u32))
+    let unchanged = admits(r)
+    let same_conn = redeploy(mut r, request_id(53u64), hub_with_class("open", take same))
+    expect(is_none(error_on(r, same_conn)) && admits(r) == unchanged + 1u64,
+        "L2: a redeploy with an unchanged open line did not proceed to admission")
+    let mut more: List[operator.ClassLine] = list.new()
+    list.push(mut more, open_class(3000u32))
+    let more_d = request_id(54u64)
+    live_open_hub(mut r, "grown")
+    let held_before = admits(r)
+    let _ = redeploy(mut r, more_d, hub_with_class("grown", take more))
+    let class_held = match status_of(mut r, more_d) {
+        Some(AwaitDecision(x)) => match x.stage {
+            ClassStage => list.len(x.grants.added) == 1u64 && list.len(x.grants.dropped) == 1u64,
+            _ => false,
+        },
+        _ => false,
+    }
+    expect(class_held && admits(r) == held_before,
+        "L2: a redeploy that changes an open line did not hold at a class decision")
+    // Recipe to Open and back (red when the reshape is shown as an ordinary change).
+    live_hub(mut r, "fixed")
+    live_open_hub(mut r, "unfixed")
+    let mut to_open: List[operator.ClassLine] = list.new()
+    list.push(mut to_open, open_class(2000u32))
+    let reshape_before = admits(r)
+    let opened = redeploy(mut r, request_id(55u64), hub_with_class("fixed", take to_open))
+    let mut to_fixed: List[operator.ClassLine] = list.new()
+    list.push(mut to_fixed, repos_class())
+    let fixed = redeploy(mut r, request_id(56u64), hub_with_class("unfixed", take to_fixed))
+    let why =
+        "Place class `repos` changes between a recipe and Open: drop the class and declare it again"
+    expect(invalid_with(r, opened, why) && invalid_with(r, fixed, why) && admits(r) ==
+        reshape_before && is_none(status_of(mut r, request_id(55u64))),
+        "L2: a deploy that changes a line between a recipe and Open was not refused")
     unplug(mut r)
     Ok(())
 }

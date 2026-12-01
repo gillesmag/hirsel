@@ -144,27 +144,39 @@ fn expire_registering(mut h: Host, name: String, now: Now) waits {
         "the admission deadline passed before its input arrived")
 }
 
-// One Place class as a grant-diff line, in the preview's text (launch.md "The class line"):
-// the class is authority, so the decision that approves the Hub's bindings shows every fact
-// of it. `tenant` is the Hub's tenant and `prefix` the host's store prefix of its children.
-// A template already assembled for the class states its executor.
+// One Place class as a grant-diff line, in the preview's text (launch.md "The class line",
+// "Open classes"): the class is authority, so the decision that approves the Hub's bindings
+// shows every fact of it. `tenant` is the Hub's tenant and `prefix` the host's store prefix of
+// its children. A template already assembled for a fixed class states its executor. Every
+// template of an open class is packed.
 fn class_line(c: operator.ClassLine, tenant: String, prefix: String, executor: Option[Executor]) ->
     String {
-    let mut template = string.new()
-    std.hex.encode(mut template, c.template)
     let mut holds = string.new()
     for g in c.grants {
         string.push(mut holds, g)
         string.push(mut holds, ", ")
     }
     string.push(mut holds, "Dir(own store)")
-    match executor {
+    let opened = match c.template {
+        OpenTemplate(_) => true,
+        FixedTemplate(_) => false,
+    }
+    let shown: Option[Executor] = if opened {
+        Some(Packed)
+    } else {
+        clone(executor)
+    }
+    match shown {
         Some(Packed) => string.push(mut holds, "        (packed)"),
         Some(Dedicated(kind)) => string.push(mut holds, "        (dedicated: reaches \(kind))"),
         None => (),
     }
+    let mut kinds = authority_kinds()
+    if opened {
+        list.push(mut kinds, "Places")
+    }
     let mut withheld = string.new()
-    for kind in authority_kinds() {
+    for kind in kinds {
         if list.any(c.grants, fn(g: String) -> bool {
             grant_reaches(g, kind)
         }) {
@@ -182,7 +194,27 @@ fn class_line(c: operator.ClassLine, tenant: String, prefix: String, executor: O
         Some(m) => "\(m:d)",
         None => string.from("none"),
     }
-    "Places `\(c.param)`: up to \(c.children:d) Places of \(template), charged to tenant `\(tenant)`\n    each child holds: \(holds)\n    each child holds no: \(withheld)\n    store: \(prefix)/<PlaceKey>/      memory: \(memory)      retire: Keep"
+    let tail = "    store: \(prefix)/<PlaceKey>/      memory: \(memory)      retire: Keep"
+    match c.template {
+        FixedTemplate(r) => {
+            let mut template = string.new()
+            std.hex.encode(mut template, r)
+            "Places `\(c.param)`: up to \(c.children:d) Places of \(template), charged to tenant `\(tenant)`\n    each child holds: \(holds)\n    each child holds no: \(withheld)\n\(tail)"
+        },
+        OpenTemplate(o) => {
+            let mut roots = string.new()
+            for root in o.package_roots {
+                if roots != "" {
+                    string.push(mut roots, ", ")
+                }
+                std.hex.encode(mut roots, root)
+            }
+            if roots == "" {
+                roots = string.from("no package root")
+            }
+            "Places `\(c.param)` (open): up to \(c.children:d) Places of up to \(o.templates:d) templates the Hub publishes, charged to tenant `\(tenant)`\n    each child holds at most: \(holds)\n    each child holds no: \(withheld)\n    templates link only: \(roots)\n    the Hub chooses each child's template and decides its migration and held runs\n\(tail)"
+        },
+    }
 }
 
 // Whether grant line `g` is of kind `kind`: the kind alone, one value `kind(…)` or one
@@ -218,14 +250,31 @@ fn class_grants(classes: List[operator.ClassLine], tenant: String, prefix: Strin
 }
 
 // Why a registration's classes are refused: a class names no parameter, two classes bind one
-// parameter, or a template is not a 32-byte recipe hash.
+// parameter, a fixed template is not a 32-byte recipe hash, or an open line names a grant
+// outside its allow list or a package root that is not a 32-byte hash (launch.md "Open
+// classes").
 fn class_refusal(classes: List[operator.ClassLine]) -> Option[String] {
     for i in 0u64 .. list.len(classes) {
         if classes[i].param == "" {
             return Some("a Place class names the Places parameter it binds")
         }
-        if list.len(classes[i].template) != 32u64 {
-            return Some("a Place class template is a 32-byte recipe hash")
+        match classes[i].template {
+            FixedTemplate(r) => if list.len(r) != 32u64 {
+                return Some("a Place class template is a 32-byte recipe hash")
+            },
+            OpenTemplate(o) => {
+                for g in classes[i].grants {
+                    if g != "Clock" && g != "Random" && g != "Tasks" {
+                        return Some(
+                            "open Place class `\(classes[i].param)` grants `\(g)`: an open class grants only Clock, Random and Tasks")
+                    }
+                }
+                for root in o.package_roots {
+                    if list.len(root) != 32u64 {
+                        return Some("a package root is a 32-byte hash")
+                    }
+                }
+            },
         }
         if classes[i].children > 4294967295u64 {
             return Some("Place class `\(classes[i].param)` holds at most 4294967295 children")

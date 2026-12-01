@@ -12,7 +12,7 @@ pub type ClassId: codec + send {
 // The approved facts of a class line. `prefix` is the host's store prefix: a child's
 // workdir and store are `<prefix>/<PlaceKey>`.
 pub type ClassLine: send {
-    template: Bytes,
+    template: operator.ClassTemplate,
     grants: List[String],
     children: u32,
     memory: Option[u64],
@@ -38,7 +38,7 @@ pub type Executor: codec + send = Packed | Dedicated(String)
 // rows have not gone yet. `ending` is set by the class's own retirement, from which every
 // operation answers `PlaceGone`; the row goes once `count` and `draining` are both 0.
 type ClassRow: codec + send {
-    template: Bytes,
+    template: operator.ClassTemplate,
     grants: List[String],
     children: u32,
     count: u32,
@@ -49,7 +49,7 @@ type ClassRow: codec + send {
     draining: u32,
     ending: Option[ClassEnd],
     // None until the template's admission at approval assembles it; a class without one
-    // registers no child.
+    // registers no child. An open class has no template to admit and stays None.
     image: Option[ClassImage]
 }
 
@@ -248,7 +248,7 @@ fn class_secret(h: Host) -> Bytes {
 // Records an approved class line (launch.md "The class line"). A new class takes a secret
 // the host draws from its `Random`. A class that exists keeps its secret and its children,
 // and takes the line's other facts. An ending class takes no line. The in-process provider
-// starts no child, so its class names the template itself as a packed image.
+// starts no child, so its fixed class names the template itself as a packed image.
 pub fn class_approve(mut h: Host, class: ClassId, line: ClassLine) -> Result[(), Refused] waits {
     let r = class_approve_turn(mut h, class, line)
     turned_result(mut h, take r)
@@ -260,8 +260,11 @@ fn class_approve_turn(mut h: Host, class: ClassId, line: ClassLine) -> Result[()
         let t = view h.t
         store.run(mut h.db, None, (store.copy_env(class), store.copy_env(line), store.copy_env(
             secret), store.copy_env(t)), fn(mut tx, env) -> Result[(), Refused] {
-            let harness = ClassImage(assembly: clone(env.1 .template), executor: Packed)
-            class_put(mut tx, env.3, env.0, env.1, env.2, Some(harness))
+            let harness: Option[ClassImage] = match env.1 .template {
+                FixedTemplate(r) => Some(ClassImage(assembly: clone(r), executor: Packed)),
+                OpenTemplate(_) => None,
+            }
+            class_put(mut tx, env.3, env.0, env.1, env.2, harness)
         })
     }
     decided(mut h, take made)
@@ -272,8 +275,10 @@ fn class_approve_turn(mut h: Host, class: ClassId, line: ClassLine) -> Result[()
 // the one it has; any other waits for its template's admission.
 fn class_put(mut tx: store.Tx, t: Tables, class: ClassId, line: ClassLine, secret: Bytes,
     built: Option[ClassImage]) -> Result[(), Refused] {
-    if list.len(line.template) != 32u64 {
-        return Error(Missing("class template"))
+    if let FixedTemplate(r) = line.template {
+        if list.len(r) != 32u64 {
+            return Error(Missing("class template"))
+        }
     }
     if list.len(secret) != 32u64 {
         return Error(Missing("class secret"))
@@ -298,7 +303,7 @@ fn class_put(mut tx: store.Tx, t: Tables, class: ClassId, line: ClassLine, secre
         row.count = old.count
         row.secret = clone(old.secret)
         row.draining = old.draining
-        if is_none(built) && old.template == line.template {
+        if is_none(built) && plan_bytes(old.template) == plan_bytes(line.template) {
             row.image = clone(old.image)
         }
     }
@@ -311,12 +316,8 @@ fn row_line(param: String, c: ClassRow) -> operator.ClassLine {
         c.grants), children: int.widen(c.children), memory: c.memory)
 }
 
-// What a deploy's group document does to the Hub's live classes (launch.md "The class line"):
-// each added or changed line in full, the line each change or drop replaces, and the classes
-// it drops with their registered children. An unchanged line adds nothing. `tenant` and
-// `prefix` are the Hub's, for the lines the document adds.
-fn class_changes(h: Host, hub: String, tenant: String, prefix: String, lines: List[
-    operator.ClassLine]) -> Result[(launcher.Grants, List[operator.ClassCount]), Refused] waits {
+// The live classes of Hub `hub`, in parameter order.
+fn live_classes(h: Host, hub: String) -> Result[List[(String, ClassRow)], Refused] waits {
     let reader = st(store.reader(h.db, 0u64))?
     let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.classes, Included(ClassId(
         hub: string.from(hub), param: string.new())), Unbounded))?
@@ -329,6 +330,38 @@ fn class_changes(h: Host, hub: String, tenant: String, prefix: String, lines: Li
             list.push(mut live, (string.from(k.param), clone(c)))
         }
     }
+    Ok(take live)
+}
+
+// Why a document's line reshapes a live class (launch.md "Open classes"): a line that changes
+// between a recipe and `Open` on one parameter is one class dropped and another declared, and
+// a deploy cannot do both under one parameter.
+fn class_reshaped(live: List[(String, ClassRow)], lines: List[operator.ClassLine]) -> Option[
+    String] {
+    for line in lines {
+        for (param, c) in live {
+            if param == line.param && is_open(c.template) != is_open(line.template) {
+                return Some(
+                    "Place class `\(param)` changes between a recipe and Open: drop the class and declare it again")
+            }
+        }
+    }
+    None
+}
+
+fn is_open(t: operator.ClassTemplate) -> bool {
+    match t {
+        OpenTemplate(_) => true,
+        FixedTemplate(_) => false,
+    }
+}
+
+// What a deploy's group document does to the Hub's live classes `live` (launch.md "The class
+// line"): each added or changed line in full, the line each change or drop replaces, and the
+// classes it drops with their registered children. An unchanged line adds nothing. `tenant`
+// and `prefix` are the Hub's, for the lines the document adds.
+fn class_changes(live: List[(String, ClassRow)], tenant: String, prefix: String, lines: List[
+    operator.ClassLine]) -> (launcher.Grants, List[operator.ClassCount]) {
     let mut g = launcher.no_grants()
     let mut dropped: List[operator.ClassCount] = list.new()
     for (param, c) in live {
@@ -354,7 +387,7 @@ fn class_changes(h: Host, hub: String, tenant: String, prefix: String, lines: Li
             list.push(mut g.added, class_line(line, tenant, prefix, known_executor(live, line)))
         }
     }
-    Ok((take g, take dropped))
+    (take g, take dropped)
 }
 
 fn row_executor(c: ClassRow) -> Option[Executor] {
@@ -368,7 +401,7 @@ fn row_executor(c: ClassRow) -> Option[Executor] {
 // its template keeps its executor.
 fn known_executor(live: List[(String, ClassRow)], line: operator.ClassLine) -> Option[Executor] {
     for (param, c) in live {
-        if param == line.param && c.template == line.template {
+        if param == line.param && plan_bytes(c.template) == plan_bytes(line.template) {
             return row_executor(c)
         }
     }
@@ -392,13 +425,18 @@ fn class_hold(mut h: Host, conn: u64, d: Bytes, g: launcher.Group, spec: operato
         refuse(mut h, conn, StoreClass, "the catalog could not be read")
         return true
     }
-    let (grants, dropped) = match class_changes(h, g.name, row.tenant, row.store, spec.classes) {
+    let live = match live_classes(h, g.name) {
         Ok(found) => found,
         Error(_) => {
             refuse(mut h, conn, StoreClass, "the catalog could not be read")
             return true
         },
     }
+    if let Some(why) = class_reshaped(live, spec.classes) {
+        refuse(mut h, conn, InvalidClass, why)
+        return true
+    }
+    let (grants, dropped) = class_changes(live, row.tenant, row.store, spec.classes)
     if list.len(grants.added) == 0u64 && list.len(grants.dropped) == 0u64 {
         return false
     }

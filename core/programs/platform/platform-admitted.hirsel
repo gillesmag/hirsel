@@ -328,7 +328,8 @@ fn template_admission(mut h: Host, name: String, g: GroupRow, d: Bytes, a: launc
     true
 }
 
-// The first live class of Hub `hub` whose template has no image, and that template.
+// The first live fixed class of Hub `hub` whose template has no image, and that template. An
+// open class has no template to admit at approval.
 fn unassembled_class(h: Host, hub: String) -> Result[Option[(ClassId, Bytes)], Refused] waits {
     let reader = st(store.reader(h.db, 0u64))?
     let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.classes, Included(ClassId(
@@ -337,8 +338,10 @@ fn unassembled_class(h: Host, hub: String) -> Result[Option[(ClassId, Bytes)], R
         if k.hub != hub {
             break
         }
-        if is_none(c.ending) && is_none(c.image) {
-            return Ok(Some((clone(k), clone(c.template))))
+        if let FixedTemplate(r) = c.template {
+            if is_none(c.ending) && is_none(c.image) {
+                return Ok(Some((clone(k), clone(r))))
+            }
         }
     }
     Ok(None)

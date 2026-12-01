@@ -121,8 +121,8 @@ fn class_at(mut h: platform.Host, mut approved: List[u64], param: u64) -> Option
             return Some(class)
         }
     }
-    let line = platform.ClassLine(template: image(), grants: list.new(), children: 4294967295u32,
-        memory: None, retire: Keep, prefix: "places")
+    let line = platform.ClassLine(template: FixedTemplate(image()), grants: list.new(),
+        children: 4294967295u32, memory: None, retire: Keep, prefix: "places")
     if let Error(_) = platform.class_approve(mut h, class, line) {
         return None
     }

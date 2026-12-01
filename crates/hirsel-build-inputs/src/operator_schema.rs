@@ -107,11 +107,10 @@ impl<'a> Schema<'a> {
                 assert_eq!(self.kind(field), NodeKind::Field, "{name}");
                 let field = self.name(field);
                 let ty = self.ty(*ty);
-                // Registration validates that each package root and class template is exactly
-                // 32 bytes.
+                // Each package root is exactly 32 bytes.
                 let ty = match (name, field, ty.as_str()) {
-                    ("Registration", "packages", "Vec<Vec<u8>>") => "Vec<[u8; 32]>".into(),
-                    ("ClassLine", "template", "Vec<u8>") => "[u8; 32]".into(),
+                    ("Registration", "packages", "Vec<Vec<u8>>")
+                    | ("OpenLine", "package_roots", "Vec<Vec<u8>>") => "Vec<[u8; 32]>".into(),
                     _ => ty,
                 };
                 (field, ty)
@@ -168,6 +167,8 @@ impl<'a> Schema<'a> {
                             ("Ask", "BeginAsk" | "RegisterAsk", "Registration")
                             | ("Ask", "DecideAsk", "Decision")
                             | ("Phase", "AwaitDecision", "Decision") => format!("Box<{ty}>"),
+                            // A fixed class template is a 32-byte recipe hash.
+                            ("ClassTemplate", "FixedTemplate", "Vec<u8>") => "[u8; 32]".into(),
                             _ => ty,
                         }
                     })
@@ -248,6 +249,7 @@ fn rust_variant<'a>(ty: &str, written: &'a str) -> &'a str {
         "Input" => "Input",
         "BeginInput" => "Begin",
         "DecisionStage" => "Stage",
+        "ClassTemplate" => "Template",
         other => other,
     };
     written.strip_suffix(suffix).unwrap_or(written)
